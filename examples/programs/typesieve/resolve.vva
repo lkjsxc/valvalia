@@ -1,0 +1,125 @@
+//! Names are interned from the original buffer. Resolution writes a dense
+//! binder table indexed by syntax node, shared by inference and evaluation.
+use std::collections::HashMap;
+use std::rc::Rc;
+use crate::syntax::{Node, Kind, Error, error};
+
+struct Scope {
+    name: usize,
+    binder: usize,
+    outer: Option<Rc<Scope>>,
+}
+
+fn extend(env: &Option<Rc<Scope>>, name: usize, binder: usize) -> Option<Rc<Scope>> {
+    Some(Rc::new(Scope { name, binder, outer: env.clone() }))
+}
+
+fn lookup(env: &Option<Rc<Scope>>, name: usize) -> Option<usize> {
+    let mut cursor = env.clone();
+    while let Some(scope) = cursor {
+        if scope.name == name { return Some(scope.binder); }
+        cursor = scope.outer.clone();
+    }
+    None
+}
+
+fn symbols(source: &str, nodes: &[Node]) -> Vec<usize> {
+    let mut table: HashMap<&str, usize> = HashMap::new();
+    let mut result = Vec::with_capacity(nodes.len());
+    for n in nodes {
+        let s = &source[n.at.start..n.at.start + n.at.size];
+        let next = table.len();
+        result.push(*table.entry(s).or_insert(next));
+    }
+    result
+}
+
+pub struct Links {
+    pub target: Vec<usize>,
+    pub errors: Vec<Error>,
+    pub report: String,
+    names: Vec<usize>,
+    trace: bool,
+}
+
+impl Links {
+    fn reference(&mut self, nodes: &[Node], id: usize, env: &Option<Rc<Scope>>) {
+        let n = &nodes[id];
+        let mut label = String::new();
+        if let Some(b) = lookup(env, self.names[id]) {
+            self.target[id] = b;
+            if self.trace {
+                let def = nodes[b].at;
+                label = format!("{}:{}", def.line, def.col);
+            }
+        } else {
+            self.errors.push(error(n.at, &format!("unbound {}", n.text)));
+            label = "?".to_string();
+        }
+        if self.trace {
+            if !self.report.is_empty() { self.report.push('\n'); }
+            self.report.push_str(&format!("{}:{} {} -> {}", n.at.line, n.at.col, n.text, label));
+        }
+    }
+
+    fn pattern(&mut self, nodes: &[Node], id: usize, env: &Option<Rc<Scope>>,
+               found: &mut Vec<usize>) {
+        let n = &nodes[id];
+        if n.kind == Kind::Param && n.text != "_" {
+            for old in found.iter() {
+                if self.names[*old] == self.names[id] {
+                    self.errors.push(error(n.at, "duplicate pattern name"));
+                }
+            }
+            found.push(id);
+        }
+        if n.kind == Kind::Construct { self.reference(nodes, id, env); }
+        for k in &n.kids { self.pattern(nodes, *k, env, found); }
+    }
+
+    fn walk(&mut self, nodes: &[Node], id: usize, env: &Option<Rc<Scope>>) {
+        let n = &nodes[id];
+        let k = &n.kids;
+        match n.kind {
+            Kind::Var => self.reference(nodes, id, env),
+            Kind::Function => {
+                let scope = extend(env, self.names[k[0]], k[0]);
+                self.walk(nodes, k[1], &scope);
+            }
+            Kind::Let | Kind::Rec | Kind::Data => {
+                let last = k.len() - 1;
+                let mut scope = env.clone();
+                for i in 0..last {
+                    let b = k[i];
+                    if nodes[b].kind == Kind::Param { continue; }
+                    if n.kind == Kind::Let { self.walk(nodes, nodes[b].kids[0], env); }
+                    scope = extend(&scope, self.names[b], b);
+                }
+                if n.kind == Kind::Rec {
+                    for i in 0..last { self.walk(nodes, nodes[k[i]].kids[0], &scope); }
+                }
+                self.walk(nodes, k[last], &scope);
+            }
+            Kind::Arm => {
+                let mut ids = Vec::new();
+                self.pattern(nodes, k[0], env, &mut ids);
+                let mut scope = env.clone();
+                for b in ids { scope = extend(&scope, self.names[b], b); }
+                self.walk(nodes, k[1], &scope);
+            }
+            _ => {
+                if n.kind == Kind::Construct { self.reference(nodes, id, env); }
+                for child in k { self.walk(nodes, *child, env); }
+            }
+        }
+    }
+}
+
+pub fn resolve(source: &str, nodes: &[Node], trace: bool) -> Links {
+    let mut links = Links {
+        target: vec![0; nodes.len()], names: symbols(source, nodes),
+        errors: Vec::new(), report: String::new(), trace,
+    };
+    links.walk(nodes, nodes.len() - 1, &None);
+    links
+}

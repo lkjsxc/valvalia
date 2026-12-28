@@ -3,6 +3,7 @@ use crate::parser::parse;
 
 fn run(mode: &str, text: &str) -> Result<String, Error> {
     let nodes = parse(text)?;
+    if mode == "resolve" { return Ok(crate::resolve::resolve(text, &nodes, true).report); }
     Ok(tree(&nodes, nodes.len() - 1))
 }
 
