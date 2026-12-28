@@ -15,19 +15,35 @@ impl Positions {
     }
 
     fn first_outside(&self, cut: Cut) -> Option<usize> {
-        if self.values.is_empty() { return None; }
+        if self.values.is_empty() {
+            return None;
+        }
         let first = self.values[0];
-        if first < cut.lo || first >= cut.hi { return Some(first); }
+        if first < cut.lo || first >= cut.hi {
+            return Some(first);
+        }
         let at = self.values.partition_point(|p| *p < cut.hi);
-        if at == self.values.len() { None } else { Some(self.values[at]) }
+        if at == self.values.len() {
+            None
+        } else {
+            Some(self.values[at])
+        }
     }
 
     fn last_outside(&self, cut: Cut) -> Option<usize> {
-        if self.values.is_empty() { return None; }
+        if self.values.is_empty() {
+            return None;
+        }
         let last = self.values[self.values.len() - 1];
-        if last < cut.lo || last >= cut.hi { return Some(last); }
+        if last < cut.lo || last >= cut.hi {
+            return Some(last);
+        }
         let at = self.values.partition_point(|p| *p < cut.lo);
-        if at == 0 { None } else { Some(self.values[at - 1]) }
+        if at == 0 {
+            None
+        } else {
+            Some(self.values[at - 1])
+        }
     }
 }
 
@@ -43,7 +59,9 @@ pub fn build<M: Policy>(rule: &M, data: &[u8]) -> Index {
     let mut fallback = Positions::empty();
     for i in 0..data.len() {
         let b = data[i];
-        if b < b'A' || b > b'C' { continue; }
+        if b < b'A' || b > b'C' {
+            continue;
+        }
         if rule.same(b, b'A') {
             starts.values.push(i);
         } else if rule.same(b, b'C') {
@@ -52,7 +70,11 @@ pub fn build<M: Policy>(rule: &M, data: &[u8]) -> Index {
             fallback.values.push(i);
         }
     }
-    Index { starts, ends, fallback }
+    Index {
+        starts,
+        ends,
+        fallback,
+    }
 }
 
 impl Index {
@@ -61,7 +83,9 @@ impl Index {
     pub fn judge(&self, cut: Cut) -> Verdict {
         if let Some(first) = self.starts.first_outside(cut) {
             if let Some(last) = self.ends.last_outside(cut) {
-                if first < last { return Verdict::Fail(b'X'); }
+                if first < last {
+                    return Verdict::Fail(b'X');
+                }
             }
         }
         if self.fallback.first_outside(cut).is_some() {

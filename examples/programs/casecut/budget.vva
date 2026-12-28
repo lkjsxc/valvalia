@@ -10,7 +10,9 @@ impl Budget {
     pub fn parse(raw: &str) -> Result<Budget, Fault> {
         let cap = wire::number(raw)?;
         // Without the initial judgment there is no confirmed result.
-        if cap == 0 { return Err(Fault::Limit); }
+        if cap == 0 {
+            return Err(Fault::Limit);
+        }
         Ok(Budget::AtMost(cap))
     }
 

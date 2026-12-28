@@ -39,6 +39,8 @@ class Checks:
         capture(["rustc", "--edition=2021", "-O", HERE / "witness.rs", "-o", self.rust])
         self.cmd = self.compile(HERE)
         self.count = 0
+        self.input = []
+        self.output = []
 
     def compile(self, source):
         ir = self.root / (source.name + ".vvair")
@@ -48,13 +50,30 @@ class Checks:
     def check(self, text, expected, rust=None):
         if rust is not None:
             compare(capture([self.rust, rust], text), expected)
-        compare(capture(self.cmd, text), expected)
-        self.count += 1
+        # Reuse the session for complete commands in the same stage.
+        # An expected protocol error terminates it. Keep its EOF and
+        # all preceding commands inside the same comparison.
+        self.input.append(text)
+        self.output.append(expected)
+        if expected.startswith("error ") or "\nerror " in expected:
+            self.flush()
+
+    def flush(self):
+        if self.input:
+            compare(capture(self.cmd, "".join(self.input)), "".join(self.output))
+            self.count += len(self.input)
+            self.input.clear()
+            self.output.clear()
 
 
 @stage
 def cases(c):
     c.check((FIX/"probe.txt").read_text(), (FIX/"probe.out").read_text(), "probe")
+    # The longest valid frame must reach the identity check.
+    longest = "say 999999999 999999999 999999999 invalid"
+    assert len(longest) == 41
+    c.check(f"probe 1 -\n{longest}\n", "ask 1 0 0 -\nerror identity\n")
+    c.check(f"probe 1 -\n{longest}x\n", "ask 1 0 0 -\nerror limit\n")
     for bad in ["a", "afg1", "FF"]:
         c.check(f"probe 1 {bad}\n", "error hex\n", "probe")
     for reply, reason in [("", "eof"), ("say 2 0 0 pass\n", "identity"),
@@ -131,6 +150,46 @@ def drivers(c):
             status = "start" if expected == "fail F" else "skip"
             yield f"say {i} 0 0 {verdict}\n", f"{status} {i} {expected}\n"
     live(c, csv_cases())
+
+
+def live_csv_reduction(c):
+    """Answer the bytes actually presented by the reducer over pipes."""
+    import select
+    import time
+    data = b'1,"two,three",4'
+    deadline = time.monotonic()+15
+    p = sp.Popen(c.cmd,stdin=sp.PIPE,stdout=sp.PIPE,bufsize=0)
+    rows = []
+    try:
+        p.stdin.write(f"run 1 pipe both {encoded(data)}\n".encode())
+        pending = b""
+        while True:
+            while b"\n" not in pending:
+                if not select.select([p.stdout],[],[],max(0,deadline-time.monotonic()))[0]:
+                    raise TimeoutError(rows[-1:])
+                block = os.read(p.stdout.fileno(),4096)
+                if not block:
+                    raise EOFError(rows[-1:])
+                pending += block
+            raw,pending = pending.split(b"\n",1)
+            row = raw.decode()
+            rows.append(row)
+            if row.startswith("ask "):
+                _,ident,r,t,hexed = row.split()
+                candidate = bytes.fromhex(hexed) if hexed != "-" else b""
+                answer = csv_driver(candidate)
+                p.stdin.write(f"say {ident} {r} {t} {answer}\n".encode())
+            if row.startswith("done "):
+                break
+        assert not pending and p.communicate(timeout=3)[0] == b"" and p.returncode == 0
+        expected, rest = reference(data,"both",csv_driver)
+        compare(lines(rows),lines(expected))
+        minimal(payload(rest),"fail F",csv_driver)
+    finally:
+        if p.poll() is None:
+            p.kill()
+        p.wait()
+    c.count += 1
 
 
 def units(indexed, unit):
@@ -224,6 +283,7 @@ def replies(rows):
 
 @stage
 def reductions(c):
+    live_csv_reduction(c)
     for mode in ["line","byte"]:
         text = expected = ""
         for data in [b"", b"XYZ", b"B", b"ABC", b"ACd", b"A\nC\nend", b"\nA\nA\nC\nC\n"]:
@@ -476,6 +536,12 @@ def replays(c):
         assert trace.count(old) == 1
         row = trace[:trace.index(old)].count("\n")+1
         c.check(fixture+trace.replace(old,new),f"error replay {row}\n")
+    for command, expected in [
+        ("run 1 local byte 414243",lines(reference(b"ABC")[0])),
+        ("duo 1 pipe byte 414243 2 42",lines(alternate(reference(b"ABC")[0],reference(b"B",ident=2)[0]))),
+        ("audit 1 X 4143",audit(b"AC",judge,"X")[1]),
+    ]:
+        c.check(f"replay {command}\n"+expected, f"verified {len(expected.splitlines())}\n")
     for budget in [2,100]:
         cases = [(1,b'a,"b,c"'), (2,b'not"csv')]
         cmd = f"limit {budget} 1 pipe both {encoded(cases[0][1])} 2 {encoded(cases[1][1])}\n"
@@ -562,6 +628,66 @@ def ownership(c):
     print("6 valvalia refusal/twin pairs, 4 shared Rust pairs",flush=True)
 
 
+@stage
+def threads(c):
+    import speed as bench
+    from worker_check import check_ir, observe, shutdown
+    check_ir(c.cmd[2])
+    for unique in (False, True):
+        data = bench.specimen(unique)
+        mode = "unique" if unique else "batch"
+        request = f"compact {mode} 1 both {data.hex()}\n"
+        trace, _ = batch_log([(1,data)], "both", unique=unique)
+        compare(capture([c.rust,"scoped"], request), bench.compact(trace))
+        c.count += 1
+
+    # The same immutable case feeds four workers. The first round has
+    # one item. The first four-way split on ABBC uses all four workers.
+    jobs = []
+    for data, unique in [(b"ABBC",False),(b"A\nA\nC\nC\n",True)]:
+        mode = "unique" if unique else "batch"
+        command = f"{mode} 1 local both {encoded(data)}\n"
+        trace, _ = batch_log([(1,data)], "both", unique=unique)
+        compare(capture(c.cmd, command),trace)
+        compare(capture([c.rust,"scoped"], f"compact {mode} 1 both {encoded(data)}\n"),
+                bench.compact(trace))
+        direct = reference(data,"both")[0]
+        decisions = ("cut ","miss ","done ")
+        assert [r for r in direct if r.startswith(decisions)] == [
+            r for r in trace.splitlines() if r.startswith(decisions)]
+        jobs.append((command,trace))
+    # Crossed pipe replies still belong to this read and this worker
+    # epoch. Only the external case/trial keys establish their meaning.
+    cases = [(1,b"B"), (2,b"AC")]
+    trace, incoming = batch_log(cases, "byte", order="reverse", unique=True)
+    jobs.append(("unique 1 pipe byte 42 2 4143\n"+incoming,trace))
+    jobs.append(("unique 1 local byte 42 2 4143\n",trace))
+    limited, _ = batch_log([(1,b"BBBB")], unique=True, budget=3)
+    jobs.append(("limit 3 1 local byte 42424242\n",limited))
+    for width in (1,2,4):
+        cmd = [*c.cmd, "--grant", f"threads={width}"]
+        requests = expected = ""
+        for order in ["forward","reverse"]:
+            for command, trace in jobs:
+                requests += f"workers {order} "+command
+                counts = shutdown(trace,order=="reverse"," pipe " in command)
+                if not command.startswith("limit"):
+                    assert any(int(r.split()[5]) for r in counts.splitlines() if r.startswith("worker "))
+                if command.startswith("batch"):
+                    assert all(int(r.split()[3]) > 0 for r in counts.splitlines() if r.startswith("worker "))
+                expected += trace + counts
+        compare(capture(cmd,requests),expected)
+        wrong = "workers reverse batch 7 pipe byte 4242\nsay 7 0 0 fail Y\n"
+        wrong += "say 7 1 1 fail Y\nsay 9 1 2 fail Y\n"
+        compare(capture(cmd,wrong), "ask 7 0 0 4242\nend 7 0 1\nsay 7 0 0 fail Y\n"
+                "ask 7 1 1 42\nask 7 1 2 42\nend 7 1 2\nerror identity\n")
+        c.count += 2*len(jobs)+1
+        if c.engine == "native":
+            observe(cmd,requests,expected,width,c.root)
+            c.count += 1
+        print(f"{c.engine} width={width} forward/reverse, idle, reuse, wrong ID complete",flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
@@ -574,6 +700,7 @@ def main():
             c = Checks(Path(directory), args.engine)
             for test in TESTS[:args.through]:
                 test(c)
+                c.flush()
                 if c.count == count:
                     raise AssertionError(f"no results from {test.__name__}")
                 done += 1

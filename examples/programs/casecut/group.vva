@@ -2,15 +2,20 @@
 // position itself never participates in the comparison.
 use crate::batch::Slot;
 use crate::cuts::Cut;
+use crate::search::Case;
 
 fn equal(data: &[u8], a: Cut, b: Cut) -> bool {
     let removed = a.hi - a.lo;
-    if removed != b.hi - b.lo { return false; }
+    if removed != b.hi - b.lo {
+        return false;
+    }
     // Outside [a.lo,b.lo) both candidates read identical input indices.
     // Inside, only the earlier deletion shifts the byte being read.
     let mut i = a.lo;
     while i < b.lo {
-        if data[i + removed] != data[i] { return false; }
+        if data[i + removed] != data[i] {
+            return false;
+        }
         i += 1;
     }
     true
@@ -29,7 +34,9 @@ pub fn classify(data: &[u8], slots: &mut [Slot], unique: bool) -> usize {
             }
         }
         slots[i].first = leader;
-        if leader == i { count += 1; }
+        if leader == i {
+            count += 1;
+        }
     }
     count
 }
@@ -47,13 +54,14 @@ pub fn expand(slots: &mut [Slot]) {
 pub struct Meter {
     pub trials: usize,
     pub queries: usize,
-    pub commits: usize,
-    pub copied: usize,
 }
 
 impl Meter {
     pub fn new() -> Meter {
-        Meter { trials: 0, queries: 0, commits: 0, copied: 0 }
+        Meter {
+            trials: 0,
+            queries: 0,
+        }
     }
 
     pub fn issued(&mut self, logical: usize, actual: usize) {
@@ -61,16 +69,12 @@ impl Meter {
         self.queries += actual;
     }
 
-    pub fn replaced(&mut self, size: usize) {
-        self.commits += 1;
-        self.copied += size;
-    }
-
-    pub fn report(&self, id: usize) -> String {
+    pub fn report(&self, case: &Case) -> String {
+        let id = case.id;
         let trials = self.trials;
         let queries = self.queries;
-        let commits = self.commits;
-        let copied = self.copied;
+        let commits = case.commits;
+        let copied = case.copied;
         format!("stats {id} {trials} {queries} {commits} {copied}")
     }
 }

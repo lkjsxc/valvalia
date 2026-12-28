@@ -13,6 +13,8 @@ pub struct Case {
     both: bool,
     pub parts: usize,
     pub finished: bool,
+    pub copied: usize,
+    pub commits: usize,
 }
 
 impl Case {
@@ -28,11 +30,17 @@ impl Case {
             both,
             parts: 2,
             finished: size == 0,
+            copied: 0,
+            commits: 0,
         }
     }
 
     pub fn key(&self, trial: usize) -> Key {
-        Key { id: self.id, round: self.round, trial }
+        Key {
+            id: self.id,
+            round: self.round,
+            trial,
+        }
     }
 
     // Make one new confirmed value per winning cut. No speculative
@@ -44,19 +52,15 @@ impl Case {
         for i in 0..self.data.len() {
             if i < cut.lo || i >= cut.hi {
                 next.push(self.data[i]);
+                self.copied += 1;
                 origins.push(self.offsets[i]);
             }
         }
         self.data = next;
         self.offsets = origins;
+        self.commits += 1;
         self.parts = 2;
         self.finished = len == 0;
-    }
-
-    pub fn advance(&mut self, out: &mut Stdout, count: usize, winner: Option<Winner>) {
-        let decision = self.decide(count, winner);
-        out.write(decision.as_bytes());
-        out.write(b"\n");
     }
 
     pub fn decide(&mut self, count: usize, winner: Option<Winner>) -> String {
@@ -90,11 +94,6 @@ impl Case {
         }
         self.round += 1;
         decision
-    }
-
-    pub fn result(&self, out: &mut Stdout) {
-        out.write(self.summary().as_bytes());
-        out.write(b"\n");
     }
 
     pub fn summary(&self) -> String {

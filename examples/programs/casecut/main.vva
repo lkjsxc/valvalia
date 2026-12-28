@@ -1,31 +1,51 @@
+mod audit;
+mod batch;
+mod budget;
+mod cuts;
+mod driver;
+mod group;
 mod index;
 mod journal;
-mod audit;
-mod budget;
-mod group;
-mod batch;
-mod driver;
-mod turns;
+mod messages;
+mod rule;
 mod search;
 mod serial;
-mod cuts;
-mod rule;
+mod turns;
 mod wire;
+mod work;
+mod workers;
 use wire::{Fault, Key, Verdict};
 
 fn command(input: &mut wire::Reader, out: &mut Stdout, line: &str) -> Result<(), Fault> {
     let fields = wire::words(line)?;
-    if fields[0] == "compact" { return driver::compact(input, out, &fields); }
-    if fields[0] == "audit" { return audit::verify(input, out, &fields); }
-    if fields[0] == "replay" { return driver::run(input, out, &fields[1..], true); }
-    if fields[0] == "batch" || fields[0] == "unique" || fields[0] == "limit" { return driver::run(input, out, &fields, false); }
-    if fields[0] == "duo" { return turns::alternate(input, out, &fields); }
-    if fields[0] == "run" { return serial::run(input, out, &fields); }
-    if fields[0] == "cuts" { return cuts::preview(out, &fields); }
-    if fields.len() != 3 || (fields[0] != "probe" && fields[0] != "builtin") { return Err(Fault::Syntax); }
+    if fields[0] == "workers" {
+        return driver::parallel(input, out, &fields);
+    }
+    if fields[0] == "compact" {
+        return driver::compact(input, out, &fields);
+    }
+    if fields[0] == "replay" {
+        return logged(input, out, &fields[1..], true);
+    }
+    if matches!(
+        fields[0],
+        "batch" | "unique" | "limit" | "duo" | "run" | "audit"
+    ) {
+        return logged(input, out, &fields, false);
+    }
+    if fields[0] == "cuts" {
+        return cuts::preview(out, &fields);
+    }
+    if fields.len() != 3 || (fields[0] != "probe" && fields[0] != "builtin") {
+        return Err(Fault::Syntax);
+    }
     let id = wire::number(fields[1])?;
     let data = wire::decode(fields[2])?;
-    let key = Key { id, round: 0, trial: 0 };
+    let key = Key {
+        id,
+        round: 0,
+        trial: 0,
+    };
     let verdict = if fields[0] == "builtin" {
         rule::judge(&data, b"")
     } else {
@@ -39,6 +59,33 @@ fn command(input: &mut wire::Reader, out: &mut Stdout, line: &str) -> Result<(),
     Ok(())
 }
 
+fn logged(
+    input: &mut wire::Reader,
+    out: &mut Stdout,
+    fields: &[&str],
+    replay: bool,
+) -> Result<(), Fault> {
+    if fields.is_empty() {
+        return Err(Fault::Syntax);
+    }
+    let mut log = journal::Journal {
+        input,
+        out,
+        replay,
+        compact: false,
+        row: 0,
+    };
+    match fields[0] {
+        "duo" => turns::alternate(&mut log, fields)?,
+        "run" => serial::run(&mut log, fields)?,
+        "audit" => audit::verify(&mut log, fields)?,
+        "batch" | "unique" | "limit" => driver::run(&mut log, fields)?,
+        _ => return Err(Fault::Syntax),
+    }
+    log.finish();
+    Ok(())
+}
+
 fn session(input: &mut wire::Reader, out: &mut Stdout) -> Result<(), Fault> {
     while let Some(line) = wire::line(input)? {
         command(input, out, &line)?;
@@ -46,7 +93,7 @@ fn session(input: &mut wire::Reader, out: &mut Stdout) -> Result<(), Fault> {
     Ok(())
 }
 
-pub fn main(input: Stdin, mut out: Stdout) {
+pub fn main(input: Stdin, mut out: Stdout, threads: Threads) {
     let mut input = wire::Reader::new(input);
     if let Err(fault) = session(&mut input, &mut out) {
         match fault {

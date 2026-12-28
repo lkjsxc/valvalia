@@ -1,7 +1,11 @@
-// A frame is smaller than the largest encoded case plus its envelope.
+// One command can carry two cases, bounded by this shared frame size.
 // The reader stops at LF even when the driver keeps its pipe open.
 pub const MAX_BYTES: usize = 4096;
 pub const MAX_LINE: usize = 2 * MAX_BYTES + 256;
+
+// "say " + three nine-digit numbers and separators + "invalid".
+// Do not keep a full command-sized buffer per pending worker reply.
+const MAX_ANSWER: usize = 41;
 
 pub enum Fault {
     Read,
@@ -13,6 +17,7 @@ pub enum Fault {
     Identity,
     Duplicate,
     Replay(usize),
+    Worker,
     Verdict,
 }
 
@@ -26,6 +31,7 @@ impl Fault {
             Fault::Hex => "hex",
             Fault::Number => "number",
             Fault::Identity => "identity",
+            Fault::Worker => "worker",
             Fault::Replay(_) => "replay",
             Fault::Duplicate => "duplicate",
             Fault::Verdict => "verdict",
@@ -34,7 +40,9 @@ impl Fault {
 }
 
 impl From<i64> for Fault {
-    fn from(_errno: i64) -> Fault { Fault::Read }
+    fn from(_errno: i64) -> Fault {
+        Fault::Read
+    }
 }
 
 // Preserve any bytes read past LF for the next frame. A short read
@@ -48,7 +56,12 @@ pub struct Reader {
 
 impl Reader {
     pub fn new(source: Stdin) -> Reader {
-        Reader { source, buffer: [0u8; 4096], at: 0, filled: 0 }
+        Reader {
+            source,
+            buffer: [0u8; 4096],
+            at: 0,
+            filled: 0,
+        }
     }
 
     fn refill(&mut self) -> Result<bool, Fault> {
@@ -66,7 +79,9 @@ pub fn frame(input: &mut Reader, maximum: usize) -> Result<Option<String>, Fault
     let mut frame = Vec::new();
     loop {
         if input.at == input.filled && !input.refill()? {
-            if frame.is_empty() { return Ok(None); }
+            if frame.is_empty() {
+                return Ok(None);
+            }
             return Err(Fault::Eof);
         }
         let b = input.buffer[input.at];
@@ -74,8 +89,12 @@ pub fn frame(input: &mut Reader, maximum: usize) -> Result<Option<String>, Fault
         if b == b'\n' {
             return Ok(Some(String::from_utf8(frame).unwrap()));
         }
-        if b < 32 || b > 126 { return Err(Fault::Syntax); }
-        if frame.len() == maximum { return Err(Fault::Limit); }
+        if b < 32 || b > 126 {
+            return Err(Fault::Syntax);
+        }
+        if frame.len() == maximum {
+            return Err(Fault::Limit);
+        }
         frame.push(b);
     }
 }
@@ -92,29 +111,43 @@ pub fn words(line: &str) -> Result<Vec<&str>, Fault> {
 }
 
 pub fn number(text: &str) -> Result<usize, Fault> {
-    if text.is_empty() || text.len() > 9 { return Err(Fault::Number); }
+    if text.is_empty() || text.len() > 9 {
+        return Err(Fault::Number);
+    }
     if text.len() > 1 && text.as_bytes()[0] == b'0' {
         return Err(Fault::Number);
     }
     let mut value = 0usize;
     for &b in text.as_bytes() {
-        if b < b'0' || b > b'9' { return Err(Fault::Number); }
+        if b < b'0' || b > b'9' {
+            return Err(Fault::Number);
+        }
         value = 10 * value + (b - b'0') as usize;
     }
     Ok(value)
 }
 
 fn nibble(b: u8) -> Result<u8, Fault> {
-    if b >= b'0' && b <= b'9' { return Ok(b - b'0'); }
-    if b >= b'a' && b <= b'f' { return Ok(10 + (b - b'a')); }
+    if b >= b'0' && b <= b'9' {
+        return Ok(b - b'0');
+    }
+    if b >= b'a' && b <= b'f' {
+        return Ok(10 + (b - b'a'));
+    }
     Err(Fault::Hex)
 }
 
 pub fn decode(text: &str) -> Result<Vec<u8>, Fault> {
-    if text == "-" { return Ok(Vec::new()); }
+    if text == "-" {
+        return Ok(Vec::new());
+    }
     let digits = text.as_bytes();
-    if digits.len() > 2 * MAX_BYTES { return Err(Fault::Limit); }
-    if digits.is_empty() || digits.len() % 2 != 0 { return Err(Fault::Hex); }
+    if digits.len() > 2 * MAX_BYTES {
+        return Err(Fault::Limit);
+    }
+    if digits.is_empty() || digits.len() % 2 != 0 {
+        return Err(Fault::Hex);
+    }
     let mut data = Vec::with_capacity(digits.len() / 2);
     let mut index = 0usize;
     while index < digits.len() {
@@ -136,7 +169,9 @@ fn append_hex(buf: &mut Vec<u8>, data: &[u8]) {
 
 pub fn hex(left: &[u8], right: &[u8]) -> String {
     let size = left.len() + right.len();
-    if size == 0 { return String::from("-"); }
+    if size == 0 {
+        return String::from("-");
+    }
     let mut buf = Vec::with_capacity(2 * size);
     append_hex(&mut buf, left);
     append_hex(&mut buf, right);
@@ -178,10 +213,20 @@ pub struct Reply {
     pub verdict: Verdict,
 }
 
+pub fn answer_frame(input: &mut Reader) -> Result<String, Fault> {
+    frame(input, MAX_ANSWER)?.ok_or(Fault::Eof)
+}
+
 pub fn read_reply(input: &mut Reader) -> Result<Reply, Fault> {
-    let frame = line(input)?.ok_or(Fault::Eof)?;
-    let parts = words(&frame)?;
-    if parts.len() < 5 || parts[0] != "say" { return Err(Fault::Syntax); }
+    let frame = answer_frame(input)?;
+    parse_reply(&frame)
+}
+
+pub fn parse_reply(frame: &str) -> Result<Reply, Fault> {
+    let parts = words(frame)?;
+    if parts.len() < 5 || parts[0] != "say" {
+        return Err(Fault::Syntax);
+    }
     let key = Key {
         id: number(parts[1])?,
         round: number(parts[2])?,
@@ -202,9 +247,17 @@ pub fn read_reply(input: &mut Reader) -> Result<Reply, Fault> {
     Ok(Reply { key, verdict })
 }
 
-pub fn exchange(input: &mut Reader, out: &mut Stdout, key: Key, left: &[u8], right: &[u8]) -> Result<Verdict, Fault> {
+pub fn exchange(
+    input: &mut Reader,
+    out: &mut Stdout,
+    key: Key,
+    left: &[u8],
+    right: &[u8],
+) -> Result<Verdict, Fault> {
     out.write(format!("ask {} {}\n", key.text(), hex(left, right)).as_bytes());
     let reply = read_reply(input)?;
-    if reply.key != key { return Err(Fault::Identity); }
+    if reply.key != key {
+        return Err(Fault::Identity);
+    }
     Ok(reply.verdict)
 }

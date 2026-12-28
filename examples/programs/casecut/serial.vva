@@ -1,5 +1,5 @@
 use crate::cuts::{self, Pieces, Unit};
-use crate::rule;
+use crate::journal::Journal;
 use crate::search::{self, Case, Winner};
 use crate::wire::{self, Fault, Key, Verdict};
 
@@ -12,7 +12,9 @@ pub struct Request {
 }
 
 pub fn parse(fields: &[&str]) -> Result<Request, Fault> {
-    if fields.len() != 5 { return Err(Fault::Syntax); }
+    if fields.len() != 5 {
+        return Err(Fault::Syntax);
+    }
     let id = wire::number(fields[1])?;
     let builtin = match fields[2] {
         "local" => true,
@@ -25,59 +27,75 @@ pub fn parse(fields: &[&str]) -> Result<Request, Fault> {
         _ => return Err(Fault::Syntax),
     };
     let data = wire::decode(fields[4])?;
-    Ok(Request { id, data, builtin, unit, both: fields[3] == "both" })
+    Ok(Request {
+        id,
+        data,
+        builtin,
+        unit,
+        both: fields[3] == "both",
+    })
 }
 
-pub fn ask(input: &mut wire::Reader, out: &mut Stdout, builtin: bool, key: Key, pair: &Pieces<'_>) -> Result<Verdict, Fault> {
-    let reply = if builtin {
-        let hex = wire::hex(pair.left, pair.right);
-        out.write(format!("ask {} {hex}\n", key.text()).as_bytes());
-        rule::judge(pair.left, pair.right)
-    } else {
-        wire::exchange(input, out, key, pair.left, pair.right)?
+pub fn begin(log: &mut Journal, request: Request) -> Result<Option<Case>, Fault> {
+    let key = Key {
+        id: request.id,
+        round: 0,
+        trial: 0,
     };
-    out.write(format!("say {} {}\n", key.text(), reply.text()).as_bytes());
-    Ok(reply)
-}
-
-pub fn begin(input: &mut wire::Reader, out: &mut Stdout, request: Request) -> Result<Option<Case>, Fault> {
-    let key = Key { id: request.id, round: 0, trial: 0 };
-    let original = Pieces { left: &request.data, right: b"" };
-    let target = ask(input, out, request.builtin, key, &original)?;
+    let original = Pieces {
+        left: &request.data,
+        right: b"",
+    };
+    let target = log.ask(request.builtin, key, &original)?;
     match target {
-        Verdict::Fail(_) => Ok(Some(Case::new(request.id, request.data, request.unit, request.both, target))),
+        Verdict::Fail(_) => Ok(Some(Case::new(
+            request.id,
+            request.data,
+            request.unit,
+            request.both,
+            target,
+        ))),
         _ => {
-            out.write(format!("skip {} {}\n", request.id, target.text()).as_bytes());
+            log.record(format!("skip {} {}", request.id, target.text()))?;
             Ok(None)
         }
     }
 }
 
-fn first(input: &mut wire::Reader, out: &mut Stdout, builtin: bool, case: &Case, edges: &[usize]) -> Result<Option<Winner>, Fault> {
+fn first(
+    log: &mut Journal,
+    builtin: bool,
+    case: &Case,
+    edges: &[usize],
+) -> Result<Option<Winner>, Fault> {
     let mut trials = cuts::partition(&case.data, edges, case.parts);
     let mut trial = 0usize;
     while let Some((cut, pair)) = trials.next() {
         trial += 1;
-        let verdict = ask(input, out, builtin, case.key(trial), &pair)?;
+        let verdict = log.ask(builtin, case.key(trial), &pair)?;
         if search::wins(case.target, verdict) {
-            return Ok(Some(Winner { trial, cut, verdict }));
+            return Ok(Some(Winner {
+                trial,
+                cut,
+                verdict,
+            }));
         }
     }
     Ok(None)
 }
 
-pub fn run(input: &mut wire::Reader, out: &mut Stdout, fields: &[&str]) -> Result<(), Fault> {
+pub fn run(log: &mut Journal, fields: &[&str]) -> Result<(), Fault> {
     let request = parse(fields)?;
     let builtin = request.builtin;
-    if let Some(mut case) = begin(input, out, request)? {
+    if let Some(mut case) = begin(log, request)? {
         while !case.finished {
             let edges = cuts::boundaries(&case.data, case.unit);
             let count = edges.len() - 1;
             case.parts = count.min(case.parts);
-            let winner = first(input, out, builtin, &case, &edges)?;
-            case.advance(out, count, winner);
+            let winner = first(log, builtin, &case, &edges)?;
+            log.record(case.decide(count, winner))?;
         }
-        case.result(out);
+        log.record(case.summary())?;
     }
     Ok(())
 }

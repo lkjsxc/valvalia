@@ -39,7 +39,10 @@ pub struct Pieces<'a> {
 }
 
 pub fn split(data: &[u8], cut: Cut) -> Pieces<'_> {
-    Pieces { left: &data[..cut.lo], right: &data[cut.hi..] }
+    Pieces {
+        left: &data[..cut.lo],
+        right: &data[cut.hi..],
+    }
 }
 
 pub struct Cuts<'a> {
@@ -51,13 +54,20 @@ pub struct Cuts<'a> {
 
 // The product in the floor formula is at most MAX_BYTES squared.
 pub fn partition<'a>(data: &'a [u8], edges: &'a [usize], parts: usize) -> Cuts<'a> {
-    Cuts { data, edges, parts, index: 0 }
+    Cuts {
+        data,
+        edges,
+        parts,
+        index: 0,
+    }
 }
 
 impl<'a> Iterator for Cuts<'a> {
     type Item = (Cut, Pieces<'a>);
     fn next(&mut self) -> Option<(Cut, Pieces<'a>)> {
-        if self.index == self.parts { return None; }
+        if self.index == self.parts {
+            return None;
+        }
         let n = self.edges.len() - 1;
         let i = self.index;
         self.index += 1;
@@ -70,23 +80,33 @@ impl<'a> Iterator for Cuts<'a> {
 
 pub fn origins(size: usize) -> Vec<usize> {
     let mut offsets = Vec::with_capacity(size);
-    for i in 0..size { offsets.push(i); }
+    for i in 0..size {
+        offsets.push(i);
+    }
     offsets
 }
 
 pub fn positions(offsets: &[usize], omit: Cut) -> String {
     let mut text = String::new();
     for i in 0..offsets.len() {
-        if i >= omit.lo && i < omit.hi { continue; }
-        if !text.is_empty() { text.push(','); }
+        if i >= omit.lo && i < omit.hi {
+            continue;
+        }
+        if !text.is_empty() {
+            text.push(',');
+        }
         text.push_str(&offsets[i].to_string());
     }
-    if text.is_empty() { text.push('-'); }
+    if text.is_empty() {
+        text.push('-');
+    }
     text
 }
 
 pub fn preview(out: &mut Stdout, fields: &[&str]) -> Result<(), Fault> {
-    if fields.len() != 4 { return Err(Fault::Syntax); }
+    if fields.len() != 4 {
+        return Err(Fault::Syntax);
+    }
     let unit = match fields[1] {
         "line" => Unit::Line,
         "byte" => Unit::Byte,
@@ -95,7 +115,9 @@ pub fn preview(out: &mut Stdout, fields: &[&str]) -> Result<(), Fault> {
     let parts = wire::number(fields[2])?;
     let data = wire::decode(fields[3])?;
     let edges = boundaries(&data, unit);
-    if parts == 0 || parts >= edges.len() { return Err(Fault::Limit); }
+    if parts == 0 || parts >= edges.len() {
+        return Err(Fault::Limit);
+    }
     let original = origins(data.len());
     let mut trials = partition(&data, &edges, parts);
     while let Some((cut, pair)) = trials.next() {

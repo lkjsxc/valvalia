@@ -5,8 +5,8 @@ library beside it. The check requires Python 3 and rustc. It emits fresh
 valvalia IR in target/ and checks exact transcripts.
 
 ```sh
-python3 -B examples/programs/casecut/check.py interpreter --through 12
-python3 -B examples/programs/casecut/check.py native --through 12
+python3 -B examples/programs/casecut/check.py interpreter --through 13
+python3 -B examples/programs/casecut/check.py native --through 13
 "$VALVALIA_COMPILER" run examples/programs/casecut/main.vva --no-store \
   --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native \
   --grant input --grant out < examples/programs/casecut/fixtures/probe.txt
@@ -72,7 +72,7 @@ failure, even if an earlier request or decision was visible.
 
 ## Replay and independent verification
 
-Save the command and stdout of a batch, unique or limit run. Prefix its
+Save the command and stdout of run, duo, audit, batch, unique or limit. Prefix its
 command with `replay ` and feed the saved output immediately after it.
 For example, from the repository root use the same run command as above
 with stdin redirected from examples/programs/casecut/fixtures/replay.txt.
@@ -113,3 +113,53 @@ the closure callable through Fn so the paired-call authority check is
 reached. The positive twin observes Stdin at the owner. Rust checks the
 four shared forms directly. Suspended turns and the Threads capability
 are specific to valvalia.
+
+## Four logical workers
+
+Prefix a batch, unique or limit command with `workers forward` or
+`workers reverse`. For example, from the repository root run
+
+```sh
+printf 'workers forward batch 1 local both 41424243\n' |
+  "$VALVALIA_COMPILER" run examples/programs/casecut/main.vva --no-store \
+    --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native \
+    --grant input --grant out --grant threads=4
+```
+
+Threads is optional. The ordinary checks use the default width of one
+except for explicit parallel fixtures. The worker check uses 1, 2 and 4
+on both engines. Each grant caps scheduling. The interpreter may execute
+all work sequentially. The native test builds the same IR and samples
+the Linux Threads field of /proc/PID/status at 0.3 ms intervals during
+128 repetitions. The harness prints pairs of observed thread counts and
+sample frequencies. These samples include the owner and can miss short
+threads or count threads exiting after a join. They do not count
+simultaneous trial evaluations.
+
+The owner assigns the issued requests cyclically to positions 0–3 or
+3–0. A position owns a reusable list of request numbers and a private
+outbox. Each local phase shares one file across all four positions. Each
+pipe phase reads the complete set of answers at the owner, then the
+workers decode the frames. No capability reaches a parallel arm. The
+owner takes the four owned messages in position order after the join.
+It checks the generation, worker, request numbers and complete coverage,
+then checks each external case, round and trial separately. For example,
+a frame for case 9 in a batch for case 7 comes from the current read.
+Even a correctly dated worker message carrying that frame is rejected.
+
+The ordinary transcript is followed by four
+`worker INDEX JOINS ITEMS IDLE REUSES PEAK` lines and
+`joined JOINS ITEMS`. REUSES counts transitions from an empty assignment
+to a nonempty one. PEAK is the largest assignment to that position.
+Shutdown checks totals against the charged requests. Replay only the
+ordinary transcript, omitting this scheduling report and the workers
+prefix. A future scoped pool could own the reusable states, generation
+and message drain inside Team.request. External identities would still
+need checking at the reducer.
+
+Input frames for commands with two cases share the 8448-byte limit.
+Reply frames allow up to 41 bytes before LF. The owner may buffer
+at most one batch of replies per active case. The protocol bounds stored
+input and each batch, without promising a total run time or output size.
+Use a query limit for a costly driver. The harness uses deadlines and
+never treats a timeout or a broken stream as a negative verdict.
