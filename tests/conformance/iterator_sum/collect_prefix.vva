@@ -1,0 +1,40 @@
+// expect: value 0
+// witness: {}
+use std::iter::FromIterator;
+
+struct First(usize);
+impl FromIterator<usize> for First {
+    fn from_iter<I: IntoIterator<Item = usize>>(input: I) -> Self {
+        let mut items = input.into_iter();
+        let (low, high) = items.size_hint();
+        assert_eq!(low, 0);
+        assert_eq!(high, Some(2));
+        First(items.next().unwrap())
+    }
+}
+struct SkipAll;
+impl FromIterator<()> for SkipAll {
+    fn from_iter<I: IntoIterator<Item = ()>>(_input: I) -> Self { SkipAll }
+}
+
+pub fn probe() -> usize {
+    let mut rows = [Ok(5usize), Err(7u8)].into_iter();
+    let head: Result<First, u8> = rows.by_ref().collect();
+    if head.unwrap().0 != 5 || rows.next() != Some(Err(7)) { return 1; }
+    let mut options = [Some(9usize), None].into_iter();
+    let seen: Option<First> = options.by_ref().collect();
+    if seen.unwrap().0 != 9 || options.next() != Some(None) { return 2; }
+
+    let mut empty = [None::<()>, Some(())].into_iter();
+    let skipped: Option<SkipAll> = empty.by_ref().collect();
+    if skipped.is_none() || empty.len() != 2 { return 3; }
+    let mut failed = [Err::<(), u8>(8), Ok(())].into_iter();
+    let untouched: Result<SkipAll, u8> = failed.by_ref().collect();
+    if untouched.is_err() || failed.len() != 2 { return 4; }
+
+    // The inner collector reaches Err before the outer one reaches None.
+    let mut nested = [Some(Ok(1usize)), Some(Err(7u8)), None].into_iter();
+    let result: Option<Result<Vec<usize>, u8>> = nested.by_ref().collect();
+    if result != Some(Err(7)) || nested.next() != Some(None) { return 5; }
+    0
+}
