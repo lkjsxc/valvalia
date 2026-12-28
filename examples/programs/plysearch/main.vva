@@ -1,3 +1,4 @@
+mod table;
 mod frames;
 mod prune;
 mod score;
@@ -38,7 +39,7 @@ fn depth(s: &str) -> Result<usize, Error> {
     }
 }
 
-fn command(board: &mut Board, stats: &mut frames::Frame, line: &str) -> Result<String, Error> {
+fn command(board: &mut Board, stats: &mut frames::Frame, table: &mut table::Table, line: &str) -> Result<String, Error> {
     let (op, arg) = line.split_once(' ').unwrap_or((line, ""));
     match op {
         "position" => {
@@ -68,9 +69,22 @@ fn command(board: &mut Board, stats: &mut frames::Frame, line: &str) -> Result<S
             Ok(score::write(&line, d))
         }
         "stats" if arg.is_empty() => Ok(frames::write(stats)),
+        "table" => {
+            let size = match arg.parse::<usize>() {
+                Ok(n) if n <= 4096 => n,
+                _ => return Err(Error { at: 0, reason: "capacity" }),
+            };
+            *table = table::new(size);
+            Ok(format!("table {}", table.capacity()))
+        }
+        "cached" => {
+            let d = depth(arg)?;
+            let line = prune::search(board, d, &material::Material {}, stats, table);
+            Ok(score::write(&line, d))
+        }
         "prune" => {
             let d = depth(arg)?;
-            let line = prune::search(board, d, &material::Material {}, stats);
+            let line = prune::search(board, d, &material::Material {}, stats, &mut table::new(0));
             Ok(score::write(&line, d))
         }
         "count" => Ok(divide::print(&divide::divide(board, depth(arg)?))),
@@ -85,9 +99,10 @@ const INITIAL: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
 fn script(text: &str) -> String {
     let mut board = fen::parse(INITIAL).ok().unwrap();
     let mut stats = frames::fresh();
+    let mut table = table::new(128);
     let mut out = String::new();
     for line in text.lines() {
-        match command(&mut board, &mut stats, line) {
+        match command(&mut board, &mut stats, &mut table, line) {
             Ok(s) => out.push_str(&s),
             Err(e) => out.push_str(&format!("error {} {}", e.at, e.reason)),
         }

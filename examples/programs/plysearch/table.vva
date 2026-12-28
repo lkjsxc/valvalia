@@ -1,0 +1,111 @@
+// A direct-mapped replacement table. Hashing chooses a slot. Only
+// equality of the complete key can authorize reuse of a line.
+use crate::board::*;
+use crate::score::Line;
+use crate::frames::Frame;
+
+struct Key {
+    cells: [i32; 120],
+    side: i32,
+    rights: u8,
+    target: usize,
+    depth: usize,
+}
+
+struct Entry {
+    key: Key,
+    exact: Line,
+}
+
+pub struct Table {
+    slots: Vec<Option<Entry>>,
+}
+
+pub fn new(capacity: usize) -> Table {
+    let mut slots = Vec::new();
+    for _ in 0..capacity {
+        slots.push(None);
+    }
+    Table { slots }
+}
+
+fn hash(b: &Board, depth: usize) -> usize {
+    // No counter-based draws. A position with different counters has
+    // exactly the same continuation tree at this remaining depth.
+    let mut h = depth * 2 + (b.side == BLACK) as usize;
+    h = (h * 16 + b.rights as usize) * 128 + b.target;
+    for at in 21..99 {
+        let p = b.cells[at];
+        if p != WALL && p != 0 {
+            let tag = at * 16 + (p + 6) as usize;
+            h = h.wrapping_mul(65599) ^ tag;
+        }
+    }
+    h ^ (h >> 16)
+}
+
+impl Key {
+    fn matches(&self, b: &Board, depth: usize) -> bool {
+        self.depth == depth
+            && self.side == b.side
+            && self.rights == b.rights
+            && self.target == b.target
+            && self.cells == b.cells
+    }
+}
+
+fn copy_line(line: &Line) -> Line {
+    let mut moves = Vec::new();
+    for m in &line.moves {
+        moves.push(*m);
+    }
+    Line { score: line.score, moves }
+}
+
+impl Table {
+    pub fn capacity(&self) -> usize {
+        self.slots.len()
+    }
+
+    pub fn index(&self, b: &Board, depth: usize) -> usize {
+        if self.slots.len() < 2 {
+            0
+        } else {
+            hash(b, depth) % self.slots.len()
+        }
+    }
+
+    pub fn lookup(
+        &self,
+        slot: usize,
+        b: &Board,
+        depth: usize,
+        frame: &mut Frame,
+    ) -> Option<Line> {
+        if self.slots.is_empty() {
+            return None;
+        }
+        if let Some(entry) = &self.slots[slot] {
+            if entry.key.matches(b, depth) {
+                frame.hits += 1;
+                return Some(copy_line(&entry.exact));
+            }
+            frame.collisions += 1;
+        }
+        None
+    }
+
+    pub fn store(&mut self, slot: usize, b: &Board, depth: usize, line: &Line) {
+        if !self.slots.is_empty() {
+            let key = Key {
+                cells: b.cells,
+                side: b.side,
+                rights: b.rights,
+                target: b.target,
+                depth,
+            };
+            let exact = copy_line(line);
+            self.slots[slot] = Some(Entry { key, exact });
+        }
+    }
+}

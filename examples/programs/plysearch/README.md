@@ -63,3 +63,11 @@ node visits (including the root), cutoffs, table hits and collisions for
 the last search separately. The opposite-corner kings fixture has 13
 visits at depth two by exhaustive search and 9 with two cutoffs. Every
 move ties. Both searches must return a1a2 h8g7 and restore the board.
+
+`cached N` uses a persistent direct-mapped table. `table S` replaces it
+with S empty slots (default 128, maximum 4096, zero disables storage).
+The slot hash is only an index. A hit requires all pieces, side, rights,
+en passant target and remaining depth to match. The move counters do not
+affect these draw rules. A stored line is copied on use. Only scores
+strictly inside the original search window are stored. A score on or
+beyond either edge might be a bound.

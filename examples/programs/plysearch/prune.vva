@@ -3,6 +3,7 @@ use crate::frames::{self, Frame};
 use crate::legal;
 use crate::play::{make, undo};
 use crate::score::*;
+use crate::table::Table;
 
 // Fail soft. A score outside the original window can be only a
 // bound. The first child of a full-window search is always exact.
@@ -11,12 +12,35 @@ fn visit<E: Evaluate<Board, Score = i32>>(
     b: &mut Board,
     eval: &E,
     frames: &mut [Frame],
+    table: &mut Table,
+    alpha: i32,
+    beta: i32,
+) -> Line {
+    frames[0].nodes += 1;
+    let depth = frames.len() - 1;
+    let slot = table.index(b, depth);
+    if let Some(exact) = table.lookup(slot, b, depth, &mut frames[0]) {
+        return exact;
+    }
+    let line = expand(b, eval, frames, table, alpha, beta);
+    // Strictly internal scores are exact. Neither kind of bound,
+    // including equality at either edge, may replace a full answer.
+    if line.score > alpha && line.score < beta {
+        table.store(slot, b, depth, &line);
+    }
+    line
+}
+
+fn expand<E: Evaluate<Board, Score = i32>>(
+    b: &mut Board,
+    eval: &E,
+    frames: &mut [Frame],
+    table: &mut Table,
     mut alpha: i32,
     beta: i32,
 ) -> Line {
     let (here, tail) = frames.split_at_mut(1);
     let parent = &mut here[0];
-    parent.nodes += 1;
     if tail.is_empty() {
         if !legal::has_move(b) {
             return terminal(b);
@@ -30,7 +54,7 @@ fn visit<E: Evaluate<Board, Score = i32>>(
     let mut best = leaf(-INF);
     for first in moves {
         let token = make(b, first);
-        let child = visit(b, eval, tail, -beta, -alpha);
+        let child = visit(b, eval, tail, table, -beta, -alpha);
         if -child.score >= beta {
             undo(b, token);
             parent.cutoffs += 1;
@@ -52,9 +76,10 @@ pub fn search<E: Evaluate<Board, Score = i32>>(
     depth: usize,
     eval: &E,
     stats: &mut Frame,
+    table: &mut Table,
 ) -> Line {
     let mut levels = frames::stack(depth);
-    let line = visit(b, eval, &mut levels, -INF, INF);
+    let line = visit(b, eval, &mut levels, table, -INF, INF);
     *stats = frames::sum(&levels);
     line
 }

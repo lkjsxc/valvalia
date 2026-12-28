@@ -120,6 +120,27 @@ def fixtures(stage):
                 if ties:
                     data += "stats\n"
                     expected += "nodes 9 cutoffs 2 hits 0 collisions 0\n"
+    if stage >= 8:
+        data += "table 4097\ntable 1\n"
+        expected += "error 0 capacity\ntable 1\n"
+        key = None
+        for fen in (root / "collisions").read_text().splitlines():
+            b = Position.parse(fen)
+            data += f"position {fen}\ncached 0\nstats\n"
+            new = fen.split()[:4]
+            hit = int(key == new)
+            collision = int(key is not None and not hit)
+            expected += f"{fen}\n{report(b, 0)}\nnodes 1 cutoffs 0 hits {hit} collisions {collision}\n"
+            key = new
+        for size in (0, 1, 64):
+            data += f"table {size}\n"
+            expected += f"table {size}\n"
+            for d in [1, 1, 2, 2, 1]:
+                data += f"cached {d}\ntrace\n"
+                expected += f"{report(b, d)}\n{fen}\n"
+                if size and d in (1, 2):
+                    data += f"cached {d}\nstats\n"
+                    expected += report(b, d) + "\nnodes 1 cutoffs 0 hits 1 collisions 0\n"
     return data, expected
 
 
@@ -145,7 +166,7 @@ def check(args, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", type=int, choices=range(1, 8), default=7)
+    parser.add_argument("--through", type=int, choices=range(1, 9), default=8)
     args = parser.parse_args()
     target = ROOT / "target"
     target.mkdir(exist_ok=True)
