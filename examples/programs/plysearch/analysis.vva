@@ -1,4 +1,7 @@
-use crate::batch::{self, Batch, Request};
+use crate::pending::{self, Pending};
+use crate::command::{Error, error};
+use crate::history::{self, History};
+use crate::batch::{Batch, Request};
 use crate::board::Board;
 use crate::frames::{self, Frame};
 use crate::publish::{self, Cursor};
@@ -9,8 +12,9 @@ pub struct Session {
     pub cursor: Cursor,
     pub team: Team,
     pub stats: Frame,
+    pub history: History,
     pub table: Table,
-    pub held: Vec<Batch>,
+    pub held: Pending,
 }
 
 pub fn session() -> Session {
@@ -18,42 +22,49 @@ pub fn session() -> Session {
         cursor: publish::initial(),
         team: rounds::team(128),
         stats: frames::fresh(),
+        history: history::new(),
         table: table::new(128),
-        held: Vec::new(),
+        held: pending::new(),
     }
 }
 
 fn compute(s: &mut Session, b: &mut Board, depth: usize) -> Batch {
     let request = Request { id: s.cursor.id, depth };
     let result = rounds::round(&mut s.team, b, request);
-    s.stats = batch::totals(&result);
+    s.stats = s.history.record(&result);
     result
 }
 
-pub fn deepen(s: &mut Session, b: &mut Board, limit: usize) -> String {
-    publish::restart(&mut s.cursor);
-    let mut text = String::new();
-    for depth in 1..limit + 1 {
-        let batch = compute(s, b, depth);
-        if depth > 1 {
-            text.push('\n');
-        }
-        text.push_str(&publish::submit(&mut s.cursor, &batch, false));
-    }
-    text
+pub fn start(s: &mut Session) -> Result<(), Error> {
+    publish::restart(&mut s.cursor)?;
+    s.history = history::new();
+    Ok(())
+}
+
+// The owner writes this result before starting the next round.
+pub fn advance(s: &mut Session, b: &mut Board, depth: usize) -> String {
+    let batch = compute(s, b, depth);
+    publish::submit(&mut s.cursor, &batch, false)
 }
 
 // Retain joined replies, including after delivery. The script can
 // redeliver a handle to exercise idempotence without forging a payload.
-pub fn hold(s: &mut Session, b: &mut Board, depth: usize) -> String {
+pub fn hold(s: &mut Session, b: &mut Board, depth: usize) -> Result<String, Error> {
+    if s.cursor.cancelled {
+        return Err(error("cancelled"));
+    }
+    if !s.held.available() {
+        return Err(error("handles-exhausted"));
+    }
+    s.history = history::new();
     let batch = compute(s, b, depth);
-    let index = s.held.len();
-    s.held.push(batch);
-    format!("held {} {} {}", index, s.cursor.id, depth)
+    let index = s.held.retain(batch);
+    Ok(format!("held {} {} {}", index, s.cursor.id, depth))
 }
 
-pub fn deliver(s: &mut Session, index: usize) -> String {
-    publish::submit(&mut s.cursor, &s.held[index], true)
+pub fn deliver(s: &mut Session, index: usize) -> Result<String, Error> {
+    let batch = s.held.get(index)?;
+    Ok(publish::submit(&mut s.cursor, batch, true))
 }
 
 pub fn cancel(s: &mut Session) -> String {

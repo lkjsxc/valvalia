@@ -1,3 +1,4 @@
+mod history;
 mod publish;
 mod analysis;
 mod batch;
@@ -19,135 +20,80 @@ mod board;
 mod fen;
 mod notation;
 
-use board::*;
-use notation::{Fault, parse_move};
+mod owner;
+mod command;
+mod pending;
 
-struct Error {
-    at: usize,
-    reason: &'static str,
+use owner::{Owner, Output};
+
+fn write(out: &mut Stdout, mut text: String) {
+    text.push('\n');
+    out.write(text.as_bytes());
 }
 
-impl From<Fault> for Error {
-    fn from(f: Fault) -> Self {
-        Error { at: f.at, reason: f.field }
-    }
-}
-
-// Even a syntactically valid position with 64 pieces has fewer
-// than 64 * 32 moves. That bound to the fifth power fits in u64.
-fn depth(s: &str) -> Result<usize, Error> {
-    let bytes = s.as_bytes();
-    if bytes.len() == 1 && bytes[0] >= b'0' && bytes[0] <= b'5' {
-        Ok((bytes[0] - b'0') as usize)
-    } else {
-        Err(Error { at: 0, reason: "depth" })
-    }
-}
-
-fn command(board: &mut Board, s: &mut analysis::Session, line: &str) -> Result<String, Error> {
-    let (op, arg) = line.split_once(' ').unwrap_or((line, ""));
-    match op {
-        "position" => {
-            *board = fen::parse(arg)?;
-            publish::restart(&mut s.cursor);
-            Ok(fen::write(board))
+fn process(owner: &mut Owner, bytes: &[u8], out: &mut Stdout) {
+    let line = match std::str::from_utf8(bytes) {
+        Ok(s) => s,
+        Err(e) => {
+            write(out, format!("error {} utf8", e.valid_up_to()));
+            return;
         }
-        "move" => Ok(coordinate(parse_move(arg)?)),
-        "trace" => {
-            let mut moves = Vec::new();
-            for word in arg.split_whitespace() {
-                if moves.len() >= 64 {
-                    return Err(Error { at: 0, reason: "length" });
+    };
+    let command = match command::parse(line) {
+        Ok(c) => c,
+        Err(e) => {
+            write(out, format!("error {} {}", e.at, e.reason));
+            return;
+        }
+    };
+    match owner::execute(owner, command) {
+        Ok(Output::Text(text)) => write(out, text),
+        Ok(Output::Rounds(limit)) => {
+            for depth in 1..limit + 1 {
+                let text = analysis::advance(&mut owner.session, &mut owner.board, depth);
+                write(out, text);
+            }
+        }
+        Err(e) => write(out, format!("error {} {}", e.at, e.reason)),
+    }
+}
+
+// One incomplete line can span several short reads. A caller can
+// submit joined work without closing stdin or waiting for another line.
+fn stream(input: &mut Stdin, out: &mut Stdout) {
+    let mut owner = owner::open();
+    let mut pending = Vec::new();
+    let mut block = [0u8; 4096];
+    loop {
+        let n = match input.read(&mut block) {
+            Ok(count) => count,
+            Err(_) => {
+                write(out, String::from("error 0 input"));
+                return;
+            }
+        };
+        if n == 0 {
+            if !pending.is_empty() {
+                process(&mut owner, &pending, out);
+            }
+            return;
+        }
+        let mut start = 0;
+        for i in 0..n {
+            if block[i] == b'\n' {
+                pending.extend_from_slice(&block[start..i]);
+                if pending.last() == Some(&b'\r') {
+                    pending.pop();
                 }
-                moves.push(parse_move(word)?);
-            }
-            Ok(trace::trace(board, &moves))
-        }
-        "attacks" if arg == "w" => Ok(geometry::attacks(board, WHITE)),
-        "attacks" if arg == "b" => Ok(geometry::attacks(board, BLACK)),
-        "material" if arg.is_empty() => Ok(material::explain(board, &material::Material {})),
-        "reference" => {
-            let d = depth(arg)?;
-            let mut nodes = 0u64;
-            let line = reference::search(board, d, &material::Material {}, &mut nodes);
-            s.stats = frames::fresh();
-            s.stats.nodes = nodes;
-            Ok(score::write(&line, d))
-        }
-        "stats" if arg.is_empty() => Ok(frames::write(&s.stats)),
-        "schedule" if arg == "normal" || arg == "reverse" => {
-            s.team.reverse = arg == "reverse";
-            Ok(format!("schedule {}", arg))
-        }
-        "hold" => {
-            let d = depth(arg)?;
-            if d == 0 {
-                return Err(Error { at: 0, reason: "depth" });
-            }
-            if s.cursor.cancelled {
-                return Err(Error { at: 0, reason: "cancelled" });
-            }
-            Ok(analysis::hold(s, board, d))
-        }
-        "submit" => {
-            match arg.parse::<usize>() {
-                Ok(i) if i < s.held.len() => Ok(analysis::deliver(s, i)),
-                _ => Err(Error { at: 0, reason: "handle" }),
+                process(&mut owner, &pending, out);
+                pending.clear();
+                start = i + 1;
             }
         }
-        "cancel" if arg.is_empty() => Ok(analysis::cancel(s)),
-        "go" => {
-            let d = depth(arg)?;
-            if d == 0 {
-                return Err(Error { at: 0, reason: "depth" });
-            }
-            Ok(analysis::deepen(s, board, d))
-        }
-        "table" => {
-            let size = match arg.parse::<usize>() {
-                Ok(n) if n <= 4096 => n,
-                _ => return Err(Error { at: 0, reason: "capacity" }),
-            };
-            s.table = table::new(size);
-            Ok(format!("table {}", s.table.capacity()))
-        }
-        "cached" => {
-            let d = depth(arg)?;
-            let line = prune::search(board, d, &material::Material {}, &mut s.stats, &mut s.table);
-            Ok(score::write(&line, d))
-        }
-        "prune" => {
-            let d = depth(arg)?;
-            let line = prune::search(board, d, &material::Material {}, &mut s.stats, &mut table::new(0));
-            Ok(score::write(&line, d))
-        }
-        "count" => Ok(divide::print(&divide::divide(board, depth(arg)?))),
-        "legal" if arg.is_empty() => Ok(generate::list(legal::moves(board))),
-        "candidates" if arg.is_empty() => Ok(generate::list(generate::candidates(board))),
-        _ => Err(Error { at: 0, reason: "command" }),
+        pending.extend_from_slice(&block[start..n]);
     }
 }
 
-const INITIAL: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
-
-fn script(text: &str) -> String {
-    let mut board = fen::parse(INITIAL).ok().unwrap();
-    let mut session = analysis::session();
-    let mut out = String::new();
-    for line in text.lines() {
-        match command(&mut board, &mut session, line) {
-            Ok(s) => out.push_str(&s),
-            Err(e) => out.push_str(&format!("error {} {}", e.at, e.reason)),
-        }
-        out.push('\n');
-    }
-    out
-}
-
-pub fn main(mut input: Stdin, mut out: Stdout) {
-    let bytes = input.read_to_end().unwrap();
-    match std::str::from_utf8(&bytes) {
-        Ok(s) => out.write(script(s).as_bytes()),
-        Err(_) => out.write(b"error 0 utf8\n"),
-    }
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    stream(&mut input, &mut out);
 }

@@ -1,0 +1,42 @@
+// Handles remain stable across removals. Releasing a batch drops its
+// owned lines without touching any private transposition table.
+use std::collections::BTreeMap;
+use crate::batch::Batch;
+use crate::command::{Error, error};
+
+pub struct Pending {
+    next: usize,
+    batches: BTreeMap<usize, Batch>,
+}
+
+pub fn new() -> Pending {
+    Pending { next: 0, batches: BTreeMap::new() }
+}
+
+impl Pending {
+    pub fn available(&self) -> bool {
+        self.next != usize::MAX
+    }
+
+    pub fn retain(&mut self, batch: Batch) -> usize {
+        let id = self.next;
+        self.next += 1;
+        self.batches.insert(id, batch);
+        id
+    }
+
+    pub fn get(&self, id: usize) -> Result<&Batch, Error> {
+        match self.batches.get(&id) {
+            Some(batch) => Ok(batch),
+            None => Err(error("handle")),
+        }
+    }
+
+    pub fn release(&mut self, id: usize) -> Result<String, Error> {
+        if self.batches.remove(&id).is_some() {
+            Ok(format!("released {}", id))
+        } else {
+            Err(error("handle"))
+        }
+    }
+}

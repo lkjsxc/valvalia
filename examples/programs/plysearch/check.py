@@ -1,14 +1,16 @@
 """Cumulative script comparisons. All temporary sources stay under target."""
 import argparse
-from oracle import Position, divide, name, report, replay, material, VALUES, delivery_log
 import difflib
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
-import speed
+
 import ownership
+import speed
+import threads
+from oracle import Position, VALUES, delivery_log, divide, material, name, replay, report
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -28,12 +30,33 @@ def witness(work):
     for path in HERE.glob("*.vva"):
         src = path.read_text()
         src = src.replace("linear struct", "struct")
+        if path.stem == "rounds":
+            start = src.index("    std::slice::par_for_each(")
+            end = src.index("\n}", start)
+            src = src[:start] + """
+    std::thread::scope(|scope| {
+        for (index, state) in workers.iter_mut().enumerate() {
+            scope.spawn(move || {
+                let lane = if reverse { 1 - index } else { index };
+                worker::compute(state, root, plan, lane);
+            });
+        }
+    });""" + src[end:]
         if path.stem == "main":
             src = src.split("pub fn main(")[0] + """
-fn main() {
-    let text = std::io::read_to_string(std::io::stdin()).unwrap();
-    print!("{}", script(&text));
+struct Stdin;
+struct Stdout;
+impl Stdin {
+    fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+        std::io::Read::read(&mut std::io::stdin(), bytes)
+    }
 }
+impl Stdout {
+    fn write(&mut self, bytes: &[u8]) {
+        std::io::Write::write_all(&mut std::io::stdout(), bytes).unwrap();
+    }
+}
+fn main() { stream(&mut Stdin, &mut Stdout); }
 """
         (work / path.with_suffix(".rs").name).write_text(src)
     exe = work / "rust"
@@ -140,7 +163,7 @@ def fixtures(stage):
             for d in [1, 1, 2, 2, 1]:
                 data += f"cached {d}\ntrace\n"
                 expected += f"{report(b, d)}\n{fen}\n"
-                if size and d in (1, 2):
+                if size:
                     data += f"cached {d}\nstats\n"
                     expected += report(b, d) + "\nnodes 1 cutoffs 0 hits 1 collisions 0\n"
     if stage >= 9:
@@ -170,6 +193,9 @@ def fixtures(stage):
             if label != "opening":
                 data += commands
                 expected += answers
+    if stage >= 13:
+        data += ("z" * 4100) + "\r\ntrace a1a2 b3f0"
+        expected += "error 0 command\nerror 8 rank\n"
     return data, expected
 
 
@@ -180,7 +206,6 @@ def verify(label, expected, got):
             current = Position.parse(row)
         if row.startswith("depth "):
             replay(current, row)
-
 
 
 def emit(source, dest):
@@ -216,13 +241,25 @@ def mutant(work, engine, script, expected):
 
 
 def check(args, work):
-    data, expected = fixtures(args.through)
     rust = witness(work)
     ir = emit(HERE / "main.vva", work / "main.vvair")
     cmd = runner(ir, args.engine)
     total = 0
     if args.speed_only:
         return speed.measure(run, verify, cmd, rust, args.engine)
+    if args.through >= 13:
+        total += threads.check(run, verify, work, V, ir, args.engine, cmd, rust)
+        text = (HERE / "fixtures/retention.in").read_text()
+        b = Position.parse(text.splitlines()[0].split(" ", 1)[1])
+        output = (b.fen() + "\nheld 0 2 1\nreleased 0\nerror 0 handle\nerror 0 handle\n"
+                  "held 1 2 1\npublish 2 1\n" + report(b, 1) + "\nheld 2 2 2\nreleased 1\n"
+                  "publish 2 2\n" + report(b, 2) + "\nerror 7 file\nerror 1 handle\n"
+                  "error 1 capacity\nerror 0 depth\nerror 0 depth\nerror 0 command\n")
+        verify("rust", output, run([rust], text))
+        verify(args.engine, output, run(cmd, text))
+        total += len(output.splitlines())
+        if args.threads_only:
+            return total
     if args.through >= 12:
         ownership.check(work, V, args.engine, RUST, run)
     if args.through >= 10:
@@ -237,6 +274,7 @@ def check(args, work):
             if case == "replacement":
                 print("correct", *log.splitlines()[4:], sep="\n")
                 mutant(work, args.engine, script, log)
+    data, expected = fixtures(args.through)
     verify("rust", expected, run([rust], data))
     verify(args.engine, expected, run(cmd, data))
     return total + len(expected.splitlines())
@@ -245,9 +283,15 @@ def check(args, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", type=int, choices=range(1, 13), default=12)
-    parser.add_argument("--speed-only", action="store_true")
+    parser.add_argument("--through", type=int, choices=range(1, 14), default=13)
+    focus = parser.add_mutually_exclusive_group()
+    focus.add_argument("--speed-only", action="store_true")
+    focus.add_argument("--threads-only", action="store_true")
     args = parser.parse_args()
+    if not __debug__:
+        parser.error("enable Python assertions")
+    if args.threads_only and args.through != 13:
+        parser.error("--threads-only needs stage 13")
     target = ROOT / "target"
     target.mkdir(exist_ok=True)
     try:
@@ -257,4 +301,6 @@ if __name__ == "__main__":
         print(f"failed {args.engine} through {args.through}, 0 complete runs, {e}")
         raise
     scope = "three speed cases" if args.speed_only else f"stages 1..{args.through}"
+    if args.threads_only:
+        scope = "thread schedules"
     print(f"complete {args.engine} + Rust, {scope}, {count} output rows")

@@ -1,5 +1,6 @@
 // Statistics are per ply so a recursive call can borrow exactly
 // the suffix beyond its caller's frame.
+#[derive(Clone, Copy)]
 pub struct Frame {
     pub nodes: u64,
     pub cutoffs: u64,

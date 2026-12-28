@@ -2,20 +2,37 @@ use crate::batch::{Batch, Request};
 use crate::board::Board;
 use crate::legal;
 use crate::score;
-use crate::worker::{self, Worker};
+use crate::worker::{self, Plan, Worker};
 
 pub struct Team {
-    left: Worker,
-    right: Worker,
+    workers: Vec<Worker>,
     pub reverse: bool,
+    pub parallel: bool,
 }
 
 pub fn team(slots: usize) -> Team {
-    Team {
-        left: worker::new(slots),
-        right: worker::new(slots),
-        reverse: false,
-    }
+    let mut workers = Vec::new();
+    workers.push(worker::new(slots));
+    workers.push(worker::new(slots));
+    Team { workers, reverse: false, parallel: true }
+}
+
+fn dispatch(workers: &mut [Worker], root: &Board, plan: &Plan, reverse: bool) {
+    std::slice::par_for_each(workers, |index, state| {
+        let lane = if reverse { 1 - index } else { index };
+        worker::compute(state, root, plan, lane);
+    });
+}
+
+fn serial(workers: &mut [Worker], root: &Board, plan: &Plan, reverse: bool) {
+    let (left, right) = workers.split_at_mut(1);
+    let (even, odd) = if reverse {
+        (&mut right[0], &mut left[0])
+    } else {
+        (&mut left[0], &mut right[0])
+    };
+    worker::compute(even, root, plan, 0);
+    worker::compute(odd, root, plan, 1);
 }
 
 pub fn round(team: &mut Team, root: &mut Board, request: Request) -> Batch {
@@ -25,15 +42,16 @@ pub fn round(team: &mut Team, root: &mut Board, request: Request) -> Batch {
     } else {
         None
     };
-    let (even, odd) = if team.reverse {
-        (&mut team.right, &mut team.left)
+    if team.parallel {
+        dispatch(&mut team.workers, root, &plan, team.reverse);
     } else {
-        (&mut team.left, &mut team.right)
-    };
-    worker::compute(even, root, &plan, 0);
-    worker::compute(odd, root, &plan, 1);
+        serial(&mut team.workers, root, &plan, team.reverse);
+    }
+    // All exclusive loans have ended at the join. Move the replies
+    // out in stable worker order and keep the tables in the team.
     let mut replies = Vec::new();
-    replies.push(worker::take(&mut team.left));
-    replies.push(worker::take(&mut team.right));
+    for w in &mut team.workers {
+        replies.push(worker::take(w));
+    }
     Batch { request, roots: plan.roots, replies, terminal }
 }

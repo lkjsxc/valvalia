@@ -1,0 +1,16 @@
+position 7k/8/6K1/8/8/8/8/8 b - - 0 1
+hold 1
+release 0
+submit 0
+release 0
+hold 1
+submit 1
+hold 2
+release 1
+submit 2
+trace h8g8 g6i7
+submit 1x
+table 1x
+hold 0
+go 0
+nonsense

@@ -221,6 +221,14 @@ def delivery_log(script):
             next_depth, cancelled = 1, False
             b = Position.parse(arg)
             yield b.fen()
+        elif op == "go":
+            current += 1
+            next_depth, cancelled = int(arg) + 1, False
+            for d in range(1, next_depth):
+                yield report(b, d)
+        elif op == "workers":
+            if current == 1:
+                yield "no rounds"
         elif op == "cancel":
             cancelled = True
             yield f"cancel {current}"

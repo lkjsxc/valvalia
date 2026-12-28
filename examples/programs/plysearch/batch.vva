@@ -1,7 +1,7 @@
 // Proposals own their lines. A complete batch covers each sorted
 // root move once and can outlive both the plan and the position.
 use crate::board::Move;
-use crate::frames::{self, Frame};
+use crate::frames::Frame;
 use crate::score::Line;
 
 #[derive(Clone, Copy)]
@@ -84,13 +84,4 @@ pub fn winner<'a>(batch: &'a Batch) -> &'a Line {
         (-c.line.score, c.index)
     }).unwrap();
     &best.line
-}
-
-pub fn totals(batch: &Batch) -> Frame {
-    let mut stats = frames::fresh();
-    stats.nodes = 1;
-    for reply in &batch.replies {
-        frames::add(&mut stats, &reply.stats);
-    }
-    stats
 }

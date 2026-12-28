@@ -1,6 +1,7 @@
 // All I/O stays with the owner. Each position replacement and each
 // new iterative search invalidates the old publication cursor, even if
 // exactly the same pieces will be searched again.
+use crate::command::{error, Error};
 use crate::batch::{self, Batch, Request};
 use crate::score::{self, Line};
 
@@ -14,12 +15,14 @@ pub fn initial() -> Cursor {
     Cursor { id: 1, next: 1, cancelled: false }
 }
 
-pub fn restart(cursor: &mut Cursor) {
-    // At most one new identity per nonempty input line, in one
-    // addressable script. No identity is reused within that script.
+pub fn restart(cursor: &mut Cursor) -> Result<(), Error> {
+    if cursor.id == u64::MAX {
+        return Err(error("ids-exhausted"));
+    }
     cursor.id += 1;
     cursor.next = 1;
     cursor.cancelled = false;
+    Ok(())
 }
 
 fn rejection(cursor: &Cursor, batch: &Batch) -> Option<&'static str> {
