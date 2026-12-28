@@ -1,0 +1,116 @@
+use crate::types::{Ty, Arena, arrow, base, con};
+use crate::syntax::{Node, Kind, Error, error};
+use crate::resolve::Links;
+use crate::render::show;
+
+pub struct Checker {
+    pub arena: Arena,
+    pub bindings: Vec<Option<Ty>>,
+    pub links: Links,
+    pub depth: usize,
+}
+
+impl Checker {
+    pub fn new(links: Links, size: usize) -> Checker {
+        Checker { arena: Arena::new(), bindings: vec![None; size], links, depth: 0 }
+    }
+
+    pub fn fresh(&mut self) -> Ty {
+        self.arena.fresh(self.depth, "")
+    }
+
+    fn variable(&mut self, n: &Node, id: usize) -> Result<Ty, Error> {
+        let target = self.links.target[id];
+        match &self.bindings[target] {
+            Some(ty) => Ok(ty.clone()),
+            None => Err(error(n.at, "expected value")),
+        }
+    }
+
+    fn call(&mut self, nodes: &[Node], n: &Node) -> Result<Ty, Error> {
+        let f = self.infer(nodes, n.kids[0])?;
+        let x = self.infer(nodes, n.kids[1])?;
+        let result = self.fresh();
+        let wanted = arrow(x, result.clone());
+        self.arena.unify(&f, &wanted, n.at)?;
+        Ok(result)
+    }
+
+    fn conditional(&mut self, nodes: &[Node], n: &Node) -> Result<Ty, Error> {
+        let k = &n.kids;
+        let test = self.infer(nodes, k[0])?;
+        self.arena.unify(&test, &base("Bool"), nodes[k[0]].at)?;
+        let yes = self.infer(nodes, k[1])?;
+        let no = self.infer(nodes, k[2])?;
+        self.arena.unify(&yes, &no, nodes[k[2]].at)?;
+        Ok(yes)
+    }
+
+    fn operator(&mut self, nodes: &[Node], n: &Node) -> Result<Ty, Error> {
+        let a = self.infer(nodes, n.kids[0])?;
+        let b = self.infer(nodes, n.kids[1])?;
+        if n.text == "::" {
+            let list = con("List", vec![a]);
+            self.arena.unify(&list, &b, n.at)?;
+            return Ok(list);
+        }
+        let int = base("Int");
+        self.arena.unify(&int, &a, nodes[n.kids[0]].at)?;
+        self.arena.unify(&int, &b, nodes[n.kids[1]].at)?;
+        if n.text == "==" || n.text == "<" { return Ok(base("Bool")); }
+        Ok(int)
+    }
+
+    fn aggregate(&mut self, nodes: &[Node], n: &Node) -> Result<Ty, Error> {
+        if n.kind == Kind::Pair {
+            let mut items = Vec::new();
+            for child in &n.kids { items.push(self.infer(nodes, *child)?); }
+            return Ok(con("Tuple", items));
+        }
+        let element = self.fresh();
+        for child in &n.kids {
+            let ty = self.infer(nodes, *child)?;
+            self.arena.unify(&element, &ty, nodes[*child].at)?;
+        }
+        Ok(con("List", vec![element]))
+    }
+
+    pub fn infer(&mut self, nodes: &[Node], id: usize) -> Result<Ty, Error> {
+        let n = &nodes[id];
+        let k = &n.kids;
+        match n.kind {
+            Kind::Int => Ok(base("Int")),
+            Kind::Bool => Ok(base("Bool")),
+            Kind::Var => self.variable(n, id),
+            Kind::Function => {
+                let arg = self.arena.fresh(self.depth, &nodes[k[0]].text);
+                self.bindings[k[0]] = Some(arg.clone());
+                let body = self.infer(nodes, k[1])?;
+                Ok(arrow(arg, body))
+            }
+            Kind::Call => self.call(nodes, n),
+            Kind::If => self.conditional(nodes, n),
+            Kind::Op => self.operator(nodes, n),
+            Kind::Pair | Kind::List => self.aggregate(nodes, n),
+            _ => Err(error(n.at, "expected expression")),
+        }
+    }
+
+    pub fn report(&mut self, nodes: &[Node], result: &Ty) -> String {
+        let mut ordered = Vec::new();
+        for i in 0..nodes.len() {
+            if self.bindings[i].is_some() { ordered.push(i); }
+        }
+        ordered.sort_by_key(|i| nodes[*i].at.start);
+        let mut out = String::new();
+        for i in ordered {
+            if let Some(t) = &self.bindings[i] {
+                let ty = show(&mut self.arena, t);
+                let n = &nodes[i];
+                out.push_str(&format!("{}:{} {} : {}\n", n.at.line, n.at.col, n.text, ty));
+            }
+        }
+        out.push_str(&show(&mut self.arena, result));
+        out
+    }
+}

@@ -5,7 +5,13 @@ fn run(mode: &str, text: &str) -> Result<String, Error> {
     let nodes = parse(text)?;
     if mode == "unify" { return crate::pairs::solve(&nodes); }
     if mode == "resolve" { return Ok(crate::resolve::resolve(text, &nodes, true).report); }
-    Ok(tree(&nodes, nodes.len() - 1))
+    if mode == "tree" { return Ok(tree(&nodes, nodes.len() - 1)); }
+    let mut links = crate::resolve::resolve(text, &nodes, false);
+    if !links.errors.is_empty() { return Err(links.errors.remove(0)); }
+    let mut checker = crate::infer::Checker::new(links, nodes.len());
+    let ty = checker.infer(&nodes, nodes.len() - 1)?;
+    if mode == "bindings" { return Ok(checker.report(&nodes, &ty)); }
+    Ok(crate::render::show(&mut checker.arena, &ty))
 }
 
 pub fn batch(text: &str) -> String {
