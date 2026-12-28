@@ -1,0 +1,119 @@
+// Schedule parsing is independent of execution. No partial execution on bad input.
+use crate::fields::{scan, Fields};
+use crate::trace::{Thread, Publication, Sample, Problem, read_map, read_sample};
+
+pub struct Batch {
+    pub id: usize,
+    pub worker: usize,
+    pub version: usize,
+    pub samples: Vec<Sample>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Limits {
+    pub left: usize,
+    pub right: usize,
+}
+
+impl Limits {
+    pub fn for_worker(&self, worker: usize) -> usize {
+        if worker == 0 { self.left } else { self.right }
+    }
+}
+
+pub enum Command {
+    Publish(Publication),
+    Enqueue(Batch),
+    Drain(Limits),
+}
+
+struct Decoder {
+    threads: Vec<Thread>,
+    version: usize,
+    samples: usize,
+    batches: usize,
+}
+
+impl Decoder {
+    fn thread(&mut self, row: &mut Fields) -> Result<(), Problem> {
+        let id = row.number()?;
+        if self.threads.iter().any(|t| t.id == id) {
+            return Err(row.fail("duplicate").into());
+        }
+        let name = row.name()?;
+        row.end()?;
+        self.threads.push(Thread { id, name });
+        Ok(())
+    }
+
+    fn batch(&mut self, row: &mut Fields, lines: &[&str]) -> Result<Batch, Problem> {
+        let worker = row.number()? as usize;
+        if worker > 1 { return Err(row.fail("worker").into()); }
+        let count = row.number()? as usize;
+        if count == 0 || count > 256 {
+            return Err(row.fail("batch").into());
+        }
+        if self.samples + count > 65536 {
+            return Err(row.fail("samples").into());
+        }
+        row.end()?;
+        let mut samples = Vec::with_capacity(count);
+        for offset in 0..count {
+            let i = row.line + offset;
+            if i >= lines.len() {
+                return Err(Problem::Invalid(i + 1, "sample".to_string()));
+            }
+            let mut hit = scan(i + 1, lines[i]);
+            if hit.take()? != "sample" { return Err(hit.fail("sample").into()); }
+            let sample = read_sample(&mut hit, &self.threads, self.samples, self.version)?;
+            samples.push(sample);
+            self.samples += 1;
+        }
+        let id = self.batches;
+        self.batches += 1;
+        Ok(Batch { id, worker, version: self.version, samples })
+    }
+}
+
+pub fn decode(body: &str) -> Result<Vec<Command>, Problem> {
+    let lines: Vec<&str> = body.lines().collect();
+    if lines.is_empty() { return Err(Problem::Invalid(1, "run".to_string())); }
+    let mut header = scan(1, lines[0]);
+    if header.take()? != "run" { return Err(header.fail("run").into()); }
+    header.name()?;
+    header.end()?;
+
+    let mut decoder = Decoder {
+        threads: Vec::new(),
+        version: 0,
+        samples: 0,
+        batches: 0,
+    };
+    let mut commands = Vec::new();
+    let mut i = 1;
+    while i < lines.len() {
+        let mut row = scan(i + 1, lines[i]);
+        i += 1;
+        match row.take()? {
+            "thread" => decoder.thread(&mut row)?,
+            "map" => {
+                let edit = read_map(&mut row)?;
+                commands.push(Command::Publish(edit));
+                decoder.version += 1;
+            }
+            "enqueue" => {
+                let batch = decoder.batch(&mut row, &lines)?;
+                i += batch.samples.len();
+                commands.push(Command::Enqueue(batch));
+            }
+            "drain" => {
+                let left = row.number()? as usize;
+                let right = row.number()? as usize;
+                row.end()?;
+                commands.push(Command::Drain(Limits { left, right }));
+            }
+            _ => return Err(row.fail("command").into()),
+        }
+    }
+    Ok(commands)
+}

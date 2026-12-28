@@ -1,0 +1,67 @@
+use crate::frames::{Record, describe};
+use crate::hot::summarize;
+use crate::plan::{Command, Limits, decode};
+use crate::store::Store;
+use crate::trace::Problem;
+use crate::worker::Reader;
+
+struct Replay {
+    store: Store,
+    readers: Vec<Reader>,
+    records: Vec<Record>,
+    log: String,
+}
+
+impl Replay {
+    fn new() -> Self {
+        let mut readers = Vec::new();
+        readers.push(Reader::new(0));
+        readers.push(Reader::new(1));
+        Self {
+            store: Store::new(),
+            readers,
+            records: Vec::new(),
+            log: String::new(),
+        }
+    }
+
+    fn round(&mut self, limits: Limits) {
+        for reader in &mut self.readers {
+            reader.drain(limits.for_worker(reader.id), &self.store);
+        }
+        for reader in &mut self.readers {
+            for reply in reader.collect() {
+                let done = reply.release;
+                self.log.push_str(&format!("done {} {} {}\n",
+                    done.batch, done.worker, done.version));
+                for record in reply.records {
+                    self.records.push(record);
+                }
+            }
+        }
+    }
+
+    fn finish(mut self) -> String {
+        self.round(Limits { left: 65536, right: 65536 });
+        self.records.sort_by_key(|r| r.seq);
+        self.log.push_str(&describe(&self.records));
+        self.log.push_str(&summarize(&self.records));
+        self.log
+    }
+}
+
+pub fn run(body: &str) -> Result<String, Problem> {
+    let commands = decode(body)?;
+    let mut replay = Replay::new();
+    for command in commands {
+        match command {
+            Command::Publish(change) => replay.store.publish(&change)?,
+            Command::Enqueue(batch) => {
+                let worker = batch.worker;
+                replay.readers[worker].enqueue(batch);
+            }
+            Command::Drain(limits) => replay.round(limits),
+        }
+    }
+    Ok(replay.finish())
+}

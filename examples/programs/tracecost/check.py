@@ -48,6 +48,10 @@ def cases(stage):
             hits = [r for r in rows[lo:hi] if t == "*" or r[2] == t]
             yield f"select {t} {lo} {hi}\n{body}", oracle.folded(hits)
         yield f"select * 7 3\n{body}", "error 0 4 window\n"
+    if stage >= 8:
+        for name in ("delayed", "wrong"):
+            data = (FIX / f"{name}.trace").read_text()
+            yield data, oracle.replay(data)
     prefix = "read\nrun test\nthread 9 io\n"
     for line, reason in [
         ("sample 9 4294967296 1 2", "3 overflow"),
@@ -108,7 +112,7 @@ def run(engine, stage, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 8), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 9), required=True)
     args = parser.parse_args()
     Path("target").mkdir(exist_ok=True)
     with TemporaryDirectory(dir="target") as directory:

@@ -51,7 +51,7 @@ pub fn explain(error: Problem) -> String {
     }
 }
 
-fn read_map(row: &mut Fields) -> Result<Publication, Fault> {
+pub fn read_map(row: &mut Fields) -> Result<Publication, Fault> {
     let mut edits = Vec::new();
     loop {
         let op = row.take()?;
@@ -70,7 +70,7 @@ fn read_map(row: &mut Fields) -> Result<Publication, Fault> {
     Ok(Publication { line: row.line, edits })
 }
 
-fn read_sample(row: &mut Fields, threads: &[Thread], seq: usize, version: usize) -> Result<Sample, Fault> {
+pub fn read_sample(row: &mut Fields, threads: &[Thread], seq: usize, version: usize) -> Result<Sample, Fault> {
     let thread = row.number()?;
     if !threads.iter().any(|t| t.id == thread) {
         return Err(row.fail("thread"));

@@ -1,3 +1,4 @@
+mod schedule;
 // Independent, optional comparison program. Read the same requests over stdin.
 use std::fmt::Write;
 use std::io::{self, Read};
@@ -52,6 +53,7 @@ enum Event {
 }
 
 fn request(text: &str) -> Answer<String> {
+    if let Some(rest) = text.strip_prefix("replay\n") { return schedule::replay(rest); }
     if let Some(rest) = text.strip_prefix("diff\n") { return changes(rest); }
     let mut lines = text.lines();
     let mode = lines.next().unwrap_or_default();

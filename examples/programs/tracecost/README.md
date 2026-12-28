@@ -30,8 +30,8 @@ V=$VALVALIA_COMPILER
 T=examples/programs/tracecost
 "$V" run "$T/main.vva" --no-store --library-dir "${V%/*}/library" \
   --engine native --grant input --grant out < "$T/fixtures/read.trace"
-python3 -B "$T/check.py" interpreter --through 7
-python3 -B "$T/check.py" native --through 7
+python3 -B "$T/check.py" interpreter --through 8
+python3 -B "$T/check.py" native --through 8
 ~~~
 
 `maps` audits edits. Version 0 is empty. Edits run left to right, using
@@ -66,3 +66,13 @@ See [the two-run example](fixtures/diff.trace).
 thread ID (or `*` for all) and the half-open sequence interval [START, END).
 Sequence numbers include every sample before filtering. Windows may be
 empty or extend beyond the run. Reversed bounds are an error.
+
+## Scheduled input
+
+`replay` takes the usual run, thread and map lines. Introduce a group of
+1–256 sample lines with `enqueue WORKER COUNT`, where WORKER is 0 or 1.
+The batch gets the next ID starting at zero. `drain LEFT RIGHT` processes
+at most LEFT and RIGHT FIFO batches on the respective readers. EOF flushes
+both. Each `done BATCH WORKER VERSION` reports a completed batch in reader
+order within the round. The frame and hot reports follow in sample order.
+See [three outstanding versions](fixtures/delayed.trace).

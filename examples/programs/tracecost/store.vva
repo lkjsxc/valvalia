@@ -1,0 +1,25 @@
+use crate::maps::{Table, empty};
+use crate::trace::{Publication, Problem};
+
+/// The owner publishes snapshots. A worker borrows one only inside a drain.
+pub struct Store {
+    versions: Vec<Table>,
+}
+
+impl Store {
+    pub fn new() -> Store {
+        let mut versions = Vec::new();
+        versions.push(empty());
+        Store { versions }
+    }
+
+    pub fn publish(&mut self, edit: &Publication) -> Result<(), Problem> {
+        let next = self.versions.last().unwrap().publish(edit)?;
+        self.versions.push(next);
+        Ok(())
+    }
+
+    pub fn borrow(&self, version: usize) -> &Table {
+        &self.versions[version]
+    }
+}

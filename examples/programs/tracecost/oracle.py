@@ -104,3 +104,34 @@ def diff(before, after):
     changes = [(b.get(p, 0) - a.get(p, 0), p) for p in a.keys() | b.keys()]
     return "".join(f"{p} {a.get(p, 0)} {b.get(p, 0)} {d:+d}\n"
                    for d, p in sorted(changes, key=lambda item: (-item[0], item[1])))
+
+
+def replay(data):
+    # Name all samples immediately. The queue model needs only IDs and numbers.
+    records = immediate(data)
+    queues = [[], []]
+    log = []
+    version = 0
+    batch = 0
+    sequence = 0
+
+    def drain(limits):
+        for worker, n in enumerate(limits):
+            for key, v, _ in queues[worker][:n]:
+                log.append(f"done {key} {worker} {v}\n")
+            del queues[worker][:n]
+
+    for row in data.splitlines()[1:]:
+        verb, *words = row.split()
+        if verb == "map":
+            version += 1
+        if verb == "enqueue":
+            worker, size = map(int, words)
+            queues[worker].append((batch, version, range(sequence, sequence + size)))
+            batch += 1
+            sequence += size
+        if verb == "drain":
+            drain(map(int, words))
+    drain([batch, batch])
+    assert sequence == len(records)
+    return "".join(log) + frames(records) + hot(records)
