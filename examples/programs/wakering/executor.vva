@@ -32,6 +32,8 @@ pub struct Context {
     pub clock: Clock,
     pub ports: Vec<Channel>,
     pub log: String,
+    pub trace: bool,
+    pub net: crate::service::Network,
     pub tree: Tree,
     pub mail: Vec<Mailbox<Reply>>,
     incoming: VecDeque<Box<dyn Runnable>>,
@@ -115,6 +117,8 @@ impl Pool {
                 clock: Clock::new(),
                 ports: Vec::new(),
                 log: String::new(),
+                trace: true,
+                net: crate::service::Network::new(),
                 tree: Tree::new(),
                 mail: Vec::new(),
                 incoming: VecDeque::new(),
@@ -155,7 +159,7 @@ impl Pool {
                 for port in 0..self.cx.ports.len() { self.cx.withdraw(port, id); }
                 continue;
             }
-            self.cx.event("poll", id);
+            if self.cx.trace { self.cx.event("poll", id); }
             self.results[id] = self.slots[id].step(&mut self.cx);
             if self.results[id].is_some() {
                 self.cx.tree.finish(id, &mut self.cx.log);

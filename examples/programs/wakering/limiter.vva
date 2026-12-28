@@ -1,0 +1,25 @@
+//! One token per complete period. Discard excess credit at the cap,
+//! preserving the phase of the next refill even after long idle times.
+pub struct Bucket {
+    available: usize,
+    cap: usize,
+    period: usize,
+    last: usize,
+}
+
+impl Bucket {
+    pub fn new(cap: usize, period: usize) -> Bucket {
+        Bucket { available: cap, cap, period, last: 0 }
+    }
+
+    pub fn claim(&mut self, now: usize) -> Option<usize> {
+        let earned = (now - self.last) / self.period;
+        self.last += earned * self.period;
+        self.available = self.cap.min(self.available + earned);
+        if self.available > 0 {
+            self.available -= 1;
+            return None;
+        }
+        Some(self.last + self.period)
+    }
+}

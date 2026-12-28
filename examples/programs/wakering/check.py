@@ -5,6 +5,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from oracle import simulate
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 WORK = ROOT / "target" / "wakering"
@@ -73,7 +75,7 @@ def expected(stage):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 10))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 11))
     parser.add_argument("--mutant", action="store_true")
     args = parser.parse_args()
     if args.mutant and args.through != 6:
@@ -99,8 +101,16 @@ def main():
                     assert source.count(line) == 1
                     source = source.replace(line, "")
                 (dest / path.name).write_text(source)
-        compare(args.engine, run(V, "run", root / "main.vva", "--engine", args.engine,
-                                 "--no-store", "--grant", "out", "--grant", "args", "--", str(args.through)), answer)
+        base = [V, "run", root / "main.vva", "--engine", args.engine,
+                "--no-store", "--grant", "out", "--grant", "args", "--grant"]
+        compare(args.engine, run(*base, f"files={dest}", "--", str(args.through)), answer)
+        if args.through >= 10:
+            for name in ["tiny.txt", "busy.txt"]:
+                answer = simulate(HERE / name)
+                compare("rust " + name, run(rust, "service", HERE / name), answer)
+                actual = run(*base, f"files={HERE}", "--", "service", name)
+                compare(args.engine + " " + name, actual, answer)
+                print(actual.splitlines()[-1].decode(), flush=True)
 
 
 if __name__ == "__main__":

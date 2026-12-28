@@ -1,3 +1,6 @@
+mod service;
+mod limiter;
+mod scenario;
 mod manual;
 mod cleanup;
 mod retry;
@@ -13,6 +16,11 @@ mod rounds;
 mod wake;
 
 fn main() {
+    if std::env::args().nth(1).unwrap() == "service" {
+        let text = std::fs::read_to_string(std::env::args().nth(2).unwrap()).unwrap();
+        print!("{}", service::run(&text));
+        return;
+    }
     let stage: usize = std::env::args().nth(1).unwrap().parse().unwrap();
     print!("{}", rounds::demo());
     if stage >= 2 { print!("{}", wake::demo()); }
