@@ -9,13 +9,15 @@ pub struct Checker {
     pub quantified: Vec<Vec<usize>>,
     pub links: Links,
     pub depth: usize,
+    pub recover: bool,
+    pub errors: Vec<Error>,
     pub catalog: crate::data::Catalog,
     pub matches: Vec<(usize, Ty)>,
 }
 
 impl Checker {
     pub fn new(links: Links, size: usize) -> Checker {
-        Checker { catalog: crate::data::Catalog { definitions: Vec::new() }, matches: Vec::new(), quantified: vec![Vec::new(); size], arena: Arena::new(), bindings: vec![None; size], links, depth: 0 }
+        Checker { recover: false, errors: Vec::new(), catalog: crate::data::Catalog { definitions: Vec::new() }, matches: Vec::new(), quantified: vec![Vec::new(); size], arena: Arena::new(), bindings: vec![None; size], links, depth: 0 }
     }
 
     pub fn fresh(&mut self) -> Ty {
@@ -79,6 +81,16 @@ impl Checker {
     }
 
     pub fn infer(&mut self, nodes: &[Node], id: usize) -> Result<Ty, Error> {
+        match self.expression(nodes, id) {
+            Err(e) if self.recover => {
+                self.errors.push(e);
+                Ok(self.fresh())
+            }
+            result => result,
+        }
+    }
+
+    fn expression(&mut self, nodes: &[Node], id: usize) -> Result<Ty, Error> {
         let n = &nodes[id];
         let k = &n.kids;
         match n.kind {
