@@ -1,4 +1,6 @@
+use crate::error::{Op, Error, during};
 use crate::batch::{self, Change};
+use crate::digest::{sum, SEED};
 use crate::page::number;
 use crate::storage::Storage;
 use crate::tree::Tree;
@@ -6,15 +8,7 @@ use crate::tree::Tree;
 const PUT: u8 = 1;
 const DELETE: u8 = 2;
 const COMMIT: u8 = 3;
-const SEED: u32 = 2166136261;
 const BASE: usize = 16;
-
-fn sum(mut hash: u32, bytes: &[u8]) -> u32 {
-    for &byte in bytes {
-        hash = (hash ^ byte as u32).wrapping_mul(16777619u32);
-    }
-    hash
-}
 
 // Length includes the four-byte length and trailing checksum. The
 // checksum covers everything but itself, including the transaction ID.
@@ -35,9 +29,9 @@ fn encode(serial: u32, tag: u8, k: &[u8], v: &[u8]) -> Vec<u8> {
 }
 
 pub fn commit(storage: &mut dyn Storage, serial: u32, changes: &[Change])
-    -> Result<(), i64> {
+    -> Result<(), Error> {
     if serial == 0 || changes.is_empty() || changes.len() > 4294967295usize {
-        return Err(22);
+        return Err(during(Op::Journal, 22));
     }
     let mut chain = SEED;
     for change in changes {
@@ -50,7 +44,8 @@ pub fn commit(storage: &mut dyn Storage, serial: u32, changes: &[Change])
     let count = (changes.len() as u32).to_le_bytes();
     let marker = encode(serial, COMMIT, &count, &chain.to_le_bytes());
     storage.append(&marker)?;
-    storage.barrier()
+    storage.barrier()?;
+    Ok(())
 }
 
 struct Record<'a> {
@@ -60,29 +55,29 @@ struct Record<'a> {
     value: &'a [u8],
 }
 
-fn decode(bytes: &[u8]) -> Result<Record<'_>, i64> {
+fn decode(bytes: &[u8]) -> Result<Record<'_>, Error> {
     let end = bytes.len() - 4;
     if number(&bytes[end..]) != sum(SEED, &bytes[..end]) as usize {
-        return Err(74);
+        return Err(during(Op::Journal, 74));
     }
     let serial = number(&bytes[4..8]) as u32;
     let tag = bytes[8];
     let k = bytes[9] as usize;
     let v = bytes[10] as usize;
     if bytes[11] != 0 || serial == 0 || k > 23 || v > 24 || 12 + k + v != end {
-        return Err(74);
+        return Err(during(Op::Journal, 74));
     }
     if tag == COMMIT {
-        if k != 4 || v != 4 { return Err(74); }
+        if k != 4 || v != 4 { return Err(during(Op::Journal, 74)); }
     } else if tag != PUT && !(tag == DELETE && v == 0) {
-        return Err(74);
+        return Err(during(Op::Journal, 74));
     }
     Ok(Record { serial, tag, key: &bytes[12..12 + k], value: &bytes[12 + k..end] })
 }
 
 // Only a complete marker authorizes replay. The returned length ends
 // exactly after the last one, so a retry cannot join a previous prefix.
-pub fn recover(tree: &mut Tree, bytes: &[u8], checking: bool) -> Result<usize, i64> {
+pub fn recover(tree: &mut Tree, bytes: &[u8], checking: bool) -> Result<usize, Error> {
     let mut pending: Vec<Change> = Vec::new();
     let mut chain = SEED;
     let mut offset = 0usize;
@@ -92,13 +87,13 @@ pub fn recover(tree: &mut Tree, bytes: &[u8], checking: bool) -> Result<usize, i
     let mut expected = 0usize;
     while bytes.len() - offset >= 4 {
         let length = number(&bytes[offset..offset + 4]);
-        if length < BASE || length > BASE + 47 { return Err(74); }
+        if length < BASE || length > BASE + 47 { return Err(during(Op::Journal, 74)); }
         if length > bytes.len() - offset { break; }
         let raw = &bytes[offset..offset + length];
         let rec = decode(raw)?;
         offset += length;
         if expected == 0 { expected = rec.serial as usize; }
-        if rec.serial as usize != expected { return Err(74); }
+        if rec.serial as usize != expected { return Err(during(Op::Journal, 74)); }
         if rec.tag != COMMIT {
             chain = sum(chain, raw);
             pending.push(Change {
@@ -109,10 +104,10 @@ pub fn recover(tree: &mut Tree, bytes: &[u8], checking: bool) -> Result<usize, i
             continue;
         }
         if pending.is_empty() || number(rec.key) != pending.len() || number(rec.value) != chain as usize {
-            return Err(74);
+            return Err(during(Op::Journal, 74));
         }
         if rec.serial > tree.serial {
-            if tree.serial.checked_add(1) != Some(rec.serial) { return Err(74); }
+            if tree.serial.checked_add(1) != Some(rec.serial) { return Err(during(Op::Journal, 74)); }
             batch::apply(tree, &pending, checking)?;
             tree.serial = rec.serial;
         }
@@ -124,7 +119,7 @@ pub fn recover(tree: &mut Tree, bytes: &[u8], checking: bool) -> Result<usize, i
     Ok(good)
 }
 
-pub fn open(work: &mut Directory, tree: &mut Tree, checking: bool) -> Result<File, i64> {
+pub fn open(work: &mut Directory, tree: &mut Tree, checking: bool) -> Result<File, Error> {
     let mut file = work.open_append("wal")?;
     work.sync()?;
     let bytes = file.read_to_end()?;

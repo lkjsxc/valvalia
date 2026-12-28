@@ -1,0 +1,67 @@
+// A missing page number denotes a failure outside the image. Page zero
+// itself is the header and remains distinguishable in diagnostics.
+pub struct Error {
+    pub code: i64,
+    pub operation: Op,
+    pub page: Option<usize>,
+}
+
+pub fn during(operation: Op, code: i64) -> Error {
+    Error { code, operation, page: None }
+}
+
+pub fn at(operation: Op, id: usize, code: i64) -> Error {
+    Error { code, operation, page: Some(id) }
+}
+
+impl From<i64> for Error {
+    fn from(code: i64) -> Error {
+        during(Op::Io, code)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum Op {
+    Io,
+    Command,
+    Batch,
+    Put,
+    Journal,
+    Cache,
+    Read,
+    Write,
+    Open,
+    Verify,
+    Checksum,
+    Codec,
+    Simulate,
+}
+
+impl Op {
+    fn name(self) -> &'static str {
+        match self {
+            Op::Io => "io",
+            Op::Command => "command",
+            Op::Batch => "batch",
+            Op::Put => "put",
+            Op::Journal => "journal",
+            Op::Cache => "cache",
+            Op::Read => "read",
+            Op::Write => "write",
+            Op::Open => "open",
+            Op::Verify => "verify",
+            Op::Checksum => "checksum",
+            Op::Codec => "codec",
+            Op::Simulate => "simulate",
+        }
+    }
+}
+
+impl Error {
+    pub fn message(&self) -> String {
+        match self.page {
+            Some(id) => format!("error {} {} {}\n", self.code, self.operation.name(), id),
+            None => format!("error {} {} -\n", self.code, self.operation.name()),
+        }
+    }
+}

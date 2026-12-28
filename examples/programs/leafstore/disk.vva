@@ -1,3 +1,4 @@
+use crate::error::{Op, Error, at};
 use crate::tree::Tree;
 use crate::cache::{self, read_page};
 use crate::image::{SIZE, metadata, header};
@@ -6,53 +7,58 @@ use crate::audit;
 
 // The lock file is stable across atomic replacement of the data file.
 // Only the lock holder creates, discards or publishes a working image.
-pub fn lock(work: &mut Directory) -> Result<File, i64> {
+pub fn lock(work: &mut Directory) -> Result<File, Error> {
     let mut guard = work.open_append("lock")?;
     guard.lock_exclusive()?;
     Ok(guard)
 }
 
-fn fresh(work: &mut Directory) -> Result<File, i64> {
+fn fresh(work: &mut Directory) -> Result<File, Error> {
     match work.remove("tree.next") {
         Ok(()) => (),
         Err(2) => (),
-        Err(e) => return Err(e),
+        Err(e) => return Err(e.into()),
     }
-    work.create_new("tree.next")
+    Ok(work.create_new("tree.next")?)
 }
 
-fn copy(source: &mut File, dest: &mut File) -> Result<(usize, usize, u32, usize), i64> {
+fn copy(source: &mut File, dest: &mut File) -> Result<(usize, usize, u32, usize), Error> {
     let mut buf = [0u8; 512];
     read_page(source, 0, &mut buf)?;
-    let (root, count, serial, free) = metadata(&buf).ok_or(22i64)?;
-    if source.seek(0, 2)? != count * SIZE { return Err(22); }
-    dest.write_all(&buf)?;
+    crate::digest::validate(0, &buf)?;
+    let (root, count, serial, free) = metadata(&buf).ok_or(at(Op::Open, 0, 22))?;
+    if source.seek(0, 2)? != count * SIZE { return Err(at(Op::Open, 0, 22)); }
+    dest.write_all(&buf).map_err(|e| at(Op::Write, 0, e))?;
     for id in 1..count {
         read_page(source, id, &mut buf)?;
-        dest.write_all(&buf)?;
+        crate::digest::validate(id, &buf)?;
+        dest.write_all(&buf).map_err(|e| at(Op::Write, id, e))?;
     }
     Ok((root, count, serial, free))
 }
 
-pub fn open(work: &mut Directory, width: usize) -> Result<Tree, i64> {
+pub fn open(work: &mut Directory, width: usize) -> Result<Tree, Error> {
     let mut file = fresh(work)?;
     let (root, count, serial, free) = match work.open("tree") {
         Ok(mut old) => copy(&mut old, &mut file)?,
         Err(2) => {
-            file.write_all(&header(1, 2, 0, 0).bytes)?;
-            file.write_all(&blank(true).bytes)?;
+            file.write_all(&header(1, 2, 0, 0).bytes).map_err(|e| at(Op::Write, 0, e))?;
+            let mut leaf = blank(true);
+            crate::digest::seal(1, &mut leaf.bytes);
+            file.write_all(&leaf.bytes).map_err(|e| at(Op::Write, 1, e))?;
             (1usize, 2usize, 0u32, 0usize)
         }
-        Err(e) => return Err(e),
+        Err(e) => return Err(e.into()),
     };
     let mut tree = Tree { root, serial, cache: cache::disk(file, count, width, free) };
     audit::check(&mut tree)?;
     Ok(tree)
 }
 
-pub fn publish(work: &mut Directory, tree: &mut Tree) -> Result<(), i64> {
+pub fn publish(work: &mut Directory, tree: &mut Tree) -> Result<(), Error> {
     let first = header(tree.root, tree.cache.count, tree.serial, tree.cache.free);
     tree.cache.flush(&first)?;
     work.rename("tree.next", "tree")?;
-    work.sync()
+    work.sync()?;
+    Ok(())
 }

@@ -1,3 +1,4 @@
+use crate::error::{Op, Error, during};
 use crate::codec::{Codec, Fields};
 use crate::wire::{decode, hex};
 
@@ -15,22 +16,22 @@ impl Codec for Bytes {
         value.to_vec()
     }
 
-    fn decode_key(&self, bytes: &[u8]) -> Result<Self::Key, i64> {
+    fn decode_key(&self, bytes: &[u8]) -> Result<Self::Key, Error> {
         Ok(bytes.to_vec())
     }
 
-    fn decode_value(&self, bytes: &[u8]) -> Result<Self::Value, i64> {
+    fn decode_value(&self, bytes: &[u8]) -> Result<Self::Value, Error> {
         Ok(bytes.to_vec())
     }
 }
 
 impl Fields for Bytes {
-    fn parse_key(s: &str) -> Result<Self::Key, i64> {
-        decode(s, 23).ok_or(22i64)
+    fn parse_key(s: &str) -> Result<Self::Key, Error> {
+        decode(s, 23).ok_or(during(Op::Codec, 22))
     }
 
-    fn parse_value(s: &str) -> Result<Self::Value, i64> {
-        decode(s, 24).ok_or(22i64)
+    fn parse_value(s: &str) -> Result<Self::Value, Error> {
+        decode(s, 24).ok_or(during(Op::Codec, 22))
     }
 
     fn print_key(out: &mut Vec<u8>, key: &Self::Key) {

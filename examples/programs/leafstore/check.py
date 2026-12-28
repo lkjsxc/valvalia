@@ -143,6 +143,8 @@ def split_image():
     image += page(1, 2, rows[:5])
     image += page(1, 0, rows[5:])
     image += page(2, 0, [(keys[0], struct.pack("<I", 1)), (keys[5], struct.pack("<I", 2))])
+    for i in range(4):
+        seal_page(image, i)
     m.commands.extend(["image", "reload", "image"])
     m.expected.extend([image.hex(), image.hex()])
     for key in keys:
@@ -238,6 +240,12 @@ def checksum(data):
     return struct.pack("<I", value)
 
 
+def seal_page(image, page):
+    start = 512 * page
+    prefix = struct.pack("<I", page)
+    image[start+508:start+512] = checksum(prefix + image[start:start+508])
+
+
 def record(serial, kind, k, v):
     body = struct.pack("<IIBBBx", 16 + len(k) + len(v), serial, kind, len(k), len(v)) + k + v
     return body + checksum(body)
@@ -250,10 +258,10 @@ def transaction(serial, changes):
     return [*parts, marker]
 
 
-def expect_error(*commands, errno):
+def expect_error(*commands, errno, op, page="-"):
     model = Model()
     model.commands = list(commands)
-    model.expected = [f"error {errno}"]
+    model.expected = [f"error {errno} {op} {page}"]
     return model
 
 
@@ -275,7 +283,7 @@ def log_runs(engine, program, root):
     # Parse failures must leave the entire file unapplied, including its
     # well-formed prefix. The next session must discard the scratch file.
     (work / "bad").write_text("put 62 03\ndelete 61\nput 63 gg\n")
-    failed = expect_error("audit", "batch bad", errno=22)
+    failed = expect_error("audit", "batch bad", errno=22, op="batch")
     matched += run(engine, program, failed, "main", work)
     if wal.read_bytes() != first or tree.read_bytes() != baseline:
         raise AssertionError("invalid batch changed committed storage")
@@ -321,7 +329,7 @@ def log_runs(engine, program, root):
     for bad in (damaged, reordered):
         tree.write_bytes(baseline)
         wal.write_bytes(bad)
-        matched += run(engine, program, expect_error("scan - *", errno=74), "main", work)
+        matched += run(engine, program, expect_error("scan - *", errno=74, op="journal"), "main", work)
         if tree.read_bytes() != baseline or wal.read_bytes() != bad:
             raise AssertionError("corrupt journal changed durable files")
     return matched
@@ -338,7 +346,7 @@ def check_extent(image, serial, empty):
             raise AssertionError(("bad free link", free))
         unused.add(free)
         frame = image[512 * free:512 * (free + 1)]
-        if frame[:4] != bytes(4) or frame[8:] != bytes(504):
+        if frame[:4] != bytes(4) or frame[8:508] != bytes(500):
             raise AssertionError(("uncleared page", free))
         free = struct.unpack_from("<I", frame, 4)[0]
     if len(unused) != (13 if empty else 0):
@@ -395,8 +403,11 @@ def checkpoint_runs(engine, program, root):
     for link in (head, live, count, 0):
         malformed = bytearray(image)
         struct.pack_into("<I", malformed, 512 * head + 4, link)
+        seal_page(malformed, head)
         tree.write_bytes(malformed)
-        matched += run(engine, program, expect_error("scan - *", errno=22), "small", work)
+        lost = min(set(range(1, count)) - {live, head})
+        error = expect_error("scan - *", errno=22, op="verify", page=link or lost)
+        matched += run(engine, program, error, "small", work)
         if tree.read_bytes() != malformed or wal.read_bytes():
             raise AssertionError("malformed free list changed durable state")
     tree.write_bytes(image)
@@ -497,14 +508,73 @@ def codec_runs(engine, program, root):
                  "record put 1 0,1," + "a" * 17]:
         work = root / line.split()[0]
         before = (work / "wal").read_bytes()
-        bad = expect_error("audit", "as " + line, errno=22)
+        bad = expect_error("audit", "as " + line, errno=22, op="codec")
         matched += run(engine, program, bad, "main", work)
         if (work / "wal").read_bytes() != before:
             raise AssertionError((line, "bad field was logged"))
     for raw, command in [("put 61 ff", "as text get @a"),
                          ("put 61 ff", "as record scan 0 *"),
                          ("put 0000000000000001 ff", "as record get 1")]:
-        matched += run(engine, program, expect_error("audit", raw, command, errno=74))
+        matched += run(engine, program, expect_error("audit", raw, command, errno=74, op="codec"))
+    return matched
+
+
+def verify_runs(engine, program, root):
+    work = root / "verify"
+    work.mkdir()
+    tree = work / "tree"
+    wal = work / "wal"
+    build = Model()
+    build.commands.append("audit")
+    for i in range(15):
+        build.put(bytes([i]), bytes([i + 32]))
+    build.delete(b"\x00")
+    build.commands.append("verify")
+    build.expected.append("ok")
+    build.scan()
+    matched = run(engine, program, build)
+    build.commands.append("checkpoint")
+    matched += run(engine, program, build, "small", work)
+    pristine = tree.read_bytes()
+    kinds = [pristine[n] for n in range(0, len(pristine), 512)]
+    if kinds != [ord("L"), 1, 0, 2, 1]:
+        raise AssertionError(("verify fixture layout", kinds))
+    clean = Model()
+    clean.commands = ["verify"]
+    clean.expected = ["ok"]
+    matched += run(engine, program, clean, "main", work)
+    if tree.read_bytes() != pristine:
+        raise AssertionError("verify changed clean bytes")
+
+    def reject(image, number, operation, page):
+        tree.write_bytes(image)
+        bad = expect_error("verify", errno=number, op=operation, page=page)
+        count = run(engine, program, bad, "main", work)
+        if tree.read_bytes() != image or wal.read_bytes():
+            raise AssertionError(("changed damaged image", page))
+        return count
+
+    # Damage the header, a live value, unused space on a retired page,
+    # an interior pointer and the checksum on the other live leaf.
+    for page, offset in enumerate([8, 41, 507, 41, 511]):
+        image = bytearray(pristine)
+        image[512 * page + offset] ^= 0x80
+        matched += reject(image, 74, "checksum", page)
+    swapped = pristine[:512] + pristine[2048:] + pristine[1024:2048] + pristine[512:1024]
+    matched += reject(swapped, 74, "checksum", 1)
+    matched += reject(pristine[:-1], 22, "open", 0)
+    matched += reject(pristine[:511], 5, "read", 0)
+
+    # Restore the correct digest after damaging the leaf chain to ensure
+    # the independent walk still runs. The next leaf has ID four.
+    image = bytearray(pristine)
+    struct.pack_into("<I", image, 512 + 4, 0)
+    seal_page(image, 1)
+    matched += reject(image, 22, "verify", 4)
+    tree.write_bytes(pristine)
+    missing = expect_error("batch missing", errno=2, op="io")
+    matched += run(engine, program, missing, "main", work)
+    matched += run(engine, program, clean, "main", work)
     return matched
 
 
@@ -589,7 +659,7 @@ def marker_control(engine, program, root):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", required=True, type=int, choices=range(1, 10))
+    parser.add_argument("--through", required=True, type=int, choices=range(1, 11))
     args = parser.parse_args()
     start = time.monotonic()
     n = 0
@@ -617,6 +687,9 @@ def main():
         if args.through >= 9:
             n += codec_runs(args.engine, program, root)
             evidence += ", three codecs"
+        if args.through >= 10:
+            n += verify_runs(args.engine, program, root)
+            evidence += ", five page flips located"
         n += run(args.engine, program, workload(args.through))
     print(f"{args.engine} through {args.through} complete, {n} matching lines, "
           f"{time.monotonic()-start:.3f}s{evidence}")

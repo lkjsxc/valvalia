@@ -17,7 +17,7 @@ printf 'put 00 61\nput 0000 -\nget 00\nscan - *\n' |
 printf 'get 00\nscan - *\n' |
   "$VALVALIA_COMPILER" run examples/programs/leafstore/main.vva --engine interpreter --entry small --grant input --grant out --grant work=target/leaf-demo
 for engine in interpreter native; do
-  python3 -B examples/programs/leafstore/check.py "$engine" --through 9
+  python3 -B examples/programs/leafstore/check.py "$engine" --through 10
 done
 ```
 
@@ -67,6 +67,11 @@ zero. Interior values are four-byte child numbers. At most nine entries
 persist, leaving a temporary tenth slot during splits. Borrowed leaf and
 interior views read the same frame format without allocating keys.
 
+Each page, including the header and free pages, ends with a little-endian
+u32 checksum at offset 508. Compute FNV-1a with the same constants as
+the journal over the little-endian u32 page number followed by the first
+508 bytes. This covers padding and binds a page to its physical position.
+
 The test constructs a complete four-page image independently, including
 padding, a split at a prefix key, both child numbers, and a value shortened
 to zero. It compares the bytes before and after reloading and checks all
@@ -91,7 +96,7 @@ renames it to `tree` and syncs the directory before returning output.
 A failure before rename leaves the old data file in place. The journal
 can already contain committed changes. After rename, a failed directory
 sync leaves publication of the new tree uncertain. An error prints
-`error NUMBER` and ends the session. Only cooperating users of this lock
+`error NUMBER OPERATION PAGE` and ends the session. Only cooperating users of this lock
 in a trusted directory are supported.
 
 The clock hand skips pinned frames and clears a recent bit on first visit.
@@ -273,3 +278,27 @@ buffer cost as `select`. The checker compares the journal against an
 independent encoder, then reopens at a different cache width to compare
 typed ranges and raw rows. It also checks overflows, invalid UTF-8,
 malformed records and rejected writes.
+
+## Verification and errors
+
+`verify` checks the entire tree and free list, then prints `ok` on
+success. On disk it also flushes the working copy and reads it back
+outside the cache to check its length and every page checksum. The
+ordinary disk open checks every page before the tree is used, so a
+damaged file can fail before the first command executes. In memory
+`verify` checks structure alone. The `reload` command additionally
+checks the serialized bytes.
+
+An error discards buffered replies. The first field after `error` is
+a numeric code, the second identifies the operation and the last gives
+a zero-based page number or `-` when no page applies. For example,
+`error 74 checksum 0` identifies a damaged header. A structural error
+reports the page or link target at which the walk detected a violation.
+File errors outside page operations use `io` and preserve the host code.
+
+The checker changes one byte per trial in a five-page image. The trials
+cover the header, a value, free space, an interior child number and a
+stored checksum. Each error must identify the correct page and leave
+the damaged file and journal unchanged. Other trials exchange pages,
+truncate the image and reapply a valid checksum over a broken leaf link.
+The last case exercises the independent structural walk.

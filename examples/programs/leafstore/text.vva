@@ -1,9 +1,10 @@
+use crate::error::{Op, Error, during};
 use crate::codec::{Codec, Fields};
 
 pub struct Text;
 
-fn string(bytes: &[u8]) -> Result<String, i64> {
-    String::from_utf8(bytes.to_vec()).map_err(|_| 74i64)
+fn string(bytes: &[u8]) -> Result<String, Error> {
+    String::from_utf8(bytes.to_vec()).map_err(|_| during(Op::Codec, 74))
 }
 
 impl Codec for Text {
@@ -18,26 +19,26 @@ impl Codec for Text {
         value.as_bytes().to_vec()
     }
 
-    fn decode_key(&self, bytes: &[u8]) -> Result<Self::Key, i64> {
+    fn decode_key(&self, bytes: &[u8]) -> Result<Self::Key, Error> {
         string(bytes)
     }
 
-    fn decode_value(&self, bytes: &[u8]) -> Result<Self::Value, i64> {
+    fn decode_value(&self, bytes: &[u8]) -> Result<Self::Value, Error> {
         string(bytes)
     }
 }
 
 // Whitespace, controls and '%' have an unambiguous representation in
 // line-oriented output even when the data came from an untyped put.
-pub fn unescape(s: &str) -> Result<String, i64> {
+pub fn unescape(s: &str) -> Result<String, Error> {
     let bytes = s.as_bytes();
     let mut i = 0usize;
     let mut raw = Vec::new();
     while i < bytes.len() {
         if bytes[i] == 37 {
-            if bytes.len() - i < 3 { return Err(22); }
-            let a = crate::wire::digit(bytes[i + 1]).ok_or(22i64)?;
-            let b = crate::wire::digit(bytes[i + 2]).ok_or(22i64)?;
+            if bytes.len() - i < 3 { return Err(during(Op::Codec, 22)); }
+            let a = crate::wire::digit(bytes[i + 1]).ok_or(during(Op::Codec, 22))?;
+            let b = crate::wire::digit(bytes[i + 2]).ok_or(during(Op::Codec, 22))?;
             raw.push(16 * a + b);
             i += 3;
         } else {
@@ -45,7 +46,7 @@ pub fn unescape(s: &str) -> Result<String, i64> {
             i += 1;
         }
     }
-    String::from_utf8(raw).map_err(|_| 22i64)
+    String::from_utf8(raw).map_err(|_| during(Op::Codec, 22))
 }
 
 pub fn escape(out: &mut Vec<u8>, s: &str) {
@@ -65,8 +66,8 @@ pub fn escape(out: &mut Vec<u8>, s: &str) {
     }
 }
 
-fn parse(s: &str) -> Result<String, i64> {
-    unescape(s.strip_prefix("@").ok_or(22i64)?)
+fn parse(s: &str) -> Result<String, Error> {
+    unescape(s.strip_prefix("@").ok_or(during(Op::Codec, 22))?)
 }
 
 fn print(out: &mut Vec<u8>, s: &str) {
@@ -75,11 +76,11 @@ fn print(out: &mut Vec<u8>, s: &str) {
 }
 
 impl Fields for Text {
-    fn parse_key(s: &str) -> Result<Self::Key, i64> {
+    fn parse_key(s: &str) -> Result<Self::Key, Error> {
         parse(s)
     }
 
-    fn parse_value(s: &str) -> Result<Self::Value, i64> {
+    fn parse_value(s: &str) -> Result<Self::Value, Error> {
         parse(s)
     }
 

@@ -1,0 +1,29 @@
+// FNV-1a over a byte stream. A page includes its physical ID as a
+// four-byte prefix so exchanging two intact pages also fails validation.
+use crate::error::Op;
+pub const SEED: u32 = 2166136261;
+pub const END: usize = 508;
+
+pub fn sum(mut hash: u32, bytes: &[u8]) -> u32 {
+    for &byte in bytes {
+        hash = (hash ^ byte as u32).wrapping_mul(16777619u32);
+    }
+    hash
+}
+
+fn page_sum(id: usize, bytes: &[u8]) -> [u8; 4] {
+    let start = sum(SEED, &(id as u32).to_le_bytes());
+    sum(start, &bytes[..END]).to_le_bytes()
+}
+
+pub fn seal(id: usize, bytes: &mut [u8]) {
+    let check = page_sum(id, bytes);
+    bytes[END..].copy_from_slice(&check);
+}
+
+pub fn validate(id: usize, bytes: &[u8]) -> Result<(), crate::error::Error> {
+    if bytes.len() != 512 || &bytes[END..] != &page_sum(id, bytes) {
+        return Err(crate::error::at(Op::Checksum, id, 74));
+    }
+    Ok(())
+}

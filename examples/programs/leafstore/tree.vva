@@ -1,3 +1,4 @@
+use crate::error::{Op, Error, during};
 use crate::page::{Page, blank, MAX, MIN};
 use crate::cache::{self, Cache};
 
@@ -15,11 +16,11 @@ pub fn new() -> Tree {
 }
 
 impl Tree {
-    pub fn page(&mut self, id: usize) -> Result<&Page, i64> {
+    pub fn page(&mut self, id: usize) -> Result<&Page, Error> {
         self.cache.read(id)
     }
 
-    pub fn find(&mut self, k: &[u8]) -> Result<usize, i64> {
+    pub fn find(&mut self, k: &[u8]) -> Result<usize, Error> {
         let mut id = self.root;
         loop {
             let page = self.page(id)?;
@@ -29,7 +30,7 @@ impl Tree {
         }
     }
 
-    pub fn get(&mut self, k: &[u8]) -> Result<Option<&[u8]>, i64> {
+    pub fn get(&mut self, k: &[u8]) -> Result<Option<&[u8]>, Error> {
         let id = self.find(k)?;
         let p = self.page(id)?.as_leaf();
         let i = p.lower(k);
@@ -39,7 +40,7 @@ impl Tree {
         Ok(None)
     }
 
-    fn point(&mut self, parent: usize, i: usize, id: usize, fresh: bool) -> Result<(), i64> {
+    fn point(&mut self, parent: usize, i: usize, id: usize, fresh: bool) -> Result<(), Error> {
         let mut min = [0u8; 23];
         let k = self.page(id)?.key(0);
         let n = k.len();
@@ -55,7 +56,7 @@ impl Tree {
     }
 
     // A nonzero return asks the parent to install a right sibling.
-    fn add(&mut self, id: usize, k: &[u8], v: &[u8]) -> Result<usize, i64> {
+    fn add(&mut self, id: usize, k: &[u8], v: &[u8]) -> Result<usize, Error> {
         let p = self.page(id)?;
         let leaf = p.leaf();
         if leaf {
@@ -84,8 +85,8 @@ impl Tree {
         Ok(other)
     }
 
-    pub fn put(&mut self, k: &[u8], v: &[u8]) -> Result<(), i64> {
-        if k.len() > 23 || v.len() > 24 { return Err(22); }
+    pub fn put(&mut self, k: &[u8], v: &[u8]) -> Result<(), Error> {
+        if k.len() > 23 || v.len() > 24 { return Err(during(Op::Put, 22)); }
         let root = self.root;
         let sibling = self.add(root, k, v)?;
         if sibling != 0 {
@@ -97,7 +98,7 @@ impl Tree {
         Ok(())
     }
 
-    fn repair(&mut self, parent: usize, index: usize) -> Result<(), i64> {
+    fn repair(&mut self, parent: usize, index: usize) -> Result<(), Error> {
         let i = if index == 0 { 0 } else { index - 1 };
         let p = self.page(parent)?.interior();
         let left = p.child(i);
@@ -113,7 +114,7 @@ impl Tree {
         Ok(())
     }
 
-    fn erase(&mut self, id: usize, k: &[u8]) -> Result<bool, i64> {
+    fn erase(&mut self, id: usize, k: &[u8]) -> Result<bool, Error> {
         let p = self.page(id)?;
         if p.leaf() {
             let i = p.as_leaf().lower(k);
@@ -135,7 +136,7 @@ impl Tree {
         Ok(true)
     }
 
-    pub fn delete(&mut self, k: &[u8]) -> Result<bool, i64> {
+    pub fn delete(&mut self, k: &[u8]) -> Result<bool, Error> {
         let root = self.root;
         if !self.erase(root, k)? { return Ok(false); }
         let p = self.page(root)?;

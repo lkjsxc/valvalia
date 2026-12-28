@@ -1,5 +1,6 @@
 // A file-backed pool has a fixed number of frames. The in-memory variant
 // keeps one frame per page, indexed directly, for the same tree algorithms.
+use crate::error::{Op, Error, during, at};
 use crate::page::{Page, blank, split, balance};
 use crate::image::SIZE;
 
@@ -38,12 +39,12 @@ pub fn disk(file: File, count: usize, width: usize, free: usize) -> Cache {
     Cache { pages, saved: Vec::new(), tags, file: Some(file), count, free, hand: 0, evictions: 0, writes: 0 }
 }
 
-pub fn read_page(file: &mut File, id: usize, dest: &mut [u8]) -> Result<(), i64> {
-    file.seek((id * SIZE) as i64, 0)?;
+pub fn read_page(file: &mut File, id: usize, dest: &mut [u8]) -> Result<(), Error> {
+    file.seek((id * SIZE) as i64, 0).map_err(|e| at(Op::Read, id, e))?;
     let mut offset = 0usize;
     while offset < SIZE {
-        let n = file.read(&mut dest[offset..])?;
-        if n == 0 { return Err(5); }
+        let n = file.read(&mut dest[offset..]).map_err(|e| at(Op::Read, id, e))?;
+        if n == 0 { return Err(at(Op::Read, id, 5)); }
         offset += n;
     }
     Ok(())
@@ -54,19 +55,20 @@ impl Cache {
         !self.tags.is_empty()
     }
 
-    fn write_back(&mut self, slot: usize) -> Result<(), i64> {
+    fn write_back(&mut self, slot: usize) -> Result<(), Error> {
         if self.tags[slot].dirty {
             let id = self.tags[slot].id;
             let file = self.file.as_mut().unwrap();
-            file.seek((id * SIZE) as i64, 0)?;
-            file.write_all(&self.pages[slot].bytes)?;
+            crate::digest::seal(id, &mut self.pages[slot].bytes);
+            file.seek((id * SIZE) as i64, 0).map_err(|e| at(Op::Write, id, e))?;
+            file.write_all(&self.pages[slot].bytes).map_err(|e| at(Op::Write, id, e))?;
             self.tags[slot].dirty = false;
             self.writes += 1;
         }
         Ok(())
     }
 
-    fn victim(&mut self) -> Result<usize, i64> {
+    fn victim(&mut self) -> Result<usize, Error> {
         // One complete revolution removes second chances. The next must
         // either find an unpinned frame or report a full pool.
         let width = self.tags.len();
@@ -83,11 +85,11 @@ impl Cache {
             self.tags[i].id = 0;
             return Ok(i);
         }
-        Err(16)
+        Err(during(Op::Cache, 16))
     }
 
-    fn locate(&mut self, id: usize, dirty: bool) -> Result<usize, i64> {
-        if id == 0 || id >= self.count { return Err(22); }
+    fn locate(&mut self, id: usize, dirty: bool) -> Result<usize, Error> {
+        if id == 0 || id >= self.count { return Err(at(Op::Cache, id, 22)); }
         if !self.persistent() { return Ok(id); }
         for i in 0..self.tags.len() {
             if self.tags[i].id == id {
@@ -104,7 +106,7 @@ impl Cache {
 
     // Only unlink a page after the frame has been loaded successfully.
     // The caller removes the incoming tree edge before releasing a page.
-    pub fn release(&mut self, id: usize) -> Result<(), i64> {
+    pub fn release(&mut self, id: usize) -> Result<(), Error> {
         let previous = self.free;
         let page = self.edit(id)?;
         page.bytes = [0u8; 512];
@@ -113,18 +115,18 @@ impl Cache {
         Ok(())
     }
 
-    pub fn allocate(&mut self, leaf: bool) -> Result<usize, i64> {
+    pub fn allocate(&mut self, leaf: bool) -> Result<usize, Error> {
         if self.free != 0 {
             let id = self.free;
             let page = self.edit(id)?;
-            if page.bytes[0] != 0 { return Err(22); }
+            if page.bytes[0] != 0 { return Err(at(Op::Cache, id, 22)); }
             let next = page.next();
             *page = blank(leaf);
             self.free = next;
             return Ok(id);
         }
         let id = self.count;
-        if id >= 4294967295usize { return Err(27); }
+        if id >= 4294967295usize { return Err(at(Op::Cache, id, 27)); }
         if self.persistent() {
             let i = self.victim()?;
             self.pages[i] = blank(leaf);
@@ -136,19 +138,19 @@ impl Cache {
         Ok(id)
     }
 
-    pub fn read(&mut self, id: usize) -> Result<&Page, i64> {
+    pub fn read(&mut self, id: usize) -> Result<&Page, Error> {
         let i = self.locate(id, false)?;
         Ok(&self.pages[i])
     }
 
-    pub fn edit(&mut self, id: usize) -> Result<&mut Page, i64> {
+    pub fn edit(&mut self, id: usize) -> Result<&mut Page, Error> {
         let i = self.locate(id, true)?;
         Ok(&mut self.pages[i])
     }
 
     // A single view excludes refill statically. For a pair we pin the
     // first frame while fetching the second and release both after use.
-    fn pin(&mut self, id: usize) -> Result<usize, i64> {
+    fn pin(&mut self, id: usize) -> Result<usize, Error> {
         let i = self.locate(id, true)?;
         if self.persistent() { self.tags[i].pins += 1; }
         Ok(i)
@@ -158,8 +160,8 @@ impl Cache {
         if self.persistent() { self.tags[i].pins -= 1; }
     }
 
-    pub fn pair(&mut self, left: usize, right: usize, divide: bool) -> Result<bool, i64> {
-        if left == right { return Err(22); }
+    pub fn pair(&mut self, left: usize, right: usize, divide: bool) -> Result<bool, Error> {
+        if left == right { return Err(at(Op::Cache, left, 22)); }
         let i = self.pin(left)?;
         let j = match self.pin(right) {
             Ok(slot) => slot,
@@ -183,7 +185,7 @@ impl Cache {
     // A normal Iterator lets the caller retain every yielded reference.
     // Memory pages are already stable. For a file-backed range, preserve
     // just its leaf chain in key order before lending out any rows.
-    pub fn stable(&mut self, first: usize, last: usize) -> Result<&[Page], i64> {
+    pub fn stable(&mut self, first: usize, last: usize) -> Result<&[Page], Error> {
         if !self.persistent() { return Ok(self.pages.as_slice()); }
         self.saved.clear();
         let mut id = first;
@@ -198,15 +200,30 @@ impl Cache {
         Ok(self.saved.as_slice())
     }
 
-    pub fn flush(&mut self, header: &Page) -> Result<(), i64> {
+    // Re-read the whole working image, bypassing even resident frames.
+    // This also checks any pages written by earlier dirty evictions.
+    pub fn verify(&mut self, header: &Page) -> Result<(), Error> {
+        self.flush(header)?;
+        let file = self.file.as_mut().unwrap();
+        if file.seek(0, 2)? != self.count * SIZE { return Err(at(Op::Verify, 0, 22)); }
+        let mut buf = [0u8; 512];
+        for id in 0..self.count {
+            read_page(file, id, &mut buf)?;
+            crate::digest::validate(id, &buf)?;
+        }
+        Ok(())
+    }
+
+    pub fn flush(&mut self, header: &Page) -> Result<(), Error> {
         for i in 0..self.tags.len() {
-            if self.tags[i].pins != 0 { return Err(16); }
+            if self.tags[i].pins != 0 { return Err(during(Op::Cache, 16)); }
             self.write_back(i)?;
         }
         let file = self.file.as_mut().unwrap();
-        file.rewind()?;
-        file.write_all(&header.bytes)?;
-        file.sync()
+        file.rewind().map_err(|e| at(Op::Write, 0, e))?;
+        file.write_all(&header.bytes).map_err(|e| at(Op::Write, 0, e))?;
+        file.sync()?;
+        Ok(())
     }
 }
 

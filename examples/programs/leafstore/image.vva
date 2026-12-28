@@ -1,5 +1,6 @@
 // This format is independent of the host's struct layout. The first page
 // holds the root and extent, and a page's ID is its index in the image.
+use crate::error::{Op, Error, at};
 use crate::tree::Tree;
 use crate::page::{Page, number};
 use crate::audit;
@@ -13,6 +14,7 @@ pub fn header(root: usize, count: usize, serial: u32, free: usize) -> Page {
     p.bytes[12..16].copy_from_slice(&(count as u32).to_le_bytes());
     p.bytes[16..20].copy_from_slice(&serial.to_le_bytes());
     p.bytes[20..24].copy_from_slice(&(free as u32).to_le_bytes());
+    crate::digest::seal(0, &mut p.bytes);
     p
 }
 
@@ -28,34 +30,32 @@ pub fn metadata(bytes: &[u8]) -> Option<(usize, usize, u32, usize)> {
     Some((root, count, number(&bytes[16..20]) as u32, number(&bytes[20..24])))
 }
 
-pub fn pack(tree: &mut Tree) -> Result<Vec<u8>, i64> {
+pub fn pack(tree: &mut Tree) -> Result<Vec<u8>, Error> {
     let count = tree.cache.count;
     let first = header(tree.root, count, tree.serial, tree.cache.free);
     let mut image = Vec::with_capacity(count * SIZE);
     image.extend_from_slice(&first.bytes);
     for id in 1..count {
-        image.extend_from_slice(&tree.page(id)?.bytes);
+        let mut bytes = tree.page(id)?.bytes;
+        crate::digest::seal(id, &mut bytes);
+        image.extend_from_slice(&bytes);
     }
     Ok(image)
 }
 
-pub fn unpack(bytes: &[u8]) -> Option<Tree> {
-    if bytes.len() < SIZE {
-        return None;
-    }
-    let (root, count, serial, free) = metadata(&bytes[..SIZE])?;
-    if bytes.len() != count * SIZE {
-        return None;
-    }
+pub fn unpack(bytes: &[u8]) -> Result<Tree, Error> {
+    if bytes.len() < SIZE { return Err(at(Op::Read, 0, 5)); }
+    crate::digest::validate(0, &bytes[..SIZE])?;
+    let (root, count, serial, free) = metadata(&bytes[..SIZE]).ok_or(at(Op::Open, 0, 22))?;
+    if bytes.len() != count * SIZE { return Err(at(Op::Open, 0, 22)); }
     let mut pages = Vec::with_capacity(count);
     for id in 0..count {
         let mut page = Page { bytes: [0u8; 512] };
         page.bytes.copy_from_slice(&bytes[id * SIZE..(id + 1) * SIZE]);
+        if id != 0 { crate::digest::validate(id, &page.bytes)?; }
         pages.push(page);
     }
     let mut tree = Tree { root, serial, cache: crate::cache::memory(pages, free) };
-    if audit::check(&mut tree).is_err() {
-        return None;
-    }
-    Some(tree)
+    audit::check(&mut tree)?;
+    Ok(tree)
 }
