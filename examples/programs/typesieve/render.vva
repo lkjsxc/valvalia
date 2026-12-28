@@ -1,0 +1,50 @@
+use crate::types::{Arena, Ty, Visitor};
+
+pub struct Printer<'a> {
+    arena: &'a mut Arena,
+    labels: bool,
+    ids: Vec<usize>,
+}
+
+impl<'a> Printer<'a> {
+    pub fn new(arena: &'a mut Arena, labels: bool) -> Printer<'a> {
+        Printer { arena, labels, ids: Vec::new() }
+    }
+
+    fn letter(&mut self, v: usize) -> String {
+        if self.labels {
+            let label = self.arena.label(v);
+            if !label.is_empty() { return label; }
+        }
+        let mut i = 0usize;
+        while i < self.ids.len() && self.ids[i] != v { i += 1; }
+        if i == self.ids.len() { self.ids.push(v); }
+        if i >= 26 { return format!("t{}", i); }
+        let c = (b'a' + i as u8) as char;
+        c.to_string()
+    }
+}
+
+impl<'a> Visitor<Ty> for Printer<'a> {
+    type Output = String;
+    fn visit(&mut self, ty: &Ty) -> String {
+        match self.arena.head(ty) {
+            Ty::Var(id) => self.letter(id),
+            Ty::Con(name, fields) => {
+                let mut args = Vec::new();
+                for child in fields.iter() { args.push(self.visit(child)); }
+                if name == "Fn" && args.len() == 2 {
+                    return format!("({} -> {})", args[0], args[1]);
+                }
+                if name == "List" && args.len() == 1 { return format!("[{}]", args[0]); }
+                if name == "Tuple" { return format!("({})", args.join(", ")); }
+                if args.is_empty() { return name; }
+                format!("{}({})", name, args.join(", "))
+            }
+        }
+    }
+}
+
+pub fn show(arena: &mut Arena, ty: &Ty) -> String {
+    Printer::new(arena, false).visit(ty)
+}

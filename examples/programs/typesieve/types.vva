@@ -1,0 +1,157 @@
+//! Terms never borrow cells. Sharing the immutable children makes peeling
+//! an alias cheap, even when its solution is a large function type.
+use std::rc::Rc;
+use crate::syntax::{Span, Error, error};
+
+#[derive(Clone)]
+pub enum Ty {
+    Var(usize),
+    Con(String, Rc<Vec<Ty>>),
+}
+
+pub fn con(name: &str, fields: Vec<Ty>) -> Ty {
+    Ty::Con(name.to_string(), Rc::new(fields))
+}
+
+pub fn base(name: &str) -> Ty {
+    con(name, Vec::new())
+}
+
+pub fn arrow(arg: Ty, result: Ty) -> Ty {
+    con("Fn", vec![arg, result])
+}
+
+pub trait Visitor<T> {
+    type Output;
+    fn visit(&mut self, value: &T) -> Self::Output;
+}
+
+struct Cell {
+    parent: usize,
+    rank: usize,
+    pub level: usize,
+    solution: Option<Ty>,
+    name: String,
+}
+
+pub struct Arena {
+    cells: Vec<Cell>,
+}
+
+pub struct Mismatch {
+    pub at: Span,
+    pub left: String,
+    pub right: String,
+    pub infinite: bool,
+}
+
+impl From<Mismatch> for Error {
+    fn from(m: Mismatch) -> Error {
+        let why = if m.infinite { "infinite" } else { "mismatch" };
+        error(m.at, &format!("{} {} vs {}", why, m.left, m.right))
+    }
+}
+
+impl Arena {
+    pub fn new() -> Arena {
+        Arena { cells: Vec::new() }
+    }
+
+    pub fn fresh(&mut self, level: usize, name: &str) -> Ty {
+        let id = self.cells.len();
+        self.cells.push(Cell {
+            parent: id, rank: 0, level, solution: None, name: name.to_string(),
+        });
+        Ty::Var(id)
+    }
+
+    fn root(&mut self, id: usize) -> usize {
+        let parent = self.cells[id].parent;
+        if id == parent { return id; }
+        let r = self.root(parent);
+        self.cells[id].parent = r;
+        r
+    }
+
+    pub fn head(&mut self, ty: &Ty) -> Ty {
+        match ty {
+            Ty::Var(id) => {
+                let r = self.root(*id);
+                match &self.cells[r].solution {
+                    Some(t) => t.clone(),
+                    None => Ty::Var(r),
+                }
+            }
+            _ => ty.clone(),
+        }
+    }
+
+    pub fn label(&self, id: usize) -> String {
+        self.cells[id].name.clone()
+    }
+
+    pub fn level(&self, id: usize) -> usize {
+        self.cells[id].level
+    }
+
+    fn join(&mut self, a: usize, b: usize) {
+        if a == b { return; }
+        if self.cells[a].rank < self.cells[b].rank {
+            self.join(b, a);
+            return;
+        }
+        if self.cells[a].rank == self.cells[b].rank { self.cells[a].rank += 1; }
+        let level = self.cells[a].level.min(self.cells[b].level);
+        self.cells[a].level = level;
+        self.cells[b].parent = a;
+    }
+
+    // Every free variable reachable through this new edge escapes to the
+    // older level. Otherwise a later let might quantify an outer parameter.
+    fn occurs(&mut self, id: usize, ty: &Ty) -> bool {
+        match self.head(ty) {
+            Ty::Var(v) => {
+                if v == id { return true; }
+                let level = self.cells[id].level.min(self.cells[v].level);
+                self.cells[v].level = level;
+                false
+            }
+            Ty::Con(_, fields) => {
+                for t in fields.iter() {
+                    if self.occurs(id, t) { return true; }
+                }
+                false
+            }
+        }
+    }
+
+    fn failure(&mut self, at: Span, left: &Ty, right: &Ty, infinite: bool) -> Mismatch {
+        let mut printer = crate::render::Printer::new(self, true);
+        let first = printer.visit(left);
+        let second = printer.visit(right);
+        Mismatch { at, left: first, right: second, infinite }
+    }
+
+    pub fn unify(&mut self, left: &Ty, right: &Ty, at: Span) -> Result<(), Mismatch> {
+        let a = self.head(left);
+        let b = self.head(right);
+        match (&a, &b) {
+            (Ty::Var(x), Ty::Var(y)) => self.join(*x, *y),
+            (Ty::Var(x), _) => {
+                if self.occurs(*x, &b) { return Err(self.failure(at, &a, &b, true)); }
+                self.cells[*x].solution = Some(b.clone());
+            }
+            (_, Ty::Var(y)) => {
+                if self.occurs(*y, &a) { return Err(self.failure(at, &a, &b, true)); }
+                self.cells[*y].solution = Some(a.clone());
+            }
+            (Ty::Con(f, xs), Ty::Con(g, ys)) => {
+                if f != g || xs.len() != ys.len() {
+                    return Err(self.failure(at, &a, &b, false));
+                }
+                for i in 0..xs.len() { self.unify(&xs[i], &ys[i], at)?; }
+            }
+        }
+        Ok(())
+    }
+}

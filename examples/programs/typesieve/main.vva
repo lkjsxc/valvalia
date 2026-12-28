@@ -1,3 +1,6 @@
+mod types;
+mod render;
+mod pairs;
 mod resolve;
 mod syntax;
 mod parser;
