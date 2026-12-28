@@ -2811,6 +2811,14 @@ nor a [short local borrow](../tests/conformance/trait_regions/reject_forward_loc
 suffices. This rule requires a unique matching bound, an independent input
 lifetime and a result without views.
 
+A [recursive call](../tests/conformance/trait_regions/recursive_fixed.vva)
+that uses its own fixed bound must respect the same lifetime. A borrow of a
+[local vector](../tests/conformance/trait_regions/reject_recursive_fixed.vva)
+is too short, including with [explicit type arguments](../tests/conformance/trait_regions/reject_recursive_where.vva)
+or inside a [record](../tests/conformance/trait_regions/reject_recursive_record.vva).
+A [higher-ranked bound](../tests/conformance/trait_regions/recursive_fresh.vva)
+allows a fresh borrow on each call.
+
 An implementation may quantify its reference argument independently of its
 receiver, as in `impl<'a, 'b> Compare<&'b [u8]> for &'a [u8]`. The same
 implementation can prove either a fresh or a fixed application. A static
