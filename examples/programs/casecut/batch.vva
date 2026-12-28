@@ -1,5 +1,6 @@
 // A round has one slot per logical deletion. Trial zero is reserved
 // for establishing the failure. No reply is allowed to cross a barrier.
+use crate::group::{self, Meter};
 use crate::cuts::{self, Cut};
 use crate::search::{self, Case, Winner};
 use crate::serial::Request;
@@ -8,12 +9,13 @@ use crate::wire::{Fault, Key, Reply, Verdict};
 pub struct Slot {
     pub cut: Cut,
     pub key: Key,
+    pub first: usize,
     pub answer: Option<Verdict>,
 }
 
 impl Slot {
     fn new(key: Key, cut: Cut) -> Slot {
-        Slot { key, cut, answer: None }
+        Slot { key, cut, first: 0, answer: None }
     }
 }
 
@@ -21,6 +23,8 @@ pub struct Lane {
     pub case: Case,
     pub slots: Vec<Slot>,
     pub active: bool,
+    pub meter: Meter,
+    pub queries: usize,
     count: usize,
 }
 
@@ -34,11 +38,19 @@ impl Lane {
             case,
             slots: Vec::new(),
             active: true,
+            meter: Meter::new(),
+            queries: 0,
             count: 0,
         }
     }
 
-    pub fn prepare(&mut self) {
+    pub fn prepare(&mut self, unique: bool) {
+        self.plan();
+        self.queries = group::classify(&self.case.data, &mut self.slots, unique);
+        self.meter.issued(self.slots.len(), self.queries);
+    }
+
+    fn plan(&mut self) {
         self.slots.clear();
         if !self.active { return; }
         if self.case.round == 0 {
@@ -69,7 +81,7 @@ impl Lane {
             index -= 1;
         }
         if index >= self.slots.len() { return Err(Fault::Identity); }
-        if self.slots[index].key != key { return Err(Fault::Identity); }
+        if self.slots[index].first != index || self.slots[index].key != key { return Err(Fault::Identity); }
         if self.slots[index].answer.is_some() { return Err(Fault::Duplicate); }
         self.slots[index].answer = Some(reply.verdict);
         Ok(())
@@ -105,19 +117,25 @@ impl Lane {
 
     pub fn settle(&mut self, out: &mut Stdout) {
         if !self.active { return; }
+        group::expand(&mut self.slots);
         // Canonical order makes the transcript independent of delivery.
-        for slot in &self.slots {
+        for i in 0..self.slots.len() {
+            let slot = &self.slots[i];
+            if slot.first != i { continue; }
             let verdict = slot.answer.unwrap();
             out.write(format!("say {} {}\n", slot.key.text(), verdict.text()).as_bytes());
         }
         if self.case.round == 0 {
             self.original(out);
+            if !self.active { self.meter.report(self.case.id, out); }
             return;
         }
         let winner = self.winner();
         self.case.advance(out, self.count, winner);
+        if winner.is_some() { self.meter.replaced(self.case.data.len()); }
         if self.case.finished {
             self.case.result(out);
+            self.meter.report(self.case.id, out);
             self.active = false;
         }
     }

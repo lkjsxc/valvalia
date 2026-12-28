@@ -328,11 +328,35 @@ def rounds(log):
     return groups
 
 
-def batch_log(cases, mode="byte", driver=judge, order="normal"):
+def wire_groups(ident, data, mode, driver, unique):
+    events = rounds(reference(data, mode, driver, ident, batch=True)[0])
+    result = []
+    size = len(data)
+    logical = queries = commits = copied = 0
+    for r, asks, answers, decision in events:
+        logical += len(asks)
+        selected = {}
+        for index, row in enumerate(asks):
+            key = row.split()[-1] if unique else index
+            selected.setdefault(key, index)
+        queries += len(selected)
+        for event in decision:
+            if event.startswith("cut "):
+                parts = event.split()
+                size -= int(parts[7])-int(parts[6])
+                copied += size
+                commits += 1
+        result.append((r, [asks[i] for i in selected.values()],
+                       [answers[i] for i in selected.values()], decision))
+    result[-1][-1].append(f"stats {ident} {logical} {queries} {commits} {copied}")
+    return result
+
+
+def batch_log(cases, mode="byte", driver=judge, order="normal", unique=False):
     import random
     import itertools
     rng = random.Random(24)
-    groups = [rounds(reference(data, mode, driver, i, batch=True)[0]) for i,data in cases]
+    groups = [wire_groups(i, data, mode, driver, unique) for i,data in cases]
     trace, incoming = [], []
     for wave in itertools.zip_longest(*groups):
         answers = []
@@ -365,6 +389,24 @@ def batches(c):
                        ("1 0 0","identity"), ("1 1 3","identity"), ("1 1 0","identity")]:
         text = "batch 1 pipe byte 4242\nsay 1 0 0 fail Y\nsay 1 1 2 fail Y\n"
         c.check(text+f"say {key} fail Y\n", prefix+f"error {fault}\n")
+
+
+@stage
+def repeated(c):
+    for data, mode in [(b"BBBBB","byte"), (b"A\nA\nC\nC\n","both"), (b"BAAAB","byte"),
+                       (b"B\nB\nB", "line"), (b"AAACCC","byte")]:
+        cases = [(5,data),(8,data)]
+        full = batch_log(cases,mode)[0]
+        grouped, incoming = batch_log(cases,mode,order="shuffle",unique=True)
+        def decisions(trace):
+            return [s for s in trace.splitlines() if s.startswith(("cut ","miss ","done "))]
+        assert decisions(full) == decisions(grouped)
+        c.check(f"unique 5 pipe {mode} {encoded(data)} 8 {encoded(data)}\n"+incoming, grouped)
+    trace, _ = batch_log([(1,b"BBBB")],unique=True)
+    assert "stats 1 6 4 2 3" in trace
+    c.check("unique 1 local byte 42424242\n",trace)
+    c.check("unique 1 pipe byte 4242\nsay 1 0 0 fail Y\nsay 1 1 2 fail Y\n",
+            "ask 1 0 0 4242\nend 1 0 1\nsay 1 0 0 fail Y\nask 1 1 1 42\nend 1 1 1\nerror identity\n")
 
 
 def main():

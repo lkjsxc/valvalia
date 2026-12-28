@@ -5,8 +5,8 @@ library beside it. The check requires Python 3 and rustc. It emits fresh
 valvalia IR in target/ and checks exact transcripts.
 
 ```sh
-python3 -B examples/programs/casecut/check.py interpreter --through 7
-python3 -B examples/programs/casecut/check.py native --through 7
+python3 -B examples/programs/casecut/check.py interpreter --through 8
+python3 -B examples/programs/casecut/check.py native --through 8
 "$VALVALIA_COMPILER" run examples/programs/casecut/main.vva --no-store \
   --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native \
   --grant input --grant out < examples/programs/casecut/fixtures/probe.txt
@@ -53,3 +53,12 @@ Drain each active case through `end ID ROUND COUNT` before writing replies.
 Return exactly COUNT answers per case, in any order across both. The owner
 checks them all before either case moves and takes the lowest winning trial
 number. It echoes replies in trial order. Invalid keys abort the session.
+
+`unique` takes the same fields as `batch`. Within each batch only the
+first trial of each distinct byte string is sent. Its answer covers all
+equal candidates, even with a different cut boundary. No cross-case or
+cross-round reuse. Both commands close with `stats ID TRIALS QUERIES
+COMMITS COPIED`. Counts include the original. COPIED counts survivor
+bytes written into replacements. Trials borrow slices, hence copy zero
+payload bytes. Hex encoding, initial decoding, origin indices and runtime
+allocation traffic are separate from these payload copies.

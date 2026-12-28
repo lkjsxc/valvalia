@@ -6,8 +6,10 @@ use crate::wire::{self, Fault, Reply};
 
 pub fn announce(out: &mut Stdout, lane: &Lane) -> usize {
     if !lane.active { return 0; }
-    let count = lane.slots.len();
-    for slot in &lane.slots {
+    let count = lane.queries;
+    for i in 0..lane.slots.len() {
+        let slot = &lane.slots[i];
+        if slot.first != i { continue; }
         let pair = cuts::split(&lane.case.data, slot.cut);
         let bytes = wire::hex(pair.left, pair.right);
         out.write(format!("ask {} {bytes}\n", slot.key.text()).as_bytes());
@@ -20,6 +22,7 @@ pub fn announce(out: &mut Stdout, lane: &Lane) -> usize {
 
 pub fn local(lane: &mut Lane) -> Result<(), Fault> {
     for i in 0..lane.slots.len() {
+        if lane.slots[i].first != i { continue; }
         let key = lane.slots[i].key;
         let pair = cuts::split(&lane.case.data, lane.slots[i].cut);
         let verdict = rule::judge(pair.left, pair.right);
@@ -56,7 +59,7 @@ pub fn run(input: &mut Stdin, out: &mut Stdout, fields: &[&str]) -> Result<(), F
     loop {
         let mut pending = 0usize;
         for lane in &mut lanes {
-            lane.prepare();
+            lane.prepare(fields[0] == "unique");
             pending += announce(out, lane);
         }
         if pending == 0 { return Ok(()); }
