@@ -1,0 +1,26 @@
+// expect: value 42
+// A bound on a struct that is still being declared is answered from the whole struct.
+use std::marker::PhantomData;
+trait Mark { fn mark(&self) -> usize; }
+struct Copied<T: Copy> { value: T }
+#[derive(Clone, Copy)] struct Shown<T: Copy> { kind: PhantomData<T>, size: usize }
+#[derive(Clone, Copy)] struct Plain { shown: PhantomData<Shown<Plain>>, size: usize }
+struct Cloned<T> where T: Clone { value: T }
+struct Marked<T: Mark> { value: T }
+#[derive(Clone, Copy)] struct Flat<'a> { size: usize, next: Option<&'a Copied<Flat<'a>>>, shown: usize }
+#[derive(Clone)] struct Node { items: Vec<usize>, next: Option<std::rc::Rc<Cloned<Option<Node>>>> }
+struct Leaf { size: usize, next: Option<Box<Marked<Leaf>>> }
+impl Mark for Leaf { fn mark(&self) -> usize { self.size + match &self.next { Some(next) => next.value.mark(), None => 0 } } }
+fn twice<T: Copy>(copied: &Copied<T>) -> (T, T) { (copied.value, copied.value) }
+pub fn main() -> usize {
+    let first = Copied { value: Flat { size: 3, next: None, shown: 1 } };
+    let second = Flat { size: 4, next: Some(&first), shown: 0 };
+    let pair = twice(second.next.unwrap());
+    let inner = Node { items: vec![1, 2, 3], next: None };
+    let node = Node { items: vec![5], next: Some(std::rc::Rc::new(Cloned { value: Some(inner) })) };
+    let copy = node.clone();
+    let held = match &copy.next { Some(next) => next.value.clone().unwrap().items.len(), None => 0 };
+    let leaf = Leaf { size: 10, next: Some(Box::new(Marked { value: Leaf { size: 20, next: None } })) };
+    let shown: Shown<Plain> = Shown { kind: PhantomData, size: 1 };
+    pair.0.size + pair.1.shown + second.size + held + leaf.mark() + shown.size
+}

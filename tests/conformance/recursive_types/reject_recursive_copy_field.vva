@@ -1,0 +1,7 @@
+// expect: reject E_TYPE
+// A plain type that asks for Copy is still refused for a field that is not.
+#[derive(Clone, Copy)]
+struct Mark { of: Option<Node> }
+#[derive(Clone)]
+struct Node { marks: Vec<Mark> }
+pub fn main() -> usize { let node = Node { marks: Vec::new() }; node.marks.len() }

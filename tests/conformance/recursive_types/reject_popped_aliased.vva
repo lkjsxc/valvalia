@@ -1,0 +1,19 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// A popped node that shows itself reached through a type alias still comes from the vector that held near.
+type M<'a> = Option<N<'a>>; struct N<'a> { r: &'a usize, kids: Vec<M<'a>> }
+pub fn probe() -> usize {
+    let far = 3usize;
+    let result: &usize;
+    {
+        let near = 2usize;
+        let pick = |x| {
+            let mut all = vec![N { r: x, kids: Vec::new() }];
+            all.push(N { r: &near, kids: Vec::new() });
+            let _ = &near;
+            all.pop().unwrap().r
+        };
+        result = pick(&far);
+    }
+    *result
+}

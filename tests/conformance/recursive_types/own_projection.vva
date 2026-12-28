@@ -1,0 +1,26 @@
+// expect: value 562124
+// A field may name an associated type of the type that is being declared.
+trait Has { type Out; }
+struct Slot { next: Option<Box<<Slot as Has>::Out>>, rank: usize }
+impl Has for Slot { type Out = Slot; }
+struct Wide<T> { next: Option<Box<<Wide<T> as Has>::Out>>, rank: T }
+impl<T> Has for Wide<T> { type Out = Vec<T>; }
+enum Tree<T> { Leaf(T), Many(Vec<<Tree<T> as Has>::Out>) }
+struct Row<T> { tree: Tree<T>, times: usize }
+impl<T> Has for Tree<T> { type Out = Row<T>; }
+fn sum(tree: &Tree<usize>) -> usize {
+    match tree {
+        Tree::Leaf(rank) => *rank,
+        Tree::Many(rows) => { let mut total = 0; for row in rows { total += sum(&row.tree) * row.times; } total }
+    }
+}
+pub fn main() -> usize {
+    let last = Slot { next: None, rank: 1 };
+    let slot = Slot { next: Some(Box::new(last)), rank: 2 };
+    let wide = Wide { next: Some(Box::new(vec![4usize])), rank: 2usize };
+    let inner = Tree::Many(vec![Row { tree: Tree::Leaf(5usize), times: 1 }]);
+    let tree = Tree::Many(vec![Row { tree: Tree::Leaf(3), times: 2 }, Row { tree: inner, times: 10 }]);
+    let slots = slot.rank * 10 + slot.next.unwrap().rank;
+    let wides = wide.rank * 10 + wide.next.unwrap()[0];
+    sum(&tree) * 10000 + slots * 100 + wides
+}

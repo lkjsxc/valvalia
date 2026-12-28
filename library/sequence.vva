@@ -747,14 +747,20 @@ impl<T> VecExtract<T> for Vec<T> {
     }
 }
 
-/// Bytes without the ASCII whitespace at their ends.
+/// Bytes read as ASCII text.
 pub trait SliceAsciiTrim {
+    fn is_ascii(&self) -> bool;
     fn trim_ascii_start<'a>(&'a self) -> &'a [u8];
     fn trim_ascii_end<'a>(&'a self) -> &'a [u8];
     fn trim_ascii<'a>(&'a self) -> &'a [u8];
 }
 fn ascii_space(byte: u8) -> bool { byte == 32u8 || byte == 9u8 || byte == 10u8 || byte == 12u8 || byte == 13u8 }
 impl SliceAsciiTrim for [u8] {
+    fn is_ascii(&self) -> bool {
+        let mut at = 0usize;
+        while at < self.len() { if self[at] >= 128u8 { return false; } at += 1; }
+        true
+    }
     fn trim_ascii_start<'a>(&'a self) -> &'a [u8] {
         let mut start = 0usize;
         while start < self.len() && ascii_space(self[start]) { start += 1; }
@@ -768,11 +774,13 @@ impl SliceAsciiTrim for [u8] {
     fn trim_ascii<'a>(&'a self) -> &'a [u8] { self.trim_ascii_start().trim_ascii_end() }
 }
 impl SliceAsciiTrim for Vec<u8> {
+    fn is_ascii(&self) -> bool { self.as_slice().is_ascii() }
     fn trim_ascii_start<'a>(&'a self) -> &'a [u8] { self.as_slice().trim_ascii_start() }
     fn trim_ascii_end<'a>(&'a self) -> &'a [u8] { self.as_slice().trim_ascii_end() }
     fn trim_ascii<'a>(&'a self) -> &'a [u8] { self.as_slice().trim_ascii() }
 }
 impl<const N: usize> SliceAsciiTrim for [u8; N] {
+    fn is_ascii(&self) -> bool { self.as_slice().is_ascii() }
     fn trim_ascii_start<'a>(&'a self) -> &'a [u8] { self.as_slice().trim_ascii_start() }
     fn trim_ascii_end<'a>(&'a self) -> &'a [u8] { self.as_slice().trim_ascii_end() }
     fn trim_ascii<'a>(&'a self) -> &'a [u8] { self.as_slice().trim_ascii() }

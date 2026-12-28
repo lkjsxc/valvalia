@@ -1,0 +1,16 @@
+// expect: value 1101011
+// Bytes tell whether they are all ASCII: a slice, an array, a Vec and an empty view.
+fn digit(held: bool) -> usize { if held { 1 } else { 0 } }
+fn all(bytes: &[u8]) -> bool { bytes.is_ascii() }
+pub fn main() -> usize {
+    let row = [0u8, 65, 127];
+    let past = vec![65u8, 128];
+    let word = String::from("né");
+    let mut total = digit(all(&row));
+    total = total * 10 + digit(row.is_ascii());
+    total = total * 10 + digit(past.is_ascii());
+    total = total * 10 + digit(past[..1].is_ascii());
+    total = total * 10 + digit(word.as_bytes().is_ascii());
+    total = total * 10 + digit(all(&[]));
+    total * 10 + digit(b"plain".is_ascii())
+}

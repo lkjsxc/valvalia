@@ -1,0 +1,22 @@
+// expect: value 64321
+// A where clause may name the type that it belongs to, itself or through another type.
+trait Tag { fn tag(&self) -> usize; }
+struct Own<T> where Own<T>: Sized { v: T }
+struct Left<T> where Right<T>: Sized { v: T }
+struct Right<T> where Left<T>: Sized { v: T }
+struct Named<T> where Named<T>: Tag { v: T }
+impl<T> Tag for Named<T> { fn tag(&self) -> usize { 4 } }
+#[derive(Clone, Copy)]
+struct Flat<T> where Flat<T>: Sized, T: Copy { v: T }
+enum Tree<T> where Vec<Tree<T>>: Sized, Option<Tree<T>>: Sized { Leaf(T), Many(Vec<Tree<T>>) }
+fn flat<T: Copy>(v: T) -> Flat<T> { Flat { v } }
+fn tag<T>(named: &Named<T>) -> usize { named.tag() }
+fn first(tree: &Tree<usize>) -> usize { match tree { Tree::Leaf(v) => *v, Tree::Many(rows) => first(&rows[0]) } }
+pub fn main() -> usize {
+    let one = flat(3usize);
+    let two = one;
+    let tree = Tree::Many(vec![Tree::Leaf(one.v + two.v)]);
+    let named = Named { v: true };
+    let sum = Own { v: 1usize }.v + Left { v: 20usize }.v + Right { v: 300usize }.v;
+    first(&tree) * 10000 + tag(&named) * 1000 * usize::from(named.v) + sum
+}

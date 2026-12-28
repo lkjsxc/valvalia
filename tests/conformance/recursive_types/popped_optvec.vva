@@ -1,0 +1,18 @@
+// expect: value 3
+// The twin of reject_popped_optvec: only far was in the vector.
+struct N<'a> { r: &'a usize, kids: Option<Vec<Option<N<'a>>>> }
+pub fn probe() -> usize {
+    let far = 3usize;
+    let result: &usize;
+    {
+        let near = 2usize;
+        let pick = |x| {
+            let mut all = vec![N { r: x, kids: None }];
+            all.push(N { r: x, kids: None });
+            let _ = &near;
+            all.pop().unwrap().r
+        };
+        result = pick(&far);
+    }
+    *result
+}

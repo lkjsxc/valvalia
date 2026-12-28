@@ -1,0 +1,7 @@
+// expect: reject E_TRAIT
+// The type being declared has the associated type only through an implementation.
+trait Has { type Out; }
+struct Slot { next: Option<Box<<Slot as Has>::Out>>, rank: usize }
+struct Other { rank: usize }
+impl Has for Other { type Out = Slot; }
+pub fn main() -> usize { let slot = Slot { next: None, rank: 1 }; slot.rank }

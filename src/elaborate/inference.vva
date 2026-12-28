@@ -58,6 +58,10 @@ impl Compiler<'_> {
                         return Ok(None);
                     }
                     pending.extend_from_slice(&path.args);
+                    if let Some(qualification) = &path.qualification {
+                        pending.push(qualification.receiver);
+                        if let Some(trait_ty) = qualification.trait_ty { pending.push(trait_ty); }
+                    }
                 }
                 a::Type::Ref { inner, .. } | a::Type::Slice(inner) => pending.push(*inner),
                 a::Type::Array { inner, len } => {

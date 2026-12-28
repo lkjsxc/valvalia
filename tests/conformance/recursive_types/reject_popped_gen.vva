@@ -1,0 +1,19 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// A popped node that shows itself and has a type parameter still comes from the vector that held near.
+struct N<'a, T> { t: T, r: &'a usize, kids: Vec<Option<N<'a, T>>> }
+pub fn probe() -> usize {
+    let far = 3usize;
+    let result: &usize;
+    {
+        let near = 2usize;
+        let pick = |x| {
+            let mut all = vec![N { r: x, t: 1u8, kids: Vec::new() }];
+            all.push(N { r: &near, t: 1u8, kids: Vec::new() });
+            let _ = &near;
+            all.pop().unwrap().r
+        };
+        result = pick(&far);
+    }
+    *result
+}

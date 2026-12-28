@@ -77,6 +77,23 @@ enum Work {
     Alias {
         key: TypeKey,
     },
+    /// Predicates that name a declared type, checked once the type `id` is complete.
+    Where {
+        id: usize,
+        predicates: Vec<a::WherePredicate>,
+        environment: usize,
+        span: a::Span,
+    },
+}
+
+/// The bounds and predicates of one named type with its arguments.
+#[derive(Clone)]
+pub(super) struct Application {
+    parameters: Vec<a::GenericParam>,
+    predicates: Vec<a::WherePredicate>,
+    bindings: BTreeMap<String, usize>,
+    span: a::Span,
+    alias: bool,
 }
 
 struct Resolution {
@@ -84,6 +101,8 @@ struct Resolution {
     values: Vec<usize>,
     environments: Vec<BTreeMap<String, usize>>,
     resolved: BTreeMap<(a::TypeId, usize), usize>,
+    /// The nominal types whose fields this resolution reads.
+    reserved: Vec<usize>,
 }
 
 impl Resolution {
@@ -93,6 +112,7 @@ impl Resolution {
             values: Vec::new(),
             environments: vec![substitutions.clone()],
             resolved: BTreeMap::new(),
+            reserved: Vec::new(),
         }
     }
 
@@ -113,7 +133,7 @@ impl Resolution {
 impl Compiler<'_> {
     /// Whether a declaration asks for the Copy layout, by derive or by a written
     /// implementation, and whether its type arguments meet what that asks.
-    fn requested_copy(&self, module: &str, name: &str, attrs: &[a::Attribute],
+    pub(super) fn requested_copy(&self, module: &str, name: &str, attrs: &[a::Attribute],
         generics: &[a::GenericParam], arguments: &[usize]) -> (bool, bool) {
         for attr in attrs {
             if attr.name == "derive" && attr.args.iter().any(|name| name == "Copy") {
@@ -190,19 +210,64 @@ impl Compiler<'_> {
 
     fn resolve_work(&mut self, start: Work, sub: &BTreeMap<String, usize>,
         holes: Option<&BTreeMap<a::TypeId, usize>>) -> Result<usize> {
+        if self.associated_queries.resolution_depth == 0 { self.associated_queries.complete = self.types.len(); }
         self.associated_queries.resolution_depth += 1;
-        let result = self.resolve_frames(start, sub, holes);
+        let unsettled = self.associated_queries.unsettled.len();
+        let mut work = Resolution::new(start, sub);
+        let result = self.resolve_frames(&mut work, holes);
+        if result.is_err() {
+            for id in &work.reserved {
+                if matches!(self.types[*id].kind, ir::TypeKind::Unit) { self.applications.remove(id); }
+            }
+            self.associated_queries.unsettled.truncate(unsettled);
+        }
         self.associated_queries.resolution_depth -= 1;
         if self.associated_queries.resolution_depth == 0 && self.associated_queries.refresh_copy {
-            if result.is_ok() { self.refresh_associated_tuple_copy(); }
+            if result.is_ok() { self.settle_copy(); }
             self.associated_queries.refresh_copy = false;
+        }
+        if self.associated_queries.resolution_depth == 0 && !self.associated_queries.unsettled.is_empty() {
+            let first = self.associated_queries.complete;
+            for application in std::mem::take(&mut self.associated_queries.unsettled) {
+                if let Err(problem) = self.check_application(&application) {
+                    // No later use may find a type whose arguments its bounds refuse.
+                    self.forget_types_from(first);
+                    return Err(problem);
+                }
+            }
         }
         result
     }
 
-    fn resolve_frames(&mut self, start: Work, sub: &BTreeMap<String, usize>,
+    /// Whether a type holds one whose fields are still being resolved. Until they
+    /// are, that type is an empty placeholder and answers no bound.
+    fn unfinished(&self, arguments: &[usize]) -> bool {
+        let mut pending = arguments.to_vec();
+        let mut seen: BTreeSet<usize> = BTreeSet::new();
+        while let Some(ty) = pending.pop() {
+            if ty < self.associated_queries.complete || ty == ir::UNIT || !seen.insert(ty) { continue; }
+            if matches!(self.types[ty].kind, ir::TypeKind::Unit) { return true; }
+            pending.extend_from_slice(&self.parts(ty));
+            if let Some((_, inner)) = self.applications.get(&ty) { pending.extend_from_slice(inner); }
+        }
+        false
+    }
+
+    fn check_application(&mut self, application: &Application) -> Result<()> {
+        let Application { parameters, predicates, bindings, span, alias } = application;
+        self.bounds(parameters, bindings).map_err(|problem| {
+            if *alias && parameters.iter().any(|parameter| parameter.default.is_some())
+                && crate::generics::defaults::deferred_obligation(&problem) {
+                err(*span, "E_UNSUPPORTED", &format!(
+                    "type alias default application requires deferred well-formedness: {}", problem.message))
+            } else { super::at_use_site(problem, *span) }
+        })?;
+        self.check_where_predicates(predicates, bindings)
+            .map_err(|problem| super::at_use_site(problem, *span))
+    }
+
+    fn resolve_frames(&mut self, work: &mut Resolution,
         holes: Option<&BTreeMap<a::TypeId, usize>>) -> Result<usize> {
-        let mut work = Resolution::new(start, sub);
         while let Some(frame) = work.pending.pop() {
             match frame {
                 Work::Source { id, environment } => {
@@ -423,17 +488,17 @@ impl Compiler<'_> {
                     arguments,
                 } => {
                     let args = work.take_values(arguments);
-                    self.apply_named_type(path, args, environment, span, &mut work)?;
+                    self.apply_named_type(path, args, environment, span, work)?;
                 }
                 Work::Instantiated { declaration, arguments, span } => {
                     let path = a::Path { qualification: None, bindings: Vec::new(),
                         declaration: Some(declaration), name: self.source.declarations[declaration].name.clone(),
                         args: Vec::new() };
-                    self.apply_named_type(path, arguments, 0, span, &mut work)?;
+                    self.apply_named_type(path, arguments, 0, span, work)?;
                 }
                 Work::Default { path, environment, span, mut arguments } => {
                     arguments.push(work.values.pop().expect("type argument default"));
-                    self.apply_named_type(path, arguments, environment, span, &mut work)?;
+                    self.apply_named_type(path, arguments, environment, span, work)?;
                 }
                 Work::Reference { mutable, span } => {
                     let inner = work.values.pop().expect("reference child");
@@ -551,10 +616,6 @@ impl Compiler<'_> {
                         let sealed = !must_consume && definition.attrs.iter().any(|attr| attr.name == "sealed");
                         self.types[id].kind = ir::TypeKind::Struct { sealed, must_consume, fields, copy: requested_copy && fields_copy && arguments_copy };
                     }
-                    self.applications.insert(
-                        id,
-                        (super::qualified(&definition.module, &definition.name), args),
-                    );
                     work.values.push(id);
                 }
                 Work::Enum {
@@ -611,15 +672,19 @@ impl Compiler<'_> {
                         variants,
                         copy: requested_copy && fields_copy && arguments_copy,
                     };
-                    self.applications.insert(
-                        id,
-                        (super::qualified(&definition.module, &definition.name), args),
-                    );
                     work.values.push(id);
                 }
                 Work::Alias { key } => {
                     let id = *work.values.last().expect("alias target");
                     self.type_keys.insert(key, id);
+                }
+                Work::Where { id, predicates, environment, span } => {
+                    let checked = self.check_where_predicates(&predicates, &work.environments[environment]);
+                    if let Err(problem) = checked {
+                        // No later use may find a type that its own predicates refuse.
+                        self.forget_types_from(id);
+                        return Err(super::at_use_site(problem, span));
+                    }
                 }
             }
         }
@@ -654,6 +719,30 @@ impl Compiler<'_> {
         }
         let Some(identity) = selected else { return Ok(None); };
         Ok(Some(self.associated_family_for_identity(receiver, &identity, &member, &[0usize; 0], span)?))
+    }
+
+    /// Whether a predicate names a struct, an enum or an alias in its target or bounds.
+    fn names_declared_type(&self, predicate: &a::WherePredicate) -> bool {
+        let mut pending: Vec<a::TypeId> = vec![predicate.target];
+        pending.extend_from_slice(&predicate.bounds);
+        while let Some(ty) = pending.pop() {
+            if let a::Type::Path(path) = &self.source.types[ty].kind {
+                if let Some(id) = path.declaration {
+                    if matches!(self.source.declarations[id].item, a::Item::Struct(_) | a::Item::Enum(_) | a::Item::Alias(_)) { return true; }
+                }
+            }
+            pending.extend_from_slice(&crate::ast::walk::type_children(self.source, ty));
+        }
+        false
+    }
+
+    /// Forget the nominal types reserved since `first`, which may hold it.
+    fn forget_types_from(&mut self, first: usize) {
+        let mut stale: Vec<TypeKey> = Vec::new();
+        for (key, ty) in &self.type_keys {
+            if *ty >= first && matches!(key, TypeKey::Nominal(..)) { stale.push(key.clone()); }
+        }
+        for key in stale { self.type_keys.remove(&key); }
     }
 
     fn apply_named_type(
@@ -810,8 +899,10 @@ impl Compiler<'_> {
             self.check_phantom_argument(args[0], span)?;
         }
         let key = TypeKey::Nominal(declaration, args.clone());
-        if let Some(id) = self.type_keys.get(&key) {
-            work.values.push(*id);
+        if let Some(id) = self.type_keys.get(&key).copied() {
+            // Its fields are still being resolved, so what holds it is not settled.
+            if id != ir::UNIT && matches!(self.types[id].kind, ir::TypeKind::Unit) { self.associated_queries.refresh_copy = true; }
+            work.values.push(id);
             return Ok(());
         }
         if path.name == "$std::fmt::__FormatThunk" {
@@ -849,22 +940,26 @@ impl Compiler<'_> {
                 return Err(err(span, "E_OBLIGATION", "an abstract sealed family argument must retain its ?Drop bound"));
             }
         }
-        self.bounds(&parameters, &bindings).map_err(|problem| {
-            if matches!(item, Some(a::Item::Alias(_)))
-                && parameters.iter().any(|parameter| parameter.default.is_some())
-                && crate::generics::defaults::deferred_obligation(&problem) {
-                err(span, "E_UNSUPPORTED", &format!(
-                    "type alias default application requires deferred well-formedness: {}", problem.message))
-            } else { super::at_use_site(problem, span) }
-        })?;
         let predicates = match item {
             Some(a::Item::Struct(index)) => self.source.structs[index].predicates.clone(),
             Some(a::Item::Enum(index)) => self.source.enums[index].predicates.clone(),
             Some(a::Item::Alias(index)) => self.source.aliases[index].predicates.clone(),
             _ => Vec::new(),
         };
-        self.check_where_predicates(&predicates, &bindings)
-            .map_err(|problem| super::at_use_site(problem, span))?;
+        // `struct B<T> where B<T>: Sized` names the type that is being applied, itself
+        // or through another type. Such a predicate waits until the type is complete.
+        // The bounds on an argument that is not complete wait for the whole resolution.
+        let alias = matches!(item, Some(a::Item::Alias(_)));
+        let unfinished = (!predicates.is_empty() || parameters.iter().any(|parameter| !parameter.bounds.is_empty()))
+            && self.unfinished(&args);
+        let mut immediate: Vec<a::WherePredicate> = Vec::new();
+        let mut waiting: Vec<a::WherePredicate> = Vec::new();
+        for predicate in predicates {
+            if !unfinished && !alias && self.names_declared_type(&predicate) { waiting.push(predicate); }
+            else { immediate.push(predicate); }
+        }
+        let application = Application { parameters: parameters.clone(), predicates: immediate, bindings: bindings.clone(), span, alias };
+        if unfinished { self.associated_queries.unsettled.push(application); } else { self.check_application(&application)?; }
         if self.has_type_families() {
             self.prepare_parameter_associated(&parameters, &mut bindings)?;
         }
@@ -903,6 +998,16 @@ impl Compiler<'_> {
             name: description,
             kind: ir::TypeKind::Unit,
         });
+        // A field may ask for an implementation of the type itself, as in
+        // `<Slot as Has>::Out`, so its declaration is known before its fields.
+        let owner = match item {
+            Some(a::Item::Struct(index)) => super::qualified(&self.source.structs[index].module, &self.source.structs[index].name),
+            Some(a::Item::Enum(index)) => super::qualified(&self.source.enums[index].module, &self.source.enums[index].name),
+            _ => unreachable!("nominal declaration"),
+        };
+        self.applications.insert(id, (owner, args.clone()));
+        work.reserved.push(id);
+        if !waiting.is_empty() { work.pending.push(Work::Where { id, predicates: waiting, environment, span }); }
         match item {
             Some(a::Item::Struct(index)) => {
                 work.pending.push(Work::Struct {

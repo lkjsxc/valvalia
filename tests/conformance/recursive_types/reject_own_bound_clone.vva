@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0277"}
+// N derives nothing, so it is not Clone.
+struct W<T: Clone> { v: T }
+struct N { v: Vec<usize>, w: Option<Box<W<N>>> }
+pub fn main() -> usize { let n = N { v: Vec::new(), w: None }; n.v.len() }
