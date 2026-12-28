@@ -10,6 +10,7 @@ import sys
 import tempfile
 
 import audit
+import join
 import loans
 
 HERE = Path(__file__).resolve().parent
@@ -43,8 +44,8 @@ SLOTS = [
 # Call time, available before and after each store, last refill before the call.
 CLAIMS = [(0, '221', 0), (1, '110', 0), (4, '00', 0), (5, '010', 0),
           (25, '021', 5), (35, '121', 25)]
-# (entries, write verdicts, rejected summaries), including both 18-case matrices.
-EXPECTED = (len(SLOTS) + 2 + 36, len(SLOTS) * 2 + len(CLAIMS) * 3 + 72, 6)
+# (entries, write verdicts, rejected summaries), including both matrices and joins.
+EXPECTED = (len(SLOTS) + 2 + 36 + 4, len(SLOTS) * 2 + len(CLAIMS) * 3 + 72 + 8, 6)
 
 
 def same(observed, expected):
@@ -166,6 +167,69 @@ def check_choices(out, compiler, execute, counts):
             print(' ', call.path, call.inputs, 'union unknown', f'verified arg{index}', verdict)
 
 
+# Each observation contains the pairs after the first and second preparations
+# and after the driver resumes both slots. The expected write targets are
+# independent of the origin summary and of the observed values.
+REPEAT = 'refused arg0 1->1 at f33@122:9 > f2@9:26'
+JOINS = {
+    'join': [(True, 1, 0, '011122', PASS), (False, 0, 1, '101122', PASS)],
+    'repeat': [(True, 0, 0, '101022', REPEAT), (False, 0, 1, '101122', PASS)],
+}
+
+
+def check_joins(out, compiler, execute, counts):
+    target = 33
+    slots = (HERE / 'slots.vva').read_text()
+    body = (HERE / 'join.vva').read_text()
+    mutated = change(body, 'prepare(&mut b.phase)', 'prepare(&mut a.phase)')
+    for name, fragment in [('join', body), ('repeat', mutated)]:
+        src, ir = out / f'{name}.vva', out / f'{name}.vvair'
+        src.write_text(slots + fragment)
+        ir.write_bytes(compiler('ir', src.name))
+        same(compiler('check', ir.name, '--no-library'), b'')
+        print(src.name, digest(src), ir.name, digest(ir))
+        text = ir.read_text()
+        if name == 'join':
+            original = text
+        else:
+            changed = change(original, 'source "join.vva"', 'source "repeat.vva"')
+            same(text, change(changed, '@116:21 borrow 4 mut 1 deref field 0',
+                              '@116:21 borrow 4 mut 0 deref field 0'))
+
+        # Analyze the method once, before supplying either entry. Erasure
+        # keeps each phase pair intact and forgets just its selector value.
+        result = join.analyze(text, target)
+        same((result.branch, result.choose, result.origins),
+             ('f33@115:9', 'f33@121:17', {True: 0, False: 1}))
+        print(name, result.branch, result.choose, result.origins)
+        summary = loans.derive(audit.parse(text)[1], CHOOSE)
+        for row, (flag, first, second, digits, expected) in zip(result.rows, JOINS[name], strict=True):
+            before, after = tuple(map(int, digits[:2])), tuple(map(int, digits[2:4]))
+            same((row.guard, row.phases), (flag, before))
+            initial_site = 'f33@116:13' if flag else 'f33@118:13'
+            same(row.first, ((initial_site, 'f2@9:26'), first, 0, 1))
+            step = result.second(row)
+            same(step, (('f33@122:9', 'f2@9:26'), second, before[second], 1))
+            same(step.apply(row.phases), after)
+            same(result.verdict(row), expected)
+            erased = replace(row, guard=None)
+            same(result.targets(erased), {0, 1})
+            same(result.second(erased), None)
+            unknown = result.verdict(erased)
+            same(unknown, 'unknown multiple roots at f33@122:9 > f2@9:26')
+
+            entry = 'when_true' if flag else 'when_false'
+            [call] = execute(name, entry, int(digits), target, 'zero', summary=summary)
+            same(call.path[-1], 'f21@130:16')
+            same(call.inputs, ((0, 0), (0, 0), int(flag)))
+            same(call.writes, [(call.path + path, arg, old, new)
+                               for path, arg, old, new in (row.first, step)])
+            same(call.verdict('zero'), expected)
+            print(' ', digits, row, step, expected, 'erased', unknown)
+            counts[expected.split()[0]] += 1
+            counts['unknown'] += 1
+
+
 def verify(options, out, counts):
     command = [options.compiler.resolve()]
     if options.pace:
@@ -175,7 +239,7 @@ def verify(options, out, counts):
         return subprocess.check_output([*command, *args, '--no-store'], cwd=out)
 
     print('artifacts', out, 'compiler', digest(options.compiler))
-    for name in ('audit.py', 'check.py', 'loans.py', 'limiter.vva', 'claims.vva'):
+    for name in ('audit.py', 'check.py', 'join.py', 'join.vva', 'loans.py', 'limiter.vva', 'claims.vva'):
         print(name, digest(HERE / name))
     same(digest(HERE / 'limiter.vva'), LIMITER)
     bucket = (HERE / 'limiter.vva').read_text() + (HERE / 'claims.vva').read_text()
@@ -201,7 +265,7 @@ def verify(options, out, counts):
         same(compiler('check', ir.name, '--no-library'), b'')
         print(ir.name, digest(ir))
 
-    def execute(name, entry, expected, target, policy):
+    def execute(name, entry, expected, target, policy, *, summary=None):
         ir = out / f'{name}.vvair'
         args = [ir.name, '--entry', entry, '--no-library', '--no-opt', '--inline-limit', '0']
         for engine in ('interpreter', 'native'):
@@ -210,7 +274,7 @@ def verify(options, out, counts):
         same(compiler('build', *args, '-o', elf.name), b'')
         same(subprocess.check_output([elf]), b'')
         print(name, entry, f'interpreter=native={expected}', 'build', digest(elf))
-        value, calls = audit.replay(ir.read_text(), entry, target, policy)
+        value, calls = audit.replay(ir.read_text(), entry, target, policy, summary=summary)
         same(value, expected)
         counts['entries'] += 1
         return calls
@@ -257,6 +321,7 @@ def verify(options, out, counts):
                         f'refused arg0 {trace[0]}->{trace[0]} at f5@23:9')
 
     check_choices(out, compiler, execute, counts)
+    check_joins(out, compiler, execute, counts)
 
 
 if __name__ == '__main__':
