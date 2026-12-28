@@ -1,0 +1,48 @@
+use crate::components::{Position, Velocity};
+use crate::grid::{contacts, Pair};
+use crate::store::Store;
+
+// Exchange the component normal to the nearest axis-aligned contact
+// plane. Horizontal wins ties, including coincident centres.
+fn exchange(a: &mut Velocity, b: &mut Velocity, x: bool) {
+    if x {
+        std::mem::swap(&mut a.dx, &mut b.dx);
+    } else {
+        std::mem::swap(&mut a.dy, &mut b.dy);
+    }
+}
+
+fn apply(
+    velocities: &mut Store<Velocity>,
+    pair: Pair,
+    log: &mut String,
+) {
+    let a = pair.first;
+    let b = pair.second;
+    let Some(i) = velocities.row(a) else {
+        return;
+    };
+    let Some(j) = velocities.row(b) else {
+        return;
+    };
+    let x = pair.horizontal;
+
+    // Dense order can be reversed by any prior removal. Split in storage
+    // order but present the lower handle first to the contact rule.
+    let split = if i < j { j } else { i };
+    let (left, right) = velocities.data.split_at_mut(split);
+    let (first, second) = if i < j {
+        (&mut left[i], &mut right[0])
+    } else {
+        (&mut right[0], &mut left[j])
+    };
+    exchange(first, second, x);
+    let axis = if x { "x" } else { "y" };
+    log.push_str(&format!("hit {a} {b} {axis}\n"));
+}
+
+pub fn resolve(positions: &Store<Position>, velocities: &mut Store<Velocity>, log: &mut String) {
+    for pair in contacts(positions) {
+        apply(velocities, pair, log);
+    }
+}

@@ -1,0 +1,37 @@
+use crate::Field;
+
+fn scalar(value: Option<&i32>, log: &mut String) {
+    match value {
+        Some(n) => log.push_str(&format!(" {}", *n)),
+        None => log.push_str(" -"),
+    }
+}
+
+pub fn report(field: &Field, log: &mut String) {
+    log.push_str(&format!("state {}\n", field.clock));
+    let mut ids: Vec<usize> = Vec::new();
+    for i in 0..field.pool.live.len() {
+        if field.pool.live[i] {
+            ids.push(field.pool.current(i));
+        }
+    }
+    ids.sort_unstable();
+    for id in ids {
+        log.push_str(&format!("entity {id}"));
+        if let Some(p) = field.pos.get(id) {
+            log.push_str(&format!(" {} {}", p.x, p.y));
+        } else {
+            log.push_str(" - -");
+        }
+        if let Some(v) = field.vel.get(id) {
+            log.push_str(&format!(" {} {}", v.dx, v.dy));
+        } else {
+            log.push_str(" - -");
+        }
+        scalar(field.mass.get(id), log);
+        scalar(field.health.get(id), log);
+        scalar(field.life.get(id), log);
+        log.push_str("\n");
+    }
+    log.push_str("end\n");
+}

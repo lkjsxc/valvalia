@@ -1,0 +1,22 @@
+pairs
+new
+new
+new
+new
+new
+new
+new
+new
+new
+p 8 5 6
+p 7 4 4
+p 6 -5 0
+p 5 -6 -1
+p 4 0 0
+p 3 -1 -1
+p 2 -1 -1
+p 1 -2 3
+p 0 5 5
+pairs
+unpos 2
+pairs

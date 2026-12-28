@@ -1,0 +1,7 @@
+struct Command { target: usize, tag: String }
+fn main() {
+    let request = Command { target: 5, tag: String::from("remove") };
+    let mut pending = Vec::new();
+    pending.push(request);
+    assert_eq!(request.target, 5);
+}

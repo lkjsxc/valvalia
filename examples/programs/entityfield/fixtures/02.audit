@@ -1,0 +1,31 @@
+new
+new
+new
+new
+new
+p 0 1 2
+p 1 -2 2
+p 2 11 22
+p 3 7 6
+p 4 0 0
+v 4 -9 1
+v 3 3 4
+v 2 4 7
+v 1 5 6
+v 0 7 8
+v 2 20 21
+audit
+unpos 0
+unvel 4
+audit
+unpos 2
+unvel 2
+audit
+unpos 3
+unvel 1
+audit
+del 4
+new
+p 4 50 50
+inspect 4
+audit

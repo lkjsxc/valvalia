@@ -1,0 +1,8 @@
+struct Row<'a> { pos: &'a mut i32 }
+fn main() {
+    let mut store = vec![4i32];
+    let item = Row { pos: &mut store[0] };
+    *item.pos += 1;
+    store.push(8);
+    assert_eq!(store[0], 5);
+}

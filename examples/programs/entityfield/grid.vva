@@ -1,0 +1,156 @@
+use std::collections::HashMap;
+use crate::components::Position;
+use crate::store::Store;
+
+const WIDTH: i32 = 5;
+const RADIUS: i32 = 4;
+
+// Integer division truncates toward zero. Translate each negative cell
+// so that -1 and -5 are together, separate from 0.
+fn cell(x: i32) -> i32 {
+    if x < 0 {
+        return (x + 1) / WIDTH - 1;
+    }
+    x / WIDTH
+}
+
+#[derive(Clone, Copy)]
+pub struct Pair {
+    pub first: usize,
+    pub second: usize,
+    pub horizontal: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Point<'a> {
+    key: usize,
+    at: &'a Position,
+}
+
+struct Grid<'a> {
+    buckets: HashMap<(i32, i32), Vec<Point<'a>>>,
+}
+
+fn build<'a>(positions: &'a Store<Position>) -> Grid<'a> {
+    let mut buckets: HashMap<(i32, i32), Vec<Point<'a>>> = HashMap::new();
+    for (&key, at) in positions.keys.iter().zip(positions.data.iter()) {
+        let coord = (cell(at.x), cell(at.y));
+        let bucket = buckets.entry(coord).or_insert(Vec::new());
+        bucket.push(Point { key, at });
+    }
+    Grid { buckets }
+}
+
+// Store the contact normal while both positions are in hand. None of
+// the contact applications can move a point during the collision phase.
+fn contact(first: usize, a: &Position, other: &Point) -> Option<Pair> {
+    let dx = a.x - other.at.x;
+    let dy = a.y - other.at.y;
+    if dx * dx + dy * dy > RADIUS * RADIUS {
+        return None;
+    }
+    Some(Pair {
+        first,
+        second: other.key,
+        horizontal: dx.abs() >= dy.abs(),
+    })
+}
+
+impl<'a> Grid<'a> {
+    // Only the lower handle can generate this pair. Each other handle
+    // belongs to one bucket and the nine coordinates never repeat.
+    fn scan(&self, first: usize, at: &Position, result: &mut Vec<Pair>) {
+        let x = cell(at.x);
+        let y = cell(at.y);
+        for u in x - 1..x + 2 {
+            for v in y - 1..y + 2 {
+                if let Some(bucket) = self.buckets.get(&(u, v)) {
+                    for point in bucket.iter().filter(|p| p.key > first) {
+                        if let Some(pair) = contact(first, at, point) {
+                            result.push(pair);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn pairs(grid: &Grid, keys: &[usize], points: &[Position]) -> Vec<Pair> {
+    let mut found = Vec::new();
+    for (&first, at) in keys.iter().zip(points.iter()) {
+        grid.scan(first, at, &mut found);
+    }
+    // Dense clusters often arrive in order already. Check the
+    // complete pair key because adjacent buckets can interleave.
+    if !ordered(&found) {
+        found.sort_by_key(|pair| (pair.first, pair.second));
+    }
+    found
+}
+
+fn ordered(pairs: &[Pair]) -> bool {
+    for i in 1..pairs.len() {
+        let a = pairs[i - 1];
+        let b = pairs[i];
+        if a.first > b.first || (a.first == b.first && a.second > b.second) {
+            return false;
+        }
+    }
+    true
+}
+
+// A partition owns the first handle of each of its pairs. The peers
+// are still visible through the common, immutable grid. The two sorted
+// sequences therefore have disjoint keys but can interleave after swaps.
+fn merge(mut left: Vec<Pair>, right: Vec<Pair>) -> Vec<Pair> {
+    if left.is_empty() {
+        return right;
+    }
+    if right.is_empty() {
+        return left;
+    }
+    if left[left.len() - 1].first < right[0].first {
+        left.extend(right);
+        return left;
+    }
+
+    let mut result = Vec::with_capacity(left.len() + right.len());
+    let mut i = 0usize;
+    let mut j = 0usize;
+    while i < left.len() && j < right.len() {
+        // All pairs with the same first handle belong to one worker.
+        if left[i].first < right[j].first {
+            result.push(left[i]);
+            i += 1;
+        } else {
+            result.push(right[j]);
+            j += 1;
+        }
+    }
+    result.extend_from_slice(&left[i..]);
+    result.extend_from_slice(&right[j..]);
+    result
+}
+
+pub fn contacts(positions: &Store<Position>) -> Vec<Pair> {
+    if positions.keys.len() < 2 {
+        return Vec::new();
+    }
+    let grid = build(positions);
+    let cut = positions.keys.len() / 2;
+    let (a, b) = positions.keys.split_at(cut);
+    let (p, q) = positions.data.split_at(cut);
+    let (left, right) = par {
+        pairs(&grid, a, p),
+        pairs(&grid, b, q),
+    };
+    merge(left, right)
+}
+
+pub fn report(pairs: &[Pair], log: &mut String) {
+    for pair in pairs {
+        log.push_str(&format!("pair {} {}\n", pair.first, pair.second));
+    }
+    log.push_str("end\n");
+}

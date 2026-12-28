@@ -1,0 +1,109 @@
+// Lower numbers run first among all ready systems, even if a lower
+// number just became ready. No part of a cyclic schedule is run.
+pub const COUNT: usize = 5;
+
+pub trait Stage {
+    fn number(&self) -> usize;
+    fn name(&self) -> &'static str;
+}
+
+pub trait System {
+    fn id(&self) -> usize;
+    fn announce(&self, log: &mut String);
+}
+
+impl<T: Stage> System for T {
+    fn id(&self) -> usize {
+        self.number()
+    }
+
+    fn announce(&self, log: &mut String) {
+        log.push_str("run ");
+        log.push_str(self.name());
+        log.push_str("\n");
+    }
+}
+
+struct Named {
+    index: usize,
+}
+
+impl Stage for Named {
+    fn number(&self) -> usize {
+        self.index
+    }
+
+    fn name(&self) -> &'static str {
+        match self.index {
+            0 => "motion",
+            1 => "contacts",
+            2 => "events",
+            3 => "age",
+            _ => "commit",
+        }
+    }
+}
+
+pub struct Graph {
+    incoming: Vec<Vec<usize>>,
+    systems: Vec<Box<dyn System>>,
+}
+
+impl Graph {
+    pub fn new() -> Graph {
+        let mut incoming = Vec::new();
+        let mut systems: Vec<Box<dyn System>> = Vec::new();
+        for index in 0..COUNT {
+            incoming.push(Vec::new());
+            systems.push(Box::new(Named { index }));
+        }
+        Graph { incoming, systems }
+    }
+
+    pub fn before(&mut self, first: usize, second: usize) {
+        self.incoming[second].push(first);
+    }
+
+    fn next(&self, done: &[bool]) -> Option<usize> {
+        for system in &self.systems {
+            let id = system.id();
+            if done[id] {
+                continue;
+            }
+            if self.incoming[id].iter().all(|&dep| done[dep]) {
+                return Some(id);
+            }
+        }
+        None
+    }
+
+    pub fn plan(&self) -> Option<Vec<usize>> {
+        let mut result = Vec::new();
+        let mut done = vec![false; COUNT];
+        while result.len() < COUNT {
+            let id = self.next(&done)?;
+            done[id] = true;
+            result.push(id);
+        }
+        Some(result)
+    }
+
+    pub fn announce(&self, log: &mut String) {
+        match self.plan() {
+            Some(order) => {
+                for id in order {
+                    self.systems[id].announce(log);
+                }
+            }
+            None => log.push_str("cycle\n"),
+        }
+    }
+}
+
+pub fn schedule(edges: &[i32], log: &mut String) {
+    let mut graph = Graph::new();
+    for edge in edges.chunks_exact(2) {
+        graph.before(edge[0] as usize, edge[1] as usize);
+    }
+    graph.announce(log);
+}

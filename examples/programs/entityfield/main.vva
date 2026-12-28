@@ -1,0 +1,216 @@
+mod store;
+mod components;
+use store::Store;
+use components::{Position, Velocity};
+mod query;
+mod motion;
+mod systems;
+mod grid;
+mod collision;
+mod deferred;
+mod tick;
+mod state;
+mod events;
+mod numbers;
+mod protocol;
+mod encode;
+mod decode;
+mod ids;
+use ids::Pool;
+
+struct Field {
+    mass: Store<i32>,
+    clock: usize,
+    schedule: Vec<usize>,
+    health: Store<i32>,
+    life: Store<i32>,
+    commands: Vec<deferred::Command>,
+    inbox: events::Inbox,
+    pool: Pool,
+    pos: Store<Position>,
+    vel: Store<Velocity>,
+}
+
+impl Field {
+    fn new() -> Field {
+        Field {
+            mass: Store::empty(),
+            clock: 0,
+            schedule: Vec::new(),
+            health: Store::empty(),
+            life: Store::empty(),
+            commands: Vec::new(),
+            inbox: events::Inbox::new(),
+            pool: Pool::new(),
+            pos: Store::empty(),
+            vel: Store::empty(),
+        }
+    }
+
+    fn clear(&mut self, id: usize) {
+        self.health.remove(id);
+        self.life.remove(id);
+        self.mass.remove(id);
+        self.pos.remove(id);
+        self.vel.remove(id);
+    }
+
+    fn inspect(&self, id: usize, log: &mut String) {
+        if let Some(p) = self.pos.get(id) {
+            log.push_str(&format!("p {id} {} {}\n", p.x, p.y));
+        } else {
+            log.push_str(&format!("p {id} -\n"));
+        }
+        if let Some(v) = self.vel.get(id) {
+            log.push_str(&format!("v {id} {} {}\n", v.dx, v.dy));
+        } else {
+            log.push_str(&format!("v {id} -\n"));
+        }
+    }
+
+    fn audit(&self, log: &mut String) {
+        for i in 0..self.pool.live.len() {
+            self.inspect(self.pool.current(i), log);
+        }
+        for (row, &key) in self.pos.keys.iter().enumerate() {
+            log.push_str(&format!("P {row} {key}\n"));
+        }
+        for (row, &key) in self.vel.keys.iter().enumerate() {
+            log.push_str(&format!("V {row} {key}\n"));
+        }
+    }
+
+    fn execute(&mut self, op: &str, a: &[i32], log: &mut String) {
+        match op {
+            "new" => {
+                match self.pool.allocate() {
+                    Some(id) => log.push_str(&format!("new {id}\n")),
+                    None => log.push_str("full\n"),
+                }
+            }
+            "del" => {
+                let id = a[0] as usize;
+                let ok = self.pool.release(id);
+                if ok { self.clear(id); }
+                log.push_str(&format!("del {id} {ok}\n"));
+            }
+            "has" => {
+                let id = a[0] as usize;
+                let ok = self.pool.contains(id);
+                log.push_str(&format!("has {id} {ok}\n"));
+            }
+            "p" | "v" | "unpos" | "unvel" => {
+                let id = a[0] as usize;
+                if !self.pool.contains(id) {
+                    log.push_str(&format!("stale {id}\n"));
+                    return;
+                }
+                match op {
+                    "p" => self.pos.put(id, Position { x: a[1], y: a[2] }),
+                    "v" => self.vel.put(id, Velocity { dx: a[1], dy: a[2] }),
+                    "unpos" => { self.pos.remove(id); }
+                    _ => { self.vel.remove(id); }
+                }
+            }
+            "inspect" => self.inspect(a[0] as usize, log),
+            "audit" => self.audit(log),
+            "mass" => {
+                let id = a[0] as usize;
+                if self.pool.contains(id) {
+                    self.mass.put(id, a[1]);
+                } else {
+                    log.push_str(&format!("stale {id}\n"));
+                }
+            }
+            "move" => {
+                let mut impacts = Vec::new();
+                motion::advance(self, &mut impacts);
+                for impact in impacts {
+                    log.push_str(&format!("wall {} {}\n", impact.id, impact.mass));
+                }
+                query::report(&self.pos, &self.vel, &self.mass, log);
+            }
+            "plan" => systems::schedule(a, log),
+            "join" => query::report(&self.pos, &self.vel, &self.mass, log),
+            "pairs" => {
+                let pairs = grid::contacts(&self.pos);
+                grid::report(&pairs, log);
+            }
+            "collide" => {
+                collision::resolve(&self.pos, &mut self.vel, log);
+                query::report(&self.pos, &self.vel, &self.mass, log);
+            }
+            "spawn" => self.commands.push(deferred::spawn(a)),
+            "remove" => self.commands.push(deferred::remove(a[0] as usize)),
+            "tick" => tick::run(self, log),
+            "state" => state::report(self, log),
+            "damage" | "heal" => self.inbox.enqueue(op, a, self.clock),
+            "filter" => self.inbox.configure(a[0], a[1]),
+            _ => log.push_str("unknown\n"),
+        }
+    }
+}
+
+fn process(field: &mut Field, line: &str, log: &mut String) -> Result<(), protocol::Problem> {
+    use protocol::{Problem, QUEUE_LIMIT, CLOCK_LIMIT};
+    let Some(op) = line.split_whitespace().next() else {
+        return Ok(());
+    };
+    let args = protocol::arguments(line)?;
+    protocol::validate(op, &args)?;
+    if (op == "spawn" || op == "remove") && field.commands.len() >= QUEUE_LIMIT {
+        return Err(Problem::Capacity);
+    }
+    if (op == "heal" || op == "damage") && field.inbox.queue.pending.len() >= QUEUE_LIMIT {
+        return Err(Problem::Capacity);
+    }
+    if op == "tick" && field.clock == CLOCK_LIMIT {
+        return Err(Problem::Time);
+    }
+    match op {
+        "load" => *field = decode::load(&args)?,
+        "save" => encode::save(field, log),
+        "reset" => *field = Field::new(),
+        _ => field.execute(op, &args, log),
+    }
+    Ok(())
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let bytes = input.read_to_end().unwrap();
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        out.write(b"error utf8\n");
+        return;
+    };
+    let mut field = Field::new();
+    for line in text.lines() {
+        let mut log = String::new();
+        if let Err(error) = process(&mut field, line, &mut log) {
+            log.push_str(&format!("error {}\n", protocol::explain(error)));
+        }
+        out.write(log.as_bytes());
+    }
+}
+
+// Only this entry needs a clock. Time from a fresh field through the
+// final command, including parsing, formatting and trace writes.
+pub fn timed(mut input: Stdin, mut out: Stdout, mut clock: Clock) {
+    let bytes = input.read_to_end().unwrap();
+    let text = std::str::from_utf8(&bytes).unwrap();
+    let mut field = Field::new();
+    let mut start = clock.nanoseconds().unwrap();
+    for line in text.lines() {
+        if line == "stop" {
+            let elapsed = clock.nanoseconds().unwrap() - start;
+            out.write(format!("elapsed {elapsed}\n").as_bytes());
+            field = Field::new();
+            start = clock.nanoseconds().unwrap();
+        } else {
+            let mut log = String::new();
+            if let Err(error) = process(&mut field, line, &mut log) {
+                log.push_str(&format!("error {}\n", protocol::explain(error)));
+            }
+            out.write(log.as_bytes());
+        }
+    }
+}

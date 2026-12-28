@@ -1,0 +1,94 @@
+// The image is itself a command. Preserve physical position and velocity
+// order because audit exposes both reverse indices. Keep other columns in
+// handle order so swap removal cannot perturb the serialization.
+use crate::{Field, ids};
+use crate::deferred::Command;
+use crate::events::Effect;
+use crate::store::Store;
+
+fn directory(field: &Field, log: &mut String) {
+    let pool = &field.pool;
+    log.push_str(&format!(" {}", pool.live.len()));
+    for index in 0..pool.live.len() {
+        let generation = pool.generation[index] as i32;
+        let code = if pool.live[index] {
+            generation
+        } else if pool.free.contains(&index) {
+            -generation
+        } else {
+            -((ids::LAST + 1) as i32)
+        };
+        log.push_str(&format!(" {code}"));
+    }
+    log.push_str(&format!(" {}", pool.free.len()));
+    for &index in &pool.free {
+        log.push_str(&format!(" {index}"));
+    }
+}
+
+fn positions(field: &Field, log: &mut String) {
+    log.push_str(&format!(" {}", field.pos.keys.len()));
+    for (&id, p) in field.pos.keys.iter().zip(field.pos.data.iter()) {
+        log.push_str(&format!(" {id} {} {}", p.x, p.y));
+    }
+}
+
+fn velocities(field: &Field, log: &mut String) {
+    log.push_str(&format!(" {}", field.vel.keys.len()));
+    for (&id, v) in field.vel.keys.iter().zip(field.vel.data.iter()) {
+        log.push_str(&format!(" {id} {} {}", v.dx, v.dy));
+    }
+}
+
+fn scalars(store: &Store<i32>, log: &mut String) {
+    let mut keys = store.keys.clone();
+    keys.sort_unstable();
+    log.push_str(&format!(" {}", keys.len()));
+    for key in keys {
+        let value = *store.get(key).unwrap();
+        log.push_str(&format!(" {key} {value}"));
+    }
+}
+
+fn queued(field: &Field, log: &mut String) {
+    log.push_str(&format!(" {}", field.commands.len()));
+    for cmd in &field.commands {
+        match cmd {
+            Command::Spawn(seed) => {
+                log.push_str(&format!(" 1 {} {}", seed.at.x, seed.at.y));
+                log.push_str(&format!(" {} {}", seed.speed.dx, seed.speed.dy));
+                log.push_str(&format!(" {} {} {}", seed.mass, seed.health, seed.remaining));
+            }
+            Command::Remove(id) => log.push_str(&format!(" 0 {}", *id)),
+            // Only externally queued work survives a command boundary.
+            Command::Expire(_) | Command::Death(_) => unreachable!(),
+        }
+    }
+}
+
+fn events(field: &Field, log: &mut String) {
+    let pending = &field.inbox.queue.pending;
+    log.push_str(&format!(" {}", pending.len()));
+    for event in pending {
+        let delay = event.due - field.clock - 1;
+        let signed = match event.effect {
+            Effect::Hit(hit) => -hit.amount,
+            Effect::Restore(heal) => heal.amount,
+        };
+        log.push_str(&format!(" {} {signed} {delay}", event.target));
+    }
+}
+
+pub fn save(field: &Field, log: &mut String) {
+    let (hurt, heal) = field.inbox.limits();
+    log.push_str(&format!("load 1 {} {hurt} {heal}", field.clock));
+    directory(field, log);
+    positions(field, log);
+    velocities(field, log);
+    scalars(&field.mass, log);
+    scalars(&field.health, log);
+    scalars(&field.life, log);
+    queued(field, log);
+    events(field, log);
+    log.push_str("\n");
+}
