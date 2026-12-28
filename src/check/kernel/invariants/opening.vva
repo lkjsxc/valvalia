@@ -544,6 +544,11 @@ impl Opening<'_> {
         let mut ended = Vec::new();
         let mut taken: Vec<(Owner, Owner, bool)> = Vec::new();
         for (owner, opened) in &state.open {
+            // Either call can run first. A guard in one cannot close an owner for the other.
+            if matches!(op, Op::Par) {
+                required.push(owner.clone());
+                continue;
+            }
             if let Some(place) = carried(op, &owner.place) {
                 let broken = opened.broken || self.truth(state, owner) == Some(false);
                 taken.push((owner.clone(), Owner { place, ty: owner.ty }, broken));
