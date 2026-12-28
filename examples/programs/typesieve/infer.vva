@@ -6,13 +6,14 @@ use crate::render::show;
 pub struct Checker {
     pub arena: Arena,
     pub bindings: Vec<Option<Ty>>,
+    pub quantified: Vec<Vec<usize>>,
     pub links: Links,
     pub depth: usize,
 }
 
 impl Checker {
     pub fn new(links: Links, size: usize) -> Checker {
-        Checker { arena: Arena::new(), bindings: vec![None; size], links, depth: 0 }
+        Checker { quantified: vec![Vec::new(); size], arena: Arena::new(), bindings: vec![None; size], links, depth: 0 }
     }
 
     pub fn fresh(&mut self) -> Ty {
@@ -22,7 +23,7 @@ impl Checker {
     fn variable(&mut self, n: &Node, id: usize) -> Result<Ty, Error> {
         let target = self.links.target[id];
         match &self.bindings[target] {
-            Some(ty) => Ok(ty.clone()),
+            Some(ty) => Ok(crate::scheme::instantiate(&mut self.arena, ty, &self.quantified[target], self.depth)),
             None => Err(error(n.at, "expected value")),
         }
     }
@@ -82,6 +83,15 @@ impl Checker {
             Kind::Int => Ok(base("Int")),
             Kind::Bool => Ok(base("Bool")),
             Kind::Var => self.variable(n, id),
+            Kind::Let => {
+                let b = k[0];
+                self.depth += 1;
+                let value = self.infer(nodes, nodes[b].kids[0])?;
+                self.depth -= 1;
+                self.quantified[b] = crate::scheme::generalize(&mut self.arena, &value, self.depth);
+                self.bindings[b] = Some(value);
+                self.infer(nodes, k[1])
+            }
             Kind::Function => {
                 let arg = self.arena.fresh(self.depth, &nodes[k[0]].text);
                 self.bindings[k[0]] = Some(arg.clone());

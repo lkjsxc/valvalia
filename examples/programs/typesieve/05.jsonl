@@ -1,0 +1,7 @@
+["infer","fun f x -> let y = x in (y 1, y true)","1:33 mismatch Int vs Bool"]
+["infer","fun f -> let y = f 0 in (y 1, y true)","1:33 mismatch Int vs Bool"]
+["infer","let id x = x in (id 1, id true)","(Int, Bool)"]
+["infer","let nil = [] in (true :: nil, 1 :: nil)","([Bool], [Int])"]
+["infer","fun x -> let k y = x in (k 1, k true)","(a -> (a, a))"]
+["infer","let id = fun x -> x in id id","(a -> a)"]
+["bindings","let id x = x in (id 1, id true)","1:5 id : (a -> a)\n1:8 x : a\n(Int, Bool)"]

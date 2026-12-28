@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from oracle import inference_cases
 
 HERE = Path(__file__).resolve().parent
 TARGET = Path("target").resolve()
@@ -58,6 +59,8 @@ def check(engine, stage, tmp):
         rows = (HERE / f"{i:02d}.jsonl").read_text().splitlines()
         assert rows
         cases.extend(map(json.loads, rows))
+    if stage >= 5:
+        cases.extend(inference_cases())
     data = "\n%%\n".join(mode + "\n" + text for mode, text, _ in cases)
     want = "".join(answer + "\n" for _, _, answer in cases)
     rust = witness(tmp)

@@ -1,3 +1,4 @@
+mod scheme;
 mod infer;
 mod types;
 mod render;
