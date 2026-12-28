@@ -152,7 +152,8 @@ jobs:
       - name: Gate dependencies
         # C builds syscall witnesses, the projector host bridge, and the narrow syscall inventory adapter; the compiler bootstraps from its seed.
         # jq checks the schedule and unit certificate JSON assertions.
-        run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates gcc libc6-dev time jq
+        # Python drives the private terminals of the terminal suite.
+        run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates gcc libc6-dev time jq python3
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
