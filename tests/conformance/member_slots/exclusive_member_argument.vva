@@ -1,0 +1,11 @@
+// expect: value true
+// A longer argument can be reborrowed for the item lifetime.
+fn take<I: Iterator>(_i: I, _z: I::Item) {}
+fn longer<'a, 'b: 'a, I: Iterator<Item = &'a mut i64>>(i: I, z: &'b mut i64) {
+    take(i, z)
+}
+pub fn main() -> bool {
+    let mut x = 7i64;
+    longer([1i64].iter_mut(), &mut x);
+    x == 7
+}

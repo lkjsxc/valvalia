@@ -1,0 +1,29 @@
+// expect: value true
+// The promoted array supplies the first item of the chain.
+struct Wn<I> {
+    i: I,
+    k: usize,
+}
+impl<'a, I: Iterator<Item = &'a i64>> Iterator for Wn<I> {
+    type Item = (usize, &'a i64);
+    fn next(&mut self) -> Option<(usize, &'a i64)> {
+        let x = self.i.next()?;
+        self.k += 1;
+        Some((self.k, x))
+    }
+}
+fn w<'a, I: Iterator<Item = &'a i64>>(i: I) -> i64 {
+    let mut s = 0i64;
+    for (k, x) in (Wn {
+        i: [1i64].iter().chain(i),
+        k: 0,
+    }) {
+        s += k as i64 * *x;
+    }
+    s
+}
+pub fn main() -> bool {
+    let a = [1i64, 3, 5];
+    let b = [2i64, 4, 6];
+    w(a.iter()) == 1 + 2 + 9 + 20
+}

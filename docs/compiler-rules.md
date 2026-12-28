@@ -53,8 +53,12 @@ records project decisions.
  A call relies on the bounds of its callee and of each implementation that proves one of them for a
  type with an abstract one inside. Where such a bound ties a view of an actual type to a member of an
  abstract one, by an equality, an argument of a trait or a field of the member's type, each view that
- can be meant must outlive the member's region. Two members made equal need equal regions. An exclusive
- view, a `dyn` type, a function pointer or an implementation that is not known leaves the ordinary form.
+ can be meant must outlive the member's region. Two members made equal need equal regions.
+ Check the input obligations even when no view is returned or the caller uses its ordinary
+ form. Where a member and a trait application both fix one lifetime, check both directions
+ before propagating outlives requirements.
+ An exclusive view, a `dyn` type, a function pointer or an implementation that is not known
+ leaves the ordinary form.
  If a definition holds only with slots, check its callers with slots as well. If it holds in both
  forms, a call with actual types names a view inside them only where no other can be meant. An
  instance names the views inside its actual type only after the form with slots held.

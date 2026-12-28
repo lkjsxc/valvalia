@@ -1,0 +1,35 @@
+// expect: value true
+// The item keeps its declared lifetime through collection and iteration.
+trait Pull<'q> {
+    fn pull(self) -> &'q i64;
+}
+struct Pk<X, Y> {
+    x: X,
+    y: Y,
+}
+impl<'q, 'r: 'q, X: Iterator<Item = &'q i64>, Y: Iterator<Item = &'r i64>> Pull<'q> for Pk<X, Y> {
+    fn pull(mut self) -> &'q i64 {
+        self.y.next().unwrap()
+    }
+}
+fn g<'q, I: Iterator<Item = &'q i64>, M: Pull<'q>>(_i: I, m: M) -> &'q i64 {
+    m.pull()
+}
+fn w<'a, I: Iterator<Item = &'a i64>, M: Pull<'a>>(mut i: I, z: M) -> &'a i64 {
+    let v: Vec<&'a i64> = i.collect();
+    let c = v[0];
+    let s = [c];
+    let _ = s;
+    g(v.into_iter(), z)
+}
+pub fn main() -> bool {
+    let mut a = [1i64, 3];
+    let mut b = [2i64, 4];
+    *w(
+        a.iter(),
+        Pk {
+            x: b.iter(),
+            y: b.iter(),
+        },
+    ) == 2
+}

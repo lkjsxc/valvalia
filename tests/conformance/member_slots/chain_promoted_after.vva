@@ -1,0 +1,20 @@
+// expect: value true
+// The promoted integer outlives the item lifetime.
+struct Wn<I> {
+    i: I,
+}
+impl<'x, I: Iterator<Item = &'x i64>> Iterator for Wn<I> {
+    type Item = &'x i64;
+    fn next(&mut self) -> Option<&'x i64> {
+        self.i.next()
+    }
+}
+fn w<'a, I: Iterator<Item = &'a i64>>(i: I) -> i64 {
+    Wn {
+        i: i.chain(std::iter::once(&7i64)),
+    }
+    .sum()
+}
+pub fn main() -> bool {
+    w([1i64].iter()) == 8
+}

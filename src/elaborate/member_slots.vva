@@ -859,6 +859,44 @@ impl Compiler<'_> {
         Some(())
     }
 
+    /// An input equality is a premise of the call even if no result borrows
+    /// from it. Record it before trying either form of the enclosing body.
+    /// A call that reaches a rigid receiver belongs to that receiver's scope.
+    fn member_inputs(&mut self, candidate: &Candidate, instances: &BTreeMap<usize, Instance>) {
+        let members = &candidate.members;
+        let mut called: BTreeSet<usize> = BTreeSet::new();
+        for id in self.definition_bodies(candidate.id) {
+            for instruction in &self.functions[id].body {
+                if let ir::Op::Call { function, .. } = &instruction.op { called.insert(*function); }
+            }
+        }
+        for id in called {
+            let Some(instance) = instances.get(&id) else { continue; };
+            if self.reached_views(&instance.substitutions, members).is_empty() { continue; }
+            let Some(ties) = self.member_ties(instance) else { continue; };
+            let labels = self.joined_labels(instance, members, &ties);
+            let function = &self.functions[id];
+            let locals = function.locals[..function.params].to_vec();
+            let mut fixed: Vec<(Label, Region)> = Vec::new();
+            for (label, views) in &labels {
+                for view in views {
+                    if let Some(region) = &view.region { fixed.push((label.clone(), region.clone())); }
+                }
+            }
+            let source = &self.source.functions[instance.source];
+            for (at, parameter) in source.params.iter().enumerate() {
+                for leaf in self.region_leaves(instance.source, parameter.ty, locals[at].ty) {
+                    let Some(Some(regions)) = self.fixed_regions(instance, members, &labels, &leaf.label, locals[at].ty, &leaf.path) else { continue; };
+                    for region in regions { fixed.push((leaf.label.clone(), region)); }
+                }
+            }
+            if !fixed.is_empty() { self.contracts.as_mut().unwrap().member_inputs.insert(id, fixed); }
+            if let Some(requirements) = self.tied_views(instance, members, &locals) {
+                if !requirements.is_empty() { self.contracts.as_mut().unwrap().slot_requirements.insert(id, requirements); }
+            }
+        }
+    }
+
     /// The contract of a callee with slots for the views that its type arguments
     /// give. A label that the bounds fix is that region and no other: a view that
     /// goes in under it must outlive the region, so the result needs no input.
@@ -1018,8 +1056,11 @@ impl Compiler<'_> {
             let mut from = supplies(&label, mutable, function.result, &output.path);
             let before = result_leaf(&known, &output.path);
             let origin = match (before, mutable) {
+                // Even with a written exclusive input for the same lifetime,
+                // the body may take the result from the member. The checker
+                // must verify that source before this form can replace the old one.
                 (Some(leaf), true) => match leaf.origin {
-                    ir::LeafOrigin::Inputs { .. } if from.len() == 1usize && !self.lends_exclusive(index, source, &locals, &label) =>
+                    ir::LeafOrigin::Inputs { .. } if from.len() == 1usize =>
                         ir::LeafOrigin::Taken(from.pop().unwrap()),
                     origin => origin,
                 },
@@ -1053,16 +1094,6 @@ impl Compiler<'_> {
         }
         let previous = if leaves.is_empty() { None } else { Some(ir::ReturnSource::Leaves(leaves)) };
         self.with_stores(&locals, function.result, previous, stores)
-    }
-
-    /// Whether a written input has exclusive views of the region of a result.
-    fn lends_exclusive(&self, index: usize, source: &a::Function, locals: &[ir::Local], output: &Label) -> bool {
-        for (at, parameter) in source.params.iter().enumerate() {
-            for leaf in self.region_leaves(index, parameter.ty, locals[at].ty) {
-                if leaf.label == *output && self.exclusive_leaf(locals[at].ty, &leaf.path) { return true; }
-            }
-        }
-        false
     }
 
     /// The functions with a body that a definition reaches, itself included.
@@ -1377,6 +1408,7 @@ impl Compiler<'_> {
         for (id, pending) in &self.pending_functions {
             if let PendingFunction::Source(instance) = pending { instances.insert(*id, instance.clone()); }
         }
+        for candidate in &candidates { self.member_inputs(candidate, &instances); }
         let mut changed = true;
         while changed {
             changed = false;

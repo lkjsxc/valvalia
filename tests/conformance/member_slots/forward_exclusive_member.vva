@@ -1,0 +1,20 @@
+// expect: value true
+// The iterator and fallback argument both lend for the declared lifetime.
+struct Wn<I> {
+    i: I,
+}
+impl<'x, I: Iterator<Item = &'x mut i64>> Iterator for Wn<I> {
+    type Item = &'x mut i64;
+    fn next(&mut self) -> Option<&'x mut i64> {
+        self.i.next()
+    }
+}
+fn f<K: Iterator>(mut k: K, _b: K::Item) -> K::Item {
+    k.next().unwrap()
+}
+fn w<'a, I: Iterator<Item = &'a mut i64>>(i: I, z: &'a mut i64) -> &'a mut i64 {
+    f(Wn { i: i }, z)
+}
+pub fn main() -> bool {
+    *w([1i64].iter_mut(), &mut 7i64) == 1
+}

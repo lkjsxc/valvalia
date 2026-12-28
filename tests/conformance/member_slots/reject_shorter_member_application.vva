@@ -1,0 +1,15 @@
+// expect: reject E_BORROW
+// witness: {}
+// Shortening the returned view alone does not establish the trait application.
+trait Pull<'q> {
+    fn pull(self) -> &'q i64;
+}
+fn g<'q, I: Iterator<Item = &'q i64>, M: Pull<'q>>(_i: I, m: M) -> &'q i64 {
+    m.pull()
+}
+fn w<'a, 'b: 'a, I: Iterator<Item = &'a i64>, M: Pull<'b>>(i: I, z: M) -> &'a i64 {
+    g(i, z)
+}
+pub fn main() -> bool {
+    true
+}

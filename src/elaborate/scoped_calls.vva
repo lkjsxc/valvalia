@@ -631,6 +631,28 @@ impl Compiler<'_> {
                 }
             }
         }
+        // A callee lifetime fixed by an associated type and by a trait
+        // application must denote the same region. Check equality before
+        // propagating weaker obligations along the outlives edges.
+        if let Some(inputs) = self.contracts.as_ref().and_then(|contracts| contracts.member_inputs.get(&target)) {
+            for (label, fixed) in inputs {
+                if let Label::Lifetime(_) = label {
+                    if let Some(known) = bindings.get(label) {
+                        for other in known {
+                            if other == fixed { continue; }
+                            let scope = if fixed.name == "'static" { other.scope } else { fixed.scope };
+                            if fixed.scope != other.scope && fixed.name != "'static" && other.name != "'static"
+                                || !self.promised_outlives(scope, &fixed.name, &other.name)
+                                || !self.promised_outlives(scope, &other.name, &fixed.name) {
+                                return Err(err(self.source.functions[instance.source].span, "E_BORROW",
+                                    "fixed member and trait bounds require the same lifetime"));
+                            }
+                        }
+                    }
+                }
+                insert_region(&mut bindings, label.clone(), fixed.clone());
+            }
+        }
         // With hidden slots a name that a bound fixes is the region of its member.
         if let Some(labels) = self.contracts.as_ref().and_then(|contracts| contracts.slot_labels.get(&target)) {
             for (label, region) in labels { insert_region(&mut bindings, label.clone(), region.clone()); }

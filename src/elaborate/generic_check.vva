@@ -161,7 +161,9 @@ pub(super) struct Contracts {
     pub(super) slots: BTreeMap<usize, Vec<super::member_slots::Slot>>,
     // Callee with hidden parameters -> the regions that its own names stand for.
     pub(super) slot_labels: BTreeMap<usize, Vec<(super::origins::Label, crate::check::scoped::Region)>>,
-    // Callee with hidden parameters -> what the closures in its arguments return.
+    // Fixed input equalities hold in both forms of a definition.
+    pub(super) member_inputs: BTreeMap<usize, Vec<(super::origins::Label, crate::check::scoped::Region)>>,
+    // Views in actual types and closures required by the bounds of a call.
     pub(super) slot_requirements: BTreeMap<usize, Vec<crate::check::scoped::Requirement>>,
     // Definitions that can still get slots while the slots are given.
     pub(super) unsettled: BTreeSet<usize>,
