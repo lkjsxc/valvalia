@@ -24,4 +24,18 @@ fn main() {
     let log: Vec<Vec<usize>> = text.lines().map(|l|l.split_whitespace().map(|s|s.parse().unwrap()).collect()).collect();
     cells::<8>(&log);
     cells::<16>(&log);
+    for a in &log { if a[0] == 4 { decode(a); } }
+}
+fn decode(a: &[usize]) {
+    let bytes: Vec<_> = a[2..].iter().map(|&n| n as u8).collect();
+    let n = std::str::from_utf8(&bytes).err().map_or(bytes.len(), |e| e.valid_up_to());
+    print!("D");
+    for c in std::str::from_utf8(&bytes[..n]).unwrap().chars() {
+        match c {
+            '\t' => print!(" TAB"), '\r' => print!(" CR"), '\n' => print!(" LF"),
+            _ => print!(" {}",c as u32)
+        }
+    }
+    if n!=bytes.len() {print!(" !{n}");}
+    println!();
 }

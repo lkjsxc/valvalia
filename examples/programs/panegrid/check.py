@@ -17,6 +17,11 @@ def check(engine, stage):
     WORK.mkdir(parents=True, exist_ok=True)
     run(["rustc", "--edition=2021", HERE/"reference.rs", "-o", WORK/"reference"])
     data = (HERE/"fixtures/cells.log").read_bytes()
+    if stage >= 2:
+        for line in (HERE/"fixtures/bytes.hex").read_text().splitlines():
+            raw = bytes.fromhex(line)
+            for cut in range(len(raw)+1):
+                data += ("4 %d " % cut + " ".join(map(str, raw)) + "\n").encode()
     expected = run([WORK/"reference"], data)
     (WORK/"expected").write_bytes(expected)
     cmd = [os.environ["VALVALIA_COMPILER"], "run", HERE/"main.vva",
@@ -33,6 +38,6 @@ def check(engine, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 2))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 3))
     args = parser.parse_args()
     check(args.engine, args.through)
