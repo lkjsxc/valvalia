@@ -109,6 +109,30 @@ fn solve(data: &[u8]) -> R<String> {
         for (i, x, k, t, d) in o.rel {
             writeln!(out, "R {i} {x} {k} {t} {d}").unwrap()
         }
+    } else {
+        let mut b=Reader(data,1);
+        let mut files=Vec::new();
+        while b.1<data.len(){files.push(read(b.frame()?)?)}
+        let mut winners=std::collections::BTreeMap::new();
+        for (f,o) in files.iter().enumerate(){
+            for (j,(n,k,_,_)) in o.sym.iter().enumerate(){
+                if *k>=2 {
+                    let current=winners.entry(n).or_insert((0,0,0));
+                    if *k>current.0{*current=(*k,f,j)}
+                }
+            }
+        }
+        for (f,o) in files.iter().enumerate(){
+            for (j,(n,k,_,v)) in o.sym.iter().enumerate(){
+                if *k==1 || winners.get(n)==Some(&(*k,f,j)){
+                    writeln!(out,"def {n} {f} {j} {k} {v}").unwrap()
+                }else if *k==3{
+                    writeln!(out,"duplicate {n} {f} {j}").unwrap()
+                }else if !winners.contains_key(n){
+                    writeln!(out,"undefined {n} {f} {j}").unwrap()
+                }
+            }
+        }
     }
     Ok(out)
 }

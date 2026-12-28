@@ -1,0 +1,53 @@
+use std::collections::HashMap;
+use crate::object::{Object, Symbol};
+
+#[derive(Clone, Copy)]
+pub struct Id {
+    pub file: usize,
+    pub slot: usize,
+}
+
+pub struct Table<'a> {
+    pub defs: HashMap<&'a str, Id>,
+}
+
+pub fn resolve<'a>(objects: &[Object<'a>]) -> Table<'a> {
+    let mut defs: HashMap<&str, Id> = HashMap::new();
+    for (file, obj) in objects.iter().enumerate() {
+        for (slot, sym) in obj.symbols.iter().enumerate() {
+            if sym.bind < 2 { continue; }
+            if let Some(old) = defs.get(sym.name) {
+                let prior = &objects[old.file].symbols[old.slot];
+                if prior.bind >= sym.bind { continue; }
+            }
+            defs.insert(sym.name, Id { file, slot });
+        }
+    }
+    Table { defs }
+}
+
+pub fn target(table: &Table, sym: &Symbol, file: usize, slot: usize) -> Option<Id> {
+    if sym.bind == 1 { return Some(Id { file, slot }); }
+    table.defs.get(sym.name).copied()
+}
+
+// Report in declaration order. A local key never participates in global lookup.
+pub fn report(objects: &[Object], table: &Table, out: &mut String) -> bool {
+    let mut ok = true;
+    for (file, obj) in objects.iter().enumerate() {
+        for (slot, sym) in obj.symbols.iter().enumerate() {
+            let Some(id) = target(table, sym, file, slot) else {
+                out.push_str(&format!("undefined {} {file} {slot}\n", sym.name));
+                ok = false;
+                continue;
+            };
+            if id.file == file && id.slot == slot {
+                out.push_str(&format!("def {} {file} {slot} {} {}\n", sym.name, sym.bind, sym.value));
+            } else if sym.bind == 3 {
+                out.push_str(&format!("duplicate {} {file} {slot}\n", sym.name));
+                ok = false;
+            }
+        }
+    }
+    ok
+}

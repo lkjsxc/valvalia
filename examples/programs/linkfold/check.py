@@ -30,6 +30,14 @@ def obj(sec=(), sym=(), rel=()):
     return buf
 
 
+def link(mode, *parts):
+    return bytes([mode]) + b"".join(map(frame, parts))
+
+
+def unit(*pairs):
+    return obj([("t", 0, b"x")], [(s, b, 0, 0) for s, b in pairs])
+
+
 def cases(stage):
     sample = obj([("t", 2, b"\x00\xff")], [("x", 3, 0, 1)], [(0, 0, 1, 0, -9)])
     yield b"\1" + sample, "L 1 1 1 1\nS t 4 [0, 255]\nY x 3 0 1\nR 0 0 1 0 -9\n"
@@ -43,6 +51,15 @@ def cases(stage):
         yield b"\1" + sample[:i] + b"\xff" + sample[i+1:], f"error {kind} {at}\n"
     yield b"\1" + sample + b"\0", "error extra 28\n"
     yield b"\1" + obj([], [("y", 0, 1, 0)]), "error reserved 10\n"
+
+    if stage < 2:
+        return
+    a = unit(("a", 2), ("z", 1), ("b", 0), ("c", 3))
+    b = unit(("a", 3), ("z", 1), ("d", 0), ("c", 3))
+    c = unit(("a", 2), ("b", 2), ("e", 0))
+    yield link(2, a, b, c), (
+        "def z 0 1 1 0\ndef c 0 3 3 0\ndef a 1 0 3 0\ndef z 1 1 1 0\n"
+        "undefined d 1 2\nduplicate c 1 3\ndef b 2 1 2 0\nundefined e 2 2\n")
 
 
 def run(argv, data):

@@ -27,3 +27,7 @@ zero-based byte offset of the failed field. All integers are little-endian.
 * A relocation contains a u8 section, u16 place within it, kind byte,
   u16 symbol index and signed i16 addend. Indices start at zero.
   Kinds 0 and 1 occupy two bytes and kind 2 occupies four.
+
+Request 2 accepts framed objects and prints winning definitions, duplicate
+globals and unresolved references in declaration order. Earlier weak
+definitions win ties. Locals have object scope.
