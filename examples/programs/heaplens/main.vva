@@ -3,6 +3,7 @@ mod dump;
 mod mark;
 mod report;
 mod proof;
+mod removal;
 
 fn read(input: &mut Stdin) -> Result<String, &'static str> {
     let mut bytes = Vec::new();
@@ -34,6 +35,12 @@ fn query(h: &dump::Heap, command: &str) -> String {
     let words: Vec<&str> = lines[0].split_whitespace().collect();
     if words.len() == 2 && (words[0] == "why" || words[0] == "replay") {
         return proof::query(h, &words, &lines[1..]);
+    }
+    if words[0] == "omit" {
+        return removal::omit(h, &words[1..]);
+    }
+    if command.trim() == "rank" {
+        return removal::rank(h);
     }
     if command.trim() == "live" {
         return report::live(h, &mark::scan(h));

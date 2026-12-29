@@ -105,3 +105,16 @@ class Graph:
                 needed.update(proof[k][1])
         return "".join(f"{d[k]} {k} {proof[k][0]}\n"
                        for k in sorted(needed, key=lambda k: (d[k], k)))
+
+    def loss(self, omit):
+        lost = self.answer().keys() - self.answer(omit).keys()
+        return sorted(lost), sum(self.objects[k][0] for k in lost)
+
+    def omitted(self, omit):
+        ids, size = self.loss(omit)
+        return f"lost {len(ids)} {size}\n" + "".join(f"freed {k}\n" for k in ids)
+
+    def rank(self):
+        scores = sorted((-self.loss([k])[1], k) for k in self.roots)
+        return f"roots {len(scores)}\n" + "".join(
+            f"rank {k} {-loss}\n" for loss, k in scores)

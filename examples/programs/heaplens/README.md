@@ -7,8 +7,8 @@ and Python 3 on PATH for comparisons.
 ```sh
 p=examples/programs/heaplens
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$p/fixtures/document.heap"
-python3 -B "$p/check.py" interpreter --through 4
-python3 -B "$p/check.py" native --through 4
+python3 -B "$p/check.py" interpreter --through 5
+python3 -B "$p/check.py" native --through 5
 ```
 
 Use one record per line with whitespace between words. Blank lines are ignored.
@@ -40,3 +40,10 @@ rule ID at the first possible depth. Each line starts with depth and object
 ID, followed by `root NAME`, `edge RULE SOURCE FIELD` or `map RULE MAP KEY`.
 Use `?replay ID` followed by these lines to verify the canonical proof. A
 missing or unreachable object has no proof.
+
+`?omit NAME ...` lists the number, bytes and IDs of objects lost when those
+roots disappear together. `?rank` orders single removals by decreasing bytes,
+then name. For the document fixture either root alone retains the buffer.
+Removing both frees 4128 bytes. In `fixtures/weak.heap`, removing doc frees 10
+of 11 bytes. Run the check command with `--mutant` to check the oracle against
+a temporary version that ignores the key.

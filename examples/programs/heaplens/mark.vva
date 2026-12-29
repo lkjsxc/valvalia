@@ -10,10 +10,13 @@ pub struct Answer {
     pub visits: usize,
 }
 
-pub fn start(h: &Heap) -> Answer {
+pub fn start(h: &Heap, omitted: &[bool]) -> Answer {
     let mut depth = vec![DEAD; h.width];
     let mut reason = vec![0usize; h.width];
     for i in 0..h.roots.len() {
+        if omitted[i] {
+            continue;
+        }
         let root = &h.roots[i];
         if depth[root.id] == DEAD {
             depth[root.id] = 0;
@@ -27,7 +30,11 @@ pub fn start(h: &Heap) -> Answer {
 // Every productive round marks a previously unmarked object.
 // Include the final round without a discovery in the cost.
 pub fn scan(h: &Heap) -> Answer {
-    let mut a = start(h);
+    excluding(h, &vec![false; h.roots.len()])
+}
+
+pub fn excluding(h: &Heap, omitted: &[bool]) -> Answer {
+    let mut a = start(h, omitted);
     loop {
         a.rounds += 1;
         let mut changed = false;

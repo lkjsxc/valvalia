@@ -6,7 +6,9 @@ from pathlib import Path
 import subprocess
 import sys
 
-from oracle import Graph
+from oracle import Graph, subsets
+import shutil
+import tempfile
 
 HERE = Path(__file__).resolve().parent
 BUILD = Path("target/heaplens").resolve()
@@ -90,11 +92,60 @@ def cases(n):
         yield text + "\n?replay 3\n0 1 root cache\n2 2 edge 2 3 back\n1 3 map 1 1 2", "invalid\n"
 
 
+    if n >= 5:
+        for name in ["weak", "diamond", "document", "late"]:
+            text = fixture(name)
+            g = Graph(text)
+            answers = {s: g.answer(s) for s in subsets(g.roots)}
+            expected = g.rank()
+            queries = "\n?rank"
+            for s, live in answers.items():
+                for superset, smaller in answers.items():
+                    if s <= superset:
+                        assert smaller.keys() <= live.keys()
+                queries += "\n?omit " + " ".join(sorted(s)) + "\n?live"
+                expected += g.omitted(s) + g.live(answers[frozenset()])
+            yield text + queries, expected
+        yield fixture("weak") + "\n?omit doc doc", "lost 2 10\nfreed 2\nfreed 3\n"
+        yield fixture("weak") + "\n?omit x", "error unknown-root\n"
+
+
 def compare(label, actual, expected):
     if actual != expected:
         diff = difflib.unified_diff(expected.splitlines(True), actual.splitlines(True),
                                     "expected", label, n=2)
         raise AssertionError("".join(diff)[:1800])
+
+
+def mutant(engine):
+    BUILD.mkdir(parents=True, exist_ok=True)
+    data = fixture("weak")
+    graph = Graph(data)
+    assert sum(graph.objects[k][0] for k in graph.answer()) == 11
+    expected = graph.omitted(["doc"]) + ".\n"
+    assert expected == "lost 2 10\nfreed 2\nfreed 3\n.\n"
+    with tempfile.TemporaryDirectory(dir=BUILD) as scratch:
+        dest = Path(scratch)
+        for source in HERE.glob("*.vva"):
+            shutil.copy(source, dest)
+        mark = dest / "mark.vva"
+        original = mark.read_text()
+        guard = "r.key != 0 && a.depth[r.key] >= a.rounds"
+        assert original.count(guard) == 1
+        mark.write_text(original.replace(guard, "false"))
+        for root in (HERE, dest):
+            actual = run([V, "run", root / "main.vva", *FLAGS, "--engine", engine,
+                          *GRANTS], data + "\n?omit doc")
+            try:
+                compare(engine, actual, expected)
+            except AssertionError:
+                if root == HERE or actual != "lost 0 0\n.\n":
+                    raise
+                print("mutant rejected", engine, repr(actual))
+            else:
+                assert root == HERE
+                print("original accepted", engine, repr(actual))
+    print("complete 2/2 removal controls")
 
 
 def check(engine, n):
@@ -114,10 +165,14 @@ def check(engine, n):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", type=int, choices=range(1, 5), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 6), required=True)
+    parser.add_argument("--mutant", action="store_true")
     args = parser.parse_args()
     try:
-        check(args.engine, args.through)
+        if args.mutant:
+            mutant(args.engine)
+        else:
+            check(args.engine, args.through)
     except Exception as exc:
         print(f"failed through {args.through} {args.engine} {exc}", file=sys.stderr)
         raise
