@@ -73,6 +73,19 @@ def cases(stage):
             for cut in range(len(code) + 1):
                 yield Case("N" + pack(code, cut), "error " + reason)
 
+    if stage >= 3:
+        for text, count, answer in [
+            ("", 1, "segments 0"), (";;", 3, "segments 0"),
+            ("A;;CAAD,EAACA;", 4, "segments 3\n0 0 0\n2 3 1 0 0 -1\n2 8 2 0 0 1 0"),
+            (",", 1, "error empty-segment 0"), ("A,", 1, "error empty-segment 2"),
+            ("A,,A", 1, "error empty-segment 2"), ("A,;", 2, "error empty-segment 2"),
+            (";,A", 2, "error empty-segment 1"), ("AA", 1, "error arity 0"),
+            ("AAA", 1, "error arity 0"), ("AAAAAA", 1, "error arity 0"),
+            ("g;", 2, "error unfinished 1"), (";", 1, "error lines 0"),
+            ("A", 2, "error lines 1"), ("A," * 8192 + "A", 1, "error segments 16384"),
+        ]:
+            yield Case("S" + bundle(text, [4] * count), answer)
+
 
 def compare(cmd, tests, timeout=50):
     batch = "".join(t.line + "\n" for t in tests).encode()
@@ -100,7 +113,7 @@ def program(engine, main=HERE / "main.vva"):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 3))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 4))
     args = parser.parse_args()
     WORK.mkdir(exist_ok=True, parents=True)
     tests = list(cases(args.through))

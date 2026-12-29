@@ -7,8 +7,8 @@ its library beside it and rustc on PATH.
 "$VALVALIA_COMPILER" run examples/programs/mapback/main.vva --no-store \
   --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native \
   --grant input --grant out < examples/programs/mapback/sample.in
-python3 -B examples/programs/mapback/check.py interpreter --through 2
-python3 -B examples/programs/mapback/check.py native --through 2
+python3 -B examples/programs/mapback/check.py interpreter --through 3
+python3 -B examples/programs/mapback/check.py native --through 3
 ```
 
 Send one command per LF-delimited record. Each reply ends with a line containing
@@ -33,3 +33,7 @@ A trace has up to 1024 frames. The Rust witness shares the input reader.
 Use the base64 alphabet in order, little-endian groups of five bits, bit 5 for
 continuation and bit 0 of the whole value for sign. Magnitudes above 1000000,
 negative zero and redundant groups fail. Decoder offsets are mapping-relative.
+
+`S` takes a bundle and prints the line, byte offset and raw fields for each
+segment. Commas separate segments with one, four or five numbers. Semicolons
+separate lines including empty ones. The segment limit is 8192 per bundle.

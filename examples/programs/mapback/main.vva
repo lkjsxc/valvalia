@@ -1,3 +1,4 @@
+mod segments;
 mod number;
 mod error;
 mod input;
@@ -13,6 +14,7 @@ fn request(data: &[u8]) -> Result<String, Fault> {
     match data[0] {
         b'I' => input::describe(&mut reader),
         b'N' => number::single(&mut reader),
+        b'S' => segments::inspect(&mut reader),
         _ => Err(fail("command", 0)),
     }
 }

@@ -18,6 +18,18 @@ fn request(data: &[u8]) -> Result<String, Fault> {
             if i != text.len() { return Err(fail("extra", i)); }
             Ok(format!("number {n}\n"))
         }
+        Some(b'S') => {
+            let b = r.bundle()?;
+            r.end()?;
+            let rows = scan(&b)?;
+            let mut out = format!("segments {}\n", rows.len());
+            for (line, at, fields) in rows {
+                out += &format!("{line} {at}");
+                for v in fields { out += &format!(" {v}"); }
+                out += "\n";
+            }
+            Ok(out)
+        }
         _ => Err(fail("command", 0)),
     }
 }
@@ -51,4 +63,32 @@ fn number(s: &[u8], i: &mut usize) -> Result<i64, Fault> {
         }
     }
     unreachable!()
+}
+
+type Raw = (usize, usize, Vec<i64>);
+fn scan(b: &input::Bundle) -> Result<Vec<Raw>, Fault> {
+    let mut rows = vec![];
+    let mut offset = 0;
+    let mut lines = 0;
+    for (line, text) in b.mappings.split(';').enumerate() {
+        if line >= b.lengths.len() { return Err(fail("lines", offset - 1)); }
+        lines += 1;
+        if !text.is_empty() {
+            for segment in text.split(',') {
+                if segment.is_empty() { return Err(fail("empty-segment", offset)); }
+                let mut fields = vec![];
+                let mut i = 0;
+                while i < segment.len() {
+                    fields.push(number(segment.as_bytes(), &mut i)
+                        .map_err(|e| fail(&e.kind, offset + e.at))?);
+                }
+                if !matches!(fields.len(), 1 | 4 | 5) { return Err(fail("arity", offset)); }
+                if rows.len() == 8192 { return Err(fail("segments", offset)); }
+                rows.push((line, offset, fields));
+                offset += segment.len() + 1;
+            }
+        } else { offset += 1; }
+    }
+    if lines != b.lengths.len() { return Err(fail("lines", b.mappings.len())); }
+    Ok(rows)
 }
