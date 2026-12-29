@@ -1,0 +1,187 @@
+// A round has one slot per logical deletion. Trial zero is reserved
+// for establishing the failure. No reply is allowed to cross a barrier.
+use crate::budget::Budget;
+use crate::cuts::{self, Cut};
+use crate::group::{self, Meter};
+use crate::journal::Journal;
+use crate::search::{self, Case, Winner};
+use crate::serial::Request;
+use crate::wire::{self, Fault, Key, Reply, Verdict};
+
+pub struct Slot {
+    pub cut: Cut,
+    pub key: Key,
+    pub first: usize,
+    pub answer: Option<Verdict>,
+}
+
+impl Slot {
+    fn new(key: Key, cut: Cut) -> Slot {
+        Slot {
+            key,
+            cut,
+            first: 0,
+            answer: None,
+        }
+    }
+}
+
+pub struct Lane {
+    pub case: Case,
+    pub slots: Vec<Slot>,
+    pub active: bool,
+    pub meter: Meter,
+    pub queries: usize,
+    count: usize,
+}
+
+impl Lane {
+    pub fn new(request: Request) -> Lane {
+        // Pass is a placeholder until round zero returns. An empty
+        // original must still be sent to the driver.
+        let mut case = Case::new(
+            request.id,
+            request.data,
+            request.unit,
+            request.both,
+            Verdict::Pass,
+        );
+        case.round = 0;
+        Lane {
+            case,
+            slots: Vec::new(),
+            active: true,
+            meter: Meter::new(),
+            queries: 0,
+            count: 0,
+        }
+    }
+
+    pub fn prepare(&mut self, unique: bool) {
+        self.plan();
+        self.queries = group::classify(&self.case.data, &mut self.slots, unique);
+    }
+
+    // Capacity is reserved for an entire distinct set or for none of it.
+    // An exhausted lane is removed from both the issuer and collector.
+    pub fn admit(&mut self, budget: Budget, log: &mut Journal) -> Result<(), Fault> {
+        if !self.active {
+            return Ok(());
+        }
+        if budget.admits(self.meter.queries, self.queries) {
+            self.meter.issued(self.slots.len(), self.queries);
+            return Ok(());
+        }
+        let id = self.case.id;
+        let verdict = self.case.target.text();
+        let bytes = wire::hex(&self.case.data, b"");
+        let offsets = cuts::positions(&self.case.offsets, Cut { lo: 0, hi: 0 });
+        log.record(format!("unfinished {id} {verdict} {bytes} {offsets}"))?;
+        log.record(self.meter.report(&self.case))?;
+        self.slots.clear();
+        self.active = false;
+        Ok(())
+    }
+
+    fn plan(&mut self) {
+        self.slots.clear();
+        if !self.active {
+            return;
+        }
+        if self.case.round == 0 {
+            let original = Slot::new(self.case.key(0), Cut { lo: 0, hi: 0 });
+            self.slots.push(original);
+            return;
+        }
+        let edges = cuts::boundaries(&self.case.data, self.case.unit);
+        self.count = edges.len() - 1;
+        self.case.parts = self.count.min(self.case.parts);
+        let mut cuts = cuts::partition(&self.case.data, &edges, self.case.parts);
+        let mut trial = 0usize;
+        while let Some((cut, _)) = cuts.next() {
+            trial += 1;
+            let slot = Slot::new(self.case.key(trial), cut);
+            self.slots.push(slot);
+        }
+    }
+
+    pub fn receive(&mut self, reply: Reply) -> Result<(), Fault> {
+        let key = reply.key;
+        if !self.active || key.id != self.case.id || key.round != self.case.round {
+            return Err(Fault::Identity);
+        }
+        let mut index = key.trial;
+        if key.round != 0 {
+            if index == 0 {
+                return Err(Fault::Identity);
+            }
+            index -= 1;
+        }
+        if index >= self.slots.len() {
+            return Err(Fault::Identity);
+        }
+        if self.slots[index].first != index || self.slots[index].key != key {
+            return Err(Fault::Identity);
+        }
+        if self.slots[index].answer.is_some() {
+            return Err(Fault::Duplicate);
+        }
+        self.slots[index].answer = Some(reply.verdict);
+        Ok(())
+    }
+
+    fn original(&mut self, log: &mut Journal) -> Result<(), Fault> {
+        let verdict = self.slots[0].answer.unwrap();
+        match verdict {
+            Verdict::Fail(_) => {
+                self.case.target = verdict;
+                self.case.round = 1;
+                if self.case.finished {
+                    log.record(self.case.summary())?;
+                    self.active = false;
+                }
+            }
+            _ => {
+                log.record(format!("skip {} {}", self.case.id, verdict.text()))?;
+                self.active = false;
+            }
+        }
+        Ok(())
+    }
+
+    fn winner(&self) -> Option<Winner> {
+        for slot in &self.slots {
+            let verdict = slot.answer.unwrap();
+            if search::wins(self.case.target, verdict) {
+                return Some(Winner {
+                    trial: slot.key.trial,
+                    cut: slot.cut,
+                    verdict,
+                });
+            }
+        }
+        None
+    }
+
+    pub fn settle(&mut self, log: &mut Journal, builtin: bool) -> Result<(), Fault> {
+        if !self.active {
+            return Ok(());
+        }
+        log.verdicts(self, builtin)?;
+        group::expand(&mut self.slots);
+        if self.case.round == 0 {
+            self.original(log)?;
+        } else {
+            let winner = self.winner();
+            log.record(self.case.decide(self.count, winner))?;
+            if self.case.finished {
+                log.record(self.case.summary())?;
+                self.active = false;
+            }
+        }
+        if !self.active {
+            log.record(self.meter.report(&self.case))?;
+        }
+        Ok(())
+    }
+}

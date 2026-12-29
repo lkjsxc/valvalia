@@ -1,0 +1,115 @@
+use crate::cuts::{self, Cut, Unit};
+use crate::wire::{self, Key, Verdict};
+
+// Only the owner changes the confirmed failure. Trial coordinates are
+// valid through one round and refer to the current byte vector.
+pub struct Case {
+    pub id: usize,
+    pub data: Vec<u8>,
+    pub offsets: Vec<usize>,
+    pub target: Verdict,
+    pub round: usize,
+    pub unit: Unit,
+    both: bool,
+    pub parts: usize,
+    pub finished: bool,
+    pub copied: usize,
+    pub commits: usize,
+}
+
+impl Case {
+    pub fn new(id: usize, data: Vec<u8>, unit: Unit, both: bool, target: Verdict) -> Case {
+        let size = data.len();
+        Case {
+            id,
+            data,
+            offsets: cuts::origins(size),
+            target,
+            round: 1,
+            unit,
+            both,
+            parts: 2,
+            finished: size == 0,
+            copied: 0,
+            commits: 0,
+        }
+    }
+
+    pub fn key(&self, trial: usize) -> Key {
+        Key {
+            id: self.id,
+            round: self.round,
+            trial,
+        }
+    }
+
+    // Make one new confirmed value per winning cut. No speculative
+    // buffer escapes from a rejected trial.
+    fn retain(&mut self, cut: Cut) {
+        let len = self.data.len() - (cut.hi - cut.lo);
+        let mut next = Vec::with_capacity(len);
+        let mut origins = Vec::with_capacity(len);
+        for i in 0..self.data.len() {
+            if i < cut.lo || i >= cut.hi {
+                next.push(self.data[i]);
+                self.copied += 1;
+                origins.push(self.offsets[i]);
+            }
+        }
+        self.data = next;
+        self.offsets = origins;
+        self.commits += 1;
+        self.parts = 2;
+        self.finished = len == 0;
+    }
+
+    pub fn decide(&mut self, count: usize, winner: Option<Winner>) -> String {
+        let decision;
+        let id = self.id;
+        let round = self.round;
+        let mode = self.unit.name();
+        let parts = self.parts;
+        match winner {
+            Some(found) => {
+                let trial = found.trial;
+                let lo = found.cut.lo;
+                let hi = found.cut.hi;
+                let code = found.verdict.text();
+                decision = format!("cut {id} {round} {trial} {mode} {parts} {lo} {hi} {code}");
+                self.retain(found.cut);
+            }
+            None => {
+                decision = format!("miss {id} {round} {mode} {parts}");
+                if self.parts == count {
+                    if self.both && self.unit == Unit::Line {
+                        self.unit = Unit::Byte;
+                        self.parts = 2;
+                    } else {
+                        self.finished = true;
+                    }
+                } else {
+                    self.parts = count.min(2 * self.parts);
+                }
+            }
+        }
+        self.round += 1;
+        decision
+    }
+
+    pub fn summary(&self) -> String {
+        let bytes = wire::hex(&self.data, b"");
+        let kept = cuts::positions(&self.offsets, Cut { lo: 0, hi: 0 });
+        format!("done {} {bytes} {kept}", self.id)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Winner {
+    pub trial: usize,
+    pub cut: Cut,
+    pub verdict: Verdict,
+}
+
+pub fn wins(target: Verdict, answer: Verdict) -> bool {
+    answer == target
+}

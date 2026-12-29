@@ -1,0 +1,213 @@
+use crate::batch::Lane;
+use crate::budget::Budget;
+use crate::cuts;
+use crate::journal::{self, Journal};
+use crate::messages::Order;
+use crate::rule;
+use crate::serial;
+use crate::wire::{self, Fault, Reply};
+use crate::work;
+use crate::workers::Team;
+
+pub fn announce(log: &mut Journal, lane: &Lane) -> Result<usize, Fault> {
+    if !lane.active {
+        return Ok(0);
+    }
+    let count = lane.queries;
+    if log.compact {
+        return Ok(count);
+    }
+    for i in 0..lane.slots.len() {
+        let slot = &lane.slots[i];
+        if slot.first != i {
+            continue;
+        }
+        let pair = cuts::split(&lane.case.data, slot.cut);
+        let bytes = wire::hex(pair.left, pair.right);
+        log.record(format!("ask {} {bytes}", slot.key.text()))?;
+    }
+    let id = lane.case.id;
+    let round = lane.case.round;
+    log.record(format!("end {id} {round} {count}"))?;
+    Ok(count)
+}
+
+pub fn local(lane: &mut Lane) -> Result<(), Fault> {
+    let index = rule::prepare(&lane.case.data);
+    for i in 0..lane.slots.len() {
+        if lane.slots[i].first != i {
+            continue;
+        }
+        let key = lane.slots[i].key;
+        let verdict = index.judge(lane.slots[i].cut);
+        lane.receive(Reply { key, verdict })?;
+    }
+    Ok(())
+}
+
+fn dispatch(lanes: &mut [Lane], reply: Reply) -> Result<(), Fault> {
+    for lane in lanes {
+        if lane.case.id == reply.key.id {
+            return lane.receive(reply);
+        }
+    }
+    Err(Fault::Identity)
+}
+
+fn collect(log: &mut Journal, lanes: &mut [Lane], pending: usize) -> Result<(), Fault> {
+    for _ in 0..pending {
+        let reply = log.read()?;
+        dispatch(lanes, reply)?;
+    }
+    Ok(())
+}
+
+pub fn run(log: &mut Journal, fields: &[&str]) -> Result<(), Fault> {
+    let unique = fields[0] != "batch";
+    if fields[0] == "limit" {
+        if fields.len() < 2 {
+            return Err(Fault::Syntax);
+        }
+        let limit = Budget::parse(fields[1])?;
+        return reduce(log, &fields[1..], unique, limit, None);
+    }
+    reduce(log, fields, unique, Budget::Unlimited, None)
+}
+
+fn reduce(
+    log: &mut Journal,
+    fields: &[&str],
+    unique: bool,
+    limit: Budget,
+    mut team: Option<Team>,
+) -> Result<(), Fault> {
+    if fields.len() != 5 && fields.len() != 7 {
+        return Err(Fault::Syntax);
+    }
+    let first = serial::parse(&fields[..5])?;
+    let builtin = first.builtin;
+    let mut lanes = vec![Lane::new(first)];
+    if fields.len() == 7 {
+        let second = serial::parse(&["run", fields[5], fields[2], fields[3], fields[6]])?;
+        if second.id == lanes[0].case.id {
+            return Err(Fault::Identity);
+        }
+        lanes.push(Lane::new(second));
+    }
+    loop {
+        let mut pending = 0usize;
+        for lane in &mut lanes {
+            lane.prepare(unique);
+            lane.admit(limit, log)?;
+            pending += announce(log, lane)?;
+        }
+        if pending == 0 {
+            if let Some(pool) = team {
+                let mut expected = 0usize;
+                for lane in &lanes {
+                    expected += lane.meter.queries;
+                }
+                pool.shutdown(expected, log.out)?;
+            }
+            return Ok(());
+        }
+        // During replay, settle reads the recorded canonical verdicts.
+        if !log.replay {
+            if let Some(pool) = &mut team {
+                dispatch_round(log, pool, &mut lanes, pending, builtin)?;
+            } else if builtin {
+                for lane in &mut lanes {
+                    local(lane)?;
+                }
+            } else {
+                collect(log, &mut lanes, pending)?;
+            }
+        }
+        // No state changes before every external reply has checked.
+        for lane in &mut lanes {
+            lane.settle(log, builtin)?;
+        }
+    }
+}
+
+// A local-only run need not serialize trial payloads. It still records
+// every decision and the same accounting as a complete transcript.
+pub fn compact(input: &mut wire::Reader, out: &mut Stdout, fields: &[&str]) -> Result<(), Fault> {
+    if fields.len() != 5 {
+        return Err(Fault::Syntax);
+    }
+    let unique = match fields[1] {
+        "batch" => false,
+        "unique" => true,
+        _ => return Err(Fault::Syntax),
+    };
+    let args = ["run", fields[2], "local", fields[3], fields[4]];
+    let mut log = Journal {
+        input,
+        out,
+        replay: false,
+        compact: true,
+        row: 0,
+    };
+    reduce(&mut log, &args, unique, Budget::Unlimited, None)
+}
+
+fn dispatch_round(
+    log: &mut Journal,
+    team: &mut Team,
+    lanes: &mut [Lane],
+    pending: usize,
+    builtin: bool,
+) -> Result<(), Fault> {
+    if builtin {
+        for lane in lanes {
+            if !lane.active {
+                continue;
+            }
+            let replies = team.request(&work::trials(lane))?;
+            for reply in replies {
+                lane.receive(reply)?;
+            }
+        }
+    } else {
+        let mut frames = work::Frames {
+            lines: Vec::with_capacity(pending),
+        };
+        for _ in 0..pending {
+            let frame = wire::answer_frame(log.input)?;
+            frames.lines.push(frame);
+        }
+        let replies = team.request(&frames)?;
+        for reply in replies {
+            dispatch(lanes, reply)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn parallel(input: &mut wire::Reader, out: &mut Stdout, fields: &[&str]) -> Result<(), Fault> {
+    if fields.len() < 3 {
+        return Err(Fault::Syntax);
+    }
+    let order = Order::parse(fields[1])?;
+    let (start, unique, limit) = match fields[2] {
+        "unique" => (2usize, true, Budget::Unlimited),
+        "batch" => (2usize, false, Budget::Unlimited),
+        "limit" => {
+            if fields.len() < 4 {
+                return Err(Fault::Syntax);
+            }
+            (3usize, true, Budget::parse(fields[3])?)
+        }
+        _ => return Err(Fault::Syntax),
+    };
+    let mut log = Journal {
+        input,
+        out,
+        replay: false,
+        compact: false,
+        row: 0,
+    };
+    let team = Team::new(order);
+    reduce(&mut log, &fields[start..], unique, limit, Some(team))
+}

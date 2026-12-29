@@ -1,0 +1,25 @@
+use crate::wire::{self, Fault};
+
+#[derive(Clone, Copy)]
+pub enum Budget {
+    Unlimited,
+    AtMost(usize),
+}
+
+impl Budget {
+    pub fn parse(raw: &str) -> Result<Budget, Fault> {
+        let cap = wire::number(raw)?;
+        // Without the initial judgment there is no confirmed result.
+        if cap == 0 {
+            return Err(Fault::Limit);
+        }
+        Ok(Budget::AtMost(cap))
+    }
+
+    pub fn admits(&self, used: usize, requested: usize) -> bool {
+        match self {
+            Budget::Unlimited => true,
+            Budget::AtMost(limit) => used <= *limit && requested <= *limit - used,
+        }
+    }
+}

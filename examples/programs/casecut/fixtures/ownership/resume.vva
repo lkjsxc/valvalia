@@ -1,0 +1,12 @@
+trait Test { fn judge(&mut self) -> bool; }
+fn trial<T: Test>(ops: &mut T) -> bool { ops.judge() }
+fn main() {
+    match suspend trial(_) {
+        Test::judge(k) => {
+            let first = k.resume(true);
+            let again = k.resume(false);
+            match first { Done(ok) => assert!(ok), _ => assert!(false) }
+        }
+        Done(_) => assert!(false),
+    }
+}
