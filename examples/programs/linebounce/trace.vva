@@ -124,13 +124,18 @@ fn access(token: Token, trace: &Trace) -> Result<Event, Problem> {
 }
 
 fn tokens(line: &str) -> Vec<Token<'_>> {
-    let mut at = 1usize;
+    let bytes = line.as_bytes();
+    let mut at = 0usize;
     let mut words = Vec::new();
-    for text in line.split(' ') {
-        if !text.is_empty() {
-            words.push(Token { column: at, text });
+    while at < bytes.len() {
+        let start = at;
+        while at < bytes.len() && bytes[at] != 32 {
+            at += 1;
         }
-        at += text.len() + 1;
+        if at != start {
+            words.push(Token { column: start + 1, text: &line[start..at] });
+        }
+        at += 1;
     }
     words
 }

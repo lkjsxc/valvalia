@@ -16,6 +16,9 @@ pub fn render(t: &Trace, number: usize) -> String {
         let state = if result.hit { "hit" } else { "miss" };
         let source = match result.source { Some(core) => core.to_string(), None => String::from("-") };
         text.push_str(&format!("event 0 {} {} {} {}\n", result.number, result.line, state, source));
+        for core in result.victims {
+            text.push_str(&format!("lost 0 {} {}\n", result.number, core));
+        }
     }
     text
 }

@@ -49,6 +49,9 @@ def cases(stage):
     if stage >= 2:
         yield Trace(((0, "R", 0), (0, "R", 1), (1, "R", 1)))
         yield Trace(((1, "W", 0), (0, "R", 1), (1, "R", 1), (0, "R", 0)))
+    if stage >= 3:
+        yield Trace(((0,"W",0), (1,"W",1), (1,"W",0), (0,"R",1), (2,"R",0),
+                     (1,"W",0), (0,"R",0)), cores=3)
 
 
 def compare(tag, got, expected):
@@ -75,6 +78,6 @@ def check(engine, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 3), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 4), required=True)
     args = parser.parse_args()
     check(args.engine, args.through)

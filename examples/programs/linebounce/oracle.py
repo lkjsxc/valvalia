@@ -53,6 +53,9 @@ class Trace:
                     break
                 later.add(writer)
             state = "hit" if hit else "miss"
-            if op == "R":
-                rows.append(f"event 0 {i} {line} {state} {source}")
+            rows.append(f"event 0 {i} {line} {state} {source}")
+            if op == "W":
+                for v in range(self.cores):
+                    if v != c and self.before(i, line, v):
+                        rows.append(f"lost 0 {i} {v}")
         return rows

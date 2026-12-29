@@ -149,6 +149,7 @@ fn simulate(t: &Trace) -> String {
     for (i, &(c, write, f)) in t.events.iter().enumerate() {
         let line = t.fields[f].1 / t.width;
         let mut source = "-".to_string();
+        let mut victims = vec![];
         for (v, table) in tables.iter_mut().enumerate() {
             if v == c {
                 continue;
@@ -156,6 +157,10 @@ fn simulate(t: &Trace) -> String {
             if let Some(old) = table.get_mut(&line) {
                 if std::mem::take(&mut old.dirty) {
                     source = v.to_string();
+                }
+                if write {
+                    victims.push(v);
+                    table.remove(&line);
                 }
             }
         }
@@ -167,8 +172,9 @@ fn simulate(t: &Trace) -> String {
         };
         local.dirty |= write;
         local.touches.push((i, f));
-        if !write {
-            writeln!(report, "event 0 {i} {line} {state} {source}").unwrap();
+        writeln!(report, "event 0 {i} {line} {state} {source}").unwrap();
+        for victim in victims {
+            writeln!(report, "lost 0 {i} {victim}").unwrap();
         }
     }
     report
