@@ -18,6 +18,9 @@ fn change(stock: &mut Inventory, sheet: &Sheet, row: &[&str], line: usize)
     if row[0] == "rewind" && row.len() == 3 {
         return stock.rewind(sheet.id(row[1])?, sheet.id(row[2])?);
     }
+    if row[0] == "splice" && row.len() == 4 {
+        return stock.splice(sheet.id(row[1])?, sheet.id(row[2])?, sheet.id(row[3])?);
+    }
     Err("syntax")
 }
 
@@ -32,6 +35,10 @@ impl Shop {
         }
         if row[0] == "?ends" && row.len() == 2 {
             return self.stock.ends(sheet, sheet.id(row[1])?);
+        }
+        if row[0] == "?runs" && row.len() == 2 {
+            let slot = self.stock.live(sheet.id(row[1])?)?;
+            return Ok(format!("runs {}", self.stock.bins[slot].runs.len()));
         }
         change(&mut self.stock, sheet, row, line)?;
         self.revision += 1;

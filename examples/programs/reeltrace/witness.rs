@@ -45,12 +45,14 @@ impl Shop {
         Ok(reel.size)
     }
 
-    fn origin<'a>(&'a self, mut key: &'a str, mut pos: usize) -> (&'a str, usize) {
+    fn origin<'a>(&'a self, mut key: &'a str, mut pos: usize) -> (&'a str, usize, bool) {
+        let mut d = false;
         loop {
             let reel = &self.rolls[key];
-            if reel.parts.is_empty() { return (key, pos); }
+            if reel.parts.is_empty() { return (key, pos, d); }
             for edge in &reel.parts {
                 if pos < edge.size {
+                    d ^= edge.reversed;
                     pos = edge.start + if edge.reversed { edge.size - 1 - pos } else { pos };
                     key = &edge.parent;
                     break;
@@ -58,6 +60,29 @@ impl Shop {
                 pos -= edge.size;
             }
         }
+    }
+
+    fn continuous(&self, left: &str, x: usize, right: &str, y: usize) -> bool {
+        let (a, lo, d) = self.origin(left, x);
+        let (b, hi, e) = self.origin(right, y);
+        a == b && d == e && if d { hi+1 == lo } else { lo+1 == hi }
+    }
+
+    fn boundaries(&self, key: &str) -> Vec<usize> {
+        let mut cuts = vec![];
+        let mut offset = 0;
+        for edge in &self.rolls[key].parts {
+            if offset != 0 { cuts.push(offset); }
+            for x in self.boundaries(&edge.parent) {
+                if x > edge.start && x < edge.start + edge.size {
+                    let t = x - edge.start;
+                    cuts.push(offset + if edge.reversed { edge.size - t } else { t });
+                }
+            }
+            offset += edge.size;
+        }
+        cuts.sort_unstable();
+        cuts
     }
 
     fn execute(&mut self, row: &[&str], _line: usize) -> Reply {
@@ -77,13 +102,14 @@ impl Shop {
                 let length = self.live(old)?;
                 if at == 0 || at >= length { return Err("range"); }
                 if left == right || self.rolls.contains_key(left) || self.rolls.contains_key(right) { return Err("used"); }
-                if self.count == 128 { return Err("runs"); }
+                let extra = self.continuous(old, at-1, old, at) as usize;
+                if self.count + extra > 128 { return Err("runs"); }
                 self.rolls.get_mut(old).unwrap().live = false;
                 for (key, start, size) in [(left, 0, at), (right, at, length-at)] {
                     let edge = Edge { parent: old.to_owned(), start, size, reversed: false };
                     self.rolls.insert(key.to_owned(), Reel { size, live: true, parts: vec![edge] });
                 }
-                self.count += 1;
+                self.count += extra;
             }
             ["rewind", old, new] => {
                 let (old, new) = (name(old)?, name(new)?);
@@ -93,10 +119,28 @@ impl Shop {
                 let edge = Edge { parent: old.to_owned(), start: 0, size, reversed: true };
                 self.rolls.insert(new.to_owned(), Reel { size, live: true, parts: vec![edge] });
             }
+            ["splice", a, b, new] => {
+                let (a, b, new) = (name(a)?, name(b)?, name(new)?);
+                let (x,y) = (self.live(a)?,self.live(b)?);
+                if a == b { return Err("same"); }
+                if self.rolls.contains_key(new) { return Err("used"); }
+                self.count -= self.continuous(a, x-1, b, 0) as usize;
+                let mut parts = vec![];
+                for (parent, size) in [(a,x),(b,y)] {
+                    self.rolls.get_mut(parent).unwrap().live = false;
+                    parts.push(Edge { parent: parent.into(), start: 0, size, reversed: false });
+                }
+                self.rolls.insert(new.into(), Reel { size: x+y, live: true, parts });
+            }
+            ["?runs", key] => {
+                self.live(name(key)?)?;
+                let n = self.boundaries(key).into_iter().filter(|&i| !self.continuous(key, i-1, key, i)).count();
+                return Ok(format!("runs {}", n+1));
+            }
             ["?ends", key] => {
                 let length = self.live(name(key)?)?;
-                let (a, x) = self.origin(key, 0);
-                let (b, y) = self.origin(key, length-1);
+                let (a, x, _) = self.origin(key, 0);
+                let (b, y, _) = self.origin(key, length-1);
                 return Ok(format!("ends {length} {a} {x} {b} {y}"));
             }
             ["?master", key] => {

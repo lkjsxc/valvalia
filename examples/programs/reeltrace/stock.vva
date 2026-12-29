@@ -94,6 +94,19 @@ impl Inventory {
         Ok(())
     }
 
+    pub fn splice(&mut self, a: usize, b: usize, new: usize) -> Result<(), &'static str> {
+        let left = self.live(a)?;
+        let right = self.live(b)?;
+        if left == right { return Err("same"); }
+        self.fresh(new)?;
+        // At most 128 masters of at most 10^12 labels, on a 64-bit host.
+        let length = self.bins[left].length + self.bins[right].length;
+        let first = self.take(left);
+        let second = self.take(right);
+        self.add(new, length, crate::run::join(first, second));
+        Ok(())
+    }
+
     pub fn rewind(&mut self, old: usize, new: usize) -> Result<(), &'static str> {
         let slot = self.live(old)?;
         self.fresh(new)?;

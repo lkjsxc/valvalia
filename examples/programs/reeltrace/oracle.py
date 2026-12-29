@@ -16,6 +16,21 @@ def number(s):
     return int(s.lstrip('0') or '0')
 
 
+def groups(seq):
+    start = 0
+    for i in range(1, len(seq)):
+        m, x, d = seq[i-1]
+        if seq[i] != (m, x + (1 if d == '+' else -1), d):
+            yield start, i
+            start = i
+    if seq:
+        yield start, len(seq)
+
+
+def runs(seq):
+    return sum(1 for _ in groups(seq))
+
+
 class Shop:
     def __init__(self):
         self.masters = {}
@@ -52,12 +67,13 @@ class Shop:
                     raise ValueError('range')
                 if a == b or self.used.intersection([a, b]):
                     raise ValueError('used')
-                if self.count >= 128:
+                extra = runs(seq[:at]) + runs(seq[at:]) - runs(seq)
+                if self.count + extra > 128:
                     raise ValueError('runs')
                 del self.rolls[key]
                 self.rolls[a], self.rolls[b] = seq[:at], seq[at:]
                 self.used.update([a, b])
-                self.count += 1
+                self.count += extra
             case ['rewind', old, new]:
                 old, new = name(old), name(new)
                 seq = self.live(old)
@@ -66,6 +82,19 @@ class Shop:
                 del self.rolls[old]
                 self.rolls[new] = [(m, i, '-' if d == '+' else '+') for m, i, d in reversed(seq)]
                 self.used.add(new)
+            case ['splice', a, b, new]:
+                a, b, new = name(a), name(b), name(new)
+                left, right = self.live(a), self.live(b)
+                if a == b:
+                    raise ValueError('same')
+                if new in self.used:
+                    raise ValueError('used')
+                self.rolls[new] = left + right
+                self.count += runs(left + right) - runs(left) - runs(right)
+                del self.rolls[a], self.rolls[b]
+                self.used.add(new)
+            case ['?runs', key]:
+                return f'runs {runs(self.live(name(key)))}'
             case ['?ends', raw]:
                 seq = self.live(name(raw))
                 a, x, _ = seq[0]
@@ -117,3 +146,5 @@ def logs(stage):
         yield fixture('cuts')
     if stage >= 3:
         yield fixture('rewind')
+    if stage >= 4:
+        yield fixture('splice')

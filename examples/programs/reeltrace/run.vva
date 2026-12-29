@@ -49,3 +49,39 @@ pub fn cut(input: Vec<Run>, at: usize) -> (Vec<Run>, Vec<Run>) {
     }
     (left, right)
 }
+
+pub fn adjacent(a: Run, b: Run) -> bool {
+    if a.master != b.master || a.reverse != b.reverse { return false; }
+    if a.reverse { a.low == b.high } else { a.high == b.low }
+}
+
+fn next_run<'a, I: Iterator<Item = &'a Run>>(iter: &mut I) -> Option<&'a Run> {
+    iter.next()
+}
+
+// Keep the first borrowed item while advancing to the next.
+fn compress(runs: &[Run]) -> Vec<Run> {
+    let mut result = Vec::new();
+    let mut iter = runs.iter();
+    let Some(mut current) = next_run(&mut iter) else { return result };
+    let mut low = current.low;
+    let mut high = current.high;
+    while let Some(next) = next_run(&mut iter) {
+        if adjacent(*current, *next) {
+            low = low.min(next.low);
+            high = high.max(next.high);
+        } else {
+            result.push(Run { master: current.master, low, high, reverse: current.reverse });
+            low = next.low;
+            high = next.high;
+        }
+        current = next;
+    }
+    result.push(Run { master: current.master, low, high, reverse: current.reverse });
+    result
+}
+
+pub fn join(mut left: Vec<Run>, right: Vec<Run>) -> Vec<Run> {
+    for r in right { left.push(r); }
+    compress(&left)
+}

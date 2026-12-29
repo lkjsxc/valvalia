@@ -1,0 +1,22 @@
+new M 6
+cut M 3 A B
+splice A A Bad
+splice A B C
+?runs C
+cut C 3 D E
+splice E D F
+?runs F
+?ends F
+cut F 4 G H
+?runs G
+?ends G
+?ends H
+splice G H I
+?runs I
+rewind I J
+?ends J
+cut J 3 L R
+splice R L K
+?runs K
+?ends K
+.
