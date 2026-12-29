@@ -5,7 +5,7 @@ mod parse;
 
 fn analyze(line: &str) -> Result<String, model::Problem> {
     let route = parse::parse(line)?;
-    if route.mode == "clip" { return Ok(clip::single(&route)); }
+    if route.mode == "clip" || route.mode == "edges" { return Ok(clip::single(&route)); }
     Ok(model::records(&route))
 }
 

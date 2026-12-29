@@ -41,3 +41,17 @@ pub struct Span {
     pub start: Time,
     pub end: Time,
 }
+
+// The source trait accepts a positional argument on this compiler.
+// Use the same operation at direct and generic call sites.
+pub trait At<T> {
+    fn at(&self, value: T) -> bool;
+}
+
+impl At<i64> for Time {
+    fn at(&self, t: i64) -> bool { self.n == t * self.d }
+}
+
+pub fn coincides<T: At<U>, U>(time: &T, value: U) -> bool {
+    time.at(value)
+}

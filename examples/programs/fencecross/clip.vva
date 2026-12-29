@@ -1,3 +1,4 @@
+use crate::time::{At, coincides};
 use crate::model::{Point, Rect, Route};
 use crate::time::{fraction, tick, Span, Time};
 
@@ -59,5 +60,11 @@ pub fn single(route: &Route) -> String {
     if segment.b.t - segment.a.t > route.gap { return String::from("unknown"); }
     if !rect.visits(&segment) { return String::from("empty"); }
     let span = rect.clip(&segment).unwrap();
-    format!("piece {} {} {}", zone.name, span.start.text(), span.end.text())
+    let mut out = format!("piece {} {} {}", zone.name, span.start.text(), span.end.text());
+    if route.mode == "edges" {
+        let first = span.start.at(segment.a.t);
+        let last = coincides(&span.end, segment.b.t);
+        out.push_str(&format!(" {} {}", first as usize, last as usize));
+    }
+    out
 }

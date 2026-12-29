@@ -49,7 +49,7 @@ fn parse(line: &str) -> Answer<Route> {
     if line.len() > 32768 { return Err("error 0 length".into()); }
     let mut r = Reader { fields: line.split_ascii_whitespace().peekable(), next: 1 };
     let mode = r.pop()?.to_owned();
-    if mode != "parse" && mode != "clip" { return Err("error 1 mode".into()); }
+    if mode != "parse" && mode != "clip" && mode != "edges" { return Err("error 1 mode".into()); }
     let gap = r.int(1, 1000000)?;
     let dwell = r.int(1, 1000000)?;
     let mut bins = vec![];
@@ -121,11 +121,12 @@ fn records(r: &Route) -> String {
 fn run(line: &str) -> Answer<String> {
     let r = parse(line)?;
     match r.mode.as_str() {
-        "clip" => {
+        "clip" | "edges" => {
             if r.yards.len()!=1 || r.yards[0].bounds.len()!=1 || r.points.len()!=2 { return Err("error 1 shape".into()) }
             if r.points[1][0]-r.points[0][0]>r.gap { return Ok("unknown".into()); }
             let z=&r.yards[0];
             Ok(match geometry::spans(z,r.points[0],r.points[1]).first() {
+                Some((a,b)) if r.mode=="edges"=>format!("piece {} {a} {b} {} {}",z.name, (*a==geometry::tick(r.points[0][0])) as u8,(*b==geometry::tick(r.points[1][0])) as u8),
                 Some((a,b))=>format!("piece {} {a} {b}",z.name),
                 None=>"empty".into(),
             })

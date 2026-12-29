@@ -12,7 +12,7 @@ p=examples/programs/fencecross
 mkdir -p target/fencecross
 rustc --edition=2021 -O "$p/reference.rs" -o target/fencecross/reference
 for engine in interpreter native rust; do
-    python3 -B "$p/check.py" "$engine" --through 2
+    python3 -B "$p/check.py" "$engine" --through 3
 done
 ```
 
@@ -35,3 +35,7 @@ Use `clip` instead of `parse` with exactly one rectangle and two points.
 The result is `unknown` across a gap, `empty` for zero time inside or
 `piece NAME START END` with each time written as a reduced fraction.
 The rectangle is open. Endpoint samples may both lie outside it.
+
+`edges` adds two bits for equality with the report times (start with
+first, end with second). `--full` tests every pair on the 5 by 5 grid
+around the open square, including motion exactly along a side.

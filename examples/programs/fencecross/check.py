@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import oracle
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -18,9 +19,10 @@ def written(name):
     yield from zip(lines, outputs, strict=True)
 
 
-def cases(through):
+def cases(through, full=False):
     yield from written("route")
     if through >= 2: yield from written("cross")
+    if through >= 3: yield from oracle.edge_cases(full)
 
 def limits():
     base = "parse 1 1 z a + 0 0 1 1"
@@ -63,11 +65,12 @@ def verify(label, args, rows):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=["interpreter", "native", "rust"])
-    p.add_argument("--through", required=True, type=int, choices=range(1, 3))
+    p.add_argument("--through", required=True, type=int, choices=range(1, 4))
     p.add_argument("--limits", action="store_true")
+    p.add_argument("--full", action="store_true")
     args = p.parse_args()
     TARGET.mkdir(parents=True, exist_ok=True)
-    verify(f"{args.engine} stage={args.through}", command(args.engine), list(cases(args.through)) + (list(limits()) if args.limits else []))
+    verify(f"{args.engine} stage={args.through}", command(args.engine), list(cases(args.through, args.full)) + (list(limits()) if args.limits else []))
 
 
 if __name__ == "__main__":
