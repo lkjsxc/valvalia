@@ -1,0 +1,9 @@
+fn read<'a>(source: &'a str) -> &'a str {
+    let local = String::from(source);
+    let _size = local.len();
+    &source[..1]
+}
+fn main() {
+    let export = String::from("ABC");
+    assert_eq!(read(export.as_str()), "A");
+}

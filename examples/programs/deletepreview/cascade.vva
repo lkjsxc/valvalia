@@ -1,0 +1,57 @@
+use crate::index;
+use crate::model::{Export, ROW_LIMIT, Rule};
+
+// The longest simple path uses at most ROW_LIMIT - 1 edges.
+pub const UNSEEN: usize = ROW_LIMIT;
+
+pub struct Marks {
+    pub depth: Vec<usize>,
+    pub queue: Vec<usize>,
+}
+
+pub fn start(size: usize, roots: &[usize]) -> Marks {
+    let mut depth = vec![UNSEEN; size];
+    let mut queue = Vec::new();
+    for &root in roots {
+        depth[root] = 0;
+        queue.push(root);
+    }
+    Marks { depth, queue }
+}
+
+pub fn close(data: &Export<'_>) -> Marks {
+    let reverse = index::build(data);
+    let mut marks = start(data.rows.len(), &data.roots);
+    let mut cursor = 0;
+    // Mark on enqueue. Even a self edge or a cycle of back references
+    // cannot put the same row into the queue a second time.
+    while cursor < marks.queue.len() {
+        let parent = marks.queue[cursor];
+        cursor += 1;
+        let id = data.rows[parent].id;
+        if let Some(edges) = reverse.by_target.get(&id) {
+            for edge in edges {
+                let child = edge.child;
+                let link = &data.rows[child].fields[edge.field];
+                if link.rule == Rule::Cascade && marks.depth[child] == UNSEEN {
+                    marks.depth[child] = marks.depth[parent] + 1;
+                    marks.queue.push(child);
+                }
+            }
+        }
+    }
+    marks
+}
+
+pub fn members(data: &Export<'_>) -> String {
+    let marks = close(data);
+    let mut answer = String::from("delete");
+    for &i in &data.order {
+        if marks.depth[i] != UNSEEN {
+            answer.push(' ');
+            answer.push_str(data.rows[i].id);
+        }
+    }
+    answer.push('\n');
+    answer
+}

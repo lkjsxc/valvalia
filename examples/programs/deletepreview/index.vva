@@ -1,0 +1,103 @@
+use crate::model::{Export, Problem, problem};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy)]
+pub struct Name<'a> {
+    pub table: &'a str,
+    pub id: &'a str,
+}
+
+#[derive(Clone, Copy)]
+pub struct Incoming<'a> {
+    pub child: usize,
+    pub id: &'a str,
+    pub field: usize,
+    pub name: &'a str,
+}
+
+pub struct Index<'a> {
+    pub names: BTreeMap<usize, Name<'a>>,
+    pub by_target: BTreeMap<&'a str, Vec<Incoming<'a>>>,
+}
+
+pub fn build<'a>(data: &'a Export<'_>) -> Index<'a> {
+    let mut result = Index {
+        names: BTreeMap::new(),
+        by_target: BTreeMap::new(),
+    };
+    // Visit children in byte order. The field number refers to the
+    // name-sorted row, so even parallel edges have a stable identity.
+    for &child in &data.order {
+        let row = &data.rows[child];
+        result.names.insert(
+            child,
+            Name {
+                table: row.table,
+                id: row.id,
+            },
+        );
+        for (field, link) in row.fields.iter().enumerate() {
+            if let Some(parent) = link.target {
+                let edge = Incoming {
+                    child,
+                    id: row.id,
+                    field,
+                    name: link.name,
+                };
+                result
+                    .by_target
+                    .entry(parent)
+                    .or_insert_with(Vec::new)
+                    .push(edge);
+            }
+        }
+    }
+    result
+}
+
+// Replay each reverse lookup with no use of the resolved target numbers.
+// Compare order, multiplicity and field identity including empty lists.
+pub fn inspect(data: &Export<'_>) -> Result<String, Problem> {
+    let index = build(data);
+    let mut output = String::from("index\n");
+    for &number in &data.order {
+        let row = &data.rows[number];
+        let identity = index.names.get(&number).unwrap();
+        if identity.table != row.table || identity.id != row.id {
+            return Err(problem(number + 1, 0, "identity"));
+        }
+        output.push_str(&format!("{}:{}", identity.table, identity.id));
+        let mut seen = 0;
+        let incoming = index.by_target.get(&row.id);
+        for &child in &data.order {
+            let source = &data.rows[child];
+            for (j, link) in source.fields.iter().enumerate() {
+                if link.target != Some(row.id) {
+                    continue;
+                }
+                let Some(edges) = incoming else {
+                    return Err(problem(child + 1, j + 1, "missing-edge"));
+                };
+                let Some(edge) = edges.get(seen) else {
+                    return Err(problem(child + 1, j + 1, "short-index"));
+                };
+                if edge.child != child
+                    || edge.id != source.id
+                    || edge.field != j
+                    || edge.name != link.name
+                {
+                    return Err(problem(child + 1, j + 1, "wrong-edge"));
+                }
+                output.push_str(&format!(" {}.{}", edge.id, edge.name));
+                seen += 1;
+            }
+        }
+        if let Some(edges) = incoming {
+            if edges.len() != seen {
+                return Err(problem(number + 1, 0, "extra-edge"));
+            }
+        }
+        output.push('\n');
+    }
+    Ok(output)
+}

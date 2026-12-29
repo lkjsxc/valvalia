@@ -1,0 +1,4 @@
+t:Z;t:A;t:X,z:cascade:A,a:cascade:Z;t:Y,p:cascade:X;t:R|Z,A
+t:A;t:X,z:cascade:A,a:cascade:A;t:Y,p:cascade:X;t:Z,a:cascade:Y,b:cascade:A|A
+t:A,p:cascade:B;t:B,p:cascade:A|B
+t:A,p:cascade:A;t:Z|

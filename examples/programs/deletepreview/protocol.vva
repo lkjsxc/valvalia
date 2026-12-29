@@ -1,0 +1,46 @@
+// Only owned row and field numbers cross the worker boundary. A proposal
+// carries no borrowed string or reference into a growable collection.
+use crate::cascade::Marks;
+use crate::delivery::{Header, Tagged};
+
+#[derive(Clone, Copy)]
+pub struct Proposal {
+    pub child: usize,
+    pub parent: usize,
+    pub field: usize,
+}
+
+pub struct Wave {
+    pub marks: Marks,
+    pub start: usize,
+    pub depth: usize,
+}
+
+pub struct Batch {
+    pub visits: usize,
+    pub header: Header,
+    pub proposals: Vec<Proposal>,
+}
+
+pub trait Producer {
+    type Reply;
+    fn produce(&self, wave: &Wave) -> Self::Reply;
+}
+
+// A different result type keeps final edits out of a cascade proposal list.
+pub struct FinalBatch {
+    pub header: Header,
+    pub result: Result<crate::survivors::Actions, (usize, usize)>,
+}
+
+impl Tagged for Batch {
+    fn header(&self) -> Header {
+        self.header
+    }
+}
+
+impl Tagged for FinalBatch {
+    fn header(&self) -> Header {
+        self.header
+    }
+}

@@ -1,0 +1,10 @@
+struct Batch { proposals: Vec<usize> }
+fn install(batch: Batch) -> usize {
+    batch.proposals[0]
+}
+fn main() {
+    let answer = Batch { proposals: vec![4usize] };
+    let result = install(answer);
+    let retry = result;
+    assert_eq!(retry, 4);
+}

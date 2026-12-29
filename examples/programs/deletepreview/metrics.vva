@@ -1,0 +1,45 @@
+// Logical cost of cascade discovery, excluding the final survivor pass.
+// Count protocol bytes on a fixed-width encoding, independent of Vec
+// capacity, allocator headers or the width of a native pointer.
+use crate::model::Export;
+use crate::protocol::Batch;
+
+pub struct Counts {
+    pub visits: usize,
+    pub proposals: usize,
+    pub ties: usize,
+    pub bytes: usize,
+}
+
+pub fn zero() -> Counts {
+    Counts {
+        visits: 0,
+        proposals: 0,
+        ties: 0,
+        bytes: 0,
+    }
+}
+
+impl Counts {
+    pub fn receive(&mut self, batch: &Batch) {
+        let n = batch.proposals.len();
+        self.visits += batch.visits;
+        self.proposals += n;
+        // Session (2), phase, depth, slot, progress, visit and record counts.
+        // A proposal contains the child, parent and field ordinal.
+        self.bytes += 8 * (8 + 3 * n);
+    }
+}
+
+pub fn names(data: &Export<'_>) -> usize {
+    let mut kept = data.rows.len() * 2;
+    for row in &data.rows {
+        for field in &row.fields {
+            kept += 1;
+            if field.target.is_some() {
+                kept += 1;
+            }
+        }
+    }
+    kept
+}

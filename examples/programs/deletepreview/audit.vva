@@ -1,0 +1,141 @@
+// Physical postconditions on the private working copy. These also check
+// state that the wire format cannot expose, in particular target numbers
+// after compaction and the permutation used by the next request.
+use crate::cascade::UNSEEN;
+use crate::index::Name;
+use crate::model::{Export, Problem, Row, Rule, problem};
+use crate::reasons::Plan;
+
+pub fn names(before: &Export<'_>, plan: &Plan, removed: &[Name<'_>]) -> Result<(), Problem> {
+    if removed.len() != plan.ordered.len() {
+        return Err(problem(0, 0, "audit-size"));
+    }
+    for (index, name) in removed.iter().enumerate() {
+        let number = plan.ordered[index];
+        let row = &before.rows[number];
+        if name.id != row.id || name.table != row.table {
+            return Err(problem(number + 1, 0, "audit-name"));
+        }
+    }
+    Ok(())
+}
+
+fn order(after: &Export<'_>) -> Result<(), Problem> {
+    if after.order.len() != after.rows.len() {
+        return Err(problem(0, 0, "order-size"));
+    }
+    // All IDs were distinct at input. A strictly increasing list of the
+    // right length is therefore a permutation, without another sort.
+    let mut previous = "";
+    for &i in &after.order {
+        if i >= after.rows.len() {
+            return Err(problem(0, 0, "order-range"));
+        }
+        let id = after.rows[i].id;
+        if id <= previous {
+            return Err(problem(i + 1, 0, "order"));
+        }
+        previous = id;
+    }
+    Ok(())
+}
+
+fn fields(
+    before: &Row<'_>,
+    after: &Export<'_>,
+    number: usize,
+    plan: &Plan,
+    allowed: bool,
+) -> Result<(), Problem> {
+    let row = &after.rows[number];
+    if row.fields.len() != before.fields.len() {
+        return Err(problem(number + 1, 0, "field-count"));
+    }
+    let mut edits = before.edits;
+    for (j, original) in before.fields.iter().enumerate() {
+        let current = row.fields[j];
+        if original.name != current.name {
+            return Err(problem(number + 1, j + 1, "field-name"));
+        }
+        if allowed && original.target.is_some() && plan.marks.depth[original.to] != UNSEEN {
+            if original.rule != Rule::Clear
+                || current.target.is_some()
+                || current.rule != Rule::Empty
+                || current.to != 0
+            {
+                return Err(problem(number + 1, j + 1, "incomplete-clear"));
+            }
+            edits += 1;
+            continue;
+        }
+        if original.rule != current.rule || original.target != current.target {
+            return Err(problem(number + 1, j + 1, "changed-field"));
+        }
+        if !allowed && original.to != current.to {
+            return Err(problem(number + 1, j + 1, "renumbered"));
+        }
+        // Resolve by the retained name rather than trusting the old to
+        // new number map. This catches references to a different live row.
+        if let Some(id) = current.target {
+            if current.to >= after.rows.len() || after.rows[current.to].id != id {
+                return Err(problem(number + 1, j + 1, "reference"));
+            }
+        } else if current.rule != Rule::Empty || current.to != 0 {
+            return Err(problem(number + 1, j + 1, "empty-field"));
+        }
+    }
+    if row.edits != edits {
+        return Err(problem(number + 1, 0, "edit-count"));
+    }
+    Ok(())
+}
+
+fn roots(after: &Export<'_>, plan: &Plan, allowed: bool) -> Result<(), Problem> {
+    if allowed {
+        if !after.roots.is_empty() {
+            return Err(problem(0, 0, "deleted-root"));
+        }
+        return Ok(());
+    }
+    let mut expected = 0;
+    for (child, &depth) in plan.marks.depth.iter().enumerate() {
+        if depth == 0 {
+            expected += 1;
+            if !after.roots.contains(&child) {
+                return Err(problem(child + 1, 0, "changed-root"));
+            }
+        }
+    }
+    if after.roots.len() != expected {
+        return Err(problem(0, 0, "root-count"));
+    }
+    Ok(())
+}
+
+pub fn check(
+    before: &Export<'_>,
+    after: &Export<'_>,
+    plan: &Plan,
+    allowed: bool,
+) -> Result<(), Problem> {
+    roots(after, plan, allowed)?;
+    order(after)?;
+    let mut next = 0;
+    for (child, row) in before.rows.iter().enumerate() {
+        if allowed && plan.marks.depth[child] != UNSEEN {
+            continue;
+        }
+        let Some(survivor) = after.rows.get(next) else {
+            return Err(problem(child + 1, 0, "missing-row"));
+        };
+        if row.table != survivor.table || row.id != survivor.id {
+            return Err(problem(child + 1, 0, "wrong-row"));
+        }
+        fields(row, after, next, plan, allowed)?;
+        next += 1;
+    }
+    if next != after.rows.len() {
+        return Err(problem(next + 1, 0, "extra-row"));
+    }
+    Ok(())
+}

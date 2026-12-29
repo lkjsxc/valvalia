@@ -1,0 +1,174 @@
+use crate::cascade::UNSEEN;
+use crate::delivery::{self, Phase, Run};
+use crate::model::{Export, Problem, Rule, problem};
+use crate::protocol::FinalBatch;
+use crate::reasons::Plan;
+use crate::slot::Slot;
+use crate::survivors::{self, Action, Actions};
+use crate::{corrupt, rounds, slot, trial};
+
+// Closure has ended. Every slot now reads the same completed deletion set.
+// Even an empty set has this phase, with depth zero and one reply per slot.
+pub fn final_depth(plan: &Plan) -> usize {
+    if let Some(&last) = plan.ordered.last() {
+        plan.marks.depth[last] + 1
+    } else {
+        0
+    }
+}
+
+fn inspect(slot: &Slot, data: &Export<'_>, plan: &Plan) -> Result<Actions, (usize, usize)> {
+    let depth = &plan.marks.depth;
+    let mut answer = survivors::empty();
+    for &child in &slot.children {
+        if depth[child] != UNSEEN {
+            continue;
+        }
+        for (field, link) in data.rows[child].fields.iter().enumerate() {
+            if link.target.is_none() || depth[link.to] == UNSEEN {
+                continue;
+            }
+            let action = Action {
+                child,
+                field,
+                parent: link.to,
+            };
+            match link.rule {
+                Rule::Clear => answer.clear.push(action),
+                Rule::Block => answer.block.push(action),
+                _ => return Err((child + 1, field + 1)),
+            }
+        }
+    }
+    Ok(answer)
+}
+
+pub fn produce(slot: &Slot, data: &Export<'_>, plan: &Plan) -> FinalBatch {
+    FinalBatch {
+        header: delivery::header(slot, Phase::Final, final_depth(plan)),
+        result: inspect(slot, data, plan),
+    }
+}
+
+fn collect(slots: &[Slot], data: &Export<'_>, plan: &Plan) -> Vec<FinalBatch> {
+    let mut batches = Vec::new();
+    for slot in slots {
+        batches.push(produce(slot, data, plan));
+    }
+    batches
+}
+
+fn combine(
+    data: &Export<'_>,
+    plan: &Plan,
+    slots: &[Slot],
+    replies: Vec<FinalBatch>,
+) -> Result<Actions, Problem> {
+    let mut result = survivors::empty();
+    let mut seen = vec![false; data.rows.len() * 2];
+    for batch in replies {
+        let actions = match batch.result {
+            Ok(actions) => actions,
+            Err((row, field)) => return Err(problem(row, field, "closure")),
+        };
+        for (list, kind) in [(actions.clear, Rule::Clear), (actions.block, Rule::Block)] {
+            for edit in list {
+                let child = edit.child;
+                if child >= data.rows.len()
+                    || child % slots.len() != batch.header.slot
+                    || edit.field >= data.rows[child].fields.len()
+                {
+                    return Err(problem(0, 0, "bad-field"));
+                }
+                let key = 2 * child + edit.field;
+                if seen[key] {
+                    return Err(problem(0, 0, "repeated-field"));
+                }
+                seen[key] = true;
+                let edge = data.rows[child].fields[edit.field];
+                if edge.rule != kind
+                    || edge.to != edit.parent
+                    || plan.marks.depth[child] != UNSEEN
+                    || plan.marks.depth[edge.to] == UNSEEN
+                {
+                    return Err(problem(0, 0, "bad-edit"));
+                }
+                if kind == Rule::Block {
+                    result.block.push(edit);
+                } else {
+                    result.clear.push(edit);
+                }
+            }
+        }
+    }
+    // A missing clear could leave a dangling reference. A missing block
+    // could turn a denial into an allowed trial. Check both against the
+    // untouched export independently of the workers' child lists.
+    for (child, row) in data.rows.iter().enumerate() {
+        if plan.marks.depth[child] != UNSEEN {
+            continue;
+        }
+        for (field, edge) in row.fields.iter().enumerate() {
+            if edge.target.is_none() || plan.marks.depth[edge.to] == UNSEEN {
+                continue;
+            }
+            if edge.rule == Rule::Cascade {
+                return Err(problem(child + 1, field + 1, "closure"));
+            }
+            if !seen[2 * child + field] {
+                return Err(problem(0, 0, "missing-field"));
+            }
+        }
+    }
+    // Encode byte order as a numeric rank once. Sorting on row number
+    // would depend on the input permutation.
+    let mut rank = vec![0usize; data.rows.len()];
+    for (position, &id) in data.order.iter().enumerate() {
+        rank[id] = position;
+    }
+    result.clear.sort_by_key(|a| 2 * rank[a.child] + a.field);
+    result.block.sort_by_key(|a| 2 * rank[a.child] + a.field);
+    Ok(result)
+}
+
+pub fn gather(
+    run: &mut Run,
+    slots: &mut Vec<Slot>,
+    data: &Export<'_>,
+    plan: &Plan,
+) -> Result<Actions, Problem> {
+    // A slot index cannot certify its own completeness. Recheck the
+    // chosen depths and causes against *all* original forward references
+    // before asking the slots about survivors.
+    if !crate::verify::proof(data, plan) {
+        return Err(problem(0, 0, "invalid-closure"));
+    }
+    let mut replies = if run.parallel {
+        crate::workers::final_pass(slots, data, plan)
+    } else {
+        collect(slots, data, plan)
+    };
+    if run.reverse {
+        replies.reverse();
+    }
+    let progress = delivery::close(run, slots, Phase::Final, final_depth(plan), &replies)?;
+    if run.inject_at == Phase::Final && run.damage != corrupt::Damage::None {
+        let bad = corrupt::edits(&replies, run.damage)?;
+        match combine(data, plan, slots, bad) {
+            Ok(_) => return Err(problem(0, 0, "accepted-payload")),
+            Err(error) => corrupt::rejected(run, error, "bad-edit")?,
+        }
+    }
+    let actions = combine(data, plan, slots, replies)?;
+    progress.install(slots);
+    Ok(actions)
+}
+
+pub fn preview(data: &Export<'_>, width: usize, mut run: Run) -> Result<String, Problem> {
+    let mut slots = slot::distribute(data, width, run.split);
+    let mut log = String::new();
+    let plan = rounds::layers(data, &mut slots, &mut log, &mut run)?;
+    let actions = gather(&mut run, &mut slots, data, &plan)?;
+    let mut work = trial::copy(data);
+    trial::apply(data, &mut work, &plan, &actions)
+}

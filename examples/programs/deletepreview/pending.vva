@@ -1,0 +1,122 @@
+// Collect and validate the whole new layer against a frozen frontier.
+// An envelope is checked by delivery before this module indexes its slot.
+// No accepted candidate is visible in the deletion set until install.
+use crate::cascade::UNSEEN;
+use crate::delivery::Run;
+use crate::metrics::{self, Counts};
+use crate::model::{Export, Problem, Rule, problem};
+use crate::protocol::{Batch, Proposal, Wave};
+use crate::reasons::{self, Cause};
+use crate::slot::{self, Slot};
+
+pub struct Layer {
+    children: Vec<usize>,
+    candidates: Vec<Option<Cause>>,
+    fields: Vec<bool>,
+    counts: Counts,
+}
+
+impl Layer {
+    fn offer(
+        &mut self,
+        data: &Export<'_>,
+        wave: &Wave,
+        edge: Proposal,
+        source: usize,
+        width: usize,
+        split: bool,
+    ) -> Result<(), Problem> {
+        let child = edge.child;
+        if child >= data.rows.len() || edge.field >= data.rows[child].fields.len() {
+            return Err(problem(0, 0, "proposal"));
+        }
+        if slot::owner(child, edge.field, width, split) != source {
+            return Err(problem(0, 0, "wrong-owner"));
+        }
+        let link = data.rows[child].fields[edge.field];
+        if link.rule != Rule::Cascade
+            || link.to != edge.parent
+            || wave.marks.depth[link.to] != wave.depth
+        {
+            return Err(problem(0, 0, "source"));
+        }
+        if wave.marks.depth[child] != UNSEEN {
+            return Err(problem(0, 0, "already-marked"));
+        }
+        // A second *different* field can compete for this same child.
+        // Repeating an identical field is a corrupted reply, never a tie.
+        let key = 2 * child + edge.field;
+        if self.fields[key] {
+            return Err(problem(0, 0, "repeated-field"));
+        }
+        self.fields[key] = true;
+        let candidate = Cause {
+            parent: edge.parent,
+            field: edge.field,
+        };
+        if let Some(old) = self.candidates[child] {
+            self.counts.ties += 1;
+            if reasons::earlier(data, child, candidate, old) {
+                self.candidates[child] = Some(candidate);
+            }
+        } else {
+            self.children.push(child);
+            self.candidates[child] = Some(candidate);
+        }
+        Ok(())
+    }
+
+    // Check every eligible index edge after checking that offered fields
+    // are distinct and point to actual parents at this depth. A shorter
+    // reply can otherwise delete the right rows with the wrong reasons.
+    fn complete(&self, wave: &Wave, slot: &Slot) -> Result<(), Problem> {
+        for &parent in &wave.marks.queue[wave.start..] {
+            for edge in &slot.incoming[parent] {
+                if wave.marks.depth[edge.child] == UNSEEN
+                    && !self.fields[2 * edge.child + edge.field]
+                {
+                    return Err(problem(0, 0, "missing-field"));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn install(self, wave: &mut Wave, causes: &mut Vec<Option<Cause>>, run: &mut Run) {
+        wave.start = wave.marks.queue.len();
+        wave.depth += 1;
+        for child in self.children {
+            wave.marks.queue.push(child);
+            wave.marks.depth[child] = wave.depth;
+            causes[child] = self.candidates[child];
+        }
+        run.counts.visits += self.counts.visits;
+        run.counts.proposals += self.counts.proposals;
+        run.counts.ties += self.counts.ties;
+        run.counts.bytes += self.counts.bytes;
+    }
+}
+
+pub fn inspect(
+    data: &Export<'_>,
+    wave: &Wave,
+    slots: &[Slot],
+    batches: &[Batch],
+    split: bool,
+) -> Result<Layer, Problem> {
+    let mut layer = Layer {
+        children: Vec::new(),
+        candidates: vec![None; data.rows.len()],
+        fields: vec![false; data.rows.len() * 2],
+        counts: metrics::zero(),
+    };
+    for batch in batches {
+        let source = batch.header.slot;
+        for &edge in &batch.proposals {
+            layer.offer(data, wave, edge, source, slots.len(), split)?;
+        }
+        layer.complete(wave, &slots[source])?;
+        layer.counts.receive(batch);
+    }
+    Ok(layer)
+}

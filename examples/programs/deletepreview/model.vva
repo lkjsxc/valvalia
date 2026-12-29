@@ -1,0 +1,47 @@
+// All names are slices of the same immutable input buffer. Row numbers are
+// stable within one export, even when the working copy gains holes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Rule {
+    Empty,
+    Cascade,
+    Clear,
+    Block,
+}
+
+#[derive(Clone, Copy)]
+pub struct Field<'a> {
+    pub name: &'a str,
+    pub rule: Rule,
+    pub target: Option<&'a str>,
+    // Valid only for occupied fields. Resolved after reading the last row.
+    pub to: usize,
+}
+
+pub struct Row<'a> {
+    pub table: &'a str,
+    pub id: &'a str,
+    pub fields: Vec<Field<'a>>,
+    pub edits: usize,
+}
+
+pub struct Export<'a> {
+    pub rows: Vec<Row<'a>>,
+    pub roots: Vec<usize>,
+    pub order: Vec<usize>,
+}
+
+pub const ROW_LIMIT: usize = 256;
+pub const RECORD_LIMIT: usize = 131072;
+pub const BATCH_LIMIT: usize = 2048;
+pub const INPUT_LIMIT: usize = 524288;
+pub const OUTPUT_LIMIT: usize = 1048576;
+
+pub struct Problem {
+    pub row: usize,
+    pub item: usize,
+    pub code: &'static str,
+}
+
+pub fn problem(row: usize, item: usize, code: &'static str) -> Problem {
+    Problem { row, item, code }
+}

@@ -1,0 +1,80 @@
+// Two jobs borrow the persistent vector inside update. Its commit callback
+// only transfers the two owned answers into a mailbox. The common owner
+// checks both headers, then both payloads, before installing either cursor.
+use crate::finish;
+use crate::model::Export;
+use crate::protocol::{Batch, FinalBatch, Producer, Wave};
+use crate::reasons::Plan;
+use crate::slot::Slot;
+
+fn pair(slots: &mut Vec<Slot>, wave: &Wave) -> Vec<Batch> {
+    let mut replies = Vec::new();
+    std::task::update(
+        slots,
+        |snapshot| snapshot[0].produce(wave),
+        |snapshot| snapshot[1].produce(wave),
+        |_, first, second| {
+            replies.push(first);
+            replies.push(second);
+        },
+    );
+    replies
+}
+
+fn final_pair(slots: &mut Vec<Slot>, data: &Export<'_>, plan: &Plan) -> Vec<FinalBatch> {
+    let mut replies = Vec::new();
+    std::task::update(
+        slots,
+        |snapshot| finish::produce(&snapshot[0], data, plan),
+        |snapshot| finish::produce(&snapshot[1], data, plan),
+        |_, first, second| {
+            replies.push(first);
+            replies.push(second);
+        },
+    );
+    replies
+}
+
+fn mailboxes<T>(count: usize) -> Vec<Option<T>> {
+    let mut mail = Vec::new();
+    for _ in 0..count {
+        mail.push(None);
+    }
+    mail
+}
+
+fn drain<T>(mail: Vec<Option<T>>) -> Vec<T> {
+    let mut replies = Vec::new();
+    for cell in mail {
+        if let Some(batch) = cell {
+            replies.push(batch);
+        }
+    }
+    // An empty mailbox is a missing batch, not an idle worker's reply.
+    // The owner will refuse the incomplete collection at the barrier.
+    replies
+}
+
+pub fn cascade(slots: &mut Vec<Slot>, wave: &Wave) -> Vec<Batch> {
+    if slots.len() == 2 {
+        return pair(slots, wave);
+    }
+    let snapshot = &slots[..];
+    let mut mail = mailboxes::<Batch>(snapshot.len());
+    std::slice::par_for_each(&mut mail, |i, cell| {
+        *cell = Some(snapshot[i].produce(wave));
+    });
+    drain(mail)
+}
+
+pub fn final_pass(slots: &mut Vec<Slot>, data: &Export<'_>, plan: &Plan) -> Vec<FinalBatch> {
+    if slots.len() == 2 {
+        return final_pair(slots, data, plan);
+    }
+    let snapshot = &slots[..];
+    let mut mail = mailboxes::<FinalBatch>(snapshot.len());
+    std::slice::par_for_each(&mut mail, |i, cell| {
+        *cell = Some(finish::produce(&snapshot[i], data, plan));
+    });
+    drain(mail)
+}

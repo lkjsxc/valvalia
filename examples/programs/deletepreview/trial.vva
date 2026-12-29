@@ -1,0 +1,138 @@
+use crate::cascade::UNSEEN;
+use crate::index::{self, Name};
+use crate::model::{Export, Problem, Row, Rule, problem};
+use crate::reasons::Plan;
+use crate::survivors::{self, Action, Actions};
+
+pub fn copy<'a>(data: &'a Export<'_>) -> Export<'a> {
+    let mut rows = Vec::new();
+    for row in &data.rows {
+        let mut fields = Vec::new();
+        for &field in &row.fields {
+            fields.push(field);
+        }
+        rows.push(Row {
+            table: row.table,
+            id: row.id,
+            fields,
+            edits: row.edits,
+        });
+    }
+    Export {
+        rows,
+        roots: data.roots.clone(),
+        order: data.order.clone(),
+    }
+}
+
+// Only the private working rows change. Compare the taken name with the
+// intended target to catch a field-number mismatch before showing a result.
+fn clear(rows: &mut Vec<Row<'_>>, edit: Action, target: &str) -> bool {
+    let row = &mut rows[edit.child];
+    row.edits += 1;
+    row.fields[edit.field].rule = Rule::Empty;
+    row.fields[edit.field].to = 0;
+    let old = row.fields[edit.field].target.take();
+    old == Some(target)
+}
+
+// Remove every name before printing any of them. The audit borrows the
+// export; the dictionary and its entries are gone when the caller reads it.
+fn removed<'a>(data: &'a Export<'_>, plan: &Plan) -> Vec<Name<'a>> {
+    let mut names = index::build(data).names;
+    let mut audit = Vec::new();
+    for &number in &plan.ordered {
+        audit.push(names.remove(&number).unwrap());
+    }
+    audit
+}
+
+// Delete rows physically. Compact in original input order and translate both
+// the sorted lookup and the surviving target numbers to their new positions.
+fn compact(work: &mut Export<'_>, plan: &Plan) -> Result<(), Problem> {
+    let mut next = 0;
+    let mut remap = vec![UNSEEN; work.rows.len()];
+    for i in 0..work.rows.len() {
+        if plan.marks.depth[i] == UNSEEN {
+            remap[i] = next;
+            next += 1;
+        }
+    }
+    let mut order = Vec::new();
+    for &old in &work.order {
+        if remap[old] != UNSEEN {
+            order.push(remap[old]);
+        }
+    }
+    let mut i = work.rows.len();
+    while i > 0 {
+        i -= 1;
+        if remap[i] == UNSEEN {
+            work.rows.remove(i);
+        } else {
+            for (j, field) in work.rows[i].fields.iter_mut().enumerate() {
+                if field.target.is_some() {
+                    let to = remap[field.to];
+                    if to == UNSEEN {
+                        return Err(problem(i + 1, j + 1, "dangling"));
+                    }
+                    field.to = to;
+                }
+            }
+        }
+    }
+    work.order = order;
+    work.roots.clear();
+    Ok(())
+}
+
+fn rule_text(rule: Rule) -> &'static str {
+    match rule {
+        Rule::Cascade => "cascade",
+        Rule::Clear => "clear",
+        Rule::Block => "block",
+        Rule::Empty => "-",
+    }
+}
+
+pub fn rows(work: &Export<'_>) -> String {
+    let mut result = String::new();
+    for &i in &work.order {
+        let row = &work.rows[i];
+        result.push_str(&format!("row {} {} {}", row.table, row.id, row.edits));
+        for field in &row.fields {
+            result.push_str(&format!(" {}:{}", field.name, rule_text(field.rule)));
+            if let Some(target) = field.target {
+                result.push(':');
+                result.push_str(target);
+            }
+        }
+        result.push('\n');
+    }
+    result
+}
+
+pub fn apply(
+    data: &Export<'_>,
+    work: &mut Export<'_>,
+    plan: &Plan,
+    actions: &Actions,
+) -> Result<String, Problem> {
+    let mut result = survivors::render(data, plan, actions);
+    if actions.block.is_empty() {
+        for &edit in &actions.clear {
+            if !clear(&mut work.rows, edit, data.rows[edit.parent].id) {
+                return Err(problem(edit.child + 1, edit.field + 1, "wrong-target"));
+            }
+        }
+        let audit = removed(data, plan);
+        crate::audit::names(data, plan, &audit)?;
+        compact(work, plan)?;
+        for name in audit {
+            result.push_str(&format!("removed {} {}\n", name.table, name.id));
+        }
+    }
+    crate::audit::check(data, work, plan, actions.block.is_empty())?;
+    result.push_str(&rows(work));
+    Ok(result)
+}
