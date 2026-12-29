@@ -7,8 +7,8 @@ its library beside it and rustc on PATH.
 "$VALVALIA_COMPILER" run examples/programs/mapback/main.vva --no-store \
   --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native \
   --grant input --grant out < examples/programs/mapback/sample.in
-python3 -B examples/programs/mapback/check.py interpreter --through 11
-python3 -B examples/programs/mapback/check.py native --through 11
+python3 -B examples/programs/mapback/check.py interpreter --through 12
+python3 -B examples/programs/mapback/check.py native --through 12
 ```
 
 Send one command per LF-delimited record. Each reply ends with a line containing
@@ -90,3 +90,10 @@ for frames). At most 100000 scan steps and 16384 possible range hits.
 Use `--speed` with either check command for timed inputs. The timing-only
 entry also needs `--grant clock`.
 See [workloads and measurements](measurements.md).
+
+Checks run the program and generate six pairs in `target/mapback/ownership`.
+One edit in each pair returns a local segment, grows a borrowed line, drops
+a table too soon, stores a view of a temporary name, reads a moved chunk or
+loses the right to join. Rust checks the first five. The join obligation
+belongs to valvalia. Use `--part values` and `--part ownership` to run the
+two groups separately.

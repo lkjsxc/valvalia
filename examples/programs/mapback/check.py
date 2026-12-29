@@ -473,9 +473,10 @@ def program(engine, main=HERE / "main.vva"):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 12))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 13))
     parser.add_argument("--mutation", action="store_true")
     parser.add_argument("--speed", action="store_true")
+    parser.add_argument("--part", choices=("values", "ownership"))
     args = parser.parse_args()
     WORK.mkdir(exist_ok=True, parents=True)
     if args.speed:
@@ -484,6 +485,11 @@ def main():
     if args.mutation:
         mutation(args.engine)
         return
+    if args.through >= 12 and args.part != "values":
+        import mistakes
+        mistakes.check(args.engine, WORK)
+        if args.part == "ownership":
+            return
     tests = list(cases(args.through))
     shared = [t for t in tests if t.rust]
     compare(rust(), shared)
