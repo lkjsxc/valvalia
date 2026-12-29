@@ -1,0 +1,94 @@
+"""Expected checkout transcript, computed before executing either program."""
+from collections import Counter
+import re
+
+
+class Fault(Exception):
+    pass
+
+
+def require(ok, field, reason):
+    if not ok:
+        raise Fault(field, reason)
+
+
+class Row:
+    def __init__(self, line):
+        require(len(line.encode()) <= 128, 0, "length")
+        self.parts = re.findall(r"[^ \t\r\n\f]+", line)
+
+    def count(self, n):
+        require(len(self.parts) == n, min(len(self.parts), n) + 1, "arity")
+
+    def word(self, pos):
+        text = self.parts[pos - 1]
+        require(re.fullmatch("[a-zA-Z0-9]{1,16}", text), pos, "name")
+        return text
+
+    def number(self, pos, low, high):
+        text = self.parts[pos - 1]
+        require(re.fullmatch("[0-9]+", text), pos, "number")
+        require(low <= int(text) <= high, pos, "range")
+        return int(text)
+
+
+class Basket:
+    def __init__(self):
+        self.scans = {}
+        self.next = 1
+
+
+class Model:
+    def __init__(self, emit):
+        self.emit = emit
+        self.prices = {}
+        self.baskets = {1: Basket()}
+
+    def lookup(self, row, pos):
+        code = row.word(pos)
+        require(code in self.prices, pos, "unknown")
+        return code
+
+    def event(self, row):
+        cmd = row.parts[0]
+        if cmd == "product":
+            row.count(3)
+            code, price = row.word(2), row.number(3, 1, 1000000)
+            require(code not in self.prices, 2, "duplicate")
+            require(len(self.prices) < 64, 2, "catalogue")
+            self.prices[code] = price
+        elif cmd == "scan":
+            row.count(3)
+            b = self.baskets[row.number(2, 1, 1)]
+            code = self.lookup(row, 3)
+            require(len(b.scans) < 10, 3, "full")
+            b.scans[b.next] = code
+            self.emit("scan", b.next)
+            b.next += 1
+        elif cmd == "list":
+            row.count(2)
+            b = self.baskets[row.number(2, 1, 1)]
+            for serial, code in b.scans.items():
+                self.emit("unit", serial, code, self.prices[code])
+            self.emit("sum", sum(self.prices[x] for x in b.scans.values()))
+        else:
+            raise Fault(1, "command")
+
+
+def expected(script):
+    lines = []
+
+    def emit(*words):
+        lines.append(" ".join(map(str, words)) + "\n")
+
+    model = Model(emit)
+    for i, line in enumerate(script.split("\n"), 1):
+        try:
+            row = Row(line.removesuffix("\r"))
+            if row.parts == ["reset"]:
+                model = Model(emit)
+            elif row.parts:
+                model.event(row)
+        except Fault as err:
+            emit("error", i, *err.args)
+    return "".join(lines)

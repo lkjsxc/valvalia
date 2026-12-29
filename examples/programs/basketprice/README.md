@@ -1,0 +1,28 @@
+# Basket Price
+
+Run from the repository root with a valvalia executable beside its library.
+Python 3.10+ and rustc are needed for the comparison.
+
+```sh
+export VALVALIA_COMPILER=$PWD/target/valvalia
+B=examples/programs/basketprice
+"$VALVALIA_COMPILER" run "$B/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$B/fixtures/01.txt"
+python3 -B "$B/check.py" interpreter --through 1
+python3 -B "$B/check.py" native --through 1
+rustc --edition=2021 "$B/comparison.rs" -o target/comparison
+target/comparison < "$B/fixtures/01.txt"
+```
+
+The only streams are standard input and output. Supply up to 65536 UTF-8 bytes,
+one command per line, at most 128 bytes per line. Separate fields with ASCII
+whitespace. Blank lines are ignored. Names contain 1 to 16 ASCII letters or
+digits. Numbers are unsigned decimal. Errors print the one-based line, field
+and reason. Zero means whole file or whole line. A rejected command changes
+nothing. Use `reset` to start an independent example.
+
+* `product CODE CENTS` adds a unique product, at most 64, priced 1 to 1000000.
+* `scan 1 CODE` assigns a serial number to one unit, up to ten active units.
+* `list 1` prints units in scan order followed by the sum in cents.
+
+Rust compiles the shared modules with a different entry point. Python builds
+the expected transcript independently before running either executable.

@@ -1,0 +1,17 @@
+// Rust witness for the shared source subset.
+#[path = "input.vva"] mod input;
+#[path = "basket.vva"] mod basket;
+#[path = "shop.vva"] mod shop;
+use std::io::{self, Read};
+
+fn main() {
+    let mut bytes = Vec::new();
+    io::stdin().take(65537).read_to_end(&mut bytes).unwrap();
+    if bytes.len() > 65536 {
+        println!("error 0 0 size");
+    } else if let Ok(text) = std::str::from_utf8(&bytes) {
+        print!("{}", shop::run(text));
+    } else {
+        println!("error 0 0 utf8");
+    }
+}

@@ -1,0 +1,73 @@
+use crate::input::{at, Fault, Row};
+
+pub struct Product<'a> {
+    pub code: &'a str,
+    pub cents: usize,
+}
+
+pub struct Catalogue<'a> {
+    pub items: Vec<Product<'a>>,
+}
+
+impl<'a> Catalogue<'a> {
+    pub fn find(&self, code: &str) -> Option<usize> {
+        self.items.iter().position(|p| p.code == code)
+    }
+
+    pub fn lookup(&self, row: &Row, pos: usize) -> Result<usize, Fault> {
+        let code = row.word(pos)?;
+        self.find(code).ok_or(at(pos, "unknown"))
+    }
+
+    pub fn add(&mut self, row: &Row<'a>) -> Result<(), Fault> {
+        row.count(3)?;
+        let code = row.word(2)?;
+        let cents = row.number(3, 1, 1000000)?;
+        if self.find(code).is_some() {
+            return Err(at(2, "duplicate"));
+        }
+        if self.items.len() == 64 {
+            return Err(at(2, "catalogue"));
+        }
+        self.items.push(Product { code, cents });
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Scan {
+    pub serial: usize,
+    pub item: usize,
+}
+
+pub struct Basket {
+    pub active: Vec<Scan>,
+    next: usize,
+}
+
+pub fn empty() -> Basket {
+    Basket { active: Vec::new(), next: 1 }
+}
+
+impl Basket {
+    pub fn scan(&mut self, item: usize, out: &mut String) -> Result<(), Fault> {
+        if self.active.len() == 10 {
+            return Err(at(3, "full"));
+        }
+        let serial = self.next;
+        self.active.push(Scan { serial, item });
+        self.next += 1;
+        out.push_str(&format!("scan {serial}\n"));
+        Ok(())
+    }
+
+    pub fn list(&self, cat: &Catalogue, out: &mut String) {
+        let mut total = 0usize;
+        for scan in &self.active {
+            let p = &cat.items[scan.item];
+            total += p.cents;
+            out.push_str(&format!("unit {} {} {}\n", scan.serial, p.code, p.cents));
+        }
+        out.push_str(&format!("sum {total}\n"));
+    }
+}

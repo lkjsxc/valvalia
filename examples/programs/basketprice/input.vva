@@ -1,0 +1,56 @@
+//! Positions count fields starting at one. A missing field has a position too.
+pub struct Fault {
+    pub field: usize,
+    pub reason: &'static str,
+}
+
+pub fn at(field: usize, reason: &'static str) -> Fault {
+    Fault { field, reason }
+}
+
+pub struct Row<'a> {
+    pub words: Vec<&'a str>,
+}
+
+pub fn fields(line: &str) -> Result<Row<'_>, Fault> {
+    if line.len() > 128 {
+        return Err(at(0, "length"));
+    }
+    let words = line.split_ascii_whitespace().collect();
+    Ok(Row { words })
+}
+
+impl<'a> Row<'a> {
+    pub fn count(&self, want: usize) -> Result<(), Fault> {
+        if self.words.len() != want {
+            return Err(at(self.words.len().min(want) + 1, "arity"));
+        }
+        Ok(())
+    }
+
+    pub fn word(&self, pos: usize) -> Result<&'a str, Fault> {
+        let s = self.words[pos - 1];
+        if s.len() > 16 || !s.bytes().all(|c| c.is_ascii_alphanumeric()) {
+            return Err(at(pos, "name"));
+        }
+        Ok(s)
+    }
+
+    pub fn number(&self, pos: usize, low: usize, high: usize) -> Result<usize, Fault> {
+        let text = self.words[pos - 1];
+        let mut n = 0usize;
+        for c in text.bytes() {
+            if !c.is_ascii_digit() {
+                return Err(at(pos, "number"));
+            }
+            n = n * 10 + (c - b'0') as usize;
+            if n > high {
+                return Err(at(pos, "range"));
+            }
+        }
+        if n < low {
+            return Err(at(pos, "range"));
+        }
+        Ok(n)
+    }
+}

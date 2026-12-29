@@ -1,0 +1,57 @@
+use crate::basket::{empty, Basket, Catalogue};
+use crate::input::{at, fields, Fault, Row};
+
+struct Shop<'a> {
+    cat: Catalogue<'a>,
+    basket: Basket,
+}
+
+fn open<'a>() -> Shop<'a> {
+    Shop { cat: Catalogue { items: Vec::new() }, basket: empty() }
+}
+
+impl<'a> Shop<'a> {
+    fn event(&mut self, row: &Row<'a>, out: &mut String) -> Result<(), Fault> {
+        let command = row.words[0];
+        match command {
+            "product" => self.cat.add(row),
+            "scan" => {
+                row.count(3)?;
+                row.number(2, 1, 1)?;
+                let item = self.cat.lookup(row, 3)?;
+                self.basket.scan(item, out)
+            }
+            "list" => {
+                row.count(2)?;
+                row.number(2, 1, 1)?;
+                self.basket.list(&self.cat, out);
+                Ok(())
+            }
+            _ => Err(at(1, "command")),
+        }
+    }
+}
+
+pub fn run(text: &str) -> String {
+    let mut out = String::new();
+    let mut shop = open();
+    for (i, line) in text.lines().enumerate() {
+        let result = match fields(line) {
+            Err(e) => Err(e),
+            Ok(row) => {
+                if row.words.is_empty() {
+                    continue;
+                }
+                if row.words[0] == "reset" && row.words.len() == 1 {
+                    shop = open();
+                    continue;
+                }
+                shop.event(&row, &mut out)
+            }
+        };
+        if let Err(e) = result {
+            out.push_str(&format!("error {} {} {}\n", i + 1, e.field, e.reason));
+        }
+    }
+    out
+}
