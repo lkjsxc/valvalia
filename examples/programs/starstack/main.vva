@@ -1,5 +1,6 @@
 mod frames;
 mod calibrate;
+mod align;
 
 fn process(session: frames::Session, text: &mut String) {
     if session.plan.mode == 1 {
@@ -8,7 +9,21 @@ fn process(session: frames::Session, text: &mut String) {
     }
     let darks: [Vec<u8>; 3] = session.darks.try_into().unwrap();
     let dark = calibrate::background(darks);
-    calibrate::report(&dark, &session.images, text);
+    let p = session.plan;
+    if p.mode == 2 {
+        calibrate::report(&dark, &session.images, text);
+        return;
+    }
+    let first = calibrate::correct(&session.images[0], &dark);
+    for frame in 0..p.count {
+        let signal = calibrate::correct(&session.images[frame], &dark);
+        let winner = if frame == 0 {
+            align::origin()
+        } else {
+            align::search(p, &first, &signal)
+        };
+        winner.report(frame, text);
+    }
 }
 
 fn request(line: &[u8], out: &mut Stdout) {

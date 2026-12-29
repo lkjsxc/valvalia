@@ -23,7 +23,7 @@ fn parse(line: &[u8]) -> Result<Input, Problem> {
     };
     let mut h = [0; 13];
     for (i, (lo, mut hi)) in [
-        (1,2), (1,64), (1,64), (0,8), (1,64), (0,255), (1,64),
+        (1,3), (1,64), (1,64), (0,8), (1,64), (0,255), (1,64),
         (0,0), (0,0), (1,4), (0,1), (0,0), (0,0)
     ].into_iter().enumerate() {
         match i {
@@ -77,9 +77,45 @@ fn observe(h: [usize; 13], grids: Vec<Vec<u8>>) -> String {
     let signal: Vec<Vec<u8>> = grids[3..].iter().map(|g|
         g.iter().zip(&dark).map(|(v,b)| v.saturating_sub(*b)).collect()
     ).collect();
+    if h[0] >= 3 {
+        return stack(h, &grids[3..], &dark, &signal);
+    }
     let mut out = format!("background {dark:?}\n");
     for (i,a) in signal.iter().enumerate() {
         writeln!(out, "signal {i} {a:?}").unwrap();
+    }
+    out
+}
+
+type Winner = (usize, i32, i32, i32);
+
+fn search(h: &[usize; 13], first: &[u8], next: &[u8]) -> Winner {
+    let w = h[1] as i32;
+    let r = h[3] as i32;
+    let mut options = vec![];
+    for dx in -r..=r {
+        for dy in -r..=r {
+            let mut score = 0usize;
+            for y in r..h[2] as i32-r {
+                for x in r..w-r {
+                    let a = first[(y*w+x) as usize];
+                    let b = next[((y+dy)*w+x+dx) as usize];
+                    score = score.checked_add(a.abs_diff(b) as usize).unwrap();
+                }
+            }
+            options.push((score, dx.abs()+dy.abs(), dy, dx));
+        }
+    }
+    *options.iter().min().unwrap()
+}
+
+fn stack(h: [usize; 13], _raw: &[Vec<u8>], _dark: &[u8], signal: &[Vec<u8>]) -> String {
+    let mut out = String::new();
+    for (n, image) in signal.iter().enumerate() {
+        let (score, _, dy, dx) = if n == 0 { (0,0,0,0) } else {
+            std::thread::scope(|scope| scope.spawn(|| search(&h, &signal[0], image)).join().unwrap())
+        };
+        writeln!(out, "shift {n} {dx} {dy} {score}").unwrap();
     }
     out
 }

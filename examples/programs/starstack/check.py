@@ -51,12 +51,35 @@ def oracle(s, mode):
         from statistics import median
         dark = list(map(median, zip(*s.darks)))
         signal = [[max(0, v-b) for v, b in zip(g, dark)] for g in s.frames]
+        if mode >= 3:
+            return observe(s, mode, dark, signal)
         lines = [f"background {dark}"]
         lines += [f"signal {i} {g}" for i, g in enumerate(signal)]
         return "\n".join(lines)
     lines = ["grid " + " ".join(map(str, s.header()))]
     lines += [f"dark {i} {g}" for i, g in enumerate(s.darks)]
     lines += [f"raw {i} {g}" for i, g in enumerate(s.frames)]
+    return "\n".join(lines)
+
+
+def candidates(s, first, frame):
+    # Project sensor samples onto fixed reference coordinates.
+    r = s.radius
+    fixed = {(i%s.w, i//s.w): v for i,v in enumerate(first)
+             if r <= i%s.w < s.w-r and r <= i//s.w < s.h-r}
+    scores = []
+    for dx, dy in product(range(r, -r-1, -1), repeat=2):
+        projected = {(i%s.w-dx, i//s.w-dy): v for i,v in enumerate(frame)}
+        score = sum(abs(projected[pos]-v) for pos,v in fixed.items())
+        scores.append((score, abs(dx)+abs(dy), dy, dx))
+    return scores
+
+
+def observe(s, mode, dark, signal):
+    lines = []
+    for i, frame in enumerate(signal):
+        score, _, dy, dx = min(candidates(s, signal[0], frame)) if i else (0,0,0,0)
+        lines.append(f"shift {i} {dx} {dy} {score}")
     return "\n".join(lines)
 
 
@@ -88,6 +111,23 @@ def cases(through):
     if through >= 2:
         for sky in [s, sensor()]:
             yield sky.encode(2), oracle(sky, 2)
+
+    if through >= 3:
+        for sky in shifts():
+            yield sky.encode(3), oracle(sky, 3)
+
+
+def point(i, size=9, value=120):
+    return [value if j == i else 0 for j in range(size)]
+
+
+def shifts():
+    yield sensor()
+    yield Sky(3, 3, [point(4)] + [point(i) for i in range(9)], radius=1)
+    yield Sky(3, 3, [point(4), [0,120,0,120,0,120,0,120,0],
+                     [0,0,0,120,0,120,0,0,0]], radius=1)
+    yield Sky(6, 5, [[255]*30, [0]*30, point(18, 30)], radius=2)
+    yield Sky(4, 3, [list(range(12)), list(reversed(range(12)))])
 
 
 def sensor():
