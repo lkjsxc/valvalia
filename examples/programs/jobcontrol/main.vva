@@ -1,0 +1,73 @@
+mod log;
+use crate::log::Command;
+
+struct Shell {
+    numbers: Vec<usize>,
+    serial: usize,
+}
+
+fn execute(s: &mut Shell, c: Command) -> String {
+    if c.op == log::LAUNCH {
+        if s.numbers.contains(&c.job) { return String::from("busy"); }
+        if s.numbers.len() == 2 { return String::from("full"); }
+        if s.serial == 64 { return String::from("serial"); }
+        s.serial += 1;
+        s.numbers.push(c.job);
+        let mode = if c.front { "fg" } else { "bg" };
+        return format!("launch {}@{} {} {} {:?}", c.job, s.serial, c.name, mode, c.ids);
+    }
+    format!("op {} {}@{} {} {}", c.op, c.job, c.serial, c.id, c.status)
+}
+
+fn replay(lines: &[&str], out: &mut Stdout) {
+    let mut s = Shell { numbers: Vec::new(), serial: 0 };
+    for i in 0..lines.len() {
+        let answer = match log::decode(i + 1, lines[i]) {
+            Ok(c) => execute(&mut s, c),
+            Err(e) => format!("error {} {}", e.field, e.reason),
+        };
+        out.write(format!("{} {}\n", i + 1, answer).as_bytes());
+    }
+    out.write(b".\n");
+}
+
+fn read(input: &mut Stdin) -> Option<Vec<u8>> {
+    let mut chunk = [0u8; 4096];
+    let mut bytes = Vec::new();
+    loop {
+        let n = input.read(&mut chunk).ok()?;
+        if n == 0 { return Some(bytes); }
+        if bytes.len() + n > 1048576 { return None; }
+        bytes.extend_from_slice(&chunk[..n]);
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let Some(bytes) = read(&mut input) else {
+        out.write(b"input error\n");
+        return;
+    };
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        out.write(b"input encoding\n");
+        return;
+    };
+    let mut lines = Vec::new();
+    let mut count = 0usize;
+    for line in text.lines() {
+        count += 1;
+        if count > 16384 {
+            out.write(b"input lines\n");
+            return;
+        }
+        if line == "." {
+            replay(&lines, &mut out);
+            lines.clear();
+        } else if lines.len() == 512 {
+            out.write(b"input events\n");
+            return;
+        } else {
+            lines.push(line);
+        }
+    }
+    if !lines.is_empty() { replay(&lines, &mut out); }
+}

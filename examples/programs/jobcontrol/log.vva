@@ -1,0 +1,127 @@
+// Job and member identifiers inhabit separate namespaces. A serial belongs
+// to an accepted launch in this log, even if its job number is later reused.
+pub const LAUNCH: usize = 1;
+pub const STOP: usize = 2;
+pub const CONT: usize = 3;
+pub const EXIT: usize = 4;
+pub const INTERRUPT: usize = 5;
+pub const FG: usize = 6;
+pub const BG: usize = 7;
+pub const WAIT: usize = 8;
+
+pub struct Command {
+    pub line: usize,
+    pub op: usize,
+    pub job: usize,
+    pub serial: usize,
+    pub id: usize,
+    pub status: usize,
+    pub name: String,
+    pub front: bool,
+    pub ids: Vec<usize>,
+}
+
+pub struct Fault {
+    pub field: usize,
+    pub reason: &'static str,
+}
+
+fn bad(field: usize, reason: &'static str) -> Fault {
+    Fault { field, reason }
+}
+
+fn number(words: &[&str], index: usize, low: usize, high: usize) -> Result<usize, Fault> {
+    let mut n = 0usize;
+    for &b in words[index].as_bytes() {
+        if b < 48 || b > 57 {
+            return Err(bad(index + 1, "number"));
+        }
+        n = n * 10 + (b - 48) as usize;
+        if n > high {
+            return Err(bad(index + 1, "range"));
+        }
+    }
+    if n < low {
+        return Err(bad(index + 1, "range"));
+    }
+    Ok(n)
+}
+
+fn launch(words: &[&str], c: &mut Command) -> Result<(), Fault> {
+    if words.len() < 5 || words.len() > 36 {
+        return Err(bad(5, "members"));
+    }
+    c.job = number(words, 1, 1, 999)?;
+    let name = words[2];
+    if name.len() > 24 {
+        return Err(bad(3, "name"));
+    }
+    for &b in name.as_bytes() {
+        if !b.is_ascii_alphanumeric() && b != b'_' && b != b'-' {
+            return Err(bad(3, "name"));
+        }
+    }
+    c.name = String::from(name);
+    if words[3] != "fg" && words[3] != "bg" {
+        return Err(bad(4, "mode"));
+    }
+    c.front = words[3] == "fg";
+    for i in 4..words.len() {
+        let id = number(words, i, 1, 999)?;
+        if c.ids.contains(&id) {
+            return Err(bad(i + 1, "duplicate"));
+        }
+        c.ids.push(id);
+    }
+    Ok(())
+}
+
+pub fn decode(line: usize, text: &str) -> Result<Command, Fault> {
+    if text.len() > 256 {
+        return Err(bad(1, "length"));
+    }
+    for &b in text.as_bytes() {
+        if b < 32 || b > 126 {
+            return Err(bad(1, "ascii"));
+        }
+    }
+    let words: Vec<&str> = text.split_whitespace().collect();
+    if words.is_empty() {
+        return Err(bad(1, "command"));
+    }
+    let op = match words[0] {
+        "launch" => LAUNCH,
+        "stop" => STOP,
+        "continue" => CONT,
+        "exit" => EXIT,
+        "interrupt" => INTERRUPT,
+        "fg" => FG,
+        "bg" => BG,
+        "wait" => WAIT,
+        _ => return Err(bad(1, "command")),
+    };
+    let mut c = Command {
+        line, op, job: 0, serial: 0, id: 0, status: 0,
+        name: String::new(), front: false, ids: Vec::new(),
+    };
+    if op == LAUNCH {
+        launch(&words, &mut c)?;
+    } else {
+        let count = if op == INTERRUPT { 1 } else if op == EXIT { 5 }
+            else if op == STOP || op == CONT { 4 } else { 3 };
+        if words.len() != count {
+            return Err(bad(1, "arity"));
+        }
+        if count >= 3 {
+            c.job = number(&words, 1, 1, 999)?;
+            c.serial = number(&words, 2, 1, 64)?;
+        }
+        if count >= 4 {
+            c.id = number(&words, 3, 1, 999)?;
+        }
+        if count == 5 {
+            c.status = number(&words, 4, 0, 255)?;
+        }
+    }
+    Ok(c)
+}

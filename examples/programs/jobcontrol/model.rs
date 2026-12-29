@@ -1,0 +1,96 @@
+use std::io::{self, Read};
+
+fn decode(line: &str, numbers: &mut Vec<u32>, serial: &mut u32) -> Result<String, String> {
+    if line.len() > 256 {
+        return Err("1 length".into());
+    }
+    if !line.bytes().all(|b| (32..=126).contains(&b)) {
+        return Err("1 ascii".into());
+    }
+    let w: Vec<_> = line.split_whitespace().collect();
+    let n = |i: usize, min, max| -> Result<u32, String> {
+        let mut x = 0;
+        for b in w[i].bytes() {
+            if !b.is_ascii_digit() {
+                return Err(format!("{} number", i + 1));
+            }
+            x = x * 10 + u32::from(b - b'0');
+            if x > max {
+                return Err(format!("{} range", i + 1));
+            }
+        }
+        if x < min {
+            return Err(format!("{} range", i + 1));
+        }
+        Ok(x)
+    };
+    let (op, len) = match w.first().copied() {
+        Some("launch") => {
+            if !(5..=36).contains(&w.len()) {
+                return Err("5 members".into());
+            }
+            let j = n(1, 1, 999)?;
+            if w[2].len() > 24
+                || !w[2]
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            {
+                return Err("3 name".into());
+            }
+            if !matches!(w[3], "fg" | "bg") {
+                return Err("4 mode".into());
+            }
+            let mut ids = Vec::new();
+            for i in 4..w.len() {
+                let p = n(i, 1, 999)?;
+                if ids.contains(&p) {
+                    return Err(format!("{} duplicate", i + 1));
+                }
+                ids.push(p);
+            }
+            if numbers.contains(&j) {
+                return Ok("busy".into());
+            }
+            if numbers.len() == 2 {
+                return Ok("full".into());
+            }
+            if *serial == 64 {
+                return Ok("serial".into());
+            }
+            *serial += 1;
+            numbers.push(j);
+            return Ok(format!("launch {j}@{serial} {} {} {ids:?}", w[2], w[3]));
+        }
+        Some("stop") => (2, 4),
+        Some("continue") => (3, 4),
+        Some("exit") => (4, 5),
+        Some("interrupt") => (5, 1),
+        Some("fg") => (6, 3),
+        Some("bg") => (7, 3),
+        Some("wait") => (8, 3),
+        _ => return Err("1 command".into()),
+    };
+    if w.len() != len {
+        return Err("1 arity".into());
+    }
+    let j = if len > 1 { n(1, 1, 999)? } else { 0 };
+    let s = if len > 1 { n(2, 1, 64)? } else { 0 };
+    let p = if len >= 4 { n(3, 1, 999)? } else { 0 };
+    let x = if len == 5 { n(4, 0, 255)? } else { 0 };
+    Ok(format!("op {op} {j}@{s} {p} {x}"))
+}
+
+fn main() {
+    let mut text = String::new();
+    io::stdin().read_to_string(&mut text).unwrap();
+    for log in text.split_terminator(".\n") {
+        let mut serial = 0;
+        let mut numbers = Vec::new();
+        for (i, line) in log.lines().enumerate() {
+            let result =
+                decode(line, &mut numbers, &mut serial).unwrap_or_else(|e| format!("error {e}"));
+            println!("{} {result}", i + 1);
+        }
+        println!(".");
+    }
+}

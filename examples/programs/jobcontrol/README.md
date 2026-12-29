@@ -1,0 +1,31 @@
+# Job Control
+
+Replay invented pipeline logs. The only effects are reading stdin and writing
+stdout. No commands, signals or real terminal operations.
+
+From the repository root, set VALVALIA_COMPILER to the executable alongside
+its library and put rustc (edition 2021) on PATH.
+
+```sh
+p=examples/programs/jobcontrol
+"$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter --grant input --grant out < "$p/fixtures/01.log"
+python3 -B "$p/check.py" interpreter --through 1
+python3 -B "$p/check.py" native --through 1
+rustc --edition=2021 "$p/model.rs" -o target/job-model
+target/job-model < "$p/fixtures/01.log"
+```
+
+One command per line. A single dot closes a log and resets numbering. EOF
+also closes a pending log. Use printable ASCII with spaces, LF or CRLF.
+Commands are `launch J NAME fg|bg ID...`, `stop J S ID`, `continue J S ID`,
+`exit J S ID STATUS`, `interrupt`, `fg J S`, `bg J S` and `wait J S`.
+J and ID are decimal 1..999. Launch assigns S in 1..64. Use one to 32
+distinct IDs in pipeline order and one to 24 ASCII letters, digits, underscores
+or hyphens for NAME. Status is 0..255. At most two outstanding jobs.
+Each output starts with the event number. Syntax errors give the one-based
+field and reason. A refusal never uses up a serial.
+
+Bounded input is at most 1 MiB UTF-8, 16384 lines including separators,
+512 events per log and 256 bytes per command. Oversized input or a read
+failure stops the run. The decoder's event output fits within 256 bytes.
+The check writes expected bytes under target before comparing both readers.
