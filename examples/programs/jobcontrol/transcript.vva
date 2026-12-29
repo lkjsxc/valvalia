@@ -1,0 +1,45 @@
+// The owner is the only writer. Each row describes the exact prefix
+// ending at its event. Results and refusals share the same snapshot path.
+use crate::control::{Refusal, Shell};
+use crate::log::Command;
+use crate::{members, terminal};
+
+pub fn refusal(problem: Refusal) -> String {
+    let word = match problem {
+        Refusal::Busy => "busy",
+        Refusal::Full => "full",
+        Refusal::Serial => "serial",
+        Refusal::Occupied => "occupied",
+        Refusal::Unknown => "unknown",
+        Refusal::Stale => "stale",
+        Refusal::Pending => "pending",
+        Refusal::Finished => "finished",
+        Refusal::Active => "active",
+    };
+    String::from(word)
+}
+
+pub fn launched(c: &Command, serial: usize) -> String {
+    let mode = if c.front { "fg" } else { "bg" };
+    format!("launch {}@{} {} {} {:?}", c.job, serial, c.name, mode, c.ids)
+}
+
+pub fn waited(c: &Command, status: usize) -> String {
+    format!("wait {}@{} {}", c.job, c.serial, status)
+}
+
+pub fn emit(s: &Shell, line: usize, mut answer: String, out: &mut Stdout) {
+    terminal::describe(&s.tty, &mut answer);
+    members::describe(&s.jobs, &mut answer);
+    let row = format!("{} {}\n", line, answer);
+    // Worst case: 511 change references at five bytes each, 32 causes,
+    // two pipelines with three-digit ids and statuses, plus scalar fields.
+    assert!(row.len() <= 4096);
+    out.write(row.as_bytes());
+}
+
+pub fn finish(list: &str, out: &mut Stdout) {
+    assert!(list.len() <= 80);
+    out.write(list.as_bytes());
+    out.write(b"\n.\n");
+}

@@ -1,0 +1,11 @@
+linear struct Job { name: String }
+impl Job {
+    fn new(s: &str) -> Self { Self { name: String::from(s) } }
+    fn name(&self) -> &str { self.name.as_str() }
+    fn close(self) -> usize { let name = self.name; name.len() }
+}
+pub fn main() {
+    let a = Job::new("z"); let b = Job::new("a");
+    let ok = { let v = vec![b.name(), a.name()]; v[0] == "a" };
+    assert!(a.close() + b.close() == 2 && ok);
+}

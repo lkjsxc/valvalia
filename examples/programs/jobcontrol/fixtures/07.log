@@ -1,0 +1,15 @@
+launch 4 zeta bg 1
+launch 3 alpha bg 1
+exit 4 1 1 4
+wait 4 1
+launch 4 bravo fg 1
+exit 4 3 1 9
+wait 4 3
+launch 3 abc fg 1
+launch 4 alpha fg 1
+bad syntax
+.
+launch 3 survivor fg 2
+wait 3 1
+exit 3 1 2 8
+exit invalid

@@ -1,0 +1,28 @@
+launch 4 one fg 8 2
+launch 2 two bg 2 3
+fg 2 2
+stop 4 1 8
+interrupt
+stop 4 1 2
+stop 2 2 2
+stop 2 2 3
+interrupt
+fg 2 2
+fg 4 1
+bg 4 1
+bg 4 1
+stop 2 2 2
+interrupt
+exit 2 2 3 7
+interrupt
+continue 2 2 2
+interrupt
+stop 4 1 2
+fg 4 1
+interrupt
+exit 4 1 2 3
+exit 4 1 8 1
+bg 4 1
+fg 4 1
+fg 2 2
+interrupt

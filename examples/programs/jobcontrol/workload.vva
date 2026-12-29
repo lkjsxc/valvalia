@@ -1,0 +1,81 @@
+// Deterministic, already decoded logs for the two replay kernels. Member
+// offsets are resolved before the clock starts in both implementations.
+use crate::log;
+
+#[derive(Clone, Copy)]
+pub struct Report {
+    pub at: usize,
+    pub index: usize,
+    pub op: usize,
+    pub status: usize,
+}
+
+pub struct Scenario {
+    pub ids: Vec<usize>,
+    pub reports: Vec<Report>,
+}
+
+fn pipeline(size: usize, step: usize) -> Scenario {
+    let mut ids = Vec::new();
+    for i in 0..size {
+        ids.push((i + 1) * step);
+    }
+    Scenario { ids, reports: Vec::new() }
+}
+
+fn add(s: &mut Scenario, index: usize, op: usize, status: usize) {
+    let at = 2 + s.reports.len();
+    s.reports.push(Report { at, index, op, status });
+}
+
+fn finish(s: &mut Scenario) {
+    let n = s.ids.len();
+    for i in 0..n {
+        let k = n - 1 - i;
+        add(s, k, log::EXIT, (k * 7 + 3) % 256);
+    }
+}
+
+fn suspend(s: &mut Scenario) {
+    // Two consecutive reports for one member test the cost of retaining
+    // refusals. The last stop releases the terminal for the rest of the log.
+    for i in 0..s.ids.len() {
+        add(s, i, log::STOP, 0);
+        add(s, i, log::STOP, 0);
+    }
+    for i in 0..s.ids.len() {
+        add(s, i, log::CONT, 0);
+    }
+}
+
+pub fn build(kind: usize) -> Vec<Scenario> {
+    let mut inputs = Vec::new();
+    if kind == 0 {
+        let mut long = pipeline(32, 1);
+        suspend(&mut long);
+        finish(&mut long);
+        inputs.push(long);
+    } else if kind == 1 {
+        let mut repeated = pipeline(8, 1);
+        for _ in 0..5 {
+            suspend(&mut repeated);
+        }
+        finish(&mut repeated);
+        inputs.push(repeated);
+    } else if kind == 2 {
+        for i in 0..16 {
+            let mut short = pipeline(1 + i % 3, 1);
+            finish(&mut short);
+            inputs.push(short);
+        }
+    } else {
+        // With four partitions every ID maps to slot zero.
+        let mut skew = pipeline(16, 4);
+        for _ in 0..2 {
+            suspend(&mut skew);
+        }
+        finish(&mut skew);
+        inputs.push(skew);
+    }
+    inputs
+}

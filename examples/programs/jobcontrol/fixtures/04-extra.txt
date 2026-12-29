@@ -1,0 +1,13 @@
+interrupt
+launch 7 abc fg 5 9 1
+launch 8 blocked fg 6
+launch 8 other bg 5 9 1
+stop 8 2 5
+exit 7 1 9 2
+stop 7 1 5
+interrupt
+interrupt
+exit 7 1 1 8
+interrupt
+continue 7 1 5
+interrupt

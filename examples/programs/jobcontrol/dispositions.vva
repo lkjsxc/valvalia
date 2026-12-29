@@ -1,0 +1,98 @@
+// A ticket proves a consumption occurred. A receipt ties that consumption
+// to the launch in the source log. Keep one short row per serial and
+// never retain a second copy of the name.
+use crate::explain::Trace;
+use crate::log;
+use crate::members::Job;
+
+pub enum End {
+    Waited(usize, usize),
+    Unwaited,
+}
+
+pub struct Receipt {
+    pub number: usize,
+    pub serial: usize,
+    pub end: End,
+}
+
+pub struct Table {
+    rows: Vec<Receipt>,
+}
+
+pub fn empty() -> Table {
+    Table { rows: Vec::new() }
+}
+
+pub fn waited(table: &mut Table, number: usize, serial: usize, line: usize, status: usize) {
+    table.rows.push(Receipt {
+        number,
+        serial,
+        end: End::Waited(line, status),
+    });
+}
+
+pub fn outstanding(table: &mut Table, number: usize, serial: usize) {
+    table.rows.push(Receipt { number, serial, end: End::Unwaited });
+}
+
+fn verify_wait(trace: &Trace, lines: &[&str], line: usize, status: usize) -> bool {
+    if line <= trace.start || line > lines.len() {
+        return false;
+    }
+    let Ok(c) = log::decode(line, lines[line - 1]) else {
+        return false;
+    };
+    if c.op != log::WAIT || c.job != trace.number || c.serial != trace.serial {
+        return false;
+    }
+    // The source of a wait status can precede the final exit by many
+    // reports. Check that specific exit instead of using the last event.
+    if trace.right_exit == 0 || trace.right_exit >= line {
+        return false;
+    }
+    let Ok(exit) = log::decode(trace.right_exit, lines[trace.right_exit - 1]) else {
+        return false;
+    };
+    exit.op == log::EXIT &&
+        exit.job == trace.number &&
+        exit.serial == trace.serial &&
+        exit.id == trace.right &&
+        exit.status == status
+}
+
+pub fn verify(table: Table, book: &[Trace], jobs: &[Job], lines: &[&str]) -> bool {
+    if table.rows.len() != book.len() {
+        return false;
+    }
+    let mut seen = [false; 64];
+    let mut pending = 0usize;
+    for receipt in table.rows {
+        if receipt.serial == 0 || receipt.serial > book.len() {
+            return false;
+        }
+        let index = receipt.serial - 1;
+        let trace = &book[index];
+        if seen[index] || receipt.number != trace.number || receipt.serial != trace.serial {
+            return false;
+        }
+        seen[index] = true;
+        match receipt.end {
+            End::Waited(line, status) => {
+                if !verify_wait(trace, lines, line, status) {
+                    return false;
+                }
+            }
+            End::Unwaited => {
+                if pending == jobs.len() {
+                    return false;
+                }
+                if jobs[pending].serial != receipt.serial || jobs[pending].number != receipt.number {
+                    return false;
+                }
+                pending += 1;
+            }
+        }
+    }
+    pending == jobs.len()
+}

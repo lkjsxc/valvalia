@@ -1,0 +1,16 @@
+launch 3 beta bg 8 7 1
+launch 4 other bg 8
+stop 3 2 8
+stop 4 2 9
+stop 1 1 8
+continue 3 1 1
+stop 3 1 8
+stop 3 1 8
+continue 3 1 8
+stop 3 1 7
+exit 3 1 7 0
+exit 3 1 7 222
+continue 3 1 7
+stop 3 1 7
+exit 3 1 8 255
+exit 3 1 1 13

@@ -1,0 +1,200 @@
+// Slot identity is the application partition. No OS thread identifiers
+// participate in state recovery or acceptance.
+use crate::lane::{self, Cell, Delta, Event, Launch, Reply, Work};
+use crate::dispatch::{self, Plan};
+use crate::members::Job;
+use crate::validate;
+use crate::batch;
+
+pub struct Record {
+    pub slot: usize,
+    pub version: usize,
+    pub cells: Vec<Cell>,
+    pub accepted: usize,
+    pub refused: usize,
+    pub idle: usize,
+}
+
+pub struct Team {
+    pub records: Vec<Record>,
+    pub plan: Plan,
+    pub round: usize,
+}
+
+pub fn start(plan: Plan) -> Team {
+    let mut records = Vec::new();
+    for slot in 0..plan.width {
+        records.push(Record {
+            slot,
+            version: 0,
+            cells: Vec::new(),
+            accepted: 0,
+            refused: 0,
+            idle: 0,
+        });
+    }
+    Team { records, plan, round: 0 }
+}
+
+// Controls execute between rounds. Replicate just the accepted control's
+// changes. Idle workers keep their cells and accounting across calls.
+pub fn launch(team: &mut Team, job: &Job) {
+    for member in &job.pipeline {
+        let slot = member.id % team.plan.width;
+        team.records[slot].cells.push(Cell {
+            job: job.number,
+            serial: job.serial,
+            id: member.id,
+            state: member.state,
+        });
+    }
+}
+
+pub fn resume(team: &mut Team, job: &Job) {
+    for member in &job.pipeline {
+        let slot = member.id % team.plan.width;
+        let cells = &mut team.records[slot].cells;
+        let mut found = false;
+        for i in 0..cells.len() {
+            if cells[i].serial == job.serial && cells[i].id == member.id {
+                assert!(cells[i].job == job.number);
+                cells[i].state = member.state;
+                found = true;
+            }
+        }
+        assert!(found);
+    }
+}
+
+pub fn retire(team: &mut Team, serial: usize) {
+    for i in 0..team.records.len() {
+        let cells = &mut team.records[i].cells;
+        let mut k = cells.len();
+        while k > 0 {
+            k -= 1;
+            if cells[k].serial == serial {
+                cells.remove(k);
+            }
+        }
+    }
+}
+
+fn prepare(team: &Team, jobs: &[Job], events: &[Event]) -> Vec<Work> {
+    let mut requests = Vec::new();
+    for record in &team.records {
+        assert!(record.version == team.round);
+        let mut launches = Vec::new();
+        for job in jobs {
+            launches.push(Launch { number: job.number, serial: job.serial });
+        }
+        let mut prior = Vec::new();
+        for &cell in &record.cells {
+            prior.push(cell);
+        }
+        requests.push(Work {
+            round: record.version + 1,
+            slot: record.slot,
+            prior,
+            launches,
+            events: Vec::new(),
+        });
+    }
+    for &event in events {
+        let slot = event.id % team.plan.width;
+        requests[slot].events.push(event);
+    }
+    requests
+}
+
+fn store(team: &mut Team, replies: Vec<Reply>) {
+    for reply in replies {
+        let record = &mut team.records[reply.slot];
+        if reply.changes.is_empty() {
+            record.idle += 1;
+        }
+        for d in &reply.changes {
+            if d.reason == lane::ACCEPT {
+                record.accepted += 1;
+            } else {
+                record.refused += 1;
+            }
+        }
+        record.cells = reply.next;
+        record.version = reply.round;
+    }
+    team.round += 1;
+}
+
+// The owner still has its old records and job table throughout validation.
+// A retry reads the very same records and uses the same round number.
+pub fn accept(team: &mut Team, jobs: &[Job], events: &[Event],
+              replies: Vec<Reply>) -> Result<Vec<Delta>, &'static str> {
+    let ordered = validate::inspect(jobs, events, &replies, team.plan.width, team.round + 1)?;
+    store(team, replies);
+    Ok(ordered)
+}
+
+pub fn propose(team: &Team, jobs: &[Job], events: &[Event]) -> Vec<Reply> {
+    let requests = prepare(team, jobs, events);
+    dispatch::collect(requests, team.plan)
+}
+
+pub fn advance(team: &mut Team, jobs: &[Job], events: &[Event]) -> Vec<Delta> {
+    let replies = propose(team, jobs, events);
+    match accept(team, jobs, events, replies) {
+        Ok(ordered) => ordered,
+        Err(_) => {
+            let retry = batch::serial(prepare(team, jobs, events));
+            accept(team, jobs, events, retry).unwrap()
+        }
+    }
+}
+
+pub fn accounted(team: &Team, reports: usize) -> bool {
+    let mut seen = 0usize;
+    for record in &team.records {
+        if record.version != team.round || record.idle > team.round {
+            return false;
+        }
+        seen += record.accepted + record.refused;
+    }
+    seen == reports
+}
+
+// At shutdown the last operation may have been a control with no worker
+// round afterwards. Compare all remaining records with the owner directly,
+// including members of done jobs whose wait was never requested.
+pub fn matches(team: &Team, jobs: &[Job]) -> bool {
+    if team.records.len() != team.plan.width {
+        return false;
+    }
+    for slot in 0..team.plan.width {
+        let record = &team.records[slot];
+        if record.slot != slot {
+            return false;
+        }
+        let mut k = 0usize;
+        for job in jobs {
+            for member in &job.pipeline {
+                if member.id % team.plan.width != slot {
+                    continue;
+                }
+                if k == record.cells.len() {
+                    return false;
+                }
+                let cell = record.cells[k];
+                if cell.serial != job.serial || cell.job != job.number {
+                    return false;
+                }
+                if cell.id != member.id || cell.state != member.state {
+                    return false;
+                }
+                k += 1;
+            }
+        }
+        if k != record.cells.len() {
+            return false;
+        }
+    }
+    true
+}

@@ -1,0 +1,24 @@
+mod control;
+mod transcript;
+mod input;
+mod dispositions;
+mod basis;
+mod dispatch;
+mod workers;
+mod explain;
+mod validate;
+mod shell;
+mod batch;
+mod lane;
+mod ledger;
+mod resume;
+mod terminal;
+mod counts;
+mod members;
+mod log;
+
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    if let Err(problem) = input::run(&mut input, &mut out) {
+        out.write(input::describe(problem).as_bytes());
+    }
+}

@@ -1,0 +1,45 @@
+linear struct Job { name: String }
+impl Job {
+    fn new() -> Self { Self { name: String::from("ab") } }
+    fn name(&self) -> &str { self.name.as_str() }
+    fn settle(self) -> usize { let name = self.name; name.len() }
+}
+fn once() -> usize {
+    let job = Job::new();
+    let len = job.settle();
+    len + len
+}
+fn early(empty: bool) -> usize {
+    let job = Job::new();
+    if empty { return job.settle(); }
+    job.settle()
+}
+fn loan() -> usize {
+    let job = Job::new();
+    let name = job.name();
+    let len = name.len();
+    let settled = job.settle();
+    len + settled
+}
+fn edit() -> usize {
+    let mut members = vec![2usize, 1];
+    let view = &members[0];
+    let old = *view;
+    members[0] = 0;
+    old + members[0]
+}
+fn join() -> usize {
+    let (answer, other) = std::task::spawn(|| 3usize, || 4usize);
+    let one = answer.join();
+    one + other
+}
+pub fn main(mut out: Stdout, threads: Threads) {
+    assert!(once() == 4);
+    assert!(early(true) + early(false) == 4);
+    assert!(loan() == 4);
+    assert!(edit() == 2);
+    assert!(join() == 7);
+    let (answer, ()) = std::task::spawn(|| 1usize, || ());
+    assert!(answer.join() == 1);
+    out.write(b"ok\n");
+}

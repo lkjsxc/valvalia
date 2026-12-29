@@ -1,0 +1,76 @@
+use crate::{dispositions, batch, explain, lane, ledger, log, terminal, dispatch, workers};
+use crate::control::{self, Decision, Shell};
+use crate::transcript::{self, emit};
+
+fn flush(s: &mut Shell, pending: &mut Vec<lane::Event>, out: &mut Stdout) {
+    if pending.is_empty() { return; }
+    let ordered = workers::advance(&mut s.team, &s.jobs, pending);
+    s.reports += ordered.len();
+    for d in ordered {
+        if d.reason == lane::ACCEPT {
+            let j = batch::commit(&mut s.jobs, d);
+            explain::remember(&mut s.book[d.event.serial - 1], &s.jobs[j], d.event.line);
+            terminal::release(&mut s.tty, &s.jobs[j], &d.event);
+        }
+        emit(s, d.event.line, lane::message(d), out);
+    }
+    pending.clear();
+}
+
+pub fn replay(lines: &[&str], out: &mut Stdout, cuts: usize, plan: dispatch::Plan) {
+    let mut s = Shell {
+        team: workers::start(plan),
+        reports: 0,
+        book: Vec::new(),
+        tty: terminal::free(),
+        jobs: Vec::new(),
+        serial: 0,
+    };
+    let mut receipts = dispositions::empty();
+    let mut slots = ledger::Slots::Empty;
+    let mut pending = Vec::new();
+    for i in 0..lines.len() {
+        let answer = match log::decode(i + 1, lines[i]) {
+            Ok(c) => {
+                if c.op >= log::STOP && c.op <= log::EXIT {
+                    pending.push(lane::event(&c));
+                    // Optional cuts are used only by the partition witness.
+                    if i > 0 && i <= 3 && cuts & (1usize << (i - 1)) != 0 {
+                        flush(&mut s, &mut pending, out);
+                    }
+                    continue;
+                }
+                flush(&mut s, &mut pending, out);
+                let proof = explain::query(lines, &s.book, &s.jobs, &s.tty, &c);
+                let mut text = match control::decide(&mut s, &c) {
+                    Err(problem) => transcript::refusal(problem),
+                    Ok(Decision::Launched(serial)) => {
+                        let mut row = transcript::launched(&c, serial);
+                        slots = ledger::open(slots, c.job, serial, c.name, &mut row);
+                        row
+                    }
+                    Ok(Decision::Waited(status)) => {
+                        let mut row = transcript::waited(&c, status);
+                        slots = ledger::wait(slots, c.serial, &mut row, &mut receipts, c.line, status);
+                        row
+                    }
+                    Ok(Decision::Delivery(ids)) => format!("deliver {:?}", ids),
+                    Ok(Decision::Resumed(ids)) => format!("resume {} {:?}", c.op, ids),
+                };
+                text.push_str(&proof);
+                text
+            }
+            Err(e) => {
+                flush(&mut s, &mut pending, out);
+                format!("error {} {}", e.field, e.reason)
+            }
+        };
+        emit(&s, i + 1, answer, out);
+    }
+    flush(&mut s, &mut pending, out);
+    assert!(workers::accounted(&s.team, s.reports));
+    assert!(workers::matches(&s.team, &s.jobs));
+    let tail = ledger::finish(slots, &mut receipts);
+    assert!(dispositions::verify(receipts, &s.book, &s.jobs, lines));
+    transcript::finish(&tail, out);
+}
