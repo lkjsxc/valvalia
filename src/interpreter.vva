@@ -2412,6 +2412,30 @@ impl<H: Host> Interpreter<'_, H> {
         }
         None
     }
+    fn drop_leaf_local(&mut self, frame: &Frame, local: usize) -> Result<bool, RunError> {
+        let location = self.local_cell(frame, local)?;
+        if !self.can_take_local(location) { return Ok(false); }
+        let ty = self.program.functions[frame.function].locals[local].ty;
+        // An unprojected root cannot be another owner's payload. Check both
+        // the declaration and actual storage, even for a raw IR program.
+        let leaf = {
+            let kind = self.kind(ty)?;
+            Self::copy_leaf(kind) || matches!(kind, TypeKind::Ref { .. })
+        };
+        if !leaf
+            || !matches!(&self.cells[location.index].value,
+                Some(Value::Bits(_)) | Some(Value::Wide(_)) | Some(Value::Unit) | Some(Value::Reference(_)))
+            || self.destructor(ty).is_some()
+        {
+            return Ok(false);
+        }
+        // Preserve the poll for the Drop work item before consuming the value.
+        if self.host.interrupted() { return Err(self.invalid("host interrupted")); }
+        let value = self.cells[location.index].value.take().unwrap();
+        self.cells[location.index].empty = Empty::Dropped;
+        self.discard_scalar(value)?;
+        Ok(true)
+    }
     fn drop_work(&mut self, work: DropWork) -> Result<(), RunError> {
         self.site = work.site;
         if !self.initialized(work.access.cell)? {
@@ -3459,21 +3483,23 @@ impl<H: Host> Interpreter<'_, H> {
                     self.put(destination.cell, value)?;
                 }
                 Op::Drop { ref place } | Op::DropIf { ref place } => {
-                    let optional = matches!(instruction.op, Op::DropIf { .. });
-                    let access = self.resolve(&frame, place)?;
-                    if matches!(self.kind(access.ty)?, TypeKind::Dyn { .. }) {
-                        return Err(self.invalid("dynamic payload can only be dropped through its owning box"));
+                    if single_step || !place.projections.is_empty() || !self.drop_leaf_local(&frame, place.local)? {
+                        let optional = matches!(instruction.op, Op::DropIf { .. });
+                        let access = self.resolve(&frame, place)?;
+                        if matches!(self.kind(access.ty)?, TypeKind::Dyn { .. }) {
+                            return Err(self.invalid("dynamic payload can only be dropped through its owning box"));
+                        }
+                        let site = self.site;
+                        self.push_work(Work::Frame(frame))?;
+                        self.push_work(Work::Drop(DropWork {
+                            access,
+                            custom: CustomDrop::Static,
+                            release: false,
+                            optional,
+                            site,
+                        }))?;
+                        return Ok(());
                     }
-                    let site = self.site;
-                    self.push_work(Work::Frame(frame))?;
-                    self.push_work(Work::Drop(DropWork {
-                        access,
-                        custom: CustomDrop::Static,
-                        release: false,
-                        optional,
-                        site,
-                    }))?;
-                    return Ok(());
                 }
                 Op::Unary { dst, op, src } => {
                     let (ty, value) = self.take_local(&frame, src)?;
