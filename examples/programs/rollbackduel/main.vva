@@ -1,3 +1,6 @@
+mod line;
+mod tickets;
+use tickets::Ticket;
 mod feed;
 mod client;
 mod owner;
@@ -70,13 +73,49 @@ pub fn main(mut input: Stdin, mut out: Stdout) {
         return;
     };
     let mut game = new_game();
+    let mut q = Vec::new();
     for (i, line) in text.lines().enumerate() {
-        let result = match script::parse(line) {
-            Ok(cmd) => apply(&mut game, cmd, &mut out),
-            Err(e) => Err(e),
-        };
-        if let Err(e) = result {
-            out.write(format!("error {} {} {}\n", i + 1, e.field, e.reason).as_bytes());
+        q = command(&mut game, q, i + 1, line, &mut out);
+    }
+    close(&mut game, q, &mut out);
+}
+
+fn close(game: &mut Game, q: Vec<Ticket>, out: &mut Stdout) {
+    if let Some(delayed) = &mut game.delayed {
+        tickets::abort(q, &mut delayed.totals, out);
+    } else {
+        assert!(q.is_empty());
+        let mut totals = tickets::zero();
+        for ticket in q {
+            let mut orphan = Vec::new();
+            orphan.push(ticket);
+            tickets::abort(orphan, &mut totals, out);
         }
     }
+}
+
+fn command(game: &mut Game, q: Vec<Ticket>, n: usize, line: &str, out: &mut Stdout) -> Vec<Ticket> {
+    let cmd = match script::parse(line) {
+        Ok(cmd) => cmd,
+        Err(e) => {
+            out.write(format!("error {n} {} {}\n", e.field, e.reason).as_bytes());
+            return q;
+        }
+    };
+    if matches!(&cmd, Command::Exact | Command::Delayed(_, _)) {
+        close(game, q, out);
+        assert!(apply(game, cmd, out).is_ok());
+        return Vec::new();
+    }
+    let update = matches!(&cmd, Command::Play(_) | Command::Deliver(_, _));
+    if let Err(e) = apply(game, cmd, out) {
+        out.write(format!("error {n} {} {}\n", e.field, e.reason).as_bytes());
+        return q;
+    }
+    if update {
+        if let Some(delayed) = &mut game.delayed {
+            return delayed.settle(q, out);
+        }
+    }
+    q
 }

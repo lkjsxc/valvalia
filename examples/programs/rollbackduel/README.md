@@ -4,8 +4,8 @@ From the repository root, set `VALVALIA_COMPILER` to the absolute path of a
 valvalia binary with its accompanying `library` directory. Put rustc on PATH.
 
 ```sh
-python3 -B examples/programs/rollbackduel/check.py interpreter --through 6
-python3 -B examples/programs/rollbackduel/check.py native --through 6
+python3 -B examples/programs/rollbackduel/check.py interpreter --through 7
+python3 -B examples/programs/rollbackduel/check.py native --through 7
 ```
 
 The arena table prints the resulting A and B cells for every initial
@@ -45,3 +45,10 @@ confirming ticks just before retirement. The saved client compacts and
 reuses two buffers with a base state and preceding moves. The owner keeps
 its bounded original log. The full-history comparison retains all inputs.
 Add `--mutation` to either check command to run the last-arrival counterexample.
+
+`issue`, `cancel`, `pending` and `settled` give a ticket number, tick and
+scorer. The owner tracks the points in A's view and keeps the same ticket
+while a point survives. A returning point gets a fresh number. `tickets`
+lists issued, pending, cancelled and published counts. Changing matches
+or ending input cancels all outstanding tickets.
+Fields use ASCII spaces. The exhaustive check covers all 16 two-tick hit/guard scripts in all 24 delivery orders at width two.

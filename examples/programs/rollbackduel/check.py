@@ -26,7 +26,7 @@ def arena():
             yield "%d %d\n" % advance(pos, moves)
 
 
-def run(cmd, data="", timeout=25):
+def run(cmd, data="", timeout=300):
     p = subprocess.run(cmd, cwd=ROOT, input=data, capture_output=True, text=True,
                        timeout=timeout)
     if p.returncode or p.stderr:
@@ -104,7 +104,58 @@ def view(side, window, through):
         yield f"{'AB'[side]} {t} {codes} {render(state, events)}\n"
 
 
+class Notices:
+    def __init__(self):
+        self.pending = {}
+        self.issued = self.cancelled = self.published = 0
+
+    def event(self, kind, key):
+        t, side = key
+        return f"{kind} {self.pending[key]} {t} {side}\n"
+
+    def report(self):
+        n = len(self.pending)
+        assert self.issued == n + self.cancelled + self.published
+        return f"tickets {self.issued} {n} {self.cancelled} {self.published}\n"
+
+    def drop(self, keys):
+        for key in keys:
+            yield self.event("cancel", key)
+            del self.pending[key]
+            self.cancelled += 1
+
+    def reconcile(self, predicted):
+        yield from self.drop(sorted(self.pending.keys() - predicted))
+        for key in sorted(predicted - self.pending.keys()):
+            self.issued += 1
+            self.pending[key] = self.issued
+            yield self.event("issue", key)
+
+    def settle(self, through):
+        for key in sorted(self.pending):
+            if key[0] <= through:
+                yield self.event("settled", key)
+                del self.pending[key]
+                self.published += 1
+            else:
+                yield self.event("pending", key)
+        yield self.report()
+
+    def close(self):
+        yield from self.drop(sorted(self.pending, reverse=True))
+        yield self.report()
+
+
+def exhaustive():
+    facts = ["deliver " + who + " " + tick + "\n"
+             for who in "AB" for tick in "12"]
+    for a, b, c, d in itertools.product(["guard", "hit"], repeat=4):
+        for order in itertools.permutations(facts):
+            yield f"saved 2\nplay {a} {b}\nplay {c} {d}\n" + "".join(order)
+
+
 def delayed(data, offset):
+    notices = None
     for line_no, line in enumerate(data.splitlines(), offset+1):
         op, *args = line.split()
         if op in ("history", "saved"):
@@ -112,6 +163,9 @@ def delayed(data, offset):
             if not 1 <= limit <= 256:
                 yield f"error {line_no} 2 width\n"
                 continue
+            if notices:
+                yield from notices.close()
+            notices = Notices()
             width = limit
             plays, known, through = [], set(), 0
             continue
@@ -137,6 +191,9 @@ def delayed(data, offset):
         yield f"view {len(plays)}\n"
         for side in range(2):
             yield from view(side, project(plays, known, side), through)
+        predicted = {(t, p) for t, (_, _, _, events) in project(plays, known, 0).items()
+                     if t > through for p in events.strip("-")}
+        yield from notices.reconcile(predicted)
         state = (2, 3, 0, 0)
         for t, moves in enumerate(plays, 1):
             if not {(0, t), (1, t)} <= known:
@@ -147,6 +204,9 @@ def delayed(data, offset):
                     yield f"point {t} {player}\n"
                 through = t
         yield f"official {through} {state[2]} {state[3]}\n"
+        yield from notices.settle(through)
+    if notices:
+        yield from notices.close()
 
 
 def fixture(name):
@@ -210,6 +270,8 @@ def check(args, work):
             text += fixture("official")
         if args.through >= 6:
             text += fixture("window") + fixture("prediction")
+        if args.through >= 7:
+            text += fixture("reissue") + "".join(exhaustive())
         rows += "".join(delayed(text, data.count("\n")))
         data += text
     compare("duel", run(cmd, data), rows)
@@ -219,7 +281,7 @@ def check(args, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 7), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 8), required=True)
     parser.add_argument("--mutation", action="store_true")
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)

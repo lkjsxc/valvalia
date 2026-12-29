@@ -26,7 +26,10 @@ pub fn empty() -> Feed {
 impl Feed {
     fn publish(&mut self, tick: usize, player: Player, out: &mut Stdout) {
         self.published.push(Point { tick, player });
-        out.write(format!("point {tick} {}\n", player.name()).as_bytes());
+        let mut line = crate::line::begin("point");
+        line.number(tick);
+        line.word(player.name());
+        line.end(out);
     }
 
     pub fn confirm(&mut self, plays: &[Pair], a: &[Frame], b: &[Frame], out: &mut Stdout) {
@@ -55,6 +58,10 @@ impl Feed {
         }
         let score = self.state.score;
         assert!(self.published.len() == score.a + score.b);
-        out.write(format!("official {} {} {}\n", self.through, score.a, score.b).as_bytes());
+        let mut line = crate::line::begin("official");
+        line.number(self.through);
+        line.number(score.a);
+        line.number(score.b);
+        line.end(out);
     }
 }

@@ -4,11 +4,13 @@ use crate::client::{Client, new_client};
 use crate::script::{Fault, MAX_TICKS, fault};
 use crate::trace;
 use crate::feed;
+use crate::tickets::{self, Ticket};
 
 pub struct Match {
     plays: Vec<Pair>,
     feed: feed::Feed,
     width: usize,
+    pub totals: tickets::Counts,
     a: Client,
     b: Client,
 }
@@ -16,6 +18,7 @@ pub struct Match {
 pub fn start(reference: bool, width: usize) -> Match {
     Match {
         width,
+        totals: tickets::zero(),
         plays: Vec::new(),
         feed: feed::empty(),
         a: new_client(Player::A, reference, width),
@@ -34,7 +37,6 @@ impl Match {
         self.plays.push(pair);
         self.a.append(pair.a);
         self.b.append(pair.b);
-        self.show(out);
         Ok(())
     }
 
@@ -48,20 +50,23 @@ impl Match {
             Player::B => self.a.receive(tick, action),
         };
         trace::interval(player.other(), first, self.plays.len(), out);
-        self.show(out);
         Ok(())
     }
 
-    fn show(&mut self, out: &mut Stdout) {
-        out.write(format!("view {}\n", self.plays.len()).as_bytes());
+    pub fn settle(&mut self, q: Vec<Ticket>, out: &mut Stdout) -> Vec<Ticket> {
+        let mut line = crate::line::begin("view");
+        line.number(self.plays.len());
+        line.end(out);
         let through = self.feed.through;
         let left = self.a.active(through);
         let right = self.b.active(through);
         assert!(left.len() <= self.width);
         trace::window(Player::A, left, out);
         trace::window(Player::B, right, out);
+        let next = tickets::reconcile(q, left, &mut self.totals, out);
         self.feed.confirm(&self.plays, left, right, out);
         self.a.retire(self.feed.through);
         self.b.retire(self.feed.through);
+        tickets::confirm(next, &self.feed, &mut self.totals, out)
     }
 }

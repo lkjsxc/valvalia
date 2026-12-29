@@ -40,7 +40,7 @@ pub fn parse(line: &str) -> Result<Command, Fault> {
     if line.len() > MAX_LINE {
         return Err(fault(1, "line-limit"));
     }
-    let words: Vec<&str> = line.split_whitespace().collect();
+    let words: Vec<&str> = line.split(' ').filter(|word| !word.is_empty()).collect();
     if words.is_empty() {
         return Err(fault(1, "missing"));
     }
