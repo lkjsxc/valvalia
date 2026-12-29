@@ -1017,6 +1017,15 @@ impl<H: Host> Interpreter<'_, H> {
         immutable: bool,
     ) -> Result<Location, RunError> {
         self.kind(ty)?;
+        self.allocate_typed(ty, value, immutable)
+    }
+    // The type is known to exist with a valid integer width.
+    fn allocate_typed(
+        &mut self,
+        ty: usize,
+        value: Option<Value>,
+        immutable: bool,
+    ) -> Result<Location, RunError> {
         let owns_cells = matches!(&value, Some(value) if Self::has_children(value));
         let index = match self.free.pop() {
             Some(index) => {
@@ -1141,11 +1150,15 @@ impl<H: Host> Interpreter<'_, H> {
                 "releasing initialized storage",
             ));
         }
+        self.release_empty(location);
+        Ok(())
+    }
+    // The slot is allocated and empty. Keep the free list and loan index in sync.
+    fn release_empty(&mut self, location: Location) {
         self.set_parent(location, None);
         self.cells[location.index].allocated = false;
         self.free.push(location.index);
         self.live_cells -= 1;
-        Ok(())
     }
     fn ancestor(&self, ancestor: Location, mut cell: Location) -> bool {
         loop {
@@ -2079,18 +2092,6 @@ impl<H: Host> Interpreter<'_, H> {
             }
         })
     }
-    fn frame_types(&self, function: usize) -> Result<(usize, Vec<usize>), RunError> {
-        let declaration = self
-            .program
-            .functions
-            .get(function)
-            .ok_or_else(|| self.invalid("unknown function"))?;
-        let mut types = Vec::new();
-        for local in &declaration.locals {
-            types.push(local.ty);
-        }
-        Ok((declaration.params, types))
-    }
     fn initialized(&self, location: Location) -> Result<bool, RunError> {
         Ok(self.cell(location)?.value.is_some())
     }
@@ -2165,17 +2166,19 @@ impl<H: Host> Interpreter<'_, H> {
         }
     }
     /// Charge a new frame and the storage its suspended caller holds now.
-    fn charge_frame(&mut self, function: usize, types: &[usize]) -> Result<usize, RunError> {
+    fn charge_frame(&mut self, function: usize) -> Result<usize, RunError> {
+        let count = self.program.functions[function].locals.len();
         while self.stack.locals.len() < self.program.functions.len() { self.stack.locals.push(None); }
         if self.stack.locals[function].is_none() {
             let mut wide = Vec::new();
-            for (index, ty) in types.iter().enumerate() {
-                let (count, _) = self.inline_cells(*ty)?;
-                if count > 1usize { wide.push(index); }
+            for index in 0..count {
+                let ty = self.program.functions[function].locals[index].ty;
+                let (cells, _) = self.inline_cells(ty)?;
+                if cells > 1usize { wide.push(index); }
             }
             self.stack.locals[function] = Some(wide);
         }
-        let mut charge = types.len().saturating_add(1usize);
+        let mut charge = count.saturating_add(1usize);
         if let Some(Work::Frame(caller)) = self.work.get(self.stack.current) {
             if let Some(Some(wide)) = self.stack.locals.get(caller.function) {
                 for index in wide {
@@ -2211,12 +2214,14 @@ impl<H: Host> Interpreter<'_, H> {
             }
             self.constant_calls.as_mut().unwrap().push(key);
         }
-        let (params, local_types) = self.frame_types(function)?;
-        if params != args.len() || params > local_types.len() {
+        let declaration = self.program.functions.get(function)
+            .ok_or_else(|| self.invalid("unknown function"))?;
+        let count = declaration.locals.len();
+        if declaration.params != args.len() || declaration.params > count {
             return Err(self.invalid("call argument count differs"));
         }
         for (index, (ty, value)) in args.iter().enumerate() {
-            if *ty != local_types[index] {
+            if *ty != declaration.locals[index].ty {
                 return Err(self.invalid("call argument type differs"));
             }
             self.validate_value(*ty, value)?;
@@ -2229,10 +2234,13 @@ impl<H: Host> Interpreter<'_, H> {
         if self.flow[function].is_none() {
             self.flow[function] = Some(self.prepare_flow(function)?);
         }
-        let charge = self.charge_frame(function, &local_types)?;
+        // charge_frame calls inline_cells on every declared local before
+        // caching the wide slots. The program's types never change in a run.
+        let charge = self.charge_frame(function)?;
         let mut locals = Vec::new();
-        for ty in local_types {
-            let location = self.allocate(ty, None, false)?;
+        for index in 0..count {
+            let ty = self.program.functions[function].locals[index].ty;
+            let location = self.allocate_typed(ty, None, false)?;
             locals.push(location);
         }
         for (index, (_, value)) in args.into_iter().enumerate() {
@@ -2328,7 +2336,10 @@ impl<H: Host> Interpreter<'_, H> {
         self.specifications(frame.function, &ensures, &frame.spec_arguments, result, &fields, true)?;
         // Check escaping addresses before reporting leaked locals: this names the
         // actual dangling reference rather than trusting a static return contract.
-        let mut pending = vec![value.clone()];
+        let mut pending: Vec<Value> = Vec::new();
+        if matches!(value, Value::Reference(_)) || Self::has_children(&value) {
+            pending.push(value.clone());
+        }
         while let Some(value) = pending.pop() {
             if let Value::Reference(reference) = &value {
                 self.reference_access(reference)?;
@@ -2359,8 +2370,10 @@ impl<H: Host> Interpreter<'_, H> {
                 ));
             }
         }
+        // A frame allocated distinct slots and the check above saw them
+        // all empty. Releasing one cannot invalidate the next.
         for local in frame.locals {
-            self.release(local)?;
+            self.release_empty(local);
         }
         if let Some(calls) = &mut self.constant_calls { calls.pop(); }
         self.frames -= 1;
