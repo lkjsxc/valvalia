@@ -349,12 +349,15 @@ def check(engine, n, tmp):
         import sys
         import speed
         speed.measure(sys.modules[__name__],engine,rust)
+    if n >= 12:
+        import mistakes
+        mistakes.check(sys.modules[__name__],engine,tmp)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 12), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 13), required=True)
     args = parser.parse_args()
     target = HERE.parents[2] / "target"
     target.mkdir(exist_ok=True)

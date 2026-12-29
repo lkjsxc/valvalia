@@ -4,8 +4,8 @@ From the repository root set VALVALIA_COMPILER to the valvalia executable
 with its sibling library directory. Each stage checks all earlier stages too.
 
 ```sh
-python3 -B examples/programs/tilepack/check.py interpreter --through 11
-python3 -B examples/programs/tilepack/check.py native --through 11
+python3 -B examples/programs/tilepack/check.py interpreter --through 12
+python3 -B examples/programs/tilepack/check.py native --through 12
 "$VALVALIA_COMPILER" run examples/programs/tilepack/main.vva --no-store \
   --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native \
   --grant input --grant out < examples/programs/tilepack/fixtures/grid.txt
@@ -68,3 +68,14 @@ by cursors, including expired ones. Constructing the lists takes one insertion
 per distinct frame demand in addition to those queries. Loads count writes
 and bytes count ASCII without the newline. The final frame needs no future
 query. Measurements are short single observations on a shared machine.
+
+## Compiler checks
+
+The six functions in [the passing program](cases/ownership.vva) return 32
+in total. [The checker](mistakes.py) changes one line in each. It requires a
+specific diagnostic at each site and the same six refusals in Rust, where
+a scoped thread supplies the worker handle. A borrowed local cannot escape,
+a queued box and a moved row group cannot be used again, shared dictionary
+contents cannot be mutated, array lengths must match and a join consumes its
+handle. These checks cannot establish that a reply refers to the right
+screen or that a valid upload plan is optimal. Those are program checks.

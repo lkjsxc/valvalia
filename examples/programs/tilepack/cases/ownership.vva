@@ -1,0 +1,30 @@
+fn escape<'a>(external: &'a [u8]) -> &'a [u8] {
+    let local = [1u8; 2];
+    external
+}
+fn queued() -> usize {
+    let upload = Box::new([2u8; 4]);
+    let q = vec![upload];
+    q[0][0] as usize
+}
+fn borrowed() -> usize {
+    let mut tile = vec![3u8];
+    let dict = vec![tile.as_slice()];
+    let _copy = tile[0];
+    dict[0][0] as usize
+}
+fn rows(plane: [u8; 2]) -> usize { plane[0] as usize }
+fn length() -> usize { rows([4u8; 2]) }
+fn twice() -> usize {
+    let batch = vec![5usize];
+    let (worker, local) = std::task::spawn(move || batch[0], move || 5usize);
+    worker.join() + local
+}
+fn joined() -> usize {
+    let (worker, local) = std::task::spawn(|| 6usize, || 6usize);
+    worker.join() + local
+}
+fn main() -> usize {
+    let external = [1u8; 2];
+    escape(&external)[0] as usize + queued() + borrowed() + length() + twice() + joined()
+}
