@@ -93,7 +93,7 @@ fn check_exit(slot: usize, band: &Band, window: usize,
 }
 
 fn check_entry(p: Plan, expected: Ticket, shift: Shift,
-               layer: &Layer) -> Result<(), Refusal> {
+               input: &Source, layer: &Layer) -> Result<(), Refusal> {
     if layer.frame != expected.frame || layer.shift.key() != shift.key() {
         return Err(ticket::refuse(expected.slot, "arrival"));
     }
@@ -111,7 +111,9 @@ fn check_entry(p: Plan, expected: Ticket, shift: Shift,
                 }
             }
             Some(r) => {
-                if sensor != Some(r.sensor) || r.value != r.raw.saturating_sub(r.dark) {
+                if sensor != Some(r.sensor) || r.raw != input.raw[r.sensor]
+                    || r.dark != input.dark[r.sensor] || r.value != input.signal[r.sensor]
+                    || r.value != r.raw.saturating_sub(r.dark) {
                     return Err(ticket::refuse(expected.slot, "sample"));
                 }
             }
@@ -145,8 +147,11 @@ impl Stack {
         proposals
     }
 
-    fn validate(&self, winner: Winner, proposals: &[Change]) -> Result<(), Refusal> {
+    fn validate(&self, winner: Winner, input: &Source, proposals: &[Change]) -> Result<(), Refusal> {
         let p = self.plan;
+        if winner.run != self.run || winner.frame != self.next {
+            return Err(ticket::refuse(0, "selection"));
+        }
         let mut cursor = 0usize;
         for slot in 0..p.slots {
             let band = &self.bands[slot];
@@ -165,7 +170,7 @@ impl Stack {
                 return Err(ticket::refuse(slot, "history"));
             }
             check_exit(slot, band, p.window, &proposal.outgoing)?;
-            check_entry(p, expected, winner.shift, &proposal.incoming)?;
+            check_entry(p, expected, winner.shift, input, &proposal.incoming)?;
         }
         if cursor != p.height {
             return Err(ticket::refuse(p.slots, "coverage"));
@@ -173,10 +178,10 @@ impl Stack {
         Ok(())
     }
 
-    pub fn accept(&mut self, winner: Winner,
+    fn accept(&mut self, winner: Winner, input: &Source,
                   mut proposals: Vec<Change>) -> Result<(), Refusal> {
         ticket::order(&mut proposals, self.plan.slots, self.plan.reverse)?;
-        self.validate(winner, &proposals)?;
+        self.validate(winner, input, &proposals)?;
         for change in proposals {
             let band = &mut self.bands[change.ticket.slot];
             if let Some(old) = change.outgoing {
@@ -191,7 +196,7 @@ impl Stack {
         Ok(())
     }
 
-    pub fn review(&mut self, winner: Winner, mut changes: Vec<Change>,
+    pub fn review(&mut self, winner: Winner, input: &Source, mut changes: Vec<Change>,
                   fault: usize) -> Result<(), Refusal> {
         if fault != 0 {
             let last = &self.bands[0].queue;
@@ -203,13 +208,16 @@ impl Stack {
             };
             crate::retry::change_layers(fault, prior, &mut changes);
         }
-        self.accept(winner, changes)
+        self.accept(winner, input, changes)
     }
 
     fn attempt(&mut self, winner: Winner, input: &Source,
                fault: usize) -> Result<(), Refusal> {
+        if self.plan.mode == 13 {
+            return crate::dispatch::stack(self, winner, input, fault);
+        }
         let proposals = self.serial(winner, input);
-        self.review(winner, proposals, fault)
+        self.review(winner, input, proposals, fault)
     }
 
     pub fn advance(&mut self, winner: Winner, input: &Source,

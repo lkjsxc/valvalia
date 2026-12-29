@@ -1,5 +1,6 @@
 use crate::align::{self, Shift};
 use crate::frames::Plan;
+use crate::rows::{self, Scored};
 use crate::ticket::{self, Ticket, Phase, Refusal, Tagged};
 
 pub struct Pair<'a> {
@@ -11,6 +12,7 @@ struct Group {
     scores: Vec<Shift>,
     best: Option<Shift>,
     through: usize,
+    terms: usize,
 }
 
 // Interleave a row-major candidate list. Never manufacture a score for
@@ -22,7 +24,7 @@ fn group(p: Plan, slot: usize) -> Group {
         scores.push(align::candidate(p, index));
         index += p.slots;
     }
-    Group { scores, best: None, through: p.radius }
+    Group { scores, best: None, through: p.radius, terms: 0 }
 }
 
 pub struct Search {
@@ -43,7 +45,7 @@ pub fn start(p: Plan, run: usize, frame: usize) -> Search {
 
 pub struct Scores {
     pub ticket: Ticket,
-    partial: Vec<Shift>,
+    pub work: Scored,
     winner: Option<Shift>,
 }
 
@@ -68,6 +70,24 @@ fn same(a: Option<Shift>, b: Option<Shift>) -> bool {
 }
 
 impl Search {
+    // Keep each slot and candidate identity for the full observation.
+    // Only the accumulator and reference-row cursor reset between frames.
+    pub fn next_frame(&mut self, frame: usize) {
+        assert!(self.cursor == self.bottom());
+        assert!(self.frame + 1 == frame);
+        self.frame = frame;
+        self.cursor = self.plan.radius;
+        for slot in 0..self.groups.len() {
+            let group = &mut self.groups[slot];
+            group.through = self.plan.radius;
+            group.best = None;
+            group.terms = 0;
+            for i in 0..group.scores.len() {
+                group.scores[i].score = 0;
+            }
+        }
+    }
+
     fn bottom(&self) -> usize {
         self.plan.height - self.plan.radius
     }
@@ -82,20 +102,13 @@ impl Search {
     pub fn score(&self, slot: usize, pair: &Pair) -> Scores {
         let request = self.ticket(slot);
         let group = &self.groups[slot];
-        let mut partial = Vec::with_capacity(group.scores.len());
-        for old in &group.scores {
-            let mut trial = *old;
-            let cost = align::rows(self.plan, pair.first, pair.next,
-                                   trial, request.begin, request.end);
-            trial.score = trial.score.checked_add(cost).unwrap();
-            partial.push(trial);
-        }
+        let work = rows::evaluate(self.plan, request, pair, &group.scores);
         let winner = if request.end == self.bottom() {
-            minimum(&partial)
+            minimum(&work.partial)
         } else {
             None
         };
-        Scores { ticket: request, partial, winner }
+        Scores { ticket: request, work, winner }
     }
 
     fn validate(&self, slot: usize, reply: &Scores) -> Result<(), Refusal> {
@@ -105,23 +118,9 @@ impl Search {
         if group.through != expected.begin || expected.begin >= expected.end {
             return Err(ticket::refuse(slot, "progress"));
         }
-        if group.scores.len() != reply.partial.len() {
-            return Err(ticket::refuse(slot, "candidates"));
-        }
-        let width = self.plan.width - 2 * self.plan.radius;
-        let max = (expected.end - expected.begin) * width * 255;
-        for i in 0..group.scores.len() {
-            let old = group.scores[i];
-            let proposal = reply.partial[i];
-            if proposal.dx != old.dx || proposal.dy != old.dy {
-                return Err(ticket::refuse(slot, "candidate"));
-            }
-            if proposal.score < old.score || proposal.score - old.score > max {
-                return Err(ticket::refuse(slot, "score"));
-            }
-        }
+        reply.work.verify(self.plan, expected, &group.scores)?;
         let want = if expected.end == self.bottom() {
-            minimum(&reply.partial)
+            minimum(&reply.work.partial)
         } else {
             None
         };
@@ -139,7 +138,8 @@ impl Search {
         let end = replies[0].ticket.end;
         for reply in replies {
             let group = &mut self.groups[reply.ticket.slot];
-            group.scores = reply.partial;
+            group.terms += reply.work.terms;
+            group.scores = reply.work.partial;
             group.through = end;
             group.best = reply.winner;
         }
@@ -161,6 +161,7 @@ impl Search {
         for i in 0..self.groups.len() {
             let group = &self.groups[i];
             assert!(group.through == self.bottom());
+            assert!(group.terms == self.plan.interior() * group.scores.len());
             if let Some(candidate) = group.best {
                 result = align::better(result, candidate);
                 if self.plan.mode == 8 {
@@ -183,6 +184,10 @@ impl Search {
     }
 
     fn step(&mut self, pair: &Pair, fault: usize) -> Result<(), Refusal> {
+        if self.plan.mode == 13 {
+            let slots = self.plan.slots;
+            return crate::dispatch::search(self, pair, slots, fault);
+        }
         let replies = self.rehearse(pair);
         self.review(replies, fault)
     }

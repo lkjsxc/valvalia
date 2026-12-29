@@ -86,7 +86,10 @@ impl<'a> Cursor<'a> {
     }
 
     fn plan(&mut self) -> Result<Plan, Error> {
-        let mode = self.number(1, 10)?;
+        let mode = self.number(1, 13)?;
+        if mode == 11 || mode == 12 {
+            return Err(problem(0, "mode"));
+        }
         let width = self.number(1, 64)?;
         let height = self.number(1, 64)?;
         let radius = self.number(0, 8)?;

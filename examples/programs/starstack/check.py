@@ -202,6 +202,11 @@ def cases(through):
         for sky in retry_cases():
             yield sky.encode(10), oracle(sky, 10)
         yield replace(sensor(), fault=1).encode(10), "error 11 scenario"
+    if through >= 13:
+        for mode in (11,12):
+            yield s.encode(mode), "error 0 mode"
+        yield replace(s, pause=3).encode(13), "error 12 range"
+        yield replace(s, fault=7).encode(13), "error 11 scenario"
 
 
 def retry_cases():
@@ -408,6 +413,27 @@ def measure(engine, rust):
     print(f"timing complete {len(results)}/{2*len(skies)} matched kernel runs")
 
 
+def parallel_cases():
+    ties = list(shifts())[2]
+    cross = list(band_cases())[1]
+    retry = next(retry_cases())
+    uniform = Sky(3,3,[[9]*9]*2, radius=1)
+    sample = replace(drift(), window=2, pause=2, slots=2, reverse=1, fault=7)
+    assert (HERE/"fixtures/parallel.txt").read_text().strip() == sample.encode(13)
+    yield sample, oracle(sample, 13)
+    for slots in range(1,5):
+        for reverse in (0,1):
+            for scene in [ties, uniform, cross, replace(drift(), window=2, pause=2)]:
+                s = replace(scene, slots=slots, reverse=reverse)
+                yield s, oracle(s, 13)
+        # Idle candidates, empty bands and a window longer than the sequence.
+        idle = Sky(1,1,[[7],[7],[0]], window=5, slots=slots, reverse=1)
+        yield idle, oracle(idle, 13)
+        for fault in range(1,12):
+            s = replace(retry, slots=slots, reverse=fault%2, fault=fault, pause=2)
+            yield s, oracle(s, 13)
+
+
 def check(engine, through, only_time=False):
     WORK.mkdir(parents=True, exist_ok=True)
     pairs = list(cases(through))
@@ -418,20 +444,30 @@ def check(engine, through, only_time=False):
         measure(engine, rust)
         return
     compare("Rust", run([rust], data), pairs)
-    cmd = [V, "run", HERE/"main.vva", *FLAGS, "--engine", engine, *GRANTS]
+    program = HERE/"main.vva"
+    if through >= 13:
+        program = WORK/"stack.vvair"
+        run([V, "ir", HERE/"main.vva", *FLAGS, "-o", program])
+    cmd = [V, "run", program, *FLAGS, "--engine", engine, *GRANTS]
     compare(engine, run(cmd, data), pairs)
     if through >= 11:
         measure(engine, rust)
     if through >= 12:
         import refusals
         refusals.check(engine, V, FLAGS, WORK)
+    if through >= 13:
+        import parallel
+        parallel.compare_runs(engine, program, list(parallel_cases()), V, FLAGS,
+                              GRANTS, rust, run, compare)
     print(f"{engine} through {through} complete {len(pairs)}/{len(pairs)} requests vs Python and Rust")
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("run without -O so all comparisons are enabled")
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True)
+    parser.add_argument("--through", type=int, choices=range(1,14), required=True)
     parser.add_argument("--mutant", action="store_true")
     parser.add_argument("--timing", action="store_true")
     args = parser.parse_args()

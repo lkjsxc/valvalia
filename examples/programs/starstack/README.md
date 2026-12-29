@@ -1,14 +1,20 @@
 # Star Stack
 
+Star Stack removes a sensor background, aligns short exposures against a
+fixed reference and combines each moving window. It prints integer tables
+and traces one pixel to the original sensor readings.
+
 Read one observation per line from stdin. Each reply ends with a line containing
-a single dot. Run from the repository root with a valvalia compiler and its
-adjacent library. The comparison uses Python 3 and rustc.
+a single dot. Run from the repository root with `VALVALIA_COMPILER` set to
+the absolute path of a valvalia compiler with its adjacent library. The
+checks use Python 3 and rustc. The native thread sampler uses Linux procfs.
 
 ```sh
 V="$VALVALIA_COMPILER"
+mkdir -p target
 "$V" run examples/programs/starstack/main.vva --no-store --library-dir "${V%/*}/library" --engine native --grant input --grant out < examples/programs/starstack/fixtures/row.txt
-python3 -B examples/programs/starstack/check.py interpreter --through 12
-python3 -B examples/programs/starstack/check.py native --through 12
+python3 -B examples/programs/starstack/check.py interpreter --through 13
+python3 -B examples/programs/starstack/check.py native --through 13
 rustc -O --edition=2021 examples/programs/starstack/reference.rs -o target/star-reference
 target/star-reference < examples/programs/starstack/fixtures/row.txt
 ```
@@ -21,7 +27,8 @@ Mode 1 echoes the grids. Errors name the zero-based word or the whole line.
 
 Dimensions, window and exposure count are 1–64. Radius is 0–8 with a nonempty
 interior. Tolerance is 0–255. The query (x,y) must be in bounds. Slots are
-1–4, reverse is 0 or 1, fault defaults to 0, and pause is 0 through the frame count.
+1–4, reverse is 0 or 1, and pause is 0 through the frame count. Write 0 for
+fault in normal use. Only modes 10 and 13 allow faults or act on pause.
 The line limit is 1,200,000 bytes before LF. A request holds at most 67 × 4096
 input samples. Search is limited to two million comparisons across all shifts,
 interior pixels and nonreference frames. One score is at most 4096 × 255,
@@ -39,6 +46,12 @@ limits enabled.
 | 5 | Shifts and `pixel frame x y mean present kept [rejected IDs]` by sorting |
 | 6 | Same table from histograms, with an internal comparison to sorting |
 | 7 | Rolling table with a detailed query after the requested pixel |
+| 8 | Group scores, shifts, rolling table and query |
+| 9 | Shifts, sources, rolling table and query from serial bands |
+| 10 | Mode 9 with a pause and optional retry |
+| 13 | Mode 10 with scoped workers |
+
+Stages 11 and 12 have their own checks. The parser rejects those mode numbers.
 
 Try [the drifting star](fixtures/star.txt) in place of the row fixture.
 For each arrival, `audit arrival frame sensor_x sensor_y raw dark signal decision`
@@ -115,7 +128,7 @@ compares them with a fresh rebuild. This implements no durable storage.
 
 Every proposal identifies the run (input line index), frame, phase, slot
 and half-open rows. The owner validates the full proposal set before
-changing its state. For nonzero fault numbers in mode 10 the driver
+changing its state. For nonzero faults in modes 10 and 13 the driver
 alters one reply, expects a refusal and repeats the round. The extra line
 `retry frame phase slot reason` precedes the successful frame. Search
 and stack retries reuse their last accepted state. A failed eviction
@@ -139,14 +152,81 @@ worker arithmetic. Python and Rust compute the numerical answer
 independently and expect the indicated retry message. They run no
 valvalia worker protocol.
 
+## Scoped rounds
+
+Try the [two-slot failed eviction](fixtures/parallel.txt) at each grant.
+The reply includes `retry 2 stack 1 departure` before the successful third
+frame. The raw images have a nonuniform sensor background. Slot replies
+arrive reversed for validation. The owner pauses after two frames.
+
+```sh
+for width in 1 2 4; do
+    "$V" run examples/programs/starstack/main.vva --no-store --library-dir "${V%/*}/library" --engine native --grant input --grant out --grant threads="$width" < examples/programs/starstack/fixtures/parallel.txt
+done
+target/star-reference < examples/programs/starstack/fixtures/parallel.txt
+```
+
+The entry takes `input`, `out` and optional `threads` (default 1).
+The grant limits concurrency. The request's slot count determines how
+work and persistent state are partitioned, even when all calls run in
+order. The owner handles every read and write.
+
+For two slots [dispatch](dispatch.vva) calls `std::task::update` on the
+search state for each row batch and on the stack after choosing a winner.
+Both jobs read the same snapshot. After the join the owner receives two
+owned replies in argument order. Reverse delivery, when requested, happens
+here. For one, three or four slots `std::slice::par_for_each` fills one
+private reply cell per slot. Slot records survive calls and can run on
+different threads. All paths check identities, consecutive row numbers,
+per-row score changes and exact band coverage before accepting a round.
+
+A worker that evicts from its live queue while preparing a reply can leave
+it a frame ahead if a sibling fails. Retrying might evict the next layer
+too. Here the owner checks the proposed removal against its old queue and
+the proposed addition against the current image. Only a fully accepted
+set changes any queue. The same rule prevents counting a score row twice.
+
+The library at `68b1964e6` has no phase, pool or stream calls. The following
+comparison describes how those protocols would fit this program.
+
+* A phase could collect row batches and a final local minimum per search
+  producer, or outgoing and incoming layers per band. It would preserve
+  send order within each producer and group producers in input order.
+  The owner would still check run, frame, winner and row coverage.
+* A pool could retain candidate identities, partial sums, row cursors,
+  histograms and queues between rounds. Rejecting a stale reply cannot
+  undo a worker's edits. Keep pending changes separate until acceptance
+  and shut down each pool exactly once.
+* A stream's `None` ends that producer. An idle group, an empty band and a
+  pixel with no coverage all require explicit data inside a reply.
+
+The stage 13 check follows both scoped updates and both slice calls to
+paired calls in freshly emitted valvalia IR. It compares every reply with
+mode 10, Python and scoped Rust at thread grants 1, 2 and 4. For each grant
+it also samples `/proc/PID/task` for the native child on 96 identical
+requests each with two and four slots, checking all repeated output.
+A sample includes the main thread and can span starts and exits. These
+counts describe Linux tasks and cannot establish simultaneous work.
+
+On the [timing host](timings.md) with compiler `68b1964e6`, all 81 requests
+per grant matched on each engine. The following peaks include the main
+thread. A separate preliminary run at grant 2 with two slots reached 3.
+
+| Grant | Peak Linux tasks, 2 slots | Peak Linux tasks, 4 slots |
+| ---: | ---: | ---: |
+| 1 | 1 | 1 |
+| 2 | 2 | 2 |
+| 4 | 3 | 4 |
+
 ## Kernel measurements
 
 [Timings and counters](timings.md) compare sorting every window with updating
 the histograms. This separate entry takes three grants, adding `clock` to
 the two streams. Both combiners consume the same prealigned inputs. Never
 use the timing entry to estimate the whole pipeline's memory. It materializes
-all layers and all answers for comparison. The ordinary stack retains only
-the active layers and the next set of proposals.
+all layers and all answers for comparison. The ordinary stack keeps only the active
+aligned layers and pending proposals alongside the reference, dark grid,
+unread frames, input line and buffered output.
 
 ```sh
 python3 -B examples/programs/starstack/check.py interpreter --through 11 --timing

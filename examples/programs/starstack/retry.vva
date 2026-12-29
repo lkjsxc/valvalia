@@ -25,9 +25,13 @@ pub fn search_fault(p: Plan, frame: usize, begin: usize) -> usize {
 // the same cursor, never the partial scores it just refused.
 pub fn change_scores(fault: usize, replies: &mut Vec<Scores>) {
     let last = replies.len() - 1;
+    if fault == 1 {
+        // Repeat the last row of the previous batch inside a valid envelope.
+        replies[last].work.rows[0].y -= 1;
+        return;
+    }
     let stamp = &mut replies[last].ticket;
     match fault {
-        1 => stamp.begin -= 1,
         8 => stamp.frame -= 1,
         10 => stamp.phase = Phase::Stack,
         11 => stamp.run ^= 1,
