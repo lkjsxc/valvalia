@@ -85,3 +85,58 @@ def single(name, chunks):
         return name, script, b"".join(map(encode, rows))+b"done\n"
     except Bad as exc:
         return name, script, exc.data
+
+
+IDLE = "-"
+
+
+def script(steps, mode="sort"):
+    out = f"{mode} {len(steps)} {len(steps[0])}\n".encode()
+    for actions in steps:
+        out += b" ".join(b"-" if a == IDLE else token(a) for a in actions) + b"\n"
+    return out
+
+
+def replay(steps):
+    jobs = len(steps[0])
+    streams = [b""] * jobs
+    ended = [False] * jobs
+    seen = set()
+    output = bytearray()
+    for i, actions in enumerate(steps):
+        closed = []
+        low = 1 << 32
+        try:
+            for j, a in enumerate(actions):
+                if a != IDLE:
+                    if ended[j]:
+                        raise Bad(j, len(streams[j]), "ended")
+                    if a is None:
+                        ended[j] = True
+                    else:
+                        streams[j] += a
+                mark, rows = parse(j, streams[j], ended[j])
+                if not ended[j]:
+                    low = min(low, mark)
+                closed.extend(row for row in rows if row[1:3] not in seen)
+        except Bad as exc:
+            return output + exc.data
+        eligible = sorted(r for r in closed if r[0] < low)
+        for row in eligible:
+            assert row[1:3] not in seen
+            seen.add(row[1:3])
+            output += encode(row)
+        output += f"step {i} {len(eligible)}\n".encode()
+    return output + (b"done\n" if all(ended) else b"script end\n")
+
+
+def schedules():
+    from itertools import combinations
+    a = [b"3 I a\n@ ", b"4\n", None]
+    b = [b"3 E b\n", b"  trace\n@ 4\n", None]
+    for left in combinations(range(6), 3):
+        x, y = iter(a), iter(b)
+        yield [(next(x), IDLE) if i in left else (IDLE, next(y)) for i in range(6)]
+    yield list(zip(a, b))
+    yield [(b"8 I x\n@ 9\n", IDLE, b"7 I y\n@ 9\n"),
+           (None, b"2 E late\n@ 8\n", None), (IDLE, None, IDLE)]

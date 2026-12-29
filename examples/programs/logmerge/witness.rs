@@ -84,6 +84,10 @@ fn main() {
         }
         let parts: Vec<_> = line.split_whitespace().collect();
         let n: usize = parts[1].parse().unwrap();
+        if parts[0] == "sort" {
+            timeline(&mut input, &parts, n);
+            continue;
+        }
         let mut lines = Vec::new();
         for _ in 0..n {
             let mut bytes = vec![];
@@ -220,4 +224,106 @@ fn single(lines: Vec<Vec<u8>>) {
         emit(row)
     }
     println!("done");
+}
+
+fn timeline(input: &mut impl BufRead, parts: &[&str], n: usize) {
+    let jobs = parts[2].parse::<usize>().unwrap();
+    let mut states: Vec<_> = (0..jobs).map(|_| Parser::default()).collect();
+    let mut waiting = vec![];
+    let mut failed = false;
+    for i in 0..n {
+        let mut line = vec![];
+        if input.read_until(10, &mut line).unwrap() == 0 {
+            println!("script short");
+            return;
+        }
+        if failed {
+            continue;
+        }
+        let fields: Vec<_> = line[..line.len() - 1].split(|b| *b == 32).collect();
+        if fields.len() != jobs {
+            println!("script arity");
+            failed = true;
+            continue;
+        }
+        let mut actions = vec![];
+        for part in fields {
+            match part {
+                b"-" => actions.push(None),
+                b"!" => actions.push(Some(None)),
+                [b'+', text @ ..] => {
+                    if let Some(data) = decode(text) {
+                        actions.push(Some(Some(data)))
+                    } else {
+                        println!("script hex");
+                        failed = true;
+                        break;
+                    }
+                }
+                _ => {
+                    println!("script command");
+                    failed = true;
+                    break;
+                }
+            }
+        }
+        if failed {
+            continue;
+        }
+        let replies = std::thread::scope(|scope| {
+            let threads: Vec<_> = states
+                .iter_mut()
+                .zip(actions)
+                .enumerate()
+                .map(|(job, (parser, action))| {
+                    scope.spawn(move || {
+                        let mut rows = vec![];
+                        if let Some(chunk) = action {
+                            parser.feed(job, chunk, &mut rows)?;
+                        }
+                        Ok::<_, &'static str>(rows)
+                    })
+                })
+                .collect();
+            threads
+                .into_iter()
+                .map(|h| h.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        for (j, result) in replies.into_iter().enumerate() {
+            match result {
+                Ok(rows) => waiting.extend(rows),
+                Err(e) => {
+                    println!("error {j} {} {e}", states[j].offset);
+                    failed = true;
+                    break;
+                }
+            }
+        }
+        if failed {
+            continue;
+        }
+        let low = states
+            .iter()
+            .filter(|p| !p.ended)
+            .map(|p| u64::from(p.mark))
+            .min()
+            .unwrap_or(u64::MAX);
+        waiting.sort_by_key(|r| (r.tick, r.job, r.id));
+        let count = waiting
+            .iter()
+            .take_while(|r| u64::from(r.tick) < low)
+            .count();
+        for row in waiting.drain(..count) {
+            emit(&row)
+        }
+        println!("step {i} {count}");
+    }
+    if !failed {
+        if states.iter().all(|s| s.ended) {
+            println!("done")
+        } else {
+            println!("script end")
+        }
+    }
 }

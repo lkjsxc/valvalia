@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import subprocess as sp
 import sys
-from oracle import single
+from oracle import single, schedules, script, replay
 
 HERE = Path(__file__).resolve().parent
 TARGET = HERE.parents[2] / "target" / "logmerge"
@@ -33,6 +33,35 @@ def cases(stage):
         for bad in (b"@ 6\n", b"6 E late\n", b" x\n", b"@ -1\n"):
             yield single("after mark", [b"9 I hi\n@ 7\n", bad])
 
+    if stage >= 5:
+        for i, steps in enumerate(schedules()):
+            yield f"schedule {i}", script(steps), replay(steps)
+        yield "pipe", (fixtures / "pipe.in").read_bytes(), (fixtures / "pipe.out").read_bytes()
+
+
+def pipe_test(binary):
+    import select
+    fixture = HERE / "fixtures"
+    header, first, rest = (fixture / "pipe.in").read_bytes().splitlines(keepends=True)
+    answer = (fixture / "pipe.out").read_bytes()
+    prefix = b"".join(answer.splitlines(keepends=True)[:2])
+    proc = sp.Popen([binary], stdin=sp.PIPE, stdout=sp.PIPE, bufsize=0)
+    try:
+        proc.stdin.write(header+first)
+        got = b""
+        while len(got) < len(prefix):
+            assert select.select([proc.stdout], [], [], 3)[0], "step withheld"
+            chunk = proc.stdout.read(len(prefix)-len(got))
+            assert chunk, "early exit"
+            got += chunk
+        assert got == prefix, got
+        assert got + proc.communicate(rest, timeout=4)[0] == answer
+        assert proc.returncode == 0
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+
 
 def run(command, data=b"", limit=40):
     p = sp.run(command, input=data, stdout=sp.PIPE, timeout=limit)
@@ -56,7 +85,7 @@ def compare(command, tests):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 5), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 6), required=True)
     args = parser.parse_args()
     TARGET.mkdir(exist_ok=True, parents=True)
     tests = list(cases(args.through))
@@ -65,6 +94,10 @@ def main():
     compare([rust], tests)
     command = [V, "run", HERE / "main.vva", *FLAGS, "--engine", args.engine, *GRANTS]
     compare(command, tests)
+    if args.through >= 5 and args.engine == "native":
+        binary = TARGET / "native"
+        run([V, "build", HERE / "main.vva", *FLAGS, *GRANTS, "-o", binary])
+        pipe_test(binary)
     print(f"through {args.through} {args.engine} + Rust {len(tests)}/{len(tests)} complete")
 
 

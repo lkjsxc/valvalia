@@ -1,0 +1,44 @@
+// The envelope lets a caller run multiple independent sessions on one pipe.
+use crate::record::number;
+use crate::wire;
+
+pub struct Config {
+    pub steps: usize,
+    pub jobs: usize,
+}
+
+pub fn config(line: &[u8]) -> Option<Config> {
+    if !line.ends_with(b"\n") { return None; }
+    let mut parts = line[..line.len() - 1].split(|c| *c == b' ');
+    if parts.next()? != b"sort" { return None; }
+    let steps = number(parts.next()?, 16384)?;
+    let jobs = number(parts.next()?, 4)?;
+    if jobs == 0 || parts.next().is_some() { return None; }
+    Some(Config { steps, jobs })
+}
+
+pub enum Action {
+    Idle,
+    End,
+    Feed(Vec<u8>),
+}
+
+pub fn step(line: &[u8], jobs: usize) -> Result<Vec<Action>, &'static str> {
+    if !line.ends_with(b"\n") { return Err("command"); }
+    let mut actions = Vec::new();
+    for part in line[..line.len() - 1].split(|c| *c == b' ') {
+        if actions.len() == jobs { return Err("arity"); }
+        if part == b"-" {
+            actions.push(Action::Idle);
+        } else if part == b"!" {
+            actions.push(Action::End);
+        } else if part.starts_with(b"+") {
+            let bytes = wire::unhex(&part[1..]).ok_or("hex")?;
+            actions.push(Action::Feed(bytes));
+        } else {
+            return Err("command");
+        }
+    }
+    if actions.len() != jobs { return Err("arity"); }
+    Ok(actions)
+}

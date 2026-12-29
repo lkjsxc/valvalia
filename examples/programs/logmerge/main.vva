@@ -1,3 +1,5 @@
+mod script;
+mod timeline;
 mod single;
 mod parser;
 mod record;
@@ -34,6 +36,10 @@ fn raw(n: usize, input: &mut Stdin, out: &mut Stdout) {
 
 pub fn main(mut input: Stdin, mut out: Stdout) {
     while let Some(line) = wire::read(&mut input) {
+        if let Some(config) = script::config(&line) {
+            timeline::play(config, &mut input, &mut out);
+            continue;
+        }
         let chunks = line.starts_with(b"log ");
         if (!chunks && !line.starts_with(b"raw ")) || line.len() < 6 || line[line.len()-1] != b'\n' {
             out.write(b"script header\n");

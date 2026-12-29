@@ -1,0 +1,69 @@
+use crate::parser::{Fault, Parser};
+use crate::record::{MAX_TIME, Row};
+use crate::script::{self, Action, Config};
+use crate::wire;
+
+fn apply(parser: &mut Parser, action: Action, rows: &mut Vec<Row>) -> Result<(), Fault> {
+    match action {
+        Action::Idle => Ok(()),
+        Action::End => parser.end(rows),
+        Action::Feed(bytes) => parser.feed(&bytes, rows),
+    }
+}
+
+fn cutoff(parsers: &[Parser]) -> usize {
+    let mut low = MAX_TIME + 1;
+    for p in parsers {
+        if !p.ended && p.mark < low { low = p.mark; }
+    }
+    low
+}
+
+fn publish(rows: &mut Vec<Row>, low: usize, out: &mut Stdout) -> usize {
+    rows.sort_by_key(|r| (r.tick, r.job, r.id));
+    let mut count = 0usize;
+    while !rows.is_empty() && rows[0].tick < low {
+        let row = rows.remove(0);
+        wire::emit(&row, out);
+        count += 1;
+    }
+    count
+}
+
+pub fn play(config: Config, input: &mut Stdin, out: &mut Stdout) {
+    let mut parsers = Vec::new();
+    let mut waiting = Vec::new();
+    for job in 0..config.jobs {
+        parsers.push(Parser::new(job));
+    }
+    let mut failed = false;
+    for i in 0..config.steps {
+        let Some(line) = wire::read(input) else {
+            out.write(b"script short\n");
+            return;
+        };
+        if failed { continue; }
+        let mut actions = match script::step(&line, config.jobs) {
+            Ok(a) => a,
+            Err(why) => {
+                out.write(format!("script {why}\n").as_bytes());
+                failed = true;
+                continue;
+            }
+        };
+        for job in 0..config.jobs {
+            let action = actions.remove(0);
+            if let Err(e) = apply(&mut parsers[job], action, &mut waiting) {
+                wire::fault(job, e.offset, e.reason, out);
+                failed = true;
+                break;
+            }
+        }
+        if failed { continue; }
+        let count = publish(&mut waiting, cutoff(&parsers), out);
+        out.write(format!("step {i} {count}\n").as_bytes());
+    }
+    if failed { return; }
+    if cutoff(&parsers) <= MAX_TIME { out.write(b"script end\n"); return; }
+    out.write(b"done\n");
+}
