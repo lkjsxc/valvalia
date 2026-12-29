@@ -1,0 +1,102 @@
+valvalia-ir 1
+# expect: reject E_BORROW 15
+# One arm names the record exactly and lends its reference, the other bounds it.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "u64" int 64 unsigned
+type "isize" int 64 signed
+type "u16" int 16 unsigned
+type "u32" int 32 unsigned
+type "i8" int 8 signed
+type "i16" int 16 signed
+type "char" char
+type "u128" int 128 unsigned
+type "i128" int 128 signed
+type "f32" f32
+type "&mut usize" ref mut 4
+type "R" struct move "b" 17
+type "&mut R" ref mut 18
+fn "same" 1 19
+return-leaf 0 bound 0
+local "r" 19 let
+@2:1 return 0
+endfn
+fn "go" 1 4
+local "c" 1 let
+local "x" 4 mut
+local "y" 4 mut
+local "z" 4 mut
+local "bx" 17 let
+local "r" 18 mut
+local "by" 17 let
+local "s" 18 mut
+local "p" 17 mut
+local "j" 19 mut
+local "w" 17 let
+local "rs" 18 let
+local "h" 19 let
+local "k" 19 let
+local "np" 17 let
+local "h2" 19 let
+local "j2" 19 let
+local "q" 17 let
+local "one" 4 let
+local "old" 4 let
+local "sum" 4 let
+local "seen" 4 let
+local "n" 4 let
+local "total" 4 let
+@4:1 int 1 1
+@5:1 int 2 5
+@6:1 int 3 7
+@7:1 borrow 4 mut 1
+@7:1 struct 5 4
+@8:1 borrow 6 mut 2
+@8:1 struct 7 6
+@9:1 borrow 8 mut 3
+@10:1 if 0
+@11:1 borrow 9 mut 5
+@12:1 borrow 10 mut 9 deref field 0 deref
+@12:1 struct 11 10
+@12:1 drop 7
+@12:1 assign 11 7
+@13:1 borrow 12 mut 7
+@13:1 call 13 0 12
+@13:1 borrow 14 mut 13 deref field 0 deref
+@13:1 drop 13
+@13:1 assign 14 8
+@10:1 else
+@14:1 borrow 15 mut 5
+@14:1 call 16 0 15
+@14:1 assign 16 9
+@10:1 end
+@15:1 borrow 17 mut 9 deref field 0 deref
+@16:1 int 18 1
+@16:1 read 19 copy 8 deref
+@16:1 binary 20 "+" 19 18
+@16:1 assign 20 8 deref
+@17:1 read 21 copy 17 deref
+@18:1 drop 17
+@18:1 read 22 copy 9 deref field 0 deref
+@18:1 binary 23 "+" 22 21
+@18:1 drop 9
+@18:1 drop 8
+@18:1 drop 7
+@18:1 drop 5
+@18:1 drop 3
+@18:1 drop 2
+@18:1 drop 1
+@18:1 return 23
+endfn
+fn "main" 0 4
+local "c" 1 let
+local "v" 4 let
+@20:1 int 0 1
+@20:1 call 1 1 0
+@20:1 return 1
+endfn

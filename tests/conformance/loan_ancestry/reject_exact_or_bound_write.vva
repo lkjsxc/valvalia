@@ -1,0 +1,26 @@
+// expect: reject E_BORROW 22
+// witness: {"rustAccept":false,"rustCode":"E0506"}
+// So does a plain write.
+struct Rec<'a> { b: &'a mut usize, n: usize }
+fn same<'a, 'b>(rec: &'a mut Rec<'b>) -> &'a mut Rec<'b> {
+    let mut held = Some(rec);
+    held.take().unwrap()
+}
+fn go(exact: bool) -> usize {
+    let (mut x, mut y, mut z) = (1usize, 5usize, 7usize);
+    let mut rec = Rec { b: &mut x, n: 0 };
+    let mut kept = Rec { b: &mut y, n: 0 };
+    let mut view = &mut z;
+    let holder;
+    if exact {
+        holder = &mut rec;
+        kept = Rec { b: &mut *holder.b, n: 0 };
+        view = &mut *same(&mut kept).b;
+    } else {
+        holder = same(&mut rec);
+    }
+    *holder.b = 9;
+    *view += 1;
+    *holder.b
+}
+pub fn probe() -> usize { go(true) * 10 + go(false) }
