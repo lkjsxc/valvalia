@@ -1495,6 +1495,10 @@ impl Compiler<'_> {
         let previous = self.with_static_fields(source_index, source, locals, result, previous);
         let (previous, infer) = self.with_member_views(source_index, source, locals, result, previous, infer);
         let (contract, wider) = self.store_contract(source_index, source, locals, result, previous, substitutions);
+        let infer = match infer {
+            Some(proof) => Some(proof),
+            None => self.returned_storage(&locals[..source.params.len()], result, &contract),
+        };
         if wider.is_empty() { return Ok((contract, infer)); }
         let mut inferred = infer.unwrap_or(Inferred { fallback: Vec::new(), named: Vec::new(), regions: Vec::new(), declared: true });
         inferred.fallback.extend_from_slice(&wider);

@@ -1,0 +1,16 @@
+// expect: reject E_BORROW 13
+// witness: {"rustCode":"E0502"}
+use std::collections::BTreeMap;
+
+fn record<'a, 'b>(map: &mut BTreeMap<(&'a str, &'b str), usize>, a: &'a str, b: &'b str) {
+    *map.entry((a, b)).or_insert(0) += 1;
+}
+
+pub fn probe() -> usize {
+    let mut key = String::from("b");
+    let mut map = BTreeMap::new();
+    record(&mut map, "a", key.as_str());
+    key.push('c');
+    map.len()
+}
+// diagnostic: 13:5: E_BORROW key conflicts with shared borrow held by map.nodes[..].entry::Some.0.key.1 (created at 11:19 or 12:27)

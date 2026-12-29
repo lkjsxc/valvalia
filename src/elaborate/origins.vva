@@ -1215,6 +1215,54 @@ impl Compiler<'_> {
         true
     }
 
+    /// A result may carry both an exclusive view and shared views that can
+    /// be stored through it. The store keeps each such input lent even if
+    /// the caller discards the shared part of the result. Preserve every
+    /// named alternative and let the body prove whether it returns the
+    /// whole storage. A bound alone would merge like-typed fields on a write.
+    pub(super) fn returned_storage(&self, locals: &[ir::Local], result: usize,
+        contract: &Option<ir::ReturnSource>) -> Option<super::Inferred> {
+        let Some(ir::ReturnSource::Leaves(leaves)) = contract else { return None; };
+        if !leaves.iter().any(|leaf| leaf.store.is_some()) || !self.has_view(result) { return None; }
+        let mut holders: BTreeSet<ir::InputLeaf> = BTreeSet::new();
+        let mut shared: BTreeSet<ir::InputLeaf> = BTreeSet::new();
+        let mut stored: BTreeSet<ir::InputLeaf> = BTreeSet::new();
+        let mut named = Vec::new();
+        for leaf in leaves {
+            let ir::LeafOrigin::Inputs { inputs, .. } = &leaf.origin else { return None; };
+            if leaf.store.is_some() {
+                for input in inputs { stored.insert(input.clone()); }
+                continue;
+            }
+            if leaf.separated { return None; }
+            let output = self.leaf_type(result, &leaf.projections)?;
+            if matches!(self.types[output].kind, ir::TypeKind::Ref { mutable: true, .. }) {
+                for input in inputs {
+                    if self.leaf_type(locals[input.index].ty, &input.projections)? != output { return None; }
+                    holders.insert(input.clone());
+                }
+            } else {
+                for input in inputs { shared.insert(input.clone()); }
+            }
+            named.push(leaf.clone());
+        }
+        if holders.is_empty() || shared.is_empty() { return None; }
+        let mut carries = false;
+        for (index, local) in locals.iter().enumerate() {
+            for (projections, mutable) in crate::check::reference_paths(&self.types, local.ty) {
+                let input = ir::InputLeaf { index, projections };
+                if mutable {
+                    if !holders.contains(&input) { return None; }
+                } else {
+                    if !shared.contains(&input) || !stored.contains(&input) { return None; }
+                    carries = true;
+                }
+            }
+        }
+        if !carries { return None; }
+        Some(super::Inferred { fallback: Vec::new(), named, regions: Vec::new(), declared: false })
+    }
+
     /// Whether an input has a type parameter of the function itself as its type, which
     /// neither the result nor another input mentions, and whose bounds name no lifetime.
     fn unrelated(&self, source: &a::Function, index: usize) -> bool {

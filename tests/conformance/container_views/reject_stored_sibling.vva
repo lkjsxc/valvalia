@@ -1,0 +1,17 @@
+// expect: reject E_BORROW 14
+// witness: {"rustCode":"E0502"}
+// Even without a push, the signature lets the function store either component.
+struct Pending<'a, T> { target: &'a mut Vec<T>, value: T }
+
+fn prepare<'a, T>(target: &'a mut Vec<T>, value: T) -> Pending<'a, T> {
+    Pending { target, value }
+}
+
+pub fn probe() -> usize {
+    let mut key = String::from("a");
+    let mut rows = Vec::new();
+    let p = prepare(&mut rows, (key.as_str(), "b"));
+    key.push('c');
+    p.target.len()
+}
+// diagnostic: 14:5: E_BORROW key conflicts with shared borrow held by rows[..].0 (created at 13:33)

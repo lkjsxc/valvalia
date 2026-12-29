@@ -1,0 +1,22 @@
+// expect: reject E_BORROW 14
+// witness: {"rustAccept":false}
+struct Pending<'a, T> { target: &'a mut Vec<T>, value: T }
+
+fn prepare<'a, T>(target: &'a mut Vec<T>, value: T) -> Pending<'a, T> {
+    Pending { target, value }
+}
+
+fn commit<T>(pending: Pending<'_, T>) {
+    pending.target.push(pending.value);
+}
+
+fn add<'a, 'b>(rows: &mut Vec<(&'a str, &'b str)>, a: &'a str, b: &'b str) {
+    commit(prepare(rows, (b, a)));
+}
+
+pub fn probe() -> usize {
+    let mut rows = Vec::new();
+    add(&mut rows, "a", "bbb");
+    rows[0].0.len() * 10 + rows[0].1.len()
+}
+// diagnostic: 14:12: E_BORROW write changes external view provenance without a declared mutation contract

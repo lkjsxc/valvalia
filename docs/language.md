@@ -1421,6 +1421,14 @@ the owner's name can neither read nor replace the view
 [map entries](../tests/conformance/container_views/map_before_text.vva) and
 [recursive storage](../tests/conformance/container_views/recursive_expr.vva).
 
+A helper may return [a mutable container and a value to insert](../tests/conformance/container_views/returned_storage.vva)
+together. When the body returns the whole container, the caller can track
+each field of the value separately. This lets a [map entry](../tests/conformance/container_views/entry_keys.vva)
+store two references of the same type with independent lifetimes.
+[Swapping them](../tests/conformance/container_views/reject_returned_storage_swap.vva)
+still requires each reference to live long enough for its new position.
+The signature can keep a source [borrowed even before insertion](../tests/conformance/container_views/reject_stored_sibling.vva).
+
 A destructor may store a view in the value it ends
 ([case](../tests/conformance/container_views/drop_inside.vva)), but not behind a
 reference in that value: the code that drops it would not learn of the new borrow
