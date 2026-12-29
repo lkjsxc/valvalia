@@ -1,0 +1,71 @@
+mod capture;
+mod preset;
+
+const INPUT_BYTES: usize = 524288;
+const LINE_BYTES: usize = 8192;
+const ROWS: usize = 2048;
+const OUTPUT_BYTES: usize = 16777216;
+
+fn dispatch(line: &str, c: &capture::Capture) -> String {
+    let command = line.split_ascii_whitespace().next().unwrap();
+    match command {
+        "runs" => capture::describe(c),
+        _ => String::from("error 0 1 command\n"),
+    }
+}
+
+fn analyze(line: &str) -> String {
+    if line.len() > LINE_BYTES {
+        return String::from("error 0 0 line\n");
+    }
+    match capture::read(line) {
+        Ok(c) => dispatch(line, &c),
+        Err(e) => format!("error {} {} {}\n", e.section, e.field, e.kind),
+    }
+}
+
+fn load(input: &mut Stdin) -> Result<String, &'static str> {
+    let mut bytes = Vec::new();
+    let mut block = [0u8; 4096];
+    loop {
+        let Ok(count) = input.read(&mut block) else {
+            return Err("error input\n");
+        };
+        if count == 0 { break; }
+        if count > INPUT_BYTES - bytes.len() {
+            return Err("error size\n");
+        }
+        bytes.extend_from_slice(&block[..count]);
+    }
+    match String::from_utf8(bytes) {
+        Ok(text) => Ok(text),
+        Err(_) => Err("error encoding\n"),
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let text = match load(&mut input) {
+        Ok(text) => text,
+        Err(message) => {
+            out.write(message.as_bytes());
+            return;
+        }
+    };
+    let mut used = 0usize;
+    for (i, line) in text.lines().enumerate() {
+        if i >= ROWS {
+            out.write(b"error rows\n");
+            return;
+        }
+        let result = analyze(line);
+        let header = format!("@{}\n", i + 1);
+        let size = result.len() + header.len();
+        if size > OUTPUT_BYTES - used {
+            out.write(b"error output\n");
+            return;
+        }
+        used += size;
+        out.write(header.as_bytes());
+        out.write(result.as_bytes());
+    }
+}

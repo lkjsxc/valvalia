@@ -1,0 +1,105 @@
+// Standalone tick-by-tick comparison for invented captures.
+use std::fmt::Write;
+use std::io::Read;
+
+#[derive(Clone, Copy)]
+struct Run {
+    start: usize,
+    end: usize,
+    level: usize,
+}
+
+struct Capture {
+    lo: usize,
+    hi: usize,
+    delay: usize,
+    width: usize,
+    odd: bool,
+    wires: [Vec<Run>; 2],
+}
+
+fn num(s: &str, part: usize, field: usize) -> Result<usize, String> {
+    if s.bytes().all(|b| b.is_ascii_digit()) {
+        if let Ok(n @ 0..=99999) = s.parse::<usize>() {
+            return Ok(n);
+        }
+    }
+    Err(format!("error {part} {field} number\n"))
+}
+
+fn runs(s: &str, part: usize) -> Result<Vec<Run>, String> {
+    let words: Vec<_> = s.split_ascii_whitespace().collect();
+    let mut time = 0;
+    let mut v = Vec::new();
+    for (i, pair) in words.chunks(2).enumerate() {
+        let f = 2 * i + 1;
+        if i >= 128 {
+            return Err(format!("error {part} {f} runs\n"));
+        }
+        let n = num(pair[0], part, f)?;
+        if n == 0 || time + n > 32768 {
+            return Err(format!("error {part} {f} length\n"));
+        }
+        let Some(l) = pair.get(1) else {
+            return Err(format!("error {part} {} missing\n", f + 1));
+        };
+        let level = num(l, part, f + 1)?;
+        if level > 1023 {
+            return Err(format!("error {part} {} level\n", f + 1));
+        }
+        v.push(Run { start: time, end: time + n, level });
+        time += n;
+    }
+    Ok(v)
+}
+
+fn parse(line: &str) -> Result<(&str, Capture), String> {
+    if line.len() > 8192 { return Err("error 0 0 line\n".into()); }
+    let sections: Vec<_> = line.split('|').collect();
+    let [head, a, b] = sections[..] else { return Err("error 0 0 sections\n".into()); };
+    let h: Vec<_> = head.split_ascii_whitespace().collect();
+    if !(4..=5).contains(&h.len()) { return Err("error 0 0 header\n".into()); }
+    let lo = num(h[1], 0, 2)?;
+    let hi = num(h[2], 0, 3)?;
+    if lo >= hi || hi > 1023 { return Err("error 0 3 thresholds\n".into()); }
+    let delay = num(h[3], 0, 4)?;
+    if delay > 32768 { return Err("error 0 4 delay\n".into()); }
+    let preset = h.get(4).copied().unwrap_or("E4");
+    if !matches!(preset, "E4" | "O4" | "E8" | "O8") {
+        return Err("error 0 5 preset\n".into());
+    }
+    Ok((h[0], Capture {
+        lo, hi, delay, width: if preset.ends_with('4') { 4 } else { 8 },
+        odd: preset.starts_with('O'), wires: [runs(a, 1)?, runs(b, 2)?],
+    }))
+}
+
+fn describe(c: &Capture) -> String {
+    let [a,b] = c.wires.each_ref().map(|w| w.last().map_or(0, |r| r.end));
+    let mut out = format!("capture {} {} {} {} {} {a} {b}\n", c.lo, c.hi, c.delay, c.width, c.odd);
+    for (side, wire) in c.wires.iter().enumerate() {
+        for (i, r) in wire.iter().enumerate() {
+            writeln!(out, "run {} {} {} {} {}", side+1, i+1, r.start, r.end, r.level).unwrap();
+        }
+    }
+    out
+}
+
+fn analyze(cmd: &str, c: &Capture) -> String {
+    match cmd {
+        "runs" => describe(c),
+        _ => "error 0 1 command\n".into(),
+    }
+}
+
+fn main() {
+    let mut text = String::new();
+    std::io::stdin().read_to_string(&mut text).unwrap();
+    for (i, line) in text.lines().enumerate() {
+        let out = match parse(line) {
+            Ok((cmd, c)) => analyze(cmd, &c),
+            Err(e) => e,
+        };
+        print!("@{}\n{}", i+1, out);
+    }
+}
