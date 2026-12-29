@@ -1,6 +1,7 @@
 //! Standalone Rust comparison. Read the same ASCII script from stdin.
 use std::io::{self, Read};
 use std::fmt::Write;
+use std::collections::VecDeque;
 
 type Problem = (usize, &'static str);
 type Answer<T> = Result<T, Problem>;
@@ -45,7 +46,8 @@ fn hex(bytes: &[u8]) -> String {
 #[derive(Default)]
 struct Capture {
     w: usize, h: usize, fps: usize, window: usize,
-    frames: Vec<Vec<u8>>,
+    next: usize,
+    frames: VecDeque<(usize, Vec<u8>)>,
 }
 
 impl Capture {
@@ -65,10 +67,17 @@ impl Capture {
         if self.w == 0 { return Err((1, "closed")); }
         match cmd {
             "end" => { f.done()?; self.w = 0; }
+            "live" | "flat" => {
+                f.done()?;
+                let (a, b) = if cmd == "flat" {
+                    (&self.frames.make_contiguous()[..], &[][..])
+                } else { self.frames.as_slices() };
+                for (id, raw) in a.iter().chain(b) { println!("frame {id} {}", hex(raw)); }
+            }
             "get" => {
                 let id = f.num(0,4095)?;
                 f.done()?;
-                let raw = self.frames.get(id).ok_or((5,"missing"))?;
+                let (_, raw) = self.frames.iter().find(|(n,_)| *n == id).ok_or((5,"missing"))?;
                 println!("frame {id} {}", hex(raw));
             }
             _ => {
@@ -79,8 +88,10 @@ impl Capture {
                 }
                 let raw = (0..size).step_by(2)
                     .map(|i| u8::from_str_radix(&line[i..i+2], 16).unwrap()).collect();
-                if self.frames.len() == 4096 { return Err((1,"limit")); }
-                self.frames.push(raw);
+                if self.next == 4096 { return Err((1,"limit")); }
+                if self.frames.len() == self.window { self.frames.pop_front(); }
+                self.frames.push_back((self.next, raw));
+                self.next += 1;
             }
         }
         Ok(())

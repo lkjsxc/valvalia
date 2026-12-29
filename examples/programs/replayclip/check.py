@@ -2,6 +2,7 @@
 import argparse
 import difflib
 import os
+import re
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
@@ -36,7 +37,14 @@ def cases(stage):
 def check(engine, stage, work):
     batch = list(cases(stage))
     data = b"".join(script for _, script, _ in batch)
-    expected = b"".join(output for _, _, output in batch)
+    pieces = []
+    offset = 0
+    for _, script, output in batch:
+        def renumber(match):
+            return b"error %d " % (int(match[1]) + offset)
+        pieces.append(re.sub(rb"(?m)^error ([1-9][0-9]*) ", renumber, output))
+        offset += script.count(b"\n")
+    expected = b"".join(pieces)
     assert batch and len(data) <= 131072
     rust = work / "rust"
     run(["rustc", "--edition=2021", "-O", HERE / "witness.rs", "-o", rust])
@@ -51,7 +59,7 @@ def check(engine, stage, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 2), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 3), required=True)
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with TemporaryDirectory(dir=ROOT / "target") as directory:

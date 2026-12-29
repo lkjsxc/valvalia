@@ -6,8 +6,8 @@ with its library beside it. Rust and Python 3 are required for the comparison.
 ```sh
 P=examples/programs/replayclip
 "$VALVALIA_COMPILER" run "$P/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$P/fixtures/01-capture.in"
-python3 -B "$P/check.py" interpreter --through 1
-python3 -B "$P/check.py" native --through 1
+python3 -B "$P/check.py" interpreter --through 2
+python3 -B "$P/check.py" native --through 2
 rustc --edition=2021 -O "$P/witness.rs" -o target/replay-rust
 target/replay-rust < "$P/fixtures/01-capture.in"
 ```
@@ -19,3 +19,8 @@ as two hex digits per row-major gray8 pixel. `get ID` prints the numbered frame.
 Accepted IDs run from 0 to 4095. Errors report one-based line and column
 then a reason. The whole script is limited to 131072 bytes. Size and input
 failures use line zero. Only the owner reads stdin and writes stdout.
+
+Only the latest WINDOW frames are queryable. Both `live` and `flat` print
+that window oldest first. The former walks the deque across any wrap.
+The latter passes a contiguous snapshot of IDs to one slice reader.
+The Rust witness uses as_slices and make_contiguous directly.

@@ -1,5 +1,11 @@
 use crate::parse::{fault, Fault};
 use crate::pixels;
+use std::collections::VecDeque;
+
+pub struct Frame {
+    pub id: usize,
+    pub raw: Vec<u8>,
+}
 
 pub struct Recorder {
     pub open: bool,
@@ -7,7 +13,9 @@ pub struct Recorder {
     pub height: usize,
     fps: usize,
     window: usize,
-    frames: Vec<Vec<u8>>,
+    next: usize,
+    live: VecDeque<usize>,
+    frames: Vec<Frame>,
 }
 
 impl Recorder {
@@ -15,21 +23,51 @@ impl Recorder {
         Recorder {
             open: width != 0,
             width, height, fps, window,
+            next: 0,
+            live: VecDeque::with_capacity(window),
             frames: Vec::new(),
         }
     }
 
     pub fn capture(&mut self, raw: Vec<u8>) -> Result<(), Fault> {
-        if self.frames.len() == 4096 {
+        if self.next == 4096 {
             return Err(fault(1, "limit"));
         }
-        self.frames.push(raw);
+        if self.live.len() == self.window {
+            self.live.pop_front();
+            self.frames.remove(0);
+        }
+        self.frames.push(Frame { id: self.next, raw });
+        self.live.push_back(self.next);
+        self.next += 1;
         Ok(())
     }
 
+    pub fn raw(&self, id: usize) -> &[u8] {
+        let index = id - self.frames[0].id;
+        &self.frames[index].raw
+    }
+
+    fn show_slice(&self, ids: &[usize], out: &mut Stdout) {
+        for id in ids { self.show(*id, out).unwrap(); }
+    }
+
+    pub fn rewind(&self, flat: bool, out: &mut Stdout) {
+        if flat {
+            let mut ids = Vec::with_capacity(self.live.len());
+            for id in self.live.iter() { ids.push(*id); }
+            self.show_slice(&ids, out);
+        } else {
+            for id in self.live.iter() { self.show(*id, out).unwrap(); }
+        }
+    }
+
     pub fn show(&self, id: usize, out: &mut Stdout) -> Result<(), Fault> {
-        if id >= self.frames.len() { return Err(fault(5, "missing")); }
-        out.write(format!("frame {} {}\n", id, pixels::hex(&self.frames[id])).as_bytes());
+        if id >= self.next || id < self.next - self.live.len() {
+            return Err(fault(5, "missing"));
+        }
+        let raw = self.raw(id);
+        out.write(format!("frame {} {}\n", id, pixels::hex(raw)).as_bytes());
         Ok(())
     }
 }

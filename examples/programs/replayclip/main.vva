@@ -39,6 +39,10 @@ fn execute(line: &str, rec: &mut Recorder, out: &mut Stdout) -> Result<(), Fault
                     fields.done()?;
                     rec.open = false;
                 }
+                "live" | "flat" => {
+                    fields.done()?;
+                    rec.rewind(command == "flat", out);
+                }
                 "get" => {
                     let id = fields.number(4095)?;
                     fields.done()?;
