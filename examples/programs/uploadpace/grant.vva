@@ -1,0 +1,150 @@
+use crate::arbitrate::Book;
+use crate::offer::Member;
+use crate::slots::Slot;
+
+#[derive(Clone, Copy)]
+pub struct Debit {
+    pub client: usize,
+    pub upload: usize,
+    pub offset: usize,
+    pub count: usize,
+}
+
+pub struct Batch {
+    pub tick: usize,
+    pub slot: usize,
+    pub rows: Vec<Debit>,
+}
+
+impl Batch {
+    pub fn issue(slot: &Slot, book: &Book) -> Batch {
+        let mut rows = Vec::new();
+        for member in &slot.members {
+            let mut left = book.cursors[member.id].total;
+            for range in &member.ranges {
+                if left == 0 {
+                    break;
+                }
+                let count = left.min(range.count);
+                rows.push(Debit {
+                    client: member.id,
+                    upload: range.upload,
+                    offset: range.offset,
+                    count,
+                });
+                left -= count;
+            }
+            assert!(left == 0);
+        }
+        Batch { tick: slot.tick, slot: slot.id, rows }
+    }
+
+    // Walk one client's rows against its immutable quote. All preceding ranges
+    // must be used in full. A partial range can occur only at the end.
+    fn prefix(&self, member: &Member, start: usize, authorized: usize) -> Option<usize> {
+        let mut pos = start;
+        let mut range_index = 0usize;
+        let mut total = 0usize;
+        while pos < self.rows.len() && self.rows[pos].client == member.id {
+            if range_index >= member.ranges.len() {
+                return None;
+            }
+            let quote = member.ranges[range_index];
+            let row = self.rows[pos];
+            if row.upload != quote.upload || row.offset != quote.offset {
+                return None;
+            }
+            if row.count == 0 || row.count > quote.count {
+                return None;
+            }
+            total += row.count;
+            pos += 1;
+            range_index += 1;
+            if row.count < quote.count {
+                break;
+            }
+        }
+        if total != authorized || total > member.state.meter.available() {
+            return None;
+        }
+        Some(pos)
+    }
+
+    pub fn valid(&self, slot: &Slot, book: &Book) -> bool {
+        if self.tick != slot.tick || self.slot != slot.id {
+            return false;
+        }
+        let mut pos = 0usize;
+        for member in &slot.members {
+            let allowed = book.cursors[member.id].total;
+            let Some(next) = self.prefix(member, pos, allowed) else {
+                return false;
+            };
+            pos = next;
+        }
+        pos == self.rows.len()
+    }
+
+    // Called only after every batch has passed the read-only check.
+    fn charge(self, slot: &mut Slot) {
+        let mut pos = 0usize;
+        for member in &mut slot.members {
+            while pos < self.rows.len() && self.rows[pos].client == member.id {
+                member.state.advance(self.rows[pos].count);
+                pos += 1;
+            }
+        }
+        assert!(pos == self.rows.len());
+        slot.tick += 1;
+    }
+
+    pub fn deliver(self, slot: &mut Slot, book: &Book) -> bool {
+        if !self.valid(slot, book) {
+            return false;
+        }
+        self.charge(slot);
+        true
+    }
+
+    pub fn duplicate(&self) -> Batch {
+        let mut rows = Vec::new();
+        for row in &self.rows {
+            rows.push(*row);
+        }
+        Batch { tick: self.tick, slot: self.slot, rows }
+    }
+}
+
+pub fn distribute(slots: &[Slot], book: &Book) -> Vec<Batch> {
+    let mut batches = Vec::new();
+    for slot in slots {
+        batches.push(Batch::issue(slot, book));
+    }
+    batches
+}
+
+pub fn accepted(slots: &[Slot], book: &Book, batches: &[Batch]) -> bool {
+    if slots.len() != batches.len() {
+        return false;
+    }
+    let mut seen = vec![false; slots.len()];
+    for batch in batches {
+        let i = batch.slot;
+        if i >= slots.len() || seen[i] || !batch.valid(&slots[i], book) {
+            return false;
+        }
+        seen[i] = true;
+    }
+    true
+}
+
+pub fn settle(slots: &mut [Slot], book: &Book, batches: Vec<Batch>) -> bool {
+    if !accepted(slots, book, &batches) {
+        return false;
+    }
+    for batch in batches {
+        let i = batch.slot;
+        batch.charge(&mut slots[i]);
+    }
+    true
+}

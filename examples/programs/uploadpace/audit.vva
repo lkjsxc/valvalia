@@ -1,0 +1,146 @@
+use crate::model::{Action, Plan};
+use crate::queue::{Client, Head};
+use crate::meter::Account;
+use crate::trace::Trace;
+
+// Independent of the mutable queue. Reconstruct sent prefixes from the trace,
+// then require every open suffix to occur once in the closing queues.
+struct Progress {
+    present: bool,
+    sent: usize,
+    last: Option<usize>,
+    cancelled: Option<usize>,
+    observed: bool,
+}
+
+impl Progress {
+    fn empty() -> Progress {
+        Progress { present: false, sent: 0, last: None, cancelled: None, observed: false }
+    }
+
+    fn active(&self, length: usize) -> bool {
+        self.present && self.cancelled.is_none() && self.sent < length
+    }
+}
+
+pub struct Audit {
+    jobs: Vec<Progress>,
+    total: usize,
+    by_client: Vec<usize>,
+    pub text: String,
+}
+
+impl Audit {
+    pub fn new(plan: &Plan) -> Audit {
+        let mut jobs = Vec::new();
+        for _ in 0..plan.uploads.len() {
+            jobs.push(Progress::empty());
+        }
+        Audit { jobs, total: 0, by_client: vec![0usize; plan.clients.len()],
+                text: String::new() }
+    }
+
+    pub fn begin(&mut self, plan: &Plan, tick: usize, trace: &Trace, link: Account) {
+        for event in &plan.events {
+            if event.tick == tick {
+                match event.action {
+                    Action::Start(id) => self.jobs[id].present = true,
+                    Action::Cancel(id) => {
+                        assert!(self.jobs[id].active(plan.uploads[id].length));
+                        self.jobs[id].cancelled = Some(tick);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for item in &mut self.jobs {
+            item.observed = false;
+        }
+        for amount in &mut self.by_client {
+            *amount = 0;
+        }
+        let mut bytes = 0usize;
+        for run in &trace.runs {
+            let spec = &plan.uploads[run.upload];
+            let state = &mut self.jobs[run.upload];
+            assert!(run.tick == tick && state.active(spec.length));
+            assert!(state.sent == run.offset && run.count > 0);
+            state.sent += run.count;
+            assert!(state.sent <= spec.length);
+            state.last = Some(tick);
+            bytes += run.count;
+            self.by_client[spec.client] += run.count;
+        }
+        assert!(bytes == link.spent);
+        self.total += bytes;
+        trace.write(plan, &mut self.text);
+        link.write(tick, plan.clients.len(), &mut self.text);
+    }
+
+    pub fn client(&mut self, plan: &Plan, tick: usize, id: usize, client: &Client) {
+        let account = client.meter.account();
+        assert!(account.spent == self.by_client[id]);
+        account.write(tick, id, &mut self.text);
+        let mut floor = 0usize;
+        for item in &client.queue {
+            let spec = &plan.uploads[item.upload];
+            let state = &mut self.jobs[item.upload];
+            assert!(item.upload >= floor && spec.client == id);
+            assert!(state.active(spec.length) && !state.observed);
+            assert!(state.sent == item.offset && spec.length == item.length);
+            state.observed = true;
+            floor = item.upload + 1;
+            self.text.push_str(&format!("queue {} {} {} {} {}\n",
+                tick, id, spec.name.as_str(), item.offset, item.remaining()));
+        }
+    }
+
+    pub fn close(&mut self, plan: &Plan, tick: usize, next: usize) {
+        for i in 0..self.jobs.len() {
+            let item = &self.jobs[i];
+            assert!(item.observed == item.active(plan.uploads[i].length));
+        }
+        assert!(next < plan.clients.len());
+        self.text.push_str(&format!("next {} {}\n", tick, next));
+    }
+
+    pub fn recover(&self, plan: &Plan, pending: &[Head]) {
+        let mut index = 0usize;
+        for i in 0..self.jobs.len() {
+            let job = &self.jobs[i];
+            let length = plan.uploads[i].length;
+            if job.active(length) {
+                assert!(index < pending.len());
+                let head = pending[index];
+                assert!(head.upload == i && head.length == length && head.offset == job.sent);
+                index += 1;
+            }
+        }
+        assert!(index == pending.len());
+    }
+
+    pub fn finish(&mut self, plan: &Plan) {
+        let mut removed = 0usize;
+        let mut waiting = 0usize;
+        for i in 0..self.jobs.len() {
+            let state = &self.jobs[i];
+            let job = &plan.uploads[i];
+            let name = job.name.as_str();
+            let rest = job.length - state.sent;
+            assert!(state.present);
+            if let Some(t) = state.cancelled {
+                removed += rest;
+                self.text.push_str(&format!("cancelled {} {} {} {}\n",
+                                             name, t, state.sent, rest));
+            } else if rest == 0 {
+                self.text.push_str(&format!("done {} {} {}\n",
+                                             name, state.last.unwrap(), state.sent));
+            } else {
+                waiting += rest;
+                self.text.push_str(&format!("pending {} {} {}\n", name, state.sent, rest));
+            }
+        }
+        assert!(self.total + removed + waiting == plan.bytes);
+        self.text.push_str(&format!("total {} {} {}\n", self.total, removed, waiting));
+    }
+}

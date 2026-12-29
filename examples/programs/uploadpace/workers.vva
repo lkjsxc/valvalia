@@ -1,0 +1,155 @@
+use crate::arbitrate::Book;
+use crate::grant::Batch;
+use crate::model::Plan;
+use crate::offer::Member;
+use crate::queue::Client;
+use crate::slots::Slot;
+use std::{slice, task};
+
+#[derive(Clone, Copy)]
+pub enum Status {
+    Offered,
+    Closed(usize),
+    Paid,
+    Refused,
+}
+
+pub struct Reply {
+    pub source: usize,
+    pub tick: usize,
+    pub status: Status,
+    pub state: Slot,
+}
+
+// Copy one slot only. An offer must start without a quote from the last
+// tick. A grant needs the exact quote which the owner used to issue it.
+fn snapshot(slot: &Slot, keep_quote: bool) -> Slot {
+    let mut members = Vec::new();
+    for member in &slot.members {
+        let mut queue = Vec::new();
+        let mut ranges = Vec::new();
+        for head in &member.state.queue {
+            queue.push(*head);
+        }
+        if keep_quote {
+            for range in &member.ranges {
+                ranges.push(*range);
+            }
+        }
+        let state = Client { meter: member.state.meter.snapshot(), queue };
+        members.push(Member { id: member.id, state, ranges });
+    }
+    Slot { id: slot.id, tick: slot.tick, members }
+}
+
+fn offer(slot: &Slot, plan: &Plan, source: usize) -> Reply {
+    let tick = slot.tick;
+    let mut state = snapshot(slot, false);
+    let status = match state.prepare(plan, tick) {
+        Ok(()) => Status::Offered,
+        Err(err) => Status::Closed(err.at),
+    };
+    Reply { source, tick, status, state }
+}
+
+// The previous delivery may include an empty batch which would otherwise
+// still fit perfectly. It must fail even in that case.
+pub struct Delivery<'a> {
+    pub book: Book,
+    pub current: Vec<Batch>,
+    pub delayed: &'a [Batch],
+}
+
+impl<'a> Delivery<'a> {
+    fn pay(&self, slot: &Slot, source: usize) -> Reply {
+        let tick = slot.tick;
+        let mut state = snapshot(slot, true);
+        if !self.delayed.is_empty() {
+            let old = self.delayed[source].duplicate();
+            if old.deliver(&mut state, &self.book) {
+                return Reply { source, tick, status: Status::Refused, state };
+            }
+        }
+        let grant = self.current[source].duplicate();
+        let status = if grant.deliver(&mut state, &self.book) {
+            Status::Paid
+        } else {
+            Status::Refused
+        };
+        Reply { source, tick, status, state }
+    }
+}
+
+// The two arms of update see identical inputs. Only the owner writes to
+// the inbox. The join does not install any proposed state in the slots.
+pub struct Workers {
+    pub slots: Vec<Slot>,
+    inbox: Vec<Reply>,
+}
+
+impl Workers {
+    pub fn new(slots: Vec<Slot>) -> Workers {
+        Workers { slots, inbox: Vec::new() }
+    }
+
+    fn receive(&mut self, first: Reply, second: Reply) {
+        self.inbox.push(first);
+        self.inbox.push(second);
+    }
+
+    fn waiting(&self) -> Vec<Option<Reply>> {
+        let mut pending = Vec::new();
+        for _ in 0..self.slots.len() {
+            pending.push(None);
+        }
+        pending
+    }
+
+    fn gather(&mut self, pending: Vec<Option<Reply>>) {
+        for item in pending {
+            self.inbox.push(item.unwrap());
+        }
+    }
+
+    fn read(&mut self, reverse: bool) -> Vec<Reply> {
+        let mut replies = std::mem::take(&mut self.inbox);
+        if reverse {
+            replies.reverse();
+        }
+        replies
+    }
+
+    pub fn offers(&mut self, plan: &Plan) -> Vec<Reply> {
+        if self.slots.len() == 2 {
+            task::update(self,
+                |old| offer(&old.slots[0], plan, 0),
+                |old| offer(&old.slots[1], plan, 1),
+                |out, first, second| out.receive(first, second));
+        } else {
+            let mut pending = self.waiting();
+            let slots = &self.slots;
+            slice::par_for_each(&mut pending, |id, cell| {
+                *cell = Some(offer(&slots[id], plan, id));
+            });
+            self.gather(pending);
+        }
+        self.read(plan.settings.reverse)
+    }
+
+    pub fn grants(&mut self, delivery: &Delivery<'_>, reverse: bool) -> Vec<Reply> {
+        if self.slots.len() == 2 {
+            task::update(self,
+                |old| delivery.pay(&old.slots[0], 0),
+                |old| delivery.pay(&old.slots[1], 1),
+                |out, first, second| out.receive(first, second));
+        } else {
+            let mut pending = self.waiting();
+            let slots = &self.slots;
+            slice::par_for_each(&mut pending, |id, cell| {
+                *cell = Some(delivery.pay(&slots[id], id));
+            });
+            self.gather(pending);
+        }
+        self.read(reverse)
+    }
+}

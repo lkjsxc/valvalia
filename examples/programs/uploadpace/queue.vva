@@ -1,0 +1,52 @@
+use crate::meter::Meter;
+use crate::model::Limit;
+
+#[derive(Clone, Copy)]
+pub struct Head {
+    pub upload: usize,
+    pub offset: usize,
+    pub length: usize,
+}
+
+impl Head {
+    pub fn remaining(&self) -> usize {
+        self.length - self.offset
+    }
+}
+
+pub struct Client {
+    pub meter: Meter,
+    pub queue: Vec<Head>,
+}
+
+impl Client {
+    pub fn new(limit: Limit) -> Client {
+        Client { meter: Meter::empty(limit), queue: Vec::new() }
+    }
+
+    pub fn enqueue(&mut self, upload: usize, length: usize) {
+        self.queue.push(Head { upload, offset: 0, length });
+    }
+
+    pub fn cancel(&mut self, upload: usize) -> Option<Head> {
+        for i in 0..self.queue.len() {
+            if self.queue[i].upload == upload {
+                return Some(self.queue.remove(i));
+            }
+        }
+        None
+    }
+
+    pub fn ready(&self) -> bool {
+        !self.queue.is_empty() && self.meter.available() > 0
+    }
+
+    pub fn advance(&mut self, count: usize) {
+        assert!(count > 0 && count <= self.queue[0].remaining());
+        self.meter.spend(count);
+        self.queue[0].offset += count;
+        if self.queue[0].remaining() == 0 {
+            self.queue.remove(0);
+        }
+    }
+}

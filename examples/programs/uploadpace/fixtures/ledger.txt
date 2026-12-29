@@ -1,0 +1,5 @@
+ledger 4 1 0 0 0 5 2 0 start 0 wait 9 3 link 6 6
+ledger 3 2 3 7 0 4 3 1 2 1 0 start 0 A 3 0 start 1 B 6 1 cancel B 2 start 1 C 6
+ledger 5 2 7 5 0 5 4 1 8 6 2 link 1 0 2 link 8 1 2 client 0 3 0 2 client 0 1 4 2 start 0 alpha 2 2 start 1 beta 1
+ledger 2 1 1 0 0 0 3 0 start 0 off 2 0 cancel off 1 start 0 ends 3
+ledger 2 2 0 0 0 0 0 1 0 0

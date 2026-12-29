@@ -1,0 +1,71 @@
+use crate::arbitrate::Book;
+use crate::grant::{self, Batch};
+use crate::slots::Slot;
+
+// Preserve the good delivery. Mutate its last row so early writes at a bad
+// receiver would affect an earlier upload or an earlier slot.
+fn copy(batches: &[Batch]) -> Vec<Batch> {
+    let mut result = Vec::new();
+    for batch in batches {
+        result.push(batch.duplicate());
+    }
+    result
+}
+
+fn damaged(batches: &[Batch], index: usize, error: usize) -> Vec<Batch> {
+    let mut result = copy(batches);
+    let batch = &mut result[index];
+    let last = batch.rows.len() - 1;
+    let row = batch.rows[last];
+    match error {
+        0 => batch.rows.push(row),
+        1 => batch.rows[last].offset += 1,
+        2 => batch.rows[last].upload += 1,
+        3 => batch.rows[last].client += 1,
+        4 => batch.rows[last].count = 0,
+        5 => batch.rows[last].count += 1,
+        _ => { batch.rows.pop(); }
+    }
+    result
+}
+
+pub struct Replay {
+    previous: Vec<Batch>,
+}
+
+impl Replay {
+    pub fn new() -> Replay {
+        Replay { previous: Vec::new() }
+    }
+
+    pub fn challenge(&mut self, slots: &mut [Slot], book: &Book, batches: &[Batch]) {
+        assert!(grant::accepted(slots, book, batches));
+        if !self.previous.is_empty() {
+            let old = copy(&self.previous);
+            assert!(!grant::settle(slots, book, old));
+        }
+        if batches.len() >= 2 {
+            let mut twice = copy(batches);
+            twice[1] = batches[0].duplicate();
+            assert!(!grant::settle(slots, book, twice));
+        }
+        for i in 0..batches.len() {
+            if batches[i].rows.is_empty() {
+                continue;
+            }
+            for error in 0..7 {
+                let bad = damaged(batches, i, error);
+                assert!(!grant::settle(slots, book, bad));
+                assert!(grant::accepted(slots, book, batches));
+            }
+        }
+        self.previous = copy(batches);
+    }
+
+    pub fn after(&self, slots: &mut [Slot], book: &Book) {
+        for batch in &self.previous {
+            let saved = batch.duplicate();
+            assert!(!saved.deliver(&mut slots[batch.slot], book));
+        }
+    }
+}

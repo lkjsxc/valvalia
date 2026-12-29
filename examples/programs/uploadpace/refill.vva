@@ -1,0 +1,19 @@
+use crate::queue::Head;
+
+pub fn bounded(old: usize, capacity: usize, rate: usize) -> usize {
+    (old + rate).min(capacity)
+}
+
+pub fn credit(balance: &mut usize, capacity: usize, rate: usize) {
+    *balance = bounded(*balance, capacity, rate);
+}
+
+// Work on a queue view while the meter refills. The sum cannot exceed the
+// input trace bound. This arm has no access to the shared link.
+pub fn backlog(queue: &[Head]) -> usize {
+    let mut bytes = 0usize;
+    for head in queue {
+        bytes += head.remaining();
+    }
+    bytes
+}

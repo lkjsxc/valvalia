@@ -1,0 +1,10 @@
+struct Planner { queue: Vec<usize> }
+fn lend(owner: &mut Planner) -> &mut Vec<usize> {
+    let mut local = Planner { queue: vec![4usize] };
+    &mut owner.queue
+}
+fn main() {
+    let mut p = Planner { queue: vec![4usize] };
+    lend(&mut p).push(7);
+    assert!(p.queue[1] == 7);
+}

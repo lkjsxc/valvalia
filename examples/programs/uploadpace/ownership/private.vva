@@ -1,0 +1,13 @@
+mod credit {
+    pub sealed struct Meter { balance: usize }
+    impl Meter {
+        pub fn new() -> Meter { Meter { balance: 0 } }
+        pub fn get(&self) -> usize { self.balance }
+        pub fn add(&mut self) { self.balance += 1; }
+    }
+}
+fn main() {
+    let mut meter = credit::Meter::new();
+    meter.add();
+    assert!(meter.get() == 1);
+}

@@ -1,0 +1,166 @@
+use crate::model::{Action, Event, Limit, Plan, Settings, Upload};
+use crate::model::{MAX_BYTES, MAX_CREDIT, MAX_CLIENTS, MAX_EVENTS, MAX_TICKS};
+
+pub struct Fault {
+    pub kind: &'static str,
+    pub at: usize,
+}
+
+struct Missing {
+    at: usize,
+}
+
+impl From<Missing> for Fault {
+    fn from(m: Missing) -> Fault {
+        Fault { kind: "missing", at: m.at }
+    }
+}
+
+// Positions are one-based word numbers, even for an absent final field.
+struct Words<'a> {
+    parts: Vec<&'a str>,
+    pos: usize,
+}
+
+impl<'a> Words<'a> {
+    fn next(&mut self) -> Result<&'a str, Missing> {
+        if self.pos == self.parts.len() {
+            return Err(Missing { at: self.pos + 1 });
+        }
+        let word = self.parts[self.pos];
+        self.pos += 1;
+        Ok(word)
+    }
+
+    fn error(&self, kind: &'static str) -> Fault {
+        Fault { kind, at: self.pos }
+    }
+
+    fn number(&mut self, lo: usize, hi: usize) -> Result<usize, Fault> {
+        let text = self.next()?;
+        let mut n = 0usize;
+        for b in text.bytes() {
+            if b < b'0' || b > b'9' {
+                return Err(self.error("number"));
+            }
+            n = n * 10 + (b - b'0') as usize;
+            if n > hi {
+                return Err(self.error("range"));
+            }
+        }
+        if n < lo {
+            return Err(self.error("range"));
+        }
+        Ok(n)
+    }
+
+    fn settings(&mut self) -> Result<Settings, Fault> {
+        let count = self.number(1, 4)?;
+        let blocks = match self.next()? {
+            "striped" => false,
+            "block" => true,
+            _ => return Err(self.error("layout")),
+        };
+        let reverse = match self.next()? {
+            "forward" => false,
+            "reverse" => true,
+            _ => return Err(self.error("order")),
+        };
+        Ok(Settings { count, blocks, reverse })
+    }
+
+    fn limit(&mut self) -> Result<Limit, Fault> {
+        let capacity = self.number(0, MAX_CREDIT)?;
+        let rate = self.number(0, MAX_CREDIT)?;
+        Ok(Limit { capacity, rate })
+    }
+
+    fn name(&mut self) -> Result<&'a str, Fault> {
+        let s = self.next()?;
+        if s.len() > 24 {
+            return Err(self.error("name"));
+        }
+        for c in s.bytes() {
+            if !c.is_ascii_alphanumeric() && c != b'_' {
+                return Err(self.error("name"));
+            }
+        }
+        Ok(s)
+    }
+
+    fn start(&mut self, plan: &mut Plan) -> Result<Action, Fault> {
+        let client = self.number(0, plan.clients.len() - 1)?;
+        let name = self.name()?;
+        if plan.find(name).is_some() {
+            return Err(self.error("duplicate"));
+        }
+        let length = self.number(1, MAX_BYTES)?;
+        // Even an alternating trace has no more runs than original bytes.
+        if length > MAX_BYTES - plan.bytes {
+            return Err(self.error("trace"));
+        }
+        let index = plan.uploads.len();
+        plan.bytes += length;
+        plan.uploads.push(Upload { name: name.to_string(), client, length });
+        Ok(Action::Start(index))
+    }
+
+    fn events(&mut self, plan: &mut Plan) -> Result<(), Fault> {
+        let mut earliest = 0usize;
+        while self.pos < self.parts.len() {
+            if plan.events.len() == MAX_EVENTS {
+                return Err(Fault { kind: "events", at: self.pos + 1 });
+            }
+            let tick = self.number(earliest, plan.ticks - 1)?;
+            earliest = tick;
+            let keyword = self.next()?;
+            let at = self.pos;
+            let action = match keyword {
+                "start" => self.start(plan)?,
+                "link" => Action::Link(self.limit()?),
+                "client" => {
+                    let i = self.number(0, plan.clients.len() - 1)?;
+                    Action::Client(i, self.limit()?)
+                }
+                "cancel" => {
+                    let name = self.name()?;
+                    let Some(i) = plan.find(name) else {
+                        return Err(self.error("unknown"));
+                    };
+                    Action::Cancel(i)
+                }
+                _ => return Err(self.error("event")),
+            };
+            plan.events.push(Event { tick, at, action });
+        }
+        Ok(())
+    }
+}
+
+pub fn parse(line: &str) -> Result<(String, Plan), Fault> {
+    if line.len() > 4096 {
+        return Err(Fault { kind: "line", at: 0 });
+    }
+    let parts: Vec<&str> = line.split_whitespace().collect();
+    let mut w = Words { parts, pos: 0 };
+    let mode = w.next()?;
+    let settings = if mode == "team" {
+        w.settings()?
+    } else {
+        Settings { count: 2, blocks: false, reverse: false }
+    };
+    let ticks = w.number(1, MAX_TICKS)?;
+    let count = w.number(1, MAX_CLIENTS)?;
+    let link = w.limit()?;
+    let mut clients = Vec::new();
+    for index in 0..count {
+        w.number(index, index)?;
+        clients.push(w.limit()?);
+    }
+    let mut plan = Plan {
+        settings, ticks, link, clients,
+        uploads: Vec::new(), events: Vec::new(), bytes: 0,
+    };
+    w.events(&mut plan)?;
+    Ok((mode.to_string(), plan))
+}

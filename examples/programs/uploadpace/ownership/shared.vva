@@ -1,0 +1,9 @@
+struct Link { next: usize }
+fn advance(link: &mut Link) {
+    link.next = 1;
+}
+fn main() {
+    let mut link = Link { next: 0 };
+    advance(&mut link);
+    assert!(link.next == 1);
+}
