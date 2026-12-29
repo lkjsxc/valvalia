@@ -1,0 +1,49 @@
+// Count classes for every path, including branches below an exact match.
+use crate::tree::Tree;
+
+fn exceptions<'a>(tree: &'a Tree<String>, max: usize) -> impl Iterator<Item = usize> + 'a {
+    tree.nodes.iter()
+        .filter(move |node| node.token.kind == b'[' && node.test.divisor == 0 && node.test.value <= max)
+        .map(|node| node.test.value)
+}
+
+pub struct Cover {
+    exact: Vec<usize>,
+}
+
+pub fn empty() -> Cover {
+    Cover { exact: Vec::new() }
+}
+
+impl Cover {
+    pub fn include(&mut self, tree: &Tree<String>, max: usize) {
+        for n in exceptions(tree, max) { self.exact.push(n); }
+    }
+
+    pub fn finish(mut self, max: usize) -> Vec<usize> {
+        self.exact.sort_unstable();
+        let mut points = Vec::new();
+        let mut least = [0usize; 60];
+        for i in 0..60 { least[i] = i; }
+        // Remove exact hits in ascending order. A later hit cannot
+        // advance the frontier through a gap at a smaller count.
+        for n in self.exact {
+            if !points.is_empty() && points[points.len() - 1] == n { continue; }
+            points.push(n);
+            let r = n % 60;
+            if n == least[r] { least[r] += 60; }
+        }
+        for n in least {
+            if n <= max { points.push(n); }
+        }
+        points.sort_unstable();
+        points
+    }
+}
+
+pub fn representatives(a: &Tree<String>, b: &Tree<String>, max: usize) -> Vec<usize> {
+    let mut cover = empty();
+    cover.include(a, max);
+    cover.include(b, max);
+    cover.finish(max)
+}

@@ -1,0 +1,12 @@
+check 60
+@
+K	$file
+@fr
+K	[=61|$item|$file]
+.
+check 120
+@
+K	$file
+@fr
+K	[=61|$item|$file]
+.

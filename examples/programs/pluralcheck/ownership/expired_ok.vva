@@ -1,0 +1,10 @@
+// expect: value 8
+fn main() -> usize {
+    let source = String::from("file");
+    let saved;
+    {
+        let translation = String::from("item");
+        saved = source.as_str();
+    }
+    saved.len() + source.len()
+}

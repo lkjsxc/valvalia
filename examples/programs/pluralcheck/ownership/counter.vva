@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+use std::task;
+fn main() -> usize {
+    let mut first = 0usize;
+    let mut second = 0usize;
+    let (worker, local) = task::spawn(|| { first += 1; first }, || { first += 1; first });
+    worker.join() + local + second
+}

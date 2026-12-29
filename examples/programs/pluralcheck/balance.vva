@@ -1,0 +1,48 @@
+// A scan needs only the difference in multiplicities. Keep one signed
+// counter per interned name. Each side contributes at most 256 occurrences
+// in a 512-byte template. The detailed walker runs again for the witness.
+use crate::tree::Tree;
+use crate::eval::Plan;
+
+pub struct Balance {
+    delta: Vec<i32>,
+    pub visits: usize,
+}
+
+pub fn empty(plan: &Plan) -> Balance {
+    Balance { delta: vec![0i32; plan.names.len()], visits: 0 }
+}
+
+impl Balance {
+    fn tally(&mut self, tree: &Tree<String>, ids: &[usize], sign: i32,
+             count: usize, start: usize, end: usize) {
+        let mut i = start;
+        while i < end {
+            let node = tree.nodes[i];
+            self.visits += 1;
+            if node.token.kind == b'N' {
+                self.delta[ids[i]] += sign;
+            } else if node.token.kind == b'[' {
+                if node.test.accepts(count) {
+                    self.tally(tree, ids, sign, count, i + 1, node.other);
+                } else {
+                    self.tally(tree, ids, sign, count, node.other, node.after);
+                }
+            }
+            i = node.after;
+        }
+    }
+
+    pub fn test(&mut self, plan: &Plan, n: usize) -> bool {
+        self.tally(plan.a, &plan.left, 1, n, 0, plan.a.nodes.len());
+        self.tally(plan.b, &plan.right, -1, n, 0, plan.b.nodes.len());
+        let mut same = true;
+        for value in &mut self.delta {
+            if *value != 0 {
+                same = false;
+                *value = 0;
+            }
+        }
+        same
+    }
+}

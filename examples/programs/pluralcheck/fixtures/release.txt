@@ -1,0 +1,6 @@
+explain 1000000000 2 16 reverse
+@
+Archive	Keep $file in $folder and name $file twice
+@fr
+Archive	[=61|$folder $file|$file $file $folder]
+.

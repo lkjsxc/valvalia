@@ -1,0 +1,46 @@
+use crate::batch::{Job, Batch, worker};
+use crate::eval::Plan;
+
+// Neither closure writes to the input plan. Move the two disjoint lists
+// into the pair. Delivery order is selected after consuming the join.
+fn pair(plan: &Plan, mut jobs: Vec<Job>) -> Vec<Batch> {
+    let second = jobs.pop().unwrap();
+    let first = jobs.pop().unwrap();
+    let (handle, local) = std::task::spawn(
+        move || worker(plan, first),
+        move || worker(plan, second),
+    );
+    let remote = handle.join();
+    vec![remote, local]
+}
+
+// For other widths each element owns both the assignment and the place
+// for its proposal. Extract each job once even when its list is empty.
+struct Exchange {
+    request: Option<Job>,
+    reply: Option<Batch>,
+}
+
+fn scatter(plan: &Plan, jobs: Vec<Job>) -> Vec<Batch> {
+    let mut mail = Vec::with_capacity(jobs.len());
+    for job in jobs {
+        mail.push(Exchange { request: Some(job), reply: None });
+    }
+    std::slice::par_for_each(&mut mail, |_, slot| {
+        let job = slot.request.take().unwrap();
+        slot.reply = Some(worker(plan, job));
+    });
+    let mut replies = Vec::with_capacity(mail.len());
+    for slot in mail {
+        replies.push(slot.reply.unwrap());
+    }
+    replies
+}
+
+pub fn run(plan: &Plan, jobs: Vec<Job>) -> Vec<Batch> {
+    if jobs.len() == 2 {
+        pair(plan, jobs)
+    } else {
+        scatter(plan, jobs)
+    }
+}

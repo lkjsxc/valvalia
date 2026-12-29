@@ -1,0 +1,145 @@
+use crate::batch::{Job, Batch, Stamp, Point, minimum};
+use crate::catalog::{Fault, command_error};
+
+#[derive(Clone)]
+pub struct Slot {
+    pub next: usize,
+    pub first: Option<usize>,
+}
+
+#[derive(Clone)]
+pub struct State {
+    pub run: usize,
+    pub key: usize,
+    pub version: usize,
+    pub round: usize,
+    pub slots: Vec<Slot>,
+    // 0 is unseen, 1 passed, 2 failed. Indices refer to this version.
+    pub marks: Vec<u8>,
+    pub checked: usize,
+    pub first: Option<usize>,
+}
+
+pub fn begin(run: usize, key: usize, version: usize, width: usize, size: usize) -> State {
+    let mut slots = Vec::new();
+    for i in 0..width {
+        slots.push(Slot { next: i, first: None });
+    }
+    State {
+        run,
+        key,
+        version,
+        round: 0,
+        slots,
+        marks: vec![0u8; size],
+        checked: 0,
+        first: None,
+    }
+}
+
+impl State {
+    pub fn assign(&self, counts: &[usize], limit: usize) -> Vec<Job> {
+        let width = self.slots.len();
+        let mut jobs = Vec::with_capacity(width);
+        for (i, slot) in self.slots.iter().enumerate() {
+            let mut points = Vec::new();
+            let mut index = slot.next;
+            while index < counts.len() && points.len() < limit {
+                points.push(Point { index, count: counts[index] });
+                index += width;
+            }
+            let tag = Stamp {
+                run: self.run,
+                key: self.key,
+                version: self.version,
+                round: self.round,
+                slot: i,
+            };
+            jobs.push(Job {
+                tag,
+                start: slot.next,
+                width,
+                size: counts.len(),
+                earlier: slot.first,
+                points,
+            });
+        }
+        jobs
+    }
+
+    pub fn complete(&self) -> bool {
+        self.checked == self.marks.len()
+    }
+
+    pub fn witness(&self, counts: &[usize]) -> Option<usize> {
+        self.first.map(|i| counts[i])
+    }
+}
+
+// Validate against the outstanding assignment, including idle slots.
+// Looking up the slot by the producer's tag keeps delivery order irrelevant.
+fn validate(old: &State, reply: &Batch, counts: &[usize], limit: usize) -> Result<(), Fault> {
+    let tag = reply.tag;
+    if tag.run != old.run { return Err(command_error("run")); }
+    if tag.key != old.key { return Err(command_error("key")); }
+    if tag.version != old.version { return Err(command_error("version")); }
+    if tag.round != old.round { return Err(command_error("round")); }
+    let width = old.slots.len();
+    if tag.slot >= width { return Err(command_error("slot")); }
+    let slot = &old.slots[tag.slot];
+    let mut next = slot.next;
+    let mut first = slot.first;
+    if reply.start != next || reply.checked.len() > limit {
+        return Err(command_error("assignment"));
+    }
+    for item in &reply.checked {
+        let point = item.point;
+        if next >= counts.len() || point.index != next || point.count != counts[next] {
+            return Err(command_error("position"));
+        }
+        if old.marks[next] != 0 { return Err(command_error("overlap")); }
+        if !item.passed { first = minimum(first, next); }
+        next += width;
+    }
+    if next < counts.len() && reply.checked.len() < limit {
+        return Err(command_error("short"));
+    }
+    if reply.next != next || reply.more != (next < counts.len()) || first != reply.first {
+        return Err(command_error("summary"));
+    }
+    Ok(())
+}
+
+fn install(next: &mut State, reply: &Batch) {
+    let id = reply.tag.slot;
+    next.slots[id].next = reply.next;
+    next.slots[id].first = reply.first;
+    for row in &reply.checked {
+        let i = row.point.index;
+        if row.passed {
+            next.marks[i] = 1;
+        } else {
+            next.marks[i] = 2;
+            next.first = minimum(next.first, i);
+        }
+        next.checked += 1;
+    }
+}
+
+pub fn commit(old: &State, replies: &[Batch], counts: &[usize], limit: usize) -> Result<State, Fault> {
+    let width = old.slots.len();
+    if replies.len() != width || counts.len() != old.marks.len() {
+        return Err(command_error("coverage"));
+    }
+    let mut seen = vec![false; width];
+    for reply in replies {
+        validate(old, reply, counts, limit)?;
+        let id = reply.tag.slot;
+        if seen[id] { return Err(command_error("duplicate")); }
+        seen[id] = true;
+    }
+    let mut next = old.clone();
+    for reply in replies { install(&mut next, reply); }
+    next.round += 1;
+    Ok(next)
+}

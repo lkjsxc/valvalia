@@ -1,0 +1,8 @@
+// expect: value 3
+use std::task;
+fn main() -> usize {
+    let mut first = 0usize;
+    let mut second = 0usize;
+    let (worker, local) = task::spawn(move || { first += 1; first }, move || { second += 2; second });
+    worker.join() + local
+}

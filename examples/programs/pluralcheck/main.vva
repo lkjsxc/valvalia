@@ -1,0 +1,114 @@
+mod progress;
+mod coverage;
+mod parallel;
+mod balance;
+mod revision;
+mod audit;
+mod prefix;
+mod batch;
+mod state;
+mod schedule;
+mod retain;
+mod cover;
+mod grid;
+mod search;
+mod eval;
+mod tree;
+mod lex;
+mod catalog;
+
+use catalog::{Fault, Request, command_error};
+
+fn inventory(req: &Request, out: &mut String) {
+    for book in &req.locales {
+        for pair in catalog::align(&req.source, book) {
+            catalog::absent(&req.source, book, &pair, out);
+        }
+    }
+}
+
+fn execute(req: &Request, run: usize, out: &mut String) -> Result<(), Fault> {
+    match req.mode.as_str() {
+        "keys" if req.args.is_empty() => inventory(req, out),
+        "tokens" if req.args.is_empty() => {
+            lex::list(&req.source, out)?;
+            for book in &req.locales { lex::list(book, out)?; }
+        }
+        "tree" if req.args.is_empty() => {
+            tree::inspect(&req.source, out)?;
+            for book in &req.locales { tree::inspect(book, out)?; }
+        }
+        "at" => eval::at(req, out)?,
+        "grid" | "regrid" => grid::compare(req, out)?,
+        "scan" | "check" | "points" => search::check(req, out)?,
+        "edit" | "revise" => revision::run(req, run, out)?,
+        "audit" | "validate" => audit::run(req, run, out)?,
+        "batch" | "first" | "parallel" | "summary" | "explain" => {
+            schedule::run(req, run, out)?;
+        }
+        _ => return Err(command_error("arguments")),
+    }
+    Ok(())
+}
+
+fn reply(data: &[u8], run: usize) -> Result<String, Fault> {
+    let req = catalog::read(data)?;
+    let mut text = String::new();
+    if req.mode.as_str() == "keep" {
+        retain::replace(req, &mut text)?;
+    } else {
+        execute(&req, run, &mut text)?;
+    }
+    if text.len() > 262144 { return Err(command_error("output")); }
+    Ok(text)
+}
+
+fn batch(data: &[u8], out: &mut Stdout) {
+    let mut start = 0usize;
+    let mut line = 0usize;
+    let mut index = 0usize;
+    let mut total = 0usize;
+    for (pos, &byte) in data.iter().enumerate() {
+        if byte != 10 { continue; }
+        if pos == line + 1 && data[line] == b'.' {
+            index += 1;
+            if index > 2048 {
+                out.write(b"error batch 1 1 frames\n");
+                return;
+            }
+            let end = if line == start { line } else { line - 1 };
+            let text = match reply(&data[start..end], index) {
+                Ok(answer) => answer,
+                Err(e) => format!("error {} {} {} {}\n", e.catalog, e.line, e.byte, e.reason),
+            };
+            total += text.len() + 2;
+            if total > 8388608 {
+                out.write(b"error batch 1 1 output\n");
+                return;
+            }
+            out.write(text.as_bytes());
+            out.write(b".\n");
+            start = pos + 1;
+        }
+        line = pos + 1;
+    }
+    if start != data.len() { out.write(b"error batch 1 1 terminator\n"); }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let mut data = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        let Ok(n) = input.read(&mut chunk) else {
+            out.write(b"error batch 1 1 read\n");
+            return;
+        };
+        if n == 0 { break; }
+        if data.len() + n > 1048576 {
+            out.write(b"error batch 1 1 size\n");
+            return;
+        }
+        data.extend_from_slice(&chunk[..n]);
+    }
+    batch(&data, &mut out);
+}

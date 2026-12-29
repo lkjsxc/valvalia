@@ -1,0 +1,171 @@
+// Preorder arena. A subtree occupies one contiguous interval. A choice
+// owns the ranges (index, other) and [other, after) of its two arms.
+use crate::lex::{Syntax, Token, bad, tokens};
+use crate::catalog::{Book, Fault};
+
+#[derive(Copy, Clone)]
+pub struct Test {
+    pub divisor: usize,
+    pub value: usize,
+}
+
+impl Test {
+    pub fn accepts(&self, n: usize) -> bool {
+        if self.divisor == 0 {
+            n == self.value
+        } else {
+            n % self.divisor == self.value
+        }
+    }
+}
+
+#[derive(Copy, Clone)]
+pub struct Node {
+    pub token: Token,
+    pub test: Test,
+    pub other: usize,
+    pub after: usize,
+}
+
+// Leaves are byte ranges over one backing text, borrowed for an inspection
+// and owned when a plan needs to survive an input revision.
+pub struct Tree<T> {
+    pub text: T,
+    pub nodes: Vec<Node>,
+}
+
+pub fn count<T>(tree: &Tree<T>, first: usize, end: usize) -> usize {
+    let mut next = first;
+    let mut total = 0usize;
+    while next < end {
+        let node = tree.nodes[next];
+        total += 1;
+        if node.token.kind == b'[' {
+            total += count::<T>(tree, next + 1, node.other);
+            total += count::<T>(tree, node.other, node.after);
+        }
+        next = node.after;
+    }
+    total
+}
+
+fn decimal(bytes: &[u8], pos: &mut usize, end: usize) -> Result<usize, Syntax> {
+    let begin = *pos;
+    let mut n = 0usize;
+    while *pos < end && bytes[*pos].is_ascii_digit() {
+        n = n * 10 + (bytes[*pos] - b'0') as usize;
+        if n > 1000000000 { return Err(bad(*pos, "constant")); }
+        *pos += 1;
+    }
+    if *pos == begin { return Err(bad(begin, "decimal")); }
+    Ok(n)
+}
+
+fn condition(text: &str, start: usize, end: usize) -> Result<Test, Syntax> {
+    let bytes = text.as_bytes();
+    let mut pos = start;
+    let mut divisor = 0usize;
+    if pos < end && bytes[pos] == b'%' {
+        pos += 1;
+        divisor = decimal(bytes, &mut pos, end)?;
+        if divisor < 2 || divisor > 6 {
+            return Err(bad(start + 1, "divisor"));
+        }
+    }
+    if pos == end || bytes[pos] != b'=' { return Err(bad(pos, "equals")); }
+    pos += 1;
+    let at = pos;
+    let value = decimal(bytes, &mut pos, end)?;
+    if divisor != 0 && value >= divisor { return Err(bad(at, "residue")); }
+    if pos != end { return Err(bad(pos, "condition")); }
+    Ok(Test { divisor, value })
+}
+
+struct Parser {
+    items: Vec<Token>,
+    next: usize,
+    nodes: Vec<Node>,
+}
+
+impl Parser {
+    fn offset(&self, text: &str) -> usize {
+        if self.next == self.items.len() { text.len() } else { self.items[self.next].start }
+    }
+
+    fn take(&mut self, text: &str, kind: u8, cause: &str) -> Result<(), Syntax> {
+        if self.next == self.items.len() || self.items[self.next].kind != kind {
+            return Err(bad(self.offset(text), cause));
+        }
+        self.next += 1;
+        Ok(())
+    }
+
+    // A separator belongs to the caller. This also permits an empty arm.
+    fn sequence(&mut self, text: &str, depth: usize) -> Result<(), Syntax> {
+        while self.next < self.items.len() {
+            let token = self.items[self.next];
+            if token.kind == b'|' || token.kind == b']' { break; }
+            self.next += 1;
+            let index = self.nodes.len();
+            self.nodes.push(Node {
+                token,
+                test: Test { divisor: 0, value: 0 },
+                other: index + 1,
+                after: index + 1,
+            });
+            if token.kind == b'[' {
+                if depth == 16 { return Err(bad(token.start, "depth")); }
+                let test_start = self.offset(text);
+                self.take(text, b'T', "test")?;
+                let test = condition(text, test_start, self.offset(text))?;
+                self.take(text, b'|', "first-bar")?;
+                self.sequence(text, depth + 1)?;
+                self.take(text, b'|', "second-bar")?;
+                let other = self.nodes.len();
+                self.sequence(text, depth + 1)?;
+                self.take(text, b']', "close")?;
+                let after = self.nodes.len();
+                let end = self.items[self.next - 1].end;
+                self.nodes[index].test = test;
+                self.nodes[index].token.end = end;
+                self.nodes[index].other = other;
+                self.nodes[index].after = after;
+            }
+        }
+        Ok(())
+    }
+}
+
+pub fn parse(text: &str) -> Result<Vec<Node>, Syntax> {
+    let mut parser = Parser { items: tokens(text)?, next: 0, nodes: Vec::new() };
+    parser.sequence(text, 0)?;
+    if parser.next < parser.items.len() {
+        return Err(bad(parser.offset(text), "stray"));
+    }
+    Ok(parser.nodes)
+}
+
+pub fn compile(book: &Book) -> Result<Vec<Tree<String>>, Fault> {
+    let mut trees = Vec::new();
+    for row in &book.rows {
+        let nodes = parse(&row.text).map_err(|e| e.locate(&book.id, row))?;
+        trees.push(Tree { text: row.text.clone(), nodes });
+    }
+    Ok(trees)
+}
+
+pub fn inspect(book: &Book, out: &mut String) -> Result<(), Fault> {
+    for row in &book.rows {
+        let nodes = parse(&row.text).map_err(|e| e.locate(&book.id, row))?;
+        let tree = Tree { text: row.text.as_str(), nodes };
+        let size = count(&tree, 0, tree.nodes.len());
+        out.push_str(&format!("{} {} nodes {}\n", book.id, row.key, size));
+        for node in &tree.nodes {
+            if node.token.kind == b'[' {
+                out.push_str(&format!("choice {}..{} {} {}\n", node.token.start,
+                                      node.token.end, node.test.divisor, node.test.value));
+            }
+        }
+    }
+    Ok(())
+}

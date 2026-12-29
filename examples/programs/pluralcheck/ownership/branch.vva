@@ -1,0 +1,6 @@
+// expect: reject E_MOVE
+fn length(arm: String) -> usize { arm.len() }
+fn main() -> usize {
+    let arm = String::from("$file");
+    length(arm) + length(arm)
+}

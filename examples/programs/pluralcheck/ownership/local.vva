@@ -1,0 +1,10 @@
+// expect: reject E_BORROW
+struct Node { start: usize }
+fn choose(outer: &Node) -> &Node {
+    let local = Node { start: 8 };
+    &local
+}
+fn main() -> usize {
+    let tree = Node { start: 4 };
+    choose(&tree).start
+}
