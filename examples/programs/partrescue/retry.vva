@@ -1,0 +1,81 @@
+//! Delivery rehearsal. Each rejected message goes through the ordinary
+//! validator. The owner still holds the complete list for a fresh send.
+use crate::delivery::{self, Refusal};
+use crate::dispatch::route;
+use crate::grid::Grid;
+use crate::offers::Proposal;
+use crate::protocol::{Layout, Parcel, Request, Update};
+
+struct Delivery<'a> {
+    id: Request,
+    layout: Layout,
+    grid: &'a Grid,
+    writes: &'a [Proposal],
+}
+
+impl<'a> Delivery<'a> {
+    fn send(&self) -> Vec<Parcel> {
+        route(self.id, self.layout, self.writes)
+    }
+
+    fn refused(&self, parcels: Vec<Parcel>, expected: Refusal, out: &mut Vec<u8>) {
+        let result = delivery::validate(self.id, self.layout, self.grid, self.writes, parcels);
+        match result {
+            Ok(_) => assert!(false),
+            Err(why) => {
+                assert!(why == expected);
+                out.extend_from_slice(b"refused ");
+                out.extend_from_slice(why.name());
+                out.push(10);
+            }
+        }
+    }
+}
+
+// Retain one actual message only for the adjacent replay experiment.
+pub fn exercise(
+    id: Request,
+    layout: Layout,
+    grid: &Grid,
+    writes: &[Proposal],
+    previous: &mut Option<Update>,
+    out: &mut Vec<u8>,
+) {
+    let batch = Delivery { id, layout, grid, writes };
+    let index = layout.owner(layout.row(writes[0].pos));
+    let mut duplicate = batch.send();
+    let sample = duplicate[index].updates[0];
+    duplicate[index].updates.push(sample);
+    batch.refused(duplicate, Refusal::Duplicate, out);
+
+    let mut stale = batch.send();
+    stale[index].updates[0].id.step -= 1;
+    batch.refused(stale, Refusal::Stale, out);
+
+    let mut missing = batch.send();
+    missing[index].updates.pop();
+    batch.refused(missing, Refusal::Missing, out);
+
+    let mut wrong = batch.send();
+    wrong[index].updates[0].bytes[0] ^= 1;
+    batch.refused(wrong, Refusal::Value, out);
+
+    let mut misdirected = batch.send();
+    misdirected[index].updates[0].line = layout.lines();
+    batch.refused(misdirected, Refusal::Coordinate, out);
+
+    let mut incomplete = batch.send();
+    incomplete.pop();
+    batch.refused(incomplete, Refusal::Missing, out);
+
+    if let Some(old) = previous.take() {
+        if old.id.archive != id.archive {
+            let mut replay = batch.send();
+            replay[index].updates[0] = old;
+            out.extend_from_slice(b"replay ");
+            batch.refused(replay, Refusal::Stale, out);
+        }
+    }
+    *previous = Some(sample);
+    out.extend_from_slice(b"retry\n");
+}

@@ -1,0 +1,105 @@
+// Decimal fields are bounded before conversion to dimensions or coordinates.
+pub struct Fault {
+    pub record: usize,
+    pub reason: &'static [u8],
+}
+
+pub fn fault(record: usize, reason: &'static [u8]) -> Fault {
+    Fault { record, reason }
+}
+
+pub struct Fields<'a> {
+    pub record: usize,
+    pub words: Vec<&'a [u8]>,
+}
+
+pub fn fields<'a>(line: &'a [u8], record: usize) -> Fields<'a> {
+    let mut words = Vec::new();
+    let mut start = 0;
+    for i in 0..line.len() {
+        if line[i] == 32 {
+            words.push(&line[start..i]);
+            start = i + 1;
+            // Nine fields already exceed every valid command.
+            if words.len() == 9 { break; }
+        }
+    }
+    words.push(&line[start..]);
+    Fields { record, words }
+}
+
+impl<'a> Fields<'a> {
+    pub fn count(&self, n: usize) -> Result<(), Fault> {
+        if self.words.len() == n { Ok(()) }
+        else { Err(fault(self.record, b"fields")) }
+    }
+
+    pub fn number(&self, index: usize) -> Result<usize, Fault> {
+        decimal(self.words[index], self.record)
+    }
+
+    pub fn decode(&self, index: usize, dst: &mut [u8]) -> Result<(), Fault> {
+        let word = self.words[index];
+        if word.len() != 2 * dst.len() {
+            return Err(fault(self.record, b"size"));
+        }
+        for i in 0..dst.len() {
+            let high = digit(word[2*i]);
+            let low = digit(word[2*i+1]);
+            if high > 15 || low > 15 {
+                return Err(fault(self.record, b"hex"));
+            }
+            dst[i] = high * 16 + low;
+        }
+        Ok(())
+    }
+}
+
+pub fn decimal(word: &[u8], record: usize) -> Result<usize, Fault> {
+    if word.len() == 0 || word.len() > 5 {
+        return Err(fault(record, b"number"));
+    }
+    let mut value = 0usize;
+    for byte in word {
+        if *byte < 48 || *byte > 57 {
+            return Err(fault(record, b"number"));
+        }
+        value = value * 10 + (*byte - 48) as usize;
+    }
+    Ok(value)
+}
+
+fn digit(c: u8) -> u8 {
+    if c >= 48 && c <= 57 { return c - 48; }
+    if c >= 97 && c <= 102 { return c - 87; }
+    if c >= 65 && c <= 70 { return c - 55; }
+    16
+}
+
+pub fn number(out: &mut Vec<u8>, n: usize) {
+    out.push(32);
+    digits(out, n);
+}
+
+fn digits(out: &mut Vec<u8>, n: usize) {
+    if n >= 10 { digits(out, n / 10); }
+    out.push(48 + (n % 10) as u8);
+}
+
+pub fn hex(out: &mut Vec<u8>, data: &[u8]) {
+    let table = b"0123456789abcdef";
+    out.push(32);
+    if data.len() == 0 { out.push(45); }
+    for byte in data {
+        out.push(table[(*byte / 16) as usize]);
+        out.push(table[(*byte % 16) as usize]);
+    }
+}
+
+pub fn error(out: &mut Vec<u8>, e: Fault) {
+    out.extend_from_slice(b"error");
+    number(out, e.record);
+    out.push(32);
+    out.extend_from_slice(e.reason);
+    out.push(10);
+}

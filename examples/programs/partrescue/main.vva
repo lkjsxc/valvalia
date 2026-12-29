@@ -1,0 +1,127 @@
+//! Part Rescue consumes only supplied bytes. All I/O belongs to this owner.
+mod input;
+mod response;
+mod injection;
+mod wire;
+mod sender;
+mod selection;
+mod plan;
+mod join;
+mod inventory;
+mod schedule;
+mod metrics;
+mod measurement;
+mod agreement;
+mod recover;
+mod resume;
+mod lines;
+mod ledger;
+mod dispatch;
+mod delivery;
+mod retry;
+mod protocol;
+mod worker;
+mod offers;
+mod parse;
+mod parity;
+mod grid;
+
+use wire::{fields, error, fault, Fault};
+
+fn request(saved: &mut Option<recover::Session>, line: &[u8], out: &mut Vec<u8>) -> Result<(), Fault> {
+    let p = fields(line, 1);
+    if p.words[0] == b"P" {
+        let g = grid::pack(&p)?;
+        g.print(out);
+        return Ok(());
+    }
+    if p.words[0] == b"Q" {
+        p.count(1)?;
+        if saved.take().is_none() { return Err(fault(1, b"inactive")); }
+        out.extend_from_slice(b"abandoned\n");
+        return Ok(());
+    }
+    if p.words[0] == b"U" {
+        let Some(mut session) = saved.take() else {
+            return Err(fault(1, b"inactive"));
+        };
+        match resume::supplied(&p, &session.grid) {
+            Ok(block) => {
+                if session.supply(block, out) { *saved = Some(session); }
+                return Ok(());
+            }
+            Err(why) => {
+                *saved = Some(session);
+                return Err(why.located());
+            }
+        }
+    }
+    Err(fault(1, b"command"))
+}
+
+struct Owner {
+    clock: Option<Clock>,
+    archive: usize,
+    previous: Option<protocol::Update>,
+    saved: Option<recover::Session>,
+}
+
+impl Owner {
+    fn receive(&mut self, lines: &[Vec<u8>], out: &mut Vec<u8>) -> Result<(), Fault> {
+        self.saved = None;
+        self.archive += 1;
+        let previous = self.previous.take();
+        let archive = parse::read(lines)?;
+        if let Some(timer) = self.clock.as_mut() {
+            measurement::run(&archive, self.archive, timer, out);
+            return Ok(());
+        }
+        if archive.mode == parse::Mode::List {
+            archive.grid.print(out);
+            return Ok(());
+        }
+        let retry = archive.mode == parse::Mode::Retry;
+        let mut session = recover::start(archive, self.archive);
+        if retry { session.previous = previous; }
+        if session.advance(out) {
+            self.saved = Some(session);
+        } else if retry {
+            self.previous = session.previous;
+        }
+        Ok(())
+    }
+}
+
+pub fn send(mut args: Arguments, mut input: Stdin, mut out: Stdout) {
+    let words = args.args();
+    sender::run(&words, &mut input, &mut out);
+}
+
+pub fn main(input: Stdin, out: Stdout, threads: Threads) {
+    drive(input, out, None);
+}
+
+pub fn timed(input: Stdin, out: Stdout, clock: Clock, threads: Threads) {
+    drive(input, out, Some(clock));
+}
+
+fn drive(input: Stdin, mut out: Stdout, clock: Option<Clock>) {
+    let mut reader = input::open(input);
+    let mut owner = Owner { clock, archive: 0, previous: None, saved: None };
+    let mut reply: Vec<u8> = Vec::new();
+    loop {
+        let result = match reader.next() {
+            Ok(input::Unit::Command(line)) => request(&mut owner.saved, &line, &mut reply),
+            Ok(input::Unit::Archive(lines)) => owner.receive(&lines, &mut reply),
+            Ok(input::Unit::End) => return,
+            Err(e) => {
+                error(&mut reply, e);
+                out.write(&reply);
+                return;
+            }
+        };
+        if let Err(e) = result { error(&mut reply, e); }
+        out.write(&reply);
+        reply.clear();
+    }
+}

@@ -1,0 +1,131 @@
+//! Validate the whole delivery, including empty parcels, against the owner's
+//! sorted writes. Neither worker state nor file bytes change on refusal.
+use crate::grid::Grid;
+use crate::offers::Proposal;
+use crate::protocol::{Layout, Parcel, Request, Update};
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Refusal {
+    Stale,
+    Destination,
+    Coordinate,
+    Duplicate,
+    Missing,
+    Value,
+    Known,
+}
+
+impl Refusal {
+    pub fn name(&self) -> &'static [u8] {
+        match self {
+            Refusal::Stale => b"stale",
+            Refusal::Destination => b"destination",
+            Refusal::Coordinate => b"coordinate",
+            Refusal::Duplicate => b"duplicate",
+            Refusal::Missing => b"missing",
+            Refusal::Value => b"value",
+            Refusal::Known => b"known",
+        }
+    }
+}
+
+fn locate(writes: &[Proposal], pos: usize) -> Result<usize, Refusal> {
+    let mut begin = 0usize;
+    let mut end = writes.len();
+    while begin < end {
+        let i = begin + (end - begin) / 2;
+        if writes[i].pos == pos { return Ok(i); }
+        if writes[i].pos < pos { begin = i + 1; }
+        else { end = i; }
+    }
+    Err(Refusal::Coordinate)
+}
+
+struct Seen {
+    // Each installation needs a row bit and a column bit.
+    axes: Vec<u8>,
+    workers: Vec<bool>,
+}
+
+impl Seen {
+    fn record(
+        &mut self,
+        id: Request,
+        layout: Layout,
+        worker: usize,
+        writes: &[Proposal],
+        update: &Update,
+    ) -> Result<(), Refusal> {
+        if !update.id.matches(id) { return Err(Refusal::Stale); }
+        if !layout.contains(update.line, update.pos) {
+            return Err(Refusal::Coordinate);
+        }
+        if layout.owner(update.line) != worker {
+            return Err(Refusal::Destination);
+        }
+        let i = locate(writes, update.pos)?;
+        if writes[i].bytes[..layout.width] != update.bytes[..layout.width] {
+            return Err(Refusal::Value);
+        }
+        let bit = if update.line < layout.rows { 1u8 } else { 2u8 };
+        if self.axes[i] & bit != 0 {
+            return Err(Refusal::Duplicate);
+        }
+        self.axes[i] |= bit;
+        Ok(())
+    }
+
+    fn finish(&self) -> Result<(), Refusal> {
+        for present in &self.workers {
+            if !*present { return Err(Refusal::Missing); }
+        }
+        for axes in &self.axes {
+            if *axes != 3 { return Err(Refusal::Missing); }
+        }
+        Ok(())
+    }
+}
+
+fn check_writes(grid: &Grid, writes: &[Proposal]) -> Result<(), Refusal> {
+    for i in 0..writes.len() {
+        let p = &writes[i];
+        if p.pos >= grid.cells() { return Err(Refusal::Coordinate); }
+        if grid.known[p.pos] { return Err(Refusal::Known); }
+        if i > 0 && writes[i - 1].pos >= p.pos { return Err(Refusal::Duplicate); }
+        if !grid.valid(p.pos, &p.bytes[..grid.width]) { return Err(Refusal::Value); }
+    }
+    Ok(())
+}
+
+pub struct Checked {
+    parcels: Vec<Parcel>,
+}
+
+impl Checked {
+    pub fn take(self) -> Vec<Parcel> { self.parcels }
+}
+
+pub fn validate(
+    id: Request,
+    layout: Layout,
+    grid: &Grid,
+    writes: &[Proposal],
+    parcels: Vec<Parcel>,
+) -> Result<Checked, Refusal> {
+    check_writes(grid, writes)?;
+    let mut seen = Seen {
+        axes: vec![0u8; writes.len()],
+        workers: vec![false; layout.workers],
+    };
+    for parcel in &parcels {
+        if !parcel.id.matches(id) { return Err(Refusal::Stale); }
+        if parcel.worker >= layout.workers { return Err(Refusal::Destination); }
+        if seen.workers[parcel.worker] { return Err(Refusal::Duplicate); }
+        seen.workers[parcel.worker] = true;
+        for update in &parcel.updates {
+            seen.record(id, layout, parcel.worker, writes, update)?;
+        }
+    }
+    seen.finish()?;
+    Ok(Checked { parcels })
+}
