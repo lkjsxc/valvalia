@@ -1,0 +1,154 @@
+use crate::types::*;
+
+impl Operand<u8> for Reg {
+    type Width = u8;
+    fn field(&self) -> u8 { self.id }
+    fn width(&self) -> u8 { self.bits }
+}
+
+const NAMES: [[&str; 16]; 4] = [
+    ["al","cl","dl","bl","spl","bpl","sil","dil","r8b","r9b","r10b","r11b","r12b","r13b","r14b","r15b"],
+    ["ax","cx","dx","bx","sp","bp","si","di","r8w","r9w","r10w","r11w","r12w","r13w","r14w","r15w"],
+    ["eax","ecx","edx","ebx","esp","ebp","esi","edi","r8d","r9d","r10d","r11d","r12d","r13d","r14d","r15d"],
+    ["rax","rcx","rdx","rbx","rsp","rbp","rsi","rdi","r8","r9","r10","r11","r12","r13","r14","r15"],
+];
+
+pub fn name(reg: Reg) -> &'static str {
+    let row = match reg.bits { 8 => 0, 16 => 1, 32 => 2, _ => 3 };
+    NAMES[row][reg.id as usize]
+}
+
+pub fn register(word: &str) -> Option<Reg> {
+    let bytes = word.as_bytes();
+    if bytes.len() < 2 || bytes.len() > 4 { return None; }
+    let first = bytes[0];
+    let last = bytes[bytes.len() - 1];
+    let extended = first == b'r' && bytes[1].is_ascii_digit();
+    let row = if extended {
+        match last { b'b' => 0, b'w' => 1, b'd' => 2, _ => 3 }
+    } else if first == b'r' { 3 } else if first == b'e' { 2 }
+    else if last == b'l' { 0 } else { 1 };
+    let offset = if extended { 8 } else { 0 };
+    for id in offset..offset + 8 {
+        if NAMES[row][id] == word {
+            return Some(Reg { id: id as u8, bits: 8 << row });
+        }
+    }
+    None
+}
+
+pub fn ident(word: &str) -> bool {
+    let bytes = word.as_bytes();
+    if bytes.is_empty() || bytes[0].is_ascii_digit() { return false; }
+    for b in bytes {
+        if !b.is_ascii_alphanumeric() && *b != b'_' { return false; }
+    }
+    true
+}
+
+fn number(s: &str, col: usize) -> Result<i64, Error> {
+    let negative = s.starts_with('-');
+    let raw = if negative { &s[1..] } else { s };
+    let hex = raw.starts_with("0x");
+    let digits = if hex { &raw[2..] } else { raw };
+    if digits.is_empty() { return Err(fault(col, "syntax")); }
+    let mut at = col + s.len() - digits.len();
+    for byte in digits.as_bytes() {
+        if !byte.is_ascii_digit() && !(hex && byte.is_ascii_hexdigit()) {
+            return Err(fault(at, "syntax"));
+        }
+        at += 1;
+    }
+    let radix = if hex { 16 } else { 10 };
+    let value = u64::from_str_radix(digits, radix).map_err(|_| fault(col, "range"))?;
+    if negative {
+        if value > 9223372036854775808u64 { return Err(fault(col, "range")); }
+        return Ok((value as i64).wrapping_neg());
+    }
+    Ok(value as i64)
+}
+
+fn closing(s: &str, col: usize) -> Result<(), Syntax> {
+    if s.ends_with(']') { Ok(()) } else { Err(Syntax { col: col + s.len() }) }
+}
+
+fn address(s: &str, col: usize, bits: u8) -> Result<Address<'_>, Error> {
+    closing(s, col)?;
+    let mut mem = Address { bits, base: NONE, index: NONE, scale: 1, disp: 0, symbol: "" };
+    let mut at = 1;
+    let end = s.len() - 1;
+    let bytes = s.as_bytes();
+    if at == end { return Err(fault(col + at, "address")); }
+    while at < end {
+        let minus = bytes[at] == b'-';
+        if minus || bytes[at] == b'+' { at += 1; }
+        let start = at;
+        while at < end && bytes[at] != b'+' && bytes[at] != b'-' { at += 1; }
+        let part = &s[start..at];
+        let pos = col + start + part.len() - part.trim_start().len();
+        let term = part.trim();
+        if term.is_empty() { return Err(fault(pos, "address")); }
+        if term.as_bytes()[0].is_ascii_digit() {
+            let n = number(term, pos)?;
+            if n < 0 || n > 2147483648 { return Err(fault(pos, "range")); }
+            mem.disp += if minus { -n } else { n };
+        } else if minus {
+            return Err(fault(pos, "address"));
+        } else if term == "rip" {
+            if mem.base != NONE || mem.index != NONE { return Err(fault(pos, "address")); }
+            mem.base = RIP;
+        } else {
+            let (head, factor) = term.split_once('*').unwrap_or((term, ""));
+            let reg = register(head.trim());
+            if let Some(r) = reg {
+                if r.bits != 64 || mem.base == RIP { return Err(fault(pos, "address")); }
+                if mem.base == NONE && head.len() == term.len() {
+                    mem.base = r.id;
+                } else {
+                    if mem.index != NONE || r.id == 4 { return Err(fault(pos, "address")); }
+                    mem.index = r.id;
+                    if head.len() != term.len() {
+                        mem.scale = match factor.trim() {
+                            "1" => 1, "2" => 2, "4" => 4, "8" => 8,
+                            _ => return Err(fault(pos + head.len() + 1, "scale")),
+                        };
+                    }
+                }
+            } else if mem.base == RIP && ident(term) && mem.symbol.is_empty() {
+                mem.symbol = term;
+            } else {
+                return Err(fault(pos, "address"));
+            }
+        }
+    }
+    if mem.disp < -2147483648 || mem.disp > 2147483647 { return Err(fault(col, "range")); }
+    Ok(mem)
+}
+
+pub fn parse(s: &str, col: usize) -> Result<Arg<'_>, Error> {
+    if let Some(r) = register(s) { return Ok(Arg::Register(r)); }
+    let (bits, skip) = if s.starts_with("qword ") { (64, 6) }
+        else if s.starts_with("dword ") { (32, 6) }
+        else if s.starts_with("byte ") { (8, 5) }
+        else { (0, 0) };
+    if s[skip..].starts_with('[') {
+        return Ok(Arg::Memory(address(&s[skip..], col + skip, bits)?));
+    }
+    if ident(s) { return Ok(Arg::Label(s)); }
+    Ok(Arg::Immediate(number(s, col)?))
+}
+
+fn reg_tree<T: Operand<u8, Width = u8>>(reg: &T) -> String {
+    format!("reg {} {}", reg.width(), reg.field())
+}
+
+pub fn tree(text: &str) -> Result<String, Error> {
+    let arg = parse(text, 1)?;
+    Ok(match arg {
+        Arg::Register(r) => reg_tree(&r),
+        Arg::Immediate(n) => format!("imm {}", n),
+        Arg::Memory(m) => format!("mem {} {} {} {} {} {}", m.bits, m.base, m.index, m.scale, m.disp, m.symbol),
+        Arg::Label(s) => format!("label {}", s),
+        Arg::Empty => String::new(),
+    })
+}

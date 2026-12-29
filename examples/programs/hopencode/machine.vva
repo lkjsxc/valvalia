@@ -1,0 +1,207 @@
+use crate::types::*;
+use crate::flags::{mask, condition, alu};
+use crate::decode::{one, Decoded};
+use crate::table::{Op, Row};
+
+pub const SPACE: usize = 65536;
+pub const STACK: usize = 4096;
+pub const LIMIT: u64 = 50000000;
+
+pub struct Machine {
+    pub regs: [u64; 16],
+    pub flags: u16,
+    pub steps: u64,
+    pub taken: u64,
+    pub pc: usize,
+    data: Vec<u8>,
+}
+
+fn start(image: &[u8]) -> Result<Machine, Error> {
+    if image.len() > SPACE - STACK { return Err(fault(1, "image")); }
+    let mut regs = [0u64; 16];
+    regs[4] = SPACE as u64;
+    let mut data = Vec::with_capacity(SPACE);
+    data.extend_from_slice(image);
+    data.resize(SPACE, 0);
+    Ok(Machine { regs, data, flags: 0, steps: 0, taken: 0, pc: 0 })
+}
+
+impl Machine {
+    fn address(&self, m: Address<'_>) -> u64 {
+        let mut addr = m.disp as u64;
+        if m.base == RIP { addr = addr.wrapping_add(self.pc as u64); }
+        if m.base < NONE { addr = addr.wrapping_add(self.regs[m.base as usize]); }
+        if m.index < NONE {
+            let delta = self.regs[m.index as usize].wrapping_mul(m.scale as u64);
+            addr = addr.wrapping_add(delta);
+        }
+        addr
+    }
+
+    fn range(&self, addr: u64, count: usize) -> Result<usize, Error> {
+        if addr > (SPACE - count) as u64 { return Err(fault(self.pc, "memory")); }
+        Ok(addr as usize)
+    }
+
+    fn load(&self, addr: u64, count: usize) -> Result<u64, Error> {
+        let at = self.range(addr, count)?;
+        let mut value = 0u64;
+        for i in 0..count { value |= (self.data[at + i] as u64) << (i * 8); }
+        Ok(value)
+    }
+
+    fn store(&mut self, addr: u64, count: usize, value: u64) -> Result<(), Error> {
+        let at = self.range(addr, count)?;
+        for i in 0..count { self.data[at + i] = ((value >> (8 * i)) & 255) as u8; }
+        Ok(())
+    }
+
+    fn read(&self, arg: Arg<'_>) -> Result<u64, Error> {
+        match arg {
+            Arg::Register(r) => Ok(self.regs[r.id as usize] & mask(r.bits)),
+            Arg::Immediate(n) => Ok(n as u64),
+            Arg::Memory(m) => self.load(self.address(m), (m.bits / 8) as usize),
+            _ => Err(fault(self.pc, "source")),
+        }
+    }
+
+    fn write(&mut self, dest: Arg<'_>, value: u64) -> Result<(), Error> {
+        match dest {
+            Arg::Register(r) => {
+                let index = r.id as usize;
+                if r.bits == 8 {
+                    self.regs[index] = (self.regs[index] & !255u64) | (value & 255);
+                } else { self.regs[index] = value & mask(r.bits); }
+                Ok(())
+            }
+            Arg::Memory(m) => {
+                let addr = self.address(m);
+                self.store(addr, (m.bits / 8) as usize, value)
+            }
+            _ => Err(fault(self.pc, "destination")),
+        }
+    }
+
+    fn push(&mut self, value: u64) -> Result<(), Error> {
+        let sp = self.regs[4];
+        if sp < (SPACE - STACK + 8) as u64 || sp > SPACE as u64 { return Err(fault(self.pc, "stack")); }
+        self.regs[4] = sp - 8;
+        self.store(sp - 8, 8, value)
+    }
+
+    fn pop(&mut self) -> Result<u64, Error> {
+        let sp = self.regs[4];
+        if sp < (SPACE - STACK) as u64 || sp > (SPACE - 8) as u64 { return Err(fault(self.pc, "stack")); }
+        self.regs[4] = sp + 8;
+        self.load(sp, 8)
+    }
+
+    fn jump(&mut self, target: u64) {
+        self.pc = target as usize;
+        self.taken += 1;
+    }
+
+    fn execute(&mut self, d: Decoded<'_>) -> Result<bool, Error> {
+        let op = d.row.op;
+        let a = d.ins.a;
+        let b = d.ins.b;
+        self.pc = d.end;
+        self.steps += 1;
+        match op {
+            Op::Mov => {
+                let value = self.read(b)?;
+                self.write(a, value)?;
+            }
+            Op::Lea => {
+                if let Arg::Memory(m) = b {
+                    let addr = self.address(m);
+                    self.write(a, addr)?;
+                }
+            }
+            Op::Push => {
+                let value = self.read(a)?;
+                self.push(value)?;
+            }
+            Op::Pop => {
+                let value = self.pop()?;
+                self.write(a, value)?;
+            }
+            Op::Ret => {
+                if self.regs[4] == SPACE as u64 { return Ok(false); }
+                let target = self.pop()?;
+                self.jump(target);
+            }
+            Op::Call | Op::Jump | Op::Branch => {
+                if op != Op::Branch || condition(self.flags, d.row.cc) {
+                    let target = match a {
+                        Arg::Immediate(n) => (self.pc as u64).wrapping_add(n as u64),
+                        _ => self.read(a)?,
+                    };
+                    if op == Op::Call { self.push(d.end as u64)?; }
+                    self.jump(target);
+                }
+            }
+            Op::Set => {
+                let value = condition(self.flags, d.row.cc) as u64;
+                self.write(a, value)?;
+            }
+            _ => {
+                let (left, right) = match d.ins.c {
+                    Arg::Empty => (a, b),
+                    _ => (b, d.ins.c),
+                };
+                let bits = crate::encode::bits(a);
+                let (value, flags) = alu(op, self.read(left)?, self.read(right)?, bits, self.flags);
+                self.flags = flags;
+                if op != Op::Test && op != Op::Cmp { self.write(a, value)?; }
+            }
+        }
+        Ok(true)
+    }
+
+    // A register-only SUB 1 / JNE back-edge has no intermediate observers.
+    // Skip all but the final iteration. Retire the last pair normally for
+    // precise flags and PC, and never skip across the requested step limit.
+    fn countdown(&mut self, rows: &[Row], image: &[u8], d: Decoded<'_>, limit: u64) {
+        if d.row.op != Op::Sub || !matches!(d.ins.b, Arg::Immediate(1)) { return; }
+        if let Arg::Register(r) = d.ins.a {
+            let n = self.regs[r.id as usize] & mask(r.bits);
+            if n < 2 || n > (limit - self.steps) / 2 { return; }
+            if let Ok(branch) = one(rows, image, d.end) {
+                if branch.row.op == Op::Branch && branch.row.cc == 5 {
+                    if let Arg::Immediate(delta) = branch.ins.a {
+                        if (branch.end as i64) + delta == self.pc as i64 {
+                            self.regs[r.id as usize] = 1;
+                            self.steps += (n - 1) * 2;
+                            self.taken += n - 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn summary(&self) -> String {
+        let mut result = format!("{} {} {}", self.steps, self.taken, self.flags);
+        for r in &self.regs { result.push_str(&format!(" {}", r)); }
+        result
+    }
+}
+
+pub fn run(rows: &[Row], image: &[u8], limit: u64) -> Result<Machine, Error> {
+    let mut state = start(image)?;
+    loop {
+        if state.steps == limit { return Err(fault(state.pc, "steps")); }
+        if state.pc >= image.len() { return Err(fault(state.pc, "pc")); }
+        let d = one(rows, image, state.pc)?;
+        state.countdown(rows, image, d, limit);
+        if !state.execute(d)? { return Ok(state); }
+    }
+}
+
+pub fn program(rows: &[Row], text: &str) -> Result<String, Error> {
+    match crate::assemble::assemble(rows, text) {
+        Ok(image) => Ok(run(rows, &image.bytes, LIMIT)?.summary()),
+        Err(p) => Ok(crate::assemble::diagnostic(text, p)),
+    }
+}

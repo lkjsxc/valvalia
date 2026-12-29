@@ -1,0 +1,86 @@
+use crate::types::*;
+
+pub fn hex(bytes: &[u8]) -> String {
+    let digits = b"0123456789abcdef";
+    let mut result = String::new();
+    for byte in bytes {
+        result.push(digits[(byte >> 4) as usize] as char);
+        result.push(digits[(byte & 15) as usize] as char);
+    }
+    result
+}
+
+pub fn little(out: &mut Vec<u8>, value: i64, count: usize) {
+    let mut n = value;
+    for _ in 0..count {
+        out.push((n & 255) as u8);
+        n >>= 8;
+    }
+}
+
+pub fn fits_byte(n: i64) -> bool { n >= -128 && n <= 127 }
+
+pub fn fits_word(n: i64) -> bool { n >= -2147483648 && n <= 2147483647 }
+
+fn high(field: u8) -> u8 { (field >> 3) & 1 }
+
+pub fn rex(out: &mut Vec<u8>, wide: bool, reg: u8, index: u8, base: u8, force: bool) {
+    let prefix = 64 | ((wide as u8) << 3) | (high(reg) << 2) | (high(index) << 1) | high(base);
+    if prefix != 64 || force { out.push(prefix); }
+}
+
+fn triplet(mode: u8, reg: u8, rm: u8) -> u8 {
+    (mode << 6) | ((reg & 7) << 3) | (rm & 7)
+}
+
+pub fn prefix(out: &mut Vec<u8>, bits: u8, reg: u8, rm: Arg<'_>) {
+    match rm {
+        Arg::Register(r) => rex(out, bits == 64, reg, NONE, r.id, bits == 8 && r.id >= 4),
+        Arg::Memory(m) => rex(out, bits == 64, reg, m.index, m.base, false),
+        _ => {}
+    }
+}
+
+fn memory(out: &mut Vec<u8>, reg: u8, m: Address<'_>) {
+    if m.base == RIP {
+        out.push(triplet(0, reg, 5));
+        little(out, m.disp, 4);
+        return;
+    }
+    let absent = m.base == NONE;
+    let sib = absent || m.index != NONE || m.base & 7 == 4;
+    // The no-displacement encoding of base 5 has another meaning.
+    let mode = if absent || (m.disp == 0 && m.base & 7 != 5) { 0 }
+        else if fits_byte(m.disp) { 1 } else { 2 };
+    let rm = if sib { 4 } else { m.base };
+    out.push(triplet(mode, reg, rm));
+    if sib {
+        let log = match m.scale { 1 => 0, 2 => 1, 4 => 2, _ => 3 };
+        let index = if m.index == NONE { 4 } else { m.index };
+        let base = if absent { 5 } else { m.base };
+        out.push(triplet(log, index, base));
+    }
+    if mode == 1 { little(out, m.disp, 1); }
+    if absent || mode == 2 { little(out, m.disp, 4); }
+}
+
+pub fn modrm(out: &mut Vec<u8>, reg: u8, rm: Arg<'_>) {
+    match rm {
+        Arg::Memory(m) => memory(out, reg, m),
+        Arg::Register(r) => out.push(triplet(3, reg, r.id)),
+        _ => {}
+    }
+}
+
+pub fn probe(text: &str) -> Result<String, Error> {
+    let rm = crate::operand::parse(text, 1)?;
+    match rm {
+        Arg::Register(_) | Arg::Memory(_) => {
+            let mut out = Vec::new();
+            prefix(&mut out, 64, 0, rm);
+            modrm(&mut out, 0, rm);
+            Ok(hex(&out))
+        }
+        _ => Err(fault(1, "address")),
+    }
+}
