@@ -8,7 +8,9 @@ use crate::tracks::{absent, live, observe, start, Track};
 // eligibility, closing age and coverage from the movie and prior log.
 fn check_one(movie: &Movie, tracks: &mut Vec<Track>, frame: &Frame, a: Action) -> bool {
     let n = frame.number;
-    if n != a.frame || a.id == 0 { return false; }
+    if n != a.frame || a.id == 0 {
+        return false;
+    }
     if a.index < 6 {
         if a.index >= frame.spots.len() || frame.spots[a.index].tag != a.tag {
             return false;
@@ -24,9 +26,13 @@ fn check_one(movie: &Movie, tracks: &mut Vec<Track>, frame: &Frame, a: Action) -
             tracks.push(start(a.id, n, frame.spots[a.index]));
         }
         Change::Match => {
-            if a.id > tracks.len() || a.index == 6 { return false; }
+            if a.id > tracks.len() || a.index == 6 {
+                return false;
+            }
             let t = &mut tracks[a.id - 1];
-            if !live(t) { return false; }
+            if !live(t) {
+                return false;
+            }
             let point = frame.spots[a.index];
             let c = distance(predict(&t.history, n), point);
             if a.cost != c || c > 4 * movie.radius * movie.radius {
@@ -35,7 +41,9 @@ fn check_one(movie: &Movie, tracks: &mut Vec<Track>, frame: &Frame, a: Action) -
             observe(t, n, point, c);
         }
         Change::Miss | Change::Close => {
-            if a.id > tracks.len() || a.index != 6 { return false; }
+            if a.id > tracks.len() || a.index != 6 {
+                return false;
+            }
             let t = &mut tracks[a.id - 1];
             if !live(t) || matches!(a.change, Change::Close) != (t.totals.missed == 1) {
                 return false;
@@ -54,10 +62,14 @@ pub fn check(movie: &Movie, log: &[Batch]) -> Result<Vec<Track>, Problem> {
     for n in 0..log.len() {
         let frame = &movie.frames[n];
         let batch = &log[n];
-        if batch.frame != n { return Err(bad(n + 1, 1, "order")); }
+        if batch.frame != n {
+            return Err(bad(n + 1, 1, "order"));
+        }
         let mut needed = 0usize;
         for track in &tracks {
-            if live(track) { needed += 1; }
+            if live(track) {
+                needed += 1;
+            }
         }
         let mut prev = 0usize;
         let mut prev_birth = 0usize;
@@ -73,12 +85,16 @@ pub fn check(movie: &Movie, log: &[Batch]) -> Result<Vec<Track>, Problem> {
                 }
                 prev_birth = a.index + 1;
             } else {
-                if needed == 0 { return Err(bad(n + 1, 1, "extra")); }
+                if needed == 0 {
+                    return Err(bad(n + 1, 1, "extra"));
+                }
                 needed -= 1;
             }
             if a.index < 6 {
                 let bit = 1usize << a.index;
-                if used & bit != 0 { return Err(bad(n + 1, 1, "reused")); }
+                if used & bit != 0 {
+                    return Err(bad(n + 1, 1, "reused"));
+                }
                 used |= bit;
             }
         }

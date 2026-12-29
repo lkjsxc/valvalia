@@ -1,0 +1,90 @@
+// A worker can win a local tie and still lose that set in the merge.
+// Show every exact answer, including the empty set, and mark the one
+// used in the global assignment. Report in delivery order.
+use crate::audit::Action;
+use crate::input::{bad, Frame, Problem};
+use crate::motion::fraction;
+use crate::partition::Routing;
+use crate::proposal::{Alternative, Reply};
+use crate::table::{pick, Plan, Row};
+
+fn print_action(text: &mut String, action: Action) {
+    if action.index == 6 {
+        text.push_str(&format!("skip {}\n", action.id));
+    } else {
+        text.push_str(&format!(
+            "take {} {} {}\n",
+            action.id,
+            action.tag,
+            fraction(action.cost, 4)
+        ));
+    }
+}
+
+fn print_option(text: &mut String, offer: &Alternative, selected: bool) {
+    let label = if selected { "selected" } else { "option" };
+    let cost = fraction(offer.plan.cost, 4);
+    text.push_str(&format!(
+        "{} {} {} {}\n",
+        label,
+        offer.plan.used,
+        cost,
+        offer.actions.len()
+    ));
+    for action in &offer.actions {
+        print_action(text, *action);
+    }
+}
+
+fn used_by(winner: Plan, source: usize, route: Routing, rows: &[Row]) -> usize {
+    let mut mask = 0usize;
+    for row in rows {
+        if route.owner(row.id) == source {
+            let index = pick(winner, row.rank);
+            if index != 6 {
+                mask |= 1usize << index;
+            }
+        }
+    }
+    mask
+}
+
+// Reconstruct all selected offers together. They must give the same
+// set, cost and ID-ordered choices as the merged plan exactly once.
+pub fn describe(
+    replies: &[Reply],
+    winner: Plan,
+    route: Routing,
+    frame: &Frame,
+    rows: &[Row],
+) -> Result<String, Problem> {
+    let mut text = String::new();
+    let mut order = 0usize;
+    let mut cost = 0i64;
+    let mut used = 0usize;
+    let mut chosen = 0usize;
+    for reply in replies {
+        let mask = used_by(winner, reply.source, route, rows);
+        text.push_str(&format!(
+            "sheet {} {} {}\n",
+            reply.frame,
+            reply.source,
+            reply.offers.len()
+        ));
+        for offer in &reply.offers {
+            let selected = mask == offer.plan.used;
+            if selected {
+                chosen += 1;
+                order |= offer.plan.order;
+                cost += offer.plan.cost;
+                used |= offer.plan.used;
+            }
+            print_option(&mut text, offer, selected);
+        }
+    }
+    if chosen != route.count || used != winner.used || order != winner.order || cost != winner.cost
+    {
+        return Err(bad(frame.number + 1, 1, "selection"));
+    }
+    Ok(text)
+}

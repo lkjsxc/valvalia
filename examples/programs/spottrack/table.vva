@@ -24,7 +24,13 @@ pub struct Plan {
 }
 
 pub fn empty() -> Plan {
-    Plan { valid: true, used: 0, count: 0, cost: 0, order: 0 }
+    Plan {
+        valid: true,
+        used: 0,
+        count: 0,
+        cost: 0,
+        order: 0,
+    }
 }
 
 pub fn vacant(size: usize) -> Vec<Plan> {
@@ -55,10 +61,18 @@ pub fn take(mut plan: Plan, rank: usize, pair: Pair) -> Plan {
 }
 
 pub fn better(p: Plan, current: Plan) -> bool {
-    if !p.valid { return false; }
-    if !current.valid { return true; }
-    if p.count != current.count { return p.count > current.count; }
-    if p.cost != current.cost { return p.cost < current.cost; }
+    if !p.valid {
+        return false;
+    }
+    if !current.valid {
+        return true;
+    }
+    if p.count != current.count {
+        return p.count > current.count;
+    }
+    if p.cost != current.cost {
+        return p.cost < current.cost;
+    }
     p.order < current.order
 }
 
@@ -117,9 +131,18 @@ pub fn two_frames(movie: &Movie) -> Result<String, Problem> {
     let mut rows = Vec::new();
     for rank in 0..initial.len() {
         let s = initial[rank];
-        let predicted = Prediction { x: 2 * s.x, y: 2 * s.y };
+        let predicted = Prediction {
+            x: 2 * s.x,
+            y: 2 * s.y,
+        };
         let pairs = allowed(predicted, spots, movie.radius);
-        rows.push(Row { missed: false, id: rank + 1, rank, predicted, pairs });
+        rows.push(Row {
+            missed: false,
+            id: rank + 1,
+            rank,
+            predicted,
+            pairs,
+        });
     }
     let plan = choose(&rows, spots.len());
     let mut text = String::new();
@@ -130,7 +153,12 @@ pub fn two_frames(movie: &Movie) -> Result<String, Problem> {
         } else {
             for edge in &row.pairs {
                 if edge.index == index {
-                    text.push_str(&format!("match {} {} {}\n", row.id, edge.tag, fraction(edge.cost, 4)));
+                    text.push_str(&format!(
+                        "match {} {} {}\n",
+                        row.id,
+                        edge.tag,
+                        fraction(edge.cost, 4)
+                    ));
                 }
             }
         }

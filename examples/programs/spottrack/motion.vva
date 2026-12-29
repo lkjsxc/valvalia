@@ -37,7 +37,13 @@ pub fn fraction(mut n: i64, mut d: i64) -> String {
 }
 
 pub fn forecast(p: Prediction, frame: usize, id: usize) -> String {
-    format!("predict {} {} {} {}\n", frame, id, fraction(p.x, 2), fraction(p.y, 2))
+    format!(
+        "predict {} {} {} {}\n",
+        frame,
+        id,
+        fraction(p.x, 2),
+        fraction(p.y, 2)
+    )
 }
 
 // Calibrate on a supplied path. An empty row advances time but never
@@ -58,7 +64,11 @@ pub fn calibrate(movie: &Movie, end: usize, text: &mut String) -> Result<Vec<Sig
             }
         }
         if !frame.spots.is_empty() {
-            history.push(Sighting { frame: now, point: frame.spots[0], cost: 0 });
+            history.push(Sighting {
+                frame: now,
+                point: frame.spots[0],
+                cost: 0,
+            });
         }
     }
     Ok(history)

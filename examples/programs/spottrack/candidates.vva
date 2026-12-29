@@ -1,5 +1,5 @@
 use crate::input::{bad, Movie, Problem, Spot};
-use crate::motion::{forecast, fraction, predict, Prediction, calibrate};
+use crate::motion::{calibrate, forecast, fraction, predict, Prediction};
 
 #[derive(Clone, Copy)]
 pub struct Pair {
@@ -19,7 +19,11 @@ pub fn allowed(p: Prediction, spots: &[Spot], radius: i64) -> Vec<Pair> {
     for i in 0..spots.len() {
         let cost = distance(p, spots[i]);
         if cost <= 4 * radius * radius {
-            pairs.push(Pair { index: i, tag: spots[i].tag, cost });
+            pairs.push(Pair {
+                index: i,
+                tag: spots[i].tag,
+                cost,
+            });
         }
     }
     pairs.sort_by_key(|pair| pair.cost);
@@ -28,7 +32,12 @@ pub fn allowed(p: Prediction, spots: &[Spot], radius: i64) -> Vec<Pair> {
 
 pub fn describe(id: usize, pairs: &[Pair], text: &mut String) {
     for pair in pairs {
-        text.push_str(&format!("allow {} {} {}\n", id, pair.tag, fraction(pair.cost, 4)));
+        text.push_str(&format!(
+            "allow {} {} {}\n",
+            id,
+            pair.tag,
+            fraction(pair.cost, 4)
+        ));
     }
 }
 

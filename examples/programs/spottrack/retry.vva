@@ -20,19 +20,32 @@ fn snapshot(slots: &[Slot], next: usize) -> String {
     text
 }
 
-fn reject_proposal(replies: &[Reply], rows: &[Row], frame: &Frame,
-                   route: Routing, expected: &str) -> Result<(), Problem> {
+fn reject_proposal(
+    replies: &[Reply],
+    rows: &[Row],
+    frame: &Frame,
+    route: Routing,
+    expected: &str,
+) -> Result<(), Problem> {
     match crate::merge::accept(replies, rows, frame, route, 2) {
         Err(fault) => {
-            if fault.reason == expected { return Ok(()); }
+            if fault.reason == expected {
+                return Ok(());
+            }
             Err(fault)
         }
         Ok(_) => Err(bad(frame.number + 1, 1, "accepted_reply")),
     }
 }
 
-pub fn repeat(movie: &Movie, slots: &[Slot], ids: &[usize], frame: &Frame,
-              rows: &[Row], old: &[Reply]) -> Result<Plan, Problem> {
+pub fn repeat(
+    movie: &Movie,
+    slots: &[Slot],
+    ids: &[usize],
+    frame: &Frame,
+    rows: &[Row],
+    old: &[Reply],
+) -> Result<Plan, Problem> {
     let route = movie.route;
     // Stop before merging the first pass. A second request for exactly
     // the same frame still supersedes the first pass.
@@ -44,12 +57,21 @@ pub fn repeat(movie: &Movie, slots: &[Slot], ids: &[usize], frame: &Frame,
         reject_proposal(&fresh, rows, frame, route, "source")?;
         fresh[1].source = source;
     }
-    if route.reverse { fresh.reverse(); }
+    if route.reverse {
+        fresh.reverse();
+    }
     crate::merge::accept(&fresh, rows, frame, route, 2)
 }
 
-fn reject(slots: &mut [Slot], packets: &[Packet], batch: &Batch, route: Routing,
-          frame: &Frame, next: &mut usize, expected: &str) -> Result<(), Problem> {
+fn reject(
+    slots: &mut [Slot],
+    packets: &[Packet],
+    batch: &Batch,
+    route: Routing,
+    frame: &Frame,
+    next: &mut usize,
+    expected: &str,
+) -> Result<(), Problem> {
     let before = snapshot(slots, *next);
     match commit(slots, packets, batch, route, frame, next) {
         Ok(()) => return Err(bad(frame.number + 1, 1, "accepted_commit")),
@@ -66,8 +88,13 @@ fn reject(slots: &mut [Slot], packets: &[Packet], batch: &Batch, route: Routing,
     Ok(())
 }
 
-fn double_claim(slots: &mut [Slot], batch: &Batch, route: Routing,
-                frame: &Frame, next: &mut usize) -> Result<(), Problem> {
+fn double_claim(
+    slots: &mut [Slot],
+    batch: &Batch,
+    route: Routing,
+    frame: &Frame,
+    next: &mut usize,
+) -> Result<(), Problem> {
     // Preserve the second action's ID and give it a real (index, tag)
     // already claimed by a different ID, possibly in another slot.
     let mut packets = send(batch, route);
@@ -75,7 +102,9 @@ fn double_claim(slots: &mut [Slot], batch: &Batch, route: Routing,
     for i in 0..packets.len() {
         for j in 0..packets[i].edits.len() {
             let a = packets[i].edits[j];
-            if a.index == 6 { continue; }
+            if a.index == 6 {
+                continue;
+            }
             if let Some(index) = first {
                 packets[i].edits[j].index = index;
                 packets[i].edits[j].tag = frame.spots[index].tag;
@@ -87,8 +116,13 @@ fn double_claim(slots: &mut [Slot], batch: &Batch, route: Routing,
     Err(bad(frame.number + 1, 1, "too_few_actions"))
 }
 
-pub fn exercise(slots: &mut [Slot], batch: &Batch, route: Routing,
-                frame: &Frame, next: &mut usize) -> Result<(), Problem> {
+pub fn exercise(
+    slots: &mut [Slot],
+    batch: &Batch,
+    route: Routing,
+    frame: &Frame,
+    next: &mut usize,
+) -> Result<(), Problem> {
     let mut packets = send(batch, route);
     let last = route.count - 1;
     packets[last].frame += 1;
@@ -114,7 +148,13 @@ pub fn exercise(slots: &mut [Slot], batch: &Batch, route: Routing,
     Ok(())
 }
 
-pub fn duplicate(slots: &mut [Slot], packets: &[Packet], batch: &Batch, route: Routing,
-                 frame: &Frame, next: &mut usize) -> Result<(), Problem> {
+pub fn duplicate(
+    slots: &mut [Slot],
+    packets: &[Packet],
+    batch: &Batch,
+    route: Routing,
+    frame: &Frame,
+    next: &mut usize,
+) -> Result<(), Problem> {
     reject(slots, packets, batch, route, frame, next, "stale")
 }

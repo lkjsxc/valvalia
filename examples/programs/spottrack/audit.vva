@@ -29,8 +29,12 @@ pub struct Batch {
 }
 
 pub fn equal(a: Action, b: Action) -> bool {
-    a.frame == b.frame && a.id == b.id && a.index == b.index &&
-        a.tag == b.tag && a.cost == b.cost && kind(a.change) == kind(b.change)
+    a.frame == b.frame
+        && a.id == b.id
+        && a.index == b.index
+        && a.tag == b.tag
+        && a.cost == b.cost
+        && kind(a.change) == kind(b.change)
 }
 
 fn kind(change: Change) -> usize {
@@ -42,14 +46,39 @@ fn kind(change: Change) -> usize {
     }
 }
 
-pub fn claim(id: usize, frame: usize, index: usize, spot: Spot, change: Change, cost: i64) -> Action {
-    Action { frame, id, change, index, tag: spot.tag, cost }
+pub fn claim(
+    id: usize,
+    frame: usize,
+    index: usize,
+    spot: Spot,
+    change: Change,
+    cost: i64,
+) -> Action {
+    Action {
+        frame,
+        id,
+        change,
+        index,
+        tag: spot.tag,
+        cost,
+    }
 }
 
 pub fn decision(row: &Row, index: usize, frame: &Frame) -> Action {
     if index == 6 {
-        let change = if row.missed { Change::Close } else { Change::Miss };
-        return Action { frame: frame.number, id: row.id, change, index, tag: 0, cost: 0 };
+        let change = if row.missed {
+            Change::Close
+        } else {
+            Change::Miss
+        };
+        return Action {
+            frame: frame.number,
+            id: row.id,
+            change,
+            index,
+            tag: 0,
+            cost: 0,
+        };
     }
     let spot = frame.spots[index];
     let cost = distance(row.predicted, spot);
@@ -68,7 +97,10 @@ pub fn describe_plan(rows: &[Row], plan: Plan, frame: &Frame, next: usize) -> Ba
             id += 1;
         }
     }
-    Batch { frame: frame.number, actions }
+    Batch {
+        frame: frame.number,
+        actions,
+    }
 }
 
 pub fn detail(batch: &Batch, rows: &[Row], text: &mut String) {
@@ -80,7 +112,12 @@ pub fn detail(batch: &Batch, rows: &[Row], text: &mut String) {
     for a in &batch.actions {
         match a.change {
             Change::Match => {
-                text.push_str(&format!("match {} {} {}\n", a.id, a.tag, fraction(a.cost, 4)));
+                text.push_str(&format!(
+                    "match {} {} {}\n",
+                    a.id,
+                    a.tag,
+                    fraction(a.cost, 4)
+                ));
             }
             Change::Birth => {
                 text.push_str(&format!("birth {} {}\n", a.id, a.tag));
@@ -115,6 +152,13 @@ pub fn totals(batch: &Batch, text: &mut String) {
             }
         }
     }
-    text.push_str(&format!("total {} {} {} {} {} {}\n",
-        batch.frame, hits, births, misses, closed, fraction(cost, 4)));
+    text.push_str(&format!(
+        "total {} {} {} {} {} {}\n",
+        batch.frame,
+        hits,
+        births,
+        misses,
+        closed,
+        fraction(cost, 4)
+    ));
 }

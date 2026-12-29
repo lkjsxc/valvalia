@@ -1,27 +1,46 @@
-mod retry;
+mod audit;
+mod candidates;
 mod delivery;
-mod shadow;
+mod edit;
+mod exchange;
+mod input;
+mod journal;
+mod merge;
+mod motion;
 mod partition;
 mod proposal;
-mod merge;
-mod rounds;
-mod audit;
+mod reconcile;
 mod replay;
-mod edit;
-mod tracks;
+mod retry;
+mod rounds;
+mod scoped;
+mod shadow;
+mod sheets;
+mod shutdown;
 mod table;
-mod candidates;
-mod motion;
-mod input;
+mod tracks;
 
 use crate::input::{Movie, Problem};
 
-fn dispatch(movie: &Movie) -> Result<String, Problem> {
-    if matches!(movie.mode.as_str(), "slots" | "commit" | "retry") { return rounds::run(movie); }
-    if movie.mode == "paths" || matches!(movie.mode.as_str(), "walk" | "audit" | "compact") { return tracks::follow(movie); }
-    if movie.mode == "assign" { return table::two_frames(movie); }
-    if movie.mode == "edges" { return candidates::inspect(movie); }
-    if movie.mode == "predict" { return motion::trace(movie); }
+fn dispatch(movie: &Movie, supplied: Option<&str>) -> Result<String, Problem> {
+    if matches!(
+        movie.mode.as_str(),
+        "slots" | "commit" | "retry" | "parallel" | "shutdown" | "offers" | "journal" | "verify"
+    ) {
+        return rounds::run(movie, supplied);
+    }
+    if movie.mode == "paths" || matches!(movie.mode.as_str(), "walk" | "audit" | "compact") {
+        return tracks::follow(movie);
+    }
+    if movie.mode == "assign" {
+        return table::two_frames(movie);
+    }
+    if movie.mode == "edges" {
+        return candidates::inspect(movie);
+    }
+    if movie.mode == "predict" {
+        return motion::trace(movie);
+    }
     let mut text = String::new();
     let mut id = 1usize;
     for frame in &movie.frames {
@@ -35,11 +54,18 @@ fn dispatch(movie: &Movie) -> Result<String, Problem> {
 }
 
 fn request(line: &str) -> Result<String, Problem> {
-    let movie = input::read(line)?;
-    dispatch(&movie)
+    let (head, supplied) = match line.split_once('@') {
+        Some((head, log)) => (head, Some(log)),
+        None => (line, None),
+    };
+    let movie = input::read(head)?;
+    if supplied.is_some() && movie.mode != "verify" {
+        return Err(input::bad(0, 1, "log_header"));
+    }
+    dispatch(&movie, supplied)
 }
 
-fn main(mut input: Stdin, mut out: Stdout) {
+fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
     let Ok(bytes) = input.read_to_end() else {
         out.write(b"error 0 0 read\n");
         return;

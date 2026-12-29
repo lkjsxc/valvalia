@@ -27,7 +27,11 @@ pub struct Slot {
 pub fn create(count: usize) -> Vec<Slot> {
     let mut slots = Vec::new();
     for number in 0..count {
-        slots.push(Slot { number, next: 0, tracks: Vec::new() });
+        slots.push(Slot {
+            number,
+            next: 0,
+            tracks: Vec::new(),
+        });
     }
     slots
 }
@@ -68,15 +72,4 @@ pub fn all_rows(slots: &[Slot], ids: &[usize], frame: &Frame, radius: i64) -> Ve
     }
     rows.sort_by_key(|r| r.id);
     rows
-}
-
-pub fn shutdown(slots: Vec<Slot>) -> Vec<Track> {
-    let mut out = Vec::new();
-    for slot in slots {
-        for t in slot.tracks {
-            out.push(t);
-        }
-    }
-    out.sort_by_key(|t| t.id);
-    out
 }

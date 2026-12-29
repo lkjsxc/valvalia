@@ -36,10 +36,21 @@ pub fn produce(slot: &Slot, ids: &[usize], frame: &Frame, radius: i64, pass: usi
             offers.push(explain(plan, &rows, frame));
         }
     }
-    Reply { frame: slot.next, pass, source: slot.number, offers }
+    Reply {
+        frame: slot.next,
+        pass,
+        source: slot.number,
+        offers,
+    }
 }
 
-pub fn collect(slots: &[Slot], ids: &[usize], frame: &Frame, radius: i64, pass: usize) -> Vec<Reply> {
+pub fn collect(
+    slots: &[Slot],
+    ids: &[usize],
+    frame: &Frame,
+    radius: i64,
+    pass: usize,
+) -> Vec<Reply> {
     let mut replies = Vec::new();
     for slot in slots {
         replies.push(produce(slot, ids, frame, radius, pass));

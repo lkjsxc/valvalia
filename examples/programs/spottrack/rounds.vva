@@ -1,12 +1,16 @@
 use crate::audit::{describe_plan, detail, totals};
-use crate::input::{bad, Movie, Problem};
-use crate::partition::{active, all_rows, create, shutdown};
-use crate::tracks::print_path;
-use std::collections::BTreeMap;
 use crate::delivery;
+use crate::input::{bad, Movie, Problem};
+use crate::partition::{active, all_rows, create};
+use std::collections::BTreeMap;
 
-pub fn run(movie: &Movie) -> Result<String, Problem> {
+pub fn run(movie: &Movie, supplied: Option<&str>) -> Result<String, Problem> {
+    let mut journal = crate::journal::begin(movie, supplied)?;
     let route = movie.route;
+    let threaded = matches!(
+        movie.mode.as_str(),
+        "parallel" | "shutdown" | "offers" | "journal" | "verify"
+    );
     let mut slots = create(route.count);
     let mut shadow = BTreeMap::new();
     let mut next = 1usize;
@@ -14,21 +18,43 @@ pub fn run(movie: &Movie) -> Result<String, Problem> {
     for frame in &movie.frames {
         let ids = active(&slots);
         let rows = all_rows(&slots, &ids, frame, movie.radius);
-        let mut replies = crate::proposal::collect(&slots, &ids, frame, movie.radius, 1);
-        if route.reverse { replies.reverse(); }
-        let plan = if movie.mode == "retry" {
-            crate::retry::repeat(movie, &slots, &ids, frame, &rows, &replies)?
+        let plan = if threaded {
+            let (winner, sheets) = crate::scoped::choose(
+                &slots,
+                &ids,
+                frame,
+                &rows,
+                route,
+                movie.radius,
+                movie.mode == "offers",
+            )?;
+            text.push_str(&sheets);
+            winner
         } else {
-            crate::merge::accept(&replies, &rows, frame, route, 1)?
+            let mut replies = crate::proposal::collect(&slots, &ids, frame, movie.radius, 1);
+            if route.reverse {
+                replies.reverse();
+            }
+            if movie.mode == "retry" {
+                crate::retry::repeat(movie, &slots, &ids, frame, &rows, &replies)?
+            } else {
+                crate::merge::accept(&replies, &rows, frame, route, 1)?
+            }
         };
         let batch = describe_plan(&rows, plan, frame, next);
+        journal.accept(&batch)?;
         detail(&batch, &rows, &mut text);
         totals(&batch, &mut text);
         if movie.mode == "retry" {
             crate::retry::exercise(&mut slots, &batch, route, frame, &mut next)?;
         }
         let packets = delivery::send(&batch, route);
-        if let Err(fault) = delivery::commit(&mut slots, &packets, &batch, route, frame, &mut next) {
+        let installed = if threaded {
+            delivery::parallel(&mut slots, &packets, &batch, route, frame, &mut next)
+        } else {
+            delivery::commit(&mut slots, &packets, &batch, route, frame, &mut next)
+        };
+        if let Err(fault) = installed {
             return Err(bad(frame.number + 1, 1, &delivery::reason(fault)));
         }
         if movie.mode == "retry" {
@@ -36,9 +62,6 @@ pub fn run(movie: &Movie) -> Result<String, Problem> {
         }
         crate::shadow::verify(&mut shadow, &slots, route, plan, frame, movie.radius, next)?;
     }
-    let final_tracks = shutdown(slots);
-    for t in &final_tracks {
-        print_path(t, &mut text);
-    }
-    Ok(text)
+    crate::shutdown::close(slots, movie, next, threaded, &mut text)?;
+    Ok(journal.report(text))
 }

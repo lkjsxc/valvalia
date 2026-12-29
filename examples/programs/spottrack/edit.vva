@@ -32,7 +32,9 @@ impl Child<'_> {
 impl Parent<'_> {
     fn record(&mut self, item: Sighting) {
         {
-            let mut child = Child { history: &mut *self.history };
+            let mut child = Child {
+                history: &mut *self.history,
+            };
             child.append(item);
         }
         self.totals.cost += item.cost;
@@ -54,7 +56,11 @@ pub fn walk(tracks: &mut BTreeMap<usize, Track>, rows: &[Row], plan: Plan, frame
                 let cost = distance(rows[rank].predicted, point);
                 let (history, totals) = fields(track);
                 let mut edit = Parent { history, totals };
-                edit.record(Sighting { frame: frame.number, point, cost });
+                edit.record(Sighting {
+                    frame: frame.number,
+                    point,
+                    cost,
+                });
             }
             rank += 1;
         }

@@ -38,7 +38,11 @@ pub fn reason(fault: Fault) -> String {
 pub fn send(batch: &Batch, route: Routing) -> Vec<Packet> {
     let mut packets = Vec::new();
     for to in 0..route.count {
-        packets.push(Packet { to, frame: batch.frame, edits: Vec::new() });
+        packets.push(Packet {
+            to,
+            frame: batch.frame,
+            edits: Vec::new(),
+        });
     }
     for action in &batch.actions {
         let destination = route.owner(action.id);
@@ -59,8 +63,14 @@ fn identity(slot: &Slot, packet: &Packet, frame: &Frame) -> Result<(), Fault> {
 
 // Validate the whole delivery before permitting even the first edit.
 // Check cross-slot claims together, including the zero-coordinate case.
-fn validate(slots: &[Slot], packets: &[Packet], batch: &Batch, route: Routing,
-            frame: &Frame, next: usize) -> Result<usize, Fault> {
+fn validate(
+    slots: &[Slot],
+    packets: &[Packet],
+    batch: &Batch,
+    route: Routing,
+    frame: &Frame,
+    next: usize,
+) -> Result<usize, Fault> {
     if slots.len() != packets.len() || route.count != slots.len() {
         return Err(Fault::Destination);
     }
@@ -74,7 +84,9 @@ fn validate(slots: &[Slot], packets: &[Packet], batch: &Batch, route: Routing,
         identity(&slots[i], packet, frame)?;
         let mut pos = 0usize;
         for track in &slots[i].tracks {
-            if !live(track) { continue; }
+            if !live(track) {
+                continue;
+            }
             if pos >= packet.edits.len() || packet.edits[pos].id != track.id {
                 return Err(Fault::Track);
             }
@@ -82,9 +94,13 @@ fn validate(slots: &[Slot], packets: &[Packet], batch: &Batch, route: Routing,
         }
         for j in 0..packet.edits.len() {
             let a = packet.edits[j];
-            if a.frame != frame.number { return Err(Fault::Stale); }
-            if a.id == 0 || route.owner(a.id) != i ||
-               (j >= pos) != matches!(a.change, Change::Birth) {
+            if a.frame != frame.number {
+                return Err(Fault::Stale);
+            }
+            if a.id == 0
+                || route.owner(a.id) != i
+                || (j >= pos) != matches!(a.change, Change::Birth)
+            {
                 return Err(Fault::Track);
             }
             if matches!(a.change, Change::Match | Change::Birth) {
@@ -92,7 +108,9 @@ fn validate(slots: &[Slot], packets: &[Packet], batch: &Batch, route: Routing,
                     return Err(Fault::Tag);
                 }
                 let bit = 1usize << a.index;
-                if bit & used != 0 { return Err(Fault::Duplicate); }
+                if bit & used != 0 {
+                    return Err(Fault::Duplicate);
+                }
                 used |= bit;
             } else if a.index != 6 {
                 return Err(Fault::Decision);
@@ -110,13 +128,23 @@ fn validate(slots: &[Slot], packets: &[Packet], batch: &Batch, route: Routing,
     for expected in &batch.actions {
         let i = route.owner(expected.id);
         let j = offsets[i];
-        if j >= packets[i].edits.len() { return Err(Fault::Missing); }
+        if j >= packets[i].edits.len() {
+            return Err(Fault::Missing);
+        }
         let got = packets[i].edits[j];
-        if got.id != expected.id { return Err(Fault::Track); }
-        if got.cost != expected.cost { return Err(Fault::Cost); }
-        if !equal(got, *expected) { return Err(Fault::Decision); }
+        if got.id != expected.id {
+            return Err(Fault::Track);
+        }
+        if got.cost != expected.cost {
+            return Err(Fault::Cost);
+        }
+        if !equal(got, *expected) {
+            return Err(Fault::Decision);
+        }
         if matches!(got.change, Change::Birth) {
-            if got.id != after { return Err(Fault::Track); }
+            if got.id != after {
+                return Err(Fault::Track);
+            }
             after += 1;
         }
         offsets[i] += 1;
@@ -139,18 +167,43 @@ pub fn install(slot: &mut Slot, packet: &Packet, frame: &Frame) {
     }
     while pos < packet.edits.len() {
         let a = packet.edits[pos];
-        slot.tracks.push(start(a.id, frame.number, frame.spots[a.index]));
+        slot.tracks
+            .push(start(a.id, frame.number, frame.spots[a.index]));
         pos += 1;
     }
     slot.next += 1;
 }
 
-pub fn commit(slots: &mut [Slot], packets: &[Packet], batch: &Batch, route: Routing,
-              frame: &Frame, next: &mut usize) -> Result<(), Fault> {
+pub fn commit(
+    slots: &mut [Slot],
+    packets: &[Packet],
+    batch: &Batch,
+    route: Routing,
+    frame: &Frame,
+    next: &mut usize,
+) -> Result<(), Fault> {
     let after = validate(slots, packets, batch, route, frame, *next)?;
     for i in 0..slots.len() {
         install(&mut slots[i], &packets[i], frame);
     }
+    *next = after;
+    Ok(())
+}
+
+// Each visitor has the only mutable view of its worker. Packet
+// validation finishes before any visitor is launched.
+pub fn parallel(
+    slots: &mut [Slot],
+    packets: &[Packet],
+    batch: &Batch,
+    route: Routing,
+    frame: &Frame,
+    next: &mut usize,
+) -> Result<(), Fault> {
+    let after = validate(slots, packets, batch, route, frame, *next)?;
+    std::slice::par_for_each(slots, |i, slot| {
+        install(slot, &packets[i], frame);
+    });
     *next = after;
     Ok(())
 }

@@ -2,18 +2,32 @@
 
 Work with invented point detections from consecutive frames. Send one movie
 per UTF-8 line on standard input. A period on a line by itself ends each
-reply. The owner reads the whole batch into memory.
+reply. The owner reads the whole batch into memory. A movie has at most
+32 frames. Choose a batch that fits host memory.
+
+Run from the repository root. Export `VALVALIA_COMPILER` as the absolute
+path to the prebuilt valvalia binary with its adjacent `library`. The
+checks use Python 3.10 or newer, a Rust compiler with scoped threads
+and `Option::is_none_or`, and Linux procfs for the native sampler.
 
 ```sh
 V=$VALVALIA_COMPILER
 P=examples/programs/spottrack
 "$V" run "$P/main.vva" --no-store --library-dir "${V%/*}/library" --engine native \
   --grant input --grant out < "$P/frames.txt"
-python3 -B "$P/check.py" interpreter --through 1
-python3 -B "$P/check.py" native --through 1
+python3 -B "$P/check.py" interpreter --through 13
+python3 -B "$P/check.py" native --through 13
+mkdir -p target
 rustc --edition=2021 -O "$P/reference.rs" -o target/reference
 target/reference < "$P/frames.txt"
 ```
+
+Choose `--through N` for a cumulative prefix from 1 to 13. Use the
+two `exhaustive.py` runs below separately for the longer grid. The serial
+tracker requests only input and output. The final stage also checks the
+paired calls in freshly emitted IR and runs both thread and serial cases.
+
+## Movies
 
 Use `frames|0 7 -1 2 3 4 5|1|2 6 1 0` for an inventory. Separate frames
 with pipes. Each frame starts with its number followed by zero to six
@@ -77,8 +91,14 @@ empty set and every feasible exact subset. The owner reconstructs keys
 from owned actions, checks round and slot identity, merges disjoint sets
 and verifies the winner against the unsplit table.
 
-The longer `python3 -B "$P/exhaustive.py" interpreter` and corresponding
-`native` command check 1536 complete three-frame audit reports, each
+Run the full grid one engine at a time.
+
+```sh
+python3 -B "$P/exhaustive.py" interpreter
+python3 -B "$P/exhaustive.py" native
+```
+
+The commands check 1536 complete three-frame audit reports, each
 again with reversed spot order. Each row is a subset of x = 0, 1, 2 at
 y = 0 with x as tag. Radii are 0, 1 and 2. The Python oracle enumerates
 partial injections with Fraction coordinates. The Rust solver memoizes
@@ -95,6 +115,92 @@ corrupt IDs, costs and tags, and a double claim whenever two detections
 exist. After a good retry it rejects the repeated commit. Each rejected
 delivery compares all slot state before and after. The transcript must
 be identical to one ordinary commit, even on empty frames.
+
+## Scoped execution
+
+Use the same header as `slots` with mode `parallel`, `offers`,
+`shutdown`, `journal` or `verify`. The ordinary `parallel` report must
+equal a serial audit byte for byte. For example, run the five requests
+in [parallel.txt](parallel.txt) from the repository root.
+
+```sh
+for engine in interpreter native
+do
+  for width in 1 2 4
+  do
+    "$V" run "$P/main.vva" --no-store --library-dir "${V%/*}/library" \
+      --engine "$engine" --grant input --grant out --grant threads="$width" \
+      < "$P/parallel.txt"
+  done
+done
+target/reference < "$P/parallel.txt"
+```
+
+The owner retains one to four slots across all frames. Two slots use
+`std::task::update` on one immutable snapshot. The owner receives two
+owned proposal tables, optionally reverses delivery after the join,
+checks their identities and merges them. Other widths use independent
+mailboxes with `std::slice::par_for_each`. A second pass installs the
+owner's validated edits over disjoint mutable slots. All I/O stays
+at the owner. A later worker pool could keep threads alive across
+frames. The owner would still need to reject stale proposals and
+prevent two slots from taking the same detection.
+
+`offers` includes the local tables in delivery order before each
+frame. A `sheet` names the frame, zero-based slot and number of offers.
+An `option` line gives the subset mask, total cost and action count.
+Bit zero means the smallest signed tag. Each `take` gives ID, tag and
+cost. A `skip` gives the missed ID. The `selected` line denotes the
+one exact set adopted by the owner for that slot.
+
+For each scoped offer, the owner checks whether its assignments could
+be improved while preserving the set. Give each track one token, a
+tag or a miss. Draw an edge from each donor to each eligible recipient,
+weighted by the change in the recipient's cost and then the change in
+its base-eight order key. Any permutation of tokens decomposes into
+cycles. An improvement exists exactly when a cycle has negative weight
+in lexicographic order. [The check](exchange.vva) relaxes these edges
+from all sources for at most as many sweeps as tracks. It tests every
+feasible set, even a losing one. The driver substitutes a valid but
+inferior choice for a losing set, first by cost, then by tie, and
+checks an agreeing control with the same substitution.
+
+`shutdown` also emits `live` with the remaining count followed by
+`last` records giving ID, last frame, tag, x, y and consecutive misses.
+Two owned slots go through `std::task::spawn` and one worker join.
+Every exit returns the full paths and any live positions. The owner
+checks each path's timeline and costs against the input and accounts
+for every detection, including the last sightings of closed paths.
+
+`journal` prepends a replayable `verify` request to an audit. The
+part after `@` carries one pipe-separated record per frame. Start with
+the frame number, then give one action per old live ID followed by
+births, all in ID order.
+
+| Record | Meaning |
+| --- | --- |
+| `t ID TAG COST` | Match at the reduced squared cost |
+| `m ID` | First miss |
+| `x ID` | Second miss and close |
+| `b ID TAG` | Birth |
+
+Use the first output line as another request. Changing the slot count,
+layout or delivery order must preserve that journal. Each commit checks
+the supplied fields against the freshly merged plan. A missing or altered
+field gives a one-based journal row and word. Integers and fractions in
+the journal use the canonical spelling emitted by the program. The last
+two examples in [parallel.txt](parallel.txt) show the same decisions
+under two routings.
+
+A thread grant caps execution and can fall back to serial. The Linux
+native sampler runs a 20-fold batch from regular files, checks all
+output bytes, and reports both the `Threads` field in process status
+and the size of the task directory. A separate high-frequency run on
+the pinned build observed peaks of 1, 3 and 5 at grants 1, 2 and 4.
+These samples include kernel task lifetime during worker turnover.
+They cannot establish how many arms ran simultaneously. The driver
+reports samples above the grant explicitly and checks a serial peak
+of one. This observation remains open for runtime investigation.
 
 ## Solver measurements
 
@@ -118,7 +224,7 @@ memoized suffix search and, separately, scoped threads enumerating local
 pairings and merging by actual tags. These timings include Rust thread
 startup. The valvalia split measurement uses serial slots.
 
-One run on a shared Linux x86-64 host, in microseconds, rounded. Each
+One run on shared devmain (Linux x86-64), in microseconds, rounded. Each
 time covers one movie. Rust columns came from the native comparison run.
 
 | Movie | Single interpreter | Single native | Rust | Split interpreter | Split native | Rust |
@@ -139,7 +245,15 @@ candidate combinations before filtering. The new enumeration visits
 Scheduling and clock resolution affect these samples, especially
 the shortest intervals. No timing threshold is part of the check.
 
-## Ownership controls
+## Negative controls
+
+The assignment mutation in [greedy.txt](greedy.txt) takes the nearest
+available tag in ID order. On the `assign` example it gives tag 7 to ID
+1, misses ID 2 and births ID 3 for tag 8. The unmodified table gives 8
+to ID 1 and 7 to ID 2. Moving tag 7 to x = 3 and tag 8 to x = 0 makes
+the two programs agree. The driver requires the exact changed transcript
+and the agreeing control.
+
 
 The [six refused inputs](refusals/) each have a single local repair in
 [ownership.py](ownership.py). Every good twin must run and give 7.

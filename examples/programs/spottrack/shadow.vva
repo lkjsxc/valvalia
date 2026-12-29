@@ -1,39 +1,57 @@
 // A separate map receives the unsplit solver's decisions. Compare real
 // track state after each frame, including tracks that closed long ago.
-use std::collections::BTreeMap;
 use crate::input::{bad, Frame, Problem};
 use crate::partition::{Routing, Slot};
 use crate::table::{choose, Plan};
 use crate::tracks::{apply, births, prepare, Track};
+use std::collections::BTreeMap;
 
 fn same(a: &Track, b: &Track) -> bool {
-    if a.id != b.id || a.history.len() != b.history.len() ||
-        a.totals.missed != b.totals.missed || a.totals.cost != b.totals.cost ||
-        a.gaps.len() != b.gaps.len() {
+    if a.id != b.id
+        || a.history.len() != b.history.len()
+        || a.totals.missed != b.totals.missed
+        || a.totals.cost != b.totals.cost
+        || a.gaps.len() != b.gaps.len()
+    {
         return false;
     }
     for i in 0..a.history.len() {
         let left = a.history[i];
         let right = b.history[i];
-        if left.frame != right.frame || left.cost != right.cost ||
-            left.point.tag != right.point.tag || left.point.x != right.point.x ||
-            left.point.y != right.point.y {
+        if left.frame != right.frame
+            || left.cost != right.cost
+            || left.point.tag != right.point.tag
+            || left.point.x != right.point.x
+            || left.point.y != right.point.y
+        {
             return false;
         }
     }
     for i in 0..a.gaps.len() {
-        if a.gaps[i] != b.gaps[i] { return false; }
+        if a.gaps[i] != b.gaps[i] {
+            return false;
+        }
     }
     true
 }
 
-pub fn verify(tracks: &mut BTreeMap<usize, Track>, slots: &[Slot], route: Routing,
-              plan: Plan, frame: &Frame, radius: i64, next: usize) -> Result<(), Problem> {
+pub fn verify(
+    tracks: &mut BTreeMap<usize, Track>,
+    slots: &[Slot],
+    route: Routing,
+    plan: Plan,
+    frame: &Frame,
+    radius: i64,
+    next: usize,
+) -> Result<(), Problem> {
     let n = frame.number + 1;
     let rows = prepare(tracks, frame, radius);
     let expected = choose(&rows, frame.spots.len());
-    if plan.order != expected.order || plan.cost != expected.cost ||
-        plan.used != expected.used || plan.count != expected.count {
+    if plan.order != expected.order
+        || plan.cost != expected.cost
+        || plan.used != expected.used
+        || plan.count != expected.count
+    {
         return Err(bad(n, 1, "winner"));
     }
     for r in &rows {
@@ -43,7 +61,9 @@ pub fn verify(tracks: &mut BTreeMap<usize, Track>, slots: &[Slot], route: Routin
     births(tracks, expected, frame);
     let mut count = 0usize;
     for slot in slots {
-        if slot.next != n { return Err(bad(n, 1, "version")); }
+        if slot.next != n {
+            return Err(bad(n, 1, "version"));
+        }
         let mut prev = 0usize;
         for track in &slot.tracks {
             if track.id <= prev || route.owner(track.id) != slot.number {

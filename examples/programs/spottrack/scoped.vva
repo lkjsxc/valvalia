@@ -1,0 +1,106 @@
+// Scheduling is separate from ownership. The same slots survive each
+// join. Each job reads the old state and produces only owned offers.
+use crate::input::{bad, Frame, Problem};
+use crate::partition::{Routing, Slot};
+use crate::proposal::{produce, Reply};
+use crate::table::{Plan, Row};
+use std::task;
+
+struct Survey<'a> {
+    slots: &'a [Slot],
+    ids: &'a [usize],
+    frame: &'a Frame,
+    rows: &'a [Row],
+    route: Routing,
+    radius: i64,
+    inspect: bool,
+    outcome: Option<Result<(Plan, String), Problem>>,
+}
+
+fn answer(old: &Survey<'_>, slot: usize) -> Reply {
+    produce(&old.slots[slot], old.ids, old.frame, old.radius, 1)
+}
+
+fn validate(owner: &Survey<'_>, replies: &[Reply]) -> Result<(Plan, String), Problem> {
+    let winner = crate::merge::accept(replies, owner.rows, owner.frame, owner.route, 1)?;
+    crate::exchange::verify(replies, owner.rows, owner.frame, owner.route)?;
+    let sheets = if owner.inspect {
+        crate::sheets::describe(replies, winner, owner.route, owner.frame, owner.rows)?
+    } else {
+        String::new()
+    };
+    Ok((winner, sheets))
+}
+
+fn receive(owner: &mut Survey<'_>, mut replies: Vec<Reply>) {
+    // The two closure results arrive in argument order. Only after
+    // the join can the owner choose to deliver them in reverse.
+    if owner.route.reverse {
+        replies.reverse();
+    }
+    let result = validate(owner, &replies);
+    owner.outcome = Some(result);
+}
+
+fn pair(survey: &mut Survey<'_>) {
+    task::update(
+        survey,
+        |old| answer(old, 0),
+        |old| answer(old, 1),
+        |owner, left, right| {
+            receive(owner, vec![left, right]);
+        },
+    );
+}
+
+struct Mailbox {
+    reply: Option<Reply>,
+}
+
+fn many(survey: &mut Survey<'_>) {
+    let mut boxes = Vec::new();
+    for i in 0..survey.route.count {
+        boxes.push(Mailbox { reply: None });
+    }
+    {
+        let shared = &*survey;
+        std::slice::par_for_each(&mut boxes, |i, slot| {
+            slot.reply = Some(answer(shared, i));
+        });
+    }
+    let mut replies = Vec::new();
+    for mailbox in boxes {
+        replies.push(mailbox.reply.unwrap());
+    }
+    receive(survey, replies);
+}
+
+pub fn choose(
+    slots: &[Slot],
+    ids: &[usize],
+    frame: &Frame,
+    rows: &[Row],
+    route: Routing,
+    radius: i64,
+    inspect: bool,
+) -> Result<(Plan, String), Problem> {
+    let mut survey = Survey {
+        slots,
+        ids,
+        frame,
+        rows,
+        route,
+        radius,
+        inspect,
+        outcome: None,
+    };
+    if route.count == 2 {
+        pair(&mut survey);
+    } else {
+        many(&mut survey);
+    }
+    match survey.outcome {
+        Some(result) => result,
+        None => Err(bad(frame.number + 1, 1, "no_reply")),
+    }
+}

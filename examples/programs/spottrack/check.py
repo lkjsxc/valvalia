@@ -13,6 +13,10 @@ GRANTS = ["--grant", "input", "--grant", "out"]
 
 
 def cases(stage):
+    if stage >= 13:
+        yield from oracle.journals()
+        yield from oracle.offers()
+        yield from oracle.losing_offers()
     if stage >= 10:
         yield from oracle.cancelled()
     if stage >= 9:
@@ -76,6 +80,24 @@ def mutation(cmd):
           "control agrees", repr(records[1][1]))
 
 
+def lost_offer(cmd):
+    scratch = WORK / "losing"
+    scratch.mkdir(exist_ok=True)
+    for src in HERE.glob("*.vva"):
+        (scratch / src.name).write_bytes(src.read_bytes())
+    proposal = scratch / "proposal.vva"
+    code = proposal.read_text()
+    anchor = "            offers.push(explain(plan, &rows, frame));"
+    assert code.count(anchor) == 1
+    proposal.write_text(code.replace(anchor, (HERE / "losing.txt").read_text()))
+    records = list(oracle.losing_offers())
+    data = "".join(line + "\n" for line, _ in records).encode()
+    command = [scratch / "main.vva" if arg == HERE / "main.vva" else arg for arg in cmd]
+    got = run([*command, "--grant", "threads=2"], data).decode()
+    assert got == "error 2 1 exchange\n.\n" * 2 + records[2][1] + ".\n", got
+    print("dominated losing offer rejected for cost and tie, correct second ID accepted")
+
+
 def check(engine, stage):
     WORK.mkdir(parents=True, exist_ok=True)
     records = list(cases(stage))
@@ -96,12 +118,16 @@ def check(engine, stage):
     if stage >= 12:
         import ownership
         ownership.examine(COMPILER, FLAGS, engine, WORK / "ownership")
+    if stage >= 13:
+        import concurrency
+        lost_offer(cmd)
+        concurrency.matrix(engine, run, compare, COMPILER, FLAGS, GRANTS, rust, WORK, HERE)
     print(f"PASS {engine} through {stage}, {len(records)} reports match Python fixtures and Rust")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", type=int, choices=range(1, 13), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 14), required=True)
     args = parser.parse_args()
     check(args.engine, args.through)

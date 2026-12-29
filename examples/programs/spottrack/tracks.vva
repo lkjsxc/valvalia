@@ -1,8 +1,8 @@
-use std::collections::BTreeMap;
 use crate::candidates::{allowed, distance};
 use crate::input::{Frame, Movie, Problem, Spot};
 use crate::motion::{fraction, predict, Sighting};
 use crate::table::{choose, pick, Plan, Row};
+use std::collections::BTreeMap;
 
 pub struct Totals {
     pub cost: i64,
@@ -17,7 +17,11 @@ pub struct Track {
 }
 
 pub fn start(id: usize, n: usize, point: Spot) -> Track {
-    let first = Sighting { frame: n, point, cost: 0 };
+    let first = Sighting {
+        frame: n,
+        point,
+        cost: 0,
+    };
     Track {
         id,
         history: vec![first],
@@ -33,11 +37,21 @@ pub fn live(track: &Track) -> bool {
 pub fn row(track: &Track, rank: usize, frame: &Frame, radius: i64) -> Row {
     let predicted = predict(&track.history, frame.number);
     let pairs = allowed(predicted, &frame.spots, radius);
-    Row { missed: track.totals.missed == 1, id: track.id, rank, predicted, pairs }
+    Row {
+        missed: track.totals.missed == 1,
+        id: track.id,
+        rank,
+        predicted,
+        pairs,
+    }
 }
 
 pub fn observe(track: &mut Track, n: usize, point: Spot, cost: i64) {
-    track.history.push(Sighting { frame: n, point, cost });
+    track.history.push(Sighting {
+        frame: n,
+        point,
+        cost,
+    });
     track.totals.cost += cost;
     track.totals.missed = 0;
 }
@@ -61,8 +75,15 @@ pub fn print_path(t: &Track, text: &mut String) {
     let state = if live(t) { "live" } else { "closed" };
     let last = t.history[t.history.len() - 1].frame;
     let total = fraction(t.totals.cost, 4);
-    text.push_str(&format!("path {} {} {} {} {} {}\n",
-        t.id, state, last, t.history.len(), t.gaps.len(), total));
+    text.push_str(&format!(
+        "path {} {} {} {} {} {}\n",
+        t.id,
+        state,
+        last,
+        t.history.len(),
+        t.gaps.len(),
+        total
+    ));
     let mut h = 0usize;
     let mut g = 0usize;
     while h < t.history.len() || g < t.gaps.len() {
@@ -72,8 +93,14 @@ pub fn print_path(t: &Track, text: &mut String) {
         } else {
             let sight = t.history[h];
             let s = sight.point;
-            text.push_str(&format!("at {} {} {} {} {}\n",
-                sight.frame, s.tag, s.x, s.y, fraction(sight.cost, 4)));
+            text.push_str(&format!(
+                "at {} {} {} {} {}\n",
+                sight.frame,
+                s.tag,
+                s.x,
+                s.y,
+                fraction(sight.cost, 4)
+            ));
             h += 1;
         }
     }
@@ -131,8 +158,12 @@ pub fn follow(movie: &Movie) -> Result<String, Problem> {
     if !log.is_empty() {
         let replay = crate::replay::check(movie, &log)?;
         let mut shadow = String::new();
-        for track in &replay { print_path(track, &mut shadow); }
-        if shadow != paths { return Err(crate::input::bad(0, 1, "replay")); }
+        for track in &replay {
+            print_path(track, &mut shadow);
+        }
+        if shadow != paths {
+            return Err(crate::input::bad(0, 1, "replay"));
+        }
     }
     text.push_str(&paths);
     Ok(text)

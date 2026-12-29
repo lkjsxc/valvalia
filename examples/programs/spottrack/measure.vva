@@ -1,11 +1,11 @@
 // Measure the solver on identical snapshots. The single table consumes
 // precomputed edges. The slot route includes local edge generation,
 // packaging, validation and the merge. Frame updates are outside both.
+use crate::audit::describe_plan;
 use crate::input::{bad, Movie, Problem};
 use crate::partition::{active, all_rows, create};
 use crate::table::{best, solve, Plan};
-use crate::audit::describe_plan;
-use crate::{proposal, delivery, merge};
+use crate::{delivery, merge, proposal};
 
 struct Sample {
     nanos: usize,
@@ -15,13 +15,20 @@ struct Sample {
 }
 
 fn sample() -> Sample {
-    Sample { nanos: 0, entries: 0, combinations: 0, peak: 0 }
+    Sample {
+        nanos: 0,
+        entries: 0,
+        combinations: 0,
+        peak: 0,
+    }
 }
 
 fn count_states(table: &[Plan]) -> usize {
     let mut count = 0usize;
     for plan in table {
-        if plan.valid { count += 1; }
+        if plan.valid {
+            count += 1;
+        }
     }
     count
 }
@@ -42,7 +49,9 @@ fn account_slots(stats: &mut Sample, replies: &[proposal::Reply], width: usize) 
         batch += reply.offers.len();
         let mut next = vec![false; reachable.len()];
         for mask in 0..reachable.len() {
-            if !reachable[mask] { continue; }
+            if !reachable[mask] {
+                continue;
+            }
             for alt in &reply.offers {
                 if mask & alt.plan.used == 0 {
                     stats.combinations += 1;
@@ -57,8 +66,10 @@ fn account_slots(stats: &mut Sample, replies: &[proposal::Reply], width: usize) 
 }
 
 fn report(label: &str, stats: &Sample, pairs: usize, kept: usize) -> String {
-    format!("{} {} {} {} {} {} {}\n", label, stats.nanos, pairs,
-        stats.entries, stats.combinations, stats.peak, kept)
+    format!(
+        "{} {} {} {} {} {} {}\n",
+        label, stats.nanos, pairs, stats.entries, stats.combinations, stats.peak, kept
+    )
 }
 
 pub fn compare(movie: &Movie, timer: &mut Clock) -> Result<String, Problem> {
