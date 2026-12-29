@@ -1,0 +1,120 @@
+// A proof shows a minimal justification. This report also distinguishes
+// an alternative live path from an incoming reference whose owner is dead.
+// A live back edge alone says nothing about how the cycle started.
+use crate::dump::{self, Heap, Rule};
+use crate::mark::{Answer, DEAD};
+use crate::workers::Team;
+use crate::removal;
+
+pub fn target(h: &Heap, word: &str) -> Result<usize, &'static str> {
+    let id = match dump::number(word, 0, 1, dump::MAX_ID) {
+        Ok(id) => id,
+        Err(_) => return Err("target"),
+    };
+    for o in &h.objects {
+        if o.id == id {
+            return Ok(id);
+        }
+    }
+    Err("target")
+}
+
+fn description(h: &Heap, id: usize) -> String {
+    for o in &h.objects {
+        if o.id == id {
+            return format!("object {id} {} {}\n", o.size, o.class);
+        }
+    }
+    String::new()
+}
+
+fn named(h: &Heap, omitted: &[bool], a: &Answer, target: usize) -> String {
+    let mut out = String::new();
+    for i in 0..h.roots.len() {
+        let root = &h.roots[i];
+        if root.id != target {
+            continue;
+        }
+        let status = if omitted[i] {
+            "removed"
+        } else if a.depth[target] == 0 && a.reason[target] == i {
+            "chosen"
+        } else {
+            "alternate"
+        };
+        out.push_str(&format!("named {} {status}\n", root.name));
+    }
+    out
+}
+
+fn inputs(r: &Rule) -> String {
+    if r.weak {
+        format!("weak {} {} {}", r.id, r.source, r.field)
+    } else if r.key > 0 {
+        format!("map {} {} {}", r.id, r.source, r.key)
+    } else {
+        format!("edge {} {} {}", r.id, r.source, r.field)
+    }
+}
+
+fn blocked(r: &Rule, a: &Answer) -> String {
+    let mut missing = "blocked".to_string();
+    if a.depth[r.source] == DEAD {
+        missing.push_str(&format!(" {}", r.source));
+    }
+    if r.key > 0 && r.source != r.key && a.depth[r.key] == DEAD {
+        missing.push_str(&format!(" {}", r.key));
+    }
+    missing
+}
+
+fn classify(r: &Rule, a: &Answer, position: usize) -> String {
+    if r.weak {
+        return "ignored".to_string();
+    }
+    let source = a.depth[r.source];
+    let key = if r.key == 0 { 0 } else { a.depth[r.key] };
+    if source == DEAD || key == DEAD {
+        return blocked(r, a);
+    }
+    let earliest = source.max(key) + 1;
+    let depth = a.depth[r.target];
+    if depth == earliest {
+        if a.reason[r.target] == position {
+            return format!("chosen {earliest}");
+        }
+        return format!("tie {earliest}");
+    }
+    format!("later {earliest}")
+}
+
+fn incoming(h: &Heap, a: &Answer, id: usize) -> String {
+    let mut out = String::new();
+    for i in 0..h.rules.len() {
+        let rule = &h.rules[i];
+        if rule.target == id {
+            let relation = inputs(rule);
+            let status = classify(rule, a, i);
+            out.push_str(&format!("incoming {relation} {status}\n"));
+        }
+    }
+    out
+}
+
+// Include the same proof lines consumed by replay. The owner still
+// borrows the input labels after the last set of workers has shut down.
+pub fn inspect(h: &Heap, mut team: Team, words: &[&str]) -> Result<String, &'static str> {
+    if words.len() < 2 {
+        return Err("query");
+    }
+    let id = target(h, words[1])?;
+    let omitted = removal::mask(h, &words[2..])?;
+    let a = crate::joined::full(h, &mut team, &omitted)?;
+    let summary = crate::shutdown::close(h, team)?;
+    crate::shutdown::check_closed(h, &a, &summary)?;
+    let mut text = description(h, id);
+    text.push_str(&named(h, &omitted, &a, id));
+    text.push_str(&incoming(h, &a, id));
+    text.push_str(&crate::proof::explain(h, &a, id));
+    Ok(text)
+}

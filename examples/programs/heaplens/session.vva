@@ -1,0 +1,89 @@
+use crate::dump::Heap;
+use crate::mark::{self, Answer};
+use crate::messages::{self, Round, Batch};
+use crate::workers::{self, Team};
+use crate::indexed;
+
+pub struct Session {
+    pub answer: Answer,
+    pub round: Round,
+    pub log: String,
+}
+
+pub fn start(h: &Heap, team: &mut Team, omitted: &[bool]) -> Session {
+    workers::restart(team);
+    let answer = mark::start(h, omitted);
+    let round = messages::initial(h, &answer, team.version);
+    Session { answer, round, log: String::new() }
+}
+
+fn record(s: &mut Session, replies: &[Batch]) {
+    s.log.push_str(&format!("batches {}", s.round.depth));
+    for r in replies {
+        s.log.push_str(&format!(" {}={}/{}", r.worker, r.received, r.proposals.len()));
+    }
+    s.log.push('\n');
+}
+
+fn apply(s: &mut Session, replies: Vec<Batch>) {
+    let mut next = Vec::new();
+    s.answer.rounds = s.round.depth;
+    for reply in replies {
+        for proposal in reply.proposals {
+            indexed::accept(&mut s.answer, &mut next, proposal.target, proposal.rule);
+        }
+    }
+    s.round = Round { query: s.round.query, frontier: next, depth: s.answer.rounds + 1 };
+}
+
+pub fn receive(s: &mut Session, replies: Vec<Batch>, reverse: bool) -> Result<(), &'static str> {
+    crate::barrier::validate(&s.round, &replies)?;
+    commit(s, replies, reverse);
+    Ok(())
+}
+
+pub fn commit(s: &mut Session, mut replies: Vec<Batch>, reverse: bool) {
+    record(s, &replies);
+    if reverse {
+        replies.reverse();
+        for reply in replies.iter_mut() {
+            reply.proposals.reverse();
+        }
+    }
+    apply(s, replies);
+}
+
+pub fn finish(h: &Heap, s: &mut Session, team: &Team) -> String {
+    s.answer.visits = workers::visits(team);
+    let mut out = String::new();
+    out.push_str(&s.log);
+    out.push_str(&indexed::trace(h, &s.answer));
+    out
+}
+
+pub fn run(h: &Heap, team: &mut Team, omitted: &[bool], reverse: bool) -> String {
+    let mut s = start(h, team, omitted);
+    resume(h, team, &mut s, reverse)
+}
+
+pub fn resume(h: &Heap, team: &mut Team, s: &mut Session, reverse: bool) -> String {
+    loop {
+        workers::dispatch(team, &s.round);
+        let replies = workers::collect(team);
+        if let Err(code) = receive(s, replies, reverse) {
+            return format!("error {code}\n");
+        }
+        if s.round.frontier.is_empty() {
+            return finish(h, s, team);
+        }
+    }
+}
+
+pub fn query(h: &Heap, words: &[&str]) -> String {
+    let flags = match crate::removal::mask(h, &words[1..]) {
+        Ok(omitted) => omitted,
+        Err(code) => return format!("error {code}\n"),
+    };
+    let mut team = workers::prepare(h);
+    run(h, &mut team, &flags, words[0] == "reverse")
+}

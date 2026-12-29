@@ -1,0 +1,7 @@
+root cache 1
+root doc 2
+object 1 1 Map
+object 2 2 Key
+object 3 8 Buffer
+map 1 1 2 3
+edge 2 3 back 2

@@ -1,0 +1,97 @@
+// One bounded input, a separate namespace for every snapshot.
+mod dump;
+mod command;
+mod mark;
+mod report;
+mod proof;
+mod removal;
+mod fields;
+mod waiting;
+mod indexed;
+mod messages;
+mod workers;
+mod session;
+mod restart;
+mod barrier;
+mod completion;
+mod measure;
+mod joined;
+mod cause;
+mod shutdown;
+mod retainers;
+mod impact;
+mod group;
+mod savings;
+mod release;
+
+fn read(input: &mut Stdin) -> Result<String, &'static str> {
+    let mut bytes = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        let count = match input.read(&mut chunk) {
+            Ok(n) => n,
+            Err(_) => return Err("read"),
+        };
+        if count == 0 {
+            break;
+        }
+        if bytes.len() + count > 1048576 {
+            return Err("input-limit");
+        }
+        bytes.extend_from_slice(&chunk[..count]);
+    }
+    match String::from_utf8(bytes) {
+        Ok(text) => Ok(text),
+        Err(_) => Err("utf8"),
+    }
+}
+
+// Write one completed reply at a time. Repeating a query does not
+// retain earlier answers or require an output buffer for the batch.
+fn snapshot(text: &str, out: &mut Stdout) {
+    let mut parts = text.split('?');
+    let heap = match dump::parse(parts.next().unwrap()) {
+        Ok(value) => value,
+        Err(e) => {
+            out.write(format!("error {} {}\n", e.line, e.kind).as_bytes());
+            return;
+        }
+    };
+    let mut any = false;
+    for command in parts {
+        any = true;
+        out.write(command::run(&heap, command).as_bytes());
+    }
+    if !any {
+        out.write(dump::records(&heap).as_bytes());
+    }
+}
+
+// The delimiter is ASCII, so all cuts are UTF-8 boundaries.
+fn serve(text: &str, out: &mut Stdout) {
+    let bytes = text.as_bytes();
+    let mut start = 0usize;
+    let mut at = 0usize;
+    while at + 5 <= bytes.len() {
+        if bytes[at] == 10 && bytes[at + 1] == 45 && bytes[at + 2] == 45
+            && bytes[at + 3] == 45 && bytes[at + 4] == 10 {
+            snapshot(&text[start..at], out);
+            out.write(b".\n");
+            at += 5;
+            start = at;
+        } else {
+            at += 1;
+        }
+    }
+    snapshot(&text[start..], out);
+    out.write(b".\n");
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    match read(&mut input) {
+        Ok(text) => {
+            threads.run(|| serve(&text, &mut out));
+        }
+        Err(kind) => out.write(format!("error 0 {kind}\n.\n").as_bytes()),
+    }
+}

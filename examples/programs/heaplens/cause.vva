@@ -1,0 +1,114 @@
+// Owned evidence consists entirely of object IDs and the first depths
+// at which the two inputs were delivered. The late input may come from
+// a different subtree than the retained one.
+use crate::dump::{Heap, Rule};
+use crate::mark::{Answer, DEAD};
+use crate::messages::{Batch, Proposal, WIDTH};
+
+pub struct Input {
+    pub id: usize,
+    pub depth: usize,
+}
+
+pub struct Cause {
+    pub source: Input,
+    pub key: Option<Input>,
+}
+
+pub fn capture(source: usize, source_depth: usize, key: usize, key_depth: usize) -> Cause {
+    let source = Input { id: source, depth: source_depth };
+    if key == 0 {
+        Cause { source, key: None }
+    } else {
+        Cause { source, key: Some(Input { id: key, depth: key_depth }) }
+    }
+}
+
+pub enum Invalid {
+    Position,
+    Worker,
+    Target,
+    Weak,
+    Source,
+    Key,
+    Depth,
+    Twice,
+}
+
+pub fn code(why: Invalid) -> &'static str {
+    match why {
+        Invalid::Position => "reason-position",
+        Invalid::Worker => "reason-owner",
+        Invalid::Target => "reason-target",
+        Invalid::Weak => "reason-weak",
+        Invalid::Source => "reason-source",
+        Invalid::Key => "reason-key",
+        Invalid::Depth => "reason-depth",
+        Invalid::Twice => "reason-twice",
+    }
+}
+
+fn matches(a: &Answer, input: &Input, expected: usize) -> bool {
+    expected != 0 && input.id == expected
+        && input.depth != DEAD && input.depth == a.depth[expected]
+}
+
+fn verify_inputs(a: &Answer, rule: &Rule, cause: &Cause) -> Result<usize, Invalid> {
+    if !matches(a, &cause.source, rule.source) {
+        return Err(Invalid::Source);
+    }
+    let first = cause.source.depth;
+    match &cause.key {
+        Some(key) => {
+            if !matches(a, key, rule.key) {
+                return Err(Invalid::Key);
+            }
+            Ok(first.max(key.depth) + 1)
+        }
+        None => {
+            if rule.key != 0 {
+                return Err(Invalid::Key);
+            }
+            Ok(first + 1)
+        }
+    }
+}
+
+// Bind each receipt to the immutable table, independently of the
+// worker's input index. Never obtain a field name from a message.
+fn verify(h: &Heap, a: &Answer, worker: usize, p: &Proposal) -> Result<(), Invalid> {
+    if p.rule >= h.rules.len() {
+        return Err(Invalid::Position);
+    }
+    let rule = &h.rules[p.rule];
+    if rule.id % WIDTH != worker {
+        return Err(Invalid::Worker);
+    }
+    if rule.weak {
+        return Err(Invalid::Weak);
+    }
+    if rule.target != p.target {
+        return Err(Invalid::Target);
+    }
+    let depth = verify_inputs(a, rule, &p.cause)?;
+    if depth != p.depth {
+        return Err(Invalid::Depth);
+    }
+    Ok(())
+}
+
+// The caller discards the trial upon an error. All checks precede
+// application of the first proposal to the answer.
+pub fn inspect(h: &Heap, a: &Answer, delivered: &mut [bool],
+               batches: &[Batch]) -> Result<(), Invalid> {
+    for batch in batches {
+        for p in &batch.proposals {
+            verify(h, a, batch.worker, p)?;
+            if delivered[p.rule] {
+                return Err(Invalid::Twice);
+            }
+            delivered[p.rule] = true;
+        }
+    }
+    Ok(())
+}

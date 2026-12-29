@@ -1,0 +1,7 @@
+pub fn main() -> usize {
+    let dump = String::from("buffer");
+    let field = dump.as_str();
+    let size = field.len();
+    drop(dump);
+    size
+}

@@ -1,0 +1,6 @@
+fn accept(batch: Vec<usize>) -> usize { batch.len() }
+pub fn main() -> usize {
+    let batch = vec![4usize, 7];
+    let count = accept(batch);
+    count
+}

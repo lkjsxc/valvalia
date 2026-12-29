@@ -1,0 +1,109 @@
+// A shutdown consumes all four states after the final join. The owner
+// can now check counts against the heap without exposing any worker slot.
+use crate::dump::Heap;
+use crate::messages::WIDTH;
+use crate::waiting::{self, Inventory};
+use crate::workers::Team;
+use crate::mark::{Answer, DEAD};
+
+pub struct Partition {
+    pub owner: usize,
+    pub counts: Inventory,
+}
+
+pub struct Summary {
+    pub partitions: Vec<Partition>,
+    pub fired: usize,
+    pub pending: usize,
+    pub visits: usize,
+}
+
+fn collect(team: Team) -> Result<Summary, &'static str> {
+    let mut parts = Vec::new();
+    let mut seen = [false; 4];
+    let mut fired = 0usize;
+    let mut pending = 0usize;
+    let mut visits = 0usize;
+    for member in team.members {
+        if member.reply.is_some() {
+            return Err("unread");
+        }
+        if member.owner >= WIDTH || seen[member.owner] {
+            return Err("partition");
+        }
+        seen[member.owner] = true;
+        let counts = waiting::inventory(&member.index)?;
+        fired += counts.fired;
+        pending += counts.pending;
+        visits += counts.visits;
+        parts.push(Partition { owner: member.owner, counts });
+    }
+    if parts.len() != WIDTH {
+        return Err("partition");
+    }
+    parts.sort_by_key(|p| p.owner);
+    Ok(Summary { partitions: parts, fired, pending, visits })
+}
+
+pub fn close(h: &Heap, team: Team) -> Result<Summary, &'static str> {
+    let summary = collect(team)?;
+    let mut assigned = [0usize; 4];
+    for r in &h.rules {
+        if !r.weak {
+            assigned[r.id % WIDTH] += 1;
+        }
+    }
+    for part in &summary.partitions {
+        if part.counts.fired + part.counts.pending != assigned[part.owner] {
+            return Err("assigned");
+        }
+    }
+    Ok(summary)
+}
+
+// Once closure is proven, all live inputs must have been delivered,
+// including inputs to rules that rediscover a root or lose a tie.
+pub fn check_closed(h: &Heap, a: &Answer, s: &Summary) -> Result<(), &'static str> {
+    let mut fired = [0usize; 4];
+    let mut visits = [0usize; 4];
+    for r in &h.rules {
+        if r.weak {
+            continue;
+        }
+        let owner = r.id % WIDTH;
+        let source = a.depth[r.source] != DEAD;
+        let key = r.key == 0 || a.depth[r.key] != DEAD;
+        if source {
+            visits[owner] += 1;
+        }
+        if key && r.key != 0 && r.key != r.source {
+            visits[owner] += 1;
+        }
+        if source && key {
+            if a.depth[r.target] == DEAD {
+                return Err("open");
+            }
+            fired[owner] += 1;
+        }
+    }
+    for part in &s.partitions {
+        if fired[part.owner] != part.counts.fired {
+            return Err("fired");
+        }
+        if visits[part.owner] != part.counts.visits {
+            return Err("visits");
+        }
+    }
+    Ok(())
+}
+
+pub fn report(s: &Summary) -> String {
+    let mut out = String::new();
+    for part in &s.partitions {
+        let c = &part.counts;
+        out.push_str(&format!("partition {} {} {} {}\n",
+            part.owner, c.fired, c.pending, c.visits));
+    }
+    out.push_str(&format!("shutdown {} {} {}\n", s.fired, s.pending, s.visits));
+    out
+}
