@@ -1,0 +1,11 @@
+// expect: value 34
+// witness: {}
+struct Ins<'a> { name: &'a str }
+struct Decoded { ins: Ins<'static> }
+fn name(d: &Decoded) -> &'static str { d.ins.name }
+pub fn probe() -> usize {
+    let mut d = Decoded { ins: Ins { name: "ret" } };
+    let before = name(&d).len();
+    d.ins = Ins { name: "next" };
+    before * 10 + name(&d).len()
+}

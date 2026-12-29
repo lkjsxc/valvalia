@@ -29,7 +29,7 @@ fn children(kind: &a::Type, pending: &mut Vec<usize>) {
 
 // A reference ends a stored selector. A static constraint behind it,
 // on an alias or on a function type has no independently checked slot.
-fn stored(source: &a::Program, ty: usize, allowed: &mut Vec<bool>) {
+fn stored(source: &a::Program, ty: usize, field: bool, allowed: &mut Vec<bool>) {
     let mut pending = vec![ty];
     while let Some(id) = pending.pop() {
         match &source.types[id].kind {
@@ -42,7 +42,17 @@ fn stored(source: &a::Program, ty: usize, allowed: &mut Vec<bool>) {
                         a::Item::Enum(_) | a::Item::Struct(_)),
                     None => matches!(path.name.as_str(), "Vec" | "Box"),
                 };
-                if nominal { pending.extend_from_slice(&path.args); }
+                if !nominal { continue; }
+                // A field owns the promise after substituting the lifetime
+                // into the record or variant. static_values checks its paths.
+                for argument in &path.args {
+                    if field && path.declaration.is_some()
+                        && matches!(&source.types[*argument].kind, a::Type::Path(name) if name.name == "'static") {
+                        allowed[*argument] = true;
+                    } else {
+                        pending.push(*argument);
+                    }
+                }
             }
             _ => {}
         }
@@ -95,16 +105,16 @@ pub(super) fn annotations(source: &a::Program) -> Result<()> {
         children(&source.types[id].kind, &mut pending);
     }
     // static_values follows what enters a field or parameter declared so.
-    for record in &source.structs { for field in &record.fields { stored(source, field.ty, &mut outputs); } }
+    for record in &source.structs { for field in &record.fields { stored(source, field.ty, true, &mut outputs); } }
     for item in &source.enums {
-        for variant in &item.variants { for field in &variant.fields { stored(source, field.ty, &mut outputs); } }
+        for variant in &item.variants { for field in &variant.fields { stored(source, field.ty, true, &mut outputs); } }
     }
-    for function in &source.functions { for parameter in &function.params { stored(source, parameter.ty, &mut outputs); } }
+    for function in &source.functions { for parameter in &function.params { stored(source, parameter.ty, false, &mut outputs); } }
     // Local annotations already produce a scoped initializer checkpoint
     // and per-binding paths, including for uninitialized bindings.
     for block in &source.blocks {
         for statement in &block.statements {
-            if let a::Stmt::Let { ty: Some(ty), .. } = statement { stored(source, *ty, &mut outputs); }
+            if let a::Stmt::Let { ty: Some(ty), .. } = statement { stored(source, *ty, false, &mut outputs); }
         }
     }
     for expression in &source.exprs {

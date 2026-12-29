@@ -13,6 +13,9 @@ const SLOT_BORROW: &str = "keep a mutable borrow of a static reference slot loca
 pub(super) struct Promises {
     // Each parameter index is relative to the selected function instance.
     inputs: BTreeMap<usize, Vec<Slot>>,
+    // A named lifetime behind a mutable reference fixes that component,
+    // even for a typed initializer whose value is immediately discarded.
+    named: BTreeMap<usize, Vec<(Slot, a::Span)>>,
     // A local constrains writes in this body only. It is neither a
     // requirement on a caller nor an independent source of static data.
     locals: BTreeMap<usize, Vec<Slot>>,
@@ -85,6 +88,16 @@ impl Compiler<'_> {
         Ok(false)
     }
 
+    fn named_slots(&self, function: &ir::Function, entries: &[crate::check::scoped::Annotation],
+        named: &mut Vec<(Slot, a::Span)>) {
+        for entry in entries {
+            if !entry.invariant || entry.region.is_static() { continue; }
+            let path = store_flow::selector(&self.types, function, &entry.place);
+            let span = a::Span { file: function.file, line: entry.created.0, column: entry.created.1, ..a::Span::default() };
+            named.push(((entry.place.local, path), span));
+        }
+    }
+
     pub(super) fn static_promises(&self) -> Result<Promises> {
         let mut promises = Promises::default();
         for (source, id) in self.authored_bodies() {
@@ -122,6 +135,15 @@ impl Compiler<'_> {
             let paths = self.static_field_paths(*ty)?;
             if !paths.is_empty() { promises.fields.insert(*ty, paths); }
         }
+        for (id, body) in &self.scoped_bodies {
+            let function = &self.functions[*id];
+            let mut named = Vec::new();
+            self.named_slots(function, &body.annotations.bindings, &mut named);
+            for entries in body.annotations.checkpoints.values() {
+                self.named_slots(function, entries, &mut named);
+            }
+            if !named.is_empty() { promises.named.insert(*id, named); }
+        }
         Ok(promises)
     }
 }
@@ -143,6 +165,7 @@ pub(super) fn problems(program: &ir::Program, promises: Result<Promises>) -> Vec
             writes: BTreeMap::new(), needed: Vec::new(),
         };
         if let Err(problem) = trace.check() { problems.push(problem); }
+        else if let Err(problem) = trace.invariant_borrows() { problems.push(problem); }
     }
     problems
 }
@@ -280,6 +303,42 @@ impl Trace<'_> {
             if !self.writes.contains_key(&local) { self.writes.insert(local, Vec::new()); }
             self.writes.get_mut(&local).unwrap().push((path, source.clone()));
         }
+    }
+
+    // A mutable borrow fixes the lifetimes inside its referent even
+    // when it is only read. At a join, a field promise on any incoming
+    // place therefore constrains every source of that same component.
+    fn invariant_borrows(&self) -> Result<()> {
+        if let Some(named) = self.promises.named.get(&self.id) {
+            for (slot, span) in named {
+                for (local, path) in self.destinations(slot.clone()) {
+                    if self.promised(local, &path) {
+                        return Err(err(*span, "E_BORROW", "a mutable borrow must keep the field's static lifetime"));
+                    }
+                }
+            }
+        }
+        for (local, definitions) in &self.flow.definitions {
+            if definitions.len() < 2usize { continue; }
+            let instruction = &self.function.body[definitions[0]];
+            let span = a::Span { file: instruction.file.unwrap_or(self.function.file), line: instruction.line,
+                column: instruction.column, ..a::Span::default() };
+            for (mut through, mutable) in crate::check::reference_paths(&self.program.types, self.function.locals[*local].ty) {
+                if !mutable { continue; }
+                through.push(Projection::Deref);
+                for (owner, place) in self.destinations((*local, through.clone())) {
+                    for suffix in self.required(owner, &place) {
+                        if suffix.is_empty() { continue; }
+                        let mut path = through.clone();
+                        path.extend_from_slice(&suffix);
+                        if !self.prove((*local, path)) {
+                            return Err(err(span, "E_BORROW", "all sources of a mutable borrow must keep the field's static lifetime"));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     fn call(&mut self, callee: usize, args: &[usize], span: a::Span) {
@@ -430,7 +489,7 @@ impl Trace<'_> {
             }
             Op::Assign { .. } => return Some(false), // Accounted for with every other write.
             Op::Intrinsic { name: IntrinsicOp::VecNew, .. } => return Some(true),
-            Op::Call { function, .. } => {
+            Op::Call { function, args, .. } => {
                 let contract = &self.program.functions[*function].return_source;
                 let image = match contract {
                     Some(ir::ReturnSource::Static) => true,
@@ -439,6 +498,31 @@ impl Trace<'_> {
                     _ => false,
                 };
                 if image { return Some(true); }
+                // An exact return preserves the referent itself. When a
+                // joined borrow crosses such a call, check the same field
+                // below every incoming reference. A bound can instead
+                // denote a descendant and gives no such evidence.
+                if let Some(ir::ReturnSource::Leaves(leaves)) = contract {
+                    for leaf in leaves {
+                        let at = leaf.projections.len();
+                        if leaf.store.is_some() || !path.starts_with(&leaf.projections)
+                            || path.get(at) != Some(&Projection::Deref) { continue; }
+                        let ir::LeafOrigin::Inputs { exact: true, inputs } = &leaf.origin else { continue; };
+                        let types = &self.program.types;
+                        let result = self.program.functions[*function].result;
+                        let reference = crate::check::projected_type(types, result, &leaf.projections)?;
+                        if !matches!(types[reference].kind, ir::TypeKind::Ref { mutable: true, .. }) { continue; }
+                        for input in inputs {
+                            let local = args[input.index];
+                            let ty = self.function.locals[local].ty;
+                            if crate::check::projected_type(types, ty, &input.projections) != Some(reference) { return None; }
+                            let mut next = input.projections.clone();
+                            next.extend_from_slice(&path[at..]);
+                            pending.push((local, next));
+                        }
+                        return if pending.len() == before { None } else { Some(false) };
+                    }
+                }
             }
             _ => {}
         }

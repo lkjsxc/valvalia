@@ -1,0 +1,11 @@
+// expect: reject E_UNSUPPORTED 5
+// witness: {"rustCode":"E0597"}
+// The sibling literal has its own path. It cannot prove a recursive class.
+struct Node<'a, 'b> { one: &'a str, two: &'b str, next: Option<Box<Node<'b, 'a>>> }
+struct Root<'a> { value: (&'static str, Node<'static, 'a>) }
+pub fn probe() -> usize {
+    let text = String::from("local");
+    let next = Node { one: "x", two: text.as_str(), next: None };
+    let root = Root { value: ("a", Node { one: "x", two: "y", next: Some(Box::new(next)) }) };
+    root.value.0.len()
+}

@@ -1,0 +1,12 @@
+// expect: value 34
+// witness: {}
+struct Ins<'a> { name: &'a str }
+struct Decoded { ins: Ins<'static> }
+fn lend<'a, 'b>(item: &'a mut Ins<'b>) -> &'a mut Ins<'b> { item }
+fn size(left: bool) -> usize {
+    let mut d = Decoded { ins: Ins { name: "ret" } };
+    let mut other = Ins { name: "next" };
+    let item = if left { lend(&mut d.ins) } else { lend(&mut other) };
+    item.name.len()
+}
+pub fn probe() -> usize { size(true) * 10 + size(false) }

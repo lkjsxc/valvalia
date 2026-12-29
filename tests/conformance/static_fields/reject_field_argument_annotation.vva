@@ -1,0 +1,10 @@
+// expect: reject E_BORROW 7
+// witness: {"rustCode":""}
+struct Ins<'a> { name: &'a str }
+struct Decoded { ins: Ins<'static> }
+fn check<'a>(short: &'a str) -> usize {
+    let mut d = Decoded { ins: Ins { name: "ret" } };
+    let _: &mut Ins<'a> = &mut d.ins;
+    short.len()
+}
+pub fn probe() -> usize { check("abc") }

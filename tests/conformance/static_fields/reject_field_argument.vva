@@ -1,0 +1,9 @@
+// expect: reject E_BORROW 7
+// witness: {"rustCode":"E0597"}
+struct Pair<'a, 'b> { first: &'a str, second: &'b str }
+struct Row<'a> { pair: Pair<'static, 'a> }
+pub fn probe() -> usize {
+    let text = String::from("local");
+    let row = Row { pair: Pair { first: text.as_str(), second: "ret" } };
+    row.pair.first.len()
+}

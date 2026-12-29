@@ -1700,6 +1700,16 @@ to live for `'static`. When the field has a
 [shorter lifetime](../tests/conformance/static_fields/reject_record_field.vva),
 reading it through `&S` cannot extend it to `'static`.
 
+A record or enum field may supply a lifetime argument to another record
+or enum, as in [`ins: Ins<'static>`](../tests/conformance/static_fields/field_argument.vva).
+Each stored reference using that argument must be static. A
+[second lifetime](../tests/conformance/static_fields/field_argument_pair.vva)
+can still borrow local data. A mutable borrow of the inner record keeps
+the static lifetime even when a branch
+[only reads the selected record](../tests/conformance/static_fields/reject_field_argument_join.vva).
+A [recursive field](../tests/conformance/static_fields/reject_field_argument_recursion.vva)
+that exchanges lifetimes needs a distinct stored position for each promise.
+
 A static reference can also occur inside a tuple, variant, array, box or
 collection. For example, `Vec<(usize, &'static str)>` requires the second
 component of each element to be static. The vector itself may be local.

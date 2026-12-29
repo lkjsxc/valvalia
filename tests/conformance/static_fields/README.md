@@ -20,3 +20,10 @@ isolate the field, the text parameter and the borrow of a member.
 and field lifetimes separately. In `reject_borrowed_type_argument.vva` the
 same type argument occurs directly and behind a borrow. The direct slot
 cannot discharge the second requirement.
+
+`field_argument.vva` checks the lifetime argument of a nested record at
+construction, replacement and return. `field_argument_pair.vva` keeps its
+borrowed sibling independent. `field_argument_join.vva` selects between
+two mutable borrows returned by a helper. The `reject_field_argument*`
+cases cover construction, a helper write, a read-only join, a discarded
+annotation and a recursive exchange of lifetimes beside a static literal.

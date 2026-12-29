@@ -1,0 +1,13 @@
+// expect: value 35
+// witness: {}
+struct Pair<'a, 'b> { first: &'a str, second: &'b str }
+struct Row<'a> { pair: Pair<'static, 'a> }
+fn score<'a>(row: &mut Row<'a>) -> usize {
+    let pair: &mut Pair<'_, 'a> = &mut row.pair;
+    pair.first.len() * 10 + pair.second.len()
+}
+pub fn probe() -> usize {
+    let text = String::from("local");
+    let mut row = Row { pair: Pair { first: "ret", second: text.as_str() } };
+    score(&mut row)
+}
