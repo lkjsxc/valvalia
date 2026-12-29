@@ -1,0 +1,118 @@
+// Count semantic work. Both strategies publish only the final step of
+// each prefix. Reconstructed steps still count towards the replay cost.
+use crate::script::Script;
+use crate::request::Request;
+use crate::terminal::{Step, Terminal};
+
+pub struct Cost {
+    pub inspected: usize,
+    pub retained: usize,
+    pub timers: usize,
+    pub replies: usize,
+}
+
+// Each point describes a cut. Keep exact returned bytes with their origins
+// so equality does not depend on any checksum or elapsed-time threshold.
+pub struct Point {
+    pub queued: usize,
+    pub editing: usize,
+    pub records: usize,
+    pub request: usize,
+    pub deadline: usize,
+    pub step: Step,
+}
+
+pub struct Series {
+    pub cost: Cost,
+    pub points: Vec<Point>,
+}
+
+fn deadline(request: Option<Request>) -> usize {
+    if let Some(req) = request {
+        if let Some(at) = req.deadline {
+            return at;
+        }
+    }
+    // An armed timer always adds a strictly positive duration.
+    0
+}
+
+impl Cost {
+    fn new() -> Cost {
+        Cost { inspected: 0, retained: 0, timers: 0, replies: 0 }
+    }
+
+    fn account(&mut self, before: Option<Request>, step: &Step) {
+        self.inspected += 1;
+        let was = deadline(before);
+        let now = deadline(step.pending);
+        if was != now {
+            self.timers += 1;
+        }
+        for completion in &step.completed {
+            self.replies += completion.bytes.len();
+        }
+    }
+
+    fn observe(&mut self, state: &Terminal, step: Step) -> Point {
+        let queued = state.queue.available();
+        let editing = state.lines.edit.len();
+        self.retained += queued + editing;
+        let request = match state.pending {
+            Some(req) => req.number,
+            None => 0,
+        };
+        Point {
+            queued,
+            editing,
+            records: state.lines.sizes().len(),
+            request,
+            deadline: deadline(state.pending),
+            step,
+        }
+    }
+}
+
+fn inspect(state: &mut Terminal, script: &Script, i: usize, cost: &mut Cost) -> Step {
+    let before = state.pending;
+    let step = state.step(script.events[i]);
+    cost.account(before, &step);
+    step
+}
+
+pub fn measure(script: &Script, carry: bool) -> Series {
+    let mut cost = Cost::new();
+    let mut points = Vec::with_capacity(script.events.len());
+    let rules = script.profiles[script.first].rules;
+    let mut state = Terminal::new(script.first, rules);
+    for cut in 0..script.events.len() {
+        if !carry {
+            state = Terminal::new(script.first, rules);
+            for earlier in 0..cut {
+                inspect(&mut state, script, earlier, &mut cost);
+            }
+        }
+        let step = inspect(&mut state, script, cut, &mut cost);
+        points.push(cost.observe(&state, step));
+    }
+    Series { cost, points }
+}
+
+pub fn emit(series: &Series, label: &str, elapsed: usize) -> String {
+    let c = &series.cost;
+    let mut out = format!("{} {} {} {} {} {}\n",
+        label, c.inspected, c.retained, c.timers, c.replies, elapsed);
+    for p in &series.points {
+        out.push_str(&format!("{} {} {} {} {} {}",
+            p.step.command, p.queued, p.editing, p.records, p.request, p.deadline));
+        for result in &p.step.completed {
+            out.push_str(&format!(" read {} {} {} {}",
+                result.request, result.start, result.end, crate::report::reason(result.reason)));
+            for byte in &result.bytes {
+                out.push_str(&format!(" {}@{}", byte.value, byte.origin));
+            }
+        }
+        out.push_str("\n");
+    }
+    out
+}

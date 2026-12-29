@@ -1,0 +1,5 @@
+// expect: check
+fn main(mut out: Stdout) {
+    let (reply, ()) = std::task::spawn(move || vec![111u8, 107], || ());
+    out.write(&reply.join());
+}

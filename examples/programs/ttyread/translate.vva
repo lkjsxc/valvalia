@@ -1,0 +1,25 @@
+#[derive(Clone, Copy)]
+pub struct Byte {
+    pub origin: usize,
+    pub value: u8,
+}
+
+fn identity(value: u8) -> u8 {
+    value
+}
+
+fn cr_to_lf(value: u8) -> u8 {
+    if value == 13 { 10 } else { value }
+}
+
+fn apply<F: Fn(u8) -> u8>(origin: usize, value: u8, translator: F) -> Byte {
+    Byte { origin, value: translator(value) }
+}
+
+pub fn translate(cr: bool, origin: usize, value: u8) -> Byte {
+    if cr {
+        apply(origin, value, cr_to_lf)
+    } else {
+        apply(origin, value, identity)
+    }
+}

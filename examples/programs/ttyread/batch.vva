@@ -1,0 +1,140 @@
+use crate::script::Event;
+use crate::terminal::{Terminal, Step};
+
+// The owner issues one ticket per logical slot. Position counts commands
+// already accepted, so a cut at a repeated tick has an unambiguous meaning.
+#[derive(Clone, Copy)]
+pub struct Round {
+    pub run: usize,
+    pub batch: usize,
+    pub position: usize,
+    pub count: usize,
+}
+
+#[derive(Clone, Copy)]
+pub struct Ticket {
+    pub round: Round,
+    pub slot: usize,
+}
+
+pub struct Job {
+    pub ticket: Ticket,
+    pub saved: Terminal,
+    pub events: Vec<Event>,
+}
+
+pub struct Reply {
+    pub ticket: Ticket,
+    pub next: Terminal,
+    pub steps: Vec<Step>,
+}
+
+pub fn prepare(round: Round, slot: usize, state: &Terminal, events: &[Event]) -> Job {
+    let mut commands = Vec::with_capacity(events.len());
+    commands.extend_from_slice(events);
+    Job {
+        ticket: Ticket { round, slot },
+        saved: state.clone(),
+        events: commands,
+    }
+}
+
+pub fn execute(job: Job) -> Reply {
+    let mut state = job.saved;
+    let mut steps = Vec::with_capacity(job.events.len());
+    for event in job.events {
+        steps.push(state.step(event));
+    }
+    Reply { ticket: job.ticket, next: state, steps }
+}
+
+#[derive(Clone, Copy)]
+pub enum Fault {
+    Run,
+    Batch,
+    Position,
+    Length,
+    Slot,
+    Duplicate,
+    Missing,
+    Command,
+}
+
+impl Fault {
+    pub fn name(&self) -> &'static str {
+        match *self {
+            Fault::Run => "run",
+            Fault::Batch => "batch",
+            Fault::Position => "position",
+            Fault::Length => "length",
+            Fault::Slot => "slot",
+            Fault::Duplicate => "duplicate",
+            Fault::Missing => "missing",
+            Fault::Command => "command",
+        }
+    }
+}
+
+pub fn validate(reply: &Reply, expected: Round, slots: usize) -> Result<(), Fault> {
+    let tag = reply.ticket;
+    if tag.round.run != expected.run {
+        return Err(Fault::Run);
+    }
+    if tag.round.batch != expected.batch {
+        return Err(Fault::Batch);
+    }
+    if tag.round.position != expected.position {
+        return Err(Fault::Position);
+    }
+    if tag.slot >= slots {
+        return Err(Fault::Slot);
+    }
+    if tag.round.count != expected.count || reply.steps.len() != expected.count {
+        return Err(Fault::Length);
+    }
+    for i in 0..expected.count {
+        if reply.steps[i].command != expected.position + i + 1 {
+            return Err(Fault::Command);
+        }
+    }
+    Ok(())
+}
+
+// A rejected set drops both proposals. No worker can mutate a published history.
+pub struct Delivery {
+    pub expected: Round,
+    left: Option<Reply>,
+    right: Option<Reply>,
+}
+
+impl Delivery {
+    pub fn new(expected: Round) -> Delivery {
+        Delivery { expected, left: None, right: None }
+    }
+
+    pub fn receive(&mut self, reply: Reply) -> Result<(), Fault> {
+        validate(&reply, self.expected, 2)?;
+        if reply.ticket.slot == 0 {
+            if self.left.is_some() {
+                return Err(Fault::Duplicate);
+            }
+            self.left = Some(reply);
+        } else {
+            if self.right.is_some() {
+                return Err(Fault::Duplicate);
+            }
+            self.right = Some(reply);
+        }
+        Ok(())
+    }
+
+    pub fn finish(self) -> Result<(Reply, Reply), Fault> {
+        let Some(left) = self.left else {
+            return Err(Fault::Missing);
+        };
+        let Some(right) = self.right else {
+            return Err(Fault::Missing);
+        };
+        Ok((left, right))
+    }
+}

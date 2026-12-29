@@ -1,0 +1,39 @@
+// Timing authority is confined to this entry.
+mod script;
+mod parse;
+mod request;
+mod settings;
+mod translate;
+mod buffer;
+mod lines;
+mod audit;
+mod terminal;
+mod report;
+mod cost;
+
+fn sample(script: &script::Script, clock: &mut Clock, out: &mut Stdout, carry: bool) {
+    let label = if carry { "carry" } else { "replay" };
+    let start = clock.nanoseconds().unwrap();
+    let series = cost::measure(script, carry);
+    let end = clock.nanoseconds().unwrap();
+    let text = cost::emit(&series, label, end - start);
+    out.write(text.as_bytes());
+}
+
+pub fn main(mut args: Arguments, mut clock: Clock, mut out: Stdout) {
+    let inputs = args.args();
+    if inputs.is_empty() || inputs.len() > 16 {
+        out.write(b"error 0 count\n");
+        return;
+    }
+    for bytes in &inputs {
+        match parse::decode(bytes) {
+            Ok(s) => {
+                sample(&s, &mut clock, &mut out, false);
+                sample(&s, &mut clock, &mut out, true);
+            }
+            Err(e) => out.write(e.message().as_bytes()),
+        }
+        out.write(b".\n");
+    }
+}

@@ -1,0 +1,68 @@
+use crate::audit::{Mark, erased};
+use crate::translate::Byte;
+use crate::buffer::Queue;
+
+// Store completed lengths separately. A zero length represents one readable record.
+#[derive(Clone)]
+pub struct Lines {
+    pub edit: Vec<Byte>,
+    lengths: Vec<usize>,
+    first: usize,
+}
+
+impl Lines {
+    pub fn new() -> Lines {
+        Lines { edit: Vec::new(), lengths: Vec::new(), first: 0 }
+    }
+
+    pub fn sizes(&self) -> &[usize] {
+        &self.lengths[self.first..]
+    }
+
+    pub fn ready(&self) -> bool {
+        self.first < self.lengths.len()
+    }
+
+    fn close(&mut self, queue: &mut Queue) {
+        self.lengths.push(self.edit.len());
+        queue.append_line(&mut self.edit);
+    }
+
+    pub fn accept(&mut self, queue: &mut Queue, byte: Byte, changes: &mut Vec<Mark>) {
+        match byte.value {
+            127 => {
+                if let Some(old) = self.edit.pop() {
+                    erased(changes, old, byte.origin);
+                }
+            }
+            21 => {
+                for old in &self.edit {
+                    erased(changes, *old, byte.origin);
+                }
+                self.edit.clear();
+            }
+            4 => self.close(queue),
+            10 => {
+                self.edit.push(byte);
+                self.close(queue);
+            }
+            _ => self.edit.push(byte),
+        }
+    }
+
+    // Consume the boundary exactly when we reach it, even if it was empty.
+    pub fn limit(&mut self, size: usize) -> usize {
+        let length = self.lengths[self.first];
+        if size >= length {
+            self.first += 1;
+            if self.first == self.lengths.len() {
+                self.first = 0;
+                self.lengths.clear();
+            }
+            length
+        } else {
+            self.lengths[self.first] = length - size;
+            size
+        }
+    }
+}

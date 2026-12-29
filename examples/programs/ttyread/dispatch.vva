@@ -1,0 +1,69 @@
+use crate::batch::{Job, Reply, Round, Fault, prepare, execute};
+use crate::history::History;
+use crate::script::{Event, Plan};
+use crate::schedule;
+
+fn job(round: Round, index: usize, saved: &History, events: &[Event]) -> Job {
+    let mut work = prepare(round, index, &saved.terminal, events);
+    if index >= 2 {
+        for command in &mut work.events {
+            *command = schedule::event(index, *command);
+        }
+    }
+    work
+}
+
+fn scoped(left: Job, right: Job) -> (Reply, Reply) {
+    let (worker, local) = std::task::spawn(move || execute(left), move || execute(right));
+    let remote = worker.join();
+    (remote, local)
+}
+
+// One record per independent replay. A visitor owns the work for just one
+// index. Its saved state and results never depend on physical thread IDs.
+struct Record {
+    input: Option<Job>,
+    output: Option<Reply>,
+}
+
+fn visit(index: usize, record: &mut Record) {
+    if let Some(input) = record.input.take() {
+        if input.ticket.slot == index {
+            record.output = Some(execute(input));
+        }
+    }
+}
+
+fn many(round: Round, saved: &[History], events: &[Event]) -> Result<Vec<Reply>, Fault> {
+    let mut records = Vec::with_capacity(saved.len());
+    for i in 0..saved.len() {
+        let input = job(round, i, &saved[i], events);
+        records.push(Record { input: Some(input), output: None });
+    }
+    std::slice::par_for_each(&mut records, visit);
+    let mut answers = Vec::with_capacity(records.len());
+    for record in records {
+        let Some(answer) = record.output else {
+            return Err(Fault::Missing);
+        };
+        answers.push(answer);
+    }
+    Ok(answers)
+}
+
+pub fn dispatch(plan: Plan, round: Round, saved: &[History], events: &[Event]) -> Result<Vec<Reply>, Fault> {
+    if plan.slots > 2 {
+        return many(round, saved, events);
+    }
+    let left = job(round, 0, &saved[0], events);
+    let right = job(round, 1, &saved[1], events);
+    let (a, b) = if plan.slots == 2 {
+        scoped(left, right)
+    } else {
+        (execute(left), execute(right))
+    };
+    let mut answers = Vec::with_capacity(2);
+    answers.push(a);
+    answers.push(b);
+    Ok(answers)
+}

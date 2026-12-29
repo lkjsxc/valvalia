@@ -1,0 +1,21 @@
+refuse 1 no-previous
+switch 2 cooked raw
+refuse 4 buffered
+refuse 5 buffered
+read 6 0 0 immediate 13@3
+switch 7 raw cooked
+refuse 9 buffered
+refuse 11 buffered
+read 12 2 2 line 65@8
+refuse 14 buffered
+read 15 3 3 record
+refuse 17 pending
+refuse 18 pending
+read 16 3 4 line 10@19
+switch 20 cooked raw
+switch 21 raw cooked
+switch 22 cooked timed
+read 23 6 8 expiry
+switch 24 timed cooked
+switch 25 cooked timed
+left

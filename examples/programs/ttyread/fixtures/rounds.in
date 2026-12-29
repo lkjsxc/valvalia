@@ -1,0 +1,2 @@
+rounds 4 reverse 2 1 line edit keep byte gap keep 3 3 start edit gap
+0 read 3 1 byte 65 2 byte 66 2 back 5 advance

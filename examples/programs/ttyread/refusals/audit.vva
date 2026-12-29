@@ -1,0 +1,7 @@
+// expect: reject E_BORROW 5
+fn main() -> usize {
+    let mut catalog = vec![String::from("tty")];
+    let audit = catalog[0].as_str();
+    catalog.clear();
+    audit.len()
+}

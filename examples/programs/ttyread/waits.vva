@@ -1,0 +1,173 @@
+use crate::request::Request;
+use crate::script::{Action, Event, Rules};
+use crate::terminal::{Completion, Reason, Step, Terminal};
+
+// Reconstruct the clock from the published request and this command. A
+// timer is absolute. Neither a quiet batch nor a refused command restarts it.
+fn check_timer(
+    event: Event,
+    rules: Rules,
+    old: Option<Request>,
+    next: Request,
+) -> Result<(), &'static str> {
+    if next.target != rules.min.min(next.size) {
+        return Err("target");
+    }
+    let mut last = None;
+    if next.number == event.number {
+        let Action::Read(size) = event.action else {
+            return Err("unexpected-request");
+        };
+        if next.size != size || next.start != event.tick {
+            return Err("read-start");
+        }
+    } else {
+        let Some(before) = old else {
+            return Err("unknown-request");
+        };
+        if next.number != before.number || next.start != before.start || next.size != before.size {
+            return Err("changed-request");
+        }
+        last = before.deadline;
+    }
+    if rules.timeout == 0 {
+        if next.deadline.is_some() {
+            return Err("untimed");
+        }
+        return Ok(());
+    }
+    if next.target == 0 {
+        if next.deadline != Some(next.start + rules.timeout) {
+            return Err("first-deadline");
+        }
+    } else if next.number == event.number {
+        // The owner checks the prequeued case against the retained bytes
+        // at publication. If armed, this clock starts at the read, not arrival.
+        if next.deadline.is_some() && next.deadline != Some(next.start + rules.timeout) {
+            return Err("initial-deadline");
+        }
+    } else if let Action::Byte(_) = event.action {
+        if next.deadline != Some(event.tick + rules.timeout) {
+            return Err("restart");
+        }
+    } else if next.deadline != last {
+        return Err("unexpected-restart");
+    }
+    Ok(())
+}
+
+fn check_read(
+    event: Event,
+    rules: Rules,
+    old: Option<Request>,
+    done: &Completion,
+) -> Result<(), &'static str> {
+    let count = done.bytes.len();
+    let size;
+    if done.request == event.number {
+        let Action::Read(requested) = event.action else {
+            return Err("missing-read");
+        };
+        if done.start != event.tick {
+            return Err("start-tick");
+        }
+        size = requested;
+    } else {
+        let Some(request) = old else {
+            return Err("already-complete");
+        };
+        if request.number != done.request || request.start != done.start {
+            return Err("request-id");
+        }
+        size = request.size;
+    }
+    if count > size || done.end < done.start || done.end > event.tick {
+        return Err("read-bounds");
+    }
+    if let Reason::Expiry = done.reason {
+        let Some(request) = old else {
+            return Err("unexpected-expiry");
+        };
+        if request.number != done.request || request.deadline != Some(done.end) {
+            return Err("expiry-tick");
+        }
+        if request.target == 0 {
+            if count != 0 {
+                return Err("first-expiry");
+            }
+        } else if count == 0 || count >= request.target {
+            return Err("gap-expiry");
+        }
+        for byte in &done.bytes {
+            if byte.origin >= event.number {
+                return Err("expiry-arrival");
+            }
+        }
+        return Ok(());
+    }
+    if done.end != event.tick {
+        return Err("completion-tick");
+    }
+    let valid = match done.reason {
+        Reason::Minimum => !rules.line && rules.min > 0 && count >= size.min(rules.min),
+        Reason::First => !rules.line && rules.min == 0 && rules.timeout > 0 && count > 0,
+        Reason::Immediate => !rules.line && rules.min == 0 && rules.timeout == 0 && count > 0,
+        Reason::Empty => !rules.line && rules.min == 0 && rules.timeout == 0 && count == 0,
+        Reason::Line => rules.line && count > 0,
+        Reason::Record => rules.line && count == 0,
+        Reason::Expiry => false,
+    };
+    if !valid {
+        return Err("completion-reason");
+    }
+    Ok(())
+}
+
+pub fn check(event: Event, rules: Rules, old: Option<Request>, step: &Step) -> Result<(), &'static str> {
+    if let Some(before) = old {
+        if let Some(at) = before.expired(event.tick) {
+            if step.completed.is_empty() {
+                return Err("missed-expiry");
+            }
+            let first = &step.completed[0];
+            if first.request != before.number || first.end != at {
+                return Err("expiry-order");
+            }
+            let Reason::Expiry = first.reason else {
+                return Err("late-arrival");
+            };
+        }
+    }
+    let mut before = old;
+    for done in &step.completed {
+        check_read(event, rules, before, done)?;
+        before = None;
+    }
+    if let Some(next) = step.pending {
+        check_timer(event, rules, before, next)?;
+    }
+    Ok(())
+}
+
+pub fn pending(state: &Terminal, tick: usize) -> Result<(), &'static str> {
+    let Some(request) = state.pending else {
+        return Ok(());
+    };
+    let count = state.queue.available();
+    let rules = state.current.rules;
+    if request.expired(tick).is_some() {
+        return Err("overdue");
+    }
+    if rules.line {
+        if state.lines.ready() {
+            return Err("record-ready");
+        }
+    } else if count >= request.target.max(1) {
+        return Err("bytes-ready");
+    }
+    let timed = rules.timeout != 0 && (request.target == 0 || count > 0);
+    if timed != request.deadline.is_some() {
+        return Err("clock");
+    }
+    Ok(())
+}

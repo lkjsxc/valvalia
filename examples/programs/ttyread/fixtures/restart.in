@@ -1,0 +1,2 @@
+trace byte timed keep 3 3 start timed
+0 read 3 1 byte 65 3 byte 66 5 byte 67

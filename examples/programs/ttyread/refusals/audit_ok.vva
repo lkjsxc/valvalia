@@ -1,0 +1,8 @@
+// expect: value 3
+fn main() -> usize {
+    let mut catalog = vec![String::from("tty")];
+    let audit = catalog[0].as_str();
+    let n = audit.len();
+    catalog.clear();
+    n
+}

@@ -1,0 +1,21 @@
+difference 1
+profile gap
+after 1 wait 1 0 3 minimum 3
+after 2 wait 1 0 3 minimum 3 by 4
+refuse 3 pending
+after 3 wait 1 0 3 minimum 3 by 4
+after 4 wait 1 0 3 minimum 3 by 5
+read 1 0 5 expiry 65@2 66@4
+after 6 wait 6 5 3 minimum 3
+left
+wait 6 5 3 minimum 3
+byte 2 65 returned 1
+byte 4 66 returned 1
+profile first
+after 1 wait 1 0 3 first by 3
+read 1 0 1 first 65@2
+switch 3 first first
+read 6 5 5 first 66@4
+left
+byte 2 65 returned 1
+byte 4 66 returned 6

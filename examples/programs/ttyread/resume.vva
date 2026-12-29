@@ -1,0 +1,106 @@
+use crate::batch::{self, Delivery, Fault, Reply};
+use crate::history::{self, History};
+use crate::session::Session;
+use crate::script::{Event, Script};
+use crate::terminal::Terminal;
+
+// This boundary lives inside a single session. Earlier steps are append-only,
+// so the saved length identifies the exact prefix of both published histories.
+struct Boundary {
+    count: usize,
+    next_batch: usize,
+    left: Terminal,
+    right: Terminal,
+}
+
+fn save(s: &Session) -> Boundary {
+    Boundary {
+        count: s.left.steps.len(),
+        next_batch: s.next_batch,
+        left: s.left.terminal.clone(),
+        right: s.right.terminal.clone(),
+    }
+}
+
+fn restore(s: &mut Session, saved: Boundary) {
+    // Never restore the issuer's run counter along with the earlier state.
+    s.run += 1;
+    s.next_batch = saved.next_batch;
+    s.left.steps.truncate(saved.count);
+    s.right.steps.truncate(saved.count);
+    s.left.terminal = saved.left;
+    s.right.terminal = saved.right;
+}
+
+fn rejected(out: &mut String, result: Result<(), Fault>) {
+    match result {
+        Ok(()) => out.push_str("accepted\n"),
+        Err(e) => out.push_str(&format!("reject {}\n", e.name())),
+    }
+}
+
+fn only_one(session: &Session, events: &[Event]) -> Result<(), Fault> {
+    let (a, _) = session.jobs(events);
+    let mut partial = Delivery::new(session.round(events.len()));
+    partial.receive(batch::execute(a))?;
+    partial.finish()?;
+    Ok(())
+}
+
+fn twice(session: &mut Session, events: &[Event]) -> Result<(), Fault> {
+    let (first, _) = session.jobs(events);
+    let (second, _) = session.jobs(events);
+    session.accept(events.len(), batch::execute(first), batch::execute(second))
+}
+
+// Deliver the expected first reply in each attempt. Failing the second
+// validation must leave that first slot untouched too.
+fn stale(session: &mut Session, events: &[Event], abandoned: Reply) -> Result<(), Fault> {
+    let (fresh, _) = session.jobs(events);
+    session.accept(events.len(), batch::execute(fresh), abandoned)
+}
+
+fn verify(s: &Session, script: &Script, events: &[Event], out: &mut String) {
+    let left = History::from_events(script, script.first, events);
+    let right = History::from_events(script, script.second, events);
+    let reference = history::pair(script, &left, &right);
+    let actual = s.describe(script);
+    if actual != reference {
+        out.push_str("history mismatch\n");
+    }
+    out.push_str(&format!("run {}\n", s.run));
+    out.push_str(&actual);
+}
+
+fn scenario(script: &Script, out: &mut String) -> Result<(), Fault> {
+    let mut s = Session::new(script);
+    let before = &script.events[..script.cut];
+    let suffix = &script.events[script.cut..];
+    let (_, earlier) = s.jobs(before);
+    s.serial(before)?;
+    let boundary = save(&s);
+    let (_, obsolete) = s.jobs(suffix);
+    rejected(out, stale(&mut s, suffix, batch::execute(earlier)));
+    s.serial(suffix)?;
+    verify(&s, script, &script.events, out);
+
+    restore(&mut s, boundary);
+    let replacement = &script.alternative;
+    rejected(out, stale(&mut s, replacement, batch::execute(obsolete)));
+    rejected(out, only_one(&s, replacement));
+    rejected(out, twice(&mut s, replacement));
+    s.serial(replacement)?;
+    let mut fresh = Vec::with_capacity(script.events.len());
+    fresh.extend_from_slice(before);
+    fresh.extend_from_slice(replacement);
+    verify(&s, script, &fresh, out);
+    Ok(())
+}
+
+pub fn run(script: &Script) -> String {
+    let mut out = String::new();
+    if let Err(e) = scenario(script, &mut out) {
+        out.push_str(&format!("failure {}\n", e.name()));
+    }
+    out
+}

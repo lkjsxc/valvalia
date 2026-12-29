@@ -1,0 +1,9 @@
+// expect: value 3
+fn name<'a>(catalog: &'a [String]) -> &'a str {
+    let local = vec![String::from("tty")];
+    catalog[0].as_str()
+}
+fn main() -> usize {
+    let catalog = vec![String::from("tty")];
+    name(&catalog).len()
+}

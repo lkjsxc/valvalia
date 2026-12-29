@@ -1,0 +1,189 @@
+use crate::audit::{Fate, Mark};
+use crate::script::{Action, Event, Rules};
+use crate::terminal::{Step, Terminal};
+use crate::translate::Byte;
+
+// A second accounting of bytes from the worker's change log. Each origin
+// enters once and can leave the live set only once, via a read or edit.
+// It is independent of the terminal's queue and record representation.
+pub struct Balance {
+    live: Vec<Option<u8>>,
+    pub arrivals: usize,
+    pub controls: usize,
+    pub erased: usize,
+    pub returned: usize,
+    pub reads: usize,
+    pub refusals: usize,
+}
+
+impl Balance {
+    pub fn new() -> Balance {
+        // Origin zero is reserved. The rest are indexed by command number.
+        let mut live = Vec::new();
+        live.push(None);
+        Balance {
+            live,
+            arrivals: 0,
+            controls: 0,
+            erased: 0,
+            returned: 0,
+            reads: 0,
+            refusals: 0,
+        }
+    }
+
+    fn arrival(&mut self, event: Event, rules: Rules, mark: Mark) -> Result<(), &'static str> {
+        let Action::Byte(input) = event.action else {
+            return Err("unexpected-byte");
+        };
+        let value = if rules.cr && input == 13 { 10u8 } else { input };
+        if mark.byte.origin != event.number || mark.byte.value != value {
+            return Err("input-value");
+        }
+        let control = rules.line && (value == 127 || value == 21 || value == 4);
+        match mark.fate {
+            Fate::Control => {
+                if !control {
+                    return Err("unexpected-control");
+                }
+                self.controls += 1;
+            }
+            Fate::Queued => {
+                if control {
+                    return Err("missed-control");
+                }
+                self.live[event.number] = Some(value);
+            }
+            _ => return Err("bad-arrival"),
+        }
+        self.arrivals += 1;
+        Ok(())
+    }
+
+    fn contains(&self, byte: Byte) -> bool {
+        byte.origin < self.live.len() && self.live[byte.origin] == Some(byte.value)
+    }
+
+    fn remove(&mut self, byte: Byte) -> Result<(), &'static str> {
+        if !self.contains(byte) {
+            return Err("inactive-byte");
+        }
+        self.live[byte.origin] = None;
+        Ok(())
+    }
+
+    // Arrival, then erasures, then exactly one mark per delivered byte.
+    // An expiry observed at this command must not take this command's byte.
+    pub fn apply(&mut self, event: Event, rules: Rules, step: &Step) -> Result<(), &'static str> {
+        if event.number != self.live.len() {
+            return Err("origin-order");
+        }
+        self.live.push(None);
+        let changes = &step.changes;
+        let mut at = 0usize;
+        if let Action::Byte(_) = event.action {
+            if changes.is_empty() {
+                return Err("missing-arrival");
+            }
+            self.arrival(event, rules, changes[0])?;
+            at += 1;
+        }
+        let mut removed = 0usize;
+        while at < changes.len() {
+            let mark = changes[at];
+            let Fate::Erased(by) = mark.fate else {
+                break;
+            };
+            let Action::Byte(control) = event.action else {
+                return Err("erase-without-byte");
+            };
+            if !rules.line || by != event.number || (control != 21 && control != 127) {
+                return Err("erase-control");
+            }
+            if control == 127 && removed != 0 {
+                return Err("erase-count");
+            }
+            self.remove(mark.byte)?;
+            self.erased += 1;
+            removed += 1;
+            at += 1;
+        }
+        for done in &step.completed {
+            self.reads += 1;
+            for byte in &done.bytes {
+                if at == changes.len() {
+                    return Err("unmarked-return");
+                }
+                let mark = changes[at];
+                let Fate::Returned(request) = mark.fate else {
+                    return Err("return-mark");
+                };
+                if request != done.request || mark.byte.origin != byte.origin
+                    || mark.byte.value != byte.value {
+                    return Err("return-value");
+                }
+                self.remove(*byte)?;
+                self.returned += 1;
+                at += 1;
+            }
+        }
+        if at != changes.len() {
+            return Err("extra-mark");
+        }
+        if step.refusal.is_some() {
+            self.refusals += 1;
+        }
+        Ok(())
+    }
+
+    // Strictly increasing, live origins plus the count equality prove
+    // that the queue and edit contain the whole live set without duplicates.
+    fn ordered(&self, bytes: &[Byte], mut previous: usize) -> Result<usize, &'static str> {
+        for byte in bytes {
+            if byte.origin <= previous || !self.contains(*byte) {
+                return Err("retained-origin");
+            }
+            previous = byte.origin;
+        }
+        Ok(previous)
+    }
+
+    pub fn reconcile(&self, state: &Terminal) -> Result<(), &'static str> {
+        let ready = state.queue.remaining();
+        let edit = &state.lines.edit;
+        let last = self.ordered(ready, 0)?;
+        self.ordered(edit, last)?;
+        let consumed = self.controls + self.erased + self.returned;
+        if ready.len() + edit.len() + consumed != self.arrivals {
+            return Err("unaccounted-byte");
+        }
+        if !state.current.rules.line {
+            if state.lines.ready() || !edit.is_empty() {
+                return Err("line-in-byte-mode");
+            }
+            return Ok(());
+        }
+        let mut offset = 0usize;
+        for length in state.lines.sizes() {
+            if *length > ready.len() - offset {
+                return Err("long-record");
+            }
+            let end = offset + *length;
+            for i in offset..end {
+                if ready[i].value == 10 && i + 1 != end {
+                    return Err("embedded-newline");
+                }
+            }
+            offset = end;
+        }
+        if offset != ready.len() {
+            return Err("incomplete-record");
+        }
+        for byte in edit {
+            if byte.value == 10 {
+                return Err("unfinished-newline");
+            }
+        }
+        Ok(())
+    }
+}
