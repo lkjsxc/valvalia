@@ -7,8 +7,8 @@ Feed synthetic traces on stdin. From the repository root, set
 p=examples/programs/linebounce
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" \
     --engine interpreter --grant input --grant out < "$p/fixtures/basic.in"
-python3 -B "$p/check.py" interpreter --through 1
-python3 -B "$p/check.py" native --through 1
+python3 -B "$p/check.py" interpreter --through 2
+python3 -B "$p/check.py" native --through 2
 rustc --edition=2021 "$p/reference.rs" -o target/linebounce-rust
 target/linebounce-rust < "$p/fixtures/basic.in"
 ```

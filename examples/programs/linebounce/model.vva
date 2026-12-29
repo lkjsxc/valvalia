@@ -1,0 +1,57 @@
+//! One line holds one record per core. Capacity never evicts a copy.
+use crate::trace::Event;
+
+#[derive(Clone, Copy)]
+pub struct Touch {
+    pub event: usize,
+    pub field: usize,
+}
+
+#[derive(Clone)]
+pub struct Resident {
+    pub dirty: bool,
+    pub touches: Vec<Touch>,
+}
+
+#[derive(Clone)]
+pub struct Line {
+    pub id: usize,
+    pub copies: Vec<Resident>,
+}
+
+impl Line {
+    pub fn cold(id: usize, cores: usize) -> Self {
+        let mut copies = Vec::new();
+        for _ in 0..cores {
+            copies.push(Resident { dirty: false, touches: Vec::new() });
+        }
+        Self { id, copies }
+    }
+
+    pub fn step(&mut self, number: usize, event: Event) -> Outcome {
+        let hit = !self.copies[event.core].touches.is_empty();
+        let mut source = None;
+        for core in 0..self.copies.len() {
+            if core != event.core {
+                let other = &mut self.copies[core];
+                if other.dirty {
+                    source = Some(core);
+                    other.dirty = false;
+                }
+            }
+        }
+        let local = &mut self.copies[event.core];
+        if event.write {
+            local.dirty = true;
+        }
+        local.touches.push(Touch { event: number, field: event.field });
+        Outcome { number, line: self.id, hit, source }
+    }
+}
+
+pub struct Outcome {
+    pub number: usize,
+    pub line: usize,
+    pub hit: bool,
+    pub source: Option<usize>,
+}

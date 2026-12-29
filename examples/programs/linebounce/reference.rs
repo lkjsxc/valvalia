@@ -96,6 +96,7 @@ fn render(t: &Trace, id: usize) -> String {
     for (i, &(c, w, f)) in t.events.iter().enumerate() {
         writeln!(s, "access {i} {c} {} {f}", if w { 'W' } else { 'R' }).unwrap();
     }
+    s.push_str(&simulate(t));
     s
 }
 
@@ -132,4 +133,43 @@ fn main() {
     if !line.is_empty() {
         process(&line, id);
     }
+}
+
+#[derive(Default)]
+struct CopyState {
+    dirty: bool,
+    touches: Vec<(usize, usize)>,
+}
+
+fn simulate(t: &Trace) -> String {
+    use std::collections::BTreeMap;
+    let mut tables: Vec<BTreeMap<usize, CopyState>> =
+        (0..t.cores).map(|_| BTreeMap::new()).collect();
+    let mut report = String::new();
+    for (i, &(c, write, f)) in t.events.iter().enumerate() {
+        let line = t.fields[f].1 / t.width;
+        let mut source = "-".to_string();
+        for (v, table) in tables.iter_mut().enumerate() {
+            if v == c {
+                continue;
+            }
+            if let Some(old) = table.get_mut(&line) {
+                if std::mem::take(&mut old.dirty) {
+                    source = v.to_string();
+                }
+            }
+        }
+        let local = tables[c].entry(line).or_default();
+        let state = if local.touches.is_empty() {
+            "miss"
+        } else {
+            "hit"
+        };
+        local.dirty |= write;
+        local.touches.push((i, f));
+        if !write {
+            writeln!(report, "event 0 {i} {line} {state} {source}").unwrap();
+        }
+    }
+    report
 }

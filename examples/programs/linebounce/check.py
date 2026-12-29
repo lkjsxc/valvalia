@@ -46,6 +46,9 @@ def suite(stage):
 
 def cases(stage):
     yield Trace(((7, "R", 1),), 1_000_000, 8, (999999, 1000000))
+    if stage >= 2:
+        yield Trace(((0, "R", 0), (0, "R", 1), (1, "R", 1)))
+        yield Trace(((1, "W", 0), (0, "R", 1), (1, "R", 1), (0, "R", 0)))
 
 
 def compare(tag, got, expected):
@@ -72,6 +75,6 @@ def check(engine, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 2), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 3), required=True)
     args = parser.parse_args()
     check(args.engine, args.through)
