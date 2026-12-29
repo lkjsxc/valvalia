@@ -124,3 +124,19 @@ pub fn show(window: Window, duties: &[Duty], series: &[Series]) -> String {
     text.push_str(&format!("totals {} {} {}\n", totals.empty, totals.single, totals.multiple));
     text
 }
+
+// For validation only the rightmost covered endpoint matters. Keep
+// extending the connected component that meets the left boundary.
+pub fn first_gap(w: Window, duties: &mut Vec<Duty>) -> Option<Window> {
+    duties.sort_by_key(|d| d.start);
+    let mut until = w.lo;
+    for d in duties.iter() {
+        if until >= w.hi { return None; }
+        if d.start > until {
+            return Some(Window { lo: until, hi: d.start.min(w.hi) });
+        }
+        until = until.max(d.end);
+    }
+    if until < w.hi { return Some(Window { lo: until, hi: w.hi }); }
+    None
+}

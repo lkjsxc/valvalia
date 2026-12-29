@@ -1,3 +1,4 @@
+use crate::batch::{self, Batch, Reason};
 use crate::index;
 use crate::edit;
 use crate::live::Live;
@@ -12,17 +13,24 @@ pub struct Book {
     teams: Vec<String>,
     live: Vec<Live>,
     verify: bool,
+    batch: Option<Batch>,
 }
 
 impl Book {
     pub fn new() -> Book {
-        Book { zones: Vec::new(), series: Vec::new(), teams: Vec::new(), live: Vec::new(), verify: false }
+        Book { zones: Vec::new(), series: Vec::new(), teams: Vec::new(), live: Vec::new(), verify: false, batch: None }
     }
 
     pub fn command(&mut self, line: &str, row: usize) -> String {
         let result = match parse::fields(line) {
             Ok(f) => self.dispatch(&f),
-            Err(e) => Err(e),
+            Err(e) => {
+                if let Some(b) = &mut self.batch {
+                    b.fail(Reason::Syntax);
+                    return String::new();
+                }
+                Err(e)
+            }
         };
         match result {
             Ok(text) => text,
@@ -58,7 +66,29 @@ impl Book {
 
     fn dispatch(&mut self, f: &Fields) -> Result<String, Fault> {
         if f.len() == 0 { return Ok(String::new()); }
+        if self.batch.is_some() {
+            if f.word(0) == "end" && f.len() == 1 {
+                let b = self.batch.take().unwrap();
+                let answer = batch::apply(b, &self.series, &self.zones, &mut self.live);
+                self.verify_all();
+                return Ok(answer);
+            }
+            self.batch.as_mut().unwrap().append(f);
+            return Ok(String::new());
+        }
         match f.word(0) {
+            "batch" => {
+                match coverage::window(f) {
+                    Ok(window) => self.batch = Some(Batch::begin(window)),
+                    Err(e) => {
+                        let mut invalid = Batch::begin(coverage::Window { lo: 0, hi: 1 });
+                        invalid.invalid_header = true;
+                        self.batch = Some(invalid);
+                        return Err(e);
+                    }
+                }
+                Ok(String::new())
+            }
             "shift" => parse::shift(f),
             "zone" | "change" if !self.series.is_empty() => Err(f.fault(0, "zones-closed")),
             "series" => {

@@ -31,7 +31,7 @@ def compare(label, actual, expected):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 7))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 8))
     args = parser.parse_args()
     compiler = Path(os.environ["VALVALIA_COMPILER"]).resolve()
     flags = ["--no-store", "--library-dir", compiler.parent / "library"]
@@ -40,6 +40,10 @@ def main():
     expected = b"".join((INPUTS / (s + ".out")).read_bytes() for s in stages)
     if args.through >= 2:
         more, answers = oracle.clock_matrix()
+        data += more
+        expected += answers
+    if args.through >= 7:
+        more, answers = oracle.pairs()
         data += more
         expected += answers
     with TemporaryDirectory(dir=ROOT / "target") as tmp:

@@ -1,0 +1,120 @@
+use crate::clock::Zone;
+use crate::coverage::{self, Window};
+use crate::edit::{self, Edit, Override};
+use crate::live::Live;
+use crate::parse::Fields;
+use crate::series::Series;
+
+pub const EDIT_LIMIT: usize = 128;
+
+#[derive(Clone, Copy)]
+pub enum Reason {
+    Syntax,
+    Limit,
+    Duplicate,
+    Unknown,
+    Missing,
+    Empty,
+}
+
+#[derive(Clone, Copy)]
+pub struct Problem {
+    pub line: usize,
+    pub reason: Reason,
+}
+
+impl Problem {
+    pub fn describe(&self) -> String {
+        let what = match self.reason {
+            Reason::Syntax => "syntax",
+            Reason::Limit => "limit",
+            Reason::Duplicate => "duplicate",
+            Reason::Unknown => "unknown-duty",
+            Reason::Missing => "missing-time",
+            Reason::Empty => "empty",
+        };
+        format!("reject edit {} {}\n", self.line, what)
+    }
+}
+
+pub struct Batch {
+    pub window: Window,
+    pub edits: Vec<Edit>,
+    pub problem: Option<Problem>,
+    pub invalid_header: bool,
+}
+
+impl Batch {
+    pub fn begin(window: Window) -> Batch {
+        Batch { window, edits: Vec::new(), problem: None, invalid_header: false }
+    }
+
+    // Keep consuming lines through end even after a syntax error. An
+    // earlier syntactically correct edit may still turn out to be invalid.
+    pub fn fail(&mut self, reason: Reason) {
+        if self.problem.is_none() {
+            self.problem = Some(Problem { line: self.edits.len() + 1, reason });
+        }
+    }
+
+    pub fn append(&mut self, f: &Fields) {
+        if self.problem.is_some() || self.invalid_header { return; }
+        if self.edits.len() == EDIT_LIMIT {
+            self.fail(Reason::Limit);
+            return;
+        }
+        match edit::read(f) {
+            Err(_) => self.fail(Reason::Syntax),
+            Ok(request) => {
+                if self.edits.iter().any(|other| other.key == request.key) {
+                    self.fail(Reason::Duplicate);
+                } else {
+                    self.edits.push(request);
+                }
+            }
+        }
+    }
+}
+
+struct Change {
+    key: usize,
+    team: usize,
+    change: Override,
+}
+
+pub fn apply(batch: Batch, series: &[Series], zones: &[Zone], live: &mut [Live]) -> String {
+    if batch.invalid_header { return String::new(); }
+    let mut changes = Vec::new();
+    for (i, edit) in batch.edits.iter().enumerate() {
+        let Some(index) = edit::locate(series, edit.key) else {
+            return Problem { line: i + 1, reason: Reason::Unknown }.describe();
+        };
+        let Some(change) = edit::resolve(*edit, index, series, zones) else {
+            return Problem { line: i + 1, reason: Reason::Missing }.describe();
+        };
+        changes.push(Change { key: edit.key, team: series[index].team, change });
+    }
+    if let Some(problem) = batch.problem { return problem.describe(); }
+    if changes.is_empty() {
+        return Problem { line: 1, reason: Reason::Empty }.describe();
+    }
+    let mut trial = Vec::new();
+    for team in &*live {
+        for (key, row) in &team.rows {
+            let mut candidate = row.current();
+            for proposal in &changes {
+                if proposal.key == *key {
+                    candidate = proposal.change.apply(row.original);
+                }
+            }
+            if let Some(d) = candidate { trial.push(d); }
+        }
+    }
+    if let Some(gap) = coverage::first_gap(batch.window, &mut trial) {
+        return format!("reject gap {} {}\n", gap.lo, gap.hi);
+    }
+    for proposal in changes {
+        live[proposal.team].update(proposal.key, proposal.change);
+    }
+    String::from("commit\n")
+}

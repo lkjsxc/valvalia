@@ -1,0 +1,13 @@
+reject gap 0 60
+reject gap 60 120
+commit
+span 0 60 2.0=May
+span 60 120 1.0=Eve
+totals 0 120 0
+reject edit 2 duplicate
+reject edit 1 unknown-duty
+reject edit 2 syntax
+reject edit 1 empty
+span 0 60 2.0=May
+span 60 120 1.0=Eve
+totals 0 120 0
