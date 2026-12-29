@@ -7,6 +7,7 @@ mod circuit;
 mod grant;
 mod retry;
 mod meter;
+mod refill;
 mod queue;
 mod trace;
 mod serial;
@@ -19,11 +20,12 @@ fn request(line: &str) -> Result<String, Fault> {
     let (mode, plan) = read::parse(line)?;
     match mode.as_str() {
         "offer" | "retry" | "fast" | "compact" => session::run(&plan, mode.as_str()),
-        "ledger" => serial::schedule(&plan, true),
-        "send" => serial::schedule(&plan, false),
+        "ledger" => serial::schedule(&plan, true, "ledger"),
+        "loan" | "copy" => serial::schedule(&plan, true, mode.as_str()),
+        "send" => serial::schedule(&plan, false, "send"),
         "inspect" => {
             if plan.events.iter().any(|e| matches!(e.action, model::Action::Cancel(_))) {
-                serial::schedule(&plan, false)?;
+                serial::schedule(&plan, false, "send")?;
             }
             Ok(plan.describe())
         }
@@ -31,7 +33,7 @@ fn request(line: &str) -> Result<String, Fault> {
     }
 }
 
-pub fn main(mut input: Stdin, mut out: Stdout) {
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
     let bytes = input.read_to_end().unwrap();
     let Ok(batch) = String::from_utf8(bytes) else {
         out.write(b"error utf8 0\n.\n");

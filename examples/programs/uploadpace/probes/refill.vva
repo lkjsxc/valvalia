@@ -1,0 +1,15 @@
+use std::marker::Invariant;
+sealed struct Meter { credit: usize, cap: usize }
+impl Invariant for Meter { fn holds(&self) -> bool { self.credit <= self.cap } }
+fn add(n: &mut usize, cap: usize, rate: usize) { *n = (*n + rate).min(cap); }
+fn count(q: &[usize]) -> usize { q.len() }
+impl Meter {
+    fn trial(cap: usize, rate: usize) -> usize {
+        let mut m = Meter { credit: 7, cap: 9 };
+        m.credit = m.credit.min(cap); m.cap = cap;
+        let q = vec![1usize, 2];
+        let (_, len) = par { add(&mut m.credit, m.cap, rate), count(&q) };
+        m.credit * 10 + len
+    }
+}
+pub fn main(threads: Threads) { assert!(Meter::trial(2, 0) == 22 && Meter::trial(8, 4) == 82); }

@@ -1,4 +1,6 @@
 use crate::model::Limit;
+use crate::queue::Head;
+use crate::refill;
 use std::marker::Invariant;
 
 #[derive(Clone, Copy)]
@@ -79,6 +81,26 @@ impl Meter {
         let added = self.credit + self.rate;
         self.credit = added.min(self.capacity);
         self.overflow = added - self.credit;
+    }
+
+    pub fn alongside(&mut self, queue: &[Head], copy: bool) -> usize {
+        let added = self.credit + self.rate;
+        let pending = if copy {
+            let (new, bytes) = par {
+                refill::bounded(self.credit, self.capacity, self.rate),
+                refill::backlog(queue)
+            };
+            self.credit = new;
+            bytes
+        } else {
+            let (_, bytes) = par {
+                refill::credit(&mut self.credit, self.capacity, self.rate),
+                refill::backlog(queue)
+            };
+            bytes
+        };
+        self.overflow = added - self.credit;
+        pending
     }
 
     pub fn spend(&mut self, count: usize) {

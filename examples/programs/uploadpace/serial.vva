@@ -37,7 +37,7 @@ impl Owner {
     }
 }
 
-pub fn schedule(plan: &Plan, details: bool) -> Result<String, Fault> {
+pub fn schedule(plan: &Plan, details: bool, mode: &str) -> Result<String, Fault> {
     let mut owner = Owner::new(plan);
     let mut clients = Vec::new();
     for limit in &plan.clients {
@@ -70,7 +70,13 @@ pub fn schedule(plan: &Plan, details: bool) -> Result<String, Fault> {
         }
         owner.link.refill();
         for client in &mut clients {
-            client.meter.refill();
+            if mode == "loan" || mode == "copy" {
+                let pending = client.meter.alongside(&client.queue, mode == "copy");
+                assert!((pending == 0) == client.queue.is_empty());
+                assert!(pending <= plan.bytes);
+            } else {
+                client.meter.refill();
+            }
         }
         let mut trace = Trace::empty();
         owner.serve(&mut clients, tick, &mut trace);

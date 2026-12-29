@@ -88,14 +88,20 @@ zero through repeats−1, read the pairs left to right and send byte offset+j.
 Ticks with no sends need no records. The valvalia reader expands the typed
 records before ledger checks and Python decodes the printed form separately.
 
+The `loan` and `copy` modes run the serial ledger with a paired call
+per client. While one arm counts queued bytes, the other either refills a
+borrowed credit field directly or returns a bounded value to install after
+the join. Both leave the link refill with the owner. The thread grant is
+an upper bound and a width of one runs the calls in order.
+
 From the repository root, with the compiler path exported, its library beside
 it and Rust on PATH, run
 
 ```sh
 p=examples/programs/uploadpace
-"$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$p/fixtures/bounds.txt"
-python3 -B "$p/check.py" interpreter --through 9
-python3 -B "$p/check.py" native --through 9
+"$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out --grant threads=2 < "$p/fixtures/bounds.txt"
+python3 -B "$p/check.py" interpreter --through 10
+python3 -B "$p/check.py" native --through 10
 ```
 
 In the first case of [pointer.txt](fixtures/pointer.txt) each meter has one

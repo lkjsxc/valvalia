@@ -79,6 +79,12 @@ def cases(stage):
                 yield fast, oracle.answer(fast)
 
 
+    if stage >= 10:
+        for row, expected in oracle.workloads(HERE / "fixtures/ledger.txt"):
+            for mode in ("loan", "copy"):
+                yield row.replace("ledger", mode, 1), expected
+
+
 def expand(text):
     """Decode the published cycle format without looking at the workload."""
     result = []
@@ -117,7 +123,8 @@ def compact(engine, samples):
 
 
 def command(engine, source):
-    return [V, "run", source, *FLAGS, "--engine", engine, "--grant", "input", "--grant", "out"]
+    return [V, "run", source, *FLAGS, "--engine", engine, "--grant", "input", "--grant", "out",
+            "--grant", "threads=1"]
 
 
 def compare(tool, actual, samples):
@@ -189,13 +196,16 @@ def verify(engine, stage, work):
         limits(engine)
     if stage >= 9:
         compact(engine, [s for s in samples if s[0].startswith("fast ")])
+    if stage >= 10:
+        for name in ("refill", "copy"):
+            probe(engine, name, grants=("--grant", "threads=2"))
     return len(samples)
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 10))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 11))
     args = parser.parse_args()
     target = ROOT / "target" / "uploadpace"
     target.mkdir(parents=True, exist_ok=True)
