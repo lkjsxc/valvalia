@@ -139,13 +139,14 @@ struct Point {
 type Table = Vec<Vec<Option<Point>>>;
 
 fn expand(s: &Sheet, desk: usize) -> Table {
-    let mut table = vec![vec![None; s.width]; s.end+1];
+    let mut table: Table = vec![vec![None; s.width]; s.end+1];
     for &(t, op) in &s.log {
         match op {
             Step::Go(id, d) if s.cues[id].owner == desk => {
                 for &(ch, target) in &s.cues[id].levels {
-                    for row in &mut table[t..] {
-                        let value = if d == 0 { target } else { 0 };
+                    let a = table[t][ch].map_or(0, |p| p.level);
+                    for (k, row) in table[t..].iter_mut().enumerate() {
+                        let value = if k >= d { target } else { ((d-k)*a + k*target) / d };
                         row[ch] = Some(Point { cue: id, level: value });
                     }
                 }

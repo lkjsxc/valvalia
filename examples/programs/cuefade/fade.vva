@@ -1,0 +1,27 @@
+// Interpolate from the original endpoints every time. Rounding the increment
+// before multiplying would stall slow fades and bias descending ones.
+#[derive(Clone, Copy)]
+pub struct Fade {
+    pub start: usize,
+    pub target: usize,
+    pub since: usize,
+    pub duration: usize,
+}
+
+pub fn still(level: usize) -> Fade {
+    Fade { start: level, target: level, since: 0, duration: 0 }
+}
+
+impl Fade {
+    pub fn level(&self, tick: usize) -> usize {
+        if self.duration == 0 { return self.target; }
+        let elapsed = tick - self.since;
+        if elapsed >= self.duration { return self.target; }
+        // Each level is at most 255. The sum is at most 255 * 1,000,000.
+        let k = elapsed as u64;
+        let d = self.duration as u64;
+        let left = (d - k).checked_mul(self.start as u64).unwrap();
+        let right = k.checked_mul(self.target as u64).unwrap();
+        (left.checked_add(right).unwrap() / d) as usize
+    }
+}

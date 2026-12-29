@@ -1,3 +1,4 @@
+use crate::fade::{still, Fade};
 use crate::model::{Action, Event, Show};
 
 #[derive(Clone, Copy)]
@@ -5,10 +6,11 @@ pub struct Claim {
     pub active: bool,
     pub cue: usize,
     pub level: usize,
+    pub fade: Fade,
 }
 
 pub fn idle() -> Claim {
-    Claim { active: false, cue: 0, level: 0 }
+    Claim { active: false, cue: 0, level: 0, fade: still(0) }
 }
 
 pub struct Board {
@@ -27,14 +29,21 @@ fn apply(board: &mut Board, show: &Show, event: Event) {
             let cue = &show.cues[id];
             for entry in &cue.targets {
                 let i = cue.track * show.channels + entry.channel;
-                let level = if duration == 0 { entry.level } else { board.claims[i].level };
-                board.claims[i] = Claim { active: true, cue: id, level };
+                let start = board.claims[i].level;
+                let fade = Fade { start, target: entry.level, since: event.tick, duration };
+                let level = fade.level(event.tick);
+                board.claims[i] = Claim { active: true, cue: id, level, fade };
             }
         }
     }
 }
 
 pub fn step(board: &mut Board, show: &Show, tick: usize) {
+    for claim in &mut board.claims {
+        if claim.active {
+            claim.level = claim.fade.level(tick);
+        }
+    }
     while board.cursor < show.events.len() {
         let event = show.events[board.cursor];
         if event.tick != tick { break; }

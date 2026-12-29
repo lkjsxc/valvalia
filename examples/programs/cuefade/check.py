@@ -44,6 +44,11 @@ def cases(stage):
         yield ("decode 1 1\ntrack key length\ncue key A 1 0\ngo 0 A",
                "show 1 1\ntrack key 3\ncue key A 1 0\ngo 0 A 3\n")
 
+    if stage >= 3:
+        template = "play 1 6\ntrack key length\ncue key A 1 100\ncue key B 1 0\n"
+        for log in ("go 0 A\ngo 3 B", "go 0 A 0\ngo 1 B 6", "go 0 A 1000000", "go 4 A 4"):
+            yield template + log, expected(template + log)
+
 
 def run(cmd, data=b""):
     return subprocess.run(cmd, input=data, check=True, stdout=subprocess.PIPE,
@@ -73,7 +78,7 @@ def check(engine, stage, pairs):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=("interpreter", "native"))
-    p.add_argument("--through", type=int, required=True, choices=range(1, 3))
+    p.add_argument("--through", type=int, required=True, choices=range(1, 4))
     args = p.parse_args()
     tests = list(cases(args.through))
     try:

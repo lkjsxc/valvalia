@@ -3,6 +3,7 @@ mod field;
 mod parse;
 mod dump;
 mod policy;
+mod fade;
 mod playback;
 mod output;
 
