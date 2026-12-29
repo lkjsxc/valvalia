@@ -64,3 +64,16 @@ def buckets(a, b, n):
     right = windows(b, n)
     return "".join(f"window {i} {v}" + "".join(f" {j}" for j, w in enumerate(right) if v == w)
                    + "\n" for i, v in enumerate(windows(a, n)))
+
+
+def audit(a, b):
+    total = valid = stopped = 0
+    for n in range(1, 4):
+        for i in range(len(a)-n+1):
+            for j in range(len(b)-n+1):
+                total += 1
+                if compatible(a[i:i+n], b[j:j+n]):
+                    valid += 1
+                    if not i or not j or not compatible(a[i-1:i+n], b[j-1:j+n]):
+                        stopped += 1
+    return f"spans {total} {valid} {stopped}\n"

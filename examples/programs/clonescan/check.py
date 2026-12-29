@@ -132,6 +132,12 @@ def cases(stage):
             yield request(mode, a, b, n), evidence(a, b, n)
     a, b = b"let aa=010+x+x;", b"v+x=010+y+x=010"
     yield request(26, a, b, 3), oracle.buckets(list(tokens(a)), list(tokens(b)), 3)
+    if stage < 7:
+        return
+    for row in [*MUTATION, EXAMPLES[6], EXAMPLES[8], (b"a+a", b"x+y+x", 1)]:
+        yield request(7, *row), evidence(*row)
+    for a, b in [(b"a b a + b", b"x + y + y"), (b"if x 01 x", b"if y 1 y")]:
+        yield request(17, a, b), oracle.audit(list(tokens(a)), list(tokens(b)))
 
 
 def run(command, data=b"", timeout=2400):
@@ -172,7 +178,7 @@ def mutation(engine):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 7))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 8))
     parser.add_argument("--exhaustive", action="store_true")
     parser.add_argument("--mutation", action="store_true")
     args = parser.parse_args()

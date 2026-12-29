@@ -1,4 +1,5 @@
 mod wire;
+mod repeat;
 mod index;
 mod report;
 mod search;
@@ -45,6 +46,22 @@ fn execute(raw: &[u8]) -> Result<String, Fault> {
     }
     if r.mode == 26 {
         return index::inspect(&left, &right, r.minimum);
+    }
+    if r.mode == 7 || r.mode == 17 {
+        let idx = index::build(&right, r.minimum, 0, false);
+        let view = repeat::View {
+            left: &left,
+            right: &right,
+            index: &idx,
+            sums: index::windows(&left, r.minimum, false),
+            a: repeat::links(&left),
+            b: repeat::links(&right),
+        };
+        if r.mode == 17 {
+            return repeat::audit(&view);
+        }
+        let answer = repeat::scan(&view)?;
+        return report::render(&left, &right, &answer.hits);
     }
     Err(fault("mode", "request", 0))
 }
