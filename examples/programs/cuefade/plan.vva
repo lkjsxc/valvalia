@@ -1,0 +1,73 @@
+// Numeric instructions can be shared with workers without sharing the
+// mutable board, file text, output or any capabilities.
+use crate::model::{Action, Show};
+
+#[derive(Clone, Copy)]
+pub enum Operation {
+    Start(usize, usize, usize),
+    Release,
+}
+
+#[derive(Clone, Copy)]
+pub struct Instruction {
+    pub index: usize,
+    pub op: Operation,
+}
+
+pub struct Plan {
+    pub width: usize,
+    pub tracks: usize,
+    pub steps: Vec<Instruction>,
+    pub offsets: Vec<usize>,
+}
+
+fn translate(show: &Show, action: Action, steps: &mut Vec<Instruction>) {
+    match action {
+        Action::Go(id, d) => {
+            let cue = &show.cues[id];
+            let base = cue.track * show.channels;
+            for entry in &cue.targets {
+                steps.push(Instruction {
+                    index: base + entry.channel,
+                    op: Operation::Start(id, entry.level, d),
+                });
+            }
+        }
+        Action::Release(track, ch) => {
+            steps.push(Instruction {
+                index: track * show.channels + ch,
+                op: Operation::Release,
+            });
+        }
+        // The owner handles all controls and requests.
+        _ => {}
+    }
+}
+
+pub fn build(show: &Show) -> Plan {
+    let mut steps = Vec::new();
+    let mut offsets = Vec::new();
+    let mut cursor = 0usize;
+    for tick in 0..show.last + 1 {
+        offsets.push(steps.len());
+        while cursor < show.events.len() && show.events[cursor].tick == tick {
+            translate(show, show.events[cursor].action, &mut steps);
+            cursor += 1;
+        }
+    }
+    offsets.push(steps.len());
+    Plan {
+        width: show.channels,
+        tracks: show.tracks.len(),
+        steps,
+        offsets,
+    }
+}
+
+// Keep contiguous tracks together. The first slots get one extra track
+// each when the division is uneven. An empty slot still owes a completion.
+pub fn boundary(plan: &Plan, slots: usize, slot: usize) -> usize {
+    let base = plan.tracks / slots;
+    let extra = plan.tracks % slots;
+    (base * slot + slot.min(extra)) * plan.width
+}

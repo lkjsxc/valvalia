@@ -1,0 +1,9 @@
+// expect: reject E_BORROW 2
+fn label<'a>(source: &'a str) -> &'a str {
+    let temporary = String::from(source);
+    temporary.as_str()
+}
+fn main() -> usize {
+    let cue = String::from("red");
+    label(cue.as_str()).len()
+}

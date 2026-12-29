@@ -1,0 +1,7 @@
+// expect: value 4
+fn consume(batch: Vec<usize>) -> usize { batch.len() }
+fn main() -> usize {
+    let batch = vec![1usize, 2];
+    let first = consume(batch.clone());
+    first + consume(batch)
+}

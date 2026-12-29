@@ -1,0 +1,117 @@
+// Reconcile the two representations at a completed boundary. The board
+// remembers names and the last visible sample. Slots use IDs and a set of
+// active offsets. A hidden fade must agree on both sides even if the trace
+// has not printed that channel recently.
+use crate::delivery::{Cell, Round, Slot};
+use crate::merge::Owner;
+use crate::model::Show;
+use crate::output::{empty, sample};
+use crate::plan::boundary;
+
+fn names_match(owner: &Owner, show: &Show, index: usize, cell: Cell) -> bool {
+    let names = owner.board.names[index];
+    if !cell.claim.active {
+        return names.first == "" && names.last == "" && cell == crate::delivery::blank();
+    }
+    if cell.first >= show.cues.len() || cell.claim.cue >= show.cues.len() {
+        return false;
+    }
+    let first = &show.cues[cell.first];
+    let last = &show.cues[cell.claim.cue];
+    let track = index / show.channels;
+    first.track == track && last.track == track
+        && names.first == first.name && names.last == last.name
+}
+
+fn slot_matches(owner: &Owner, show: &Show, round: &Round, id: usize, slot: &Slot) -> bool {
+    let count = round.slots.len();
+    let base = boundary(&round.plan, count, id);
+    let limit = boundary(&round.plan, count, id + 1);
+    if slot.base != base || slot.cells.len() != limit - base {
+        return false;
+    }
+    let mut expected = crate::active::none();
+    for local in 0..slot.cells.len() {
+        let index = base + local;
+        let cell = slot.cells[local];
+        if cell.claim != owner.board.claims[index] { return false; }
+        if !names_match(owner, show, index, cell) { return false; }
+        if cell.claim.active {
+            let f = cell.claim.fade;
+            if f.since >= round.next || f.level(round.next - 1) != cell.claim.level {
+                return false;
+            }
+            // Derive the mask from endpoints and the completed tick.
+            let moving = f.start != f.target && f.since + f.duration >= round.next;
+            if round.sparse && moving { expected.set(local, true); }
+        }
+    }
+    expected == slot.moving
+}
+
+fn cursor_matches(owner: &Owner, show: &Show, next: usize) -> bool {
+    let pos = owner.board.cursor;
+    if pos > show.events.len() { return false; }
+    if pos > 0 && show.events[pos - 1].tick >= next { return false; }
+    if pos < show.events.len() && show.events[pos].tick < next { return false; }
+    true
+}
+
+pub fn aligned(owner: &Owner, show: &Show, round: &Round) -> bool {
+    if !cursor_matches(owner, show, round.next) { return false; }
+    if round.slots.len() != show.windows.slots { return false; }
+    for id in 0..round.slots.len() {
+        if !slot_matches(owner, show, round, id, &round.slots[id]) {
+            return false;
+        }
+    }
+    for ch in 0..show.channels {
+        let expected = if round.next == 0 { empty() } else { sample(&owner.board, show, ch) };
+        if owner.trace.previous[ch] != expected { return false; }
+    }
+    true
+}
+
+// A compact copy for deliberate rejection tests. Together with aligned(),
+// the board fixes every accepted claim, name, moving bit and trace sample.
+pub struct Saved {
+    begin: usize,
+    end: usize,
+    revision: usize,
+    body: Vec<u8>,
+    changes: usize,
+    bytes: usize,
+    totals: String,
+}
+
+pub fn before(owner: &Owner, show: &Show, round: &Round, bytes: usize) -> Saved {
+    Saved {
+        begin: round.next,
+        end: round.end,
+        revision: round.revision,
+        body: crate::checkpoint::encode(&owner.board, show),
+        changes: owner.trace.changed,
+        bytes,
+        totals: owner.metrics.summary(),
+    }
+}
+
+impl Saved {
+    pub fn unchanged(&self, owner: &Owner, show: &Show, round: &Round, bytes: usize) -> bool {
+        if round.next != self.begin || round.end != self.end || round.revision != self.revision {
+            return false;
+        }
+        if bytes != self.bytes || owner.trace.changed != self.changes {
+            return false;
+        }
+        if self.totals != owner.metrics.summary() || !aligned(owner, show, round) {
+            return false;
+        }
+        let now = crate::checkpoint::encode(&owner.board, show);
+        if now.len() != self.body.len() { return false; }
+        for i in 0..self.body.len() {
+            if self.body[i] != now[i] { return false; }
+        }
+        true
+    }
+}

@@ -1,0 +1,111 @@
+// Edits replace only the list of targets. ID, name and track remain stable.
+use crate::field::{Error, Row};
+use crate::model::{Action, Show, Target};
+use crate::checkpoint::{Checkpoint, save, restore};
+use crate::output::{Trace, sample};
+use crate::playback::{start, step};
+
+pub struct Change {
+    pub cue: usize,
+    pub targets: Vec<Target>,
+}
+
+pub fn validate(show: &Show, row: &Row) -> Result<Change, Error> {
+    let targets = crate::parse::targets(row, show.channels)?;
+    let cue = show.cue_id(row.fields[2]).ok_or(row.fail(2, "cue"))?;
+    let old = &show.cues[cue];
+    if show.tracks[old.track].name != row.fields[1] {
+        return Err(row.fail(1, "track"));
+    }
+    Ok(Change { cue, targets })
+}
+
+pub fn first_use(show: &Show, cue: usize) -> Option<usize> {
+    for event in &show.events {
+        if let Action::Go(id, _) = event.action {
+            if id == cue { return Some(event.tick); }
+        }
+    }
+    None
+}
+
+struct Recording {
+    text: String,
+    saved: Vec<Checkpoint>,
+}
+
+fn record(show: &Show) -> Recording {
+    let mut board = start(show);
+    let mut trace = Trace::new(show);
+    let mut text = String::new();
+    let mut saved = Vec::new();
+    for tick in 0..show.last + 1 {
+        step(&mut board, show, tick);
+        trace.frame(&board, show, tick, &mut text);
+        if crate::jump::due(tick) {
+            saved.push(save(&board, show, tick, text.len()));
+        }
+    }
+    Recording { text, saved }
+}
+
+fn retain_prefix(recording: &mut Recording, from: usize) {
+    while !recording.saved.is_empty() {
+        let n = recording.saved.len();
+        if recording.saved[n - 1].tick < from { break; }
+        recording.saved.pop();
+    }
+    let bytes = match recording.saved.last() {
+        Some(saved) => saved.offset,
+        None => 0usize,
+    };
+    recording.text.truncate(bytes);
+}
+
+fn resume(show: &Show, recording: &mut Recording) {
+    let mut trace = Trace::new(show);
+    let mut tick = 0usize;
+    let mut board = match recording.saved.last() {
+        None => start(show),
+        Some(saved) => {
+            tick = saved.tick + 1;
+            let state = restore(saved, show);
+            // The trace needs the preceding winners to suppress unchanged
+            // records. The board already has all control and fade state.
+            for ch in 0..show.channels {
+                trace.previous[ch] = sample(&state, show, ch);
+            }
+            state
+        }
+    };
+    while tick <= show.last {
+        step(&mut board, show, tick);
+        trace.frame(&board, show, tick, &mut recording.text);
+        if crate::jump::due(tick) {
+            let next = save(&board, show, tick, recording.text.len());
+            recording.saved.push(next);
+        }
+        tick += 1;
+    }
+}
+
+pub fn run(mut show: Show, out: &mut String) {
+    let mut original = record(&show);
+    match show.revision.take().unwrap() {
+        Err(error) => {
+            out.push_str(&format!("rejected {} {} {}\n", error.line, error.field, error.reason));
+        }
+        Ok(change) => {
+            let from = first_use(&show, change.cue);
+            show.cues[change.cue].targets = change.targets;
+            if let Some(tick) = from {
+                retain_prefix(&mut original, tick);
+                out.push_str(&format!("edited {} {}\n", tick, original.saved.len()));
+                resume(&show, &mut original);
+            } else {
+                out.push_str(&format!("edited - {}\n", original.saved.len()));
+            }
+        }
+    }
+    out.push_str(original.text.as_str());
+}

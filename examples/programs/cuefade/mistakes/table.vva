@@ -1,0 +1,7 @@
+// expect: reject E_BORROW 5
+fn main() -> usize {
+    let mut table = vec![String::from("red")];
+    let first = table[0].as_str();
+    table[0] = String::from("blue");
+    first.len()
+}

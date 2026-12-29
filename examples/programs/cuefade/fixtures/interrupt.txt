@@ -1,0 +1,6 @@
+play 1 4
+track key 4
+cue key up 1 100
+cue key down 1 0
+go 0 up
+go 2 down 2

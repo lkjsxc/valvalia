@@ -1,0 +1,21 @@
+// Changes own no text. The slot may disappear as soon as it is read.
+#[derive(Clone, Copy)]
+pub struct Names<'a> {
+    pub first: &'a str,
+    pub last: &'a str,
+}
+
+impl<'a> Names<'a> {
+    pub fn change(&mut self, item: &&'a str) {
+        self.last = *item;
+    }
+}
+
+pub fn remember<'a>(previous: Names<'a>, item: &mut &'a str) -> Names<'a> {
+    if previous.first.is_empty() {
+        return Names { first: *item, last: *item };
+    }
+    let mut names = previous;
+    names.change(&*item);
+    names
+}

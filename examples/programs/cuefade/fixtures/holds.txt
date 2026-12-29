@@ -1,0 +1,11 @@
+scan 4 95 32 2 0 0
+track key 4
+track wash 0
+track house 1
+cue key top 1 12 2 77 3 12 4 9
+cue wash blue 1 2 2 3 3 5 4 7
+cue house fade 1 190 2 23 3 6 4 70
+go 0 top
+go 0 blue
+go 0 fade
+inspect 95 4

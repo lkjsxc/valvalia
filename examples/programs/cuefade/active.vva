@@ -1,0 +1,67 @@
+// Two machine words cover at most 8 tracks of 16 channels. Walk set bits
+// in ascending slot-local order, including bit 63 of both words.
+use crate::playback::Claim;
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct Active {
+    low: u64,
+    high: u64,
+}
+
+pub fn none() -> Active {
+    Active { low: 0, high: 0 }
+}
+
+impl Active {
+    pub fn set(&mut self, i: usize, moving: bool) {
+        let bit = 1u64 << (i % 64);
+        if i < 64 {
+            if moving { self.low |= bit; } else { self.low &= !bit; }
+        } else {
+            if moving { self.high |= bit; } else { self.high &= !bit; }
+        }
+    }
+
+    pub fn track(&mut self, i: usize, claim: Claim, tick: usize) {
+        let f = claim.fade;
+        let pending = claim.active && f.start != f.target && tick - f.since < f.duration;
+        self.set(i, pending);
+    }
+
+    pub fn pop(&mut self) -> Option<usize> {
+        if self.low != 0 {
+            let i = self.low.trailing_zeros() as usize;
+            self.low &= self.low - 1;
+            return Some(i);
+        }
+        if self.high != 0 {
+            let i = self.high.trailing_zeros() as usize;
+            self.high &= self.high - 1;
+            return Some(i + 64);
+        }
+        None
+    }
+}
+
+// All slots share one iteration policy for the requested run. Take a copy
+// of the mask before the tick so completion can clear the live mask.
+pub struct Visits {
+    moving: Active,
+    index: usize,
+    end: usize,
+    sparse: bool,
+}
+
+pub fn visits(moving: Active, size: usize, sparse: bool) -> Visits {
+    Visits { moving, index: 0, end: size, sparse }
+}
+
+impl Visits {
+    pub fn next(&mut self) -> Option<usize> {
+        if self.sparse { return self.moving.pop(); }
+        if self.index == self.end { return None; }
+        let index = self.index;
+        self.index += 1;
+        Some(index)
+    }
+}

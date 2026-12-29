@@ -1,0 +1,25 @@
+parallel 2 11 2 2 1 0
+track front 3
+track back 3
+cue front path 1 99 2 0
+cue front return 1 60
+cue back fill 1 99 2 0
+cue back low 1 30
+cue back spare 2 4
+go 0 fill
+go 0 path
+inspect 0 2
+inspect 2 1
+release 3 front 1
+manual 4 1 0
+black 5 1
+go 6 low
+inspect 7 1
+go 8 return 0
+inspect 8 1
+clear 8 1
+black 9 0
+go 9 path
+go 9 fill 0
+inspect 9 1
+inspect 11 1

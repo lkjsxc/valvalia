@@ -1,0 +1,153 @@
+// Validate before writing to the board, the trace or any accepted slot.
+// Check each tick in message order against the requested instructions.
+// No worker-supplied index is used to address the board during this check.
+use crate::delivery::{Batch, Cell, Change, Message, Round, Slot, blank};
+use crate::plan::{Instruction, Operation};
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Fault {
+    Missing,
+    Identity,
+    Repeated,
+    Range,
+    Revision,
+    Contents,
+    Messages,
+    Count,
+}
+
+pub fn describe(fault: Fault) -> String {
+    String::from(match fault {
+        Fault::Missing => "missing",
+        Fault::Identity => "identity",
+        Fault::Repeated => "repeated",
+        Fault::Range => "range",
+        Fault::Revision => "revision",
+        Fault::Contents => "contents",
+        Fault::Messages => "messages",
+        Fault::Count => "count",
+    })
+}
+
+struct Cursor<'a> {
+    messages: &'a [Message],
+    next: usize,
+}
+
+impl<'a> Cursor<'a> {
+    fn read(&mut self, tick: usize, index: usize) -> Option<Change> {
+        if self.next >= self.messages.len() { return None; }
+        let msg = self.messages[self.next];
+        if msg.tick != tick || msg.index != index { return None; }
+        self.next += 1;
+        Some(msg.change)
+    }
+}
+
+fn advance(slot: &mut Slot, i: usize, tick: usize, stream: &mut Cursor) -> bool {
+    let old = slot.cells[i].claim;
+    if !old.active { return true; }
+    let level = old.fade.level(tick);
+    if level == old.level { return true; }
+    let Some(Change::Level(n)) = stream.read(tick, slot.base + i) else { return false; };
+    if level != n { return false; }
+    slot.cells[i].claim.level = n;
+    true
+}
+
+// Account for the instruction even when the track was already released.
+// A start always replaces the endpoints and needs a claim message.
+fn verify(slot: &mut Slot, inst: Instruction, tick: usize, stream: &mut Cursor) -> bool {
+    let index = inst.index;
+    if !slot.owns(index) { return true; }
+    let i = index - slot.base;
+    let old = slot.cells[i];
+    match inst.op {
+        Operation::Release => {
+            if old.claim.active {
+                let Some(Change::Release) = stream.read(tick, index) else { return false; };
+                slot.cells[i] = blank();
+            }
+        }
+        Operation::Start(cue, target, duration) => {
+            let Some(Change::Claim(cell)) = stream.read(tick, index) else { return false; };
+            let first = if old.claim.active { old.first } else { cue };
+            if first != cell.first || !cell.claim.active || cell.claim.cue != cue {
+                return false;
+            }
+            let f = cell.claim.fade;
+            if f.start != old.claim.level || f.target != target { return false; }
+            if f.since != tick || f.duration != duration { return false; }
+            if f.level(tick) != cell.claim.level { return false; }
+            slot.cells[i] = cell;
+        }
+    }
+    true
+}
+
+fn contents(round: &Round, batch: &Batch) -> Result<(), Fault> {
+    let input = &round.slots[batch.ticket.slot];
+    let mut shadow = input.fork();
+    let mut stream = Cursor { messages: &batch.messages, next: 0 };
+    let mut evaluated = 0usize;
+    let plan = &round.plan;
+    for tick in round.next..round.end {
+        let mut visits = crate::active::visits(shadow.moving, shadow.cells.len(), round.sparse);
+        while let Some(i) = visits.next() {
+            if shadow.cells[i].claim.active {
+                evaluated += 1;
+                if !advance(&mut shadow, i, tick, &mut stream) { return Err(Fault::Messages); }
+                if round.sparse {
+                    let fade = shadow.cells[i].claim.fade;
+                    if tick - fade.since >= fade.duration {
+                        shadow.moving.set(i, false);
+                    }
+                }
+            }
+        }
+        for step in plan.offsets[tick]..plan.offsets[tick + 1] {
+            let inst = plan.steps[step];
+            if !verify(&mut shadow, inst, tick, &mut stream) { return Err(Fault::Messages); }
+            if round.sparse && shadow.owns(inst.index) {
+                let offset = inst.index - shadow.base;
+                shadow.moving.track(offset, shadow.cells[offset].claim, tick);
+            }
+        }
+    }
+    if stream.next != stream.messages.len() { return Err(Fault::Messages); }
+    let proposal = &batch.proposed;
+    if batch.evaluated != evaluated { return Err(Fault::Count); }
+    if shadow.moving != proposal.moving { return Err(Fault::Contents); }
+    if proposal.base != shadow.base || proposal.cells.len() != shadow.cells.len() {
+        return Err(Fault::Contents);
+    }
+    for i in 0..shadow.cells.len() {
+        if proposal.cells[i] != shadow.cells[i] { return Err(Fault::Contents); }
+    }
+    Ok(())
+}
+
+// Map priority slots to their arrival positions. Duplicate tickets cannot
+// fill an empty slot. Nothing below depends on cross-producer arrival order.
+pub fn check(round: &Round, batches: &[Batch]) -> Result<Vec<usize>, Fault> {
+    let count = round.slots.len();
+    let mut order = vec![batches.len(); count];
+    for i in 0..batches.len() {
+        let b = &batches[i];
+        let t = b.ticket;
+        if t.revision != round.revision { return Err(Fault::Revision); }
+        if t.slot >= count { return Err(Fault::Identity); }
+        if t.begin != round.next || t.end != round.end || t.end <= t.begin {
+            return Err(Fault::Range);
+        }
+        if order[t.slot] != batches.len() { return Err(Fault::Repeated); }
+        order[t.slot] = i;
+    }
+    for position in &order {
+        if *position == batches.len() { return Err(Fault::Missing); }
+    }
+    for position in &order {
+        contents(round, &batches[*position])?;
+    }
+    Ok(order)
+}

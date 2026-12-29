@@ -1,0 +1,36 @@
+parallel 3 15 2 4 1 0
+track a 4
+track b snap
+track c 6
+track d length
+track e 5
+cue a up 1 80 2 200
+cue a fade 2 0
+cue b wash 2 200 3 9
+cue c fill 3 51 1 80
+cue d pool 1 80 2 20
+cue e hold 3 60
+go 0 up
+go 0 wash
+go 0 fill
+go 0 pool
+go 0 hold
+inspect 1 1
+manual 3 3 0
+black 4 1
+go 4 fade
+inspect 4 2
+release 5 b 2
+release 5 c 1
+black 6 0
+clear 6 3
+release 7 d 1
+go 8 pool 0
+go 8 up 0
+go 8 fade
+inspect 8 1
+inspect 8 2
+release 10 a 1
+go 11 fill
+inspect 15 1
+inspect 15 3

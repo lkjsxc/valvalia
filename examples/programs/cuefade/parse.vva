@@ -1,0 +1,176 @@
+use crate::field::{bad, Error, Row};
+use crate::model::{Action, Cue, Event, Show, Target, Track};
+
+const MAX_FADE: usize = 1000000;
+
+fn header<'a>(row: &Row<'a>) -> Result<Show<'a>, Error> {
+    let mode = row.fields[0];
+    let windows = if crate::windows::enabled(mode) {
+        crate::windows::options(row)?
+    } else {
+        row.exact(3)?;
+        if mode != "play" && mode != "trace" && mode != "jump" && mode != "edit" && mode != "decode" {
+            return Err(row.fail(0, "mode"));
+        }
+        crate::windows::defaults()
+    };
+    let channels = row.number(1, 1, 16, "channels")?;
+    let last = row.number(2, 0, 4095, "last")?;
+    if (last + 1) * channels > 8192 { return Err(row.fail(2, "frames")); }
+    Ok(Show {
+        mode, channels, last,
+        tracks: Vec::new(),
+        cues: Vec::new(),
+        events: Vec::new(),
+        jumps: Vec::new(),
+        revision: None,
+        windows,
+    })
+}
+
+fn track<'a>(show: &Show, row: &Row<'a>) -> Result<Track<'a>, Error> {
+    row.exact(3)?;
+    if show.tracks.len() == 8 { return Err(row.fail(0, "tracks")); }
+    let name = row.name(1)?;
+    if show.track_id(name).is_some() { return Err(row.fail(1, "duplicate")); }
+    let key = row.fields[2];
+    let ticks = if key == "length" || key == "snap" {
+        0usize
+    } else {
+        row.number(2, 0, MAX_FADE, "duration")?
+    };
+    let default = crate::policy::resolve(name, key, ticks);
+    Ok(Track { name, default })
+}
+
+pub fn targets(row: &Row, channels: usize) -> Result<Vec<Target>, Error> {
+    if row.fields.len() < 5 || row.fields.len() % 2 == 0 {
+        return Err(row.fail(row.fields.len(), "missing"));
+    }
+    let mut result = Vec::new();
+    let mut seen = [false; 16];
+    let mut i = 3usize;
+    while i < row.fields.len() {
+        let channel = row.number(i, 1, channels, "channel")? - 1;
+        if seen[channel] { return Err(row.fail(i, "duplicate")); }
+        seen[channel] = true;
+        let level = row.number(i + 1, 0, 255, "level")?;
+        result.push(Target { channel, level });
+        i += 2;
+    }
+    Ok(result)
+}
+
+fn cue<'a>(show: &Show, row: &Row<'a>) -> Result<Cue<'a>, Error> {
+    if show.cues.len() == 128 { return Err(row.fail(0, "cues")); }
+    let list = targets(row, show.channels)?;
+    let track = show.track_id(row.fields[1]).ok_or(row.fail(1, "track"))?;
+    let name = row.name(2)?;
+    if show.cue_id(name).is_some() { return Err(row.fail(2, "duplicate")); }
+    Ok(Cue { track, name, targets: list })
+}
+
+fn event(show: &Show, row: &Row) -> Result<Event, Error> {
+    if show.events.len() == 512 { return Err(row.fail(0, "events")); }
+    if row.fields.len() < 2 { return Err(row.fail(1, "missing")); }
+    let tick = row.number(1, 0, show.last, "tick")?;
+    if let Some(previous) = show.events.last() {
+        if previous.tick > tick { return Err(row.fail(1, "order")); }
+    }
+    let action = match row.fields[0] {
+        "go" => {
+            if row.fields.len() != 3 { row.exact(4)?; }
+            let id = show.cue_id(row.fields[2]).ok_or(row.fail(2, "cue"))?;
+            let duration = if row.fields.len() == 3 {
+                show.tracks[show.cues[id].track].default
+            } else {
+                row.number(3, 0, MAX_FADE, "duration")?
+            };
+            Action::Go(id, duration)
+        }
+        "inspect" => {
+            if show.mode == "jump" { return Err(row.fail(0, "mode")); }
+            row.exact(3)?;
+            Action::Inspect(row.number(2, 1, show.channels, "channel")? - 1)
+        }
+        "manual" => {
+            row.exact(4)?;
+            let ch = row.number(2, 1, show.channels, "channel")? - 1;
+            let value = row.number(3, 0, 255, "level")?;
+            Action::Manual(ch, Some(value))
+        }
+        "clear" => {
+            row.exact(3)?;
+            let ch = row.number(2, 1, show.channels, "channel")? - 1;
+            Action::Manual(ch, None)
+        }
+        "black" => {
+            row.exact(3)?;
+            Action::Black(row.number(2, 0, 1, "flag")? == 1)
+        }
+        "release" => {
+            row.exact(4)?;
+            let track = show.track_id(row.fields[2]).ok_or(row.fail(2, "track"))?;
+            let ch = row.number(3, 1, show.channels, "channel")? - 1;
+            Action::Release(track, ch)
+        }
+        _ => return Err(row.fail(0, "command")),
+    };
+    Ok(Event { tick, action })
+}
+
+pub fn read<'a>(text: &'a str) -> Result<Show<'a>, Error> {
+    let mut lines = text.lines();
+    let first = lines.next().ok_or(bad(1, 1, "missing"))?;
+    let mut show = header(&Row::read(1, first)?)?;
+    let mut line = 1usize;
+    for text in lines {
+        line += 1;
+        let row = Row::read(line, text)?;
+        if show.revision.is_some() { return Err(row.fail(0, "section")); }
+        if !show.jumps.is_empty() && row.fields[0] != "seek" {
+            return Err(row.fail(0, "section"));
+        }
+        match row.fields[0] {
+            "replace" => {
+                if show.mode != "edit" && show.mode != "block" && show.mode != "parallel" {
+                    return Err(row.fail(0, "mode"));
+                }
+                show.revision = Some(crate::edit::validate(&show, &row));
+            }
+            "seek" => {
+                if show.mode != "jump" { return Err(row.fail(0, "mode")); }
+                row.exact(2)?;
+                if show.jumps.len() == 64 || (show.jumps.len() + 1) * show.channels > 512 {
+                    return Err(row.fail(0, "requests"));
+                }
+                show.jumps.push(row.number(1, 0, show.last, "tick")?);
+            }
+            "track" => {
+                if !show.cues.is_empty() || !show.events.is_empty() {
+                    return Err(row.fail(0, "section"));
+                }
+                let next = track(&show, &row)?;
+                show.tracks.push(next);
+            }
+            "cue" => {
+                if !show.events.is_empty() { return Err(row.fail(0, "section")); }
+                let next = cue(&show, &row)?;
+                show.cues.push(next);
+            }
+            _ => {
+                let next = event(&show, &row)?;
+                show.events.push(next);
+            }
+        }
+    }
+    if show.tracks.is_empty() { return Err(bad(line + 1, 1, "track")); }
+    if show.cues.is_empty() { return Err(bad(line + 1, 1, "cue")); }
+    if show.mode == "jump" && show.jumps.is_empty() {
+        return Err(bad(line + 1, 1, "seek"));
+    }
+    if show.mode == "edit" && show.revision.is_none() {
+        return Err(bad(line + 1, 1, "replace"));
+    }
+    Ok(show)
+}

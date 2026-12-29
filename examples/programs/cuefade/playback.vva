@@ -1,0 +1,75 @@
+use crate::fade::{still, Fade};
+use crate::history::{Names, remember};
+use crate::model::{Action, Event, Show};
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct Claim {
+    pub active: bool,
+    pub cue: usize,
+    pub level: usize,
+    pub fade: Fade,
+}
+
+pub fn idle() -> Claim {
+    Claim { active: false, cue: 0, level: 0, fade: still(0) }
+}
+
+pub struct Board<'a> {
+    pub names: Vec<Names<'a>>,
+    pub claims: Vec<Claim>,
+    pub cursor: usize,
+    pub controls: crate::control::Controls,
+}
+
+pub fn start<'a>(show: &Show<'a>) -> Board<'a> {
+    let size = show.tracks.len() * show.channels;
+    let mut names = Vec::new();
+    for _ in 0..size { names.push(Names { first: "", last: "" }); }
+    Board {
+        claims: vec![idle(); size],
+        names,
+        cursor: 0,
+        controls: crate::control::new(show.channels),
+    }
+}
+
+fn apply<'a>(board: &mut Board<'a>, show: &Show<'a>, event: Event) {
+    match event.action {
+        Action::Inspect(_) => {}
+        Action::Manual(_, _) | Action::Black(_) => board.controls.apply(event.action),
+        Action::Release(track, ch) => {
+            let i = track * show.channels + ch;
+            board.claims[i] = idle();
+            board.names[i] = Names { first: "", last: "" };
+        }
+        Action::Go(id, duration) => {
+            let cue = &show.cues[id];
+            for entry in &cue.targets {
+                let i = cue.track * show.channels + entry.channel;
+                // This is the playback's evaluated value, including earlier
+                // commands at this tick. Another track can mask it completely.
+                let mut slot = cue.name;
+                let names = remember(board.names[i], &mut slot);
+                board.names[i] = names;
+                let start = board.claims[i].level;
+                let fade = Fade { start, target: entry.level, since: event.tick, duration };
+                let level = fade.level(event.tick);
+                board.claims[i] = Claim { active: true, cue: id, level, fade };
+            }
+        }
+    }
+}
+
+pub fn step<'a>(board: &mut Board<'a>, show: &Show<'a>, tick: usize) {
+    for claim in &mut board.claims {
+        if claim.active {
+            claim.level = claim.fade.level(tick);
+        }
+    }
+    while board.cursor < show.events.len() {
+        let event = show.events[board.cursor];
+        if event.tick != tick { break; }
+        apply(board, show, event);
+        board.cursor += 1;
+    }
+}

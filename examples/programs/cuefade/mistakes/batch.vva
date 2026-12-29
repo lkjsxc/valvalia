@@ -1,0 +1,7 @@
+// expect: reject E_MOVE 6
+fn consume(batch: Vec<usize>) -> usize { batch.len() }
+fn main() -> usize {
+    let batch = vec![1usize, 2];
+    let first = consume(batch);
+    first + consume(batch)
+}
