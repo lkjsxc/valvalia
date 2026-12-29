@@ -7,8 +7,9 @@
   [constructor](../tests/conformance/transport/owner_take.vva) can also
   promise which input filled each slot. The [transport controls](../tools/transport-test.sh)
   cover swapped inputs with identical output, changed routes, reminting,
-  wrong-slot transfers and stale imports. Conditional result variants and
-  cleanup order remain open.
+  wrong-slot transfers and stale imports. A [conditional return](../tests/conformance/transport/owner_join.vva)
+  can promise that every `Err` carries the original ticket. Predicate counts,
+  terminal emptiness and cleanup order remain separate questions.
 
 - [Scoped tasks](language.md#scoped-tasks) run two closures under the paired-call
   rule. The worker's result must be joined once. Both closures can read the

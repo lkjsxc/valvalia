@@ -58,7 +58,7 @@ for source in tests/conformance/transport/raw_owner_*.vvair; do
     phase "$source" value "$expected" unchecked "$compiler" run "$source" --no-store --engine interpreter --unchecked-ir
 done
 # Check the emitted numeric paths before independent interpretation.
-for name in columns take ticket; do
+for name in columns take ticket conditional join; do
     source=tests/conformance/transport/owner_$name.vva
     read -r kind expected _ < <(sed -n 's@^// expect: @@p' "$source")
     ir="$out/owner_$name.vvair"
@@ -72,14 +72,23 @@ for name in columns take ticket; do
             grep -Fxq 'owner-leaf 0 field 2 variant 1 0 field 0 from 2' "$ir" || fail 'tail supply'
             ;;
         ticket) row='owner-leaf 0 field 1 from 0'; count=1 ;;
+        conditional) row='owner-leaf 0 variant 1 0 from 0 field 1'; count=2 ;;
+        join) row='owner-leaf 0 variant 1 0 from 0 field 1'; count=1 ;;
     esac
     grep -Fxq "$row" "$ir" && [[ $(grep -c '^owner-leaf ' "$ir") == "$count" ]] || fail "$name owner map"
+    if [[ $name == conditional ]]; then
+        [[ $(grep -Fxc "$row" "$ir") == 2 ]] || fail 'forwarded conditional map'
+    fi
     phase "$source" "$kind" "$expected" unchecked "$compiler" run "$ir" --no-store --engine interpreter --unchecked-ir
 done
 grep -Fq 'result.0.0 requires input 0.0.1, found input 0.2.1' "$out/owner_coordinated.vva.preflight" || fail 'wrong columns path'
 grep -Fq 'requires input 0.1.variant(1).0, found input 0.2.variant(1).0' "$out/owner_tail.vva.preflight" || fail 'wrong cleanup path'
 grep -Fq 'result.1.variant(1).0.0 requires input 1, found input 2' "$out/owner_supply_swap.vva.preflight" || fail 'wrong constructor input'
 grep -Fq 'result.1.variant(1).0 requires input 1, found no proven move' "$out/raw_owner_supply_tag.vvair.preflight" || fail 'wrong constructor tag'
+for lie in owner_err_swap.vva owner_err_call.vva raw_owner_err_swap.vvair; do
+    grep -Fq 'result.variant(1).0 requires input 0, found input 1' "$out/$lie.preflight" || fail "$lie wrong Err input"
+done
+grep -Fq 'result.variant(1).0 requires input 0.1, found no proven move' "$out/owner_err_remint.vva.preflight" || fail 'reminted ticket'
 # Recheck transformed IR as well as the default public CLI routes.
 for mode in off on; do
     "$compiler" test tests/conformance/transport --library-dir "$PWD/library" \
@@ -88,9 +97,10 @@ for mode in off on; do
 done
 mkdir -p "$out/core"
 sh tools/harness-closure.sh tests/fixtures/transport_core.vva "$out/core"
-cp tests/conformance/transport/raw_owner_supply.vvair "$out/core/"
+cp tests/conformance/transport/raw_owner_{supply,conditional,err_swap}.vvair "$out/core/"
 "$compiler" build main.vva --source-dir "$out/core" --library-dir "$PWD/library" --grant out --no-store -o "$out/core-test" > "$out/core-build.log" 2>&1 || { cat "$out/core-build.log" >&2; fail 'real checker fixture build'; }
 "$out/core-test" > "$out/core.log" 2>&1 || { cat "$out/core.log" >&2; fail 'real checker fixture'; }
+grep -Fxq 'conditional owner controls passed' "$out/core.log" || fail 'conditional checker fixture oracle'
 grep -Fxq 'constructor controls passed' "$out/core.log" || fail 'constructor checker fixture oracle'
 grep -Fxq 'owner origin controls passed' "$out/core.log" || fail 'owner checker fixture oracle'
 grep -Fxq 'transport checker and unit controls passed' "$out/core.log" || fail 'real checker fixture oracle'

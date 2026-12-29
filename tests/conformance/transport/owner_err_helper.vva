@@ -1,0 +1,15 @@
+// expect: reject E_OWNER_ORIGIN
+linear struct Ticket { code: i32 }
+impl Ticket {
+    fn mint(code: i32) -> Self { Self { code } }
+    fn spend(self) -> i32 { let Ticket { code } = self; code }
+}
+fn opaque(t: Ticket) -> Result<bool, Ticket> { Err(t) }
+#[returns_owner(result.Err.0, ticket)]
+fn forward(ticket: Ticket) -> Result<bool, Ticket> { opaque(ticket) }
+pub fn probe() -> i64 {
+    match forward(Ticket::mint(42)) {
+        Err(t) => t.spend() as i64,
+        Ok(_) => 0,
+    }
+}

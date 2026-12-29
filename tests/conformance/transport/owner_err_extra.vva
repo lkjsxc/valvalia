@@ -1,0 +1,15 @@
+// expect: reject E_OWNER_ORIGIN
+linear struct Ticket { code: i32 }
+impl Ticket {
+    fn mint(code: i32) -> Self { Self { code } }
+    fn spend(self) -> i32 { let Ticket { code } = self; code }
+}
+// The other tag also carries a linear atom.
+#[returns_owner(result.Err.0, ticket)]
+fn choose(ticket: Ticket) -> Result<Ticket, Ticket> { Err(ticket) }
+pub fn probe() -> i64 {
+    match choose(Ticket::mint(42)) {
+        Err(t) => t.spend() as i64,
+        Ok(t) => t.spend() as i64,
+    }
+}

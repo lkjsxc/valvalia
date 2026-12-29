@@ -89,12 +89,13 @@ pub fn main(k: Stdout, d: Stdout, t: Stdout, mut out: Stdout) {
     out.write(b"\n");
 }
 SOURCE
+owner_grants=(--grant k --grant d --grant t)
 owner_build() {
     local status=0
     "$compiler" build-units units.vva --source-dir "$work/owner" --library-dir "$PWD/library" \
-        --store "$work/owner-store" --store-key "$work/key" --grant k --grant d --grant t --grant out \
+        --store "$work/owner-store" --store-key "$work/key" "${owner_grants[@]}" --grant out \
         -o "$work/owner-image" > "$work/$1.stats" 2> "$work/$1.err" || status=$?
-    if [[ $1 == owner-lie || $1 == supply-lie ]]; then
+    if [[ $1 == owner-lie || $1 == supply-lie || $1 == conditional-lie ]]; then
         [[ $status == 1 ]] && grep -Fq E_OWNER_ORIGIN "$work/$1.err" || fail 'owner lie was not refused'
         cmp "$work/owner-image" "$work/owner-before" || fail 'owner lie replaced the prior image'
         return
@@ -120,3 +121,38 @@ owner_build owner-lie
 sed -i 's/self.data.Full.0/self.tail.Full.0/' "$work/owner/provider.vva"
 owner_build owner-changed 'checked=2 reused=0' '123|4'
 printf 'ok owner source units: cold and warm, refused lie, changed map and caller admission\n'
+
+# Only the Err arm changes. An unchanged client must observe the new map.
+owner_grants=()
+cat > "$work/owner/provider.vva" <<'SOURCE'
+pub linear struct Ticket { code: i64 }
+impl Ticket {
+    #[authority()]
+    pub fn mint(code: i64) -> Ticket { Ticket { code } }
+    #[authority()]
+    pub fn spend(self) -> i64 { let Ticket { code } = self; code }
+}
+#[authority()]
+#[returns_owner(result.Err.0, a)]
+pub fn choose(a: Ticket, b: Ticket, empty: bool) -> Result<i64, Ticket> {
+    if empty { b.spend(); Err(a) } else { Ok(a.spend() + b.spend()) }
+}
+SOURCE
+cat > "$work/owner/app.vva" <<'SOURCE'
+use crate::provider::Ticket;
+pub fn main(mut out: Stdout) {
+    let value = match crate::provider::choose(Ticket::mint(42), Ticket::mint(99), true) {
+        Err(ticket) => ticket.spend(),
+        Ok(value) => value,
+    };
+    out.write(format!("{value}\n").as_bytes());
+}
+SOURCE
+owner_build conditional-cold 'checked=2 reused=0' '42'
+owner_build conditional-warm 'checked=0 reused=2 emitted=0' '42'
+cp "$work/owner-image" "$work/owner-before"
+sed -i 's/b.spend(); Err(a)/a.spend(); Err(b)/' "$work/owner/provider.vva"
+owner_build conditional-lie
+sed -i 's/result.Err.0, a/result.Err.0, b/' "$work/owner/provider.vva"
+owner_build conditional-changed 'checked=2 reused=0' '99'
+printf 'ok conditional owner units: refused changed arm, rebound caller sees second ticket\n'

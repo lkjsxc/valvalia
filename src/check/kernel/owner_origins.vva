@@ -43,6 +43,30 @@ fn count(types: &[Type], linear: &Facts, ty: usize, left: &mut usize) -> bool {
 pub(super) fn signature(types: &[Type], f: &Function, linear: &Facts, leaves: &[OwnerLeaf]) -> Result<(), Diagnostic> {
     let invalid = || problem(f, 0, "expected one matching input for each returned owner");
     if leaves.is_empty() || is_view(types, f.result) { return Err(invalid()); }
+    // Only a root enum makes the promise conditional. A variant inside a
+    // sealed constructor path still has to be present on every return.
+    if let TypeKind::Enum { variants, .. } = &types[f.result].kind {
+        let leaf = &leaves[0];
+        let input = &leaf.input;
+        if leaves.len() != 1 || leaf.projections.len() != 1 || input.local >= f.params
+            || !matches!(leaf.projections[0], Projection::VariantField(..))
+            || !input.projections.iter().all(|step| matches!(step, Projection::Field(_)))
+            || f.locals[..f.params].iter().any(|param| param.ty == f.result || is_view(types, param.ty)) {
+            return Err(invalid());
+        }
+        let Some(ty) = projected_type(types, f.result, &leaf.projections) else { return Err(invalid()); };
+        if !must_consume(types, ty) || projected_type(types, f.locals[input.local].ty, &input.projections) != Some(ty) {
+            return Err(invalid());
+        }
+        let mut owners = 0usize;
+        for variant in variants {
+            for field in &variant.fields {
+                if linear.at(field.ty) { owners += 1usize; }
+            }
+        }
+        if owners != 1 { return Err(invalid()); }
+        return Ok(());
+    }
     let mut inputs: BTreeSet<Place> = BTreeSet::new();
     let mut outputs: BTreeSet<Vec<Projection>> = BTreeSet::new();
     let product = linear.at(f.result);
@@ -97,11 +121,16 @@ pub(super) fn acyclic(program: &Program) -> Result<(), Diagnostic> {
             stack.push((id, true));
             for (at, row) in current.body.iter().enumerate() {
                 if let Op::Call { function, .. } = row.op {
-                    if !program.functions.get(function).is_some_and(|callee|
-                        matches!(callee.return_source, Some(ReturnSource::Owners(_)))) {
+                    let Some(callee) = program.functions.get(function) else {
+                        return Err(problem(current, at, "unknown owner transfer target"));
+                    };
+                    if matches!(callee.return_source, Some(ReturnSource::Owners(_))) {
+                        stack.push((function, false));
+                    } else if !matches!(program.types[current.result].kind, TypeKind::Enum { .. }) {
                         return Err(problem(current, at, "direct call needs a checked owner map"));
                     }
-                    stack.push((function, false));
+                    // An enum arm may spend the ticket in an ordinary call.
+                    // A call used as proof still needs an exact map in origin.
                 }
             }
         }
@@ -169,10 +198,70 @@ fn exchange(f: &Function, at: usize) -> bool {
         && checked.local == *old && checked.projections.is_empty() && test == condition
 }
 
-pub(super) fn body(program: &Program, f: &Function, leaves: &[OwnerLeaf]) -> Result<(), Diagnostic> {
+fn require_origin(f: &Function, at: usize, leaf: &OwnerLeaf, actual: Option<Place>) -> Result<(), Diagnostic> {
+    if actual.as_ref() == Some(&leaf.input) { return Ok(()); }
+    let output = path("result".to_string(), &leaf.projections);
+    let expected = path(format!("input {}", leaf.input.local), &leaf.input.projections);
+    let found = match actual {
+        Some(place) => path(format!("input {}", place.local), &place.projections),
+        None => "no proven move".to_string(),
+    };
+    Err(problem(f, at, &format!("{output} requires {expected}, found {found}")))
+}
+
+// Ordinary checking requires an initialized result at each return. No
+// parameter has that type. Prove the promise at every definition of that
+// type, including both incoming assignments to a match result.
+fn conditional(program: &Program, f: &Function, linear: &Facts, leaf: &OwnerLeaf) -> Result<(), Diagnostic> {
+    let Projection::VariantField(tag, _) = leaf.projections[0].clone() else {
+        return Err(problem(f, 0, "expected a direct variant payload"));
+    };
+    let mut defs = vec![f.body.len(); f.locals.len()];
+    for (at, row) in f.body.iter().enumerate() {
+        let unsupported = || problem(f, at, "conditional owner transfer needs fresh origins and whole result moves");
+        let dst = match &row.op {
+            Op::Assign { place, .. } if place.projections.is_empty() => Some(place.local),
+            Op::Read { place, .. } if fields(&place.projections) => row.op.destination(),
+            Op::Borrow { place, .. } if f.locals.get(place.local).is_some_and(|local| !linear.at(local.ty)) =>
+                row.op.destination(),
+            Op::Struct { .. } | Op::Variant { .. } | Op::Call { .. } | Op::Int { .. } | Op::Unit { .. }
+                | Op::Binary { .. } | Op::Unary { .. } | Op::TagTest { .. }
+                | Op::Intrinsic { name: IntrinsicOp::Assert, .. } => row.op.destination(),
+            Op::If { .. } | Op::Else | Op::End | Op::Drop { .. } | Op::DropIf { .. }
+                | Op::Trap { .. } | Op::Return { .. } => None,
+            _ => return Err(unsupported()),
+        };
+        let Some(dst) = dst else { continue; };
+        if dst < f.params || dst >= defs.len() || defs[dst] != f.body.len() { return Err(unsupported()); }
+        if f.locals[dst].ty != f.result {
+            defs[dst] = at;
+            continue;
+        }
+        match &row.op {
+            Op::Assign { .. } => continue,
+            Op::Read { place, moving: true, .. } if place.projections.is_empty() => continue,
+            Op::Variant { variant, .. } if *variant != tag => continue,
+            Op::Variant { .. } | Op::Call { .. } => {}
+            _ => return Err(unsupported()),
+        }
+        // Inspect just this producer. Never let the last textual assignment
+        // to a joined result stand for the value on another edge.
+        defs[dst] = at;
+        let result = Place { local: dst, projections: leaf.projections.clone() };
+        let actual = origin(program, f, &defs, at + 1usize, result, false);
+        defs[dst] = f.body.len();
+        require_origin(f, at, leaf, actual)?;
+    }
+    Ok(())
+}
+
+pub(super) fn body(program: &Program, f: &Function, linear: &Facts, leaves: &[OwnerLeaf]) -> Result<(), Diagnostic> {
     // Ordinary checking has ruled out fallthrough. A body without a return
     // (including an opaque declaration's empty loop) has no normal exit.
     if !f.body.iter().any(|row| matches!(row.op, Op::Return { .. })) { return Ok(()); }
+    if matches!(program.types[f.result].kind, TypeKind::Enum { .. }) {
+        return conditional(program, f, linear, &leaves[0]);
+    }
     let mut defs = vec![f.body.len(); f.locals.len()];
     let mut returned = false;
     let mut loan: Option<usize> = None;
@@ -201,15 +290,7 @@ pub(super) fn body(program: &Program, f: &Function, leaves: &[OwnerLeaf]) -> Res
                 for leaf in leaves {
                     let result = Place { local: *src, projections: leaf.projections.clone() };
                     let actual = origin(program, f, &defs, at, result, loan.is_some());
-                    if actual.as_ref() != Some(&leaf.input) {
-                        let output = path("result".to_string(), &leaf.projections);
-                        let expected = path(format!("input {}", leaf.input.local), &leaf.input.projections);
-                        let found = match actual {
-                            Some(place) => path(format!("input {}", place.local), &place.projections),
-                            None => "no proven move".to_string(),
-                        };
-                        return Err(problem(f, at, &format!("{output} requires {expected}, found {found}")));
-                    }
+                    require_origin(f, at, leaf, actual)?;
                 }
                 returned = true;
                 None

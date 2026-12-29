@@ -4718,7 +4718,7 @@ fn check_function_observed(
         },
     )?;
     if let Some(ReturnSource::Owners(leaves)) = &function.return_source {
-        owner_origins::body(program, function, leaves)?;
+        owner_origins::body(program, function, &facts.linear, leaves)?;
     }
     Ok(())
 }

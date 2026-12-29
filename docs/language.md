@@ -1995,9 +1995,32 @@ Name every move-only argument once, as a whole, at a distinct nonempty
 result path of the same type. Omit Copy arguments. This describes the
 frame at construction. Later operations can change it.
 
+When the result itself is an enum, name the variant that carries the
+owner. This [method](../tests/conformance/transport/owner_join.vva) must
+return the original ticket whenever it returns `Err`.
+
+```rust
+#[returns_owner(result.Err.0, self.ticket)]
+fn test(self) -> Result<bool, Ticket> {
+    let ticket = self.ticket;
+    match self.item {
+        None => Err(ticket),
+        Some(n) => Ok(ticket.spend() == n),
+    }
+}
+```
+
+The result enum must have exactly one linear field across all its
+variants, a direct linear struct. Its origin must be a whole input
+or a struct field path. A parameter of the result type is excluded.
+The checker follows early returns and whole results joined after a
+match. On an `Ok` path the ordinary rules still require the ticket to
+be spent or transferred. The declaration says nothing about whether the
+item was available or how many times a predicate ran.
+
 The [checked map](ir.md#returned-owners) travels with the direct function
-signature. Views, indirect calls, general branches and conditional result
-variants are outside this rule.
+signature. View parameters and results, indirect calls and general control
+flow remain outside these rules.
 
 ## Inference, generics and traits
 

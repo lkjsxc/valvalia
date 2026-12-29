@@ -26,7 +26,9 @@ Keep [owner origins](ir.md#returned-owners) explicit in direct signatures.
 Check moves independently and bind the map into link identity. Equal
 payloads alone cannot establish that the same owner came back. A sealed
 constructor can promise a particular variant and input at a field.
-Keep that promise separate from what a consuming method returns.
+A top-level enum result can instead promise which owner a particular
+variant carries whenever that variant is returned. Keep the choice of
+variant and the number of predicate calls separate from owner identity.
 
 Total scalar predicates and captured lengths belong in checked function interfaces;
 both engines enforce preconditions and normal-return postconditions.

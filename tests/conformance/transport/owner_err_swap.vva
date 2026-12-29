@@ -1,0 +1,24 @@
+// expect: reject E_OWNER_ORIGIN
+linear struct Ticket { code: i32 }
+impl Ticket {
+    fn mint(code: i32) -> Self { Self { code } }
+    fn spend(self) -> i32 { let Ticket { code } = self; code }
+}
+// Only the first arm lies. Both tickets have the same code and the probe
+// uses the honest arm. Every definition of the joined result must be checked.
+#[returns_owner(result.Err.0, a)]
+fn choose(a: Ticket, b: Ticket, swap: bool) -> Result<bool, Ticket> {
+    if swap {
+        a.spend();
+        Err(b)
+    } else {
+        b.spend();
+        Err(a)
+    }
+}
+pub fn probe() -> i64 {
+    match choose(Ticket::mint(42), Ticket::mint(42), false) {
+        Err(t) => t.spend() as i64,
+        Ok(_) => 0,
+    }
+}

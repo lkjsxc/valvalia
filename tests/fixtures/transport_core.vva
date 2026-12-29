@@ -171,7 +171,32 @@ fn supplies(out: &mut Stdout) {
     assert_eq!(errors[0].code, "E_UNIT");
     let _ = out.write(b"constructor controls passed\n");
 }
+fn conditional(out: &mut Stdout) {
+    let valid = ir_text::read(include_str!("raw_owner_conditional.vvair")).unwrap();
+    let mut other = ir_text::read(include_str!("raw_owner_err_swap.vvair")).unwrap();
+    let none: Vec<Import> = Vec::new();
+    let old = units::check_unit("choice", "first", valid.clone(), &none).unwrap();
+    // Changing one arm without updating the declaration must fail even
+    // though the other arm still returns a well-formed Ok.
+    refused(other.clone(), "E_OWNER_ORIGIN", out);
+    let mut wrong_tag = valid.clone();
+    if let Some(ir::ReturnSource::Owners(map)) = &mut wrong_tag.functions[0].return_source {
+        map[0].projections[0] = ir::Projection::VariantField(0, 0);
+    }
+    refused(wrong_tag, "E_OWNER_ORIGIN", out);
+    if let Some(ir::ReturnSource::Owners(map)) = &mut other.functions[0].return_source {
+        map[0].input.local = 1;
+    }
+    let new = units::check_unit("choice", "second", other, &none).unwrap();
+    assert!(old.interface().identity() != new.interface().identity());
+    let header = old.interface().program().clone();
+    units::check_unit("unused", "same", header.clone(), &[imports(old.interface())]).unwrap();
+    let errors = units::check_unit("unused", "stale", header, &[imports(new.interface())]).err().unwrap();
+    assert_eq!(errors[0].code, "E_UNIT");
+    let _ = out.write(b"conditional owner controls passed\n");
+}
 pub fn main(mut out: Stdout) {
+    conditional(&mut out);
     supplies(&mut out);
     owners(&mut out);
     let valid = provider();

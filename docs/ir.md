@@ -2013,7 +2013,7 @@ or store contract, a callable binding or dynamic dispatch. Unit admission
 compares the ordered map, and the checked interface and link identity
 include it. The operation has no runtime representation.
 
-For a linear result, descend through struct products (including tuples)
+For a linear product result, descend through structs (including tuples)
 to each `struct consume` atom. Require a bijection between these output
 and input atoms with identical types. Alternatively, a single sealed
 move-only struct result without linear contents can select one such
@@ -2029,7 +2029,7 @@ Copy inputs cannot appear. For example,
 field 1 holds variant 1 and its first payload field contains input 1
 in field 0. Every named variant must be present on normal return.
 
-On every normal return the owner at each result place must be the one
+For these forms, on every normal return each owner must be the one
 moved from the declared place at entry. After ordinary move and cleanup
 checks, the [checker](../src/check/kernel/owner_origins.vva) follows a
 single return through fresh local definitions. Ordinary checking rejects
@@ -2045,9 +2045,33 @@ input index of the callee's proved map. Reject missing maps and cycles.
 A single consuming slot exchange may borrow a parameter place exclusively,
 construct an empty variant, call `replace`, then test and branch on the
 old variant. The return must trace through the old value. Other paths may
-trap. Refuse other writes, loans, joins and additional returns. The rule
-does not establish termination, failure behavior, payload equality or drop
-order. No caller gains access to private fields or a new loan.
+trap. Refuse other writes, loans, joins and additional returns for these
+unconditional maps.
+
+For an enum result the sole leaf has one `variant TAG N` projection.
+Across all variants exactly one field can contain linear owners. It
+must be the selected field and have a `struct consume` type. The input
+is a parameter or a path of struct fields with that type. For example,
+`owner-leaf 0 variant 1 0 from 0 field 1` promises the original second
+field of parameter 0 in the first payload field whenever the result
+has tag 1. Other tags carry no such promise. Other input owners still
+have their ordinary discharge obligations.
+
+No parameter may have the result type. After ordinary initialization
+and move checks, require the promise at every definition of a local
+of that type. A constructor of the selected variant must trace the
+named operand to the declared input. A direct call producing the result
+must prove the same relation after argument substitution. Whole moves
+between these locals preserve the promise, including every incoming
+assignment at a join. A joined result cannot serve as evidence of a
+particular input in a later reconstruction. Other destinations must be
+fresh. Allow early returns, branches, borrows rooted in non-linear locals
+and calls such as spending a ticket that supply no origin evidence.
+Refuse projected writes, borrows of linear storage and loops.
+
+Owner maps do not establish termination, failure behavior, payload
+equality or drop order. No caller gains access to private fields or a
+new loan.
 
 Run `bash tools/transport-test.sh target/valvalia` for the
 [source and raw IR cases](../tests/conformance/transport/), independent

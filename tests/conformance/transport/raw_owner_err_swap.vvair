@@ -1,0 +1,71 @@
+valvalia-ir 1
+# expect: reject E_OWNER_ORIGIN
+# unchecked: 99
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "Ticket" struct consume "id" 3
+seal-members 7 0 1
+type "Answer" enum move
+variant "Ok" "0" 3
+variant "Err" "0" 7
+endtype
+fn "choose" 3 8
+owner-leaf 0 variant 1 0 from 0
+local "a" 7 let
+local "b" 7 let
+local "empty" 1 let
+local "answer" 8 mut
+local "$" 3 let
+local "$" 8 let
+local "$" 3 let
+local "$" 3 let
+local "$" 8 let
+@1:1 if 2
+@2:1 read 4 move 0 field 0
+@3:1 drop 0
+@3:2 drop 4
+@4:1 variant 5 1 1
+@5:1 assign 5 3
+@6:1 else
+@7:1 read 6 move 1 field 0
+@8:1 drop 1
+@8:2 drop 6
+@9:1 read 7 move 0 field 0
+@10:1 drop 0
+@11:1 variant 8 0 7
+@12:1 assign 8 3
+@13:1 end
+@14:1 return 3
+endfn
+fn "probe" 0 3
+local "$" 3 let
+local "$" 3 let
+local "$" 1 let
+local "$" 7 let
+local "$" 7 let
+local "$" 8 let
+local "$" 1 let
+local "$" 7 let
+local "$" 3 let
+@15:1 int 0 42
+@16:1 int 1 99
+@17:1 int 2 1
+@18:1 struct 3 0
+@19:1 struct 4 1
+@20:1 call 5 0 3 4 2
+@21:1 tag-test-place 6 1 5
+@22:1 if 6
+@23:1 read 7 move 5 variant 1 0
+@24:1 drop 5
+@25:1 read 8 move 7 field 0
+@26:1 drop 7
+@27:1 return 8
+@28:1 else
+@29:1 trap "expected ticket"
+@30:1 end
+endfn

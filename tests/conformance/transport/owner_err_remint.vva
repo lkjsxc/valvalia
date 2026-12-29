@@ -1,0 +1,25 @@
+// expect: reject E_OWNER_ORIGIN
+linear struct Ticket { code: i32 }
+impl Ticket {
+    fn mint(code: i32) -> Self { Self { code } }
+    fn spend(self) -> i32 { let Ticket { code } = self; code }
+}
+sealed struct One { item: Option<i32>, ticket: Ticket }
+impl One {
+    fn direct(ticket: Ticket, item: Option<i32>) -> Self { Self { item, ticket } }
+    #[returns_owner(result.Err.0, self.ticket)]
+    fn test(self) -> Result<bool, Ticket> {
+        let ticket = self.ticket;
+        match self.item {
+            None => Err(Ticket::mint(ticket.spend())),
+            Some(n) => Ok(ticket.spend() == n),
+        }
+    }
+}
+fn check(item: Option<i32>) -> i32 {
+    match One::direct(Ticket::mint(41), item).test() {
+        Err(ticket) => ticket.spend(),
+        Ok(found) => if found { 1 } else { 0 },
+    }
+}
+pub fn probe() -> i64 { (check(None) + check(Some(41)) + check(Some(42))) as i64 }
