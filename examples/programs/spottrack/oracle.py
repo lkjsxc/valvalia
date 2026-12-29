@@ -188,3 +188,17 @@ def movies():
 def histories(mode):
     for r, rows in movies():
         yield encode(f"{mode} {r}", rows), follow(rows, r, mode)
+
+
+def routed(mode):
+    for i, (r, rows) in enumerate(movies()):
+        if i in (6, 9):
+            continue
+        variant = "reverse" if i % 2 else "forward"
+        count = 2 if i < 6 else 3
+        yield encode(f"{mode} {r} {count} alternate {variant}", rows), follow(rows, r, "audit")
+    # All four rows bid for the same two tags. Ranks 0 and 2 belong
+    # to slot zero, but rank 1 must beat rank 2 in a globally tied plan.
+    rows = [[(i, 0, 0) for i in range(4)], [(10, 0, 0), (-1, 0, 0)]]
+    for order in ["reverse", "forward"]:
+        yield encode(f"{mode} 0 2 alternate {order}", rows), follow(rows, 0, "audit")

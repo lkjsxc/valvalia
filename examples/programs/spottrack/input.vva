@@ -21,6 +21,7 @@ pub struct Frame {
 }
 
 pub struct Movie {
+    pub route: crate::partition::Routing,
     pub radius: i64,
     pub mode: String,
     pub frames: Vec<Frame>,
@@ -79,7 +80,18 @@ pub fn read(line: &str) -> Result<Movie, Problem> {
     let header = rows.next().unwrap();
     let words: Vec<&str> = header.split_whitespace().collect();
     let mut radius = 0i64;
-    if words.len() == 2 && matches!(words[0], "edges" | "assign" | "paths" | "walk" | "audit" | "compact") {
+    let mut route = crate::partition::Routing { count: 1, blocks: false, reverse: false };
+    let grouped = words.len() == 5 && matches!(words[0], "slots");
+    if grouped {
+        let count = integer(&words, 0, 2)?;
+        if count < 1 || count > 4 { return Err(bad(0, 3, "slots")); }
+        if !matches!(words[3], "blocks" | "alternate") { return Err(bad(0, 4, "layout")); }
+        if !matches!(words[4], "forward" | "reverse") { return Err(bad(0, 5, "order")); }
+        route.count = count as usize;
+        route.blocks = words[3] == "blocks";
+        route.reverse = words[4] == "reverse";
+    }
+    if grouped || words.len() == 2 && matches!(words[0], "edges" | "assign" | "paths" | "walk" | "audit" | "compact") {
         radius = integer(&words, 0, 1)?;
         if radius < 0 || radius > 100000 {
             return Err(bad(0, 2, "radius"));
@@ -95,5 +107,5 @@ pub fn read(line: &str) -> Result<Movie, Problem> {
     if frames.is_empty() {
         return Err(bad(1, 1, "sequence"));
     }
-    Ok(Movie { radius, mode: words[0].to_string(), frames })
+    Ok(Movie { route, radius, mode: words[0].to_string(), frames })
 }

@@ -1,0 +1,82 @@
+use crate::input::Frame;
+use crate::table::Row;
+use crate::tracks::{live, row, Track};
+
+// IDs are permanent. Consecutive routing uses blocks of two IDs, so
+// it needs neither the final track count nor migration after a birth.
+#[derive(Clone, Copy)]
+pub struct Routing {
+    pub count: usize,
+    pub blocks: bool,
+    pub reverse: bool,
+}
+
+impl Routing {
+    pub fn owner(&self, id: usize) -> usize {
+        let offset = if self.blocks { (id - 1) / 2 } else { id - 1 };
+        offset % self.count
+    }
+}
+
+pub struct Slot {
+    pub number: usize,
+    pub next: usize,
+    pub tracks: Vec<Track>,
+}
+
+pub fn create(count: usize) -> Vec<Slot> {
+    let mut slots = Vec::new();
+    for number in 0..count {
+        slots.push(Slot { number, next: 0, tracks: Vec::new() });
+    }
+    slots
+}
+
+pub fn active(slots: &[Slot]) -> Vec<usize> {
+    let mut ids = Vec::new();
+    for slot in slots {
+        for track in &slot.tracks {
+            if live(track) {
+                ids.push(track.id);
+            }
+        }
+    }
+    ids.sort();
+    ids
+}
+
+pub fn local_rows(slot: &Slot, ids: &[usize], frame: &Frame, radius: i64) -> Vec<Row> {
+    let mut rows = Vec::new();
+    let mut rank = 0usize;
+    for track in &slot.tracks {
+        if live(track) {
+            while ids[rank] < track.id {
+                rank += 1;
+            }
+            rows.push(row(track, rank, frame, radius));
+        }
+    }
+    rows
+}
+
+pub fn all_rows(slots: &[Slot], ids: &[usize], frame: &Frame, radius: i64) -> Vec<Row> {
+    let mut rows = Vec::new();
+    for slot in slots {
+        for r in local_rows(slot, ids, frame, radius) {
+            rows.push(r);
+        }
+    }
+    rows.sort_by_key(|r| r.id);
+    rows
+}
+
+pub fn shutdown(slots: Vec<Slot>) -> Vec<Track> {
+    let mut out = Vec::new();
+    for slot in slots {
+        for t in slot.tracks {
+            out.push(t);
+        }
+    }
+    out.sort_by_key(|t| t.id);
+    out
+}

@@ -1,0 +1,54 @@
+use crate::audit::{describe_plan, detail, totals};
+use crate::input::{bad, Frame, Movie, Problem};
+use crate::partition::{active, all_rows, create, shutdown, Routing, Slot};
+use crate::table::{choose, Plan, Row};
+use crate::tracks::{apply, live, print_path, start};
+
+fn advance(slots: &mut [Slot], route: Routing, rows: &[Row], plan: Plan,
+           frame: &Frame, next: &mut usize) {
+    for slot in slots.iter_mut() {
+        let mut rank = 0usize;
+        for t in slot.tracks.iter_mut() {
+            if live(t) {
+                while rows[rank].id < t.id { rank += 1; }
+                apply(t, &rows[rank], plan, frame);
+            }
+        }
+        slot.next += 1;
+    }
+    for i in 0..frame.spots.len() {
+        if plan.used & (1usize << i) == 0 {
+            let id = *next;
+            let owner = route.owner(id);
+            slots[owner].tracks.push(start(id, frame.number, frame.spots[i]));
+            *next += 1;
+        }
+    }
+}
+
+pub fn run(movie: &Movie) -> Result<String, Problem> {
+    let route = movie.route;
+    let mut slots = create(route.count);
+    let mut next = 1usize;
+    let mut text = String::new();
+    for frame in &movie.frames {
+        let ids = active(&slots);
+        let rows = all_rows(&slots, &ids, frame, movie.radius);
+        let mut replies = crate::proposal::collect(&slots, &ids, frame, movie.radius, 1);
+        if route.reverse { replies.reverse(); }
+        let plan = crate::merge::accept(&replies, &rows, frame, route, 1)?;
+        let global = choose(&rows, frame.spots.len());
+        if plan.order != global.order || plan.cost != global.cost {
+            return Err(bad(frame.number + 1, 1, "winner"));
+        }
+        let batch = describe_plan(&rows, plan, frame, next);
+        detail(&batch, &rows, &mut text);
+        totals(&batch, &mut text);
+        advance(&mut slots, route, &rows, plan, frame, &mut next);
+    }
+    let final_tracks = shutdown(slots);
+    for t in &final_tracks {
+        print_path(t, &mut text);
+    }
+    Ok(text)
+}

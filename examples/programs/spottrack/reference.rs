@@ -42,7 +42,14 @@ fn request(line: &str) -> Report {
     let mut rows = line.split('|');
     let header: Vec<_> = rows.next().unwrap().split_whitespace().collect();
     let mut radius = 0i64;
-    if header.len() == 2 && matches!(header[0], "edges" | "assign" | "paths" | "walk" | "audit" | "compact") {
+    let grouped = header.len() == 5 && matches!(header[0], "slots");
+    if grouped {
+        let count = header[2].parse::<i64>().map_err(|_| (0, 3, "integer"))?;
+        if !(1..=4).contains(&count) { return Err((0, 3, "slots")); }
+        if !matches!(header[3], "blocks" | "alternate") { return Err((0, 4, "layout")); }
+        if !matches!(header[4], "forward" | "reverse") { return Err((0, 5, "order")); }
+    }
+    if grouped || header.len() == 2 && matches!(header[0], "edges" | "assign" | "paths" | "walk" | "audit" | "compact") {
         radius = header[1].parse().map_err(|_| (0, 2, "integer"))?;
         if !(0..=100000).contains(&radius) { return Err((0, 2, "radius")); }
     } else if header != ["frames"] && header != ["predict"] {
@@ -56,6 +63,7 @@ fn request(line: &str) -> Report {
     if header == ["predict"] { return trace(&frames); }
     if header[0] == "edges" { return edges(&frames, radius); }
     if header[0] == "assign" { return assign(&frames, radius); }
+    if grouped { return follow(&frames, radius, "audit"); }
     if header.len() == 2 { return follow(&frames, radius, header[0]); }
     let mut id = 0;
     for (n, frame) in frames.iter().enumerate() {

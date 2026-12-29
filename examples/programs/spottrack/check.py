@@ -13,6 +13,9 @@ GRANTS = ["--grant", "input", "--grant", "out"]
 
 
 def cases(stage):
+    if stage >= 8:
+        yield from oracle.routed("slots")
+        yield "slots 1 0 alternate forward|0", "error 0 3 slots\n"
     if stage >= 7:
         yield from oracle.histories("audit")
         yield from oracle.histories("compact")
@@ -89,6 +92,6 @@ def check(engine, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", type=int, choices=range(1, 8), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 9), required=True)
     args = parser.parse_args()
     check(args.engine, args.through)

@@ -68,3 +68,18 @@ paths. A total gives frame, matches, births, misses (including closing
 misses), closures and squared cost. Both modes replay decisions from
 the original detections, checking increasing track IDs, complete spot
 coverage, age, cost, birth order and the full resulting paths.
+
+`slots 2 3 alternate reverse` requests an audit with radius 2, three
+persistent slots and reversed reply delivery. Choose 1–4 slots,
+`alternate` (round-robin IDs) or `blocks` (round-robin consecutive
+pairs), then `forward` or `reverse`. The local tables include the
+empty set and every feasible exact subset. The owner reconstructs keys
+from owned actions, checks round and slot identity, merges disjoint sets
+and verifies the winner against the unsplit table.
+
+The longer `python3 -B "$P/exhaustive.py" interpreter` and corresponding
+`native` command check 1536 complete three-frame audit reports, each
+again with reversed spot order. Each row is a subset of x = 0, 1, 2 at
+y = 0 with x as tag. Radii are 0, 1 and 2. The Python oracle enumerates
+partial injections with Fraction coordinates. The Rust solver memoizes
+suffixes, visiting tags in ascending order before skipping a match.
