@@ -31,4 +31,5 @@ fn main() {
     for (index, line) in text.lines().enumerate() {
         print!("{}", book.command(line, index + 1));
     }
+    print!("{}", book.finish());
 }

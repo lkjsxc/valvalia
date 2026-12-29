@@ -21,12 +21,13 @@ pub struct Book {
     verify: bool,
     batch: Option<Batch>,
     pending: Option<Transaction>,
+    closed: bool,
 }
 
 impl Book {
     pub fn new() -> Book {
         Book { zones: Vec::new(), series: Vec::new(), teams: Vec::new(), workers: Vec::new(),
-            serial: 0, trace: false, verify: false, batch: None, pending: None }
+            serial: 0, trace: false, verify: false, batch: None, pending: None, closed: false }
     }
 
     pub fn command(&mut self, line: &str, row: usize) -> String {
@@ -72,8 +73,35 @@ impl Book {
         }
     }
 
+    pub fn finish(&mut self) -> String {
+        if self.closed { return String::new(); }
+        let mut text = String::new();
+        if self.batch.take().is_some() {
+            text.push_str("discard incomplete\n");
+        }
+        if let Some(held) = self.pending.take() {
+            held.cancel(&mut self.workers, self.trace, &mut text);
+        }
+        for worker in &self.workers {
+            assert!(worker.idle());
+        }
+        if self.trace {
+            let reports = round::read(&mut self.workers, self.serial);
+            text.push_str("closed pending 0\n");
+            text.push_str(&inventory::describe(&reports));
+        }
+        self.closed = true;
+        text
+    }
+
     fn dispatch(&mut self, f: &Fields) -> Result<String, Fault> {
         if f.len() == 0 { return Ok(String::new()); }
+        if f.word(0) == "close" && f.len() == 1 {
+            return Ok(self.finish());
+        }
+        if self.closed && f.word(0) != "reset" {
+            return Err(f.fault(0, "closed"));
+        }
         if self.pending.is_some() {
             let mut answer = String::new();
             match f.word(0) {
@@ -83,6 +111,12 @@ impl Book {
                     let old = protocol::Decision { id, commit: true };
                     round::broadcast(&mut self.workers, old, true, self.trace, &mut answer);
                     answer.push_str(&format!("stale {id}\n"));
+                }
+                "abort" => {
+                    f.expect(1)?;
+                    let held = self.pending.take().unwrap();
+                    held.cancel(&mut self.workers, self.trace, &mut answer);
+                    self.verify_all();
                 }
                 "decide" => {
                     f.expect(1)?;

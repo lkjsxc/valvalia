@@ -37,3 +37,13 @@ impl Transaction {
         out.push_str(&self.verdict.result);
     }
 }
+
+impl Transaction {
+    // Collecting a proposal consumes the reply but leaves all its
+    // patches on the workers. Only a matching discard clears them.
+    pub fn cancel(mut self, workers: &mut [Worker], trace: bool, out: &mut String) {
+        self.verdict.commit = false;
+        self.verdict.result = format!("cancelled {}\n", self.verdict.id);
+        self.settle(workers, trace, out);
+    }
+}

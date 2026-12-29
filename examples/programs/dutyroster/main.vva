@@ -39,4 +39,5 @@ pub fn main(mut input: Stdin, mut out: Stdout) {
         let answer = book.command(line, index + 1);
         out.write(answer.as_bytes());
     }
+    out.write(book.finish().as_bytes());
 }

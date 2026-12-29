@@ -61,7 +61,7 @@ def discard_test(engine, cmd, tmp):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 10))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 11))
     args = parser.parse_args()
     compiler = Path(os.environ["VALVALIA_COMPILER"]).resolve()
     flags = ["--no-store", "--library-dir", compiler.parent / "library"]
@@ -76,6 +76,9 @@ def main():
         more, answers = oracle.pairs()
         data += more
         expected += answers
+    if args.through >= 10:
+        data += (INPUTS / "eof.in").read_bytes()
+        expected += (INPUTS / "eof.out").read_bytes()
     with TemporaryDirectory(dir=ROOT / "target") as tmp:
         rust = Path(tmp) / "rust"
         execute(["rustc", "--edition=2021", "-O", "-Adead_code", HERE / "compare.rs", "-o", rust])

@@ -1,0 +1,38 @@
+span 0 60 7.0=Ari
+span 60 120 8.0=Bea
+totals 0 120 0
+span 10080 10140 7.1=Ari
+span 10140 10200 -
+totals 60 60 0
+commit
+span 10080 10140 7.1=Ari
+span 10140 10200 8.1=Bea
+totals 0 120 0
+proposal 2 1 -8.1@10140..10200 +8.1@10200..10260 =8.0@60..120
+proposal 2 0 =7.0@0..60
+held 2
+ack 2 0 discard
+ack 2 1 discard
+cancelled 2
+span 10080 10140 7.1=Ari
+span 10140 10200 8.1=Bea
+totals 0 120 0
+closed pending 0
+live 2 0
+row 7.0 0..60 base 0..60
+row 7.1 10080..10140 base 10080..10140
+start 0 60 7.0
+start 10080 10140 7.1
+live 2 1
+row 8.0 60..120 base 60..120
+row 8.1 10200..10260 move 10140..10200
+start 60 120 8.0
+start 10140 10200 8.1
+proposal 1 0 -1.0@0..60
+held 1
+ack 1 0 discard
+cancelled 1
+closed pending 0
+live 1 0
+row 1.0 0..60 base 0..60
+start 0 60 1.0

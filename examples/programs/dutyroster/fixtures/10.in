@@ -1,0 +1,28 @@
+zone Flat 0
+zone Later 0
+change Later 5000 -60
+series 7 A Ari Flat 0 00:00 60 earlier weekly 2
+series 8 B Bea Later 0 01:00 60 earlier weekly 2
+show 0 120
+show 10080 10200
+batch 10080 10200
+move 8 1 7 00:00 earlier
+end
+show 10080 10200
+trace
+verify
+batch 0 120
+restore 8 1
+hold
+abort
+show 10080 10200
+close
+reset
+zone X 0
+series 1 A Ana X 0 00:00 60 earlier daily 1
+trace
+batch 0 60
+cancel 1 0
+hold
+close
+reset
