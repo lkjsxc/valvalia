@@ -90,14 +90,14 @@ def single(name, chunks):
 IDLE = "-"
 
 
-def script(steps, mode="sort"):
-    out = f"{mode} {len(steps)} {len(steps[0])}\n".encode()
+def script(steps, mode="sort", limit=65536):
+    out = f"{mode} {len(steps)} {len(steps[0])} {limit}\n".encode()
     for actions in steps:
         out += b" ".join(b"-" if a == IDLE else token(a) for a in actions) + b"\n"
     return out
 
 
-def replay(steps):
+def replay(steps, limit=65536):
     jobs = len(steps[0])
     streams = [b""] * jobs
     ended = [False] * jobs
@@ -121,7 +121,7 @@ def replay(steps):
                 closed.extend(row for row in rows if row[1:3] not in seen)
         except Bad as exc:
             return output + exc.data
-        eligible = sorted(r for r in closed if r[0] < low)
+        eligible = sorted(r for r in closed if r[0] < low)[:limit]
         for row in eligible:
             assert row[1:3] not in seen
             seen.add(row[1:3])

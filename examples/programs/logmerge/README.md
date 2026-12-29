@@ -6,8 +6,8 @@ beside its library. The comparison needs Python 3 and Rust 2021.
 ~~~sh
 P=examples/programs/logmerge
 "$VALVALIA_COMPILER" run "$P/main.vva" --no-store --library-dir "$(dirname "$VALVALIA_COMPILER")/library" --engine native --grant input --grant out < "$P/fixtures/raw.in"
-python3 -B "$P/check.py" interpreter --through 5
-python3 -B "$P/check.py" native --through 5
+python3 -B "$P/check.py" interpreter --through 6
+python3 -B "$P/check.py" native --through 6
 ~~~
 
 A session starts with `raw N` and LF followed by N lines (0 to 16384).
@@ -26,9 +26,11 @@ entry and end closes the last. Blank lines and orphan continuations fail.
 A line @ t closes an entry and promises future ticks >= t. Marks
 start at zero and never decrease. Header times may arrive out of order.
 
-A sort N J session names N steps and J jobs (one to four). Each step
+A sort N J [K] session names N steps and J jobs (one to four). Each step
 is one LF-terminated line with one command per job in ID order, separated
 by single spaces. A dash is idle. The owner closes each step by printing
 entries strictly below the lowest live mark in (tick, job, ID) order
 and a step line giving its zero-based index and count. An ended job has
 no mark. All jobs must end. Run fixtures/pipe.in as a two-job example.
+K caps the rows printed per step (1 to 65536, default 65536).
+Supply idle steps to drain any remaining backlog after end.

@@ -227,6 +227,7 @@ fn single(lines: Vec<Vec<u8>>) {
 }
 
 fn timeline(input: &mut impl BufRead, parts: &[&str], n: usize) {
+    let limit = parts.get(3).unwrap_or(&"65536").parse::<usize>().unwrap();
     let jobs = parts[2].parse::<usize>().unwrap();
     let mut states: Vec<_> = (0..jobs).map(|_| Parser::default()).collect();
     let mut waiting = vec![];
@@ -312,6 +313,7 @@ fn timeline(input: &mut impl BufRead, parts: &[&str], n: usize) {
         waiting.sort_by_key(|r| (r.tick, r.job, r.id));
         let count = waiting
             .iter()
+            .take(limit)
             .take_while(|r| u64::from(r.tick) < low)
             .count();
         for row in waiting.drain(..count) {
@@ -321,7 +323,11 @@ fn timeline(input: &mut impl BufRead, parts: &[&str], n: usize) {
     }
     if !failed {
         if states.iter().all(|s| s.ended) {
-            println!("done")
+            if waiting.is_empty() {
+                println!("done")
+            } else {
+                println!("script drain")
+            }
         } else {
             println!("script end")
         }

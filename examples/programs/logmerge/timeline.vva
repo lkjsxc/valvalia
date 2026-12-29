@@ -19,10 +19,10 @@ fn cutoff(parsers: &[Parser]) -> usize {
     low
 }
 
-fn publish(rows: &mut Vec<Row>, low: usize, out: &mut Stdout) -> usize {
+fn publish(rows: &mut Vec<Row>, low: usize, limit: usize, out: &mut Stdout) -> usize {
     rows.sort_by_key(|r| (r.tick, r.job, r.id));
     let mut count = 0usize;
-    while !rows.is_empty() && rows[0].tick < low {
+    while count < limit && !rows.is_empty() && rows[0].tick < low {
         let row = rows.remove(0);
         wire::emit(&row, out);
         count += 1;
@@ -60,10 +60,11 @@ pub fn play(config: Config, input: &mut Stdin, out: &mut Stdout) {
             }
         }
         if failed { continue; }
-        let count = publish(&mut waiting, cutoff(&parsers), out);
+        let count = publish(&mut waiting, cutoff(&parsers), config.limit, out);
         out.write(format!("step {i} {count}\n").as_bytes());
     }
     if failed { return; }
     if cutoff(&parsers) <= MAX_TIME { out.write(b"script end\n"); return; }
+    if !waiting.is_empty() { out.write(b"script drain\n"); return; }
     out.write(b"done\n");
 }

@@ -5,6 +5,7 @@ use crate::wire;
 pub struct Config {
     pub steps: usize,
     pub jobs: usize,
+    pub limit: usize,
 }
 
 pub fn config(line: &[u8]) -> Option<Config> {
@@ -13,8 +14,12 @@ pub fn config(line: &[u8]) -> Option<Config> {
     if parts.next()? != b"sort" { return None; }
     let steps = number(parts.next()?, 16384)?;
     let jobs = number(parts.next()?, 4)?;
-    if jobs == 0 || parts.next().is_some() { return None; }
-    Some(Config { steps, jobs })
+    let limit = match parts.next() {
+        Some(text) => number(text, 65536)?,
+        None => 65536,
+    };
+    if limit == 0 || jobs == 0 || parts.next().is_some() { return None; }
+    Some(Config { steps, jobs, limit })
 }
 
 pub enum Action {
