@@ -1,4 +1,5 @@
 //! All counts refer exclusively to added lines, including uninstrumented ones.
+use crate::text::Code;
 use crate::lcov::Report;
 use crate::patch::Patch;
 use crate::text::{bad, Fault, COUNT};
@@ -52,7 +53,7 @@ impl Index {
                 if let Some(pos) = positions.lookup(d.line) {
                     let line = &mut self.lines[pos];
                     if d.hits > COUNT - line.hits {
-                        return Err(bad(record.at, "sum"));
+                        return Err(bad(record.at, Code::Sum));
                     }
                     line.parts.push(Part { job, record: r, count: d.hits });
                     line.mentions += 1;
@@ -109,7 +110,7 @@ impl Delta {
                         None => index.lines[position].without(job),
                     };
                     if d.hits > COUNT - base {
-                        return Err(bad(record.at, "sum"));
+                        return Err(bad(record.at, Code::Sum));
                     }
                     pending[position] = Some(base + d.hits);
                     let part = Part { job, record: r, count: d.hits };

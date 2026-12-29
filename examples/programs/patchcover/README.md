@@ -40,10 +40,14 @@ misses 1 1
 | `retry PCT DIFF MANIFEST PLAN` | For each `ID VERSION INFO`, give a decision and the whole current snapshot. |
 | `blocks PCT DIFF MANIFEST PLAN` | As retry, with optional `\| CUT CUT ...` after the filename. |
 | `serial PCT DIFF MANIFEST PLAN` | Step four parser slots, then deliver in slot order. |
-| `reverse PCT DIFF MANIFEST PLAN` | Reverse delivery within each joined step. |
+| `reverse PCT DIFF MANIFEST PLAN` | Step serially and reverse delivery within each step. |
+| `parallel PCT DIFF MANIFEST PLAN` | Join four parser slots on each step and deliver in plan order. |
+| `mirror PCT DIFF MANIFEST PLAN` | Reverse slot assignment and delivery order for the joined steps. |
 
 The uppercase file arguments name UTF-8 text files relative to the read-only
-directory. Tokens are separated by whitespace. A manifest declares
+directory. Requests allow 4,096 bytes before LF. After an oversized
+request, parsing resumes at the next line. Separate tokens by whitespace.
+Reserve `|` for cuts and schedule options in plans. A manifest declares
 `job ID DEFAULT` and can change a declared default with `override ID TEST`.
 The last override wins. PCT is a decimal integer from 0 to 100.
 A coverage failure, rejection or lack of data is a result on stdout.
@@ -71,7 +75,8 @@ Zero-only entries are misses. Unmentioned lines are unknown.
   are optional. Use `/dev/null` for the absent side. An omitted count is
   one and a zero count denotes a cut after the start line. Context,
   deletion and addition begin with a space, minus or plus. Both ranges
-  must close exactly and move forward. No git metadata, timestamps,
+  must close exactly and move forward, even across sections that reuse
+  a path. No git metadata, timestamps,
   binary patches or no-newline markers. Paths are labels, never opened.
 * Versions are positive. A valid newer report replaces every contribution
   for that job, including files that disappeared. Older attempts are
@@ -90,6 +95,40 @@ Zero-only entries are misses. Unmentioned lines are unknown.
   sequence number. Each message carries job, attempt, input ordinal and
   sequence. Only a complete prefix publishes. A failure advances the
   prefix without replacing any report.
+
+## Joined workers
+
+```sh
+printf '%s\n' 'mirror 100 retry.diff steps.jobs steps.plan' |
+  "$V" run "$P/main.vva" --no-store --library-dir "${V%/*}/library" \
+    --engine native --grant input --grant files="$P/fixtures" --grant out \
+    --grant threads=4
+```
+
+`Threads` sets a maximum. The serial requests need no thread grant.
+Each parser is a slot in a persistent vector and can run on a different
+thread each step. The owner opens files, reads at most one block per
+active slot and lends the input slice for one `std::slice::par_for_each`.
+Once the call returns, it takes up to one owned reply per slot, saves
+any unread suffix and releases the block. An idle step can leave a
+parser holding part of a line or a record. Readers that finish early
+wait for any earlier attempts to finish before their reports publish.
+
+In `steps.plan` only A starts in the first wave. The next wave
+includes an empty report from C, two records from D and an invalid
+retry of A that finishes last. The final wave removes A's hit.
+The last two lines for this request are followed by the usual dot.
+
+```text
+stale 0 peak 135
+shutdown 6 partial 1 discarded 1 expired 0 live 0 staged 0
+```
+
+`stale` counts messages ignored after slot reuse. `peak` is measured
+in logical bytes. The shutdown line counts attempts, parsers retired
+with unfinished input, staged records discarded on failure, withheld
+packets dropped at shutdown, busy slots and undrained attempts.
+The last two counts must be zero.
 
 ## Costs and limits
 
@@ -123,6 +162,7 @@ Zero-only entries are misses. Unmentioned lines are unknown.
 ```sh
 "$V" run "$P/bench.vva" --no-store --library-dir "${V%/*}/library" \
   --engine interpreter --grant clock --grant out
+mkdir -p target
 rustc --edition=2021 -O "$P/speed.rs" -o target/patch-speed
 target/patch-speed
 ```
@@ -149,8 +189,9 @@ fresh files under that directory.
 mkdir -p target
 rustc --edition=2021 "$P/witness.rs" -o target/patch-rust
 target/patch-rust "$P/fixtures/one.info"
+target/patch-rust --scoped "$P/fixtures"
 for engine in interpreter native; do
-  python3 -B "$P/check.py" "$engine" --through 12
+  python3 -B "$P/check.py" "$engine" --through 13
   python3 -B "$P/mutation.py" "$engine"
 done
 ```
@@ -172,3 +213,17 @@ of a discarded block, changing the manifest under a live view, clearing
 a pending record under a loan, sending a report twice, and simultaneous
 exclusive access to one position. The last pair checks valvalia's
 worker stdout restriction. The accepted form writes after the join.
+
+Stage 13 emits fresh valvalia IR and looks for a paired call. It runs
+each serial schedule through both joined layouts with thread grants
+of 1, 2 and 4. The same expected text covers every snapshot and
+shutdown. The Rust scoped-thread comparison reads the complete files
+in `steps.plan` and prints the snapshots for lines 4 and 5 at 100%.
+It does not model block boundaries or parser shutdown.
+
+The native check needs Linux procfs. At each grant it builds a native
+executable and feeds it 80 copies of the mirrored request. It verifies
+all responses, samples the task directory and process thread count,
+and reports how many thread IDs persisted across two successive reads.
+Task lifetimes during rapid joins can overlap in these measurements.
+The samples cannot establish how many parsers were executing at once.

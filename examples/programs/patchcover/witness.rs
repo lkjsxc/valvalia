@@ -1,3 +1,4 @@
+mod scoped;
 // Independent whole-record LCOV reader.
 use std::{collections::BTreeMap, env, fs};
 
@@ -27,12 +28,24 @@ fn parse(text: &str, default: &str) -> Result<Report, Error> {
     while i < lines.len() {
         let mut name = default;
         if let Some(t) = lines[i].strip_prefix("TN:") {
+            if lines[i].len() > 1024 {
+                return Err((i + 1, "length"));
+            }
             if !t.is_empty() {
+                if t.len() > 192 || !t.bytes().all(|x| x.is_ascii_graphic()) {
+                    return Err((i + 1, "test"));
+                }
                 name = t;
             }
             i += 1;
+            if lines.get(i).is_some_and(|line| line.starts_with("TN:")) {
+                return Err((i + 1, "test"));
+            }
         }
         let at = i + 1;
+        if lines.get(i).is_some_and(|line| line.len() > 1024) {
+            return Err((at, "length"));
+        }
         let path = lines
             .get(i)
             .ok_or((at, "end"))?
@@ -70,6 +83,9 @@ fn parse(text: &str, default: &str) -> Result<Report, Error> {
                     if key == 0 {
                         return Err((n, "zero"));
                     }
+                    if rows.len() == 4096 {
+                        return Err((n, "rows"));
+                    }
                     if rows.insert(key, decimal(v, u32::MAX as u64, n)?).is_some() {
                         return Err((n, "duplicate"));
                     }
@@ -86,6 +102,9 @@ fn parse(text: &str, default: &str) -> Result<Report, Error> {
                     return Err((n, error));
                 }
             }
+        }
+        if report.len() == 256 {
+            return Err((at, "records"));
         }
         if report.iter().any(|r| r.name == name && r.path == path) {
             return Err((at, "pair"));
@@ -111,6 +130,10 @@ fn show(report: &Report) -> String {
 }
 
 fn main() {
+    if env::args().nth(1).as_deref() == Some("--scoped") {
+        scoped::check(std::path::Path::new(&env::args().nth(2).unwrap()));
+        return;
+    }
     for path in env::args().skip(1) {
         match parse(&fs::read_to_string(path).unwrap(), "job") {
             Ok(r) => print!("{}", show(&r)),

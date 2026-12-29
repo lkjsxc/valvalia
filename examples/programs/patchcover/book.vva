@@ -1,5 +1,6 @@
 //! Record numbers are meaningful only with respect to the corresponding
 //! accepted report. Readers get the book as a whole.
+use crate::text::Code;
 use crate::coverage::Index;
 use crate::lcov::{self, Report};
 use crate::manifest::Names;
@@ -33,17 +34,16 @@ impl Book {
     }
 }
 
-pub fn combine(files: &mut ReadDirectory, patch: &Patch, names: &Names, plan: &str,
-               gate: &Gate, out: &mut String) -> Result<(), Fault> {
-    let mut book = Book::new(patch, names.ids.len());
+pub fn combine(files: &mut ReadDirectory, book: &mut Book, patch: &Patch,
+               names: &Names, plan: &str, gate: &Gate, out: &mut String) -> Result<(), Fault> {
     for (i, line) in plan.lines().enumerate() {
         let at = i + 1;
         let mut words = line.split_whitespace();
-        let id = words.next().ok_or(bad(at, "plan"))?;
+        let id = words.next().ok_or(bad(at, Code::Plan))?;
         let job = names.find(id, at)?;
-        let path = words.next().ok_or(bad(at, "plan"))?;
+        let path = words.next().ok_or(bad(at, Code::Plan))?;
         if words.next().is_some() || book.versions[job] != 0 {
-            return Err(bad(at, "plan"));
+            return Err(bad(at, Code::Plan));
         }
         let input = read(files, path)?;
         let report = lcov::parse(&input, names.defaults[job])?;
@@ -52,7 +52,7 @@ pub fn combine(files: &mut ReadDirectory, patch: &Patch, names: &Names, plan: &s
         book.versions[job] = 1;
     }
     if book.versions.iter().any(|v| *v == 0) {
-        return Err(bad(0, "incomplete"));
+        return Err(bad(0, Code::Incomplete));
     }
     book.show(patch, names, gate, out);
     Ok(())

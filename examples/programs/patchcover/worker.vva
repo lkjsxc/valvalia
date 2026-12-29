@@ -1,9 +1,10 @@
 //! The worker has one outgoing slot. Only the owner has access to files,
 //! the active book, the manifest and the publication queue.
+use crate::text::Code;
 use crate::blocks::{Event, Parser, Progress};
 use crate::lcov::Record;
 use crate::retry::Attempt;
-use crate::text::Fault;
+use crate::text::{bad, Fault};
 
 pub const WIDTH: usize = 4;
 
@@ -32,7 +33,25 @@ pub struct Message {
     pub body: Body,
 }
 
+#[derive(Clone, Copy)]
+pub enum ReadError {
+    Open,
+    Read,
+    Size,
+}
+
+impl From<ReadError> for Fault {
+    fn from(error: ReadError) -> Fault {
+        match error {
+            ReadError::Open => bad(0, Code::Open),
+            ReadError::Read => bad(0, Code::Read),
+            ReadError::Size => bad(0, Code::Size),
+        }
+    }
+}
+
 pub enum Input {
+    Error(ReadError),
     Idle,
     Block(Vec<u8>),
     Eof,
@@ -87,6 +106,7 @@ impl Worker {
         let Some(ticket) = self.ticket else { return };
         let result = match input {
             Input::Idle => return,
+            Input::Error(e) => Err(Fault::from(*e)),
             Input::Block(bytes) => self.parser.feed(bytes),
             Input::Eof => self.parser.eof(),
         };
@@ -97,5 +117,21 @@ impl Worker {
 pub fn round(workers: &mut [Worker], inputs: &[Input]) {
     for i in 0..workers.len() {
         workers[i].step(&inputs[i]);
+    }
+}
+
+pub fn joined(workers: &mut [Worker], inputs: &[Input]) {
+    std::slice::par_for_each(workers, |i, worker| {
+        worker.step(&inputs[i]);
+    });
+}
+
+impl Worker {
+    pub fn partial(&self) -> bool {
+        self.parser.unfinished()
+    }
+
+    pub fn available(&self) -> bool {
+        self.ticket.is_none() && self.reply.is_none() && !self.partial()
     }
 }

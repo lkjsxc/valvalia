@@ -1,5 +1,8 @@
 //! Patch Cover. One request per line, one dot after each response.
 mod text;
+mod stream;
+mod shutdown;
+mod layout;
 mod publication;
 mod worker;
 mod pending;
@@ -14,76 +17,80 @@ mod summary;
 mod patch;
 mod lcov;
 
-use text::{bad, read, Fault};
+mod requests;
+mod command;
 
-fn execute(files: &mut ReadDirectory, cmd: &str) -> Result<String, Fault> {
-    let mut words = cmd.split_whitespace();
-    let op = words.next().ok_or(bad(0, "command"))?;
-    let name = words.next().ok_or(bad(0, "command"))?;
-    let mut out = String::new();
-    match op {
-        "jobs" | "retry" | "blocks" | "serial" | "reverse" => {
-            let gate = summary::Gate::new(text::number(name, 0, 100)?);
-            let diff = read(files, words.next().ok_or(bad(0, "command"))?)?;
-            let source = read(files, words.next().ok_or(bad(0, "command"))?)?;
-            let plan = read(files, words.next().ok_or(bad(0, "command"))?)?;
-            let patch = patch::parse(&diff)?;
-            let names = manifest::parse(&source)?;
-            if op == "jobs" {
-                book::combine(files, &patch, &names, &plan, &gate, &mut out)?;
-            } else {
-                let book = book::Book::new(&patch, names.ids.len());
-                let mut owner = retry::Owner { patch: &patch, names: &names, gate: &gate, book };
-                if op == "serial" || op == "reverse" {
-                    dispatch::execute(op == "reverse", files, &mut owner, &plan, &mut out)?;
-                } else {
-                    owner.replay(op == "blocks", files, &plan, &mut out)?;
-                }
-            }
-        }
-        "cover" => {
-            let percent = text::number(name, 0, 100)?;
-            let diff = read(files, words.next().ok_or(bad(0, "command"))?)?;
-            let info = read(files, words.next().ok_or(bad(0, "command"))?)?;
-            let patch = patch::parse(&diff)?;
-            let source = match words.next() {
-                Some(path) => read(files, path)?,
-                None => String::from("job job job"),
-            };
-            let names = manifest::parse(&source)?;
-            let job = names.find(words.next().unwrap_or("job"), 0)?;
-            let default = names.defaults[job];
-            let report = lcov::parse(&info, default)?;
-            let mut index = coverage::Index::new(&patch);
-            index.include(&patch, &report, 0)?;
-            let reports = vec![report];
-            summary::write(&patch, &index, &summary::Gate::new(percent), &reports, &[default], &mut out);
-        }
-        "patch" => patch::parse(&read(files, name)?)?.write(&mut out),
-        "lcov" => {
-            let input = read(files, name)?;
-            let job = words.next().unwrap_or("job");
-            lcov::parse(&input, job)?.write(job, &mut out);
-        }
-        _ => return Err(bad(0, "command")),
-    }
-    if words.next().is_some() {
-        return Err(bad(0, "command"));
-    }
-    Ok(out)
+use text::{read, Fault};
+use command::{Mode, Project, Request, Single};
+use summary::Gate;
+
+struct Driver {
+    files: ReadDirectory,
 }
 
-pub fn main(mut input: Stdin, mut files: ReadDirectory, mut out: Stdout) {
-    let bytes = input.read_to_end().unwrap();
-    let Ok(commands) = String::from_utf8(bytes) else {
-        out.write(b"error 0 encoding\n.\n");
-        return;
-    };
-    for line in commands.lines() {
-        match execute(&mut files, line) {
-            Ok(s) => out.write(s.as_bytes()),
-            Err(e) => out.write(format!("error {} {}\n", e.line, e.reason).as_bytes()),
+impl Driver {
+    fn project(&mut self, req: Project, out: &mut String) -> Result<(), Fault> {
+        let diff = read(&mut self.files, req.diff)?;
+        let patch = patch::parse(&diff)?;
+        let source = read(&mut self.files, req.manifest)?;
+        let names = manifest::parse(&source)?;
+        let plan = read(&mut self.files, req.plan)?;
+        let gate = Gate::new(req.percent);
+        let book = book::Book::new(&patch, names.ids.len());
+        let mut owner = retry::Owner { patch: &patch, names: &names, gate: &gate, book };
+        match req.mode {
+            Mode::Jobs => book::combine(&mut self.files, &mut owner.book, &patch, &names,
+                                       &plan, &gate, out),
+            Mode::Retry => owner.replay(false, &mut self.files, &plan, out),
+            Mode::Blocks => owner.replay(true, &mut self.files, &plan, out),
+            Mode::Scheduled(layout) => dispatch::execute(layout, &mut self.files, &mut owner, &plan, out),
         }
-        out.write(b".\n");
     }
+
+    fn cover(&mut self, req: Single, out: &mut String) -> Result<(), Fault> {
+        let diff = read(&mut self.files, req.diff)?;
+        let patch = patch::parse(&diff)?;
+        let source = match req.manifest {
+            Some(path) => read(&mut self.files, path)?,
+            None => String::from("job job job"),
+        };
+        let names = manifest::parse(&source)?;
+        let job = names.find(req.job, 0)?;
+        let default = names.defaults[job];
+        let info = read(&mut self.files, req.info)?;
+        let report = lcov::parse(&info, default)?;
+        let mut index = coverage::Index::new(&patch);
+        index.include(&patch, &report, 0)?;
+        let reports = vec![report];
+        let gate = Gate::new(req.percent);
+        summary::write(&patch, &index, &gate, &reports, &[default], out);
+        Ok(())
+    }
+}
+
+impl requests::Handler for Driver {
+    type Error = Fault;
+
+    fn handle(&mut self, line: &str) -> Result<String, Fault> {
+        let mut out = String::new();
+        match command::parse(line)? {
+            Request::Lcov(name, job) => {
+                let input = read(&mut self.files, name)?;
+                lcov::parse(&input, job)?.write(job, &mut out);
+            }
+            Request::Patch(name) => {
+                let diff = read(&mut self.files, name)?;
+                patch::parse(&diff)?.write(&mut out);
+            }
+            Request::Cover(req) => self.cover(req, &mut out)?,
+            Request::Run(req) => self.project(req, &mut out)?,
+        }
+        Ok(out)
+    }
+}
+
+pub fn main(mut input: Stdin, files: ReadDirectory, mut out: Stdout, threads: Threads) {
+    let mut driver = Driver { files };
+    let mut reader = requests::Reader::new();
+    reader.run(&mut driver, &mut input, &mut out);
 }

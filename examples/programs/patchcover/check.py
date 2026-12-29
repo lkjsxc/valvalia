@@ -4,6 +4,7 @@ from itertools import permutations
 import difflib
 import edits
 import speed
+import threads
 import controls
 from oracle import lcov, summary, replay, one_record_peak
 import os
@@ -54,7 +55,7 @@ class Suite:
         self.rust.append(self.root / name)
         self.rust_expected.append(output + ".\n")
 
-    def verify(self, engine):
+    def verify(self, engine, ir=None):
         rust = self.root / "witness"
         run(["rustc", "--edition=2021", HERE / "witness.rs", "-o", rust])
         expected = self.root / "rust.expected"
@@ -65,7 +66,7 @@ class Suite:
         expected = self.root / "product.expected"
         expected.write_text("".join(self.expected))
         v = Path(os.environ["VALVALIA_COMPILER"])
-        argv = [v, "run", HERE / "main.vva", "--no-store", "--library-dir",
+        argv = [v, "run", ir or HERE / "main.vva", "--no-store", "--library-dir",
                 v.parent / "library", "--engine", engine, "--grant", "input",
                 "--grant", f"files={self.root}", "--grant", "out"]
         compare(expected, run(argv, input=commands))
@@ -179,14 +180,14 @@ def cases(t, n):
         events = [("A", 1, "0 cancel"), ("B", 1, "0 cancel"), ("A", 2, "0 sequence"),
                   ("B", 2, "0 sequence"), ("A", 1, pair(0, 0)), ("B", 1, pair(0, 1))]
         t.case(f"serial 100 retry.diff retry.jobs {t.put(plan)}",
-               replay([("f", 4), ("f", 5)], events, 100, {}) + "stale 1 peak 98\n")
+               replay([("f", 4), ("f", 5)], events, 100, {}) + threads.close(6, 98, stale=1, partial=1, discarded=1))
     if n >= 10:
         events = [("A", 1, pair(1, 0)), ("B", 1, pair(0, 1)), ("A", 2, pair(0, 0))]
         headers = ["A 1 a.info", "B 1 b.info", "A 2 retry.info"]
         for delays in [*permutations((0, 2, 4)), (0, 0, 0)]:
             plan = t.put("".join(f"{h} | 64 {d} normal\n" for h, d in zip(headers, delays)))
             peak = one_record_peak(delays, [49]*3)
-            answer = replay([("f", 4), ("f", 5)], events, 100, {}) + f"stale 0 peak {peak}\n"
+            answer = replay([("f", 4), ("f", 5)], events, 100, {}) + threads.close(3, peak)
             for op in ["serial", "reverse"]:
                 t.case(f"{op} 100 retry.diff retry.jobs {plan}", answer)
         many = t.put(lcov([("x"*180 + str(i), "f", {}) for i in range(21)]))
@@ -194,13 +195,25 @@ def cases(t, n):
         # 20 records stage, then the 21st breaks the per-attempt bound.
         t.case(f"serial 100 retry.diff retry.jobs {plan}",
                replay([("f", 4), ("f", 5)], [("A", 1, "102 pending")], 100, {})
-               + "stale 0 peak 3970\n")
+               + threads.close(1, 3970, discarded=20))
+    if n >= 13:
+        # A context-only hunk still uses both ranges, even when the
+        # next hunk opens another section of the same file.
+        section = "--- a/f\n+++ b/f\n"
+        first = section + "@@ -1 +1 @@\n same\n"
+        for sides in ("-1 +2", "-2 +1"):
+            overlap = first + section + f"@@ {sides} @@\n-old\n+new\n"
+            t.case("patch " + t.put(overlap), "error 7 overlap\n")
+        adjacent = first + section + "@@ -2 +2 @@\n-old\n+new\n"
+        t.case("patch " + t.put(adjacent), "+ f 2\n")
+        t.info("TN:bad label\nSF:f\nend_of_record\n", "error 1 test\n")
+        t.info("TN:x\nTN:y\nSF:f\nend_of_record\n", "error 2 test\n")
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=("interpreter", "native"))
-    p.add_argument("--through", type=int, choices=range(1, 13), required=True)
+    p.add_argument("--through", type=int, choices=range(1, 14), required=True)
     args = p.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
@@ -208,7 +221,13 @@ if __name__ == "__main__":
         cases(suite, args.through)
         if args.through >= 12:
             controls.check(suite.root, args.engine)
-        suite.verify(args.engine)
+        ir = None
+        if args.through >= 13:
+            threads.add_cases(suite)
+            ir = threads.emit(suite.root, run)
+        suite.verify(args.engine, ir)
+        if ir:
+            threads.verify(suite, ir, args.engine, run, compare)
         if args.through >= 11:
             speed.verify(suite.root, args.engine, run, compare)
         print(f"{args.engine} stages 1..{args.through} complete, "

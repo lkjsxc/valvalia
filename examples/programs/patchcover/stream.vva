@@ -1,0 +1,76 @@
+//! An owner-side file cursor. It gives a block to the step driver and
+//! recovers only unread bytes after a join. No ReadFile enters a worker.
+use crate::text::BYTES;
+use crate::worker::{Input, ReadError};
+
+pub struct Stream {
+    file: Option<ReadFile>,
+    tail: Vec<u8>,
+    read: usize,
+    block: usize,
+    delay: usize,
+    eof: bool,
+}
+
+impl Stream {
+    pub fn open(files: &mut ReadDirectory, path: &str, block: usize, delay: usize) -> Stream {
+        Stream {
+            file: files.open(path).ok(),
+            tail: Vec::new(),
+            read: 0,
+            block,
+            delay,
+            eof: false,
+        }
+    }
+
+    pub fn next(&mut self) -> Result<Input, ReadError> {
+        if self.delay > 0 {
+            self.delay -= 1;
+            return Ok(Input::Block(Vec::new()));
+        }
+        if !self.tail.is_empty() {
+            let remaining = std::mem::replace(&mut self.tail, Vec::new());
+            return Ok(Input::Block(remaining));
+        }
+        if self.eof {
+            return Ok(Input::Eof);
+        }
+        let Some(file) = self.file.as_mut() else {
+            return Err(ReadError::Open);
+        };
+        // Limit the read itself. One extra byte tells an exact-fit input
+        // from a larger file without depending on reported file length.
+        let capacity = self.block.min(BYTES - self.read + 1);
+        let mut bytes = vec![0u8; capacity];
+        let size = file.read(&mut bytes).map_err(|_| ReadError::Read)?;
+        if size == 0 {
+            self.eof = true;
+            self.file = None;
+            return Ok(Input::Eof);
+        }
+        self.read += size;
+        if self.read > BYTES {
+            return Err(ReadError::Size);
+        }
+        bytes.truncate(size);
+        Ok(Input::Block(bytes))
+    }
+
+    /// The block might contain the start of the following record.
+    /// Keep only that suffix, and release the prefix before the next read.
+    pub fn give_back(&mut self, input: Input, used: usize) {
+        if let Input::Block(mut bytes) = input {
+            assert!(used <= bytes.len());
+            if used != bytes.len() {
+                self.tail = bytes.split_off(used);
+            }
+        }
+    }
+
+    pub fn close(&mut self) {
+        self.file = None;
+        self.tail.clear();
+        self.eof = true;
+    }
+}

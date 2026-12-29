@@ -1,5 +1,6 @@
 //! Borrow each complete physical line from its block. Copy only split lines
 //! into carry, and only labels into records. The caller keeps the unread tail.
+use crate::text::Code;
 use crate::lcov::{Decoder, Record, Report};
 use crate::text::{bad, number, Fault, BYTES, WIDTH};
 
@@ -22,7 +23,7 @@ pub struct Progress {
 }
 
 fn decode(decoder: &mut Decoder, bytes: &[u8], terminated: bool) -> Result<Option<Record>, Fault> {
-    let text = std::str::from_utf8(bytes).map_err(|_| bad(decoder.at + 1, "encoding"))?;
+    let text = std::str::from_utf8(bytes).map_err(|_| bad(decoder.at + 1, Code::Encoding))?;
     if terminated {
         decoder.accept(text.strip_suffix("\r").unwrap_or(text))
     } else {
@@ -38,7 +39,7 @@ impl Parser {
     fn append(&mut self, bytes: &[u8]) -> Result<(), Fault> {
         // A CR in the last position could be the first half of CRLF.
         if self.carry.len() + bytes.len() > WIDTH + 1 {
-            return Err(bad(self.decoder.at + 1, "length"));
+            return Err(bad(self.decoder.at + 1, Code::Length));
         }
         self.carry.extend_from_slice(bytes);
         Ok(())
@@ -58,10 +59,10 @@ impl Parser {
     /// one resubmits only the unconsumed suffix on the following step.
     pub fn feed(&mut self, bytes: &[u8]) -> Result<Progress, Fault> {
         if self.finished {
-            return Err(bad(0, "closed"));
+            return Err(bad(0, Code::Closed));
         }
         if bytes.len() > BYTES - self.received {
-            return Err(bad(0, "size"));
+            return Err(bad(0, Code::Size));
         }
         let mut used = 0usize;
         while used < bytes.len() {
@@ -84,7 +85,7 @@ impl Parser {
     /// A final unterminated line may deliver a record before End.
     pub fn eof(&mut self) -> Result<Progress, Fault> {
         if self.finished {
-            return Err(bad(0, "closed"));
+            return Err(bad(0, Code::Closed));
         }
         if !self.carry.is_empty() {
             let record = decode(&mut self.decoder, &self.carry, false)?;
@@ -108,7 +109,7 @@ pub fn collect(input: &[u8], cuts: &[usize], default: &str) -> Result<Report, Fa
     for i in 0..cuts.len() + 1 {
         let end = if i == cuts.len() { input.len() } else { cuts[i] };
         if end < start || end > input.len() {
-            return Err(bad(0, "cut"));
+            return Err(bad(0, Code::Cut));
         }
         loop {
             let step = parser.feed(&input[start..end])?;
@@ -116,14 +117,14 @@ pub fn collect(input: &[u8], cuts: &[usize], default: &str) -> Result<Report, Fa
             match step.event {
                 Event::Row(record) => report.stage(record, default)?,
                 Event::Wait => break,
-                Event::End => return Err(bad(0, "early-end")),
+                Event::End => return Err(bad(0, Code::EarlyEnd)),
             }
         }
     }
     loop {
         match parser.eof()?.event {
             Event::Row(record) => report.stage(record, default)?,
-            Event::Wait => return Err(bad(0, "wait")),
+            Event::Wait => return Err(bad(0, Code::Wait)),
             Event::End => return Ok(report),
         }
     }
@@ -135,4 +136,10 @@ pub fn offsets(s: &str, at: usize) -> Result<Vec<usize>, Fault> {
         cuts.push(number(cut, at, BYTES)?);
     }
     Ok(cuts)
+}
+
+impl Parser {
+    pub fn unfinished(&self) -> bool {
+        !self.carry.is_empty() || self.decoder.finish().is_err()
+    }
 }

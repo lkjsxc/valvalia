@@ -1,4 +1,5 @@
 //! A report is only usable once all its records are complete.
+use crate::text::Code;
 use crate::text::{bad, label, number, Fault, LINE, COUNT, ROWS, WIDTH};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -24,17 +25,17 @@ impl Record {
     }
 
     fn add(&mut self, s: &str, at: usize) -> Result<(), Fault> {
-        let (key, value) = s.split_once(',').ok_or(bad(at, "data"))?;
+        let (key, value) = s.split_once(',').ok_or(bad(at, Code::Data))?;
         let line = number(key, at, LINE)?;
         if line == 0 {
-            return Err(bad(at, "zero"));
+            return Err(bad(at, Code::Zero));
         }
         let hits = number(value, at, COUNT)?;
         if self.rows.len() == ROWS {
-            return Err(bad(at, "rows"));
+            return Err(bad(at, Code::Rows));
         }
         if self.rows.iter().any(|d| d.line == line) {
-            return Err(bad(at, "duplicate"));
+            return Err(bad(at, Code::Duplicate));
         }
         self.rows.push(Data { line, hits });
         Ok(())
@@ -66,7 +67,7 @@ impl Decoder {
 
     pub fn finish(&self) -> Result<(), Fault> {
         if self.named || !self.current.path.is_empty() {
-            return Err(bad(self.at + 1, "end"));
+            return Err(bad(self.at + 1, Code::End));
         }
         Ok(())
     }
@@ -74,12 +75,12 @@ impl Decoder {
     fn complete(&mut self) -> Result<Record, Fault> {
         if let Some((at, n)) = self.found {
             if self.current.rows.len() != n {
-                return Err(bad(at, "found"));
+                return Err(bad(at, Code::Found));
             }
         }
         if let Some((at, n)) = self.hit {
             if self.current.rows.iter().filter(|d| d.hits > 0).count() != n {
-                return Err(bad(at, "hit"));
+                return Err(bad(at, Code::Hit));
             }
         }
         self.named = false;
@@ -93,14 +94,14 @@ impl Decoder {
     fn header(&mut self, line: &str) -> Result<(), Fault> {
         if let Some(test) = line.strip_prefix("TN:") {
             if self.named || (!test.is_empty() && !label(test)) {
-                return Err(bad(self.at, "test"));
+                return Err(bad(self.at, Code::Test));
             }
             self.current.test = test.to_string();
             self.named = true;
         } else {
-            let path = line.strip_prefix("SF:").ok_or(bad(self.at, "source"))?;
+            let path = line.strip_prefix("SF:").ok_or(bad(self.at, Code::Source))?;
             if !label(path) {
-                return Err(bad(self.at, "path"));
+                return Err(bad(self.at, Code::Path));
             }
             self.current.path = path.to_string();
             self.current.at = self.at;
@@ -112,29 +113,29 @@ impl Decoder {
         self.at += 1;
         let at = self.at;
         if line.len() > WIDTH {
-            return Err(bad(at, "length"));
+            return Err(bad(at, Code::Length));
         }
         if self.current.path.is_empty() {
             self.header(line)?;
         } else if let Some(data) = line.strip_prefix("DA:") {
             if self.found.is_some() || self.hit.is_some() {
-                return Err(bad(at, "order"));
+                return Err(bad(at, Code::Order));
             }
             self.current.add(data, at)?;
         } else if let Some(n) = line.strip_prefix("LF:") {
             if self.found.is_some() {
-                return Err(bad(at, "total"));
+                return Err(bad(at, Code::Total));
             }
             self.found = Some((at, number(n, at, ROWS)?));
         } else if let Some(n) = line.strip_prefix("LH:") {
             if self.hit.is_some() {
-                return Err(bad(at, "total"));
+                return Err(bad(at, Code::Total));
             }
             self.hit = Some((at, number(n, at, ROWS)?));
         } else if line == "end_of_record" {
             return Ok(Some(self.complete()?));
         } else {
-            return Err(bad(at, "field"));
+            return Err(bad(at, Code::Field));
         }
         Ok(None)
     }
@@ -152,11 +153,11 @@ impl Report {
 
     pub fn stage(&mut self, record: Record, default: &str) -> Result<(), Fault> {
         if self.records.len() >= 256 {
-            return Err(bad(record.at, "records"));
+            return Err(bad(record.at, Code::Records));
         }
         for prior in &self.records {
             if prior.path == record.path && prior.name(default) == record.name(default) {
-                return Err(bad(record.at, "pair"));
+                return Err(bad(record.at, Code::Pair));
             }
         }
         self.records.push(record);

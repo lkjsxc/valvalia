@@ -1,5 +1,6 @@
 //! Both sides of a binding borrow the manifest. A later override never
 //! creates a job, and job numbers remain stable in declaration order.
+use crate::text::Code;
 use std::collections::BTreeMap;
 use crate::text::{bad, label, Fault};
 
@@ -24,26 +25,26 @@ pub fn parse<'a>(input: &'a str) -> Result<Names<'a>, Fault> {
     for (i, line) in input.lines().enumerate() {
         let at = i + 1;
         let mut words = line.split_whitespace();
-        let kind = words.next().ok_or(bad(at, "manifest"))?;
-        let id = words.next().ok_or(bad(at, "manifest"))?;
-        let name = words.next().ok_or(bad(at, "manifest"))?;
+        let kind = words.next().ok_or(bad(at, Code::Manifest))?;
+        let id = words.next().ok_or(bad(at, Code::Manifest))?;
+        let name = words.next().ok_or(bad(at, Code::Manifest))?;
         if !label(id) || !label(name) || words.next().is_some() {
-            return Err(bad(at, "manifest"));
+            return Err(bad(at, Code::Manifest));
         }
         match kind {
             "job" => {
                 if ids.len() >= JOBS || map.contains_key(id) {
-                    return Err(bad(at, "job"));
+                    return Err(bad(at, Code::Job));
                 }
                 ids.push(id);
                 map.insert(id, name);
             }
             "override" => {
                 if !replace(&mut map, id, name) {
-                    return Err(bad(at, "unknown-job"));
+                    return Err(bad(at, Code::UnknownJob));
                 }
             }
-            _ => return Err(bad(at, "manifest")),
+            _ => return Err(bad(at, Code::Manifest)),
         }
     }
     let mut defaults = Vec::new();
@@ -55,6 +56,6 @@ pub fn parse<'a>(input: &'a str) -> Result<Names<'a>, Fault> {
 
 impl<'a> Names<'a> {
     pub fn find(&self, id: &str, at: usize) -> Result<usize, Fault> {
-        self.ids.iter().position(|s| *s == id).ok_or(bad(at, "unknown-job"))
+        self.ids.iter().position(|s| *s == id).ok_or(bad(at, Code::UnknownJob))
     }
 }

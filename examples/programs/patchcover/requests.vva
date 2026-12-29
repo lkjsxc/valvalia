@@ -1,0 +1,88 @@
+//! Bounded line framing for a command stream. Reject just the oversized
+//! request and resume at the following LF. Decode after reassembly, so a
+//! system read may end inside a multibyte filename.
+use crate::text::{bad, Code, Fault};
+
+pub const LIMIT: usize = 4096;
+
+pub trait Handler {
+    type Error;
+    fn handle(&mut self, line: &str) -> Result<String, Self::Error>;
+}
+
+pub struct Reader {
+    bytes: Vec<u8>,
+    too_long: bool,
+}
+
+impl Reader {
+    pub fn new() -> Reader {
+        Reader { bytes: Vec::new(), too_long: false }
+    }
+
+    fn append(&mut self, data: &[u8]) {
+        if self.too_long {
+            return;
+        }
+        if self.bytes.len() + data.len() > LIMIT {
+            self.too_long = true;
+            self.bytes.clear();
+            return;
+        }
+        self.bytes.extend_from_slice(data);
+    }
+
+    fn handle<H: Handler<Error=Fault>>(&self, handler: &mut H) -> Result<String, Fault> {
+        if self.too_long {
+            return Err(bad(0, Code::Length));
+        }
+        let line = std::str::from_utf8(&self.bytes).map_err(|_| bad(0, Code::Encoding))?;
+        handler.handle(line)
+    }
+
+    fn finish<H: Handler<Error=Fault>>(&mut self, handler: &mut H, out: &mut Stdout) {
+        match self.handle(handler) {
+            Ok(text) => out.write(text.as_bytes()),
+            Err(e) => out.write(format!("error {} {}\n", e.line, e.reason.text()).as_bytes()),
+        }
+        out.write(b".\n");
+        self.bytes.clear();
+        self.too_long = false;
+    }
+
+    fn feed<H: Handler<Error=Fault>>(&mut self, handler: &mut H, bytes: &[u8], out: &mut Stdout) {
+        let mut start = 0usize;
+        while start < bytes.len() {
+            let rest = &bytes[start..];
+            if let Some(n) = rest.iter().position(|b| *b == b'\n') {
+                self.append(&rest[..n]);
+                self.finish(handler, out);
+                start += n + 1;
+            } else {
+                self.append(rest);
+                break;
+            }
+        }
+    }
+
+    pub fn run<H: Handler<Error=Fault>>(&mut self, handler: &mut H, input: &mut Stdin,
+                                        out: &mut Stdout) {
+        let mut buffer = [0u8; LIMIT];
+        loop {
+            let n = match input.read(&mut buffer) {
+                Ok(n) => n,
+                Err(_) => {
+                    out.write(b"error 0 read\n.\n");
+                    return;
+                }
+            };
+            if n == 0 {
+                if self.too_long || !self.bytes.is_empty() {
+                    self.finish(handler, out);
+                }
+                return;
+            }
+            self.feed(handler, &buffer[..n], out);
+        }
+    }
+}

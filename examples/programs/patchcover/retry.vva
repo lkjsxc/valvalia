@@ -1,4 +1,5 @@
 //! Accept a complete candidate or leave the book exactly as it was.
+use crate::text::Code;
 use crate::book::Book;
 use crate::coverage::Delta;
 use crate::lcov::Report;
@@ -20,11 +21,11 @@ pub struct Request<'a> {
 
 pub fn request<'a>(line: &'a str, names: &Names, at: usize) -> Result<Request<'a>, Fault> {
     let mut words = line.split_whitespace();
-    let job = names.find(words.next().ok_or(bad(at, "plan"))?, at)?;
-    let version = number(words.next().ok_or(bad(at, "plan"))?, at, COUNT)?;
-    let path = words.next().ok_or(bad(at, "plan"))?;
+    let job = names.find(words.next().ok_or(bad(at, Code::Plan))?, at)?;
+    let version = number(words.next().ok_or(bad(at, Code::Plan))?, at, COUNT)?;
+    let path = words.next().ok_or(bad(at, Code::Plan))?;
     if words.next().is_some() || version == 0 {
-        return Err(bad(at, "plan"));
+        return Err(bad(at, Code::Plan));
     }
     Ok(Request { key: Attempt { job, version }, path })
 }
@@ -41,7 +42,7 @@ impl Book {
             if self.reports[job] == report {
                 return Ok("repeat");
             }
-            return Err(bad(0, "conflict"));
+            return Err(bad(0, Code::Conflict));
         }
         let update = Delta::prepare(&self.index, patch, job, &report)?;
         self.examined += update.examined;
@@ -67,7 +68,7 @@ impl<'a> Owner<'a> {
         out.push_str(&format!("{} {} ", id, key.version));
         match self.book.accept(self.patch, key, report) {
             Ok(action) => out.push_str(&format!("{}\n", action)),
-            Err(e) => out.push_str(&format!("reject {} {}\n", e.line, e.reason)),
+            Err(e) => out.push_str(&format!("reject {} {}\n", e.line, e.reason.text())),
         }
         self.book.show(self.patch, self.names, self.gate, out);
     }
