@@ -1,0 +1,59 @@
+// Canonical RIFF PCM. The mix sheet limit of 4096 frames makes both
+// 32-bit lengths exact, including the RIFF overhead.
+pub const RATE: u32 = 8000;
+const CHANNELS: u16 = 2;
+const BITS: u16 = 16;
+const ALIGN: u16 = CHANNELS * (BITS / 8);
+const HEADER: usize = 44;
+
+pub struct Encoder {
+    bytes: Vec<u8>,
+    expected: usize,
+}
+
+fn append_hex(dst: &mut Vec<u8>, data: &[u8]) {
+    let digits = b"0123456789abcdef";
+    for &byte in data {
+        dst.push(digits[(byte >> 4) as usize]);
+        dst.push(digits[(byte & 15) as usize]);
+    }
+}
+
+pub fn start(frames: usize) -> Encoder {
+    let data = (frames as u32) * (ALIGN as u32);
+    let rate = RATE * (ALIGN as u32);
+    let expected = (HEADER + data as usize) * 2;
+    let mut bytes = Vec::with_capacity(expected + 1);
+
+    append_hex(&mut bytes, b"RIFF");
+    append_hex(&mut bytes, &(36u32 + data).to_le_bytes());
+    append_hex(&mut bytes, b"WAVE");
+    append_hex(&mut bytes, b"fmt ");
+    append_hex(&mut bytes, &16u32.to_le_bytes());
+    append_hex(&mut bytes, &1u16.to_le_bytes());
+    append_hex(&mut bytes, &CHANNELS.to_le_bytes());
+    append_hex(&mut bytes, &RATE.to_le_bytes());
+    append_hex(&mut bytes, &rate.to_le_bytes());
+    append_hex(&mut bytes, &ALIGN.to_le_bytes());
+    append_hex(&mut bytes, &BITS.to_le_bytes());
+    append_hex(&mut bytes, b"data");
+    append_hex(&mut bytes, &data.to_le_bytes());
+
+    Encoder { bytes, expected }
+}
+
+impl Encoder {
+    pub fn frame(&mut self, left: i16, right: i16) {
+        append_hex(&mut self.bytes, &left.to_le_bytes());
+        append_hex(&mut self.bytes, &right.to_le_bytes());
+    }
+
+    // Do not release a partial export even on an internal count error.
+    pub fn close(mut self) -> String {
+        if self.bytes.len() != self.expected {
+            return String::from("error 0 wav-size\n");
+        }
+        self.bytes.push(b'\n');
+        String::from_utf8(self.bytes).unwrap()
+    }
+}

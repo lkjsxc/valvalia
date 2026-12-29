@@ -1,0 +1,102 @@
+use crate::fault::{Fault, fail, number};
+use crate::sheet::{Sheet, Track, MAX_OUTPUT};
+
+pub struct Change {
+    pub at: usize,
+    pub right: bool,
+    pub id: usize,
+}
+
+// Insert by input time. A pair of changes at the same instant commutes.
+pub fn add(sheet: &mut Sheet, row: &[&str], line: usize) -> Result<(), Fault> {
+    if row.len() != 5 { return Err(fail(line, "change")); }
+    let index = sheet.track_id(row[1]).ok_or(fail(line, "track"))?;
+    let at = number(row[2], line, "time", 0, 4095)? as usize;
+    let right = match row[3] {
+        "L" => false,
+        "R" => true,
+        _ => return Err(fail(line, "side")),
+    };
+    let id = sheet.filter_id(row[4]).ok_or(fail(line, "filter"))?;
+    let track = &mut sheet.tracks[index];
+    if at <= track.start || at >= track.start + track.samples.len() {
+        return Err(fail(line, "time"));
+    }
+    if track.changes.len() == 256 { return Err(fail(line, "changes")); }
+    let mut i = 0usize;
+    while i < track.changes.len() {
+        let old = &track.changes[i];
+        if old.at > at { break; }
+        if old.at == at && old.right == right {
+            return Err(fail(line, "conflict"));
+        }
+        i += 1;
+    }
+    track.changes.insert(i, Change { at, right, id });
+    Ok(())
+}
+
+// Each nonempty constant-response span ends with the latest scheduled
+// tap for that span. A later, shorter response may finish before this one.
+pub struct Extent {
+    pub samples: usize,
+    pub changes: usize,
+    pub input: usize,
+    pub output: usize,
+    pub products: usize,
+}
+
+fn include(extent: &mut Extent, from: usize, to: usize, taps: usize) {
+    if from == to { return; }
+    extent.output = extent.output.max(to - 1 + taps);
+    extent.products += (to - from) * taps;
+}
+
+pub fn measure(sheet: &Sheet, track: &Track) -> Extent {
+    let mut result = Extent {
+        samples: track.samples.len(),
+        changes: track.changes.len(),
+        input: 0,
+        output: 0,
+        products: 0,
+    };
+    if track.samples.is_empty() { return result; }
+    result.input = track.start + track.samples.len();
+    for side in 0..2 {
+        let right = side == 1;
+        let mut id = if right { track.right } else { track.left };
+        let mut begin = track.start;
+        for change in &track.changes {
+            if change.right == right {
+                include(&mut result, begin, change.at, sheet.filters[id].taps.len());
+                id = change.id;
+                begin = change.at;
+            }
+        }
+        let end = result.input;
+        include(&mut result, begin, end, sheet.filters[id].taps.len());
+    }
+    result
+}
+
+pub struct Plan {
+    pub tracks: Vec<Extent>,
+    pub input: usize,
+    pub output: usize,
+    pub products: usize,
+}
+
+pub fn plan(sheet: &Sheet) -> Result<Plan, Fault> {
+    let mut plan = Plan { tracks: Vec::new(), input: 0, output: 0, products: 0 };
+    for track in &sheet.tracks {
+        let extent = measure(sheet, track);
+        if extent.output > MAX_OUTPUT {
+            return Err(fail(track.line, "length"));
+        }
+        plan.input = plan.input.max(extent.input);
+        plan.output = plan.output.max(extent.output);
+        plan.products += extent.products;
+        plan.tracks.push(extent);
+    }
+    Ok(plan)
+}

@@ -1,0 +1,11 @@
+parallel frames normal 1,3,16,65
+filter echo 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 256
+filter dry 256
+filter off 0
+filter invert -256
+track clap 0 echo dry 100 0
+change clap 1 L off
+track late 17 dry invert 32767 -32768 0
+change late 18 L invert
+change late 18 R dry
+track noise 17 dry invert 120 0 -9

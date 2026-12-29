@@ -1,0 +1,9 @@
+fn main() -> i16 {
+    let stable = [7i16];
+    let view;
+    {
+        let block = [9i16];
+        view = &stable[..];
+    }
+    view[0]
+}

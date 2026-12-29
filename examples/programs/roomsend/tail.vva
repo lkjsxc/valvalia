@@ -1,0 +1,55 @@
+// At input release the scheduled future fits in 63 frames. The input at
+// release - 1 could reach release + 62, leaving at least one cleared slot.
+// Read the rings in time order while no worker is writing. Keeping the
+// tracks separate makes an echo visible even when another track cancels it.
+use crate::fault::{Fault, fail};
+use crate::history::History;
+use crate::sheet::TAPS;
+use crate::worker::Worker;
+
+fn remaining(
+    state: &History,
+    release: usize,
+    trace: bool,
+    text: &mut String,
+) -> Result<(), Fault> {
+    if state.end >= release + TAPS {
+        return Err(fail(0, "tail-length"));
+    }
+    for offset in 0..TAPS {
+        let at = release + offset;
+        let pair = state.pending(at);
+        if pair[0] == 0 && pair[1] == 0 { continue; }
+        if at >= state.end {
+            return Err(fail(0, "past-end"));
+        }
+        if trace {
+            text.push_str(&format!("delay {} {at} {} {}\n", state.track, pair[0], pair[1]));
+        }
+    }
+    Ok(())
+}
+
+pub fn inspect(
+    release: usize,
+    workers: &[Worker],
+    trace: bool,
+    text: &mut String,
+) -> Result<(), Fault> {
+    let mut tracks = 0usize;
+    for worker in workers {
+        for state in &worker.histories {
+            remaining(state, release, trace, text)?;
+            tracks += 1;
+        }
+    }
+    if trace {
+        // x86-64 History payload. Two indices, two filter IDs, change
+        // cursor, input count, scheduled end and product count accompany
+        // the stereo delay storage. The sheet is already gone.
+        let rings = tracks * TAPS * 2 * 8;
+        let cursors = tracks * 8 * 8;
+        text.push_str(&format!("history rings {rings} metadata {cursors} samples 0 copies 0\n"));
+    }
+    Ok(())
+}

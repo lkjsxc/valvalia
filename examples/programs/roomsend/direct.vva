@@ -1,0 +1,80 @@
+// Full convolution for the reference commands.
+use crate::fault::{Fault, fail};
+use crate::sheet::Sheet;
+use crate::level::{self, Frame};
+
+fn feed<const N: usize>(
+    sums: &mut Vec<[i64; N]>,
+    at: usize,
+    channel: usize,
+    sample: i16,
+    taps: &[i16],
+) {
+    let needed = at + taps.len();
+    if needed > sums.len() {
+        sums.resize(needed, [0i64; N]);
+    }
+    for delay in 0..taps.len() {
+        sums[at + delay][channel] += (sample as i64) * (taps[delay] as i64);
+    }
+}
+
+fn select<'a>(pair: &mut (&'a [i16], &'a [i16]), right: bool, response: &'a [i16]) {
+    *(if right { &mut pair.1 } else { &mut pair.0 }) = response;
+}
+
+pub fn mono(sheet: &Sheet, right: bool) -> Result<String, Fault> {
+    if sheet.tracks.len() != 1 {
+        return Err(fail(1, "one-track"));
+    }
+    let track = &sheet.tracks[0];
+    let mut id = if right { track.right } else { track.left };
+    let mut cursor = 0usize;
+    let mut sums = Vec::new();
+    for i in 0..track.samples.len() {
+        let at = track.start + i;
+        while cursor < track.changes.len() && track.changes[cursor].at == at {
+            let change = &track.changes[cursor];
+            if change.right == right { id = change.id; }
+            cursor += 1;
+        }
+        let taps = &sheet.filters[id].taps;
+        feed::<1>(&mut sums, track.start + i, 0, track.samples[i], taps);
+    }
+    Ok(level::mono_text(&sums))
+}
+
+pub fn stereo(sheet: &Sheet, length: usize) -> Result<String, Fault> {
+    if sheet.tracks.len() != 1 {
+        return Err(fail(1, "one-track"));
+    }
+    Ok(level::stereo_text(&mix(sheet, length)))
+}
+
+pub fn mix(sheet: &Sheet, length: usize) -> Vec<Frame> {
+    let mut sums: Vec<Frame> = Vec::with_capacity(length);
+    sums.resize(length, [0i64; 2]);
+    for track in &sheet.tracks {
+        let left = &sheet.filters[track.left].taps;
+        let right = &sheet.filters[track.right].taps;
+        let mut active = (&left[..], &right[..]);
+        let mut cursor = 0usize;
+        for i in 0..track.samples.len() {
+            let at = track.start + i;
+            while cursor < track.changes.len() && track.changes[cursor].at == at {
+                let change = &track.changes[cursor];
+                let response = &sheet.filters[change.id].taps;
+                select(&mut active, change.right, response);
+                cursor += 1;
+            }
+            let sample = track.samples[i];
+            if active.0.len() == active.1.len() {
+                crate::paired::add(&mut sums[at..], sample, active.0, active.1);
+            } else {
+                feed::<2>(&mut sums, at, 0, sample, active.0);
+                feed::<2>(&mut sums, at, 1, sample, active.1);
+            }
+        }
+    }
+    sums
+}

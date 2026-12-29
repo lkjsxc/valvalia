@@ -1,0 +1,59 @@
+// A worker can see just the samples, switches and responses for this
+// join. Positions in track-local slices remain absolute in the protocol.
+use crate::blocks::Range;
+use crate::schedule::Change;
+use crate::sheet::{Sheet, Track};
+use crate::table::{self, Table};
+
+pub struct Input<'a> {
+    pub start: usize,
+    pub data: &'a [i16],
+    pub changes: &'a [Change],
+    pub first_change: usize,
+}
+
+pub struct Request<'a> {
+    pub inputs: Vec<Input<'a>>,
+    pub filters: Table<'a>,
+}
+
+fn offset(track: &Track, at: usize) -> usize {
+    if at < track.start {
+        0
+    } else {
+        (at - track.start).min(track.samples.len())
+    }
+}
+
+// Both endpoints use the first change at or after the cut. This keeps
+// simultaneous changes together when their time is a block boundary.
+fn boundary(track: &Track, at: usize) -> usize {
+    track.changes.partition_point(|change| change.at < at)
+}
+
+fn portion<'a>(track: &'a Track, block: &Range) -> Input<'a> {
+    let start = offset(track, block.start);
+    let end = offset(track, block.end);
+    let first = boundary(track, block.start);
+    let last = boundary(track, block.end);
+    Input {
+        start: track.start + start,
+        data: &track.samples[start..end],
+        changes: &track.changes[first..last],
+        first_change: first,
+    }
+}
+
+pub fn borrow<'a>(sheet: &'a Sheet, block: &Range, reverse: bool) -> Request<'a> {
+    let used = table::select(&sheet.tracks, block);
+    let filters = table::resolve(&sheet.filters, &used, reverse);
+    let mut inputs = Vec::with_capacity(sheet.tracks.len());
+    for track in &sheet.tracks {
+        inputs.push(portion(track, block));
+    }
+    Request { inputs, filters }
+}
+
+pub fn silence<'a>(filters: Table<'a>) -> Request<'a> {
+    Request { inputs: Vec::new(), filters }
+}
