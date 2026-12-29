@@ -1,0 +1,99 @@
+use crate::wire::{Fault, fault, TOKENS};
+
+pub const NAME: u8 = 0;
+pub const KEYWORD: u8 = 1;
+pub const NUMBER: u8 = 2;
+pub const PUNCT: u8 = 3;
+
+fn label(kind: u8) -> &'static str {
+    if kind == NAME { return "name"; }
+    if kind == KEYWORD { return "keyword"; }
+    if kind == NUMBER { return "number"; }
+    "punct"
+}
+
+pub struct Token<'a> {
+    pub text: &'a str,
+    pub start: usize,
+    pub end: usize,
+    pub kind: u8,
+}
+
+fn initial(c: u8) -> bool {
+    c == b'_' || c.is_ascii_alphabetic()
+}
+
+fn keyword(s: &str) -> bool {
+    s == "let" || s == "if" || s == "return"
+}
+
+fn space(c: u8) -> bool {
+    c == b' ' || c == b'\n' || c == b'\t' || c == b'\r'
+}
+
+// A slash commits to a comment immediately. Skipping whitespace before
+// inspecting the tail would turn two invalid tokens into a valid comment.
+fn comment(input: &[u8]) -> Option<usize> {
+    let mut bytes = input.iter();
+    bytes.next();
+    let rest = bytes.as_slice();
+    if rest.is_empty() || rest[0] != b'/' {
+        return None;
+    }
+    let mut count = 1usize;
+    while count < rest.len() && rest[count] != b'\r' && rest[count] != b'\n' {
+        count += 1;
+    }
+    Some(count + 1)
+}
+
+fn next_token<'a>(source: &'a str, start: usize) -> Option<Token<'a>> {
+    let bytes = source.as_bytes();
+    let first = bytes[start];
+    let mut end = start + 1;
+    let kind = if initial(first) {
+        while end < bytes.len() && (initial(bytes[end]) || bytes[end].is_ascii_digit()) {
+            end += 1;
+        }
+        if keyword(&source[start..end]) { KEYWORD } else { NAME }
+    } else if first.is_ascii_digit() {
+        while end < bytes.len() && bytes[end].is_ascii_digit() {
+            end += 1;
+        }
+        NUMBER
+    } else if b"()+-*=,;{}".contains(&first) {
+        PUNCT
+    } else {
+        return None;
+    };
+    Some(Token { text: &source[start..end], start, end, kind })
+}
+
+pub fn scan<'a>(source: &'a str, side: &'static str) -> Result<Vec<Token<'a>>, Fault> {
+    let bytes = source.as_bytes();
+    let mut pos = 0usize;
+    let mut tokens = Vec::new();
+    while pos < bytes.len() {
+        let c = bytes[pos];
+        if space(c) {
+            pos += 1;
+        } else if c == b'/' {
+            let n = comment(&bytes[pos..]).ok_or(fault("slash", side, pos))?;
+            pos += n;
+        } else {
+            let token = next_token(source, pos).ok_or(fault("character", side, pos))?;
+            if tokens.len() == TOKENS {
+                return Err(fault("tokens", side, pos));
+            }
+            pos = token.end;
+            tokens.push(token);
+        }
+    }
+    Ok(tokens)
+}
+
+pub fn describe(tokens: &[Token<'_>], side: &str, out: &mut String) {
+    for t in tokens {
+        out.push_str(&format!("{} {} {} {} {}\n", side, t.start, t.end, label(t.kind), t.text));
+    }
+}

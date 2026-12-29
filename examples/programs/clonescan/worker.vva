@@ -1,0 +1,100 @@
+use crate::cursor::{self, Cursor, Page};
+use crate::names::{self, Names};
+use crate::repeat::View;
+use crate::search::Hit;
+
+// Jobs are proposals over immutable inputs. The owner keeps the last
+// committed cursor, including when a task runs on a different thread.
+#[derive(Clone, Copy)]
+pub struct Job {
+    pub state: Cursor,
+    pub budget: usize,
+    pub detail: bool,
+}
+
+pub struct Reply {
+    pub page: Page,
+    pub checked: usize,
+    pub bindings: usize,
+    pub valid: bool,
+}
+
+// This checker borrows only the names inside the files. All entries
+// must occur in source order, including unchanged names. The table is
+// released before returning to the caller with the owned page.
+fn uses<'a>(view: &View<'a>, hit: Hit) -> Result<Names<'a>, usize> {
+    names::compare(view.left, view.right, hit.i, hit.j, hit.length)
+}
+
+fn check(view: &View<'_>, hit: Hit) -> Option<usize> {
+    let mut table = uses(view, hit).ok()?;
+    let i = hit.i;
+    let j = hit.j;
+    let n = hit.length;
+    if i > 0 && j > 0 && table.accept(&view.left[i - 1], &view.right[j - 1]) {
+        return None;
+    }
+    if view.more(i, j, n) && table.accept(&view.left[i + n], &view.right[j + n]) {
+        return None;
+    }
+    Some(table.pairs.len())
+}
+
+pub fn execute(view: &View<'_>, job: Job) -> Reply {
+    let page = cursor::process(view, job.state, job.budget, true);
+    let mut checked = 0usize;
+    let mut bindings = 0usize;
+    let mut valid = true;
+    if job.detail {
+        for hit in &page.hits {
+            match check(view, *hit) {
+                Some(n) => {
+                    checked += 1;
+                    bindings += n;
+                }
+                None => valid = false,
+            }
+        }
+    }
+    Reply { page, checked, bindings, valid }
+}
+
+fn pair(view: &View<'_>, first: Job, second: Job) -> Vec<Reply> {
+    let (worker, local) = std::task::spawn(
+        move || execute(view, first),
+        move || execute(view, second),
+    );
+    // Both closures have returned. Consume the linear answer before
+    // inspecting either proposal or deciding how to deliver them.
+    let answer = worker.join();
+    vec![answer, local]
+}
+
+struct Mailbox {
+    job: Job,
+    result: Option<Reply>,
+}
+
+pub fn dispatch(view: &View<'_>, jobs: &[Job], parallel: bool) -> Vec<Reply> {
+    let mut replies = Vec::new();
+    if !parallel || jobs.len() == 1 {
+        for job in jobs {
+            replies.push(execute(view, *job));
+        }
+        return replies;
+    }
+    if jobs.len() == 2 {
+        return pair(view, jobs[0], jobs[1]);
+    }
+    let mut boxes = Vec::new();
+    for job in jobs {
+        boxes.push(Mailbox { job: *job, result: None });
+    }
+    std::slice::par_for_each(&mut boxes, |_, item| {
+        item.result = Some(execute(view, item.job));
+    });
+    for item in boxes {
+        replies.push(item.result.unwrap());
+    }
+    replies
+}

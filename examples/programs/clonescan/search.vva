@@ -1,0 +1,136 @@
+use crate::lex::Token;
+use crate::names;
+use crate::wire::{self, Fault, fault};
+
+#[derive(Clone, Copy)]
+pub struct Hit {
+    pub i: usize,
+    pub j: usize,
+    pub length: usize,
+}
+
+pub struct Counts {
+    pub pairs: usize,
+    pub comparisons: usize,
+    pub work: usize,
+}
+
+pub fn zero() -> Counts {
+    Counts { pairs: 0, comparisons: 0, work: 0 }
+}
+
+pub struct Answer {
+    pub hits: Vec<Hit>,
+    pub counts: Counts,
+}
+
+pub fn starts(n: usize, minimum: usize) -> usize {
+    if n < minimum { 0 } else { n - minimum + 1 }
+}
+
+impl Counts {
+    pub fn step(&mut self, limit: usize) -> Result<(), Fault> {
+        if self.work == limit {
+            return Err(fault("exhausted", "work", limit));
+        }
+        self.work += 1;
+        Ok(())
+    }
+
+    pub fn candidate(&mut self, limit: usize) -> Result<(), Fault> {
+        self.step(limit)?;
+        if self.pairs == wire::PAIRS {
+            return Err(fault("limit", "pairs", self.pairs));
+        }
+        self.pairs += 1;
+        Ok(())
+    }
+
+    pub fn token(&mut self, limit: usize) -> Result<(), Fault> {
+        self.step(limit)?;
+        self.comparisons += 1;
+        Ok(())
+    }
+}
+
+// Extend each alignment independently. Any mismatch ends this prefix:
+// extending it further cannot restore an injective renaming.
+pub fn table<'a>(
+    left: &[Token<'a>],
+    right: &[Token<'a>],
+    i: usize,
+    j: usize,
+    minimum: usize,
+    counts: &mut Counts,
+    limit: usize,
+) -> Result<Option<Hit>, Fault> {
+    counts.candidate(limit)?;
+    let mut names = names::empty();
+    let mut length = 0usize;
+    while i + length < left.len() && j + length < right.len() {
+        counts.token(limit)?;
+        if !names.accept(&left[i + length], &right[j + length]) {
+            break;
+        }
+        length += 1;
+    }
+    if length < minimum {
+        return Ok(None);
+    }
+    // Test the predecessor last. Even a binding first seen in the
+    // final token can prevent extension in either direction.
+    if i != 0 && j != 0 {
+        counts.token(limit)?;
+        if names.accept(&left[i - 1], &right[j - 1]) {
+            return Ok(None);
+        }
+    }
+    Ok(Some(Hit { i, j, length }))
+}
+
+pub fn all<'a>(
+    left: &[Token<'a>],
+    right: &[Token<'a>],
+    minimum: usize,
+    limit: usize,
+) -> Result<Answer, Fault> {
+    let rows = starts(left.len(), minimum);
+    let columns = starts(right.len(), minimum);
+    if rows * columns > wire::PAIRS {
+        return Err(fault("limit", "pairs", wire::PAIRS));
+    }
+    let mut hits = Vec::new();
+    let mut counts = zero();
+    for i in 0..rows {
+        for j in 0..columns {
+            if let Some(h) = table(left, right, i, j, minimum, &mut counts, limit)? {
+                hits.push(h);
+            }
+        }
+    }
+    Ok(Answer { hits, counts })
+}
+
+pub fn positions(hits: &[Hit]) -> Result<String, Fault> {
+    let mut text = String::new();
+    for h in hits {
+        text.push_str(&format!("hit {} {} {}\n", h.i, h.j, h.length));
+        if text.len() > wire::OUTPUT {
+            return Err(fault("output", "report", wire::OUTPUT));
+        }
+    }
+    text.push_str(&format!("complete {}\n", hits.len()));
+    wire::bounded(text)
+}
+
+pub fn allowance(extra: &[u8]) -> Result<usize, Fault> {
+    if extra.is_empty() {
+        return Ok(wire::WORK);
+    }
+    let mut pos = 0usize;
+    let limit = wire::word(extra, &mut pos)?;
+    if limit > wire::WORK || pos != extra.len() {
+        return Err(fault("limit", "budget", 0));
+    }
+    Ok(limit)
+}

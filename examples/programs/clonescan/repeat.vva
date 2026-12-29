@@ -1,0 +1,156 @@
+use std::collections::BTreeMap;
+use crate::index::{self, Index};
+use crate::lex::Token;
+use crate::names;
+use crate::search::{self, Hit, Answer};
+use crate::wire::{self, Fault, fault};
+
+// Distances of zero denote absent neighbours. They cannot alias a
+// real distance since the neighbour is strictly earlier or later.
+pub struct Links {
+    pub back: Vec<usize>,
+    pub forward: Vec<usize>,
+}
+
+pub fn links<'a>(tokens: &[Token<'a>]) -> Links {
+    let mut seen: BTreeMap<&'a str, usize> = BTreeMap::new();
+    let mut back = vec![0usize; tokens.len()];
+    let mut forward = vec![0usize; tokens.len()];
+    for i in 0..tokens.len() {
+        let t = &tokens[i];
+        if t.kind == crate::lex::NAME {
+            if let Some(old) = seen.insert(t.text, i) {
+                back[i] = i - old;
+                forward[old] = i - old;
+            }
+        }
+    }
+    Links { back, forward }
+}
+
+// Only a neighbour inside the current run counts. The match may start
+// between two occurrences of the same name.
+fn clipped(distance: usize, available: usize) -> usize {
+    if distance > available { 0 } else { distance }
+}
+
+pub struct View<'a> {
+    pub left: &'a [Token<'a>],
+    pub right: &'a [Token<'a>],
+    pub index: &'a Index,
+    pub sums: Vec<u8>,
+    pub a: Links,
+    pub b: Links,
+}
+
+impl<'a> View<'a> {
+    pub fn more(&self, i: usize, j: usize, length: usize) -> bool {
+        i + length < self.left.len() && j + length < self.right.len()
+    }
+
+    pub fn equal(&self, i: usize, j: usize, offset: usize) -> bool {
+        let x = i + offset;
+        let y = j + offset;
+        let a = &self.left[x];
+        let b = &self.right[y];
+        if a.kind != b.kind {
+            return false;
+        }
+        if a.kind != crate::lex::NAME {
+            return a.text == b.text;
+        }
+        clipped(self.a.back[x], offset) == clipped(self.b.back[y], offset)
+    }
+
+    // Test the predecessor by reversing the direction. The first use
+    // of that name to the right must be at the same distance in both
+    // files, or outside both spans. No prefix rescan is necessary.
+    pub fn grows_left(&self, i: usize, j: usize, length: usize) -> bool {
+        if i == 0 || j == 0 {
+            return false;
+        }
+        let a = &self.left[i - 1];
+        let b = &self.right[j - 1];
+        if a.kind != b.kind {
+            return false;
+        }
+        if a.kind != crate::lex::NAME {
+            return a.text == b.text;
+        }
+        clipped(self.a.forward[i - 1], length) == clipped(self.b.forward[j - 1], length)
+    }
+}
+
+pub fn scan(view: &View<'_>) -> Result<Answer, Fault> {
+    let mut counts = search::zero();
+    let mut hits = Vec::new();
+    for i in 0..view.sums.len() {
+        counts.step(wire::WORK)?;
+        let mut j = view.index.first(view.sums[i]);
+        while j != view.index.end() {
+            counts.candidate(wire::WORK)?;
+            let mut length = 0usize;
+            while view.more(i, j, length) {
+                counts.token(wire::WORK)?;
+                if !view.equal(i, j, length) {
+                    break;
+                }
+                length += 1;
+            }
+            if length >= view.index.minimum {
+                if i > 0 && j > 0 {
+                    counts.token(wire::WORK)?;
+                }
+                if !view.grows_left(i, j, length) {
+                    hits.push(Hit { i, j, length });
+                }
+            }
+            j = view.index.after(j);
+        }
+    }
+    Ok(Answer { counts, hits })
+}
+
+// Check each prefix, including the ones that would be skipped by the
+// window filter, and compare the boundary decision for every success.
+pub fn audit(view: &View<'_>) -> Result<String, Fault> {
+    let mut total = 0usize;
+    let mut valid = 0usize;
+    let mut stopped = 0usize;
+    if view.left.len() > 40 || view.right.len() > 40 {
+        return Err(fault("limit", "audit", 40));
+    }
+    for i in 0..view.left.len() {
+        for j in 0..view.right.len() {
+            let mut accepted = true;
+            let mut length = 0usize;
+            while length < 3 && view.more(i, j, length) {
+                accepted = accepted && view.equal(i, j, length);
+                length += 1;
+                total += 1;
+                match names::compare(view.left, view.right, i, j, length) {
+                    Ok(mut mapping) => {
+                        if !accepted {
+                            return Err(fault("distance", "audit", total));
+                        }
+                        valid += 1;
+                        let extends = i > 0 && j > 0
+                            && mapping.accept(&view.left[i - 1], &view.right[j - 1]);
+                        if extends != view.grows_left(i, j, length) {
+                            return Err(fault("boundary", "audit", total));
+                        }
+                        if !extends {
+                            stopped += 1;
+                        }
+                    }
+                    Err(_) => {
+                        if accepted {
+                            return Err(fault("mapping", "audit", total));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(format!("spans {} {} {}\n", total, valid, stopped))
+}

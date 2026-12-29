@@ -1,0 +1,187 @@
+use crate::repeat::View;
+use crate::search::Hit;
+
+// Reading a bucket, opening a candidate and deciding maximality are
+// separate steps. In particular, a prefix at the minimum is not a hit.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Phase {
+    Lookup,
+    Open,
+    Compare,
+    Close,
+    Done,
+}
+
+#[derive(Clone, Copy)]
+pub struct Version {
+    pub left: usize,
+    pub right: usize,
+    pub minimum: usize,
+    pub generation: usize,
+}
+
+pub fn initial(minimum: usize) -> Version {
+    Version { left: 1, right: 1, minimum, generation: 1 }
+}
+
+impl Version {
+    pub fn same(&self, other: Version) -> bool {
+        self.left == other.left && self.right == other.right
+            && self.minimum == other.minimum && self.generation == other.generation
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Cursor {
+    pub version: Version,
+    pub slot: usize,
+    pub pass: usize,
+    pub row: usize,
+    pub end: usize,
+    pub stride: usize,
+    pub bucket: usize,
+    pub right: usize,
+    pub length: usize,
+    pub phase: Phase,
+}
+
+pub fn partition(rows: usize, slots: usize, id: usize, interleaved: bool, version: Version) -> Cursor {
+    let start = if interleaved { id } else { id * rows / slots };
+    let end = if interleaved { rows } else { (id + 1) * rows / slots };
+    Cursor {
+        version,
+        slot: id,
+        pass: 0,
+        row: start,
+        end,
+        stride: if interleaved { slots } else { 1 },
+        bucket: 0,
+        right: 0,
+        length: 0,
+        phase: if start < end { Phase::Lookup } else { Phase::Done },
+    }
+}
+
+// Optional coverage records include unsuccessful candidates. A failed
+// token itself is excluded from the length of the compatible prefix.
+pub struct Finished {
+    pub row: usize,
+    pub right: usize,
+    pub prefix: usize,
+}
+
+pub struct Page {
+    pub finished: Vec<Finished>,
+    pub state: Cursor,
+    pub hits: Vec<Hit>,
+    pub work: usize,
+    pub opened: usize,
+    pub closed: usize,
+    pub compared: usize,
+    pub resumed: usize,
+}
+
+impl Cursor {
+    pub fn pending(&self) -> bool {
+        self.phase == Phase::Compare || self.phase == Phase::Close
+    }
+
+    fn next_row(&mut self) {
+        self.row += self.stride;
+        self.bucket = 0;
+        self.right = 0;
+        self.length = 0;
+        self.phase = if self.row < self.end { Phase::Lookup } else { Phase::Done };
+    }
+
+    fn lookup(&mut self, view: &View<'_>) {
+        self.right = view.index.first(view.sums[self.row]);
+        if self.right == view.index.end() {
+            self.next_row();
+        } else {
+            self.phase = Phase::Open;
+        }
+    }
+
+    // Consume the consecutive comparisons in this page together.
+    // The end of a partition limits starts, not the length of a run.
+    fn compare(&mut self, view: &View<'_>, available: usize) -> usize {
+        let limit = (view.left.len() - self.row).min(view.right.len() - self.right);
+        let start = self.length;
+        let end = limit.min(start + available);
+        while self.length < end {
+            if !view.equal(self.row, self.right, self.length) {
+                self.phase = Phase::Close;
+                return self.length - start + 1;
+            }
+            self.length += 1;
+        }
+        if self.length == limit {
+            self.phase = Phase::Close;
+        }
+        self.length - start
+    }
+
+    fn close(&mut self, view: &View<'_>, hits: &mut Vec<Hit>) {
+        if self.length >= view.index.minimum
+            && !view.grows_left(self.row, self.right, self.length) {
+            hits.push(Hit { i: self.row, j: self.right, length: self.length });
+        }
+        self.bucket += 1;
+        self.right = view.index.after(self.right);
+        self.length = 0;
+        if self.right == view.index.end() {
+            self.next_row();
+        } else {
+            self.phase = Phase::Open;
+        }
+    }
+}
+
+// No references escape the call. The clipped previous-occurrence
+// distances encode the entire binding history needed to resume.
+pub fn advance(view: &View<'_>, state: Cursor, budget: usize) -> Page {
+    process(view, state, budget, false)
+}
+
+pub fn process(view: &View<'_>, mut state: Cursor, budget: usize, track: bool) -> Page {
+    let mut finished = Vec::new();
+    let mut hits = Vec::new();
+    let mut work = 0usize;
+    let mut opened = 0usize;
+    let mut closed = 0usize;
+    let mut compared = 0usize;
+    let resumed = if state.pending() && budget > 0 { 1usize } else { 0usize };
+    state.pass += 1;
+    while work < budget && state.phase != Phase::Done {
+        work += 1;
+        match state.phase {
+            Phase::Lookup => state.lookup(view),
+            Phase::Open => {
+                opened += 1;
+                state.phase = Phase::Compare;
+            }
+            Phase::Compare => {
+                let n = state.compare(view, budget - work + 1);
+                compared += n;
+                work += n - 1;
+            }
+            Phase::Close => {
+                if state.length >= view.index.minimum && state.row > 0 && state.right > 0 {
+                    compared += 1;
+                }
+                if track {
+                    finished.push(Finished {
+                        row: state.row,
+                        right: state.right,
+                        prefix: state.length,
+                    });
+                }
+                closed += 1;
+                state.close(view, &mut hits);
+            }
+            Phase::Done => break,
+        }
+    }
+    Page { finished, state, hits, work, opened, closed, compared, resumed }
+}

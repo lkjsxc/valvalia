@@ -1,0 +1,172 @@
+use crate::cursor::{self, Page, Phase, Version};
+use crate::index::{self, Index};
+use crate::lex::{self, Token};
+use crate::parallel;
+use crate::progress;
+use crate::repeat::{self, View};
+use crate::report;
+use crate::schedule::{self, Owner, Plan};
+use crate::search;
+use crate::wire::{self, Fault, Request, fault};
+
+// A retained page is a proposal. A lost acknowledgement can be retried
+// without running the job again. Acceptance is the only cursor write.
+fn deliver(owner: &mut Owner, page: &Page, log: &mut String) -> Result<(), Fault> {
+    let tag = page.state;
+    let status = match owner.receive(page) {
+        Ok(()) => "accepted",
+        Err(e) => {
+            if e.reason != "stale" && e.reason != "pass" {
+                return Err(e);
+            }
+            e.reason
+        }
+    };
+    log.push_str(&format!("{} {} {} {} {} {} {}\n",
+        status, tag.version.left, tag.version.right, tag.version.minimum,
+        tag.version.generation, tag.slot, tag.pass));
+    progress::check(owner)
+}
+
+fn hold(view: &View<'_>, owner: &Owner, budget: usize) -> Result<Page, Fault> {
+    for state in &owner.states {
+        if state.phase != Phase::Done {
+            let room = wire::WORK - owner.work;
+            if room == 0 {
+                return Err(fault("exhausted", "work", wire::WORK));
+            }
+            return Ok(cursor::advance(view, *state, budget.min(room)));
+        }
+    }
+    Err(fault("finished", "session", owner.work))
+}
+
+fn status(owner: &Owner, log: &mut String) {
+    log.push_str(&format!("state {} {} {} {}\n",
+        owner.work, owner.closed, progress::pending(&owner.states), owner.hits.len()));
+}
+
+fn restart(
+    left: &[Token<'_>],
+    right: &[Token<'_>],
+    index: &mut Index,
+    version: Version,
+    plan: Plan,
+    log: &mut String,
+) -> Owner {
+    let reuse = index.revision == version.right && index.minimum == version.minimum;
+    if !reuse {
+        *index = index::build(right, version.minimum, version.right, false);
+    }
+    let event = if reuse { "reuse" } else { "rebuild" };
+    log.push_str(&format!("{} {} {} {} {}\n",
+        event, version.left, version.right, version.minimum, version.generation));
+    schedule::begin(search::starts(left.len(), version.minimum), plan, version)
+}
+
+enum Session {
+    Single(Option<Page>),
+    Group(parallel::Session),
+}
+
+fn run<'a>(
+    left: &[Token<'a>],
+    right: &[Token<'a>],
+    index: &Index,
+    owner: &mut Owner,
+    plan: Plan,
+    session: &mut Session,
+    log: &mut String,
+    command: u8,
+    at: usize,
+) -> Result<(), Fault> {
+    let view = View {
+        left,
+        right,
+        index,
+        sums: index::windows(left, index.minimum, false),
+        a: repeat::links(left),
+        b: repeat::links(right),
+    };
+    let held = match session {
+        Session::Single(page) => page,
+        Session::Group(group) => return group.command(&view, owner, command, at, log),
+    };
+    if command == b'A' {
+        let Some(page) = held.as_ref() else {
+            return Err(fault("empty", "session", at));
+        };
+        return deliver(owner, page, log);
+    }
+    if command == b'H' {
+        let page = hold(&view, owner, plan.budget)?;
+        log.push_str(&format!("held {} {} {}\n", page.state.slot, page.state.pass, page.work));
+        *held = Some(page);
+    } else {
+        schedule::drain(&view, plan, wire::WORK, false, log, owner)?;
+        log.push_str(&report::render(left, right, &owner.hits)?);
+    }
+    Ok(())
+}
+
+pub fn session(r: &Request<'_>) -> Result<String, Fault> {
+    let data = r.extra;
+    let mut pos = if r.mode == 10 { 12usize } else { 16usize };
+    if data.len() < pos {
+        return Err(fault("short", "plan", data.len()));
+    }
+    let plan = schedule::parse(&data[..12])?;
+    let mut version = cursor::initial(r.minimum);
+    let mut left = lex::scan(r.left, "left")?;
+    let mut right = lex::scan(r.right, "right")?;
+    let mut idx = index::build(&right, version.minimum, version.right, false);
+    let mut owner = schedule::begin(search::starts(left.len(), version.minimum), plan, version);
+    let mut session = if r.mode == 10 {
+        Session::Single(None)
+    } else {
+        Session::Group(parallel::session(r.mode, &data[..pos])?)
+    };
+    let mut log = String::new();
+    let mut commands = 0usize;
+    while pos < data.len() {
+        if commands == 64 {
+            return Err(fault("commands", "session", pos));
+        }
+        commands += 1;
+        let op = data[pos];
+        pos += 1;
+        if op == b'L' || op == b'R' || op == b'M' {
+            if op == b'L' {
+                let text = wire::file(data, &mut pos, "left")?;
+                left = lex::scan(text, "left")?;
+                version.left += 1;
+            } else if op == b'R' {
+                let text = wire::file(data, &mut pos, "right")?;
+                right = lex::scan(text, "right")?;
+                version.right += 1;
+            } else {
+                let n = wire::word(data, &mut pos)?;
+                if n == 0 {
+                    return Err(fault("minimum", "session", pos - 4));
+                }
+                version.minimum = n;
+            }
+            // A change from n to m and back to n still retires replies.
+            version.generation += 1;
+            owner = restart(&left, &right, &mut idx, version, plan, &mut log);
+            if let Session::Group(group) = &mut session {
+                group.edit();
+            }
+        } else if op == b'S' {
+            status(&owner, &mut log);
+        } else if op == b'H' || op == b'F' || op == b'A' {
+            run(&left, &right, &idx, &mut owner, plan, &mut session, &mut log, op, pos - 1)?;
+        } else {
+            return Err(fault("command", "session", pos - 1));
+        }
+        if log.len() > wire::OUTPUT {
+            return Err(fault("output", "report", wire::OUTPUT));
+        }
+    }
+    Ok(log)
+}

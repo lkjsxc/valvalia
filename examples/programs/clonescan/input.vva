@@ -1,0 +1,16 @@
+use crate::wire::{self, Fault, fault};
+
+pub fn read(input: &mut Stdin) -> Result<Vec<u8>, Fault> {
+    let mut bytes = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        let n = input.read(&mut buf).map_err(|_| fault("read", "batch", bytes.len()))?;
+        if n == 0 {
+            return Ok(bytes);
+        }
+        if n > wire::BATCH - bytes.len() {
+            return Err(fault("bytes", "batch", wire::BATCH));
+        }
+        bytes.extend_from_slice(&buf[..n]);
+    }
+}
