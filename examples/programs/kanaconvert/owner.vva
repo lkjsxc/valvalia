@@ -6,6 +6,7 @@ use crate::tape::Tape;
 use crate::wire::{self, Fault, fault};
 use crate::delivery::{self, FaultKind};
 use crate::validate;
+use crate::dispatch::{self, Schedule};
 
 // The cursor for each slot only goes forward. Partitioning by ID modulo
 // width means the owner must merge even within a single ending.
@@ -68,6 +69,7 @@ fn describe(batch: &Batch, tail: &[char], out: &mut String) {
 
 pub struct Owner {
     pub slots: Vec<Slot>,
+    pub schedule: Schedule,
     trace: String,
     saved: Option<Batch>,
     pub inject: FaultKind,
@@ -76,6 +78,7 @@ pub struct Owner {
 pub fn new(book: &Catalog, width: usize) -> Owner {
     Owner {
         slots: batch::partition(book, width),
+        schedule: dispatch::serial(),
         trace: String::new(),
         saved: None,
         inject: FaultKind::Clean,
@@ -104,7 +107,7 @@ impl Owner {
     }
 
     fn checked(&mut self, request: &Request<'_>) -> Result<Vec<Reply>, Fault> {
-        let mut replies = batch::serial(&self.slots, request);
+        let mut replies = dispatch::run(self.schedule, &self.slots, request)?;
         if !matches!(&self.inject, FaultKind::Clean) {
             delivery::change(&self.inject, &mut replies, &self.saved)?;
             match validate::all(&self.slots, request, &replies) {
@@ -117,7 +120,7 @@ impl Owner {
             }
             self.inject = FaultKind::Clean;
             // The failed round has no authority to change the inputs to retry.
-            replies = batch::serial(&self.slots, request);
+            replies = dispatch::run(self.schedule, &self.slots, request)?;
         }
         validate::all(&self.slots, request, &replies)?;
         replies.sort_by_key(|reply: &Reply| reply.batch.slot);

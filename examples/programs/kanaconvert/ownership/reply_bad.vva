@@ -1,8 +1,15 @@
-// expect: reject E_BORROW 3
+// expect: reject E_BORROW 7
 struct Reply<'a> { names: Vec<&'a str> }
+fn learn<'a>(words: &'a [String], counts: &mut [usize]) -> Vec<&'a str> {
+    counts[0] += 1;
+    vec![words[0].as_str()]
+}
 fn save<'a>(_: &'a str) -> Reply<'a> {
-    let learned = String::from("word");
-    Reply { names: vec![learned.as_str()] }
+    let words = vec![String::from("word")];
+    let mut counts = vec![0usize];
+    let names = learn(&words, &mut counts);
+    assert!(counts[0] == 1);
+    Reply { names }
 }
 fn main() -> bool {
     let saved = save("catalog");

@@ -50,7 +50,7 @@ impl<'a> Reader<'a> {
         Ok(s.into())
     }
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct Edge {
     id: usize,
     lo: usize,
@@ -213,7 +213,13 @@ fn request(raw: &[u8]) -> Answer<String> {
     if raw.len() > 32768 {
         return Err("line 0".into());
     }
-    let text = std::str::from_utf8(raw).map_err(|_| "utf8 0")?;
+    let text = std::str::from_utf8(raw).map_err(|e| {
+        let field = 1 + raw[..e.valid_up_to()]
+            .iter()
+            .filter(|&&x| x == b'\t')
+            .count();
+        format!("utf8 {field}")
+    })?;
     let mut r = Reader {
         cells: text.split('\t').enumerate(),
         n: 0,
@@ -222,7 +228,7 @@ fn request(raw: &[u8]) -> Answer<String> {
     let book = read_book(&mut r)?;
     let mut out = String::new();
     match mode {
-        "E" | "F" | "B" => script(&book, &mut r, &mut out, mode)?,
+        "E" | "F" | "B" | "T" => script(&book, &mut r, &mut out, mode)?,
         "D" => {
             let [a, b, c, d] = book.trans;
             writeln!(out, "costs {a} {b} {c} {d}").unwrap();
@@ -320,6 +326,7 @@ fn request(raw: &[u8]) -> Answer<String> {
     }
     Ok(out)
 }
+mod scoped;
 mod speed;
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("--speed") {
@@ -357,7 +364,7 @@ fn main() {
 }
 
 fn script(b: &Book, r: &mut Reader<'_>, out: &mut String, mode: &str) -> Answer<()> {
-    let width = if mode == "B" {
+    let width = if mode == "B" || mode == "T" {
         let n = r.int(4)?;
         if n == 0 {
             return Err(format!("range {}", r.n));
@@ -365,6 +372,11 @@ fn script(b: &Book, r: &mut Reader<'_>, out: &mut String, mode: &str) -> Answer<
         n
     } else {
         0
+    };
+    let mut workers = if mode == "T" {
+        Some(scoped::Workers::new(b, width, r.int(1)? == 1))
+    } else {
+        None
     };
     let mut revision = 0;
     let mut version = 0;
@@ -435,7 +447,10 @@ fn script(b: &Book, r: &mut Reader<'_>, out: &mut String, mode: &str) -> Answer<
             "!" => {
                 let rank = r.int(1000000)?;
                 let claimed = r.int(1000000)?;
-                let best = routes(b, &search(b, &reading, &counts));
+                let best = match &workers {
+                    Some(w) => routes(b, &w.rows),
+                    None => routes(b, &search(b, &reading, &counts)),
+                };
                 if claimed != revision {
                     out.push_str("reject stale\n")
                 } else if !(1..=best.len()).contains(&rank) {
@@ -515,7 +530,11 @@ fn script(b: &Book, r: &mut Reader<'_>, out: &mut String, mode: &str) -> Answer<
             if prefix == 0 && len > 0 {
                 held = Some((len, version))
             }
-            report_batches(b, &reading, &counts, width, prefix, revision, version, out);
+            if let Some(w) = &mut workers {
+                w.update(b, &reading, &counts, prefix, revision, version, out);
+            } else {
+                report_batches(b, &reading, &counts, width, prefix, revision, version, out);
+            }
         }
         writeln!(
             out,
@@ -528,7 +547,11 @@ fn script(b: &Book, r: &mut Reader<'_>, out: &mut String, mode: &str) -> Answer<
             write!(out, " {n}").unwrap()
         }
         out.push('\n');
-        for route in routes(b, &search(b, &reading, &counts)) {
+        let answers = match &workers {
+            Some(w) => routes(b, &w.rows),
+            None => routes(b, &search(b, &reading, &counts)),
+        };
+        for route in answers {
             route.show(b, out)
         }
         if out.len() > 1048576 {

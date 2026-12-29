@@ -109,6 +109,9 @@ def partitions():
     yield KAMI, ["+", "かみを", "!", 2, 1, "~", "-", 2, "+", "みを"]
     yield [("a", "A", 0, 0), ("b", "B", 0, 0)], ["+", "ab", "-", 3, "!", 1, 1, "~"]
     yield [], ["+", "😀", "!", 2, 1, "!", 1, 0, "~"]
+    # Even a global pair at the prefix would have pruned 髪.
+    yield [KAMI[0], ("かみ", "神", 0, 0), *KAMI[1:]], [
+        "+", "かみ", "+", "を", "-", 1, "+", "を", "!", 1, 4, "~"]
 
 
 def faults():
@@ -215,8 +218,9 @@ def fixtures(stage):
     yield line("D", [twins[0]] * 97), "error range 6\n"
     yield line("D") + b"\t", "error extra 7\n"
     yield b"D\t0\t0", "error missing 4\n"
-    yield b"D\t\xed\xa0\x80", "error utf8 0\n"
+    yield b"D\t\xed\xa0\x80", "error utf8 2\n"
     yield b"D" * 32769, "error line 0\n"
+    yield line("D", KAMI).replace("髪".encode(), b"\xf0\x9f"), "error utf8 12\n"
 
     if stage >= 2:
         for words, s in [(KAMI, "かみを🍣"), (twins, "がか\u3099"), ([], "🦊?"),
@@ -268,7 +272,7 @@ def fixtures(stage):
                 yield line(mode, book, COSTS, *ops), session(book, ops)
         yield line("E", [], ZERO, "?", "+", "x"*257), "error length 9\n"
         yield line("E", [], ZERO, *(["?"]*129)), "error commands 135\n"
-        yield line("E", [], ZERO, "+") + b"\t\xff", "error utf8 0\n"
+        yield line("E", [], ZERO, "+") + b"\t\xff", "error utf8 8\n"
 
     if stage >= 9:
         for book, ops in partitions():
@@ -338,22 +342,45 @@ def ownership(args):
     print(f"through {args.through} ownership expected 14 completed 14 results 28 missing 0 complete")
 
 
-def check(args):
-    cases = list(fixtures(args.through))
+def worker_cases():
+    # Keeping a single complete sentence per partition excludes the winner.
+    book = [("a", "A", 0, 0), ("b", "B", 0, 0)]
+    assert exhaustive(book, "ab", COSTS)[0][:3] == (0, 2, (0, 1))
+    for word in book:
+        assert exhaustive([word], "ab", COSTS)[0][0] == 9
+    groups = [(w, b, ops) for b, ops in partitions() for w in range(1, 5)]
+    groups.extend((2, b, ops) for b, ops in [*faults(), *edit_cases(8)])
+    for width, book, ops in groups:
+        expected = session(book, ops, width=width)
+        for mode, args in (("B", [width]), ("T", [width, 0]), ("T", [width, 1])):
+            yield line(mode, book, COSTS, *args, *ops), expected
+    yield line("T", [], ZERO, 0, 0, "?"), "error range 7\n"
+    yield line("T", [], ZERO, 2, 2, "?"), "error range 8\n"
+    yield line("T", [], ZERO, 2, 1, "X", "price", "+", "x"), "error fixture 0\n"
+    yield line("T", [], ZERO, 2, 1, "+") + b"\t\xff", "error utf8 10\n"
+
+
+def check(args, grant=None):
+    cases = list(worker_cases() if grant else fixtures(args.through))
     assert cases
-    total = len(cases) + (32 * 30 if args.through >= 6 else 0)
+    total = len(cases) + (32 * 30 if args.through >= 6 and not grant else 0)
+    folder = WORK if not grant else WORK / f"threads-{grant}"
+    folder.mkdir(exist_ok=True)
+    extra = ["--grant", f"threads={grant}"] if grant else []
+    if grant:
+        print(f"threads={grant} slots=1..4 serial, scoped and reversed", flush=True)
     data = b"".join(x + b"\n" for x, _ in cases)
     expected = b"".join(y.encode() + b".\n" for _, y in cases)
-    (WORK / "cases.tsv").write_bytes(data)
-    (WORK / "expected.txt").write_bytes(expected)
+    (folder / "cases.tsv").write_bytes(data)
+    (folder / "expected.txt").write_bytes(expected)
     rust = WORK / "model"
     run(["rustc", "--edition=2021", "-O", HERE / "model.rs", "-o", rust])
     commands = [("rust", [rust]), (args.engine, command("run", HERE / "main.vva",
-                "--engine", args.engine, "--grant", "input", "--grant", "out"))]
+                "--engine", args.engine, "--grant", "input", "--grant", "out", *extra))]
     for who, cmd in commands:
         start = time.monotonic()
         actual = run(cmd, data)
-        (WORK / f"{who}.txt").write_bytes(actual)
+        (folder / f"{who}.txt").write_bytes(actual)
         if actual != expected:
             got = actual.split(b"\n.\n")
             for i, (x, y) in enumerate(cases):
@@ -369,9 +396,12 @@ def check(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--suite", choices=("all", "product", "ownership"), default="all")
-    parser.add_argument("--through", type=int, choices=range(1, 13), required=True)
+    parser.add_argument("--suite", choices=("all", "product", "ownership", "workers"), default="all")
+    parser.add_argument("--through", type=int, choices=range(1, 14), required=True)
+    parser.add_argument("--threads", type=int, choices=(1, 2, 4))
     options = parser.parse_args()
+    if options.threads and options.suite != "workers":
+        parser.error("select --suite workers for an individual grant")
     try:
         if options.suite in ("all", "product"):
             check(options)
@@ -379,6 +409,11 @@ if __name__ == "__main__":
             ownership(options)
         elif options.suite == "ownership":
             parser.error("ownership starts at 12")
+        if options.through >= 13 and options.suite in ("all", "workers"):
+            for grant in ([options.threads] if options.threads else (1, 2, 4)):
+                check(options, grant)
+        elif options.suite == "workers":
+            parser.error("workers starts at 13")
     except Exception:
         print(f"through {options.through} failed, incomplete comparison", flush=True)
         raise

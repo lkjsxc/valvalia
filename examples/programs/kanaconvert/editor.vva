@@ -228,10 +228,12 @@ pub fn verify(book: &Catalog, fields: &mut Fields<'_>, out: &mut String) -> Resu
     Ok(())
 }
 
-pub fn script(book: &Catalog, fields: &mut Fields<'_>, fresh: bool, width: usize, out: &mut String)
+pub fn script(book: &Catalog, fields: &mut Fields<'_>, fresh: bool, width: usize,
+              schedule: crate::dispatch::Schedule, out: &mut String)
     -> Result<(), Fault>
 {
     let mut edit = new(book, width);
+    edit.workers.schedule = schedule;
     let mut commands = 0usize;
     while !fields.empty() {
         commands += 1;
