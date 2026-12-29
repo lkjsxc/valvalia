@@ -7,7 +7,7 @@ Run from the repository root with the prebuilt compiler and its adjacent library
 V=$VALVALIA_COMPILER
 printf 'Subject: Example\r\n\r\nOne' | "$V" run examples/programs/mailparts/main.vva --no-store --library-dir "${V%/*}/library" --engine native --grant args --grant input --grant out -- headers
 for e in interpreter native; do
-    python3 -B examples/programs/mailparts/check.py "$e" --through 6
+    python3 -B examples/programs/mailparts/check.py "$e" --through 7
 done
 ```
 
@@ -65,3 +65,9 @@ Missing hex digits at EOF point to =, invalid digits to the offending byte.
 Tokens borrow the failing byte until the owner converts the error to offsets.
 The consumer uses the concrete Printable decoder because a bounded generic
 consumer with the same fallible loop is refused by the pinned compiler.
+
+Except for the root-header diagnostic, parse the whole structure first,
+then validate every leaf. The first bad leaf in file order wins. Report
+its first detected error, including the encoded byte which would take the
+output over 8,192 bytes. Only resolve a path and render the result after
+validation. Failure emits one error line and no listing or attachment bytes.

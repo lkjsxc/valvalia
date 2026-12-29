@@ -230,8 +230,9 @@ fn run(raw: &[u8], cmd: &str) -> Answer<String> {
     let mut text=String::new();
     let mut found=false;
     let group=parts.iter().any(|(p,_,_)|p.starts_with(&format!("{cmd}.")));
-    for (path,h,end) in parts {
-        let bytes=decode(raw,&h,end)?;
+    let validated:Vec<_>=parts.iter().map(|(_,h,end)|decode(raw,h,*end)).collect();
+    let bodies:Vec<_>=validated.into_iter().collect::<Answer<_>>()?;
+    for ((path,h,end),bytes) in parts.into_iter().zip(bodies) {
         if cmd=="list" {text+=&row(&path,&h,end,bytes.len())}
         else if cmd==path {
             if h.name.is_empty(){return fail("attachment",0)}

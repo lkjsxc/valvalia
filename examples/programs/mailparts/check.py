@@ -59,6 +59,8 @@ def cases(stage):
         yield from stage5()
     if stage >= 6:
         yield from stage6()
+    if stage >= 7:
+        yield from stage7()
 
 
 def cases_end():
@@ -222,6 +224,28 @@ def stage6():
                           (b"=0g","hex",2), (b"=\r","crlf",1), (b"a\t","printable",1),
                           (b"=\rX","crlf",1), (b"=0\r\n","hex",2)]:
         yield from splits(h, data, f"error {code} {len(h)+p}\n")
+
+
+def damaged():
+    good = mixed()+b"--b"+NL+named("x")+NL+b"OK"+NL
+    tail = b"--b"+NL+encoded(b"quoted-printable")
+    return good, tail, NL+b"--b--"
+
+
+def stage7():
+    first, tail, close = damaged()
+    bad = first + tail + b"xyz="
+    for cmd in ("list", "1", "1.1", "1.8"):
+        yield cmd, bad+close, f"error escape {len(bad)-1}\n"
+    yield "list", bad, f"error close {len(bad)}\n"
+    second = first + tail + b"=Q=Z"+NL
+    yield "1.1", second+tail+b"=X"+close, f"error hex {len(first+tail)+1}\n"
+    h = named("full")+NL
+    data = (b"a"*510+NL)*16
+    assert len(data) == 8192
+    yield "list", h+data, row("1","full",len(h),len(h+data),8192)
+    yield "1", h+data+b"x", f"error decoded-size {len(h+data)}\n"
+    yield "list", h+b"X"*999, f"error line {len(h)+998}\n"
 
 
 def frame(cmd, mail):

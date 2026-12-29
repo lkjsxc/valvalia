@@ -4,6 +4,7 @@ mod tree;
 mod visit;
 mod wire;
 mod render;
+mod output;
 mod base64;
 mod decode;
 mod quoted;
@@ -24,36 +25,8 @@ fn process(mail: &[u8], command: &str) -> Result<String, Fault> {
     let nodes = tree::parse(mail, head)?;
     let mut listing = visit::Listing { leaves: Vec::new() };
     visit::walk(&nodes, 0, &mut listing);
-    let mut text = String::new();
-    let mut decoded = Vec::new();
-    for &id in &listing.leaves {
-        let leaf = &nodes[id];
-        let bytes = decode::leaf(mail, leaf, cuts)?;
-        if command == "list" {
-            text.push_str(&render::row(&leaf.path, &leaf.head, leaf.end, bytes.len()));
-        }
-        decoded.push(bytes);
-    }
-    if command == "list" {
-        return Ok(text);
-    }
-    let mut find = visit::Find { path: command.to_owned(), hit: None };
-    visit::walk(&nodes, 0, &mut find);
-    let Some(id) = find.hit else {
-        return Err(problem::at("missing", 0));
-    };
-    if !nodes[id].head.boundary.is_empty() {
-        return Err(problem::at("group", 0));
-    }
-    if nodes[id].head.name.is_empty() {
-        return Err(problem::at("attachment", 0));
-    }
-    for i in 0..listing.leaves.len() {
-        if listing.leaves[i] == id {
-            return Ok(render::hex(&decoded[i]));
-        }
-    }
-    Err(problem::at("missing", 0))
+    let all = decode::validate(mail, &nodes, &listing.leaves, cuts)?;
+    output::publish(&nodes, &listing.leaves, all, command)
 }
 
 fn reply(mail: &[u8], command: &str) -> String {

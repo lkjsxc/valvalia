@@ -164,3 +164,23 @@ pub fn leaf(mail: &[u8], node: &Node, cuts: &str) -> Result<Vec<u8>, Fault> {
     decoder.finish()?;
     Ok(out)
 }
+
+pub fn validate(mail: &[u8], nodes: &[Node], ids: &[usize], cuts: &str)
+    -> Result<crate::output::Checked, Fault> {
+    let mut bodies = Vec::new();
+    let mut first = None;
+    for &id in ids {
+        match leaf(mail, &nodes[id], cuts) {
+            Ok(bytes) => bodies.push(bytes),
+            Err(fault) => {
+                if first.is_none() {
+                    first = Some(fault);
+                }
+            }
+        }
+    }
+    if let Some(error) = first {
+        return Err(error);
+    }
+    Ok(crate::output::Checked { bodies })
+}
