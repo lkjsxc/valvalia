@@ -1,0 +1,28 @@
+# Basin Fill
+
+Batch inspection for invented integer grids. From the repository root use a
+valvalia executable with an adjacent library directory and Rust on PATH.
+
+```sh
+export VALVALIA_COMPILER="$PWD/target/valvalia"
+P=examples/programs/basinfill
+"$VALVALIA_COMPILER" run "$P/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$P/fixtures/map.txt"
+python3 -B "$P/check.py" interpreter --through 1
+python3 -B "$P/check.py" native --through 1
+rustc --edition=2021 -O "$P/witness.rs" -o target/basin-rust
+target/basin-rust < "$P/fixtures/map.txt"
+```
+
+Use LF text, one period line between requests. The last terminator is optional.
+Start with `map WIDTH HEIGHT AREA`, then HEIGHT rows of WIDTH decimal bytes.
+Area is 1 or 4 square units. Up to 64 `ask NAME ROW COLUMN` commands follow.
+Names use 1–24 ASCII letters, digits or underscores. Coordinates and linear
+indices are zero-based. Map prints rows and named indices with ground height.
+Every response ends with a period line. Errors give one-based line and field
+numbers with zero marking a whole line or batch. A malformed frame has no
+partial results. Rust consumes valid frames only.
+
+Limits are 4096 cells, positive dimensions, 64 KiB per request, 2048 requests
+and 1 MiB total input, 2 MiB result per frame and 16 MiB total result plus a
+terminal batch error. A batch error ends processing. The largest possible
+fill is 4096 × 255 × 4 = 4,177,920 cubic units.

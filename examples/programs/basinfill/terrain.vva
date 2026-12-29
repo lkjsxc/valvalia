@@ -1,0 +1,62 @@
+// Geometry is immutable for the lifetime of a history. Linear cell numbers
+// always refer to the original grid, including inside a strip.
+pub struct Grid {
+    pub width: usize,
+    pub height: usize,
+    pub area: usize,
+    pub ground: Vec<u8>,
+}
+
+impl Grid {
+    pub fn index(&self, row: usize, col: usize) -> usize {
+        row * self.width + col
+    }
+
+    pub fn row(&self, cell: usize) -> usize {
+        cell / self.width
+    }
+
+    pub fn column(&self, cell: usize) -> usize {
+        cell % self.width
+    }
+
+    pub fn line(&self, row: usize) -> &[u8] {
+        let start = self.index(row, 0);
+        &self.ground[start..start + self.width]
+    }
+}
+
+pub struct Command {
+    pub name: String,
+    pub cell: usize,
+    pub line: usize,
+}
+
+pub struct Plan {
+    pub grid: Grid,
+    pub mode: String,
+    pub commands: Vec<Command>,
+}
+
+pub struct Fault {
+    pub line: usize,
+    pub field: usize,
+    pub kind: &'static str,
+}
+
+pub fn fault(line: usize, field: usize, kind: &'static str) -> Fault {
+    Fault { line, field, kind }
+}
+
+pub fn describe(plan: &Plan, out: &mut String) {
+    let g = &plan.grid;
+    out.push_str(&format!("map {} {} {}\n", g.width, g.height, g.area));
+    for row in 0..g.height {
+        out.push_str(&format!("row {} {:?}\n", row, g.line(row)));
+    }
+    for q in &plan.commands {
+        let i = q.cell;
+        out.push_str(&format!("at {} {} {} {} {}\n",
+            q.name, g.row(i), g.column(i), i, g.ground[i]));
+    }
+}

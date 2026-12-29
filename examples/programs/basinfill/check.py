@@ -1,0 +1,77 @@
+"""Independent answers and bounded, sequential runs from the repository root."""
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+V = Path(os.environ["VALVALIA_COMPILER"]).resolve()
+FLAGS = ["--no-store", "--library-dir", V.parent / "library"]
+GRANTS = ["--grant", "input", "--grant", "out"]
+FIX = HERE / "fixtures"
+LATEST = 1
+
+
+def call(argv, data=b"", limit=120):
+    result = subprocess.run(argv, input=data, capture_output=True, timeout=limit)
+    if result.returncode:
+        raise RuntimeError(f"{argv} exited {result.returncode}\n{result.stderr.decode()[:3000]}")
+    return result.stdout
+
+
+def same(label, actual, expected):
+    if actual != expected:
+        i = next((i for i, (a, b) in enumerate(zip(actual, expected)) if a != b),
+                 min(len(actual), len(expected)))
+        raise AssertionError(f"{label} byte {i} got {actual[i:i+180]!r} expected {expected[i:i+180]!r}")
+
+
+def request(mode, grid, area=1, commands=()):
+    return "\n".join([f"{mode} {len(grid[0])} {len(grid)} {area}",
+                      *(" ".join(map(str, row)) for row in grid), *commands])
+
+
+def examples(stage):
+    yield (FIX / "map.txt").read_text().strip(), (
+        "map 3 2 4\nrow 0 [1, 2, 3]\nrow 1 [255, 0, 7]\n"
+        "at west 1 0 3 255\nat last 1 2 5 7\n"), True
+    for bad, reason in [
+        ("map 0 1 1", "1 2 width"), ("map 3 -1 1", "1 3 height"),
+        ("map 3 0 1", "1 3 height"), ("map 4096 2 1", "1 3 cells"),
+        ("map 1 1 2", "1 4 area"), ("map 2 2 1\n1 2\n3", "3 2 row"),
+        ("map 1 1 1\n3 2", "2 2 row"), ("map 1 1 1\n256", "2 1 ground"),
+        ("map 1 1 1\n3\nask abc 1 0", "3 3 row-index"),
+        ("map 1 1 1\n3\nask abc 0 1", "3 4 column"),
+        ("map 1 1 1\n3\nask ? 0 0", "3 2 name"),
+        ("map 1 1 1\n3" + "\nask Q 0 0" * 65, "67 1 commands"),
+    ]:
+        yield bad, f"error {reason}\n", False
+
+
+def batch(cases):
+    return ("".join(s + "\n.\n" for s, _, _ in cases).encode(),
+            "".join(t + ".\n" for _, t, _ in cases).encode())
+
+
+def check(engine, stage, tmp):
+    cases = list(examples(stage))
+    data, expected = batch(cases)
+    cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
+    same(engine, call(cmd, data), expected)
+    rust = tmp / "witness"
+    call(["rustc", "--edition=2021", "-O", HERE / "witness.rs", "-o", rust])
+    valid = [case for case in cases if case[2]]
+    data, expected = batch(valid)
+    same("rust", call([rust], data), expected)
+    print(f"{engine} through {stage} complete {len(cases)}/{len(cases)} histories, Rust {len(valid)}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("engine", choices=["interpreter", "native"])
+    parser.add_argument("--through", type=int, choices=range(1, LATEST + 1), default=LATEST)
+    args = parser.parse_args()
+    Path("target").mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir="target") as directory:
+        check(args.engine, args.through, Path(directory))

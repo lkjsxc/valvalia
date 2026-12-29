@@ -1,0 +1,7 @@
+#[requires(n <= row.len())]
+#[ensures(result.len() == n)]
+fn first<'a>(row: &'a [u8], n: usize) -> &'a [u8] { &row[..n] }
+fn main() -> usize {
+    let row = [4u8, 2];
+    first(&row, 1).len()
+}
