@@ -1,0 +1,7 @@
+struct Page { hits: Vec<usize> }
+fn main() -> usize {
+    let page = Page { hits: vec![7usize] };
+    let first = page;
+    let second = page;
+    first.hits[0] + second.hits[0]
+}

@@ -1,0 +1,9 @@
+fn search(cancelled: bool) -> usize {
+    let (worker, local) = std::task::spawn(|| vec![7usize], || 1usize);
+    if cancelled {
+        let _discard = worker.join();
+        return local;
+    }
+    worker.join()[0] + local
+}
+fn main() -> usize { search(true) + search(false) }

@@ -1,0 +1,6 @@
+fn main() -> usize {
+    let mut line = String::from("go");
+    let left = line[..1].to_string();
+    line.push('!');
+    left.len() + line.len()
+}

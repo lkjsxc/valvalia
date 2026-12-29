@@ -285,7 +285,7 @@ def compare(label, actual, expected):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("native", "interpreter"))
-    parser.add_argument("--through", type=int, choices=range(1, 12), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 13), required=True)
     args = parser.parse_args()
     TMP.mkdir(parents=True, exist_ok=True)
     tests = list(cases(args.through))
@@ -303,6 +303,9 @@ def main():
     if args.through >= 11:
         import speed
         speed.measure(sys.modules[__name__], args.engine, rust)
+    if args.through >= 12:
+        import controls
+        controls.verify(sys.modules[__name__], args.engine)
     print(f"complete through {args.through} {args.engine} {len(tests)}/{len(tests)} records, Rust {len(shared)} shared")
 
 
