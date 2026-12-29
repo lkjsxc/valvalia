@@ -1,0 +1,30 @@
+# Map Back
+
+Run from the repository root with VALVALIA_COMPILER set to the valvalia binary,
+its library beside it and rustc on PATH.
+
+```sh
+"$VALVALIA_COMPILER" run examples/programs/mapback/main.vva --no-store \
+  --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native \
+  --grant input --grant out < examples/programs/mapback/sample.in
+python3 -B examples/programs/mapback/check.py interpreter --through 1
+python3 -B examples/programs/mapback/check.py native --through 1
+```
+
+Send one command per LF-delimited record. Each reply ends with a line containing
+a single dot. A number is up to seven decimal digits followed by a comma.
+A string is its decimal byte length, a colon and exactly that many UTF-8 bytes
+without LF. A list starts with an element count. No whitespace is implicit.
+Errors identify zero-based byte offsets in a record.
+
+* `I` takes a build ID, bundle and frame list and describes them. A bundle is
+  its path, ordered source and name string lists, generated line length list
+  and mappings string. Each frame contains bundle path, line and column.
+  Positions start at zero, with columns supplied in UTF-16 units. Strings
+  are opaque. No files are opened and no positions converted.
+
+The owner reads up to 2 MiB, then writes at most 8 MiB of complete replies
+plus a terminal limit error. IDs and paths have 1–128 bytes. Tables have
+up to 256 entries of 0–256 bytes. Each bundle has 1–4096 lines and up to
+65536 mapping bytes. Positions and lengths are at most 1000000.
+A trace has up to 1024 frames. The Rust witness shares the input reader.

@@ -1,0 +1,63 @@
+mod error;
+mod input;
+
+use error::{fail, Fault};
+use input::Reader;
+
+fn request(data: &[u8]) -> Result<String, Fault> {
+    if data.is_empty() {
+        return Err(fail("command", 0));
+    }
+    let mut reader = Reader { data, at: 1 };
+    match data[0] {
+        b'I' => input::describe(&mut reader),
+        _ => Err(fail("command", 0)),
+    }
+}
+
+fn read(input: &mut Stdin) -> Result<Vec<u8>, Fault> {
+    let mut data = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        let Ok(n) = input.read(&mut buf) else {
+            return Err(fail("read", data.len()));
+        };
+        if n == 0 {
+            return Ok(data);
+        }
+        if data.len() + n > 2097152 {
+            return Err(fail("input", 2097152));
+        }
+        data.extend_from_slice(&buf[..n]);
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let data = match read(&mut input) {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            out.write(format!("error {} {}\n", e.kind, e.at).as_bytes());
+            return;
+        }
+    };
+    let mut start = 0usize;
+    let mut written = 0usize;
+    while start < data.len() {
+        let mut end = start;
+        while end < data.len() && data[end] != b'\n' {
+            end += 1;
+        }
+        let reply = match request(&data[start..end]) {
+            Ok(text) => text,
+            Err(e) => format!("error {} {}\n", e.kind, e.at),
+        };
+        written += reply.len() + 2;
+        if written > 8388608 {
+            out.write(b"error output 8388608\n");
+            return;
+        }
+        out.write(reply.as_bytes());
+        out.write(b".\n");
+        start = end + 1;
+    }
+}

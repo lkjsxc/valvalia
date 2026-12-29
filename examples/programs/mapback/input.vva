@@ -1,0 +1,131 @@
+use crate::error::{Fault, fail};
+
+pub const POSITION: usize = 1000000;
+pub const MAP_BYTES: usize = 65536;
+
+pub struct Bundle {
+    pub path: String,
+    pub sources: Vec<String>,
+    pub names: Vec<String>,
+    pub lengths: Vec<usize>,
+    pub mappings: String,
+}
+
+pub struct Frame {
+    pub path: String,
+    pub line: usize,
+    pub column: usize,
+}
+
+pub struct Reader<'a> {
+    pub data: &'a [u8],
+    pub at: usize,
+}
+
+impl Reader<'_> {
+    pub fn end(&self) -> Result<(), Fault> {
+        if self.at < self.data.len() {
+            return Err(fail("trailing", self.at));
+        }
+        Ok(())
+    }
+
+    fn decimal(&mut self, stop: u8, bound: usize) -> Result<usize, Fault> {
+        let start = self.at;
+        let mut n = 0usize;
+        while self.at < self.data.len() {
+            let c = self.data[self.at];
+            if c == stop && self.at > start {
+                self.at += 1;
+                return Ok(n);
+            }
+            if c < b'0' || c > b'9' {
+                return Err(fail("decimal", self.at));
+            }
+            n = n * 10 + (c - b'0') as usize;
+            if self.at - start >= 7 || n > bound {
+                return Err(fail("limit", self.at));
+            }
+            self.at += 1;
+        }
+        Err(fail("short", self.at))
+    }
+
+    pub fn number(&mut self, bound: usize) -> Result<usize, Fault> {
+        self.decimal(b',', bound)
+    }
+
+    pub fn text(&mut self, bound: usize) -> Result<String, Fault> {
+        let n = self.decimal(b':', bound)?;
+        let start = self.at;
+        if n > self.data.len() - start {
+            return Err(fail("short", start));
+        }
+        self.at += n;
+        let part = &self.data[start..self.at];
+        if let Ok(s) = std::str::from_utf8(part) {
+            return Ok(s.to_string());
+        }
+        Err(fail("utf8", start))
+    }
+
+    pub fn id(&mut self) -> Result<String, Fault> {
+        let at = self.at;
+        let s = self.text(128)?;
+        if s.is_empty() {
+            return Err(fail("empty", at));
+        }
+        Ok(s)
+    }
+
+    fn table(&mut self) -> Result<Vec<String>, Fault> {
+        let count = self.number(256)?;
+        let mut items = Vec::new();
+        for _ in 0..count {
+            items.push(self.text(256)?);
+        }
+        Ok(items)
+    }
+
+    pub fn bundle(&mut self) -> Result<Bundle, Fault> {
+        let path = self.id()?;
+        let sources = self.table()?;
+        let names = self.table()?;
+        let start = self.at;
+        let count = self.number(4096)?;
+        if count == 0 {
+            return Err(fail("no-lines", start));
+        }
+        let mut lengths = Vec::new();
+        for _ in 0..count {
+            lengths.push(self.number(POSITION)?);
+        }
+        let mappings = self.text(MAP_BYTES)?;
+        Ok(Bundle { path, sources, names, lengths, mappings })
+    }
+
+    pub fn frames(&mut self) -> Result<Vec<Frame>, Fault> {
+        let count = self.number(1024)?;
+        let mut frames = Vec::new();
+        for _ in 0..count {
+            let path = self.id()?;
+            let line = self.number(POSITION)?;
+            let column = self.number(POSITION)?;
+            frames.push(Frame { path, line, column });
+        }
+        Ok(frames)
+    }
+}
+
+pub fn describe(reader: &mut Reader<'_>) -> Result<String, Fault> {
+    let id = reader.id()?;
+    let b = reader.bundle()?;
+    let frames = reader.frames()?;
+    reader.end()?;
+    let mut out = format!("build {} {} {} {} {} {} {}\n", id, b.path,
+        b.sources.len(), b.names.len(), b.lengths.len(), b.mappings.len(), frames.len());
+    for f in frames {
+        out.push_str(&format!("frame {} {} {}\n", f.path, f.line, f.column));
+    }
+    Ok(out)
+}
