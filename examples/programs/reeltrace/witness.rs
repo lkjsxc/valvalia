@@ -286,6 +286,21 @@ impl Shop {
                 for (k,n) in totals { words.push(format!("{k}={n}")); }
                 return Ok(words.join(" "));
             }
+            ["?audit"] => {
+                let mut count = 0;
+                let mut total = 0;
+                for (key,n) in &self.masters {
+                    let mut end = 0;
+                    for part in self.find(key,0,*n) {
+                        assert_eq!(part.low,end);
+                        end = part.high;
+                        count += 1;
+                    }
+                    assert_eq!(end,*n);
+                    total += n;
+                }
+                return Ok(format!("audit {count} {total}"));
+            }
             ["?ends", key] => {
                 let length = self.live(name(key)?)?;
                 let (a, x, _) = self.origin(key, 0);

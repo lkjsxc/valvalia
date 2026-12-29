@@ -1,0 +1,94 @@
+//! Two orders over the same material. Slots persist when rolls are consumed.
+//! Only the index entries of the changed runs need new coordinates.
+use crate::run::Run;
+use crate::trace::{Hit, Request};
+use crate::stock::Inventory;
+
+#[derive(Clone)]
+pub struct Sources {
+    rows: Vec<Hit>,
+}
+
+pub struct Selection {
+    pub hits: Vec<Hit>,
+    pub visited: usize,
+}
+
+impl Sources {
+    pub fn new() -> Self {
+        Self { rows: Vec::new() }
+    }
+
+    pub fn len(&self) -> usize { self.rows.len() }
+
+    // First interval ending strictly after x, restricted to the given master
+    // or a later one. This also finds the insertion point for a vacant span.
+    pub fn seek(&self, master: usize, x: usize) -> usize {
+        let mut lo = 0usize;
+        let mut hi = self.rows.len();
+        while lo < hi {
+            let middle = lo + (hi - lo) / 2;
+            let r = self.rows[middle].source;
+            if r.master < master || (r.master == master && r.high <= x) {
+                lo = middle + 1;
+            } else {
+                hi = middle;
+            }
+        }
+        lo
+    }
+
+    pub fn insert(&mut self, slot: usize, start: usize, r: Run) {
+        let index = self.seek(r.master, r.low);
+        self.rows.insert(index, Hit::whole(slot, start, r));
+    }
+
+    pub fn erase(&mut self, r: Run) {
+        let index = self.seek(r.master, r.low);
+        self.rows.remove(index);
+    }
+
+    pub fn at(&self, i: usize) -> Hit { self.rows[i] }
+
+    pub fn find(&self, request: Request) -> Selection {
+        let mut hits = Vec::new();
+        let mut i = self.seek(request.key, request.window.start);
+        while i < self.rows.len() {
+            let hit = self.rows[i];
+            if hit.source.master != request.key || hit.source.low >= request.window.end {
+                break;
+            }
+            if let Some(clipped) = hit.clip_source(request.window) {
+                hits.push(clipped);
+            }
+            i += 1;
+        }
+        Selection { visited: hits.len(), hits }
+    }
+}
+
+// Last entry starting at or before the requested destination position.
+// Nonempty valid requests have at least one such entry (start zero).
+pub fn seek_offset(starts: &[usize], x: usize) -> usize {
+    let mut lo = 0usize;
+    let mut hi = starts.len();
+    while lo + 1 < hi {
+        let mid = lo + (hi - lo) / 2;
+        if starts[mid] <= x { lo = mid; } else { hi = mid; }
+    }
+    lo
+}
+
+pub fn back(stock: &Inventory, query: Request) -> Selection {
+    let bin = &stock.bins[query.key];
+    let mut i = seek_offset(&bin.offsets, query.window.start);
+    let mut hits = Vec::new();
+    while i < bin.runs.len() && bin.offsets[i] < query.window.end {
+        let whole = Hit::whole(query.key, bin.offsets[i], bin.runs[i]);
+        if let Some(clipped) = whole.clip_destination(query.window) {
+            hits.push(clipped);
+        }
+        i += 1;
+    }
+    Selection { visited: hits.len(), hits }
+}

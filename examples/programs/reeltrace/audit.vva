@@ -1,0 +1,82 @@
+//! Deliberately scan all the material here. Normal updates do no global scan.
+use crate::stock::Inventory;
+use crate::trace::{Hit, Request, Window};
+
+pub fn same(a: Hit, b: Hit) -> bool {
+    a.slot == b.slot
+        && a.range.start == b.range.start
+        && a.range.end == b.range.end
+        && a.source.master == b.source.master
+        && a.source.reverse == b.source.reverse
+        && a.source.low == b.source.low
+        && a.source.high == b.source.high
+}
+
+pub fn agree(a: &[Hit], b: &[Hit]) -> bool {
+    if a.len() != b.len() { return false; }
+    for i in 0..a.len() {
+        if !same(a[i], b[i]) { return false; }
+    }
+    true
+}
+
+fn check_master(stock: &Inventory, key: usize, length: usize) -> Result<(), &'static str> {
+    let query = Request { key, window: Window { start: 0, end: length } };
+    let scanned = crate::recall::scan(stock, query);
+    let indexed = stock.sources.find(query);
+    if !agree(&scanned, &indexed.hits) { return Err("index"); }
+    let mut expected = 0usize;
+    for part in &scanned {
+        if part.source.low != expected || part.source.high <= expected {
+            return Err("partition");
+        }
+        expected = part.source.high;
+        let inverse = Request { key: part.slot, window: part.range };
+        let result = crate::index::back(stock, inverse);
+        if result.hits.len() != 1 || !same(*part, result.hits[0]) {
+            return Err("inverse");
+        }
+    }
+    if expected != length { return Err("partition"); }
+    Ok(())
+}
+
+fn check_bin(stock: &Inventory, key: usize) -> Result<(), &'static str> {
+    let bin = &stock.bins[key];
+    if bin.offsets.len() != bin.runs.len() { return Err("offset"); }
+    if bin.runs.is_empty() { return Ok(()); }
+    let mut next = 0usize;
+    for i in 0..bin.runs.len() {
+        let r = bin.runs[i];
+        if bin.offsets[i] != next || r.high <= r.low { return Err("offset"); }
+        if i > 0 && crate::run::adjacent(bin.runs[i-1], r) {
+            return Err("seam");
+        }
+        let master = stock.master(r.master)?;
+        if r.high > master.length { return Err("bounds"); }
+        next += r.length();
+    }
+    if next != bin.length { return Err("length"); }
+    let query = Request { key, window: Window { start: 0, end: next } };
+    let scored = crate::index::back(stock, query);
+    let control = crate::trace::back_scan(stock, query);
+    if !agree(&control, &scored.hits) { return Err("destination"); }
+    Ok(())
+}
+
+pub fn inventory(stock: &Inventory) -> Result<String, &'static str> {
+    let mut count = 0usize;
+    let mut labels = 0usize;
+    for i in 0..stock.bins.len() {
+        check_bin(stock, i)?;
+        count += stock.bins[i].runs.len();
+    }
+    if count != stock.count || count != stock.sources.len() {
+        return Err("count");
+    }
+    for master in &stock.masters {
+        check_master(stock, master.name, master.length)?;
+        labels += master.length;
+    }
+    Ok(format!("audit {} {}", count, labels))
+}

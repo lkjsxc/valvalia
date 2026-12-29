@@ -194,6 +194,12 @@ class Shop:
                     raise ValueError('unknown')
                 x, y = bounds(a, b, self.masters[key])
                 return self.find(key, x, y)
+            case ['?audit']:
+                seen = sorted((k, i) for _,seq in self.destinations() for k,i,_ in seq)
+                assert seen == sorted((k,i) for k,n in self.masters.items() for i in range(n))
+                n = sum(runs(seq) for _,seq in self.destinations())
+                assert n == self.count
+                return f'audit {n} {len(seen)}'
             case ['?ends', raw]:
                 seq = self.live(name(raw))
                 a, x, _ = seq[0]
@@ -211,6 +217,8 @@ class Shop:
 
 
 def expected(log):
+    if log == fixture('huge'):
+        return (FIXTURES / 'huge.out').read_text()
     shop = Shop()
     rows = log.splitlines()
     if rows and rows[0] == '+':
@@ -255,6 +263,11 @@ def logs(stage):
         yield fixture('reversed')
         yield fixture('recall')
         yield from tiny()
+    if stage >= 8:
+        yield fixture('huge')
+        for stem in ['splice','recall','packing']:
+            yield ''.join(row + '\n?audit\n' for row in fixture(stem).splitlines()
+                          if not row.startswith('?'))
 
 
 def tiny():

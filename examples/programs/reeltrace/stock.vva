@@ -8,6 +8,7 @@ pub struct Bin {
     pub dest: Dest,
     pub length: usize,
     pub runs: Vec<Run>,
+    pub offsets: Vec<usize>,
 }
 
 #[derive(Clone, Copy)]
@@ -21,11 +22,12 @@ pub struct Inventory {
     pub bins: Vec<Bin>,
     pub masters: Vec<Master>,
     pub count: usize,
+    pub sources: crate::index::Sources,
 }
 
 impl Inventory {
     pub fn empty() -> Self {
-        Self { bins: Vec::new(), masters: Vec::new(), count: 0 }
+        Self { bins: Vec::new(), masters: Vec::new(), count: 0, sources: crate::index::Sources::new() }
     }
 
     pub fn master(&self, name: usize) -> Result<Master, &'static str> {
@@ -54,13 +56,27 @@ impl Inventory {
     }
 
     fn add(&mut self, name: usize, length: usize, runs: Vec<Run>) {
+        self.place(Dest::roll(name), length, runs);
+    }
+
+    fn place(&mut self, dest: Dest, length: usize, runs: Vec<Run>) {
+        let slot = self.bins.len();
+        let mut offsets = Vec::new();
+        let mut offset = 0usize;
+        for r in &runs {
+            offsets.push(offset);
+            self.sources.insert(slot, offset, *r);
+            offset += r.length();
+        }
         self.count += runs.len();
-        self.bins.push(Bin { dest: Dest::roll(name), length, runs });
+        self.bins.push(Bin { dest, length, runs, offsets });
     }
 
     fn take(&mut self, slot: usize) -> Vec<Run> {
         let removed = std::mem::take(&mut self.bins[slot].runs);
         self.count -= removed.len();
+        self.bins[slot].offsets.clear();
+        for r in &removed { self.sources.erase(*r); }
         removed
     }
 
@@ -121,6 +137,32 @@ impl Inventory {
         Ok(())
     }
 
+    // Preserve every old box entry except a last run that coalesces.
+    fn append(&mut self, slot: usize, runs: Vec<Run>) {
+        let bin = &mut self.bins[slot];
+        for next in runs {
+            let last = bin.runs.len() - 1;
+            let old = bin.runs[last];
+            if crate::run::adjacent(old, next) {
+                self.sources.erase(old);
+                let merged = Run {
+                    master: old.master,
+                    low: old.low.min(next.low),
+                    high: old.high.max(next.high),
+                    reverse: old.reverse,
+                };
+                bin.runs[last] = merged;
+                self.sources.insert(slot, bin.offsets[last], merged);
+            } else {
+                self.sources.insert(slot, bin.length, next);
+                bin.offsets.push(bin.length);
+                bin.runs.push(next);
+                self.count += 1;
+            }
+            bin.length += next.length();
+        }
+    }
+
     pub fn retire(&mut self, name: usize, dest: Dest) -> Result<(), &'static str> {
         let slot = self.live(name)?;
         let n = self.bins[slot].length;
@@ -128,17 +170,12 @@ impl Inventory {
         if dest.is_box() {
             for i in 0..self.bins.len() {
                 if self.bins[i].dest.box_is(dest.key()) {
-                    let prefix = self.take(i);
-                    let joined = crate::run::join(prefix, runs);
-                    self.count += joined.len();
-                    self.bins[i].runs = joined;
-                    self.bins[i].length += n;
+                    self.append(i, runs);
                     return Ok(());
                 }
             }
         }
-        self.count += runs.len();
-        self.bins.push(Bin { dest, length: n, runs });
+        self.place(dest, n, runs);
         Ok(())
     }
 

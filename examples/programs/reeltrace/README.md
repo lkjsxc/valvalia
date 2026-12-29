@@ -9,7 +9,7 @@ p=examples/programs/reeltrace
 mkdir -p target/reeltrace
 rustc --edition 2024 -O "$p/witness.rs" -o target/reeltrace/witness
 for engine in interpreter native rust; do
-    python3 -B "$p/check.py" "$engine" --through 7
+    python3 -B "$p/check.py" "$engine" --through 8
 done
 ```
 
@@ -42,3 +42,7 @@ totals stock and scrap, then affected boxes in order of first hit.
 For each valvalia engine run `python3 -B "$p/mutant.py" "$engine" right`
 and again with `wrong`. The second check edits a scratch copy and requires
 the exact wrong interval on the forward query with all other bytes unchanged.
+
+`?audit` checks both indexes against a full scan, each master partition
+and inverse lookups. It reports the run and label counts. Normal queries
+seek into the sorted source intervals or a destination's offsets.

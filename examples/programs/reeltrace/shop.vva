@@ -55,13 +55,16 @@ impl Shop {
         }
         if row[0] == "?back" && row.len() == 5 {
             let query = crate::trace::back_request(&self.stock, sheet, row)?;
-            let hits = crate::trace::back_scan(&self.stock, query);
+            let hits = crate::index::back(&self.stock, query).hits;
             return Ok(crate::trace::render(&self.stock, sheet, &hits, "back"));
         }
         if row[0] == "?find" && row.len() == 4 {
             let query = crate::recall::request(&self.stock, sheet, row)?;
-            let hits = crate::recall::scan(&self.stock, query);
+            let hits = self.stock.sources.find(query).hits;
             return crate::recall::report(&self.stock, sheet, query, &hits);
+        }
+        if row[0] == "?audit" && row.len() == 1 {
+            return crate::audit::inventory(&self.stock);
         }
         change(&mut self.stock, sheet, row, line)?;
         self.revision += 1;
