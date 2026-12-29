@@ -1,0 +1,132 @@
+use crate::batch::{Epoch, publish};
+use crate::domain::Domain;
+use crate::edits::Edit;
+use crate::history::{Snapshot, inputs, push};
+use crate::receive::{Pair, copy_reply};
+use crate::slots::{Assignment, Delivery};
+use crate::versions::Release;
+
+struct Accepted {
+    state: Pair,
+    report: Snapshot,
+}
+
+fn dispatch(d: &Domain, task: &Assignment, state: &Pair) -> Result<(Delivery, Delivery), String> {
+    let (worker, local) = std::task::spawn(
+        || state.old.execute(d, task),
+        || state.new.execute(d, task),
+    );
+    // Neither Result may propagate its error until the join is consumed.
+    let remote = worker.join();
+    let first = remote?;
+    let second = local?;
+    Ok((first, second))
+}
+
+fn collect(task: &Assignment, prior: &Pair, mut old: Delivery, mut new: Delivery,
+           mode: &str) -> Result<Pair, String> {
+    if mode == "reverse" {
+        return prior.receive(task, new, old);
+    }
+    if task.epoch.run == 2 {
+        if mode == "idle" {
+            if !old.changes.is_empty() || !new.changes.is_empty() {
+                return Err(String::from("error busy"));
+            }
+        } else if mode == "stale" || mode == "retag" {
+            // Use the actual accepted reply from the previous snapshot.
+            // The enclosing delivery and its request still have fresh tags.
+            if old.changes.is_empty() {
+                return Err(String::from("error idle"));
+            }
+            let i = old.changes[0].position;
+            let saved = &prior.old.entries[i].response;
+            if mode == "retag" {
+                // Test the contents check even when all envelope tags match.
+                old.changes[0].entry.response.answer = saved.answer.duplicate();
+            } else {
+                old.changes[0].entry.response = copy_reply(saved);
+            }
+        } else if mode == "drop" {
+            new.changes.pop();
+        } else if mode == "duplicate" {
+            new.id = old.id;
+        } else if mode == "misroute" {
+            if new.changes.is_empty() { return Err(String::from("error idle")); }
+            new.changes[0].entry.response.index = 1;
+        } else if mode == "corrupt" {
+            if new.changes.is_empty() { return Err(String::from("error idle")); }
+            new.changes[0].entry.normalized.name.push('_');
+        }
+    }
+    prior.receive(task, old, new)
+}
+
+fn prepare(d: &Domain, task: Assignment, prior: &Pair, previous: Option<&Snapshot>,
+           mode: &str) -> Result<Accepted, String> {
+    let (old, new) = dispatch(d, &task, prior)?;
+    let proposed = collect(&task, prior, old, new, mode)?;
+    let batches = proposed.batches(&task)?;
+    let checked = publish(d, &task.release, task.epoch, &batches, previous)?;
+
+    // This fresh serial reference has no access to the worker caches.
+    let fresh = crate::rolling::report(d, &task.release, task.limit)?;
+    if checked.text != fresh {
+        return Err(String::from("error serial"));
+    }
+    let report = Snapshot {
+        revision: task.epoch.revision,
+        release: task.release,
+        answers: checked.answers,
+        hits: checked.hits,
+        text: checked.text,
+    };
+    Ok(Accepted { state: proposed, report })
+}
+
+impl Accepted {
+    fn revise(&self, d: &Domain, limit: usize, run: usize, change: &str, mode: &str)
+        -> Result<Accepted, String> {
+        let edit = Edit::parse(d, &self.report.release, change)?;
+        let epoch = Epoch { run, revision: self.report.revision + 1 };
+        let release = edit.apply(&self.report.release);
+        let task = Assignment { epoch, limit, release };
+        prepare(d, task, &self.state, Some(&self.report), mode)
+    }
+
+    fn verify(&self, d: &Domain, limit: usize) -> Result<(), String> {
+        let reference = crate::rolling::report(d, &self.report.release, limit)?;
+        if reference != self.report.text {
+            return Err(String::from("error rollback"));
+        }
+        Ok(())
+    }
+}
+
+pub fn run(d: &Domain, text: &str, limit: usize, mode: &str) -> Result<String, String> {
+    match mode {
+        "normal" | "reverse" | "idle" | "stale" | "retag" | "drop" | "duplicate" | "misroute" | "corrupt" => {}
+        _ => return Err(String::from("error mode")),
+    }
+    let steps = inputs(text)?;
+    let release = Release::parse(d, steps[0])?;
+    let epoch = Epoch { run: 1, revision: 0 };
+    let task = Assignment { epoch, limit, release };
+    let empty = Pair::empty();
+    let mut current = prepare(d, task, &empty, None, mode)?;
+    let mut output = current.report.line();
+    for i in 1..steps.len() {
+        match current.revise(d, limit, i + 1, steps[i], mode) {
+            Ok(next) => {
+                push(&mut output, &next.report.line())?;
+                current = next;
+            }
+            Err(e) => {
+                current.verify(d, limit)?;
+                let refused = format!("reject {} {}", e, current.report.line());
+                push(&mut output, &refused)?;
+            }
+        }
+    }
+    Ok(output)
+}

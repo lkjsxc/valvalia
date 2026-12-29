@@ -1,0 +1,108 @@
+use crate::domain::{Domain, number};
+use crate::schema::Schema;
+use crate::versions::{Operation, Release};
+
+// An edit cannot change the vocabulary, integer domain, operation identities
+// or work budget. Those inputs are fixed for the lifetime of one history.
+pub struct Replacement {
+    pub operation: usize,
+    pub side: usize,
+    pub schema: Schema,
+}
+
+pub struct Edit {
+    replacements: Vec<Replacement>,
+}
+
+fn locate(current: &Release, name: &str) -> Result<usize, String> {
+    for i in 0..current.ops.len() {
+        if current.ops[i].name.as_str() == name {
+            return Ok(i);
+        }
+    }
+    Err(String::from("error operation"))
+}
+
+impl Replacement {
+    fn parse(d: &Domain, current: &Release, text: &str) -> Result<Replacement, String> {
+        let parts: Vec<&str> = text.split(';').collect();
+        if parts.len() != 3 {
+            return Err(String::from("error edit"));
+        }
+        let operation = locate(current, parts[0])?;
+        let Some(side) = number(parts[1], 3) else {
+            return Err(String::from("error side"));
+        };
+        let schema = Schema::parse(d, parts[2])?;
+        Ok(Replacement { operation, side, schema })
+    }
+}
+
+impl Edit {
+    pub fn parse(d: &Domain, current: &Release, text: &str) -> Result<Edit, String> {
+        let mut replacements: Vec<Replacement> = Vec::new();
+        for part in text.split('|') {
+            let change = Replacement::parse(d, current, part)?;
+            for earlier in &replacements {
+                if earlier.operation == change.operation && earlier.side == change.side {
+                    return Err(String::from("error repeat"));
+                }
+            }
+            replacements.push(change);
+        }
+        Ok(Edit { replacements })
+    }
+
+    pub fn apply(self, current: &Release) -> Release {
+        let mut ops = Vec::new();
+        for op in &current.ops {
+            let mut sides = Vec::new();
+            for side in &op.sides {
+                sides.push(copy_schema(side));
+            }
+            ops.push(Operation { name: op.name.clone(), sides });
+        }
+        for replacement in self.replacements {
+            ops[replacement.operation].sides[replacement.side] = replacement.schema;
+        }
+        Release { ops }
+    }
+}
+
+pub fn copy_schema(input: &Schema) -> Schema {
+    let mut rules = Vec::new();
+    for rule in &input.rules {
+        rules.push(*rule);
+    }
+    Schema { fields: input.fields, open: input.open, rules }
+}
+
+// Rule order and the written endpoints affect the printed reasons, even
+// when swapping two exclusions would leave the accepted language unchanged.
+pub fn same_schema(a: &Schema, b: &Schema) -> bool {
+    if a.open != b.open || a.rules.len() != b.rules.len() {
+        return false;
+    }
+    for i in 0..a.fields.len() {
+        let x = a.fields[i];
+        let y = b.fields[i];
+        if x.required != y.required || x.allowed != y.allowed {
+            return false;
+        }
+    }
+    for i in 0..a.rules.len() {
+        let x = a.rules[i];
+        let y = b.rules[i];
+        if x.tag != y.tag || x.left != y.left || x.right != y.right {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn unchanged(a: &Operation, b: &Operation, index: usize) -> bool {
+    let r = crate::rolling::route(index);
+    a.name == b.name &&
+        same_schema(&a.sides[r.sender], &b.sides[r.sender]) &&
+        same_schema(&a.sides[r.receiver], &b.sides[r.receiver])
+}

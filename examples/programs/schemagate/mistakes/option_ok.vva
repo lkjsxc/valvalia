@@ -1,0 +1,8 @@
+// expect: value 42
+fn optional(value: Option<usize>) -> usize {
+    value.unwrap()
+}
+fn main() -> usize {
+    let required = 42usize;
+    optional(Some(required))
+}

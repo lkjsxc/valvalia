@@ -1,0 +1,7 @@
+// expect: value 42
+use std::task;
+fn main() -> usize {
+    let (job, local) = task::spawn(|| 21usize, || 21usize);
+    let result = job.join();
+    result + local
+}

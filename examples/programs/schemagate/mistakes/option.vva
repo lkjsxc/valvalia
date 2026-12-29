@@ -1,0 +1,8 @@
+// expect: reject E_TYPE 7
+fn optional(value: Option<usize>) -> usize {
+    value.unwrap()
+}
+fn main() -> usize {
+    let required = 42usize;
+    optional(required)
+}

@@ -1,0 +1,110 @@
+// Values are consecutive ranks. Zero is reserved for an absent key.
+pub const MISSING: usize = 0;
+pub const NULL: usize = 1;
+pub const FALSE: usize = 2;
+pub const TRUE: usize = 3;
+pub const INTEGER: usize = 4;
+pub const MAX_KEYS: usize = 6;
+pub const MAX_WORK: usize = 100000;
+
+pub struct Domain {
+    pub keys: Vec<String>,
+    pub max: usize,
+}
+
+pub type Message = [usize; MAX_KEYS];
+
+pub fn blank() -> Message {
+    [MISSING; MAX_KEYS]
+}
+
+pub fn letter(c: u8) -> bool {
+    c == b'_' || c.is_ascii_alphabetic()
+}
+
+pub fn ident(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    if bytes.is_empty() || bytes.len() > 24 || !letter(bytes[0]) {
+        return false;
+    }
+    for c in bytes {
+        if !letter(*c) && !c.is_ascii_digit() {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn number(s: &str, bound: usize) -> Option<usize> {
+    let bytes = s.as_bytes();
+    if bytes.is_empty() || (bytes.len() > 1 && bytes[0] == b'0') {
+        return None;
+    }
+    let mut n = 0usize;
+    for c in bytes {
+        if !c.is_ascii_digit() { return None; }
+        n = n * 10 + (*c - b'0') as usize;
+        if n > bound { return None; }
+    }
+    Some(n)
+}
+
+impl Domain {
+    pub fn parse(limit: &str, text: &str) -> Result<Domain, String> {
+        let Some(max) = number(limit, 15) else {
+            return Err(String::from("error maximum"));
+        };
+        let mut keys: Vec<String> = Vec::new();
+        for word in text.split(',') {
+            if !ident(word) || keys.len() >= MAX_KEYS {
+                return Err(String::from("error vocabulary"));
+            }
+            keys.push(word.to_string());
+        }
+        keys.sort();
+        for i in 1..keys.len() {
+            if keys[i] == keys[i - 1] {
+                return Err(String::from("error vocabulary"));
+            }
+        }
+        Ok(Domain { keys, max })
+    }
+
+    pub fn index(&self, name: &str) -> Option<usize> {
+        for i in 0..self.keys.len() {
+            if self.keys[i].as_str() == name {
+                return Some(i);
+            }
+        }
+        None
+    }
+
+    pub fn last(&self) -> usize {
+        INTEGER + self.max
+    }
+}
+
+pub fn literal(rank: usize) -> String {
+    match rank {
+        MISSING => String::from("-"),
+        NULL => String::from("null"),
+        FALSE => String::from("false"),
+        TRUE => String::from("true"),
+        _ => (rank - INTEGER).to_string(),
+    }
+}
+
+pub fn canonical(domain: &Domain, values: &Message) -> String {
+    let mut text = String::from("{");
+    for i in 0..domain.keys.len() {
+        if values[i] != MISSING {
+            if text.len() > 1 { text.push(','); }
+            text.push('"');
+            text.push_str(domain.keys[i].as_str());
+            text.push_str("\":");
+            text.push_str(&literal(values[i]));
+        }
+    }
+    text.push('}');
+    text
+}
