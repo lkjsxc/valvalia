@@ -29,3 +29,13 @@ no partial results.
 Use `predict|0 4 -2 1|1|2 9 -1 0|3` for calibration with a known
 single path. Each prediction gives frame, ID and two reduced fractions
 before observing that frame. Two consecutive misses end the path.
+
+`edges 5|0 0 0 0|1 7 3 4 2 5 1` supplies a known path up to the last
+frame and asks which spots in that frame are within radius 5. Allowed
+pairs list ID, tag and squared distance by distance then tag. All radii
+are integers from 0 to 100000. A sighting interval and the forecast
+horizon are each 1 or 2. In half units the largest absolute prediction is
+20000 + 4 × 20000 = 100000, so each difference is at most 120000.
+A cost is at most 2 × 120000² = 28800000000 quarter units, and four
+times the squared radius is at most 40000000000. Even 192 such costs
+sum to less than 6 × 10¹², within i64. Tags enter comparisons only.

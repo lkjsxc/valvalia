@@ -13,6 +13,8 @@ GRANTS = ["--grant", "input", "--grant", "out"]
 
 
 def cases(stage):
+    if stage >= 3:
+        yield from oracle.edges()
     if stage >= 2:
         yield from oracle.predictions()
     yield from zip((HERE / "frames.txt").read_text().splitlines(),
@@ -55,6 +57,6 @@ def check(engine, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", type=int, choices=range(1, 3), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 4), required=True)
     args = parser.parse_args()
     check(args.engine, args.through)

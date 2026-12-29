@@ -21,6 +21,7 @@ pub struct Frame {
 }
 
 pub struct Movie {
+    pub radius: i64,
     pub mode: String,
     pub frames: Vec<Frame>,
 }
@@ -77,7 +78,13 @@ pub fn read(line: &str) -> Result<Movie, Problem> {
     let mut rows = line.split('|');
     let header = rows.next().unwrap();
     let words: Vec<&str> = header.split_whitespace().collect();
-    if words.len() != 1 || (words[0] != "frames" && words[0] != "predict") {
+    let mut radius = 0i64;
+    if words.len() == 2 && words[0] == "edges" {
+        radius = integer(&words, 0, 1)?;
+        if radius < 0 || radius > 100000 {
+            return Err(bad(0, 2, "radius"));
+        }
+    } else if words.len() != 1 || (words[0] != "frames" && words[0] != "predict") {
         return Err(bad(0, 1, "header"));
     }
     let mut frames = Vec::new();
@@ -88,5 +95,5 @@ pub fn read(line: &str) -> Result<Movie, Problem> {
     if frames.is_empty() {
         return Err(bad(1, 1, "sequence"));
     }
-    Ok(Movie { mode: words[0].to_string(), frames })
+    Ok(Movie { radius, mode: words[0].to_string(), frames })
 }
