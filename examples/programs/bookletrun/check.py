@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import time
 import oracle
+import shutil
 
 HERE = Path(__file__).resolve().parent
 FIX = HERE / "fixtures"
@@ -29,6 +30,27 @@ def compare(label, expected, got):
         raise AssertionError(f"{label} row {i+1} expected {a[i:i+1]} got {b[i:i+1]}")
 
 
+def mutant(cmd):
+    scratch = WORK / "wrong"
+    scratch.mkdir(exist_ok=True)
+    for path in HERE.glob("*.vva"):
+        shutil.copyfile(path, scratch / path.name)
+    src = scratch / "printer.vva"
+    text = src.read_text()
+    line = "let pair = self.book[slot].back;"
+    assert text.count(line) == 1
+    src.write_text(text.replace(line, "let pair = self.book[selected[selected.len() - 1 - stack.len()]].back;"))
+    got = run([*cmd[:2], scratch / "main.vva", *cmd[3:]], (FIX / "duplex.in").read_bytes())
+    expected = (FIX / "duplex.out").read_bytes()
+    bad = expected.replace(b"ok 2 1 1 2 B 4 5\nok 1 1 1 1 B 2 7",
+                           b"ok 2 1 1 2 B 2 7\nok 1 1 1 1 B 4 5")
+    before, end = bad.rsplit(b"read", 1)
+    bad = before + b"read 1 1 4 3 2 7 6 5 8\nreject fold\n"
+    assert got != expected
+    compare("exact mutation", bad, got)
+    print("tray 1 unchanged, tray 2 rejected 1 4 3 2 7 6 5 8 instead of 1 2 3 4 5 6 7 8")
+
+
 def check(engine, stage):
     start = time.monotonic()
     WORK.mkdir(parents=True, exist_ok=True)
@@ -36,8 +58,14 @@ def check(engine, stage):
     run(["rustc", "--edition=2021", "-O", HERE / "reference.rs", "-o", rust])
     jobs = (FIX / "job.in").read_bytes()
     headers = (FIX / "job.out").read_bytes()
-    compare("Rust headers", headers, run([rust], jobs))
-    data, expected = jobs, headers
+    data = jobs
+    expected = b""
+    for line, header in zip(jobs.splitlines(), headers.splitlines(), strict=True):
+        if header.startswith(b"job") and line.startswith(b"plan"):
+            expected += oracle.model(list(map(int, line.split()[1:])))[0].encode()
+        else:
+            expected += header + b"\n"
+    compare("Rust jobs", expected, run([rust], jobs))
     if stage >= 2:
         batch, result = oracle.boundaries()
         data += batch
@@ -46,8 +74,15 @@ def check(engine, stage):
         batch, result = oracle.folds()
         data += batch
         expected += result
+    if stage >= 4:
+        batch, result = oracle.plans()
+        compare("Rust plans", result, run([rust], batch))
+        data += batch + (FIX / "duplex.in").read_bytes()
+        expected += result + (FIX / "duplex.out").read_bytes()
     cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
     compare(engine, expected, run(cmd, data))
+    if stage >= 4:
+        mutant(cmd)
     n = len(data.splitlines())
     print(f"{engine} through {stage} complete {n}/{n} jobs, {len(expected)} bytes, "
           f"{time.monotonic()-start:.3f}s")
@@ -56,6 +91,6 @@ def check(engine, stage):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=["interpreter", "native"])
-    p.add_argument("--through", type=int, required=True, choices=range(1, 4))
+    p.add_argument("--through", type=int, required=True, choices=range(1, 5))
     args = p.parse_args()
     check(args.engine, args.through)

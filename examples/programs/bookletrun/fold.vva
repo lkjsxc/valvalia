@@ -51,7 +51,7 @@ pub fn book(j: Job) -> Vec<Sheet> {
 // Walk each leaf as the reader would. Include blanks to distinguish a
 // missing inside page from a correctly padded final section.
 fn turn(text: &mut String, seen: usize, next: &mut usize, pages: usize) -> bool {
-    text.push_str(&format!(" {}", seen));
+    crate::printer::field(text, seen);
     let wanted = if *next > pages { 0 } else { *next };
     *next += 1;
     seen == wanted

@@ -78,3 +78,41 @@ def folds():
         data.append(f"inspect 3 3 1 1 1 {sheets}\n")
         expected.append(result + "\n")
     return "".join(data).encode(), "".join(expected).encode()
+
+
+def model(args):
+    job, n, copies, section, tray = args
+    book = make_book(n, copies, section)
+    lines = [f"job {job} plan {n} {copies} {section} {tray} {len(book)}\n"]
+    paper = {}
+    complete = {}
+    events = []
+    while len(complete) < len(book):
+        selected = [k for k in book if k not in complete][:tray]
+        stack = []
+        for key in selected:
+            serial = len(paper) + 1
+            pair = book[key][:2]
+            lines.append(f"ok {serial} {numbers(key)} F {numbers(pair)}\n")
+            events.append(f"ok {job} {serial} F")
+            paper[serial] = (key, pair)
+            stack.append(serial)
+        for requested in reversed(selected):
+            serial = stack.pop()
+            key, front = paper[serial]
+            pair = book[requested][2:]
+            lines.append(f"ok {serial} {numbers(key)} B {numbers(pair)}\n")
+            events.append(f"ok {job} {serial} B")
+            complete[key] = front + pair
+    lines.append(read(complete, n, copies, section))
+    return "".join(lines), events
+
+
+def plans():
+    from itertools import product
+    data, expected = [], []
+    for args in product([4], range(1, 33), (1, 2), range(1, 5), range(1, 5)):
+        data.append(f"plan {numbers(args)}\n")
+        expected.append(model(args)[0])
+    assert len(data) == 1024
+    return "".join(data).encode(), "".join(expected).encode()
