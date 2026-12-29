@@ -33,7 +33,6 @@ def cases(stage):
     yield "commands", "", "export\n" * 129, "error commands\n"
     yield "script", "", "a" * 16385, "error size\n"
 
-
     if stage >= 2:
         yield "calls", "def f(a,b):\n    # w\n    return a + g(f(),(b+1))\n", "tokens", None
         for name, text, error in [
@@ -51,18 +50,15 @@ def cases(stage):
         ]:
             yield name, text, "export", f"error {error}\n"
 
-
     if stage >= 3:
         yield "scopes", (FIX / "scopes.py").read_text(), "tokens\nnames", None
         yield "repeat", "a=b\ndef b():\n    return a\nb=a\n", "names", None
-
 
     if stage >= 4:
         text = (FIX / "scopes.py").read_text()
         yield "inspect", text, "".join(f"inspect {i}\n" for i in (
             0, 1, text.index("f("), text.index("z"), text.index("x ="),
             text.rindex("z"), text.index("missing")+3, len(text))), None
-
 
     if stage >= 5:
         src = "def fun(aa,b):  # aa\n    aa = aa + b\n    return aa + missing"
@@ -71,7 +67,6 @@ def cases(stage):
                                f"preview {i} aB\npreview 2 name\npreview 8 aa\n"
                                f"preview {src.index('missing')} v\nexport"), None
 
-
     if stage >= 6:
         capture = (FIX / "capture.py").read_text()
         yield "unchanged", capture, (FIX / "capture.cmd").read_text(), None
@@ -79,7 +74,6 @@ def cases(stage):
         yield "child", child, "preview 6 y\npreview 6 long_name\n", None
         yield "merge", "a=1\nb=2\na=3\n", "preview 0 b\npreview 4 a", None
         yield "miss", "def f(x):\n    return y+x", "preview 6 y", None
-
 
     if stage >= 7:
         import itertools
@@ -94,8 +88,10 @@ def cases(stage):
             singles = [f"preview {t.start} {w}\n" for t in bindings for w in "abc"]
             swaps = [f"preview {a.start} {b.word} {b.start} {a.word}\n"
                      for a, b in itertools.combinations(bindings, 2)]
-            yield f"generated{n}", text, "".join(singles + swaps), None
-
+            script = "".join(singles + swaps)
+            if stage >= 13:
+                script = script.replace("\n", "\nexplain\nreview\n")
+            yield f"generated{n}", text, script, None
 
     if stage >= 8:
         yield "history", "a = 1 # a\nb = a + 1", (
@@ -107,7 +103,6 @@ def cases(stage):
             "preview 0 c\npreview 0 b\napply 1 0 1\npreview 0 b 4 a\n"
             "apply 1 0 3\nexport\nundo\nexport"), None
 
-
     if stage >= 9:
         text = ("g=0\ndef f(x):\n    return g + miss + x\n"
                 "def h():\n    def sub():\n        return g\n    return sub()\n"
@@ -115,7 +110,6 @@ def cases(stage):
         yield "index", text, (f"audit\npreview {text.index('x')} longer\n"
                               "apply 1 0 1\naudit\nnames\nundo\naudit\nnames\n"), None
         yield "noindex", "a=b", "audit", None
-
 
     if stage >= 10:
         text = ("a=1 # old\n# keep\ndef f(x):\n    return x\n"
@@ -126,9 +120,20 @@ def cases(stage):
         yield "invalid", text, ("preview 0 b\nreplace 1 n=\nreplace 1 z=2|j=3\n"
                                 "replace 4 j=1\nstate\napply 1 0 1\naudit\nexport"), None
 
-
-
-
+    if stage >= 13:
+        yield "tour", (FIX / "capture.py").read_text(), (FIX / "tour.cmd").read_text(), None
+        yield "script-chars", "x=1", "state\r\n", "error script\n"
+        yield "output", "#" * 8192, "export\n" * 128, "error output\n"
+        yield "oversize", "x=x", "preview 0 " + "z"*4097, None
+        yield "selectors", "a=0", (
+            "inspect +0\ninspect 3\npreview +0 z\nreplace +1 z=2\n"
+            "preview 0 name\nreplace 1 x=\nreview\napply 1 0 1\nreview\nexport"), None
+        yield "boundary", "x=7#" + " "*8188, (
+            "preview 0 z\naudit\nreview\napply 1 0 1\npreview 0 longer_name\n"
+            "undo\nstate\nexport"), None
+        yield "paths", "x=1\na=x\nb=x\n", (
+            "preview 6 t 8 x\naudit\nreview\napply 1 0 1\nexport\nundo\n"
+            "preview 0 z 4 x 8 a\nreview\napply 1 2 2\naudit\nexport\n"), None
 
 
 def compare(got, want, label):
@@ -138,18 +143,18 @@ def compare(got, want, label):
         raise AssertionError("".join(diff)[:2000])
 
 
-def invoke(engine, root, paths, main=MAIN):
+def invoke(engine, root, paths, main=MAIN, width=1):
     if engine == "rust":
         command = [str(Path("target/rename-rust").resolve()), *[str(root / p) for p in paths]]
     else:
         cc = Path(os.environ["VALVALIA_COMPILER"])
         command = [str(cc), "run", str(main), "--no-store", "--library-dir",
                    str(cc.parent / "library"), "--engine", engine, "--grant", "args",
-                   "--grant", f"files={root}", "--grant", "out", "--", *paths]
-    return subprocess.run(command, stdout=subprocess.PIPE, check=True, timeout=50).stdout.decode()
+                   "--grant", f"files={root}", "--grant", "out", "--grant", f"threads={width}", "--", *paths]
+    return subprocess.run(command, stdout=subprocess.PIPE, check=True, timeout=300).stdout.decode()
 
 
-def check(engine, stage, items):
+def check(engine, items, width=1):
     with TemporaryDirectory(dir="target") as tmp:
         root = Path(tmp).resolve()
         paths = []
@@ -162,7 +167,7 @@ def check(engine, stage, items):
             expected += (session(text, script) if want is None else want) + "end\n"
         assert 0 < len(items) <= 64
         (root / "expected").write_text(expected)
-        actual = invoke(engine, root, paths)
+        actual = invoke(engine, root, paths, width=width)
         compare(actual, (root / "expected").read_text(), engine)
         for i, (_, text, script, _) in enumerate(items):
             assert (root / paths[2*i]).read_bytes() == text.encode()
@@ -170,30 +175,68 @@ def check(engine, stage, items):
         return len(expected)
 
 
+def run(args):
+    # A transcript counts only once every byte matches. Count controls
+    # individually and the six timing workloads after checking their rows.
+    items = list(cases(args.through)) if args.part in ("all", "cases") else []
+    if args.shard is not None:
+        items = items[args.shard::4]
+    widths = []
+    if args.part in ("all", "threads") and args.through >= 13:
+        import scenarios
+        widths = [args.width] if args.width else ([1] if args.engine == "rust" else [1, 2, 4])
+        parallel = list(scenarios.cases())
+    expected = len(items)
+    if widths:
+        expected += len(parallel) * len(widths)
+    ownership = args.part in ("all", "controls") and args.through >= 12
+    bench = args.part in ("all", "speed") and args.through >= 11
+    if ownership:
+        from mistakes import CASES, check as controls
+        expected += 2 if args.case else 2 * len(CASES)
+    if bench:
+        from speed import speed
+        expected += 6
+    completed = 0
+    prefix = f"{args.engine} through={args.through} expected={expected}"
+    try:
+        assert expected > 0
+        for width in widths:
+            size = check(args.engine, parallel, width)
+            mode = "scoped" if args.engine == "rust" else f"threads={width}"
+            completed += len(parallel)
+            print(f"{args.engine} {mode} slots=2 expected={len(parallel)} "
+                  f"completed={len(parallel)} missing=0 bytes={size} complete")
+        if ownership:
+            completed += controls(args.engine, args.case)
+        if bench:
+            completed += speed(args.engine)
+        if items:
+            size = check(args.engine, items)
+            completed += len(items)
+            print(f"{args.engine} editing expected={len(items)} completed={len(items)} "
+                  f"missing=0 bytes={size} complete")
+        assert completed == expected
+    except Exception as exc:
+        print(f"{prefix} completed={completed} missing={expected-completed} "
+              f"failed {type(exc).__name__}", file=sys.stderr)
+        raise
+    print(f"{prefix} completed={completed} missing=0 complete")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native", "rust"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 13))
-    parser.add_argument("--part", choices=["all", "cases", "speed", "controls"], default="all")
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 14))
+    parser.add_argument("--part", choices=["all", "cases", "speed", "controls", "threads"], default="all")
     parser.add_argument("--case")
+    parser.add_argument("--width", type=int, choices=[1, 2, 4])
+    parser.add_argument("--shard", type=int, choices=range(4))
     args = parser.parse_args()
-    if args.part in ("all", "controls") and args.through >= 12:
-        from mistakes import check as controls
-        controls(args.engine, args.case)
-    if args.part == "controls":
-        assert args.through >= 12
-        sys.exit(0)
-    if args.part in ("all", "speed") and args.through >= 11:
-        from speed import speed
-        speed(args.engine)
-    if args.part == "speed":
-        assert args.through >= 11
-        sys.exit(0)
-    items = list(cases(args.through))
-    prefix = f"{args.engine} through={args.through} expected={len(items)}"
-    try:
-        size = check(args.engine, args.through, items)
-    except Exception:
-        print(f"{prefix} completed=0 missing={len(items)} failed transcript", file=sys.stderr)
-        raise
-    print(f"{prefix} completed={len(items)} missing=0 bytes={size} complete")
+    if args.width and (args.engine == "rust" or args.part != "threads"):
+        parser.error("--width selects a valvalia grant for --part threads")
+    if args.case and args.part != "controls":
+        parser.error("--case requires --part controls")
+    if args.shard is not None and args.part != "cases":
+        parser.error("--shard requires --part cases")
+    run(args)

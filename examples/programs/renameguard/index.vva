@@ -1,20 +1,32 @@
 //! Transient borrowed view of the functions in a single source snapshot.
 //! A vacant position has no usable declaration while it is being rebuilt.
 use crate::syntax::Tree;
+use crate::source::Kind;
+use crate::names::Address;
+
+struct Declaration<'a> {
+    number: usize,
+    word: &'a str,
+}
+
+fn declarations<'a>(tree: &Tree, text: &'a str, block: usize) -> Vec<Declaration<'a>> {
+    let mut locals = Vec::new();
+    for i in &tree.blocks[block].bindings {
+        locals.push(Declaration { number: *i + 1, word: tree.tokens[*i].word(text) });
+    }
+    locals
+}
 
 struct Scope<'a> {
     id: usize,
     name: &'a str,
-    locals: Vec<&'a str>,
+    end: usize,
+    locals: Vec<Declaration<'a>>,
     children: Vec<Option<Scope<'a>>>,
 }
 
 fn branch<'a>(tree: &Tree, text: &'a str, number: usize) -> Scope<'a> {
     let block = &tree.blocks[number];
-    let mut locals = Vec::new();
-    for i in &block.bindings {
-        locals.push(tree.tokens[*i].word(text));
-    }
     let mut children = Vec::new();
     let mut i = number + 1;
     while i < tree.blocks.len() && tree.blocks[i].start < block.end {
@@ -26,9 +38,63 @@ fn branch<'a>(tree: &Tree, text: &'a str, number: usize) -> Scope<'a> {
     Scope {
         id: block.id,
         name: tree.tokens[block.id - 1].word(text),
-        locals,
+        end: block.end,
+        locals: declarations(tree, text, number),
         children,
     }
+}
+
+// Walk down the lexical containment intervals, then search declarations
+// on the way out. This audit deliberately does not use the parser's site
+// assignments or the resolver's upward walk through parent links.
+fn lookup(locals: &[Declaration], word: &str) -> usize {
+    for site in locals {
+        if site.word == word { return site.number; }
+    }
+    0
+}
+
+fn search(list: &[Option<Scope>], number: usize, word: &str, path: &mut Vec<usize>)
+        -> usize {
+    for entry in list {
+        let Some(scope) = entry else { continue; };
+        // The name following def is in the enclosing block. The first
+        // possible site in this function is its first parameter.
+        if number <= scope.id { break; }
+        if number > scope.end { continue; }
+        let inner = search(&scope.children, number, word, path);
+        if inner != 0 { return inner; }
+        path.push(scope.id);
+        return lookup(&scope.locals, word);
+    }
+    0
+}
+
+pub fn verify(tree: &Tree, text: &str, addresses: &[Address]) -> bool {
+    if addresses.len() != tree.tokens.len() { return false; }
+    let globals = declarations(tree, text, 0);
+    let mut roots = Vec::new();
+    for stmt in &tree.statements {
+        if stmt.function != 0 {
+            roots.push(Some(branch(tree, text, stmt.function)));
+        }
+    }
+    for (i, token) in tree.tokens.iter().enumerate() {
+        let address = &addresses[i];
+        if token.kind != Kind::Name {
+            if !address.path.is_empty() || address.id != 0 { return false; }
+            continue;
+        }
+        let mut path = Vec::new();
+        let word = token.word(text);
+        let mut id = search(&roots, i + 1, word, &mut path);
+        if id == 0 {
+            path.push(0);
+            id = lookup(&globals, word);
+        }
+        if id != address.id || path != address.path { return false; }
+    }
+    true
 }
 
 fn census(list: &[Option<Scope>]) -> (usize, usize) {

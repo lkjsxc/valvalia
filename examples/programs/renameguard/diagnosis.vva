@@ -1,0 +1,90 @@
+//! A rejected batch can contain many independent captures. Preserve the
+//! ordered diagnostic, never the candidate cache, for the explain command.
+use crate::conflict;
+use crate::names::{self, Address};
+use crate::source::Kind;
+use crate::syntax::Tree;
+use crate::workers::Round;
+
+fn module_changes(round: &Round) -> Vec<usize> {
+    let old = round.old;
+    let draft = round.draft;
+    let mut changes = Vec::new();
+    for (i, site) in old.tree.sites.iter().enumerate() {
+        if site.scope != 0 || old.tree.tokens[i].kind != Kind::Name { continue; }
+        let address = names::resolve(&draft.tree, &draft.text, i);
+        let before = old.tree.tokens[i].word(&old.text);
+        let after = draft.tree.tokens[i].word(&draft.text);
+        if conflict::changed(&old.addresses[i], before, &address, after) {
+            changes.push(i);
+        }
+    }
+    changes
+}
+
+// The validator has checked that each list is the exact subsequence for
+// its assigned functions. The three lists are disjoint. A merge needs
+// neither a sort nor knowledge of which worker ran first.
+fn merge(left: &[usize], right: &[usize]) -> Vec<usize> {
+    let mut output = Vec::with_capacity(left.len() + right.len());
+    let mut i = 0usize;
+    let mut j = 0usize;
+    while i < left.len() && j < right.len() {
+        if left[i] < right[j] {
+            output.push(left[i]);
+            i += 1;
+        } else {
+            output.push(right[j]);
+            j += 1;
+        }
+    }
+    output.extend_from_slice(&left[i..]);
+    output.extend_from_slice(&right[j..]);
+    output
+}
+
+fn context(tree: &Tree, text: &str, i: usize, address: &Address) -> String {
+    // Distinguish the location of the changed occurrence from the site
+    // declaring the binding. A miss deliberately has no source location.
+    let mut report = names::describe(tree, text, i, address);
+    if address.id == 0 {
+        report.push_str("owner external\n");
+    } else {
+        let site = address.id - 1;
+        let owner = names::resolve(tree, text, site);
+        report.push_str("owner ");
+        report.push_str(&names::describe(tree, text, site, &owner));
+    }
+    report
+}
+
+pub struct Explanation {
+    pub first: String,
+    pub details: String,
+}
+
+pub fn combine(round: &Round, left: &[usize], right: &[usize]) -> Option<Explanation> {
+    let module = module_changes(round);
+    let workers = merge(left, right);
+    let changes = merge(&workers, &module);
+    let first = *changes.first()?;
+    let old = round.old;
+    let draft = round.draft;
+    let mut details = format!("conflicts {} {}\n", round.tag.label(), changes.len());
+    let mut message = String::new();
+    for i in changes {
+        let after = names::resolve(&draft.tree, &draft.text, i);
+        let before = &old.addresses[i];
+        let line = conflict::explain(&old.tree, &old.text, i, before, draft, &after);
+        if i == first { message = line.clone(); }
+        details.push_str(&line);
+    }
+    // Give both declaration sites for the earliest change, in their own
+    // coordinate systems. Longer spellings can move the second location.
+    let new = names::resolve(&draft.tree, &draft.text, first);
+    details.push_str("old ");
+    details.push_str(&context(&old.tree, &old.text, first, &old.addresses[first]));
+    details.push_str("new ");
+    details.push_str(&context(&draft.tree, &draft.text, first, &new));
+    Some(Explanation { first: message, details })
+}

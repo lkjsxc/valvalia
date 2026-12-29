@@ -210,6 +210,9 @@ impl Tree {
 }
 impl Tree {
     pub fn select(&self, s: &str) -> Option<usize> {
+        if !s.bytes().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
         let off = s.parse::<usize>().ok()?;
         self.t
             .iter()

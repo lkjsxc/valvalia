@@ -68,3 +68,4 @@ def speed(engine):
         for (label, *_), cold, reuse in zip(workloads(), samples[::2], samples[1::2]):
             print(label, cold, reuse)
         print("expected=6 completed=6 missing=0 complete")
+        return len(samples)

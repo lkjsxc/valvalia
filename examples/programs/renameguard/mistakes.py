@@ -124,3 +124,4 @@ def check(engine, only=None):
     expected = 2 if only else 2*len(CASES)
     assert count == expected > 0
     print(f"{engine} controls expected={expected} completed={count} missing=0 complete")
+    return count

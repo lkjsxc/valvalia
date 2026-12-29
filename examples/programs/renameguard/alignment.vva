@@ -1,0 +1,80 @@
+//! A rename is a change of spellings. Bytes outside the selected names,
+//! lexical structure and binding positions must all survive the reparse.
+use crate::document::Snapshot;
+use crate::edits::Draft;
+use crate::source::Kind;
+use crate::syntax::Tree;
+
+// Both trees use indices into the same sequence of token numbers.
+// Neither block ids nor statement boundaries encode byte offsets.
+fn layout(before: &Tree, after: &Tree) -> bool {
+    let size = before.tokens.len();
+    if size != after.tokens.len() || before.sites.len() != size || after.sites.len() != size ||
+            before.statements.len() != after.statements.len() ||
+            before.blocks.len() != after.blocks.len() {
+        return false;
+    }
+    for (i, stmt) in before.statements.iter().enumerate() {
+        let next = after.statements[i];
+        if stmt.start != next.start || stmt.end != next.end || stmt.function != next.function {
+            return false;
+        }
+    }
+    for (i, block) in before.blocks.iter().enumerate() {
+        let other = &after.blocks[i];
+        if block.id != other.id || block.parent != other.parent ||
+                block.start != other.start || block.end != other.end ||
+                block.bindings != other.bindings {
+            return false;
+        }
+    }
+    for (i, site) in before.sites.iter().enumerate() {
+        let new = after.sites[i];
+        if site.scope != new.scope || site.binds != new.binds { return false; }
+        let left = before.tokens[i];
+        let right = after.tokens[i];
+        if left.kind != right.kind || left.line != right.line || left.depth != right.depth {
+            return false;
+        }
+    }
+    true
+}
+
+// Both trees are meant to describe the same bytes, including columns after
+// any previous length-changing edits on the line.
+pub fn identical(saved: &Tree, fresh: &Tree) -> bool {
+    if !layout(saved, fresh) { return false; }
+    for (i, token) in saved.tokens.iter().enumerate() {
+        let next = fresh.tokens[i];
+        if token.start != next.start || token.end != next.end || token.column != next.column {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn substitutions(old: &Snapshot, draft: &Draft) -> bool {
+    if !layout(&old.tree, &draft.tree) { return false; }
+    let mut from = 0usize;
+    let mut to = 0usize;
+    let mut cursor = 0usize;
+    for (i, token) in old.tree.tokens.iter().enumerate() {
+        let proposed = draft.tree.tokens[i];
+        let gap = &old.text[from..token.start];
+        if gap != &draft.text[to..proposed.start] { return false; }
+        let before = token.word(&old.text);
+        let after = proposed.word(&draft.text);
+        if before != after {
+            if token.kind != Kind::Name || cursor >= draft.edits.len() { return false; }
+            let edit = &draft.edits[cursor];
+            if edit.number != i + 1 || edit.start != token.start || edit.end != token.end ||
+                    edit.old.as_str() != before || edit.new.as_str() != after {
+                return false;
+            }
+            cursor += 1;
+        }
+        from = token.end;
+        to = proposed.end;
+    }
+    cursor == draft.edits.len() && &old.text[from..] == &draft.text[to..]
+}

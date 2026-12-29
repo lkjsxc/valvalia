@@ -57,7 +57,8 @@ fn requests(tree: &Tree, addresses: &[Address], args: &str) -> Result<Vec<Rename
 
 fn collect(tree: &Tree, text: &str, addresses: &[Address], plans: &[Rename])
         -> Result<Vec<Edit>, String> {
-    let mut size = text.len();
+    let mut kept = text.len();
+    let mut inserted = 0usize;
     let mut edits = Vec::new();
     for (i, address) in addresses.iter().enumerate() {
         if address.id == 0 { continue; }
@@ -66,8 +67,10 @@ fn collect(tree: &Tree, text: &str, addresses: &[Address], plans: &[Rename])
             if plan.binding != address.id { continue; }
             let original = tok.word(text);
             if original == plan.target.as_str() { break; }
-            size -= original.len();
-            size += plan.target.len();
+            kept -= original.len();
+            inserted += plan.target.len();
+            // Even deleting every remaining byte could not make this fit.
+            if inserted > limits::SOURCE { return Err("error size\n".to_string()); }
             edits.push(Edit {
                 number: i + 1,
                 start: tok.start,
@@ -78,7 +81,7 @@ fn collect(tree: &Tree, text: &str, addresses: &[Address], plans: &[Rename])
             break;
         }
     }
-    if size > limits::SOURCE { return Err("error size\n".to_string()); }
+    if kept + inserted > limits::SOURCE { return Err("error size\n".to_string()); }
     Ok(edits)
 }
 
@@ -108,6 +111,5 @@ pub fn preview(tree: &Tree, text: &str, addresses: &[Address], args: &str)
     let next = parse(&proposed)?;
     if next.tokens.len() != tree.tokens.len() { return Err("error alignment\n".to_string()); }
     let draft = Draft { text: proposed, tree: next, edits };
-    crate::conflict::verify(tree, text, addresses, &draft)?;
     Ok(draft)
 }

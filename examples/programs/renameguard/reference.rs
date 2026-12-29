@@ -1,4 +1,5 @@
 mod cache;
+mod parallel;
 use cache::Cache;
 mod parser;
 mod preview;
@@ -77,28 +78,81 @@ fn lex(src: &str) -> Answer<Vec<Tok>> {
     }
     Ok(out)
 }
+fn names(out: &mut String, tree: &Tree) {
+    for (i, t) in tree.t.iter().enumerate() {
+        if t.name() {
+            out.push_str(&tree.row(i));
+        }
+    }
+}
+
+fn listing(out: &mut String, tree: &Tree) {
+    for (i, t) in tree.t.iter().enumerate() {
+        writeln!(
+            out,
+            "token {} {} {} {} {} {} {}",
+            i + 1,
+            t.start,
+            t.end,
+            t.row,
+            t.col,
+            t.level,
+            t.w
+        )
+        .unwrap();
+    }
+}
+
 fn session(mut text: String, script: &str) -> Answer<String> {
     if script.len() > 16384 {
         return Err("error size\n".into());
     }
     let mut tree = Tree::parse(lex(&text)?)?;
+    if script
+        .bytes()
+        .any(|b| b != b'\n' && !(32..=126).contains(&b))
+    {
+        return Err("error script\n".into());
+    }
+    if script.lines().filter(|s| !s.is_empty()).count() > 128 {
+        return Err("error commands\n".into());
+    }
     let mut cache = Cache::build(&tree, &text, &[]);
     let (mut doc, mut rev, mut req) = (1usize, 0usize, 0usize);
     let mut history = Vec::new();
+    let mut workers = parallel::Workers::default();
+    let mut applied = 0usize;
     let mut pending: Option<(String, String, String)> = None;
     let mut out = String::new();
-    for (n, cmd) in script.lines().filter(|s| !s.is_empty()).enumerate() {
-        if n == 128 {
-            return Err("error commands\n".into());
-        }
+    for cmd in script.lines().filter(|s| !s.is_empty()) {
         let tokens = &tree.t;
         match cmd {
+            "schedule serial" | "schedule pair" | "schedule reverse" => {
+                workers.schedule = cmd[9..].into();
+                out.push_str("ok\n");
+            }
+            "inject stale" | "inject content" | "inject duplicate" | "inject route"
+            | "inject dependency" => {
+                workers.fault = cmd[7..].into();
+                out.push_str("ok\n");
+            }
+            "slots" => {
+                let n = cache.items.len();
+                writeln!(
+                    out,
+                    "slots {doc} {rev} {applied} {} {}",
+                    n.div_ceil(2),
+                    n / 2
+                )
+                .unwrap();
+            }
             _ if cmd.starts_with("preview ") => {
                 req += 1;
                 pending = None;
+                workers.explanation.clear();
                 let tag = format!("{doc} {rev} {req}");
                 writeln!(out, "request {tag}").unwrap();
-                match preview::preview(&tree, &text, &cmd[8..]) {
+                match preview::preview(&tree, &text, &cmd[8..], &mut workers, &tag) {
                     Ok((s, new)) => {
                         out.push_str(&s);
                         pending = Some((tag, text.clone(), new));
@@ -113,7 +167,9 @@ fn session(mut text: String, script: &str) -> Answer<String> {
                     tree = Tree::parse(lex(&text)?)?;
                     cache = Cache::build(&tree, &text, &cache.items);
                     pending = None;
+                    workers.explanation.clear();
                     rev += 1;
+                    applied = 0;
                     writeln!(out, "state {doc} {rev}").unwrap();
                 }
                 Err(s) => out.push_str(&s),
@@ -128,6 +184,7 @@ fn session(mut text: String, script: &str) -> Answer<String> {
                     tree = Tree::parse(lex(&text)?)?;
                     cache = Cache::build(&tree, &text, &cache.items);
                     rev += 1;
+                    applied = req;
                     writeln!(out, "state {doc} {rev}").unwrap();
                 } else {
                     out.push_str("error stale\n");
@@ -139,7 +196,9 @@ fn session(mut text: String, script: &str) -> Answer<String> {
                     tree = Tree::parse(lex(&text)?)?;
                     cache = Cache::build(&tree, &text, &cache.items);
                     pending = None;
+                    workers.explanation.clear();
                     rev += 1;
+                    applied = 0;
                     writeln!(out, "state {doc} {rev}").unwrap();
                 } else {
                     out.push_str("error history\n");
@@ -147,10 +206,30 @@ fn session(mut text: String, script: &str) -> Answer<String> {
             }
             "reopen" => {
                 pending = None;
+                workers.explanation.clear();
                 history.clear();
                 doc += 1;
                 rev = 0;
+                applied = 0;
                 writeln!(out, "state {doc} {rev}").unwrap();
+            }
+            "explain" => {
+                if workers.explanation.is_empty() {
+                    out.push_str("no conflict\n");
+                } else {
+                    out.push_str(&workers.explanation);
+                }
+            }
+            "review" => {
+                if let Some((tag, _, new)) = pending.as_ref() {
+                    writeln!(out, "review {tag}").unwrap();
+                    let proposed = Tree::parse(lex(new)?)?;
+                    listing(&mut out, &proposed);
+                    names(&mut out, &proposed);
+                    writeln!(out, "bytes {}\n{}", new.len(), new).unwrap();
+                } else {
+                    out.push_str("no preview\n");
+                }
             }
             "audit" => out.push_str(&cache.audit(&tree)),
             "state" => writeln!(out, "state {doc} {rev}").unwrap(),
@@ -166,29 +245,8 @@ fn session(mut text: String, script: &str) -> Answer<String> {
                 }
                 None => out.push_str("error selector\n"),
             },
-            "names" => {
-                for (i, t) in tokens.iter().enumerate() {
-                    if t.name() {
-                        out.push_str(&tree.row(i));
-                    }
-                }
-            }
-            "tokens" => {
-                for (i, t) in tokens.iter().enumerate() {
-                    writeln!(
-                        out,
-                        "token {} {} {} {} {} {} {}",
-                        i + 1,
-                        t.start,
-                        t.end,
-                        t.row,
-                        t.col,
-                        t.level,
-                        t.w
-                    )
-                    .unwrap();
-                }
-            }
+            "names" => names(&mut out, &tree),
+            "tokens" => listing(&mut out, &tree),
             "export" => writeln!(out, "bytes {}\n{}", text.len(), text).unwrap(),
             _ => out.push_str("error command\n"),
         }

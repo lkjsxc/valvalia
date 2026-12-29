@@ -36,7 +36,7 @@ pub fn substitute(text: &str, range: Span, replacement: &str) -> Result<String, 
 
 pub fn prepare(old: &Snapshot, args: &str) -> Result<String, String> {
     let (number, encoded) = args.split_once(' ').ok_or("error command\n".to_string())?;
-    let ordinal = number.parse::<usize>().map_err(|_| "error statement\n".to_string())?;
+    let ordinal = crate::commands::number(number).ok_or("error statement\n".to_string())?;
     let span = select(&old.tree, &old.text, ordinal)?;
     let replacement = encoded.replace("|", "\n");
     let parsed = syntax::parse(&replacement)?;

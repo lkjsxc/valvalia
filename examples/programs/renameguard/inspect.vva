@@ -28,7 +28,7 @@ fn spelling<'a>(tree: &Tree, text: &'a str, owner: usize, word: &'a str) -> Name
 }
 
 pub fn select(tree: &Tree, offset: &str) -> Option<usize> {
-    let at = offset.parse::<usize>().ok()?;
+    let at = crate::commands::number(offset)?;
     let i = tree.tokens.partition_point(|t| t.end <= at);
     if i == tree.tokens.len() { return None; }
     let token = tree.tokens[i];

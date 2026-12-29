@@ -1,0 +1,81 @@
+//! A slot owns assignments by function ordinal. The snapshot contains the
+//! corresponding summaries in source order. Neither identity depends on a
+//! thread id. A slot remains present when its assignment list is empty.
+use crate::cache::Function;
+use crate::document::Tag;
+use crate::syntax::Tree;
+
+#[derive(Clone, Copy)]
+pub struct Assignment {
+    pub ordinal: usize,
+    pub statement: usize,
+    pub start: usize,
+    pub end: usize,
+}
+
+pub struct Slot {
+    pub number: usize,
+    pub work: Vec<Assignment>,
+}
+
+pub struct Ledger {
+    pub document: usize,
+    pub revision: usize,
+    pub applied: usize,
+    pub slots: Vec<Slot>,
+}
+
+impl Ledger {
+    pub fn partition(tree: &Tree, tag: Tag, applied: usize) -> Self {
+        let mut slots = vec![
+            Slot { number: 0, work: Vec::new() },
+            Slot { number: 1, work: Vec::new() },
+        ];
+        let mut ordinal = 0usize;
+        for (i, stmt) in tree.statements.iter().enumerate() {
+            if stmt.function == 0 { continue; }
+            slots[ordinal % 2].work.push(Assignment {
+                ordinal,
+                statement: i,
+                start: stmt.start,
+                end: stmt.end,
+            });
+            ordinal += 1;
+        }
+        Ledger {
+            document: tag.document,
+            revision: tag.revision,
+            applied,
+            slots,
+        }
+    }
+
+    pub fn report(&self) -> String {
+        format!("slots {} {} {} {} {}\n", self.document, self.revision,
+            self.applied, self.slots[0].work.len(), self.slots[1].work.len())
+    }
+
+    pub fn consistent(&self, tree: &Tree, functions: &[Function], tag: Tag) -> bool {
+        if self.document != tag.document || self.revision != tag.revision { return false; }
+        if self.applied > tag.request || self.slots.len() != 2 { return false; }
+        let mut n = 0usize;
+        for (pos, stmt) in tree.statements.iter().enumerate() {
+            if stmt.function == 0 { continue; }
+            let slot = &self.slots[n % 2];
+            if slot.number != n % 2 || n / 2 >= slot.work.len() || n >= functions.len() {
+                return false;
+            }
+            let work = slot.work[n / 2];
+            if work.ordinal != n || work.statement != pos ||
+                    work.start != stmt.start || work.end != stmt.end {
+                return false;
+            }
+            let entry = &functions[n];
+            if entry.start != stmt.start || entry.byte != tree.tokens[stmt.start].start {
+                return false;
+            }
+            n += 1;
+        }
+        n == functions.len() && n == self.slots[0].work.len() + self.slots[1].work.len()
+    }
+}

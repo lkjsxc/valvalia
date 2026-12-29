@@ -1,0 +1,104 @@
+//! Validate ids, coverage, exact source and the contents of each proposal
+//! before exposing any of it to the accepted cache.
+use crate::cache::{self, Function};
+use crate::conflict;
+use crate::names;
+use crate::slots::Assignment;
+use crate::source::Kind;
+use crate::workers::{Batch, Round, Update};
+
+fn layout(round: &Round, work: Assignment, update: &Update) -> bool {
+    if update.ordinal != work.ordinal { return false; }
+    let tree = &round.draft.tree;
+    let source = &round.draft.text;
+    let stmt = tree.statements[work.statement];
+    if stmt.start != work.start || stmt.end != work.end || stmt.function == 0 { return false; }
+    let function = &update.summary;
+    if function.start != stmt.start { return false; }
+    if function.byte != tree.tokens[stmt.start].start { return false; }
+    if function.source.as_str() != cache::projection(tree, source, stmt) { return false; }
+    let old = &round.old.cache.functions[work.ordinal];
+    update.hit == old.valid(tree, source, stmt)
+}
+
+// Dependencies form an ordered set of distinct spellings, including misses.
+// Check both directions to exclude extra dependencies and forgotten misses.
+fn dependencies(round: &Round, function: &Function) -> bool {
+    let tree = &round.draft.tree;
+    let source = &round.draft.text;
+    let mut seen = 0usize;
+    for row in &function.entries {
+        if *row.address.path.last().unwrap() != 0 { continue; }
+        let i = function.start + row.offset;
+        let name = tree.tokens[i].word(source);
+        let mut found = false;
+        for prior in &function.dependencies[..seen] {
+            if prior.name.as_str() == name {
+                if prior.binding != row.address.id { return false; }
+                found = true;
+                break;
+            }
+        }
+        if !found {
+            if seen >= function.dependencies.len() { return false; }
+            let dependency = &function.dependencies[seen];
+            if dependency.name.as_str() != name || dependency.binding != row.address.id {
+                return false;
+            }
+            seen += 1;
+        }
+    }
+    seen == function.dependencies.len()
+}
+
+fn contents(round: &Round, work: Assignment, function: &Function,
+            conflicts: &[usize], position: &mut usize) -> bool {
+    let tree = &round.draft.tree;
+    let source = &round.draft.text;
+    let mut n = 0usize;
+    for i in work.start..work.end {
+        if tree.tokens[i].kind != Kind::Name || tree.sites[i].scope == 0 { continue; }
+        if n >= function.entries.len() { return false; }
+        let row = &function.entries[n];
+        if row.offset != i - work.start { return false; }
+        let expected = names::resolve(tree, source, i);
+        if row.address.id != expected.id || row.address.path != expected.path {
+            return false;
+        }
+        let before = round.old.tree.tokens[i].word(&round.old.text);
+        let after = tree.tokens[i].word(source);
+        if conflict::changed(&round.old.addresses[i], before, &expected, after) {
+            if *position >= conflicts.len() || conflicts[*position] != i { return false; }
+            *position += 1;
+        }
+        n += 1;
+    }
+    n == function.entries.len() && dependencies(round, function)
+}
+
+pub fn batch(round: &Round, reply: &Batch) -> Result<(), String> {
+    if reply.tag != round.tag || reply.previous != round.ledger.applied {
+        return Err("error reply-stale\n".to_string());
+    }
+    if reply.slot >= round.ledger.slots.len() {
+        return Err("error reply-slot\n".to_string());
+    }
+    let slot = &round.ledger.slots[reply.slot];
+    if slot.work.len() != reply.updates.len() {
+        return Err("error reply-count\n".to_string());
+    }
+    let mut conflict = 0usize;
+    for (i, work) in slot.work.iter().enumerate() {
+        let update = &reply.updates[i];
+        if !layout(round, *work, update) {
+            return Err("error reply-layout\n".to_string());
+        }
+        if !contents(round, *work, &update.summary, &reply.conflicts, &mut conflict) {
+            return Err("error reply-content\n".to_string());
+        }
+    }
+    if conflict != reply.conflicts.len() {
+        return Err("error reply-content\n".to_string());
+    }
+    Ok(())
+}

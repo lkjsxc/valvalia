@@ -16,9 +16,9 @@ def witness(engine, mode):
         if mode == "edited":
             file = app / "conflict.vva"
             s = file.read_text()
-            marker = "if changed(&addresses[i], before, &next[i], after)"
+            marker = "old.id != new.id || (old.id == 0 && before != after)"
             assert s.count(marker) == 1
-            file.write_text(s.replace(marker, "if before != after && " + marker[3:]))
+            file.write_text(s.replace(marker, "before != after && (" + marker + ")"))
         paths = ["capture.py", "capture.cmd"]
         for path in paths:
             shutil.copyfile(FIX / path, root / path)

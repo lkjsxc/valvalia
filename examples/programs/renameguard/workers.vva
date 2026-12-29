@@ -1,0 +1,100 @@
+//! Each arm reads the same immutable documents and work partition. It
+//! returns replacements for its own summaries and all changed occurrences.
+//! No mutation of the accepted state is possible during dispatch.
+use crate::cache::{self, Function};
+use crate::conflict;
+use crate::document::{Snapshot, Tag};
+use crate::edits::Draft;
+use crate::slots::{Assignment, Ledger};
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Order { Serial, Pair, Reverse }
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Fault { None, Stale, Content, Duplicate, Route, Dependency }
+
+pub struct Update {
+    pub ordinal: usize,
+    pub hit: bool,
+    pub summary: Function,
+}
+
+pub struct Batch {
+    pub tag: Tag,
+    pub previous: usize,
+    pub slot: usize,
+    pub updates: Vec<Update>,
+    pub conflicts: Vec<usize>,
+}
+
+pub struct Round<'a> {
+    pub old: &'a Snapshot,
+    pub draft: &'a Draft,
+    pub ledger: &'a Ledger,
+    pub tag: Tag,
+    pub replies: Option<(Batch, Batch)>,
+}
+
+fn propose(round: &Round, work: Assignment) -> Update {
+    let proposed = &round.draft.tree;
+    let stmt = proposed.statements[work.statement];
+    let text = &round.draft.text;
+    let previous = &round.old.cache.functions[work.ordinal];
+    let hit = previous.valid(proposed, text, stmt);
+    let summary = if hit {
+        let mut next = previous.clone();
+        next.rebase(stmt.start, proposed.tokens[stmt.start].start);
+        next
+    } else {
+        cache::summarize(proposed, text, stmt)
+    };
+    Update { ordinal: work.ordinal, hit, summary }
+}
+
+// Collect every change in the slot. The earliest conflict across slots
+// may be in the batch examined last, or in a module statement.
+fn collect(round: &Round, function: &Function, conflicts: &mut Vec<usize>) {
+    let old = round.old;
+    let draft = round.draft;
+    for entry in &function.entries {
+        let i = function.start + entry.offset;
+        let before = old.tree.tokens[i].word(&old.text);
+        let after = draft.tree.tokens[i].word(&draft.text);
+        if conflict::changed(&old.addresses[i], before, &entry.address, after) {
+            conflicts.push(i);
+        }
+    }
+}
+
+fn run(round: &Round, number: usize) -> Batch {
+    let slot = &round.ledger.slots[number];
+    let mut updates = Vec::with_capacity(slot.work.len());
+    let mut conflicts = Vec::new();
+    for work in &slot.work {
+        let update = propose(round, *work);
+        collect(round, &update.summary, &mut conflicts);
+        updates.push(update);
+    }
+    Batch {
+        tag: round.tag,
+        previous: round.ledger.applied,
+        slot: slot.number,
+        updates,
+        conflicts,
+    }
+}
+
+pub fn dispatch(round: &mut Round, order: Order) -> (Batch, Batch) {
+    if order == Order::Serial {
+        return (run(round, 0), run(round, 1));
+    }
+    // update joins the linear worker answer exactly once. Both argument
+    // positions are known at commit, irrespective of the completion order.
+    std::task::update(round,
+        |state| run(state, 0),
+        |state| run(state, 1),
+        |state, first, second| {
+            state.replies = Some((first, second));
+        });
+    round.replies.take().unwrap()
+}

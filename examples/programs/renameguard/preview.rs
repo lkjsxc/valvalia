@@ -1,7 +1,13 @@
 use crate::{lex, Answer, Tree, RESERVED};
 use std::{collections::BTreeMap, fmt::Write};
 
-pub fn preview(tree: &Tree, text: &str, args: &str) -> Answer<(String, String)> {
+pub fn preview(
+    tree: &Tree,
+    text: &str,
+    args: &str,
+    workers: &mut crate::parallel::Workers,
+    tag: &str,
+) -> Answer<(String, String)> {
     let mut plan = BTreeMap::new();
     let mut input = args.split_whitespace();
     while let Some(off) = input.next() {
@@ -29,9 +35,14 @@ pub fn preview(tree: &Tree, text: &str, args: &str) -> Answer<(String, String)> 
     }
     let mut edits = vec![];
     let mut rows = String::new();
+    let mut inserted = 0usize;
     for (i, t) in tree.t.iter().enumerate().filter(|(_, t)| t.name()) {
         if let Some(&w) = plan.get(&tree.address(i).0) {
             if w != t.w {
+                inserted += w.len();
+                if inserted > 8192 {
+                    return Err("error size\n".into());
+                }
                 writeln!(rows, "edit {} {} {} {} {}", i + 1, t.start, t.end, t.w, w).unwrap();
                 edits.push((t.start..t.end, w));
             }
@@ -43,26 +54,15 @@ pub fn preview(tree: &Tree, text: &str, args: &str) -> Answer<(String, String)> 
     }
     let after = Tree::parse(lex(&new)?)?;
     assert_eq!(tree.t.len(), after.t.len());
-    for (i, t) in tree.t.iter().enumerate().filter(|(_, t)| t.name()) {
-        if tree.identity(i) != after.identity(i) {
-            return Err(format!(
-                "conflict {} {} {} {} {} {} {} {}\n",
-                i + 1,
-                t.row,
-                t.col,
-                t.w,
-                tree.identity(i),
-                tree.address(i).1,
-                after.identity(i),
-                after.address(i).1
-            ));
-        }
-    }
+    workers.compare(tree, &after, tag)?;
     Ok((format!("preview {}\n{rows}", edits.len()), new))
 }
 
 pub fn replace(tree: &Tree, text: &str, args: &str) -> Answer<String> {
     let (number, raw) = args.split_once(' ').ok_or("error command\n")?;
+    if !number.bytes().all(|c| c.is_ascii_digit()) {
+        return Err("error statement\n".into());
+    }
     let pos = number
         .parse::<usize>()
         .ok()
