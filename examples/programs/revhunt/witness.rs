@@ -73,6 +73,7 @@ fn request(line: &str) -> String {
             ["graph"] => g.graph(),
             ["causes"] => g.explain(&e.live),
             ["state"] => e.state(&g),
+            ["singles"] => e.tests(&g),
             [v @ ("pass"|"fail"|"skip"),name] => e.report(&g,name,v),
             _ => format!("reject {} command", i+1),
         });
@@ -155,6 +156,56 @@ impl Evidence {
         let live = self.live.iter().map(|&x| g.names[x]).collect::<Vec<_>>().join(" ");
         let mut s = format!("run {} v{} live {live} log", self.run, self.log.len());
         for item in &self.log {write!(s, " {item}").unwrap();}
+        s
+    }
+}
+
+#[derive(Clone, Debug, PartialOrd, Ord, PartialEq, Eq)]
+struct Score {
+    worst: usize,
+    squares: usize,
+    ids: Vec<usize>,
+    groups: Vec<Vec<usize>>,
+}
+
+impl Score {
+    fn predict(g: &Graph, live: &[usize], ids: Vec<usize>) -> Self {
+        let mut groups = vec![vec![]; 1 << ids.len()];
+        for &c in live {
+            let k = ids.iter().fold(0, |k,&t| k*2 + usize::from(g.fails(t,c)));
+            groups[k].push(c);
+        }
+        let worst = groups.iter().map(Vec::len).max().unwrap();
+        let squares = groups.iter().map(|group| group.len().pow(2)).sum();
+        Self { worst, squares, ids, groups }
+    }
+
+    fn name(&self, g: &Graph) -> String {
+        self.ids.iter().map(|&i| g.names[i]).collect::<Vec<_>>().join("+")
+    }
+
+    fn detail(&self, g: &Graph) -> String {
+        let buckets = self.groups.iter().map(|group| group.iter()
+            .map(|&i| g.names[i]).collect::<Vec<_>>().join(",")).collect::<Vec<_>>();
+        format!("{}={},{}[{}]", self.name(g), self.worst, self.squares, buckets.join("|"))
+    }
+}
+
+impl Evidence {
+    fn scores(&self, g: &Graph) -> Vec<Score> {
+        let mut scores = vec![];
+        for i in 0..g.names.len() {
+            if !self.closed[i] {
+                let single = Score::predict(g,&self.live,vec![i]);
+                if single.worst < self.live.len() { scores.push(single); }
+            }
+        }
+        scores
+    }
+
+    fn tests(&self, g: &Graph) -> String {
+        let mut s = "tests".to_string();
+        for score in self.scores(g) { write!(s," {}",score.detail(g)).unwrap(); }
         s
     }
 }

@@ -53,6 +53,11 @@ def cases(stage):
                            "fail A;fail B;state;skip B;state;fail R;pass T;pass Z;state"]:
                 yield Search(graph).case(script)
 
+    if stage >= 4:
+        for graph in graphs():
+            yield Search(graph).case("singles;pass A;singles;fail C;singles")
+        yield Search("R A:R B:R C:B D:A,B T:C,D").case("fail D;singles")
+
 def run(cmd, data=b"", timeout=50):
     result = subprocess.run(cmd, cwd=ROOT, input=data, stdout=subprocess.PIPE,
                             timeout=timeout, check=True)

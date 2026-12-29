@@ -69,6 +69,8 @@ class Search:
     def execute(self, cmd):
         if cmd == "causes":
             return self.causes()
+        if cmd == "singles":
+            return " ".join(["tests", *map(self.detail, self.scores(1))])
         if cmd == "state":
             return self.state()
         fields = cmd.split()
@@ -78,3 +80,25 @@ class Search:
 
     def case(self, script):
         return self.text + "|" + script, " / ".join(self.execute(c) for c in script.split(";"))
+
+    def groups(self, tests):
+        from itertools import product
+        return [[i for i in self.live if tuple(t in self.worlds[i] for t in tests) == pattern]
+                for pattern in product((False, True), repeat=len(tests))]
+
+    def score(self, tests):
+        sizes = list(map(len, self.groups(tests)))
+        return max(sizes), sum(x*x for x in sizes), len(tests), tests
+
+    def scores(self, budget):
+        useful = [i for i in range(1, self.tip) if i not in self.closed
+                  and all(self.groups((i,)))]
+        return [self.score((t,)) for t in useful]
+
+    def label(self, ids):
+        return "+".join(self.names[i] for i in ids)
+
+    def detail(self, score):
+        worst, squares, _, ids = score
+        text = "|".join(",".join(self.names[i] for i in group) for group in self.groups(ids))
+        return f"{self.label(ids)}={worst},{squares}[{text}]"

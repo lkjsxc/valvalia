@@ -1,3 +1,4 @@
+mod partition;
 mod evidence;
 mod ancestry;
 mod history;
@@ -27,7 +28,9 @@ fn request(line: &str) -> String {
         }
         let cmd = command.trim();
         let fields: Vec<&str> = cmd.split_ascii_whitespace().collect();
-        if cmd == "state" {
+        if cmd == "singles" {
+            partition::singles(&h, &sets, &e, &mut out);
+        } else if cmd == "state" {
             evidence::state(&h, &e, &mut out);
         } else if fields.len() == 2 && evidence::parse(fields[0]).is_some() {
             let value = evidence::parse(fields[0]).unwrap();

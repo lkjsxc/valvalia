@@ -1,0 +1,7 @@
+struct Revision { id: usize }
+fn main() {
+    let v = vec![Revision { id: 1 }, Revision { id: 2 }];
+    let mut yes = Vec::new(); let mut no = Vec::new();
+    for r in &v { if r.id == 1 { yes.push(r); } else { no.push(r); } }
+    assert!(yes[0].id == 1 && no[0].id == 2);
+}

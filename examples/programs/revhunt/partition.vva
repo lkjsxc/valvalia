@@ -1,0 +1,63 @@
+use crate::history::{History, Revision};
+use crate::ancestry::has;
+use crate::evidence::Evidence;
+
+// The two vectors only own their slots. Names and parent lists stay in h.
+pub struct Split<'a> {
+    pub pass: Vec<&'a Revision>,
+    pub fail: Vec<&'a Revision>,
+}
+
+pub fn divide<'a>(h: &'a History, possible: u64, ancestors: u64) -> Split<'a> {
+    let mut pass = Vec::new();
+    let mut fail = Vec::new();
+    for row in &h.rows {
+        if has(possible, row.id) {
+            if has(ancestors, row.id) {
+                fail.push(row);
+            } else {
+                pass.push(row);
+            }
+        }
+    }
+    Split { pass, fail }
+}
+
+pub fn names(rows: &[&Revision], out: &mut String) {
+    let mut first = true;
+    for row in rows {
+        if !first {
+            out.push(',');
+        }
+        first = false;
+        out.push_str(&row.name);
+    }
+}
+
+pub fn useful(s: &Split) -> bool {
+    !s.pass.is_empty() && !s.fail.is_empty()
+}
+
+fn show(name: &str, s: &Split, out: &mut String) {
+    let a = s.pass.len();
+    let b = s.fail.len();
+    let worst = if a > b { a } else { b };
+    out.push_str(&format!(" {}={},{}[", name, worst, a*a+b*b));
+    names(&s.pass, out);
+    out.push('|');
+    names(&s.fail, out);
+    out.push(']');
+}
+
+pub fn singles(h: &History, sets: &[u64], e: &Evidence, out: &mut String) {
+    out.push_str("tests");
+    for row in &h.rows {
+        // An excluded cause may still distinguish two surviving ancestors.
+        if !has(e.closed, row.id) {
+            let groups = divide(h, e.possible, sets[row.id]);
+            if useful(&groups) {
+                show(&row.name, &groups, out);
+            }
+        }
+    }
+}
