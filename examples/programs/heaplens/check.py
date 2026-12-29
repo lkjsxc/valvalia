@@ -6,6 +6,8 @@ from pathlib import Path
 import subprocess
 import sys
 
+from oracle import Graph
+
 HERE = Path(__file__).resolve().parent
 BUILD = Path("target/heaplens").resolve()
 V = Path(os.environ["VALVALIA_COMPILER"]).resolve()
@@ -25,7 +27,7 @@ def fixture(name):
     return (HERE / "fixtures" / (name + ".heap")).read_text().strip()
 
 
-def cases(n):
+def records():
     yield fixture("document"), """dump 3 4128 2 2
 object 10 24 Document
 object 20 8 Cache
@@ -56,6 +58,14 @@ edge 32 20 recent 30
         yield block, f"error {reason}\n"
 
 
+def cases(n):
+    yield from records()
+    if n >= 2:
+        for text in [fixture("document"), fixture("diamond"), "object 8 0 Alone"]:
+            graph = Graph(text)
+            yield text + "\n?live", graph.live(graph.answer())
+
+
 def compare(label, actual, expected):
     if actual != expected:
         diff = difflib.unified_diff(expected.splitlines(True), actual.splitlines(True),
@@ -69,16 +79,18 @@ def check(engine, n):
     batch = list(cases(n))
     data = "\n---\n".join(text for text, _ in batch)
     expected = "".join(output + ".\n" for _, output in batch)
-    compare("rust", run([RUST], data), expected)
+    dumps = list(records())
+    compare("rust", run([RUST], "\n---\n".join(t for t, _ in dumps)),
+            "".join(r + ".\n" for _, r in dumps))
     command = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
     compare(engine, run(command, data), expected)
-    print(f"complete through {n} {engine} and Rust {len(batch)}/{len(batch)} snapshots")
+    print(f"complete through {n} {engine} {len(batch)}/{len(batch)} snapshots Rust dumps {len(dumps)}")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", type=int, choices=range(1, 2), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 3), required=True)
     args = parser.parse_args()
     try:
         check(args.engine, args.through)

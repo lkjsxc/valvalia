@@ -1,5 +1,7 @@
 // One bounded input, a separate namespace for every snapshot.
 mod dump;
+mod mark;
+mod report;
 
 fn read(input: &mut Stdin) -> Result<String, &'static str> {
     let mut bytes = Vec::new();
@@ -24,11 +26,22 @@ fn read(input: &mut Stdin) -> Result<String, &'static str> {
 }
 
 fn snapshot(text: &str) -> String {
-    let heap = match dump::parse(text) {
+    let mut parts = text.split('?');
+    let heap = match dump::parse(parts.next().unwrap()) {
         Ok(value) => value,
         Err(e) => return format!("error {} {}\n", e.line, e.kind),
     };
-    dump::records(&heap)
+    let mut output = String::new();
+    let mut any = false;
+    for command in parts {
+        any = true;
+        if command.trim() == "live" {
+            output.push_str(&report::live(&heap, &mark::scan(&heap)));
+        } else {
+            output.push_str("error query\n");
+        }
+    }
+    if any { output } else { dump::records(&heap) }
 }
 
 pub fn main(mut input: Stdin, mut out: Stdout) {

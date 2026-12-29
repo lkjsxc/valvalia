@@ -1,0 +1,78 @@
+"""Independent set intersection, queue and shortest proof relaxation."""
+from collections import defaultdict, deque
+from itertools import combinations
+
+
+def subsets(items):
+    for length in range(len(items) + 1):
+        for group in combinations(items, length):
+            yield frozenset(group)
+
+
+class Graph:
+    def __init__(self, text):
+        self.objects = {}
+        self.roots = {}
+        self.rules = {}
+        for line in text.splitlines():
+            op, k, *rest = line.split()
+            if op == "object":
+                self.objects[int(k)] = (int(rest[0]), rest[1])
+            elif op == "root":
+                self.roots[k] = int(rest[0])
+            elif op == "edge":
+                a, field, b = rest
+                self.rules[int(k)] = ((int(a),), field, int(b))
+
+    def closed(self, initial):
+        # Intersect every model, even those containing ungrounded cycles.
+        live = set(self.objects)
+        for candidate in subsets(self.objects):
+            if initial <= candidate and all(
+                not set(args) <= candidate or dst in candidate
+                for args, _, dst in self.rules.values()
+            ):
+                live.intersection_update(candidate)
+        return live
+
+    def queue(self, initial):
+        users = defaultdict(list)
+        for args, _, dst in self.rules.values():
+            for k in set(args):
+                users[k].append((args, dst))
+        live = set(initial)
+        todo = deque(initial)
+        while todo:
+            for args, dst in users[todo.popleft()]:
+                if dst not in live and all(k in live for k in args):
+                    live.add(dst)
+                    todo.append(dst)
+        return live
+
+    def answer(self, omit=()):
+        initial = {v for k, v in self.roots.items() if k not in omit}
+        live = self.closed(initial) if len(self.objects) <= 10 else self.queue(initial)
+        depths = dict.fromkeys(initial, 0)
+        while True:
+            before = depths.copy()
+            for args, _, dst in self.rules.values():
+                distance = max(depths.get(k, float("inf")) for k in args) + 1
+                if distance < depths.get(dst, float("inf")):
+                    depths[dst] = distance
+            if before == depths:
+                break
+        assert depths.keys() == live
+        return depths
+
+    def live(self, d):
+        out = []
+        classes = defaultdict(lambda: [0] * 4)
+        for k, (size, name) in sorted(self.objects.items()):
+            out.append(f"live {k} {d[k]}" if k in d else f"unreachable {k}")
+            off = 0 if k in d else 2
+            classes[name][off] += 1
+            classes[name][off+1] += size
+        for name, counts in sorted(classes.items()):
+            out.append(f"class {name} " + " ".join(map(str, counts)))
+        out.append("total " + " ".join(str(sum(col)) for col in zip(*classes.values())))
+        return "\n".join(out) + "\n"

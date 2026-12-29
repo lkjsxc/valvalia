@@ -1,0 +1,39 @@
+use crate::dump::Heap;
+
+// Even a chain through every object cannot have this depth.
+pub const DEAD: usize = 4097;
+
+pub struct Answer {
+    pub depth: Vec<usize>,
+    pub rounds: usize,
+    pub visits: usize,
+}
+
+pub fn start(h: &Heap) -> Answer {
+    let mut depth = vec![DEAD; h.width];
+    for root in &h.roots {
+        depth[root.id] = 0;
+    }
+    Answer { depth, rounds: 0, visits: 0 }
+}
+
+// A round may publish into depth d, but reads only depths < d.
+// Every productive round marks a previously unmarked object.
+// Include the final round without a discovery in the cost.
+pub fn scan(h: &Heap) -> Answer {
+    let mut a = start(h);
+    loop {
+        a.rounds += 1;
+        let mut changed = false;
+        for r in &h.rules {
+            a.visits += 1;
+            if a.depth[r.source] < a.rounds && a.depth[r.target] == DEAD {
+                a.depth[r.target] = a.rounds;
+                changed = true;
+            }
+        }
+        if !changed {
+            return a;
+        }
+    }
+}

@@ -7,8 +7,8 @@ and Python 3 on PATH for comparisons.
 ```sh
 p=examples/programs/heaplens
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$p/fixtures/document.heap"
-python3 -B "$p/check.py" interpreter --through 1
-python3 -B "$p/check.py" native --through 1
+python3 -B "$p/check.py" interpreter --through 2
+python3 -B "$p/check.py" native --through 2
 ```
 
 Use one record per line with whitespace between words. Blank lines are ignored.
@@ -25,3 +25,7 @@ IDs are 1 through 8192. Sizes and their sum must fit an unsigned 32-bit byte
 count. Names, fields and classes contain 1 to 64 ASCII letters, digits, hyphens
 or underscores. The dump reply lists counts (objects, bytes, roots and rules)
 and the resolved records in ID or name order.
+
+Append `?live` to see each object with its minimum depth or unreachable status.
+Totals list live count, live bytes, unreachable count and unreachable bytes.
+Queries are separated by question marks. Each uses the same immutable dump.
