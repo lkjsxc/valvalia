@@ -3,7 +3,9 @@ use crate::catalog::Catalog;
 use crate::lattice::Table;
 use crate::matches::Choice;
 use crate::tape::Tape;
-use crate::wire::{self, Fault};
+use crate::wire::{self, Fault, fault};
+use crate::delivery::{self, FaultKind};
+use crate::validate;
 
 // The cursor for each slot only goes forward. Partitioning by ID modulo
 // width means the owner must merge even within a single ending.
@@ -44,6 +46,8 @@ impl Merge {
 fn describe(batch: &Batch, tail: &[char], out: &mut String) {
     out.push_str("batch");
     wire::column(out, batch.slot);
+    wire::column(out, batch.range.revision);
+    wire::column(out, batch.range.version);
     wire::column(out, batch.range.prefix);
     wire::column(out, batch.range.limit);
     wire::column(out, batch.hits.len());
@@ -65,10 +69,17 @@ fn describe(batch: &Batch, tail: &[char], out: &mut String) {
 pub struct Owner {
     pub slots: Vec<Slot>,
     trace: String,
+    saved: Option<Batch>,
+    pub inject: FaultKind,
 }
 
 pub fn new(book: &Catalog, width: usize) -> Owner {
-    Owner { slots: batch::partition(book, width), trace: String::new() }
+    Owner {
+        slots: batch::partition(book, width),
+        trace: String::new(),
+        saved: None,
+        inject: FaultKind::Clean,
+    }
 }
 
 impl Owner {
@@ -84,16 +95,40 @@ impl Owner {
     fn install(&mut self, replies: Vec<Reply>) {
         for reply in replies {
             let slot = reply.batch.slot;
+            if slot == 0 && reply.batch.range.limit > 0 && reply.batch.range.prefix == 0 {
+                self.saved = Some(delivery::copy_batch(&reply.batch));
+            }
             describe(&reply.batch, &reply.next.tail, &mut self.trace);
             self.slots[slot].state = reply.next;
         }
     }
 
+    fn checked(&mut self, request: &Request<'_>) -> Result<Vec<Reply>, Fault> {
+        let mut replies = batch::serial(&self.slots, request);
+        if !matches!(&self.inject, FaultKind::Clean) {
+            delivery::change(&self.inject, &mut replies, &self.saved)?;
+            match validate::all(&self.slots, request, &replies) {
+                Ok(()) => return Err(fault("undetected", 0)),
+                Err(e) => {
+                    self.trace.push_str("reject batch ");
+                    self.trace.push_str(e.kind);
+                    self.trace.push('\n');
+                }
+            }
+            self.inject = FaultKind::Clean;
+            // The failed round has no authority to change the inputs to retry.
+            replies = batch::serial(&self.slots, request);
+        }
+        validate::all(&self.slots, request, &replies)?;
+        replies.sort_by_key(|reply: &Reply| reply.batch.slot);
+        Ok(replies)
+    }
+
     pub fn update(&mut self, book: &Catalog, tape: &Tape, counts: &[usize],
-                  table: &mut Table) -> Result<(), Fault> {
-        let range = Range { prefix: table.len(), limit: tape.len() };
+                  table: &mut Table, range: Range) -> Result<(), Fault> {
         let request = Request { book, tape, counts, range };
-        let replies = batch::serial(&self.slots, &request);
+        let replies = self.checked(&request)?;
+        table.truncate(range.prefix);
         let mut merge = begin(replies.len());
         for pos in range.prefix..range.limit {
             let edges = merge.at(&replies, pos + 1);

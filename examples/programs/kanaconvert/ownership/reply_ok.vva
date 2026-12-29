@@ -1,0 +1,9 @@
+struct Reply { names: Vec<String> }
+fn save(_: &str) -> Reply {
+    let learned = String::from("word");
+    Reply { names: vec![learned] }
+}
+fn main() {
+    let saved = save("catalog");
+    assert!(saved.names[0].len() == 4);
+}

@@ -10,6 +10,8 @@ mod editor;
 mod learning;
 mod batch;
 mod owner;
+mod delivery;
+mod validate;
 
 use crate::wire::{Fault, fault};
 

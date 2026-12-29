@@ -1,6 +1,7 @@
 use crate::wire::{Fault, fault};
 
 // offsets includes a sentinel, so every scalar range has a byte range.
+#[derive(Clone)]
 pub struct Tape {
     pub units: Vec<char>,
     pub offsets: Vec<usize>,

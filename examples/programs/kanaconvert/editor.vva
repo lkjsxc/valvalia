@@ -1,5 +1,7 @@
 use crate::catalog::Catalog;
 use crate::learning;
+use crate::delivery;
+use crate::batch::Range;
 use crate::owner::{self, Owner};
 use crate::index::{self, Index};
 use crate::lattice::{self, Table};
@@ -18,6 +20,7 @@ pub struct Editor {
     pub table: Table,
     pub counts: Vec<usize>,
     pub revision: usize,
+    pub version: usize,
     trie: Index,
     remaining: usize,
 }
@@ -30,6 +33,7 @@ pub fn new(book: &Catalog, width: usize) -> Editor {
         table: lattice::new(),
         counts: vec![0usize; book.words.len()],
         revision: 0,
+        version: 0,
         trie: index::build(book, 0, 1),
         remaining: 65536,
     }
@@ -46,10 +50,7 @@ impl Editor {
     }
 
     fn update(&mut self, book: &Catalog, fresh: bool) -> Result<(), Fault> {
-        if self.workers.active() {
-            self.spend(self.tape.len() - self.table.len())?;
-            self.workers.update(book, &self.tape, &self.counts, &mut self.table)?;
-        } else if fresh {
+        if fresh {
             self.spend(self.tape.len())?;
             self.table = lattice::fresh(book, &self.tape, &self.counts)?;
         } else {
@@ -66,8 +67,20 @@ impl Editor {
     pub fn append(&mut self, book: &Catalog, text: &str, field: usize, fresh: bool)
         -> Result<(), Fault>
     {
-        self.tape.append(text, field)?;
-        self.update(book, fresh)?;
+        if self.workers.active() {
+            let mut proposal = self.tape.clone();
+            proposal.append(text, field)?;
+            let range = Range {
+                revision: self.revision + 1, version: self.version,
+                prefix: self.tape.len(), limit: proposal.len(),
+            };
+            self.spend(range.limit - range.prefix)?;
+            self.workers.update(book, &proposal, &self.counts, &mut self.table, range)?;
+            self.tape = proposal;
+        } else {
+            self.tape.append(text, field)?;
+            self.update(book, fresh)?;
+        }
         self.revision += 1;
         Ok(())
     }
@@ -79,9 +92,18 @@ impl Editor {
             return Ok(false);
         }
         let keep = self.tape.len() - amount;
-        self.tape.truncate(keep);
-        self.table.truncate(keep);
-        self.update(book, fresh)?;
+        if self.workers.active() {
+            let range = Range {
+                revision: self.revision + 1, version: self.version,
+                prefix: keep, limit: keep,
+            };
+            self.workers.update(book, &self.tape, &self.counts, &mut self.table, range)?;
+            self.tape.truncate(keep);
+        } else {
+            self.tape.truncate(keep);
+            self.table.truncate(keep);
+            self.update(book, fresh)?;
+        }
         self.revision += 1;
         Ok(true)
     }
@@ -101,13 +123,23 @@ impl Editor {
         let delta = learning::occurrences(path, self.counts.len());
         // Prices lose information once the count reaches the base.
         // Save the actual counters and move the reading into history.
-        let reading = std::mem::replace(&mut self.tape, tape::empty());
-        let counts = self.counts.clone();
+        let mut updated = self.counts.clone();
+        let names = learning::apply(book, &mut updated, &delta);
+        let empty = tape::empty();
+        if self.workers.active() {
+            let range = Range {
+                revision: self.revision + 1, version: self.version + 1,
+                prefix: 0, limit: 0,
+            };
+            self.workers.update(book, &empty, &updated, &mut self.table, range)?;
+        } else {
+            self.table.truncate(0);
+        }
+        let reading = std::mem::replace(&mut self.tape, empty);
+        let counts = std::mem::replace(&mut self.counts, updated);
         self.history.push(Confirmation { reading, counts });
-        let names = learning::apply(book, &mut self.counts, &delta);
         learning::report(text, &names, out);
-        self.table.truncate(0);
-        self.update(book, false)?;
+        self.version += 1;
         self.revision += 1;
         Ok(())
     }
@@ -117,20 +149,34 @@ impl Editor {
             out.push_str("reject busy\n");
             return Ok(());
         }
-        let Some(saved) = self.history.pop() else {
+        if self.history.is_empty() {
             out.push_str("reject history\n");
             return Ok(());
-        };
+        }
+        if self.workers.active() {
+            let len = self.history.last().unwrap().reading.len();
+            self.spend(len)?;
+            let old = self.history.last().unwrap();
+            let range = Range {
+                revision: self.revision + 1, version: self.version + 1,
+                prefix: 0, limit: len,
+            };
+            self.workers.update(book, &old.reading, &old.counts, &mut self.table, range)?;
+        }
+        let saved = self.history.pop().unwrap();
         self.tape = saved.reading;
         self.counts = saved.counts;
-        self.update(book, fresh)?;
+        if !self.workers.active() {
+            self.update(book, fresh)?;
+        }
+        self.version += 1;
         self.revision += 1;
         out.push_str("undo\n");
         Ok(())
     }
 
     fn display(&self, book: &Catalog, out: &mut String) {
-        out.push_str(&format!("state {} {}\n", self.revision, self.tape.len()));
+        out.push_str(&format!("state {} {} {}\n", self.revision, self.tape.len(), self.version));
         learning::totals(&self.counts, out);
         self.table.show(book, &self.tape, out);
     }
@@ -192,7 +238,14 @@ pub fn script(book: &Catalog, fields: &mut Fields<'_>, fresh: bool, width: usize
         if commands > 128 {
             return Err(fault("commands", fields.pos + 1));
         }
-        let op = fields.take()?;
+        let mut op = fields.take()?;
+        if op == "X" && width > 0 {
+            let kind = fields.take()?;
+            edit.workers.inject = delivery::parse(kind, fields.pos)?;
+            op = fields.take()?;
+        } else {
+            edit.workers.inject = delivery::FaultKind::Clean;
+        }
         if op == "+" {
             let text = fields.take()?;
             edit.append(book, text, fields.pos, fresh)?;

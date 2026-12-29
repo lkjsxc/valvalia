@@ -30,6 +30,8 @@ pub fn partition(book: &Catalog, width: usize) -> Vec<Slot> {
 // matches with prefix < end <= limit. Empty ranges still move tails.
 #[derive(Copy, Clone)]
 pub struct Range {
+    pub revision: usize,
+    pub version: usize,
     pub prefix: usize,
     pub limit: usize,
 }

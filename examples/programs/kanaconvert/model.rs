@@ -341,6 +341,8 @@ fn script(b: &Book, r: &mut Reader<'_>, out: &mut String, mode: &str) -> Answer<
         0
     };
     let mut revision = 0;
+    let mut version = 0;
+    let mut held = None;
     let mut reading = String::new();
     let mut history = Vec::new();
     let mut counts = vec![0; b.entries.len()];
@@ -352,6 +354,28 @@ fn script(b: &Book, r: &mut Reader<'_>, out: &mut String, mode: &str) -> Answer<
         if steps > 128 {
             return Err(format!("commands {}", r.n));
         }
+        let (op, delivery) = if op == "X" && width > 0 {
+            let kind = r.take()?;
+            if !matches!(
+                kind,
+                "revision"
+                    | "version"
+                    | "range"
+                    | "slot"
+                    | "missing"
+                    | "duplicate"
+                    | "price"
+                    | "hit"
+                    | "omission"
+                    | "tail"
+                    | "replay"
+            ) {
+                return Err(format!("delivery {}", r.n));
+            }
+            (r.take()?, kind)
+        } else {
+            (op, "")
+        };
         let previous = revision;
         let start = reading.chars().count();
         match op {
@@ -429,15 +453,50 @@ fn script(b: &Book, r: &mut Reader<'_>, out: &mut String, mode: &str) -> Answer<
         if work * (counts.len() + 1) > 65536 {
             return Err("work 0".into());
         }
+        if revision != previous && matches!(op, "!" | "~") {
+            version += 1
+        }
         if width > 0 && revision != previous {
             let prefix = match op {
                 "+" => start,
                 "-" => reading.chars().count(),
                 _ => 0,
             };
-            report_batches(b, &reading, &counts, width, prefix, out);
+            let len = reading.chars().count();
+            if !delivery.is_empty() {
+                if (delivery == "duplicate" && width < 2)
+                    || (delivery == "replay"
+                        && !matches!(held,Some((size,epoch)) if size==len && epoch!=version && prefix==0))
+                    || (matches!(delivery, "hit" | "price" | "omission")
+                        && !search(b, &reading, &counts)
+                            .iter()
+                            .flatten()
+                            .any(|e| e.hi > prefix && e.id < b.entries.len()))
+                {
+                    return Err("fixture 0".into());
+                }
+                writeln!(
+                    out,
+                    "reject batch {}",
+                    if delivery == "replay" {
+                        "version"
+                    } else {
+                        delivery
+                    }
+                )
+                .unwrap();
+            }
+            if prefix == 0 && len > 0 {
+                held = Some((len, version))
+            }
+            report_batches(b, &reading, &counts, width, prefix, revision, version, out);
         }
-        writeln!(out, "state {revision} {}", reading.chars().count()).unwrap();
+        writeln!(
+            out,
+            "state {revision} {} {version}",
+            reading.chars().count()
+        )
+        .unwrap();
         out.push_str("uses");
         for n in &counts {
             write!(out, " {n}").unwrap()
@@ -462,6 +521,8 @@ fn report_batches(
     counts: &[usize],
     width: usize,
     prefix: usize,
+    revision: usize,
+    version: usize,
     out: &mut String,
 ) {
     let rows = search(b, text, counts);
@@ -486,7 +547,7 @@ fn report_batches(
         hits.sort_by_key(|e| (e.hi, e.id));
         writeln!(
             out,
-            "batch {slot} {prefix} {} {}\t{suffix}",
+            "batch {slot} {revision} {version} {prefix} {} {}\t{suffix}",
             rows.len(),
             hits.len()
         )

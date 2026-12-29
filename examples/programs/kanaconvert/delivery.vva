@@ -1,0 +1,118 @@
+use crate::batch::{Batch, Reply};
+use crate::wire::{Fault, fault};
+
+// Deterministic delivery faults, applied only to the owner's received
+// proposals. A rejected worker state is never used as a new starting point.
+pub enum FaultKind {
+    Clean,
+    Duplicate,
+    Missing,
+    WrongSlot,
+    WrongRevision,
+    WrongVersion,
+    WrongRange,
+    WrongPrice,
+    WrongHit,
+    Omission,
+    Tail,
+    Replay,
+}
+
+pub fn parse(s: &str, at: usize) -> Result<FaultKind, Fault> {
+    match s {
+        "duplicate" => Ok(FaultKind::Duplicate),
+        "missing" => Ok(FaultKind::Missing),
+        "slot" => Ok(FaultKind::WrongSlot),
+        "revision" => Ok(FaultKind::WrongRevision),
+        "version" => Ok(FaultKind::WrongVersion),
+        "range" => Ok(FaultKind::WrongRange),
+        "price" => Ok(FaultKind::WrongPrice),
+        "hit" => Ok(FaultKind::WrongHit),
+        "omission" => Ok(FaultKind::Omission),
+        "tail" => Ok(FaultKind::Tail),
+        "replay" => Ok(FaultKind::Replay),
+        _ => Err(fault("delivery", at)),
+    }
+}
+
+pub fn copy_batch(batch: &Batch) -> Batch {
+    Batch { slot: batch.slot, range: batch.range, hits: batch.hits.clone() }
+}
+
+fn first_hit(replies: &[Reply]) -> Result<usize, Fault> {
+    for i in 0..replies.len() {
+        if !replies[i].batch.hits.is_empty() {
+            return Ok(i);
+        }
+    }
+    Err(fault("fixture", 0))
+}
+
+pub fn change(kind: &FaultKind, replies: &mut Vec<Reply>, saved: &Option<Batch>)
+    -> Result<(), Fault>
+{
+    let width = replies.len();
+    match kind {
+        FaultKind::Clean => (),
+        FaultKind::Duplicate => {
+            if width < 2 {
+                return Err(fault("fixture", 0));
+            }
+            replies[1].batch.slot = replies[0].batch.slot;
+        }
+        FaultKind::Missing => {
+            replies.pop();
+        }
+        FaultKind::WrongSlot => {
+            replies[0].batch.slot = width;
+        }
+        FaultKind::WrongRevision => {
+            replies[0].batch.range.revision -= 1;
+        }
+        FaultKind::WrongVersion => {
+            replies[0].batch.range.version += 1;
+        }
+        FaultKind::WrongRange => {
+            replies[0].batch.range.limit += 1;
+        }
+        FaultKind::WrongPrice => {
+            let i = first_hit(replies)?;
+            replies[i].batch.hits[0].price += 1;
+        }
+        FaultKind::WrongHit => {
+            let i = first_hit(replies)?;
+            replies[i].batch.hits[0].id += 1;
+        }
+        FaultKind::Omission => {
+            let i = first_hit(replies)?;
+            replies[i].batch.hits.pop();
+        }
+        FaultKind::Tail => {
+            replies[0].next.consumed += 1;
+        }
+        FaultKind::Replay => {
+            let Some(old) = saved else {
+                return Err(fault("fixture", 0));
+            };
+            // Keep the old costs and range. Re-stamp just the revision so
+            // the version check must detect this replay on its own.
+            let mut found = false;
+            for reply in replies.iter_mut() {
+                if reply.batch.slot == old.slot {
+                    let tag = reply.batch.range;
+                    if old.range.version == tag.version || old.range.limit != tag.limit
+                        || old.range.prefix != tag.prefix {
+                        return Err(fault("fixture", 0));
+                    }
+                    reply.batch = copy_batch(old);
+                    reply.batch.range.revision = tag.revision;
+                    found = true;
+                }
+            }
+            if !found {
+                return Err(fault("fixture", 0));
+            }
+        }
+    }
+    Ok(())
+}

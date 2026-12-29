@@ -18,7 +18,7 @@ v="$VALVALIA_COMPILER"
 rustc --edition=2021 -O "$p/model.rs" -o target/kana-model
 target/kana-model < "$p/fixtures/kami.tsv"
 for engine in interpreter native; do
-    python3 -B "$p/check.py" "$engine" --through 9
+    python3 -B "$p/check.py" "$engine" --through 10
     python3 -B "$p/wrong.py" "$engine"
 done
 ```
@@ -61,7 +61,7 @@ Empty input has one path with no choices.
 
 In E and F, each command is a field. Follow `+` with a text field and `-`
 with a scalar count. Use `?` alone to read the current result. Each step
-prints `state REVISION LENGTH` and the paths. Revisions start at zero and
+prints `state REVISION LENGTH VERSION` and the paths. Revisions start at zero and
 advance even on a successful empty append or zero erase. Removing too many
 scalars prints `reject erase` and keeps the old state.
 
@@ -99,11 +99,29 @@ and the last scalars up to its longest reading. An erase restores that
 suffix from the owner's retained tape. A worker with no words keeps
 an empty suffix.
 
-Each accepted change emits one `batch SLOT PREFIX LIMIT SIZE` line per
+Each accepted change emits one `batch SLOT REVISION VERSION PREFIX LIMIT SIZE` line per
 slot with its new tail after a tab. Each `match END ID START PRICE`
 line describes one of the SIZE dictionary hits. Endings satisfy
 `PREFIX < END <= LIMIT`. Quiet slots send empty batches. Hits are sorted
 by ending and ID. The owner merges those lists and adds literals.
+
+The cost version starts at zero and increases on each confirmation
+and undo, even if counts return to a previous value. Each proposal
+contains only owned data. The owner checks that every expected slot
+answered exactly once for this revision, version and range. It checks
+the suffix and verifies all hits, including omissions, against an
+independent direct scan. This extra scan is specific to checked batches.
+Only then does it update the prefix table and replace slot state.
+
+To exercise recovery in B, prefix a changing command with the fields
+`X` and a fault name from `duplicate missing slot revision version range
+tail price hit omission replay`. The owner changes a received proposal,
+prints `reject batch REASON` and retries the unchanged request from the
+same slot states. A duplicate needs two slots. Price, hit and omission
+need a match. Replay substitutes slot zero's last full nonempty batch,
+updating only its input revision. It needs the same range and a different
+cost version. The replay test pastes a word after learning, erases it and
+undoes the confirmation. The same word now has its old, higher price.
 
 ## Why keep two per class?
 
