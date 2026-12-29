@@ -1,0 +1,59 @@
+"""Cumulative exact-output checks. Use a single framed stdin per engine."""
+import argparse
+import os
+from pathlib import Path
+import subprocess as sp
+import sys
+
+HERE = Path(__file__).resolve().parent
+TARGET = HERE.parents[2] / "target" / "logmerge"
+V = Path(os.environ["VALVALIA_COMPILER"]).resolve()
+FLAGS = ["--no-store", "--library-dir", V.parent / "library"]
+GRANTS = ["--grant", "input", "--grant", "out"]
+
+
+def cases(stage):
+    fixtures = HERE / "fixtures"
+    yield "raw", (fixtures / "raw.in").read_bytes(), (fixtures / "raw.out").read_bytes()
+
+
+def run(command, data=b"", limit=40):
+    p = sp.run(command, input=data, stdout=sp.PIPE, timeout=limit)
+    p.check_returncode()
+    return p.stdout
+
+
+def compare(command, tests):
+    got = run(command, b"".join(x for _, x, _ in tests))
+    pos = 0
+    for name, _, answer in tests:
+        section = got[pos:pos+len(answer)]
+        if section != answer:
+            at = next((i for i, (a,b) in enumerate(zip(section, answer)) if a != b),
+                      len(section))
+            raise AssertionError((name, at, section[at:at+100], answer[at:at+100]))
+        pos += len(answer)
+    assert pos == len(got), got[pos:pos+80]
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("engine", choices=["interpreter", "native"])
+    parser.add_argument("--through", type=int, choices=range(1, 2), required=True)
+    args = parser.parse_args()
+    TARGET.mkdir(exist_ok=True, parents=True)
+    tests = list(cases(args.through))
+    rust = TARGET / "witness"
+    run(["rustc", "--edition=2021", "-O", HERE / "witness.rs", "-o", rust])
+    compare([rust], tests)
+    command = [V, "run", HERE / "main.vva", *FLAGS, "--engine", args.engine, *GRANTS]
+    compare(command, tests)
+    print(f"through {args.through} {args.engine} + Rust {len(tests)}/{len(tests)} complete")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as exc:
+        print(f"failed: {exc}", file=sys.stderr)
+        raise

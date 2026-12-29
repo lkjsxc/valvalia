@@ -1,0 +1,32 @@
+use crate::record::Row;
+
+pub fn read(input: &mut Stdin) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let mut byte = [0u8; 1];
+    loop {
+        if input.read(&mut byte).unwrap() == 0 {
+            if bytes.is_empty() { return None; }
+            return Some(bytes);
+        }
+        bytes.push(byte[0]);
+        if byte[0] == b'\n' || bytes.len() > 131080 { return Some(bytes); }
+    }
+}
+
+fn digit(n: u8) -> u8 {
+    if n < 10 { b'0' + n } else { b'a' + n - 10 }
+}
+
+pub fn emit(row: &Row, out: &mut Stdout) {
+    let mut bytes = format!("{} {} {} ", row.tick, row.job, row.id).into_bytes();
+    for &c in &row.bytes {
+        bytes.push(digit(c >> 4));
+        bytes.push(digit(c & 15));
+    }
+    bytes.push(b'\n');
+    out.write(&bytes);
+}
+
+pub fn fault(job: usize, offset: usize, reason: &str, out: &mut Stdout) {
+    out.write(format!("error {job} {offset} {reason}\n").as_bytes());
+}

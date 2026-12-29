@@ -1,0 +1,45 @@
+mod record;
+mod wire;
+use record::Row;
+
+fn raw(n: usize, input: &mut Stdin, out: &mut Stdout) {
+    let mut offset = 0usize;
+    let mut failed = false;
+    let mut rows = Vec::new();
+    for id in 0..n {
+        let Some(bytes) = wire::read(input) else {
+            out.write(b"script short\n");
+            return;
+        };
+        if failed { continue; }
+        let len = bytes.len();
+        let result = if offset + len > record::TOTAL { Err("total") }
+                     else { record::header(&bytes) };
+        match result {
+            Ok(tick) => rows.push(Row { tick, job: 0, id, bytes }),
+            Err(reason) => {
+                wire::fault(0, offset, reason, out);
+                failed = true;
+            }
+        }
+        offset += len;
+    }
+    if !failed {
+        for row in &rows { wire::emit(row, out); }
+        out.write(b"done\n");
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    while let Some(line) = wire::read(&mut input) {
+        if !line.starts_with(b"raw ") || line.len() < 6 || line[line.len()-1] != b'\n' {
+            out.write(b"script header\n");
+            return;
+        }
+        let Some(n) = record::number(&line[4..line.len()-1], 16384) else {
+            out.write(b"script header\n");
+            return;
+        };
+        raw(n, &mut input, &mut out);
+    }
+}
