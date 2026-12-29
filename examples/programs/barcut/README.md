@@ -26,3 +26,8 @@ target/barcut-rust < "$B/stock.txt"
 `K id low high` as the metal lost to one cut. `R id low high` is the new
 remainder. All intervals are half-open. Exact fits consume no saw width.
 An impossible step gives the one-based order index.
+
+`replay` takes one additional bar number per piece. The first missing, extra,
+unknown or impossible assignment is reported by order index. `U id` marks
+an unopened bar, `T id low high` a positive offcut. Read the final three
+numbers as stock taken, cuts and saw loss.
