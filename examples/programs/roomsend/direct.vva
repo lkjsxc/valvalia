@@ -68,8 +68,12 @@ pub fn mix(sheet: &Sheet, length: usize) -> Vec<Frame> {
                 cursor += 1;
             }
             let sample = track.samples[i];
-            feed::<2>(&mut sums, at, 0, sample, active.0);
-            feed::<2>(&mut sums, at, 1, sample, active.1);
+            if active.0.len() == active.1.len() {
+                crate::paired::add(&mut sums[at..], sample, active.0, active.1);
+            } else {
+                feed::<2>(&mut sums, at, 0, sample, active.0);
+                feed::<2>(&mut sums, at, 1, sample, active.1);
+            }
         }
     }
     sums

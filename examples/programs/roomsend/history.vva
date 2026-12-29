@@ -60,8 +60,16 @@ impl History {
         }
         self.change(track, at);
         let x = track.samples[at - track.start];
-        self.apply(at, 0, x, filters.get(self.left));
-        self.apply(at, 1, x, filters.get(self.right));
+        let left = filters.get(self.left);
+        let right = filters.get(self.right);
+        if left.len() == right.len() {
+            self.until = self.until.max(at + left.len());
+            self.products += left.len() + right.len();
+            crate::paired::wrap(&mut self.slots, at, x, left, right);
+        } else {
+            self.apply(at, 0, x, left);
+            self.apply(at, 1, x, right);
+        }
     }
 
     pub fn take(&mut self, at: usize) -> Frame {

@@ -6,8 +6,8 @@ Run from the repository root with the compiler and its sibling library.
 ```sh
 p=examples/programs/roomsend
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter --grant input --grant out < "$p/fixtures/click.mix"
-python3 -B "$p/check.py" interpreter --through 10
-python3 -B "$p/check.py" native --through 10
+python3 -B "$p/check.py" interpreter --through 11
+python3 -B "$p/check.py" native --through 11
 rustc --edition=2021 -O "$p/reference.rs" -o target/room-ref
 target/room-ref < "$p/fixtures/click.mix"
 ```
@@ -46,7 +46,7 @@ absolute input frame of a declared track. The first sample always uses the
 initial pair. Only later samples accept changes, at most one per channel
 and frame, 256 per track. Changes can appear out of order. The response of
 an earlier sample stays intact. Reproduce the deliberately erased echo with
-`python3 -B "$p/check.py" native --through 10 --mutant` or use interpreter.
+`python3 -B "$p/check.py" native --through 11 --mutant` or use interpreter.
 
 Every tap schedules a frame even for a zero gain or silent input. Each
 constant-response span contributes an exclusive end of last input position
@@ -90,3 +90,23 @@ header. A rejected sheet produces only an error line.
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$p/fixtures/export.mix" > target/click.hex
 python3 -c 'from pathlib import Path as P; P("target/click.wav").write_bytes(bytes.fromhex(P("target/click.hex").read_text()))'
 ```
+
+## Cost and comparison
+
+`cost N` reports input and output end positions, multiply counts by track
+and total, accumulator slots for full and ring rendering, then the number
+of joined rounds and replies and peak extra i64 slots for messages and the
+receiving block. It derives these counts from the validated spans before
+rendering. Output strings and allocator overhead are excluded.
+
+The Python oracle gathers terms from the current output time back through
+63 earlier instants, looking up the latest change at each input time. The
+Rust comparison scatters into a full vector, including for the ordinary
+ring commands. Only the Rust timing commands `bench-ring 1` and
+`bench-ring 32` switch it to circular storage. The harness times four
+512-frame synthetic noise tracks, each using two 32-tap responses switched
+every 64 samples. Each timed run checks all 543 results, including the
+wide sums. The workload has 131072 products and uses 1086 full or 512 ring
+accumulator slots. The harness prints process wall seconds for one
+interpreter run (including loading and checking fresh IR) and medians of
+five native and Rust launches. It excludes source compilation.

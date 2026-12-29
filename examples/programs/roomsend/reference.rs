@@ -122,15 +122,59 @@ fn stereo(sums: &[[i64; 2]]) -> String {
 fn mix(s: &Sheet) -> Vec<[i64; 2]> {
     let mut sums = vec![];
     for t in &s.tracks {
-        for side in 0..2 {
-            let values = channel(s, t, side);
-            sums.resize(values.len().max(sums.len()), [0i64;2]);
-            for (dst, x) in sums.iter_mut().zip(values) {
-                dst[side] += x;
+        for (i, &x) in t.data.iter().enumerate() {
+            let pos = t.start + i;
+            for side in 0..2 {
+                let taps = &s.filters[active(t,pos,side)].1;
+                sums.resize(sums.len().max(pos + taps.len()), [0i64;2]);
+                for (j, &gain) in taps.iter().enumerate() {
+                    sums[pos+j][side] += i64::from(x) * i64::from(gain);
+                }
             }
         }
     }
     sums
+}
+
+// Only for the ring cost comparison. Ordinary Rust comparisons always
+// scatter into a full vector, independently of valvalia's stream protocol.
+fn ring(s: &Sheet, size: usize) -> String {
+    let mut buffers = vec![[[0i64;2];64];s.tracks.len()];
+    let mut text = String::new();
+    let mut clips = [0usize;2];
+    let mut stop = 0;
+    for t in &s.tracks {
+        for at in t.start..t.start+t.data.len() {
+            for side in 0..2 {
+                stop = stop.max(at + s.filters[active(t,at,side)].1.len());
+            }
+        }
+    }
+    for begin in (0..stop).step_by(size) {
+        for at in begin..stop.min(begin+size) {
+            let mut sum = [0i64;2];
+            for (buf,t) in buffers.iter_mut().zip(&s.tracks) {
+                let index = at % 64;
+                if let Some(&x) = t.data.get(at.wrapping_sub(t.start)) {
+                    for side in 0..2 {
+                        let response = &s.filters[active(t,at,side)].1;
+                        for (delay,&tap) in response.iter().enumerate() {
+                            buf[(at + delay) % 64][side] += i64::from(tap)*i64::from(x);
+                        }
+                    }
+                }
+                for side in 0..2 { sum[side] += buf[index][side] }
+                buf[index] = [0;2];
+            }
+            let [l,r] = sum;
+            let (a,x) = scale(l);
+            let (b,y) = scale(r);
+            clips[0] += x;
+            clips[1] += y;
+            text += &format!("{l} {r} {a} {b}\n");
+        }
+    }
+    text + &format!("frames {} clips {} {}\n", stop, clips[0], clips[1])
 }
 
 fn audit(s: &Sheet, width: usize) -> String {
@@ -204,6 +248,10 @@ fn request(src: &str) -> Answer<String> {
         return Ok(prefix + &stereo(&mix(&s)));
     }
     if cmd == "export" {return Ok(wave(&mix(&s)))}
+    if let Some(size) = cmd.strip_prefix("bench-ring ") {
+        let n = size.parse::<usize>().ok().filter(|v| (1..=256).contains(v)).ok_or((1,"block"))?;
+        return Ok(ring(&s,n))
+    }
     if cmd == "mix" {return Ok(stereo(&mix(&s)))}
     if cmd == "stereo" {
         if s.tracks.len() != 1 {return Err((1,"one-track"))}

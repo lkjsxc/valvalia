@@ -1,5 +1,6 @@
 """Cumulative checks from the repository root. One compilation per request batch."""
 from oracle import Track, decode, wav, frames, stereo, gather, mono, sheet
+import speed
 import argparse
 import shutil
 import itertools
@@ -18,7 +19,7 @@ FLAGS = ["--no-store", "--library-dir", LIB]
 
 
 def process(cmd, data=b""):
-    p = subprocess.run(cmd, input=data, stdout=subprocess.PIPE, timeout=48, cwd=ROOT)
+    p = subprocess.run(cmd, input=data, stdout=subprocess.PIPE, timeout=240, cwd=ROOT)
     p.check_returncode()
     return p.stdout
 
@@ -156,6 +157,17 @@ def cases(stage):
         yield "export\nfilter f 0 1\ntrack x 4095 f f 0", "error 3 length\n"
 
 
+    if stage >= 11:
+        bank, tracks = speed.workload()
+        summary = "".join(f"track n{i} input 512 output 543 products 32768\n" for i in range(4))
+        summary += "mix 543 products 131072 full 1086 rings 512\n"
+        yield "cost 32\n" + sheet(bank, tracks), summary + "rounds 17 replies 68 extra 320\n"
+        a = {"e": [256]+[0]*62+[-256], "r": [1]*64}
+        b = [Track("x", 63, "e", "r", [-32768, 0, 1], [(64, 1, "e")])]
+        for cmd in ("mix", "ring 3"):
+            yield cmd + "\n" + sheet(a, b), stereo(frames(a, b))
+
+
 def workers():
     filters = {"d": [256], "i": [-256], "q": [128], "e": [0, 0, 0, 256, 0]}
     tracks = [Track("a", 0, "e", "d", [100, 0], [(1, 0, "q")]),
@@ -236,13 +248,19 @@ def verify(engine, stage, tmp):
     process(["rustc", "--edition=2021", HERE / "reference.rs", "-O", "-o", rust])
     rows = list(cases(stage))
     data, expected = batch(rows)
-    shared, answer = batch([row for row in rows if not row[0].startswith("probe ")])
+    shared, answer = batch([row for row in rows if not row[0].startswith(("probe ", "cost "))])
     equal("Rust", process([rust], shared), answer)
     cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine,
            "--grant", "input", "--grant", "out"]
     if args.mutant:
         mutant(engine, tmp, cmd)
         return
+    if stage >= 11:
+        ir = tmp / "main.vvair"
+        process([V, "ir", HERE / "main.vva", *FLAGS, "-o", ir])
+        cmd = speed.executable(engine, ir, tmp, ["--grant", "input", "--grant", "out"])
+        speed.measure(cmd, engine, 1 if engine == "interpreter" else 5)
+        speed.measure([rust], "Rust", 5, rust=True)
     result = process(cmd, data)
     equal(engine, result, expected)
     verify_waves(rows, result)
@@ -253,7 +271,7 @@ def verify(engine, stage, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 11), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 12), required=True)
     parser.add_argument("--mutant", action="store_true")
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
