@@ -1,0 +1,36 @@
+// Read after basis.vva. Each component is an opaque owner in these small models.
+
+// entityfield/collision.vva, horizontal branch. Exchange dx and preserve dy.
+type Velocities = (Page, Page);
+type Axes = (Page, Page);
+
+fn collide_x(v: Velocities) -> Velocities {
+    let ((ax, ay), (bx, by)) = v;
+    ((bx, ay), (ax, by))
+}
+
+fn by_axis(v: Velocities) -> Axes {
+    let ((ax, ay), (bx, by)) = v;
+    ((ax, bx), (ay, by))
+}
+
+// panegrid/stack.vva, one adjacent crossing. Carry screen, history and stream.
+type Pane = (Buffer, Page);
+type Stack = (Pane, Pane);
+type Layers = (Page, (Page, Page));
+
+fn cross(p: Stack) -> Stack { (p.1, p.0) }
+
+fn by_kind(p: Stack) -> Layers {
+    let ((s, (h, i)), (t, (j, k))) = p;
+    ((s, t), ((h, j), (i, k)))
+}
+
+#[derive_moves(of = advance, via = columns)]
+fn advance_columns(b: Banks) -> Banks;
+
+#[derive_moves(of = collide_x, via = by_axis)]
+fn collide_axes(a: Axes) -> Axes;
+
+#[derive_moves(of = cross, via = by_kind)]
+fn cross_layers(l: Layers) -> Layers;

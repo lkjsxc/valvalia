@@ -1,0 +1,28 @@
+// A buffer stands for an opaque linear resource. Only the probe looks at its ID.
+linear struct Buffer { id: i32 }
+impl Buffer {
+    fn new(id: i32) -> Self { Self { id } }
+    fn observe(self) -> i32 { let Buffer { id } = self; id }
+}
+type Page = (Buffer, Buffer); // sample and tag
+type Rows = (Page, Page, Page); // current, next, spare
+type Track = (Buffer, Buffer, Buffer);
+type Banks = (Track, Track); // tags and samples
+
+#[authority()]
+fn advance(r: Rows) -> Rows {
+    (r.1, r.2, r.0)
+}
+
+#[authority()]
+fn columns(r: Rows) -> Banks {
+    let ((a, x), (b, y), (c, z)) = r;
+    ((x, y, z), (a, b, c))
+}
+
+// Another valid convention for the same types. Tags are stored backwards.
+#[authority()]
+fn mirrored(r: Rows) -> Banks {
+    let ((a, x), (b, y), (c, z)) = r;
+    ((z, y, x), (a, b, c))
+}

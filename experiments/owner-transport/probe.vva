@@ -1,0 +1,31 @@
+
+fn pages() -> Rows {
+    (
+        (Buffer::new(1), Buffer::new(2)),
+        (Buffer::new(3), Buffer::new(4)),
+        (Buffer::new(5), Buffer::new(6))
+    )
+}
+
+fn digits(t: Track) -> i64 {
+    100 * (t.0.observe() as i64) + 10 * (t.1.observe() as i64) + (t.2.observe() as i64)
+}
+
+fn code(b: Banks) -> i64 { 1000 * digits(b.0) + digits(b.1) }
+
+#[authority()]
+fn through_call(b: Banks) -> Banks { advance_columns(b) }
+
+fn main() -> i64 {
+    let reference = code(columns(advance(pages())));
+    let correct = code(advance_columns(columns(pages())));
+    let other = code(advance_mirrored(mirrored(pages())));
+    let wrong = code(advance_mirrored(columns(pages())));
+    if reference != correct || other != code(mirrored(advance(pages()))) { return -1; }
+    if code(through_call(columns(pages()))) != correct { return -2; }
+    if code(columns(undo_columns(columns(pages())))) != 246135 { return -3; }
+    if code(mirrored(undo_mirrored(mirrored(pages())))) != 642135 { return -4; }
+    let cycle = advance_mirrored(advance_mirrored(advance_mirrored(columns(pages()))));
+    if code(cycle) != 246135 { return -5; }
+    correct * 1000000000000 + other * 1000000 + wrong
+}
