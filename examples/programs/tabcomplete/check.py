@@ -163,6 +163,64 @@ def routed():
                 yield frame("P", line.raw, pos, SOURCES), expected
 
 
+def batch(queries, sources, mode="M"):
+    return mode + n(len(sources)) + "".join(map(provider, sources)) + n(len(queries)) + "".join(
+        n(pos) + field(line.raw) for line, pos in queries)
+
+
+def winners(line, pos, sources):
+    _, _, _, left, right = focus(line, pos)
+    hits = {}
+    for key, j, name, _ in eligible(line, pos, sources):
+        for lo in range(len(name) + 1):
+            for hi in range(lo, len(name) + 1):
+                middle = name[lo:hi]
+                if left + middle + right == name:
+                    entry = key, j, middle
+                    hits[name] = min(hits.get(name, entry), entry)
+    return sorted(hits.items())
+
+
+def report(line, pos, hits):
+    _, start, end, _, _ = focus(line, pos)
+    out = f"matches {len(hits)}\n"
+    for name, (key, j, middle) in hits:
+        out += f"hit {field(name)} {key} {j} {field(middle)} {start} {end}\n"
+    return out
+
+
+def plain(word):
+    return Line().word(("p", word)) if word else Line()
+
+
+def overlap():
+    queries = [(plain("abba"), i) for i in (2, 4)]
+    sources = [(1, "x", commands("aba", "abba"))]
+    return batch(queries, sources), "".join(report(l, p, winners(l, p, sources)) for l, p in queries)
+
+
+def binary():
+    from itertools import product
+    names = ["".join(parts) for size in range(1, 5) for parts in product("ab", repeat=size)]
+    queries = [(plain(name), p) for name in [""] + names for p in range(len(name) + 1)]
+    assert len(names) == 30 and len(queries) == 129
+    sources = [(5, "odd", commands(*names[1::2], "a", "a")),
+               (1, "even", commands(*names[::2], "b", "b"))]
+    return queries, sources
+
+
+def matching():
+    yield overlap()
+    queries, sources = binary()
+    for group, src in [(queries, sources), (all_positions(), SOURCES)]:
+        yield batch(group, src), "".join(report(l, p, winners(l, p, src)) for l, p in group)
+
+
+def all_positions():
+    return [(line, pos) for line in routes() for pos in range(len(line.raw) + 1)
+            if pos not in line.forbidden]
+
+
 def cases(stage):
     yield from inputs()
     if stage >= 2:
@@ -171,6 +229,8 @@ def cases(stage):
         yield from positions()
     if stage >= 4:
         yield from routed()
+    if stage >= 5:
+        yield from matching()
 
 
 def command(engine, path):
@@ -191,7 +251,7 @@ def compare(label, actual, expected):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("native", "interpreter"))
-    parser.add_argument("--through", type=int, choices=range(1, 5), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 6), required=True)
     args = parser.parse_args()
     TMP.mkdir(parents=True, exist_ok=True)
     tests = list(cases(args.through))

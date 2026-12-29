@@ -4,12 +4,15 @@ mod words;
 
 mod cursor;
 mod route;
+mod index;
+mod search;
 use wire::{Error, fail};
 
 fn request(raw: &str) -> Result<String, Error> {
     let mut reader = wire::open(raw);
     let mode = reader.tag()?;
     let sources = catalog::read(&mut reader)?;
+    if mode == b'M' { return search::batch(&mut reader, &sources); }
     let input = catalog::input(&mut reader)?;
     reader.end()?;
     if mode == b'I' {

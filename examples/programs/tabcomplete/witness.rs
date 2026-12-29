@@ -126,6 +126,30 @@ fn locate(words: &[Word], pos: usize) -> Answer<Query<'_>> {
     }
 }
 
+type Winner<'a> = (&'a str, usize, usize);
+
+fn search<'a>(sources: &[Source<'a>], q: &Query) -> Vec<Winner<'a>> {
+    std::thread::scope(|scope| {
+        let jobs: Vec<_> = sources.iter().map(|s| scope.spawn(move || {
+            s.rows.iter().enumerate().filter_map(|(j, row)| {
+                if row.cmd != q.cmd || row.arg != q.index { return None; }
+                row.name.strip_prefix(q.left)?.strip_suffix(q.right)?;
+                Some((row.name, s.id, j))
+            }).collect::<Vec<_>>()
+        })).collect();
+        let mut hits: Vec<_> = jobs.into_iter().flat_map(|j| j.join().unwrap()).collect();
+        hits.sort_unstable();
+        hits.dedup_by_key(|h| h.0);
+        hits
+    })
+}
+
+fn describe(out: &mut String, q: &Query, hit: Winner) {
+    let (name, id, row) = hit;
+    let middle = &name[q.left.len()..name.len()-q.right.len()];
+    writeln!(out, "hit {} {id} {row} {} {} {}", field(name), field(middle), q.start, q.end).unwrap();
+}
+
 fn run(line: &[u8]) -> Answer<String> {
     if line.len() > 65536 { return Err(("frame", 65536)); }
     if let Some(i) = line.iter().position(|c| !(32..=126).contains(c)) {
@@ -139,6 +163,21 @@ fn run(line: &[u8]) -> Answer<String> {
         let cat = source(&mut r)?;
         if sources.iter().any(|old| old.id == cat.id) { return Err(("duplicate", at)); }
         sources.push(cat);
+    }
+    if mode == b'M' {
+        let mut out = String::new();
+        for _ in 0..r.num(256)? {
+            let pos = r.num(1000000)?;
+            let text = r.text(512, true)?;
+            if pos > text.len() { return Err(("cursor", pos)); }
+            let words = scan(text)?;
+            let q = locate(&words, pos)?;
+            let hits = search(&sources, &q);
+            writeln!(out, "matches {}", hits.len()).unwrap();
+            for hit in hits { describe(&mut out, &q, hit); }
+        }
+        if r.at != r.data.len() { return Err(("tail", r.at)); }
+        return Ok(out);
     }
     let cursor = r.num(1000000)?;
     let line = r.text(512, true)?;
