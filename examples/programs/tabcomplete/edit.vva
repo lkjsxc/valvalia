@@ -1,0 +1,84 @@
+use crate::catalog::Input;
+use crate::cursor::Focus;
+use crate::wire::{fail, field, Error, LINE};
+use crate::words::{self, Word};
+
+pub fn quote(name: &str) -> String {
+    let mut encoded = String::new();
+    encoded.push('"');
+    for &b in name.as_bytes() {
+        if b == b'\\' || b == b'"' {
+            encoded.push('\\');
+        }
+        encoded.push(b as char);
+    }
+    encoded.push('"');
+    encoded
+}
+
+fn same_word(before: &str, a: &Word, after: &str, b: &Word) -> bool {
+    let mut first = String::new();
+    let mut second = String::new();
+    let x = a.spelling(before, &mut first);
+    let y = b.spelling(after, &mut second);
+    x == y
+}
+
+// Check decoded content independently of the encoding and the splice.
+// A gap insertion shifts all following word numbers by exactly one.
+fn verify(
+    original: &str,
+    tokens: &[Word],
+    f: &Focus,
+    name: &str,
+    next: &Input,
+) -> Result<(), Error> {
+    let line = next.line.as_str();
+    if !line.starts_with(&original[..f.start]) || &line[next.cursor..] != &original[f.end..] {
+        return Err(fail("outside", f.start));
+    }
+    let after = words::parse(line)?;
+    let gap = f.start == f.end;
+    let shift = if gap { 1usize } else { 0usize };
+    if after.len() != tokens.len() + shift || f.index >= after.len() {
+        return Err(fail("count", f.index));
+    }
+    let target = &after[f.index];
+    let mut decoded = String::new();
+    if target.start != f.start
+        || target.end != next.cursor
+        || target.spelling(line, &mut decoded) != name
+    {
+        return Err(fail("replacement", f.index));
+    }
+    for i in 0..tokens.len() {
+        if i == f.index && !gap {
+            continue;
+        }
+        let j = if i < f.index { i } else { i + shift };
+        if !same_word(original, &tokens[i], line, &after[j]) {
+            return Err(fail("neighbor", i));
+        }
+    }
+    Ok(())
+}
+
+pub fn replace(original: &str, tokens: &[Word], f: &Focus, name: &str) -> Result<Input, Error> {
+    let replacement = quote(name);
+    let cursor = f.start + replacement.len();
+    let size = cursor + original.len() - f.end;
+    if size > LINE {
+        return Err(fail("length", size));
+    }
+    let mut line = String::with_capacity(size);
+    line.push_str(&original[..f.start]);
+    line.push_str(&replacement);
+    line.push_str(&original[f.end..]);
+    let next = Input { line, cursor };
+    verify(original, tokens, f, name, &next)?;
+    Ok(next)
+}
+
+pub fn describe(next: &Input) -> String {
+    format!("edit {} {}\n", next.cursor, field(&next.line))
+}

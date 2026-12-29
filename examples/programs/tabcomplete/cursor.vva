@@ -1,0 +1,89 @@
+use crate::wire::{fail, field, Error};
+use crate::words::Word;
+
+pub struct Focus {
+    pub index: usize,
+    pub start: usize,
+    pub end: usize,
+    pub split: usize,
+}
+
+pub struct Query<'a> {
+    pub command: &'a str,
+    pub index: usize,
+    pub left: &'a str,
+    pub right: &'a str,
+}
+
+pub fn locate(words: &[Word], cursor: usize) -> Result<Focus, Error> {
+    let mut index = 0usize;
+    for word in words {
+        if cursor < word.start {
+            break;
+        }
+        if cursor <= word.end {
+            for &offset in &word.escapes {
+                if offset == cursor {
+                    return Err(fail("split", cursor));
+                }
+            }
+            let mut split = 0usize;
+            for &end in &word.ends {
+                if end <= cursor {
+                    split += 1;
+                }
+            }
+            return Ok(Focus {
+                index,
+                start: word.start,
+                end: word.end,
+                split,
+            });
+        }
+        index += 1;
+    }
+    Ok(Focus {
+        index,
+        start: cursor,
+        end: cursor,
+        split: 0,
+    })
+}
+
+impl Focus {
+    pub fn query<'a>(
+        &self,
+        words: &[Word],
+        line: &'a str,
+        cmd: &'a mut String,
+        text: &'a mut String,
+    ) -> Query<'a> {
+        let command = if self.index == 0 {
+            ""
+        } else {
+            words[0].spelling(line, cmd)
+        };
+        let chosen = if self.start == self.end {
+            ""
+        } else {
+            words[self.index].spelling(line, text)
+        };
+        Query {
+            command,
+            index: self.index,
+            left: &chosen[..self.split],
+            right: &chosen[self.split..],
+        }
+    }
+
+    pub fn describe(&self, q: &Query<'_>) -> String {
+        format!(
+            "cursor {} {} {} {} {}\n",
+            self.index,
+            self.start,
+            self.end,
+            field(q.left),
+            field(q.right)
+        )
+    }
+}

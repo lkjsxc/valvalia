@@ -1,0 +1,7 @@
+struct Index { rows: Vec<String> }
+fn main() -> usize {
+    let mut index = Index { rows: vec![String::from("go")] };
+    let hit = index.rows[0].clone();
+    index = Index { rows: vec![String::from("cat")] };
+    hit.len() + index.rows.len()
+}

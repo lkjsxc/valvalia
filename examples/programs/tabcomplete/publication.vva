@@ -1,0 +1,59 @@
+use crate::catalog::Input;
+use crate::edit;
+use crate::inbox::Inbox;
+use crate::request::Request;
+use crate::wire::{fail, Error, OUTPUT};
+
+pub struct Version {
+    pub id: usize,
+    pub revision: usize,
+}
+
+pub struct Publication {
+    pub number: usize,
+    pub original: Input,
+    pub versions: Vec<Version>,
+    pub edits: Vec<Input>,
+}
+
+pub fn finish(
+    owner: &Request,
+    received: &mut Inbox,
+    out: &mut String,
+) -> Result<Publication, Error> {
+    let mut edits = Vec::new();
+    let mut versions = Vec::new();
+    for ack in &received.receipts {
+        if !ack.done {
+            return Err(fail("unfinished", ack.id));
+        }
+        versions.push(Version {
+            id: ack.id,
+            revision: ack.version,
+        });
+    }
+    let original = &owner.original;
+    out.push_str(&format!(
+        "final {} {}\n",
+        owner.number,
+        received.winners.len()
+    ));
+    for winner in &received.winners {
+        let change = edit::replace(&original.line, &owner.words, &owner.focus, &winner.name)?;
+        out.push_str(&edit::describe(&change));
+        if out.len() > OUTPUT {
+            return Err(fail("output", OUTPUT));
+        }
+        edits.push(change);
+    }
+    received.published = true;
+    Ok(Publication {
+        number: owner.number,
+        original: Input {
+            line: original.line.clone(),
+            cursor: original.cursor,
+        },
+        versions,
+        edits,
+    })
+}

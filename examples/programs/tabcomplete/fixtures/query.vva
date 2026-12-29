@@ -1,0 +1,9 @@
+struct Query<'a> { left: &'a str }
+fn main() -> usize {
+    let saved;
+    {
+        let q = Query { left: "go" };
+        saved = &q;
+    }
+    saved.left.len()
+}

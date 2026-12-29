@@ -1,0 +1,64 @@
+use crate::catalog::Input;
+use crate::cursor::{self, Focus, Query};
+use crate::wire::Error;
+use crate::words::{self, Word};
+
+// A snapshot of the two decoded halves is independent of both scratch
+// strings and the input record. Only the owner keeps the line and spans.
+pub struct Pattern {
+    pub command: String,
+    pub index: usize,
+    pub left: String,
+    pub right: String,
+}
+
+pub fn own(q: &Query<'_>) -> Pattern {
+    Pattern {
+        command: q.command.to_string(),
+        index: q.index,
+        left: q.left.to_string(),
+        right: q.right.to_string(),
+    }
+}
+
+impl Pattern {
+    pub fn query(&self) -> Query<'_> {
+        Query {
+            command: &self.command,
+            index: self.index,
+            left: &self.left,
+            right: &self.right,
+        }
+    }
+
+    pub fn size(&self) -> usize {
+        self.command.len() + self.left.len() + self.right.len()
+    }
+}
+
+pub struct Request {
+    pub number: usize,
+    pub original: Input,
+    pub words: Vec<Word>,
+    pub focus: Focus,
+    pub pattern: Pattern,
+}
+
+pub fn start(number: usize, original: Input) -> Result<Request, Error> {
+    if number > 1000000 {
+        return Err(crate::wire::fail("exhausted", number));
+    }
+    let tokens = words::parse(&original.line)?;
+    let focus = cursor::locate(&tokens, original.cursor)?;
+    let mut cmd = String::new();
+    let mut text = String::new();
+    let q = focus.query(&tokens, &original.line, &mut cmd, &mut text);
+    let pattern = own(&q);
+    Ok(Request {
+        number,
+        original,
+        words: tokens,
+        focus,
+        pattern,
+    })
+}
