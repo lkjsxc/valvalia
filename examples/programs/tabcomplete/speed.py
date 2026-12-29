@@ -1,7 +1,6 @@
 """Only compare timing after the complete traces and counters agree."""
 import platform
 import sys
-from pathlib import Path
 
 
 def workloads(api):

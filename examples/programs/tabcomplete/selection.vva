@@ -1,11 +1,11 @@
 use crate::catalog::Input;
 use crate::publication::Publication;
 use crate::request::Request;
-use crate::worker::Slot;
 use crate::wire::field;
+use crate::worker::Slot;
 
-// Selection is by publication age (0 or 1) and zero-based rank, never
-// by spelling. Two identical edits can authorize different requests.
+// Selection uses the original request number and zero-based rank.
+// An old packet cannot silently refer to a newer identical publication.
 pub struct History {
     recent: Vec<Publication>,
 }
@@ -14,8 +14,12 @@ pub fn empty() -> History {
     History { recent: Vec::new() }
 }
 
-fn context(published: &Publication, current: &Request,
-           observed: &Input, jobs: &[Slot]) -> Result<(), &'static str> {
+fn context(
+    published: &Publication,
+    current: &Request,
+    observed: &Input,
+    jobs: &[Slot],
+) -> Result<(), &'static str> {
     if published.versions.len() != jobs.len() {
         return Err("versions");
     }
@@ -46,21 +50,55 @@ impl History {
         self.recent.push(publication);
     }
 
-    pub fn select(&self, age: usize, rank: usize, observed: &Input,
-                  req: &Request, jobs: &[Slot]) -> Result<Input, &'static str> {
-        if age >= self.recent.len() {
-            return Err("unpublished");
+    pub fn describe(&self, req: &Request, jobs: &[Slot], active: bool, out: &mut String) {
+        for entry in &self.recent {
+            let status = if !active {
+                "inactive"
+            } else {
+                match context(entry, req, &req.original, jobs) {
+                    Ok(()) => "applicable",
+                    Err(reason) => reason,
+                }
+            };
+            out.push_str(&format!(
+                "choices {} {} {}\n",
+                entry.number,
+                entry.edits.len(),
+                status
+            ));
         }
-        let selected = &self.recent[self.recent.len() - 1 - age];
-        context(selected, req, observed, jobs)?;
-        if rank >= selected.edits.len() {
-            return Err("rank");
+    }
+
+    pub fn select(
+        &self,
+        number: usize,
+        rank: usize,
+        observed: &Input,
+        req: &Request,
+        jobs: &[Slot],
+    ) -> Result<Input, &'static str> {
+        for publication in &self.recent {
+            if publication.number == number {
+                context(publication, req, observed, jobs)?;
+                if rank >= publication.edits.len() {
+                    return Err("rank");
+                }
+                let change = &publication.edits[rank];
+                return Ok(Input {
+                    line: change.line.clone(),
+                    cursor: change.cursor,
+                });
+            }
         }
-        let change = &selected.edits[rank];
-        Ok(Input { line: change.line.clone(), cursor: change.cursor })
+        Err("unpublished")
     }
 }
 
 pub fn applied(number: usize, value: &Input) -> String {
-    format!("applied {} {} {}\n", number, value.cursor, field(&value.line))
+    format!(
+        "applied {} {} {}\n",
+        number,
+        value.cursor,
+        field(&value.line)
+    )
 }

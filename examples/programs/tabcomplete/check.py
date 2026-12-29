@@ -234,14 +234,15 @@ def edits():
              (Line().word(("p", "g"), ("q", "o")).spaces(1).word(("q", "a b")), 7),
              (Line().word(("q", "a"), ("p", "b")).spaces(1).word(("p", "x")), 2)]
     queries = all_positions() + extra
-    out = ""
-    for line, pos in queries:
-        hits = winners(line, pos, SOURCES)
-        out += f"matches {len(hits)}\n"
-        for hit in hits:
-            out += report(line, pos, [hit]).split("\n", 1)[1]
-            out += splice(line, pos, hit[0])
-    yield batch(queries, SOURCES, "E"), out
+    for group, sources in [(queries, SOURCES), binary()]:
+        out = ""
+        for line, pos in group:
+            hits = winners(line, pos, sources)
+            out += f"matches {len(hits)}\n"
+            for hit in hits:
+                out += report(line, pos, [hit]).split("\n", 1)[1]
+                out += splice(line, pos, hit[0])
+        yield batch(group, sources, "E"), out
     yield batch([(Line().spaces(512), 0)], [(1, "x", commands("X"))], "E"), "error length 515\n"
 
 
@@ -272,7 +273,7 @@ def command(engine, path):
 
 
 def execute(cmd, data=b""):
-    return subprocess.run(cmd, input=data, stdout=subprocess.PIPE, check=True, timeout=50).stdout
+    return subprocess.run(cmd, input=data, stdout=subprocess.PIPE, check=True, timeout=100).stdout
 
 
 def compare(label, actual, expected):
@@ -285,7 +286,7 @@ def compare(label, actual, expected):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("native", "interpreter"))
-    parser.add_argument("--through", type=int, choices=range(1, 13), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 14), required=True)
     args = parser.parse_args()
     TMP.mkdir(parents=True, exist_ok=True)
     tests = list(cases(args.through))
@@ -300,12 +301,18 @@ def main():
     want = "".join(reply + ".\n" for _, reply in shared).encode()
     compare("rust", execute([rust], common), want)
     compare(args.engine, execute(command(args.engine, HERE / "main.vva"), data), expected)
+    if args.through >= 5:
+        import overlap
+        overlap.verify(args.engine)
     if args.through >= 11:
         import speed
         speed.measure(sys.modules[__name__], args.engine, rust)
     if args.through >= 12:
         import controls
         controls.verify(sys.modules[__name__], args.engine)
+    if args.through >= 13:
+        import widths
+        widths.verify(sys.modules[__name__], args.engine)
     print(f"complete through {args.through} {args.engine} {len(tests)}/{len(tests)} records, Rust {len(shared)} shared")
 
 

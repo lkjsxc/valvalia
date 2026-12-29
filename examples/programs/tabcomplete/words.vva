@@ -1,4 +1,4 @@
-use crate::wire::{Error, fail, field};
+use crate::wire::{fail, field, Error};
 
 // Store coordinates only. Both plain and escaped tokens retain a precise
 // correspondence to the input, including a closing quote after the last byte.
@@ -19,10 +19,14 @@ fn scan(line: &[u8], start: usize) -> Result<Word, Error> {
     let mut plain = true;
     while at < line.len() {
         let b = line[at];
-        if b == b' ' && !quoted { break; }
+        if b == b' ' && !quoted {
+            break;
+        }
         if b == b'"' {
             plain = false;
-            if !quoted { opening = at; }
+            if !quoted {
+                opening = at;
+            }
             quoted = !quoted;
             at += 1;
             continue;
@@ -41,7 +45,13 @@ fn scan(line: &[u8], start: usize) -> Result<Word, Error> {
     if quoted {
         return Err(fail("quote", opening));
     }
-    Ok(Word { start, end: at, ends, escapes, plain })
+    Ok(Word {
+        start,
+        end: at,
+        ends,
+        escapes,
+        plain,
+    })
 }
 
 pub fn parse(line: &str) -> Result<Vec<Word>, Error> {

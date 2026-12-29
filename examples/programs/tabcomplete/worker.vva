@@ -60,6 +60,10 @@ impl Slot {
         self.done = false;
     }
 
+    pub fn reached(&self, number: usize, pass: usize, next: usize, done: bool) -> bool {
+        self.number == number && self.pass == pass && self.next == next && self.done == done
+    }
+
     pub fn position(&self) -> usize {
         self.next
     }
@@ -100,10 +104,10 @@ pub fn slots(sources: Vec<Catalog>) -> Vec<Slot> {
     jobs
 }
 
-pub fn serial(jobs: &mut [Slot], request: &Request, budget: usize) -> Vec<Page> {
+pub fn serial(jobs: &mut [Slot], request: &Request, budgets: &[usize]) -> Vec<Page> {
     let mut replies = Vec::new();
-    for job in jobs {
-        if let Some(page) = job.run(batch(request, budget)) {
+    for i in 0..jobs.len() {
+        if let Some(page) = jobs[i].run(batch(request, budgets[i])) {
             replies.push(page);
         }
     }

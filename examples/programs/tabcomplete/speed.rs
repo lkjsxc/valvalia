@@ -3,11 +3,13 @@ use std::io::Read;
 use std::time::Instant;
 
 fn build(src: &[Source]) -> Vec<Vec<usize>> {
-    src.iter().map(|s| {
-        let mut ids: Vec<_> = (0..s.rows.len()).collect();
-        ids.sort_by_key(|&i| s.rows[i].name);
-        ids
-    }).collect()
+    src.iter()
+        .map(|s| {
+            let mut ids: Vec<_> = (0..s.rows.len()).collect();
+            ids.sort_by_key(|&i| s.rows[i].name);
+            ids
+        })
+        .collect()
 }
 
 fn trial(sources: &[Source], edits: &[(&str, usize)], mode: usize) -> Answer<()> {
@@ -19,7 +21,9 @@ fn trial(sources: &[Source], edits: &[(&str, usize)], mode: usize) -> Answer<()>
     let mut results = vec![];
     let mut stale = vec![];
     for (i, &(raw, pos)) in edits.iter().enumerate() {
-        if mode == 1 { order = build(sources); }
+        if mode == 1 {
+            order = build(sources);
+        }
         let words = scan(raw)?;
         let q = locate(&words, pos)?;
         let left = q.left.to_owned();
@@ -32,15 +36,26 @@ fn trial(sources: &[Source], edits: &[(&str, usize)], mode: usize) -> Answer<()>
                 (0..src.rows.len()).collect()
             } else {
                 let start = order[k].partition_point(|&j| src.rows[j].name < left.as_str());
-                order[k][start..].iter().copied()
-                    .take_while(|&j| src.rows[j].name.starts_with(&left)).collect()
+                order[k][start..]
+                    .iter()
+                    .copied()
+                    .take_while(|&j| src.rows[j].name.starts_with(&left))
+                    .collect()
             };
-            if mode != 0 { ids.sort_unstable(); }
+            if mode != 0 {
+                ids.sort_unstable();
+            }
             examined += ids.len();
             for j in ids {
                 let row = &src.rows[j];
-                if row.cmd == q.cmd && row.arg == q.index
-                    && row.name.strip_prefix(&left).and_then(|s| s.strip_suffix(&right)).is_some() {
+                if row.cmd == q.cmd
+                    && row.arg == q.index
+                    && row
+                        .name
+                        .strip_prefix(&left)
+                        .and_then(|s| s.strip_suffix(&right))
+                        .is_some()
+                {
                     copied += row.name.len();
                     found.push((row.name.to_owned(), src.id, j));
                 }
@@ -65,7 +80,10 @@ fn trial(sources: &[Source], edits: &[(&str, usize)], mode: usize) -> Answer<()>
     }
     let ns = started.elapsed().as_nanos();
     let builds = [0, edits.len() * sources.len(), sources.len()][mode];
-    let mut out = format!("counts {examined} {copied} {pages} {} {builds}\n", stale.len());
+    let mut out = format!(
+        "counts {examined} {copied} {pages} {} {builds}\n",
+        stale.len()
+    );
     for ((hits, changes), &(raw, pos)) in results.iter().zip(&edits[1..]) {
         let words = scan(raw)?;
         let q = locate(&words, pos)?;
@@ -85,13 +103,17 @@ pub fn benchmark() -> Answer<()> {
     let mut r = Reader { data: &data, at: 0 };
     for _ in 0..r.num(8)? {
         let mut sources = vec![];
-        for _ in 0..r.num(8)? { sources.push(source(&mut r)?); }
+        for _ in 0..r.num(8)? {
+            sources.push(source(&mut r)?);
+        }
         let mut queries = vec![];
         for _ in 0..r.num(128)? {
             let cursor = r.num(512)?;
             queries.push((r.text(512, true)?, cursor));
         }
-        for mode in 0..3 { trial(&sources, &queries, mode)?; }
+        for mode in 0..3 {
+            trial(&sources, &queries, mode)?;
+        }
     }
     assert_eq!(r.at, data.len());
     Ok(())

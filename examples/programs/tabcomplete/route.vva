@@ -8,7 +8,8 @@ pub trait Fits {
 
 impl Fits for Row {
     fn fits(&self, query: &Query<'_>) -> bool {
-        self.arg == query.index && self.command.as_str() == query.command
+        self.arg == query.index
+            && self.command.as_str() == query.command
             && self.name.starts_with(query.left)
     }
 }
@@ -26,7 +27,9 @@ fn filter<'a, T: Fits>(rows: &[T], query: &Query<'a>) -> Vec<Prefix<'a>> {
         }
     }
     let matched = query.left;
-    ids.into_iter().map(move |row| Prefix { row, matched }).collect()
+    ids.into_iter()
+        .map(move |row| Prefix { row, matched })
+        .collect()
 }
 
 pub fn report(sources: &[Catalog], query: &Query<'_>) -> String {
@@ -35,8 +38,13 @@ pub fn report(sources: &[Catalog], query: &Query<'_>) -> String {
         let matches = filter(&cat.rows, query);
         for hit in &matches {
             let name = &cat.rows[hit.row].name;
-            out.push_str(&format!("prefix {} {} {} {}\n", cat.id, hit.row,
-                                  field(name), field(hit.matched)));
+            out.push_str(&format!(
+                "prefix {} {} {} {}\n",
+                cat.id,
+                hit.row,
+                field(name),
+                field(hit.matched)
+            ));
         }
     }
     out

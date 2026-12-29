@@ -87,20 +87,41 @@ impl Receipt {
 }
 
 impl Inbox {
+    pub fn describe(&self, out: &mut String) {
+        for ack in &self.receipts {
+            let state = if ack.done {
+                "done"
+            } else if ack.awaiting {
+                "waiting"
+            } else {
+                "ready"
+            };
+            out.push_str(&format!(
+                "provider {} {} {} {} {} {} {}\n",
+                ack.id, ack.version, ack.pass, ack.next, ack.expected_end, ack.total, state
+            ));
+        }
+        out.push_str(&format!("discarded {}\n", self.discarded));
+    }
+
     pub fn ready(&self) -> bool {
         for ack in &self.receipts {
-            if !ack.done { return false; }
+            if !ack.done {
+                return false;
+            }
         }
         true
     }
 
-    pub fn prepare(&mut self, budget: usize) -> bool {
+    pub fn prepare(&mut self, budgets: &[usize]) -> bool {
         // No second outstanding pass. Keep a rejected envelope retryable.
         for ack in &self.receipts {
-            if ack.awaiting { return false; }
+            if ack.awaiting {
+                return false;
+            }
         }
-        for ack in &mut self.receipts {
-            ack.expect(budget);
+        for i in 0..self.receipts.len() {
+            self.receipts[i].expect(budgets[i]);
         }
         true
     }
@@ -127,9 +148,17 @@ impl Inbox {
             }
             Ok(i) => {
                 self.receipts[i].record(&page);
-                out.push_str(&format!("page {} {} {} {} {} {} {} {}\n",
-                    page.number, page.id, page.version, page.pass, page.start,
-                    page.end, page.done as usize, page.hits.len()));
+                out.push_str(&format!(
+                    "page {} {} {} {} {} {} {} {}\n",
+                    page.number,
+                    page.id,
+                    page.version,
+                    page.pass,
+                    page.start,
+                    page.end,
+                    page.done as usize,
+                    page.hits.len()
+                ));
                 search::merge(&mut self.winners, page.hits);
             }
         }
@@ -138,8 +167,14 @@ impl Inbox {
     pub fn report(&self, jobs: &[Slot], request: &Request, out: &mut String) {
         for i in 0..jobs.len() {
             let ack = &self.receipts[i];
-            out.push_str(&format!("slot {} {} {} {} {}\n", ack.id,
-                jobs[i].position(), ack.next, ack.pass, ack.done as usize));
+            out.push_str(&format!(
+                "slot {} {} {} {} {}\n",
+                ack.id,
+                jobs[i].position(),
+                ack.next,
+                ack.pass,
+                ack.done as usize
+            ));
         }
         let q = request.pattern.query();
         out.push_str(&format!("partial {}\n", self.winners.len()));

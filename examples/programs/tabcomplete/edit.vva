@@ -1,7 +1,7 @@
 use crate::catalog::Input;
 use crate::cursor::Focus;
+use crate::wire::{fail, field, Error, LINE};
 use crate::words::{self, Word};
-use crate::wire::{Error, LINE, fail, field};
 
 pub fn quote(name: &str) -> String {
     let mut encoded = String::new();
@@ -26,11 +26,15 @@ fn same_word(before: &str, a: &Word, after: &str, b: &Word) -> bool {
 
 // Check decoded content independently of the encoding and the splice.
 // A gap insertion shifts all following word numbers by exactly one.
-fn verify(original: &str, tokens: &[Word], f: &Focus, name: &str,
-          next: &Input) -> Result<(), Error> {
+fn verify(
+    original: &str,
+    tokens: &[Word],
+    f: &Focus,
+    name: &str,
+    next: &Input,
+) -> Result<(), Error> {
     let line = next.line.as_str();
-    if !line.starts_with(&original[..f.start]) ||
-        &line[next.cursor..] != &original[f.end..] {
+    if !line.starts_with(&original[..f.start]) || &line[next.cursor..] != &original[f.end..] {
         return Err(fail("outside", f.start));
     }
     let after = words::parse(line)?;
@@ -41,12 +45,16 @@ fn verify(original: &str, tokens: &[Word], f: &Focus, name: &str,
     }
     let target = &after[f.index];
     let mut decoded = String::new();
-    if target.start != f.start || target.end != next.cursor ||
-       target.spelling(line, &mut decoded) != name {
+    if target.start != f.start
+        || target.end != next.cursor
+        || target.spelling(line, &mut decoded) != name
+    {
         return Err(fail("replacement", f.index));
     }
     for i in 0..tokens.len() {
-        if i == f.index && !gap { continue; }
+        if i == f.index && !gap {
+            continue;
+        }
         let j = if i < f.index { i } else { i + shift };
         if !same_word(original, &tokens[i], line, &after[j]) {
             return Err(fail("neighbor", i));

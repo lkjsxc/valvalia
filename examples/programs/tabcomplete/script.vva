@@ -1,0 +1,116 @@
+use crate::catalog::{self, Catalog, Input};
+use crate::wire::{fail, Error, Reader, PROVIDERS, ROWS};
+
+pub enum Action {
+    Start(Input),
+    Replace(Catalog),
+    Corrupt(u8, usize),
+    Deliver,
+    One(usize),
+    Resume,
+    Advance(Vec<usize>, bool),
+    Cancel,
+    Apply(usize, usize, Input),
+    Swap,
+    Reverse,
+}
+
+pub struct Script {
+    pub sources: Vec<Catalog>,
+    pub first: Input,
+    pub steps: Vec<Action>,
+    pub close: bool,
+    pub threaded: bool,
+}
+
+// A malformed schedule has a location in the frame, distinct from the
+// byte offset within an edited line.
+struct ScheduleError {
+    kind: &'static str,
+    at: usize,
+}
+
+impl From<ScheduleError> for Error {
+    fn from(problem: ScheduleError) -> Error {
+        fail(problem.kind, problem.at)
+    }
+}
+
+fn check_count(count: usize, slots: usize, at: usize) -> Result<(), ScheduleError> {
+    if count != slots {
+        return Err(ScheduleError {
+            kind: "budgets",
+            at,
+        });
+    }
+    Ok(())
+}
+
+fn limits(r: &mut Reader<'_>, slots: usize, per_slot: bool) -> Result<Vec<usize>, Error> {
+    if per_slot {
+        let at = r.at;
+        let count = r.number(PROVIDERS)?;
+        check_count(count, slots, at)?;
+        let mut values = Vec::new();
+        for _ in 0..count {
+            values.push(r.number(ROWS)?);
+        }
+        return Ok(values);
+    }
+    let budget = r.number(ROWS)?;
+    Ok(vec![budget; slots])
+}
+
+pub fn action(op: u8, r: &mut Reader<'_>, slots: usize) -> Result<Action, Error> {
+    let at = r.at - 1;
+    match op {
+        b'n' => Ok(Action::Start(catalog::input(r)?)),
+        b'x' => Ok(Action::Replace(catalog::provider(r)?)),
+        b'!' => Ok(Action::Corrupt(r.tag()?, at)),
+        b'd' => Ok(Action::Deliver),
+        b'o' => Ok(Action::One(r.number(1000000)?)),
+        b'u' => Ok(Action::Resume),
+        b'p' | b'h' => Ok(Action::Advance(limits(r, slots, false)?, op == b'h')),
+        b'f' | b'g' => Ok(Action::Advance(limits(r, slots, true)?, op == b'g')),
+        b'c' => Ok(Action::Cancel),
+        b'a' => {
+            let number = r.number(1000000)?;
+            let rank = r.number(PROVIDERS * ROWS)?;
+            Ok(Action::Apply(number, rank, catalog::input(r)?))
+        }
+        b'w' => Ok(Action::Swap),
+        b'r' => Ok(Action::Reverse),
+        _ => Err(fail("op", at)),
+    }
+}
+
+// Finish framing before handing anything to workers. No Action has a
+// lifetime parameter. Dropping the original bytes cannot invalidate it.
+pub fn read(raw: &str) -> Result<Script, Error> {
+    let mut r = crate::wire::open(raw);
+    let mode = r.tag()?;
+    let sources = catalog::read(&mut r)?;
+    let first = catalog::input(&mut r)?;
+    let count = r.number(128)?;
+    let mut steps = Vec::new();
+    let mut close = false;
+    for i in 0..count {
+        let op = r.tag()?;
+        if op == b'z' {
+            if i + 1 < count {
+                return Err(fail("closed", r.at));
+            }
+            close = true;
+        } else {
+            steps.push(action(op, &mut r, sources.len())?);
+        }
+    }
+    r.end()?;
+    Ok(Script {
+        sources,
+        first,
+        steps,
+        close,
+        threaded: mode == b'T',
+    })
+}

@@ -1,5 +1,5 @@
-use crate::worker::Page;
 use crate::search::Hit;
+use crate::worker::Page;
 
 // Retain exactly one bounded batch. Replaying a batch creates new owners
 // just as receiving a second copy of a packet would.
@@ -62,6 +62,30 @@ impl Saved {
             _ => return Err(crate::wire::fail("fault", at)),
         }
         Ok(page)
+    }
+
+    pub fn one(&self, id: usize) -> Option<Page> {
+        for page in &self.pages {
+            if page.id == id {
+                return Some(duplicate(page));
+            }
+        }
+        None
+    }
+
+    pub fn describe(&self, out: &mut String) {
+        for page in &self.pages {
+            out.push_str(&format!(
+                "saved {} {} {} {} {} {} {}\n",
+                page.number,
+                page.id,
+                page.version,
+                page.pass,
+                page.start,
+                page.end,
+                page.hits.len()
+            ));
+        }
     }
 
     pub fn replay(&self) -> Vec<Page> {

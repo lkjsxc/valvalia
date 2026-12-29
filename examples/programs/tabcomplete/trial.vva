@@ -7,7 +7,7 @@ use crate::edit;
 use crate::index::{self, Index};
 use crate::request::{self, Request};
 use crate::search::{self, Hit};
-use crate::wire::{Error, OUTPUT, fail};
+use crate::wire::{fail, Error, OUTPUT};
 use crate::words;
 
 pub enum Plan {
@@ -64,8 +64,7 @@ fn prepare(sources: &[Catalog], counts: &mut Counts) -> Vec<Index> {
     indexes
 }
 
-fn candidates(sources: &[Catalog], indexes: &[Index], i: usize,
-              q: &Query<'_>) -> Vec<usize> {
+fn candidates(sources: &[Catalog], indexes: &[Index], i: usize, q: &Query<'_>) -> Vec<usize> {
     let cat = &sources[i];
     let end = cat.rows.len();
     if indexes.is_empty() {
@@ -74,8 +73,12 @@ fn candidates(sources: &[Catalog], indexes: &[Index], i: usize,
     indexes[i].rows(q.left, 0, end)
 }
 
-fn dispatch(sources: &[Catalog], indexes: &[Index],
-            req: &Request, counts: &mut Counts) -> Vec<Reply> {
+fn dispatch(
+    sources: &[Catalog],
+    indexes: &[Index],
+    req: &Request,
+    counts: &mut Counts,
+) -> Vec<Reply> {
     let mut replies = Vec::new();
     let q = req.pattern.query();
     for i in 0..sources.len() {
@@ -86,13 +89,15 @@ fn dispatch(sources: &[Catalog], indexes: &[Index],
         for hit in &hits {
             counts.copied += hit.name.len();
         }
-        replies.push(Reply { number: req.number, hits });
+        replies.push(Reply {
+            number: req.number,
+            hits,
+        });
     }
     replies
 }
 
-fn receive(replies: Vec<Reply>, number: usize, counts: &mut Counts,
-           winners: &mut Vec<Hit>) {
+fn receive(replies: Vec<Reply>, number: usize, counts: &mut Counts, winners: &mut Vec<Hit>) {
     for reply in replies {
         if reply.number != number {
             counts.stale += reply.hits.len();
@@ -134,10 +139,13 @@ pub fn run(work: &Work, plan: Plan) -> Result<Sample, Error> {
             indexes = prepare(&work.sources, &mut counts);
         }
         let input = &work.sequence[i];
-        let req = request::start(i + 1, Input {
-            line: input.line.clone(),
-            cursor: input.cursor,
-        })?;
+        let req = request::start(
+            i + 1,
+            Input {
+                line: input.line.clone(),
+                cursor: input.cursor,
+            },
+        )?;
         counts.copied += req.pattern.size();
         let replies = dispatch(&work.sources, &indexes, &req, &mut counts);
         if i == 0 {
@@ -157,8 +165,10 @@ pub fn run(work: &Work, plan: Plan) -> Result<Sample, Error> {
 
 pub fn report(work: &Work, result: &Sample) -> Result<String, Error> {
     let c = &result.counts;
-    let mut out = format!("counts {} {} {} {} {}\n",
-        c.examined, c.copied, c.pages, c.stale, c.builds);
+    let mut out = format!(
+        "counts {} {} {} {} {}\n",
+        c.examined, c.copied, c.pages, c.stale, c.builds
+    );
     for event in &result.events {
         let input = &work.sequence[event.number - 1];
         let tokens = words::parse(&input.line)?;
@@ -172,6 +182,8 @@ pub fn report(work: &Work, result: &Sample) -> Result<String, Error> {
             out.push_str(&edit::describe(&event.edits[j]));
         }
     }
-    if out.len() > OUTPUT { return Err(fail("output", OUTPUT)); }
+    if out.len() > OUTPUT {
+        return Err(fail("output", OUTPUT));
+    }
     Ok(out)
 }

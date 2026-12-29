@@ -45,19 +45,25 @@ impl Index {
     }
 
     pub fn rows(&self, prefix: &str, start: usize, end: usize) -> Vec<usize> {
-        if start == end { return Vec::new(); }
+        if start == end {
+            return Vec::new();
+        }
         let n = self.entries.len();
         // A prefix is one interval. If both extremes match, the entire
         // page already qualifies and is in the desired delivery order.
-        if prefix.is_empty() || (self.entries[0].key.starts_with(prefix)
-                && self.entries[n - 1].key.starts_with(prefix)) {
+        if prefix.is_empty()
+            || (self.entries[0].key.starts_with(prefix)
+                && self.entries[n - 1].key.starts_with(prefix))
+        {
             return (start..end).collect::<Vec<usize>>();
         }
         let mut lo = self.first(prefix);
         let mut found = Vec::new();
         while lo < n {
             let entry = &self.entries[lo];
-            if !entry.key.starts_with(prefix) { break; }
+            if !entry.key.starts_with(prefix) {
+                break;
+            }
             if start <= entry.row && entry.row < end {
                 found.push(entry.row);
             }

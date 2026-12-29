@@ -1,7 +1,7 @@
 use crate::catalog::Input;
 use crate::cursor::{self, Focus, Query};
-use crate::words::{self, Word};
 use crate::wire::Error;
+use crate::words::{self, Word};
 
 // A snapshot of the two decoded halves is independent of both scratch
 // strings and the input record. Only the owner keeps the line and spans.
@@ -45,6 +45,9 @@ pub struct Request {
 }
 
 pub fn start(number: usize, original: Input) -> Result<Request, Error> {
+    if number > 1000000 {
+        return Err(crate::wire::fail("exhausted", number));
+    }
     let tokens = words::parse(&original.line)?;
     let focus = cursor::locate(&tokens, original.cursor)?;
     let mut cmd = String::new();

@@ -11,12 +11,14 @@ mod wire;
 mod words;
 
 use trial::{Plan, Work};
-use wire::{Error, Reader, fail};
+use wire::{fail, Error, Reader};
 
 fn workload(reader: &mut Reader<'_>) -> Result<Work, Error> {
     let sources = catalog::read(reader)?;
     let edits = reader.number(128)?;
-    if edits < 2 { return Err(fail("sequence", reader.at)); }
+    if edits < 2 {
+        return Err(fail("sequence", reader.at));
+    }
     let mut sequence = Vec::new();
     for _ in 0..edits {
         sequence.push(catalog::input(reader)?);
@@ -36,7 +38,9 @@ fn timed(work: &Work, plan: Plan, clock: &mut Clock, out: &mut Stdout) -> Result
 
 fn measure(data: &[u8], clock: &mut Clock, out: &mut Stdout) -> Result<(), Error> {
     for i in 0..data.len() {
-        if data[i] < 32 || data[i] > 126 { return Err(fail("byte", i)); }
+        if data[i] < 32 || data[i] > 126 {
+            return Err(fail("byte", i));
+        }
     }
     let raw = std::str::from_utf8(data).unwrap();
     let mut r = wire::open(raw);
@@ -55,7 +59,9 @@ pub fn main(mut input: Stdin, mut out: Stdout, mut clock: Clock) {
     let mut block = [0u8; 4096];
     loop {
         let n = input.read(&mut block).unwrap();
-        if n == 0 { break; }
+        if n == 0 {
+            break;
+        }
         if bytes.len() + n > wire::FRAME {
             out.write(b"error frame 65536\n");
             return;

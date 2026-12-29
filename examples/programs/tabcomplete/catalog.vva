@@ -1,4 +1,4 @@
-use crate::wire::{Error, Reader, fail, field, LINE, NAME, PROVIDERS, ROWS};
+use crate::wire::{fail, field, Error, Reader, LINE, NAME, PROVIDERS, ROWS};
 
 pub struct Row {
     pub command: String,
@@ -65,7 +65,12 @@ pub fn describe(sources: &[Catalog], input: &Input) -> String {
     for cat in sources {
         text.push_str(&format!("provider {} {}\n", cat.id, field(&cat.label)));
         for row in &cat.rows {
-            text.push_str(&format!("row {} {} {}\n", field(&row.command), row.arg, field(&row.name)));
+            text.push_str(&format!(
+                "row {} {} {}\n",
+                field(&row.command),
+                row.arg,
+                field(&row.name)
+            ));
         }
     }
     text

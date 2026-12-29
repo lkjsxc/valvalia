@@ -1,18 +1,25 @@
 use crate::catalog::{Catalog, Input};
-use crate::worker::{self, Slot};
 use crate::request::{self, Request};
-use crate::wire::{Error, fail};
+use crate::wire::{fail, Error};
+use crate::worker::{self, Slot};
 
-pub fn change(jobs: &mut [Slot], catalog: Catalog,
-              current: &Request, out: &mut String) -> Result<Request, Error> {
+pub fn change(
+    jobs: &mut [Slot],
+    catalog: Catalog,
+    current: &Request,
+    out: &mut String,
+) -> Result<Request, Error> {
     let id = catalog.id;
     for i in 0..jobs.len() {
         if jobs[i].catalog.id == id {
             let version = jobs[i].version + 1;
-            let next = request::start(current.number + 1, Input {
-                line: current.original.line.clone(),
-                cursor: current.original.cursor,
-            })?;
+            let next = request::start(
+                current.number + 1,
+                Input {
+                    line: current.original.line.clone(),
+                    cursor: current.original.cursor,
+                },
+            )?;
             jobs[i] = worker::create(catalog, version);
             out.push_str(&format!("catalog {} {}\n", id, version));
             return Ok(next);
