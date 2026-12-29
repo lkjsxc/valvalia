@@ -1,3 +1,5 @@
+mod decoder;
+mod sampling;
 mod levels;
 mod capture;
 mod preset;
@@ -10,6 +12,7 @@ const OUTPUT_BYTES: usize = 16777216;
 fn dispatch(line: &str, c: &capture::Capture) -> String {
     let command = line.split_ascii_whitespace().next().unwrap();
     match command {
+        "votes" => decoder::describe(c),
         "runs" => capture::describe(c),
         "levels" => levels::describe(c),
         _ => String::from("error 0 1 command\n"),

@@ -1,0 +1,88 @@
+use crate::capture::{Capture, Wire};
+use crate::levels::Signal;
+use crate::sampling::{Vote, Window};
+
+#[derive(Clone, Copy)]
+pub struct Decoder {
+    pub tick: usize,
+    pub signal: Signal,
+    pub active: bool,
+    pub trials: usize,
+    pub start: usize,
+    pub window: Window,
+}
+
+pub struct Events {
+    pub votes: Vec<Vote>,
+}
+
+impl Events {
+    pub fn empty() -> Self {
+        Self { votes: Vec::new() }
+    }
+}
+
+impl Decoder {
+    pub fn new(width: usize) -> Self {
+        Self {
+            tick: 0,
+            signal: Signal::idle(),
+            active: false,
+            trials: 0,
+            start: 0,
+            window: Window::at(0, width),
+        }
+    }
+
+    fn begin(&mut self, width: usize) {
+        self.active = true;
+        self.trials += 1;
+        self.start = self.tick;
+        self.window = Window::at(self.tick, width);
+    }
+
+    fn decide(&mut self, vote: Vote, events: &mut Events) {
+        events.votes.push(vote);
+        if vote.bit == 10 {
+            self.active = false;
+        }
+    }
+
+    pub fn advance(&mut self, c: &Capture, wire: &Wire, events: &mut Events) {
+        let width = c.preset.width();
+        for run in &wire.runs {
+            let falling = self.signal.enter(&c.limits, run);
+            if falling && !self.active {
+                self.begin(width);
+            }
+            while self.tick < run.end {
+                if self.active && self.tick == self.window.next {
+                    if let Some(vote) = self.window.sample(self.trials, width, self.signal.high) {
+                        self.decide(vote, events);
+                    }
+                }
+                self.tick += 1;
+            }
+        }
+    }
+}
+
+pub fn scan(c: &Capture, wire: &Wire) -> Events {
+    let mut decoder = Decoder::new(c.preset.width());
+    let mut events = Events::empty();
+    decoder.advance(c, wire, &mut events);
+    events
+}
+
+fn votes(out: &mut String, side: usize, events: &Events) {
+    for vote in &events.votes {
+        vote.write(out, side);
+    }
+}
+
+pub fn describe(c: &Capture) -> String {
+    let mut out = String::new();
+    votes(&mut out, 1, &scan(c, &c.tx));
+    votes(&mut out, 2, &scan(c, &c.rx));
+    out
+}

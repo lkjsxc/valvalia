@@ -50,3 +50,60 @@ def levels():
     b = [(3, 0), (1, 1023), (2, 0)]
     for c in [Case(a, b), Case([], a), Case([(1, 100)] * 128, [])]:
         yield c.line("levels"), "@1\n" + Sweep(c.tx).levels(1) + Sweep(c.rx).levels(2)
+
+def frame(byte, preset="E4", bad=False, low=False):
+    parity = (byte.bit_count() + (preset[0] == "O") + bad) % 2
+    bits = [0] + [(byte >> i) & 1 for i in range(8)] + [parity, not low]
+    return [(int(preset[1]), 900 if b else 100) for b in bits]
+
+
+def levels_at_ticks(runs):
+    return [(1, level) for length, level in runs for _ in range(length)]
+
+
+def count_high(sweep, a, b):
+    return sum(max(0, min(b, end) - max(a, start)) for start, end in sweep.high)
+
+
+def trials(sweep, preset):
+    width = int(preset[1])
+    busy = -1
+    for start in sweep.falls:
+        if start <= busy:
+            continue
+        votes = []
+        for k in range(11):
+            m = start + width*k + width//2
+            if m+1 >= sweep.end:
+                busy = sweep.end
+                break
+            high = count_high(sweep, m-1, m+2) >= 2
+            mask = sum(count_high(sweep, m+j-1, m+j) << j for j in range(3))
+            votes.append((k, m, mask, high))
+            busy = m+1
+        yield start, votes
+
+
+def vote_rows(side, sweep, preset):
+    for trial, (_, votes) in enumerate(trials(sweep, preset), 1):
+        for k, m, mask, high in votes:
+            yield f"vote {side} {trial} {k} {m-1} {m} {m+1} {mask} {boolean(high)}\n"
+
+
+def vote_cases():
+    for preset in ("E4", "O4", "E8", "O8"):
+        width = int(preset[1])
+        a = levels_at_ticks(frame(0, preset))
+        b = a.copy()
+        m = width + width//2
+        a[m] = (1, 900)
+        b[m-1] = b[m+1] = (1, 900)
+        yield Case(a, b, preset)
+        yield Case(frame(53, preset), a[:m+1], preset)
+
+
+def sampling():
+    for c in vote_cases():
+        yield c.line("votes"), "@1\n" + "".join(
+            row for side, runs in enumerate((c.tx, c.rx), 1)
+            for row in vote_rows(side, Sweep(runs), c.preset))

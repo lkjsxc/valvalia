@@ -1,0 +1,61 @@
+#[derive(Clone, Copy)]
+pub struct Vote {
+    pub trial: usize,
+    pub bit: usize,
+    pub center: usize,
+    pub mask: usize,
+    pub high: bool,
+}
+
+impl Vote {
+    pub fn write(&self, out: &mut String, side: usize) {
+        out.push_str(&format!("vote {} {} {} {} {} {} {} {}\n",
+            side, self.trial, self.bit, self.center - 1, self.center,
+            self.center + 1, self.mask, self.high));
+    }
+}
+
+// Store the bits in time order, earliest in position zero. Count also
+// distinguishes a partially filled all-low window from an empty one.
+#[derive(Clone, Copy)]
+pub struct Window {
+    pub bit: usize,
+    pub count: usize,
+    pub mask: usize,
+    pub next: usize,
+}
+
+impl Window {
+    pub fn at(start: usize, width: usize) -> Self {
+        Self {
+            bit: 0,
+            count: 0,
+            mask: 0,
+            next: start + width / 2 - 1,
+        }
+    }
+
+    pub fn sample(&mut self, trial: usize, width: usize, high: bool) -> Option<Vote> {
+        if high {
+            self.mask |= 1usize << self.count;
+        }
+        self.count += 1;
+        self.next += 1;
+        if self.count < 3 {
+            return None;
+        }
+        let mask = self.mask;
+        let vote = Vote {
+            trial,
+            bit: self.bit,
+            center: self.next - 2,
+            mask,
+            high: mask.count_ones() >= 2,
+        };
+        self.next += width - 3;
+        self.bit += 1;
+        self.count = 0;
+        self.mask = 0;
+        Some(vote)
+    }
+}

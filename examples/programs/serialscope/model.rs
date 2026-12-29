@@ -87,6 +87,7 @@ fn describe(c: &Capture) -> String {
 
 fn analyze(cmd: &str, c: &Capture) -> String {
     match cmd {
+        "votes" => votes(c),
         "runs" => describe(c),
         "levels" => levels(c),
         _ => "error 0 1 command\n".into(),
@@ -141,6 +142,56 @@ fn levels(c: &Capture) -> String {
             if t.fall {
                 writeln!(out, "fall {side} {}", r.start).unwrap();
             }
+        }
+    }
+    out
+}
+
+struct Vote {
+    trial: usize,
+    bit: usize,
+    center: usize,
+    mask: usize,
+    high: bool,
+}
+
+#[derive(Default)]
+struct Events {
+    votes: Vec<Vote>,
+}
+
+fn scan(c: &Capture, w: &[Run]) -> Events {
+    let ticks = expand(c, w);
+    let mut result = Events::default();
+    let mut trial = 0;
+    let mut start = None;
+    let mut mask = 0;
+    for (i,t) in ticks.iter().enumerate() {
+        if t.fall && start.is_none() {
+            start = Some(i);
+            trial += 1;
+        }
+        let Some(s) = start else {continue};
+        let bit = (i-s) / c.width;
+        let center = s + bit*c.width + c.width/2;
+        if i.abs_diff(center) > 1 {continue}
+        mask |= (t.high as usize) << (i + 1 - center);
+        if i == center+1 {
+            let high = matches!(mask, 3 | 5 | 6 | 7);
+            result.votes.push(Vote { trial, bit, center, mask, high });
+            mask = 0;
+            if bit == 10 { start = None; }
+        }
+    }
+    result
+}
+
+fn votes(c: &Capture) -> String {
+    let mut out = String::new();
+    for (i,w) in c.wires.iter().enumerate() {
+        for v in scan(c, w).votes {
+            let m = v.center;
+            writeln!(out, "vote {} {} {} {} {m} {} {} {}", i+1, v.trial, v.bit, m-1, m+1, v.mask, v.high).unwrap();
         }
     }
     out
