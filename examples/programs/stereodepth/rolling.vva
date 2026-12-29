@@ -1,0 +1,103 @@
+use crate::costs::{self, Row};
+use crate::input::{Pair, Shape};
+use crate::geometry::Point;
+use crate::square;
+use crate::strip::{self, Strip, Work};
+
+#[derive(Clone)]
+pub struct Band {
+    pub lo: usize,
+    pub hi: usize,
+    pub next: usize,
+    pub strips: Vec<Strip>,
+    pub work: Work,
+}
+
+pub fn begin(s: Shape, lo: usize, hi: usize) -> Band {
+    let mut strips = Vec::with_capacity(hi - lo);
+    for d in lo..hi {
+        strips.push(strip::new(s, d));
+    }
+    Band { lo, hi, next: 0, strips, work: strip::zero() }
+}
+
+impl Band {
+    pub fn advance(&mut self, s: Shape, left: &[u8], right: &[u8]) -> Option<Row> {
+        assert!(self.next < s.h);
+        assert_eq!(left.len(), s.w);
+        assert_eq!(right.len(), s.w);
+        let mut counts = strip::zero();
+        for strip in &mut self.strips {
+            strip.advance(s, left, right, &mut counts);
+        }
+        self.work.include(counts);
+        self.next += 1;
+        if self.next < s.side() { return None; }
+
+        let y = self.next - 1 - s.r;
+        let mut row = costs::blank(s, y, self.lo, self.hi);
+        for strip in &self.strips {
+            row.collect(s, strip);
+        }
+        Some(row)
+    }
+
+    pub fn retained(&self) -> usize {
+        let mut bytes = 0usize;
+        for strip in &self.strips {
+            bytes += strip.retained();
+        }
+        bytes
+    }
+}
+
+pub fn border(s: Shape, y: usize) -> Row {
+    assert!(y < s.r || y >= s.h - s.r);
+    costs::blank(s, y, 0, s.d + 1)
+}
+
+pub fn complete(pair: &Pair, band: &mut Band) -> Vec<Row> {
+    let s = pair.shape;
+    let mut rows = Vec::with_capacity(s.h);
+    for y in 0..s.r {
+        rows.push(border(s, y));
+    }
+    for y in 0..s.h {
+        let i = y * s.w;
+        let left = &pair.left[i..i + s.w];
+        let right = &pair.right[i..i + s.w];
+        if let Some(row) = band.advance(s, left, right) {
+            rows.push(row);
+        }
+    }
+    for y in s.h - s.r..s.h {
+        rows.push(border(s, y));
+    }
+    rows
+}
+
+fn compare(pair: &Pair, row: &Row, p: Point) {
+    let s = pair.shape;
+    for d in 0..s.d + 1 {
+        let actual = row.read(p.x, d, p.back);
+        if d < p.length(s) {
+            let q = p.opposite(s, d);
+            assert_eq!(actual, square::score(pair, p, q));
+        } else {
+            assert_eq!(actual, costs::ABSENT);
+        }
+    }
+}
+
+pub fn audit(pair: &Pair, out: &mut String) {
+    let s = pair.shape;
+    let mut band = begin(s, 0, s.d + 1);
+    let rows = complete(pair, &mut band);
+    for y in 0..s.h {
+        for x in 0..s.w {
+            compare(pair, &rows[y], Point { back: false, x, y });
+            compare(pair, &rows[y], Point { back: true, x, y });
+        }
+    }
+    costs::report(&rows, s, out);
+}

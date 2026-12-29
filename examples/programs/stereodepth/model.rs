@@ -154,10 +154,28 @@ impl Pair {
     }
 }
 
+impl Pair {
+    fn report(&self, scores: &Tables, out: &mut String) {
+        for y in 0..self.h {
+            for (name, cells) in ["L","R"].iter().zip(scores) {
+                for x in 0..self.w {
+                    write!(out, "costs {name} {x} {y}").unwrap();
+                    for &(cost, d) in &cells[y*self.w+x] {
+                        write!(out, " {d}@{cost}").unwrap();
+                    }
+                    out.push('\n');
+                }
+            }
+        }
+        self.winners(scores,out);
+        self.mutual(scores,out);
+    }
+}
+
 fn solve(line: &str) -> Reply<String> {
     if line.len() > 65536 { return Err((0, "bytes")); }
     let mut fields = Fields { values: line.split(' ').filter(|x| !x.is_empty()).collect(), pos: 0 };
-    let mode = fields.get(1, 6, "mode")?;
+    let mode = fields.get(1, 7, "mode")?;
     let id = fields.get(0, 999999999, "id")?;
     let w = fields.get(1, 256, "width")?;
     let h = fields.get(1, 256, "height")?;
@@ -197,6 +215,7 @@ fn solve(line: &str) -> Reply<String> {
     if mode == 4 { p.inspect(side, x, y, &mut out); }
     if mode == 5 { p.winners(&p.scan(), &mut out); }
     if mode == 6 { p.mutual(&p.scan(), &mut out); }
+    if mode == 7 { p.report(&p.scan(), &mut out); }
     Ok(out)
 }
 

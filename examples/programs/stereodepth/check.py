@@ -59,6 +59,11 @@ def cases(stage):
             raise ValueError("tiny census")
         for p in tiny:
             yield p.request(6), p.mutual(p.graph())
+    if stage >= 7:
+        for p in [*oracle.scenes(), oracle.textured(8, 9, 7, 2),
+                  oracle.textured(7, 8, 6, 1), oracle.textured(4, 4, 3, 0),
+                  oracle.Scene(5, 6, 3, 1, 1, [0]*30, [255]*30)]:
+            yield p.request(7), p.report(p.graph())
 
 
 def compare(label, result, expected):

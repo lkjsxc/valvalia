@@ -5,8 +5,8 @@ Run from the repository root with a valvalia compiler and its adjacent library.
 ```sh
 P=examples/programs/stereodepth
 "$VALVALIA_COMPILER" run "$P/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter --grant input --grant out < "$P/fixtures/pair.txt"
-python3 -B "$P/check.py" interpreter --through 6
-python3 -B "$P/check.py" native --through 6
+python3 -B "$P/check.py" interpreter --through 7
+python3 -B "$P/check.py" native --through 7
 ```
 
 One line per request, unsigned decimals separated by spaces. Start with
@@ -67,3 +67,10 @@ omitting the uniqueness assertion so the bad value reaches stdout. It
 requires the first D to become 1, the corresponding totals to change and
 the second reply to stay byte-identical. A crash or unrelated difference
 fails the check.
+
+Mode 7 audits running sums. It lists both cost tables in row order
+(`costs L|R x y` and all legal `shift@cost` entries), then modes 5 and 6.
+For each shift the ring holds one horizontal row per square row, plus a
+vertical sum per possible column. The oldest row leaves before its slot
+is reused. A pair of complete squares has the same SAD from either end.
+Every legal cost is checked by a fresh sum in each direction.

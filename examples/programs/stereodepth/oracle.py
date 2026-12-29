@@ -69,6 +69,15 @@ class Scene:
                 for i in range(0, len(values), self.w)]
         return "\n".join(rows) + "\ncounts " + " ".join(map(str, counts)) + f"\nhist {hist}\n"
 
+    def report(self, graph):
+        lines = []
+        for y in range(self.h):
+            for name, cells in zip("LR", graph):
+                for x in range(self.w):
+                    hits = "".join(f" {d}@{c}" for d, _, c, _ in cells[y*self.w+x])
+                    lines.append(f"costs {name} {x} {y}{hits}\n")
+        return "".join(lines) + self.winners(graph) + self.mutual(graph)
+
     def query(self, mode, side, x, y):
         edges = self.graph()[side][y*self.w+x]
         if mode == 3:

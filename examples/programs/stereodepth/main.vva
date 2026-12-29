@@ -4,11 +4,14 @@ mod rank;
 mod square;
 mod confidence;
 mod mutual;
+mod strip;
+mod costs;
+mod rolling;
 mod input;
 
 fn request(line: &[u8], out: &mut String) -> Result<(), input::Fault> {
     let mut fields = input::Fields::new(line);
-    let mode = fields.read(1, 6, "mode")?;
+    let mode = fields.read(1, 7, "mode")?;
     let shape = input::header(&mut fields)?;
     let point = if mode >= 2 && mode <= 4 {
         geometry::query(&mut fields, shape)?
@@ -30,6 +33,7 @@ fn request(line: &[u8], out: &mut String) -> Result<(), input::Fault> {
         let winners = confidence::direct(&pair);
         mutual::table(shape, &winners, out);
     }
+    if mode == 7 { rolling::audit(&pair, out); }
     Ok(())
 }
 
