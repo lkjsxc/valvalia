@@ -29,6 +29,17 @@ MIXED = HEAD + """0 1 enter f
 """
 
 
+def short_traces():
+    for t in range(2):
+        for name in ["x", "y"]:
+            for final in ["", f"{t} 3 return\n"]:
+                yield HEAD + f"{t} 1 enter f\n{t} 2 set {name} 0\n{1-t} 1 enter g\n" + final
+
+
+def every_stop(trace):
+    return [q for i in range(len(trace.splitlines())) for q in [f"seek {i}", "show 0", "show 1"]]
+
+
 def cases(n):
     yield "rows", RECUR + "script\n" + (FIX / "rows.script").read_text(), (FIX / "rows.out").read_text()
     yield "integer", HEAD + "7 1 enter g\n7 2 set x -9223372036854775808\nscript\nrows\n", (
@@ -52,6 +63,12 @@ def cases(n):
         yield "depth", HEAD + "0 1 enter f\n"*65+"script\n", "error 66 1 depth\n"
         group = "0 1 enter f\n0 2 set x 0\n0 3 set y 4\n0 4 set g 3\n"
         yield "live", HEAD + group*43+"script\n", "error 173 1 live\n"
+
+
+    if n >= 3:
+        for trace in [MIXED, RECUR, *short_traces()]:
+            yield session("every stop", trace, every_stop(trace))
+        yield session("bad seek", RECUR, ["seek 5", "seek 9", "where", "seek -1", "show 0", "show 8"])
 
 
 def run(cmd, data=b"", timeout=45):
@@ -95,7 +112,7 @@ def check(engine, n, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 3))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 4))
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT/"target") as name:

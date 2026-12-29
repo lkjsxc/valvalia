@@ -32,10 +32,37 @@ class Snapshot:
                 stack.pop()
             self.states.append(state)
 
+    def position(self, k):
+        if k == 0:
+            return "stop 0\n"
+        t, line, *_ = self.events[k]
+        return f"stop {k} thread {t} line {line} actor {self.actors[k][0]}\n"
+
+    def show(self, k, t):
+        stack = self.states[k][t]
+        text = f"thread {t} depth {len(stack)}\n"
+        for ident, fn, local in reversed(stack):
+            bindings = "".join(f" {key}={local[key]}" for key in sorted(local))
+            text += f"frame {ident} {fn}{bindings}\n"
+        return text
+
     def execute(self, commands):
+        k = 0
         text = ""
         for command in commands:
-            if command == "changes":
+            op, *args = command.split()
+            if op == "seek":
+                if args[0].isdigit() and int(args[0]) < len(self.states):
+                    k = int(args[0])
+                    text += self.position(k)
+                else:
+                    text += "bad seek\n"
+            elif op == "where":
+                text += self.position(k)
+            elif op == "show":
+                t = int(args[0])
+                text += self.show(k, t) if 0 <= t < 8 else "bad thread\n"
+            elif command == "changes":
                 text += "".join(self.changes)
             else:
                 raise ValueError(command)

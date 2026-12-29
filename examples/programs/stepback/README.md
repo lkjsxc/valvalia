@@ -25,3 +25,7 @@ line, 12500 lines per session, 128 ASCII identifiers up to 32 bytes,
 and new value. A dash means absent. Each thread starts empty and can keep
 64 live frames with a total of 128 live variables. An empty stack cannot
 take a set or return. Ending with a live frame is valid.
+
+`seek K` moves to the state after event K (zero for the empty prefix).
+`where` identifies its actor, even if that frame just returned.
+`show THREAD` lists live frames from top to bottom with locals in name order.

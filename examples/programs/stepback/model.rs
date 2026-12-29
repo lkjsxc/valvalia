@@ -63,7 +63,6 @@ fn rows(events: &[Event], out: &mut String) {
 #[derive(Clone)]
 struct Frame<'a> {
     id: usize,
-    #[allow(dead_code)]
     name: &'a str,
     vars: std::collections::BTreeMap<&'a str, i64>,
 }
@@ -97,6 +96,29 @@ fn apply<'a>(stacks: &mut Stacks<'a>, e: Event<'a>) -> Result<String,String> {
     Ok(format!("event {} frame {id} {} -> {}\n",e.id,val(before),val(after)))
 }
 
+fn replay<'a>(events: &[Event<'a>], stop: usize) -> Stacks<'a> {
+    let mut s = Default::default();
+    for &e in &events[..stop] { apply(&mut s, e).unwrap(); }
+    s
+}
+
+fn position(events: &[Event], stop: usize) -> String {
+    if stop == 0 { return "stop 0\n".into() }
+    let e = events[stop-1];
+    let state = replay(events, if e.op=="return" {stop-1} else {stop});
+    let actor = state[e.t].last().unwrap().id;
+    format!("stop {stop} thread {} line {} actor {actor}\n",e.t,e.line)
+}
+
+fn show(state: &Stacks, t: usize, out: &mut String) {
+    writeln!(out,"thread {t} depth {}",state[t].len()).unwrap();
+    for f in state[t].iter().rev() {
+        write!(out,"frame {} {}",f.id,f.name).unwrap();
+        for (k,v) in &f.vars { write!(out," {k}={v}").unwrap(); }
+        out.push('\n');
+    }
+}
+
 fn session(lines: &[&str]) -> Result<String,String> {
     let cut = lines.iter().position(|s| *s == "script")
         .ok_or_else(|| format!("error {} 1 script",lines.len()+1))?;
@@ -104,12 +126,23 @@ fn session(lines: &[&str]) -> Result<String,String> {
     let mut stacks: Stacks = Default::default();
     let mut changes = String::new();
     for &e in &events { changes.push_str(&apply(&mut stacks, e)?); }
+    let mut stop = 0usize;
     let mut out = String::new();
     for (i, line) in lines.iter().enumerate().skip(cut+1) {
         if i-cut > 512 { return Err(format!("error {} 1 queries",i+1)) }
-        match *line {
-            "changes" => out.push_str(&changes),
-            "rows" => rows(&events, &mut out),
+        let words: Vec<_> = line.split_whitespace().collect();
+        match words.as_slice() {
+            ["where"] => out.push_str(&position(&events,stop)),
+            ["seek",n] => match number(n).filter(|i| *i <= events.len()) {
+                Some(i) => {stop = i; out.push_str(&position(&events,stop));}
+                None => out.push_str("bad seek\n"),
+            },
+            ["show",n] => match number(n).filter(|t| *t < 8) {
+                Some(t) => show(&replay(&events, stop),t,&mut out),
+                None => out.push_str("bad thread\n"),
+            },
+            ["changes"] => out.push_str(&changes),
+            ["rows"] => rows(&events, &mut out),
             _ => out.push_str("bad command\n"),
         }
         if out.len() > 1048576 { return Err(format!("error {} 1 output",i+1)) }

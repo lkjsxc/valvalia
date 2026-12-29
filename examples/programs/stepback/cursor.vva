@@ -1,0 +1,97 @@
+use crate::stack::{Stack, Change, Frame, empty};
+use crate::trace::{Recording, THREADS};
+use crate::decode::natural;
+
+pub struct Cursor {
+    pub stop: usize,
+    pub stacks: Vec<Stack>,
+}
+
+pub fn start() -> Cursor {
+    Cursor { stop: 0, stacks: empty() }
+}
+
+fn frame_text(frame: &Frame, names: &[String], out: &mut String) {
+    out.push_str(&format!("frame {} {}", frame.id, names[frame.function]));
+    let mut sorted = Vec::new();
+    for item in &frame.locals {
+        let mut at = sorted.len();
+        while at > 0 {
+            let index: usize = sorted[at - 1];
+            if names[frame.locals[index].key].as_str() < names[item.key].as_str() {
+                break;
+            }
+            at -= 1;
+        }
+        sorted.insert(at, sorted.len());
+    }
+    for index in sorted {
+        let item = frame.locals[index];
+        out.push_str(&format!(" {}={}", names[item.key], item.value));
+    }
+    out.push('\n');
+}
+
+impl Cursor {
+    pub fn seek(&mut self, log: &Recording, goal: usize) {
+        self.stacks = empty();
+        self.stop = 0;
+        while self.stop < goal {
+            let e = log.events[self.stop];
+            self.stacks[e.thread].apply(e).unwrap();
+            self.stop += 1;
+        }
+    }
+
+    pub fn position(&self, changes: &[Change], out: &mut String) {
+        if self.stop == 0 {
+            out.push_str("stop 0\n");
+        } else {
+            let c = changes[self.stop - 1];
+            out.push_str(&format!("stop {} thread {} line {} actor {}\n",
+                                 self.stop, c.event.thread, c.event.line, c.id));
+        }
+    }
+
+    pub fn show(&self, t: usize, names: &[String], out: &mut String) {
+        out.push_str(&format!("thread {} depth {}\n", t, self.stacks[t].depth));
+        let mut next = self.stacks[t].top.as_ref();
+        while let Some(frame) = next {
+            frame_text(frame, names, out);
+            next = frame.caller.as_ref();
+        }
+    }
+
+    pub fn navigate(&mut self, words: &[&str], log: &Recording, changes: &[Change],
+                    out: &mut String) -> bool {
+        if words.len() == 1 && words[0] == "where" {
+            self.position(changes, out);
+            return true;
+        }
+        if words.len() != 2 {
+            return false;
+        }
+        if words[0] == "seek" {
+            if let Some(n) = natural(words[1]) {
+                if n <= log.events.len() {
+                    self.seek(log, n);
+                    self.position(changes, out);
+                    return true;
+                }
+            }
+            out.push_str("bad seek\n");
+            return true;
+        }
+        if words[0] == "show" {
+            if let Some(t) = natural(words[1]) {
+                if t < THREADS {
+                    self.show(t, &log.names, out);
+                    return true;
+                }
+            }
+            out.push_str("bad thread\n");
+            return true;
+        }
+        false
+    }
+}
