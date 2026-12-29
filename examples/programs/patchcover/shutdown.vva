@@ -1,0 +1,66 @@
+//! Count discarded parser and queue state before dropping it. Check each
+//! join and each wave, so an early reset cannot hide a queued message.
+use crate::publication::Queue;
+use crate::worker::{Message, Worker, WIDTH};
+
+#[derive(Default)]
+pub struct Audit {
+    pub peak: usize,
+    pub stale: usize,
+    pub attempts: usize,
+    retired: usize,
+    partial: usize,
+    drained: usize,
+    discarded: usize,
+}
+
+impl Audit {
+    pub fn begin(&mut self, parser: &Worker) {
+        assert!(parser.available());
+        self.attempts += 1;
+    }
+
+    pub fn retire(&mut self, parser: &mut Worker) {
+        if parser.partial() {
+            self.partial += 1;
+        }
+        parser.retire();
+        assert!(parser.available());
+        self.retired += 1;
+    }
+
+    pub fn finish_wave(&mut self, queue: Queue) {
+        assert!(!queue.waiting());
+        self.peak = self.peak.max(queue.peak);
+        for entry in queue.entries {
+            assert!(entry.drained());
+            self.discarded += entry.discarded;
+            self.drained += 1;
+        }
+        assert!(self.drained == self.attempts);
+        assert!(self.retired == self.attempts);
+    }
+
+    pub fn shutdown(self, workers: Vec<Worker>, delayed: Vec<Option<Message>>, out: &mut String) {
+        assert!(workers.len() == WIDTH && delayed.len() == WIDTH);
+        let mut live = 0usize;
+        for worker in workers {
+            if !worker.available() {
+                live += 1;
+            }
+        }
+        // Fault injection can withhold a packet past the final wave. It
+        // is never eligible for delivery to a future, independent run.
+        let mut expired = 0usize;
+        for packet in delayed {
+            if packet.is_some() {
+                expired += 1;
+            }
+        }
+        let pending = self.attempts - self.drained;
+        assert!(live == 0 && pending == 0);
+        out.push_str(&format!("stale {} peak {}\n", self.stale, self.peak));
+        out.push_str(&format!("shutdown {} partial {} discarded {} expired {} live {} staged {}\n",
+                              self.attempts, self.partial, self.discarded, expired, live, pending));
+    }
+}

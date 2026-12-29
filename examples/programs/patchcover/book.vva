@@ -1,0 +1,59 @@
+//! Record numbers are meaningful only with respect to the corresponding
+//! accepted report. Readers get the book as a whole.
+use crate::text::Code;
+use crate::coverage::Index;
+use crate::lcov::{self, Report};
+use crate::manifest::Names;
+use crate::patch::Patch;
+use crate::summary::{self, Gate};
+use crate::text::{bad, read, Fault};
+
+pub struct Book {
+    pub reports: Vec<Report>,
+    pub index: Index,
+    pub versions: Vec<usize>,
+    pub active: Vec<Vec<usize>>,
+    pub examined: usize,
+}
+
+impl Book {
+    pub fn new(patch: &Patch, jobs: usize) -> Book {
+        let mut reports = Vec::new();
+        let mut versions = Vec::new();
+        let mut active = Vec::new();
+        for _i in 0..jobs {
+            reports.push(Report::new());
+            versions.push(0);
+            active.push(Vec::new());
+        }
+        Book { reports, index: Index::new(patch), versions, active, examined: 0 }
+    }
+
+    pub fn show(&self, patch: &Patch, names: &Names, gate: &Gate, out: &mut String) {
+        summary::write(patch, &self.index, gate, &self.reports, &names.defaults, out);
+    }
+}
+
+pub fn combine(files: &mut ReadDirectory, book: &mut Book, patch: &Patch,
+               names: &Names, plan: &str, gate: &Gate, out: &mut String) -> Result<(), Fault> {
+    for (i, line) in plan.lines().enumerate() {
+        let at = i + 1;
+        let mut words = line.split_whitespace();
+        let id = words.next().ok_or(bad(at, Code::Plan))?;
+        let job = names.find(id, at)?;
+        let path = words.next().ok_or(bad(at, Code::Plan))?;
+        if words.next().is_some() || book.versions[job] != 0 {
+            return Err(bad(at, Code::Plan));
+        }
+        let input = read(files, path)?;
+        let report = lcov::parse(&input, names.defaults[job])?;
+        book.index.include(patch, &report, job)?;
+        book.reports[job] = report;
+        book.versions[job] = 1;
+    }
+    if book.versions.iter().any(|v| *v == 0) {
+        return Err(bad(0, Code::Incomplete));
+    }
+    book.show(patch, names, gate, out);
+    Ok(())
+}

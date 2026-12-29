@@ -1,0 +1,106 @@
+//! Parse and validate the complete request before opening any files.
+//! Each argument points into the current line on stdin.
+use crate::layout::Layout;
+use crate::text::{bad, label, number, Code, Fault};
+
+pub enum Mode {
+    Jobs,
+    Retry,
+    Blocks,
+    Scheduled(Layout),
+}
+
+pub struct Project<'a> {
+    pub percent: usize,
+    pub diff: &'a str,
+    pub manifest: &'a str,
+    pub plan: &'a str,
+    pub mode: Mode,
+}
+
+pub struct Single<'a> {
+    pub percent: usize,
+    pub diff: &'a str,
+    pub info: &'a str,
+    pub manifest: Option<&'a str>,
+    pub job: &'a str,
+}
+
+pub enum Request<'a> {
+    Lcov(&'a str, &'a str),
+    Patch(&'a str),
+    Cover(Single<'a>),
+    Run(Project<'a>),
+}
+
+fn job<'a>(s: &'a str) -> Result<&'a str, Fault> {
+    if label(s) {
+        Ok(s)
+    } else {
+        Err(bad(0, Code::Job))
+    }
+}
+
+fn mode(op: &str) -> Result<Mode, Fault> {
+    match op {
+        "jobs" => Ok(Mode::Jobs),
+        "retry" => Ok(Mode::Retry),
+        "blocks" => Ok(Mode::Blocks),
+        _ => match Layout::parse(op) {
+            Some(layout) => Ok(Mode::Scheduled(layout)),
+            None => Err(bad(0, Code::Command)),
+        },
+    }
+}
+
+pub fn parse<'a>(text: &'a str) -> Result<Request<'a>, Fault> {
+    let args: Vec<&str> = text.split_whitespace().collect();
+    let len = args.len();
+    if len < 2 {
+        return Err(bad(0, Code::Command));
+    }
+    match args[0] {
+        "lcov" => {
+            if len > 3 {
+                return Err(bad(0, Code::Command));
+            }
+            let default = if len == 3 { job(args[2])? } else { "job" };
+            Ok(Request::Lcov(args[1], default))
+        }
+        "patch" => {
+            if len != 2 {
+                return Err(bad(0, Code::Command));
+            }
+            Ok(Request::Patch(args[1]))
+        }
+        "cover" => {
+            if len != 4 && len != 6 {
+                return Err(bad(0, Code::Command));
+            }
+            let percent = number(args[1], 0, 100)?;
+            let manifest = if len == 6 { Some(args[4]) } else { None };
+            let name = if len == 6 { job(args[5])? } else { "job" };
+            Ok(Request::Cover(Single {
+                percent,
+                diff: args[2],
+                info: args[3],
+                manifest,
+                job: name,
+            }))
+        }
+        _ => {
+            if len != 5 {
+                return Err(bad(0, Code::Command));
+            }
+            let mode = mode(args[0])?;
+            let percent = number(args[1], 0, 100)?;
+            Ok(Request::Run(Project {
+                percent,
+                diff: args[2],
+                manifest: args[3],
+                plan: args[4],
+                mode,
+            }))
+        }
+    }
+}

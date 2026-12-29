@@ -1,0 +1,131 @@
+use crate::coverage::{Index, Line};
+use crate::patch::Patch;
+
+pub struct Gate {
+    accept: Box<dyn Fn(usize, usize) -> bool>,
+}
+
+impl Gate {
+    pub fn new(percent: usize) -> Gate {
+        Gate { accept: Box::new(move |hit, known| hit * 100 >= known * percent) }
+    }
+
+    fn verdict(&self, hit: usize, known: usize) -> &'static str {
+        if known == 0 {
+            "no-data"
+        } else if (self.accept)(hit, known) {
+            "pass"
+        } else {
+            "fail"
+        }
+    }
+}
+
+#[derive(Default)]
+struct Total {
+    known: usize,
+    hit: usize,
+    unknown: usize,
+    mentions: usize,
+    hits: usize,
+}
+
+impl Total {
+    fn count(&mut self, line: &Line) {
+        self.mentions += line.mentions;
+        self.hits += line.hits;
+        if line.mentions > 0 {
+            self.known += 1;
+            if line.hits > 0 {
+                self.hit += 1;
+            }
+        } else {
+            self.unknown += 1;
+        }
+    }
+}
+
+use crate::lcov::Report;
+
+fn ordered<'a>(names: impl IntoIterator<Item=&'a str>) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    for name in names {
+        out.push(name);
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+fn positive<'a>(line: &Line, reports: &'a [Report], defaults: &'a [&'a str]) -> Vec<&'a str> {
+    let mut names = Vec::new();
+    for part in &line.parts {
+        if part.count != 0 {
+            names.push(reports[part.job].records[part.record].name(defaults[part.job]));
+        }
+    }
+    ordered(names)
+}
+
+fn misses(lines: &[Line]) -> impl Iterator<Item=usize> + '_ {
+    lines.iter().enumerate().filter(|p| p.1.mentions > 0 && p.1.hits == 0).map(|p| p.0)
+}
+
+fn count_for(line: &Line, reports: &[Report], defaults: &[&str], name: &str) -> usize {
+    let mut sum = 0usize;
+    for part in &line.parts {
+        let record = &reports[part.job].records[part.record];
+        if record.name(defaults[part.job]) == name {
+            sum += part.count;
+        }
+    }
+    sum
+}
+
+fn details(line: &Line, reports: &[Report], defaults: &[&str], out: &mut String) {
+    out.push_str(&format!("{} {} {}", line.state(), line.mentions, line.hits));
+    let names = positive(line, reports, defaults);
+    for name in &names {
+        let sum = count_for(line, reports, defaults, name);
+        out.push_str(&format!(" {}={}", *name, sum));
+    }
+    if names.len() == 1 {
+        out.push_str(&format!(" sole {}", names[0]));
+    }
+    out.push('\n');
+}
+
+impl Total {
+    fn write(&self, out: &mut String) {
+        out.push_str(&format!(" {}/{} {} {} {}", self.hit, self.known, self.unknown,
+                              self.mentions, self.hits));
+    }
+}
+
+pub fn write(patch: &Patch, idx: &Index, gate: &Gate, reports: &[Report], defaults: &[&str], out: &mut String) {
+    let mut total = Total::default();
+    let mut pos = 0usize;
+    for file in &patch.files {
+        let mut subtotal = Total::default();
+        for n in &file.lines {
+            let line = &idx.lines[pos];
+            total.count(line);
+            subtotal.count(line);
+            out.push_str(&format!("{} {} ", file.path, *n));
+            details(line, reports, defaults, out);
+            pos += 1;
+        }
+        out.push_str(&format!("file {}", file.path));
+        subtotal.write(out);
+        out.push('\n');
+    }
+    let decision = gate.verdict(total.hit, total.known);
+    out.push_str("total");
+    total.write(out);
+    out.push_str(&format!(" {}\n", decision));
+    out.push_str(&format!("misses {}", misses(&idx.lines).count()));
+    for i in misses(&idx.lines) {
+        out.push_str(&format!(" {}", i + 1));
+    }
+    out.push('\n');
+}

@@ -1,0 +1,36 @@
+//! Logical entries are always in plan order. Physical slot assignment,
+//! delivery order and use of paired calls are independent decisions.
+use crate::worker::WIDTH;
+
+#[derive(Clone, Copy)]
+pub struct Layout {
+    pub parallel: bool,
+    mirror: bool,
+    reverse: bool,
+}
+
+impl Layout {
+    pub fn parse(op: &str) -> Option<Layout> {
+        match op {
+            "serial" => Some(Layout { parallel: false, mirror: false, reverse: false }),
+            "reverse" => Some(Layout { parallel: false, mirror: false, reverse: true }),
+            "parallel" => Some(Layout { parallel: true, mirror: false, reverse: false }),
+            "mirror" => Some(Layout { parallel: true, mirror: true, reverse: true }),
+            _ => None,
+        }
+    }
+
+    pub fn slot(&self, logical: usize) -> usize {
+        if self.mirror { WIDTH - 1 - logical } else { logical }
+    }
+
+    pub fn logical(&self, slot: usize) -> usize {
+        // Reversing this fixed-width vector is its own inverse. Index the
+        // whole vector even when the last wave leaves some slots unused.
+        self.slot(slot)
+    }
+
+    pub fn deliver(&self, width: usize, step: usize) -> usize {
+        if self.reverse { width - 1 - step } else { step }
+    }
+}
