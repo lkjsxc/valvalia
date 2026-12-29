@@ -66,6 +66,44 @@ def describe(frames):
 MIRRORS = [["3000","0300","0003","0030"],["0000","1111","0030","3000"]]
 
 
+def schedule(frames, k=2, s=2):
+    words, cells = catalog(frames,s)
+    required = [{i for i, _ in row} for row in cells]
+    bank = [None]*k
+    steps = []
+    for t, needs in enumerate(required):
+        writes = []
+        for i in sorted(needs - set(bank)):
+            if None in bank:
+                slot = bank.index(None)
+            else:
+                slot = next(j for j in range(k) if bank[j] not in needs)
+            writes.append((slot,i))
+            bank[slot] = i
+        steps.append((writes,[(bank.index(i),f) for i,f in cells[t]]))
+    return words, steps
+
+
+def cost(steps):
+    return sum(len(w) for w,_ in steps)
+
+
+def plan_text(steps):
+    out = ["loads",cost(steps)]
+    for writes,draw in steps:
+        out.append("load")
+        for u in writes:
+            out.extend(u)
+        out.append("draw")
+        for d in draw:
+            out.extend(d)
+    return " ".join(map(str,out))
+
+
+TRACES = [(solid("01","22","00"),2), (solid("01","20","20","33"),2),
+          (solid("0102","3032","1011"),3), (MIRRORS,3), (solid("11","11","22"),1)]
+
+
 def cases(n):
     yield (HERE / "fixtures/grid.txt").read_text().strip(), "tiles 0011 3202 2233 1000"
     yield "grid 2 1 1 1 2 00 11 22 33", "tiles 0011 2233"
@@ -104,6 +142,10 @@ def cases(n):
         yield request("share", solid("0011","0120","3210")), "err capacity 1 3 2"
         yield request("share", solid("01"),1), "err capacity 0 2 1"
 
+    if n >= 5:
+        for frames,k in TRACES:
+            yield request("lowest",frames,k), plan_text(schedule(frames,k)[1])
+
 
 def run(argv, data=b""):
     result = subprocess.run(argv, input=data, stdout=subprocess.PIPE, timeout=240)
@@ -139,7 +181,7 @@ def check(engine, n, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 5), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 6), required=True)
     args = parser.parse_args()
     target = HERE.parents[2] / "target"
     target.mkdir(exist_ok=True)

@@ -108,6 +108,7 @@ fn solve(line: &str) -> Answer<String> {
         }
         return Ok(out);
     }
+    if op == "lowest" { return Ok(describe(&schedule(&book,k))); }
     Err("verb 0".into())
 }
 
@@ -177,4 +178,43 @@ fn index(frames: &[Vec<Pixels>], s: usize, k: usize) -> Answer<Book> {
         ids.push(row);
     }
     Ok(Book { dict, frames: ids, needs })
+}
+
+type Pair = (usize,usize);
+type Plan = Vec<(Vec<Pair>,Vec<Pair>)>;
+
+fn schedule(book: &Book, k: usize) -> Plan {
+    let mut slots = vec![None; k];
+    let mut steps = vec![];
+    for (t,need) in book.needs.iter().enumerate() {
+        let mut writes = vec![];
+        for &id in need {
+            if slots.contains(&Some(id)) { continue; }
+            let slot = slots.iter().position(Option::is_none).unwrap_or_else(|| {
+                (0..k).find(|&i| !need.contains(&slots[i].unwrap())).unwrap()
+            });
+            slots[slot] = Some(id);
+            writes.push((slot,id));
+        }
+        let draw = book.frames[t].iter().map(|&(id,f)| {
+            (slots.iter().position(|&x| x==Some(id)).unwrap(),f)
+        }).collect();
+        steps.push((writes,draw));
+    }
+    steps
+}
+
+fn loads(plan: &Plan) -> usize {
+    plan.iter().map(|(w,_)| w.len()).sum()
+}
+
+fn describe(plan: &Plan) -> String {
+    let mut out = format!("loads {}",loads(plan));
+    for (writes,draw) in plan {
+        out += " load";
+        for (a,b) in writes { out += &format!(" {a} {b}"); }
+        out += " draw";
+        for (a,b) in draw { out += &format!(" {a} {b}"); }
+    }
+    out
 }

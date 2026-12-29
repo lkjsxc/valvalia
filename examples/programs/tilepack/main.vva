@@ -2,6 +2,7 @@ mod format;
 mod bits;
 mod canon;
 mod catalog;
+mod plan;
 mod input;
 mod grid;
 
@@ -32,6 +33,10 @@ fn execute(fields: &mut Fields) -> Result<String, Fault> {
     let book = catalog::build(movie.shape, &tiles)?;
     if verb == "share" {
         return Ok(catalog::describe(&book));
+    }
+    if verb == "lowest" {
+        let baseline = plan::lowest(&book);
+        return Ok(plan::describe(&baseline));
     }
     Err(fail("verb", 0))
 }
