@@ -207,6 +207,21 @@ def edit_case(frames, rects, k=2, w=2, s=2):
     return q,out+" "+text
 
 
+def batch(frames,k,w=2,s=2):
+    log = ["batch"]
+    for t,row in enumerate(frames):
+        changes = []
+        for i,p in enumerate(row):
+            if t==0 or frames[t-1][i]!=p:
+                data,f = canonical(p,s)
+                changes.extend([i//w,i%w,data.hex(),f])
+        log.extend(["frame",t,len(changes)//4,*changes])
+    return " ".join(map(str,log))+" "+file_text(frames,k,w,s)
+
+
+GROUPS = [MIRRORS[0],MIRRORS[0],MIRRORS[1],MIRRORS[1]]
+
+
 def cases(n):
     yield (HERE / "fixtures/grid.txt").read_text().strip(), "tiles 0011 3202 2233 1000"
     yield "grid 2 1 1 1 2 00 11 22 33", "tiles 0011 2233"
@@ -287,6 +302,15 @@ def cases(n):
         yield request("edit",solid("01"))+" 9","err range 8"
         yield request("edit",solid("01"))+" 1 0 3 0 2 1 00","err range 12"
 
+    if n >= 10:
+        for cut in (0,1,2):
+            yield request("batch",GROUPS,3)+f" {cut}", batch(GROUPS,3)
+        frames = solid("010212","010210","000210")
+        for cut in (1,2):
+            yield request("batch",frames,3)+f" {cut}", batch(frames,3)
+        yield request("batch",solid("01"),1)+" 1","err capacity 0 2 1"
+        yield request("batch",solid("01"))+" 2","err range 8"
+
 
 def run(argv, data=b""):
     result = subprocess.run(argv, input=data, stdout=subprocess.PIPE, timeout=240)
@@ -326,7 +350,7 @@ def check(engine, n, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 10), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 11), required=True)
     args = parser.parse_args()
     target = HERE.parents[2] / "target"
     target.mkdir(exist_ok=True)

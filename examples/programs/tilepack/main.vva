@@ -1,3 +1,6 @@
+mod rows;
+mod validate;
+mod batch;
 mod format;
 mod bits;
 mod canon;
@@ -28,6 +31,9 @@ fn execute(fields: &mut Fields) -> Result<String, Fault> {
         return tiny::answer(fields);
     }
     let movie = grid::read(fields)?;
+    if verb == "batch" {
+        return batch::run(&movie, fields);
+    }
     if verb == "edit" {
         return editor::edit(movie, fields);
     }

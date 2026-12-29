@@ -79,6 +79,13 @@ fn solve(line: &str) -> Answer<String> {
             }
         }
     }
+    if op=="batch" {
+        r.small(h)?;
+        if r.tokens.next().is_some() {return Err(format!("extra {}",r.at));}
+        let b = index(&frames,s,k)?;
+        let text = write_file(s,w,h,k,&b,&schedule(&b,k,true));
+        return Ok(format!("{} {text}",log_changes(&frames,w,s)));
+    }
     if op == "edit" { return edits(&mut r,frames,s,w,h,k); }
     if op == "pack" || op == "mix" {
         let mut out = String::from("bytes");
@@ -380,4 +387,19 @@ fn edits(r: &mut Reader, mut frames: Vec<Vec<Pixels>>, s: usize, w: usize, h: us
     }
     if r.tokens.next().is_some() {return Err(format!("extra {}",r.at));}
     Ok(format!("{out} {}",write_file(s,w,h,k,&book,&plan)))
+}
+
+fn log_changes(frames: &[Vec<Pixels>], w:usize, s:usize) -> String {
+    let mut out = String::from("batch");
+    for (t,row) in frames.iter().enumerate() {
+        let mut changes = vec![];
+        for (i,p) in row.iter().enumerate() {
+            if t==0 || *p!=frames[t-1][i] {
+                let (key,f) = canonical(p,s);
+                changes.push(format!(" {} {} {} {f}",i/w,i%w,hex(&key)));
+            }
+        }
+        out += &format!(" frame {t} {}{}",changes.len(),changes.concat());
+    }
+    out
 }

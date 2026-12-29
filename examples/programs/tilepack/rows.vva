@@ -1,0 +1,98 @@
+// A slot owns a contiguous interval of tile rows. A proposal never borrows
+// the caller's input, so it can outlive both closures.
+use crate::canon::{self, Tile};
+use crate::grid::Shape;
+
+#[derive(Clone, Copy)]
+pub struct Tag {
+    pub document: usize,
+    pub edit: usize,
+    pub request: usize,
+    pub frame: usize,
+    pub slot: usize,
+    pub first: usize,
+    pub end: usize,
+}
+
+#[derive(Clone)]
+pub struct Saved {
+    pub pixels: Vec<u8>,
+    pub tiles: Vec<Tile>,
+}
+
+pub fn empty() -> Saved {
+    Saved { pixels: Vec::new(), tiles: Vec::new() }
+}
+
+pub struct Request {
+    pub tag: Tag,
+    pub shape: Shape,
+    pub old: Saved,
+    pub pixels: Vec<u8>,
+}
+
+pub struct Change {
+    pub row: usize,
+    pub col: usize,
+    pub bytes: Vec<u8>,
+    pub flip: usize,
+}
+
+pub struct Reply {
+    pub tag: Tag,
+    pub saved: Saved,
+    pub changes: Vec<Change>,
+}
+
+pub fn start(s: Shape, tag: Tag) -> usize {
+    tag.first * s.side * s.width()
+}
+
+pub fn limit(s: Shape, tag: Tag) -> usize {
+    tag.end * s.side * s.width()
+}
+
+pub fn request(s: Shape, tag: Tag, saved: &Saved, screen: &[u8]) -> Request {
+    let pixels = screen[start(s, tag)..limit(s, tag)].to_vec();
+    Request { tag, shape: s, old: saved.clone(), pixels }
+}
+
+fn differs(old: &[u8], incoming: &[u8], s: Shape, index: usize) -> bool {
+    if old.is_empty() {
+        return true;
+    }
+    let base = s.origin(index);
+    for y in 0..s.side {
+        let offset = base + y * s.width();
+        for x in 0..s.side {
+            if old[offset + x] != incoming[offset + x] {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+pub fn propose(job: Request) -> Reply {
+    let tag = job.tag;
+    let s = job.shape;
+    let mut changes = Vec::new();
+    let mut tiles = Vec::new();
+    for index in 0..(tag.end - tag.first) * s.cols {
+        if differs(&job.old.pixels, &job.pixels, s, index) {
+            let pixels = s.tile(&job.pixels, index);
+            let tile = canon::choose(&pixels, s.side);
+            changes.push(Change {
+                row: tag.first + index / s.cols,
+                col: index % s.cols,
+                bytes: tile.bytes.clone(),
+                flip: tile.flip,
+            });
+            tiles.push(tile);
+        } else {
+            tiles.push(job.old.tiles[index].clone());
+        }
+    }
+    let saved = Saved { pixels: job.pixels, tiles };
+    Reply { tag, saved, changes }
+}
