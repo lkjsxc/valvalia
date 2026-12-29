@@ -9,6 +9,7 @@ import sys
 from oracle import Graph, subsets
 import speed
 import controls
+import joincheck
 import shutil
 import tempfile
 
@@ -173,6 +174,19 @@ def cases(n):
             "error limit\nerror limit\nerror query\n")
 
 
+    if n >= 13:
+        yield fixture("document") + "?dump", next(records())[1]
+        yield fixture("document") + "?omit doc\ncache?why?live x??switch doc", "error query\n" * 5
+        names = [f"r{i:02}" for i in range(64)]
+        text = "object 1 9 Last\n" + "\n".join(
+            f"root {name} {1 if name == 'r63' else 2}" for name in names)
+        text += "\nobject 2 0 Shared"
+        # Exercise the top bit and the first rejected root count.
+        yield text + "?joined serial savings r63", Graph(text).savings(["r63"])
+        yield text + "\nroot overflow 1", "error 67 roots\n"
+        yield fixture("join") + "?joined forward class Absent", "error class\n"
+
+
 def compare(label, actual, expected):
     if actual != expected:
         diff = difflib.unified_diff(expected.splitlines(True), actual.splitlines(True),
@@ -211,7 +225,7 @@ def mutant(engine):
     print("complete 2/2 removal controls")
 
 
-def check(engine, n, section):
+def check(engine, n, section, width):
     BUILD.mkdir(parents=True, exist_ok=True)
     if n >= 12 and section in ("all", "controls"):
         controls.check(V, FLAGS, engine, BUILD)
@@ -228,6 +242,13 @@ def check(engine, n, section):
             "".join(r + ".\n" for _, r in dumps))
     ir = BUILD / "main.vvair"
     run([V, "ir", HERE / "main.vva", *FLAGS, "-o", ir])
+    if section == "threads" and n < 13:
+        raise ValueError("joined checks begin at 13")
+    if n >= 13 and section in ("all", "threads"):
+        for grant in ([width] if width else [1, 2, 4]):
+            joincheck.check(engine, grant, ir, GRANTS, RUST, fixture, run, compare)
+        if section == "threads":
+            return
     command = speed.command(engine, ir, GRANTS)
     if section in ("all", "core"):
         compare(engine, run(command, data), expected)
@@ -243,15 +264,16 @@ def check(engine, n, section):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", type=int, choices=range(1, 13), required=True)
-    parser.add_argument("--section", choices=["all", "core", "timings", "controls"], default="all")
+    parser.add_argument("--through", type=int, choices=range(1, 14), required=True)
+    parser.add_argument("--section", choices=["all", "core", "timings", "controls", "threads"], default="all")
+    parser.add_argument("--width", type=int, choices=[1, 2, 4])
     parser.add_argument("--mutant", action="store_true")
     args = parser.parse_args()
     try:
         if args.mutant:
             mutant(args.engine)
         else:
-            check(args.engine, args.through, args.section)
+            check(args.engine, args.through, args.section, args.width)
     except Exception as exc:
         print(f"failed through {args.through} {args.engine} {exc}", file=sys.stderr)
         raise

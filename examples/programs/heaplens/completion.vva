@@ -38,19 +38,25 @@ pub fn request(h: &Heap, words: &[&str]) -> Result<Request, &'static str> {
     Ok(Request { limit, missing, duplicate, omitted })
 }
 
-fn advance(s: &mut Session, team: &mut Team, req: &Request) -> Result<(), &'static str> {
-    workers::serial(team, &s.round);
+fn advance(h: &Heap, s: &mut Session, team: &mut Team, req: &Request, delivered: &mut [bool]) -> Result<(), &'static str> {
+    workers::dispatch(team, &s.round);
     let mut replies = workers::collect(team);
     if req.missing || req.duplicate {
         barrier::disrupt(&mut replies, req.duplicate);
     }
-    session::receive(s, replies, false)
+    barrier::validate(&s.round, &replies)?;
+    if let Err(why) = crate::cause::inspect(h, &s.answer, delivered, &replies) {
+        return Err(crate::cause::code(why));
+    }
+    session::commit(s, replies, false);
+    Ok(())
 }
 
 pub fn solve(h: &Heap, team: &mut Team, req: &Request) -> Result<Outcome, &'static str> {
     let mut s = session::start(h, team, &req.omitted);
+    let mut delivered = vec![false; h.rules.len()];
     while s.answer.rounds < req.limit {
-        advance(&mut s, team, req)?;
+        advance(h, &mut s, team, req, &mut delivered)?;
         if s.round.frontier.is_empty() {
             s.answer.visits = workers::visits(team);
             return Ok(Outcome::Closed(s.answer));

@@ -31,7 +31,7 @@ pub fn solve(h: &Heap, omitted: &[bool]) -> Answer {
     let mut batch = roots(h, &a);
     loop {
         a.rounds += 1;
-        let hits = waiting::notify(&mut index, &batch);
+        let hits = waiting::notify(&mut index, &batch, a.rounds - 1);
         let mut next = Vec::new();
         for hit in &hits {
             accept(&mut a, &mut next, hit.target, hit.rule);

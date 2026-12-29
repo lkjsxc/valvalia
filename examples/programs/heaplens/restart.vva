@@ -6,7 +6,7 @@ use crate::session::{self, Session};
 use crate::workers::{self, Team};
 
 fn deferred(team: &mut Team, s: &Session) -> Vec<Batch> {
-    workers::serial(team, &s.round);
+    workers::dispatch(team, &s.round);
     workers::collect(team)
 }
 
@@ -31,8 +31,7 @@ fn wrong_step(s: &Session) -> Vec<Batch> {
     messages
 }
 
-fn exercise(h: &Heap, first: &[bool], second: &[bool]) -> String {
-    let mut team = workers::prepare(h);
+fn exercise(h: &Heap, mut team: Team, first: &[bool], second: &[bool]) -> String {
     let stopped = session::start(h, &mut team, first);
     let delayed = deferred(&mut team, &stopped);
     let mut current = session::start(h, &mut team, second);
@@ -56,10 +55,14 @@ fn exercise(h: &Heap, first: &[bool], second: &[bool]) -> String {
 }
 
 pub fn switch(h: &Heap, words: &[&str]) -> String {
+    on_team(h, workers::prepare(h), words)
+}
+
+pub fn on_team(h: &Heap, team: Team, words: &[&str]) -> String {
     let first = crate::removal::mask(h, &words[1..2]);
     let second = crate::removal::mask(h, &words[2..3]);
     match (first, second) {
-        (Ok(a), Ok(b)) => exercise(h, &a, &b),
+        (Ok(a), Ok(b)) => exercise(h, team, &a, &b),
         _ => "error unknown-root\n".to_string(),
     }
 }

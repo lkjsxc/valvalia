@@ -1,5 +1,6 @@
 // One bounded input, a separate namespace for every snapshot.
 mod dump;
+mod command;
 mod mark;
 mod report;
 mod proof;
@@ -14,6 +15,14 @@ mod restart;
 mod barrier;
 mod completion;
 mod measure;
+mod joined;
+mod cause;
+mod shutdown;
+mod retainers;
+mod impact;
+mod group;
+mod savings;
+mod release;
 
 fn read(input: &mut Stdin) -> Result<String, &'static str> {
     let mut bytes = Vec::new();
@@ -37,58 +46,25 @@ fn read(input: &mut Stdin) -> Result<String, &'static str> {
     }
 }
 
-fn query(h: &dump::Heap, command: &str) -> String {
-    let lines: Vec<&str> = command.trim().lines().collect();
-    if lines.is_empty() {
-        return "error query\n".to_string();
-    }
-    let words: Vec<&str> = lines[0].split_whitespace().collect();
-    if words.len() == 2 && (words[0] == "why" || words[0] == "replay") {
-        return proof::query(h, &words, &lines[1..]);
-    }
-    if words[0] == "scan" || words[0] == "wait" {
-        return measure::query(h, &words);
-    }
-    if words[0] == "limit" || words[0] == "fault" {
-        return completion::query(h, &words);
-    }
-    if words.len() == 3 && words[0] == "switch" {
-        return restart::switch(h, &words);
-    }
-    if words[0] == "serial" || words[0] == "reverse" {
-        return session::query(h, &words);
-    }
-    if words[0] == "audit" {
-        return indexed::audit(h, &words[1..]);
-    }
-    if words[0] == "omit" {
-        return removal::omit(h, &words[1..]);
-    }
-    if command.trim() == "fields" {
-        return fields::report(h, &mark::scan(h));
-    }
-    if command.trim() == "rank" {
-        return removal::rank(h);
-    }
-    if command.trim() == "live" {
-        return report::live(h, &mark::scan(h));
-    }
-    "error query\n".to_string()
-}
-
-fn snapshot(text: &str) -> String {
+// Write one completed reply at a time. Repeating a query does not
+// retain earlier answers or require an output buffer for the batch.
+fn snapshot(text: &str, out: &mut Stdout) {
     let mut parts = text.split('?');
     let heap = match dump::parse(parts.next().unwrap()) {
         Ok(value) => value,
-        Err(e) => return format!("error {} {}\n", e.line, e.kind),
+        Err(e) => {
+            out.write(format!("error {} {}\n", e.line, e.kind).as_bytes());
+            return;
+        }
     };
-    let mut output = String::new();
     let mut any = false;
     for command in parts {
         any = true;
-        output.push_str(&query(&heap, command));
+        out.write(command::run(&heap, command).as_bytes());
     }
-    if any { output } else { dump::records(&heap) }
+    if !any {
+        out.write(dump::records(&heap).as_bytes());
+    }
 }
 
 // The delimiter is ASCII, so all cuts are UTF-8 boundaries.
@@ -99,7 +75,7 @@ fn serve(text: &str, out: &mut Stdout) {
     while at + 5 <= bytes.len() {
         if bytes[at] == 10 && bytes[at + 1] == 45 && bytes[at + 2] == 45
             && bytes[at + 3] == 45 && bytes[at + 4] == 10 {
-            out.write(snapshot(&text[start..at]).as_bytes());
+            snapshot(&text[start..at], out);
             out.write(b".\n");
             at += 5;
             start = at;
@@ -107,14 +83,14 @@ fn serve(text: &str, out: &mut Stdout) {
             at += 1;
         }
     }
-    out.write(snapshot(&text[start..]).as_bytes());
+    snapshot(&text[start..], out);
     out.write(b".\n");
 }
 
-pub fn main(mut input: Stdin, mut out: Stdout) {
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
     match read(&mut input) {
         Ok(text) => {
-            serve(&text, &mut out);
+            threads.run(|| serve(&text, &mut out));
         }
         Err(kind) => out.write(format!("error 0 {kind}\n.\n").as_bytes()),
     }

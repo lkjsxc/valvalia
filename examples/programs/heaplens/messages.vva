@@ -3,6 +3,7 @@
 pub const WIDTH: usize = 4;
 
 pub struct Proposal {
+    pub cause: crate::cause::Cause,
     pub query: usize,
     pub target: usize,
     pub rule: usize,

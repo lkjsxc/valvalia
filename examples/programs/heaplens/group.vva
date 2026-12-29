@@ -1,0 +1,81 @@
+// Close the document and inspect every surviving Buffer together.
+// Shared ancestors are printed once across the entire selected class.
+use crate::dump::Heap;
+use crate::mark::{Answer, DEAD};
+use crate::workers::Team;
+use crate::{joined, proof, removal, shutdown};
+
+struct Members {
+    retained: Vec<usize>,
+    released: Vec<usize>,
+    dead: Vec<usize>,
+    retained_bytes: usize,
+    released_bytes: usize,
+    dead_bytes: usize,
+}
+
+fn members(h: &Heap, class: &str, before: &Answer, after: &Answer) -> Result<Members, &'static str> {
+    let mut m = Members {
+        retained: Vec::new(),
+        released: Vec::new(),
+        dead: Vec::new(),
+        retained_bytes: 0,
+        released_bytes: 0,
+        dead_bytes: 0,
+    };
+    for o in &h.objects {
+        if o.class != class {
+            continue;
+        }
+        if after.depth[o.id] != DEAD {
+            m.retained.push(o.id);
+            m.retained_bytes += o.size;
+        } else if before.depth[o.id] != DEAD {
+            m.released.push(o.id);
+            m.released_bytes += o.size;
+        } else {
+            m.dead.push(o.id);
+            m.dead_bytes += o.size;
+        }
+    }
+    if m.retained.is_empty() && m.released.is_empty() && m.dead.is_empty() {
+        return Err("class");
+    }
+    Ok(m)
+}
+
+fn row(label: &str, ids: &[usize], size: usize) -> String {
+    let mut text = format!("{label} {} {size}", ids.len());
+    for id in ids {
+        text.push_str(&format!(" {id}"));
+    }
+    text.push('\n');
+    text
+}
+
+fn describe(h: &Heap, after: &Answer, class: &str, m: &Members) -> String {
+    let mut text = format!("class {class}\n");
+    text.push_str(&row("retained", &m.retained, m.retained_bytes));
+    text.push_str(&row("released", &m.released, m.released_bytes));
+    text.push_str(&row("already-dead", &m.dead, m.dead_bytes));
+    let nodes = proof::dependencies(h, after, &m.retained);
+    text.push_str(&format!("proof {}\n", nodes.len()));
+    for id in nodes {
+        text.push_str(&proof::reason(h, after, id));
+    }
+    text
+}
+
+pub fn report(h: &Heap, mut team: Team, words: &[&str]) -> Result<String, &'static str> {
+    if words.is_empty() {
+        return Err("query");
+    }
+    let omitted = removal::mask(h, &words[1..])?;
+    let all = vec![false; h.roots.len()];
+    let before = joined::full(h, &mut team, &all)?;
+    let after = joined::full(h, &mut team, &omitted)?;
+    let closed = shutdown::close(h, team)?;
+    shutdown::check_closed(h, &after, &closed)?;
+    let selected = members(h, words[0], &before, &after)?;
+    Ok(describe(h, &after, words[0], &selected))
+}

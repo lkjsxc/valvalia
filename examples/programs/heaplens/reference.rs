@@ -1,3 +1,4 @@
+mod scoped;
 // Independent reader and repeated-scan comparison. No external crates.
 use std::{
     collections::BTreeMap,
@@ -129,7 +130,15 @@ fn main() {
         let result = parse(parts.next().unwrap())
             .map(|h| {
                 if block.contains('?') {
-                    parts.map(|q| measure(&h, q)).collect()
+                    parts
+                        .map(|q| {
+                            if q.trim_start().starts_with("joined ") {
+                                scoped::query(&h, q)
+                            } else {
+                                measure(&h, q)
+                            }
+                        })
+                        .collect()
                 } else {
                     records(&h)
                 }

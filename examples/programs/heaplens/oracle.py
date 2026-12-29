@@ -97,10 +97,10 @@ class Graph:
         assert proof.keys() == d.keys()
         return proof
 
-    def why(self, d, target):
+    def why(self, d, target, omit=()):
         if target not in d:
             return f"no-proof {target}\n"
-        proof = self.reasons(d)
+        proof = self.reasons(d, omit)
         needed = {target}
         for k in sorted(d, key=d.get, reverse=True):
             if k in needed:
@@ -172,3 +172,124 @@ class Graph:
             return f"unfinished {limit}\n"
         return (f"complete {steps}\n" + self.trace(omit) + self.live(d)
                 + self.fields(d, omit) + self.omitted(omit))
+
+    def shutdown(self, omit, limit):
+        # A limit L delivers only objects at depths strictly less than L.
+        # Even a rejected first receipt follows the actual worker join.
+        d = self.answer(omit)
+        sent = {k for k in d if d[k] < limit}
+        rows = [[0, 0, 0] for _ in range(4)]
+        for rule, (args, _, _) in self.rules.items():
+            counts = rows[rule % 4]
+            counts[int(not set(args) <= sent)] += 1
+            counts[2] += len(set(args) & sent)
+        out = "".join(f"partition {w} {f} {p} {v}\n"
+                      for w, (f, p, v) in enumerate(rows))
+        return out + "shutdown " + " ".join(str(sum(c)) for c in zip(*rows)) + "\n"
+
+    def inspect(self, text, target, omit=()):
+        d = self.answer(omit)
+        reasons = self.reasons(d, omit)
+        size, name = self.objects[target]
+        out = f"object {target} {size} {name}\n"
+        for root in sorted(self.roots):
+            if self.roots[root] != target:
+                continue
+            if root in omit:
+                status = "removed"
+            elif reasons[target][0] == f"root {root}":
+                status = "chosen"
+            else:
+                status = "alternate"
+            out += f"named {root} {status}\n"
+        incoming = {}
+        for line in text.splitlines():
+            if line.split()[0] in {"edge", "weak", "map"} and int(line.split()[-1]) == target:
+                incoming[int(line.split()[1])] = line.rsplit(" ", 1)[0]
+        for rule, label in sorted(incoming.items()):
+            if rule not in self.rules:
+                status = "ignored"
+            else:
+                args = self.rules[rule][0]
+                if set(args) <= d.keys():
+                    depth = max(d[x] for x in args) + 1
+                    if reasons[target][0] == label:
+                        kind = "chosen"
+                    else:
+                        kind = "tie" if depth == d[target] else "later"
+                    status = f"{kind} {depth}"
+                else:
+                    status = "blocked " + " ".join(str(x) for x in dict.fromkeys(args) if x not in d)
+            out += f"incoming {label} {status}\n"
+        return out + self.why(d, target, omit)
+
+    def compare(self, omit):
+        before, after = self.answer(), self.answer(omit)
+
+        def rows(depths, removed):
+            result = {}
+            for k, (line, _) in self.reasons(depths, removed).items():
+                group = "rule" if depths[k] else "root"
+                result[k] = f"{depths[k]} {group} {line.split()[1]}"
+            return result
+
+        def total(keys):
+            return f"{len(keys)} {sum(self.objects[k][0] for k in keys)}\n"
+
+        x, y = rows(before, ()), rows(after, omit)
+        same = {k for k in y if x[k] == y[k]}
+        changed = sorted(y.keys() - same)
+        result = self.omitted(omit) + "unchanged " + total(same) + "changed " + total(changed)
+        result += "".join(f"changed {k} {x[k]} {y[k]}\n" for k in changed)
+        return result + "already-dead " + total(self.objects.keys() - before.keys())
+
+    def group(self, name, omit):
+        items = {k for k, (_, label) in self.objects.items() if label == name}
+        if not items:
+            return "error class\n"
+        d = self.answer(omit)
+        original = self.answer().keys()
+        out = f"class {name}\n"
+        for label, group in [("retained", items & d.keys()),
+                             ("released", (items & original) - d.keys()),
+                             ("already-dead", items - original)]:
+            size = sum(self.objects[k][0] for k in group)
+            out += f"{label} {len(group)} {size}"
+            out += "".join(f" {k}" for k in sorted(group)) + "\n"
+        lines = set()
+        for k in items & d.keys():
+            lines.update(self.why(d, k, omit).splitlines())
+        ordered = sorted(lines, key=lambda line: tuple(map(int, line.split()[:2])))
+        return out + f"proof {len(lines)}\n" + "".join(line + "\n" for line in ordered)
+
+    def savings(self, omit):
+        ids, size = self.loss(omit)
+        out = f"lost {len(ids)} {size}\n"
+        singles = {name: self.loss([name]) for name in set(omit)}
+        for name in sorted(singles, key=lambda name: (-singles[name][1], name)):
+            objects, amount = singles[name]
+            out += f"alone {name} {len(objects)} {amount}\n"
+        sufficient = {k: sorted(name for name, (lost, _) in singles.items() if k in lost)
+                      for k in ids}
+        for n, label in enumerate(["joint", "unique", "overlap"]):
+            group = [k for k in ids if min(2, len(sufficient[k])) == n]
+            amount = sum(self.objects[k][0] for k in group)
+            out += f"{label} {len(group)} {amount}\n"
+        return out + "".join(f"sufficient {k}" + "".join(" " + name for name in sufficient[k])
+                             + "\n" for k in ids)
+
+    def release(self, target, allowed=()):
+        # Enumerate every legal removal without looking at the proof.
+        if target not in self.answer():
+            return f"already-dead {target}\n"
+        eligible = sorted(set(allowed) or self.roots.keys())
+        trials = [(sorted(omit), self.loss(omit)) for omit in subsets(eligible)]
+        successes = [(names, loss) for names, loss in trials if target in loss[0]]
+        if not successes:
+            return f"protected {target}\n" + self.why(self.answer(eligible), target, eligible)
+        minimum = min(len(names) for names, _ in successes)
+        best = sorted((size, names, len(ids)) for names, (ids, size) in successes
+                      if len(names) == minimum)
+        out = f"minimum {minimum} {len(best)}\n"
+        return out + "".join(f"option {n} {size} " + " ".join(names) + "\n"
+                             for size, names, n in best)

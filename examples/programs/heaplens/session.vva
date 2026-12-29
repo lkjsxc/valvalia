@@ -36,8 +36,13 @@ fn apply(s: &mut Session, replies: Vec<Batch>) {
     s.round = Round { query: s.round.query, frontier: next, depth: s.answer.rounds + 1 };
 }
 
-pub fn receive(s: &mut Session, mut replies: Vec<Batch>, reverse: bool) -> Result<(), &'static str> {
+pub fn receive(s: &mut Session, replies: Vec<Batch>, reverse: bool) -> Result<(), &'static str> {
     crate::barrier::validate(&s.round, &replies)?;
+    commit(s, replies, reverse);
+    Ok(())
+}
+
+pub fn commit(s: &mut Session, mut replies: Vec<Batch>, reverse: bool) {
     record(s, &replies);
     if reverse {
         replies.reverse();
@@ -46,7 +51,6 @@ pub fn receive(s: &mut Session, mut replies: Vec<Batch>, reverse: bool) -> Resul
         }
     }
     apply(s, replies);
-    Ok(())
 }
 
 pub fn finish(h: &Heap, s: &mut Session, team: &Team) -> String {
@@ -64,7 +68,7 @@ pub fn run(h: &Heap, team: &mut Team, omitted: &[bool], reverse: bool) -> String
 
 pub fn resume(h: &Heap, team: &mut Team, s: &mut Session, reverse: bool) -> String {
     loop {
-        workers::serial(team, &s.round);
+        workers::dispatch(team, &s.round);
         let replies = workers::collect(team);
         if let Err(code) = receive(s, replies, reverse) {
             return format!("error {code}\n");

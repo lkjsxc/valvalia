@@ -9,6 +9,7 @@ pub struct Worker {
 }
 
 pub struct Team {
+    pub parallel: bool,
     pub version: usize,
     pub members: Vec<Worker>,
     pub interests: Vec<usize>,
@@ -35,7 +36,7 @@ pub fn prepare(h: &Heap) -> Team {
             }
         }
     }
-    Team { version: 0, members, interests }
+    Team { parallel: false, version: 0, members, interests }
 }
 
 fn route(interests: &[usize], owner: usize, round: &Round) -> Vec<usize> {
@@ -51,10 +52,11 @@ fn route(interests: &[usize], owner: usize, round: &Round) -> Vec<usize> {
 
 pub fn visit(worker: &mut Worker, interests: &[usize], round: &Round) {
     let inbox = route(interests, worker.owner, round);
-    let hits = waiting::notify(&mut worker.index, &inbox);
+    let hits = waiting::notify(&mut worker.index, &inbox, round.depth - 1);
     let mut proposals = Vec::new();
-    for hit in &hits {
+    for hit in hits {
         proposals.push(Proposal {
+            cause: hit.cause,
             query: round.query,
             target: hit.target,
             rule: hit.rule,
@@ -70,7 +72,17 @@ pub fn visit(worker: &mut Worker, interests: &[usize], round: &Round) {
     });
 }
 
-pub fn serial(team: &mut Team, round: &Round) {
+fn joined(members: &mut [Worker], interests: &[usize], round: &Round) {
+    std::slice::par_for_each(members, |_, worker| {
+        visit(worker, interests, round);
+    });
+}
+
+pub fn dispatch(team: &mut Team, round: &Round) {
+    if team.parallel {
+        joined(&mut team.members, &team.interests, round);
+        return;
+    }
     for worker in team.members.iter_mut() {
         visit(worker, &team.interests, round);
     }
@@ -83,6 +95,9 @@ pub fn collect(team: &mut Team) -> Vec<Batch> {
             replies.push(reply);
         }
     }
+    // Drain every outbox first. Reversing the assignment changes
+    // the physical slot, never the canonical partition order.
+    replies.sort_by_key(|batch| batch.worker);
     replies
 }
 

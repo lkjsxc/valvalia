@@ -3,9 +3,9 @@
 use crate::dump::{Heap, MAX_ID, number};
 use crate::mark::{Answer, DEAD};
 
-fn dependencies(h: &Heap, a: &Answer, target: usize) -> Vec<usize> {
+pub fn dependencies(h: &Heap, a: &Answer, targets: &[usize]) -> Vec<usize> {
     let mut needed = vec![false; h.width];
-    let mut todo = vec![target];
+    let mut todo = targets.to_vec();
     let mut order = Vec::new();
     while let Some(id) = todo.pop() {
         if needed[id] {
@@ -25,7 +25,7 @@ fn dependencies(h: &Heap, a: &Answer, target: usize) -> Vec<usize> {
     order
 }
 
-fn reason(h: &Heap, a: &Answer, id: usize) -> String {
+pub fn reason(h: &Heap, a: &Answer, id: usize) -> String {
     let d = a.depth[id];
     let slot = a.reason[id];
     if d == 0 {
@@ -44,7 +44,7 @@ pub fn explain(h: &Heap, a: &Answer, target: usize) -> String {
         return format!("no-proof {target}\n");
     }
     let mut text = String::new();
-    for id in dependencies(h, a, target) {
+    for id in dependencies(h, a, &[target]) {
         text.push_str(&reason(h, a, id));
     }
     text
@@ -57,7 +57,7 @@ pub fn replay(h: &Heap, a: &Answer, target: usize, lines: &[&str]) -> bool {
     if target >= h.width || a.depth[target] == DEAD {
         return false;
     }
-    let ids = dependencies(h, a, target);
+    let ids = dependencies(h, a, &[target]);
     if ids.len() != lines.len() {
         return false;
     }
