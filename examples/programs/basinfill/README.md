@@ -7,8 +7,8 @@ valvalia executable with an adjacent library directory and Rust on PATH.
 export VALVALIA_COMPILER="$PWD/target/valvalia"
 P=examples/programs/basinfill
 "$VALVALIA_COMPILER" run "$P/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$P/fixtures/map.txt"
-python3 -B "$P/check.py" interpreter --through 7
-python3 -B "$P/check.py" native --through 7
+python3 -B "$P/check.py" interpreter --through 8
+python3 -B "$P/check.py" native --through 8
 rustc --edition=2021 -O "$P/witness.rs" -o target/basin-rust
 target/basin-rust < "$P/fixtures/map.txt"
 ```
@@ -37,7 +37,7 @@ already have put a cheaper frontier cell on the queue. A value of 256
 means unknown internally.
 
 `fill` adds depth rows, checked volume and the first deepest index. Run
-`--through 7` to also run a scratch diagonal-step mutation. The corner hole
+`--through 8` to also run a scratch diagonal-step mutation. The corner hole
 in [the control pair](fixtures/diagonal.txt) must have no effect on the
 center. A hole directly above it drains the center.
 
@@ -61,3 +61,15 @@ spill rows, then each outgoing offer as source, destination and cost.
 The mode takes edits only. Cuts never count as outlets, even when a strip
 contains just one column. Reopening work starts in the affected strip,
 while closing resets them all.
+
+`rounds` uses the tiles header and all edit commands. A trace before
+each snapshot gives revision, zero-based round and send counts in slot
+order. Each round consumes exactly the preceding round’s offers. The
+first round consumes none. A finite offer witnesses an actual route, so
+applying it cannot go below the correct height. A new finite value or
+strict drop at a sending cell pays for each nonfinal round, at most
+256 times per cell between resets. The last round empties every queue
+and produces no offers. Every neighboring pair then satisfies the same
+relaxation rule, including across cuts. Following any optimal path from
+its outlet shows that no cell can still be too high. The program checks
+each result against the whole-grid solver before answering queries.

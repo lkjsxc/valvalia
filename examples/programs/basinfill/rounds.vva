@@ -1,0 +1,85 @@
+use crate::border::{self, Board, Batch};
+use crate::terrain::{Grid, Fault, fault};
+use crate::flood::Surface;
+
+pub struct Counts {
+    pub rounds: usize,
+    pub messages: usize,
+    pub removed: usize,
+    pub visited: usize,
+}
+
+pub fn zero() -> Counts {
+    Counts { rounds: 0, messages: 0, removed: 0, visited: 0 }
+}
+
+fn check(board: &Board, replies: &[Batch]) -> Result<(), Fault> {
+    if replies.len() != board.strips.len() {
+        return Err(fault(0, 0, "incomplete"));
+    }
+    for slot in 0..replies.len() {
+        if replies[slot].sender != slot || !replies[slot].settled {
+            return Err(fault(0, 0, "unfinished"));
+        }
+    }
+    Ok(())
+}
+
+fn install(board: &mut Board, replies: Vec<Batch>, counts: &mut Counts,
+           trace: bool, out: &mut String) {
+    let mut strips = Vec::new();
+    let mut mail = Vec::new();
+    let mut sizes = Vec::new();
+    for reply in replies {
+        counts.visited += reply.work.visited;
+        counts.removed += reply.work.removed;
+        counts.messages += reply.offers.len();
+        sizes.push(reply.offers.len());
+        for offer in reply.offers {
+            mail.push(offer);
+        }
+        strips.push(reply.surface);
+    }
+    if trace {
+        out.push_str(&format!("round {} {} {:?}\n", board.edit, board.round, sizes));
+    }
+    board.strips = strips;
+    board.incoming = mail;
+    board.reset = false;
+    board.round += 1;
+    counts.rounds += 1;
+}
+
+pub fn converge(g: &Grid, board: &mut Board, trace: bool,
+                out: &mut String) -> Result<Counts, Fault> {
+    let mut counts = zero();
+    loop {
+        // A border cell has at most 256 different finite levels. Charge
+        // every nonfinal round to one strict improvement or first send.
+        if board.round > 256 * g.ground.len() {
+            return Err(fault(0, 0, "rounds"));
+        }
+        let replies = border::serial(g, board);
+        check(board, &replies)?;
+        install(board, replies, &mut counts, trace, out);
+        if out.len() > 2097152 { return Err(fault(0, 0, "output")); }
+        if board.incoming.is_empty() {
+            return Ok(counts);
+        }
+    }
+}
+
+pub fn compare(g: &Grid, board: &Board, expected: &Surface) -> Result<(), Fault> {
+    for slot in 0..board.strips.len() {
+        let strip = &board.strips[slot];
+        for row in 0..g.height {
+            for x in strip.left..strip.right {
+                let i = g.index(row, x);
+                if strip.at(g, i) != expected.levels[i] {
+                    return Err(fault(row + 2, x + 1, "border"));
+                }
+            }
+        }
+    }
+    Ok(())
+}

@@ -77,3 +77,54 @@ def tiles(request):
         edits = ["open 1 1", "close 1 1"] if slots > 1 else []
         yield request_for(request, "tiles", grid, slots, edits), tile(grid, slots, edits), False
     yield "tiles 2 2 1 3", "error 1 5 slots\n", False
+
+
+def convergence(grid, slots, opened, old, version):
+    log = ""
+    inbox = []
+    number = 0
+    while True:
+        old, sends = step(grid, slots, opened, old, inbox)
+        log += f"round {version} {number} {list(map(len, sends))}\n"
+        number += 1
+        inbox = sum(sends, [])
+        if not inbox:
+            assert old == oracle.threshold(grid, opened)
+            return log, old
+
+
+def history(grid, area, slots, commands):
+    w, h = len(grid[0]), len(grid)
+    opened = set()
+    levels = [256]*(w*h)
+    logs = []
+    first, levels = convergence(grid, slots, opened, levels, 0)
+    for cmd in commands:
+        op, *args = cmd.split()
+        cell = int(args[-2])*w + int(args[-1])
+        if op == "ask" or cell in oracle.edges(w, h) or (op == "close") != (cell in opened):
+            continue
+        opened ^= {cell}
+        if op == "close":
+            levels = [256]*(w*h)
+        log, levels = convergence(grid, slots, opened, levels, len(logs)+1)
+        logs.append(log)
+    out = first
+    for line in oracle.history(grid, area, commands).splitlines(keepends=True):
+        if line.startswith(("open ", "close ")):
+            out += logs.pop(0)
+        out += line
+    assert not logs
+    return out
+
+
+def rounds(request):
+    grid = winding()
+    commands = ["ask turn 1 2", "open 2 2", "ask turn 1 2", "close 2 2", "ask turn 1 2"]
+    for k in range(1, 5):
+        expected = history(grid, 4, k, commands)
+        if k == 2:
+            assert "[8, 9, 10, 16, 22, 21, 20, 19, 18]" in expected
+        yield request_for(request, "rounds", grid, k, commands, 4), expected, False
+    grid = [[255]*3, [255, 0, 255], [255]*3]
+    yield request_for(request, "rounds", grid, 3, commands=[]), history(grid, 1, 3, []), False

@@ -1,3 +1,4 @@
+use crate::{border, rounds};
 use crate::compass;
 use crate::terrain::{Command, Fault, Grid, Plan, fault};
 use crate::flood::{self, Surface, Work};
@@ -84,6 +85,12 @@ pub fn snapshot(g: &Grid, state: &State, out: &mut String) {
 pub fn play(plan: &Plan, out: &mut String) -> Result<(), Fault> {
     let g = &plan.grid;
     let mut state = initial(g)?;
+    let tiled = plan.mode == "rounds";
+    let mut board = border::start(g, plan.slots);
+    if tiled {
+        rounds::converge(g, &mut board, true, out)?;
+        rounds::compare(g, &board, &state.surface)?;
+    }
     snapshot(g, &state, out);
     for cmd in &plan.commands {
         if cmd.action == ASK {
@@ -96,8 +103,14 @@ pub fn play(plan: &Plan, out: &mut String) -> Result<(), Fault> {
             continue;
         }
         let next = propose(g, &state, cmd)?;
+        if tiled {
+            border::restart(&mut board, cmd.cell, cmd.action == OPEN);
+            rounds::converge(g, &mut board, true, out)?;
+            rounds::compare(g, &board, &next.surface)?;
+        }
         report(&state, &next, cmd, out);
         snapshot(g, &next, out);
+        if out.len() > 2097152 { return Err(fault(0, 0, "output")); }
         state = next;
     }
     Ok(())

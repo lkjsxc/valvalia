@@ -14,7 +14,7 @@ V = Path(os.environ["VALVALIA_COMPILER"]).resolve()
 FLAGS = ["--no-store", "--library-dir", V.parent / "library"]
 GRANTS = ["--grant", "input", "--grant", "out"]
 FIX = HERE / "fixtures"
-LATEST = 7
+LATEST = 8
 
 
 def call(argv, data=b"", limit=600):
@@ -86,6 +86,10 @@ def examples(stage):
 
     if stage >= 7:
         yield from strips.tiles(request)
+
+
+    if stage >= 8:
+        yield from strips.rounds(request)
 
 
 def terrain_cases():

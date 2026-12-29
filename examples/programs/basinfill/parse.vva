@@ -18,7 +18,7 @@ fn number(word: &str, line: usize, field: usize, limit: usize,
 
 fn header(line: &str) -> Result<Plan, Fault> {
     let fields: Vec<&str> = line.split_ascii_whitespace().collect();
-    let tiled = !fields.is_empty() && fields[0] == "tiles";
+    let tiled = !fields.is_empty() && (fields[0] == "tiles" || fields[0] == "rounds");
     let wanted = if tiled { 5usize } else { 4usize };
     if fields.len() != wanted { return Err(fault(1, 0, "header")); }
     if !tiled && fields[0] != "map" && fields[0] != "near" && fields[0] != "spill" && fields[0] != "fill"
@@ -94,7 +94,7 @@ pub fn plan(source: &str) -> Result<Plan, Fault> {
         if result.commands.len() == 64 {
             return Err(fault(line, 1, "commands"));
         }
-        let next = command(&result.grid, result.mode == "edit" || result.mode == "tiles", text, line)?;
+        let next = command(&result.grid, result.mode == "edit" || result.mode == "tiles" || result.mode == "rounds", text, line)?;
         result.commands.push(next);
         line += 1;
     }
