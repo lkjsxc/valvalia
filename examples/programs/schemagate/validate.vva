@@ -1,4 +1,4 @@
-use crate::domain::{Domain, Message, MISSING, literal};
+use crate::domain::{Domain, Message, literal};
 use crate::mode::{Mode, Record, Required, Optional};
 use crate::schema::Schema;
 
@@ -78,5 +78,6 @@ pub fn check(d: &Domain, schema: &Schema, data: &Message) -> Validation {
             problems.push(format!("forbidden({})", d.keys[i]));
         }
     }
+    crate::rules::append(d, &schema.rules, data, &mut problems);
     Validation { reads: required.reads | optional.reads, problems }
 }

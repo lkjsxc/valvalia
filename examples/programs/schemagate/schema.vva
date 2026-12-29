@@ -1,3 +1,4 @@
+use crate::rules::{Rule, add};
 use crate::domain::{Domain, MAX_KEYS, NULL, TRUE, FALSE, INTEGER, number};
 
 #[derive(Clone, Copy)]
@@ -8,6 +9,7 @@ pub struct Field {
 
 pub struct Schema {
     pub open: bool,
+    pub rules: Vec<Rule>,
     pub fields: [Field; MAX_KEYS],
 }
 
@@ -94,9 +96,17 @@ impl Schema {
             _ => return Err(String::from("error flag")),
         };
         let unset = Field { required: false, allowed: 0 };
-        let mut result = Schema { open, fields: [unset; MAX_KEYS] };
+        let mut result = Schema { open, rules: Vec::new(), fields: [unset; MAX_KEYS] };
+        let mut pending = Vec::new();
         for word in words {
-            result.declare(d, word)?;
+            if word.starts_with('>') || word.starts_with('~') {
+                pending.push(word);
+            } else {
+                result.declare(d, word)?;
+            }
+        }
+        for word in pending {
+            add(d, &result.fields, &mut result.rules, word)?;
         }
         Ok(result)
     }
@@ -111,6 +121,10 @@ impl Schema {
                 out.push(if field.required { '!' } else { '?' });
                 out.push_str(&field.allowed.to_string());
             }
+        }
+        for rule in &self.rules {
+            out.push(' ');
+            out.push_str(&rule.describe(d, rule.tag));
         }
     }
 }

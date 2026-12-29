@@ -62,6 +62,17 @@ def cases(n):
                "a=- b=0 c=0 d=- e=false f=0 missing(a),missing(d),value(c),value(e),forbidden(b),forbidden(f)")
         yield 'read 0 a|+|{"a":false}', "a=false ok"
         yield 'read 0 a|- a!=0|{"a":null}', "a=null value(a)"
+    if n >= 4:
+        prefix = "read 0 a,b,c|- a?=null b?=null c?=null "
+        yield prefix + '>a,b >b,a|{"a":null}', "a=null b=- c=- need(a,b)"
+        yield prefix + '>a,b >b,a|{"b":null,"a":null}', "a=null b=null c=- ok"
+        yield prefix + '>c,b ~a,c >a,b|{"c":null,"a":0}', (
+            "a=0 b=- c=null value(a),need(c,b),exclude(a,c),need(a,b)")
+        for word, why in [(">a,a", "self"), (">a,d", "endpoint"), (">a", "rule"),
+                          ("~a,b ~b,a", "repeat"), (">a,b >a,b", "repeat")]:
+            yield prefix + word + "|{}", "error " + why
+        yield "read 0 a,b|+ >a,b a!=null|{}", "error endpoint"
+        yield "versions 0 a,b|f;+ >b,a a!=0 b?=null;-;-;-", "f;+ a!16 b?2 need(b,a);-;-;-"
     yield "wire 0 a|{}" + " "*(8192-11), "{}"
     yield 'wire 2 _Z,q_1|{"q_1":2,"_Z":null}', '{"_Z":null,"q_1":2}'
     yield "wire 0 a|{}" + " "*8192, "error size"
@@ -96,7 +107,7 @@ def check(engine, n, tmp, items):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 4), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 5), required=True)
     a = parser.parse_args()
     items = list(cases(a.through))
     count = len(items)

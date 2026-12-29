@@ -193,6 +193,7 @@ type Fail = &'static str;
 #[derive(Clone)]
 struct Schema {
     open: bool,
+    rules: Vec<(bool,String,String)>,
     fields: BTreeMap<String,(bool,Vec<usize>)>,
 }
 type Release = BTreeMap<String,Vec<Schema>>;
@@ -201,7 +202,9 @@ fn schema(d:&Domain, text:&str)->Result<Schema,Fail>{
     let mut words=text.split(' ');
     let open=match words.next(){Some("+")=>true,Some("-")=>false,_=>return Err("flag")};
     let mut fields=BTreeMap::new();
+    let mut pending=vec![];
     for word in words{
+        if word.starts_with(['>','~']){pending.push(word);continue}
         let (head,rhs)=word.split_once('=').ok_or("field")?;
         let (key,req)=if let Some(key)=head.strip_suffix('!'){(key,true)}
             else {(head.strip_suffix('?').ok_or("field")?,false)};
@@ -226,7 +229,16 @@ fn schema(d:&Domain, text:&str)->Result<Schema,Fail>{
         values.sort();values.dedup();
         fields.insert(key.to_string(),(req,values));
     }
-    Ok(Schema{open,fields})
+    let mut rules=vec![];
+    for word in pending {
+        let exclude=word.starts_with('~');
+        let (a,b)=word[1..].split_once(',').ok_or("rule")?;
+        if !fields.contains_key(a) || !fields.contains_key(b){return Err("endpoint")}
+        if a==b{return Err("self")}
+        if rules.iter().any(|(x,y,z):&(bool,String,String)|*x==exclude && ((y==a&&z==b)||(exclude&&y==b&&z==a))){return Err("repeat")}
+        rules.push((exclude,a.into(),b.into()));
+    }
+    Ok(Schema{open,fields,rules})
 }
 fn release(d:&Domain,text:&str)->Result<Release,Fail>{
     let mut all=Release::new();
@@ -250,6 +262,9 @@ fn describe(all:Release)->String{
                 let mask:usize=vs.iter().map(|v|1usize<<v).sum();
                 line+=&format!(" {name}{}{mask}",if req{'!'}else{'?'});
             }
+            for (x,a,b) in s.rules{
+                line+=&format!(" {}({a},{b})",if x{"exclude"}else{"need"});
+            }
         }
         out.push(line);
     }
@@ -270,6 +285,11 @@ fn reasons(s:&Schema,m:&Map)->Vec<String>{
     if !s.open {
         for k in m.keys().filter(|k|!s.fields.contains_key(*k)){
             errors.push(format!("forbidden({k})"))
+        }
+    }
+    for (x,a,b) in &s.rules{
+        if m.contains_key(a) && m.contains_key(b)==*x {
+            errors.push(format!("{}({a},{b})",if *x{"exclude"}else{"need"}));
         }
     }
     errors

@@ -1,3 +1,4 @@
+mod rules;
 mod mode;
 mod validate;
 mod schema;
