@@ -24,13 +24,9 @@ def cases(stage):
     if stage >= 2:
         for i, a in enumerate(scenes()):
             yield f'cost-{i}', 'cost\n' + pgm(a), grid(costs(a))
-
-
     if stage >= 3:
         for i, a in enumerate(paths()):
             yield f"path-{i}", "path\n" + pgm(a), describe(best(a))
-
-
     if stage >= 4:
         for i, a in enumerate(paths()):
             s = state(a)
@@ -38,31 +34,21 @@ def cases(stage):
                 erase(s, best(a)[1])
             answer = inspect(s) if len(a[0]) > 1 else "error last 0\n"
             yield f"cut-{i}", "cut\n" + pgm(a), answer
-
-
     if stage >= 5:
         yield from protection()
-
-
     if stage >= 6:
         yield from repeated()
-
-
     if stage >= 7:
         yield from recovery()
-
-
     if stage >= 8:
         yield from axes()
-
-
     if stage >= 9:
         yield from audits()
-
-
     if stage >= 10:
         yield from strip_cases()
         yield from routes()
+    if stage >= 13:
+        yield from archives()
 
 
 def scenes():
@@ -188,7 +174,12 @@ def edit(a, mask, plan, mode=None):
             previous = horizontal
         while (len(s) if horizontal else len(s[0])) > n:
             if mode and mode.startswith('measure-'):
-                edges += 2*len(s)*min(4, len(s[0]))
+                depth, span = (len(s[0]), len(s)) if horizontal else (len(s), len(s[0]))
+                edges += 2*depth*min(4, span)
+            if mode == 'traffic':
+                sent, text = traffic(s, horizontal, len(log))
+                edges += sent
+                prefix += text
             if mode == 'strips':
                 sent, text = table(s, horizontal)
                 edges += sent
@@ -214,7 +205,7 @@ def edit(a, mask, plan, mode=None):
                 if mode.endswith('full'):
                     changed = len(after)
                 evaluations += changed
-                if mode.startswith("measure-"):
+                if mode == "traffic" or mode.startswith("measure-"):
                     continue
                 c = costs(field(s))
                 if horizontal:
@@ -357,7 +348,7 @@ def table(s, horizontal):
     return 2*n*h, out
 
 
-def strip_cases():
+def strip_scenes():
     a, m = subject()
     cross = [[0, 0, 0], [0, 1, 1], [2, 0, 1]]
     for name, photo, mask, plan in [
@@ -365,9 +356,36 @@ def strip_cases():
             ('return', cross, [[255, 0, 255], [0]*3, [0]*3], '2'),
             ('switch', a, m, '4 h3 2'),
             ('blocked', a, [[0]*5, [255]*5, [0]*5, [0]*5], '2'),
-            ('narrow', [[2, 1]], None, '1')]:
+            ('narrow', [[2, 1]], None, '1'),
+            ('ties', [[1]*7 for _ in range(4)], None, '5'),
+            ('zigzag', [[3]*6 for _ in range(7)],
+             [[0 if x == y else 255 for x in range(6)] for y in [1, 2, 3, 4, 5, 4, 3]], '4')]:
         data = ('+\n' if mask else '\n') + pgm(photo) + (pgm(mask) if mask else '')
-        yield name, f'audit strips {plan}'+data, edit(photo, mask, plan, 'strips')
+        yield name, plan+data, photo, mask, plan
+
+
+def strip_cases():
+    for name, packet, photo, mask, plan in strip_scenes():
+        yield name, 'audit strips '+packet, edit(photo, mask, plan, 'strips')
+
+
+def traffic(s, horizontal, index):
+    sent, text = table(s, horizontal)
+    header, *rows = text.splitlines()
+    lines = [row.split() for row in rows]
+    answer = best(field(s), field(s, 3), horizontal)
+    path = answer[1] if answer else []
+    axis = 'H' if horizontal else 'V'
+    report = f'attempt {index} {axis}\n{header}\n'
+    w, h = len(lines[0]), len(lines)
+    for i in range(1, min(w, 4)):
+        x = (w//4)*i + min(w % 4, i)
+        for a, b in ((x-1, x), (x, x-1)):
+            reachable = sum(row[a] != '-' for row in lines[:-1])
+            parents = sum(row[b].endswith(f'/{a}') for row in lines[1:])
+            chosen = sum(pair == (a, b) for pair in zip(path, path[1:]))
+            report += f'link {a} {b} {h-1} {reachable} {parents} {chosen}\n'
+    return sent, report
 
 
 def routes():
@@ -384,3 +402,54 @@ def routes():
             ('column', [a.replace('0 11', '1 11')], 'error boundary 0'),
             ('inconsistent', [b[:-1]+'0'], 'error inconsistent 1')]:
         yield name, f'edges\n3 5 8 {len(records)}\n'+'\n'.join(records), answer+'\n'
+
+
+def verification(archive):
+    n = archive.count('# cut ')
+    removed = archive.count('# drop ')
+    protected = sum(line.endswith(' 255') for line in archive.splitlines()
+                    if line.startswith('# keep '))
+    return f'verified {n} removed {removed} protected {protected}\n'
+
+
+def export_cases(name, archive, image, mask):
+    original = field(state(image, mask), 3)
+    keeps = [int(line.split()[-1]) for line in archive.splitlines() if line.startswith('# keep ')]
+    w = int(archive.split()[1])
+    yield name+'-mask', 'mask\n'+archive, pgm([keeps[i:i+w] for i in range(0, len(keeps), w)])
+    layers = archive.split('# cut ')[1:]
+    for i, layer in enumerate(layers):
+        for line in layer.splitlines():
+            if line.startswith('# drop '):
+                x, y = map(int, line.split()[3:5])
+                original[y][x] = 1 + i*253//max(1, len(layers)-1)
+    yield name+'-map', 'map\n'+archive, pgm(original)
+
+
+def archives():
+    for name, _, a, m, plan in strip_scenes():
+        archive = edit(a, m, plan)
+        reply = verification(archive)
+        data = ('+\n' if m else '\n') + pgm(a) + (pgm(m) if m else '')
+        yield name+'-compare', 'compare'+data+archive, reply
+        yield name+'-verify', 'verify\n'+archive, reply
+        yield from export_cases(name, archive, a, m)
+    # A tied alternative and a false cost both leave a complete, reversible log.
+    a = [[1, 1]]
+    fair = edit(a, None, '1')
+    wrong = fair.replace('cut 2 1 0', 'cut 2 1 1')
+    tie = fair.replace('drop 0 0 0', 'drop 1 1 0').replace('keep 1 0', 'keep 0 0')
+    for name, bad in [('cost', wrong), ('route', tie)]:
+        yield name+'-structural', 'resume 1\n'+bad, save(state(a), (2, 1), [])
+        yield name+'-decision', 'verify\n'+bad, f'error {name} 0\n'
+    yield 'source-size', 'compare\n'+pgm([[1]])+fair, 'error source-size 0\n'
+    yield 'source-sample', 'compare\n'+pgm([[1, 2]])+fair, 'error source-sample 1\n'
+    yield 'source-mask', 'compare+\n'+pgm(a)+pgm([[255, 0]])+fair, 'error source-mask 0\n'
+    yield 'bad-method', 'audit other 1\n'+pgm(a), 'error command 0\n'
+    yield 'bad-sign', 'resize +1\n'+pgm(a), 'error target 0\n'
+    # Exercise the supplied files with the same expected scene as the model.
+    photo, mask = subject()
+    pictures = ''.join((HERE / 'fixtures' / f'{name}.pgm').read_text()
+                       for name in ('subject', 'mask'))
+    yield 'subject-files', 'resize 2+\n'+pictures, edit(photo, mask, '2')
+    yield 'cross-file', 'cost\n'+(HERE / 'fixtures/cross.pgm').read_text(), '0 1 1\n3 1 1\n4 2 1\n'

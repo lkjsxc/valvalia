@@ -1,3 +1,7 @@
+mod export;
+mod verify;
+mod traffic;
+mod history;
 mod boundary;
 mod strip;
 mod rounds;
@@ -25,8 +29,9 @@ fn request(command: &str, data: &[u8]) -> Result<String, Fault> {
     if command == "edges" { return routing::replay(&mut source); }
     let photo = pgm::read(&mut source)?;
     let mut image = raster::Raster::new(&photo);
-    if let Some(text) = command.strip_prefix("resume ") {
-        return restore::resume(image, source.remainder(), text);
+    if command.starts_with("resume ") || command == "verify"
+        || command == "mask" || command == "map" {
+        return restore::archive(image, source.remainder(), command, None);
     }
     let op = if let Some(name) = command.strip_suffix('+') {
         mask::attach(&mut image, &mut source)?;
@@ -34,6 +39,11 @@ fn request(command: &str, data: &[u8]) -> Result<String, Fault> {
     } else {
         command
     };
+    if op == "compare" {
+        let resized = pgm::read(&mut source)?;
+        let result = raster::Raster::new(&resized);
+        return restore::archive(result, source.remainder(), op, Some(&image));
+    }
     source.finish()?;
     if op == "twice" {
         image.transpose();
@@ -41,7 +51,8 @@ fn request(command: &str, data: &[u8]) -> Result<String, Fault> {
         contrast::rebuild(&mut image);
         return Ok(image.inspect());
     }
-    if op.starts_with("resize ") || op.starts_with("audit ") || op.starts_with("measure ") {
+    if op.starts_with("resize ") || op.starts_with("audit ") || op.starts_with("measure ")
+        || op.starts_with("traffic ") || op.starts_with("parallel ") || op.starts_with("reverse ") {
         let mut editor = edit::Editor::new(image);
         let text = editor.audit.select(op)?;
         editor.resize(text)?;
@@ -86,7 +97,7 @@ fn serve(packet: &[u8]) -> Result<String, Fault> {
     request(command.trim(), &packet[end + 1..])
 }
 
-pub fn main(mut input: Stdin, mut out: Stdout) {
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
     let bytes = match input.read_to_end() {
         Ok(bytes) => bytes,
         Err(code) => {

@@ -1,3 +1,4 @@
+mod workers;
 // Independent Rust witness. Offsets refer to bytes following the command.
 use std::io::{self, Read, Write};
 type Error = (&'static str, usize);
@@ -92,8 +93,8 @@ fn process(packet: &[u8]) -> Answer<String> {
     }
     let a = reader.image()?;
     let mut s = state(&a);
-    if let Some(next) = cmd.strip_prefix("resume ") {
-        return resume(s, &reader.bytes[reader.at..], next);
+    if cmd.starts_with("resume ") || matches!(cmd, "verify" | "mask" | "map") {
+        return archive(s, &reader.bytes[reader.at..], cmd, None);
     }
     let cmd = if let Some(name) = cmd.strip_suffix('+') {
         let m = reader.image()?;
@@ -115,11 +116,27 @@ fn process(packet: &[u8]) -> Answer<String> {
     } else {
         cmd
     };
+    if cmd == "compare" {
+        let resized = state(&reader.image()?);
+        return archive(resized, &reader.bytes[reader.at..], cmd, Some(&s));
+    }
     if !reader.token().is_empty() {
         return Err(("extra", reader.start));
     }
     if let Some(plan) = cmd.strip_prefix("resize ") {
         return edit(s, plan, Vec::new(), a[0].len(), a.len(), "");
+    }
+    for mode in ["parallel", "reverse"] {
+        if let Some(plan) = cmd.strip_prefix(&format!("{mode} ")) {
+            return edit(
+                s,
+                plan,
+                Vec::new(),
+                a[0].len(),
+                a.len(),
+                &format!("quiet-{mode}"),
+            );
+        }
     }
     if let Some(plan) = cmd.strip_prefix("measure full ") {
         return edit(s, plan, Vec::new(), a[0].len(), a.len(), "measure-full");
@@ -127,8 +144,25 @@ fn process(packet: &[u8]) -> Answer<String> {
     if let Some(plan) = cmd.strip_prefix("measure local ") {
         return edit(s, plan, Vec::new(), a[0].len(), a.len(), "measure-local");
     }
+    if let Some(tail) = cmd.strip_prefix("traffic ") {
+        let (mode, plan) = tail.split_once(' ').ok_or(("command", 0))?;
+        if !matches!(mode, "strips" | "parallel" | "reverse") {
+            return Err(("command", 0));
+        }
+        return edit(
+            s,
+            plan,
+            Vec::new(),
+            a[0].len(),
+            a.len(),
+            &format!("traffic-{mode}"),
+        );
+    }
     if let Some(tail) = cmd.strip_prefix("audit ") {
         let (mode, plan) = tail.split_once(' ').ok_or(("command", 0))?;
+        if !matches!(mode, "full" | "local" | "strips" | "parallel" | "reverse") {
+            return Err(("command", 0));
+        }
         return edit(s, plan, Vec::new(), a[0].len(), a.len(), mode);
     }
     let seam = trace(&solve(&energy(&s)));
@@ -330,6 +364,11 @@ fn edit(
     h: usize,
     mode: &str,
 ) -> Answer<String> {
+    let verbose = !mode.is_empty() && !mode.starts_with("quiet-");
+    let method = mode.strip_prefix("quiet-").unwrap_or(mode);
+    let traffic = mode.starts_with("traffic-");
+    let method = method.strip_prefix("traffic-").unwrap_or(method);
+    let joined = matches!(method, "parallel" | "reverse");
     let mut previous = ' ';
     let mut cached: Vec<Vec<usize>> = Vec::new();
     let mut output = String::new();
@@ -342,6 +381,9 @@ fn edit(
         let token = token.strip_prefix('h').unwrap_or(token);
         if axis == 'H' {
             s = transpose(&s)
+        }
+        if !token.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(("target", i));
         }
         let n = token.parse::<usize>().map_err(|_| ("target", i))?;
         if n == 0 || n > s[0].len() {
@@ -360,13 +402,24 @@ fn edit(
                 }
             }
             entries += s.len() * s[0].len();
-            let t = solve(&c);
+            let t = if joined {
+                let t = workers::solve(&c, log.len(), method == "reverse");
+                assert_eq!(t, solve(&c));
+                t
+            } else {
+                solve(&c)
+            };
             if mode.starts_with("measure-") {
                 edges += 2 * s.len() * s[0].len().min(4)
             }
-            if mode == "strips" {
+            if (method == "strips" || joined) && verbose {
                 edges += 2 * s.len() * s[0].len().min(4);
-                output += &table_text(&t);
+                if traffic {
+                    output += &format!("attempt {} {axis}\n", log.len());
+                    output += &links(&t);
+                } else {
+                    output += &table_text(&t);
+                }
             }
             let Some((cost, path)) = trace(&t) else {
                 blocked = true;
@@ -398,7 +451,7 @@ fn edit(
                 })
                 .collect();
             evaluations += changed;
-            if !mode.is_empty() && !mode.starts_with("measure-") {
+            if verbose && !traffic && !mode.starts_with("measure-") {
                 output += &format!(
                     "grid {axis} {} {} {changed}\n{}",
                     s[0].len(),
@@ -414,13 +467,13 @@ fn edit(
             break;
         }
     }
-    if !mode.is_empty() {
+    if verbose {
         output += &format!("work {evaluations} {entries} {edges}\n")
     }
     Ok(output + &save(&s, w, h, &log, blocked))
 }
 
-fn resume(mut s: State, data: &[u8], text: &str) -> Answer<String> {
+fn archive(mut s: State, data: &[u8], command: &str, source: Option<&State>) -> Answer<String> {
     let mut lines = std::str::from_utf8(data)
         .map_err(|_| ("record", 0))?
         .trim()
@@ -438,7 +491,12 @@ fn resume(mut s: State, data: &[u8], text: &str) -> Answer<String> {
     if fields[0] != "1" || !matches!(fields[4], "ok" | "impossible") {
         return Err(("header", 1));
     }
-    let num = |v: &str, n: usize| v.parse::<usize>().map_err(|_| ("record", n));
+    let num = |v: &str, n: usize| {
+        if !v.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(("record", n));
+        }
+        v.parse::<usize>().map_err(|_| ("record", n))
+    };
     let (w, h, count) = (num(fields[1], 1)?, num(fields[2], 1)?, num(fields[3], 1)?);
     if !(1..=4096).contains(&w) || !(1..=4096).contains(&h) || w * h > 262144 || count > w + h - 2 {
         return Err(("dimensions", 1));
@@ -486,7 +544,7 @@ fn resume(mut s: State, data: &[u8], text: &str) -> Answer<String> {
                 Pixel {
                     x: num(f[1], line)?,
                     y: num(f[2], line)?,
-                    value: f[3].parse().map_err(|_| ("value", line))?,
+                    value: u8::try_from(num(f[3], line)?).map_err(|_| ("value", line))?,
                     mask: 0,
                 },
             ));
@@ -512,7 +570,7 @@ fn resume(mut s: State, data: &[u8], text: &str) -> Answer<String> {
         let f = record("keep", 3, line)?;
         p.x = num(f[0], line)?;
         p.y = num(f[1], line)?;
-        p.mask = f[2].parse().map_err(|_| ("mask", line))?;
+        p.mask = u8::try_from(num(f[2], line)?).map_err(|_| ("mask", line))?;
         if !matches!(p.mask, 0 | 255) {
             return Err(("mask", line));
         }
@@ -520,6 +578,8 @@ fn resume(mut s: State, data: &[u8], text: &str) -> Answer<String> {
     if lines.next().is_some() {
         return Err(("record", line + 1));
     }
+    let verify = matches!(command, "verify" | "compare");
+    let text = command.strip_prefix("resume ").unwrap_or("0");
     let (count, plan) = text.split_once(' ').unwrap_or((text, ""));
     let n = count.parse::<usize>().map_err(|_| ("undo", 0))?;
     if n > log.len() {
@@ -533,6 +593,16 @@ fn resume(mut s: State, data: &[u8], text: &str) -> Answer<String> {
         for (r, &(x, p)) in s.iter_mut().zip(&c.drops) {
             r.insert(x, p)
         }
+        if verify {
+            let position = log.len() - 1 - i;
+            let (best, route) = trace(&solve(&energy(&s))).ok_or(("blocked", position))?;
+            if c.cost != best {
+                return Err(("cost", position));
+            }
+            if route.into_iter().ne(c.drops.iter().map(|p| p.0)) {
+                return Err(("route", position));
+            }
+        }
         if c.axis == 'H' {
             s = transpose(&s)
         }
@@ -544,6 +614,44 @@ fn resume(mut s: State, data: &[u8], text: &str) -> Answer<String> {
         if (p.x, p.y) != (i % w, i / w) {
             return Err(("origin", i));
         }
+    }
+    if let Some(source) = source {
+        if source.len() != h || source[0].len() != w {
+            return Err(("source-size", 0));
+        }
+        for (i, (a, b)) in s.iter().flatten().zip(source.iter().flatten()).enumerate() {
+            if a.value != b.value {
+                return Err(("source-sample", i));
+            }
+            if a.mask != b.mask {
+                return Err(("source-mask", i));
+            }
+        }
+    }
+    if verify {
+        let removed: usize = log.iter().map(|c| c.h).sum();
+        let protected = s.iter().flatten().filter(|p| p.mask != 0).count();
+        return Ok(format!(
+            "verified {} removed {removed} protected {protected}\n",
+            log.len()
+        ));
+    }
+    let masks = |grid: &State| -> Grid {
+        grid.iter()
+            .map(|row| row.iter().map(|p| p.mask).collect())
+            .collect()
+    };
+    if command == "mask" {
+        return Ok(pgm(&masks(&selected)));
+    }
+    if command == "map" {
+        let mut grid = masks(&s);
+        for (i, cut) in log.iter().enumerate() {
+            for (_, p) in &cut.drops {
+                grid[p.y][p.x] = 1 + (i * 253 / (log.len() - 1).max(1)) as u8;
+            }
+        }
+        return Ok(pgm(&grid));
     }
     log.truncate(log.len() - n);
     edit(selected, plan, log, w, h, "")
@@ -624,4 +732,24 @@ fn replay(r: &mut Words) -> Answer<String> {
         }
     }
     Ok(text)
+}
+
+fn links(t: &Table) -> String {
+    let mut text = table_text(t).lines().next().unwrap().to_owned() + "\n";
+    let w = t[0].len();
+    let trace = trace(t);
+    let mut split = 0;
+    for id in 0..w.min(4) - 1 {
+        split += w / 4 + usize::from(id < w % 4);
+        for (a, b) in [(split - 1, split), (split, split - 1)] {
+            let count = t.len() - 1;
+            let reachable = t[..count].iter().filter(|row| row[a].0 != INF).count();
+            let parents = t[1..].iter().filter(|row| row[b].1 == a).count();
+            let chosen = trace.as_ref().map_or(0, |(_, p)| {
+                p.windows(2).filter(|pair| *pair == [a, b]).count()
+            });
+            text += &format!("link {a} {b} {count} {reachable} {parents} {chosen}\n");
+        }
+    }
+    text
 }

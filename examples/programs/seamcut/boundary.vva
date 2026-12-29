@@ -128,3 +128,42 @@ impl Exchange {
         inbox
     }
 }
+
+// A request is consumed once. It belongs to the slot, independent of
+// which execution thread is given that slot for this particular row.
+pub struct Request {
+    pub cut: usize,
+    pub row: usize,
+    pub strip: usize,
+    pub inbox: Inbox,
+}
+
+impl Request {
+    pub fn check(&self, part: Span, width: usize, cut: usize, row: usize) -> Result<(), Fault> {
+        if self.cut != cut || self.row != row || self.strip != part.id {
+            return Err(Fault::new("request", part.id));
+        }
+        let need_left = row != 0 && part.start != 0;
+        let need_right = row != 0 && part.end < width;
+        if self.inbox.left.is_some() != need_left || self.inbox.right.is_some() != need_right {
+            return Err(Fault::new("neighbors", part.id));
+        }
+        if let Some(edge) = self.inbox.left {
+            if edge.column != part.start - 1 {
+                return Err(Fault::new("left", part.id));
+            }
+        }
+        if let Some(edge) = self.inbox.right {
+            if edge.column != part.end {
+                return Err(Fault::new("right", part.id));
+            }
+        }
+        Ok(())
+    }
+}
+
+// Joining returns ownership of the reply to the caller, even on error.
+pub trait Mailbox {
+    type Reply;
+    fn take(&mut self) -> Option<Self::Reply>;
+}

@@ -1,0 +1,35 @@
+// The surviving mask is in the resized coordinate system. The cut map
+// instead locates every removed pixel in the original picture.
+use crate::journal::Journal;
+use crate::pgm::{self, Image};
+use crate::raster::Raster;
+
+pub fn mask(image: &Raster) -> String {
+    let mut samples = Vec::with_capacity(image.pixels.len());
+    for p in &image.pixels {
+        samples.push(p.mask);
+    }
+    pgm::write(&Image { width: image.width, height: image.height, samples })
+}
+
+// Call only after restoring and checking the original coordinate map.
+// Reserve black for free survivors and white for protected survivors.
+// Normalize cut order to 1..254. With more than 254 cuts some shades
+// are shared, and the exact cut number remains in the journal.
+pub fn map(image: &Raster, journal: &Journal) -> String {
+    let width = journal.original_width;
+    let height = journal.original_height;
+    let mut samples = vec![0u8; width * height];
+    for p in &image.pixels {
+        samples[p.y * width + p.x] = p.mask;
+    }
+    let count = journal.cuts.len();
+    for (index, cut) in journal.cuts.iter().enumerate() {
+        let shade = if count == 1 { 1 } else { 1 + index * 253 / (count - 1) };
+        for drop in &cut.removed {
+            let p = drop.pixel;
+            samples[p.y * width + p.x] = shade as u8;
+        }
+    }
+    pgm::write(&Image { width, height, samples })
+}

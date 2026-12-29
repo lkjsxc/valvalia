@@ -24,14 +24,17 @@ impl Editor {
 
     fn step(&mut self, axis: Axis) -> Result<bool, Fault> {
         self.audit.entries += self.image.pixels.len();
-        let mut table = if self.audit.strips {
-            let report = crate::rounds::solve(&self.image, self.journal.cuts.len())?;
-            self.audit.table(&report);
-            report.table
+        let path = if self.audit.method == crate::rounds::Method::Whole {
+            let mut table = path::solve(&self.image);
+            table.trace()
         } else {
-            path::solve(&self.image)
+            let report = crate::rounds::solve(
+                &self.image, self.journal.cuts.len(), self.audit.method, self.audit.detail
+            )?;
+            self.audit.table(&report, self.journal.cuts.len(), axis);
+            report.path
         };
-        let Some(seam) = table.trace() else {
+        let Some(seam) = path else {
             return Ok(false);
         };
         let record = Cut::capture(&self.image, &seam, axis);

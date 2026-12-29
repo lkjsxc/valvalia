@@ -97,7 +97,7 @@ fn load(image: &mut Raster, data: &[u8]) -> Result<Journal, Fault> {
 
 // Widths, row counts and offsets have all been checked before we index.
 // Traversing backwards permits one expansion in place per cut.
-fn expand(image: &mut Raster, cut: &Cut) {
+pub fn expand(image: &mut Raster, cut: &Cut) {
     if cut.axis == Axis::Horizontal { image.transpose(); }
     for item in &cut.removed {
         image.pixels.push(item.pixel);
@@ -129,6 +129,10 @@ fn validate_origins(image: &Raster, journal: &Journal) -> Result<(), Fault> {
     for i in (0..journal.cuts.len()).rev() {
         expand(&mut restored, &journal.cuts[i]);
     }
+    identity(&restored)
+}
+
+pub fn identity(restored: &Raster) -> Result<(), Fault> {
     for (i, p) in restored.pixels.iter().enumerate() {
         if p.x != i % restored.width || p.y != i / restored.width {
             return Err(Fault::new("origin", i));
@@ -138,9 +142,24 @@ fn validate_origins(image: &Raster, journal: &Journal) -> Result<(), Fault> {
 }
 
 // Even a request to undo zero cuts checks the whole history.
-pub fn resume(mut image: Raster, data: &[u8], text: &str) -> Result<String, Fault> {
+pub fn archive(
+    mut image: Raster,
+    data: &[u8],
+    command: &str,
+    original: Option<&Raster>,
+) -> Result<String, Fault> {
     let mut journal = load(&mut image, data)?;
+    if command == "verify" || command == "compare" {
+        return crate::verify::check(image, &journal, original);
+    }
     validate_origins(&image, &journal)?;
+    if command == "mask" {
+        return Ok(crate::export::mask(&image));
+    }
+    if command == "map" {
+        return Ok(crate::export::map(&image, &journal));
+    }
+    let text = command.strip_prefix("resume ").ok_or(Fault::new("command", 0))?;
     let (token, next) = text.split_once(' ').unwrap_or((text, ""));
     let count = token.parse::<usize>().map_err(|_| Fault::new("undo", 0))?;
     if count > journal.cuts.len() {

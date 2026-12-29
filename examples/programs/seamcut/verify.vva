@@ -1,0 +1,71 @@
+// A structural undo can succeed for a more expensive cut, or for an
+// equally cheap path that loses the tie. Replay every decision against
+// freshly measured pixels and a whole table, including horizontal cuts.
+use crate::axis::Axis;
+use crate::contrast;
+use crate::journal::{Cut, Journal};
+use crate::path;
+use crate::raster::Raster;
+use crate::restore;
+use crate::scan::Fault;
+
+fn decision(image: &mut Raster, cut: &Cut, index: usize) -> Result<(), Fault> {
+    if cut.axis == Axis::Horizontal {
+        image.transpose();
+    }
+    contrast::rebuild(image);
+    let mut table = path::solve(image);
+    let Some(seam) = table.trace() else {
+        return Err(Fault::new("blocked", index));
+    };
+    if seam.cost != cut.cost {
+        return Err(Fault::new("cost", index));
+    }
+    for (row, &x) in seam.columns.iter().enumerate() {
+        if x != cut.removed[row].column {
+            return Err(Fault::new("route", index));
+        }
+    }
+    if cut.axis == Axis::Horizontal {
+        image.transpose();
+    }
+    Ok(())
+}
+
+fn compare(image: &Raster, source: &Raster) -> Result<(), Fault> {
+    if image.width != source.width || image.height != source.height {
+        return Err(Fault::new("source-size", 0));
+    }
+    for (i, p) in image.pixels.iter().enumerate() {
+        let expected = source.pixels[i];
+        if p.value != expected.value {
+            return Err(Fault::new("source-sample", i));
+        }
+        if p.mask != expected.mask {
+            return Err(Fault::new("source-mask", i));
+        }
+    }
+    Ok(())
+}
+
+pub fn check(
+    mut image: Raster,
+    journal: &Journal,
+    original: Option<&Raster>,
+) -> Result<String, Fault> {
+    let mut removed = 0;
+    for i in (0..journal.cuts.len()).rev() {
+        let cut = &journal.cuts[i];
+        restore::expand(&mut image, cut);
+        decision(&mut image, cut, i)?;
+        removed += cut.removed.len();
+    }
+    restore::identity(&image)?;
+    if let Some(source) = original {
+        compare(&image, source)?;
+    }
+    let protected = image.pixels.iter().filter(|p| p.mask != 0).count();
+    Ok(format!(
+        "verified {} removed {} protected {}\n", journal.cuts.len(), removed, protected
+    ))
+}

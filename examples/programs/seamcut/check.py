@@ -6,8 +6,9 @@ import subprocess
 import tempfile
 import time
 
-import oracle
+import joined
 import mutation
+import oracle
 import ownership
 import speed
 
@@ -31,6 +32,18 @@ def compare(who, names, expected, actual):
                      f'got {actual[i:i+90]!r}')
 
 
+def successive(command, who, work):
+    a, mask = oracle.subject()
+    first = ('resize 4+\n'+oracle.pgm(a)+oracle.pgm(mask)).encode()
+    final = work / 'single.expected'
+    final.write_bytes(oracle.edit(a, mask, '2').encode())
+    archive = run(command, first)
+    for goal in (3, 2):
+        archive = run(command, f'resume 0 {goal}\n'.encode()+archive)
+    compare(who, ['successive cuts'], final.read_bytes(), archive)
+    print(f'{who} three separate invocations matched the single resize')
+
+
 def check(engine, stage, work):
     rust = work / 'reference'
     run(['rustc', '-O', '--edition=2021', HERE / 'model.rs', '-o', rust])
@@ -49,6 +62,10 @@ def check(engine, stage, work):
     compare(engine, names, expected.read_bytes(), result)
     if stage >= 10:
         mutation.verify(command, work, run, compare, result.split(b"\0")[names.index("cross")])
+    if stage >= 13:
+        successive([rust], 'Rust', work)
+        successive(command, engine, work)
+        joined.check(engine, COMPILER, FLAGS, ir, rust, work, run, compare)
     if stage >= 12:
         ownership.check(COMPILER, FLAGS, engine, work)
     if stage >= 11:
@@ -65,7 +82,7 @@ def check(engine, stage, work):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=('interpreter', 'native'))
-    parser.add_argument('--through', type=int, choices=range(1, 13), default=12)
+    parser.add_argument('--through', type=int, choices=range(1, 14), default=13)
     args = parser.parse_args()
     Path('target').mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir='target') as folder:
