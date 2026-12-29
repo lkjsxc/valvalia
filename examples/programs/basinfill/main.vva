@@ -1,3 +1,5 @@
+mod queue;
+mod flood;
 mod compass;
 mod terrain;
 mod parse;
@@ -5,6 +7,12 @@ mod parse;
 use crate::terrain::{Plan, Fault};
 
 fn run(plan: &Plan, out: &mut String) -> Result<(), Fault> {
+    if plan.mode == "spill" {
+        let g = &plan.grid;
+        let surface = flood::fresh(g, &flood::outlets(g), &mut flood::zero());
+        flood::describe(g, &surface, out);
+        return Ok(());
+    }
     if plan.mode == "near" {
         compass::describe(&plan.grid, out);
     } else {

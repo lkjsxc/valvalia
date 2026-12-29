@@ -11,7 +11,7 @@ V = Path(os.environ["VALVALIA_COMPILER"]).resolve()
 FLAGS = ["--no-store", "--library-dir", V.parent / "library"]
 GRANTS = ["--grant", "input", "--grant", "out"]
 FIX = HERE / "fixtures"
-LATEST = 2
+LATEST = 3
 
 
 def call(argv, data=b"", limit=120):
@@ -54,6 +54,19 @@ def examples(stage):
         for w, h in [(1, 1), (1, 5), (5, 1), (2, 2), (4, 3)]:
             grid = [[0]*w for _ in range(h)]
             yield request("near", grid), oracle.near(grid), False
+
+
+    if stage >= 3:
+        for grid in terrain_cases():
+            yield request("spill", grid), oracle.matrix("spill", oracle.threshold(grid), len(grid[0])), False
+
+
+def terrain_cases():
+    yield [[255]]
+    yield [[255]*3, [255, 0, 255], [255]*3]
+    yield [[9, 9, 8, 9, 9], [7, 0, 3, 1, 5], [8, 9, 9, 9, 9]]
+    yield [[3, 0, 7, 0]]
+    yield [[2], [0], [255]]
 
 
 def batch(cases):

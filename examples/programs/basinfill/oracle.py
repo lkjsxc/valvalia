@@ -16,3 +16,26 @@ def near(grid):
     outlets = edges(w, h)
     return "".join(f"{i} {'edge' if i in outlets else 'inside'} {adjacent(w, h, i)}\n"
                    for i in range(w*h))
+
+
+def threshold(grid, extra=()):
+    """Admit all cells of a given height together, then recompute reachability."""
+    w, h = len(grid[0]), len(grid)
+    terrain = sum(grid, [])
+    drains = edges(w, h).union(extra)
+    spill = {}
+    for height in sorted(set(terrain)):
+        reachable = {i for i in drains if terrain[i] <= height}
+        todo = list(reachable)
+        while todo:
+            for i in adjacent(w, h, todo.pop()):
+                if i not in reachable and terrain[i] <= height:
+                    todo.append(i)
+                    reachable.add(i)
+        for i in reachable:
+            spill.setdefault(i, height)
+    return [spill[i] for i in range(w*h)]
+
+
+def matrix(label, values, width):
+    return "".join(f"{label} {values[i:i+width]}\n" for i in range(0, len(values), width))
