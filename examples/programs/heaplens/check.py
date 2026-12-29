@@ -8,6 +8,7 @@ import sys
 
 from oracle import Graph, subsets
 import speed
+import controls
 import shutil
 import tempfile
 
@@ -210,8 +211,14 @@ def mutant(engine):
     print("complete 2/2 removal controls")
 
 
-def check(engine, n):
+def check(engine, n, section):
     BUILD.mkdir(parents=True, exist_ok=True)
+    if n >= 12 and section in ("all", "controls"):
+        controls.check(V, FLAGS, engine, BUILD)
+    if section == "controls":
+        if n < 12:
+            raise ValueError("controls begin at 12")
+        return
     run(["rustc", "--edition=2021", "-O", HERE / "reference.rs", "-o", RUST])
     batch = list(cases(n))
     data = "\n---\n".join(text for text, _ in batch)
@@ -222,25 +229,29 @@ def check(engine, n):
     ir = BUILD / "main.vvair"
     run([V, "ir", HERE / "main.vva", *FLAGS, "-o", ir])
     command = speed.command(engine, ir, GRANTS)
-    compare(engine, run(command, data), expected)
-    if n >= 11:
+    if section in ("all", "core"):
+        compare(engine, run(command, data), expected)
+        print(f"complete through {n} {engine} {len(batch)}/{len(batch)} snapshots Rust dumps {len(dumps)}", flush=True)
+    if n >= 11 and section in ("all", "timings"):
         speed.benchmark(command, engine)
         speed.benchmark([RUST], "rust")
         print("complete 8/8 timing rows")
-    print(f"complete through {n} {engine} {len(batch)}/{len(batch)} snapshots Rust dumps {len(dumps)}")
+    if section == "timings" and n < 11:
+        raise ValueError("timings begin at 11")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", type=int, choices=range(1, 12), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 13), required=True)
+    parser.add_argument("--section", choices=["all", "core", "timings", "controls"], default="all")
     parser.add_argument("--mutant", action="store_true")
     args = parser.parse_args()
     try:
         if args.mutant:
             mutant(args.engine)
         else:
-            check(args.engine, args.through)
+            check(args.engine, args.through, args.section)
     except Exception as exc:
         print(f"failed through {args.through} {args.engine} {exc}", file=sys.stderr)
         raise

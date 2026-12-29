@@ -1,0 +1,10 @@
+use std::slice::par_for_each;
+pub fn main() -> usize {
+    let mut tally = 0usize;
+    let mut slots = [0usize; 2];
+    par_for_each(&mut slots, |_, item| {
+        tally += 1;
+    });
+    tally += slots[0] + slots[1];
+    tally
+}

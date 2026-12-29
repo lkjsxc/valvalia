@@ -1,0 +1,9 @@
+fn work(x: usize) -> usize { x + 1 }
+fn publish(out: &mut Stdout, n: usize) -> usize {
+    out.write(format!("{n}\n").as_bytes());
+    n
+}
+pub fn main(mut out: Stdout) {
+    let (a, b) = par { publish(&mut out, 1), work(2) };
+    publish(&mut out, a + b);
+}

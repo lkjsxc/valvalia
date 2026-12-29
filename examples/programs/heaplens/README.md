@@ -7,8 +7,8 @@ and Python 3 on PATH for comparisons.
 ```sh
 p=examples/programs/heaplens
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$p/fixtures/document.heap"
-python3 -B "$p/check.py" interpreter --through 11
-python3 -B "$p/check.py" native --through 11
+python3 -B "$p/check.py" interpreter --through 12
+python3 -B "$p/check.py" native --through 12
 ```
 
 Use one record per line with whitespace between words. Blank lines are ignored.
@@ -85,3 +85,11 @@ checking freshly emitted IR. Expect process startup and load noise.
 Compile the Rust reader and measurement comparison independently with
 `rustc --edition=2021 -O examples/programs/heaplens/reference.rs -o target/heap-rust`.
 It reads the same dumps with either no queries or scan and wait queries.
+
+From stage 12 the command also runs six passing and rejected pairs under
+`controls/`. The first five use the same Rust bodies with an entry adapter
+and scoped threads for the worker visitor. A shared mutable capture fails
+the visitor's Fn bound. Transferring Stdout into a parallel arm fails the
+valvalia authority rule. For short host slots, use `--section core`,
+`--section timings` and `--section controls` in separate invocations.
+The default runs every applicable section.
