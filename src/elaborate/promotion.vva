@@ -72,6 +72,32 @@ impl Builder<'_, '_> {
         }
     }
 
+    /// A unit variant stores only its tag, even when another variant
+    /// contains a view. The image writer checks the exact owner and style.
+    fn unit_variant(&self, path: &a::Path) -> bool {
+        let Some(declaration) = path.declaration else { return false; };
+        let a::Item::Enum(index) = self.compiler.source.declarations[declaration].item else { return false; };
+        let Some(name) = self.compiler.variant_name(path) else { return false; };
+        let Some(tag) = self.compiler.variant_positions[index].get(&name).copied() else { return false; };
+        self.compiler.source.enums[index].variants[tag].style == a::VariantStyle::Unit
+    }
+
+    fn unit_literal(&self, id: a::ExprId) -> bool {
+        let node = &self.compiler.source.exprs[id];
+        let a::Expr::Path(path) = &node.kind else { return false; };
+        if self.names_place(id) { return false; }
+        let Ok(path) = self.compiler.names.value_path(node.scope, path, node.span) else { return false; };
+        self.unit_variant(&path)
+    }
+
+    fn only_unit_variants(&self, value: a::ExprId) -> bool {
+        match &self.compiler.source.exprs[value].kind {
+            a::Expr::Array(items) => !items.is_empty() && items.iter().all(|id: &usize| self.unit_literal(*id)),
+            a::Expr::Repeat { value, .. } => self.unit_literal(*value),
+            _ => self.unit_literal(value),
+        }
+    }
+
     /// The forms that Rust promotes and the image can hold. A call is no constant,
     /// and neither is a static, which Rust does not read during promotion.
     fn closed_constant(&self, value: a::ExprId) -> bool {
@@ -99,6 +125,7 @@ impl Builder<'_, '_> {
                     match self.compiler.declaration_item(&path) {
                         Some(a::Item::Constant(index)) if source.constants[index].image_storage => return false,
                         Some(a::Item::Constant(_) | a::Item::Struct(_)) => {}
+                        None if self.unit_variant(&path) => {}
                         _ => return false,
                     }
                 }
@@ -126,8 +153,8 @@ impl Builder<'_, '_> {
         if !self.promoted.contains(&value) { return None; }
         // A whole image can own the backing bytes of a table of shared
         // strings. Keep the ordinary temporary in a separately linked unit.
-        let views = self.compiler.has_view(ty);
-        if views {
+        let needs_backing = self.compiler.has_view(ty) && !self.only_unit_variants(value);
+        if needs_backing {
             if self.compiler.pointer_free_images { return None; }
             let ir::TypeKind::Array { inner: element, .. } = self.compiler.types[ty].kind else { return None; };
             if !super::image_data::shared_text(&self.compiler.types, element) { return None; }
@@ -140,7 +167,7 @@ impl Builder<'_, '_> {
             if let Some(a::Item::Constant(index)) = self.compiler.declaration_item(&path) {
                 if self.compiler.source.constants[index].image_storage { return None; }
                 initializer = self.compiler.source.constants[index].value;
-            } else if views {
+            } else if needs_backing {
                 // An abstract associated constant has no backing bytes here.
                 return None;
             } else if let Some(source) = self.parameter_constant_source(&path, node.span).ok()? {

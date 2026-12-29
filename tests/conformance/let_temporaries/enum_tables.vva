@@ -1,0 +1,19 @@
+// expect: value 0
+#[derive(Clone, Copy)]
+enum Badge { Float, Kick, Lap }
+enum Item<'a> { Empty, Page(&'a str), End }
+use Item::End as Stop;
+fn prior(b: Badge) -> &'static [Badge] {
+    match b {
+        Badge::Float => &[],
+        Badge::Kick => &[Badge::Float],
+        Badge::Lap => &[Badge::Float, Badge::Kick],
+    }
+}
+fn ends() -> &'static [Item<'static>] { &[Item::Empty, Stop] }
+pub fn probe() -> usize {
+    if !prior(Badge::Float).is_empty() || prior(Badge::Kick).len() != 1 { return 1; }
+    if !matches!(prior(Badge::Lap)[1], Badge::Kick) { return 2; }
+    if !matches!(ends()[0], Item::Empty) || !matches!(ends()[1], Item::End) { return 3; }
+    0
+}

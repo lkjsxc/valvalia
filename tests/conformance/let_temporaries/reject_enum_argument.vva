@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0515"}
+#[derive(Clone, Copy)]
+enum Badge { Float, Kick }
+fn prior(b: Badge) -> &'static [Badge] { &[Badge::Float, b] }
+pub fn probe() -> usize { prior(Badge::Kick).len() }

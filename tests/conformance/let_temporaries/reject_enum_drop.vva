@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0515"}
+enum Leaf { Blank }
+impl Drop for Leaf { fn drop(&mut self) {} }
+fn blank() -> &'static Leaf { &Leaf::Blank }
+pub fn probe() -> usize { usize::from(matches!(blank(), Leaf::Blank)) }

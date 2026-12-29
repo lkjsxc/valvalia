@@ -1,0 +1,20 @@
+// expect: value 0
+enum Leaf<'a> { Page(&'a str), Blank }
+fn lookup<'a, 'b>(rows: &'b [Leaf<'a>], i: usize) -> &'b Leaf<'a> {
+    rows.get(i).unwrap_or(&Leaf::Blank)
+}
+fn first<'a, 'b>(rows: &'b [Leaf<'a>]) -> &'b Leaf<'a> {
+    match rows.first() { Some(x) => x, None => &Leaf::Blank }
+}
+fn absent() -> &'static Option<&'static str> { &None }
+pub fn probe() -> usize {
+    let title = String::from("guide");
+    let rows = [Leaf::Page(title.as_str())];
+    if !matches!(lookup(&rows, 1), Leaf::Blank) { return 1; }
+    if !matches!(first(&[]), Leaf::Blank) { return 2; }
+    if !absent().is_none() { return 3; }
+    match lookup(&rows, 0) {
+        Leaf::Page(text) => if text.len() == 5 { 0 } else { 4 },
+        Leaf::Blank => 5,
+    }
+}

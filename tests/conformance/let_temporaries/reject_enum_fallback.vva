@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// witness: {}
+enum Leaf { Page(usize), Blank }
+fn first(rows: &[Leaf]) -> &'static Leaf { rows.first().unwrap_or(&Leaf::Blank) }
+pub fn probe() -> usize { usize::from(matches!(first(&[]), Leaf::Blank)) }

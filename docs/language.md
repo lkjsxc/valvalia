@@ -1365,9 +1365,18 @@ An array built from a [runtime argument](../tests/conformance/let_temporaries/re
 keeps its ordinary temporary lifetime. Separately linked source units also
 keep the temporary because their image data must be pointer-free.
 
-Borrowing an enum such as `&None`, other aggregates with embedded references
-or a receiver without a written `&` as in `[1, 2].get(0)` still does not let
-that borrow leave the block.
+A [unit variant](../tests/conformance/let_temporaries/enum_fallback.vva) such as
+`&Leaf::Blank` or `&None` can supply a shared fallback. Its image holds only
+the tag, even when another variant holds a reference. This also works for
+[arrays of unit variants](../tests/conformance/let_temporaries/enum_tables.vva)
+in separately linked units. The enum must still have an immutable image type.
+A [runtime element](../tests/conformance/let_temporaries/reject_enum_argument.vva)
+keeps the array local. Choosing a constant fallback still requires the
+[other input](../tests/conformance/let_temporaries/reject_enum_fallback.vva)
+to live as long as the returned borrow.
+
+Other aggregates with embedded references and receivers without a written
+`&` as in `[1, 2].get(0)` still keep their temporary lifetime.
 
 In a `let`, the operand of a `&` that the initializer returns directly, inside a
 tuple, array, struct or constructor call such as `Some(&x())`, or as the value of a block,
