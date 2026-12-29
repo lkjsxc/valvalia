@@ -129,6 +129,8 @@ def cases(stage):
 
 
 
+
+
 def compare(got, want, label):
     if got != want:
         diff = difflib.unified_diff(want.splitlines(True), got.splitlines(True),
@@ -171,9 +173,16 @@ def check(engine, stage, items):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native", "rust"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 12))
-    parser.add_argument("--part", choices=["all", "cases", "speed"], default="all")
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 13))
+    parser.add_argument("--part", choices=["all", "cases", "speed", "controls"], default="all")
+    parser.add_argument("--case")
     args = parser.parse_args()
+    if args.part in ("all", "controls") and args.through >= 12:
+        from mistakes import check as controls
+        controls(args.engine, args.case)
+    if args.part == "controls":
+        assert args.through >= 12
+        sys.exit(0)
     if args.part in ("all", "speed") and args.through >= 11:
         from speed import speed
         speed(args.engine)

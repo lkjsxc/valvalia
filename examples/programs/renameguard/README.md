@@ -9,7 +9,7 @@ p=examples/programs/renameguard
 mkdir -p target
 rustc --edition 2021 -O "$p/reference.rs" -o target/rename-rust
 for engine in interpreter native rust; do
-    python3 -B "$p/check.py" "$engine" --through 11
+    python3 -B "$p/check.py" "$engine" --through 12
 done
 ```
 
@@ -102,3 +102,16 @@ all function results and count visits, hits, shifted positions and bytes.
 The driver checks all counts, then reports elapsed nanoseconds for the
 four revisions. Compilation, parsing and transcript printing are outside
 the interval. This is a small shared-host sample, with no speed threshold.
+
+## Ownership controls
+
+`--part controls` runs six mistakes with passing twins. Add `--case child`
+to isolate the reference held over removal. Other case names are `discard`,
+`mutate`, `overlap`, `twice` and `join`. Both languages must reject a
+borrow outliving its text, a write under a live scope, a child borrow
+across removal, overlapping exclusive slices and a second move of an
+edit vector. The twins copy the spelling, finish reading first, split
+disjoint ranges or supply a fresh list. A valvalia worker answer also
+requires one explicit join. Rust's scoped thread can instead join at
+scope exit. These checks concern source ownership. The program checks
+the Python grammar, lookup identities, tags and document bytes.
