@@ -1,0 +1,109 @@
+//! These are cardinality checks over the whole replay. The linear owner
+//! alone cannot detect a fill for which nobody created a history.
+use crate::history::{Retirement, Run};
+use crate::replay::Replay;
+use crate::trace::Trace;
+
+fn expand(retired: &Retirement, runs: &[Run], seen: &mut [bool]) {
+    let mut index = 0usize;
+    let mut previous = None;
+    for run in runs {
+        assert!(run.count > 0);
+        assert!(previous != Some(run.field));
+        previous = Some(run.field);
+        assert!(retired.log[index].event == run.first);
+        for _ in 0..run.count {
+            let item = retired.log[index];
+            assert!(item.field == run.field);
+            assert!(!seen[item.event]);
+            seen[item.event] = true;
+            index += 1;
+        }
+        assert!(retired.log[index - 1].event == run.last);
+    }
+    assert!(index == retired.log.len());
+}
+
+fn check_end(r: &Replay, retired: &Retirement) {
+    if let Some(end) = retired.end {
+        assert!(end > retired.last());
+        let invalidation = &r.results[end];
+        assert!(invalidation.line == retired.line);
+        let mut found = false;
+        for victim in &invalidation.victims {
+            if victim.core == retired.core {
+                assert!(!found);
+                assert!(victim.last.event == retired.last());
+                found = true;
+            }
+        }
+        assert!(found);
+    }
+}
+
+fn check_reason(r: &Replay, retired: &Retirement, previous: Option<usize>) {
+    let start = retired.start();
+    let opening = &r.results[start];
+    assert!(!opening.hit);
+    assert!(opening.line == retired.line);
+    if let Some(index) = previous {
+        let earlier = &r.closed[index];
+        assert!(earlier.end.is_some());
+        assert!(earlier.end.unwrap() < start);
+        assert!(opening.reload == earlier.end);
+    } else {
+        assert!(opening.reload.is_none());
+    }
+}
+
+pub fn verify(t: &Trace, layout: usize, r: &Replay) -> Vec<Vec<Run>> {
+    let mut seen = vec![false; t.events.len()];
+    let mut groups = Vec::new();
+    let mut fills = 0usize;
+    let mut expired = 0usize;
+    let mut losses = 0usize;
+    assert!(r.results.len() == t.events.len());
+    for i in 0..r.results.len() {
+        let event = &r.results[i];
+        assert!(event.number == i);
+        assert!(event.line == t.line(t.events[i].field, layout));
+        if !event.hit {
+            fills += 1;
+        } else {
+            assert!(event.reload.is_none());
+        }
+        losses += event.victims.len();
+    }
+    assert!(fills == r.closed.len());
+
+    // Only the latest retirement for a core and line can cause a reload.
+    // Index by the first declaration on a line, never by a sparse offset.
+    let mut latest: Vec<Option<usize>> = vec![None; t.fields.len() * t.cores];
+    for i in 0..r.closed.len() {
+        let retired = &r.closed[i];
+        let start = retired.start();
+        assert!(retired.core == t.events[start].core);
+        if i > 0 {
+            assert!(r.closed[i - 1].start() < start);
+        }
+        let mut field = 0usize;
+        while t.line(field, layout) != retired.line {
+            field += 1;
+        }
+        let key = field * t.cores + retired.core;
+        check_reason(r, retired, latest[key]);
+        latest[key] = Some(i);
+        check_end(r, retired);
+        if retired.end.is_some() {
+            expired += 1;
+        }
+        let runs = retired.compress(t, layout);
+        expand(retired, &runs, &mut seen);
+        groups.push(runs);
+    }
+    assert!(expired == losses);
+    for used in seen {
+        assert!(used);
+    }
+    groups
+}

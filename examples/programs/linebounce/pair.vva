@@ -1,0 +1,28 @@
+//! Directed traffic is indexed by sender then recipient. Only unequal
+//! endpoints are valid. Check both boundaries explicitly.
+pub sealed struct Pair {
+    from: usize,
+    to: usize,
+}
+
+impl Pair {
+    pub fn new(from: usize, to: usize) -> Self {
+        assert!(from != to);
+        Self { from, to }
+    }
+
+    pub fn reverse(&mut self) {
+        let old = self.from;
+        self.from = self.to;
+        self.to = old;
+        assert!(self.from != self.to);
+    }
+
+    pub fn index(&self, cores: usize) -> usize {
+        self.from * cores + self.to
+    }
+
+    pub fn endpoints(&self) -> (usize, usize) {
+        (self.from, self.to)
+    }
+}

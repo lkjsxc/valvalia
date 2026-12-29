@@ -1,0 +1,71 @@
+//! One synthetic trace per line. No ambient files, clocks or machine counters.
+mod trace;
+mod study;
+mod model;
+mod groups;
+mod dispatch;
+mod pause;
+mod commit;
+mod snapshot;
+mod evidence;
+mod retry;
+mod route;
+mod worker;
+mod account;
+mod history;
+mod pair;
+mod compare;
+mod totals;
+mod sharing;
+mod replay;
+mod report;
+
+fn process(line: &str, number: usize) -> String {
+    match trace::parse(line) {
+        Ok(trace) => report::render(&trace, number),
+        Err(problem) => format!("error {} {} {}\n", number, problem.column, problem.reason),
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let mut block = [0u8; 4096];
+    let mut line: Vec<u8> = Vec::new();
+    let mut number = 1usize;
+    let mut bytes = 0usize;
+    loop {
+        let Ok(n) = input.read(&mut block) else {
+            out.write(b"error 0 0 io\n");
+            return;
+        };
+        if n == 0 {
+            if !line.is_empty() {
+                out.write(process(std::str::from_utf8(&line).unwrap(), number).as_bytes());
+            }
+            return;
+        }
+        for i in 0..n {
+            let b = block[i];
+            bytes += 1;
+            if bytes > 1048576 || number > 1024 || line.len() == 65536 && b != 10 {
+                out.write(format!("error {} {} limit\n", number, line.len() + 1).as_bytes());
+                return;
+            }
+            if b == 10 {
+                let result = process(std::str::from_utf8(&line).unwrap(), number);
+                out.write(result.as_bytes());
+                number += 1;
+                line.clear();
+            } else if b < 32 || b > 126 {
+                out.write(format!("error {} {} ascii\n", number, line.len() + 1).as_bytes());
+                return;
+            } else {
+                line.push(b);
+            }
+        }
+    }
+}
+
+// Separate entry. No clock is granted to the trace command.
+pub fn measure(mut clock: Clock, mut out: Stdout, threads: Threads) {
+    crate::study::measure(&mut clock, &mut out);
+}

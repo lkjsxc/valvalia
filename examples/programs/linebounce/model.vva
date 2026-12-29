@@ -1,0 +1,108 @@
+//! One line holds one record per core. Capacity never evicts a copy.
+use crate::trace::Event;
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct Touch {
+    pub event: usize,
+    pub first: usize,
+    pub count: usize,
+    pub field: usize,
+}
+
+#[derive(Clone, PartialEq)]
+pub struct Resident {
+    pub dirty: bool,
+    pub lost: Option<usize>,
+    pub touches: Vec<Touch>,
+}
+
+#[derive(Clone, PartialEq)]
+pub struct Line {
+    pub id: usize,
+    pub copies: Vec<Resident>,
+}
+
+impl Touch {
+    pub fn one(event: usize, field: usize) -> Self {
+        Self { first: event, event, field, count: 1 }
+    }
+}
+
+impl Resident {
+    fn record(&mut self, number: usize, field: usize, compact: bool) {
+        if compact {
+            if let Some(tail) = self.touches.last_mut() {
+                if tail.field == field {
+                    tail.event = number;
+                    tail.count += 1;
+                    return;
+                }
+            }
+        }
+        self.touches.push(Touch::one(number, field));
+    }
+}
+
+impl Line {
+    pub fn cold(id: usize, cores: usize) -> Self {
+        let mut copies = Vec::new();
+        for _ in 0..cores {
+            copies.push(Resident { dirty: false, lost: None, touches: Vec::new() });
+        }
+        Self { id, copies }
+    }
+
+    fn check(&self) {
+        let mut live = 0usize;
+        let mut dirty = 0usize;
+        for copy in &self.copies {
+            if !copy.touches.is_empty() {
+                live += 1;
+            }
+            if copy.dirty {
+                assert!(!copy.touches.is_empty());
+                dirty += 1;
+            }
+        }
+        assert!(dirty == 0 || dirty == 1 && live == 1);
+    }
+
+    pub fn step(&mut self, number: usize, event: Event, compact: bool, closed: &mut Vec<crate::history::Retirement>) -> Outcome {
+        let hit = !self.copies[event.core].touches.is_empty();
+        let mut source = None;
+        let mut victims = Vec::new();
+        for core in 0..self.copies.len() {
+            if core != event.core {
+                let other = &mut self.copies[core];
+                if other.dirty {
+                    source = Some(core);
+                    other.dirty = false;
+                }
+                if event.write && !other.touches.is_empty() {
+                    victims.push(crate::sharing::classify(core, event.field, &other.touches));
+                    other.lost = Some(number);
+                    let log = std::mem::take(&mut other.touches);
+                    closed.push(crate::history::Retirement { core, line: self.id, end: Some(number), log });
+                }
+            }
+        }
+        let local = &mut self.copies[event.core];
+        let reload = local.lost.take();
+        if event.write {
+            local.dirty = true;
+        }
+        local.record(number, event.field, compact);
+        self.check();
+        Outcome { number, line: self.id, hit, reload, source, victims }
+    }
+}
+
+#[derive(Clone, PartialEq)]
+pub struct Outcome {
+    pub number: usize,
+    pub line: usize,
+    pub hit: bool,
+    pub reload: Option<usize>,
+    pub source: Option<usize>,
+    pub victims: Vec<crate::sharing::Loss>,
+}

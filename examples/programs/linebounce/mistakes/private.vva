@@ -1,0 +1,13 @@
+// expect: reject E_PRIVACY 11
+mod traffic {
+    pub sealed struct Pair { from: usize, to: usize }
+    impl Pair {
+        pub fn new() -> Self { Self { from: 1, to: 2 } }
+        pub fn end(&self) -> usize { self.to }
+    }
+}
+fn main() -> usize {
+    let mut pair = traffic::Pair::new();
+    pair.to = 1;
+    pair.end()
+}

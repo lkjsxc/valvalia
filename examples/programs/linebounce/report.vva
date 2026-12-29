@@ -1,0 +1,97 @@
+use crate::trace::Trace;
+
+pub fn render(t: &Trace, number: usize) -> String {
+    let mut text = format!("trace {} {} {} {} {}\n",
+        number, t.width, t.cores, t.fields.len(), t.events.len());
+    for i in 0..t.fields.len() {
+        let f = &t.fields[i];
+        text.push_str(&format!("field {} {} {} {}\n", i, f.name, f.offset, f.line));
+    }
+    for i in 0..t.events.len() {
+        let event = t.events[i];
+        let op = if event.write { "W" } else { "R" };
+        text.push_str(&format!("access {} {} {} {}\n", i, event.core, op, event.field));
+    }
+    let logs = crate::groups::both(t, number, t.plan);
+    let given = &logs[0];
+    let padded = &logs[1];
+    layout(&mut text, t, 0, given);
+    layout(&mut text, t, 1, padded);
+    let changes = crate::compare::differences(&given.results, &padded.results);
+    let first = if changes.is_empty() { String::from("-") } else { changes[0].to_string() };
+    text.push_str(&format!("changes {} {}\n", changes.len(), first));
+    for number in changes {
+        text.push_str(&format!("changed {}\n", number));
+    }
+    // Every loss, fill, retirement and run accounts for at least one
+    // distinct access within its category. See the output bound in README.
+    assert!(text.len() <= 2097152);
+    text
+}
+
+fn optional(id: Option<usize>) -> String {
+    match id {
+        Some(n) => n.to_string(),
+        None => String::from("-"),
+    }
+}
+
+fn layout(text: &mut String, t: &Trace, id: usize, replay: &crate::replay::Replay) {
+    let results = &replay.results;
+    for result in results {
+        let state = if result.hit { "hit" } else { "miss" };
+        let source = optional(result.source);
+        text.push_str(&format!("event {} {} {} {} {}\n", id, result.number, result.line, state, source));
+        if !result.hit {
+            let reason = match result.reload {
+                Some(previous) => previous.to_string(),
+                None => String::from("first"),
+            };
+            text.push_str(&format!("fill {} {} {}\n", id, result.number, reason));
+        }
+        for loss in &result.victims {
+            let e = t.events[result.number];
+            let word = t.fields[e.field].offset;
+            let class = if loss.shared { "true" } else { "false" };
+            let same = optional(loss.same);
+            text.push_str(&format!("lost {} {} {} {} {} {} {} {} {} {}\n",
+                id, result.number, result.line, e.core, loss.core, word, class, same,
+                loss.last.event, t.fields[loss.last.field].offset));
+        }
+    }
+    let groups = crate::account::verify(t, id, replay);
+    for i in 0..replay.closed.len() {
+        let retired = &replay.closed[i];
+        let end = optional(retired.end);
+        text.push_str(&format!("retire {} {} {} {} {} {} {}\n", id, retired.start(),
+            retired.core, retired.line, end, retired.last(), retired.log.len()));
+        for run in &groups[i] {
+            text.push_str(&format!("run {} {} {} {} {} {}\n", id, retired.start(),
+                run.field, run.first, run.last, run.count));
+        }
+    }
+    let totals = crate::totals::count(t, results);
+    counts(text, id, "core", &totals.cores);
+    counts(text, id, "word", &totals.fields);
+    for a in 0..t.cores {
+        for b in a + 1..t.cores {
+            let mut link = crate::pair::Pair::new(a, b);
+            traffic(text, id, &link, totals.pairs[link.index(t.cores)]);
+            link.reverse();
+            traffic(text, id, &link, totals.pairs[link.index(t.cores)]);
+        }
+    }
+}
+
+fn counts(text: &mut String, id: usize, kind: &str, totals: &[crate::totals::Counts]) {
+    for i in 0..totals.len() {
+        let x = totals[i];
+        text.push_str(&format!("{} {} {} {} {} {} {} {}\n", kind, id, i,
+            x.hits, x.misses, x.received, x.true_losses, x.false_losses));
+    }
+}
+
+fn traffic(text: &mut String, id: usize, link: &crate::pair::Pair, x: crate::totals::Traffic) {
+    let (from, to) = link.endpoints();
+    text.push_str(&format!("pair {} {} {} {} {} {}\n", id, from, to, x.data, x.real, x.unrelated));
+}

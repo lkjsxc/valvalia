@@ -1,0 +1,9 @@
+// expect: value 2
+struct Run { count: usize }
+fn main() -> usize {
+    let mut runs = vec![Run { count: 2usize }];
+    let tail = runs.last().unwrap();
+    let saved = tail.count;
+    runs.push(Run { count: 1usize });
+    saved
+}

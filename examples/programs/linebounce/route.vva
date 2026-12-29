@@ -1,0 +1,60 @@
+//! Slot ownership is a function of layout and line, independent of core.
+//! Both layouts see the same event numbers but can use different slots.
+use crate::trace::{Event, Trace};
+
+#[derive(Clone, Copy)]
+pub struct Plan {
+    pub slots: usize,
+    pub batch: usize,
+    pub shift: usize,
+    pub reverse: bool,
+    pub probe: bool,
+}
+
+impl Plan {
+    pub fn standard() -> Self {
+        Self { slots: 2, batch: 2, shift: 0, reverse: true, probe: false }
+    }
+
+    pub fn destination(&self, layout: usize, line: usize) -> usize {
+        (line + layout + self.shift) % self.slots
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct Stamp {
+    pub trace: usize,
+    pub batch: usize,
+    pub slot: usize,
+}
+
+#[derive(Clone, Copy)]
+pub struct Item {
+    pub event: Event,
+    pub number: usize,
+    pub layout: usize,
+    pub line: usize,
+}
+
+pub struct Request {
+    pub stamp: Stamp,
+    pub items: Vec<Item>,
+}
+
+pub fn batches(t: &Trace, plan: Plan, trace: usize, batch: usize,
+               start: usize, end: usize) -> Vec<Request> {
+    let mut requests = Vec::new();
+    for slot in 0..plan.slots {
+        let stamp = Stamp { trace, batch, slot };
+        requests.push(Request { stamp, items: Vec::new() });
+    }
+    for number in start..end {
+        let event = t.events[number];
+        for layout in 0..2 {
+            let line = t.line(event.field, layout);
+            let destination = plan.destination(layout, line);
+            requests[destination].items.push(Item { event, number, layout, line });
+        }
+    }
+    requests
+}
