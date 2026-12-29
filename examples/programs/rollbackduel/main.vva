@@ -1,3 +1,5 @@
+mod worker;
+mod message;
 mod line;
 mod tickets;
 use tickets::Ticket;
@@ -26,9 +28,9 @@ fn apply(game: &mut Game, cmd: Command, out: &mut Stdout) -> Result<(), Fault> {
         Command::Table => arena::table(out),
         Command::Exact => *game = new_game(),
         Command::Delayed(reference, width) => game.delayed = Some(owner::start(reference, width)),
-        Command::Deliver(side, tick) => {
+        Command::Deliver(items) => {
             if let Some(delayed) = &mut game.delayed {
-                return delayed.deliver(side, tick, out);
+                return delayed.deliver(&items, out);
             }
             return Err(fault(1, "mode"));
         }
@@ -107,7 +109,7 @@ fn command(game: &mut Game, q: Vec<Ticket>, n: usize, line: &str, out: &mut Stdo
         assert!(apply(game, cmd, out).is_ok());
         return Vec::new();
     }
-    let update = matches!(&cmd, Command::Play(_) | Command::Deliver(_, _));
+    let update = matches!(&cmd, Command::Play(_) | Command::Deliver(_));
     if let Err(e) = apply(game, cmd, out) {
         out.write(format!("error {n} {} {}\n", e.field, e.reason).as_bytes());
         return q;

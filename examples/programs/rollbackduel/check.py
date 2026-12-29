@@ -166,28 +166,42 @@ def delayed(data, offset):
             if notices:
                 yield from notices.close()
             notices = Notices()
+            version = 0
             width = limit
             plays, known, through = [], set(), 0
             continue
+        before = [project(plays, known, side) for side in range(2)]
         if op == "play":
             if len(plays) - through >= width:
                 yield f"error {line_no} 1 window\n"
                 continue
             plays.append(args)
         else:
-            who, t = args
-            if who not in ("A", "B"):
-                yield f"error {line_no} 2 player\n"
+            if len(args) % 2 or not args:
+                yield f"error {line_no} {len(args)+2} missing\n"
                 continue
-            t = int(t)
-            if not 1 <= t <= len(plays):
-                yield f"error {line_no} 3 tick\n"
+            facts = set()
+            error = None
+            for i in range(0, len(args), 2):
+                who, t = args[i:i+2]
+                if who not in ("A", "B"):
+                    error = f"{i+2} player"
+                    break
+                if not t.isdecimal() or not 1 <= int(t) <= len(plays):
+                    error = f"{i+3} tick"
+                    break
+                facts.add(("AB".index(who), int(t)))
+            if error:
+                yield f"error {line_no} {error}\n"
                 continue
-            source = "AB".index(who)
-            old = project(plays, known, 1-source)
-            known.add((source, t))
-            if old[t][0][source] != plays[t-1][source]:
-                yield f"replay {'BA'[source]} {t} {len(plays)}\n"
+            known.update(facts)
+        version += 1
+        yield f"reply {version} accepted\n"
+        for side in range(2):
+            now = project(plays, known, side)
+            changed = [t for t in before[side] if before[side][t][0] != now[t][0]]
+            if changed:
+                yield f"replay {'AB'[side]} {min(changed)} {len(plays)}\n"
         yield f"view {len(plays)}\n"
         for side in range(2):
             yield from view(side, project(plays, known, side), through)
@@ -227,8 +241,8 @@ def mutation(cmd, work):
         original = original.replace(anchor, value)
     change("    base_tick: usize,", "    arrival: Action,\n    base_tick: usize,")
     change("        base_tick: 0,", "        arrival: Action::Idle,\n        base_tick: 0,")
-    change("self.history[i].remote = Some(action);",
-           "self.arrival = action; self.history[i].remote = Some(action);")
+    change("self.history[i].remote = Some(fact.action);",
+           "self.arrival = fact.action; self.history[i].remote = Some(fact.action);")
     change("let base = self.base_tick;",
            "if first == self.frames.len() { last = self.arrival; } let base = self.base_tick;")
     file.write_text(original)
@@ -271,18 +285,26 @@ def check(args, work):
         if args.through >= 6:
             text += fixture("window") + fixture("prediction")
         if args.through >= 7:
-            text += fixture("reissue") + "".join(exhaustive())
+            text += fixture("reissue")
+            schedules = list(exhaustive())
+            assert len(schedules) == 384
+            if args.half:
+                schedules = schedules[(args.half-1)*192:args.half*192]
+            text += "".join(schedules)
+        if args.through >= 8:
+            text += fixture("batch")
         rows += "".join(delayed(text, data.count("\n")))
         data += text
     compare("duel", run(cmd, data), rows)
-    print(f"{args.engine} through {args.through} complete, 525/525 arena rows with Rust, {len(rows.splitlines())} trace lines")
+    print(f"{args.engine} through {args.through} orders {args.half or 'all'} complete, 525/525 arena rows with Rust, {len(rows.splitlines())} trace lines")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 8), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 9), required=True)
     parser.add_argument("--mutation", action="store_true")
+    parser.add_argument("--half", type=int, choices=(1, 2))
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as temp:

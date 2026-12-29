@@ -1,18 +1,19 @@
-//! Assign the next tick only after checking the command.
+//! All validation, publication and I/O stay at the owner.
 use crate::arena::{Pair, Player};
-use crate::client::{Client, new_client};
 use crate::script::{Fault, MAX_TICKS, fault};
+use crate::message::{self, Delivery, Joined};
 use crate::trace;
 use crate::feed;
 use crate::tickets::{self, Ticket};
+use crate::worker;
 
 pub struct Match {
     plays: Vec<Pair>,
     feed: feed::Feed,
     width: usize,
     pub totals: tickets::Counts,
-    a: Client,
-    b: Client,
+    workers: worker::Workers,
+    accepted: Option<Joined>,
 }
 
 pub fn start(reference: bool, width: usize) -> Match {
@@ -21,8 +22,8 @@ pub fn start(reference: bool, width: usize) -> Match {
         totals: tickets::zero(),
         plays: Vec::new(),
         feed: feed::empty(),
-        a: new_client(Player::A, reference, width),
-        b: new_client(Player::B, reference, width),
+        workers: worker::open(reference, width),
+        accepted: None,
     }
 }
 
@@ -35,38 +36,49 @@ impl Match {
             return Err(fault(1, "window"));
         }
         self.plays.push(pair);
-        self.a.append(pair.a);
-        self.b.append(pair.b);
+        let pair = self.workers.dispatch(self.feed.through, Some(pair), &[], &self.plays);
+        self.receive(pair, out);
         Ok(())
     }
 
-    pub fn deliver(&mut self, player: Player, tick: usize, out: &mut Stdout) -> Result<(), Fault> {
-        if tick == 0 || tick > self.plays.len() {
-            return Err(fault(3, "tick"));
-        }
-        let action = self.plays[tick - 1].get(player);
-        let first = match player {
-            Player::A => self.b.receive(tick, action),
-            Player::B => self.a.receive(tick, action),
-        };
-        trace::interval(player.other(), first, self.plays.len(), out);
+    pub fn deliver(&mut self, items: &[Delivery], out: &mut Stdout) -> Result<(), Fault> {
+        message::validate(items, self.plays.len())?;
+        let pair = self.workers.dispatch(self.feed.through, None, items, &self.plays);
+        self.receive(pair, out);
         Ok(())
+    }
+
+    fn receive(&mut self, pair: Joined, out: &mut Stdout) {
+        let mut line = crate::line::begin("reply");
+        line.number(pair.a.id);
+        if !pair.current(self.workers.newest) {
+            line.word("stale");
+            line.end(out);
+            return;
+        }
+        line.word("accepted");
+        line.end(out);
+        assert!(self.accepted.is_none());
+        self.accepted = Some(pair);
     }
 
     pub fn settle(&mut self, q: Vec<Ticket>, out: &mut Stdout) -> Vec<Ticket> {
+        let pair = self.accepted.take().unwrap();
+        let tick = self.plays.len();
+        trace::interval(Player::A, pair.a.first, tick, out);
+        trace::interval(Player::B, pair.b.first, tick, out);
         let mut line = crate::line::begin("view");
-        line.number(self.plays.len());
+        line.number(tick);
         line.end(out);
-        let through = self.feed.through;
-        let left = self.a.active(through);
-        let right = self.b.active(through);
-        assert!(left.len() <= self.width);
+        let left = &pair.a.frames;
+        let right = &pair.b.frames;
+        assert!(left.len() == tick - self.feed.through && left.len() <= self.width);
+        assert!(left.len() == right.len());
         trace::window(Player::A, left, out);
         trace::window(Player::B, right, out);
         let next = tickets::reconcile(q, left, &mut self.totals, out);
         self.feed.confirm(&self.plays, left, right, out);
-        self.a.retire(self.feed.through);
-        self.b.retire(self.feed.through);
+        self.workers.retire(self.feed.through);
         tickets::confirm(next, &self.feed, &mut self.totals, out)
     }
 }

@@ -1,4 +1,5 @@
 //! One-based field numbers include the command itself.
+use crate::message::Delivery;
 use crate::arena::{Action, Pair, Player};
 
 pub const MAX_TICKS: usize = 256;
@@ -18,7 +19,7 @@ pub enum Command {
     Table,
     Exact,
     Delayed(bool, usize),
-    Deliver(Player, usize),
+    Deliver(Vec<Delivery>),
     Play(Pair),
 }
 
@@ -64,17 +65,9 @@ pub fn parse(line: &str) -> Result<Command, Fault> {
             }
             Ok(Command::Delayed(words[0] == "history", width))
         }
-        "deliver" => {
-            count(&words, 3)?;
-            let side = match words[1] {
-                "A" => Player::A,
-                "B" => Player::B,
-                _ => return Err(fault(2, "player")),
-            };
-            let Ok(tick) = words[2].parse::<usize>() else {
-                return Err(fault(3, "tick"));
-            };
-            Ok(Command::Deliver(side, tick))
+        "deliver" | "batch" => {
+            if words[0] == "deliver" { count(&words, 3)?; }
+            Ok(Command::Deliver(deliveries(&words, 1)?))
         }
         "play" => {
             count(&words, 3)?;
@@ -84,4 +77,25 @@ pub fn parse(line: &str) -> Result<Command, Fault> {
         }
         _ => Err(fault(1, "command")),
     }
+}
+
+fn deliveries(words: &[&str], start: usize) -> Result<Vec<Delivery>, Fault> {
+    if words.len() <= start || (words.len() - start) % 2 != 0 {
+        return Err(fault(words.len() + 1, "missing"));
+    }
+    let mut items = Vec::new();
+    let mut i = start;
+    while i < words.len() {
+        let source = match words[i] {
+            "A" => Player::A,
+            "B" => Player::B,
+            _ => return Err(fault(i + 1, "player")),
+        };
+        let Ok(tick) = words[i + 1].parse::<usize>() else {
+            return Err(fault(i + 2, "tick"));
+        };
+        items.push(Delivery { source, tick, field: i + 2 });
+        i += 2;
+    }
+    Ok(items)
 }

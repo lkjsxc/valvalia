@@ -1,5 +1,6 @@
 //! Private observations and checkpoints, indexed by increasing tick.
 use crate::arena::{Action, Pair, Player};
+use crate::message::Fact;
 use crate::score::{ResultRow, State, initial, step};
 
 #[derive(Clone, Copy)]
@@ -76,23 +77,29 @@ impl Client {
         self.simulate(i);
     }
 
-    // Return the first changed tick. Zero denotes no correction.
-    pub fn receive(&mut self, tick: usize, action: Action) -> usize {
-        if tick <= self.base_tick {
-            return 0;
+    // Compare every delivered fact with the old forecast. A later match
+    // still becomes a prediction anchor when replay crosses that tick.
+    pub fn correct(&mut self, facts: &[Fact]) -> usize {
+        let mut first = 0;
+        for fact in facts {
+            if fact.tick <= self.base_tick {
+                continue;
+            }
+            let i = fact.tick - self.base_tick - 1;
+            if self.history[i].remote.is_some() {
+                continue;
+            }
+            self.history[i].remote = Some(fact.action);
+            self.frames[i].known = true;
+            let predicted = self.frames[i].moves.get(self.side.other());
+            if predicted != fact.action && (first == 0 || fact.tick < first) {
+                first = fact.tick;
+            }
         }
-        let i = tick - self.base_tick - 1;
-        if self.history[i].remote.is_some() {
-            return 0;
+        if first != 0 {
+            self.simulate(first - self.base_tick - 1);
         }
-        self.history[i].remote = Some(action);
-        self.frames[i].known = true;
-        let predicted = self.frames[i].moves.get(self.side.other());
-        if predicted == action {
-            return 0;
-        }
-        self.simulate(i);
-        tick
+        first
     }
 
     // A frame contains the action used, including a repeated guess. Thus

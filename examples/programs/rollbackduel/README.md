@@ -4,8 +4,8 @@ From the repository root, set `VALVALIA_COMPILER` to the absolute path of a
 valvalia binary with its accompanying `library` directory. Put rustc on PATH.
 
 ```sh
-python3 -B examples/programs/rollbackduel/check.py interpreter --through 7
-python3 -B examples/programs/rollbackduel/check.py native --through 7
+python3 -B examples/programs/rollbackduel/check.py interpreter --through 8
+python3 -B examples/programs/rollbackduel/check.py native --through 8
 ```
 
 The arena table prints the resulting A and B cells for every initial
@@ -52,3 +52,12 @@ while a point survives. A returning point gets a fresh number. `tickets`
 lists issued, pending, cancelled and published counts. Changing matches
 or ending input cancels all outstanding tickets.
 Fields use ASCII spaces. The exhaustive check covers all 16 two-tick hit/guard scripts in all 24 delivery orders at width two.
+
+`batch B 1 A 2 B 2` delivers any nonempty list of player and tick pairs.
+Validation covers the whole line before either worker runs. Each client
+replays at most once from its earliest changed tick. `reply ID accepted`
+identifies the pair of owned snapshots used for that update. Both snapshots
+include every unconfirmed row, even when only one worker learned a move.
+
+Use `--half 1` and `--half 2` separately for the first and last 192 exhaustive
+schedules on hosts with short time limits. Both include all the other fixtures.
