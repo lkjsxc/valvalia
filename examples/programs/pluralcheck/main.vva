@@ -1,0 +1,73 @@
+mod catalog;
+
+use catalog::{Fault, Request, command_error};
+
+fn execute(req: &Request, out: &mut String) -> Result<(), Fault> {
+    if req.mode.as_str() != "keys" || !req.args.is_empty() {
+        return Err(command_error("arguments"));
+    }
+    for book in &req.locales {
+        for pair in catalog::align(&req.source, book) {
+            catalog::absent(&req.source, book, &pair, out);
+        }
+    }
+    Ok(())
+}
+
+fn reply(data: &[u8]) -> Result<String, Fault> {
+    let req = catalog::read(data)?;
+    let mut text = String::new();
+    execute(&req, &mut text)?;
+    if text.len() > 262144 { return Err(command_error("output")); }
+    Ok(text)
+}
+
+fn batch(data: &[u8], out: &mut Stdout) {
+    let mut start = 0usize;
+    let mut line = 0usize;
+    let mut index = 0usize;
+    let mut total = 0usize;
+    for (pos, &byte) in data.iter().enumerate() {
+        if byte != 10 { continue; }
+        if pos == line + 1 && data[line] == b'.' {
+            index += 1;
+            if index > 2048 {
+                out.write(b"error batch 1 1 frames\n");
+                return;
+            }
+            let end = if line == start { line } else { line - 1 };
+            let text = match reply(&data[start..end]) {
+                Ok(answer) => answer,
+                Err(e) => format!("error {} {} {} {}\n", e.catalog, e.line, e.byte, e.reason),
+            };
+            total += text.len() + 2;
+            if total > 8388608 {
+                out.write(b"error batch 1 1 output\n");
+                return;
+            }
+            out.write(text.as_bytes());
+            out.write(b".\n");
+            start = pos + 1;
+        }
+        line = pos + 1;
+    }
+    if start != data.len() { out.write(b"error batch 1 1 terminator\n"); }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let mut data = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        let Ok(n) = input.read(&mut chunk) else {
+            out.write(b"error batch 1 1 read\n");
+            return;
+        };
+        if n == 0 { break; }
+        if data.len() + n > 1048576 {
+            out.write(b"error batch 1 1 size\n");
+            return;
+        }
+        data.extend_from_slice(&chunk[..n]);
+    }
+    batch(&data, &mut out);
+}

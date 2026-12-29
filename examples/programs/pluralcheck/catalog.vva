@@ -1,0 +1,182 @@
+// A diagnostic always names a physical byte, even in a malformed template.
+pub struct Fault {
+    pub catalog: String,
+    pub line: usize,
+    pub byte: usize,
+    pub reason: String,
+}
+
+pub fn fault(id: &str, line: usize, byte: usize, reason: &str) -> Fault {
+    Fault {
+        catalog: id.to_string(),
+        line,
+        byte,
+        reason: reason.to_string(),
+    }
+}
+
+pub fn command_error(reason: &str) -> Fault {
+    fault("request", 1, 1, reason)
+}
+
+pub struct Message {
+    pub key: String,
+    pub text: String,
+    pub line: usize,
+}
+
+pub struct Book {
+    pub id: String,
+    pub rows: Vec<Message>,
+}
+
+pub struct Request {
+    pub mode: String,
+    pub max: usize,
+    pub args: Vec<String>,
+    pub source: Book,
+    pub locales: Vec<Book>,
+}
+
+pub fn number(text: &str) -> Option<usize> {
+    if text.is_empty() { return None; }
+    let mut value = 0usize;
+    for &b in text.as_bytes() {
+        if !b.is_ascii_digit() { return None; }
+        value = value * 10 + (b - b'0') as usize;
+        if value > 1000000000 { return None; }
+    }
+    Some(value)
+}
+
+pub fn bad_letter(name: &str) -> Option<usize> {
+    if name.is_empty() { return Some(0); }
+    for (i, &b) in name.as_bytes().iter().enumerate() {
+        if i == 32 || !b.is_ascii_alphabetic() {
+            return Some(i);
+        }
+    }
+    None
+}
+
+fn add(book: &mut Book, line: &str) -> Result<(), Fault> {
+    let id = book.id.as_str();
+    let n = book.rows.len() + 1;
+    if n > 64 { return Err(fault(id, n, 1, "keys")); }
+    let Some((key, text)) = line.split_once('\t') else {
+        return Err(fault(id, n, line.len() + 1, "tab"));
+    };
+    if let Some(pos) = bad_letter(key) {
+        return Err(fault(id, n, pos + 1, "key"));
+    }
+    if text.len() > 512 {
+        return Err(fault(id, n, key.len() + 514, "length"));
+    }
+    for (i, &b) in text.as_bytes().iter().enumerate() {
+        if b < 32 || b > 126 {
+            return Err(fault(id, n, key.len() + i + 2, "printable"));
+        }
+    }
+    for row in &book.rows {
+        if row.key.as_str() == key {
+            return Err(fault(id, n, 1, "duplicate"));
+        }
+    }
+    book.rows.push(Message { key: key.to_string(), text: text.to_string(), line: n });
+    Ok(())
+}
+
+fn empty(id: &str) -> Book {
+    Book { id: id.to_string(), rows: Vec::new() }
+}
+
+pub fn read(data: &[u8]) -> Result<Request, Fault> {
+    if data.len() > 32768 { return Err(command_error("size")); }
+    let mut rows = data.split(|b| *b == 10);
+    let header = rows.next().ok_or(command_error("header"))?;
+    let Ok(first) = std::str::from_utf8(header) else { return Err(command_error("header")); };
+    let mut fields = first.split(' ');
+    let mode = fields.next().unwrap_or("").to_string();
+    let Some(max) = number(fields.next().unwrap_or("")) else {
+        return Err(fault("request", 1, mode.len() + 2, "maximum"));
+    };
+    let mut args: Vec<String> = Vec::new();
+    for field in fields {
+        if args.len() == 6 { return Err(command_error("arguments")); }
+        args.push(field.to_string());
+    }
+    if rows.next() != Some(b"@".as_slice()) {
+        return Err(fault("request", 2, 1, "source"));
+    }
+    let mut source = empty("source");
+    let mut locales: Vec<Book> = Vec::new();
+    let mut physical = 2usize;
+    for raw in rows {
+        physical += 1;
+        let count = locales.len();
+        let current = if count == 0 { &mut source } else { &mut locales[count - 1] };
+        let Ok(line) = std::str::from_utf8(raw) else {
+            let i = raw.iter().position(|b| *b >= 128).unwrap_or(0);
+            return Err(fault(&current.id, current.rows.len() + 1, i + 1, "printable"));
+        };
+        if let Some(id) = line.strip_prefix('@') {
+            if let Some(pos) = bad_letter(id) {
+                return Err(fault("request", physical, pos + 2, "locale"));
+            }
+            if count == 8 { return Err(fault("request", physical, 1, "locales")); }
+            for book in &locales {
+                if book.id.as_str() == id {
+                    return Err(fault("request", physical, 2, "duplicate"));
+                }
+            }
+            locales.push(empty(id));
+        } else {
+            add(current, line)?;
+        }
+    }
+    if locales.is_empty() { return Err(command_error("translation")); }
+    source.rows.sort_by(|a, b| a.key.cmp(&b.key));
+    locales.sort_by(|a, b| a.id.cmp(&b.id));
+    for book in &mut locales {
+        book.rows.sort_by(|a, b| a.key.cmp(&b.key));
+    }
+    Ok(Request { mode, max, args, source, locales })
+}
+
+// Merge sorted catalogs. A missing side is represented by its end index.
+pub struct Pair {
+    pub left: usize,
+    pub right: usize,
+}
+
+pub fn align(a: &Book, b: &Book) -> Vec<Pair> {
+    let mut pairs = Vec::new();
+    let mut i = 0usize;
+    let mut j = 0usize;
+    while i < a.rows.len() || j < b.rows.len() {
+        if j == b.rows.len() || (i < a.rows.len() && a.rows[i].key < b.rows[j].key) {
+            pairs.push(Pair { left: i, right: b.rows.len() });
+            i += 1;
+        } else if i == a.rows.len() || b.rows[j].key < a.rows[i].key {
+            pairs.push(Pair { left: a.rows.len(), right: j });
+            j += 1;
+        } else {
+            pairs.push(Pair { left: i, right: j });
+            i += 1;
+            j += 1;
+        }
+    }
+    pairs
+}
+
+pub fn absent(a: &Book, b: &Book, pair: &Pair, out: &mut String) -> bool {
+    if pair.left == a.rows.len() {
+        out.push_str(&format!("{} {} extra\n", b.id, b.rows[pair.right].key));
+        true
+    } else if pair.right == b.rows.len() {
+        out.push_str(&format!("{} {} missing\n", b.id, a.rows[pair.left].key));
+        true
+    } else {
+        false
+    }
+}

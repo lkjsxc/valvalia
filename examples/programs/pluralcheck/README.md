@@ -1,0 +1,23 @@
+# Plural Check
+
+Run from the repository root with `VALVALIA_COMPILER` set to the compiler beside its library.
+
+```sh
+p=examples/programs/pluralcheck
+"$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$p/fixtures/keys.txt"
+python3 -B "$p/check.py" interpreter --through 1
+python3 -B "$p/check.py" native --through 1
+```
+
+Send LF lines. A request starts with `keys M`, where M is the inclusive maximum count
+(0 to 1000000000). A lone `@` starts the source catalog. Each `@ID` starts a
+translation. Each message is a key, one tab and printable ASCII text.
+End each request and reply with a dot alone on a line. Keys and locale IDs are
+case-sensitive ASCII letters, 1 to 32 bytes. The output lists missing and extra
+keys by locale then key in byte order. Error lines name the catalog, one-based
+message line and byte, and cause. Request lines count from the header.
+
+Allow 1 to 8 translations, 64 keys per catalog, 512 template bytes per key and
+32768 bytes per request excluding its final LF and terminator. A batch has at
+most 2048 requests and 1 MiB of input. Reply limits are 256 KiB per request
+and 8 MiB per batch. A batch framing or capacity error ends processing.
