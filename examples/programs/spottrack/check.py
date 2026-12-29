@@ -13,6 +13,8 @@ GRANTS = ["--grant", "input", "--grant", "out"]
 
 
 def cases(stage):
+    if stage >= 4:
+        yield from oracle.assignments()
     if stage >= 3:
         yield from oracle.edges()
     if stage >= 2:
@@ -39,6 +41,27 @@ def compare(label, actual, expected, records):
         raise SystemExit(f"{label} trailing output or bad terminator")
 
 
+def mutation(cmd):
+    scratch = WORK / "greedy"
+    scratch.mkdir(exist_ok=True)
+    for src in HERE.glob("*.vva"):
+        (scratch / src.name).write_bytes(src.read_bytes())
+    table = scratch / "table.vva"
+    code = table.read_text()
+    anchor = "    best(&solve(rows, width))"
+    assert code.count(anchor) == 1
+    table.write_text(code.replace(anchor, (HERE / "greedy.txt").read_text()))
+    records = list(oracle.assignments())[:2]
+    data = "".join(line + "\n" for line, _ in records).encode()
+    command = [scratch / "main.vva" if arg == HERE / "main.vva" else arg for arg in cmd]
+    got = run(command, data).decode()
+    bad = "match 1 7 1/1\nmiss 2\nbirth 3 8\n"
+    assert records[0][1] == "match 1 8 4/1\nmatch 2 7 1/1\n"
+    assert got == bad + ".\n" + records[1][1] + ".\n", got
+    print("greedy mismatch", repr(bad), "expected", repr(records[0][1]),
+          "control agrees", repr(records[1][1]))
+
+
 def check(engine, stage):
     WORK.mkdir(parents=True, exist_ok=True)
     records = list(cases(stage))
@@ -51,12 +74,14 @@ def check(engine, stage):
     compare("rust", run([rust], data), expected, records)
     cmd = [COMPILER, "run", HERE / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
     compare(engine, run(cmd, data), expected, records)
+    if stage >= 4:
+        mutation(cmd)
     print(f"PASS {engine} through {stage}, {len(records)} reports match Python fixtures and Rust")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", type=int, choices=range(1, 4), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 5), required=True)
     args = parser.parse_args()
     check(args.engine, args.through)

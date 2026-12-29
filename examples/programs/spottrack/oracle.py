@@ -67,3 +67,51 @@ def edges():
     for r in (-1, 100001):
         yield f"edges {r}|0", "error 0 2 radius\n"
     yield "edges 1|0|1", "error 2 1 history\n"
+
+
+def pairings(options, chosen=(), taken=frozenset()):
+    if not options:
+        yield chosen
+        return
+    for tag, c in options[0].items():
+        if tag not in taken:
+            yield from pairings(options[1:], chosen + ((tag, c),), taken | {tag})
+    yield from pairings(options[1:], chosen + (None,), taken)
+
+
+def score(items):
+    hits = [p for p in items if p is not None]
+    return -len(hits), sum(p[1] for p in hits), tuple(
+        (0, p[0]) if p else (1, 0) for p in items)
+
+
+def winner(options):
+    return min(pairings(options), key=score)
+
+
+def assignment(rows, radius):
+    options = [distances((x, y), rows[1], radius) for _, x, y in sorted(rows[0])]
+    remaining = {k for k, _, _ in rows[1]}
+    out = []
+    for i, item in enumerate(winner(options), 1):
+        if item:
+            k, c = item
+            remaining.remove(k)
+            out.append(f"match {i} {k} {fmt(c)}\n")
+        else:
+            out.append(f"miss {i}\n")
+    for i, k in enumerate(sorted(remaining), len(options)+1):
+        out.append(f"birth {i} {k}\n")
+    return "".join(out)
+
+
+def assignments():
+    first = [(1, 1, 0), (2, 3, 0)]
+    for rows in [
+        [first, [(7, 2, 0), (8, -1, 0)]],
+        [first, [(7, 3, 0), (8, 0, 0)]],
+        [first, [(9, 2, 0), (-2, 2, 0)]],
+        [first, [(9223372036854775807, 2, 0)]],
+        [first, []], [[], first], [[], []],
+    ]:
+        yield encode("assign 2", rows), assignment(rows, 2)

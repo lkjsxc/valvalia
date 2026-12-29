@@ -39,3 +39,10 @@ horizon are each 1 or 2. In half units the largest absolute prediction is
 A cost is at most 2 × 120000² = 28800000000 quarter units, and four
 times the squared radius is at most 40000000000. Even 192 such costs
 sum to less than 6 × 10¹², within i64. Tags enter comparisons only.
+
+`assign 2|0 1 1 0 2 3 0|1 7 2 0 8 -1 0` inspects one transition.
+Maximize matches, then minimize total squared distance, then prefer
+the least tag list in ID order with misses last. The table keeps the
+best prefix for each used subset. Up to 12 active tracks fit in a
+36-bit order key with a three-bit digit per ID rank. Both an unused
+rank and a miss have distinct codes outside the six real tag ranks.

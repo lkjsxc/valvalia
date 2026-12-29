@@ -42,7 +42,7 @@ fn request(line: &str) -> Report {
     let mut rows = line.split('|');
     let header: Vec<_> = rows.next().unwrap().split_whitespace().collect();
     let mut radius = 0i64;
-    if header.len() == 2 && header[0] == "edges" {
+    if header.len() == 2 && matches!(header[0], "edges" | "assign") {
         radius = header[1].parse().map_err(|_| (0, 2, "integer"))?;
         if !(0..=100000).contains(&radius) { return Err((0, 2, "radius")); }
     } else if header != ["frames"] && header != ["predict"] {
@@ -55,6 +55,7 @@ fn request(line: &str) -> Report {
     let mut text = String::new();
     if header == ["predict"] { return trace(&frames); }
     if header[0] == "edges" { return edges(&frames, radius); }
+    if header[0] == "assign" { return assign(&frames, radius); }
     let mut id = 0;
     for (n, frame) in frames.iter().enumerate() {
         writeln!(text, "frame {n} {}", frame.len()).unwrap();
@@ -127,6 +128,73 @@ fn edges(frames: &[Frame], r: i64) -> Report {
     pairs.sort();
     for (c,k) in pairs {
         if c <= (2*r).pow(2) { writeln!(text, "allow 1 {k} {}", frac(c, 4)).unwrap(); }
+    }
+    Ok(text)
+}
+
+// Search by track, with a memo for equivalent suffixes. The first
+// optimum survives because traversal visits actual tags before misses.
+#[derive(Clone, Default)]
+struct Answer {
+    choices: Vec<Option<(i64, i64)>>,
+    hits: usize,
+    cost: i64,
+}
+
+fn search(predictions: &[Point], frame: &Frame, r: i64) -> Answer {
+    struct Search {
+        edges: Vec<Vec<(usize, i64, i64)>>,
+        cache: BTreeMap<(usize, usize), Answer>,
+    }
+    impl Search {
+        fn visit(&mut self, i: usize, used: usize) -> Answer {
+            if i == self.edges.len() { return Answer::default(); }
+            if let Some(answer) = self.cache.get(&(i, used)) { return answer.clone(); }
+            let mut best = None;
+            for item in self.edges[i].clone().into_iter().map(Some).chain([None]) {
+                let bit = item.map_or(0, |(j, _, _)| 1 << j);
+                if bit & used != 0 { continue; }
+                let mut suffix = self.visit(i + 1, used | bit);
+                suffix.choices.insert(0, item.map(|(_, tag, c)| (tag, c)));
+                if let Some((_, _, c)) = item {
+                    suffix.hits += 1;
+                    suffix.cost += c;
+                }
+                if best.as_ref().is_none_or(|a: &Answer|
+                    (suffix.hits, -suffix.cost) > (a.hits, -a.cost)) {
+                    best = Some(suffix);
+                }
+            }
+            let answer = best.unwrap();
+            self.cache.insert((i, used), answer.clone());
+            answer
+        }
+    }
+    let edges = predictions.iter().map(|&p| {
+        frame.iter().enumerate().filter_map(|(j,(&tag,&pt))| {
+            let c = cost(p, pt);
+            (c <= 4*r*r).then_some((j, tag, c))
+        }).collect()
+    }).collect();
+    Search { edges, cache: BTreeMap::new() }.visit(0, 0)
+}
+
+fn assign(frames: &[Frame], r: i64) -> Report {
+    if frames.len() != 2 { return Err((0, 1, "two")); }
+    let predictions: Vec<_> = frames[0].values().map(|&(x,y)| (2*x, 2*y)).collect();
+    let result = search(&predictions, &frames[1], r);
+    let mut text = String::new();
+    let mut left = frames[1].clone();
+    for (i, item) in result.choices.into_iter().enumerate() {
+        if let Some((k, c)) = item {
+            writeln!(text, "match {} {k} {}", i+1, frac(c,4)).unwrap();
+            left.remove(&k);
+        } else {
+            writeln!(text, "miss {}", i+1).unwrap();
+        }
+    }
+    for (i, k) in left.keys().enumerate() {
+        writeln!(text, "birth {} {k}", predictions.len()+i+1).unwrap();
     }
     Ok(text)
 }

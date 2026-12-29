@@ -1,3 +1,4 @@
+mod table;
 mod candidates;
 mod motion;
 mod input;
@@ -5,6 +6,7 @@ mod input;
 use crate::input::{Movie, Problem};
 
 fn dispatch(movie: &Movie) -> Result<String, Problem> {
+    if movie.mode == "assign" { return table::two_frames(movie); }
     if movie.mode == "edges" { return candidates::inspect(movie); }
     if movie.mode == "predict" { return motion::trace(movie); }
     let mut text = String::new();

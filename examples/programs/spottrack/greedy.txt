@@ -1,0 +1,13 @@
+    let mut plan = empty();
+    for row in rows {
+        let mut chosen = false;
+        for pair in &row.pairs {
+            if plan.used & (1usize << pair.index) == 0 {
+                plan = take(plan, row.rank, *pair);
+                chosen = true;
+                break;
+            }
+        }
+        if !chosen { plan = miss(plan, row.rank); }
+    }
+    plan
