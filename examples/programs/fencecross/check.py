@@ -47,6 +47,12 @@ def cases(through, full=False):
         if full:
             yield from oracle.mixed_cases()
 
+    if through >= 12:
+        start = "live 3 1 z one + -1 -1 1 1 "
+        yield start + "cut fix 1 501 2 finish", "error 14 range"
+        yield start + "fix 1 1 2 finish", "error 11 finish"
+        yield start + "cut fix 0 0 0 finish", "batch 0|rejected 0|finish|total one 0/1 0 - - 0"
+
 
 def limits():
     base = "parse 1 1 z a + 0 0 1 1"
@@ -55,6 +61,9 @@ def limits():
     names = [chr(97+i//26) + chr(97+i%26) for i in range(65)]
     yield "parse 1 1" + "".join(f" z {n} + 1 1 2 2" for n in names) + " finish", "error 452 zones"
     yield "parse 1 1" + "".join(f" b {i+1}" for i in range(17)), "error 36 bins"
+    live = base.replace("parse", "live")
+    yield live + " cut" * 129 + " finish", "error 139 batches"
+    yield live + " cut fix 1 1 1" * 17 + " finish", "error 92 corrections"
     yield "a" * 32769, "error 0 length"
 
 
@@ -89,15 +98,22 @@ def verify(label, args, rows):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=["interpreter", "native", "rust"])
-    p.add_argument("--through", required=True, type=int, choices=range(1, 12))
+    p.add_argument("--through", required=True, type=int, choices=range(1, 13))
     p.add_argument("--limits", action="store_true")
     p.add_argument("--full", action="store_true")
+    p.add_argument("--routes-only", action="store_true", help="run compiler probes separately")
     args = p.parse_args()
     TARGET.mkdir(parents=True, exist_ok=True)
     rows = list(cases(args.through, args.full))
     if args.limits:
         rows.extend(limits())
     verify(f"{args.engine} stage={args.through}", command(args.engine), rows)
+    if args.through >= 12 and not args.routes_only:
+        import mistakes
+        for name in mistakes.PAIRS:
+            if args.engine != "rust" or name != "join":
+                for bad in (False, True):
+                    mistakes.one(args.engine, name, bad)
 
 
 if __name__ == "__main__":
