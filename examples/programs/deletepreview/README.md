@@ -6,8 +6,8 @@ Run from the repository root with the compiler and adjacent library.
 V=$VALVALIA_COMPILER
 printf '%s\n' 'validate|project:A;task:B,project:cascade:A|A' |
   "$V" run examples/programs/deletepreview/main.vva --no-store --library-dir "${V%/*}/library" --engine native --grant input --grant out
-python3 -B examples/programs/deletepreview/check.py interpreter --through 3
-python3 -B examples/programs/deletepreview/check.py native --through 3
+python3 -B examples/programs/deletepreview/check.py interpreter --through 4
+python3 -B examples/programs/deletepreview/check.py native --through 4
 ```
 
 Each stdin line has `validate|export|roots`. Separate rows by semicolons.
@@ -31,3 +31,7 @@ a scan of the export, including targets with no children.
 
 `cascade` lists all IDs reached through incoming cascade references,
 including the requested roots. Empty roots reach nothing.
+
+`reasons` lists deletions by shortest distance then ID. A row records its
+ID, depth, parent ID and field. Roots use dashes. Ties choose the smallest
+(parent ID, field) in byte order. `why:ID` follows those entries to a root.

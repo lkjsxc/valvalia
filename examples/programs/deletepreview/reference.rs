@@ -91,6 +91,11 @@ fn solve(line: &str) -> Result<String, String> {
     let roots = request(&rows, ids)?;
     match mode {
         "validate" => Ok(format!("valid {} {}", rows.len(), roots.len())),
+        "reasons" => Ok(reasons(&causes(&rows, &roots), None)),
+        m if m.starts_with("why:") => {
+            if !rows.contains_key(&m[4..]) { return Err("error 0 0 unknown-row".into()); }
+            Ok(reasons(&causes(&rows, &roots), Some(&m[4..])))
+        }
         "cascade" => {
             let gone = distances(&rows, &roots);
             Ok(gone.keys().fold("delete".to_owned(), |s, id| s + " " + id))
@@ -125,4 +130,36 @@ fn main() {
         if result.len() > 1048576 { return println!("error 0 0 output"); }
     }
     print!("{result}");
+}
+type Causes<'a> = BTreeMap<&'a str, (usize, &'a str, &'a str)>;
+
+fn causes<'a>(rows: &Rows<'a>, roots: &Roots<'a>) -> Causes<'a> {
+    let found = distances(rows, roots);
+    found.iter().map(|(&id, &d)| {
+        let (parent, key) = if d == 0 { ("-", "-") } else {
+            rows[id].fields.iter().filter_map(|(&field, &(rule, p))| {
+                (rule == "cascade" && found.get(p) == Some(&(d-1))).then_some((p, field))
+            }).min().unwrap()
+        };
+        (id, (d, parent, key))
+    }).collect()
+}
+
+fn reasons(plan: &Causes, target: Option<&str>) -> String {
+    let line = |name: &str| {
+        let (d, p, k) = plan[name];
+        format!("\ndelete {name} {d} {p} {k}")
+    };
+    if let Some(mut id) = target {
+        if !plan.contains_key(id) { return format!("survives {id}"); }
+        let mut s = "path".to_string();
+        while id != "-" {
+            s += &line(id);
+            id = plan[id].1;
+        }
+        return s;
+    }
+    let mut ids: Vec<_> = plan.keys().copied().collect();
+    ids.sort_by_key(|id| (plan[id].0, *id));
+    ids.iter().fold("plan".to_string(), |s, id| s + &line(id))
 }

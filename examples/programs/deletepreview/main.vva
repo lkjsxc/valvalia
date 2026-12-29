@@ -1,3 +1,4 @@
+mod reasons;
 mod cascade;
 mod index;
 mod model;
@@ -16,6 +17,14 @@ fn execute(line: &str) -> Result<String, Problem> {
         "validate" => Ok(format!("valid {} {}\n", data.rows.len(), data.roots.len())),
         "index" => index::inspect(&data),
         "cascade" => Ok(cascade::members(&data)),
+        "reasons" => {
+            let plan = reasons::explain_all(&data, cascade::close(&data))?;
+            Ok(reasons::render(&data, &plan))
+        }
+        _ if mode.starts_with("why:") => {
+            let plan = reasons::explain_all(&data, cascade::close(&data))?;
+            reasons::path(&data, &plan, &mode[4..])
+        }
         _ => Err(problem(0, 0, "mode")),
     }
 }

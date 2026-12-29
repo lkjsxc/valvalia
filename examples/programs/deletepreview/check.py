@@ -1,4 +1,5 @@
 """Compare one valvalia engine and Rust with written answers and a Python oracle."""
+import oracle
 import argparse
 import os
 from pathlib import Path
@@ -63,6 +64,18 @@ def cases(stage):
     if stage >= 3:
         for case, rows, roots in inputs("cascade"):
             yield f"cascade|{case}", " ".join(["delete", *sorted(least(rows, roots))])
+
+    if stage >= 4:
+        for case, rows, roots in inputs("reasons"):
+            best = oracle.paths(rows, roots)
+            assert set(best) == least(rows, roots)
+            source, ids = case.split("|")
+            reverse = ";".join(reversed(source.split(";"))) + "|" + ",".join(reversed(ids.split(",")))
+            for version in (case, reverse):
+                yield f"reasons|{version}", "\n".join(oracle.reasons(best))
+                for name in rows:
+                    yield f"why:{name}|{version}", "\n".join(oracle.reasons(best, name))
+        yield "why:Q|x:A|A", "error 0 0 unknown-row"
 
 
 def boundary_cases():
