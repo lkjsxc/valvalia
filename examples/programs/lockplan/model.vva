@@ -43,6 +43,11 @@ impl Catalogue {
         self.names[id].as_str()
     }
 
+    // The same ASCII order governs lock output and per-project usage.
+    pub fn selected<'a>(&'a self, lock: &'a Lock) -> impl Iterator<Item = usize> + 'a {
+        self.order.iter().copied().filter(move |id| lock[*id] != 0)
+    }
+
     pub fn intern(&mut self, text: &str) -> Option<usize> {
         let mut pos = 0usize;
         for &id in &self.order {

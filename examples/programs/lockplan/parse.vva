@@ -6,6 +6,7 @@ pub struct Batch {
     pub book: Catalogue,
     pub projects: Vec<Project>,
     pub actions: Vec<crate::schedule::Action>,
+    pub order: crate::joined::Order,
     pub audit: bool,
     pub budget: usize,
     pub command: String,
@@ -39,7 +40,10 @@ fn ranges(book: &mut Catalogue, fields: &mut Fields) -> Result<Vec<Range>, Error
 
 fn release(book: &mut Catalogue, fields: &mut Fields) -> Result<(), Error> {
     let id = package(book, fields)?;
-    let key = Key { id, version: fields.number()? };
+    let key = Key {
+        id,
+        version: fields.number()?,
+    };
     if book.index(key).is_some() {
         return Err(fields.bad("duplicate-release"));
     }
@@ -51,7 +55,11 @@ fn release(book: &mut Catalogue, fields: &mut Fields) -> Result<(), Error> {
     Ok(())
 }
 
-fn project(book: &mut Catalogue, projects: &mut Vec<Project>, fields: &mut Fields) -> Result<(), Error> {
+fn project(
+    book: &mut Catalogue,
+    projects: &mut Vec<Project>,
+    fields: &mut Fields,
+) -> Result<(), Error> {
     let name = fields.name()?.to_string();
     if projects.len() == PROJECTS {
         return Err(fields.bad("projects-limit"));
@@ -62,7 +70,12 @@ fn project(book: &mut Catalogue, projects: &mut Vec<Project>, fields: &mut Field
         }
     }
     let roots = ranges(book, fields)?;
-    projects.push(Project { name, roots, old: [0; NAMES], why: String::new() });
+    projects.push(Project {
+        name,
+        roots,
+        old: [0; NAMES],
+        why: String::new(),
+    });
     Ok(())
 }
 
@@ -86,6 +99,7 @@ fn known_command(command: &str) -> bool {
 }
 
 pub fn parse(text: &str) -> Result<Batch, Error> {
+    let mut order = crate::joined::Order::serial();
     let mut audit = false;
     let mut budget = 4096usize;
     let mut actions = Vec::new();
@@ -106,8 +120,15 @@ pub fn parse(text: &str) -> Result<Batch, Error> {
             }
             command = op.to_string();
             fields.finish()?;
-        } else if op == "audit" && projects.is_empty() &&
-                  (command == "test" || command == "share" || command == "ask") {
+        } else if op == "order"
+            && projects.is_empty()
+            && (command == "test" || command == "share" || command == "ask" || command == "demand")
+        {
+            order = crate::joined::Order::parse(&mut fields)?;
+        } else if op == "audit"
+            && projects.is_empty()
+            && (command == "test" || command == "share" || command == "ask")
+        {
             fields.finish()?;
             audit = true;
         } else if op == "budget" && command != "list" && command != "check" && projects.is_empty() {
@@ -139,5 +160,13 @@ pub fn parse(text: &str) -> Result<Batch, Error> {
     if command != "list" && projects.is_empty() {
         return Err(error(1, 1, "no-project"));
     }
-    Ok(Batch { book, command, projects, budget, actions, audit })
+    Ok(Batch {
+        book,
+        command,
+        projects,
+        budget,
+        actions,
+        audit,
+        order,
+    })
 }

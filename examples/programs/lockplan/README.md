@@ -1,5 +1,49 @@
 # Lock Plan
 
+Lock Plan reads invented manifests, resolves one lock per project and
+explains why a package was selected. It never installs or runs packages.
+The owner reads standard input and writes plain text to standard output.
+
+## Run from the repository root
+
+Set `VALVALIA_COMPILER` to an absolute path to a valvalia binary with a
+matching `library` beside it. Grant only `input` and `out` for serial work.
+The native example selects a joined run with up to four threads.
+
+```sh
+V=${VALVALIA_COMPILER:?set VALVALIA_COMPILER}
+D=examples/programs/lockplan
+"$V" run "$D/main.vva" --no-store --library-dir "${V%/*}/library" \
+    --engine interpreter --grant input --grant out < "$D/fixtures/04.in"
+"$V" run "$D/main.vva" --no-store --library-dir "${V%/*}/library" \
+    --engine native --grant input --grant out --grant threads=4 < "$D/fixtures/13.in"
+```
+
+The Rust comparison compiles the same data structures and algorithms.
+It substitutes Rust standard I/O and scoped threads over disjoint slots.
+The Python oracle independently enumerates complete assignments, checks
+reachability and incoming ranges, and scores the surviving locks. It uses
+breadth-first paths for explanations and simple walks for cycle names.
+
+```sh
+mkdir -p target
+rustc --edition=2021 -O "$D/witness.rs" -o target/lockplan-rust
+target/lockplan-rust < "$D/fixtures/13.in" | diff -u "$D/fixtures/13.out" -
+python3 -B "$D/check.py" interpreter --through 13
+python3 -B "$D/check.py" native --through 13
+python3 -B "$D/mutant.py" interpreter
+python3 -B "$D/mutant.py" native
+python3 -B "$D/speed.py"
+```
+
+Use a stage number from 1 through 13 for a cumulative check. Stage 12
+adds compiler diagnostics. Stage 13 checks fresh IR, grants 1, 2 and 4
+threads on each engine, and samples native processes using Linux procfs.
+Run Python with assertions enabled. The scripts use temporary directories
+under `target/` and require Python 3 and rustc on PATH.
+
+## Input
+
 Read batches from standard input. A line containing just a dot ends a batch.
 
 Start each batch with one command, then give the releases and projects in
@@ -19,15 +63,24 @@ old app 1 codec 1 io 1
 .
 ```
 
-A release has a name and version. A project has just a name. Finish either
-line with zero or more triples of package, minimum, maximum. Both bounds
-are inclusive. Each old line adds name and version pairs to the preceding
-project. A name can occur only once in a project's lock.
+A release starts with a name and version. A project starts with its name.
+Finish either line with zero or more triples of package, minimum, maximum.
+Both bounds are inclusive. Each old line adds name and version pairs to
+the preceding project. A name can occur only once in a project's lock.
+The example keeps both indirect dependencies at version 1.
+
+```text
+project tools
+lock app 2 codec 1 io 1
+changes 1 added 0
+delta app 1 2
+.
+```
 
 * `list` takes only releases. It sorts them by ASCII name and numeric version.
 * `check` checks the supplied lock against all reachable requirements.
 * `solve` returns the first solution, deciding names in ASCII order and
-  trying the newest matching release first.
+  trying the newest matching release first. It ignores the old lock.
 * `update` searches all solutions. It first minimizes old entries lost or
   changed, then new entries. The greatest version vector in ASCII name
   order wins ties. Absence is zero, including in the printed deltas.
@@ -36,8 +89,8 @@ Use `budget N` before the first project to change the 4096 trial budget
 per search. A search stopped early prints `limit search` even if some
 candidate worked. An exhausted search without a solution prints `impossible`.
 
-Add `why NAME` to a project for a shortest explanation. Each step shows
-all incoming ranges from that parent, in numeric order, followed by the
+In a search, add `why NAME` to a project for a shortest explanation.
+Each step shows all ranges from that parent in numeric order, then the
 selected name and version. The first step uses the project as its parent.
 Equally short paths are compared by their complete sequence of names.
 `loops` lists distinct names hit a second time on a simple path from any
@@ -54,6 +107,8 @@ Versions and explicit budgets are decimal 1 through 9999. Each batch can
 contain 12 package names including old or missing packages, 24 releases,
 32 distinct projects, and 96 requirement triples including all roots.
 Diagnostics on fields give a one-based line and byte column in the batch.
+
+## Project reports
 
 `report` updates every project and emits one `uses` row per selected
 name. An impossible or incomplete search contributes nothing. The
@@ -99,6 +154,37 @@ acceptance or cancellation. Every delivery, including copies and delayed
 replies, must end in an acceptance or an ignore. The owner checks these
 identities even without the audit line. Before printing a winner the
 owner walks from the roots again using the original release manifests.
+
+## Joined passes
+
+Before the first project in `ask`, `share`, `test` or `demand`, use
+`order parallel reverse forward` to run joined passes in reverse slot
+order and send replies in forward order. The default is
+`order serial forward forward`. Each direction can be `forward` or
+`reverse`. The first controls slot order during the pass. The second
+controls the order in which the owner routes newly served replies.
+
+One call to `std::slice::par_for_each` advances all slots. Each holds its
+own pending replies and search stack. The version index and loaded
+manifest table are shared read-only. Only after the join does the owner
+move each slot's decisions and outgoing message into a packet, restore
+project order, group requests and load manifests for the next pass.
+A project can continue on another thread. No worker performs I/O.
+
+[The joined test](threads.py) checks for paired calls in the emitted IR
+and compares eight schedules against [the written trace](fixtures/13.out)
+with the two delivery-order adjustments for reversed replies. One empty
+project finishes before the first read. Three waiters share that read,
+one cancels, and the survivors choose different library versions. A
+duplicate arrives after completion. A second batch exercises a cache hit.
+The native sampler runs 120 copies of both batches per grant and checks
+the complete output. The Linux thread census can include exiting tasks.
+It cannot measure how many workers execute application code at once.
+
+A future `phase` or `Pool` could dispatch slots, collect packets after
+the join and handle orderly worker shutdown. The program would still
+need to verify tickets, group exact releases, undo failed choices,
+decide cancellation, reconcile replies and recheck each lock.
 
 ## Comparing loads
 

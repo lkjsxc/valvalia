@@ -23,7 +23,13 @@ fn run(data: &[u8]) -> String {
 
 impl Stream {
     pub fn new() -> Self {
-        Stream { data: Vec::new(), line_start: 0, overflow: false, first: 0, width: 0 }
+        Stream {
+            data: Vec::new(),
+            line_start: 0,
+            overflow: false,
+            first: 0,
+            width: 0,
+        }
     }
 
     fn flush(&mut self) -> String {

@@ -5,7 +5,7 @@ from collections import Counter
 def audit(text):
     for batch in text.split(".\n"):
         if batch.startswith(("ask ", "done ")):
-            trace(batch.split("project ", 1)[0].splitlines())
+            trace(batch.split("\nproject ", 1)[0].splitlines())
 
 
 def trace(lines):

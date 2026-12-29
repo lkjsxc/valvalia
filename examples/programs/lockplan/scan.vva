@@ -6,7 +6,11 @@ pub struct Error {
 }
 
 pub fn error(line: usize, column: usize, reason: &str) -> Error {
-    Error { line, column, reason: reason.to_string() }
+    Error {
+        line,
+        column,
+        reason: reason.to_string(),
+    }
 }
 
 pub struct Fields<'a> {
@@ -22,7 +26,12 @@ fn space(byte: u8) -> bool {
 
 impl<'a> Fields<'a> {
     pub fn new(line: usize, text: &'a str) -> Self {
-        Fields { text, line, start: 0, end: 0 }
+        Fields {
+            text,
+            line,
+            start: 0,
+            end: 0,
+        }
     }
 
     pub fn bad(&self, reason: &str) -> Error {

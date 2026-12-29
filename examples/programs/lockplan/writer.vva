@@ -2,6 +2,7 @@ use crate::report::{Sink, Writer};
 
 impl<'p, 'c> Sink<'p, 'c> for Writer {
     fn put(&mut self, project: &'p str, package: &'c str) {
-        self.text.push_str(&format!("uses {} {}\n", project, package));
+        self.text
+            .push_str(&format!("uses {} {}\n", project, package));
     }
 }

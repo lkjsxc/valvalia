@@ -1,5 +1,5 @@
-use crate::rank::{better, cost, Cost};
 use crate::model::{Catalogue, Key, Lock, Range, NAMES};
+use crate::rank::{better, cost, Cost};
 
 // The worker sees the index in release order but has no way to look up
 // manifests through it. Each name occupies one contiguous run of keys.
@@ -22,7 +22,12 @@ pub fn index(book: &Catalogue) -> Index {
         keys.push(item.key);
         end[id] = keys.len();
     }
-    Index { order: book.order.clone(), keys, start, end }
+    Index {
+        order: book.order.clone(),
+        keys,
+        start,
+        end,
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -75,7 +80,10 @@ impl Search {
             stack: Vec::new(),
             extend: true,
             old,
-            optimum: Cost { changes: 0, additions: 0 },
+            optimum: Cost {
+                changes: 0,
+                additions: 0,
+            },
             exhaustive,
             budget,
             answer: Answer {
@@ -100,7 +108,11 @@ impl Search {
             let id = r.id;
             let before = self.pending[id];
             let low = before.low.max(r.low);
-            let high = if before.low == 0 { r.high } else { before.high.min(r.high) };
+            let high = if before.low == 0 {
+                r.high
+            } else {
+                before.high.min(r.high)
+            };
             if low > high || (self.chosen[id] != 0 && !r.allows(self.chosen[id])) {
                 self.extend = false;
                 return;
@@ -164,11 +176,23 @@ impl Search {
         if self.extend {
             match self.undecided(list) {
                 Some(id) => {
-                    self.stack.push(Frame { id, mark: self.log.len(), next: list.end[id] });
+                    self.stack.push(Frame {
+                        id,
+                        mark: self.log.len(),
+                        next: list.end[id],
+                    });
                 }
                 None => {
                     let score = cost(&self.old, &self.chosen, &list.order);
-                    if !self.answer.found || better(score, self.optimum, &self.chosen, &self.answer.lock, &list.order) {
+                    if !self.answer.found
+                        || better(
+                            score,
+                            self.optimum,
+                            &self.chosen,
+                            &self.answer.lock,
+                            &list.order,
+                        )
+                    {
                         self.answer.found = true;
                         self.answer.lock = self.chosen;
                         self.optimum = score;
@@ -183,7 +207,13 @@ impl Search {
     }
 }
 
-pub fn solve(book: &Catalogue, list: &Index, p: &crate::model::Project, budget: usize, update: bool) -> Answer {
+pub fn solve(
+    book: &Catalogue,
+    list: &Index,
+    p: &crate::model::Project,
+    budget: usize,
+    update: bool,
+) -> Answer {
     let mut search = Search::new(&p.roots, budget, p.old, update);
     while let Some(i) = search.advance(list) {
         search.apply(&book.releases[i].needs);

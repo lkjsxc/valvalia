@@ -12,10 +12,10 @@ pub struct Ticket {
 
 impl Ticket {
     pub fn matches(&self, other: Ticket) -> bool {
-        self.project == other.project &&
-        self.sequence == other.sequence &&
-        self.key.id == other.key.id &&
-        self.key.version == other.key.version
+        self.project == other.project
+            && self.sequence == other.sequence
+            && self.key.id == other.key.id
+            && self.key.version == other.key.version
     }
 }
 
@@ -85,7 +85,10 @@ impl Slot {
                     t.matches(reply.ticket) && t.key.id == key.id && t.key.version == key.version
                 }
             };
-            self.decisions.push(Decision { accepted, ticket: reply.ticket });
+            self.decisions.push(Decision {
+                accepted,
+                ticket: reply.ticket,
+            });
             if accepted {
                 self.known[reply.index] = true;
                 self.search.apply(&table[reply.index]);
@@ -124,5 +127,25 @@ impl Slot {
         }
         self.finished = true;
         self.sent = Some(Message::Finished(self.search.answer));
+    }
+}
+
+// A parked worker can report rejected replies without sending a request.
+// The owner sees a packet for each slot, including one already retired.
+pub struct Packet {
+    pub id: usize,
+    pub decisions: Vec<Decision>,
+    pub sent: Option<Message>,
+}
+
+impl crate::joined::Outbox for Slot {
+    type Output = Packet;
+
+    fn drain(&mut self) -> Packet {
+        Packet {
+            id: self.id,
+            decisions: std::mem::replace(&mut self.decisions, Vec::new()),
+            sent: self.sent.take(),
+        }
     }
 }

@@ -33,12 +33,19 @@ fn graph<'a>(book: &'a Catalogue, roots: &[Range], lock: &Lock) -> Graph<'a> {
         if lock[id] == 0 {
             children.push(Vec::new());
         } else {
-            let key = Key { id, version: lock[id] };
+            let key = Key {
+                id,
+                version: lock[id],
+            };
             let i = book.index(key).unwrap();
             children.push(distinct(&book.releases[i].needs));
         }
     }
-    Graph { names, children, sources: distinct(roots) }
+    Graph {
+        names,
+        children,
+        sources: distinct(roots),
+    }
 }
 
 fn prefer(path: &[&str], best: &[&str]) -> bool {
@@ -56,8 +63,15 @@ fn prefer(path: &[&str], best: &[&str]) -> bool {
 impl<'a> Graph<'a> {
     // Keep the two lists separate at the recursive call. Only entries
     // copied from names can persist beyond a stack pop.
-    fn visit(&self, id: usize, target: &str, path: &mut Vec<&'a str>,
-             best: &mut Vec<&'a str>, loops: &mut Vec<&'a str>, left: &mut usize) -> bool {
+    fn visit(
+        &self,
+        id: usize,
+        target: &str,
+        path: &mut Vec<&'a str>,
+        best: &mut Vec<&'a str>,
+        loops: &mut Vec<&'a str>,
+        left: &mut usize,
+    ) -> bool {
         if *left == 0 {
             return false;
         }
@@ -88,11 +102,21 @@ impl<'a> Graph<'a> {
     }
 
     fn walk(&self, target: &str) -> Option<Notes<'a>> {
-        let mut notes = Notes { best: Vec::new(), loops: Vec::new() };
+        let mut notes = Notes {
+            best: Vec::new(),
+            loops: Vec::new(),
+        };
         let mut path = Vec::new();
         let mut left = VISITS;
         for &id in &self.sources {
-            if !self.visit(id, target, &mut path, &mut notes.best, &mut notes.loops, &mut left) {
+            if !self.visit(
+                id,
+                target,
+                &mut path,
+                &mut notes.best,
+                &mut notes.loops,
+                &mut left,
+            ) {
                 return None;
             }
         }
@@ -134,7 +158,10 @@ fn print_path(out: &mut String, book: &Catalogue, p: &Project, lock: &Lock, path
                     Some(i) => print_ranges(out, &book.releases[i].needs, id),
                 }
                 out.push_str(&format!(" {}@{}", name, lock[id]));
-                previous = book.index(Key { id, version: lock[id] });
+                previous = book.index(Key {
+                    id,
+                    version: lock[id],
+                });
                 break;
             }
         }

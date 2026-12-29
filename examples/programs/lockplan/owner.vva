@@ -22,7 +22,13 @@ pub fn dispatch(batch: Batch) -> String {
         out.push_str(&format!("project {}\n", p.name));
         if batch.command != "check" {
             let answer = if answers.is_empty() {
-                crate::search::solve(&batch.book, &list, &p, batch.budget, batch.command != "solve")
+                crate::search::solve(
+                    &batch.book,
+                    &list,
+                    &p,
+                    batch.budget,
+                    batch.command != "solve",
+                )
             } else {
                 answers[index]
             };
@@ -42,7 +48,12 @@ pub fn dispatch(batch: Batch) -> String {
                 crate::why::explain(&mut out, &batch.book, &p, &answer.lock);
             }
             if reporting && answer.found && !answer.limit {
-                saved.push(crate::report::collect(&batch.book, &p.name, &answer.lock, &mut out));
+                saved.push(crate::report::collect(
+                    &batch.book,
+                    &p.name,
+                    &answer.lock,
+                    &mut out,
+                ));
             }
             continue;
         }

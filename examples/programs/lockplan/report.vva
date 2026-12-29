@@ -30,14 +30,22 @@ fn package_at<'p, 'c>(rows: &[Row<'p, 'c>], i: usize) -> Option<&'c str> {
     }
 }
 
-pub fn collect<'c>(book: &'c Catalogue, project: &str, lock: &Lock, out: &mut String) -> Vec<&'c str> {
+pub fn collect<'c>(
+    book: &'c Catalogue,
+    project: &str,
+    lock: &Lock,
+    out: &mut String,
+) -> Vec<&'c str> {
     let mut rows = Vec::new();
-    for &id in &book.order {
-        if lock[id] != 0 {
-            rows.push(Row { project, package: book.name(id) });
-        }
+    for id in book.selected(lock) {
+        rows.push(Row {
+            project,
+            package: book.name(id),
+        });
     }
-    let mut writer = Writer { text: String::new() };
+    let mut writer = Writer {
+        text: String::new(),
+    };
     let mut saved = Vec::new();
     for i in 0..rows.len() {
         let name = package_at(&rows, i).unwrap();

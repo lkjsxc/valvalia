@@ -7,7 +7,6 @@ pub struct Cache {
     pub table: Vec<Vec<Range>>,
     loaded: Vec<bool>,
     groups: Vec<Vec<Request>>,
-    pub reads: usize,
     pub metrics: crate::metrics::Metrics,
 }
 
@@ -21,7 +20,12 @@ impl Cache {
             loaded.push(false);
             groups.push(Vec::new());
         }
-        Cache { table, loaded, groups, reads: 0, metrics: crate::metrics::Metrics::new() }
+        Cache {
+            table,
+            loaded,
+            groups,
+            metrics: crate::metrics::Metrics::new(),
+        }
     }
 
     pub fn enqueue(&mut self, request: Request) {
@@ -33,12 +37,17 @@ impl Cache {
         self.table[index] = book.releases[index].needs.clone();
         self.loaded[index] = true;
         self.metrics.manifest(&self.table[index]);
-        self.reads += 1;
     }
 
     // Group in release order, then keep the owner's explicit order for
     // the waiting projects within a key. A retry still gets a fresh ticket.
-    pub fn serve(&mut self, book: &Catalogue, shared: bool, verbose: bool, out: &mut String) -> Vec<Reply> {
+    pub fn serve(
+        &mut self,
+        book: &Catalogue,
+        shared: bool,
+        verbose: bool,
+        out: &mut String,
+    ) -> Vec<Reply> {
         let mut replies = Vec::new();
         for index in 0..self.groups.len() {
             let count = self.groups[index].len();
@@ -54,7 +63,13 @@ impl Cache {
                 };
                 if verbose {
                     let key = book.releases[index].key;
-                    out.push_str(&format!("{} {} {} {}\n", action, book.name(key.id), key.version, count));
+                    out.push_str(&format!(
+                        "{} {} {} {}\n",
+                        action,
+                        book.name(key.id),
+                        key.version,
+                        count
+                    ));
                 }
             }
             for i in 0..count {

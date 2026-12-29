@@ -1,24 +1,26 @@
-mod metrics;
-mod eager;
-mod settlement;
-mod schedule;
 mod cache;
+mod eager;
+mod joined;
+mod metrics;
+mod model;
+mod output;
+mod owner;
+mod parallel;
+mod parse;
+mod rank;
+mod report;
 mod rounds;
+mod scan;
+mod schedule;
+mod search;
+mod settlement;
+mod stream;
+mod verify;
+mod why;
 mod worker;
 mod writer;
-mod report;
-mod why;
-mod rank;
-mod output;
-mod search;
-mod owner;
-mod verify;
-mod model;
-mod scan;
-mod parse;
-mod stream;
 
-pub fn main(mut input: Stdin, mut out: Stdout) {
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
     let mut reader = stream::Stream::new();
     let mut block = [0u8; 4096];
     loop {

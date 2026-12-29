@@ -1,4 +1,5 @@
 """Run one engine against the same batches as the Rust comparison."""
+import threads
 import mistakes
 import oracle
 import audit
@@ -74,7 +75,12 @@ def compare(label, actual, expected):
 def run(engine, through, work):
     compiler = Path(os.environ["VALVALIA_COMPILER"]).resolve()
     flags = ["--no-store", "--library-dir", compiler.parent / "library"]
-    program = [compiler, "run", HERE / "main.vva", *flags, "--engine", engine,
+    source = HERE / "main.vva"
+    if through >= 13:
+        ir = work / "plan.vvair"
+        execute([compiler, "ir", source, *flags, "-o", ir])
+        source = ir
+    program = [compiler, "run", source, *flags, "--engine", engine,
                "--grant", "input", "--grant", "out"]
     witness = work / "witness"
     execute(["rustc", "--edition=2021", "-Adead_code", HERE / "witness.rs", "-o", witness])
@@ -85,6 +91,8 @@ def run(engine, through, work):
     observed = execute(program, data)
     compare(engine, observed, expected)
     audit.audit(observed)
+    if through >= 13:
+        threads.verify(compiler, flags, ir, work, engine, witness, execute, compare)
     if through >= 12:
         mistakes.run(compiler, engine, work)
     print(f"complete through={through} engine={engine} Rust=match sets={len(batches)} "
@@ -94,7 +102,7 @@ def run(engine, through, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 13))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 14))
     args = parser.parse_args()
     target = ROOT / "target"
     target.mkdir(exist_ok=True)

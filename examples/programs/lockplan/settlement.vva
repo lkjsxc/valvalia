@@ -88,8 +88,10 @@ impl Settlement {
         assert_eq!(self.requests, self.accepted + self.cancelled);
         assert_eq!(delivered, self.accepted + self.ignored);
         if audit {
-            out.push_str(&format!("drained {} accepted {} cancelled {} ignored {} finished {}\n",
-                self.requests, self.accepted, self.cancelled, self.ignored, self.finished));
+            out.push_str(&format!(
+                "drained {} accepted {} cancelled {} ignored {} finished {}\n",
+                self.requests, self.accepted, self.cancelled, self.ignored, self.finished
+            ));
         }
     }
 }

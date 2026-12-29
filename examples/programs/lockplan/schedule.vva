@@ -21,8 +21,13 @@ impl From<BadAction> for Error {
 }
 
 fn validate(kind: &str, line: usize, column: usize) -> Result<(), BadAction> {
-    if kind == "hold" || kind == "repeat" || kind == "cross" ||
-       kind == "number" || kind == "key" || kind == "cancel" {
+    if kind == "hold"
+        || kind == "repeat"
+        || kind == "cross"
+        || kind == "number"
+        || kind == "key"
+        || kind == "cancel"
+    {
         return Ok(());
     }
     Err(BadAction { line, column })
@@ -63,7 +68,13 @@ impl Delivery {
         }
     }
 
-    pub fn route(&mut self, slots: &mut [Slot], actions: &[Action], reply: Reply, out: &mut String) {
+    pub fn route(
+        &mut self,
+        slots: &mut [Slot],
+        actions: &[Action],
+        reply: Reply,
+        out: &mut String,
+    ) {
         let original = reply.ticket;
         let id = original.project;
         let mut hold = false;
