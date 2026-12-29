@@ -7,12 +7,17 @@ mod route;
 mod index;
 mod search;
 mod edit;
+mod request;
+mod worker;
+mod inbox;
+mod session;
 use wire::{Error, fail};
 
 fn request(raw: &str) -> Result<String, Error> {
     let mut reader = wire::open(raw);
     let mode = reader.tag()?;
     let sources = catalog::read(&mut reader)?;
+    if mode == b'S' { return session::replay(&mut reader, sources); }
     if mode == b'M' || mode == b'E' {
         return search::batch(&mut reader, &sources, mode == b'E');
     }

@@ -1,0 +1,64 @@
+use crate::request::Request;
+use crate::search::{self, Hit};
+use crate::worker::{Page, Slot};
+
+// A worker can be ahead of the last received page. Only the owner
+// advances this separate cursor, and only after accepting a whole page.
+pub struct Receipt {
+    pub id: usize,
+    pub version: usize,
+    pub pass: usize,
+    pub next: usize,
+    pub done: bool,
+}
+
+pub struct Inbox {
+    pub receipts: Vec<Receipt>,
+    pub winners: Vec<Hit>,
+}
+
+pub fn begin(jobs: &mut [Slot], number: usize) -> Inbox {
+    let mut receipts = Vec::new();
+    for job in jobs {
+        job.restart(number);
+        receipts.push(Receipt {
+            id: job.catalog.id,
+            version: job.version,
+            pass: 0,
+            next: 0,
+            done: false,
+        });
+    }
+    Inbox { receipts, winners: Vec::new() }
+}
+
+impl Inbox {
+    pub fn accept(&mut self, page: Page, out: &mut String) {
+        for i in 0..self.receipts.len() {
+            if self.receipts[i].id == page.id {
+                let ack = &mut self.receipts[i];
+                ack.next = page.end;
+                ack.pass = page.pass;
+                ack.done = page.done;
+                out.push_str(&format!("page {} {} {} {} {} {} {} {}\n",
+                    page.number, page.id, page.version, page.pass, page.start,
+                    page.end, page.done as usize, page.hits.len()));
+                search::merge(&mut self.winners, page.hits);
+                return;
+            }
+        }
+    }
+
+    pub fn report(&self, jobs: &[Slot], request: &Request, out: &mut String) {
+        for i in 0..jobs.len() {
+            let ack = &self.receipts[i];
+            out.push_str(&format!("slot {} {} {} {} {}\n", ack.id,
+                jobs[i].position(), ack.next, ack.pass, ack.done as usize));
+        }
+        let q = request.pattern.query();
+        out.push_str(&format!("partial {}\n", self.winners.len()));
+        for hit in &self.winners {
+            out.push_str(&search::describe(hit, &request.focus, &q));
+        }
+    }
+}

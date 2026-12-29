@@ -1,0 +1,31 @@
+use crate::catalog::{self, Catalog};
+use crate::inbox;
+use crate::request;
+use crate::wire::{Error, Reader, ROWS, OUTPUT, fail};
+use crate::worker;
+
+pub fn replay(r: &mut Reader<'_>, sources: Vec<Catalog>) -> Result<String, Error> {
+    let mut jobs = worker::slots(sources);
+    let input = catalog::input(r)?;
+    let req = request::start(1, input)?;
+    let mut received = inbox::begin(&mut jobs, req.number);
+    let mut out = format!("request {}\n", req.number);
+    let count = r.number(128)?;
+    for _ in 0..count {
+        let at = r.at;
+        let op = r.tag()?;
+        if op == b'p' {
+            let budget = r.number(ROWS)?;
+            let pages = worker::serial(&mut jobs, &req, budget);
+            for page in pages {
+                received.accept(page, &mut out);
+            }
+        } else {
+            return Err(fail("op", at));
+        }
+        received.report(&jobs, &req, &mut out);
+        if out.len() > OUTPUT { return Err(fail("output", OUTPUT)); }
+    }
+    r.end()?;
+    Ok(out)
+}

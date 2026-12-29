@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import scripts
 
 HERE = Path(__file__).resolve().parent
 TMP = Path("target/tabcomplete")
@@ -256,6 +257,8 @@ def cases(stage):
         yield from matching()
     if stage >= 6:
         yield from edits()
+    if stage >= 7:
+        yield from scripts.rounds(sys.modules[__name__])
 
 
 def command(engine, path):
@@ -276,7 +279,7 @@ def compare(label, actual, expected):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("native", "interpreter"))
-    parser.add_argument("--through", type=int, choices=range(1, 7), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 8), required=True)
     args = parser.parse_args()
     TMP.mkdir(parents=True, exist_ok=True)
     tests = list(cases(args.through))
@@ -286,9 +289,12 @@ def main():
     (TMP / "expected").write_bytes(expected)
     rust = TMP / "comparison"
     execute(["rustc", "--edition=2021", "-O", HERE / "witness.rs", "-o", rust])
-    compare("rust", execute([rust], data), expected)
+    shared = [(s, reply) for s, reply in tests if not isinstance(s, str) or s[0] != "S"]
+    common = b"".join((s if isinstance(s, bytes) else s.encode()) + b"\n" for s, _ in shared)
+    want = "".join(reply + ".\n" for _, reply in shared).encode()
+    compare("rust", execute([rust], common), want)
     compare(args.engine, execute(command(args.engine, HERE / "main.vva"), data), expected)
-    print(f"complete through {args.through} {args.engine} and Rust {len(tests)}/{len(tests)} records")
+    print(f"complete through {args.through} {args.engine} {len(tests)}/{len(tests)} records, Rust {len(shared)} shared")
 
 
 if __name__ == "__main__":
