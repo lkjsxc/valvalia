@@ -37,6 +37,21 @@ def cases(n):
         yield f"wire {m} a|{{}}", "error maximum"
     for bad in ["?", "x|{}"]:
         yield bad, "error header"
+    if n >= 2:
+        prefix = "versions 2 b,a|"
+        yield (prefix + "z;- b?=bool a!=null/0..1;+;-;+|A;+;- a?=int;-;+ b!=true/false",
+               "A;+;- a?112;-;+ b!12|z;- a!50 b?12;+;-;+")
+        for value, reason in [
+            ("x;-;-;-", "operation"), ("1x;-;-;-;-", "operation"),
+            ("x;-;-;-;-|x;+;+;+;+", "repeat"),
+            ("x;- a?=null a!=true;-;-;-", "repeat"),
+            ("x;-;-;a;-", "flag"), ("x;- f?=true;-;-;-", "key"),
+            ("x;- a!=;-;-;-", "kind"), ("x;- a!=1..0;-;-;-", "range"),
+            ("x;- a!=0..3;-;-;-", "range"), ("x;+ a!=true/;-;-;-", "kind"),
+            ("x;+ a=null;-;-;-", "field"),
+            ("|".join(f"x{i};-;-;-;-" for i in range(9)), "operations"),
+        ]:
+            yield prefix + value, "error " + reason
     yield "wire 0 a|{}" + " "*(8192-11), "{}"
     yield 'wire 2 _Z,q_1|{"q_1":2,"_Z":null}', '{"_Z":null,"q_1":2}'
     yield "wire 0 a|{}" + " "*8192, "error size"
@@ -71,7 +86,7 @@ def check(engine, n, tmp, items):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 2), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 3), required=True)
     a = parser.parse_args()
     items = list(cases(a.through))
     count = len(items)

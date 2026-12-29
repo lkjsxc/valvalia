@@ -5,10 +5,12 @@ Run from the repository root with `VALVALIA_COMPILER` pointing to the valvalia e
 ```sh
 V=$VALVALIA_COMPILER
 "$V" run examples/programs/schemagate/main.vva --no-store --library-dir "${V%/*}/library" --engine native --grant input --grant out < examples/programs/schemagate/fixtures/wire.txt
-python3 -B examples/programs/schemagate/check.py interpreter --through 1
-python3 -B examples/programs/schemagate/check.py native --through 1
+python3 -B examples/programs/schemagate/check.py interpreter --through 2
+python3 -B examples/programs/schemagate/check.py native --through 2
 ```
 
 Send up to 256 records on stdin separated by byte 30. EOF also closes a nonempty final record. Each answer occupies one line on stdout. The first byte beyond 8192 in a record or beyond 256 terminated records ends the session with an error. Answers over 65535 bytes yield an output error.
 
 `wire M b,a|JSON` checks and rewrites an object with keys sorted by ASCII. Use 1–6 distinct ASCII identifiers (letter or underscore, then letters, underscores or digits, at most 24 bytes). M is 0–15. Wire values in order are null, false, true, and integers 0 through M. Use plain double-quoted keys, no escapes, canonical unsigned decimal, and JSON whitespace. Wire errors count bytes from zero after the bar. Duplicate and unknown names point to the opening quote. A number exceeding M points to the first excessive digit.
+
+`versions 2 b,a|get;- a!=0;+;- a?=null/int;+|put;-;-;-;-` describes up to eight unique operations, sorted by name. Each operation gives old request, old response, new request and new response. Start each schema with `+` for open or `-` for closed. Separate clauses by single spaces. A field uses `!=` for required or `?=` for optional. Join values, kinds (null, bool, int) and inclusive ranges like `0..1` with `/`. The normalized decimal mask uses bits 1, 2, 3 and 4+n for null, false, true and n.

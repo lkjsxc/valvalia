@@ -156,6 +156,8 @@ fn request(src: &[u8]) -> Result<String, &'static str> {
             .map(|m| dump(&m))
             .unwrap_or_else(|at| format!("error wire {at}")));
     }
+    let text=std::str::from_utf8(tail).map_err(|_|"text")?;
+    if args[0]=="versions" && args.len()==3 { return release(&d,text).map(describe); }
     Err("command")
 }
 fn main() {
@@ -180,4 +182,71 @@ fn main() {
             break;
         }
     }
+}
+
+type Fail = &'static str;
+#[derive(Clone)]
+struct Schema {
+    open: bool,
+    fields: BTreeMap<String,(bool,Vec<usize>)>,
+}
+type Release = BTreeMap<String,Vec<Schema>>;
+
+fn schema(d:&Domain, text:&str)->Result<Schema,Fail>{
+    let mut words=text.split(' ');
+    let open=match words.next(){Some("+")=>true,Some("-")=>false,_=>return Err("flag")};
+    let mut fields=BTreeMap::new();
+    for word in words{
+        let (head,rhs)=word.split_once('=').ok_or("field")?;
+        let (key,req)=if let Some(key)=head.strip_suffix('!'){(key,true)}
+            else {(head.strip_suffix('?').ok_or("field")?,false)};
+        if !d.keys.iter().any(|k|k==key){return Err("key")}
+        if fields.contains_key(key){return Err("repeat")}
+        let mut values=vec![];
+        for part in rhs.split('/') {
+            match part {
+                "null"=>values.push(1),
+                "false"=>values.push(2),
+                "true"=>values.push(3),
+                "bool"=>values.extend([2,3]),
+                "int"=>values.extend(4..=4+d.max),
+                _=>if let Some((a,b))=part.split_once(".."){
+                    let x=number(a,d.max).ok_or("range")?;
+                    let y=number(b,d.max).ok_or("range")?;
+                    if x>y{return Err("range")}
+                    values.extend(x+4..=y+4);
+                }else{values.push(number(part,d.max).ok_or("kind")?+4)}
+            }
+        }
+        values.sort();values.dedup();
+        fields.insert(key.to_string(),(req,values));
+    }
+    Ok(Schema{open,fields})
+}
+fn release(d:&Domain,text:&str)->Result<Release,Fail>{
+    let mut all=Release::new();
+    for item in text.split('|'){
+        let parts:Vec<_>=item.split(';').collect();
+        if parts.len()!=5 || !name(parts[0]){return Err("operation")}
+        let list=parts[1..].iter().map(|s|schema(d,s)).collect::<Result<Vec<_>,_>>()?;
+        if all.len()>=8{return Err("operations")}
+        if all.insert(parts[0].into(),list).is_some(){return Err("repeat")}
+    }
+    Ok(all)
+}
+fn describe(all:Release)->String{
+    let mut out=vec![];
+    for (key,list) in all{
+        let mut line=key;
+        for s in list{
+            line.push(';');
+            line.push(if s.open{'+'}else{'-'});
+            for (name,(req,vs)) in s.fields{
+                let mask:usize=vs.iter().map(|v|1usize<<v).sum();
+                line+=&format!(" {name}{}{mask}",if req{'!'}else{'?'});
+            }
+        }
+        out.push(line);
+    }
+    out.join("|")
 }

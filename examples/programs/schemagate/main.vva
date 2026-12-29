@@ -1,3 +1,5 @@
+mod schema;
+mod versions;
 mod domain;
 mod wire;
 
@@ -17,6 +19,13 @@ fn request(data: &[u8]) -> Result<String, String> {
     if args[0] == "wire" && args.len() == 3 {
         let msg = wire::parse(&space, tail)?;
         return Ok(domain::canonical(&space, &msg));
+    }
+    let Ok(text) = std::str::from_utf8(tail) else {
+        return Err(String::from("error text"));
+    };
+    if args[0] == "versions" && args.len() == 3 {
+        let release = versions::Release::parse(&space, text)?;
+        return Ok(release.describe(&space));
     }
     Err(String::from("error command"))
 }
