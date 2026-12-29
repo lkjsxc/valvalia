@@ -55,7 +55,7 @@ fn run(block: &str, out: &mut String) {
     let mut lines = block.lines();
     let mut model = locks::Model::default();
     let header = lines.next().unwrap_or("");
-    if !matches!(header, "trace" | "replay") {
+    if !matches!(header, "trace" | "replay" | "verify") {
         out.push_str("error header\n");
         return;
     }
@@ -71,7 +71,18 @@ fn run(block: &str, out: &mut String) {
             _ => model.apply(c, at),
         });
         writeln!(out, "{at} {}", r.unwrap_or_else(|e| format!("error {e}"))).unwrap();
-        if header == "replay" { model.report(&mut prior, out); }
+        if header != "trace" { model.report(&mut prior, out); }
+        if header == "verify" {
+            let mut ids = model.live.clone();
+            ids.sort();
+            out.push_str("incoming");
+            let edges = model.edges();
+            for id in ids {
+                let count = edges.iter().filter(|e| e.dst.id == id).count();
+                write!(out, " {id}={count}").unwrap();
+            }
+            out.push('\n');
+        }
         if out.len() > 8388608 { break; }
     }
 }

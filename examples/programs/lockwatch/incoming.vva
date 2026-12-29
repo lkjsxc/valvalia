@@ -1,0 +1,56 @@
+use std::collections::{hash_map, HashMap};
+use std::hash::RandomState;
+use crate::edges::{Edge, Graph, rebuild};
+use crate::locks::Table;
+
+// The source library's entry type names the builder explicitly.
+fn adjust(entry: hash_map::Entry<'_, usize, usize, RandomState>, add: bool) {
+    let count = entry.or_insert(0);
+    if add {
+        *count += 1;
+    } else {
+        *count -= 1;
+    }
+}
+
+pub fn install(graph: &mut Graph, index: usize, edges: Vec<Edge>) {
+    for edge in &graph.lists[index] {
+        adjust(graph.incoming.entry(edge.blocker.id), false);
+    }
+    for edge in &edges {
+        adjust(graph.incoming.entry(edge.blocker.id), true);
+    }
+    graph.lists[index] = edges;
+}
+
+pub fn empty() -> Graph {
+    Graph { lists: Vec::new(), incoming: HashMap::new() }
+}
+
+pub fn same(a: &Graph, b: &Graph) -> bool {
+    if a.lists != b.lists || a.incoming.len() != b.incoming.len() {
+        return false;
+    }
+    for (id, count) in &a.incoming {
+        if b.incoming.get(id) != Some(count) {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn verify(table: &Table, out: &mut String) {
+    let reference = rebuild(table);
+    if !same(&table.graph, &reference) {
+        out.push_str("inconsistent graph\n");
+        return;
+    }
+    let mut ids = table.live.clone();
+    ids.sort();
+    out.push_str("incoming");
+    for id in ids {
+        let count = table.graph.incoming[&id];
+        out.push_str(&format!(" {}={}", id, count));
+    }
+    out.push('\n');
+}

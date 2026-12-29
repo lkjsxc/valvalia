@@ -1,6 +1,7 @@
 """Expected records from accepted requests in arrival order."""
 import re
-from reference import Model
+from reference import Model, edges
+from collections import Counter
 
 
 def parse(line):
@@ -45,7 +46,7 @@ def record(ids, op, who, name, mode):
 def expected(block):
     lines = block.removesuffix("\n").split("\n")
     model = Model()
-    if lines[0] not in ("trace", "replay"):
+    if lines[0] not in ("trace", "replay", "verify"):
         return "error header\n--\n"
     ids, log = [], []
     for at, line in enumerate(lines[1:], 1):
@@ -58,6 +59,9 @@ def expected(block):
         except ValueError as e:
             result = f"error {e}"
         log.append(f"{at} {result}\n")
-        if lines[0] == "replay":
+        if lines[0] != "trace":
             log.extend(model.report())
+        if lines[0] == "verify":
+            counts = Counter(e[2][0] for e in edges(model.requests))
+            log.append("incoming" + "".join(f" {x}={counts[x]}" for x in sorted(model.active)) + "\n")
     return "".join(log) + "--\n"

@@ -32,15 +32,23 @@ pub fn dependencies(row: &Row) -> Vec<Edge> {
 }
 
 pub struct Graph {
+    pub incoming: std::collections::HashMap<usize, usize>,
     pub lists: Vec<Vec<Edge>>,
 }
 
 pub fn rebuild(table: &Table) -> Graph {
-    let mut lists = Vec::new();
-    for row in &table.rows {
-        lists.push(dependencies(row));
+    let mut graph = crate::incoming::empty();
+    for id in &table.live {
+        graph.incoming.insert(*id, 0);
     }
-    Graph { lists }
+    for row in &table.rows {
+        let list = dependencies(row);
+        for edge in &list {
+            *graph.incoming.get_mut(&edge.blocker.id).unwrap() += 1;
+        }
+        graph.lists.push(list);
+    }
+    graph
 }
 
 pub fn evidence(label: &str, edge: Edge) -> String {

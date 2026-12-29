@@ -42,6 +42,7 @@ impl Row {
 }
 
 pub struct Table {
+    pub graph: crate::edges::Graph,
     pub starts: Vec<usize>,
     pub live: Vec<usize>,
     pub rows: Vec<Row>,
@@ -49,7 +50,7 @@ pub struct Table {
 
 impl Table {
     pub fn new() -> Table {
-        Table { starts: Vec::new(), live: Vec::new(), rows: Vec::new() }
+        Table { graph: crate::incoming::empty(), starts: Vec::new(), live: Vec::new(), rows: Vec::new() }
     }
 
     pub fn find(&self, key: &str) -> usize {
@@ -113,11 +114,11 @@ impl Table {
         if c.op == Op::Begin {
             self.starts.push(c.id);
             self.live.push(c.id);
+            self.graph.incoming.insert(c.id, 0);
             return Ok(format!("begin {} {}", c.id, self.starts.len()));
         }
         if c.op == Op::Resolve {
-            let graph = crate::edges::rebuild(self);
-            let groups = crate::cycles::search(&self.live, &graph);
+            let groups = crate::cycles::search(&self.live, &self.graph);
             if let Some(id) = crate::cycles::victim(&groups, &self.starts) {
                 let cancel = Command { op: Op::Cancel, id, name: "", write: false, at: c.at };
                 self.apply(&cancel)?;
@@ -130,23 +131,30 @@ impl Table {
             let pos = self.find(&key);
             if pos == self.rows.len() || self.rows[pos].key != key {
                 self.rows.insert(pos, Row::new(c.name));
+                self.graph.lists.insert(pos, Vec::new());
             }
             let row = &mut self.rows[pos];
             row.queue.push(Request { id: c.id, write: c.write, at: c.at, since: 0 });
             row.admit(c.at);
+            let next = crate::edges::dependencies(row);
+            crate::incoming::install(&mut self.graph, pos, next);
             let state = if row.held == row.queue.len() { "hold" } else { "wait" };
             return Ok(format!("{} {} {}", state, c.id, row.label));
         }
         self.live.retain(|id| *id != c.id);
-        for row in &mut self.rows {
+        for pos in 0..self.rows.len() {
+            let row = &mut self.rows[pos];
             if let Some(i) = row.queue.iter().position(|r| r.id == c.id) {
                 row.queue.remove(i);
                 if i < row.held {
                     row.held -= 1;
                 }
                 row.admit(c.at);
+                let next = crate::edges::dependencies(row);
+                crate::incoming::install(&mut self.graph, pos, next);
             }
         }
+        self.graph.incoming.remove(&c.id);
         let action = if c.op == Op::Cancel { "cancel" } else { "finish" };
         Ok(format!("{} {}", action, c.id))
     }

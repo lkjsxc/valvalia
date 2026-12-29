@@ -9,8 +9,8 @@ P=examples/programs/lockwatch
 mkdir -p target
 rustc --edition=2021 "$P/model.rs" -o target/watch
 target/watch < "$P/fixtures/trace.txt"
-python3 -B "$P/check.py" interpreter --through 6
-python3 -B "$P/check.py" native --through 6
+python3 -B "$P/check.py" interpreter --through 7
+python3 -B "$P/check.py" native --through 7
 ~~~
 
 Separate runs by a line containing two hyphens. Start with the header
@@ -79,3 +79,8 @@ over X and Y, counting key orders and mode choices. It also edits a scratch
 copy in target/lockwatch to remove dependencies on waiting requests. The
 test requires the missing cycle and lost grant above, then checks the
 control in which 3 asks to read. In that control 2 never waits for X.
+
+With the verify header, replay also rebuilds all edges independently of
+the saved per-resource lists and checks every incoming count, including
+zeros. Incoming lines are ordered numerically. Canceling a request that
+never acquired its lock can still change other transactions' blockers.

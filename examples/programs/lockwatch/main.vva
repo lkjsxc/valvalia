@@ -4,6 +4,7 @@ mod report;
 mod edges;
 mod labels;
 mod cycles;
+mod incoming;
 use std::collections::BTreeMap;
 
 const INPUT: usize = 262144;
@@ -34,7 +35,7 @@ fn read(input: &mut Stdin) -> Result<String, &'static str> {
 fn run(block: &str, log: &mut String) {
     let mut lines = block.lines();
     let header = lines.next().unwrap_or("");
-    if header != "trace" && header != "replay" {
+    if header != "trace" && header != "replay" && header != "verify" {
         log.push_str("error header\n");
         return;
     }
@@ -48,7 +49,7 @@ fn run(block: &str, log: &mut String) {
             break;
         }
         let result = match trace::decode(line, at) {
-            Ok(c) if header == "replay" => match table.apply(&c) {
+            Ok(c) if header != "trace" => match table.apply(&c) {
                 Ok(s) => {
                     if c.op == trace::Op::Request {
                         let name = c.name;
@@ -62,13 +63,15 @@ fn run(block: &str, log: &mut String) {
             Err(e) => format!("error {}", e.reason()),
         };
         log.push_str(&format!("{} {}\n", at, result));
-        if header == "replay" {
+        if header != "trace" {
             report::queues(&table, at, log);
             let labels = labels::collect(&names);
-            let graph = edges::rebuild(&table);
-            edges::describe(&graph, &labels, log);
-            let groups = cycles::search(&table.live, &graph);
-            cycles::report(&groups, &graph, &labels, log);
+            edges::describe(&table.graph, &labels, log);
+            let groups = cycles::search(&table.live, &table.graph);
+            cycles::report(&groups, &table.graph, &labels, log);
+            if header == "verify" {
+                incoming::verify(&table, log);
+            }
         }
         if log.len() > OUTPUT {
             break;

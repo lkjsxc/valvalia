@@ -29,27 +29,23 @@ def cases(n):
         yield "replay\n" + "\n".join(f"begin {i}\nrequest {i} X R" for i in range(1, 18))
         yield "replay\nbegin 5" + "".join(
             f"\nrequest 5 {a}{b} W" for a in "ab" for b in "abcdefghijklmnopq")
-
-
     if n >= 3:
         yield fixture("fifo")
-
-
     if n >= 4:
         yield fixture("blockers")
-
-
     if n >= 5:
         yield fixture("choice")
         yield fixture("reader")
-
-
     if n >= 6:
         yield fixture("two")
         yield from reader_pair()
         all_pairs = list(histories())
         assert len(set(all_pairs)) == len(all_pairs) == 384
         yield from all_pairs
+    if n >= 7:
+        yield fixture("delta")
+        for name in ("fifo", "two", "blockers", "locks"):
+            yield fixture(name).replace("replay", "verify", 1)
 
 
 def reader_pair():
@@ -93,7 +89,7 @@ def check(engine, n):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 7))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 8))
     args = parser.parse_args()
     try:
         check(args.engine, args.through)
