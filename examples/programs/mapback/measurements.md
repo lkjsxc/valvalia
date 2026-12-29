@@ -1,7 +1,7 @@
 # Lookup measurements
 
 AMD Ryzen 9 9955HX, Linux x86-64. These are single elapsed nanosecond samples
-on a shared machine. Treat small differences and ratios as observations.
+on a shared machine at the timing checkpoint. Treat small differences and ratios as observations.
 The timer covers the trace over a prepared map, including materializing hits
 and the optional deep copy. It excludes compilation, input, preparation of
 both indexes and printing. The Rust witness uses its own decoder and storage.
@@ -35,3 +35,9 @@ visits from 240 to 5 and time from 20543192 to 13512829 ns interpreted
 and 2164 to 1784 ns native. An intervening different frame ends reuse.
 The [reduced nested iteration](scan.vva) gave 1128 in 400190069 ns
 interpreted and 34084 ns native. This comparison isolates no compiler cause.
+
+A later run with the threaded program sources again matched all outputs.
+The longest interpreted lookup then was the ranges scan at 183779746 ns,
+against 25187 ns native and 2344 ns in Rust. The largest interpreter to native
+ratio was on the repeated full scan at 137627443 ns versus 4779 ns.
+Timing order can change between runs.

@@ -1,5 +1,5 @@
 use crate::catalog::{Catalog, Ticket};
-use crate::delivery::{self, Group};
+use crate::delivery::{self, Batch, Group};
 use crate::error::{fail, Fault};
 use crate::input::Reader;
 
@@ -11,50 +11,121 @@ fn report(ticket: &Ticket) -> String {
     out
 }
 
-struct Dispatch {
-    slot: usize,
-    width: usize,
-    end: usize,
-    mode: usize,
+pub struct Request {
+    pub number: usize,
+    pub width: usize,
+    pub count: usize,
+    pub mode: usize,
+    parallel: bool,
 }
 
-fn run(catalog: &Catalog, task: &Dispatch, groups: &mut Vec<Group>) -> Result<Vec<String>, Fault> {
-    let ticket = &catalog.waiting[task.slot];
-    let build = catalog.snapshot(task.slot)?;
-    delivery::plan(groups, build, ticket, task.end, task.width);
-    delivery::dispatch(groups, build, ticket, task.width);
-    let batches = delivery::deliver(groups, task.width, task.mode);
-    if task.mode == 7 {
-        return Err(fail("cancelled", ticket.number));
-    }
-    delivery::check(build, ticket, task.width, task.end, batches)
-}
-
-pub fn advance(catalog: &mut Catalog, r: &mut Reader<'_>) -> Result<String, Fault> {
+pub fn request(r: &mut Reader<'_>, parallel: bool) -> Result<Request, Fault> {
     let number = r.number(1000000)?;
     let width = r.number(4)?;
     let count = r.number(1024)?;
-    let mode = r.number(9)?;
+    let mode = r.number(11)?;
     r.end()?;
-    let slot = catalog.ticket(number)?;
     if width == 0 {
         return Err(fail("slots", 1));
     }
-    let base = catalog.waiting[slot].accepted.len();
-    let end = base + count;
+    Ok(Request { number, width, count, mode, parallel })
+}
+
+// Neither the build nor its slot number is a stable handle to a trace. Once
+// joined, a reply has its own text and retains only logical identities.
+pub struct Joined {
+    pub number: usize,
+    pub id: String,
+    pub sequence: usize,
+    pub base: usize,
+    pub end: usize,
+    pub width: usize,
+    pub batches: Vec<Batch>,
+}
+
+impl Joined {
+    pub fn largest(&self) -> usize {
+        let mut peak = 0usize;
+        for batch in &self.batches {
+            peak = peak.max(batch.rows.len());
+        }
+        peak
+    }
+
+    pub fn rows(&self) -> usize {
+        let mut count = 0usize;
+        for batch in &self.batches {
+            count += batch.rows.len();
+        }
+        count
+    }
+}
+
+fn run(catalog: &Catalog, slot: usize, task: &Request, groups: &mut Vec<Group>)
+    -> Result<Joined, Fault> {
+    let ticket = &catalog.waiting[slot];
+    let build = catalog.snapshot(slot)?;
+    let base = ticket.accepted.len();
+    let end = base + task.count;
+    delivery::plan(groups, build, ticket, end, task.width);
+    if task.parallel {
+        crate::parallel::resolve(groups, build, ticket, task.width);
+    } else {
+        delivery::dispatch(groups, build, ticket, task.width);
+    }
+    let batches = delivery::deliver(groups, task.width, task.mode);
+    Ok(Joined {
+        number: ticket.number,
+        id: build.id.clone(),
+        sequence: ticket.sequence,
+        base,
+        end,
+        width: task.width,
+        batches,
+    })
+}
+
+pub fn issue(catalog: &mut Catalog, task: &Request) -> Result<Joined, Fault> {
+    let slot = catalog.ticket(task.number)?;
+    let end = catalog.waiting[slot].accepted.len() + task.count;
     if end > catalog.waiting[slot].frames.len() {
         return Err(fail("frame-count", end));
     }
-    let task = Dispatch { slot, width, end, mode };
-    // Workers retain attempts even for a rejected delivery. Only a fully
-    // checked set of rows may advance the owner's trace cursor.
+    // Reissuing even the same window invalidates the earlier round. The
+    // input byte cap bounds sequence and attempt counts below 1000000.
+    catalog.waiting[slot].sequence += 1;
     let mut groups = std::mem::take(&mut catalog.waiting[slot].groups);
-    let result = run(catalog, &task, &mut groups);
+    let result = run(catalog, slot, task, &mut groups);
     catalog.waiting[slot].groups = groups;
-    if mode == 7 {
+    if task.mode == 7 {
         catalog.release(slot)?;
+        return Err(fail("cancelled", task.number));
     }
-    let rows = result?;
+    result
+}
+
+fn validate(catalog: &Catalog, slot: usize, joined: Joined) -> Result<Vec<String>, Fault> {
+    let ticket = &catalog.waiting[slot];
+    let build = catalog.snapshot(slot)?;
+    if joined.number != ticket.number {
+        return Err(fail("reply-trace", joined.number));
+    }
+    if joined.id != build.id {
+        return Err(fail("reply-build", joined.number));
+    }
+    if joined.sequence != ticket.sequence || joined.base != ticket.accepted.len() {
+        return Err(fail("stale", joined.sequence));
+    }
+    delivery::check(build, ticket, joined.width, joined.end, joined.batches)
+}
+
+pub fn accept(catalog: &mut Catalog, joined: Joined) -> Result<String, Fault> {
+    // Look the ticket up again. Cancellation, replacement and another
+    // trace's swap_remove can all intervene between issue and acceptance.
+    let number = joined.number;
+    let slot = catalog.ticket(number)?;
+    let end = joined.end;
+    let rows = validate(catalog, slot, joined)?;
     for row in rows {
         catalog.waiting[slot].accepted.push(row);
     }
@@ -67,4 +138,10 @@ pub fn advance(catalog: &mut Catalog, r: &mut Reader<'_>) -> Result<String, Faul
     }
     text.push_str(&catalog.stats());
     Ok(text)
+}
+
+pub fn advance(catalog: &mut Catalog, r: &mut Reader<'_>, parallel: bool) -> Result<String, Fault> {
+    let task = request(r, parallel)?;
+    let joined = issue(catalog, &task)?;
+    accept(catalog, joined)
 }

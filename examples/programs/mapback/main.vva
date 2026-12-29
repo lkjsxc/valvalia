@@ -1,3 +1,8 @@
+mod coverage;
+mod inbox;
+mod breakpoints;
+mod staging;
+mod parallel;
 mod work;
 mod delivery;
 mod traces;
@@ -17,7 +22,8 @@ mod input;
 use error::{fail, Fault};
 use input::Reader;
 
-fn request(state: &mut catalog::Catalog, data: &[u8]) -> Result<String, Fault> {
+fn request(state: &mut catalog::Catalog, staged: &mut staging::Staging,
+           replies: &mut inbox::Inbox, data: &[u8]) -> Result<String, Fault> {
     if data.is_empty() {
         return Err(fail("command", 0));
     }
@@ -40,10 +46,24 @@ fn request(state: &mut catalog::Catalog, data: &[u8]) -> Result<String, Fault> {
             reader.end()?;
             Ok(state.stats())
         }
-        b'C' => rounds::decode(&mut reader),
+        b'C' => rounds::decode(&mut reader, false),
+        b'P' => rounds::decode(&mut reader, true),
         b'*' => state.submit(&mut reader, true),
-        b'T' => traces::advance(state, &mut reader),
+        b'T' => traces::advance(state, &mut reader, false),
+        b'W' => traces::advance(state, &mut reader, true),
+        b'E' => coverage::bundle(&mut reader),
+        b'Z' => coverage::installed(state, &mut reader),
         b'Q' => work::run(&mut reader),
+        b'J' => staged.start(&mut reader, true),
+        b'j' => staged.start(&mut reader, false),
+        b'A' => staged.advance(state, &mut reader),
+        b'X' => staged.abort(&mut reader),
+        b'M' => replies.defer(state, &mut reader, true),
+        b'm' => replies.defer(state, &mut reader, false),
+        b'Y' => replies.receive(state, &mut reader),
+        b'V' => replies.status(state, &mut reader),
+        b'K' => breakpoints::lookup(state, &mut reader, true),
+        b'H' => breakpoints::lookup(state, &mut reader, false),
         _ => Err(fail("command", 0)),
     }
 }
@@ -65,7 +85,7 @@ fn read(input: &mut Stdin) -> Result<Vec<u8>, Fault> {
     }
 }
 
-pub fn main(mut input: Stdin, mut out: Stdout) {
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
     let data = match read(&mut input) {
         Ok(bytes) => bytes,
         Err(e) => {
@@ -75,13 +95,15 @@ pub fn main(mut input: Stdin, mut out: Stdout) {
     };
     let mut start = 0usize;
     let mut state = catalog::empty();
+    let mut staged = staging::empty();
+    let mut replies = inbox::empty();
     let mut written = 0usize;
     while start < data.len() {
         let mut end = start;
         while end < data.len() && data[end] != b'\n' {
             end += 1;
         }
-        let reply = match request(&mut state, &data[start..end]) {
+        let reply = match request(&mut state, &mut staged, &mut replies, &data[start..end]) {
             Ok(text) => text,
             Err(e) => format!("error {} {}\n", e.kind, e.at),
         };

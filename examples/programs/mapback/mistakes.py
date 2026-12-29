@@ -53,6 +53,16 @@ pub fn main() -> usize {
 ]
 
 
+SITES = {
+    "local": ("2:1", "local conflicts"),
+    "grow": ("6:5", "line conflicts"),
+    "table": ("6:10", "table conflicts"),
+    "temporary": ("2:5", "a temporary value conflicts"),
+    "chunk": ("5:5", "chunk is uninitialized or moved"),
+    "join": ("1:5", "cannot drop worker"),
+}
+
+
 def check(engine, work):
     compiler = Path(os.environ["VALVALIA_COMPILER"])
     folder = work / "ownership"
@@ -70,7 +80,9 @@ def check(engine, work):
             if valid:
                 assert result.returncode == 0 and result.stdout.strip() == "3", message
             else:
-                assert result.returncode == 1 and diagnostic in message, message
+                site, reason = SITES[name]
+                expected = f"{src.name}:{site}: {diagnostic} {reason}"
+                assert result.returncode == 1 and expected in message.splitlines()[0], message
             if rust_code is not None:
                 rs = src.with_suffix(".rs")
                 exe = src.with_suffix("")

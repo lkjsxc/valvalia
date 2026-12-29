@@ -6,16 +6,20 @@ use crate::segments::{self, Scanner};
 pub struct Job {
     pub bundle: Bundle,
     pub cuts: Vec<usize>,
+    pub bytes: usize,
 }
 
 pub fn jobs(r: &mut Reader<'_>) -> Result<Vec<Job>, Fault> {
+    let count_at = r.at;
     let n = r.number(4)?;
     if n == 0 {
-        return Err(fail("slots", r.at));
+        return Err(fail("slots", count_at));
     }
     let mut jobs = Vec::new();
     for _ in 0..n {
+        let start = r.at;
         let bundle = r.bundle()?;
+        let bytes = r.at - start;
         let count = r.number(1024)?;
         let mut cuts = Vec::new();
         let mut previous = 0usize;
@@ -31,7 +35,7 @@ pub fn jobs(r: &mut Reader<'_>) -> Result<Vec<Job>, Fault> {
         if previous != bundle.mappings.len() {
             return Err(fail("short-cuts", r.at));
         }
-        jobs.push(Job { bundle, cuts });
+        jobs.push(Job { bundle, cuts, bytes });
     }
     Ok(jobs)
 }

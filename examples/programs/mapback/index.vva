@@ -72,3 +72,63 @@ pub fn reverse<'a>(map: &'a Map, q: Query, visits: &mut usize) -> Vec<Span<'a>> 
     }
     found
 }
+
+// Audit both generated and original order before listing coverage. Repeated
+// original keys are legal. For each such key, generated positions must be
+// strictly increasing, even for identical spellings and adjacent ranges.
+pub struct Mismatch {
+    entry: usize,
+}
+
+impl From<Mismatch> for crate::error::Fault {
+    fn from(problem: Mismatch) -> crate::error::Fault {
+        crate::error::fail("reverse-index", problem.entry)
+    }
+}
+
+fn target<'a>(map: &'a Map, entry: &Entry, i: usize) -> Result<&'a Segment, Mismatch> {
+    if entry.line >= map.lines.len() {
+        return Err(Mismatch { entry: i });
+    }
+    let line = &map.lines[entry.line];
+    if entry.slot >= line.rows.len() {
+        return Err(Mismatch { entry: i });
+    }
+    let s = &line.rows[entry.slot];
+    let Some(point) = s.origin else {
+        return Err(Mismatch { entry: i });
+    };
+    if point.key() != entry.point.key() || s.line != entry.line {
+        return Err(Mismatch { entry: i });
+    }
+    Ok(s)
+}
+
+pub fn validate(map: &Map) -> Result<(), Mismatch> {
+    let mut count = 0usize;
+    for line in &map.lines {
+        for row in &line.rows {
+            if row.origin.is_some() {
+                count += 1;
+            }
+        }
+    }
+    if count != map.entries.len() {
+        return Err(Mismatch { entry: count });
+    }
+    let mut previous = None;
+    for i in 0..count {
+        let entry = &map.entries[i];
+        let segment = target(map, entry, i)?;
+        let order = (entry.point.key(), segment.line, segment.column);
+        if let Some(last) = previous {
+            if order <= last {
+                return Err(Mismatch { entry: i });
+            }
+        }
+        previous = Some(order);
+    }
+    // Distinct valid entries in the same number as mapped markers prove
+    // coverage without comparing every marker to every other marker.
+    Ok(())
+}

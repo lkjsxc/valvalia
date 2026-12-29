@@ -105,6 +105,12 @@ pub fn deliver(groups: &mut Vec<Group>, width: usize, mode: usize) -> Vec<Batch>
             if mode == 8 && !batch.rows.is_empty() {
                 batch.rows[0].number = 1024;
             }
+            if mode == 10 && !batch.rows.is_empty() {
+                batch.rows.pop();
+            }
+            if mode == 11 && width > 1 {
+                batch.slot = 1;
+            }
             if mode == 9 && !batch.rows.is_empty() {
                 let number = batch.rows[0].number;
                 let text = batch.rows[0].text.clone();

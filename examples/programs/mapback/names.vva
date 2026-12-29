@@ -35,18 +35,27 @@ pub fn unique<'a>(map: &'a Map, spans: &[Span<'_>]) -> Vec<Name<'a>> {
     result
 }
 
+pub fn render(list: Vec<Name<'_>>, text: &mut String) {
+    text.push_str(&format!("names {}\n", list.len()));
+    for item in list {
+        text.push_str(&format!("{} {}\n", item.index, item.spelling));
+    }
+}
+
 pub fn lookup(r: &mut Reader<'_>) -> Result<String, Fault> {
     let map = forward::prepare(r.bundle()?)?;
     let requests = reverse::queries(r)?;
     r.end()?;
     let mut text = String::new();
+    let mut count = 0usize;
     for q in requests {
         let mut visits = 0usize;
         let list = unique(&map, &index::reverse(&map, q, &mut visits));
-        text.push_str(&format!("names {}\n", list.len()));
-        for item in list {
-            text.push_str(&format!("{} {}\n", item.index, item.spelling));
+        count += list.len();
+        if count > 16384 {
+            return Err(crate::error::fail("names", count));
         }
+        render(list, &mut text);
     }
     Ok(text)
 }

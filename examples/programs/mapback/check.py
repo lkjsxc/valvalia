@@ -339,6 +339,33 @@ def speed(engine):
     print(engine, "reduced", int(ns))
 
 
+def coverage(lines, sizes, limit):
+    text, markers = encode(lines)
+    offsets = {}
+    for row in markers.splitlines()[1:]:
+        pos, i, col, *_ = map(int, row.split())
+        offsets[i, col] = pos
+    mapped = explicit = prefix = 0
+    result = []
+    for i, cells in enumerate(paint(lines, sizes)):
+        line = []
+        start = 0
+        for marker, group in itertools.groupby(cells[:limit]):
+            n = len(list(group))
+            offset = offsets[i, marker[0]] if marker else "-"
+            line.append(f"{start} {start+n} {offset} {label(marker)}")
+            start += n
+            if marker is None:
+                prefix += n
+            elif len(marker) == 1:
+                explicit += n
+            else:
+                mapped += n
+        result.extend([f"line {i} {start} {len(line)}", *line])
+    result.append(f"units {mapped} {explicit} {prefix}")
+    return Case("E" + specimen(lines, sizes) + pack(limit), "\n".join(result), False)
+
+
 def cases(stage):
     sample = (HERE / "sample.in").read_text().rstrip("\n")
     yield Case(sample, "build v1 a.js 1 1 1 6 2\nframe a.js 0 1\nframe a.js 0 3")
@@ -446,6 +473,25 @@ def cases(stage):
         for _, test in workloads(12):
             yield test
 
+    if stage >= 13:
+        for lines, sizes in maps():
+            yield coverage(lines, sizes, max(sizes))
+        for limit in range(7):
+            yield coverage([[(1, *A, 2), (3,), (5, *A, 2)], [], []], [6, 3, 0], limit)
+        yield Case("C" + pack(0), "error slots 1", False)
+        yield Case("C" + pack(1) + bundle("AA") + pack([2, 1]),
+                   f"error backward {len(bundle('AA'))+7}", False)
+        yield Case("C" + pack(1) + bundle("AA") + pack([1]),
+                   f"error short-cuts {len(bundle('AA'))+7}", False)
+        single = bundle("AAAA")
+        yield Case(install("dupe", single, single),
+                   f"error duplicate-path {len(single)+9}", False)
+        yield Case("I" + pack("a") + bundle("") + pack(0), "build a a.js 1 1 1 0 0")
+        yield Case("F" + pack("z") + single + pack(0), "trace z")
+        yield Case("G" + pack("z") + single + frames(("a.js", 0, 1), ("a.js", 0, 1),
+                                                     ("b.js", 0, 1), ("b.js", 0, 1)),
+                   report("z", ["0 a.ts 0 0", "0 a.ts 0 0", "unknown", "unknown"]), False)
+
 
 def compare(cmd, tests, timeout=50):
     batch = "".join(t.line + "\n" for t in tests).encode()
@@ -473,10 +519,11 @@ def program(engine, main=HERE / "main.vva"):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 13))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 14))
     parser.add_argument("--mutation", action="store_true")
     parser.add_argument("--speed", action="store_true")
-    parser.add_argument("--part", choices=("values", "ownership"))
+    parser.add_argument("--part", choices=("values", "ownership", "threads", "sample"))
+    parser.add_argument("--width", type=int, choices=(1, 2, 4))
     args = parser.parse_args()
     WORK.mkdir(exist_ok=True, parents=True)
     if args.speed:
@@ -485,6 +532,14 @@ def main():
     if args.mutation:
         mutation(args.engine)
         return
+    if args.through >= 13 and args.part in (None, "threads", "sample"):
+        import threads
+        if args.part != "sample":
+            threads.verify(args.engine, args.width)
+        if args.engine == "native" and args.part != "threads":
+            threads.sample(args.width)
+        if args.part:
+            return
     if args.through >= 12 and args.part != "values":
         import mistakes
         mistakes.check(args.engine, WORK)

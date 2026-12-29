@@ -1,0 +1,78 @@
+use crate::catalog::Catalog;
+use crate::error::{fail, Fault};
+use crate::input::Reader;
+use crate::traces::{self, Joined};
+
+// Delay delivery beyond the join, e.g. to process another trace first. This
+// queue owns only answers. It confers no right to keep an expired map alive.
+pub struct Inbox {
+    queue: Vec<Joined>,
+    rows: usize,
+}
+
+pub fn empty() -> Inbox {
+    Inbox { queue: Vec::new(), rows: 0 }
+}
+
+impl Inbox {
+    pub fn defer(&mut self, catalog: &mut Catalog, r: &mut Reader<'_>, parallel: bool)
+        -> Result<String, Fault> {
+        let task = traces::request(r, parallel)?;
+        // Preflight the largest possible number of rows. The duplicate-row
+        // transport control can manufacture one extra result.
+        let extra = if task.mode == 9 { 1usize } else { 0usize };
+        if self.queue.len() >= 16 || self.rows + task.count + extra > 4096 {
+            return Err(fail("inbox-limit", 1));
+        }
+        let joined = traces::issue(catalog, &task)?;
+        let text = format!("queued {} {} {}\n", joined.number,
+            joined.sequence, joined.largest());
+        self.rows += joined.rows();
+        self.queue.push(joined);
+        Ok(text)
+    }
+
+    fn take(&mut self, number: usize, sequence: usize) -> Result<Joined, Fault> {
+        for i in 0..self.queue.len() {
+            let reply = &self.queue[i];
+            if reply.number == number && reply.sequence == sequence {
+                let next = self.queue.swap_remove(i);
+                self.rows -= next.rows();
+                return Ok(next);
+            }
+        }
+        Err(fail("missing-reply", sequence))
+    }
+
+    pub fn receive(&mut self, catalog: &mut Catalog, r: &mut Reader<'_>)
+        -> Result<String, Fault> {
+        let number = r.number(1000000)?;
+        let sequence = r.number(1000000)?;
+        let expected = r.id()?;
+        r.end()?;
+        let joined = self.take(number, sequence)?;
+        if expected != joined.id {
+            return Err(fail("reply-build", number));
+        }
+        traces::accept(catalog, joined)
+    }
+
+    pub fn status(&self, catalog: &Catalog, r: &mut Reader<'_>) -> Result<String, Fault> {
+        let number = r.number(1000000)?;
+        r.end()?;
+        let slot = catalog.ticket(number)?;
+        let ticket = &catalog.waiting[slot];
+        let mut out = format!("trace {} {} {} {}\n", number, ticket.id,
+            ticket.sequence, ticket.accepted.len());
+        for group in &ticket.groups {
+            out.push_str(&format!("worker {} {}\n", group.slot, group.attempts));
+        }
+        for item in &self.queue {
+            if item.number == number {
+                out.push_str(&format!("reply {} {} {}\n", item.sequence,
+                    item.base, item.end));
+            }
+        }
+        Ok(out)
+    }
+}

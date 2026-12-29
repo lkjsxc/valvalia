@@ -30,6 +30,10 @@ pub struct Map {
 
 pub fn prepare(bundle: Bundle) -> Result<Map, Fault> {
     let segments = mapping::decode(&bundle)?;
+    Ok(assemble(bundle, segments))
+}
+
+pub fn assemble(bundle: Bundle, segments: Vec<Segment>) -> Map {
     let mut lines = Vec::new();
     for &length in &bundle.lengths {
         lines.push(Line { length, rows: Vec::new() });
@@ -38,7 +42,7 @@ pub fn prepare(bundle: Bundle) -> Result<Map, Fault> {
         lines[s.line].rows.push(s);
     }
     let entries = index::build(&lines);
-    Ok(Map { bundle, lines, entries })
+    Map { bundle, lines, entries }
 }
 
 pub fn label(b: &Bundle, s: &Segment) -> String {

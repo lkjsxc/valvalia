@@ -1,0 +1,123 @@
+use crate::catalog::Catalog;
+use crate::error::{fail, Fault};
+use crate::forward::{self, Line, Map};
+use crate::index;
+use crate::input::{Reader, POSITION};
+use crate::mapping::Segment;
+
+// A breakpoint can miss either a prefix with no marker or an explicit
+// unmapped span. Keep both in the ordered listing, including a marker at
+// column zero, where there is no implicit prefix.
+struct Interval<'a> {
+    start: usize,
+    end: usize,
+    marker: Option<&'a Segment>,
+}
+
+struct Totals {
+    mapped: usize,
+    explicit: usize,
+    prefix: usize,
+}
+
+impl Totals {
+    fn record(&mut self, part: &Interval<'_>) {
+        let n = part.end - part.start;
+        match part.marker {
+            Some(s) => {
+                if s.origin.is_some() {
+                    self.mapped += n;
+                } else {
+                    self.explicit += n;
+                }
+            }
+            None => {
+                self.prefix += n;
+            }
+        }
+    }
+}
+
+fn intervals(line: &Line, limit: usize) -> Vec<Interval<'_>> {
+    let mut spans = Vec::new();
+    let end = line.length.min(limit);
+    let mut start = 0usize;
+    let mut marker = None;
+    for next in &line.rows {
+        if next.column >= end {
+            break;
+        }
+        if start < next.column {
+            spans.push(Interval { start, end: next.column, marker });
+        }
+        start = next.column;
+        marker = Some(next);
+    }
+    if start < end {
+        spans.push(Interval { start, end, marker });
+    }
+    spans
+}
+
+fn offset(marker: Option<&Segment>) -> Option<usize> {
+    if let Some(s) = marker {
+        return Some(s.at);
+    }
+    None
+}
+
+fn check_boundaries(line: &Line, span: &Interval<'_>) -> Result<(), Fault> {
+    let expected = offset(span.marker);
+    let mut visits = 0usize;
+    let left = index::forward(line, span.start, &mut visits);
+    let right = index::forward(line, span.end - 1, &mut visits);
+    if expected != offset(left) || expected != offset(right) {
+        return Err(fail("forward-index", span.start));
+    }
+    Ok(())
+}
+
+fn list(map: &Map, limit: usize) -> Result<String, Fault> {
+    index::validate(map)?;
+    let mut out = String::new();
+    let mut totals = Totals { mapped: 0, explicit: 0, prefix: 0 };
+    for i in 0..map.lines.len() {
+        let line = &map.lines[i];
+        let intervals = intervals(line, limit);
+        out.push_str(&format!("line {} {} {}\n", i, line.length.min(limit), intervals.len()));
+        for part in intervals {
+            check_boundaries(line, &part)?;
+            totals.record(&part);
+            out.push_str(&format!("{} {} ", part.start, part.end));
+            match part.marker {
+                Some(s) => {
+                    let label = forward::label(&map.bundle, s);
+                    out.push_str(&format!("{} {}\n", s.at, label));
+                }
+                None => out.push_str("- unmapped\n"),
+            }
+        }
+    }
+    out.push_str(&format!("units {} {} {}\n", totals.mapped, totals.explicit, totals.prefix));
+    Ok(out)
+}
+
+pub fn bundle(r: &mut Reader<'_>) -> Result<String, Fault> {
+    let map = forward::prepare(r.bundle()?)?;
+    let limit = r.number(POSITION)?;
+    r.end()?;
+    list(&map, limit)
+}
+
+pub fn installed(catalog: &Catalog, r: &mut Reader<'_>) -> Result<String, Fault> {
+    let id = r.id()?;
+    let build = &catalog.live[catalog.version(&id)?];
+    let at = r.at;
+    let path = r.id()?;
+    let limit = r.number(POSITION)?;
+    r.end()?;
+    let Some(slot) = build.find(&path) else {
+        return Err(fail("bundle", at));
+    };
+    list(&build.maps[slot], limit)
+}

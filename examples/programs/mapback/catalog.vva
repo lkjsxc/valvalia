@@ -11,6 +11,10 @@ pub struct Build {
 }
 
 impl Build {
+    pub fn new(id: String) -> Build {
+        Build { id, maps: Vec::new(), pins: 0, bytes: 0 }
+    }
+
     pub fn find(&self, path: &str) -> Option<usize> {
         for i in 0..self.maps.len() {
             if self.maps[i].bundle.path == path {
@@ -32,6 +36,7 @@ pub struct Ticket {
     pub number: usize,
     pub id: String,
     pub frames: Vec<Frame>,
+    pub sequence: usize,
     pub accepted: Vec<String>,
     pub groups: Vec<crate::delivery::Group>,
     copy: Option<Build>,
@@ -61,7 +66,7 @@ fn candidate(r: &mut Reader<'_>) -> Result<Build, Fault> {
         return Err(fail("no-bundles", r.at));
     }
     let start = r.at;
-    let mut next = Build { id, maps: Vec::new(), pins: 0, bytes: 0 };
+    let mut next = Build::new(id);
     for _ in 0..count {
         let at = r.at;
         let b = r.bundle()?;
@@ -94,6 +99,10 @@ impl Catalog {
     pub fn install(&mut self, r: &mut Reader<'_>) -> Result<String, Fault> {
         // Construct and check every map before touching the current version.
         let next = candidate(r)?;
+        self.publish(next)
+    }
+
+    pub fn publish(&mut self, next: Build) -> Result<String, Fault> {
         if self.versions.contains(&next.id) {
             return Err(fail("build-used", 1));
         }
@@ -145,6 +154,7 @@ impl Catalog {
         self.submitted.push(number);
         self.waiting.push(Ticket {
             number, id, frames, copy,
+            sequence: 0,
             accepted: Vec::new(),
             groups: Vec::new(),
         });

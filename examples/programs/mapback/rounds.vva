@@ -7,7 +7,7 @@ struct Receiver {
     next: usize,
     offset: usize,
     ended: bool,
-    error: bool,
+    error: Option<Fault>,
     ready: Vec<Segment>,
     report: String,
 }
@@ -17,7 +17,7 @@ fn receiver() -> Receiver {
         next: 0,
         offset: 0,
         ended: false,
-        error: false,
+        error: None,
         ready: Vec::new(),
         report: String::new(),
     }
@@ -37,9 +37,10 @@ impl Receiver {
         let count = batch.rows.len();
         let state = match batch.status {
             Status::Invalid(e) => {
-                self.error = true;
                 self.ended = true;
-                format!("error {} {}", e.kind, e.at)
+                let reason = format!("error {} {}", e.kind, e.at);
+                self.error = Some(e);
+                reason
             }
             Status::More => {
                 if eof || batch.end != expected {
@@ -69,7 +70,7 @@ impl Receiver {
         out.push_str(&format!("slot {}\n", index));
         out.push_str(&self.report);
         // A rejected stream's partial rows never become queryable.
-        if !self.error {
+        if self.error.is_none() {
             out.push_str(&mapping::describe(&self.ready));
         }
     }
@@ -81,36 +82,105 @@ fn dispatch(workers: &mut Vec<Worker>, jobs: &[Job]) {
     }
 }
 
-pub fn decode(r: &mut Reader<'_>) -> Result<String, Fault> {
+pub struct Rounds {
+    jobs: Vec<Job>,
+    workers: Vec<Worker>,
+    receivers: Vec<Receiver>,
+    pub active: usize,
+    pub largest: usize,
+    pub round: usize,
+    parallel: bool,
+}
+
+pub fn begin(r: &mut Reader<'_>, parallel: bool) -> Result<Rounds, Fault> {
     let jobs = chunks::jobs(r)?;
     r.end()?;
     let mut workers = Vec::new();
     let mut receivers = Vec::new();
-    for slot in 0..jobs.len() {
+    let active = jobs.len();
+    for slot in 0..active {
         workers.push(chunks::worker(slot, &jobs[slot]));
         receivers.push(receiver());
     }
-    let mut active = jobs.len();
-    let mut largest = 0usize;
-    while active != 0 {
-        dispatch(&mut workers, &jobs);
-        for i in 0..workers.len() {
-            if receivers[i].ended {
-                continue;
-            }
-            let Some(batch) = workers[i].reply.take() else {
+    Ok(Rounds { jobs, workers, receivers, parallel, active, largest: 0, round: 0 })
+}
+
+impl Rounds {
+    pub fn step(&mut self) -> Result<(), Fault> {
+        if self.parallel {
+            crate::parallel::decode(&mut self.workers, &self.jobs);
+        } else {
+            dispatch(&mut self.workers, &self.jobs);
+        }
+        for i in 0..self.workers.len() {
+            let Some(batch) = self.workers[i].reply.take() else {
+                if self.receivers[i].ended {
+                    continue;
+                }
                 return Err(fail("missing-batch", i));
             };
-            largest = largest.max(batch.rows.len());
-            receivers[i].accept(i, &jobs[i], batch)?;
-            if receivers[i].ended {
-                active -= 1;
+            if batch.round != self.round {
+                return Err(fail("round", i));
+            }
+            self.largest = self.largest.max(batch.rows.len());
+            self.receivers[i].accept(i, &self.jobs[i], batch)?;
+            if self.receivers[i].ended {
+                self.active -= 1;
             }
         }
+        self.round += 1;
+        Ok(())
     }
-    let mut text = format!("largest {}\n", largest);
-    for i in 0..receivers.len() {
-        receivers[i].summarize(i, &mut text);
+
+    pub fn describe(&self) -> String {
+        let mut text = format!("largest {}\n", self.largest);
+        for i in 0..self.receivers.len() {
+            self.receivers[i].summarize(i, &mut text);
+        }
+        text
     }
-    Ok(text)
+
+    pub fn validate(&self) -> Result<(), Fault> {
+        for i in 0..self.jobs.len() {
+            for j in 0..i {
+                if self.jobs[i].bundle.path == self.jobs[j].bundle.path {
+                    return Err(fail("duplicate-slot-path", i));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn check_errors(&self) -> Result<(), Fault> {
+        for receiver in &self.receivers {
+            if let Some(e) = &receiver.error {
+                return Err(fail(&e.kind, e.at));
+            }
+        }
+        Ok(())
+    }
+
+    // Fully decoded rows are the only source of installed indexes. A build
+    // never borrows the jobs, so the decoder state can be released here.
+    pub fn into_build(mut self, id: String) -> Result<crate::catalog::Build, Fault> {
+        if self.active != 0 {
+            return Err(fail("incomplete", self.round));
+        }
+        self.check_errors()?;
+        let mut build = crate::catalog::Build::new(id);
+        for job in self.jobs {
+            let receiver = self.receivers.remove(0);
+            build.bytes += job.bytes;
+            build.maps.push(crate::forward::assemble(job.bundle, receiver.ready));
+        }
+        Ok(build)
+    }
+}
+
+pub fn decode(r: &mut Reader<'_>, parallel: bool) -> Result<String, Fault> {
+    let mut state = begin(r, parallel)?;
+    while state.active != 0 {
+        state.step()?;
+    }
+    Ok(state.describe())
 }
