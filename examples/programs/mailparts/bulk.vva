@@ -1,0 +1,113 @@
+// Consume only complete, unambiguous tokens from a clean state. A short
+// token, padding, an exceptional character or a limit hands the original
+// byte and its position back to the streaming state machine.
+use crate::base64;
+use crate::quoted;
+use crate::header::LINE;
+
+pub struct Span {
+    pub pos: usize,
+    pub column: usize,
+    pub room: usize,
+}
+
+impl Span {
+    fn hard_break(&mut self, data: &[u8], end: usize, out: &mut Vec<u8>) -> bool {
+        if self.room < 2 || self.pos + 1 >= end || data[self.pos + 1] != 10 {
+            return false;
+        }
+        out.push(13);
+        out.push(10);
+        self.pos += 2;
+        self.column = 0;
+        self.room -= 2;
+        true
+    }
+
+    pub fn seven(&mut self, data: &[u8], end: usize, out: &mut Vec<u8>) {
+        while self.pos < end && self.room > 0 {
+            if data[self.pos] == 13 {
+                if !self.hard_break(data, end, out) {
+                    return;
+                }
+                continue;
+            }
+            let start = self.pos;
+            let cap = self.room.min(LINE - self.column);
+            let limit = end.min(start + cap);
+            while self.pos < limit {
+                let b = data[self.pos];
+                if b == 0 || b > 127 || b == 13 || b == 10 {
+                    break;
+                }
+                self.pos += 1;
+            }
+            if self.pos == start {
+                return;
+            }
+            out.extend_from_slice(&data[start..self.pos]);
+            let n = self.pos - start;
+            self.room -= n;
+            self.column += n;
+        }
+    }
+
+    pub fn quoted(&mut self, data: &[u8], end: usize, out: &mut Vec<u8>) {
+        while self.pos < end && self.room > 0 {
+            let pos = self.pos;
+            let b = data[pos];
+            if b == 13 {
+                if !self.hard_break(data, end, out) {
+                    return;
+                }
+                continue;
+            }
+            if b < 32 || b > 126 || self.column == LINE {
+                return;
+            }
+            if b != b'=' {
+                out.push(b);
+                self.pos += 1;
+                self.column += 1;
+            } else {
+                if pos + 2 >= end || self.column + 3 > LINE {
+                    return;
+                }
+                let Some(hi) = quoted::digit(data[pos + 1]) else {
+                    return;
+                };
+                let Some(lo) = quoted::digit(data[pos + 2]) else {
+                    return;
+                };
+                out.push(hi * 16 + lo);
+                self.pos += 3;
+                self.column += 3;
+            }
+            self.room -= 1;
+        }
+    }
+
+    pub fn base64(&mut self, data: &[u8], end: usize, out: &mut Vec<u8>) {
+        while self.pos < end {
+            let pos = self.pos;
+            if data[pos] == 13 && pos + 1 < end && data[pos + 1] == 10 {
+                self.pos += 2;
+                self.column = 0;
+                continue;
+            }
+            if self.room < 3 || pos + 3 >= end || self.column + 4 > LINE {
+                return;
+            }
+            let Some(a) = base64::value(data[pos]) else { return; };
+            let Some(b) = base64::value(data[pos + 1]) else { return; };
+            let Some(c) = base64::value(data[pos + 2]) else { return; };
+            let Some(d) = base64::value(data[pos + 3]) else { return; };
+            out.push(((a << 2) | (b >> 4)) as u8);
+            out.push(((b << 4) | (c >> 2)) as u8);
+            out.push(((c << 6) | d) as u8);
+            self.room -= 3;
+            self.pos += 4;
+            self.column += 4;
+        }
+    }
+}

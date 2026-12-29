@@ -1,0 +1,37 @@
+// The owner records a bounded schedule in delivery order. A failed
+// message drops the complete journal, including any prior joins.
+use crate::problem::{at, Fault};
+use crate::worker::Slot;
+use crate::join::Pass;
+
+const MAX_EVENTS: usize = 4096;
+
+pub struct Journal {
+    pub enabled: bool,
+    count: usize,
+    text: String,
+}
+
+pub fn new(enabled: bool) -> Journal {
+    Journal { enabled, count: 0, text: String::new() }
+}
+
+impl Journal {
+    pub fn record(&mut self, pass: usize, index: usize, requests: &Pass, slot: &Slot)
+        -> Result<(), Fault> {
+        if !self.enabled {
+            return Ok(());
+        }
+        if self.count == MAX_EVENTS {
+            return Err(at("journal-limit", pass));
+        }
+        let line = requests.describe(pass, index, slot);
+        self.text.push_str(&line);
+        self.count += 1;
+        Ok(())
+    }
+
+    pub fn finish(self) -> String {
+        self.text
+    }
+}

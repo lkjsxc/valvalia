@@ -1,0 +1,81 @@
+use crate::token::Alphabet;
+use crate::problem::{at, Fault};
+
+pub struct Printable;
+
+impl Alphabet for Printable {
+    type Symbol = u8;
+    fn read(&self, byte: u8, pos: usize) -> Result<u8, Fault> {
+        if byte == 13 || byte == 10 || (byte >= 32 && byte <= 126) {
+            return Ok(byte);
+        }
+        Err(at("printable", pos))
+    }
+}
+
+pub struct Escape {
+    start: Option<usize>,
+    high: Option<u8>,
+}
+
+pub fn empty() -> Escape {
+    Escape { start: None, high: None }
+}
+
+pub fn digit(b: u8) -> Option<u8> {
+    if b >= b'0' && b <= b'9' {
+        return Some(b - b'0');
+    }
+    if b >= b'A' && b <= b'F' {
+        return Some(b - b'A' + 10);
+    }
+    if b >= b'a' && b <= b'f' {
+        return Some(b - b'a' + 10);
+    }
+    None
+}
+
+impl Escape {
+    pub fn clear(&self) -> bool {
+        self.start.is_none()
+    }
+
+    pub fn accept(&mut self, b: u8, pos: usize, out: &mut Vec<u8>) -> Result<(), Fault> {
+        if self.start.is_none() {
+            if b == b'=' {
+                self.start = Some(pos);
+            } else {
+                out.push(b);
+            }
+            return Ok(());
+        }
+        let Some(n) = digit(b) else {
+            return Err(at("hex", pos));
+        };
+        if let Some(upper) = self.high.take() {
+            out.push(upper * 16 + n);
+            self.start = None;
+        } else {
+            self.high = Some(n);
+        }
+        Ok(())
+    }
+
+    pub fn newline(&mut self, cr: usize, out: &mut Vec<u8>) -> Result<(), Fault> {
+        if self.high.is_some() {
+            return Err(at("hex", cr));
+        }
+        if self.start.take().is_none() {
+            out.push(13);
+            out.push(10);
+        }
+        Ok(())
+    }
+
+    pub fn finish(&self) -> Result<(), Fault> {
+        if let Some(pos) = self.start {
+            return Err(at("escape", pos));
+        }
+        Ok(())
+    }
+}

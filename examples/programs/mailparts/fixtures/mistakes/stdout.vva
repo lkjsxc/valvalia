@@ -1,0 +1,6 @@
+fn emit(out: &mut Stdout) { out.write(b"x"); }
+fn work() {}
+pub fn main(mut out: Stdout, threads: Threads) {
+    par { work(), work() };
+    emit(&mut out);
+}

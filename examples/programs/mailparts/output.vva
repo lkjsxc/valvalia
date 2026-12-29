@@ -1,0 +1,52 @@
+use crate::tree::Node;
+use crate::visit::{self, Find};
+use crate::render;
+use crate::problem::{at, Fault};
+
+// One entry per leaf, never per group. All records and all decoded bytes
+// stay private until the last result has passed validation.
+pub struct Checked {
+    pub bodies: Vec<Vec<u8>>,
+}
+
+fn list(nodes: &[Node], ids: &[usize], data: &Checked) -> String {
+    let mut text = String::new();
+    for n in 0..ids.len() {
+        let leaf = &nodes[ids[n]];
+        let size = data.bodies[n].len();
+        let line = render::row(&leaf.path, &leaf.head, leaf.end, size);
+        text.push_str(&line);
+    }
+    text
+}
+
+fn lookup(nodes: &[Node], ids: &[usize], path: &str) -> Result<usize, Fault> {
+    let mut find = Find { path: path.to_owned(), hit: None };
+    visit::walk(nodes, 0, &mut find);
+    let Some(id) = find.hit else {
+        return Err(at("missing", 0));
+    };
+    if !nodes[id].head.boundary.is_empty() {
+        return Err(at("group", 0));
+    }
+    if nodes[id].head.name.is_empty() {
+        return Err(at("attachment", 0));
+    }
+    for i in 0..ids.len() {
+        if ids[i] == id {
+            return Ok(i);
+        }
+    }
+    Err(at("incomplete", id))
+}
+
+pub fn publish(nodes: &[Node], ids: &[usize], data: Checked, command: &str) -> Result<String, Fault> {
+    if data.bodies.len() != ids.len() {
+        return Err(at("incomplete", data.bodies.len()));
+    }
+    if command == "list" {
+        return Ok(list(nodes, ids, &data));
+    }
+    let index = lookup(nodes, ids, command)?;
+    Ok(render::hex(&data.bodies[index]))
+}

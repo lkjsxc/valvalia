@@ -1,0 +1,170 @@
+use crate::mailbox::{Reply, Ticket, Payload, Receipt};
+use crate::problem::{at, Fault};
+use crate::worker::{Slot, Task};
+
+// Owner-side controls for deterministic delivery experiments. A retained
+// reply crosses an actual message boundary in batch mode.
+pub struct Policy {
+    pub parallel: bool,
+    pub backward: bool,
+    pub reverse: bool,
+    pub rotate: bool,
+    pub cancel: bool,
+    pub audit: bool,
+    pub retain: bool,
+    pub replay: bool,
+}
+
+pub fn parse(words: &str) -> Option<Policy> {
+    let mut policy = Policy {
+        parallel: false,
+        backward: false,
+        reverse: false,
+        rotate: false,
+        cancel: false,
+        audit: false,
+        retain: false,
+        replay: false,
+    };
+    if !words.is_empty() {
+        for word in words.split(',') {
+            match word {
+                "parallel" => policy.parallel = true,
+                "backward" => policy.backward = true,
+                "reverse" => policy.reverse = true,
+                "rotate" => policy.rotate = true,
+                "cancel" => policy.cancel = true,
+                "audit" => policy.audit = true,
+                "retain" => policy.retain = true,
+                "replay" => policy.replay = true,
+                _ => return None,
+            }
+        }
+    }
+    if policy.retain && policy.replay {
+        return None;
+    }
+    Some(policy)
+}
+
+pub struct Counts {
+    pub accepted: usize,
+    pub rejected: usize,
+    pub reserved: usize,
+    pub retired: usize,
+    pub replayed: bool,
+    pub saved: bool,
+}
+
+pub fn counts() -> Counts {
+    Counts {
+        accepted: 0,
+        rejected: 0,
+        reserved: 0,
+        retired: 0,
+        replayed: false,
+        saved: false,
+    }
+}
+
+// Bad tickets carry a visible byte so accepting even a single one would
+// also change the output. Check that rejection leaves the receipt intact.
+fn stray(ticket: Ticket) -> Reply {
+    Reply { ticket, payload: Payload::Bytes(vec![255u8]) }
+}
+
+fn reject(mail: &[u8], task: &Task, record: &mut Receipt, reply: Reply, stats: &mut Counts)
+    -> Result<(), Fault> {
+    let before = record.body.len();
+    let expected = record.expected.chunk;
+    let done = record.done;
+    if record.accept(mail, task.start, task.end, reply)? {
+        return Err(at("accepted-stray", task.start));
+    }
+    if before != record.body.len() || expected != record.expected.chunk || record.done != done {
+        return Err(at("changed-receipt", task.start));
+    }
+    stats.rejected += 1;
+    Ok(())
+}
+
+fn replay(mail: &[u8], task: &Task, record: &mut Receipt, delayed: &mut Option<Reply>,
+          stats: &mut Counts) -> Result<(), Fault> {
+    let Some(old) = delayed.take() else {
+        return Err(at("no-replay", 0));
+    };
+    let expected = &record.expected;
+    if old.ticket.message == expected.message || old.ticket.path != expected.path
+        || old.ticket.chunk != expected.chunk {
+        return Err(at("replay-identity", task.start));
+    }
+    reject(mail, task, record, old, stats)?;
+    stats.replayed = true;
+    Ok(())
+}
+
+fn retain(reply: &Reply, delayed: &mut Option<Reply>, stats: &mut Counts) -> Result<(), Fault> {
+    match &reply.payload {
+        Payload::Bytes(bytes) => {
+            let ticket = reply.ticket.copy_id();
+            *delayed = Some(Reply { ticket, payload: Payload::Bytes(bytes.clone()) });
+            stats.saved = true;
+            Ok(())
+        }
+        _ => Err(at("no-batch", 0)),
+    }
+}
+
+pub fn receive(mail: &[u8], slot: &mut Slot, records: &mut [Receipt], policy: &Policy,
+               delayed: &mut Option<Reply>, stats: &mut Counts) -> Result<(), Fault> {
+    let Some(reply) = slot.reply.take() else {
+        return Ok(());
+    };
+    let Some(task) = &slot.task else {
+        return Err(at("orphan", 0));
+    };
+    let record = &mut records[task.leaf];
+    if policy.replay && !stats.replayed {
+        replay(mail, task, record, delayed, stats)?;
+    }
+    if policy.retain && !stats.saved {
+        retain(&reply, delayed, stats)?;
+    }
+    let mut duplicate = None;
+    if policy.audit {
+        let mut ahead = reply.ticket.copy_id();
+        ahead.chunk += 1;
+        reject(mail, task, record, stray(ahead), stats)?;
+        let mut misdirected = reply.ticket.copy_id();
+        misdirected.path.push_str(".9");
+        reject(mail, task, record, stray(misdirected), stats)?;
+        duplicate = Some(stray(reply.ticket.copy_id()));
+    }
+    if !record.accept(mail, task.start, task.end, reply)? {
+        return Err(at("delivery", task.start));
+    }
+    stats.accepted += 1;
+    if let Some(extra) = duplicate {
+        reject(mail, task, record, extra, stats)?;
+    }
+    if record.done {
+        slot.task = None;
+        stats.retired += 1;
+    }
+    Ok(())
+}
+
+impl Counts {
+    pub fn verify(&self, policy: &Policy, total: usize) -> Result<(), Fault> {
+        if self.retired != total || self.reserved != total {
+            return Err(at("accounting", self.retired));
+        }
+        let injected = if policy.audit { self.accepted * 3 } else { 0 };
+        let replays = if policy.replay { 1 } else { 0 };
+        if self.rejected != injected + replays || self.saved != policy.retain
+            || self.replayed != policy.replay {
+            return Err(at("rejections", self.rejected));
+        }
+        Ok(())
+    }
+}

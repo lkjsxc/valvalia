@@ -1,0 +1,45 @@
+use crate::problem::Fault;
+
+pub struct Invalid<'a> {
+    pub fault: Fault,
+    pub token: &'a [u8],
+}
+
+// A decoder chooses which physical bytes may enter its state machine.
+// It never receives bytes from the next chunk as lookahead.
+pub trait Alphabet {
+    type Symbol;
+    fn read(&self, byte: u8, pos: usize) -> Result<Self::Symbol, Fault>;
+}
+
+pub struct Tokens<'a, D> {
+    pub mail: &'a [u8],
+    pub cursor: usize,
+    pub end: usize,
+    pub decoder: D,
+}
+
+impl<'a, D: Alphabet> Iterator for Tokens<'a, D> {
+    type Item = Result<D::Symbol, Invalid<'a>>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.cursor >= self.end {
+            return None;
+        }
+        let pos = self.cursor;
+        self.cursor += 1;
+        match self.decoder.read(self.mail[pos], pos) {
+            Ok(symbol) => Some(Ok(symbol)),
+            Err(fault) => {
+                let token = &self.mail[pos..pos + 1];
+                Some(Err(Invalid { fault, token }))
+            }
+        }
+    }
+}
+
+impl<'a> From<Invalid<'a>> for Fault {
+    fn from(bad: Invalid<'a>) -> Fault {
+        bad.fault
+    }
+}
