@@ -1,0 +1,185 @@
+// IDs index scratch arrays. Slot zero is reserved for absent inputs.
+pub const MAX_ID: usize = 4096;
+const MAX_RULES: usize = 8192;
+const MAX_ROOTS: usize = 64;
+const MAX_BYTES: usize = 4294967295;
+
+pub struct Object<'a> {
+    pub id: usize,
+    pub size: usize,
+    pub class: &'a str,
+}
+
+pub struct Root<'a> {
+    pub name: &'a str,
+    pub id: usize,
+    pub line: usize,
+}
+
+pub struct Rule<'a> {
+    pub id: usize,
+    pub source: usize,
+    pub field: &'a str,
+    pub target: usize,
+    pub line: usize,
+}
+
+pub struct Heap<'a> {
+    pub objects: Vec<Object<'a>>,
+    pub roots: Vec<Root<'a>>,
+    pub rules: Vec<Rule<'a>>,
+    pub total: usize,
+    pub width: usize,
+}
+
+pub struct Error {
+    pub line: usize,
+    pub kind: &'static str,
+}
+
+pub fn number(s: &str, line: usize, min: usize, max: usize) -> Result<usize, Error> {
+    let mut n = 0usize;
+    for b in s.bytes() {
+        if b < 48 || b > 57 {
+            return Err(Error { line, kind: "number" });
+        }
+        n = 10 * n + (b - 48) as usize;
+        if n > max {
+            return Err(Error { line, kind: "range" });
+        }
+    }
+    if s.is_empty() || n < min {
+        return Err(Error { line, kind: "range" });
+    }
+    Ok(n)
+}
+
+fn object_id(s: &str, line: usize) -> Result<usize, Error> {
+    number(s, line, 1, MAX_ID)
+}
+
+fn name(s: &str, line: usize) -> Result<&str, Error> {
+    if s.len() > 64 || !s.bytes().all(|b| b.is_ascii_alphanumeric() || b == 95 || b == 45) {
+        return Err(Error { line, kind: "name" });
+    }
+    Ok(s)
+}
+
+fn object<'a>(h: &mut Heap<'a>, row: &[&'a str], line: usize,
+              present: &mut [bool]) -> Result<(), Error> {
+    let id = object_id(row[1], line)?;
+    let size = number(row[2], line, 0, MAX_BYTES)?;
+    let class = name(row[3], line)?;
+    if present[id] {
+        return Err(Error { line, kind: "duplicate-object" });
+    }
+    if size > MAX_BYTES - h.total {
+        return Err(Error { line, kind: "total" });
+    }
+    h.total += size;
+    present[id] = true;
+    h.width = h.width.max(id + 1);
+    h.objects.push(Object { id, size, class });
+    Ok(())
+}
+
+fn root<'a>(h: &mut Heap<'a>, row: &[&'a str], line: usize) -> Result<(), Error> {
+    let label = name(row[1], line)?;
+    let id = object_id(row[2], line)?;
+    if h.roots.len() == MAX_ROOTS {
+        return Err(Error { line, kind: "roots" });
+    }
+    for other in &h.roots {
+        if other.name == label {
+            return Err(Error { line, kind: "duplicate-root" });
+        }
+    }
+    h.roots.push(Root { name: label, id, line });
+    Ok(())
+}
+
+fn edge<'a>(h: &mut Heap<'a>, row: &[&'a str], line: usize,
+            used: &mut [bool]) -> Result<(), Error> {
+    let id = number(row[1], line, 1, MAX_RULES)?;
+    let source = object_id(row[2], line)?;
+    let field = name(row[3], line)?;
+    let target = object_id(row[4], line)?;
+    if used[id] {
+        return Err(Error { line, kind: "duplicate-rule" });
+    }
+    used[id] = true;
+    h.rules.push(Rule { id, source, field, target, line });
+    Ok(())
+}
+
+fn resolve(h: &Heap, present: &[bool]) -> Result<(), Error> {
+    let mut first = 0usize;
+    for root in &h.roots {
+        if !present[root.id] {
+            first = root.line;
+            break;
+        }
+    }
+    for rule in &h.rules {
+        if !present[rule.source] || !present[rule.target] {
+            if first == 0 || rule.line < first {
+                first = rule.line;
+            }
+            break;
+        }
+    }
+    if first != 0 {
+        return Err(Error { line: first, kind: "unknown" });
+    }
+    if h.objects.is_empty() {
+        return Err(Error { line: 1, kind: "empty" });
+    }
+    Ok(())
+}
+
+pub fn parse(text: &str) -> Result<Heap<'_>, Error> {
+    let mut h = Heap {
+        objects: Vec::new(),
+        roots: Vec::new(),
+        rules: Vec::new(),
+        total: 0,
+        width: 1,
+    };
+    let mut present = vec![false; MAX_ID + 1];
+    let mut used = vec![false; MAX_RULES + 1];
+    for (offset, raw) in text.lines().enumerate() {
+        let line = offset + 1;
+        let row: Vec<&str> = raw.split_whitespace().collect();
+        if row.is_empty() {
+            continue;
+        }
+        if row[0] == "object" && row.len() == 4 {
+            object(&mut h, &row, line, &mut present)?;
+        } else if row[0] == "root" && row.len() == 3 {
+            root(&mut h, &row, line)?;
+        } else if row[0] == "edge" && row.len() == 5 {
+            edge(&mut h, &row, line, &mut used)?;
+        } else {
+            return Err(Error { line, kind: "syntax" });
+        }
+    }
+    resolve(&h, &present)?;
+    h.objects.sort_by_key(|o| o.id);
+    h.roots.sort_by(|a, b| a.name.cmp(&b.name));
+    h.rules.sort_by_key(|r| r.id);
+    Ok(h)
+}
+
+pub fn records(h: &Heap) -> String {
+    let mut s = format!("dump {} {} {} {}\n", h.objects.len(), h.total, h.roots.len(), h.rules.len());
+    for o in &h.objects {
+        s.push_str(&format!("object {} {} {}\n", o.id, o.size, o.class));
+    }
+    for root in &h.roots {
+        s.push_str(&format!("root {} {}\n", root.name, root.id));
+    }
+    for r in &h.rules {
+        s.push_str(&format!("edge {} {} {} {}\n", r.id, r.source, r.field, r.target));
+    }
+    s
+}

@@ -1,0 +1,44 @@
+// One bounded input, a separate namespace for every snapshot.
+mod dump;
+
+fn read(input: &mut Stdin) -> Result<String, &'static str> {
+    let mut bytes = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        let count = match input.read(&mut chunk) {
+            Ok(n) => n,
+            Err(_) => return Err("read"),
+        };
+        if count == 0 {
+            break;
+        }
+        if bytes.len() + count > 1048576 {
+            return Err("input-limit");
+        }
+        bytes.extend_from_slice(&chunk[..count]);
+    }
+    match String::from_utf8(bytes) {
+        Ok(text) => Ok(text),
+        Err(_) => Err("utf8"),
+    }
+}
+
+fn snapshot(text: &str) -> String {
+    let heap = match dump::parse(text) {
+        Ok(value) => value,
+        Err(e) => return format!("error {} {}\n", e.line, e.kind),
+    };
+    dump::records(&heap)
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    match read(&mut input) {
+        Ok(text) => {
+            for block in text.split("\n---\n") {
+                out.write(snapshot(block).as_bytes());
+                out.write(b".\n");
+            }
+        }
+        Err(kind) => out.write(format!("error 0 {kind}\n.\n").as_bytes()),
+    }
+}
