@@ -1,0 +1,22 @@
+replay
+begin 81
+begin 70
+begin 91
+begin 5
+begin 6
+begin 3
+begin 4
+request 81 A W
+request 70 B W
+request 81 B R
+request 70 A W
+request 91 X R
+request 5 Y W
+request 6 X W
+request 5 X R
+request 91 Y W
+request 3 X R
+request 4 A R
+resolve
+resolve
+resolve

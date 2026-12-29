@@ -1,0 +1,71 @@
+use std::collections::{hash_map, HashMap};
+use std::hash::RandomState;
+use crate::edges::{Edge, Graph, rebuild};
+use crate::locks::Table;
+
+// The source library's entry type names the builder explicitly.
+fn adjust(entry: hash_map::Entry<'_, usize, usize, RandomState>, add: bool) {
+    let count = entry.or_insert(0);
+    if add {
+        *count += 1;
+    } else {
+        *count -= 1;
+    }
+}
+
+pub fn install(graph: &mut Graph, index: usize, edges: Vec<Edge>) {
+    replace(graph, index, edges, true);
+}
+
+// Appending a waiter cannot alter any earlier wait. During removals stop
+// the skip at the first difference, including holder and grant transitions.
+pub fn replace(graph: &mut Graph, index: usize, edges: Vec<Edge>, skip: bool) -> usize {
+    let previous = &graph.lists[index];
+    let mut shared = 0;
+    if skip {
+        while shared < previous.len() && shared < edges.len() && previous[shared] == edges[shared] {
+            shared += 1;
+        }
+    }
+    let changes = previous.len() + edges.len() - 2 * shared;
+    for i in shared..previous.len() {
+        adjust(graph.incoming.entry(previous[i].blocker.id), false);
+    }
+    for i in shared..edges.len() {
+        adjust(graph.incoming.entry(edges[i].blocker.id), true);
+    }
+    graph.lists[index] = edges;
+    changes
+}
+
+pub fn empty() -> Graph {
+    Graph { lists: Vec::new(), incoming: HashMap::new() }
+}
+
+pub fn same(a: &Graph, b: &Graph) -> bool {
+    if a.lists != b.lists || a.incoming.len() != b.incoming.len() {
+        return false;
+    }
+    for (id, count) in &a.incoming {
+        if b.incoming.get(id) != Some(count) {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn verify(table: &Table, out: &mut String) {
+    let reference = rebuild(table);
+    if !same(&table.graph, &reference) {
+        out.push_str("inconsistent graph\n");
+        return;
+    }
+    let mut ids = table.live.clone();
+    ids.sort();
+    out.push_str("incoming");
+    for id in ids {
+        let count = table.graph.incoming[&id];
+        out.push_str(&format!(" {}={}", id, count));
+    }
+    out.push('\n');
+}

@@ -1,0 +1,14 @@
+verify
+begin 90
+begin 4
+begin 23
+begin 41
+request 90 C R
+request 4 c W
+request 23 C R
+request 90 A R
+request 41 A W
+cancel 4
+finish 90
+cancel 23
+finish 41

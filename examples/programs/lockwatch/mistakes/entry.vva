@@ -1,0 +1,8 @@
+use std::collections::HashMap;
+fn example() -> usize {
+    let mut counts: HashMap<usize, usize> = HashMap::new();
+    let entry = counts.entry(2);
+    counts.clear();
+    *entry.or_insert(1)
+}
+fn main() -> usize { example() }

@@ -1,0 +1,7 @@
+fn accept(batch: Vec<usize>) -> usize { batch.len() }
+fn example() -> usize {
+    let batch = vec![1usize];
+    let n = accept(batch);
+    batch.len()
+}
+fn main() -> usize { example() }

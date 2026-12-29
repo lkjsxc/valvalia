@@ -1,0 +1,43 @@
+// A late slot leaves its old facts visible. Compare only validated batches
+// against the old table and never build a graph from a partial installation.
+use crate::batch::{Reply, Replacement};
+use crate::edges::{Edge, evidence};
+use crate::locks::Table;
+use crate::report::ticket;
+
+fn differences(slot: usize, label: &str, kind: &str, first: &[Edge], second: &[Edge],
+               out: &mut String) {
+    for edge in first {
+        if !second.contains(edge) {
+            let text = evidence(label, *edge);
+            out.push_str(&format!("late {} {} edge {}\n", slot, kind, text));
+        }
+    }
+}
+
+fn describe(old: &Table, slot: usize, change: &Replacement, out: &mut String) {
+    let label = change.row.label.as_str();
+    for admitted in &change.grants {
+        out.push_str(&format!("late {} missed grant {} {}\n", slot, label, ticket(admitted)));
+    }
+    if change.touch.previous > 0 {
+        let index = old.find(&change.touch.key);
+        let prior = &old.graph.lists[index];
+        differences(slot, label, "stale", prior, &change.edges, out);
+        differences(slot, label, "missed", &change.edges, prior, out);
+    }
+    // A new resource receives just one request and has no dependencies.
+}
+
+pub fn explain(old: &Table, replies: &[Reply], out: &mut String) {
+    // The probe has exactly two slots. Diagnostics always use slot order.
+    for slot in 0..replies.len() {
+        for reply in replies {
+            if reply.tag.slot == slot {
+                for change in &reply.changes {
+                    describe(old, slot, change, out);
+                }
+            }
+        }
+    }
+}

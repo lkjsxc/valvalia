@@ -1,0 +1,25 @@
+replay
+begin 1
+begin 2
+begin 3
+begin 4
+begin 5
+request 1 Zoology W
+request 1 Apple W
+request 2 zoology R
+request 3 APPLE R
+request 4 zoology R
+request 5 zoology W
+finish 1
+request 5 apple W
+finish 4
+finish 2
+finish 3
+cancel 5
+begin 6
+begin 7
+begin 8
+request 6 apple R
+request 7 APPLE W
+request 8 apple R
+cancel 7

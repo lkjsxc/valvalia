@@ -1,0 +1,28 @@
+use crate::locks::{Table, Request};
+use crate::trace::mode;
+
+pub fn ticket(r: &Request) -> String {
+    format!("{}{}@{}", r.id, mode(r.write), r.at)
+}
+
+pub fn queues(table: &Table, at: usize, out: &mut String) {
+    for row in &table.rows {
+        for i in 0..row.held {
+            let r = row.queue[i];
+            if r.since == at {
+                out.push_str(&format!("grant {} {}\n", row.label, ticket(&r)));
+            }
+        }
+    }
+    for row in &table.rows {
+        if row.queue.is_empty() {
+            continue;
+        }
+        out.push_str(&format!("queue {}", row.label));
+        for i in 0..row.queue.len() {
+            let status = if i < row.held { "+" } else { "-" };
+            out.push_str(&format!(" {}{}", status, ticket(&row.queue[i])));
+        }
+        out.push('\n');
+    }
+}

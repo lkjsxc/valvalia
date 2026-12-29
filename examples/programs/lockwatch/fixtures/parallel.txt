@@ -1,0 +1,12 @@
+parallel 2 reverse audit 2 8
+begin 1
+begin 2
+begin 3
+request 1 X W
+request 2 Y W
+request 3 X R
+request 1 Y W
+request 2 X R
+cancel 1
+finish 3
+finish 2

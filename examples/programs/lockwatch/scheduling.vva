@@ -1,0 +1,35 @@
+// The grant is deliberately invisible. A header chooses how many logical
+// slots exist and how their joined replies reach the owner.
+pub struct Schedule<'a> {
+    pub header: &'a str,
+    pub slots: usize,
+    pub reverse: bool,
+}
+
+pub fn schedule<'a>(line: &'a str) -> Option<Schedule<'a>> {
+    let Some(raw) = line.strip_prefix("parallel ") else {
+        return Some(Schedule { header: line, slots: 0, reverse: false });
+    };
+    let (count, rest) = raw.split_once(' ')?;
+    let (order, header) = rest.split_once(' ')?;
+    let slots = match count {
+        "1" => 1usize,
+        "2" => 2,
+        "3" => 3,
+        "4" => 4,
+        _ => return None,
+    };
+    let reverse = match order {
+        "forward" => false,
+        "reverse" => true,
+        _ => return None,
+    };
+    let config = crate::options::parse(header)?;
+    if header == "trace" || header.starts_with("slots ") {
+        return None;
+    }
+    if config.width != 0 && config.width != slots {
+        return None;
+    }
+    Some(Schedule { header, slots, reverse })
+}

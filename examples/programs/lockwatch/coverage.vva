@@ -1,0 +1,65 @@
+// A delivery can agree with a mistaken dispatch. Check command coverage
+// independently, including the case of a cancellation with no holdings.
+use crate::locks::{Row, Table};
+use crate::plan::{Action, Job, assignment};
+use crate::trace::Op;
+
+fn job_count(jobs: &[Job]) -> usize {
+    let mut count = 0usize;
+    for job in jobs {
+        count += job.keys.len();
+    }
+    count
+}
+
+fn present(jobs: &[Job], row: &Row) -> bool {
+    let slot = assignment(&row.key, jobs.len());
+    for touch in &jobs[slot].keys {
+        if touch.key == row.key && touch.previous == row.version {
+            return true;
+        }
+    }
+    false
+}
+
+fn removal(table: &Table, jobs: &[Job], id: usize, sent: usize) -> bool {
+    let mut count = 0;
+    for row in &table.rows {
+        for request in &row.queue {
+            if request.id == id {
+                if !present(jobs, row) {
+                    return false;
+                }
+                count += 1;
+                break;
+            }
+        }
+    }
+    // With every distinct target accounted for, extra or repeated keys
+    // cannot fit within the expected total.
+    count == sent
+}
+
+fn request(table: &Table, jobs: &[Job], action: &Action) -> bool {
+    let key = action.name.to_ascii_lowercase();
+    let slot = assignment(&key, jobs.len());
+    let touches = &jobs[slot].keys;
+    if touches.len() != 1 || touches[0].key != key {
+        return false;
+    }
+    for row in &table.rows {
+        if row.key == key {
+            return touches[0].previous == row.version;
+        }
+    }
+    touches[0].previous == 0
+}
+
+pub fn complete(table: &Table, jobs: &[Job], action: &Action) -> bool {
+    let sent = job_count(jobs);
+    match action.op {
+        Op::Request => sent == 1 && request(table, jobs, action),
+        Op::Finish | Op::Cancel => removal(table, jobs, action.id, sent),
+        Op::Begin | Op::Resolve => sent == 0,
+    }
+}

@@ -1,0 +1,131 @@
+// Every accepted command has one job per slot, including empty jobs.
+// A cancellation removes requests at their original keys in a single round.
+use crate::trace::{Command, Op};
+use crate::locks::Table;
+use crate::cycles::{search, victim};
+
+pub struct Action {
+    pub op: Op,
+    pub id: usize,
+    pub name: String,
+    pub write: bool,
+    pub at: usize,
+    pub resolving: bool,
+}
+
+pub fn prepare(table: &Table, c: &Command) -> Result<Action, &'static str> {
+    table.check(c)?;
+    let mut op = c.op;
+    let mut id = c.id;
+    let resolving = op == Op::Resolve;
+    if resolving {
+        let groups = search(&table.live, &table.graph);
+        if let Some(choice) = victim(&groups, &table.starts) {
+            op = Op::Cancel;
+            id = choice;
+        }
+    }
+    Ok(Action {
+        op,
+        id,
+        write: c.write,
+        at: c.at,
+        name: c.name.to_string(),
+        resolving,
+    })
+}
+
+pub fn assignment(key: &str, width: usize) -> usize {
+    // Stable under insertion and deletion, unlike a sorted-row index.
+    let mut slot = 0usize;
+    for byte in key.bytes() {
+        slot = (slot * 31 + byte as usize) % width;
+    }
+    slot
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct Touch {
+    pub key: String,
+    pub previous: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Tag {
+    pub run: usize,
+    pub at: usize,
+    pub slot: usize,
+    pub revision: usize,
+}
+
+#[derive(Clone)]
+pub struct Job {
+    pub tag: Tag,
+    pub keys: Vec<Touch>,
+}
+
+pub struct Slot {
+    pub id: usize,
+    pub revision: usize,
+    pub updates: usize,
+    pub keys: Vec<String>,
+}
+
+pub fn workers(width: usize) -> Vec<Slot> {
+    let mut slots = Vec::new();
+    for id in 0..width {
+        slots.push(Slot { id, revision: 0, updates: 0, keys: Vec::new() });
+    }
+    slots
+}
+
+pub fn dispatch(table: &Table, slots: &[Slot], run: usize, action: &Action) -> Vec<Job> {
+    let mut jobs = Vec::new();
+    for slot in slots {
+        let tag = Tag {
+            run,
+            at: action.at,
+            slot: slot.id,
+            revision: slot.revision,
+        };
+        jobs.push(Job { tag, keys: Vec::new() });
+    }
+    if action.op == Op::Request {
+        let key = action.name.to_ascii_lowercase();
+        let owner = assignment(&key, slots.len());
+        let pos = table.find(&key);
+        let mut previous = 0;
+        if pos < table.rows.len() && table.rows[pos].key == key {
+            previous = table.rows[pos].version;
+        }
+        jobs[owner].keys.push(Touch { key, previous });
+    }
+    if action.op == Op::Cancel || action.op == Op::Finish {
+        for row in &table.rows {
+            if row.queue.iter().any(|r| r.id == action.id) {
+                let owner = assignment(&row.key, slots.len());
+                let key = row.key.clone();
+                let previous = row.version;
+                jobs[owner].keys.push(Touch { key, previous });
+            }
+        }
+    }
+    jobs
+}
+
+pub fn decision(table: &Table, action: &Action) -> String {
+    let id = action.id;
+    match action.op {
+        Op::Begin => format!("begin {} {}", id, table.starts.len()),
+        Op::Request => {
+            let key = action.name.to_ascii_lowercase();
+            let row = &table.rows[table.find(&key)];
+            let state = if row.held == row.queue.len() { "hold" } else { "wait" };
+            format!("{} {} {}", state, id, row.label)
+        }
+        Op::Resolve => String::from("none"),
+        Op::Cancel if action.resolving => format!("victim {}", id),
+        Op::Cancel => format!("cancel {}", id),
+        Op::Finish => format!("finish {}", id),
+    }
+}

@@ -1,0 +1,115 @@
+use crate::locks::Table;
+use crate::edges::{Graph, dependencies};
+use crate::cycles::Group;
+use crate::trace::{Command, Op};
+use crate::incoming;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Strategy {
+    Rebuild,
+    Replace,
+    Prefix,
+}
+
+impl Strategy {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Strategy::Rebuild => "rebuild",
+            Strategy::Replace => "replace",
+            Strategy::Prefix => "prefix",
+        }
+    }
+}
+
+pub struct Stats {
+    pub inspected: usize,
+    pub copied: usize,
+    pub changes: usize,
+    pub maintenance: usize,
+    pub search: usize,
+}
+
+impl Stats {
+    pub fn zero() -> Stats {
+        Stats { inspected: 0, copied: 0, changes: 0, maintenance: 0, search: 0 }
+    }
+
+    pub fn report(&self, out: &mut String) {
+        out.push_str(&format!("work {} {} {}\n", self.inspected, self.changes, self.copied));
+        out.push_str(&format!("ns {} {}\n", self.maintenance, self.search));
+    }
+}
+
+fn reset(table: &Table, graph: &mut Graph, stats: &mut Stats) {
+    for list in &graph.lists {
+        stats.changes += list.len();
+    }
+    *graph = incoming::empty();
+    for id in &table.live {
+        graph.incoming.insert(*id, 0);
+    }
+    for _ in 0..table.rows.len() {
+        graph.lists.push(Vec::new());
+    }
+}
+
+fn align(table: &Table, graph: &mut Graph, c: &Command) {
+    if c.op == Op::Begin {
+        graph.incoming.insert(c.id, 0);
+    }
+    if table.rows.len() != graph.lists.len() {
+        let key = c.name.to_ascii_lowercase();
+        graph.lists.insert(table.find(&key), Vec::new());
+    }
+}
+
+pub fn refresh(table: &Table, graph: &mut Graph, c: &Command, strategy: Strategy, stats: &mut Stats) {
+    let full = strategy == Strategy::Rebuild;
+    if full {
+        reset(table, graph, stats);
+    } else {
+        align(table, graph, c);
+    }
+    for i in 0..table.rows.len() {
+        if full || table.rows[i].version == c.at {
+            // Materialize exactly the queues sent to a graph builder.
+            let row = table.rows[i].clone();
+            stats.copied += row.queue.len();
+            for j in row.held..row.queue.len() {
+                stats.inspected += j + 1;
+            }
+            let list = dependencies(&row);
+            stats.changes += incoming::replace(graph, i, list, strategy == Strategy::Prefix);
+        }
+    }
+    if !full && (c.op == Op::Finish || c.op == Op::Cancel) {
+        graph.incoming.remove(&c.id);
+    }
+}
+
+// Arrival positions uniquely identify tickets and their resources within
+// the run. Check the ordered graph and counts after *every* change.
+pub fn receipt(table: &Table, graph: &Graph, groups: &[Group], decision: &str, out: &mut String) {
+    out.push_str(decision);
+    for list in &graph.lists {
+        for e in list {
+            let arrow = if e.holder { 'H' } else { 'Q' };
+            out.push_str(&format!(" {}{}{}", e.waiter.at, arrow, e.blocker.at));
+        }
+    }
+    out.push_str(" in");
+    for id in &table.live {
+        out.push_str(&format!(" {}", graph.incoming[id]));
+    }
+    for group in groups {
+        out.push_str(" group");
+        for id in &group.members {
+            out.push_str(&format!(" {}", id));
+        }
+        out.push_str(" cycle");
+        for id in &group.cycle {
+            out.push_str(&format!(" {}", id));
+        }
+    }
+    out.push('\n');
+}
