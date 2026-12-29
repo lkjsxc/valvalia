@@ -61,14 +61,19 @@ fn track(sheet: &mut Sheet, row: &[&str], line: usize) -> Result<(), Fault> {
     Ok(())
 }
 
-
 pub fn read(source: &str) -> Result<Sheet, Fault> {
     let mut sheet = Sheet { filters: Vec::new(), tracks: Vec::new() };
     let mut line = 0usize;
     for text in source.lines() {
         line += 1;
         if line == 1 { continue; }
-        let row: Vec<&str> = text.split_ascii_whitespace().collect();
+        // Keep one excess token so every oversized row still fails.
+        // A track uses at most five leading fields plus MAX_SAMPLES.
+        let mut row = Vec::new();
+        for word in text.split_ascii_whitespace() {
+            row.push(word);
+            if row.len() == 6 + MAX_SAMPLES { break; }
+        }
         if row.is_empty() { continue; }
         match row[0] {
             "filter" => filter(&mut sheet, &row, line)?,

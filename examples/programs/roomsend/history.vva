@@ -1,4 +1,6 @@
 use crate::table::Table;
+use crate::schedule::Change;
+use crate::window::Input;
 // All track-owned state is numeric. No tap references are needed to
 // extract an echo after the input has ended.
 use crate::level::Frame;
@@ -10,7 +12,8 @@ pub struct History {
     slots: [Frame; TAPS],
     left: usize,
     right: usize,
-    cursor: usize,
+    pub cursor: usize,
+    pub fed: usize,
     pub until: usize,
     pub products: usize,
 }
@@ -23,6 +26,7 @@ pub fn start(index: usize, track: &Track, end: usize) -> History {
         left: track.left,
         right: track.right,
         cursor: 0,
+        fed: 0,
         until: 0,
         products: 0,
     }
@@ -41,9 +45,9 @@ impl History {
         }
     }
 
-    fn change(&mut self, track: &Track, at: usize) {
-        while self.cursor < track.changes.len() {
-            let next = &track.changes[self.cursor];
+    fn change(&mut self, changes: &[Change], first: usize, at: usize) {
+        while self.cursor < first + changes.len() {
+            let next = &changes[self.cursor - first];
             if next.at != at { break; }
             if next.right {
                 self.right = next.id;
@@ -58,8 +62,20 @@ impl History {
         if at < track.start || at >= track.start + track.samples.len() {
             return;
         }
-        self.change(track, at);
-        let x = track.samples[at - track.start];
+        self.change(&track.changes, 0, at);
+        self.schedule(at, track.samples[at - track.start], filters);
+    }
+
+    pub fn window(&mut self, at: usize, input: &Input, filters: &Table) {
+        if at < input.start || at >= input.start + input.data.len() {
+            return;
+        }
+        self.change(input.changes, input.first_change, at);
+        self.schedule(at, input.data[at - input.start], filters);
+    }
+
+    fn schedule(&mut self, at: usize, x: i16, filters: &Table) {
+        self.fed += 1;
         let left = filters.get(self.left);
         let right = filters.get(self.right);
         if left.len() == right.len() {
@@ -70,6 +86,10 @@ impl History {
             self.apply(at, 0, x, left);
             self.apply(at, 1, x, right);
         }
+    }
+
+    pub fn pending(&self, at: usize) -> Frame {
+        self.slots[at % TAPS]
     }
 
     pub fn take(&mut self, at: usize) -> Frame {

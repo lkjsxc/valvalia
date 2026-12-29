@@ -7,7 +7,7 @@ use crate::message::{self, Reply};
 fn first() -> Reply {
     let mut samples = Vec::new();
     samples.push([100i64, 0]);
-    Reply { worker: 0, start: 0, samples, last: false }
+    Reply { worker: 0, start: 0, samples, last: false, count: crate::receipts::zero() }
 }
 
 pub fn probe(kind: &str) -> Result<String, Fault> {

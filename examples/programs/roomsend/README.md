@@ -1,14 +1,16 @@
 # Room Send
 
 Feed a UTF-8 sheet on standard input. All examples use synthetic clicks or noise.
-Run from the repository root with the compiler and its sibling library.
+Run from the repository root with VALVALIA_COMPILER set to the absolute
+compiler path, its sibling library, Python 3 and rustc on PATH. Stage 13
+samples native threads on Linux through /proc. Use one engine at a time.
 
 ```sh
 p=examples/programs/roomsend
 mkdir -p target
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter --grant input --grant out < "$p/fixtures/click.mix"
-python3 -B "$p/check.py" interpreter --through 12
-python3 -B "$p/check.py" native --through 12
+python3 -B "$p/check.py" interpreter --through 13
+python3 -B "$p/check.py" native --through 13
 rustc --edition=2021 -O "$p/reference.rs" -o target/room-ref
 target/room-ref < "$p/fixtures/click.mix"
 ```
@@ -25,8 +27,9 @@ Names are 1 to 24 ASCII letters, digits or underscores, unique within kind.
 At most 32 filters, eight tracks and 4096 output frames per sheet. A batch of
 up to 131072 bytes can contain several sheets (up to 65536 bytes each)
 separated by LF, three hyphens and LF. Errors are `error LINE CODE` with
-one-based sheet lines or zero for whole-input and size errors. Only the
-input and out grants are used.
+one-based sheet lines or zero for whole-input, size and protocol errors.
+All commands need the input and out grants. The parallel commands can
+also use a thread grant.
 
 `mono L` or `mono R` selects one channel of one track. Each output row gives
 the wide sum and PCM value. The footer gives frame and clip counts. A tap at
@@ -47,7 +50,7 @@ absolute input frame of a declared track. The first sample always uses the
 initial pair. Only later samples accept changes, at most one per channel
 and frame, 256 per track. Changes can appear out of order. The response of
 an earlier sample stays intact. Reproduce the deliberately erased echo with
-`python3 -B "$p/check.py" native --through 12 --mutant` or use interpreter.
+`python3 -B "$p/check.py" native --through 5 --mutant` or use interpreter.
 
 Every tap schedules a frame even for a zero gain or silent input. Each
 constant-response span contributes an exclusive end of last input position
@@ -91,6 +94,55 @@ header. A rejected sheet produces only an error line.
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$p/fixtures/export.mix" > target/click.hex
 python3 -c 'from pathlib import Path as P; P("target/click.wav").write_bytes(bytes.fromhex(P("target/click.hex").read_text()))'
 ```
+
+## Joined workers
+
+Use `parallel frames normal 1,3,16,65` for the stereo text format, or
+replace `frames` with `wav` for the same bytes as `export`. Up to 32
+comma-separated widths of 1 to 256 frames repeat cyclically. The owner
+cuts again at the end of input, then continues with the next width for
+the tail. Given track index i, `normal` assigns i modulo 4 and `reverse`
+assigns 3 minus that remainder. Both deliver in increasing worker order.
+
+```sh
+"$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out --grant threads=4 < "$p/fixtures/parallel.mix"
+target/room-ref < "$p/fixtures/parallel.mix"
+sed '1s/frames/trace/' "$p/fixtures/parallel.mix" | "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter --grant input --grant out --grant threads=2
+```
+
+In this sheet the left echo of the initial clap arrives at frame 63,
+well after the change at frame 1. Worker 3 is idle. The other two
+tracks start at frame 17. The footer is `frames 64 clips 2 1`.
+
+In valvalia, `trace` prefixes the frame output with the assignment, stream
+ends, join intervals, table IDs and each owned reply. The `block` fields
+are worker, start, exclusive end, input count, changes, products and
+`last` or `more`. The release report shows each nonzero `delay` by track,
+absolute frame and both wide sums, even when two echoes cancel. All
+filters and sample arrays have gone out of scope by then. Per track,
+the remaining history holds a 1024-byte ring and eight 64-bit indices
+and counters. This payload estimate excludes the worker, output, plan
+and allocation overhead. The final lines count messages, frames and
+peak extra i64 slots for replies plus the receiving block. Each history
+must be clear at shutdown.
+
+Four states persist in a vector across calls to
+`std::slice::par_for_each`. Each join borrows an immutable request
+containing only the current samples, changes and tap slices. The owner
+takes one owned reply from each live worker, sums, scales and writes.
+Rust uses four scoped threads with independent full response vectors.
+Python checks the detailed trace directly from the input schedule.
+The harness also checks the paired recursive calls in the emitted
+valvalia IR and runs both engines with grants of 1, 2 and 4.
+
+Omitting the grant or using 1 runs calls in order. Larger grants bound
+concurrent work. Logical worker IDs persist even if Linux task IDs change.
+The harness samples the native process thread count on eight repetitions
+of the noise workload at two block sizes. The histogram counts snapshots,
+including the owner. It can miss short calls and cannot measure which
+tasks are executing the visitor. The pinned library lacks `std::task`.
+A future `Pool` could own the state vector, ordered replies and shutdown
+obligation currently managed by dispatch.vva and worker.vva.
 
 ## Cost and comparison
 

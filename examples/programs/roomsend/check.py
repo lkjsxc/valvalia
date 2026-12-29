@@ -2,6 +2,7 @@
 from oracle import Track, decode, wav, frames, stereo, gather, mono, sheet
 import speed
 import mistakes
+import joined
 import argparse
 import shutil
 import itertools
@@ -66,7 +67,6 @@ def cases(stage):
                 yield f"mono {name}\n" + sheet(filters, tracks), mono(gather(filters, tracks, side))
         yield "mono L", "error 1 one-track\n"
 
-
     if stage >= 3:
         for a, b in [([256], [1, -2, 3]), ([0, -256], [128]), ([0], [0])]:
             filters = {"a": a, "b": b}
@@ -75,7 +75,6 @@ def cases(stage):
             for c, name in enumerate("LR"):
                 yield f"mono {name}\n" + text, mono(gather(filters, tracks, c))
             yield "stereo\n" + text, stereo(frames(filters, tracks))
-
 
     if stage >= 4:
         filters = {"a": [256], "b": [128], "n": [-256], "z": [0]}
@@ -89,7 +88,6 @@ def cases(stage):
         for order in [tracks, tracks[::-1], tracks[1:] + tracks[:1]]:
             yield "mix\n" + sheet(filters, order), answer
         yield "stereo\n" + sheet(filters, tracks), "error 1 one-track\n"
-
 
     if stage >= 5:
         yield echo()
@@ -106,7 +104,6 @@ def cases(stage):
                "rate 8000\nfilter f [0, 256]\ntrack x 2 0 0 [1, 0, 2]\n"
                "change x 3 L 0\nchange x 4 R 0\nend\n")
 
-
     if stage >= 6:
         for filters, tracks in tails():
             yield "mix\n" + sheet(filters, tracks), stereo(frames(filters, tracks))
@@ -116,7 +113,6 @@ def cases(stage):
         yield ("mix\nfilter a 0\nfilter d 1 2\ntrack t 4094 a a 0 0\nchange t 4095 R d",
                "error 4 length\n")
 
-
     if stage >= 7:
         filters, tracks = wrap()
         text = sheet(filters, tracks)
@@ -125,7 +121,6 @@ def cases(stage):
             yield cmd + "\n" + text, answer
         for width in ["0", "257", "a"]:
             yield "ring " + width, "error 1 block\n"
-
 
     if stage >= 8:
         filters, tracks = wrap()
@@ -138,7 +133,6 @@ def cases(stage):
             "released 3 nonzero 1\nsamples 0 copies 0 sums 128 bytes 1024 table 304\n"
             "0 -25600 0 -100\n0 0 0 0\n0 0 0 0\n25600 0 100 0\n0 0 0 0\nframes 5 clips 0 0\n")
 
-
     if stage >= 9:
         for filters, tracks in [workers(), next(tails()), ({}, [])]:
             for cmd in ["workers 3", "reverse 3"]:
@@ -146,7 +140,6 @@ def cases(stage):
         for probe, why in [("start", "start"), ("repeat", "repeat"), ("early", "early-end"),
                            ("length", "block-length"), ("missing", "missing"), ("retired", "retired")]:
             yield "probe " + probe, "error 0 " + why + "\n"
-
 
     if stage >= 10:
         for filters, tracks in [({}, []), workers(), next(tails()),
@@ -156,7 +149,6 @@ def cases(stage):
         yield (HERE / "fixtures/export.mix").read_text(), wav([(0, 25600), (25600, 0)])
         yield "export\nfilter f 256\ntrack x 0 f f 0 1\nchange x 1 L z", "error 4 filter\n"
         yield "export\nfilter f 0 1\ntrack x 4095 f f 0", "error 3 length\n"
-
 
     if stage >= 11:
         bank, tracks = speed.workload()
@@ -244,7 +236,30 @@ def verify_waves(rows, result):
     assert offset == len(result)
 
 
+def verify_joined(engine, ir, tmp, rust):
+    joined.paired(ir)
+    rows = list(joined.requests(workers()))
+    data, expected = batch(rows)
+    shared, answer = batch([r for r in rows if not r[0].startswith("parallel trace ")])
+    equal("Rust scoped", process([rust], shared), answer)
+    for n in (1, 2, 4):
+        grants = ["--grant", "input", "--grant", "out", "--grant", f"threads={n}"]
+        cmd = speed.executable(engine, ir, tmp, grants)
+        result = process(cmd, data)
+        equal(f"{engine} threads={n}", result, expected)
+        verify_waves(rows, result)
+        print(f"{engine} threads={n} matches {len(rows)} requests {len(result)} bytes", flush=True)
+        if engine == "native":
+            for width in (256, 8):
+                joined.sample(cmd[0], tmp, n, width)
+
+
 def verify(engine, stage, tmp):
+    cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine,
+           "--grant", "input", "--grant", "out"]
+    if args.mutant:
+        mutant(engine, tmp, cmd)
+        return
     if stage >= 12:
         mistakes.verify(V, FLAGS, engine, tmp)
     rust = tmp / "reference"
@@ -253,11 +268,6 @@ def verify(engine, stage, tmp):
     data, expected = batch(rows)
     shared, answer = batch([row for row in rows if not row[0].startswith(("probe ", "cost "))])
     equal("Rust", process([rust], shared), answer)
-    cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine,
-           "--grant", "input", "--grant", "out"]
-    if args.mutant:
-        mutant(engine, tmp, cmd)
-        return
     if stage >= 11:
         ir = tmp / "main.vvair"
         process([V, "ir", HERE / "main.vva", *FLAGS, "-o", ir])
@@ -267,6 +277,8 @@ def verify(engine, stage, tmp):
     result = process(cmd, data)
     equal(engine, result, expected)
     verify_waves(rows, result)
+    if stage >= 13:
+        verify_joined(engine, ir, tmp, rust)
     print(f"{engine} + Rust through {stage} complete {len(rows)}/{len(rows)} requests "
           f"{len(expected)} bytes")
 
@@ -274,7 +286,7 @@ def verify(engine, stage, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 13), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 14), required=True)
     parser.add_argument("--mutant", action="store_true")
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)

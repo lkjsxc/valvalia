@@ -1,18 +1,16 @@
-use crate::blocks::{self, Range};
+use crate::blocks::Range;
 use crate::fault::{Fault, fail};
 use crate::level::{self, Output};
 use crate::message::{self, Receiver, WIDTH};
 use crate::schedule::Plan;
-use crate::sheet::{Sheet, Track};
-use crate::table::{self, Table};
+use crate::sheet::Sheet;
+use crate::table;
+use crate::window::{self, Request};
 use crate::worker::{self, Worker};
 
-pub struct Mode {
-    pub size: usize,
-    pub export: bool,
-    pub reverse_delivery: bool,
-    pub reverse_assignment: bool,
-}
+use crate::route::Mode;
+use crate::receipts::{self, Account};
+use crate::trace::{self, Trace};
 
 // Only the owner has an output stream or a receiver. Each worker has
 // exclusive access to its own histories and one outgoing message slot.
@@ -21,35 +19,48 @@ struct Session {
     receiver: Receiver,
     output: Output,
     rounds: usize,
+    account: Account,
+    trace: Trace,
 }
 
-fn start(sheet: &Sheet, plan: &Plan, mode: &Mode) -> Session {
+fn start(sheet: &Sheet, plan: &Plan, mode: &Mode) -> Result<Session, Fault> {
     let workers = worker::assign(&sheet.tracks, plan, mode.reverse_assignment);
-    let mut ends = [0usize; WIDTH];
-    for id in 0..WIDTH {
-        ends[id] = workers[id].end;
-    }
-    Session {
+    let assignment = receipts::index(&workers, plan)?;
+    let receiver = message::receiver(assignment.ends);
+    let trace = trace::open(mode.trace, &assignment);
+    Ok(Session {
         workers,
-        receiver: message::receiver(ends),
+        trace,
+        account: receipts::open(assignment),
+        receiver,
         output: if mode.export { level::export(plan.output) } else { level::open() },
         rounds: 0,
-    }
+    })
 }
 
-fn produce(workers: &mut [Worker], range: &Range, tracks: &[Track], table: &Table) {
-    for id in 0..workers.len() {
-        workers[id].produce(id, range, tracks, table);
+fn produce(workers: &mut [Worker], range: &Range, request: &Request, parallel: bool) {
+    if parallel {
+        std::slice::par_for_each(workers, |id, worker| {
+            worker.produce(id, range, request);
+        });
+    } else {
+        for id in 0..workers.len() {
+            workers[id].produce(id, range, request);
+        }
     }
 }
 
 impl Session {
-    fn deliver(&mut self, range: &Range, reverse: bool) -> Result<(), Fault> {
+    fn deliver(&mut self, range: &Range, request: &Request, reverse: bool) -> Result<(), Fault> {
+        self.trace.joined(self.rounds, range, request);
+        self.account.begin(range);
         let mut round = self.receiver.begin(range)?;
         for step in 0..WIDTH {
             let id = if reverse { WIDTH - 1 - step } else { step };
             if let Some(reply) = self.workers[id].receive() {
                 if reply.worker != id { return Err(fail(0, "sender")); }
+                self.account.receive(request, &reply)?;
+                self.trace.message(&reply);
                 round.accept(&self.receiver, reply)?;
             }
         }
@@ -60,22 +71,21 @@ impl Session {
 
     fn input(&mut self, sheet: Sheet, plan: &Plan, mode: &Mode) -> Result<(), Fault> {
         while self.receiver.next < plan.input {
-            let range = blocks::cut(self.receiver.next, plan.input, mode.size);
-            let used = table::select(&sheet.tracks, &range);
-            let current = table::resolve(&sheet.filters, &used, self.rounds % 2 == 1);
-            produce(&mut self.workers, &range, &sheet.tracks, &current);
-            self.deliver(&range, mode.reverse_delivery)?;
+            let range = mode.block(self.receiver.next, plan.input, self.rounds);
+            let request = window::borrow(&sheet, &range, self.rounds % 2 == 1);
+            produce(&mut self.workers, &range, &request, mode.parallel);
+            self.deliver(&range, &request, mode.reverse_delivery)?;
         }
         Ok(())
     }
 
     fn tail(&mut self, plan: &Plan, mode: &Mode) -> Result<(), Fault> {
         let none = table::empty();
-        let current = table::resolve(&[], &none, false);
+        let request = window::silence(table::resolve(&[], &none, false));
         while self.receiver.next < plan.output {
-            let range = blocks::cut(self.receiver.next, plan.output, mode.size);
-            produce(&mut self.workers, &range, &[], &current);
-            self.deliver(&range, mode.reverse_delivery)?;
+            let range = mode.block(self.receiver.next, plan.output, self.rounds);
+            produce(&mut self.workers, &range, &request, mode.parallel);
+            self.deliver(&range, &request, mode.reverse_delivery)?;
         }
         Ok(())
     }
@@ -83,22 +93,16 @@ impl Session {
     fn finish(self, plan: &Plan) -> Result<String, Fault> {
         self.receiver.finished(plan.output)?;
         worker::shutdown(&self.workers, plan, self.receiver.accepted)?;
-        Ok(self.output.close())
+        self.account.finish(self.receiver.accepted)?;
+        Ok(self.trace.close(&self.workers, &self.account, self.output))
     }
 }
 
 pub fn run(sheet: Sheet, plan: &Plan, mode: Mode) -> Result<String, Fault> {
-    let mut session = start(&sheet, plan, &mode);
+    let mut session = start(&sheet, plan, &mode)?;
     session.input(sheet, plan, &mode)?;
+    session.account.release(&session.workers, plan)?;
+    session.trace.released(plan.input, &session.workers)?;
     session.tail(plan, &mode)?;
     session.finish(plan)
-}
-
-pub fn serial(size: &str, reverse: bool) -> Result<Mode, Fault> {
-    Ok(Mode {
-        size: blocks::width(size)?,
-        export: false,
-        reverse_delivery: reverse,
-        reverse_assignment: false,
-    })
 }

@@ -39,6 +39,8 @@ pub fn add(sheet: &mut Sheet, row: &[&str], line: usize) -> Result<(), Fault> {
 // Each nonempty constant-response span ends with the latest scheduled
 // tap for that span. A later, shorter response may finish before this one.
 pub struct Extent {
+    pub samples: usize,
+    pub changes: usize,
     pub input: usize,
     pub output: usize,
     pub products: usize,
@@ -51,7 +53,13 @@ fn include(extent: &mut Extent, from: usize, to: usize, taps: usize) {
 }
 
 pub fn measure(sheet: &Sheet, track: &Track) -> Extent {
-    let mut result = Extent { input: 0, output: 0, products: 0 };
+    let mut result = Extent {
+        samples: track.samples.len(),
+        changes: track.changes.len(),
+        input: 0,
+        output: 0,
+        products: 0,
+    };
     if track.samples.is_empty() { return result; }
     result.input = track.start + track.samples.len();
     for side in 0..2 {

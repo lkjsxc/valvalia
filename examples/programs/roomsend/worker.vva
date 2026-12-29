@@ -5,7 +5,7 @@ use crate::level::Frame;
 use crate::message::{Reply, WIDTH};
 use crate::schedule::Plan;
 use crate::sheet::Track;
-use crate::table::Table;
+use crate::window::Request;
 
 pub struct Worker {
     pub end: usize,
@@ -46,12 +46,12 @@ pub fn assign(tracks: &[Track], plan: &Plan, reverse: bool) -> Vec<Worker> {
 impl Worker {
     // The current views are used only during this step. A worker can be
     // called with no input storage at all for the final delay-only steps.
-    fn one(&mut self, at: usize, tracks: &[Track], table: &Table) -> Frame {
+    fn one(&mut self, at: usize, request: &Request) -> Frame {
         let mut result: Frame = Default::default();
         for state in self.histories.iter_mut() {
             if at < state.end {
-                if !tracks.is_empty() {
-                    state.feed(at, &tracks[state.track], table);
+                if !request.inputs.is_empty() {
+                    state.window(at, &request.inputs[state.track], &request.filters);
                 }
                 let frame = state.take(at);
                 result[0] += frame[0];
@@ -61,17 +61,25 @@ impl Worker {
         result
     }
 
-    pub fn produce(&mut self, worker: usize, range: &Range, tracks: &[Track], table: &Table) {
+    pub fn produce(&mut self, worker: usize, range: &Range, request: &Request) {
         if self.next == self.end { return; }
+        let before = crate::receipts::position(&self.histories);
         let start = self.next;
         let stop = range.end.min(self.end);
         let mut samples = Vec::with_capacity(stop - start);
         for at in start..stop {
-            samples.push(self.one(at, tracks, table));
+            samples.push(self.one(at, request));
         }
         self.next = stop;
         self.sent += 1;
-        self.mailbox = Some(Reply { worker, start, samples, last: stop == self.end });
+        let after = crate::receipts::position(&self.histories);
+        self.mailbox = Some(Reply {
+            worker,
+            start,
+            samples,
+            last: stop == self.end,
+            count: after.since(&before),
+        });
     }
 
     pub fn receive(&mut self) -> Option<Reply> {

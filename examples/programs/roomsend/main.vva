@@ -16,6 +16,11 @@ mod borrowed;
 mod worker;
 mod message;
 mod dispatch;
+mod route;
+mod receipts;
+mod trace;
+mod tail;
+mod window;
 mod footprint;
 mod controls;
 
@@ -53,16 +58,19 @@ fn request(source: &str) -> Result<String, Fault> {
     if let Some(size) = command.strip_prefix("audit ") {
         return borrowed::run(sheet, &plan, blocks::width(size)?, true);
     }
+    if let Some(arguments) = command.strip_prefix("parallel ") {
+        return dispatch::run(sheet, &plan, route::parallel(arguments)?);
+    }
     if command == "export" {
-        let mut mode = dispatch::serial("32", false)?;
+        let mut mode = route::serial("32", false)?;
         mode.export = true;
         return dispatch::run(sheet, &plan, mode);
     }
     if let Some(size) = command.strip_prefix("workers ") {
-        return dispatch::run(sheet, &plan, dispatch::serial(size, false)?);
+        return dispatch::run(sheet, &plan, route::serial(size, false)?);
     }
     if let Some(size) = command.strip_prefix("reverse ") {
-        return dispatch::run(sheet, &plan, dispatch::serial(size, true)?);
+        return dispatch::run(sheet, &plan, route::serial(size, true)?);
     }
     if let Some(kind) = command.strip_prefix("probe ") {
         return controls::probe(kind);
@@ -84,7 +92,7 @@ fn read(input: &mut Stdin) -> Result<String, Fault> {
     String::from_utf8(data).map_err(|_| fail(0, "utf8"))
 }
 
-pub fn main(mut input: Stdin, mut out: Stdout) {
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
     match read(&mut input) {
         Err(e) => out.write(e.message().as_bytes()),
         Ok(text) => {

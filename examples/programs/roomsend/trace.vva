@@ -1,0 +1,81 @@
+// Textual worker trace for comparing block schedules. All observations
+// occur on the owner and all messages are seen after their join.
+use crate::blocks::Range;
+use crate::fault::Fault;
+use crate::level::Output;
+use crate::message::{Reply, WIDTH};
+use crate::receipts::{Account, Assignment};
+use crate::window::Request;
+use crate::worker::Worker;
+
+pub struct Trace {
+    enabled: bool,
+    text: String,
+}
+
+pub fn open(enabled: bool, assignment: &Assignment) -> Trace {
+    let mut text = String::new();
+    if enabled {
+        for i in 0..assignment.rows {
+            text.push_str(&format!("track {i} worker {}\n", assignment.owners[i]));
+        }
+        for id in 0..WIDTH {
+            text.push_str(&format!("worker {id} end {}\n", assignment.ends[id]));
+        }
+    }
+    Trace { enabled, text }
+}
+
+fn pending(workers: &[Worker]) -> usize {
+    let mut count = 0usize;
+    for worker in workers {
+        for state in &worker.histories {
+            count += state.nonzero();
+        }
+    }
+    count
+}
+
+impl Trace {
+    pub fn joined(&mut self, number: usize, range: &Range, request: &Request) {
+        if !self.enabled { return; }
+        self.text.push_str(&format!("join {number} {} {} {:?}\n",
+            range.start, range.end, request.filters.ids));
+    }
+
+    pub fn message(&mut self, reply: &Reply) {
+        if !self.enabled { return; }
+        let end = reply.start + reply.samples.len();
+        let flag = if reply.last { "last" } else { "more" };
+        let counts = &reply.count;
+        self.text.push_str(&format!("block {} {} {} {} {} {} {}\n",
+            reply.worker, reply.start, end, counts.inputs, counts.changes,
+            counts.products, flag));
+    }
+
+    pub fn released(&mut self, at: usize, workers: &[Worker]) -> Result<(), Fault> {
+        if self.enabled {
+            self.text.push_str(&format!("released {at} nonzero {}\n", pending(workers)));
+        }
+        crate::tail::inspect(at, workers, self.enabled, &mut self.text)
+    }
+
+    pub fn close(
+        mut self,
+        workers: &[Worker],
+        account: &Account,
+        output: Output,
+    ) -> String {
+        if !self.enabled { return output.close(); }
+        for id in 0..WIDTH {
+            self.text.push_str(&format!("stream {id} blocks {} frames {}\n",
+                account.blocks[id], account.frames[id]));
+        }
+        let counts = &account.total;
+        self.text.push_str(&format!("consumed {} changes {} products {} extra {}\n",
+            counts.inputs, counts.changes, counts.products, account.peak_sums));
+        self.text.push_str(&format!("shutdown nonzero {}\n", pending(workers)));
+        self.text.push_str(&output.close());
+        self.text
+    }
+}

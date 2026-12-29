@@ -11,6 +11,7 @@ pub struct Reply {
     pub start: usize,
     pub samples: Vec<Frame>,
     pub last: bool,
+    pub count: crate::receipts::Count,
 }
 
 // Expected ends come from the sheet, independently of worker progress.

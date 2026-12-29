@@ -1,0 +1,162 @@
+// Compare what workers actually consumed with the slices the owner lent.
+// Only counters and owned frames return across the join.
+use crate::blocks::Range;
+use crate::fault::{Fault, fail};
+use crate::history::History;
+use crate::message::{Reply, WIDTH};
+use crate::schedule::Plan;
+use crate::sheet::MAX_TRACKS;
+use crate::window::Request;
+use crate::worker::Worker;
+
+pub struct Count {
+    pub inputs: usize,
+    pub changes: usize,
+    pub products: usize,
+}
+
+pub fn zero() -> Count {
+    Count { inputs: 0, changes: 0, products: 0 }
+}
+
+pub fn position(states: &[History]) -> Count {
+    let mut count = zero();
+    for state in states {
+        count.inputs += state.fed;
+        count.changes += state.cursor;
+        count.products += state.products;
+    }
+    count
+}
+
+impl Count {
+    pub fn since(&self, prior: &Count) -> Count {
+        Count {
+            inputs: self.inputs - prior.inputs,
+            changes: self.changes - prior.changes,
+            products: self.products - prior.products,
+        }
+    }
+
+    fn add(&mut self, delta: &Count) {
+        self.inputs += delta.inputs;
+        self.changes += delta.changes;
+        self.products += delta.products;
+    }
+}
+
+// A worker can own multiple tracks or none. The immutable owner index
+// allows checking each message without querying live worker histories.
+pub struct Assignment {
+    pub owners: [usize; MAX_TRACKS],
+    pub ends: [usize; WIDTH],
+    pub rows: usize,
+}
+
+pub fn index(workers: &[Worker], plan: &Plan) -> Result<Assignment, Fault> {
+    let mut owners = [WIDTH; MAX_TRACKS];
+    let mut ends = [0usize; WIDTH];
+    for id in 0..WIDTH {
+        for state in &workers[id].histories {
+            let track = state.track;
+            if track >= plan.tracks.len() || owners[track] != WIDTH {
+                return Err(fail(0, "duplicate-assignment"));
+            }
+            owners[track] = id;
+            ends[id] = ends[id].max(plan.tracks[track].output);
+        }
+        if ends[id] != workers[id].end { return Err(fail(0, "worker-end")); }
+    }
+    for track in 0..plan.tracks.len() {
+        if owners[track] == WIDTH { return Err(fail(0, "unassigned")); }
+    }
+    Ok(Assignment { owners, ends, rows: plan.tracks.len() })
+}
+
+pub struct Account {
+    pub assignment: Assignment,
+    pub total: Count,
+    pub blocks: [usize; WIDTH],
+    pub frames: [usize; WIDTH],
+    pub peak_sums: usize,
+    current_sums: usize,
+}
+
+pub fn open(assignment: Assignment) -> Account {
+    Account {
+        assignment,
+        total: zero(),
+        blocks: [0; WIDTH],
+        frames: [0; WIDTH],
+        peak_sums: 0,
+        current_sums: 0,
+    }
+}
+
+impl Account {
+    pub fn begin(&mut self, range: &Range) {
+        self.current_sums = (range.end - range.start) * 2;
+    }
+
+    pub fn receive(&mut self, request: &Request, reply: &Reply) -> Result<(), Fault> {
+        let id = reply.worker;
+        let mut inputs = 0usize;
+        let mut changes = 0usize;
+        for track in 0..request.inputs.len() {
+            if self.assignment.owners[track] == id {
+                let view = &request.inputs[track];
+                inputs += view.data.len();
+                changes += view.changes.len();
+            }
+        }
+        if reply.count.inputs != inputs {
+            return Err(fail(0, "sample-count"));
+        }
+        if reply.count.changes != changes {
+            return Err(fail(0, "change-count"));
+        }
+        if reply.count.products < 2 * inputs || reply.count.products > 128 * inputs {
+            return Err(fail(0, "product-count"));
+        }
+        self.total.add(&reply.count);
+        self.blocks[id] += 1;
+        self.frames[id] += reply.samples.len();
+        self.current_sums += reply.samples.len() * 2;
+        self.peak_sums = self.peak_sums.max(self.current_sums);
+        Ok(())
+    }
+
+    // Called immediately after the last input join. No worker can ask
+    // for a retired tap or another input sample past this point.
+    pub fn release(&self, workers: &[Worker], plan: &Plan) -> Result<(), Fault> {
+        let mut inputs = 0usize;
+        let mut changes = 0usize;
+        for worker in workers {
+            for state in &worker.histories {
+                let expected = &plan.tracks[state.track];
+                if state.fed != expected.samples { return Err(fail(0, "unfed")); }
+                if state.cursor != expected.changes { return Err(fail(0, "unapplied")); }
+                if state.until != expected.output { return Err(fail(0, "schedule")); }
+                inputs += state.fed;
+                changes += state.cursor;
+            }
+        }
+        if inputs != self.total.inputs || changes != self.total.changes {
+            return Err(fail(0, "release-count"));
+        }
+        if self.total.products != plan.products { return Err(fail(0, "release-products")); }
+        Ok(())
+    }
+
+    pub fn finish(&self, received: usize) -> Result<(), Fault> {
+        let mut messages = 0usize;
+        for id in 0..WIDTH {
+            if self.frames[id] != self.assignment.ends[id] {
+                return Err(fail(0, "stream-length"));
+            }
+            messages += self.blocks[id];
+        }
+        if messages != received { return Err(fail(0, "receipt-count")); }
+        Ok(())
+    }
+}
