@@ -1,0 +1,190 @@
+use crate::catalog::{Book, Fault, Request, align, absent, command_error, number};
+use crate::tree::{Tree, compile};
+
+// The two dictionaries use a common numbering. The offsets in the trees
+// still refer to their original text, even if a name has multiple spellings
+// around it or appears in both arms.
+pub struct Plan<'a> {
+    pub a: &'a Tree<String>,
+    pub b: &'a Tree<String>,
+    pub names: Vec<String>,
+    pub left: Vec<usize>,
+    pub right: Vec<usize>,
+}
+
+pub fn collect(tree: &Tree<String>, names: &mut Vec<String>) {
+    for node in &tree.nodes {
+        if node.token.kind != b'N' { continue; }
+        let text = node.token.name(&tree.text).text;
+        if !names.iter().any(|name| name.as_str() == text) {
+            names.push(text.to_string());
+        }
+    }
+}
+
+pub fn indices(tree: &Tree<String>, names: &[String]) -> Vec<usize> {
+    let mut ids = Vec::with_capacity(tree.nodes.len());
+    for node in &tree.nodes {
+        if node.token.kind == b'N' {
+            let text = node.token.name(&tree.text).text;
+            let id = names.iter().position(|name| name.as_str() == text).unwrap();
+            ids.push(id);
+        } else {
+            ids.push(names.len());
+        }
+    }
+    ids
+}
+
+pub fn prepare<'a>(a: &'a Tree<String>, b: &'a Tree<String>) -> Plan<'a> {
+    let mut names = Vec::new();
+    collect(a, &mut names);
+    collect(b, &mut names);
+    names.sort();
+    let left = indices(a, &names);
+    let right = indices(b, &names);
+    Plan { a, b, names, left, right }
+}
+
+pub struct Step {
+    pub start: usize,
+    pub end: usize,
+    pub yes: bool,
+}
+
+pub struct Trace {
+    pub path: Vec<Step>,
+    pub order: Vec<usize>,
+    pub frequency: Vec<usize>,
+    pub visits: usize,
+}
+
+pub fn blank(size: usize) -> Trace {
+    Trace {
+        path: Vec::new(),
+        order: Vec::new(),
+        frequency: vec![0usize; size],
+        visits: 0,
+    }
+}
+
+// Endpoints are exclusive. Do not even visit an unselected arm.
+pub fn walk(tree: &Tree<String>, ids: &[usize], n: usize, first: usize, end: usize,
+        result: &mut Trace, detail: bool) {
+    let mut i = first;
+    while i < end {
+        let node = tree.nodes[i];
+        result.visits += 1;
+        if node.token.kind == b'[' {
+            let yes = node.test.accepts(n);
+            if detail {
+                result.path.push(Step { start: node.token.start, end: node.token.end, yes });
+            }
+            if yes {
+                walk(tree, ids, n, i + 1, node.other, result, detail);
+            } else {
+                walk(tree, ids, n, node.other, node.after, result, detail);
+            }
+        } else if node.token.kind == b'N' {
+            let id = ids[i];
+            result.frequency[id] += 1;
+            if detail { result.order.push(id); }
+        }
+        i = node.after;
+    }
+}
+
+pub struct Trials {
+    pub source: Trace,
+    pub translation: Trace,
+}
+
+pub fn trials(plan: &Plan) -> Trials {
+    Trials { source: blank(plan.names.len()), translation: blank(plan.names.len()) }
+}
+
+pub fn reset(trace: &mut Trace) {
+    for f in &mut trace.frequency { *f = 0; }
+    trace.order.clear();
+    trace.path.clear();
+    trace.visits = 0;
+}
+
+pub fn evaluate(plan: &Plan, n: usize, pair: &mut Trials, detail: bool) -> bool {
+    reset(&mut pair.source);
+    reset(&mut pair.translation);
+    walk(plan.a, &plan.left, n, 0, plan.a.nodes.len(), &mut pair.source, detail);
+    walk(plan.b, &plan.right, n, 0, plan.b.nodes.len(), &mut pair.translation, detail);
+    pair.source.frequency == pair.translation.frequency
+}
+
+fn describe(label: &str, trace: &Trace, names: &[String], out: &mut String) {
+    out.push_str(&format!("{} path", label));
+    for step in &trace.path {
+        let branch = if step.yes { "Y" } else { "N" };
+        out.push_str(&format!(" {}..{}{}", step.start, step.end, branch));
+    }
+    out.push_str(&format!("\n{} names", label));
+    for &id in &trace.order {
+        out.push_str(" ");
+        out.push_str(&names[id]);
+    }
+    out.push_str(&format!("\n{} freq", label));
+    for (i, &qty) in trace.frequency.iter().enumerate() {
+        if qty != 0 {
+            out.push_str(&format!(" {}={}", names[i], qty));
+        }
+    }
+    out.push_str("\n");
+}
+
+pub fn evidence(plan: &Plan, n: usize, out: &mut String) {
+    let mut pair = trials(plan);
+    let equal = evaluate(plan, n, &mut pair, true);
+    let verdict = if equal { "pass" } else { "fail" };
+    out.push_str(&format!("{} {}\n", verdict, n));
+    describe("source", &pair.source, &plan.names, out);
+    describe("translation", &pair.translation, &plan.names, out);
+    for (i, name) in plan.names.iter().enumerate() {
+        let a = pair.source.frequency[i];
+        let b = pair.translation.frequency[i];
+        if a > b {
+            out.push_str(&format!("missing {} {}\n", name, a - b));
+        } else if b > a {
+            out.push_str(&format!("extra {} {}\n", name, b - a));
+        }
+    }
+}
+
+pub fn at(req: &Request, out: &mut String) -> Result<(), Fault> {
+    let select = req.args.len() == 3;
+    if !select && req.args.len() != 1 { return Err(command_error("arguments")); }
+    let Some(n) = number(&req.args[0]) else { return Err(command_error("count")); };
+    if n > req.max { return Err(command_error("count")); }
+    let left = compile(&req.source)?;
+    let mut found = false;
+    for book in &req.locales {
+        let right = compile(book)?;
+        for p in align(&req.source, book) {
+            if select {
+                if book.id != req.args[1] { continue; }
+                if !matches_key(&req.source, book, p.left, p.right, &req.args[2]) { continue; }
+            }
+            found = true;
+            if absent(&req.source, book, &p, out) { continue; }
+            let plan = prepare(&left[p.left], &right[p.right]);
+            out.push_str(&format!("{} {} ", book.id, req.source.rows[p.left].key));
+            evidence(&plan, n, out);
+        }
+    }
+    if select && !found { return Err(command_error("selection")); }
+    Ok(())
+}
+
+fn matches_key(a: &Book, b: &Book, i: usize, j: usize, key: &str) -> bool {
+    if i < a.rows.len() {
+        a.rows[i].key.as_str() == key
+    } else {
+        b.rows[j].key.as_str() == key
+    }
+}

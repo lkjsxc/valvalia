@@ -1,0 +1,142 @@
+// Explain the work performed by each slot. In particular distinguish
+// counts covered by one representative from counts we have not tested
+// because an earlier mismatch already settles the release check.
+use crate::eval::Plan;
+use crate::catalog::{Fault, command_error};
+use crate::state::State;
+use crate::tree::Tree;
+
+struct Partition {
+    exact: Vec<usize>,
+    ordinary: [usize; 60],
+}
+
+impl Partition {
+    fn collect(&mut self, tree: &Tree<String>, max: usize) {
+        for node in &tree.nodes {
+            if node.token.kind != b'[' || node.test.divisor != 0 { continue; }
+            let value = node.test.value;
+            if value > max || self.exact.contains(&value) { continue; }
+            self.exact.push(value);
+            self.ordinary[value % 60] -= 1;
+        }
+    }
+
+    fn least(&self, residue: usize) -> usize {
+        let mut next = residue;
+        while self.exact.contains(&next) { next += 60; }
+        next
+    }
+}
+
+fn partition(plan: &Plan, max: usize) -> Partition {
+    let mut ordinary = [0usize; 60];
+    // Each complete block contributes one count per residue. The last
+    // partial block ends at max % 60, inclusive.
+    for r in 0..60 {
+        ordinary[r] = max / 60;
+        if r <= max % 60 { ordinary[r] += 1; }
+    }
+    let mut result = Partition { exact: Vec::new(), ordinary };
+    result.collect(plan.a, max);
+    result.collect(plan.b, max);
+    result
+}
+
+struct Class {
+    exact: bool,
+    size: usize,
+}
+
+// This check starts from the trees, without using the generator's sorted
+// exceptions or its incrementally advanced frontiers.
+fn account(part: &Partition, counts: &[usize], max: usize) -> Result<Vec<Class>, Fault> {
+    let mut classes = Vec::new();
+    let mut seen = [false; 60];
+    let mut total = 0usize;
+    let mut exact = 0usize;
+    for (i, &n) in counts.iter().enumerate() {
+        if n > max || (i != 0 && counts[i - 1] >= n) {
+            return Err(command_error("point-order"));
+        }
+        if part.exact.contains(&n) {
+            classes.push(Class { exact: true, size: 1 });
+            total += 1;
+            exact += 1;
+        } else {
+            let r = n % 60;
+            if seen[r] || part.least(r) != n || part.ordinary[r] == 0 {
+                return Err(command_error("residue"));
+            }
+            seen[r] = true;
+            classes.push(Class { exact: false, size: part.ordinary[r] });
+            total += part.ordinary[r];
+        }
+    }
+    if total != max + 1 || exact != part.exact.len() {
+        return Err(command_error("partition"));
+    }
+    Ok(classes)
+}
+
+struct Share {
+    assigned: usize,
+    visited: usize,
+    exceptions: usize,
+    covered: usize,
+    different: usize,
+    pending: usize,
+}
+
+fn share(classes: &[Class], state: &State, slot: usize) -> Share {
+    let mut row = Share {
+        assigned: 0,
+        visited: 0,
+        exceptions: 0,
+        covered: 0,
+        different: 0,
+        pending: 0,
+    };
+    let mut i = slot;
+    while i < classes.len() {
+        let class = &classes[i];
+        row.assigned += 1;
+        if state.marks[i] == 0 {
+            row.pending += class.size;
+        } else {
+            row.visited += 1;
+            row.covered += class.size;
+            if class.exact { row.exceptions += 1; }
+            if state.marks[i] == 2 { row.different += class.size; }
+        }
+        i += state.slots.len();
+    }
+    row
+}
+
+pub fn explain(plan: &Plan, counts: &[usize], state: &State, max: usize,
+               out: &mut String) -> Result<(), Fault> {
+    let groups = partition(plan, max);
+    let classes = account(&groups, counts, max)?;
+    let mut visited = 0usize;
+    let mut covered = 0usize;
+    let mut different = 0usize;
+    let mut pending = 0usize;
+    out.push_str(&format!("classes {} exact {} ordinary {}\n",
+        classes.len(), groups.exact.len(), classes.len() - groups.exact.len()));
+    for i in 0..state.slots.len() {
+        let row = share(&classes, state, i);
+        out.push_str(&format!("slot {} tested {}/{} exact {} covered {} different {} pending {}\n",
+            i, row.visited, row.assigned, row.exceptions, row.covered, row.different, row.pending));
+        visited += row.visited;
+        covered += row.covered;
+        different += row.different;
+        pending += row.pending;
+    }
+    if visited != state.checked || covered + pending != max + 1 {
+        return Err(command_error("accounting"));
+    }
+    out.push_str(&format!("range {} equal {} different {} pending {}\n",
+        max + 1, covered - different, different, pending));
+    Ok(())
+}

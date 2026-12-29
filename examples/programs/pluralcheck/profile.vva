@@ -1,0 +1,99 @@
+mod balance;
+// Separate entry. No clock authority in the ordinary release checker.
+mod catalog;
+mod tree;
+mod lex;
+mod eval;
+mod search;
+mod cover;
+
+use catalog::{Fault, command_error, Request};
+use tree::compile;
+use eval::prepare;
+use search::{all, reserve, scan, answer};
+use cover::representatives;
+
+struct Measurement {
+    tested: usize,
+    representatives: usize,
+    skipped: usize,
+    visits: usize,
+    evidence: String,
+    elapsed: usize,
+}
+
+fn time(req: &Request, clock: &mut Clock) -> Result<Measurement, Fault> {
+    if req.locales.len() != 1 || req.source.rows.len() != 1 || req.locales[0].rows.len() != 1 {
+        return Err(command_error("single-pair"));
+    }
+    if req.source.rows[0].key != req.locales[0].rows[0].key {
+        return Err(command_error("key"));
+    }
+    let a = compile(&req.source)?;
+    let b = compile(&req.locales[0])?;
+    let plan = prepare(&a[0], &b[0]);
+    let cover = representatives(plan.a, plan.b, req.max);
+    let size = cover.len();
+    let points = match req.mode.as_str() {
+        "check" => cover,
+        "scan" => all(req.max)?,
+        _ => return Err(command_error("mode")),
+    };
+    let mut budget = 2000000usize;
+    reserve(&mut budget, &plan, points.len())?;
+    let start = clock.nanoseconds().unwrap();
+    let result = scan(&plan, &points);
+    let end = clock.nanoseconds().unwrap();
+    let mut evidence = String::new();
+    answer(&plan, result.first, &mut evidence);
+    Ok(Measurement {
+        tested: result.tested,
+        representatives: size,
+        skipped: req.max + 1 - result.tested,
+        visits: result.visits,
+        evidence,
+        elapsed: end - start,
+    })
+}
+
+fn measure(bytes: &[u8], clock: &mut Clock) -> Result<String, Fault> {
+    let request = catalog::read(bytes)?;
+    let result = time(&request, clock)?;
+    let mut out = format!("{} {} {} {} {} {}\n",
+        result.elapsed, result.tested, result.representatives,
+        result.skipped, result.visits, result.evidence.len());
+    out.push_str(&result.evidence);
+    Ok(out)
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, mut clock: Clock) {
+    let mut data = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        let n = input.read(&mut chunk).unwrap();
+        if n == 0 { break; }
+        if data.len() + n > 65536 {
+            out.write(b"error size\n");
+            return;
+        }
+        data.extend_from_slice(&chunk[..n]);
+    }
+    let mut start = 0usize;
+    let mut frames = 0usize;
+    for i in 2..data.len() {
+        if data[i] == 10 && data[i - 1] == b'.' && data[i - 2] == 10 {
+            frames += 1;
+            if frames > 64 || start > i - 2 {
+                out.write(b"error frame\n");
+                return;
+            }
+            match measure(&data[start..i - 2], &mut clock) {
+                Ok(row) => out.write(row.as_bytes()),
+                Err(e) => out.write(format!("error {}\n", e.reason).as_bytes()),
+            }
+            out.write(b".\n");
+            start = i + 1;
+        }
+    }
+    if start != data.len() { out.write(b"error terminator\n"); }
+}

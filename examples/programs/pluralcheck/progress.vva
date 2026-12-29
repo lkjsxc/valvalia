@@ -1,0 +1,73 @@
+// Check the relation between per-slot state and the owner's coverage table
+// at answer and replacement boundaries. No worker computes this summary.
+use crate::catalog::{Fault, command_error};
+use crate::state::State;
+use crate::batch::minimum;
+
+struct Lane {
+    count: usize,
+    next: usize,
+    first: Option<usize>,
+}
+
+fn reconstruct(state: &State, slot: usize) -> Result<Lane, Fault> {
+    let mut first = None;
+    let mut count = 0usize;
+    let mut gap = false;
+    let mut i = slot;
+    let width = state.slots.len();
+    while i < state.marks.len() {
+        let mark = state.marks[i];
+        if mark == 0 {
+            gap = true;
+        } else {
+            if gap || mark > 2 { return Err(command_error("lane-gap")); }
+            if mark == 2 && first.is_none() {
+                first = Some(i);
+            }
+            count += 1;
+        }
+        i += width;
+    }
+    Ok(Lane { count, next: slot + width * count, first })
+}
+
+pub fn verify(state: &State, limit: usize) -> Result<(), Fault> {
+    let width = state.slots.len();
+    let mut total = 0usize;
+    let mut first = None;
+    for id in 0..width {
+        let lane = reconstruct(state, id)?;
+        let stored = &state.slots[id];
+        if lane.next != stored.next || lane.first != stored.first {
+            return Err(command_error("lane-summary"));
+        }
+        // Rounds can include a last partial allocation. An unfinished
+        // slot must have used its entire allowance in all earlier rounds.
+        let budget = state.round * limit;
+        if lane.count > budget || (lane.next < state.marks.len() && lane.count != budget) {
+            return Err(command_error("lane-budget"));
+        }
+        if let Some(i) = lane.first {
+            first = minimum(first, i);
+        }
+        total += lane.count;
+    }
+    if total != state.checked || first != state.first {
+        return Err(command_error("global-summary"));
+    }
+    Ok(())
+}
+
+pub fn justify(state: &State, counts: &[usize], limit: usize) -> Result<(), Fault> {
+    verify(state, limit)?;
+    if counts.len() != state.marks.len() { return Err(command_error("point-count")); }
+    let end = state.first.unwrap_or(counts.len());
+    for i in 0..end {
+        if state.marks[i] != 1 { return Err(command_error("prefix")); }
+    }
+    if end < counts.len() && state.marks[end] != 2 {
+        return Err(command_error("witness"));
+    }
+    Ok(())
+}

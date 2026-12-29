@@ -1,0 +1,79 @@
+// The owner keeps the durable state. A worker gets an owned assignment
+// and reads the same two trees as its peers. No output in the worker.
+use crate::eval::Plan;
+
+#[derive(Clone, Copy)]
+pub struct Stamp {
+    pub run: usize,
+    pub key: usize,
+    pub version: usize,
+    pub round: usize,
+    pub slot: usize,
+}
+
+#[derive(Clone, Copy)]
+pub struct Point {
+    pub index: usize,
+    pub count: usize,
+}
+
+#[derive(Clone)]
+pub struct Job {
+    pub tag: Stamp,
+    pub start: usize,
+    pub width: usize,
+    pub size: usize,
+    pub earlier: Option<usize>,
+    pub points: Vec<Point>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Checked {
+    pub point: Point,
+    pub passed: bool,
+}
+
+#[derive(Clone)]
+pub struct Batch {
+    pub tag: Stamp,
+    pub start: usize,
+    pub next: usize,
+    pub first: Option<usize>,
+    pub more: bool,
+    pub checked: Vec<Checked>,
+}
+
+pub fn minimum(old: Option<usize>, value: usize) -> Option<usize> {
+    match old {
+        Some(k) if k <= value => old,
+        _ => Some(value),
+    }
+}
+
+pub fn worker(plan: &Plan, job: Job) -> Batch {
+    let mut local = crate::balance::empty(plan);
+    let mut next = job.start;
+    let mut first = job.earlier;
+    let mut checked = Vec::with_capacity(job.points.len());
+    for point in job.points {
+        let passed = local.test(plan, point.count);
+        checked.push(Checked { point, passed });
+        if !passed { first = minimum(first, point.index); }
+        next += job.width;
+    }
+    Batch {
+        tag: job.tag,
+        start: job.start,
+        next,
+        first,
+        more: next < job.size,
+        checked,
+    }
+}
+
+pub fn dispatch(plan: &Plan, jobs: Vec<Job>, parallel: bool) -> Vec<Batch> {
+    if parallel { return crate::parallel::run(plan, jobs); }
+    let mut replies = Vec::with_capacity(jobs.len());
+    for job in jobs { replies.push(worker(plan, job)); }
+    replies
+}

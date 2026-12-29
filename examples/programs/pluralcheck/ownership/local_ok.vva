@@ -1,0 +1,10 @@
+// expect: value 4
+struct Node { start: usize }
+fn choose(outer: &Node) -> &Node {
+    let local = Node { start: 8 };
+    outer
+}
+fn main() -> usize {
+    let tree = Node { start: 4 };
+    choose(&tree).start
+}
