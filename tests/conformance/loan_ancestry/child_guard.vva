@@ -1,0 +1,14 @@
+// expect: value 5
+// witness: {}
+struct Slot<'a> { value: &'a mut usize }
+impl Slot<'_> {
+    fn child(&mut self) -> Slot<'_> { Slot { value: self.value } }
+}
+pub fn probe() -> usize {
+    let mut n = 2usize;
+    let mut parent = Slot { value: &mut n };
+    let child = parent.child();
+    *child.value += 1;
+    *parent.value += 2;
+    n
+}

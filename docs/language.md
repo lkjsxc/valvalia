@@ -1472,6 +1472,11 @@ another either, because the fields are destroyed one by one afterwards
 ([refusal](../tests/conformance/container_views/drop_lends_itself.vva)).
 
 Whole-array/Vec slices, view aggregates and implicit mutable reborrows are supported.
+A method on `Slot<'a>` can [reborrow its mutable field](../tests/conformance/loan_ancestry/child_guard.vva)
+with `fn child(&mut self) -> Slot<'_>`. The child borrows the parent until
+its last use, so [using the parent in the meantime](../tests/conformance/loan_ancestry/reject_child_guard.vva)
+is refused. This reborrow cannot promise [the longer lifetime of the stored field](../tests/conformance/loan_ancestry/reject_child_inner.vva).
+
 A function that takes a struct by value can return [the `&mut` in one of its fields](../tests/conformance/loan_ancestry/owner_released.vva)
 while the other fields are dropped, unless [a `Drop` can still use it](../tests/conformance/loan_ancestry/reject_owner_destructor.vva).
 Declared &[T]/&mut [T] arguments can infer T from array/Vec references, including

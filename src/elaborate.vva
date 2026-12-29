@@ -1545,7 +1545,7 @@ impl Compiler<'_> {
         if let Some(leaves) = self.disjoint_return_contract(source_index, source, locals, result)? {
             return Ok((Some(ir::ReturnSource::Leaves(leaves)), None));
         }
-        self.return_elision(source_index, locals, result)?;
+        let elided = self.return_elision(source_index, locals, result)?.is_some();
         if let Some((leaves, inferred)) =
             self.produced_return_leaf_contract(source_index, source, locals, result, substitutions)
         {
@@ -1637,7 +1637,15 @@ impl Compiler<'_> {
                     break;
                 }
             }
-            if selected != result {
+            // An elided child with an exclusive field borrows the receiver.
+            // Keep the outer loan as its source, just as for a named receiver
+            // lifetime. Projecting through it would select the stored loan.
+            let reborrow = elided && dereferences == 1 && selected == result
+                && source.params[index].name == "self"
+                && matches!(self.types[locals[index].ty].kind, ir::TypeKind::Ref { mutable: true, .. })
+                && matches!(self.types[result].kind, ir::TypeKind::Struct { .. })
+                && !crate::check::shared_view(&self.types, result);
+            if selected != result || reborrow {
                 selected = locals[index].ty;
                 dereferences = 0;
             }
