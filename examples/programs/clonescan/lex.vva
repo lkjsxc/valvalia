@@ -1,10 +1,22 @@
 use crate::wire::{Fault, fault, TOKENS};
 
+pub const NAME: u8 = 0;
+pub const KEYWORD: u8 = 1;
+pub const NUMBER: u8 = 2;
+pub const PUNCT: u8 = 3;
+
+fn label(kind: u8) -> &'static str {
+    if kind == NAME { return "name"; }
+    if kind == KEYWORD { return "keyword"; }
+    if kind == NUMBER { return "number"; }
+    "punct"
+}
+
 pub struct Token<'a> {
     pub text: &'a str,
     pub start: usize,
     pub end: usize,
-    pub kind: &'static str,
+    pub kind: u8,
 }
 
 fn initial(c: u8) -> bool {
@@ -43,14 +55,14 @@ fn next_token<'a>(source: &'a str, start: usize) -> Option<Token<'a>> {
         while end < bytes.len() && (initial(bytes[end]) || bytes[end].is_ascii_digit()) {
             end += 1;
         }
-        if keyword(&source[start..end]) { "keyword" } else { "name" }
+        if keyword(&source[start..end]) { KEYWORD } else { NAME }
     } else if first.is_ascii_digit() {
         while end < bytes.len() && bytes[end].is_ascii_digit() {
             end += 1;
         }
-        "number"
+        NUMBER
     } else if b"()+-*=,;{}".contains(&first) {
-        "punct"
+        PUNCT
     } else {
         return None;
     };
@@ -82,6 +94,6 @@ pub fn scan<'a>(source: &'a str, side: &'static str) -> Result<Vec<Token<'a>>, F
 
 pub fn describe(tokens: &[Token<'_>], side: &str, out: &mut String) {
     for t in tokens {
-        out.push_str(&format!("{} {} {} {} {}\n", side, t.start, t.end, t.kind, t.text));
+        out.push_str(&format!("{} {} {} {} {}\n", side, t.start, t.end, label(t.kind), t.text));
     }
 }

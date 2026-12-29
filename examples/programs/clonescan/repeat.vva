@@ -18,7 +18,7 @@ pub fn links<'a>(tokens: &[Token<'a>]) -> Links {
     let mut forward = vec![0usize; tokens.len()];
     for i in 0..tokens.len() {
         let t = &tokens[i];
-        if t.kind == "name" {
+        if t.kind == crate::lex::NAME {
             if let Some(old) = seen.insert(t.text, i) {
                 back[i] = i - old;
                 forward[old] = i - old;
@@ -57,7 +57,7 @@ impl<'a> View<'a> {
         if a.kind != b.kind {
             return false;
         }
-        if a.kind != "name" {
+        if a.kind != crate::lex::NAME {
             return a.text == b.text;
         }
         clipped(self.a.back[x], offset) == clipped(self.b.back[y], offset)
@@ -75,7 +75,7 @@ impl<'a> View<'a> {
         if a.kind != b.kind {
             return false;
         }
-        if a.kind != "name" {
+        if a.kind != crate::lex::NAME {
             return a.text == b.text;
         }
         clipped(self.a.forward[i - 1], length) == clipped(self.b.forward[j - 1], length)

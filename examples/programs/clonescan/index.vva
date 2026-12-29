@@ -8,16 +8,10 @@ pub fn code(t: &Token<'_>, collide: bool) -> u8 {
     if collide {
         return 0;
     }
-    if t.kind == "name" {
+    if t.kind == crate::lex::NAME {
         return 197;
     }
-    let mut value = if t.kind == "keyword" {
-        1u8
-    } else if t.kind == "number" {
-        2u8
-    } else {
-        3u8
-    };
+    let mut value = t.kind;
     for byte in t.text.as_bytes() {
         value = value.wrapping_mul(31).wrapping_add(*byte);
     }

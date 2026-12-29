@@ -203,6 +203,11 @@ def cases(stage):
     yield session(b"A"), "error empty session 12\n"
     yield session(b"M"+word(0)), "error minimum session 13\n"
     yield session(b"L"+frame(b"a/")), "error slash left 1\n"
+    if stage < 11:
+        return
+    # Use the ordinary scanner too. The clock entry has its own output below.
+    for _, row in workloads():
+        yield request(7, *row), evidence(*row)
 
 
 def run(command, data=b"", timeout=2400):
@@ -240,10 +245,51 @@ def mutation(engine):
     print("reverse guard removed", engine, "oracle", expected, "mutant", wrong)
 
 
+def workloads():
+    for line in (HERE / "fixtures/speed.tsv").read_bytes().splitlines():
+        name, n, a, b = line.split(b"\t")
+        yield name.decode(), (a, b, int(n))
+
+
+def profile(engine):
+    binary = WORK / "model"
+    run(["rustc", "--edition", "2021", "-O", HERE / "model.rs", "-o", binary])
+    ordinary = [*EXAMPLES, *(row for _, row in workloads())]
+    compare(run([binary], b"".join(frame(request(5, *r)) for r in ordinary)),
+            "".join(evidence(*r)+".\n" for r in ordinary).encode(), "scoped Rust")
+
+    entries = [(name, mode, row) for name, row in workloads() for mode in [11, 21, 31]]
+    data = b"".join(frame(request(mode, *row)) for _, mode, row in entries)
+    expected = []
+    for _, mode, (a, b, n) in entries:
+        metrics = oracle.metrics(list(tokens(a)), list(tokens(b)), n, mode)
+        body = evidence(a, b, n).encode()
+        expected.append(((*metrics, len(body)), body))
+
+    def checked(cmd, label):
+        parts = run(cmd, data).split(b".\n")
+        assert parts.pop() == b"" and len(parts) == len(entries)
+        times = []
+        for raw, (metrics, body) in zip(parts, expected):
+            header, got = raw.split(b"\n", 1)
+            tag, *fields = header.split()
+            assert tag == b"sample" and len(fields) == 6, header
+            compare(got, body, label)
+            assert tuple(map(int, fields[:-1])) == metrics, (label, header, metrics)
+            times.append(int(fields[-1]))
+        return times
+
+    rust = checked([binary], "Rust")
+    times = checked(command(engine, HERE / "profile.vva") + ["--grant", "clock"], engine)
+    print("workload variant pairs comparisons resumes peak bytes engine_ns rust_ns")
+    for (name, mode, _), (metrics, _), ns, rs in zip(entries, expected, times, rust):
+        print(name, mode, *metrics, ns, rs)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 11))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 12))
     parser.add_argument("--exhaustive", action="store_true")
     parser.add_argument("--mutation", action="store_true")
     args = parser.parse_args()
@@ -256,6 +302,8 @@ def main():
     (WORK / "expected.txt").write_text(expected)
     (WORK / "batch").write_bytes(data)
     compare(run(command(args.engine), data), expected.encode(), args.engine)
+    if args.through >= 11:
+        profile(args.engine)
     if args.mutation:
         mutation(args.engine)
     print(f"PASS {args.engine} through {args.through} complete {len(rows)+1}/{len(rows)+1} replies")

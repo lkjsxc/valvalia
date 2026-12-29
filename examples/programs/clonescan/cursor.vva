@@ -94,16 +94,23 @@ impl Cursor {
         }
     }
 
-    fn compare(&mut self, view: &View<'_>) {
-        if !view.equal(self.row, self.right, self.length) {
-            self.phase = Phase::Close;
-            return;
+    // Consume the consecutive comparisons in this page together.
+    // The end of a partition limits starts, not the length of a run.
+    fn compare(&mut self, view: &View<'_>, available: usize) -> usize {
+        let limit = (view.left.len() - self.row).min(view.right.len() - self.right);
+        let start = self.length;
+        let end = limit.min(start + available);
+        while self.length < end {
+            if !view.equal(self.row, self.right, self.length) {
+                self.phase = Phase::Close;
+                return self.length - start + 1;
+            }
+            self.length += 1;
         }
-        self.length += 1;
-        // end limits ownership of *starts*. A run may cross that limit.
-        if !view.more(self.row, self.right, self.length) {
+        if self.length == limit {
             self.phase = Phase::Close;
         }
+        self.length - start
     }
 
     fn close(&mut self, view: &View<'_>, hits: &mut Vec<Hit>) {
@@ -141,8 +148,9 @@ pub fn advance(view: &View<'_>, mut state: Cursor, budget: usize) -> Page {
                 state.phase = Phase::Compare;
             }
             Phase::Compare => {
-                compared += 1;
-                state.compare(view);
+                let n = state.compare(view, budget - work + 1);
+                compared += n;
+                work += n - 1;
             }
             Phase::Close => {
                 if state.length >= view.index.minimum && state.row > 0 && state.right > 0 {

@@ -30,7 +30,7 @@ impl<'a> Names<'a> {
         if a.kind != b.kind {
             return false;
         }
-        if a.kind == "name" {
+        if a.kind == crate::lex::NAME {
             return self.bind(a.text, b.text);
         }
         a.text == b.text

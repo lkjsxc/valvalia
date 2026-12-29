@@ -1,4 +1,6 @@
+mod input;
 mod wire;
+
 mod revision;
 mod progress;
 mod cursor;
@@ -88,24 +90,7 @@ fn execute(raw: &[u8]) -> Result<String, Fault> {
         return report::render(&left, &right, &answer.hits);
     }
 
-
-
     Err(fault("mode", "request", 0))
-}
-
-fn read(input: &mut Stdin) -> Result<Vec<u8>, Fault> {
-    let mut bytes = Vec::new();
-    let mut buf = [0u8; 4096];
-    loop {
-        let n = input.read(&mut buf).map_err(|_| fault("read", "batch", bytes.len()))?;
-        if n == 0 {
-            return Ok(bytes);
-        }
-        if n > wire::BATCH - bytes.len() {
-            return Err(fault("bytes", "batch", wire::BATCH));
-        }
-        bytes.extend_from_slice(&buf[..n]);
-    }
 }
 
 fn error(e: Fault, out: &mut Stdout) {
@@ -114,7 +99,7 @@ fn error(e: Fault, out: &mut Stdout) {
 }
 
 pub fn main(mut input: Stdin, mut out: Stdout) {
-    let data = match read(&mut input) {
+    let data = match input::read(&mut input) {
         Ok(bytes) => bytes,
         Err(e) => {
             error(e, &mut out);

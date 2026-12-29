@@ -77,3 +77,23 @@ def audit(a, b):
                     if not i or not j or not compatible(a[i-1:i+n], b[j-1:j+n]):
                         stopped += 1
     return f"spans {total} {valid} {stopped}\n"
+
+
+def metrics(a, b, n, variant):
+    pairs = compared = resumed = work = 0
+    for i, left in enumerate(windows(a, n)):
+        work += 1
+        for j, right in enumerate(windows(b, n)):
+            if variant != 11 and left != right:
+                continue
+            pairs += 1
+            length = 0
+            while (i+length < len(a) and j+length < len(b) and
+                   compatible(a[i:i+length+1], b[j:j+length+1])):
+                length += 1
+            tested = length + (i+length < len(a) and j+length < len(b))
+            compared += tested + (length >= n and i > 0 and j > 0)
+            if variant == 31:
+                resumed += (work + tested + 1) // 8 - work // 8
+            work += tested + 2
+    return pairs, compared, resumed, int(resumed > 0)

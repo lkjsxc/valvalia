@@ -1,0 +1,114 @@
+// Clock authority belongs to this entry only. The time interval covers
+// building the search data, finding hits and formatting their evidence.
+mod wire;
+mod input;
+mod lex;
+mod names;
+mod search;
+mod report;
+mod index;
+mod repeat;
+mod cursor;
+mod schedule;
+mod progress;
+
+use wire::{Fault, fault};
+
+struct Sample {
+    text: String,
+    pairs: usize,
+    comparisons: usize,
+    resumed: usize,
+    peak: usize,
+}
+
+fn table<'a>(
+    mode: u8,
+    left: &[lex::Token<'a>],
+    right: &[lex::Token<'a>],
+    minimum: usize,
+) -> Result<Sample, Fault> {
+    let answer = if mode == 11 {
+        search::all(left, right, minimum, wire::WORK)?
+    } else {
+        let idx = index::build(right, minimum, 1, false);
+        index::indexed(left, right, &idx)?
+    };
+    let text = report::render(left, right, &answer.hits)?;
+    Ok(Sample {
+        text,
+        pairs: answer.counts.pairs,
+        comparisons: answer.counts.comparisons,
+        resumed: 0,
+        peak: 0,
+    })
+}
+
+fn distances<'a>(
+    left: &[lex::Token<'a>],
+    right: &[lex::Token<'a>],
+    minimum: usize,
+) -> Result<Sample, Fault> {
+    let idx = index::build(right, minimum, 1, false);
+    let view = repeat::View {
+        left,
+        right,
+        index: &idx,
+        sums: index::windows(left, minimum, false),
+        a: repeat::links(left),
+        b: repeat::links(right),
+    };
+    let plan = schedule::Plan { slots: 1, interleaved: false, budget: 8 };
+    let result = schedule::serial(&view, plan)?;
+    let text = report::render(left, right, &result.hits)?;
+    Ok(Sample {
+        text,
+        pairs: result.closed,
+        comparisons: result.compared,
+        resumed: result.resumed,
+        peak: result.peak,
+    })
+}
+
+fn measure(raw: &[u8], clock: &mut Clock) -> Result<String, Fault> {
+    let r = wire::request(raw)?;
+    if !r.extra.is_empty() || (r.mode != 11 && r.mode != 21 && r.mode != 31) {
+        return Err(fault("profile", "request", 0));
+    }
+    let a = lex::scan(r.left, "left")?;
+    let b = lex::scan(r.right, "right")?;
+    let start = clock.nanoseconds().unwrap();
+    let sample = if r.mode == 31 {
+        distances(&a, &b, r.minimum)?
+    } else {
+        table(r.mode, &a, &b, r.minimum)?
+    };
+    let elapsed = clock.nanoseconds().unwrap() - start;
+    let mut line = format!("sample {} {} {} {} {} {}\n",
+        sample.pairs, sample.comparisons, sample.resumed, sample.peak, sample.text.len(), elapsed);
+    line.push_str(&sample.text);
+    Ok(line)
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, mut clock: Clock) {
+    let Ok(data) = input::read(&mut input) else {
+        out.write(b"bad input\n");
+        return;
+    };
+    let mut pos = 0usize;
+    while pos < data.len() {
+        let Ok(raw) = wire::frame(&data, &mut pos) else {
+            out.write(b"bad frame\n");
+            return;
+        };
+        match measure(raw, &mut clock) {
+            Ok(text) => {
+                out.write(text.as_bytes());
+                out.write(b".\n");
+            }
+            Err(e) => {
+                out.write(format!("error {} {} {}\n.\n", e.reason, e.side, e.at).as_bytes());
+            }
+        }
+    }
+}
