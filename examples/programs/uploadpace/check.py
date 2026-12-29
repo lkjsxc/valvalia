@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import oracle
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -28,6 +29,10 @@ def cases(stage):
     many = base + "".join(f" 0 start 0 job{i} 1" for i in range(64))
     yield many, "valid 1 1 64 64\n"
     yield many + " 0 start 0 extra 2", "error events 329\n"
+
+
+    if stage >= 2:
+        yield from oracle.workloads(HERE / "fixtures/fifo.txt")
 
 
 def command(engine, source):
@@ -58,7 +63,7 @@ def verify(engine, stage, work):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 2))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 3))
     args = parser.parse_args()
     target = ROOT / "target" / "uploadpace"
     target.mkdir(parents=True, exist_ok=True)

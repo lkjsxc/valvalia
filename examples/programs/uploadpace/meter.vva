@@ -1,0 +1,26 @@
+use crate::model::Limit;
+
+pub struct Meter {
+    limit: Limit,
+    credit: usize,
+}
+
+impl Meter {
+    pub fn empty(limit: Limit) -> Meter {
+        Meter { limit, credit: 0 }
+    }
+
+    pub fn available(&self) -> usize {
+        self.credit
+    }
+
+    pub fn refill(&mut self) {
+        let added = self.credit + self.limit.rate;
+        self.credit = added.min(self.limit.capacity);
+    }
+
+    pub fn spend(&mut self, count: usize) {
+        assert!(count <= self.credit);
+        self.credit -= count;
+    }
+}

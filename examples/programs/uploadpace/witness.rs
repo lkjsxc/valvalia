@@ -1,3 +1,5 @@
+use std::collections::VecDeque;
+use std::fmt::Write;
 use std::io::{self, Read};
 type Check<T> = Result<T, (&'static str, usize)>;
 
@@ -48,6 +50,50 @@ struct Job<'a> {
     size: usize,
 }
 
+fn simulate(ticks: usize, link: (usize, usize), clients: &[(usize, usize)],
+            jobs: &[Job]) -> Check<String> {
+    if clients.len() != 1 {
+        return Err(("single", 3));
+    }
+    let mut ready = vec![VecDeque::new(); clients.len()];
+    let mut credit = vec![0; clients.len()];
+    let mut remaining = jobs.iter().map(|j| j.size).collect::<Vec<_>>();
+    let mut shared = 0;
+    let mut output = String::new();
+    for t in 0..ticks {
+        for (id, j) in jobs.iter().enumerate().filter(|(_, j)| j.tick == t) {
+            ready[j.client].push_back(id);
+        }
+        shared = link.0.min(shared + link.1);
+        for (c, (cap, rate)) in credit.iter_mut().zip(clients) {
+            *c = (*cap).min(*c + rate);
+        }
+        let mut sends: Vec<(usize, usize, usize)> = vec![];
+        while shared > 0 {
+            let winner = 0;
+            if ready[winner].is_empty() || credit[winner] == 0 {
+                break;
+            }
+            let job = *ready[winner].front().unwrap();
+            if let Some(last) = sends.last_mut().filter(|r| r.0 == job) {
+                last.2 += 1;
+            } else {
+                sends.push((job, jobs[job].size - remaining[job], 1));
+            }
+            shared -= 1;
+            credit[winner] -= 1;
+            remaining[job] -= 1;
+            if remaining[job] == 0 {
+                ready[winner].pop_front();
+            }
+        }
+        for (id, start, len) in sends {
+            writeln!(output, "send {t} {} {start} {len}", jobs[id].name).unwrap();
+        }
+    }
+    Ok(output)
+}
+
 fn request(line: &str) -> Check<String> {
     if line.len() > 4096 {
         return Err(("line", 0));
@@ -85,6 +131,7 @@ fn request(line: &str) -> Check<String> {
         jobs.push(Job { tick, client, name, size });
     }
     match mode {
+        "send" => simulate(ticks, link, &clients, &jobs),
         "inspect" => Ok(format!("valid {ticks} {n} {} {total}\n", jobs.len())),
         _ => Err(("mode", 1)),
     }

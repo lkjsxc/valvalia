@@ -19,12 +19,17 @@ so the caller must fit that batch and its work space in available memory.
 The reply gives `valid ticks clients events bytes` or `error kind word` at
 the one-based word position. Position zero covers whole input or line errors.
 
+Use `send` in place of `inspect` for a single client. At each tick, enqueue
+arrivals, add one refill to both balances (initially zero), cap each and send
+while both can pay. Each `send tick name offset count` is a maximal consecutive
+run within a tick. Offsets start at zero.
+
 From the repository root, with the compiler path exported, its library beside
 it and Rust on PATH, run
 
 ```sh
 p=examples/programs/uploadpace
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$p/fixtures/bounds.txt"
-python3 -B "$p/check.py" interpreter --through 1
-python3 -B "$p/check.py" native --through 1
+python3 -B "$p/check.py" interpreter --through 2
+python3 -B "$p/check.py" native --through 2
 ```

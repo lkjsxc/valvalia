@@ -1,0 +1,34 @@
+use crate::meter::Meter;
+use crate::model::{Plan, Action};
+use crate::queue::Client;
+use crate::read::Fault;
+use crate::trace::Trace;
+
+pub fn schedule(plan: &Plan) -> Result<String, Fault> {
+    if plan.clients.len() != 1 {
+        return Err(Fault { kind: "single", at: 3 });
+    }
+    let mut link = Meter::empty(plan.link);
+    let mut client = Client::new(plan.clients[0]);
+    let mut trace = Trace::empty();
+    let mut cursor = 0usize;
+    for tick in 0..plan.ticks {
+        while cursor < plan.events.len() && plan.events[cursor].tick == tick {
+            match plan.events[cursor].action {
+                Action::Start(i) => client.enqueue(i, plan.uploads[i].length),
+            }
+            cursor += 1;
+        }
+        link.refill();
+        client.meter.refill();
+        while link.available() != 0 && client.ready() {
+            let head = client.queue[0];
+            trace.send(tick, head.upload, head.offset, 1);
+            link.spend(1);
+            client.advance(1);
+        }
+    }
+    let mut text = String::new();
+    trace.write(plan, &mut text);
+    Ok(text)
+}

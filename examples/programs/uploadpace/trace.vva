@@ -1,0 +1,37 @@
+use crate::model::Plan;
+
+pub struct Run {
+    pub tick: usize,
+    pub upload: usize,
+    pub offset: usize,
+    pub count: usize,
+}
+
+pub struct Trace {
+    pub runs: Vec<Run>,
+}
+
+impl Trace {
+    pub fn empty() -> Trace {
+        Trace { runs: Vec::new() }
+    }
+
+    pub fn send(&mut self, tick: usize, upload: usize, offset: usize, count: usize) {
+        if let Some(last) = self.runs.last_mut() {
+            if last.tick == tick && last.upload == upload {
+                assert!(last.offset + last.count == offset);
+                last.count += count;
+                return;
+            }
+        }
+        self.runs.push(Run { tick, upload, offset, count });
+    }
+
+    pub fn write(&self, plan: &Plan, out: &mut String) {
+        for run in &self.runs {
+            let name = plan.uploads[run.upload].name.as_str();
+            out.push_str(&format!("send {} {} {} {}\n",
+                                  run.tick, name, run.offset, run.count));
+        }
+    }
+}

@@ -17,6 +17,7 @@ pub struct Upload {
     pub length: usize,
 }
 
+#[derive(Clone, Copy)]
 pub enum Action {
     Start(usize),
 }
