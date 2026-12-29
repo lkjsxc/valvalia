@@ -1,7 +1,7 @@
 use crate::costs::{self, Row};
 use crate::input::Shape;
 use crate::proposal::Reply;
-use crate::rank::{self, Hit, Top};
+use crate::order;
 
 // Preserve complete audit costs separately. Selection sees only the top
 // two candidates from each direction in each slot.
@@ -23,24 +23,6 @@ fn fold(target: &mut Row, part: &Row) {
     copy_costs(target, part);
 }
 
-fn from_costs(row: &Row, x: usize, back: bool) -> Top {
-    let mut best = rank::empty();
-    for d in row.lo..row.hi {
-        let cost = row.read(x, d, back);
-        if cost != costs::ABSENT {
-            best.add(Hit { d, cost });
-        }
-    }
-    best
-}
-
-fn audit(row: &Row) {
-    for x in 0..row.left.len() {
-        assert!(row.left[x] == from_costs(row, x, false));
-        assert!(row.right[x] == from_costs(row, x, true));
-    }
-}
-
 pub fn combine(s: Shape, replies: &[Reply]) -> Vec<Row> {
     let count = replies[0].rows.len();
     let mut merged = Vec::with_capacity(count);
@@ -50,7 +32,10 @@ pub fn combine(s: Shape, replies: &[Reply]) -> Vec<Row> {
         for reply in replies {
             fold(&mut row, &reply.rows[index]);
         }
-        audit(&row);
+        for x in 0..s.w {
+            assert!(order::valid(s, &row, x, false, row.left[x]));
+            assert!(order::valid(s, &row, x, true, row.right[x]));
+        }
         merged.push(row);
     }
     merged

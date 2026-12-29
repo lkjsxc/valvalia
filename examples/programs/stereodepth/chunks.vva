@@ -13,7 +13,10 @@ pub fn schedule(f: &mut Fields, s: Shape) -> Result<Schedule, Fault> {
         let size = f.read(0, s.h, "chunk")?;
         total += size;
         if total > s.h {
-            return Err(Fault { at: f.field, kind: "rows" });
+            return Err(Fault {
+                at: f.field,
+                kind: "rows",
+            });
         }
         lengths.push(size);
     }
@@ -47,13 +50,22 @@ pub fn read(f: &mut Fields, s: Shape, first: usize, count: usize) -> Result<Chun
         input::read_row(f, s.w, &mut left)?;
         input::read_row(f, s.w, &mut right)?;
     }
-    Ok(Chunk { shape: s, first, end: first + count, left, right })
+    Ok(Chunk {
+        shape: s,
+        first,
+        end: first + count,
+        left,
+        right,
+    })
 }
 
 pub fn finish(f: &mut Fields, s: Shape, rows: usize) -> Result<(), Fault> {
     f.end()?;
     if rows != s.h {
-        return Err(Fault { at: f.field + 1, kind: "rows" });
+        return Err(Fault {
+            at: f.field + 1,
+            kind: "rows",
+        });
     }
     Ok(())
 }

@@ -18,7 +18,13 @@ pub fn begin(s: Shape, lo: usize, hi: usize) -> Band {
     for d in lo..hi {
         strips.push(strip::new(s, d));
     }
-    Band { lo, hi, next: 0, strips, work: strip::zero() }
+    Band {
+        lo,
+        hi,
+        next: 0,
+        strips,
+        work: strip::zero(),
+    }
 }
 
 impl Band {
@@ -40,7 +46,9 @@ impl Band {
         }
         self.work.include(counts);
         self.next += 1;
-        if self.next < s.side() { return None; }
+        if self.next < s.side() {
+            return None;
+        }
 
         let y = self.next - 1 - s.r;
         let mut row = costs::blank(s, y, self.lo, self.hi);

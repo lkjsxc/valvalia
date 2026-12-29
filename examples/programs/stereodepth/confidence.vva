@@ -38,7 +38,10 @@ fn scan(pair: &Pair, back: bool) -> Vec<Top> {
 }
 
 pub fn direct(pair: &Pair) -> Winners {
-    Winners { left: scan(pair, false), right: scan(pair, true) }
+    Winners {
+        left: scan(pair, false),
+        right: scan(pair, true),
+    }
 }
 
 pub fn describe(top: Top, margin: usize, out: &mut String) {

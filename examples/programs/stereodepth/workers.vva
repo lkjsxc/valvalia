@@ -1,0 +1,69 @@
+// A round owns the accepted bands and a single chunk. A reply owns a
+// proposed replacement for one band. Nothing here releases rows or does I/O.
+use crate::chunks::Chunk;
+use crate::partition::State;
+use crate::proposal::{self, Reply};
+
+pub struct Round {
+    pub state: State,
+    pub chunk: Chunk,
+    pub number: usize,
+    pending: Vec<Reply>,
+}
+
+pub fn open(state: State, chunk: Chunk, number: usize) -> Round {
+    Round {
+        state,
+        chunk,
+        number,
+        pending: Vec::new(),
+    }
+}
+
+impl Round {
+    fn work(&self, slot: usize) -> Reply {
+        proposal::propose(&self.state, &self.chunk, slot, self.number)
+    }
+
+    fn pair(&mut self) {
+        // Both closures read one snapshot. The library joins the worker
+        // exactly once before calling the owner with the two results.
+        std::task::update(
+            self,
+            |old| old.work(0),
+            |old| old.work(1),
+            |owner, first, second| {
+                owner.pending.push(first);
+                owner.pending.push(second);
+            },
+        );
+    }
+
+    fn separate(&self) -> Vec<Reply> {
+        let count = self.state.bands.len();
+        let mut places: Vec<Option<Reply>> = Vec::with_capacity(count);
+        for _ in 0..count {
+            places.push(None);
+        }
+        std::slice::par_for_each(&mut places, |slot, place| {
+            *place = Some(self.work(slot));
+        });
+        let mut replies = Vec::with_capacity(count);
+        for place in places {
+            replies.push(place.unwrap());
+        }
+        replies
+    }
+
+    pub fn gather(&mut self, parallel: bool) -> Vec<Reply> {
+        if !parallel {
+            return proposal::serial(&self.state, &self.chunk, self.number);
+        }
+        if self.state.bands.len() == 2 {
+            assert!(self.pending.is_empty());
+            self.pair();
+            return std::mem::take(&mut self.pending);
+        }
+        self.separate()
+    }
+}

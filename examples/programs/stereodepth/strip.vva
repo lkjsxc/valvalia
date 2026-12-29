@@ -11,7 +11,11 @@ pub struct Work {
 }
 
 pub fn zero() -> Work {
-    Work { differences: 0, additions: 0, removals: 0 }
+    Work {
+        differences: 0,
+        additions: 0,
+        removals: 0,
+    }
 }
 
 impl Work {
@@ -33,7 +37,11 @@ pub struct Strip {
 pub fn columns(s: Shape, d: usize) -> usize {
     // Some legal D values leave no room for a full square at that shift.
     let width = s.w - d;
-    if width < s.side() { 0 } else { width + 1 - s.side() }
+    if width < s.side() {
+        0
+    } else {
+        width + 1 - s.side()
+    }
 }
 
 pub fn new(s: Shape, d: usize) -> Strip {
@@ -46,9 +54,7 @@ pub fn new(s: Shape, d: usize) -> Strip {
     }
 }
 
-fn horizontal(
-    s: Shape, d: usize, left: &[u8], right: &[u8], work: &mut Work,
-) -> Vec<usize> {
+fn horizontal(s: Shape, d: usize, left: &[u8], right: &[u8], work: &mut Work) -> Vec<usize> {
     let width = s.w - d;
     let size = s.side();
     let mut distances = Vec::with_capacity(width);

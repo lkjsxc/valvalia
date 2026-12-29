@@ -6,7 +6,11 @@ use crate::search::Search;
 pub fn difference(a: u8, b: u8) -> usize {
     let x = a as usize;
     let y = b as usize;
-    if x >= y { x - y } else { y - x }
+    if x >= y {
+        x - y
+    } else {
+        y - x
+    }
 }
 
 struct Window<'a> {
@@ -21,8 +25,17 @@ impl<'a> Window<'a> {
         let s = pair.shape;
         assert!(p.inside(s));
         let start = (p.y - s.r) * s.w + (p.x - s.r);
-        let image = if p.back { &pair.right[..] } else { &pair.left[..] };
-        Window { image, start, stride: s.w, side: s.side() }
+        let image = if p.back {
+            &pair.right[..]
+        } else {
+            &pair.left[..]
+        };
+        Window {
+            image,
+            start,
+            stride: s.w,
+            side: s.side(),
+        }
     }
 
     fn row(&self, i: usize) -> &[u8] {
@@ -63,7 +76,10 @@ pub fn best(pair: &Pair, p: Point) -> Top {
     let mut top = rank::empty();
     for d in p.shifts(pair.shape) {
         let q = p.opposite(pair.shape, d);
-        top.add(Hit { d, cost: score(pair, p, q) });
+        top.add(Hit {
+            d,
+            cost: score(pair, p, q),
+        });
     }
     top
 }
@@ -82,8 +98,13 @@ pub fn inspect(pair: &Pair, p: Point, out: &mut String) {
         let cost = source.cost(&target);
         top.add(Hit { d, cost });
         out.push_str(&format!("{} {} {} {} ", d, cost, q.x, q.y));
-        out.push_str(&format!("{} {} {} {}\n",
-            source.first(), target.first(), source.last(), target.last()));
+        out.push_str(&format!(
+            "{} {} {} {}\n",
+            source.first(),
+            target.first(),
+            source.last(),
+            target.last()
+        ));
     }
     top.write(out);
     out.push('\n');

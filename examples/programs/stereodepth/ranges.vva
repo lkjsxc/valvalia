@@ -1,60 +1,157 @@
-use crate::chunks::{self, Chunk, Schedule};
+use crate::chunks::{self, Schedule};
 use crate::input::{Fields, Fault, Shape};
 use crate::merge;
-use crate::partition::{self, State};
+use crate::partition;
 use crate::proposal;
 use crate::release::{self, Ledger};
 use crate::retry::{self, Injection};
 use crate::verify;
+use crate::workers::{self, Round};
+
+#[derive(Clone, Copy)]
+struct Options {
+    injection: Injection,
+    parallel: bool,
+    reverse: bool,
+}
 
 fn dispatch(
-    state: &mut State, book: &mut Ledger, chunk: &Chunk, round: usize,
-    fault: usize, out: &mut String,
+    job: &mut Round,
+    book: &mut Ledger,
+    options: Options,
+    fault: usize,
+    out: &mut String,
 ) -> bool {
-    let mut replies = proposal::serial(state, chunk, round);
-    retry::damage(&mut replies, fault, chunk.shape);
-    if let Err(e) = verify::batch(state, chunk, &replies, round) {
-        retry::describe(book, round, e, out);
+    let mut replies = job.gather(options.parallel);
+    retry::damage(&mut replies, fault, job.chunk.shape);
+    if options.reverse {
+        replies.reverse();
+    }
+    if let Err(e) = verify::batch(&job.state, &job.chunk, &replies, job.number) {
+        retry::describe(book, job.number, e, out);
         return false;
     }
-    let rows = merge::combine(chunk.shape, &replies);
-    proposal::install(state, replies);
-    book.commit(chunk.end, rows, out);
+    let rows = merge::combine(job.chunk.shape, &replies);
+    proposal::install(&mut job.state, replies);
+    book.commit(job.chunk.end, rows, out);
     true
 }
 
-fn consume(
-    f: &mut Fields, s: Shape, schedule: Schedule, slots: usize,
-    injection: Injection, out: &mut String,
-) -> Result<(), Fault> {
-    let mut book = release::new(s);
-    let mut state = partition::initial(s, slots);
-    let mut round = 0usize;
-    for i in 0..schedule.lengths.len() {
-        let chunk = chunks::read(f, s, book.accepted, schedule.lengths[i])?;
-        let fault = if injection.batch == i { injection.kind } else { 0 };
-        round += 1;
-        let accepted = dispatch(&mut state, &mut book, &chunk, round, fault, out);
-        if !accepted {
-            // One fresh round on exactly the same owned rows and accepted bands.
-            round += 1;
-            if !dispatch(&mut state, &mut book, &chunk, round, 0, out) {
-                return Err(Fault { at: f.field, kind: "retry" });
-            }
+// The session belongs to the request. A slot is addressed by its partition,
+// never by the Linux task that happened to execute the previous round.
+pub struct Session {
+    options: Options,
+    plan: Schedule,
+    shape: Shape,
+    index: usize,
+    round: usize,
+    state: partition::State,
+    book: Ledger,
+}
+
+pub fn session(f: &mut Fields, s: Shape, mode: usize) -> Result<Session, Fault> {
+    let slots = f.read(1, crate::bounds::MAX_SLOTS, "slots")?;
+    let injection = if mode >= 10 {
+        retry::read(f, s)?
+    } else {
+        retry::none()
+    };
+    let at = f.field;
+    let parallel = mode == 13;
+    let reverse = if parallel {
+        f.read(0, 1, "order")? == 1
+    } else {
+        false
+    };
+    let plan = chunks::schedule(f, s)?;
+    retry::check(injection, &plan, s, slots, at)?;
+    let options = Options {
+        injection,
+        parallel,
+        reverse,
+    };
+    let state = partition::initial(s, slots);
+    Ok(Session {
+        options,
+        plan,
+        shape: s,
+        index: 0,
+        round: 0,
+        state,
+        book: release::new(s),
+    })
+}
+
+impl Session {
+    pub fn more(&self) -> bool {
+        self.index < self.plan.lengths.len()
+    }
+
+    fn fault(&self) -> usize {
+        let injection = self.options.injection;
+        if injection.batch == self.index {
+            injection.kind
+        } else {
+            0
         }
     }
-    chunks::finish(f, s, book.accepted)?;
-    book.finish(out);
-    Ok(())
+
+    pub fn read_chunk(
+        &mut self,
+        f: &mut Fields,
+        separate_line: bool,
+        out: &mut String,
+    ) -> Result<(), Fault> {
+        let n = self.plan.lengths[self.index];
+        let chunk = chunks::read(f, self.shape, self.book.accepted, n)?;
+        if separate_line {
+            f.end()?;
+        }
+        let fault = self.fault();
+        let state = partition::State {
+            bands: std::mem::take(&mut self.state.bands),
+        };
+        let mut job = workers::open(state, chunk, self.round + 1);
+        let mut accepted = dispatch(&mut job, &mut self.book, self.options, fault, out);
+        if !accepted {
+            job.number += 1;
+            accepted = dispatch(&mut job, &mut self.book, self.options, 0, out);
+        }
+        self.round = job.number;
+        self.state = job.state;
+        if !accepted {
+            return Err(Fault {
+                at: f.field,
+                kind: "retry",
+            });
+        }
+        self.index += 1;
+        Ok(())
+    }
+
+    pub fn finish(&mut self, f: &mut Fields, out: &mut String) -> Result<(), Fault> {
+        if self.more() {
+            return Err(Fault {
+                at: f.field + 1,
+                kind: "missing",
+            });
+        }
+        chunks::finish(f, self.shape, self.book.accepted)?;
+        self.book.finish(out);
+        Ok(())
+    }
+
+    fn consume(&mut self, f: &mut Fields, out: &mut String) -> Result<(), Fault> {
+        while self.more() {
+            self.read_chunk(f, false, out)?;
+        }
+        self.finish(f, out)
+    }
 }
 
 pub fn request(f: &mut Fields, s: Shape, mode: usize, out: &mut String) -> Result<(), Fault> {
-    let slots = f.read(1, partition::MAX_SLOTS, "slots")?;
-    let injection = if mode == 10 { retry::read(f, s)? } else { retry::none() };
-    let at = f.field;
-    let schedule = chunks::schedule(f, s)?;
-    retry::check(injection, &schedule, s, slots, at)?;
-    if let Err(e) = consume(f, s, schedule, slots, injection, out) {
+    let mut owner = session(f, s, mode)?;
+    if let Err(e) = owner.consume(f, out) {
         out.push_str(&format!("incomplete {} {}\n", e.at, e.kind));
     }
     Ok(())

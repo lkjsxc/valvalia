@@ -11,26 +11,35 @@ pub fn query(f: &mut Fields, shape: Shape) -> Result<Point, Fault> {
     let side = f.read(0, 1, "direction")?;
     let x = f.read(0, shape.w - 1, "x")?;
     let y = f.read(0, shape.h - 1, "y")?;
-    Ok(Point { back: side == 1, x, y })
+    Ok(Point {
+        back: side == 1,
+        x,
+        y,
+    })
 }
 
-fn left(x: usize, d: usize) -> usize { x - d }
-fn right(x: usize, d: usize) -> usize { x + d }
+fn left(x: usize, d: usize) -> usize {
+    x - d
+}
+fn right(x: usize, d: usize) -> usize {
+    x + d
+}
 
 impl Point {
     pub fn inside(&self, s: Shape) -> bool {
-        self.x >= s.r && self.x < s.w - s.r &&
-        self.y >= s.r && self.y < s.h - s.r
-    }
-
-    pub fn offset(&self, s: Shape) -> usize {
-        self.y * s.w + self.x
+        self.x >= s.r && self.x < s.w - s.r && self.y >= s.r && self.y < s.h - s.r
     }
 
     // Legal shifts form a prefix. Zero always fits for an interior source.
     pub fn length(&self, s: Shape) -> usize {
-        if !self.inside(s) { return 0; }
-        let room = if self.back { s.w - s.r - 1 - self.x } else { self.x - s.r };
+        if !self.inside(s) {
+            return 0;
+        }
+        let room = if self.back {
+            s.w - s.r - 1 - self.x
+        } else {
+            self.x - s.r
+        };
         room.min(s.d) + 1
     }
 
@@ -39,7 +48,11 @@ impl Point {
         let add: &dyn Fn(usize, usize) -> usize = &right;
         let sub: &dyn Fn(usize, usize) -> usize = &left;
         let step = if self.back { add } else { sub };
-        Point { x: step(self.x, d), y: self.y, back: !self.back }
+        Point {
+            x: step(self.x, d),
+            y: self.y,
+            back: !self.back,
+        }
     }
 }
 

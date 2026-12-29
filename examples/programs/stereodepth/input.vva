@@ -17,7 +17,10 @@ struct NumberError {
 
 impl From<NumberError> for Fault {
     fn from(e: NumberError) -> Fault {
-        Fault { at: e.field, kind: "number" }
+        Fault {
+            at: e.field,
+            kind: "number",
+        }
     }
 }
 
@@ -29,7 +32,21 @@ pub struct Fields<'a> {
 
 impl<'a> Fields<'a> {
     pub fn new(bytes: &'a [u8]) -> Fields<'a> {
-        Fields { bytes, index: 0, field: 0 }
+        Fields {
+            bytes,
+            index: 0,
+            field: 0,
+        }
+    }
+
+    // Continue counting over a physical chunk boundary. A malformed sample
+    // then has the same location as in the single-line representation.
+    pub fn resume(bytes: &'a [u8], field: usize) -> Fields<'a> {
+        Fields {
+            bytes,
+            index: 0,
+            field,
+        }
     }
 
     fn skip(&mut self) {
@@ -42,7 +59,9 @@ impl<'a> Fields<'a> {
         let mut value = 0usize;
         while self.index < self.bytes.len() {
             let c = self.bytes[self.index];
-            if c == b' ' { break; }
+            if c == b' ' {
+                break;
+            }
             if c < b'0' || c > b'9' || value > 99999999 {
                 return Err(NumberError { field: self.field });
             }
@@ -56,11 +75,17 @@ impl<'a> Fields<'a> {
         self.skip();
         self.field += 1;
         if self.index == self.bytes.len() {
-            return Err(Fault { at: self.field, kind: "missing" });
+            return Err(Fault {
+                at: self.field,
+                kind: "missing",
+            });
         }
         let value = self.decimal()?;
         if value < low || value > high {
-            return Err(Fault { at: self.field, kind });
+            return Err(Fault {
+                at: self.field,
+                kind,
+            });
         }
         Ok(value)
     }
@@ -68,7 +93,10 @@ impl<'a> Fields<'a> {
     pub fn end(&mut self) -> Result<(), Fault> {
         self.skip();
         if self.index < self.bytes.len() {
-            return Err(Fault { at: self.field + 1, kind: "extra" });
+            return Err(Fault {
+                at: self.field + 1,
+                kind: "extra",
+            });
         }
         Ok(())
     }
@@ -85,11 +113,17 @@ pub struct Shape {
 }
 
 impl Shape {
-    pub fn side(&self) -> usize { 2 * self.r + 1 }
+    pub fn side(&self) -> usize {
+        2 * self.r + 1
+    }
 
-    pub fn area(&self) -> usize { self.w * self.h }
+    pub fn area(&self) -> usize {
+        self.w * self.h
+    }
 
-    pub fn limit(&self) -> usize { 255 * self.side() * self.side() }
+    pub fn limit(&self) -> usize {
+        255 * self.side() * self.side()
+    }
 }
 
 pub fn header(fields: &mut Fields) -> Result<Shape, Fault> {
@@ -98,16 +132,36 @@ pub fn header(fields: &mut Fields) -> Result<Shape, Fault> {
     let h = fields.read(1, MAX_SIDE, "height")?;
     // Bound operands before forming products, including the ring and audit tables.
     if h > MAX_PIXELS / w {
-        return Err(Fault { at: fields.field, kind: "pixels" });
+        return Err(Fault {
+            at: fields.field,
+            kind: "pixels",
+        });
     }
     let d = fields.read(0, MAX_SHIFT.min(w - 1), "shift")?;
     if d + 1 > MAX_CELLS / (w * h) {
-        return Err(Fault { at: fields.field, kind: "cells" });
+        return Err(Fault {
+            at: fields.field,
+            kind: "cells",
+        });
     }
     let fit = (w.min(h) - 1) / 2;
     let r = fields.read(0, MAX_RADIUS.min(fit), "radius")?;
     let margin = fields.read(1, 999999999, "margin")?;
-    Ok(Shape { id, w, h, d, r, margin })
+    let shape = Shape {
+        id,
+        w,
+        h,
+        d,
+        r,
+        margin,
+    };
+    if !crate::bounds::fits(shape) {
+        return Err(Fault {
+            at: fields.field,
+            kind: "budget",
+        });
+    }
+    Ok(shape)
 }
 
 pub struct Pair {
@@ -137,6 +191,9 @@ pub fn images(fields: &mut Fields, shape: Shape) -> Result<Pair, Fault> {
 
 pub fn describe(pair: &Pair, out: &mut String) {
     let s = pair.shape;
-    out.push_str(&format!("pair {} {} {} {} {} {}\n", s.id, s.w, s.h, s.d, s.r, s.margin));
+    out.push_str(&format!(
+        "pair {} {} {} {} {} {}\n",
+        s.id, s.w, s.h, s.d, s.r, s.margin
+    ));
     out.push_str(&format!("L {:?}\nR {:?}\n", pair.left, pair.right));
 }

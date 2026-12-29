@@ -2,7 +2,7 @@ use crate::geometry::Point;
 use crate::input::Shape;
 
 pub trait Search {
-    type Shifts: Iterator<Item=usize>;
+    type Shifts: Iterator<Item = usize>;
     fn shifts(&self, s: Shape) -> Self::Shifts;
 }
 

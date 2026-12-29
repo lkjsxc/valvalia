@@ -20,7 +20,11 @@ pub fn resolve(left: Top, right: &[Top], x: usize, margin: usize) -> Answer {
             let target = x - d;
             match choose(right[target], margin) {
                 Decision::Found(back) => {
-                    if target + back == x { Answer::Shift(d) } else { Answer::Disagree }
+                    if target + back == x {
+                        Answer::Shift(d)
+                    } else {
+                        Answer::Disagree
+                    }
                 }
                 // A complete forward score guarantees a complete target window.
                 Decision::Border => panic!("missing reverse square"),
@@ -69,8 +73,10 @@ impl Totals {
     }
 
     pub fn write(&self, out: &mut String) {
-        out.push_str(&format!("counts {} {} {} {} {}\n",
-            self.border, self.ambiguous, self.reverse, self.disagreement, self.matched));
+        out.push_str(&format!(
+            "counts {} {} {} {} {}\n",
+            self.border, self.ambiguous, self.reverse, self.disagreement, self.matched
+        ));
         out.push_str(&format!("hist {:?}\n", self.bins));
     }
 }

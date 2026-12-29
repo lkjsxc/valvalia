@@ -1,5 +1,6 @@
 // Both kernels construct identical tables. Share a score with its reverse
 // endpoint even in the fresh reference so the work counts are comparable.
+use crate::bounds::{audit_bytes, candidate_bytes};
 use crate::costs::{self, Row};
 use crate::geometry::Point;
 use crate::input::{Pair, Shape};
@@ -22,7 +23,11 @@ fn fresh_row(pair: &Pair, y: usize, work: &mut Work) -> Row {
     for x in 0..s.w {
         let p = Point { x, y, back: false };
         for d in p.shifts(s) {
-            let target = Point { x: x - d, y, back: true };
+            let target = Point {
+                x: x - d,
+                y,
+                back: true,
+            };
             let cost = square::score(pair, p, target);
             row.add(x, Hit { d, cost });
             work.differences += area;
@@ -38,14 +43,22 @@ fn fresh(pair: &Pair) -> Product {
     for y in 0..pair.shape.h {
         rows.push(fresh_row(pair, y, &mut work));
     }
-    Product { rows, work, retained: 0 }
+    Product {
+        rows,
+        work,
+        retained: 0,
+    }
 }
 
 fn running(pair: &Pair, baseline: bool) -> Product {
     let mut band = rolling::begin(pair.shape, 0, pair.shape.d + 1);
     let rows = rolling::complete(pair, &mut band, baseline);
     let retained = band.retained();
-    Product { rows, work: band.work, retained }
+    Product {
+        rows,
+        work: band.work,
+        retained,
+    }
 }
 
 pub fn compute(pair: &Pair, variant: usize) -> Product {
@@ -54,17 +67,6 @@ pub fn compute(pair: &Pair, variant: usize) -> Product {
     } else {
         running(pair, variant == 2)
     }
-}
-
-// Count the reserved candidate payload separately from the dense audit
-// matrix. Each center reserves two pairs of usize in each direction.
-pub fn candidate_bytes(s: Shape) -> usize {
-    let hits = s.area() * 2 * 2;
-    hits * 2 * std::mem::size_of::<usize>()
-}
-
-fn audit_bytes(s: Shape) -> usize {
-    s.area() * (s.d + 1) * std::mem::size_of::<usize>()
 }
 
 // Two moments to catch dropped and permuted edges in the compact report.
@@ -76,7 +78,11 @@ pub struct Summary {
 }
 
 fn summarize(s: Shape, rows: &[Row]) -> Summary {
-    let mut summary = Summary { edges: 0, total: 0, weighted: 0 };
+    let mut summary = Summary {
+        edges: 0,
+        total: 0,
+        weighted: 0,
+    };
     for row in rows {
         for x in 0..s.w {
             for d in 0..s.d + 1 {
@@ -95,13 +101,21 @@ fn summarize(s: Shape, rows: &[Row]) -> Summary {
 
 pub fn describe(product: &Product, s: Shape, out: &mut String) {
     let work = product.work;
-    out.push_str(&format!("work {} {} {}\n",
-        work.differences, work.additions, work.removals));
-    out.push_str(&format!("bytes {} {} {}\n",
-        product.retained, candidate_bytes(s), audit_bytes(s)));
+    out.push_str(&format!(
+        "work {} {} {}\n",
+        work.differences, work.additions, work.removals
+    ));
+    out.push_str(&format!(
+        "bytes {} {} {}\n",
+        product.retained,
+        candidate_bytes(s),
+        audit_bytes(s)
+    ));
     let summary = summarize(s, &product.rows);
-    out.push_str(&format!("scores {} {} {}\n",
-        summary.edges, summary.total, summary.weighted));
+    out.push_str(&format!(
+        "scores {} {} {}\n",
+        summary.edges, summary.total, summary.weighted
+    ));
 }
 
 pub fn same(a: &Product, b: &Product) -> bool {

@@ -42,7 +42,10 @@ impl Row {
 
     pub fn collect(&mut self, s: Shape, strip: &Strip) {
         for k in 0..strip.vertical.len() {
-            let hit = Hit { d: strip.d, cost: strip.vertical[k] };
+            let hit = Hit {
+                d: strip.d,
+                cost: strip.vertical[k],
+            };
             assert!(hit.cost <= s.limit());
             self.add(k + s.r + strip.d, hit);
         }

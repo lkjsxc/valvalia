@@ -18,7 +18,10 @@ pub struct Top {
 }
 
 pub fn empty() -> Top {
-    Top { first: None, second: None }
+    Top {
+        first: None,
+        second: None,
+    }
 }
 
 impl Top {
@@ -41,7 +44,9 @@ impl Top {
                 assert!(hit.cost == next.cost);
                 return;
             }
-            if !hit.precedes(next) { return; }
+            if !hit.precedes(next) {
+                return;
+            }
         }
         self.second = Some(hit);
     }

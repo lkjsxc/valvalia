@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 import subprocess
 
+import concurrency
+import delivery
 import loans
 import timings
 import oracle
@@ -19,6 +21,19 @@ def run(argv, data=b"", timeout=480):
     if proc.returncode:
         raise RuntimeError(f"{argv} exit {proc.returncode}\n{proc.stderr.decode()[:1600]}")
     return proc.stdout
+
+
+def extremes():
+    # No need to enumerate a full 4,096-pixel graph for a request that
+    # only exercises input limits, geometry and one remaining-length probe.
+    header = '3 9 256 16 7 7 999999999 0 14 7'
+    request = (header + ' 0 255'*4096).ljust(65536)
+    yield request, ''.join(f'{i} {8-i} {8-i}\n' for i in range(9))
+    # Query the largest window over contrasting extremes.
+    p = oracle.Scene(15, 15, 0, 7, 999999999, [255]*225, [0]*225)
+    yield p.query(4, 0, 7, 7)
+    p = oracle.textured(32, 1, 31, 0)
+    yield p.query(4, 1, 0, 0)
 
 
 def cases(stage):
@@ -74,6 +89,11 @@ def cases(stage):
         yield from oracle.retries()
     if stage >= 11:
         yield from timings.cases()
+    if stage >= 13:
+        yield from extremes()
+        yield "12", "error 1 mode\n"
+        yield from (oracle.retry_case(*args, mode=13, reverse=1)
+                    for args in list(concurrency.trials())[:4])
 
 
 def compare(label, result, expected):
@@ -149,6 +169,9 @@ def check(engine, stage):
             print(f"kernel expected=1 completed=1 value={value} ns={ns}")
         if stage >= 12:
             loans.check(run, HERE, WORK, V, FLAGS, engine)
+        if stage >= 13:
+            concurrency.check(run, compare, HERE, WORK, V, FLAGS, engine, rust)
+            delivery.check(run, compare, HERE, V, FLAGS, engine, rust)
         done = total
     except Exception as e:
         print(f"failed {engine} through={stage} expected={total} completed={done} results={done} reason={e}")

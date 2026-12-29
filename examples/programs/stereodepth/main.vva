@@ -1,3 +1,5 @@
+mod lines;
+mod workers;
 mod geometry;
 mod search;
 mod rank;
@@ -8,37 +10,64 @@ mod strip;
 mod costs;
 mod rolling;
 mod chunks;
+mod reconcile;
 mod release;
 mod stream;
 mod ranges;
 mod partition;
+mod order;
 mod merge;
 mod proposal;
 mod retry;
 mod protocol;
 mod verify;
 mod measure;
+mod bounds;
 mod input;
 
 fn request(line: &[u8], out: &mut String) -> Result<(), input::Fault> {
     let mut fields = input::Fields::new(line);
-    let mode = fields.read(1, 11, "mode")?;
+    let mode = fields.read(1, 13, "mode")?;
+    if mode == 12 {
+        return Err(input::Fault {
+            at: 1,
+            kind: "mode",
+        });
+    };
     let shape = input::header(&mut fields)?;
-    if mode == 8 { return stream::request(&mut fields, shape, out); }
-    if mode == 9 || mode == 10 { return ranges::request(&mut fields, shape, mode, out); }
+    if mode == 8 {
+        return stream::request(&mut fields, shape, out);
+    }
+    if mode == 9 || mode == 10 || mode == 13 {
+        return ranges::request(&mut fields, shape, mode, out);
+    }
     let point = if mode >= 2 && mode <= 4 {
         geometry::query(&mut fields, shape)?
     } else {
-        geometry::Point { back: false, x: 0, y: 0 }
+        geometry::Point {
+            back: false,
+            x: 0,
+            y: 0,
+        }
     };
-    let variant = if mode == 11 { fields.read(0, 2, "variant")? } else { 0 };
+    let variant = if mode == 11 {
+        fields.read(0, 2, "variant")?
+    } else {
+        0
+    };
     let pair = input::images(&mut fields, shape)?;
     if mode == 1 {
         input::describe(&pair, out);
     }
-    if mode == 2 { geometry::coordinates(shape, point, out); }
-    if mode == 3 { search::prefixes(point, shape, out); }
-    if mode == 4 { square::inspect(&pair, point, out); }
+    if mode == 2 {
+        geometry::coordinates(shape, point, out);
+    }
+    if mode == 3 {
+        search::prefixes(point, shape, out);
+    }
+    if mode == 4 {
+        square::inspect(&pair, point, out);
+    }
     if mode == 5 {
         let winners = confidence::direct(&pair);
         confidence::table(&winners, shape, out);
@@ -47,7 +76,9 @@ fn request(line: &[u8], out: &mut String) -> Result<(), input::Fault> {
         let winners = confidence::direct(&pair);
         mutual::table(shape, &winners, out);
     }
-    if mode == 7 { rolling::audit(&pair, out); }
+    if mode == 7 {
+        rolling::audit(&pair, out);
+    }
     if mode == 11 {
         let product = measure::compute(&pair, variant);
         measure::describe(&product, shape, out);
@@ -63,29 +94,20 @@ fn answer(line: &[u8], out: &mut Stdout) {
         result = format!("error {} {}\n", fault.at, fault.kind);
     }
     result.push_str(".\n");
+    assert!(result.len() <= bounds::MAX_REPLY);
     out.write(result.as_bytes());
 }
 
-pub fn main(mut input: Stdin, mut out: Stdout) {
-    let mut buffer = [0u8; 4096];
-    let mut line = Vec::new();
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let mut reader = lines::open();
     loop {
-        let Ok(used) = input.read(&mut buffer) else {
-            out.write(b"error 0 read\n.\n");
-            return;
-        };
-        if used == 0 { break; }
-        for i in 0..used {
-            let c = buffer[i];
-            if c == b'\n' {
-                answer(&line, &mut out);
-                line.clear();
-            } else if line.len() <= input::LINE_LIMIT {
-                line.push(c);
+        match reader.next(&mut input) {
+            Ok(Some(line)) => answer(&line, &mut out),
+            Ok(None) => break,
+            Err(_) => {
+                out.write(b"error 0 read\n.\n");
+                break;
             }
         }
-    }
-    if !line.is_empty() {
-        answer(&line, &mut out);
     }
 }

@@ -1,0 +1,13 @@
+struct Batch {
+    sums: Vec<usize>,
+    samples: Vec<usize>,
+}
+
+fn main(threads: Threads) {
+    let mut b = Batch { sums: vec![1usize, 2], samples: vec![3usize, 4] };
+    std::task::update(&mut b,
+        |old| old.sums[0] + old.samples[0],
+        |old| old.sums[1] + old.samples[1],
+        |owner, a, b| { owner.sums = vec![a, b]; });
+    assert_eq!(b.sums[0] + b.sums[1], 10);
+}

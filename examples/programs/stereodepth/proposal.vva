@@ -16,7 +16,12 @@ pub fn propose(state: &State, chunk: &Chunk, slot: usize, round: usize) -> Reply
     let mut next = state.bands[slot].clone();
     let rows = stream::feed(&mut next, chunk);
     let tag = crate::protocol::tag(chunk, round, next.lo, next.hi);
-    Reply { tag, slot, next, rows }
+    Reply {
+        tag,
+        slot,
+        next,
+        rows,
+    }
 }
 
 pub fn serial(state: &State, chunk: &Chunk, round: usize) -> Vec<Reply> {

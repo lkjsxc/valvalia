@@ -23,8 +23,12 @@ pub fn new(s: Shape) -> Ledger {
 // Number of final row positions determined by a prefix of row pairs.
 // Defer bottom borders to finish, even when all input has arrived.
 pub fn ready(s: Shape, known: usize) -> usize {
-    if known < s.r { return known; }
-    if known < s.side() { return s.r; }
+    if known < s.r {
+        return known;
+    }
+    if known < s.side() {
+        return s.r;
+    }
     known - s.r
 }
 
@@ -61,7 +65,7 @@ impl Ledger {
                 self.totals.record(mutual::Answer::Border);
             }
         }
-        assert_eq!(self.totals.count(), s.area());
+        crate::reconcile::check(s, &self.rows, &self.totals);
         out.push_str("complete\n");
         self.totals.write(out);
         costs::report(&self.rows, s, out);
