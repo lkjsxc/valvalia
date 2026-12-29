@@ -2,9 +2,9 @@
 //! a take and a skip tying on value cannot have an empty winning skip.
 //! The earlier name therefore wins. The first tying take wins too.
 use crate::basket::{Basket, Catalogue};
-use crate::offers::{choices, Hit, Offers};
-use crate::rule::Rule;
-use crate::memo::Memo;
+use crate::offers::{Hit, Offers};
+use crate::candidates::RuleMatches;
+use crate::memo::{Memo, Table};
 
 #[derive(Clone, Copy)]
 pub struct Pick {
@@ -53,56 +53,88 @@ impl Plan {
     }
 }
 
+// A cached plan is a chain of decisions, one per remaining rule. A
+// decision stores its score and just the first move. Its successor key
+// follows by removing that rule and the consumed scans, if any.
+#[derive(Clone, Copy)]
+pub struct Decision {
+    pub saved: usize,
+    pub take: Option<Pick>,
+}
+
 fn branch(
-    basket: &Basket,
-    candidates: &[Rule],
+    candidates: &[RuleMatches],
     ids: &[usize],
     remaining: usize,
     free: usize,
-    memo: &mut Memo,
-) -> Plan {
+    table: &mut Table,
+) -> usize {
     if ids.is_empty() || free == 0 {
-        return none();
+        return 0;
     }
-    if let Some(plan) = memo.lookup(remaining, free) {
-        return plan;
+    if let Some(found) = table.lookup(remaining, free) {
+        return found.saved;
     }
     let id = ids[0];
     let next = remaining ^ (1usize << id);
-    let rule = &candidates[0];
-    let amount = rule.saving();
-    // A whole-vector clone loses provenance for two borrowing variants.
-    let mut rest = Vec::new();
-    for candidate in &candidates[1..] {
-        rest.push(candidate.clone());
-    }
-    let mut best = branch(basket, &rest, &ids[1..], next, free, memo);
-    let mut took = false;
-    for hit in choices(rule, &basket.active) {
-        let bits = hit.bits();
+    let rest = &ids[1..];
+    let mut saved = branch(candidates, rest, next, free, table);
+    let rule = &candidates[id];
+    let mut take = None;
+    for candidate in &rule.candidates {
+        let bits = candidate.bits;
         if free & bits == bits {
-            let mut sub = branch(basket, &rest, &ids[1..], next, free ^ bits, memo);
-            sub.saved += amount;
-            if sub.saved > best.saved || (!took && sub.saved == best.saved) {
-                sub.picks.insert(0, Pick { id, hit, amount });
-                best = sub;
-                took = true;
+            let sub = branch(candidates, rest, next, free ^ bits, table);
+            let total = sub + rule.amount;
+            if total > saved || (total == saved && take.is_none()) {
+                saved = total;
+                take = Some(Pick {
+                    id,
+                    hit: candidate.hit,
+                    amount: rule.amount,
+                });
             }
         }
     }
-    memo.store(remaining, free, &best);
-    best
+    table.store(remaining, free, Decision { saved, take });
+    saved
 }
 
-pub fn best(basket: &Basket, offers: &Offers, stock: &[crate::ledger::Count], memo: &mut Memo) -> Plan {
-    let mut ids: Vec<usize> = (0..offers.rules.len()).filter(|i| stock[*i].free > 0).collect();
-    ids.sort_by(|a, b| offers.rules[*a].name().cmp(offers.rules[*b].name()));
-    let mut candidates = Vec::new();
-    let mut remaining = 0usize;
-    for id in &ids {
-        remaining |= 1usize << *id;
-        candidates.push(offers.rules[*id].clone());
+fn materialize(
+    table: &Table,
+    ids: &[usize],
+    mut remaining: usize,
+    mut free: usize,
+    saved: usize,
+) -> Plan {
+    let mut plan = none();
+    for id in ids {
+        if free == 0 || plan.saved == saved {
+            break;
+        }
+        let choice = table.decision(remaining, free);
+        assert_eq!(plan.saved + choice.saved, saved);
+        if let Some(pick) = choice.take {
+            assert_eq!(pick.id, *id);
+            plan.picks.push(pick);
+            plan.saved += pick.amount;
+            free ^= pick.hit.bits();
+        }
+        remaining ^= 1usize << *id;
     }
+    assert_eq!(plan.saved, saved);
+    plan
+}
+
+pub fn best(
+    basket: &Basket,
+    offers: &Offers,
+    stock: &[crate::ledger::Count],
+    memo: &mut Memo,
+) -> Plan {
+    memo.index.extend(basket, offers);
+    let (ids, remaining) = memo.index.available(stock);
     let free = (1usize << basket.active.len()) - 1;
-    branch(basket, &candidates, &ids, remaining, free, memo)
+    let saved = branch(&memo.index.by_rule, &ids, remaining, free, &mut memo.table);
+    materialize(&memo.table, &ids, remaining, free, saved)
 }

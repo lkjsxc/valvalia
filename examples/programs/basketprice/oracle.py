@@ -72,7 +72,30 @@ class Model:
             if sorted(b.scans[i] for i in picks) == codes:
                 yield picks
 
+    def by_scan(self, b, available):
+        """Assign the oldest undecided scan, or pay full price for it."""
+        eligible = [(name, picks) for name in available for picks in self.matches(b, name)]
+        best = (0, ())
+
+        def visit(unassigned, chosen, names, saving):
+            nonlocal best
+            if not unassigned:
+                best = min(best, (-saving, tuple(sorted(chosen))))
+                return
+            first = min(unassigned)
+            visit(unassigned - {first}, chosen, names, saving)
+            for name, picks in eligible:
+                if name in names or first not in picks or not unassigned.issuperset(picks):
+                    continue
+                visit(unassigned.difference(picks), chosen + [(name, picks)],
+                      names | {name}, saving + self.rules[name][1])
+
+        visit(set(b.scans), [], set(), 0)
+        return best[1]
+
     def optimum(self, b, available):
+        if len(b.scans) >= 6:
+            return self.by_scan(b, available)
         plans = [(0, (), set())]
         for name in sorted(available):
             off = self.rules[name][1]

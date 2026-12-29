@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 
 from oracle import expected
+from workload import workload
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -44,6 +45,10 @@ def suite(n):
     scripts = [(HERE / f"fixtures/{i:02}.txt").read_text() for i in range(1, n + 1)]
     if n >= 10:
         scripts.extend(schedules())
+    if n >= 11:
+        for kind in ("contested", "disjoint"):
+            for mode in ("fresh", "cached"):
+                scripts.append(workload(kind, mode, 2))
     return "reset\n".join(scripts)
 
 

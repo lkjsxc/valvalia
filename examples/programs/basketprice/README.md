@@ -82,3 +82,21 @@ settlements against issued tickets and sold coupons against archived receipts.
 The Python comparison rebuilds available stock after each event and prices
 surviving requests one at a time. The suite includes all six permutations
 of three replies for both sale and cancellation.
+
+## Measuring search
+
+```sh
+python3 -B "$B/speed.py" interpreter
+python3 -B "$B/speed.py" native
+```
+
+Each run prices 12 batches of four six-unit baskets against five offers and
+cancels all holds between batches. Contested lanes repeat three products.
+Disjoint lanes share no codes. The comparison times complete scripts, including
+printing and accounting. It runs fresh IR through the interpreter once
+(including IR loading and checking), and takes the median of seven launches
+of prebuilt native and optimized Rust binaries. It checks the full output
+of every run. Sum of per-lane peaks can exceed the number of plans live at
+the same instant. The cumulative suite uses two batches per combination.
+[The reduced case](fixtures/11.txt) also adds an offer after populating the
+cache. Python branches on the oldest unassigned scan for six or more units.
