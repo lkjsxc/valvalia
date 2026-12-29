@@ -87,6 +87,9 @@ fn process(packet: &[u8]) -> Answer<String> {
         at: 0,
         start: 0,
     };
+    if cmd == "edges" {
+        return replay(&mut reader);
+    }
     let a = reader.image()?;
     let mut s = state(&a);
     if let Some(next) = cmd.strip_prefix("resume ") {
@@ -326,6 +329,7 @@ fn edit(
     let mut output = String::new();
     let mut evaluations = 0;
     let mut entries = 0;
+    let mut edges = 0;
     let mut blocked = false;
     for (i, token) in cmd.split_whitespace().enumerate() {
         let axis = if token.starts_with('h') { 'H' } else { 'V' };
@@ -350,7 +354,12 @@ fn edit(
                 }
             }
             entries += s.len() * s[0].len();
-            let Some((cost, path)) = trace(&solve(&c)) else {
+            let t = solve(&c);
+            if mode == "strips" {
+                edges += 2 * s.len() * s[0].len().min(4);
+                output += &table_text(&t);
+            }
+            let Some((cost, path)) = trace(&t) else {
                 blocked = true;
                 break;
             };
@@ -397,7 +406,7 @@ fn edit(
         }
     }
     if !mode.is_empty() {
-        output += &format!("work {evaluations} {entries} 0\n")
+        output += &format!("work {evaluations} {entries} {edges}\n")
     }
     Ok(output + &save(&s, w, h, &log, blocked))
 }
@@ -535,4 +544,75 @@ fn transpose(s: &State) -> State {
     (0..s[0].len())
         .map(|x| s.iter().map(|row| row[x]).collect())
         .collect()
+}
+
+fn table_text(t: &Table) -> String {
+    let h = t.len();
+    let n = t[0].len().min(4);
+    let mut s = format!(
+        "edges {} {} rows {} pending 0\n",
+        2 * n * h,
+        2 * (n - 1) * (h - 1),
+        n * h
+    );
+    for row in t {
+        s += &row
+            .iter()
+            .map(|&(v, p)| match (v, p) {
+                (INF, _) => "-".into(),
+                (_, INF) => v.to_string(),
+                _ => format!("{v}/{p}"),
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        s.push('\n')
+    }
+    s
+}
+
+fn replay(r: &mut Words) -> Answer<String> {
+    let (w, cut, row, count) = (r.number()?, r.number()?, r.number()?, r.number()?);
+    let n = w.min(4);
+    let mut map = std::collections::BTreeMap::new();
+    for _ in 0..count {
+        let (c, y, k) = (r.number()?, r.number()?, r.number()?);
+        let (a, b) = ((r.number()?, r.number()?), (r.number()?, r.number()?));
+        if c != cut {
+            return Err(("cut-tag", k));
+        }
+        if y != row {
+            return Err(("row-tag", k));
+        }
+        if k >= 4 {
+            return Err(("strip", k));
+        }
+        if k >= n {
+            return Err(("empty", k));
+        }
+        if map.insert(k, (a, b)).is_some() {
+            return Err(("duplicate", k));
+        }
+        let start = |j: usize| (w / 4) * j + j.min(w % 4);
+        if a.0 != start(k) || b.0 != start(k + 1) - 1 {
+            return Err(("boundary", k));
+        }
+        if a.0 == b.0 && a.1 != b.1 {
+            return Err(("inconsistent", k));
+        }
+    }
+    if map.len() != n {
+        return Err(("incomplete", map.len()));
+    }
+    let mut text = format!("accepted {}\n", 2 * n);
+    for i in 0..n {
+        if i > 0 {
+            let (x, v) = map[&(i - 1)].1;
+            text += &format!("{i} left {x} {v}\n")
+        }
+        if i + 1 < n {
+            let (x, v) = map[&(i + 1)].0;
+            text += &format!("{i} right {x} {v}\n")
+        }
+    }
+    Ok(text)
 }

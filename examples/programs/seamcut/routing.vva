@@ -1,0 +1,47 @@
+// Replay externally supplied batches against one receiving round. This
+// exercises the same pre-delivery checks as the solver.
+use crate::boundary::{Batch, Edge, Exchange};
+use crate::scan::{Fault, Reader};
+use crate::pgm::SIDE;
+
+fn edge(source: &mut Reader<'_>) -> Result<Edge, Fault> {
+    let column = source.number()?;
+    let total = source.number()?;
+    Ok(Edge { column, total })
+}
+
+fn batch(source: &mut Reader<'_>) -> Result<Batch, Fault> {
+    let cut = source.number()?;
+    let row = source.number()?;
+    let strip = source.number()?;
+    let first = edge(source)?;
+    let last = edge(source)?;
+    Ok(Batch { cut, row, strip, first, last })
+}
+
+pub fn replay(source: &mut Reader<'_>) -> Result<String, Fault> {
+    let width = source.number()?;
+    if width == 0 || width > SIDE {
+        return Err(Fault::new("side", source.start));
+    }
+    let cut = source.number()?;
+    let row = source.number()?;
+    let count = source.number()?;
+    let mut owner = Exchange::new(width, cut, row);
+    for _ in 0..count {
+        owner.accept(batch(source)?)?;
+    }
+    source.finish()?;
+    let values = owner.complete()?;
+    let mut text = format!("accepted {}\n", values);
+    for id in 0..width.min(crate::boundary::COUNT) {
+        let inbox = owner.neighbors(id);
+        if let Some(edge) = inbox.left {
+            text.push_str(&format!("{} left {} {}\n", id, edge.column, edge.total));
+        }
+        if let Some(edge) = inbox.right {
+            text.push_str(&format!("{} right {} {}\n", id, edge.column, edge.total));
+        }
+    }
+    Ok(text)
+}

@@ -5,6 +5,7 @@ use crate::scan::Fault;
 pub struct Audit {
     pub enabled: bool,
     pub local: bool,
+    pub strips: bool,
     pub costs: usize,
     pub entries: usize,
     pub edges: usize,
@@ -16,6 +17,7 @@ impl Audit {
         Self {
             enabled: false,
             local: false,
+            strips: false,
             costs: 0,
             entries: 0,
             edges: 0,
@@ -28,6 +30,11 @@ impl Audit {
             return Ok(plan);
         }
         self.enabled = true;
+        if let Some(plan) = command.strip_prefix("audit strips ") {
+            self.strips = true;
+            self.local = true;
+            return Ok(plan);
+        }
         if let Some(plan) = command.strip_prefix("audit full ") {
             return Ok(plan);
         }
@@ -53,6 +60,29 @@ impl Audit {
             format!("{}work {} {} {}\n{}", self.output, self.costs, self.entries, self.edges, archive)
         } else {
             archive
+        }
+    }
+}
+
+impl Audit {
+    pub fn table(&mut self, report: &crate::rounds::Report) {
+        self.edges += report.sent;
+        self.output.push_str(&format!(
+            "edges {} {} rows {} pending {}\n",
+            report.sent, report.forwarded, report.retained, report.pending
+        ));
+        for row in report.table.entries.chunks(report.table.width) {
+            for (x, cell) in row.iter().enumerate() {
+                if x != 0 { self.output.push(' '); }
+                if cell.total == crate::path::BLOCKED {
+                    self.output.push('-');
+                } else if cell.parent == crate::path::BLOCKED {
+                    self.output.push_str(&cell.total.to_string());
+                } else {
+                    self.output.push_str(&format!("{}/{}", cell.total, cell.parent));
+                }
+            }
+            self.output.push('\n');
         }
     }
 }

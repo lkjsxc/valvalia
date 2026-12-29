@@ -60,6 +60,11 @@ def cases(stage):
         yield from audits()
 
 
+    if stage >= 10:
+        yield from strip_cases()
+        yield from routes()
+
+
 def scenes():
     yield [[255]]
     yield [[0, 13, 155, 254, 255]]
@@ -182,6 +187,10 @@ def edit(a, mask, plan, mode=None):
             evaluations += len(s)*len(s[0])
             previous = horizontal
         while (len(s) if horizontal else len(s[0])) > n:
+            if mode == 'strips':
+                sent, text = table(s, horizontal)
+                edges += sent
+                prefix += text
             before = neighbors(s)
             entries += len(s)*len(s[0])
             result = best(field(s), field(s, 3), horizontal)
@@ -316,3 +325,58 @@ def audits():
         data = ('+\n' if mask else '\n') + pgm(photo) + (pgm(mask) if mask else '')
         for mode in ('full', 'local'):
             yield f'audit-{i}-{mode}', f'audit {mode} {plan}'+data, edit(photo, mask, plan, mode)
+
+
+def table(s, horizontal):
+    c, m = costs(field(s)), field(s, 3)
+    if horizontal:
+        c, m = list(zip(*c)), list(zip(*m))
+    n, h = min(len(c[0]), 4), len(c)
+    out = f'edges {2*n*h} {2*(n-1)*(h-1)} rows {n*h} pending 0\n'
+    previous = []
+    for y, (row, mask) in enumerate(zip(c, m)):
+        line = []
+        current = []
+        for x, (v, protected) in enumerate(zip(row, mask)):
+            choices = [(t+v, (x,)+p) for t, p in previous if abs(p[0]-x) <= 1]
+            if protected or (y and not choices):
+                line.append('-')
+            elif y:
+                total, path = min(choices)
+                line.append(f'{total}/{path[1]}')
+                current.append((total, path))
+            else:
+                line.append(str(v))
+                current.append((v, (x,)))
+        out += ' '.join(line)+'\n'
+        previous = current
+    return 2*n*h, out
+
+
+def strip_cases():
+    a, m = subject()
+    cross = [[0, 0, 0], [0, 1, 1], [2, 0, 1]]
+    for name, photo, mask, plan in [
+            ('cross', cross, None, '2'),
+            ('return', cross, [[255, 0, 255], [0]*3, [0]*3], '2'),
+            ('switch', a, m, '4 h3 2'),
+            ('blocked', a, [[0]*5, [255]*5, [0]*5, [0]*5], '2'),
+            ('narrow', [[2, 1]], None, '1')]:
+        data = ('+\n' if mask else '\n') + pgm(photo) + (pgm(mask) if mask else '')
+        yield name, f'audit strips {plan}'+data, edit(photo, mask, plan, 'strips')
+
+
+def routes():
+    a = '5 8 0 0 11 0 11'
+    b = '5 8 1 1 99 1 99'
+    c = '5 8 2 2 42 2 42'
+    for name, records, answer in [
+            ('reverse', [c, b, a], 'accepted 6\n0 right 1 99\n1 left 0 11\n1 right 2 42\n2 left 1 99'),
+            ('duplicate', [a, b, a], 'error duplicate 0'),
+            ('old', [a, b.replace('5 8', '5 7'), c], 'error row-tag 1'),
+            ('cut-tag', [c.replace('5 8', '6 8')], 'error cut-tag 2'),
+            ('missing', [a, b], 'error incomplete 2'),
+            ('empty', ['5 8 3 3 0 3 0'], 'error empty 3'),
+            ('column', [a.replace('0 11', '1 11')], 'error boundary 0'),
+            ('inconsistent', [b[:-1]+'0'], 'error inconsistent 1')]:
+        yield name, f'edges\n3 5 8 {len(records)}\n'+'\n'.join(records), answer+'\n'

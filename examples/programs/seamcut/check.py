@@ -7,6 +7,7 @@ import tempfile
 import time
 
 import oracle
+import mutation
 
 HERE = Path(__file__).resolve().parent
 COMPILER = Path(os.environ['VALVALIA_COMPILER']).resolve()
@@ -39,7 +40,10 @@ def check(engine, stage, work):
     command = [COMPILER, 'run', HERE / 'main.vva', *FLAGS, '--engine', engine,
                '--grant', 'input', '--grant', 'out']
     start = time.monotonic()
-    compare(engine, names, expected.read_bytes(), run(command, data))
+    result = run(command, data)
+    compare(engine, names, expected.read_bytes(), result)
+    if stage >= 10:
+        mutation.verify(command, work, run, compare, result.split(b"\0")[names.index("cross")])
     print(f'{engine} through {stage} complete {len(names)}/{len(names)} cases, '
           f'{expected.stat().st_size} bytes, {time.monotonic()-start:.3f}s')
 
@@ -47,7 +51,7 @@ def check(engine, stage, work):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=('interpreter', 'native'))
-    parser.add_argument('--through', type=int, choices=range(1, 10), default=9)
+    parser.add_argument('--through', type=int, choices=range(1, 11), default=10)
     args = parser.parse_args()
     Path('target').mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir='target') as folder:

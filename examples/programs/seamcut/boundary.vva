@@ -1,0 +1,130 @@
+use crate::scan::Fault;
+
+pub const COUNT: usize = 4;
+
+#[derive(Clone, Copy)]
+pub struct Span {
+    pub id: usize,
+    pub start: usize,
+    pub end: usize,
+}
+
+impl Span {
+    pub fn width(&self) -> usize {
+        self.end - self.start
+    }
+}
+
+// Distribute the remainder left to right. Widths 1..3 leave trailing
+// empty owners. They have a slot but owe no batch.
+pub fn span(width: usize, id: usize) -> Span {
+    let base = width / COUNT;
+    let extra = width % COUNT;
+    let start = id * base + id.min(extra);
+    let end = start + base + if id < extra { 1 } else { 0 };
+    Span { id, start, end }
+}
+
+#[derive(Clone, Copy)]
+pub struct Edge {
+    pub column: usize,
+    pub total: usize,
+}
+
+// A batch is an owned, single-use reply. A one-column strip still sends
+// both values. An unreachable edge is different from a missing message.
+pub struct Batch {
+    pub cut: usize,
+    pub row: usize,
+    pub strip: usize,
+    pub first: Edge,
+    pub last: Edge,
+}
+
+pub struct Inbox {
+    pub left: Option<Edge>,
+    pub right: Option<Edge>,
+}
+
+impl Inbox {
+    pub fn empty() -> Self {
+        Self { left: None, right: None }
+    }
+
+    pub fn count(&self) -> usize {
+        let mut n = 0;
+        if self.left.is_some() { n += 1; }
+        if self.right.is_some() { n += 1; }
+        n
+    }
+}
+
+pub struct Exchange {
+    width: usize,
+    cut: usize,
+    row: usize,
+    slots: Vec<Option<Batch>>,
+    received: usize,
+}
+
+impl Exchange {
+    pub fn new(width: usize, cut: usize, row: usize) -> Self {
+        let mut slots = Vec::with_capacity(COUNT);
+        for _ in 0..COUNT {
+            slots.push(None);
+        }
+        Self { width, cut, row, slots, received: 0 }
+    }
+
+    pub fn accept(&mut self, batch: Batch) -> Result<(), Fault> {
+        let id = batch.strip;
+        if batch.cut != self.cut {
+            return Err(Fault::new("cut-tag", id));
+        }
+        if batch.row != self.row {
+            return Err(Fault::new("row-tag", id));
+        }
+        if id >= COUNT {
+            return Err(Fault::new("strip", id));
+        }
+        let expected = span(self.width, id);
+        if expected.width() == 0 {
+            return Err(Fault::new("empty", id));
+        }
+        if self.slots[id].is_some() {
+            return Err(Fault::new("duplicate", id));
+        }
+        if batch.first.column != expected.start || batch.last.column != expected.end - 1 {
+            return Err(Fault::new("boundary", id));
+        }
+        if expected.width() == 1 && batch.first.total != batch.last.total {
+            return Err(Fault::new("inconsistent", id));
+        }
+        self.slots[id] = Some(batch);
+        self.received += 1;
+        Ok(())
+    }
+
+    pub fn complete(&self) -> Result<usize, Fault> {
+        if self.received != self.width.min(COUNT) {
+            return Err(Fault::new("incomplete", self.received));
+        }
+        Ok(2 * self.received)
+    }
+
+    pub fn neighbors(&self, id: usize) -> Inbox {
+        let mut inbox = Inbox::empty();
+        for slot in &self.slots {
+            if let Some(batch) = slot {
+                if batch.strip < id {
+                    inbox.left = Some(batch.last);
+                }
+                if batch.strip > id {
+                    inbox.right = Some(batch.first);
+                    break;
+                }
+            }
+        }
+        inbox
+    }
+}

@@ -22,11 +22,17 @@ impl Editor {
         Self { image, journal, blocked: false, audit: Audit::new() }
     }
 
-    fn step(&mut self, axis: Axis) -> bool {
+    fn step(&mut self, axis: Axis) -> Result<bool, Fault> {
         self.audit.entries += self.image.pixels.len();
-        let mut table = path::solve(&self.image);
+        let mut table = if self.audit.strips {
+            let report = crate::rounds::solve(&self.image, self.journal.cuts.len())?;
+            self.audit.table(&report);
+            report.table
+        } else {
+            path::solve(&self.image)
+        };
         let Some(seam) = table.trace() else {
-            return false;
+            return Ok(false);
         };
         let record = Cut::capture(&self.image, &seam, axis);
         cut::compact(&mut self.image, &seam);
@@ -37,7 +43,7 @@ impl Editor {
             updates::apply(&updates::Full, &mut self.image, &seam)
         };
         self.audit.after(&self.image, axis, changed);
-        true
+        Ok(true)
     }
 
     pub fn resize(&mut self, text: &str) -> Result<(), Fault> {
@@ -57,7 +63,7 @@ impl Editor {
                 return Err(Fault::new("target", index));
             }
             while self.image.width > target.size {
-                if !self.step(axis) {
+                if !self.step(axis)? {
                     self.blocked = true;
                     break;
                 }

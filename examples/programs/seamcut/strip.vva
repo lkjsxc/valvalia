@@ -1,0 +1,99 @@
+use crate::boundary::{Batch, Edge, Inbox, Span};
+use crate::path::{absent, Entry, BLOCKED};
+use crate::raster::Raster;
+
+// Only this strip can read its earlier rows. The area of the private
+// table is the strip width times the number of completed rows.
+pub struct Strip {
+    pub span: Span,
+    history: Vec<Entry>,
+    pub inbox: Inbox,
+    pub outbox: Option<Batch>,
+}
+
+impl Strip {
+    pub fn new(span: Span, height: usize) -> Self {
+        Self {
+            span,
+            history: Vec::with_capacity(span.width() * height),
+            inbox: Inbox::empty(),
+            outbox: None,
+        }
+    }
+
+    fn predecessor(&self, x: usize, row: usize) -> Entry {
+        let mut best = absent();
+        let start = self.span.start;
+        let end = self.span.end;
+        let base = (row - 1) * self.span.width();
+        if x == start {
+            if let Some(edge) = self.inbox.left {
+                best.consider(edge.column, edge.total);
+            }
+        }
+        let first = x.saturating_sub(1).max(start);
+        for k in first..(x + 2).min(end) {
+            best.consider(k, self.history[base + (k - start)].total);
+        }
+        if x + 1 == end {
+            if let Some(edge) = self.inbox.right {
+                best.consider(edge.column, edge.total);
+            }
+        }
+        best
+    }
+
+    pub fn advance(&mut self, image: &Raster, cut: usize, row: usize) {
+        if self.span.width() == 0 { return; }
+        let begin = self.history.len();
+        for x in self.span.start..self.span.end {
+            let p = image.at(x, row);
+            let mut cell = absent();
+            if p.mask == 0 {
+                if row == 0 {
+                    cell.total = p.cost;
+                } else {
+                    cell = self.predecessor(x, row);
+                    if cell.total != BLOCKED {
+                        cell.total += p.cost;
+                    }
+                }
+            }
+            self.history.push(cell);
+        }
+        self.inbox = Inbox::empty();
+        let first = Edge {
+            column: self.span.start,
+            total: self.history[begin].total,
+        };
+        let last = Edge {
+            column: self.span.end - 1,
+            total: self.history[self.history.len() - 1].total,
+        };
+        self.outbox = Some(Batch {
+            cut,
+            row,
+            strip: self.span.id,
+            first,
+            last,
+        });
+    }
+
+    pub fn take(&mut self) -> Option<Batch> {
+        self.outbox.take()
+    }
+
+    pub fn row(&self, index: usize) -> &[Entry] {
+        let width = self.span.width();
+        &self.history[index * width..(index + 1) * width]
+    }
+
+    pub fn retained(&self) -> usize {
+        if self.span.width() == 0 { return 0; }
+        self.history.len() / self.span.width()
+    }
+
+    pub fn pending(&self) -> usize {
+        self.inbox.count() + if self.outbox.is_some() { 1 } else { 0 }
+    }
+}

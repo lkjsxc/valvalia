@@ -1,0 +1,83 @@
+use crate::boundary::{self, COUNT, Exchange};
+use crate::path::Table;
+use crate::raster::Raster;
+use crate::scan::Fault;
+use crate::strip::Strip;
+
+pub struct Report {
+    pub table: Table,
+    pub sent: usize,
+    pub forwarded: usize,
+    pub retained: usize,
+    pub pending: usize,
+}
+
+fn collect(workers: &mut [Strip], width: usize, cut: usize, row: usize) -> Result<Exchange, Fault> {
+    let mut owner = Exchange::new(width, cut, row);
+    // Consume sends in slot order. Exchange indexes by spatial strip.
+    for worker in workers.iter_mut() {
+        if let Some(batch) = worker.take() {
+            owner.accept(batch)?;
+        }
+    }
+    owner.complete()?;
+    Ok(owner)
+}
+
+fn deliver(workers: &mut [Strip], owner: &Exchange) -> usize {
+    let mut forwarded = 0;
+    for worker in workers.iter_mut() {
+        if worker.span.width() != 0 {
+            let inbox = owner.neighbors(worker.span.id);
+            forwarded += inbox.count();
+            worker.inbox = inbox;
+        }
+    }
+    forwarded
+}
+
+// Read the private rows for the first time after the final exchange.
+// The table is assembled by absolute column, independent of slot order.
+fn assemble(workers: &[Strip], image: &Raster) -> Table {
+    let mut entries = Vec::with_capacity(image.pixels.len());
+    for row in 0..image.height {
+        for id in 0..COUNT {
+            for worker in workers {
+                if worker.span.id == id {
+                    for &cell in worker.row(row) {
+                        entries.push(cell);
+                    }
+                }
+            }
+        }
+    }
+    Table { width: image.width, entries }
+}
+
+pub fn solve(image: &Raster, cut: usize) -> Result<Report, Fault> {
+    let mut workers = Vec::with_capacity(COUNT);
+    for id in 0..COUNT {
+        let span = boundary::span(image.width, id);
+        workers.push(Strip::new(span, image.height));
+    }
+    let mut sent = 0;
+    let mut forwarded = 0;
+    for row in 0..image.height {
+        for worker in workers.iter_mut() {
+            worker.advance(image, cut, row);
+        }
+        let owner = collect(&mut workers, image.width, cut, row)?;
+        sent += owner.complete()?;
+        if row + 1 < image.height {
+            forwarded += deliver(&mut workers, &owner);
+        }
+    }
+    let mut retained = 0;
+    let mut pending = 0;
+    for worker in &workers {
+        retained += worker.retained();
+        pending += worker.pending();
+    }
+    let table = assemble(&workers, image);
+    Ok(Report { table, sent, forwarded, retained, pending })
+}
