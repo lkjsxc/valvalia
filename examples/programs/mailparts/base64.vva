@@ -1,0 +1,111 @@
+use crate::problem::{at, Fault};
+
+// A quartet may span several dispatches and even a line break. Keep
+// positions for the two symbols whose low bits might have to be zero.
+pub struct Quartet {
+    first: usize,
+    second: usize,
+    third: usize,
+    count: usize,
+    bits: u32,
+    need_pad: bool,
+    sealed: bool,
+}
+
+pub fn empty() -> Quartet {
+    Quartet {
+        first: 0,
+        second: 0,
+        third: 0,
+        count: 0,
+        bits: 0,
+        need_pad: false,
+        sealed: false,
+    }
+}
+
+fn value(b: u8) -> Option<u32> {
+    if b >= b'A' && b <= b'Z' {
+        return Some((b - b'A') as u32);
+    }
+    if b >= b'a' && b <= b'z' {
+        return Some((b - b'a' + 26) as u32);
+    }
+    if b >= b'0' && b <= b'9' {
+        return Some((b - b'0' + 52) as u32);
+    }
+    if b == b'+' {
+        return Some(62);
+    }
+    if b == b'/' {
+        return Some(63);
+    }
+    None
+}
+
+impl Quartet {
+    fn pad(&mut self, pos: usize, out: &mut Vec<u8>) -> Result<(), Fault> {
+        if self.count < 2 {
+            return Err(at("padding", pos));
+        }
+        if self.count == 2 {
+            if self.bits & 15 != 0 {
+                return Err(at("bits", self.second));
+            }
+            self.need_pad = true;
+            self.count = 3;
+            return Ok(());
+        }
+        if self.need_pad {
+            out.push((self.bits >> 4) as u8);
+        } else {
+            if self.bits & 3 != 0 {
+                return Err(at("bits", self.third));
+            }
+            out.push((self.bits >> 10) as u8);
+            out.push((self.bits >> 2) as u8);
+        }
+        self.count = 0;
+        self.sealed = true;
+        Ok(())
+    }
+
+    pub fn accept(&mut self, b: u8, pos: usize, out: &mut Vec<u8>) -> Result<(), Fault> {
+        if self.sealed {
+            return Err(at("after-padding", pos));
+        }
+        if b == b'=' {
+            return self.pad(pos, out);
+        }
+        if self.need_pad {
+            return Err(at("padding", pos));
+        }
+        let Some(v) = value(b) else {
+            return Err(at("base64", pos));
+        };
+        if self.count == 0 {
+            self.first = pos;
+            self.bits = 0;
+        } else if self.count == 1 {
+            self.second = pos;
+        } else if self.count == 2 {
+            self.third = pos;
+        }
+        self.bits = (self.bits << 6) | v;
+        self.count += 1;
+        if self.count == 4 {
+            out.push((self.bits >> 16) as u8);
+            out.push((self.bits >> 8) as u8);
+            out.push(self.bits as u8);
+            self.count = 0;
+        }
+        Ok(())
+    }
+
+    pub fn finish(&self) -> Result<(), Fault> {
+        if self.count != 0 {
+            return Err(at("quartet", self.first));
+        }
+        Ok(())
+    }
+}

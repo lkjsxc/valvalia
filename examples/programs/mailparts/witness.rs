@@ -55,6 +55,7 @@ fn header(raw: &[u8], mut pos: usize) -> Answer<Head> {
                 },
                 _ => return fail("type",start)
             },
+            "content-transfer-encoding" if lower=="base64"=>h.transfer=lower,
             "content-transfer-encoding" if lower != "7bit" => return fail("encoding",start),
             "content-disposition" => h.name = param(v.trim(),"attachment; filename=")
                 .ok_or_else(||format!("error disposition {start}\n"))?,
@@ -63,8 +64,53 @@ fn header(raw: &[u8], mut pos: usize) -> Answer<Head> {
     }
 }
 
+fn symbols(data:&[u8],base:usize)->Answer<Vec<(usize,u8)>>{
+    let mut symbols=vec![];
+    let mut i=0;
+    let mut col=0;
+    while i<data.len(){
+        if data[i..].starts_with(b"\r\n"){col=0;i+=2;continue}
+        if matches!(data[i],10|13){return fail("crlf",base+i)}
+        if col==998{return fail("line",base+i)}
+        symbols.push((base+i,data[i]));
+        i+=1;col+=1;
+    }
+    Ok(symbols)
+}
+
+fn base64(data:&[u8],base:usize)->Answer<Vec<u8>>{
+    const ABC:&[u8]=b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let symbols=symbols(data,base)?;
+    let mut bytes=vec![];
+    let mut ended=false;
+    for group in symbols.chunks(4){
+        let mut n=0;
+        let mut v=[0u8;4];
+        for (i,&(at,b)) in group.iter().enumerate(){
+            if ended{return fail("after-padding",at)}
+            if b==b'='{
+                if i<2{return fail("padding",at)}
+                if i==2 && v[1]%16!=0{return fail("bits",group[1].0)}
+                if i==3 && n==3 && v[2]%4!=0{return fail("bits",group[2].0)}
+            }else{
+                if n!=i{return fail("padding",at)}
+                let Some(d)=ABC.iter().position(|&c|c==b) else{return fail("base64",at)};
+                v[i]=d as u8;n+=1;
+            }
+        }
+        if group.len()!=4{return fail("quartet",group[0].0)}
+        ended=n!=4;
+        bytes.push(v[0]<<2|v[1]>>4);
+        if n>2{bytes.push(v[1]<<4|v[2]>>2)}
+        if n>3{bytes.push(v[2]<<6|v[3])}
+        if bytes.len()>8192{return fail("decoded-size",group[3].0)}
+    }
+    Ok(bytes)
+}
+
 fn decode(raw:&[u8],h:&Head,end:usize)->Answer<Vec<u8>>{
     let bytes=&raw[h.body..end];
+    if h.transfer=="base64"{return base64(bytes,h.body)}
     let mut col=0;
     for (i,&b) in bytes.iter().enumerate(){
         match b {
@@ -141,6 +187,7 @@ fn descend(raw:&[u8],h:Head,path:String,stack:&mut Vec<String>,parts:&mut Vec<Pa
 
 fn run(raw: &[u8], cmd: &str) -> Answer<String> {
     if raw.len()>65536 {return fail("message-size",65536)}
+    let cmd=cmd.split('@').next().unwrap();
     let h=header(raw,0)?;
     if cmd=="headers" {
         return Ok(format!("headers 0..{} {} {}\n",h.body,h.media,h.transfer))

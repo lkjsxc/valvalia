@@ -1,6 +1,7 @@
 """Build independent expected replies before sending any mail."""
 import argparse
 import json
+import base64
 from email import policy
 from email.parser import BytesParser
 import os
@@ -53,6 +54,8 @@ def cases(stage):
         yield from stage3()
     if stage >= 4:
         yield from stage4()
+    if stage >= 5:
+        yield from stage5()
 
 
 def cases_end():
@@ -128,6 +131,8 @@ def build(tree):
             out.extend(named(name))
         out.extend(TE+transfer+NL*2)
         start = len(out)
+        if transfer == b"base64":
+            data = base64.encodebytes(data).replace(b"\n", NL).removesuffix(NL)
         out.extend(data)
         rows.append(row(path, name, start, len(out), size))
 
@@ -165,6 +170,30 @@ def stage4():
     yield "list", chain+mixed(b"i"), f"error depth {len(chain)}\n"
     crowded = mixed()+(b"--b"+NL*2)*63+b"--b"+NL
     yield "list", crowded+NL+b"--b--", f"error parts {len(crowded)}\n"
+
+
+def encoded(transfer):
+    return named("x")+TE+transfer+NL*2
+
+
+def splits(h, body, answer):
+    yield "1", h+body, answer
+    for i in range(1, len(body)):
+        yield f"1@{i}", h+body, answer
+
+
+def stage5():
+    yield from generated(("all", bytes(range(256)), b"base64"))
+    h = encoded(b"base64")
+    for raw in [b"", b"\x00", b"XY", b"AB\x00", b"\x00"*4, b"\xfb\xff\xef"]:
+        yield from splits(h, base64.b64encode(raw), raw.hex()+"\n")
+    yield from splits(h, b"Q\r\nUIA\r\n", "414200\n")
+    for bad, code, at in [(b"A","quartet",0), (b"AAAAAA=","quartet",4),
+                          (b"=AAA","padding",0), (b"AA=A","padding",3),
+                          (b"AB==","bits",1), (b"QUL=","bits",2), (b"AA==A","after-padding",4),
+                          (b"AAA!","base64",3), (b"AA A","base64",2),
+                          (b"A\rX","crlf",1), (b"AAAA\n","crlf",4)]:
+        yield from splits(h, bad, f"error {code} {len(h)+at}\n")
 
 
 def frame(cmd, mail):

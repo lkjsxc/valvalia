@@ -4,7 +4,8 @@ mod tree;
 mod visit;
 mod wire;
 mod render;
-mod seven;
+mod base64;
+mod decode;
 mod problem;
 
 use problem::Fault;
@@ -17,6 +18,7 @@ fn process(mail: &[u8], command: &str) -> Result<String, Fault> {
     if command == "headers" {
         return Ok(format!("headers 0..{} {} {}\n", head.body, head.media, head.transfer));
     }
+    let (command, cuts) = command.split_once('@').unwrap_or((command, ""));
     let nodes = tree::parse(mail, head)?;
     let mut listing = visit::Listing { leaves: Vec::new() };
     visit::walk(&nodes, 0, &mut listing);
@@ -24,7 +26,7 @@ fn process(mail: &[u8], command: &str) -> Result<String, Fault> {
     let mut decoded = Vec::new();
     for &id in &listing.leaves {
         let leaf = &nodes[id];
-        let bytes = seven::decode(mail, leaf.head.body, leaf.end)?;
+        let bytes = decode::leaf(mail, leaf, cuts)?;
         if command == "list" {
             text.push_str(&render::row(&leaf.path, &leaf.head, leaf.end, bytes.len()));
         }

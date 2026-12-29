@@ -1,0 +1,118 @@
+use crate::base64::{self, Quartet};
+use crate::header::{LINE, MAX_DECODED};
+use crate::problem::{at, Fault};
+use crate::tree::Node;
+
+pub enum Encoding {
+    Seven,
+    Base64,
+}
+
+// No views into a dispatch buffer. Even a CR on the last byte of a
+// dispatch is remembered as an absolute offset until LF or finish.
+pub struct Decoder {
+    encoding: Encoding,
+    quartet: Quartet,
+    cr: Option<usize>,
+    column: usize,
+    produced: usize,
+}
+
+pub fn start(transfer: &str) -> Decoder {
+    let encoding = if transfer == "base64" {
+        Encoding::Base64
+    } else {
+        Encoding::Seven
+    };
+    Decoder {
+        encoding,
+        quartet: base64::empty(),
+        cr: None,
+        column: 0,
+        produced: 0,
+    }
+}
+
+impl Decoder {
+    fn broken_line(&self, pos: usize) -> Fault {
+        match self.encoding {
+            Encoding::Seven => at("7bit", pos),
+            Encoding::Base64 => at("crlf", pos),
+        }
+    }
+
+    fn accept(&mut self, b: u8, pos: usize, out: &mut Vec<u8>) -> Result<(), Fault> {
+        if let Some(first) = self.cr.take() {
+            if b != 10 {
+                return Err(self.broken_line(first));
+            }
+            self.column = 0;
+            if matches!(self.encoding, Encoding::Seven) {
+                out.push(13);
+                out.push(10);
+            }
+            return Ok(());
+        }
+        if b == 13 {
+            self.cr = Some(pos);
+            return Ok(());
+        }
+        if b == 10 {
+            return Err(self.broken_line(pos));
+        }
+        if self.column == LINE {
+            return Err(at("line", pos));
+        }
+        self.column += 1;
+        match self.encoding {
+            Encoding::Seven => {
+                if b == 0 || b > 127 {
+                    return Err(at("7bit", pos));
+                }
+                out.push(b);
+                Ok(())
+            }
+            Encoding::Base64 => self.quartet.accept(b, pos, out),
+        }
+    }
+
+    pub fn feed(&mut self, mail: &[u8], start: usize, end: usize, out: &mut Vec<u8>) -> Result<(), Fault> {
+        for pos in start..end {
+            let before = out.len();
+            self.accept(mail[pos], pos, out)?;
+            self.produced += out.len() - before;
+            if self.produced > MAX_DECODED {
+                return Err(at("decoded-size", pos));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn finish(&self) -> Result<(), Fault> {
+        if let Some(pos) = self.cr {
+            return Err(self.broken_line(pos));
+        }
+        self.quartet.finish()
+    }
+}
+
+pub fn leaf(mail: &[u8], node: &Node, cuts: &str) -> Result<Vec<u8>, Fault> {
+    let mut decoder = start(&node.head.transfer);
+    let mut out = Vec::new();
+    let mut pos = node.head.body;
+    if !cuts.is_empty() {
+        for size in cuts.split(',') {
+            let Some(n) = size.parse::<usize>().ok() else {
+                return Err(at("chunk", pos));
+            };
+            if n == 0 || n > node.end - pos {
+                return Err(at("chunk", pos));
+            }
+            decoder.feed(mail, pos, pos + n, &mut out)?;
+            pos += n;
+        }
+    }
+    decoder.feed(mail, pos, node.end, &mut out)?;
+    decoder.finish()?;
+    Ok(out)
+}

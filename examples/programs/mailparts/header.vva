@@ -114,7 +114,8 @@ pub fn parse(mail: &[u8], start: usize) -> Result<Header, Fault> {
                 return Err(at("duplicate", pos));
             }
             seen_encoding = true;
-            if value.to_ascii_lowercase() != "7bit" {
+            head.transfer = value.to_ascii_lowercase();
+            if head.transfer != "7bit" && head.transfer != "base64" {
                 return Err(at("encoding", pos));
             }
         } else if key == "content-disposition" {

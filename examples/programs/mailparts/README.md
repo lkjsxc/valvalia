@@ -7,7 +7,7 @@ Run from the repository root with the prebuilt compiler and its adjacent library
 V=$VALVALIA_COMPILER
 printf 'Subject: Example\r\n\r\nOne' | "$V" run examples/programs/mailparts/main.vva --no-store --library-dir "${V%/*}/library" --engine native --grant args --grant input --grant out -- headers
 for e in interpreter native; do
-    python3 -B examples/programs/mailparts/check.py "$e" --through 4
+    python3 -B examples/programs/mailparts/check.py "$e" --through 5
 done
 ```
 
@@ -51,3 +51,10 @@ The tree is stored in file order, with a link past each subtree and slices
 into the message. A path starts at 1 and adds a dot and a one-based child
 number at each level. Groups, missing paths and unnamed leaves give separate
 errors. Two attachments can have the same name.
+
+Base64 accepts the standard alphabet, canonical final padding and complete
+CRLF pairs, including inside a quartet. Limit encoded lines to 998 bytes.
+A short group points to its first symbol, unused bits to the symbol holding
+them and malformed CRLF to the lone CR or LF. For tests append @ followed
+by comma-separated positive chunk lengths to a command. Any remainder is
+one last chunk. Rust decodes the whole stream for comparison.
