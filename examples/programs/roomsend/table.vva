@@ -1,0 +1,91 @@
+// A block carries a compact table of borrowed slices. Stable filter IDs
+// belong to the sheet, never to a particular ordering of this table.
+use crate::blocks::Range;
+use crate::sheet::{Track, Filter, MAX_FILTERS};
+
+pub struct Table<'a> {
+    pub ids: Vec<usize>,
+    slots: [usize; MAX_FILTERS],
+    rows: Vec<&'a [i16]>,
+}
+
+impl<'a> Table<'a> {
+    pub fn get(&self, id: usize) -> &'a [i16] {
+        // Missing entries point one past the table's maximum valid index.
+        self.rows[self.slots[id]]
+    }
+}
+
+pub struct Selection {
+    used: [bool; MAX_FILTERS],
+    count: usize,
+}
+
+pub fn empty() -> Selection {
+    Selection { used: [false; MAX_FILTERS], count: 0 }
+}
+
+impl Selection {
+    fn include(&mut self, id: usize) {
+        if !self.used[id] {
+            self.used[id] = true;
+            self.count += 1;
+        }
+    }
+
+    // Resolve the pair at the start of the intersection, then include
+    // just those filters introduced before the intersection ends.
+    fn visit(&mut self, track: &Track, block: &Range) {
+        let start = track.start.max(block.start);
+        let end = (track.start + track.samples.len()).min(block.end);
+        if start >= end { return; }
+
+        let mut left = track.left;
+        let mut right = track.right;
+        for change in &track.changes {
+            if change.at >= end { break; }
+            if change.at <= start {
+                if change.right {
+                    right = change.id;
+                } else {
+                    left = change.id;
+                }
+            } else {
+                self.include(change.id);
+            }
+        }
+        self.include(left);
+        self.include(right);
+    }
+}
+
+pub fn select(tracks: &[Track], block: &Range) -> Selection {
+    let mut selection = empty();
+    for track in tracks {
+        selection.visit(track, block);
+    }
+    selection
+}
+
+pub fn all(filters: &[Filter]) -> Selection {
+    let mut selection = empty();
+    for id in 0..filters.len() {
+        selection.include(id);
+    }
+    selection
+}
+
+pub fn resolve<'a>(filters: &'a [Filter], selection: &Selection, reverse: bool) -> Table<'a> {
+    let mut slots = [MAX_FILTERS; MAX_FILTERS];
+    let mut rows: Vec<&[i16]> = Vec::with_capacity(selection.count);
+    let mut ids = Vec::with_capacity(selection.count);
+    for i in 0..filters.len() {
+        let id = if reverse { filters.len() - i - 1 } else { i };
+        if selection.used[id] {
+            slots[id] = rows.len();
+            rows.push(&filters[id].taps[..]);
+            ids.push(id);
+        }
+    }
+    Table { ids, slots, rows }
+}
