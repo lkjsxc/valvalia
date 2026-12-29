@@ -170,6 +170,9 @@ fn request(src: &[u8]) -> Result<String, &'static str> {
         let (a,b)=text.split_once('|').ok_or("body")?;
         return direction(&d,&schema(&d,a)?,&schema(&d,b)?,limit(args[3])?);
     }
+    if args[0]=="roll" && args.len()==4 {
+        return report(&d,&release(&d,text)?,limit(args[3])?);
+    }
     Err("command")
 }
 fn main() {
@@ -356,4 +359,16 @@ fn direction(d:&Domain,a:&Schema,b:&Schema,budget:usize)->Result<String,Fail>{
         return Ok(format!("break {} {}",dump(&m),reasons(b,&m).join(",")))
     }
     Ok(if sent{"included"}else{"included empty"}.into())
+}
+
+const DIRECTIONS:[(usize,usize,&str);4]=[(0,2,"old.request"),(3,1,"old.response"),(2,0,"new.request"),(1,3,"new.response")];
+
+fn report(d:&Domain,all:&Release,budget:usize)->Result<String,Fail>{
+    let mut out=vec![];
+    for (name,s) in all{
+        for (a,b,label) in DIRECTIONS{
+            out.push(format!("{name}.{label} {}",direction(d,&s[a],&s[b],budget)?));
+        }
+    }
+    Ok(out.join("|"))
 }

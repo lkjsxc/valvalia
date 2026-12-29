@@ -1,0 +1,45 @@
+use crate::compare::{direction, Answer};
+use crate::domain::Domain;
+use crate::versions::{Operation, Release, OLD_REQUEST, OLD_RESPONSE, NEW_REQUEST, NEW_RESPONSE};
+
+#[derive(Clone, Copy)]
+pub struct Route {
+    pub sender: usize,
+    pub receiver: usize,
+    pub label: &'static str,
+}
+
+pub fn route(index: usize) -> Route {
+    match index {
+        0 => Route { sender: OLD_REQUEST, receiver: NEW_REQUEST, label: "old.request" },
+        1 => Route { sender: NEW_RESPONSE, receiver: OLD_RESPONSE, label: "old.response" },
+        2 => Route { sender: NEW_REQUEST, receiver: OLD_REQUEST, label: "new.request" },
+        _ => Route { sender: OLD_RESPONSE, receiver: NEW_RESPONSE, label: "new.response" },
+    }
+}
+
+pub fn append(out: &mut String, d: &Domain, op: &Operation, r: Route, answer: &Answer)
+    -> Result<(), String> {
+    let value = answer.render(d, &op.sides[r.sender], &op.sides[r.receiver])?;
+    if !out.is_empty() { out.push('|'); }
+    out.push_str(op.name.as_str());
+    out.push('.');
+    out.push_str(r.label);
+    out.push(' ');
+    out.push_str(&value);
+    if out.len() > 65535 { return Err(String::from("error output")); }
+    Ok(())
+}
+
+// Fresh comparisons also serve as a reference for the revision cache.
+pub fn report(d: &Domain, release: &Release, limit: usize) -> Result<String, String> {
+    let mut out = String::new();
+    for op in &release.ops {
+        for index in 0..4 {
+            let r = route(index);
+            let result = direction(d, &op.sides[r.sender], &op.sides[r.receiver], limit)?;
+            append(&mut out, d, op, r, &result.answer)?;
+        }
+    }
+    Ok(out)
+}

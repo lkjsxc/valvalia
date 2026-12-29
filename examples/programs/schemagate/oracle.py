@@ -78,3 +78,20 @@ def direction(space, a, b):
         msg = min(lost, key=order)
         return "break " + dump(space, msg) + " " + ",".join(reasons(space, b, msg))
     return "included" if sender else "included empty"
+
+
+def operations(text):
+    return {name: schemas for name, *schemas in (op.split(";") for op in text.split("|"))}
+
+
+def report(space, ops):
+    parts = []
+    for name in sorted(ops):
+        request_a, response_a, request_b, response_b = ops[name]
+        for client, req, server_req, server_res, res in [
+            ("old", request_a, request_b, response_b, response_a),
+            ("new", request_b, request_a, response_a, response_b),
+        ]:
+            parts.append(f"{name}.{client}.request " + direction(space, req, server_req))
+            parts.append(f"{name}.{client}.response " + direction(space, server_res, res))
+    return "|".join(parts)

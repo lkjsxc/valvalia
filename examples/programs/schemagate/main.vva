@@ -1,3 +1,4 @@
+mod rolling;
 mod compare;
 mod search;
 mod rules;
@@ -48,6 +49,10 @@ fn request(data: &[u8]) -> Result<String, String> {
     }
     if args[0] == "compare" && args.len() == 4 {
         return compare::pair(&space, text, search::budget(args[3])?);
+    }
+    if args[0] == "roll" && args.len() == 4 {
+        let release = versions::Release::parse(&space, text)?;
+        return rolling::report(&space, &release, search::budget(args[3])?);
     }
     Err(String::from("error command"))
 }

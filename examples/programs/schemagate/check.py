@@ -18,6 +18,35 @@ def canonical(obj):
     return json.dumps(obj, sort_keys=True, separators=(",", ":"))
 
 
+def mutation_case():
+    raw = (HERE/"fixtures/null.txt").read_text().strip()
+    ops = oracle.operations(raw.split("|", 1)[1])
+    return raw, oracle.report((("id",), 0), ops)
+
+
+def mutation(engine, tmp):
+    import shutil
+    for source in HERE.glob("*.vva"):
+        shutil.copy(source, tmp)
+    mode = tmp/"mode.vva"
+    valid = mode.read_text()
+    predicate = "data[key] != MISSING"
+    assert valid.count(predicate) == 1
+    mode.write_text(valid.replace(predicate, "data[key] > 1"))
+    raw, expected = mutation_case()
+    wanted = (expected+"\n").encode()
+    cmd = [V, "run", tmp/"main.vva", *FLAGS, "--engine", engine, *GRANTS]
+    wrong = run(cmd, raw.encode())
+    observed = wanted.replace(b'break {"id":null} value(id)', b'included')
+    assert wrong == observed and wrong != wanted, (wrong, wanted)
+    try:
+        compare(engine, wrong, wanted, [(raw, expected)])
+    except AssertionError:
+        print("null mutation detected", engine, "expected", expected, "observed", wrong.decode().strip())
+    else:
+        raise AssertionError("wrong version escaped")
+
+
 def cases(n):
     for line in (HERE / "fixtures/wire.txt").read_text().splitlines():
         yield line, canonical(json.loads(line.split("|")[1]))
@@ -90,6 +119,15 @@ def cases(n):
                      ("- a!=int b?=int c?=null", "- a!=2 b?=int c?=null ~a,c")]:
             yield f"compare 2 b,c,a 1000|{a}|{b}", oracle.direction(("abc", 2), a, b)
         yield "compare 0 a 1|-|-", "error budget"
+    if n >= 7:
+        yield mutation_case()
+        for ops in [
+            "post;-;+ a!=bool;-;+ a!=null",
+            "z;- a!=null;-;- a!=0;-|get;- a?=null;-;- a!=null;-",
+            "get;- a!=null b?=bool >a,b;+;- a!=null;+ b!=null",
+        ]:
+            yield "roll 0 a,b 100|" + ops, oracle.report(("ab", 0), oracle.operations(ops))
+        yield "roll 0 a 1|get;-;-;-;-", "error budget"
     yield "wire 0 a|{}" + " "*(8192-11), "{}"
     yield 'wire 2 _Z,q_1|{"q_1":2,"_Z":null}', '{"_Z":null,"q_1":2}'
     yield "wire 0 a|{}" + " "*8192, "error size"
@@ -123,8 +161,9 @@ def check(engine, n, tmp, items):
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument("--mutation", action="store_true")
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 7), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 8), required=True)
     a = parser.parse_args()
     items = list(cases(a.through))
     count = len(items)
@@ -134,6 +173,9 @@ def main():
         assert 0 < count <= 256
         with tempfile.TemporaryDirectory(dir=ROOT/"target") as tmp:
             check(a.engine, a.through, Path(tmp), items)
+            if a.mutation:
+                assert a.through >= 7
+                mutation(a.engine, Path(tmp))
     except Exception as exc:
         print(prefix, "completed=0 verified=0 failed", exc, flush=True)
         raise

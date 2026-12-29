@@ -5,8 +5,8 @@ Run from the repository root with `VALVALIA_COMPILER` pointing to the valvalia e
 ```sh
 V=$VALVALIA_COMPILER
 "$V" run examples/programs/schemagate/main.vva --no-store --library-dir "${V%/*}/library" --engine native --grant input --grant out < examples/programs/schemagate/fixtures/wire.txt
-python3 -B examples/programs/schemagate/check.py interpreter --through 6
-python3 -B examples/programs/schemagate/check.py native --through 6
+python3 -B examples/programs/schemagate/check.py interpreter --through 7
+python3 -B examples/programs/schemagate/check.py native --through 7
 ```
 
 Send up to 256 records on stdin separated by byte 30. EOF also closes a nonempty final record. Each answer occupies one line on stdout. The first byte beyond 8192 in a record or beyond 256 terminated records ends the session with an error. Answers over 65535 bytes yield an output error.
@@ -22,3 +22,5 @@ Send up to 256 records on stdin separated by byte 30. EOF also closes a nonempty
 `least 0 a 7|- a!=0` finds the first message or reports `empty`. The order compares field counts then the sorted list of (key, value) pairs. The last argument limits each search to 0–100000 units. A visited presence set and a tested assignment each cost one unit. Running out before finishing a level gives `error budget`, including when a provisional answer exists.
 
 `compare 0 id 100|- id!=null/0|- id!=0` checks inclusion from left to right. A break includes the smallest witness and every receiver error, recomputed with the recording reader. `included empty` means the sender has no messages.
+
+`roll 0 id 100|get;- id!=null/0;-;- id!=0;-` checks the old client (old requests to new, new responses to old), then the new client in reverse. Each direction has its own budget. Add `--mutation` to either check command to require the same oracle to detect the loss of the sole null witness in a scratch build.
