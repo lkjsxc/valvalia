@@ -36,21 +36,27 @@ pub fn changes_local(c: Change, key: Key) -> bool {
         && c.old != c.new
 }
 
-pub fn search(history: &Timeline, key: Key, stop: usize,
-              way: Direction, inclusive: bool) -> Option<Change> {
+pub fn search(cur: &Cursor, history: &Timeline, key: Key,
+              way: Direction, inclusive: bool) -> (Option<Change>, usize) {
+    let stop = cur.stop;
+    if let Some(index) = cur.index.as_ref() {
+        return index.search(history, key, stop, way, inclusive);
+    }
+    let mut examined = 0usize;
     let start = if inclusive { stop + 1 } else { stop };
     let mut candidates = route::from(start, history.changes.len(), way);
     while let Some(p) = candidates.next() {
+        examined += 1;
         let c = history.changes[p - 1];
         if changes_local(c, key) {
-            return Some(c);
+            return (Some(c), examined);
         }
     }
-    None
+    (None, examined)
 }
 
 fn last(cur: &Cursor, history: &Timeline, key: Key, out: &mut String) {
-    if let Some(hit) = search(history, key, cur.stop, Direction::Backward, true) {
+    if let Some(hit) = search(cur, history, key, Direction::Backward, true).0 {
         out.push_str(&hit.describe());
     } else {
         out.push_str("miss\n");
@@ -61,7 +67,7 @@ fn resume(cur: &mut Cursor, log: &Recording, history: &Timeline,
           way: Direction, out: &mut String) {
     if let Some(key) = cur.watch {
         if key.thread == cur.selected {
-            if let Some(hit) = search(history, key, cur.stop, way, false) {
+            if let Some(hit) = search(cur, history, key, way, false).0 {
                 cur.land(Some(hit.event.pos), log, history, out);
                 out.push_str(&hit.describe());
             } else {

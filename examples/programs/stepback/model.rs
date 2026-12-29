@@ -264,6 +264,12 @@ fn session(lines: &[&str]) -> Result<String,String> {
                 });
                 land(&events,&mut stop,target,&mut out);
             }
+            ["replay"] => out.push_str("replay\n"),
+            ["index",spacing] => {
+                if let Some(k) = number(spacing).filter(|n| *n>0) {
+                    writeln!(out,"index {k}").unwrap();
+                } else {out.push_str("bad index\n");}
+            }
             ["where"] => out.push_str(&position(&events,stop)),
             ["seek",n] => match number(n).filter(|i| *i <= events.len()) {
                 Some(i) => {stop = i; out.push_str(&position(&events,stop));}

@@ -97,14 +97,18 @@ impl Rules {
         Some("set\n")
     }
 
-    fn hits(&self, history: &Timeline, c: Change) -> bool {
+    fn hits(&self, cur: &Cursor, history: &Timeline, c: Change) -> bool {
         let Some(index) = self.find(c.function, c.event.line) else {
             return false;
         };
         let entry = &self.entries[index];
         let mut state = None;
         if let Some(key) = entry.local {
-            state = binding(history, c, key);
+            if let Some(index) = cur.index.as_ref() {
+                state = index.binding(history, c, key);
+            } else {
+                state = binding(history, c, key);
+            }
         }
         (entry.test)(state)
     }
@@ -113,7 +117,7 @@ impl Rules {
         let mut path = route::from(cur.stop, history.changes.len(), way);
         while let Some(k) = path.next() {
             let c = history.changes[k - 1];
-            if c.event.thread == cur.selected && self.hits(history, c) {
+            if c.event.thread == cur.selected && self.hits(cur, history, c) {
                 return Some(k);
             }
         }

@@ -95,7 +95,7 @@ class Snapshot:
         text = ""
         for command in commands:
             op, *args = command.split()
-            if op == "seek":
+            if op == "seek" and len(args) == 1:
                 if args[0].isdigit() and int(args[0]) < len(self.states):
                     k = int(args[0])
                     text += self.position(k)
@@ -164,6 +164,10 @@ class Snapshot:
                         text += self.position(k) + self.changes[k]
                     else:
                         text += "miss\n"
+            elif op == "index":
+                text += f"index {args[0]}\n" if args[0].isdigit() and int(args[0]) > 0 else "bad index\n"
+            elif op == "replay":
+                text += "replay\n"
             elif op == "where":
                 text += self.position(k)
             elif op in ("names", "tree"):
@@ -174,7 +178,7 @@ class Snapshot:
             elif command == "changes":
                 text += "".join(self.changes)
             else:
-                raise ValueError(command)
+                text += "bad command\n"
         return text
 
 

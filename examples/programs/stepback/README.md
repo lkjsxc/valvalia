@@ -55,3 +55,10 @@ strictly to a change, printing its stop, actor, old and new value. A watch
 retains that identity across returns, and only works on its own thread.
 `last FRAME LOCAL` reports the most recent change **including** the cursor
 without moving. Repeated writes of the same value and returns do not count.
+
+`index K` builds checkpoints every positive K events and indexes sets
+and changes by frame and local. Seeks restore the closest saved prefix at
+or before the goal. Zero is implicit. Checkpoints use eight-byte words,
+two per thread, three per frame, two per binding. More than 4 MiB of
+payload rejects the request, retaining the previous index. `replay`
+discards it and returns to scans and seeks from zero (the default).

@@ -120,6 +120,19 @@ def cases(n):
                       "find +", "seek 11", "find -", "last 3 x", "watch 1 x", "find -"])
 
 
+    if n >= 9:
+        for trace in [RECUR, MIXED]:
+            cmds = every_stop(trace) + ["back", "show 0", "seek 1", "watch 1 x", "find +",
+                    "last 1 x", "find +", "find -", "seek 5", "last 1 x", "break f 3 x 9",
+                    "seek 0", "continue +", "continue -", "seek 8", "back", "show 0"]
+            for spacing in [1, 4, 23]:
+                yield session("checkpoint", trace, [f"index {spacing}", *cmds, "replay", *cmds])
+        yield session("invalid", RECUR, ["index 1", "index 0", "index abc", "seek 5", "seek 6",
+                      "seek 1 2", "restart", "where", "watch 3 x", "find +", "show 0"])
+        yield session("same value", MIXED, ["index 3", "thread 1", "seek 9", "last 3 x",
+                      "watch 3 x", "find -", "find +", "last 3 x", "show 0"])
+
+
 def regression():
     case = session("recursive writer", RECUR, (FIX/"last.script").read_text().splitlines())
     if case[2] != (FIX/"last.out").read_text():
@@ -195,7 +208,7 @@ def check(engine, n, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 9))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 10))
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT/"target") as name:

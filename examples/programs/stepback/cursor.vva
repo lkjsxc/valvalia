@@ -3,6 +3,8 @@ use crate::trace::{Recording, THREADS};
 use crate::decode::natural;
 
 pub struct Cursor {
+    pub index: Option<crate::index::Index>,
+    pub replayed: usize,
     pub watch: Option<crate::watch::Key>,
     pub selected: usize,
     pub stop: usize,
@@ -10,7 +12,7 @@ pub struct Cursor {
 }
 
 pub fn start() -> Cursor {
-    Cursor { watch: None, selected: 0, stop: 0, stacks: empty() }
+    Cursor { index: None, replayed: 0, watch: None, selected: 0, stop: 0, stacks: empty() }
 }
 
 fn frame_text(frame: &Frame, names: &[String], out: &mut String) {
@@ -36,8 +38,15 @@ fn frame_text(frame: &Frame, names: &[String], out: &mut String) {
 
 impl Cursor {
     pub fn seek(&mut self, log: &Recording, goal: usize) {
-        self.stacks = empty();
-        self.stop = 0;
+        if let Some(index) = self.index.as_ref() {
+            let (position, states) = index.restore(goal);
+            self.stop = position;
+            self.stacks = states;
+        } else {
+            self.stacks = empty();
+            self.stop = 0;
+        }
+        self.replayed += goal - self.stop;
         while self.stop < goal {
             self.advance(log);
         }
@@ -93,6 +102,22 @@ impl Cursor {
 
     pub fn navigate(&mut self, words: &[&str], log: &Recording, history: &crate::timeline::Timeline,
                     out: &mut String) -> bool {
+        if words.len() == 1 && words[0] == "replay" {
+            self.index = None;
+            out.push_str("replay\n");
+            return true;
+        }
+        if words.len() == 2 && words[0] == "index" {
+            if let Some(k) = natural(words[1]) {
+                if let Some(index) = crate::index::build(history, k) {
+                    self.index = Some(index);
+                    out.push_str(&format!("index {}\n", k));
+                    return true;
+                }
+            }
+            out.push_str("bad index\n");
+            return true;
+        }
         let changes = &history.changes;
         if words.len() == 1 && (words[0] == "back" || words[0] == "next") {
             if words[0] == "back" && self.stop > 0 {
