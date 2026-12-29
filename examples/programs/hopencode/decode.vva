@@ -1,0 +1,179 @@
+use crate::types::*;
+use crate::table::{Row, Form, Op, ANY};
+use crate::encode::Ins;
+
+pub fn unhex(text: &str) -> Result<Vec<u8>, Error> {
+    let mut result = Vec::new();
+    let mut high = true;
+    let mut byte = 0;
+    let mut col = 0;
+    for b in text.as_bytes() {
+        col += 1;
+        let digit = match *b {
+            b'0'..=b'9' => *b - b'0',
+            b'a'..=b'f' => *b - b'a' + 10,
+            b'A'..=b'F' => *b - b'A' + 10,
+            _ => return Err(fault(col, "hex")),
+        };
+        if high { byte = digit << 4; } else { result.push(byte | digit); }
+        high = !high;
+    }
+    if !high { return Err(fault(col, "hex")); }
+    Ok(result)
+}
+
+struct Cursor<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl<'a> Cursor<'a> {
+    fn byte(&mut self) -> Result<u8, Error> {
+        if self.at >= self.bytes.len() { return Err(fault(self.at + 1, "truncated")); }
+        let b = self.bytes[self.at];
+        self.at += 1;
+        Ok(b)
+    }
+
+    fn signed(&mut self, count: usize) -> Result<i64, Error> {
+        let mut value = 0i64;
+        for i in 0..count {
+            value |= (self.byte()? as i64) << (8 * i);
+        }
+        let shift = (8 - count) * 8;
+        Ok((value << shift) >> shift)
+    }
+
+    fn rm(&mut self, byte: u8, rex: u8, bits: u8) -> Result<Arg<'static>, Error> {
+        let mode = byte >> 6;
+        let low = byte & 7;
+        let b = (rex & 1) << 3;
+        if mode == 3 {
+            if bits == 8 && low >= 4 && rex == 0 { return Err(fault(self.at, "high byte")); }
+            return Ok(register(low | b, bits));
+        }
+        let mut mem = Address { bits, base: low | b, index: NONE, scale: 1, disp: 0, symbol: "" };
+        if low == 4 {
+            let sib = self.byte()?;
+            let index = ((sib >> 3) & 7) | ((rex & 2) << 2);
+            if index != 4 {
+                mem.index = index;
+                mem.scale = 1 << (sib >> 6);
+            }
+            mem.base = if sib & 7 == 5 && mode == 0 { NONE } else { (sib & 7) | b };
+        } else if low == 5 && mode == 0 { mem.base = RIP; }
+        if mode == 1 { mem.disp = self.signed(1)?; }
+        if mode == 2 || mem.base >= NONE { mem.disp = self.signed(4)?; }
+        Ok(Arg::Memory(mem))
+    }
+}
+
+fn register(id: u8, bits: u8) -> Arg<'static> {
+    Arg::Register(Reg { id, bits })
+}
+
+fn lookup(rows: &[Row], code: u16, cur: &Cursor<'_>) -> Result<Row, Error> {
+    for row in rows {
+        let range = row.form == Form::Stack || row.form == Form::RegImm;
+        if code == row.code || (range && (code & 65528) == row.code) {
+            if row.ext == ANY { return Ok(*row); }
+            if cur.at == cur.bytes.len() { return Err(fault(cur.at + 1, "truncated")); }
+            if (cur.bytes[cur.at] >> 3) & 7 == row.ext { return Ok(*row); }
+        }
+    }
+    Err(fault(cur.at, "opcode"))
+}
+
+#[derive(Clone, Copy)]
+pub struct Decoded<'a> {
+    pub row: Row,
+    pub ins: Ins<'a>,
+    pub end: usize,
+}
+
+pub fn one<'a>(rows: &'a [Row], bytes: &[u8], start: usize) -> Result<Decoded<'a>, Error> {
+    let mut cur = Cursor { bytes, at: start };
+    let mut first = cur.byte()?;
+    let mut rex = 0;
+    if first & 240 == 64 {
+        rex = first;
+        first = cur.byte()?;
+    }
+    let code = if first == 15 { 256 + cur.byte()? as u16 } else { first as u16 };
+    let row = lookup(rows, code, &cur)?;
+    let form = row.form;
+    let mut size = if rex & 8 != 0 { 64 } else { 32 };
+    if form == Form::Set { size = 8; }
+    if form == Form::Indirect || form == Form::Stack { size = 64; }
+    let mut ins = Ins { name: row.name, a: Arg::Empty, b: Arg::Empty, c: Arg::Empty,
+        col: 0, second: 0, third: 0 };
+    match form {
+        Form::Stack | Form::RegImm => {
+            ins.a = register((first & 7) | ((rex & 1) << 3), size);
+            if form == Form::RegImm { ins.b = Arg::Immediate(cur.signed((size / 8) as usize)?); }
+        }
+        Form::Acc => {
+            ins.a = register(0, size);
+            ins.b = Arg::Immediate(cur.signed(4)?);
+        }
+        Form::Return => {}
+        Form::Short | Form::Push8 => ins.a = Arg::Immediate(cur.signed(1)?),
+        Form::Near | Form::Push32 => ins.a = Arg::Immediate(cur.signed(4)?),
+        _ => {
+            let byte = cur.byte()?;
+            let reg = register(((byte >> 3) & 7) | ((rex & 4) << 1), size);
+            let target = cur.rm(byte, rex, size)?;
+            ins.a = target;
+            match form {
+                Form::Store => ins.b = reg,
+                Form::Load | Form::Multiply | Form::Times8 | Form::Times32 => {
+                    if row.op == Op::Lea && byte >= 192 { return Err(fault(cur.at, "address")); }
+                    ins.a = reg;
+                    ins.b = target;
+                    if form == Form::Times8 { ins.c = Arg::Immediate(cur.signed(1)?); }
+                    if form == Form::Times32 { ins.c = Arg::Immediate(cur.signed(4)?); }
+                }
+                Form::ByOne => ins.b = Arg::Immediate(1),
+                Form::ByCl => ins.b = register(1, 8),
+                Form::ByCount => ins.b = Arg::Immediate(cur.byte()? as i64),
+                Form::Small => ins.b = Arg::Immediate(cur.signed(1)?),
+                Form::Full => ins.b = Arg::Immediate(cur.signed(4)?),
+                _ => {}
+            }
+        }
+    }
+    Ok(Decoded { row, ins, end: cur.at })
+}
+
+pub struct Window<'a, 'b> {
+    pub bytes: &'b [u8],
+    pub item: Decoded<'a>,
+}
+
+pub struct Stream<'a, 'b> {
+    rows: &'a [Row],
+    bytes: &'b [u8],
+    at: usize,
+}
+
+pub fn stream<'a, 'b>(rows: &'a [Row], bytes: &'b [u8]) -> Stream<'a, 'b> {
+    Stream { rows, bytes, at: 0 }
+}
+
+impl<'a, 'b> Iterator for Stream<'a, 'b> {
+    type Item = Result<Window<'a, 'b>, Error>;
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.at >= self.bytes.len() { return None; }
+        let start = self.at;
+        match one(self.rows, self.bytes, start) {
+            Ok(item) => {
+                self.at = item.end;
+                Some(Ok(Window { bytes: &self.bytes[start..item.end], item }))
+            }
+            Err(e) => {
+                self.at = self.bytes.len();
+                Some(Err(e))
+            }
+        }
+    }
+}

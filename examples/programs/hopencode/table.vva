@@ -1,0 +1,118 @@
+// Each family describes a related set of forms. Codes beyond FF are
+// escaped with 0F. Operand order follows Intel syntax.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Form {
+    Store, Load, RegImm, Small, Full, Acc, Multiply, Times8, Times32,
+    ByOne, ByCl, ByCount, Stack, Push8, Push32, Indirect, Return,
+    Short, Near, Set,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Op {
+    Mov, Lea, Add, Sub, And, Or, Xor, Cmp, Test, Imul, Shl, Shr, Sar,
+    Push, Pop, Call, Ret, Jump, Branch, Set,
+}
+
+#[derive(Clone, Copy)]
+pub struct Row {
+    pub name: &'static str,
+    pub op: Op,
+    pub form: Form,
+    pub code: u16,
+    pub ext: u8,
+    pub cc: u8,
+}
+
+pub const ANY: u8 = 16;
+
+struct Group {
+    name: &'static str,
+    op: Op,
+    cc: u8,
+}
+
+impl Group {
+    fn add(&self, rows: &mut Vec<Row>, form: Form, code: u16, ext: u8) {
+        rows.push(Row { name: self.name, op: self.op, form, code, ext, cc: self.cc });
+    }
+}
+
+fn group(name: &'static str, op: Op) -> Group {
+    Group { name, op, cc: ANY }
+}
+
+fn alu(rows: &mut Vec<Row>, name: &'static str, op: Op, ext: u8) {
+    let g = group(name, op);
+    let base = (ext as u16) * 8;
+    g.add(rows, Form::Store, base + 1, ANY);
+    g.add(rows, Form::Load, base + 3, ANY);
+    g.add(rows, Form::Small, 131, ext);
+    g.add(rows, Form::Acc, base + 5, ANY);
+    g.add(rows, Form::Full, 129, ext);
+}
+
+fn shift(rows: &mut Vec<Row>, name: &'static str, op: Op, ext: u8) {
+    let g = group(name, op);
+    g.add(rows, Form::ByOne, 209, ext);
+    g.add(rows, Form::ByCl, 211, ext);
+    g.add(rows, Form::ByCount, 193, ext);
+}
+
+const JUMPS: [&str; 16] = [
+    "jo","jno","jb","jae","je","jne","jbe","ja","js","jns","jp","jnp","jl","jge","jle","jg",
+];
+const SETS: [&str; 16] = [
+    "seto","setno","setb","setae","sete","setne","setbe","seta",
+    "sets","setns","setp","setnp","setl","setge","setle","setg",
+];
+
+pub fn build() -> Vec<Row> {
+    let mut rows = Vec::new();
+    let mov = group("mov", Op::Mov);
+    mov.add(&mut rows, Form::Store, 137, ANY);
+    mov.add(&mut rows, Form::Load, 139, ANY);
+    mov.add(&mut rows, Form::Full, 199, 0);
+    mov.add(&mut rows, Form::RegImm, 184, ANY);
+    group("lea", Op::Lea).add(&mut rows, Form::Load, 141, ANY);
+    alu(&mut rows, "add", Op::Add, 0);
+    alu(&mut rows, "sub", Op::Sub, 5);
+    alu(&mut rows, "and", Op::And, 4);
+    alu(&mut rows, "or", Op::Or, 1);
+    alu(&mut rows, "xor", Op::Xor, 6);
+    alu(&mut rows, "cmp", Op::Cmp, 7);
+    let test = group("test", Op::Test);
+    test.add(&mut rows, Form::Store, 133, ANY);
+    test.add(&mut rows, Form::Acc, 169, ANY);
+    test.add(&mut rows, Form::Full, 247, 0);
+    let mul = group("imul", Op::Imul);
+    mul.add(&mut rows, Form::Multiply, 431, ANY);
+    mul.add(&mut rows, Form::Times8, 107, ANY);
+    mul.add(&mut rows, Form::Times32, 105, ANY);
+    shift(&mut rows, "shl", Op::Shl, 4);
+    shift(&mut rows, "shr", Op::Shr, 5);
+    shift(&mut rows, "sar", Op::Sar, 7);
+    let push = group("push", Op::Push);
+    push.add(&mut rows, Form::Stack, 80, ANY);
+    push.add(&mut rows, Form::Push8, 106, ANY);
+    push.add(&mut rows, Form::Push32, 104, ANY);
+    push.add(&mut rows, Form::Indirect, 255, 6);
+    let pop = group("pop", Op::Pop);
+    pop.add(&mut rows, Form::Stack, 88, ANY);
+    pop.add(&mut rows, Form::Indirect, 143, 0);
+    let call = group("call", Op::Call);
+    call.add(&mut rows, Form::Near, 232, ANY);
+    call.add(&mut rows, Form::Indirect, 255, 2);
+    group("ret", Op::Ret).add(&mut rows, Form::Return, 195, ANY);
+    let jump = group("jmp", Op::Jump);
+    jump.add(&mut rows, Form::Short, 235, ANY);
+    jump.add(&mut rows, Form::Near, 233, ANY);
+    jump.add(&mut rows, Form::Indirect, 255, 4);
+    for i in 0..16 {
+        let j = Group { name: JUMPS[i], op: Op::Branch, cc: i as u8 };
+        j.add(&mut rows, Form::Short, 112 + i as u16, ANY);
+        j.add(&mut rows, Form::Near, 384 + i as u16, ANY);
+        let s = Group { name: SETS[i], op: Op::Set, cc: i as u8 };
+        s.add(&mut rows, Form::Set, 400 + i as u16, 0);
+    }
+    rows
+}

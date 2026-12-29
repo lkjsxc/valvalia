@@ -1,0 +1,56 @@
+use crate::types::*;
+use crate::encode::Ins;
+
+pub fn directive(text: &str) -> Result<Vec<u8>, Error> {
+    let (kind, values) = text.split_once(' ').unwrap_or((text, ""));
+    let width = match kind {
+        ".byte" => 1,
+        ".long" => 4,
+        ".quad" => 8,
+        _ => return Err(fault(1, "directive")),
+    };
+    let mut out = Vec::new();
+    let mut at = kind.len() + 2;
+    for raw in values.split(',') {
+        let col = at + raw.len() - raw.trim_start().len();
+        let n = match crate::operand::parse(raw.trim(), col)? {
+            Arg::Immediate(n) => n,
+            _ => return Err(fault(col, "literal")),
+        };
+        if (width == 1 && (n < -128 || n > 255)) || (width == 4 && (n < -2147483648 || n > 4294967295)) {
+            return Err(fault(col, "range"));
+        }
+        crate::pack::little(&mut out, n, width);
+        at += raw.len() + 1;
+    }
+    Ok(out)
+}
+
+fn symbol(arg: Arg<'_>) -> &str {
+    match arg { Arg::Memory(m) => m.symbol, _ => "" }
+}
+
+pub fn reference(ins: Ins<'_>) -> (&str, usize) {
+    let first = symbol(ins.a);
+    if !first.is_empty() { (first, ins.col) } else { (symbol(ins.b), ins.second) }
+}
+
+// RIP is measured after the whole instruction, including any immediate.
+fn relocate(arg: Arg<'_>, disp: i64, col: usize) -> Result<Arg<'_>, Error> {
+    if let Arg::Memory(mut m) = arg {
+        if !m.symbol.is_empty() {
+            m.disp += disp;
+            if !crate::pack::fits_word(m.disp) { return Err(fault(col, "range")); }
+            m.symbol = "";
+            return Ok(Arg::Memory(m));
+        }
+    }
+    Ok(arg)
+}
+
+pub fn fixup(rows: &[crate::table::Row], text: &str, disp: i64) -> Result<Vec<u8>, Error> {
+    let mut ins = crate::encode::read(text)?;
+    ins.a = relocate(ins.a, disp, ins.col)?;
+    ins.b = relocate(ins.b, disp, ins.second)?;
+    crate::encode::select(rows, ins, false)
+}
