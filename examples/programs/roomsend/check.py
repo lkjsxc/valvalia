@@ -73,6 +73,20 @@ def cases(stage):
             yield "stereo\n" + text, stereo(frames(filters, tracks))
 
 
+    if stage >= 4:
+        filters = {"a": [256], "b": [128], "n": [-256], "z": [0]}
+        tracks = [Track("x", 1, "a", "b", [32000, 1, 32000, -32000, 1]),
+                  Track("y", 1, "a", "b", [32000, 1, 32000, -32000, 0]),
+                  Track("z", 1, "n", "z", [32000, 0, 0, 0, 0]),
+                  Track("w", 4, "z", "a", [-32768, 32767])]
+        answer = stereo(frames(filters, tracks))
+        assert "8192000 8192000 32000 32000" in answer
+        assert "512 256 2 1" in answer and "clips 2 1" in answer
+        for order in [tracks, tracks[::-1], tracks[1:] + tracks[:1]]:
+            yield "mix\n" + sheet(filters, order), answer
+        yield "stereo\n" + sheet(filters, tracks), "error 1 one-track\n"
+
+
 def batch(rows):
     source = "\n---\n".join(x for x, _ in rows).encode()
     assert len(source) <= 131072
@@ -95,7 +109,7 @@ def verify(engine, stage, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 4), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 5), required=True)
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as scratch:

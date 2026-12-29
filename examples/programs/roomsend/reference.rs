@@ -131,6 +131,7 @@ fn request(src: &str) -> Answer<String> {
         }
         return Ok(text + &format!("frames {} clips {clips}\n", sums.len()));
     }
+    if cmd == "mix" {return Ok(stereo(&mix(&s)))}
     if cmd == "stereo" {
         if s.tracks.len() != 1 {return Err((1,"one-track"))}
         return Ok(stereo(&mix(&s)));

@@ -37,15 +37,20 @@ pub fn stereo(sheet: &Sheet) -> Result<String, Fault> {
     if sheet.tracks.len() != 1 {
         return Err(fail(1, "one-track"));
     }
+    Ok(level::stereo_text(&mix(sheet)))
+}
+
+pub fn mix(sheet: &Sheet) -> Vec<Frame> {
     let mut sums: Vec<Frame> = Vec::new();
-    let track = &sheet.tracks[0];
-    let left = &sheet.filters[track.left].taps;
-    let right = &sheet.filters[track.right].taps;
-    for i in 0..track.samples.len() {
-        let at = track.start + i;
-        let sample = track.samples[i];
-        feed::<2>(&mut sums, at, 0, sample, left);
-        feed::<2>(&mut sums, at, 1, sample, right);
+    for track in &sheet.tracks {
+        let left = &sheet.filters[track.left].taps;
+        let right = &sheet.filters[track.right].taps;
+        for i in 0..track.samples.len() {
+            let at = track.start + i;
+            let sample = track.samples[i];
+            feed::<2>(&mut sums, at, 0, sample, left);
+            feed::<2>(&mut sums, at, 1, sample, right);
+        }
     }
-    Ok(level::stereo_text(&sums))
+    sums
 }

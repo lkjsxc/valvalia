@@ -6,8 +6,8 @@ Run from the repository root with the compiler and its sibling library.
 ```sh
 p=examples/programs/roomsend
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter --grant input --grant out < "$p/fixtures/click.mix"
-python3 -B "$p/check.py" interpreter --through 3
-python3 -B "$p/check.py" native --through 3
+python3 -B "$p/check.py" interpreter --through 4
+python3 -B "$p/check.py" native --through 4
 rustc --edition=2021 -O "$p/reference.rs" -o target/room-ref
 target/room-ref < "$p/fixtures/click.mix"
 ```
@@ -37,3 +37,6 @@ toward zero after summing and count out-of-range results before clamping.
 `stereo` takes one track. It prints wide left, wide right, PCM left, PCM right
 per frame, padding the shorter side with zeros. The footer is
 `frames COUNT clips LEFT RIGHT`.
+
+`mix` aligns all tracks at their absolute starts, adds in wide integers and
+prints the same stereo format. Declaration order does not affect the mix.

@@ -13,6 +13,7 @@ fn execute(command: &str, sheet: &Sheet) -> Result<String, Fault> {
     match command {
         "inspect" => Ok(inspect::describe(sheet)),
         "stereo" => direct::stereo(sheet),
+        "mix" => Ok(level::stereo_text(&direct::mix(sheet))),
         "mono L" => direct::mono(sheet, false),
         "mono R" => direct::mono(sheet, true),
         _ => Err(fail(1, "command")),
