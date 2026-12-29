@@ -1,0 +1,81 @@
+// These are claims about the actual written bodies. Never replace those bodies.
+#[check_moves(of = advance, via = columns)]
+fn through_call(b: Banks) -> Banks { advance_columns(b) }
+
+#[check_moves(of = advance, via = columns)]
+fn backwards_tags(b: Banks) -> Banks {
+    let ((x, y, z), (a, b, c)) = b;
+    ((z, x, y), (b, c, a))
+}
+
+#[check_moves(of = collide_x, via = by_axis)]
+fn wrong_axis(v: Axes) -> Axes {
+    let ((ax, bx), (ay, by)) = v;
+    ((ax, bx), (by, ay))
+}
+
+#[check_moves(of = cross, via = by_kind)]
+fn stale_streams(l: Layers) -> Layers {
+    let ((s, t), ((h, j), (i, k))) = l;
+    ((t, s), ((j, h), (i, k)))
+}
+
+#[check_moves(of = advance, via = columns)]
+fn again(b: Banks) -> Banks { again(b) }
+
+// Only a declared member may look inside a Buffer. The regular checker
+// resolves this shared loan. The independent reader cannot certify it.
+impl Buffer {
+    fn with_loan(b: Banks) -> Banks {
+        let view = &b.0.0.id;
+        let _ = view;
+        let ((x, y, z), (a, b, c)) = b;
+        ((y, z, x), (b, c, a))
+    }
+}
+
+#[check_moves(of = advance, via = columns)]
+fn lent(b: Banks) -> Banks { Buffer::with_loan(b) }
+
+fn pair(a: i32, b: i32) -> Page { (Buffer::new(a), Buffer::new(b)) }
+fn rows() -> Rows { (pair(1, 2), pair(3, 4), pair(5, 6)) }
+fn equal() -> Rows { (pair(1, 2), pair(1, 2), pair(1, 2)) }
+fn velocities() -> Velocities { (pair(1, 2), pair(3, 4)) }
+fn stack() -> Stack { ((Buffer::new(1), pair(2, 3)), (Buffer::new(4), pair(5, 6))) }
+
+fn two(p: Page) -> i64 { (p.0.observe() as i64) * 10 + (p.1.observe() as i64) }
+fn three(t: Track) -> i64 {
+    (t.0.observe() as i64) * 100 + (t.1.observe() as i64) * 10 + (t.2.observe() as i64)
+}
+fn banks(b: Banks) -> i64 { three(b.0) * 1000 + three(b.1) }
+fn axes(a: Axes) -> i64 { two(a.0) * 100 + two(a.1) }
+fn layers(l: Layers) -> i64 { two(l.0) * 10000 + two(l.1.0) * 100 + two(l.1.1) }
+
+fn original_pages() -> i64 { banks(columns(advance(rows()))) }
+fn generated_pages() -> i64 { banks(advance_columns(columns(rows()))) }
+fn main() -> i64 { banks(through_call(columns(rows()))) }
+fn wrong_pages() -> i64 { banks(backwards_tags(columns(rows()))) }
+fn repeated() -> i64 { banks(through_call(columns(equal()))) }
+fn wrong_repeated() -> i64 { banks(backwards_tags(columns(equal()))) }
+fn original_velocity() -> i64 { axes(by_axis(collide_x(velocities()))) }
+fn generated_velocity() -> i64 { axes(collide_axes(by_axis(velocities()))) }
+fn wrong_velocity() -> i64 { axes(wrong_axis(by_axis(velocities()))) }
+fn original_panes() -> i64 { layers(by_kind(cross(stack()))) }
+fn generated_panes() -> i64 { layers(cross_layers(by_kind(stack()))) }
+fn wrong_panes() -> i64 { layers(stale_streams(by_kind(stack()))) }
+fn recursion() -> i64 { banks(again(columns(rows()))) }
+fn loan() -> i64 { banks(lent(columns(rows()))) }
+
+// A nontrivial call argument matters. Two backward tag rotations give one
+// forward rotation. The samples move only in the callee.
+#[check_moves(of = advance, via = columns)]
+fn composed(b: Banks) -> Banks {
+    let ((x, y, z), samples) = b;
+    backwards_tags(((z, x, y), samples))
+}
+
+fn composition() -> i64 { banks(composed(columns(rows()))) }
+
+// Reuse the exact wrapper on the other convention in the same unit.
+fn mirror_reference() -> i64 { banks(mirrored(advance(rows()))) }
+fn mirror_call() -> i64 { banks(through_call(mirrored(rows()))) }
