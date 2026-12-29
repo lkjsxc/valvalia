@@ -7,8 +7,8 @@ adjacent library. The comparison uses Python 3 and rustc.
 ```sh
 V="$VALVALIA_COMPILER"
 "$V" run examples/programs/starstack/main.vva --no-store --library-dir "${V%/*}/library" --engine native --grant input --grant out < examples/programs/starstack/fixtures/row.txt
-python3 -B examples/programs/starstack/check.py interpreter --through 6
-python3 -B examples/programs/starstack/check.py native --through 6
+python3 -B examples/programs/starstack/check.py interpreter --through 7
+python3 -B examples/programs/starstack/check.py native --through 7
 rustc --edition=2021 examples/programs/starstack/reference.rs -o target/star-reference
 target/star-reference < examples/programs/starstack/fixtures/row.txt
 ```
@@ -38,6 +38,15 @@ limits enabled.
 | 4 | Shifts and `source frame x y sensor_x sensor_y value` |
 | 5 | Shifts and `pixel frame x y mean present kept [rejected IDs]` by sorting |
 | 6 | Same table from histograms, with an internal comparison to sorting |
+| 7 | Rolling table with a detailed query after the requested pixel |
+
+Try [the drifting star](fixtures/star.txt) in place of the row fixture.
+For each arrival, `audit arrival frame sensor_x sensor_y raw dark signal decision`
+lists the frames from oldest to newest. The decision is `keep` or `reject`.
+Outside coverage the sensor fields through the decision become `- absent`.
+The owner reconstructs the middle rank, count, sum, mean and rejected list
+from these entries. At the center the third exposure contributes a speck
+of 180. The final lower middle is 35 with tolerance 5.
 
 A dash means missing. In a source row it replaces all three sensor fields.
 Zero is a valid reading. Each signal is raw minus the median of the three

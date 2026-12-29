@@ -23,7 +23,7 @@ fn parse(line: &[u8]) -> Result<Input, Problem> {
     };
     let mut h = [0; 13];
     for (i, (lo, mut hi)) in [
-        (1,6), (1,64), (1,64), (0,8), (1,64), (0,255), (1,64),
+        (1,7), (1,64), (1,64), (0,8), (1,64), (0,255), (1,64),
         (0,0), (0,0), (1,4), (0,1), (0,0), (0,0)
     ].into_iter().enumerate() {
         match i {
@@ -109,7 +109,7 @@ fn search(h: &[usize; 13], first: &[u8], next: &[u8]) -> Winner {
     *options.iter().min().unwrap()
 }
 
-fn stack(h: [usize; 13], _raw: &[Vec<u8>], _dark: &[u8], signal: &[Vec<u8>]) -> String {
+fn stack(h: [usize; 13], raw: &[Vec<u8>], dark: &[u8], signal: &[Vec<u8>]) -> String {
     let w = h[1];
     let mut history = Vec::new();
     let mut out = String::new();
@@ -139,8 +139,22 @@ fn stack(h: [usize; 13], _raw: &[Vec<u8>], _dark: &[u8], signal: &[Vec<u8>]) -> 
                 let mut values: Vec<_> = readings.iter().map(|r| r.1).collect();
                 values.sort();
                 write!(out, "pixel {n} {} {} ", k%w, k/w).unwrap();
+                let audit = |out: &mut String, ids: &[usize]| {
+                    if h[0] < 7 || k != h[8]*w+h[7] { return; }
+                    for i in start..=n {
+                        write!(out, "audit {n} {i} ").unwrap();
+                        if let Some((j,b)) = history[i][k] {
+                            let decision = if ids.contains(&i) { "reject" } else { "keep" };
+                            writeln!(out, "{} {} {} {} {b} {decision}",
+                                     j%w, j/w, raw[i][j], dark[j]).unwrap();
+                        } else {
+                            writeln!(out, "- absent").unwrap();
+                        }
+                    }
+                };
                 if values.is_empty() {
                     writeln!(out, "- 0 0 []").unwrap();
+                    audit(&mut out, &[]);
                     continue;
                 }
                 let mid = values[(values.len()-1)/2];
@@ -149,6 +163,7 @@ fn stack(h: [usize; 13], _raw: &[Vec<u8>], _dark: &[u8], signal: &[Vec<u8>]) -> 
                 let ids: Vec<_> = bad.iter().map(|r| r.0).collect();
                 let mean = kept.iter().map(|r| r.1).sum::<usize>() / kept.len();
                 writeln!(out, "{mean} {} {} {ids:?}", values.len(), kept.len()).unwrap();
+                audit(&mut out, &ids);
             }
             continue;
         }

@@ -94,6 +94,14 @@ def observe(s, mode, dark, signal):
                         readings[n] = (j, max(0, s.frames[n][j]-dark[j]))
                 result, rejected = combine(s, readings)
                 lines.append(f"pixel {i} {x} {y} {result} {rejected}")
+                if mode >= 7 and (x,y) == (s.x,s.y):
+                    for n in range(max(0, i-s.window+1), i+1):
+                        reason = "- absent"
+                        if n in readings:
+                            j,v = readings[n]
+                            decision = "reject" if n in rejected else "keep"
+                            reason = f"{j%s.w} {j//s.w} {s.frames[n][j]} {dark[j]} {v} {decision}"
+                        lines.append(f"audit {i} {n} {reason}")
             continue
         mapped = {(k%s.w-dx, k//s.w-dy): k for k in range(len(frame))}
         for y,x in product(range(s.h), range(s.w)):
@@ -161,6 +169,31 @@ def cases(through):
     if through >= 6:
         for sky in windows():
             yield sky.encode(6), oracle(sky, 6)
+
+    if through >= 7:
+        for sky in inspect_cases():
+            yield sky.encode(7), oracle(sky, 7)
+
+
+def drift():
+    # A strong anchor determines translation even on the speck frame.
+    base = [(k*7) % 12 for k in range(25)]
+    frames = []
+    for dx,dy,value in [(0,0,30), (1,0,30), (-1,1,180), (1,-1,35), (0,1,36)]:
+        grid = base.copy()
+        for x,y,v in [(1,1,210), (3,3,200), (2,2,value)]:
+            grid[(y+dy)*5+x+dx] += v
+        frames.append(grid)
+    return Sky(5,5,frames,[base]*3, radius=1, window=5, tolerance=5, x=2,y=2)
+
+
+def inspect_cases():
+    sky = drift()
+    yield sky
+    yield replace(sky, x=0, y=0, window=1)
+    yield replace(sky, x=1, y=1, window=2)
+    yield Sky(1,1,[[10],[10],[15],[16],[5],[4]], window=6, tolerance=5)
+    yield from list(borders())[-2:]
 
 
 def windows():

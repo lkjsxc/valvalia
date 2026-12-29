@@ -133,7 +133,11 @@ impl Band {
                 assert!(summary.mean() == check.mean());
             }
             let rejected = summary.rejected(&self.queue, i, p.tolerance);
-            summary.report(p, frame, self.start * p.width + i, &rejected, text);
+            let pixel = self.start * p.width + i;
+            summary.report(p, frame, pixel, &rejected, text);
+            if p.mode >= 7 && pixel == p.query {
+                crate::audit::inspect(p, self, frame, summary, &rejected, text);
+            }
         }
     }
 }

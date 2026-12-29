@@ -4,6 +4,7 @@ mod align;
 mod coverage;
 mod combine;
 mod rolling;
+mod audit;
 
 fn process(session: frames::Session, text: &mut String) {
     if session.plan.mode == 1 {
