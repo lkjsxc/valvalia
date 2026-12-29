@@ -126,3 +126,43 @@ def changes():
         want = "".join(f"reject {cause}\n" for cause in failures)
         yield (f"audit 10 {w} 2 forward\n@\nK\t$a\n@fr\nK\t$a\n.\n",
                want + f"accepted {2*w}\nreject replay\n")
+        if w == 2:
+            yield ("audit 0 2 2 reverse\n@\nK\t$a\n@fr\nK\t$b\n.\n",
+                   want + "accepted 1\nreject replay\n")
+
+
+def accounting(a, b, m, w, step, reverse):
+    import re
+    from collections import Counter
+    points = representatives(a, b, m)
+    trace = batches(a, b, m, w, step, reverse, early=True)
+    seen = {int(x) for x in re.findall(r" (\d+)=\d+[+-]", trace)}
+    exact = {int(n) for n in re.findall(r"\[=(\d+)\|", a+b) if int(n) <= m}
+    weights = Counter()
+    if m < 4096:
+        for n in range(m+1):
+            i = next(i for i, k in enumerate(points)
+                     if n == k or (n not in exact and k not in exact and n % 60 == k % 60))
+            weights[i] += 1
+    else:
+        for i, k in enumerate(points):
+            if k in exact:
+                weights[i] = 1
+            else:
+                weights[i] = len(range(k, m+1, 60)) - sum(x >= k and (x-k) % 60 == 0 for x in exact)
+    assert sum(weights.values()) == m+1
+    trace += f"classes {len(points)} exact {len(exact)} ordinary {len(points)-len(exact)}\n"
+    diff = todo = 0
+    for slot in range(w):
+        assigned = set(range(slot, len(points), w))
+        got = assigned & seen
+        covered = sum(weights[i] for i in got)
+        pending = sum(weights[i] for i in assigned - got)
+        exceptions = sum(points[i] in exact for i in got)
+        different = sum(weights[i] for i in got if evaluate(a, points[i])[2] != evaluate(b, points[i])[2])
+        trace += (f"slot {slot} tested {len(got)}/{len(assigned)} exact {exceptions} "
+                  f"covered {covered} different {different} pending {pending}\n")
+        diff += different
+        todo += pending
+    trace += f"range {m+1} equal {m+1-diff-todo} different {diff} pending {todo}\n"
+    return "fr K\n" + trace

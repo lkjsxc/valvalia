@@ -1,3 +1,4 @@
+mod scoped;
 // Rust witness. Each line is a command and two tab-separated templates.
 use std::fmt::Write;
 use std::io::{self, BufRead};
@@ -68,7 +69,16 @@ fn main() {
     for line in io::stdin().lock().lines() {
         let line = line.unwrap();
         let mut it = line.split('\t');
-        let got = answer(it.next().unwrap(), it.next().unwrap(), it.next().unwrap());
+        let cmd = it.next().unwrap();
+        let source = it.next().unwrap();
+        if cmd.starts_with("parallel ") || cmd.starts_with("revise ") {
+            print!(
+                "{}.\n",
+                scoped::answer(cmd, source, &it.collect::<Vec<_>>())
+            );
+            continue;
+        }
+        let got = answer(cmd, source, it.next().unwrap());
         print!("{}.\n", got.unwrap_or_else(|e| e));
     }
 }

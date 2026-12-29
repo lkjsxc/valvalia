@@ -98,9 +98,10 @@ def matrix(mode):
     assert len(pairs) == 1296
     keys = [f"K{chr(65+i//26)}{chr(65+i%26)}" for i in range(36)]
     body = "".join(f"{key}\t{text}\n" for key, text in zip(keys, templates))
+    values = {t: [evaluate(t, n)[2] for n in range(66)] for t in templates}
     expected = []
     for i, (a, b) in enumerate(pairs):
-        failures = [n for n in range(66) if evaluate(a, n)[2] != evaluate(b, n)[2]]
+        failures = [n for n in range(66) if values[a][n] != values[b][n]]
         witness = min(failures) if failures else "pass"
         expected.append(f"{keys[i//36]} {keys[i%36]} {witness}\n")
     yield f"{mode} 65\n@\n{body}@fr\n{body}.\n", "".join(expected)

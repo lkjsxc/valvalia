@@ -16,8 +16,13 @@ struct Trial {
 }
 
 impl Trial {
+    fn deliver(&self, state: &State, mut replies: Vec<Batch>) -> Result<State, Fault> {
+        if self.policy.reverse { replies.reverse(); }
+        commit(state, &replies, &self.counts, self.policy.limit)
+    }
+
     fn reject(&self, changed: &[Batch], expected: &str, out: &mut String) -> Result<(), Fault> {
-        let attempt = commit(&self.state, changed, &self.counts, self.policy.limit);
+        let attempt = self.deliver(&self.state, changed.to_vec());
         match attempt {
             Ok(_) => Err(command_error("accepted-corruption")),
             Err(e) => {
@@ -96,14 +101,14 @@ pub fn run(req: &Request, run: usize, out: &mut String) -> Result<(), Fault> {
     let counts = representatives(plan.a, plan.b, req.max);
     let state = begin(run, 1, 1, policy.width, counts.len());
     let jobs = state.assign(&counts, policy.limit);
-    let replies = dispatch(&plan, jobs);
+    let replies = dispatch(&plan, jobs, policy.parallel);
     let trial = Trial { state, counts, policy, replies };
     trial.test_ids(out)?;
     trial.test_coverage(out)?;
     // The untampered reply still commits against the original snapshot.
-    let next = commit(&trial.state, &trial.replies, &trial.counts, policy.limit)?;
+    let next = trial.deliver(&trial.state, trial.replies.clone())?;
     out.push_str(&format!("accepted {}\n", next.checked));
-    let replay = commit(&next, &trial.replies, &trial.counts, policy.limit);
+    let replay = trial.deliver(&next, trial.replies.clone());
     match replay {
         Err(e) if e.reason.as_str() == "round" => out.push_str("reject replay\n"),
         _ => return Err(command_error("replay")),

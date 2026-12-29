@@ -98,6 +98,7 @@ fn preview(plan: &Plan, entry: &Entry, policy: Policy, out: &mut String) -> Resu
         scratch = advance(plan, &entry.counts, &scratch, policy, &mut log)?;
         log.clear();
     }
+    crate::progress::justify(&scratch, &entry.counts, policy.limit)?;
     let points = representatives(plan.a, plan.b, entry.max);
     if points != entry.counts { return Err(command_error("stale-counts")); }
     let expected = scan(plan, &points);
@@ -131,10 +132,11 @@ fn apply(history: &mut History, req: &Request, source: &[Tree<String>], book: &B
         if !settled(&entry.state) {
             entry.state = advance(&plan, &entry.counts, &entry.state, policy, out)?;
         }
+        crate::progress::verify(&entry.state, policy.limit)?;
         preview(&plan, &entry, policy, out)?;
         if !settled(&entry.state) {
             let jobs = entry.state.assign(&entry.counts, policy.limit);
-            let replies = dispatch(&plan, jobs);
+            let replies = dispatch(&plan, jobs, policy.parallel);
             delayed.push(Retired { key: id, version: entry.state.version, replies });
         }
         if out.len() > 262144 { return Err(command_error("output")); }

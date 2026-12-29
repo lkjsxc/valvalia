@@ -1,14 +1,15 @@
 """Independent byte-for-byte checks. Run from the repository root."""
 import argparse
-from mutant import mutation
-from ownership import ownership
-from speed import profile
-from schedule import schedules, changes
-from oracle import ranges, representatives
 import os
 from pathlib import Path
 import subprocess
-from oracle import shared, evidence, matrix, report
+
+from mutant import mutation
+from oracle import shared, evidence, matrix, report, ranges, representatives
+from ownership import ownership
+from schedule import schedules, changes, accounting
+from speed import profile
+from threads import emit, threads
 
 HERE = Path(__file__).resolve().parent
 WORK = Path("target/pluralcheck")
@@ -43,7 +44,6 @@ def cases(stage):
     ]:
         yield f"keys 0\n@\n{rows}\n.\n", f"error {error}\n"
 
-
     if stage >= 3:
         yield frame("tree 0", "[=0||]", "[%6=5|[=1|$a|x]|$$]"), (
             "source K nodes 1\nchoice 0..6 0 0\nfr K nodes 5\nchoice 0..19 6 5\nchoice 6..15 0 1\n")
@@ -60,7 +60,6 @@ def cases(stage):
         ]:
             yield frame("tree 0", "", template), f"error fr 1 {at+3} {cause}\n"
 
-
     if stage >= 4:
         for a, b, n in [
             ("$file then $n$file", "$n $file $file", 0),
@@ -76,7 +75,6 @@ def cases(stage):
         yield ("at 1 0 fr B\n@\nA\t$x\nB\t$b\n@fr\nB\t$b\n.\n",
                "fr B " + evidence("$b", "$b", 0))
 
-
     if stage >= 5:
         yield from matrix("grid")
         for a, b in [
@@ -90,14 +88,12 @@ def cases(stage):
                "de A missing\nde B " + evidence("$x", "", 0) +
                "de C extra\nz A pass\nz B missing\n")
 
-
     if stage >= 6:
         yield from matrix("regrid")
         for a, b, m in ranges():
             yield frame(f"points {m}", a, b), f"fr K {representatives(a, b, m)}\n"
             if m <= 4095:
                 yield frame(f"scan {m}", a, b), "fr K " + report(a, b, range(m+1))
-
 
     if stage >= 7:
         old, new = "[=2|$item|$file]", "[=61|$late|$file]"
@@ -108,6 +104,23 @@ def cases(stage):
                "before a a pass\nafter a a pass\n")
         yield (frame("keep 1", "$a", "$a")[:-2] + "+it\nK\t$a\n.\n",
                "error request 6 2 revision\n")
+
+    if stage >= 13:
+        for mode in ("grid", "regrid"):
+            yield (f"{mode} 65\n@\nA\t$x\nB\t$x\n@fr\nC\t[=61|$x$x|$x]\nD\t$x\nE\t$y\n.\n",
+                   "A C 61\nA D pass\nA E 0\nB C 61\nB D pass\nB E 0\n")
+        release = (HERE / "fixtures/release.txt").read_text()
+        want = accounting("Keep $file in $folder and name $file twice",
+                          "[=61|$folder $file|$file $file $folder]", 10**9, 2, 16, True)
+        yield release, want.replace("fr K\n", "fr Archive\n")
+        almost = "[=1|" * 16 + "$a" + "|]" * 16
+        yield frame("check 1", almost, ""), "fr K " + report(almost, "", range(2))
+        yield frame("check 1", "$a", "$a" * 256), "fr K " + evidence("$a", "$a" * 256, 0)
+        yield frame("scan 4095", "$a" * 256, "$a" * 256), "error request 1 1 work\n"
+        yield frame("keys 0", "", "é"), "error fr 1 3 printable\n"
+        many = "".join(f"K{chr(65+n//26)}{chr(65+n%26)}\ttext\n" for n in range(65))
+        yield f"keys 1\n@\n{many}@fr\n.\n", "error source 65 1 keys\n"
+
 
 
 def run(cmd, data=b"", timeout=600):
@@ -137,7 +150,8 @@ def check(engine, stage):
     expected = "".join(s + ".\n" for s in outputs).encode()
     (WORK / "input").write_bytes(data)
     (WORK / "expected").write_bytes(expected)
-    cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine,
+    source = emit(V, FLAGS, HERE, WORK, run) if stage >= 13 else HERE / "main.vva"
+    cmd = [V, "run", source, *FLAGS, "--engine", engine,
            "--grant", "input", "--grant", "out"]
     if twins:
         model = WORK / "model"
@@ -158,12 +172,14 @@ def check(engine, stage):
         profile(engine, HERE, WORK, cmd, model, run, frame)
     if stage >= 12:
         ownership(engine, HERE, WORK, V, FLAGS, run)
+    if stage >= 13:
+        threads(engine, V, FLAGS, WORK, source, model, run, frame, compare)
     print(f"PASS {engine} through {stage}, complete {len(outputs)}/{len(requests)} replies")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 13))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 14))
     args = parser.parse_args()
     check(args.engine, args.through)

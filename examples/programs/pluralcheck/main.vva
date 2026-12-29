@@ -1,3 +1,6 @@
+mod progress;
+mod coverage;
+mod parallel;
 mod balance;
 mod revision;
 mod audit;
@@ -16,28 +19,34 @@ mod catalog;
 
 use catalog::{Fault, Request, command_error};
 
-fn execute(req: &Request, out: &mut String) -> Result<(), Fault> {
-    if req.mode.as_str() == "tokens" && req.args.is_empty() {
-        lex::list(&req.source, out)?;
-        for book in &req.locales { lex::list(book, out)?; }
-        return Ok(());
-    }
-    if req.mode.as_str() == "tree" && req.args.is_empty() {
-        tree::inspect(&req.source, out)?;
-        for book in &req.locales { tree::inspect(book, out)?; }
-        return Ok(());
-    }
-    if req.mode.as_str() == "batch" || req.mode.as_str() == "first" { return schedule::run(req, out); }
-    if req.mode.as_str() == "at" { return eval::at(req, out); }
-    if req.mode.as_str() == "grid" || req.mode.as_str() == "regrid" { return grid::compare(req, out); }
-    if req.mode.as_str() == "scan" || req.mode.as_str() == "check" || req.mode.as_str() == "points" { return search::check(req, out); }
-    if req.mode.as_str() != "keys" || !req.args.is_empty() {
-        return Err(command_error("arguments"));
-    }
+fn inventory(req: &Request, out: &mut String) {
     for book in &req.locales {
         for pair in catalog::align(&req.source, book) {
             catalog::absent(&req.source, book, &pair, out);
         }
+    }
+}
+
+fn execute(req: &Request, run: usize, out: &mut String) -> Result<(), Fault> {
+    match req.mode.as_str() {
+        "keys" if req.args.is_empty() => inventory(req, out),
+        "tokens" if req.args.is_empty() => {
+            lex::list(&req.source, out)?;
+            for book in &req.locales { lex::list(book, out)?; }
+        }
+        "tree" if req.args.is_empty() => {
+            tree::inspect(&req.source, out)?;
+            for book in &req.locales { tree::inspect(book, out)?; }
+        }
+        "at" => eval::at(req, out)?,
+        "grid" | "regrid" => grid::compare(req, out)?,
+        "scan" | "check" | "points" => search::check(req, out)?,
+        "edit" | "revise" => revision::run(req, run, out)?,
+        "audit" | "validate" => audit::run(req, run, out)?,
+        "batch" | "first" | "parallel" | "summary" | "explain" => {
+            schedule::run(req, run, out)?;
+        }
+        _ => return Err(command_error("arguments")),
     }
     Ok(())
 }
@@ -45,14 +54,10 @@ fn execute(req: &Request, out: &mut String) -> Result<(), Fault> {
 fn reply(data: &[u8], run: usize) -> Result<String, Fault> {
     let req = catalog::read(data)?;
     let mut text = String::new();
-    if req.mode.as_str() == "edit" {
-        revision::run(&req, run, &mut text)?;
-    } else if req.mode.as_str() == "audit" {
-        audit::run(&req, run, &mut text)?;
-    } else if req.mode.as_str() == "keep" {
+    if req.mode.as_str() == "keep" {
         retain::replace(req, &mut text)?;
     } else {
-        execute(&req, &mut text)?;
+        execute(&req, run, &mut text)?;
     }
     if text.len() > 262144 { return Err(command_error("output")); }
     Ok(text)
@@ -90,7 +95,7 @@ fn batch(data: &[u8], out: &mut Stdout) {
     if start != data.len() { out.write(b"error batch 1 1 terminator\n"); }
 }
 
-pub fn main(mut input: Stdin, mut out: Stdout) {
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
     let mut data = Vec::new();
     let mut chunk = [0u8; 4096];
     loop {

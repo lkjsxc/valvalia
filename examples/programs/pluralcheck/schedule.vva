@@ -12,6 +12,7 @@ pub struct Policy {
     pub limit: usize,
     pub reverse: bool,
     pub early: bool,
+    pub parallel: bool,
 }
 
 pub fn options(req: &Request) -> Result<Policy, Fault> {
@@ -24,7 +25,9 @@ pub fn options(req: &Request) -> Result<Policy, Fault> {
     if order != "forward" && order != "reverse" {
         return Err(command_error("order"));
     }
-    Ok(Policy { width, limit, reverse: order == "reverse", early: req.mode.as_str() != "batch" })
+    let mode = req.mode.as_str();
+    let parallel = mode == "parallel" || mode == "revise" || mode == "validate" || mode == "explain";
+    Ok(Policy { width, limit, reverse: order == "reverse", early: mode != "batch", parallel })
 }
 
 fn record(batch: &Batch, out: &mut String) {
@@ -44,7 +47,7 @@ fn record(batch: &Batch, out: &mut String) {
 pub fn advance(plan: &Plan, points: &[usize], old: &State, policy: Policy,
                out: &mut String) -> Result<State, Fault> {
     let jobs = old.assign(points, policy.limit);
-    let mut replies = dispatch(plan, jobs);
+    let mut replies = dispatch(plan, jobs, policy.parallel);
     if policy.reverse { replies.reverse(); }
     let next = commit(old, &replies, points, policy.limit)?;
     let mut inspection = crate::prefix::start(old);
@@ -62,12 +65,13 @@ pub fn finish(plan: &Plan, points: &[usize], mut state: State, policy: Policy,
         state = advance(plan, points, &state, policy, out)?;
         if out.len() > 262144 { return Err(command_error("output")); }
     }
+    crate::progress::justify(&state, points, policy.limit)?;
     out.push_str(&format!("checked {}/{} ", state.checked, points.len()));
     answer(plan, state.witness(points), out);
     Ok(state)
 }
 
-pub fn run(req: &Request, out: &mut String) -> Result<(), Fault> {
+pub fn run(req: &Request, run: usize, out: &mut String) -> Result<(), Fault> {
     let policy = options(req)?;
     let source = compile(&req.source)?;
     let mut work = 2000000usize;
@@ -80,9 +84,12 @@ pub fn run(req: &Request, out: &mut String) -> Result<(), Fault> {
             let plan = prepare(&source[pair.left], &translated[pair.right]);
             let counts = representatives(plan.a, plan.b, req.max);
             reserve(&mut work, &plan, counts.len())?;
-            let state = begin(1, key_id, 1, policy.width, counts.len());
+            let state = begin(run, key_id, 1, policy.width, counts.len());
             out.push_str(&format!("{} {}\n", book.id, req.source.rows[pair.left].key));
-            finish(&plan, &counts, state, policy, out)?;
+            let done = finish(&plan, &counts, state, policy, out)?;
+            if req.mode.as_str() == "summary" || req.mode.as_str() == "explain" {
+                crate::coverage::explain(&plan, &counts, &done, req.max, out)?;
+            }
         }
     }
     Ok(())

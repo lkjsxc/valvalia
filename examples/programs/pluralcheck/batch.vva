@@ -71,7 +71,8 @@ pub fn worker(plan: &Plan, job: Job) -> Batch {
     }
 }
 
-pub fn dispatch(plan: &Plan, jobs: Vec<Job>) -> Vec<Batch> {
+pub fn dispatch(plan: &Plan, jobs: Vec<Job>, parallel: bool) -> Vec<Batch> {
+    if parallel { return crate::parallel::run(plan, jobs); }
     let mut replies = Vec::with_capacity(jobs.len());
     for job in jobs { replies.push(worker(plan, job)); }
     replies

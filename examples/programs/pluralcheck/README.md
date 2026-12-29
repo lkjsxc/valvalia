@@ -1,19 +1,28 @@
 # Plural Check
 
-Run from the repository root with `VALVALIA_COMPILER` set to the compiler beside its library.
+Use `check M` to find the first count where a translation loses or adds a
+placeholder. In `fixtures/release.txt`, French key `Archive` omits the second
+`$file` only at 61. The `explain` command there also reports the work behind
+that answer. The first arm of the choice at bytes 0..39 uses `file` once.
+The source uses it twice. Both sides use `folder` once.
+
+Run from the repository root with `VALVALIA_COMPILER` set to the compiler
+beside its library. The checks require Python 3, rustc and Linux procfs for
+the native thread sample. They write scratch data under `target/pluralcheck`.
 
 ```sh
 p=examples/programs/pluralcheck
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$p/fixtures/keys.txt"
-python3 -B "$p/check.py" interpreter --through 12
-python3 -B "$p/check.py" native --through 12
+python3 -B "$p/check.py" interpreter --through 13
+python3 -B "$p/check.py" native --through 13
 ```
 
-Send LF lines. A request starts with `keys M`, where M is the inclusive maximum count
-(0 to 1000000000). A lone `@` starts the source catalog. Each `@ID` starts a
+Send LF lines. The header gives the command, inclusive maximum count M
+(0 to 1000000000) and any command arguments separated by single spaces.
+A lone `@` starts the source catalog. Each `@ID` starts a
 translation. Each message is a key, one tab and printable ASCII text.
 End each request and reply with a dot alone on a line. Keys and locale IDs are
-case-sensitive ASCII letters, 1 to 32 bytes. The output lists missing and extra
+case-sensitive ASCII letters, 1 to 32 bytes. `keys M` lists missing and extra
 keys by locale then key in byte order. Error lines name the catalog, one-based
 message line and byte, and cause. Request lines count from the header.
 
@@ -27,6 +36,7 @@ A name starts with a dollar and takes all following ASCII letters. Two dollars
 encode one literal dollar. A single dollar elsewhere is an error. Brackets and
 vertical bars are structural tokens. The harness also compiles `model.rs` with
 Rust 2021. Its input lines contain a command and two templates separated by tabs.
+For `revise`, append each replacement as another tab-separated template.
 
 `tree M` checks the grammar and lists node counts and whole-choice spans
 with divisor (zero means exact) and value. Write `[=61|yes|no]` or
@@ -48,7 +58,8 @@ one plus the number of nodes on both sides, including unselected arms.
 
 For a possible key rename, `grid M` compares all source keys with all keys in
 one translation. It prints both keys and the least mismatch or `pass` for each
-pair. It tabulates each template once per count. The 2000000 budget covers
+pair. It tabulates each distinct template text once per count across the two
+catalogs. Different keys can share the same text. The 2000000 budget covers
 all nodes plus (keys + pairs) times (distinct names + 1) per count.
 
 Use `check M` for the full range. `points M` shows the tested counts and
@@ -114,9 +125,54 @@ Python. These are individual samples on a shared host.
 
 ## Ownership controls
 
-The harness runs the twelve files in `ownership/` under `valvalia test` on
-the selected engine with one job. Each refused mistake has a working twin.
+The harness groups the twelve files in `ownership/` into two compilations.
+It requires the error code at the expected line and byte of each mistake
+and checks all six working twins against their expected values. The cases
+also run individually under `valvalia test` with the same compiler flags.
 Rust reads the same cases with a unit entry and an adapter using scoped
 threads for the two task cases. It checks the expected error class and
 executes every good twin. The adapter consumes its answer once, without
 modeling valvalia's obligation to retrieve every answer.
+
+## Scoped workers
+
+`parallel`, `revise`, `validate` and `explain` take the arguments of
+`first`, `edit`, `audit` and `summary` respectively. `summary` adds per-slot
+coverage to `first`. It counts ordinary residue classes after subtracting
+exact exceptions, checks that their populations sum to M+1, and distinguishes
+covered counts, known differences and counts still pending at an early stop.
+For example, the following job checks two lists against the same trees.
+
+```sh
+p=examples/programs/pluralcheck
+"$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter --grant input --grant out --grant threads=2 < "$p/fixtures/release.txt"
+mkdir -p target
+rustc --edition=2021 -O "$p/model.rs" -o target/plural-model
+printf 'parallel 120 2 4 reverse\t$file\t[=61|$item|$file]\n' | target/plural-model
+```
+
+The optional threads grant controls concurrency. The program cannot read it.
+At two slots the owner calls `std::task::spawn` with two owned assignments.
+Both closures finish before it returns. The owner joins the worker once,
+then optionally reverses the replies. Other widths use
+`std::slice::par_for_each` over private exchange records. A slot is a
+position with progress that persists across calls, even if another thread
+runs it. Neither worker has I/O authority. The ordinary serial path runs
+the same assignments without parallel calls.
+
+The harness emits fresh IR, checks both paired call sites, compares complete
+serial and worker replies under grants 1, 2 and 4, and samples Linux tasks
+(including the owner) while rerunning 48 copies of the workload natively.
+Sampling spans thread starts and exits. A logical slot count is independent
+of both a grant and a task-directory sample. Rust uses scoped threads and
+owned tree nodes on the same positive cases.
+
+A phase could gather each producer's position records in send order, grouped
+by slot. A pool could retain each slot's next position and first bad index.
+An old reply's rejection would not undo pool writes, so progress should
+remain provisional until validation. The owner must still check key version,
+assigned positions, counts and coverage even with pool identity and version.
+Such a pool would need one shutdown. In a stream, returning None would
+retire a producer for that stream, so an idle round needs an explicit empty
+batch if later work is possible. The tested library provides scoped tasks.
+These phase, pool and stream comparisons are design observations.
