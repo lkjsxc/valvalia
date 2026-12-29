@@ -4,6 +4,7 @@ mod parse;
 mod dump;
 mod policy;
 mod fade;
+mod history;
 mod playback;
 mod output;
 

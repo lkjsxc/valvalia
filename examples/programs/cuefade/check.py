@@ -49,6 +49,15 @@ def cases(stage):
         for log in ("go 0 A\ngo 3 B", "go 0 A 0\ngo 1 B 6", "go 0 A 1000000", "go 4 A 4"):
             yield template + log, expected(template + log)
 
+    if stage >= 4:
+        source, answer = fixture("interrupt")
+        if expected(source) != answer:
+            raise ValueError("interruption fixture disagrees with exact segments")
+        yield source, answer
+        for log in ("go 0 A 0\ngo 0 B 2", "go 0 A\ngo 1 B 3\ngo 2 A 1", "go 2 A\ngo 2 B"):
+            source = "play 1 4\ntrack key 3\ncue key A 1 100\ncue key B 1 0\n" + log
+            yield source, expected(source)
+
 
 def run(cmd, data=b""):
     return subprocess.run(cmd, input=data, check=True, stdout=subprocess.PIPE,
@@ -78,7 +87,7 @@ def check(engine, stage, pairs):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=("interpreter", "native"))
-    p.add_argument("--through", type=int, required=True, choices=range(1, 4))
+    p.add_argument("--through", type=int, required=True, choices=range(1, 5))
     args = p.parse_args()
     tests = list(cases(args.through))
     try:

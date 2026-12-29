@@ -1,4 +1,5 @@
 use crate::fade::{still, Fade};
+use crate::history::{Names, remember};
 use crate::model::{Action, Event, Show};
 
 #[derive(Clone, Copy)]
@@ -13,22 +14,30 @@ pub fn idle() -> Claim {
     Claim { active: false, cue: 0, level: 0, fade: still(0) }
 }
 
-pub struct Board {
+pub struct Board<'a> {
+    pub names: Vec<Names<'a>>,
     pub claims: Vec<Claim>,
     pub cursor: usize,
 }
 
-pub fn start(show: &Show) -> Board {
+pub fn start<'a>(show: &Show<'a>) -> Board<'a> {
     let size = show.tracks.len() * show.channels;
-    Board { claims: vec![idle(); size], cursor: 0 }
+    let mut names = Vec::new();
+    for _ in 0..size { names.push(Names { first: "", last: "" }); }
+    Board { claims: vec![idle(); size], names, cursor: 0 }
 }
 
-fn apply(board: &mut Board, show: &Show, event: Event) {
+fn apply<'a>(board: &mut Board<'a>, show: &Show<'a>, event: Event) {
     match event.action {
         Action::Go(id, duration) => {
             let cue = &show.cues[id];
             for entry in &cue.targets {
                 let i = cue.track * show.channels + entry.channel;
+                // This is the playback's evaluated value, including earlier
+                // commands at this tick. Another track can mask it completely.
+                let mut slot = cue.name;
+                let names = remember(board.names[i], &mut slot);
+                board.names[i] = names;
                 let start = board.claims[i].level;
                 let fade = Fade { start, target: entry.level, since: event.tick, duration };
                 let level = fade.level(event.tick);
@@ -38,7 +47,7 @@ fn apply(board: &mut Board, show: &Show, event: Event) {
     }
 }
 
-pub fn step(board: &mut Board, show: &Show, tick: usize) {
+pub fn step<'a>(board: &mut Board<'a>, show: &Show<'a>, tick: usize) {
     for claim in &mut board.claims {
         if claim.active {
             claim.level = claim.fade.level(tick);

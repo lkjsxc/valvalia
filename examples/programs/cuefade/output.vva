@@ -14,7 +14,7 @@ pub fn frame(board: &Board, show: &Show, tick: usize, out: &mut String) {
         if best.active {
             let cue = &show.cues[best.cue];
             track = show.tracks[cue.track].name;
-            name = cue.name;
+            name = board.names[cue.track * show.channels + ch].last;
         }
         out.push_str(&format!("F {} {} {} {} {} {} - 0\n",
             tick, ch + 1, best.level, best.level, track, name));

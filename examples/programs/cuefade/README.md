@@ -1,0 +1,52 @@
+# Cue Fade
+
+Check a rehearsal on paper. Every level comes from the input. The program reads
+stdin and writes text to stdout. It has no way to contact a lighting desk.
+
+Run from the repository root with the valvalia executable next to its library.
+
+```sh
+export VALVALIA_COMPILER="$PWD/target/valvalia"
+D=examples/programs/cuefade
+"$VALVALIA_COMPILER" run "$D/main.vva" --no-store \
+  --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native \
+  --grant input --grant out < "$D/fixtures/interrupt.txt"
+```
+
+The [interruption](fixtures/interrupt.txt) rises towards 100 for four ticks.
+At tick 2 the second go starts from 50 and heads for zero in two ticks.
+The [levels](fixtures/interrupt.out) are 0, 25, 50, 25 and 0.
+
+## Sheet and log
+
+One header, one or more tracks in priority order, one or more cues, then
+commands ordered by tick. Separate fields with ASCII whitespace and records
+with newlines. Numbers are unsigned decimal. Names are case sensitive and
+contain 1–16 ASCII letters, digits or underscores. Cue names are unique
+across all tracks. Track names have their own namespace.
+
+```text
+decode|play CHANNELS LAST
+track NAME DEFAULT
+cue TRACK NAME CHANNEL LEVEL [CHANNEL LEVEL ...]
+go TICK CUE [DURATION]
+```
+
+Track defaults are tick counts, `snap` for zero or `length` for the length
+of the track name. Channels start at 1. A cue may address each channel once.
+An omitted duration uses its track default. The first go on a channel starts
+from zero. A zero duration takes effect at once. Each tick evaluates existing
+fades, runs commands in file order and samples once. With elapsed time k
+clamped to duration d > 0, level is floor(((d−k) × start + k × target) / d).
+The start of a replacement is the track's current integer level. Unlisted
+channels keep advancing.
+
+`decode` normalizes the decoded log and makes defaults explicit. `play` gives
+one frame record per tick and channel. Errors give one-based line, field and
+reason. A batch separates shows with `%` and strips surrounding whitespace
+from each. A dot line terminates each answer.
+
+A batch allows 256 shows, 262144 UTF-8 bytes and 8388608 bytes of replies.
+A batch error has location 0 0 and ends processing. Each show allows 1–16
+channels, last tick 0–4095 inclusive, at most 8192 tick/channel pairs,
+8 tracks, 128 cues, 512 events, levels 0–255 and durations 0–1000000.
