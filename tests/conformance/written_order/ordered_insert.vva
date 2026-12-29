@@ -1,0 +1,27 @@
+// expect: value 127
+// witness: {}
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet};
+// Insertion finds the place of a key by `cmp`, as lookup does, not by `<`.
+#[derive(PartialEq, Eq, PartialOrd, Clone, Copy)]
+struct Level(u32);
+impl Ord for Level { fn cmp(&self, other: &Self) -> Ordering { other.0.cmp(&self.0) } }
+pub fn probe() -> u64 {
+    let mut bits = 0u64;
+    let mut map: BTreeMap<Level, u32> = BTreeMap::new();
+    for key in [1u32, 2, 3] { map.insert(Level(key), key * 10); }
+    if map.keys().map(|key| key.0).collect::<Vec<u32>>() == vec![3, 2, 1] { bits += 1; }
+    if map.get(&Level(1)) == Some(&10) && map.contains_key(&Level(3)) { bits += 2; }
+    if map.insert(Level(1), 11) == Some(10) && map.len() == 3 { bits += 4; }
+    *map.entry(Level(4)).or_insert(0) += 1;
+    *map.entry(Level(4)).or_insert(0) += 1;
+    if map.len() == 4 && map.remove(&Level(4)) == Some(2) { bits += 8; }
+    // A collected map is in the same order that a later insertion reads.
+    let mut built: BTreeMap<Level, u32> = [1u32, 2, 3, 4, 5].iter().map(|key| (Level(*key), *key)).collect();
+    if built.insert(Level(1), 9) == Some(1) && built.len() == 5 { bits += 16; }
+    if built.range(..Level(3)).map(|(key, _)| key.0).collect::<Vec<u32>>() == vec![5, 4] { bits += 32; }
+    let mut set: BTreeSet<Level> = BTreeSet::new();
+    for key in [1u32, 2, 3, 1, 2] { set.insert(Level(key)); }
+    if set.len() == 3 && set.remove(&Level(1)) && set.first().unwrap().0 == 3 { bits += 64; }
+    bits
+}
