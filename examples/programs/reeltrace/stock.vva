@@ -1,0 +1,106 @@
+//! Slots are never reused. A consumed roll keeps its place and name.
+use crate::run::{Run, cut};
+use crate::manifest::Sheet;
+
+#[derive(Clone)]
+pub struct Bin {
+    pub name: usize,
+    pub length: usize,
+    pub runs: Vec<Run>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Master {
+    pub name: usize,
+    pub length: usize,
+}
+
+#[derive(Clone)]
+pub struct Inventory {
+    pub bins: Vec<Bin>,
+    pub masters: Vec<Master>,
+    pub count: usize,
+}
+
+impl Inventory {
+    pub fn empty() -> Self {
+        Self { bins: Vec::new(), masters: Vec::new(), count: 0 }
+    }
+
+    pub fn master(&self, name: usize) -> Result<Master, &'static str> {
+        for m in &self.masters {
+            if m.name == name { return Ok(*m); }
+        }
+        Err("unknown")
+    }
+
+    fn fresh(&self, name: usize) -> Result<(), &'static str> {
+        for bin in &self.bins {
+            if bin.name == name { return Err("used"); }
+        }
+        Ok(())
+    }
+
+    pub fn live(&self, name: usize) -> Result<usize, &'static str> {
+        for i in 0..self.bins.len() {
+            let bin = &self.bins[i];
+            if bin.name == name {
+                if bin.runs.is_empty() { return Err("consumed"); }
+                return Ok(i);
+            }
+        }
+        Err("unknown")
+    }
+
+    fn add(&mut self, name: usize, length: usize, runs: Vec<Run>) {
+        self.count += runs.len();
+        self.bins.push(Bin { name, length, runs });
+    }
+
+    fn take(&mut self, slot: usize) -> Vec<Run> {
+        let removed = std::mem::take(&mut self.bins[slot].runs);
+        self.count -= removed.len();
+        removed
+    }
+
+    pub fn create(&mut self, name: usize, length: usize) -> Result<(), &'static str> {
+        if length == 0 { return Err("length"); }
+        self.fresh(name)?;
+        if self.count == 128 { return Err("runs"); }
+        self.masters.push(Master { name, length });
+        self.add(name, length, vec![Run::whole(name, length)]);
+        Ok(())
+    }
+
+    pub fn split(&mut self, name: usize, at: usize, a: usize, b: usize)
+        -> Result<(), &'static str> {
+        let slot = self.live(name)?;
+        let length = self.bins[slot].length;
+        if at == 0 || at >= length { return Err("range"); }
+        self.fresh(a)?;
+        self.fresh(b)?;
+        if a == b { return Err("used"); }
+        // A cut exactly on a seam consumes no extra run.
+        if self.count == 128 {
+            let mut offset = 0usize;
+            for r in &self.bins[slot].runs {
+                if offset < at && at < offset + r.length() { return Err("runs"); }
+                offset += r.length();
+            }
+        }
+        let (left, right) = cut(self.take(slot), at);
+        self.add(a, at, left);
+        self.add(b, length - at, right);
+        Ok(())
+    }
+
+    pub fn ends(&self, sheet: &Sheet, name: usize) -> Result<String, &'static str> {
+        let slot = self.live(name)?;
+        let bin = &self.bins[slot];
+        let first = &bin.runs[0];
+        let last = &bin.runs[bin.runs.len() - 1];
+        Ok(format!("ends {} {} {} {} {}", bin.length,
+            sheet.name(first.master), first.source(0),
+            sheet.name(last.master), last.source(last.length() - 1)))
+    }
+}

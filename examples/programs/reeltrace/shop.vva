@@ -1,41 +1,37 @@
 use crate::manifest::{Sheet, number};
-
-pub struct Master {
-    pub name: usize,
-    pub length: usize,
-}
+use crate::stock::Inventory;
 
 pub struct Shop {
-    masters: Vec<Master>,
+    stock: Inventory,
     revision: usize,
 }
 
+fn change(stock: &mut Inventory, sheet: &Sheet, row: &[&str], line: usize)
+    -> Result<(), &'static str> {
+    if row[0] == "new" && row.len() == 3 {
+        return stock.create(sheet.id(row[1])?, number(row[2])?);
+    }
+    if row[0] == "cut" && row.len() == 5 {
+        return stock.split(sheet.id(row[1])?, number(row[2])?,
+            sheet.id(row[3])?, sheet.id(row[4])?);
+    }
+    Err("syntax")
+}
+
 impl Shop {
-    pub fn new() -> Self { Self { masters: Vec::new(), revision: 0 } }
+    pub fn new() -> Self { Self { stock: Inventory::empty(), revision: 0 } }
 
     pub fn execute(&mut self, sheet: &Sheet, row: &[&str], line: usize)
         -> Result<String, &'static str> {
-        if row[0] == "new" && row.len() == 3 {
-            let name = sheet.id(row[1])?;
-            let length = number(row[2])?;
-            if length == 0 { return Err("length"); }
-            for m in &self.masters {
-                if m.name == name { return Err("used"); }
-            }
-            if self.masters.len() == 128 { return Err("runs"); }
-            self.masters.push(Master { name, length });
-            self.revision += 1;
-            return Ok(format!("ok {}", self.revision));
-        }
         if row[0] == "?master" && row.len() == 2 {
-            let id = sheet.id(row[1])?;
-            for m in &self.masters {
-                if m.name == id {
-                    return Ok(format!("master {} {}", sheet.name(id), m.length));
-                }
-            }
-            return Err("unknown");
+            let m = self.stock.master(sheet.id(row[1])?)?;
+            return Ok(format!("master {} {}", sheet.name(m.name), m.length));
         }
-        Err("syntax")
+        if row[0] == "?ends" && row.len() == 2 {
+            return self.stock.ends(sheet, sheet.id(row[1])?);
+        }
+        change(&mut self.stock, sheet, row, line)?;
+        self.revision += 1;
+        Ok(format!("ok {}", self.revision))
     }
 }

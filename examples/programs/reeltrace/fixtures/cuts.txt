@@ -1,0 +1,17 @@
+new A 8
+cut A 0 U V
+cut A 8 U V
+cut A 3 U U
+cut A 3 A V
+cut A 3 L R
+?ends L
+?ends R
+?ends A
+cut A 3 X Y
+cut R 4 M Z
+?ends M
+?ends Z
+new A 7
+cut K 1 H G
+?master A
+.

@@ -15,22 +15,81 @@ fn name(s: &str) -> Result<&str, &'static str> {
     Ok(s)
 }
 
+#[derive(Clone)]
+struct Edge {
+    parent: String,
+    start: usize,
+    size: usize,
+    reversed: bool,
+}
+
+#[derive(Clone)]
+struct Reel {
+    size: usize,
+    live: bool,
+    parts: Vec<Edge>,
+}
+
 #[derive(Default)]
 struct Shop {
     masters: BTreeMap<String, usize>,
+    rolls: BTreeMap<String, Reel>,
+    count: usize,
     revision: usize,
 }
 
 impl Shop {
+    fn live(&self, key: &str) -> Result<usize, &'static str> {
+        let reel = self.rolls.get(key).ok_or("unknown")?;
+        if !reel.live { return Err("consumed"); }
+        Ok(reel.size)
+    }
+
+    fn origin<'a>(&'a self, mut key: &'a str, mut pos: usize) -> (&'a str, usize) {
+        loop {
+            let reel = &self.rolls[key];
+            if reel.parts.is_empty() { return (key, pos); }
+            for edge in &reel.parts {
+                if pos < edge.size {
+                    pos = edge.start + if edge.reversed { edge.size - 1 - pos } else { pos };
+                    key = &edge.parent;
+                    break;
+                }
+                pos -= edge.size;
+            }
+        }
+    }
+
     fn execute(&mut self, row: &[&str], _line: usize) -> Reply {
         match row {
             ["new", key, n] => {
                 let key = name(key)?;
                 let length = number(n)?;
                 if length == 0 { return Err("length"); }
-                if self.masters.contains_key(key) { return Err("used"); }
-                if self.masters.len() == 128 { return Err("runs"); }
+                if self.rolls.contains_key(key) { return Err("used"); }
+                if self.count == 128 { return Err("runs"); }
                 self.masters.insert(key.to_owned(), length);
+                self.rolls.insert(key.to_owned(), Reel { size: length, live: true, parts: vec![] });
+                self.count += 1;
+            }
+            ["cut", old, n, left, right] => {
+                let (old, at, left, right) = (name(old)?, number(n)?, name(left)?, name(right)?);
+                let length = self.live(old)?;
+                if at == 0 || at >= length { return Err("range"); }
+                if left == right || self.rolls.contains_key(left) || self.rolls.contains_key(right) { return Err("used"); }
+                if self.count == 128 { return Err("runs"); }
+                self.rolls.get_mut(old).unwrap().live = false;
+                for (key, start, size) in [(left, 0, at), (right, at, length-at)] {
+                    let edge = Edge { parent: old.to_owned(), start, size, reversed: false };
+                    self.rolls.insert(key.to_owned(), Reel { size, live: true, parts: vec![edge] });
+                }
+                self.count += 1;
+            }
+            ["?ends", key] => {
+                let length = self.live(name(key)?)?;
+                let (a, x) = self.origin(key, 0);
+                let (b, y) = self.origin(key, length-1);
+                return Ok(format!("ends {length} {a} {x} {b} {y}"));
             }
             ["?master", key] => {
                 let n = self.masters.get(name(key)?).ok_or("unknown")?;

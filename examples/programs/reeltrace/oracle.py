@@ -19,7 +19,15 @@ def number(s):
 class Shop:
     def __init__(self):
         self.masters = {}
+        self.rolls = {}
+        self.used = set()
+        self.count = 0
         self.revision = 0
+
+    def live(self, key):
+        if key not in self.rolls:
+            raise ValueError("consumed" if key in self.used else "unknown")
+        return self.rolls[key]
 
     def execute(self, line, words):
         match words:
@@ -28,11 +36,33 @@ class Shop:
                 length = number(n)
                 if not length:
                     raise ValueError('length')
-                if key in self.masters:
+                if key in self.used:
                     raise ValueError('used')
-                if len(self.masters) >= 128:
+                if self.count >= 128:
                     raise ValueError('runs')
                 self.masters[key] = length
+                self.used.add(key)
+                if length <= 1024:
+                    self.rolls[key] = [(key, i, '+') for i in range(length)]
+                self.count += 1
+            case ['cut', old, n, a, b]:
+                key, at, a, b = name(old), number(n), name(a), name(b)
+                seq = self.live(key)
+                if not 0 < at < len(seq):
+                    raise ValueError('range')
+                if a == b or self.used.intersection([a, b]):
+                    raise ValueError('used')
+                if self.count >= 128:
+                    raise ValueError('runs')
+                del self.rolls[key]
+                self.rolls[a], self.rolls[b] = seq[:at], seq[at:]
+                self.used.update([a, b])
+                self.count += 1
+            case ['?ends', raw]:
+                seq = self.live(name(raw))
+                a, x, _ = seq[0]
+                b, y, _ = seq[-1]
+                return f'ends {len(seq)} {a} {x} {b} {y}'
             case ['?master', raw]:
                 key = name(raw)
                 if key not in self.masters:
@@ -75,3 +105,5 @@ def logs(stage):
     yield fixture('manifest')
     yield '+\n' + fixture('manifest')
     yield 'new A 1000000000000\n?master A\n\nnew B -1\n'
+    if stage >= 2:
+        yield fixture('cuts')

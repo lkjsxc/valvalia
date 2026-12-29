@@ -1,6 +1,8 @@
 //! Reel Trace. A period closes an independent shop log.
 mod manifest;
 mod shop;
+mod stock;
+mod run;
 
 use manifest::Sheet;
 
