@@ -38,6 +38,8 @@ class Basket:
         self.scans = {}
         self.next = 1
         self.rev = 0
+        self.memo = set()
+        self.searches = self.states = self.hits = self.retries = self.peak = 0
 
 
 class Model:
@@ -49,6 +51,7 @@ class Model:
         self.holds = {}
         self.sales = {}
         self.next_hold = 1
+        self.fresh = False
         self.batch_no = 0
         self.queue = []
         self.ready = set()
@@ -78,6 +81,31 @@ class Model:
                       if used.isdisjoint(picks)]
         plans.sort(key=lambda p: p[:2])
         return plans[0][1]
+
+    def searches(self, b, retry=False):
+        # Count reachable vertices and repeated incoming edges separately
+        # from enumerating complete assignments for the expected answer.
+        b.searches += 1
+        b.retries += int(retry)
+        if self.fresh:
+            b.memo.clear()
+        current = self.audit()
+        todo = [(tuple(sorted(current)), frozenset(b.scans))]
+        while todo:
+            names, left = todo.pop()
+            if not names or not left:
+                continue
+            if (names, left) in b.memo:
+                b.hits += 1
+                continue
+            b.memo.add((names, left))
+            b.states += 1
+            todo.append((names[1:], left))
+            for picks in self.matches(b, names[0]):
+                if left.issuperset(picks):
+                    todo.append((names[1:], left.difference(picks)))
+        b.peak = max(b.peak, len(b.memo))
+        return self.optimum(b, current)
 
     def show(self, b, plan):
         saved = 0
@@ -139,6 +167,7 @@ class Model:
             self.show(b, plan)
             b.scans.clear()
             b.rev += 1
+            b.memo.clear()
 
     def close(self):
         if self.queue:
@@ -166,7 +195,7 @@ class Model:
 
     def propose(self, lane, attempt):
         self.attempt[lane] = attempt
-        plan = self.optimum(self.baskets[lane], self.audit())
+        plan = self.searches(self.baskets[lane], attempt > 1)
         self.proposed[lane] = plan
         self.emit("proposal", *self.tag(lane), self.saving(plan))
 
@@ -256,6 +285,14 @@ class Model:
                 require(lane in self.queue, 2, "request")
                 tag = self.tag(lane)
             self.deliver(lane, tag)
+        elif cmd in ("fresh", "cached"):
+            row.count(1)
+            self.fresh = cmd == "fresh"
+        elif cmd == "stats":
+            row.count(1)
+            for lane, b in self.baskets.items():
+                self.emit("stats", lane, b.searches, b.states, b.hits, b.retries,
+                          b.peak, len(b.memo))
         elif cmd == "stock":
             row.count(1)
             self.audit(True)
@@ -267,7 +304,7 @@ class Model:
             b = self.baskets[row.number(2, 1, 4)]
             lane = row.number(2, 1, 4)
             self.unlocked(lane)
-            plan = self.optimum(b, self.audit())
+            plan = self.searches(b)
             self.show(b, plan)
             if cmd == "hold":
                 self.reserve(lane, plan)
@@ -286,6 +323,7 @@ class Model:
             require(len(b.scans) < 10, 3, "full")
             b.scans[b.next] = code
             b.rev += 1
+            b.memo.clear()
             self.emit("scan", b.next, "rev", b.rev)
             b.next += 1
         elif cmd == "void":
@@ -295,6 +333,7 @@ class Model:
             require(serial in b.scans, 3, "inactive")
             del b.scans[serial]
             b.rev += 1
+            b.memo.clear()
             self.emit("void", serial, "rev", b.rev)
         elif cmd == "list":
             row.count(2)

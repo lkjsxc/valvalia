@@ -1,4 +1,5 @@
 // Rust witness for the shared source subset.
+#[path = "memo.vva"] mod memo;
 #[path = "batch.vva"] mod batch;
 #[path = "ledger.vva"] mod ledger;
 #[path = "ticket.rs"] mod ticket;

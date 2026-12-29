@@ -12,6 +12,8 @@ struct Shop<'a> {
     baskets: Vec<Basket>,
     ledger: Ledger,
     batch: Batch,
+    memos: Vec<crate::memo::Memo>,
+    fresh: bool,
 }
 
 fn open<'a>() -> Shop<'a> {
@@ -21,6 +23,8 @@ fn open<'a>() -> Shop<'a> {
         baskets: vec![empty(), empty(), empty(), empty()],
         ledger: start(),
         batch: idle(),
+        memos: (0..4).map(|_| crate::memo::empty()).collect(),
+        fresh: false,
     }
 }
 
@@ -37,8 +41,11 @@ impl<'a> Shop<'a> {
         Ok(())
     }
 
-    fn preview(&self, lane: usize) -> Plan {
-        best(&self.baskets[lane - 1], &self.offers, &self.ledger.counts)
+    fn preview(&mut self, lane: usize, retry: bool) -> Plan {
+        let basket = &self.baskets[lane - 1];
+        let memo = &mut self.memos[lane - 1];
+        memo.begin(basket.revision, self.fresh, retry);
+        best(basket, &self.offers, &self.ledger.counts, memo)
     }
 
     fn quote(&self, lane: usize, plan: &Plan, out: &mut String) {
@@ -49,7 +56,7 @@ impl<'a> Shop<'a> {
 
     fn dispatch(&mut self, ids: &[Id], out: &mut String) {
         for id in ids {
-            let plan = self.preview(id.lane);
+            let plan = self.preview(id.lane, id.attempt > 1);
             let proposal = Proposal { id: *id, plan };
             self.batch.post(proposal, out);
         }
@@ -118,6 +125,7 @@ impl<'a> Shop<'a> {
             out.push_str(&format!("sale {id} lane {lane}\n"));
             self.quote(lane, &hold.plan, out);
             self.baskets[lane - 1].sold();
+            self.memos[lane - 1].invalidate(self.baskets[lane - 1].revision);
         } else {
             out.push_str(&format!("cancel {id} lane {lane}\n"));
         }
@@ -157,6 +165,18 @@ impl<'a> Shop<'a> {
                 self.finish_batch(out);
                 Ok(())
             }
+            "fresh" | "cached" => {
+                row.count(1)?;
+                self.fresh = command == "fresh";
+                Ok(())
+            }
+            "stats" => {
+                row.count(1)?;
+                for (i, memo) in self.memos.iter().enumerate() {
+                    memo.report(i + 1, out);
+                }
+                Ok(())
+            }
             "stock" => {
                 row.count(1)?;
                 self.ledger.report(&self.offers, out);
@@ -171,7 +191,7 @@ impl<'a> Shop<'a> {
                 row.count(2)?;
                 let lane = row.number(2, 1, self.baskets.len())?;
                 self.ledger.unlocked(lane)?;
-                let plan = self.preview(lane);
+                let plan = self.preview(lane, false);
                 self.quote(lane, &plan, out);
                 if command == "hold" {
                     self.ledger.reserve(lane, &self.baskets[lane - 1], plan, out);
@@ -199,11 +219,13 @@ impl<'a> Shop<'a> {
                 let b = &mut self.baskets[lane - 1];
                 if command == "scan" {
                     let item = self.cat.lookup(row, 3)?;
-                    b.scan(item, out)
+                    b.scan(item, out)?;
                 } else {
                     let serial = row.number(3, 1, 65536)?;
-                    b.void(serial, out)
+                    b.void(serial, out)?;
                 }
+                self.memos[lane - 1].invalidate(b.revision);
+                Ok(())
             }
             _ => Err(at(1, "command")),
         }

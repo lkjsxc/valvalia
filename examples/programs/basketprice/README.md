@@ -66,3 +66,11 @@ or repeated tag cannot release a plan. Once awards start, the front lane
 must be awarded or retried before later lanes can take stock. `finish`
 delivers outstanding replies in request order. Ending a script aborts
 undelivered requests before cancelling reservations.
+
+`cached` (default) keeps optimal suffixes across searches on a lane.
+`fresh` empties that table before each search. Both memoize nonterminal
+states within a search. Keys combine an eight-bit set of remaining rules
+and ten-bit set of unused positions. Rule IDs are stable and append-only.
+Edits and sales clear the lane's table, even for an identical replacement.
+`stats` prints lane, searches, new states, hits, retries, peak table size
+and current size. The theoretical key space is 262144 per lane.
