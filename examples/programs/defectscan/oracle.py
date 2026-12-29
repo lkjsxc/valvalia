@@ -71,10 +71,10 @@ def replies(rows, rule):
     return result
 
 
-def whole(check, shapes, rule):
+def whole(check, shapes, rule, cuts='-'):
     data, expected = [], []
     for rows in shapes:
-        data.extend([f"{len(rows[0])} {rule}", *rows, "end"])
+        data.extend([f"{len(rows[0])} {rule} {cuts}", *rows, "end"])
         expected.extend(replies(rows, rule))
     check.expect("whole", ("\n".join(data) + "\n").encode(),
                  "".join(expected).encode(), size=len(shapes))

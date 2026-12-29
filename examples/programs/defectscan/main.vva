@@ -4,6 +4,10 @@ mod geometry;
 mod contact;
 mod forest;
 mod front;
+mod strips;
+mod messages;
+mod edges;
+mod worker;
 mod output;
 mod storage;
 mod plan;
@@ -21,7 +25,7 @@ fn report(out: &mut Stdout, row: usize, error: Fault) {
 fn roll(reader: &mut Reader, out: &mut Stdout, size: plan::Plan) -> bool {
     let width = size.width;
     let rule = size.rule;
-    let mut state = Front::new(rule);
+    let mut state = Front::new(&size);
     let mut row = 0usize;
     let mut pending: Vec<Live> = Vec::new();
     let mut totals = Totals::new();

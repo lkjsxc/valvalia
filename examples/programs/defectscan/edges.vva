@@ -1,0 +1,69 @@
+use crate::runs::Run;
+use crate::strips::Strip;
+
+// During preparation the index is local. After installation it names
+// a group, potentially one whose first pixel belongs to a distant strip.
+pub struct Marked {
+    pub span: Run,
+    pub label: usize,
+    left: bool,
+    right: bool,
+}
+
+impl Marked {
+    pub fn local(span: Run, label: usize) -> Marked {
+        Marked { span, label, left: false, right: false }
+    }
+
+    fn mark_left(&mut self, strip: Strip) {
+        self.left = self.span.left == strip.left;
+    }
+
+    fn mark_right(&mut self, strip: Strip) {
+        self.right = self.span.right == strip.right;
+    }
+}
+
+fn ends(runs: &mut [Marked]) -> (Option<&mut Marked>, Option<&mut Marked>) {
+    if runs.is_empty() {
+        return (None, None);
+    }
+    let (first, rest) = runs.split_at_mut(1);
+    if rest.is_empty() {
+        return (Some(&mut first[0]), None);
+    }
+    let last = rest.len() - 1;
+    (Some(&mut first[0]), Some(&mut rest[last]))
+}
+
+pub fn mark(runs: &mut [Marked], strip: Strip) {
+    let (front, back) = ends(runs);
+    if let Some(first) = front {
+        first.mark_left(strip);
+        if let Some(last) = back {
+            last.mark_right(strip);
+        } else {
+            first.mark_right(strip);
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Edges {
+    pub left: Option<usize>,
+    pub right: Option<usize>,
+}
+
+pub fn labels(runs: &[Marked]) -> Edges {
+    let mut edges = Edges { left: None, right: None };
+    if !runs.is_empty() {
+        let last = runs.len() - 1;
+        if runs[0].left {
+            edges.left = Some(runs[0].label);
+        }
+        if runs[last].right {
+            edges.right = Some(runs[last].label);
+        }
+    }
+    edges
+}

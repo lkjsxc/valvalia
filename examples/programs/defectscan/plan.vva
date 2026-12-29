@@ -1,31 +1,69 @@
 use crate::input::{Reader, Fault, width, fault};
+use crate::strips::Layout;
 
 pub struct Plan {
     pub width: usize,
     pub rule: usize,
     pub stats: bool,
+    pub layout: Layout,
+}
+
+fn cuts(field: &[u8], offset: usize, columns: usize) -> Result<Layout, Fault> {
+    let mut layout = Layout::new();
+    if field != b"-" {
+        let mut start = 0usize;
+        for end in 0..field.len() + 1 {
+            if end == field.len() || field[end] == b',' {
+                let Ok(stop) = width(&field[start..end]) else {
+                    return Err(fault(offset + start, "cut"));
+                };
+                if stop >= columns || !layout.extend(stop) || layout.strips.len() == 4 {
+                    return Err(fault(offset + start, "cut"));
+                }
+                start = end + 1;
+            }
+        }
+    }
+    assert!(layout.extend(columns));
+    Ok(layout)
 }
 
 fn parse(header: &[u8]) -> Result<Plan, Fault> {
-    let mut stop = 0usize;
-    while stop < header.len() && header[stop] != b' ' {
-        stop += 1;
+    let mut offset = 0usize;
+    let mut parts: Vec<&[u8]> = Vec::new();
+    for end in 0..header.len() + 1 {
+        if end == header.len() || header[end] == b' ' {
+            parts.push(&header[offset..end]);
+            offset = end + 1;
+        }
     }
-    let columns = width(&header[..stop])?;
-    let suffix = &header[stop..];
+    let columns = width(parts[0])?;
+    let at = parts[0].len() + 1;
     let mut rule = 4usize;
-    let mut stats = false;
-    if suffix == b" runs" {
-        rule = 0;
-    } else if suffix == b" 8" || suffix == b" 8 stats" {
-        rule = 8;
-        stats = suffix.ends_with(b" stats");
-    } else if suffix == b" 4 stats" {
-        stats = true;
-    } else if !suffix.is_empty() && suffix != b" 4" {
-        return Err(fault(stop, "header"));
+    if parts.len() >= 2 {
+        if parts[1] == b"runs" && parts.len() == 2 {
+            rule = 0;
+        } else if parts[1] == b"8" {
+            rule = 8;
+        } else if parts[1] != b"4" {
+            return Err(fault(at, "header"));
+        }
     }
-    Ok(Plan { width: columns, rule, stats })
+    let mut stats = false;
+    let mut count = parts.len();
+    if count >= 3 && parts[count - 1] == b"stats" {
+        stats = true;
+        count -= 1;
+    }
+    if count > 3 {
+        return Err(fault(at + 3 + parts[2].len(), "header"));
+    }
+    let layout = if count == 3 {
+        cuts(parts[2], at + 2, columns)?
+    } else {
+        cuts(b"-", 0, columns)?
+    };
+    Ok(Plan { width: columns, rule, stats, layout })
 }
 
 pub fn next(reader: &mut Reader) -> Result<Option<Plan>, Fault> {

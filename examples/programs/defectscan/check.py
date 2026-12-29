@@ -78,7 +78,7 @@ def rows(check):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 8), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 9), required=True)
     args = parser.parse_args()
     Path("target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir="target") as folder:
@@ -120,6 +120,13 @@ def main():
             check.expect("abandon", b"5 4 stats\n#.#.#\n###..\n..x..\nend\n",
                          b"row 0 0\ngroup 0 4 1 0 4 1 5 4\nrow 1 1\n"
                          b"balance 4 2 1 1\nerror 2 2 byte\n")
+        if args.through >= 8:
+            for rule in [4, 8]:
+                oracle.whole(check, [["#..#", "#..#", "....", ".#.."],
+                                     ["....", "..#.", "..#.", "...."]], rule, "1,2,3")
+                oracle.whole(check, [[".##...#", ".#....#", "..#...."]], rule, "3,5")
+            for cuts, pos in [("0", 4), ("2,2", 6), ("4", 4), ("2,1", 6)]:
+                check.expect("cut", f"4 4 {cuts}\n".encode(), f"error 0 {pos} cut\n".encode())
         print(f"complete {args.engine} stages 1..{args.through} PASS {check.count} cases")
 
 

@@ -1,0 +1,53 @@
+use crate::edges::Edges;
+use crate::runs::Run;
+
+#[derive(Copy, Clone)]
+pub struct Request {
+    pub row: usize,
+    pub strip: usize,
+}
+
+impl Request {
+    pub fn matches(&self, row: usize, strip: usize) -> bool {
+        self.row == row && self.strip == strip
+    }
+}
+
+pub struct Touch {
+    pub previous: usize,
+    pub local: usize,
+    pub shared: usize,
+}
+
+// Names on the old boundary are dense group numbers. The current
+// boundary uses local run numbers. Both may contain the same integer.
+pub struct Batch {
+    pub id: Request,
+    pub spans: Vec<Run>,
+    pub contacts: Vec<Touch>,
+    pub previous: Edges,
+    pub current: Edges,
+    pub tests: usize,
+}
+
+#[derive(Clone, Copy)]
+pub struct Assignment {
+    pub id: Request,
+    pub local: usize,
+    pub group: usize,
+}
+
+pub struct Reply {
+    pub id: Request,
+    pub assignments: Vec<Assignment>,
+}
+
+impl Reply {
+    pub fn from_labels(id: Request, labels: &[usize]) -> Reply {
+        let mut assignments = Vec::new();
+        for local in 0..labels.len() {
+            assignments.push(Assignment { id, local, group: labels[local] });
+        }
+        Reply { id, assignments }
+    }
+}
