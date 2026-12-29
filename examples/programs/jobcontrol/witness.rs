@@ -53,11 +53,19 @@ impl History {
         let r = &self.jobs[serial as usize - 1];
         let mut changes = vec![];
         let mut first = 0;
+        let mut prior = &r.snapshots[0].1;
+        let mut basis = vec![r.launch; prior.len()];
         for (t, states) in &r.snapshots {
             if *t > until || *t == r.launch {
                 continue;
             }
             changes.push(*t);
+            for (i, (old, new)) in prior.iter().zip(states).enumerate() {
+                if old != new {
+                    basis[i] = *t;
+                }
+            }
+            prior = states;
             let code = |s: &String| match s.as_str() {
                 "R" => 2,
                 "S" => 1,
@@ -69,7 +77,7 @@ impl History {
             }
         }
         format!(
-            " cause={}@{serial} launch={} changes={changes:?} diverged={first}",
+            " cause={}@{serial} launch={} changes={changes:?} diverged={first} basis={basis:?}",
             r.j, r.launch
         )
     }

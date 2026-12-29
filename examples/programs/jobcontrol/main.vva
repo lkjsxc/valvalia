@@ -1,3 +1,10 @@
+mod control;
+mod transcript;
+mod input;
+mod dispositions;
+mod basis;
+mod dispatch;
+mod workers;
 mod explain;
 mod validate;
 mod shell;
@@ -10,43 +17,8 @@ mod counts;
 mod members;
 mod log;
 
-fn read(input: &mut Stdin) -> Option<Vec<u8>> {
-    let mut chunk = [0u8; 4096];
-    let mut bytes = Vec::new();
-    loop {
-        let n = input.read(&mut chunk).ok()?;
-        if n == 0 { return Some(bytes); }
-        if bytes.len() + n > 1048576 { return None; }
-        bytes.extend_from_slice(&chunk[..n]);
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    if let Err(problem) = input::run(&mut input, &mut out) {
+        out.write(input::describe(problem).as_bytes());
     }
-}
-
-pub fn main(mut input: Stdin, mut out: Stdout) {
-    let Some(bytes) = read(&mut input) else {
-        out.write(b"input error\n");
-        return;
-    };
-    let Ok(text) = std::str::from_utf8(&bytes) else {
-        out.write(b"input encoding\n");
-        return;
-    };
-    let mut lines = Vec::new();
-    let mut count = 0usize;
-    for line in text.lines() {
-        count += 1;
-        if count > 16384 {
-            out.write(b"input lines\n");
-            return;
-        }
-        if line == "." {
-            shell::replay(&lines, &mut out, 0);
-            lines.clear();
-        } else if lines.len() == 512 {
-            out.write(b"input events\n");
-            return;
-        } else {
-            lines.push(line);
-        }
-    }
-    if !lines.is_empty() { shell::replay(&lines, &mut out, 0); }
 }

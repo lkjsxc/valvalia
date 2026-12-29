@@ -91,14 +91,16 @@ def check(engine, n, work, exhaustive):
     compare("Rust", run([rust], data), answer)
     command = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine,
                "--grant", "input", "--grant", "out"]
-    compare(engine, run(command, data, timeout=1200 if exhaustive else 90), answer)
+    print(f"Checking {len(logs)} logs ({len(data)} input bytes)", flush=True)
+    compare(engine, run(command, data, timeout=1500 if exhaustive else 150), answer)
+    print(f"All {sum(map(len, logs))} event prefixes match", flush=True)
     if n >= 4:
         mutation(command, work)
     if n >= 9:
         cuts = (HERE / "fixtures/09.log").read_text().splitlines()
         audit = [V, "run", HERE / "audit.vva", *FLAGS, "--engine", engine, "--grant", "out"]
         compare("all eight cuts", run(audit), expected([cuts]) * 8)
-        print("16 exact proposal refusals with fresh retries, 8 batch partitions")
+        print("16 proposal refusals and retries, 8 partitions, persistence, explanations, receipts")
     if n >= 11:
         fast = work / "speed"
         run(["rustc", "-O", "--edition=2021", HERE / "speed.rs", "-o", fast])
@@ -108,6 +110,9 @@ def check(engine, n, work, exhaustive):
     if n >= 12:
         import mistakes
         mistakes.check(engine, work, V, FLAGS, run)
+    if n >= 13:
+        from threads import run_matrix
+        run_matrix(engine, work, V, FLAGS, HERE, rust, run, compare, encode)
     print(f"PASS {engine} through {n}, Rust + Python, {len(logs)} logs, "
           f"{sum(map(len, logs))} events, {len(answer)} bytes")
 

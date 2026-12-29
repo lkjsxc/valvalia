@@ -1,3 +1,4 @@
+use crate::basis;
 // Accepted events, indexed by serial. Keep no copy of the job name and
 // no snapshots. References are positions in the original, immutable log.
 use crate::log;
@@ -8,6 +9,8 @@ pub struct Trace {
     pub number: usize,
     pub serial: usize,
     pub start: usize,
+    pub right: usize,
+    pub right_exit: usize,
     pub changes: Vec<usize>,
     pub first: usize,
 }
@@ -17,6 +20,8 @@ pub fn begin(c: &log::Command, serial: usize) -> Trace {
         number: c.job,
         serial,
         start: c.line,
+        right: c.ids[c.ids.len() - 1],
+        right_exit: 0,
         changes: Vec::new(),
         first: 0,
     }
@@ -36,38 +41,51 @@ pub fn disagrees(job: &Job) -> bool {
 pub fn remember(trace: &mut Trace, job: &Job, line: usize) {
     assert!(trace.serial == job.serial);
     trace.changes.push(line);
+    if trace.right_exit == 0 && job.pipeline[job.pipeline.len() - 1].state < RUN {
+        trace.right_exit = line;
+    }
     if trace.first == 0 && disagrees(job) {
         trace.first = line;
     }
 }
 
-fn detail(trace: &Trace, through: usize) -> String {
+fn detail(trace: &Trace, through: usize, proof: &basis::Proof) -> String {
     let mut positions = Vec::new();
     for &line in &trace.changes {
         if line <= through {
             positions.push(line);
         }
     }
-    let first = if trace.first <= through { trace.first } else { 0 };
-    format!(" cause={}@{} launch={} changes={:?} diverged={}",
-        trace.number, trace.serial, trace.start, positions, first)
+    let causes = basis::positions(proof);
+    format!(" cause={}@{} launch={} changes={:?} diverged={} basis={:?}",
+        trace.number, trace.serial, trace.start, positions, proof.first, causes)
 }
 
-pub fn query(book: &[Trace], jobs: &[Job], tty: &TerminalState, c: &log::Command) -> String {
+pub fn query(lines: &[&str], book: &[Trace], jobs: &[Job], tty: &TerminalState, c: &log::Command) -> String {
     if !c.inspect {
         return String::new();
     }
     if c.op == log::WAIT {
         if let Some(i) = members::find(jobs, c.job) {
             if jobs[i].serial == c.serial {
-                return detail(&book[c.serial - 1], c.line);
+                let trace = &book[c.serial - 1];
+                let proof = basis::replay(trace, lines, c.line, tty).unwrap();
+                assert!(basis::matches_job(&proof, &jobs[i]));
+                return detail(trace, c.line, &proof);
             }
         }
     } else if tty.last != 0 {
         // Once released, subsequent individual continues cannot affect
         // this explanation. A later takeover replaces the causal interval.
         let through = if tty.owner == 0 { tty.changed } else { c.line };
-        return detail(&book[tty.last - 1], through);
+        let trace = &book[tty.last - 1];
+        let proof = basis::replay(trace, lines, through, tty).unwrap();
+        if tty.owner != 0 {
+            let i = members::find(jobs, trace.number).unwrap();
+            assert!(jobs[i].serial == tty.owner);
+            assert!(basis::matches_job(&proof, &jobs[i]));
+        }
+        return detail(trace, through, &proof);
     }
     String::from(" cause=none")
 }

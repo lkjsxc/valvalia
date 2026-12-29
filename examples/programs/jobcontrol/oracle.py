@@ -174,8 +174,10 @@ class Model:
             if whole != last:
                 first = t
                 break
+        basis = [max((t for t, _, _ in events if t <= at), default=job.start)
+                 for events in job.history.values()]
         return (f" cause={job.number}@{job.serial} launch={job.start}"
-                f" changes={changes} diverged={first}")
+                f" changes={changes} diverged={first} basis={basis}")
 
     def replay(self, lines):
         for at, line in enumerate(lines, 1):

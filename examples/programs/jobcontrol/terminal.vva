@@ -3,19 +3,21 @@ use crate::log;
 
 // No terminal capability. Serial zero denotes a free simulated terminal.
 pub struct TerminalState {
+    pub given: usize,
     pub last: usize,
     pub owner: usize,
     pub changed: usize,
 }
 
 pub fn free() -> TerminalState {
-    TerminalState { last: 0, owner: 0, changed: 0 }
+    TerminalState { given: 0, last: 0, owner: 0, changed: 0 }
 }
 
 pub fn give(t: &mut TerminalState, serial: usize, at: usize) {
     assert!(t.owner == 0);
     t.owner = serial;
     t.last = serial;
+    t.given = at;
     t.changed = at;
 }
 
@@ -29,7 +31,7 @@ pub fn release(t: &mut TerminalState, job: &Job, event: &crate::lane::Event) {
     }
 }
 
-pub fn deliver(t: &TerminalState, jobs: &[Job]) -> String {
+pub fn deliver(t: &TerminalState, jobs: &[Job]) -> Vec<usize> {
     let mut ids = Vec::new();
     for job in jobs {
         if job.serial == t.owner {
@@ -40,7 +42,7 @@ pub fn deliver(t: &TerminalState, jobs: &[Job]) -> String {
             }
         }
     }
-    format!("deliver {:?}", ids)
+    ids
 }
 
 pub fn describe(t: &TerminalState, out: &mut String) {

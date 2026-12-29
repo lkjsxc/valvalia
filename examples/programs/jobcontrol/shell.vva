@@ -1,70 +1,11 @@
-use crate::{batch, explain, lane, ledger, log, members, resume, terminal, validate};
-use crate::log::Command;
+use crate::{dispositions, batch, explain, lane, ledger, log, terminal, dispatch, workers};
+use crate::control::{self, Decision, Shell};
+use crate::transcript::{self, emit};
 
-struct Shell {
-    book: Vec<explain::Trace>,
-    tty: terminal::TerminalState,
-    jobs: Vec<members::Job>,
-    serial: usize,
-}
-
-fn execute(s: &mut Shell, c: &Command) -> String {
-    if c.op == log::LAUNCH {
-        if members::find(&s.jobs, c.job).is_some() { return String::from("busy"); }
-        if s.jobs.len() == 2 { return String::from("full"); }
-        if s.serial == 64 { return String::from("serial"); }
-        if c.front && s.tty.owner != 0 { return String::from("occupied"); }
-        s.serial += 1;
-        if c.front { terminal::give(&mut s.tty, s.serial, c.line); }
-        s.book.push(explain::begin(c, s.serial));
-        s.jobs.push(members::start(c, s.serial));
-        let mode = if c.front { "fg" } else { "bg" };
-        return format!("launch {}@{} {} {} {:?}", c.job, s.serial, c.name, mode, c.ids);
-    }
-    if c.op == log::INTERRUPT {
-        return terminal::deliver(&s.tty, &s.jobs);
-    }
-    let Some(i) = members::find(&s.jobs, c.job) else {
-        return String::from("unknown");
-    };
-    if s.jobs[i].serial != c.serial { return String::from("stale"); }
-    if c.op == log::WAIT {
-        if s.jobs[i].tally.live != 0 {
-            return String::from("pending");
-        }
-        let job = s.jobs.remove(i);
-        let last = job.pipeline[job.pipeline.len() - 1];
-        return format!("wait {}@{} {}", job.number, job.serial, last.state);
-    }
-    if c.op == log::FG || c.op == log::BG {
-        let before = s.jobs[i].tally.running;
-        let result = resume::apply(&mut s.jobs[i], &mut s.tty, c);
-        if before != s.jobs[i].tally.running {
-            explain::remember(&mut s.book[c.serial - 1], &s.jobs[i], c.line);
-        }
-        return result;
-    }
-    unreachable!()
-}
-
-fn emit(s: &Shell, line: usize, mut answer: String, out: &mut Stdout) {
-    terminal::describe(&s.tty, &mut answer);
-    members::describe(&s.jobs, &mut answer);
-    out.write(format!("{} {}\n", line, answer).as_bytes());
-}
-
-fn flush(s: &mut Shell, pending: &mut Vec<lane::Event>, round: &mut usize, out: &mut Stdout) {
+fn flush(s: &mut Shell, pending: &mut Vec<lane::Event>, out: &mut Stdout) {
     if pending.is_empty() { return; }
-    *round += 1;
-    let requests = batch::split(&s.jobs, pending, 2, *round);
-    let replies = batch::serial(requests);
-    let ordered = match validate::inspect(&s.jobs, pending, &replies, 2, *round) {
-        Ok(changes) => changes,
-        Err(_) => {
-            let retry = batch::serial(batch::split(&s.jobs, pending, 2, *round));
-            validate::inspect(&s.jobs, pending, &retry, 2, *round).unwrap()
-        }
-    };
+    let ordered = workers::advance(&mut s.team, &s.jobs, pending);
+    s.reports += ordered.len();
     for d in ordered {
         if d.reason == lane::ACCEPT {
             let j = batch::commit(&mut s.jobs, d);
@@ -76,11 +17,18 @@ fn flush(s: &mut Shell, pending: &mut Vec<lane::Event>, round: &mut usize, out: 
     pending.clear();
 }
 
-pub fn replay(lines: &[&str], out: &mut Stdout, cuts: usize) {
-    let mut s = Shell { book: Vec::new(), tty: terminal::free(), jobs: Vec::new(), serial: 0 };
+pub fn replay(lines: &[&str], out: &mut Stdout, cuts: usize, plan: dispatch::Plan) {
+    let mut s = Shell {
+        team: workers::start(plan),
+        reports: 0,
+        book: Vec::new(),
+        tty: terminal::free(),
+        jobs: Vec::new(),
+        serial: 0,
+    };
+    let mut receipts = dispositions::empty();
     let mut slots = ledger::Slots::Empty;
     let mut pending = Vec::new();
-    let mut round = 0usize;
     for i in 0..lines.len() {
         let answer = match log::decode(i + 1, lines[i]) {
             Ok(c) => {
@@ -88,31 +36,41 @@ pub fn replay(lines: &[&str], out: &mut Stdout, cuts: usize) {
                     pending.push(lane::event(&c));
                     // Optional cuts are used only by the partition witness.
                     if i > 0 && i <= 3 && cuts & (1usize << (i - 1)) != 0 {
-                        flush(&mut s, &mut pending, &mut round, out);
+                        flush(&mut s, &mut pending, out);
                     }
                     continue;
                 }
-                flush(&mut s, &mut pending, &mut round, out);
-                let before = s.jobs.len();
-                let proof = explain::query(&s.book, &s.jobs, &s.tty, &c);
-                let mut text = execute(&mut s, &c);
-                if s.jobs.len() > before {
-                    slots = ledger::open(slots, c.job, s.serial, c.name, &mut text);
-                } else if s.jobs.len() < before {
-                    slots = ledger::wait(slots, c.serial, &mut text);
-                }
+                flush(&mut s, &mut pending, out);
+                let proof = explain::query(lines, &s.book, &s.jobs, &s.tty, &c);
+                let mut text = match control::decide(&mut s, &c) {
+                    Err(problem) => transcript::refusal(problem),
+                    Ok(Decision::Launched(serial)) => {
+                        let mut row = transcript::launched(&c, serial);
+                        slots = ledger::open(slots, c.job, serial, c.name, &mut row);
+                        row
+                    }
+                    Ok(Decision::Waited(status)) => {
+                        let mut row = transcript::waited(&c, status);
+                        slots = ledger::wait(slots, c.serial, &mut row, &mut receipts, c.line, status);
+                        row
+                    }
+                    Ok(Decision::Delivery(ids)) => format!("deliver {:?}", ids),
+                    Ok(Decision::Resumed(ids)) => format!("resume {} {:?}", c.op, ids),
+                };
                 text.push_str(&proof);
                 text
             }
             Err(e) => {
-                flush(&mut s, &mut pending, &mut round, out);
+                flush(&mut s, &mut pending, out);
                 format!("error {} {}", e.field, e.reason)
             }
         };
         emit(&s, i + 1, answer, out);
     }
-    flush(&mut s, &mut pending, &mut round, out);
-    let tail = ledger::finish(slots);
-    out.write(tail.as_bytes());
-    out.write(b"\n.\n");
+    flush(&mut s, &mut pending, out);
+    assert!(workers::accounted(&s.team, s.reports));
+    assert!(workers::matches(&s.team, &s.jobs));
+    let tail = ledger::finish(slots, &mut receipts);
+    assert!(dispositions::verify(receipts, &s.book, &s.jobs, lines));
+    transcript::finish(&tail, out);
 }

@@ -1,3 +1,5 @@
+use crate::dispositions::{self, Table};
+
 // Linear names and their dispositions stay at the owner. These two concrete
 // slots follow launch order, irrespective of job number or member partition.
 struct Identity {
@@ -23,14 +25,16 @@ impl Ticket {
         self.key.name.as_str()
     }
 
-    fn settle(self, expected: usize, text: &mut String) {
+    fn settle(self, expected: usize, text: &mut String, table: &mut Table, line: usize, status: usize) {
         let key = self.key;
         assert!(key.serial == expected);
+        dispositions::waited(table, key.number, key.serial, line, status);
         text.push_str(&format!(" closed={}", key.name));
     }
 
-    fn outstanding(self, text: &mut String) {
+    fn outstanding(self, text: &mut String, table: &mut Table) {
         let key = self.key;
+        dispositions::outstanding(table, key.number, key.serial);
         text.push_str(&format!(" {}@{}={}", key.number, key.serial, key.name));
     }
 }
@@ -68,36 +72,36 @@ pub fn open(slots: Slots, number: usize, serial: usize, name: String, text: &mut
     }
 }
 
-pub fn wait(slots: Slots, serial: usize, text: &mut String) -> Slots {
+pub fn wait(slots: Slots, serial: usize, text: &mut String, table: &mut Table, line: usize, status: usize) -> Slots {
     match slots {
         Slots::Empty => {
             assert!(false);
             Slots::Empty
         }
         Slots::One(a) => {
-            a.settle(serial, text);
+            a.settle(serial, text, table, line, status);
             Slots::Empty
         }
         Slots::Two(a, b) => {
             if a.serial() == serial {
-                a.settle(serial, text);
+                a.settle(serial, text, table, line, status);
                 Slots::One(b)
             } else {
-                b.settle(serial, text);
+                b.settle(serial, text, table, line, status);
                 Slots::One(a)
             }
         }
     }
 }
 
-pub fn finish(slots: Slots) -> String {
+pub fn finish(slots: Slots, table: &mut Table) -> String {
     let mut text = String::from("unwaited");
     match slots {
         Slots::Empty => {}
-        Slots::One(a) => a.outstanding(&mut text),
+        Slots::One(a) => a.outstanding(&mut text, table),
         Slots::Two(a, b) => {
-            a.outstanding(&mut text);
-            b.outstanding(&mut text);
+            a.outstanding(&mut text, table);
+            b.outstanding(&mut text, table);
         }
     }
     text

@@ -1,31 +1,16 @@
-use crate::log;
 use crate::members::{Job, RUN, STOPPED};
 use crate::counts;
-use crate::terminal;
 
-// Check every precondition before touching any member. An fg request may
-// bring forward a partially stopped pipeline, while bg requires a full stop.
-pub fn apply(job: &mut Job, tty: &mut terminal::TerminalState, c: &log::Command) -> String {
-    if job.tally.live == 0 {
-        return String::from("finished");
-    }
-    if c.op == log::FG {
-        if tty.owner != 0 {
-            return String::from("occupied");
-        }
-    } else if job.tally.running != 0 {
-        return String::from("active");
-    }
+// A single accepted resume updates all stopped members at the same event.
+// Finished members remain in their original positions and keep their status.
+pub fn all(job: &mut Job, at: usize) -> Vec<usize> {
     let mut resumed = Vec::new();
     for i in 0..job.pipeline.len() {
         if job.pipeline[i].state == STOPPED {
             job.pipeline[i].state = RUN;
-            counts::change(&mut job.tally, STOPPED, RUN, c.line);
+            counts::change(&mut job.tally, STOPPED, RUN, at);
             resumed.push(job.pipeline[i].id);
         }
     }
-    if c.op == log::FG {
-        terminal::give(tty, job.serial, c.line);
-    }
-    format!("resume {} {:?}", c.op, resumed)
+    resumed
 }

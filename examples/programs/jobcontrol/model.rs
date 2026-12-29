@@ -1,3 +1,4 @@
+mod scoped;
 mod witness;
 use std::io::{self, Read};
 
@@ -215,18 +216,33 @@ fn decode(
 fn main() {
     let mut text = String::new();
     io::stdin().read_to_string(&mut text).unwrap();
-    for log in text.split_terminator(".\n") {
+    let all: Vec<_> = text.lines().collect();
+    let mut start = 0;
+    while start < all.len() {
+        let end = all[start..]
+            .iter()
+            .position(|s| *s == ".")
+            .map_or(all.len(), |n| n + start);
+        let mut lines = &all[start..end];
+        start = end + 1;
+        let mode = lines.first().and_then(|s| scoped::Plan::from_header(s));
+        if mode.is_some() {
+            lines = &lines[1..];
+        }
+        let mut checker = scoped::Checker::default();
         let mut history = witness::History::default();
         let mut tty = (0, 0);
         let mut serial = 0;
         let mut jobs = Vec::new();
-        for (i, line) in log.lines().enumerate() {
+        for (i, &line) in lines.iter().enumerate() {
+            checker.prepare(mode, &jobs, lines, i);
             let explanation = history.why(line, &jobs, tty, i + 1);
             let mut result = decode(&mut tty, i + 1, line, &mut jobs, &mut serial)
                 .unwrap_or_else(|e| format!("error {e}"));
             if !result.starts_with("error ") {
                 result.push_str(&explanation);
             }
+            checker.verify(i, &result, &jobs);
             history.observe(&jobs, tty.0, i + 1);
             print!("{} {result} tty={}:{}", i + 1, tty.0, tty.1);
             for job in &jobs {
