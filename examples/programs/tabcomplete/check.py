@@ -106,10 +106,32 @@ def words():
     yield frame("W", '"x\\'), "error escape 2\n"
 
 
+def focus(line, pos):
+    for i, (start, end, text, ends) in enumerate(line.words):
+        if pos < start:
+            return i, pos, pos, "", ""
+        if pos <= end:
+            k = sum(p <= pos for p in ends)
+            return i, start, end, text[:k], text[k:]
+    return len(line.words), pos, pos, "", ""
+
+
+def positions():
+    for line in mixed():
+        for pos in range(len(line.raw) + 1):
+            i, lo, hi, a, b = focus(line, pos)
+            wanted = f"cursor {i} {lo} {hi} {field(a)} {field(b)}\n"
+            if pos in line.forbidden:
+                wanted = f"error split {pos}\n"
+            yield frame("C", line.raw, pos), wanted
+
+
 def cases(stage):
     yield from inputs()
     if stage >= 2:
         yield from words()
+    if stage >= 3:
+        yield from positions()
 
 
 def command(engine, path):
@@ -130,7 +152,7 @@ def compare(label, actual, expected):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("native", "interpreter"))
-    parser.add_argument("--through", type=int, choices=range(1, 3), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 4), required=True)
     args = parser.parse_args()
     TMP.mkdir(parents=True, exist_ok=True)
     tests = list(cases(args.through))

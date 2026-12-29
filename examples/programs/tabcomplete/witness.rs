@@ -105,6 +105,27 @@ fn scan(line: &str) -> Answer<Vec<Word>> {
     Ok(words)
 }
 
+struct Query<'a> {
+    index: usize,
+    start: usize,
+    end: usize,
+    cmd: &'a str,
+    left: &'a str,
+    right: &'a str,
+}
+
+fn locate(words: &[Word], pos: usize) -> Answer<Query<'_>> {
+    let index = words.partition_point(|word| word.end < pos);
+    let cmd = if index == 0 { "" } else { &words[0].text };
+    if let Some(w) = words.get(index).filter(|w| w.start <= pos) {
+        if w.forbidden.contains(&pos) { return Err(("split", pos)); }
+        let (left, right) = w.text.split_at(w.ends.partition_point(|&end| end <= pos));
+        Ok(Query { index, start: w.start, end: w.end, cmd, left, right })
+    } else {
+        Ok(Query { index, start: pos, end: pos, cmd, left: "", right: "" })
+    }
+}
+
 fn run(line: &[u8]) -> Answer<String> {
     if line.len() > 65536 { return Err(("frame", 65536)); }
     if let Some(i) = line.iter().position(|c| !(32..=126).contains(c)) {
@@ -142,6 +163,11 @@ fn run(line: &[u8]) -> Answer<String> {
             out.push('\n');
         }
         return Ok(out);
+    }
+    let q = locate(&words, cursor)?;
+    if mode == b'C' {
+        return Ok(format!("cursor {} {} {} {} {}\n", q.index, q.start, q.end,
+                          field(q.left), field(q.right)));
     }
     Err(("mode", 0))
 }

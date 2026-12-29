@@ -2,6 +2,7 @@ mod wire;
 mod catalog;
 mod words;
 
+mod cursor;
 use wire::{Error, fail};
 
 fn request(raw: &str) -> Result<String, Error> {
@@ -16,6 +17,13 @@ fn request(raw: &str) -> Result<String, Error> {
     let tokens = words::parse(&input.line)?;
     if mode == b'W' {
         return Ok(words::report(&input.line, &tokens));
+    }
+    let focus = cursor::locate(&tokens, input.cursor)?;
+    let mut cmd = String::new();
+    let mut text = String::new();
+    let query = focus.query(&tokens, &input.line, &mut cmd, &mut text);
+    if mode == b'C' {
+        return Ok(focus.describe(&query));
     }
     Err(fail("mode", 0))
 }
