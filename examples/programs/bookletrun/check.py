@@ -37,9 +37,9 @@ def mutant(cmd):
         shutil.copyfile(path, scratch / path.name)
     src = scratch / "printer.vva"
     text = src.read_text()
-    line = "let pair = self.book[slot].back;"
+    line = "let pair = backs[position].pair;"
     assert text.count(line) == 1
-    src.write_text(text.replace(line, "let pair = self.book[selected[selected.len() - 1 - stack.len()]].back;"))
+    src.write_text(text.replace(line, "let pair = backs[backs.len() - 1 - position].pair;"))
     got = run([*cmd[:2], scratch / "main.vva", *cmd[3:]], (FIX / "duplex.in").read_bytes())
     expected = (FIX / "duplex.out").read_bytes()
     bad = expected.replace(b"ok 2 1 1 2 B 4 5\nok 1 1 1 1 B 2 7",
@@ -91,10 +91,16 @@ def check(engine, stage, suite):
         batch, result = oracle.cancels()
         data += batch
         expected += result
-    if suite in ("one", "two"):
+    if stage >= 9:
+        batch, result = oracle.workers()
+        data += batch
+        expected += result
+    if suite == "one" or suite.startswith("two"):
         if stage < 4:
             raise ValueError("matrix starts at stage 4")
-        data, expected = oracle.plans((1 if suite == "one" else 2,))
+        pages = {"two-odd": range(1, 33, 2), "two-even": range(2, 33, 2)}
+        data, expected = oracle.plans((1 if suite == "one" else 2,),
+                                      pages.get(suite, range(1, 33)))
         compare("Rust plans", expected, run([rust], data))
     elif suite == "all" and stage >= 4:
         batch, result = oracle.plans()
@@ -118,7 +124,7 @@ def check(engine, stage, suite):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=["interpreter", "native"])
-    p.add_argument("--through", type=int, required=True, choices=range(1, 9))
-    p.add_argument("--suite", default="all", choices=["all", "one", "two", "core"])
+    p.add_argument("--through", type=int, required=True, choices=range(1, 10))
+    p.add_argument("--suite", default="all", choices=["all", "one", "two", "two-odd", "two-even", "core"])
     args = p.parse_args()
     check(args.engine, args.through, args.suite)

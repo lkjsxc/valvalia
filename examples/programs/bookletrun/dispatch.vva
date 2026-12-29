@@ -1,0 +1,118 @@
+use crate::fold::Sheet;
+use crate::job::Job;
+use crate::protocol::{Address, Command, Envelope, Mail, Order, Receipt, Request, Route, Side};
+use crate::worker::{self, Worker};
+
+#[derive(Clone, Copy)]
+pub struct Config {
+    pub slots: usize,
+}
+
+pub struct Dispatch {
+    pub slots: Vec<Worker>,
+    pub routes: Vec<Route>,
+    pub version: usize,
+    pub job: Job,
+}
+
+impl Dispatch {
+    pub fn new(j: Job, book: &[Sheet], config: Config) -> Self {
+        let mut slots = Vec::with_capacity(config.slots);
+        for i in 0..config.slots {
+            slots.push(Worker::new(i, j.id));
+        }
+        let mut routes = Vec::with_capacity(j.keys);
+        let per_copy = (j.sheets + j.section - 1) / j.section;
+        for &sheet in book {
+            let key = sheet.key;
+            let ordinal = (key.copy - 1) * per_copy + key.section - 1;
+            let worker = ordinal % config.slots;
+            let local = slots[worker].assign(sheet);
+            routes.push(Route { worker, local });
+        }
+        Self { slots, routes, version: 0, job: j }
+    }
+
+    fn begin(&mut self) {
+        self.version += 1;
+        for slot in &mut self.slots {
+            assert!(slot.inbox.commands.is_empty());
+            slot.inbox = Mail::empty(self.version);
+        }
+    }
+
+    fn route(&mut self, order: Order, back: bool, position: usize, result: Option<bool>) {
+        let route = self.routes[order.slot];
+        let key = self.slots[route.worker].stock[route.local].sheet.key;
+        let address = Address { job: self.job.id, key, serial: order.serial, back };
+        let request = Request { address, local: route.local, position };
+        let message = match result {
+            Some(jam) => Command::Printed(request, jam),
+            None => Command::Prepare(request),
+        };
+        self.slots[route.worker].inbox.commands.push(message);
+    }
+
+    fn join(&mut self) -> Vec<Envelope> {
+        for i in 0..self.slots.len() {
+            worker::step(i, &mut self.slots[i]);
+        }
+        let mut answers = Vec::new();
+        for i in 0..self.slots.len() {
+            let answer = self.slots[i].reply.take().unwrap();
+            assert_eq!(answer.id, self.version);
+            assert_eq!(answer.worker, i);
+            answers.push(answer);
+        }
+        answers
+    }
+
+    pub fn prepare(&mut self, orders: &[Order], back: bool) -> Vec<Side> {
+        if orders.is_empty() {
+            return Vec::new();
+        }
+        self.begin();
+        for i in 0..orders.len() {
+            self.route(orders[i], back, i, None);
+        }
+        let batches = self.join();
+        let mut ordered = Vec::new();
+        for batch in batches {
+            for side in batch.items {
+                ordered.push(side);
+            }
+        }
+        ordered.sort_by_key(|item| item.position);
+        assert_eq!(ordered.len(), orders.len());
+        ordered
+    }
+
+    pub fn notify(&mut self, results: &[Receipt], back: bool) {
+        if results.is_empty() {
+            return;
+        }
+        self.begin();
+        for i in 0..results.len() {
+            let receipt = results[i];
+            self.route(receipt.order, back, i, Some(receipt.jam));
+        }
+        for answer in self.join() {
+            assert!(answer.items.is_empty());
+        }
+    }
+
+    pub fn close(&mut self, attempts: &[usize], finished: &[usize]) -> usize {
+        for i in 0..self.routes.len() {
+            let route = self.routes[i];
+            let item = &self.slots[route.worker].stock[route.local];
+            assert_eq!(item.attempts, attempts[i]);
+            assert_eq!(item.finished, finished[i]);
+        }
+        let mut open = 0usize;
+        for slot in &mut self.slots {
+            assert_eq!(slot.last, self.version);
+            open += slot.close();
+        }
+        open
+    }
+}

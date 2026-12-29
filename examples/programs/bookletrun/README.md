@@ -12,8 +12,8 @@ D=examples/programs/bookletrun
 V="$VALVALIA_COMPILER"
 "$V" run "$D/main.vva" --no-store --library-dir "${V%/*}/library" --engine native \
     --grant input --grant out < "$D/fixtures/duplex.in"
-python3 -B "$D/check.py" interpreter --through 4
-python3 -B "$D/check.py" native --through 4
+python3 -B "$D/check.py" interpreter --through 9
+python3 -B "$D/check.py" native --through 9
 mkdir -p target
 rustc --edition=2021 -O "$D/reference.rs" -o target/booklet-reference
 target/booklet-reference < "$D/fixtures/duplex.in"
@@ -110,3 +110,18 @@ For shorter local checks use `--suite core` for the job, folding,
 two-pass, wrong version and replay fixtures, then `--suite one` and
 `--suite two` for 512 clean plans per copy count. Omitting the option
 runs the combined cases. Each suite compares the complete output.
+
+## Worker assignment
+
+Prefix a job with `serial N` to use one to four persistent worker slots,
+for example `serial 3 plan 9 17 2 2 4`. The default is one. Assign
+successive sections to slots cyclically across copies. Each worker keeps
+its own sheets, attempt counters, outstanding fronts and completed
+serials. An owner round sends typed orders or outcomes to each worker.
+A preparation reply has no effect on paper counts. The owner merges
+batches in feed order and closes every slot when the job stops.
+
+If the two-copy suite takes too long in one process, split it into
+`--suite two-odd` and `--suite two-even` by page count. Separate suites
+change case order and start fresh processes. Jobs carry no state across
+input lines.

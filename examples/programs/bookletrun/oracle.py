@@ -196,13 +196,13 @@ def batch(pairs):
     return tuple("".join(items).encode() for items in zip(*pairs))
 
 
-def plans(copies=(1, 2)):
+def plans(copies=(1, 2), pages=range(1, 33)):
     from itertools import product
     data, expected = [], []
-    for args in product([4], range(1, 33), copies, range(1, 5), range(1, 5)):
+    for args in product([4], pages, copies, range(1, 5), range(1, 5)):
         data.append(f"plan {numbers(args)}\n")
         expected.append(model(args)[0])
-    assert len(data) == 512 * len(copies)
+    assert len(data) == 16 * len(pages) * len(copies)
     return "".join(data).encode(), "".join(expected).encode()
 
 
@@ -241,4 +241,15 @@ def cancels():
             log = generate(args, failures)
             for i in range(len(log) + 1):
                 cases.append(replay(args, log[:i] + ["cancel"]))
+    return batch(cases)
+
+
+def workers():
+    cases = []
+    for count in range(1, 5):
+        for args in [(9, 3, 1, 2, 1), (9, 17, 2, 2, 4)]:
+            log = generate(args, {1, 4})
+            for records in (log, log[:2], log[:4] + ["cancel"]):
+                line, result = replay(args, records)
+                cases.append((f"serial {count} " + line, result))
     return batch(cases)

@@ -1,3 +1,6 @@
+mod protocol;
+mod worker;
+mod dispatch;
 mod ticket;
 mod account;
 mod log;
@@ -7,20 +10,31 @@ mod layout;
 mod job;
 
 fn process(line: &str, row: usize) -> String {
-    let words: Vec<&str> = line.split_whitespace().collect();
-    match job::parse(&words) {
+    let fields: Vec<&str> = line.split_whitespace().collect();
+    let mut start = 0usize;
+    let mut slots = 1usize;
+    if !fields.is_empty() && fields[0] == "serial" {
+        match job::number(&fields, 1, 4) {
+            Ok(n) => slots = n,
+            Err(e) => return format!("error {} {} {}\n", row, start + e.field, e.reason),
+        }
+        start = 2;
+    }
+    let words = &fields[start..];
+    let config = dispatch::Config { slots };
+    match job::parse(words) {
         Ok(j) => match j.mode {
             job::Mode::Sections => layout::describe(j),
-            job::Mode::Proof | job::Mode::Inspect => match fold::proof(j, &words) {
+            job::Mode::Proof | job::Mode::Inspect => match fold::proof(j, words) {
                 Ok(text) => text,
-                Err(e) => format!("error {} {} {}\n", row, e.field, e.reason),
+                Err(e) => format!("error {} {} {}\n", row, start + e.field, e.reason),
             },
-            job::Mode::Plan | job::Mode::Replay => match log::parse(j, &words) {
-                Ok(records) => printer::Printer::new(j).run(records),
-                Err(e) => format!("error {} {} {}\n", row, e.field, e.reason),
+            job::Mode::Plan | job::Mode::Replay => match log::parse(j, words) {
+                Ok(records) => printer::Printer::new(j, config).run(records),
+                Err(e) => format!("error {} {} {}\n", row, start + e.field, e.reason),
             },
         },
-        Err(e) => format!("error {} {} {}\n", row, e.field, e.reason),
+        Err(e) => format!("error {} {} {}\n", row, start + e.field, e.reason),
     }
 }
 
