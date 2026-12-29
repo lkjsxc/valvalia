@@ -1,0 +1,6 @@
+// expect: reject E_MOVE 5
+fn main() -> usize {
+    let answer = vec![42usize];
+    let report = answer;
+    answer[0]
+}

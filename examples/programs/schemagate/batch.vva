@@ -1,0 +1,162 @@
+// Publication is a separate step from computing answers. A batch is owned
+// so that rejecting it never writes through a reference to an older report.
+use crate::domain::{Domain, MAX_KEYS};
+use crate::compare::Answer;
+use crate::versions::{Operation, Release};
+use crate::rolling::{append, route};
+
+#[derive(Clone, Copy)]
+pub struct Epoch {
+    pub run: usize,
+    pub revision: usize,
+}
+
+pub struct Reply {
+    pub epoch: Epoch,
+    pub name: String,
+    pub index: usize,
+    pub answer: Answer,
+    pub reused: bool,
+}
+
+pub struct Batch {
+    pub name: String,
+    pub replies: Vec<Reply>,
+}
+
+pub struct Published {
+    pub answers: Vec<Answer>,
+    pub text: String,
+    pub hits: usize,
+}
+
+impl Epoch {
+    pub fn same(&self, other: Epoch) -> bool {
+        self.run == other.run && self.revision == other.revision
+    }
+}
+
+pub fn equal(a: &Answer, b: &Answer) -> bool {
+    match a {
+        Answer::Empty => matches!(b, Answer::Empty),
+        Answer::Included => matches!(b, Answer::Included),
+        Answer::Break(x) => {
+            if let Answer::Break(y) = b {
+                for i in 0..MAX_KEYS {
+                    if x[i] != y[i] { return false; }
+                }
+                return true;
+            }
+            false
+        }
+    }
+}
+
+impl Reply {
+    pub fn new(epoch: Epoch, op: &Operation, index: usize, answer: Answer, reused: bool)
+        -> Reply {
+        Reply { epoch, name: op.name.clone(), index, answer, reused }
+    }
+
+    pub fn check_tag(&self, expected: Epoch, op: &Operation) -> Result<(), String> {
+        if !self.epoch.same(expected) || self.name != op.name || self.index >= 4 {
+            return Err(String::from("error tag"));
+        }
+        Ok(())
+    }
+
+    pub fn check_answer(&self, d: &Domain, op: &Operation,
+                        reusable: Option<&Answer>) -> Result<(), String> {
+        if let Some(prior) = reusable {
+            if !self.reused || !equal(&self.answer, prior) {
+                return Err(String::from("error cache"));
+            }
+        } else {
+            if self.reused { return Err(String::from("error cache")); }
+            // Replaying only the witness would not verify minimality or inclusion.
+            let r = route(self.index);
+            let a = &op.sides[r.sender];
+            let b = &op.sides[r.receiver];
+            if !crate::audit::verify(d, a, b, &self.answer) {
+                return Err(String::from("error contents"));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Batch {
+    pub fn new(op: &Operation) -> Batch {
+        Batch { name: op.name.clone(), replies: Vec::new() }
+    }
+
+    pub fn order(&self, expected: Epoch, op: &Operation) -> Result<[usize; 4], String> {
+        if self.name != op.name { return Err(String::from("error tag")); }
+        let mut positions = [4usize; 4];
+        for i in 0..self.replies.len() {
+            let item = &self.replies[i];
+            item.check_tag(expected, op)?;
+            if i >= 4 || positions[item.index] != 4 {
+                return Err(String::from("error duplicate"));
+            }
+            positions[item.index] = i;
+        }
+        if self.replies.len() != 4 { return Err(String::from("error incomplete")); }
+        Ok(positions)
+    }
+
+    pub fn challenge(&mut self, fault: &str) -> Result<(), String> {
+        match fault {
+            "ok" => {}
+            "reverse" => self.replies.reverse(),
+            "missing" => { self.replies.pop(); }
+            "repeat" => self.replies[3].index = 0,
+            "direction" => self.replies[0].index = 4,
+            "operation" => self.replies[1].name.push('_'),
+            "batch" => self.name.push('_'),
+            "run" => self.replies[0].epoch.run += 1,
+            "revision" => self.replies[2].epoch.revision += 1,
+            "cache" => self.replies[0].reused = true,
+            "contents" => {
+                let value = if matches!(&self.replies[0].answer, Answer::Empty) {
+                    Answer::Included
+                } else {
+                    Answer::Empty
+                };
+                self.replies[0].answer = value;
+            }
+            _ => return Err(String::from("error challenge")),
+        }
+        Ok(())
+    }
+}
+
+pub fn publish(d: &Domain, release: &Release, epoch: Epoch,
+               batches: &[Batch], old: Option<&crate::history::Snapshot>)
+    -> Result<Published, String> {
+    if batches.len() != release.ops.len() {
+        return Err(String::from("error incomplete"));
+    }
+    let mut text = String::new();
+    let mut answers = Vec::new();
+    let mut hits = 0usize;
+    for i in 0..release.ops.len() {
+        let op = &release.ops[i];
+        let batch = &batches[i];
+        let order = batch.order(epoch, op)?;
+        for j in 0..4 {
+            let item = &batch.replies[order[j]];
+            let mut prior = None;
+            if let Some(snapshot) = old {
+                if crate::edits::unchanged(&snapshot.release.ops[i], op, j) {
+                    prior = Some(&snapshot.answers[i * 4 + j]);
+                }
+            }
+            item.check_answer(d, op, prior)?;
+            if item.reused { hits += 1; }
+            append(&mut text, d, op, route(j), &item.answer)?;
+            answers.push(item.answer.duplicate());
+        }
+    }
+    Ok(Published { answers, text, hits })
+}

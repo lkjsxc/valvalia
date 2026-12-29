@@ -1,0 +1,9 @@
+// expect: reject E_BORROW 4
+struct Rule { tag: &'static str }
+fn reason(key: &str) -> Rule {
+    Rule { tag: key }
+}
+fn main() -> usize {
+    let key = String::from("request");
+    reason(&key).tag.len()
+}

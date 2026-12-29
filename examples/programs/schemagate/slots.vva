@@ -1,0 +1,128 @@
+// There are two logical clients. Slot ownership survives the end of a
+// physical thread. Each stored operation holds its normalized schema inputs
+// as well as the two answers that were computed from those inputs.
+use crate::batch::{Epoch, Reply};
+use crate::compare::{Answer, direction};
+use crate::domain::Domain;
+use crate::edits::{copy_schema, unchanged};
+use crate::rolling::route;
+use crate::versions::{Operation, Release};
+
+pub const OLD: usize = 0;
+pub const NEW: usize = 1;
+
+pub struct Entry {
+    pub normalized: Operation,
+    pub request: Reply,
+    pub response: Reply,
+}
+
+pub struct Slot {
+    pub id: usize,
+    pub entries: Vec<Entry>,
+}
+
+pub struct Delta {
+    pub position: usize,
+    pub entry: Entry,
+}
+
+pub struct Delivery {
+    pub id: usize,
+    pub epoch: Epoch,
+    pub changes: Vec<Delta>,
+}
+
+pub struct Assignment {
+    pub epoch: Epoch,
+    pub limit: usize,
+    pub release: Release,
+}
+
+fn normalize(op: &Operation) -> Operation {
+    let mut sides = Vec::new();
+    for schema in &op.sides {
+        sides.push(copy_schema(schema));
+    }
+    Operation { name: op.name.clone(), sides }
+}
+
+impl Entry {
+    pub fn matches(&self, op: &Operation, id: usize) -> bool {
+        let request = id * 2;
+        unchanged(&self.normalized, op, request) &&
+            unchanged(&self.normalized, op, request + 1)
+    }
+
+    pub fn carry(&self, epoch: Epoch, op: &Operation, id: usize) -> Entry {
+        let a = self.request.answer.duplicate();
+        let b = self.response.answer.duplicate();
+        Entry {
+            normalized: normalize(&self.normalized),
+            request: Reply::new(epoch, op, 2 * id, a, true),
+            response: Reply::new(epoch, op, 2 * id + 1, b, true),
+        }
+    }
+}
+
+impl Slot {
+    pub fn empty(id: usize) -> Slot {
+        Slot { id, entries: Vec::new() }
+    }
+
+    pub fn clean(&self, position: usize, op: &Operation) -> bool {
+        if position >= self.entries.len() {
+            return false;
+        }
+        self.entries[position].matches(op, self.id)
+    }
+
+    fn prior(&self, position: usize, op: &Operation, direction: usize) -> Option<Answer> {
+        if position >= self.entries.len() {
+            return None;
+        }
+        let entry = &self.entries[position];
+        if !unchanged(&entry.normalized, op, direction) {
+            return None;
+        }
+        if direction == self.id * 2 {
+            Some(entry.request.answer.duplicate())
+        } else {
+            Some(entry.response.answer.duplicate())
+        }
+    }
+
+    fn solve(&self, d: &Domain, task: &Assignment, position: usize, index: usize)
+        -> Result<Reply, String> {
+        let op = &task.release.ops[position];
+        if let Some(answer) = self.prior(position, op, index) {
+            return Ok(Reply::new(task.epoch, op, index, answer, true));
+        }
+        let r = route(index);
+        let a = &op.sides[r.sender];
+        let b = &op.sides[r.receiver];
+        let result = direction(d, a, b, task.limit, true)?;
+        Ok(Reply::new(task.epoch, op, index, result.answer, false))
+    }
+
+    fn changed(&self, d: &Domain, task: &Assignment, position: usize)
+        -> Result<Delta, String> {
+        let op = &task.release.ops[position];
+        let request = self.solve(d, task, position, 2 * self.id)?;
+        let response = self.solve(d, task, position, 2 * self.id + 1)?;
+        let normalized = normalize(op);
+        let entry = Entry { normalized, request, response };
+        Ok(Delta { position, entry })
+    }
+
+    pub fn execute(&self, d: &Domain, task: &Assignment) -> Result<Delivery, String> {
+        let mut changes = Vec::new();
+        for i in 0..task.release.ops.len() {
+            if !self.clean(i, &task.release.ops[i]) {
+                let delta = self.changed(d, task, i)?;
+                changes.push(delta);
+            }
+        }
+        Ok(Delivery { epoch: task.epoch, id: self.id, changes })
+    }
+}

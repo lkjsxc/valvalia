@@ -1,0 +1,117 @@
+use crate::domain::{Domain, Message, blank, letter, MISSING, NULL, TRUE, FALSE, INTEGER};
+
+pub struct Syntax {
+    pub offset: usize,
+}
+
+impl From<Syntax> for String {
+    fn from(fault: Syntax) -> Self {
+        format!("error wire {}", fault.offset)
+    }
+}
+
+struct Cursor<'a> {
+    data: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Cursor<'a> {
+    fn fault(&self) -> Syntax {
+        Syntax { offset: self.pos }
+    }
+
+    fn peek(&self) -> u8 {
+        if self.pos == self.data.len() { 0 } else { self.data[self.pos] }
+    }
+
+    fn space(&mut self) {
+        loop {
+            match self.peek() {
+                b' ' | b'\r' | b'\t' | b'\n' => self.pos += 1,
+                _ => break,
+            }
+        }
+    }
+
+    fn take(&mut self, byte: u8) -> Result<(), Syntax> {
+        if self.peek() != byte { return Err(self.fault()); }
+        self.pos += 1;
+        Ok(())
+    }
+
+    fn keyword(&mut self, word: &[u8], value: usize) -> Result<usize, Syntax> {
+        for c in word {
+            self.take(*c)?;
+        }
+        Ok(value)
+    }
+
+    fn key(&mut self, domain: &Domain) -> Result<usize, Syntax> {
+        self.take(b'"')?;
+        let begin = self.pos;
+        if !letter(self.peek()) { return Err(self.fault()); }
+        while letter(self.peek()) || self.peek().is_ascii_digit() {
+            self.pos += 1;
+        }
+        self.take(b'"')?;
+        // Every byte between the delimiters was checked above.
+        let name = std::str::from_utf8(&self.data[begin..self.pos - 1]).unwrap();
+        match domain.index(name) {
+            Some(i) => Ok(i),
+            None => Err(Syntax { offset: begin - 1 }),
+        }
+    }
+
+    fn value(&mut self, max: usize) -> Result<usize, Syntax> {
+        match self.peek() {
+            b'n' => self.keyword(b"null", NULL),
+            b't' => self.keyword(b"true", TRUE),
+            b'f' => self.keyword(b"false", FALSE),
+            b'0' => {
+                self.pos += 1;
+                Ok(INTEGER)
+            }
+            c if c.is_ascii_digit() => {
+                let mut number = 0usize;
+                while self.peek().is_ascii_digit() {
+                    number = number * 10 + (self.peek() - b'0') as usize;
+                    if number > max { return Err(self.fault()); }
+                    self.pos += 1;
+                }
+                Ok(INTEGER + number)
+            }
+            _ => Err(self.fault()),
+        }
+    }
+
+    fn object(&mut self, domain: &Domain) -> Result<Message, Syntax> {
+        let mut result = blank();
+        self.space();
+        self.take(b'{')?;
+        self.space();
+        if self.peek() != b'}' {
+            loop {
+                let start = self.pos;
+                let i = self.key(domain)?;
+                if result[i] != MISSING { return Err(Syntax { offset: start }); }
+                self.space();
+                self.take(b':')?;
+                self.space();
+                result[i] = self.value(domain.max)?;
+                self.space();
+                if self.peek() != b',' { break; }
+                self.pos += 1;
+                self.space();
+            }
+        }
+        self.take(b'}')?;
+        self.space();
+        if self.pos != self.data.len() { return Err(self.fault()); }
+        Ok(result)
+    }
+}
+
+pub fn parse(domain: &Domain, data: &[u8]) -> Result<Message, Syntax> {
+    let mut cursor = Cursor { data, pos: 0 };
+    cursor.object(domain)
+}

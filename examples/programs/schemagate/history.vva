@@ -1,0 +1,104 @@
+use crate::batch::{Epoch, Reply, Batch, publish};
+use crate::domain::Domain;
+use crate::versions::Release;
+use crate::compare::{Answer, direction};
+use crate::rolling::route;
+use crate::edits::{Edit, unchanged};
+
+pub struct Snapshot {
+    pub revision: usize,
+    pub release: Release,
+    pub answers: Vec<Answer>,
+    pub hits: usize,
+    pub text: String,
+}
+
+fn build(d: &Domain, limit: usize, release: Release, prior: Option<&Snapshot>,
+         run: usize, challenge: &str)
+    -> Result<Snapshot, String> {
+    let mut batches = Vec::new();
+    let mut revision = 0usize;
+    if let Some(old) = prior {
+        revision = old.revision + 1;
+    }
+    let epoch = Epoch { run, revision };
+    for i in 0..release.ops.len() {
+        let op = &release.ops[i];
+        let mut batch = Batch::new(op);
+        for j in 0..4 {
+            let r = route(j);
+            let mut cached = None;
+            if let Some(old) = prior {
+                if unchanged(&old.release.ops[i], op, j) {
+                    cached = Some(old.answers[i * 4 + j].duplicate());
+                }
+            }
+            let reused = cached.is_some();
+            let answer = if let Some(value) = cached {
+                value
+            } else {
+                let from = &op.sides[r.sender];
+                let to = &op.sides[r.receiver];
+                direction(d, from, to, limit, true)?.answer
+            };
+            batch.replies.push(Reply::new(epoch, op, j, answer, reused));
+        }
+        batches.push(batch);
+    }
+    batches[0].challenge(challenge)?;
+    let checked = publish(d, &release, epoch, &batches, prior)?;
+    Ok(Snapshot { revision, release, answers: checked.answers, hits: checked.hits, text: checked.text })
+}
+
+impl Snapshot {
+    pub fn line(&self) -> String {
+        format!("r{} hits={} {}", self.revision, self.hits, self.text)
+    }
+
+    fn propose(&self, d: &Domain, limit: usize, change: &str, run: usize) -> Result<Snapshot, String> {
+        let edit = Edit::parse(d, &self.release, change)?;
+        let next = edit.apply(&self.release);
+        build(d, limit, next, Some(self), run, "ok")
+    }
+}
+
+pub fn inputs(text: &str) -> Result<Vec<&str>, String> {
+    let steps: Vec<&str> = text.split('#').collect();
+    if steps.len() > 9 { return Err(String::from("error revisions")); }
+    Ok(steps)
+}
+
+pub fn push(out: &mut String, line: &str) -> Result<(), String> {
+    if !out.is_empty() { out.push('#'); }
+    if out.len() + line.len() > 65535 {
+        return Err(String::from("error output"));
+    }
+    out.push_str(line);
+    Ok(())
+}
+
+pub fn run(d: &Domain, text: &str, limit: usize) -> Result<String, String> {
+    let steps = inputs(text)?;
+    let base = Release::parse(d, steps[0])?;
+    let mut current = build(d, limit, base, None, 1, "ok")?;
+    let mut output = current.line();
+    for i in 1..steps.len() {
+        match current.propose(d, limit, steps[i], i + 1) {
+            Ok(next) => {
+                push(&mut output, &next.line())?;
+                current = next;
+            }
+            Err(e) => {
+                let line = format!("reject {} {}", e, current.line());
+                push(&mut output, &line)?;
+            }
+        }
+    }
+    Ok(output)
+}
+
+pub fn challenge(d: &Domain, text: &str, limit: usize, fault: &str) -> Result<String, String> {
+    let base = Release::parse(d, text)?;
+    let snapshot = build(d, limit, base, None, 1, fault)?;
+    Ok(snapshot.line())
+}

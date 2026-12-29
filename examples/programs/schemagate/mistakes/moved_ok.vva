@@ -1,0 +1,6 @@
+// expect: value 42
+fn main() -> usize {
+    let answer = vec![42usize];
+    let report = answer;
+    report[0]
+}

@@ -1,0 +1,10 @@
+// expect: value 42
+struct Rule { level: usize }
+struct Validator<'a> { rule: &'a Rule }
+fn main() -> usize {
+    let mut rule = Rule { level: 42 };
+    let validator = Validator { rule: &rule };
+    let result = validator.rule.level;
+    rule.level = 0;
+    result
+}

@@ -1,0 +1,125 @@
+// The workers only send changed operations. Fill the gaps from the previous
+// slot after proving that both inputs of each omitted direction are equal.
+use crate::batch::{Batch, Reply, Epoch};
+use crate::slots::{Assignment, Delivery, Entry, Slot, OLD, NEW};
+use crate::versions::Operation;
+
+fn identity(entry: &Entry, epoch: Epoch, op: &Operation, id: usize) -> Result<(), String> {
+    entry.request.check_tag(epoch, op)?;
+    entry.response.check_tag(epoch, op)?;
+    if entry.request.index != id * 2 || entry.response.index != id * 2 + 1 {
+        return Err(String::from("error route"));
+    }
+    if !entry.matches(op, id) {
+        return Err(String::from("error inputs"));
+    }
+    Ok(())
+}
+
+fn validate(task: &Assignment, old: &Slot, delivery: &Delivery) -> Result<(), String> {
+    if !delivery.epoch.same(task.epoch) {
+        return Err(String::from("error stale"));
+    }
+    if delivery.id != old.id {
+        return Err(String::from("error slot"));
+    }
+    let ops = &task.release.ops;
+    let mut seen = [false; 8];
+    for proposal in &delivery.changes {
+        let pos = proposal.position;
+        if pos >= ops.len() {
+            return Err(String::from("error position"));
+        }
+        if seen[pos] {
+            return Err(String::from("error duplicate"));
+        }
+        identity(&proposal.entry, task.epoch, &ops[pos], old.id)?;
+        seen[pos] = true;
+    }
+    for i in 0..ops.len() {
+        let clean = old.clean(i, &ops[i]);
+        if seen[i] && clean {
+            return Err(String::from("error unexpected"));
+        }
+        if !seen[i] && !clean {
+            return Err(String::from("error incomplete"));
+        }
+    }
+    Ok(())
+}
+
+fn install(task: &Assignment, prior: &Slot, mut delivery: Delivery) -> Result<Slot, String> {
+    validate(task, prior, &delivery)?;
+    let mut next = Slot::empty(prior.id);
+    let ops = &task.release.ops;
+    for i in 0..ops.len() {
+        if prior.clean(i, &ops[i]) {
+            let retained = prior.entries[i].carry(task.epoch, &ops[i], prior.id);
+            next.entries.push(retained);
+        } else {
+            let mut pos = 0usize;
+            while pos < delivery.changes.len() && delivery.changes[pos].position != i {
+                pos += 1;
+            }
+            if pos == delivery.changes.len() {
+                return Err(String::from("error incomplete"));
+            }
+            let accepted = delivery.changes.swap_remove(pos);
+            next.entries.push(accepted.entry);
+        }
+    }
+    Ok(next)
+}
+
+pub struct Pair {
+    pub old: Slot,
+    pub new: Slot,
+}
+
+impl Pair {
+    pub fn empty() -> Pair {
+        Pair { old: Slot::empty(OLD), new: Slot::empty(NEW) }
+    }
+
+    pub fn receive(&self, task: &Assignment, first: Delivery, second: Delivery)
+        -> Result<Pair, String> {
+        if first.id == second.id { return Err(String::from("error duplicate")); }
+        if first.id == OLD {
+            let old = install(task, &self.old, first)?;
+            let new = install(task, &self.new, second)?;
+            Ok(Pair { old, new })
+        } else {
+            let new = install(task, &self.new, first)?;
+            let old = install(task, &self.old, second)?;
+            Ok(Pair { old, new })
+        }
+    }
+
+    pub fn batches(&self, task: &Assignment) -> Result<Vec<Batch>, String> {
+        let mut batches = Vec::new();
+        for i in 0..task.release.ops.len() {
+            let op = &task.release.ops[i];
+            let mut batch = Batch::new(op);
+            let a = &self.old.entries[i];
+            let b = &self.new.entries[i];
+            identity(a, task.epoch, op, OLD)?;
+            identity(b, task.epoch, op, NEW)?;
+            batch.replies.push(copy_reply(&a.request));
+            batch.replies.push(copy_reply(&a.response));
+            batch.replies.push(copy_reply(&b.request));
+            batch.replies.push(copy_reply(&b.response));
+            batches.push(batch);
+        }
+        Ok(batches)
+    }
+}
+
+pub fn copy_reply(reply: &Reply) -> Reply {
+    Reply {
+        epoch: reply.epoch,
+        name: reply.name.clone(),
+        index: reply.index,
+        answer: reply.answer.duplicate(),
+        reused: reply.reused,
+    }
+}

@@ -1,0 +1,10 @@
+// expect: reject E_BORROW 7
+struct Rule { level: usize }
+struct Validator<'a> { rule: &'a Rule }
+fn main() -> usize {
+    let mut rule = Rule { level: 42 };
+    let validator = Validator { rule: &rule };
+    rule.level = 0;
+    let result = validator.rule.level;
+    result
+}
