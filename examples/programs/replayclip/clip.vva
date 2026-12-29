@@ -1,0 +1,56 @@
+//! A clip covers an inclusive interval of accepted frame numbers.
+use crate::recorder::Recorder;
+use crate::packet::Encode;
+use crate::encoder::Encoder;
+use crate::decoder::Decoder;
+
+pub struct Clip {
+    pub name: usize,
+    pub first: usize,
+    pub last: usize,
+    pub truncated: bool,
+}
+
+impl Clip {
+    pub fn idle() -> Self {
+        Clip { name: 0, first: 0, last: 0, truncated: false }
+    }
+
+    pub fn count(&self) -> usize {
+        self.last - self.first + 1
+    }
+
+    pub fn ids_from(&self, start: usize) -> impl Iterator<Item=usize> {
+        assert!(self.first <= start && start <= self.last + 1);
+        start..self.last + 1
+    }
+
+    pub fn header(&self, rec: &Recorder, out: &mut Stdout) {
+        let flag = if self.truncated { 1 } else { 0 };
+        let text = format!("clip {} {} {} {} {} {} {} {}\n",
+            self.name, self.first, self.last,
+            rec.width, rec.height, rec.fps, self.count(), flag);
+        out.write(text.as_bytes());
+    }
+
+    pub fn begin(&self, rec: &Recorder, slot: usize, generation: usize, out: &mut Stdout) {
+        let flag = if self.truncated { 1 } else { 0 };
+        let text = format!("begin {} {} {} {} {} {} {} {} {} {}\n",
+            self.name, self.first, self.last, rec.width, rec.height,
+            rec.fps, self.count(), flag, slot, generation);
+        out.write(text.as_bytes());
+    }
+
+    pub fn export(&self, rec: &Recorder, out: &mut Stdout) {
+        self.header(rec, out);
+        let mut encoder = Encoder::new();
+        let mut decoder = Decoder::new(self.name, self.first, rec.width * rec.height);
+        for id in self.ids_from(self.first) {
+            let raw = rec.store.raw(id);
+            let packet = encoder.encode(self.name, id, raw);
+            if rec.trace { packet.write(out); }
+            decoder.accept(packet).unwrap();
+            decoder.write(false, out);
+        }
+    }
+}

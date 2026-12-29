@@ -1,0 +1,70 @@
+//! The owner alone has the output grant. No command is applied while
+//! workers are borrowing the frame store.
+use crate::parse::{fault, Fault};
+use crate::recorder::Recorder;
+use crate::script::Command;
+
+fn configure(rec: &Recorder, before_step: bool) -> Result<(), Fault> {
+    if !rec.streaming || rec.store.next != 0 || (before_step && rec.steps != 0) {
+        return Err(fault(1, "mode"));
+    }
+    Ok(())
+}
+
+pub fn apply(rec: &mut Recorder, action: Command, out: &mut Stdout) -> Result<(), Fault> {
+    match action {
+        Command::Video(video) => {
+            *rec = Recorder::new(video.width, video.height, video.fps, video.window);
+        }
+        Command::End => {
+            rec.finish(true, out);
+            rec.drain(out);
+            rec.open = false;
+        }
+        Command::Frame(raw) => rec.capture(raw, out)?,
+        Command::Rewind(flat) => rec.store.rewind(flat, out),
+        Command::Held => rec.store.list(out),
+        Command::Get(id) => {
+            if !rec.store.visible(id) { return Err(fault(5, "missing")); }
+            rec.store.show(id, out);
+        }
+        Command::Save(trigger) => {
+            rec.save(trigger.name, trigger.past, trigger.future, out)?;
+        }
+        Command::Cancel(name) => rec.cancel(name, out)?,
+        Command::Stream => rec.streaming = true,
+        Command::Trace => rec.trace = true,
+        Command::Stats => {
+            configure(rec, false)?;
+            rec.totals.enabled = true;
+        }
+        Command::Layout(copy) => {
+            configure(rec, false)?;
+            rec.store.copy = copy;
+        }
+        Command::Ledger => {
+            configure(rec, true)?;
+            rec.ledger = true;
+        }
+        Command::Workers(order) => {
+            configure(rec, true)?;
+            rec.team.configure(order);
+        }
+        Command::Step(step) => {
+            crate::delivery::step(rec, step.mask, step.cancel, out)?;
+        }
+        Command::Audit(name, first) => {
+            rec.audit = crate::decoder::Decoder::new(name, first, rec.width * rec.height);
+        }
+        Command::Packet(packet) => {
+            rec.audit.accept(packet)?;
+            rec.audit.write(true, out);
+        }
+        Command::Inject(attempt) => {
+            rec.validate(attempt.slot, attempt.generation, &attempt.packet)?;
+            // Even a currently plausible packet lacks a live request.
+            return Err(fault(1, "unsolicited"));
+        }
+    }
+    Ok(())
+}

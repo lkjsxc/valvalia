@@ -1,0 +1,23 @@
+//! Packets own their bytes. The input view expires before the packet
+//! crosses back from an exporter to its owner.
+use crate::pixels;
+
+pub struct Packet {
+    pub name: usize,
+    pub id: usize,
+    pub delta: bool,
+    pub bytes: Vec<u8>,
+}
+
+impl Packet {
+    pub fn write(&self, out: &mut Stdout) {
+        let tag = if self.delta { "xor" } else { "raw" };
+        let bytes = pixels::hex(&self.bytes);
+        out.write(format!("packet {} {} {} {}\n", self.name, self.id, tag, bytes).as_bytes());
+    }
+}
+
+pub trait Encode {
+    type Output;
+    fn encode(&mut self, name: usize, id: usize, raw: &[u8]) -> Self::Output;
+}

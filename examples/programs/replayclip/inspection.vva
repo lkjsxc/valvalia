@@ -1,0 +1,77 @@
+//! Optional owner-side audit of all persistent data at a command boundary.
+//! Reconstruct the set of claims from clip intervals and decoder progress.
+//! An evicted frame may still have multiple claims, including in copy mode.
+use crate::recorder::Recorder;
+
+pub struct Span {
+    pub slot: usize,
+    pub start: usize,
+    pub stop: usize,
+}
+
+impl Span {
+    pub fn contains(&self, id: usize) -> bool {
+        self.start <= id && id < self.stop
+    }
+
+    pub fn len(&self) -> usize {
+        self.stop - self.start
+    }
+}
+
+fn outstanding(rec: &Recorder, slot: usize) -> Span {
+    let clip = &rec.slots[slot];
+    let stream = &rec.streams[slot];
+    let worker = rec.team.worker(slot);
+    assert!(worker.empty());
+    if clip.name == 0 {
+        assert!(!stream.ready);
+        assert!(worker.history_bytes() == 0);
+        assert!(stream.history_bytes() == 0);
+        return Span { slot, start: 0, stop: 0 };
+    }
+
+    assert!(rec.generation[slot] > 0);
+    assert!(clip.first <= clip.last && clip.last < rec.store.next);
+    assert!(clip.count() <= rec.window + 32);
+    let mut start = clip.first;
+    if stream.ready {
+        start = stream.next;
+        assert!(start >= clip.first && start <= clip.last + 1);
+        let history = if start == clip.first { 0 } else { rec.width * rec.height };
+        assert!(worker.history_bytes() == history);
+        assert!(stream.history_bytes() == history);
+        stream.verify(clip.name, start);
+        assert!(worker.history() == stream.history());
+    } else {
+        assert!(!clip.truncated);
+        assert!(clip.last + 1 == rec.store.next);
+        assert!(worker.history_bytes() == 0);
+        assert!(stream.history_bytes() == 0);
+    }
+    Span { slot, start, stop: clip.last + 1 }
+}
+
+pub fn verify(rec: &Recorder) {
+    if !rec.ledger { return; }
+    let mut intervals = Vec::with_capacity(4);
+    let mut active = 0usize;
+    for slot in 0..4 {
+        let span = outstanding(rec, slot);
+        let name = rec.slots[slot].name;
+        if name != 0 {
+            active += 1;
+            for other in 0..slot {
+                assert!(rec.slots[other].name != name);
+            }
+        }
+        intervals.push(span);
+    }
+    assert!(active + rec.totals.completed + rec.totals.cancelled == rec.save_count());
+    rec.pending.verify(&rec.slots, &rec.streams);
+    rec.store.verify(&intervals, rec.width * rec.height);
+}
+
+pub fn release(name: usize, id: usize, remaining: usize, out: &mut Stdout) {
+    out.write(format!("release {} {} {}\n", name, id, remaining).as_bytes());
+}

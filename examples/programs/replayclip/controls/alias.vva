@@ -1,0 +1,7 @@
+fn encode(history: &mut u8) { *history += 1; }
+pub fn main() {
+    let mut a = 0u8;
+    let mut b = 0u8;
+    par { encode(&mut a), encode(&mut a) };
+    assert!(a + b == 2);
+}

@@ -1,0 +1,173 @@
+use crate::parse::{fault, Fault};
+use crate::clip::Clip;
+use crate::packet::Packet;
+use crate::stream::Stream;
+use crate::team::Team;
+use crate::store::Store;
+use crate::pending::Pending;
+
+pub struct Recorder {
+    pub open: bool,
+    pub width: usize,
+    pub height: usize,
+    pub fps: usize,
+    pub window: usize,
+    pub store: Store,
+    pub totals: crate::account::Totals,
+    pub trace: bool,
+    pub ledger: bool,
+    pub audit: crate::decoder::Decoder,
+    pub slots: Vec<Clip>,
+    pub steps: usize,
+    pub team: Team,
+    pub generation: [usize; 4],
+    pub streaming: bool,
+    pub streams: Vec<Stream>,
+    pub pending: Pending,
+    used: Vec<usize>,
+}
+
+impl Recorder {
+    pub fn new(width: usize, height: usize, fps: usize, window: usize) -> Self {
+        let mut slots = Vec::new();
+        let mut streams = Vec::new();
+        for _ in 0..4 {
+            slots.push(Clip::idle());
+            streams.push(Stream::idle());
+        }
+        Recorder {
+            open: width != 0,
+            width, height, fps, window,
+            slots, streams,
+            team: Team::new(),
+            steps: 0,
+            generation: [0; 4],
+            streaming: false,
+            totals: crate::account::Totals::default(),
+            trace: false,
+            ledger: false,
+            audit: crate::decoder::Decoder::new(0, 0, 0),
+            pending: Pending::new(),
+            used: Vec::new(),
+            store: Store::new(window),
+        }
+    }
+
+    pub fn save_count(&self) -> usize {
+        self.used.len()
+    }
+
+    fn evict(&mut self, out: &mut Stdout) {
+        let (id, remaining) = self.store.evict();
+        if self.ledger { crate::inspection::release(0, id, remaining, out); }
+    }
+
+    pub fn release(&mut self, slot: usize, id: usize, out: &mut Stdout) {
+        let remaining = self.store.release(slot, id);
+        if self.ledger {
+            crate::inspection::release(self.slots[slot].name, id, remaining, out);
+        }
+    }
+
+    pub fn capture(&mut self, raw: Vec<u8>, out: &mut Stdout) -> Result<(), Fault> {
+        if self.store.next == 4096 {
+            return Err(fault(1, "limit"));
+        }
+        if self.store.available() == self.window { self.evict(out); }
+        let id = self.store.next;
+        if self.store.copy { self.pending.copy_future(&mut self.store, &raw); }
+        self.store.push(raw, self.pending.len());
+        self.observe_store();
+        self.pending.advance(id, &mut self.slots);
+        self.finish(false, out);
+        Ok(())
+    }
+
+    fn observe_store(&mut self) {
+        self.totals.copied = self.store.private.bytes_copied;
+        self.totals.observe_store(self.store.retained() * self.width * self.height);
+    }
+
+    pub fn save(&mut self, name: usize, past: usize, future: usize, out: &mut Stdout) -> Result<(), Fault> {
+        if self.store.available() == 0 { return Err(fault(1, "empty")); }
+        if self.used.contains(&name) { return Err(fault(6, "name")); }
+        let mut slot = 0usize;
+        while slot < 4 && self.slots[slot].name != 0 { slot += 1; }
+        if slot == 4 { return Err(fault(1, "full")); }
+
+        let first = self.store.next - past.min(self.store.available());
+        let last = self.store.next - 1;
+        self.store.retain(slot, first, last);
+        self.observe_store();
+        self.generation[slot] += 1;
+        self.slots[slot] = Clip { name, first, last, truncated: false };
+        self.used.push(name);
+        self.pending.insert(slot, future);
+        self.finish(false, out);
+        Ok(())
+    }
+
+    pub fn cancel(&mut self, name: usize, out: &mut Stdout) -> Result<(), Fault> {
+        for slot in 0..4 {
+            if self.slots[slot].name != name { continue; }
+            let first = self.slots[slot].first;
+            let start = if self.streams[slot].ready {
+                self.streams[slot].next
+            } else {
+                self.pending.remove(slot);
+                first
+            };
+            for id in self.slots[slot].ids_from(start) { self.release(slot, id, out); }
+            self.slots[slot] = Clip::idle();
+            self.streams[slot] = Stream::idle();
+            self.team.reset(slot);
+            self.totals.cancelled += 1;
+            out.write(format!("cancelled {} {}\n", name, start - first).as_bytes());
+            return Ok(());
+        }
+        Err(fault(1, "missing"))
+    }
+
+    pub fn validate(&self, slot: usize, generation: usize, packet: &Packet) -> Result<(), Fault> {
+        if self.generation[slot] != generation {
+            return Err(fault(1, "generation"));
+        }
+        let clip = &self.slots[slot];
+        let stream = &self.streams[slot];
+        if !stream.ready || packet.name != clip.name {
+            return Err(fault(1, "identity"));
+        }
+        if packet.id != stream.next || packet.id > clip.last {
+            return Err(fault(1, "sequence"));
+        }
+        stream.check(packet)
+    }
+
+    pub fn drain(&mut self, out: &mut Stdout) {
+        while self.store.available() > 0 {
+            self.evict(out);
+        }
+        crate::inspection::verify(self);
+        let before = self.steps;
+        while self.streams.iter().any(|s| s.ready) {
+            crate::delivery::step(self, 15, 0, out).unwrap();
+            assert!(self.steps - before <= self.window + 32 + 1);
+        }
+        crate::account::shutdown(self, before, out);
+    }
+
+    pub fn finish(&mut self, end: bool, out: &mut Stdout) {
+        let ready = self.pending.take_ready(end, &mut self.slots);
+        for slot in ready {
+            if self.streaming {
+                self.slots[slot].begin(self, slot, self.generation[slot], out);
+                self.streams[slot] = Stream::start(&self.slots[slot], self.width * self.height);
+                continue;
+            }
+            self.slots[slot].export(self, out);
+            let start = self.slots[slot].first;
+            for id in self.slots[slot].ids_from(start) { self.release(slot, id, out); }
+            self.slots[slot] = Clip::idle();
+        }
+    }
+}

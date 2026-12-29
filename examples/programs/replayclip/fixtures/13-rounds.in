@@ -1,0 +1,28 @@
+video 2 1 60 2
+stream
+workers serial
+ledger
+trace
+stats
+0102
+0304
+save 1 2
+save 2 2
+step 3
+0506
+0708
+save 3 2 1
+step 0
+step 1
+race 2 2
+save 4 2
+save 5 2 3
+090a
+step 7
+save 6 1 1
+cancel 5
+step 10
+0b0c
+save 7 2 4
+step 6
+end

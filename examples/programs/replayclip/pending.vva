@@ -1,0 +1,68 @@
+//! Only accepted frames advance the clock. Pending saves leave the
+//! queue in trigger order when more than one countdown reaches zero.
+use std::collections::VecDeque;
+use crate::clip::Clip;
+
+pub struct Pending {
+    queue: VecDeque<(usize, usize)>,
+}
+
+impl Pending {
+    pub fn new() -> Self {
+        Pending { queue: VecDeque::new() }
+    }
+
+    pub fn insert(&mut self, slot: usize, future: usize) {
+        self.queue.push_back((slot, future));
+    }
+
+    pub fn len(&self) -> usize {
+        self.queue.len()
+    }
+
+    pub fn remove(&mut self, slot: usize) {
+        self.queue.retain(|item| item.0 != slot);
+    }
+
+    pub fn copy_future(&self, store: &mut crate::store::Store, raw: &[u8]) {
+        for pair in self.queue.iter() {
+            store.private.push(pair.0, store.next, raw);
+        }
+    }
+
+    pub fn verify(&self, slots: &[Clip], streams: &[crate::stream::Stream]) {
+        let mut seen = [false; 4];
+        for pair in self.queue.iter() {
+            let slot = pair.0;
+            assert!(slot < 4 && !seen[slot]);
+            assert!(pair.1 > 0 && pair.1 <= 32);
+            seen[slot] = true;
+        }
+        for slot in 0..4 {
+            let waiting = slots[slot].name != 0 && !streams[slot].ready;
+            assert!(seen[slot] == waiting);
+        }
+    }
+
+    pub fn advance(&mut self, id: usize, slots: &mut [Clip]) {
+        for (request, left) in &mut self.queue {
+            slots[*request].last = id;
+            *left -= 1;
+        }
+    }
+
+    pub fn take_ready(&mut self, end: bool, slots: &mut [Clip]) -> Vec<usize> {
+        let mut done = Vec::new();
+        let count = self.queue.len();
+        for _ in 0..count {
+            let (request, left) = self.queue.pop_front().unwrap();
+            if end || left == 0 {
+                slots[request].truncated = left != 0;
+                done.push(request);
+            } else {
+                self.queue.push_back((request, left));
+            }
+        }
+        done
+    }
+}

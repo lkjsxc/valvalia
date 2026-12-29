@@ -1,0 +1,7 @@
+struct Packet { data: Vec<u8> }
+fn deliver(packet: Packet) { assert!(packet.data[0] == 7); }
+pub fn main() {
+    let packet = Packet { data: vec![7u8] };
+    assert!(packet.data[0] == 7);
+    deliver(packet);
+}
