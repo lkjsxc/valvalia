@@ -1,0 +1,89 @@
+use crate::board::Board;
+use crate::pads::Plan;
+use crate::search;
+use crate::tracks;
+
+fn reason(plan: &Plan, board: &Board, copper: &[usize], cell: usize) -> String {
+    if board.walls[cell] { return "#".to_string(); }
+    let pad = plan.owner[cell];
+    if pad != 0 {
+        return format!("p{}", plan.nets[pad-1].name);
+    }
+    let track = copper[cell];
+    assert!(track != 0);
+    format!("t{}", plan.nets[track-1].name)
+}
+
+fn ids(set: &[bool]) -> String {
+    let mut s = String::new();
+    for i in 0..set.len() {
+        if set[i] {
+            if !s.is_empty() { s.push(','); }
+            s.push_str(&i.to_string());
+        }
+    }
+    s
+}
+
+pub fn explain(board: &Board, plan: &Plan, copper: &[usize], net: usize, reached: &[bool])
+    -> String
+{
+    let mut boundary = vec![false; copper.len()];
+    assert!(reached[plan.nets[net].source.cell]);
+    assert!(!reached[plan.nets[net].destination.cell]);
+    for i in 0..reached.len() {
+        if reached[i] {
+            assert!(tracks::available(board, plan, copper, net, i));
+            for next in search::neighbors(board, i) {
+                if !reached[next] {
+                    assert!(!tracks::available(board, plan, copper, net, next));
+                    boundary[next] = true;
+                }
+            }
+        }
+    }
+    let mut s = format!("no[{}](", ids(reached));
+    let mut first = true;
+    for i in 0..boundary.len() {
+        if boundary[i] {
+            if !first { s.push(','); }
+            first = false;
+            s.push_str(&format!("{}={}", i, reason(plan, board, copper, i)));
+        }
+    }
+    s.push(')');
+    s
+}
+
+// Rebuild the certificate without consulting the priority queue. This is
+// also used at the owner boundary to check a worker's reported failure.
+pub fn verify(board: &Board, plan: &Plan, copper: &[usize], net: usize, report: &str) -> bool {
+    let source = plan.nets[net].source.cell;
+    let mut todo = vec![source];
+    let mut seen = vec![false; copper.len()];
+    seen[source] = true;
+    while let Some(id) = todo.pop() {
+        if id == plan.nets[net].destination.cell {
+            return false;
+        }
+        for next in search::neighbors(board, id) {
+            if !seen[next] && tracks::available(board, plan, copper, net, next) {
+                seen[next] = true;
+                todo.push(next);
+            }
+        }
+    }
+    explain(board, plan, copper, net, &seen) == report
+}
+
+pub fn first(board: &Board, plan: &Plan) -> String {
+    let copper = vec![0usize; board.walls.len()];
+    let mut work = search::buffer();
+    let route = work.find(board, plan, &copper, 0);
+    if route.cells.is_empty() {
+        let report = explain(board, plan, &copper, 0, &work.settled);
+        assert!(verify(board, plan, &copper, 0, &report));
+        return report;
+    }
+    tracks::show(board, &route)
+}

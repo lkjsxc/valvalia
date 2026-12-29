@@ -1,0 +1,102 @@
+mod claims;
+mod faults;
+mod slots;
+mod dispatch;
+mod receive;
+mod workers;
+mod pads;
+mod tracks;
+mod search;
+mod queue;
+mod failure;
+mod routing;
+mod edits;
+mod reuse;
+mod proposal;
+mod batch;
+mod optimal;
+mod recovery;
+mod board;
+
+mod decimal;
+use crate::decimal::number;
+
+fn request(line: &str) -> Result<String, String> {
+    if line.len() > 4096 {
+        return Err("length".to_string());
+    }
+    let words: Vec<&str> = line.split_ascii_whitespace().collect();
+    if words.len() < 3 {
+        return Err("syntax".to_string());
+    }
+    let board = board::read(words[1], words[2])?;
+    let mode = words[0];
+    if mode == "board" && words.len() == 3 {
+        return Ok(board.draw());
+    }
+    if mode == "cell" && words.len() == 6 {
+        let z = number(words[3])?;
+        let y = number(words[4])?;
+        let x = number(words[5])?;
+        let id = board.index(z, y, x)?;
+        return Ok(format!("{} {}", id, if board.walls[id] { "#" } else { "." }));
+    }
+    if words.len() >= 4 && mode != "board" && mode != "cell" {
+        let plan = pads::read(&board, words[3])?;
+        if mode == "pads" && words.len() == 4 {
+            return Ok(pads::describe(&plan));
+        }
+        return command(&board, &plan, mode, &words[4..]);
+    }
+    Err("syntax".to_string())
+}
+
+fn command(board: &board::Board, plan: &pads::Plan, mode: &str, args: &[&str])
+    -> Result<String, String>
+{
+    if mode == "workers" { return workers::history(board, plan, args); }
+    if mode == "track" { return tracks::supplied(board, plan, args); }
+    if mode == "find" && args.is_empty() { return Ok(search::single(board, plan)); }
+    if mode == "explain" && args.is_empty() { return Ok(failure::first(board, plan)); }
+    if mode == "route" && args.is_empty() { return Ok(routing::serial(board, plan)); }
+    if mode == "edit" { return edits::history(board, plan, args, false); }
+    if mode == "reuse" { return edits::history(board, plan, args, true); }
+    if mode == "propose" && args.is_empty() { return Ok(proposal::run(board, plan)); }
+    if mode == "recover" { return recovery::demonstration(board, plan, args); }
+    Err("syntax".to_string())
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let mut data = vec![0u8; 65537];
+    let mut used = 0usize;
+    loop {
+        if used == data.len() {
+            out.write(b"error input\n");
+            return;
+        }
+        let Ok(n) = input.read(&mut data[used..]) else {
+            out.write(b"error input\n");
+            return;
+        };
+        if n == 0 { break; }
+        used += n;
+    }
+    let Ok(text) = std::str::from_utf8(&data[..used]) else {
+        out.write(b"error encoding\n");
+        return;
+    };
+    let mut left = 1048576usize;
+    for line in text.lines() {
+        let reply = match request(line) {
+            Ok(s) => s,
+            Err(e) => format!("error {}", e),
+        };
+        if reply.len() >= left {
+            out.write(b"error output\n");
+            return;
+        }
+        left -= reply.len() + 1;
+        out.write(reply.as_bytes());
+        out.write(b"\n");
+    }
+}

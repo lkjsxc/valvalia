@@ -1,0 +1,107 @@
+use crate::board::Board;
+use crate::pads::Plan;
+use crate::routing::{self, Answer, Layout};
+use crate::search;
+use crate::tracks;
+
+// All proposals in a round use the same obstacle and pad snapshot. Keep
+// successful proposals and failed certificates in the same ordered list.
+#[derive(Clone)]
+pub struct Proposal {
+    pub priority: usize,
+    pub answer: Answer,
+    pub pops: usize,
+}
+
+pub fn propose(board: &Board, plan: &Plan, i: usize, work: &mut search::Buffer) -> Proposal {
+    let clear = vec![0usize; board.walls.len()];
+    let answer = routing::solve(board, plan, &clear, i, work);
+    Proposal { priority: i, answer, pops: work.pops }
+}
+
+pub fn gather(board: &Board, plan: &Plan) -> Vec<Proposal> {
+    let mut work = search::buffer();
+    let mut replies = Vec::new();
+    for i in 0..plan.nets.len() {
+        replies.push(propose(board, plan, i, &mut work));
+    }
+    replies
+}
+
+pub struct Decision {
+    pub priority: usize,
+    pub conflict: Vec<usize>,
+    pub stale: bool,
+}
+
+pub struct Settlement {
+    pub layout: Layout,
+    pub decisions: Vec<Decision>,
+    pub redone: usize,
+}
+
+fn check(p: &Proposal, layout: &Layout) -> Decision {
+    let mut conflict = Vec::new();
+    for &id in &p.answer.route.cells {
+        if layout.copper[id] != 0 {
+            conflict.push(id);
+        }
+    }
+    // A failure stays a failure under added restrictions, but its
+    // reachable set, boundary or owner names may now be wrong.
+    let stale = p.answer.route.cells.is_empty() && p.priority != 0;
+    Decision { priority: p.priority, conflict, stale }
+}
+
+pub fn settle(board: &Board, plan: &Plan, ordered: &[Proposal]) -> Settlement {
+    let mut layout = routing::empty(board);
+    let mut work = search::buffer();
+    let mut decisions = Vec::new();
+    let mut redone = 0usize;
+    for p in ordered {
+        let i = p.priority;
+        assert!(layout.answers.len() == i);
+        let decision = check(p, &layout);
+        layout.pops += p.pops;
+        if decision.stale || !decision.conflict.is_empty() {
+            redone += 1;
+            let answer = routing::solve(board, plan, &layout.copper, i, &mut work);
+            layout.pops += work.pops;
+            layout.commit(answer);
+        } else {
+            // Only cells were removed, so no better alternative has appeared.
+            layout.commit(p.answer.clone());
+        }
+        decisions.push(decision);
+    }
+    Settlement { layout, decisions, redone }
+}
+
+fn detail(board: &Board, plan: &Plan, proposals: &[Proposal], result: &Settlement) -> String {
+    let mut text = String::new();
+    for d in &result.decisions {
+        let i = d.priority;
+        if i != 0 { text.push(' '); }
+        text.push_str(&plan.nets[i].name);
+        text.push('=');
+        text.push_str(&tracks::show(board, &proposals[i].answer.route));
+        if d.stale {
+            text.push_str("!refresh");
+        }
+        for &x in &d.conflict {
+            let owner = result.layout.copper[x] - 1;
+            text.push_str(&format!("!{}={}", x, plan.nets[owner].name));
+        }
+    }
+    text.push_str(&format!(" redo={} ", result.redone));
+    text.push_str(&result.layout.describe(board, plan));
+    text
+}
+
+pub fn run(board: &Board, plan: &Plan) -> String {
+    let proposals = gather(board, plan);
+    let result = settle(board, plan, &proposals);
+    assert!(result.layout.replay(board, plan));
+    assert!(routing::serial(board, plan) == result.layout.describe(board, plan));
+    detail(board, plan, &proposals, &result)
+}

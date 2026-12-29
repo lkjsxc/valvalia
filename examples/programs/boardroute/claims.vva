@@ -1,0 +1,133 @@
+// Preserve the workers' initial claims as well as the settled layout.
+// A via collision can occur at either endpoint. Neither cell disappears
+// from this report when a later net reroutes on another layer.
+use crate::board::Board;
+use crate::pads::Plan;
+use crate::proposal::Proposal;
+use crate::routing::{Answer, Layout};
+use crate::slots::State;
+use crate::tracks::{self, Route};
+
+struct Visit {
+    priority: usize,
+    step: usize,
+    via: bool,
+}
+
+struct Intersection {
+    cell: usize,
+    claims: Vec<Visit>,
+    winner: usize,
+}
+
+struct Index {
+    by_cell: Vec<Vec<Visit>>,
+}
+
+fn empty(size: usize) -> Index {
+    let mut by_cell = Vec::new();
+    for _ in 0..size {
+        by_cell.push(Vec::new());
+    }
+    Index { by_cell }
+}
+
+fn at_via(board: &Board, path: &Route, i: usize) -> bool {
+    let cells = &path.cells;
+    if i > 0 && tracks::step(board, cells[i-1], cells[i]) == 3 {
+        return true;
+    }
+    i + 1 < cells.len() && tracks::step(board, cells[i], cells[i+1]) == 3
+}
+
+impl Index {
+    fn add(&mut self, board: &Board, p: &Proposal) {
+        let path = &p.answer.route;
+        for j in 0..path.cells.len() {
+            let x = path.cells[j];
+            let hit = Visit {
+                priority: p.priority,
+                step: j,
+                via: at_via(board, path, j),
+            };
+            self.by_cell[x].push(hit);
+        }
+    }
+
+    fn contested(self, layout: &Layout) -> Vec<Intersection> {
+        let mut result = Vec::new();
+        let mut cell = 0usize;
+        for claims in self.by_cell {
+            if claims.len() > 1 {
+                let winner = layout.copper[cell];
+                result.push(Intersection { cell, claims, winner });
+            }
+            cell += 1;
+        }
+        result
+    }
+}
+
+fn priorities(states: &[State], count: usize) -> Vec<&Proposal> {
+    let mut ordered = Vec::new();
+    for i in 0..count {
+        let slot = i % states.len();
+        let index = i / states.len();
+        let p = &states[slot].cache[index];
+        assert!(p.priority == i);
+        ordered.push(p);
+    }
+    ordered
+}
+
+fn answer_text(board: &Board, a: &Answer) -> String {
+    if a.route.cells.is_empty() {
+        return a.report.clone();
+    }
+    tracks::show(board, &a.route)
+}
+
+fn append_claims(text: &mut String, board: &Board, plan: &Plan, ordered: &[&Proposal]) {
+    for i in 0..ordered.len() {
+        if i != 0 { text.push(' '); }
+        text.push_str(&plan.nets[i].name);
+        text.push('=');
+        text.push_str(&answer_text(board, &ordered[i].answer));
+    }
+}
+
+fn append_cell(text: &mut String, plan: &Plan, entry: &Intersection) {
+    text.push_str(&entry.cell.to_string());
+    text.push('[');
+    for j in 0..entry.claims.len() {
+        let v = &entry.claims[j];
+        if j != 0 { text.push(','); }
+        text.push_str(&plan.nets[v.priority].name);
+        text.push('@');
+        text.push_str(&v.step.to_string());
+        if v.via { text.push('v'); }
+    }
+    text.push_str("]=");
+    if entry.winner == 0 {
+        text.push('.');
+    } else {
+        text.push_str(&plan.nets[entry.winner-1].name);
+    }
+}
+
+pub fn describe(board: &Board, plan: &Plan, layout: &Layout, states: &[State]) -> String {
+    let ordered = priorities(states, plan.nets.len());
+    let mut index = empty(board.walls.len());
+    for p in &ordered {
+        index.add(board, p);
+    }
+    let contested = index.contested(layout);
+    let mut text = String::new();
+    append_claims(&mut text, board, plan, &ordered);
+    text.push('~');
+    for i in 0..contested.len() {
+        if i != 0 { text.push('/'); }
+        append_cell(&mut text, plan, &contested[i]);
+    }
+    text
+}
