@@ -1,12 +1,28 @@
 # Rollback Duel
 
+Two players can move and score before the other player's move arrives.
+Each client repeats the other player's latest known move in tick order,
+starting with idle. Only consecutive ticks with both real moves can reach
+the official feed. A guard arriving late can cancel a predicted hit.
+
+## Run
+
 From the repository root, set `VALVALIA_COMPILER` to the absolute path of a
 valvalia binary with its accompanying `library` directory. Put rustc on PATH.
 
 ```sh
-python3 -B examples/programs/rollbackduel/check.py interpreter --through 12
-python3 -B examples/programs/rollbackduel/check.py native --through 12
+python3 -B examples/programs/rollbackduel/check.py interpreter --through 13
+python3 -B examples/programs/rollbackduel/check.py native --through 13
 ```
+
+The checks use Python 3, rustc with scoped threads, and Linux for task
+sampling. They build temporary files under the repository's `target/`.
+The two commands run every stage. Use a lower `--through` number for
+earlier fixtures. To split a long run into separate commands, add each
+of `--functional --half 1`, `--functional --half 2`, `--mutation`,
+`--timings`, `--safety`, `--limits` and `--threads` in turn.
+
+## Script and trace
 
 The arena table prints the resulting A and B cells for every initial
 0 ≤ A < B ≤ 6 and both actions, nested in A cell, B cell, A action, B action
@@ -41,8 +57,9 @@ starting state, actions, resulting state and points before publication.
 
 An optional width after `saved` or `history` is 1 to 256 (default 256).
 A full window blocks play until a prefix retires. Views include the
-confirming ticks just before retirement. The saved client compacts and
-reuses two buffers with a base state and preceding moves. The owner keeps
+confirming ticks just before retirement. The saved client uses two
+circular buffers indexed by (tick − 1) modulo width. It keeps a base state
+and the last confirmed pair for the next prediction. The owner keeps
 its bounded original log. The full-history comparison retains all inputs.
 Add `--mutation` to either check command to run the last-arrival counterexample.
 
@@ -59,8 +76,11 @@ replays at most once from its earliest changed tick. `reply ID accepted`
 identifies the pair of owned snapshots used for that update. Both snapshots
 include every unconfirmed row, even when only one worker learned a move.
 
-Use `--half 1` and `--half 2` separately for the first and last 192 exhaustive
-schedules on hosts with short time limits. Both include all the other fixtures.
+The two halves cover 192 exhaustive schedules each and repeat the smaller
+functional fixtures. The [Python oracle](check.py) keeps the entire original
+script and a set of delivered keys. It finds the greatest known earlier
+tick for each prediction and replays from the opening positions. Ticket
+changes come from differences of predicted point sets before retirement.
 
 `old-first N ...` and `new-first N ...` split the same list after N items,
 requiring two nonempty parts. Each request has its own join. The two pairs
@@ -80,6 +100,43 @@ deliveries in tick and player order, then `open` leaves the match playable.
 The owner clears the workers and replays the original confirmed prefix
 from the initial state against each published point and the final state.
 After explicit shutdown use a match header to begin another game.
+
+## Joined workers
+
+Use `saved W parallel` or `history W parallel` for joined workers. Replace
+`parallel` with `reversed` to give the first physical slot to B. The default
+is `serial`. These commands use only stdin, stdout and the thread grant.
+
+```sh
+d=examples/programs/rollbackduel
+for engine in interpreter native
+do
+    for width in 1 2 4
+    do
+        "$VALVALIA_COMPILER" run "$d/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine "$engine" --grant input --grant out --grant threads="$width" < "$d/fixtures/threads.txt"
+    done
+done
+```
+
+[Workers](worker.vva) owns two slots across calls to
+`std::slice::par_for_each`. Each slot has a private client, one request
+and one answer. A play sends the player's own action. Delivery sends
+only released moves of the other player. The owner moves both answers
+out after the join and orders them by player. No worker has I/O authority.
+The [owner's delivery log](deliveries.vva) checks every known flag and
+released move in the accepted snapshots before the feed advances.
+
+The grant is a ceiling. A two-slot join can use at most two workers.
+`--threads` compares both slot orders at all three widths to the same
+serial trace and the oracle. It checks for paired calls in emitted IR
+and samples Linux tasks in a separate repeated native run. Polling can
+miss short-lived workers.
+
+A future phase operation could own the private output slots and collect
+messages in order. A pool could also retain client state, version
+requests and close the slots. The duel would still choose the private
+inputs, group deliveries, validate both views against the log, compare
+newly confirmed outcomes and reconcile tickets. It uses no task library.
 
 ## Measuring replay
 
@@ -102,7 +159,7 @@ This measures snapshot data volume. In-memory object and allocator sizes
 are implementation dependent.
 
 Use `--timings` for the six measurements alone, or `--functional` for the
-remaining checks. The driver times process launch through stdout collection
+script fixtures. The driver times process launch through stdout collection
 with a monotonic host clock. Interpreter times include loading and checking
 fresh IR. Native and Rust times exclude compilation. The Rust witness
 creates two scoped workers for each request and retains their owned
@@ -119,3 +176,16 @@ parallel arms. Both reject overwriting a borrowed tick, returning a
 reference into a local buffer, reusing a consumed ticket or sent reply,
 and mutating one history from both workers. Rust permits implicit drop
 on early return. A valvalia linear ticket requires explicit settlement.
+
+The Rust comparison can also run independently.
+
+```sh
+mkdir -p target
+rustc --edition=2021 -O examples/programs/rollbackduel/witness.rs -o target/duel-witness
+target/duel-witness
+target/duel-witness saved wrong
+```
+
+The first invocation prints the 525 arena rows. The second accepts the same
+mode and schedule as `bench`. The Rust driver uses separate owned client
+histories and reports the same seven quantities.

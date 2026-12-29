@@ -67,7 +67,7 @@ fn open(reference: bool) -> Trial {
         state: score::initial(),
         bytes: 0,
         requests: 0,
-        workers: worker::open(reference, WIDTH),
+        workers: worker::open(reference, WIDTH, crate::schedule::Execution::Serial),
     }
 }
 

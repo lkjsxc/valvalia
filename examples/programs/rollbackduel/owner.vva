@@ -9,6 +9,7 @@ use crate::worker;
 
 pub struct Match {
     plays: Vec<Pair>,
+    sent: crate::deliveries::Log,
     feed: feed::Feed,
     width: usize,
     pub totals: tickets::Counts,
@@ -16,13 +17,14 @@ pub struct Match {
     accepted: Option<Joined>,
 }
 
-pub fn start(reference: bool, width: usize) -> Match {
+pub fn start(reference: bool, width: usize, execution: crate::schedule::Execution) -> Match {
     Match {
         width,
         totals: tickets::zero(),
         plays: Vec::new(),
+        sent: crate::deliveries::empty(),
         feed: feed::empty(),
-        workers: worker::open(reference, width),
+        workers: worker::open(reference, width, execution),
         accepted: None,
     }
 }
@@ -36,6 +38,7 @@ impl Match {
             return Err(fault(1, "window"));
         }
         self.plays.push(pair);
+        self.sent.append();
         let pair = self.workers.dispatch(self.feed.through, Some(pair), &[], &self.plays);
         self.receive(pair, out);
         Ok(())
@@ -43,6 +46,7 @@ impl Match {
 
     pub fn deliver(&mut self, batch: &Batch, out: &mut Stdout) -> Result<(), Fault> {
         message::validate(&batch.items, self.plays.len())?;
+        self.sent.record(&batch.items);
         let base = self.feed.through;
         if batch.order == Order::Together {
             let pair = self.workers.dispatch(base, None, &batch.items, &self.plays);
@@ -86,6 +90,7 @@ impl Match {
 
     pub fn settle(&mut self, q: Vec<Ticket>, out: &mut Stdout) -> Vec<Ticket> {
         let pair = self.accepted.take().unwrap();
+        let confirmed = self.sent.check(&pair, &self.plays, self.feed.through, self.feed.state);
         let tick = self.plays.len();
         let mut line = crate::line::begin("view");
         line.number(tick);
@@ -97,7 +102,7 @@ impl Match {
         trace::window(Player::A, left, out);
         trace::window(Player::B, right, out);
         let next = tickets::reconcile(q, left, &mut self.totals, out);
-        self.feed.confirm(&self.plays, left, right, out);
+        self.feed.confirm(confirmed, left, out);
         self.workers.retire(self.feed.through);
         tickets::confirm(next, &self.feed, &mut self.totals, out)
     }
@@ -108,7 +113,7 @@ impl Match {
         if self.feed.through == self.plays.len() {
             return true;
         }
-        self.workers.missing(self.feed.through, self.plays.len(), out);
+        self.sent.missing(self.feed.through, out);
         out.write(b"open\n");
         false
     }

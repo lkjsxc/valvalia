@@ -1,6 +1,7 @@
 //! Only slot-local inputs enter the worker. A joined reply owns a snapshot
 //! and does not carry the client's storage back to the owner.
 use crate::arena::{Pair, Player};
+use crate::schedule::{Execution, Respond};
 use crate::client::{Client, new_client};
 use crate::message::{self, Delivery, Joined, Reply, Request};
 
@@ -20,37 +21,51 @@ fn empty(side: Player, reference: bool, width: usize) -> Slot {
     }
 }
 
-fn execute(slot: &mut Slot) {
-    let request = slot.inbox.take().unwrap();
-    assert!(slot.answer.is_none());
-    assert!(request.id == slot.version + 1);
-    slot.version = request.id;
-    let mut first = 0;
-    if let Some(action) = request.own {
-        assert!(request.remote.is_empty());
-        slot.client.append(action);
-    } else {
-        first = slot.client.correct(&request.remote);
+impl Respond for Slot {
+    type Answer = Reply;
+
+    fn respond(&mut self) -> Reply {
+        let request = self.inbox.take().unwrap();
+        assert!(self.answer.is_none());
+        assert!(request.id == self.version + 1);
+        self.version = request.id;
+        let mut first = 0;
+        if let Some(action) = request.own {
+            assert!(request.remote.is_empty());
+            self.client.append(action);
+        } else {
+            first = self.client.correct(&request.remote);
+        }
+        let frames = self.client.snapshot(request.through);
+        Reply {
+            id: request.id,
+            side: self.client.side,
+            first,
+            frames,
+        }
     }
-    let frames = slot.client.active(request.through).to_vec();
-    slot.answer = Some(Reply {
-        id: request.id,
-        side: slot.client.side,
-        first,
-        frames,
-    });
+}
+
+fn execute(index: usize, slot: &mut Slot) {
+    assert!(index < 2);
+    let reply = slot.respond();
+    slot.answer = Some(reply);
 }
 
 pub struct Workers {
     slots: Vec<Slot>,
+    execution: Execution,
     pub newest: usize,
 }
 
-pub fn open(reference: bool, width: usize) -> Workers {
+pub fn open(reference: bool, width: usize, execution: Execution) -> Workers {
     let mut slots = Vec::new();
     slots.push(empty(Player::A, reference, width));
     slots.push(empty(Player::B, reference, width));
-    Workers { slots, newest: 0 }
+    if execution == Execution::Reversed {
+        slots.swap(0, 1);
+    }
+    Workers { slots, execution, newest: 0 }
 }
 
 impl Workers {
@@ -62,8 +77,12 @@ impl Workers {
             let side = slot.client.side;
             slot.inbox = Some(message::request(side, self.newest, through, play, items, plays));
         }
-        for slot in &mut self.slots {
-            execute(slot);
+        if self.execution == Execution::Serial {
+            for i in 0..self.slots.len() {
+                execute(i, &mut self.slots[i]);
+            }
+        } else {
+            std::slice::par_for_each(&mut self.slots, execute);
         }
         // This is the join. Only now may either reply leave its slot.
         let first = self.slots[0].answer.take().unwrap();
@@ -83,27 +102,6 @@ impl Workers {
 }
 
 impl Workers {
-    pub fn missing(&self, through: usize, latest: usize, out: &mut Stdout) {
-        let mut count = 0;
-        for i in 0..latest - through {
-            for source in [Player::A, Player::B] {
-                for slot in &self.slots {
-                    if slot.client.side == source.other() {
-                        let frame = slot.client.active(through)[i];
-                        if !frame.known {
-                            let mut line = crate::line::begin("missing");
-                            line.word(source.name());
-                            line.number(frame.tick);
-                            line.end(out);
-                            count += 1;
-                        }
-                    }
-                }
-            }
-        }
-        assert!(count != 0);
-    }
-
     pub fn shutdown(&mut self) {
         assert!(self.slots.len() == 2);
         for slot in &self.slots {

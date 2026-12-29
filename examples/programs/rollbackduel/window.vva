@@ -1,0 +1,42 @@
+//! Logical ticks are one-based. A tick keeps its physical slot until the
+//! owner retires it. Both the inputs and the snapshots use this mapping.
+pub struct Window {
+    limit: usize,
+    base: usize,
+    latest: usize,
+}
+
+pub fn new(limit: usize) -> Window {
+    assert!(limit > 0);
+    Window { limit, base: 0, latest: 0 }
+}
+
+impl Window {
+    pub fn base(&self) -> usize {
+        self.base
+    }
+
+    pub fn len(&self) -> usize {
+        self.latest - self.base
+    }
+
+    pub fn latest(&self) -> usize {
+        self.latest
+    }
+
+    pub fn index(&self, tick: usize) -> usize {
+        assert!(tick > self.base && tick <= self.latest);
+        (tick - 1) % self.limit
+    }
+
+    pub fn reserve(&mut self) -> usize {
+        assert!(self.len() < self.limit);
+        self.latest += 1;
+        self.index(self.latest)
+    }
+
+    pub fn retire(&mut self, through: usize) {
+        assert!(self.base <= through && through <= self.latest);
+        self.base = through;
+    }
+}

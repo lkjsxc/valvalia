@@ -1,5 +1,6 @@
 //! One-based field numbers include the command itself.
-use crate::message::{Batch, Delivery, Order};
+use crate::schedule::Execution;
+use crate::message::{BadTick, Batch, Delivery, Order};
 use crate::arena::{Action, Pair, Player};
 
 pub const MAX_TICKS: usize = 256;
@@ -15,12 +16,18 @@ pub fn fault(field: usize, reason: &'static str) -> Fault {
     Fault { field, reason }
 }
 
+impl From<BadTick> for Fault {
+    fn from(problem: BadTick) -> Self {
+        fault(problem.field, "tick")
+    }
+}
+
 pub enum Command {
     Table,
     Speed(bool, crate::speed::Schedule),
     Close(bool),
     Exact,
-    Delayed(bool, usize),
+    Delayed(bool, usize, Execution),
     Deliver(Batch),
     Play(Pair),
 }
@@ -78,13 +85,18 @@ pub fn parse(line: &str) -> Result<Command, Fault> {
         "history" | "saved" => {
             let mut width = MAX_TICKS;
             if words.len() > 1 {
-                count(&words, 2)?;
+                if words.len() > 3 { return Err(fault(4, "extra")); }
                 width = words[1].parse::<usize>().unwrap_or(0);
                 if width == 0 || width > MAX_TICKS {
                     return Err(fault(2, "width"));
                 }
             }
-            Ok(Command::Delayed(words[0] == "history", width))
+            let execution = if words.len() == 3 {
+                Execution::parse(words[2]).ok_or(fault(3, "execution"))?
+            } else {
+                Execution::Serial
+            };
+            Ok(Command::Delayed(words[0] == "history", width, execution))
         }
         "deliver" | "batch" => {
             if words[0] == "deliver" { count(&words, 3)?; }

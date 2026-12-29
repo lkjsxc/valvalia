@@ -1,3 +1,6 @@
+mod deliveries;
+mod window;
+mod schedule;
 mod speed;
 mod accounting;
 mod snapshot;
@@ -34,9 +37,9 @@ fn apply(game: &mut Game, cmd: Command, out: &mut Stdout) -> Result<(), Fault> {
         Command::Speed(reference, schedule) => speed::measure(reference, schedule).report(out),
         Command::Table => arena::table(out),
         Command::Exact => *game = new_game(),
-        Command::Delayed(reference, width) => {
+        Command::Delayed(reference, width, execution) => {
             game.closed = false;
-            game.delayed = Some(owner::start(reference, width));
+            game.delayed = Some(owner::start(reference, width, execution));
         }
         Command::Deliver(items) => {
             if let Some(delayed) = &mut game.delayed {
@@ -72,7 +75,7 @@ fn read_script(input: &mut Stdin) -> Result<Vec<u8>, &'static str> {
     }
 }
 
-pub fn main(mut input: Stdin, mut out: Stdout) {
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
     let bytes = match read_script(&mut input) {
         Ok(bytes) => bytes,
         Err(reason) => {
@@ -108,7 +111,7 @@ fn command(game: &mut Game, q: Vec<Ticket>, n: usize, line: &str, out: &mut Stdo
             return q;
         }
     };
-    if matches!(&cmd, Command::Exact | Command::Delayed(_, _)) {
+    if matches!(&cmd, Command::Exact | Command::Delayed(_, _, _)) {
         close(game, q, out);
         assert!(apply(game, cmd, out).is_ok());
         return Vec::new();

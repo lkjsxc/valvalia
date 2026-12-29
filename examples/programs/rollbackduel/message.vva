@@ -1,7 +1,6 @@
 //! The owner translates a list of public keys into two private requests.
 use crate::arena::{Action, Pair, Player};
 use crate::client::Frame;
-use crate::script::{Fault, fault};
 
 #[derive(Clone, Copy)]
 pub struct Delivery {
@@ -48,10 +47,14 @@ pub struct Joined {
     pub b: Reply,
 }
 
-pub fn validate(items: &[Delivery], latest: usize) -> Result<(), Fault> {
+pub struct BadTick {
+    pub field: usize,
+}
+
+pub fn validate(items: &[Delivery], latest: usize) -> Result<(), BadTick> {
     for item in items {
         if item.tick == 0 || item.tick > latest {
-            return Err(fault(item.field, "tick"));
+            return Err(BadTick { field: item.field });
         }
     }
     Ok(())

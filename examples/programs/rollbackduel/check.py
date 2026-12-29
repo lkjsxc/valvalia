@@ -280,12 +280,12 @@ def mutation(cmd, work):
         nonlocal original
         assert original.count(anchor) == 1, anchor
         original = original.replace(anchor, value)
-    change("    base_tick: usize,", "    arrival: Action,\n    base_tick: usize,")
-    change("        base_tick: 0,", "        arrival: Action::Idle,\n        base_tick: 0,")
+    change("    window: crate::window::Window,", "    arrival: Action,\n    window: crate::window::Window,")
+    change("        window: crate::window::new(limit),", "        arrival: Action::Idle,\n        window: crate::window::new(limit),")
     change("self.history[i].remote = Some(fact.action);",
            "self.arrival = fact.action; self.history[i].remote = Some(fact.action);")
-    change("for i in first..self.history.len() {",
-           "if first == self.frames.len() { last = self.arrival; } for i in first..self.history.len() {")
+    change("for offset in first..self.window.len() {",
+           "if appending { last = self.arrival; } for offset in first..self.window.len() {")
     file.write_text(original)
     wrong_cmd = [work / "main.vva" if arg == HERE / "main.vva" else arg for arg in cmd]
     got = run(wrong_cmd, data)
@@ -302,17 +302,55 @@ def mutation(cmd, work):
         raise SystemExit("last-arrival mutant passed")
 
 
+def limits(cmd, work):
+    ir = work / "limits.vvair"
+    run([V, "ir", HERE / "main.vva", *FLAGS, "-o", ir])
+    args = [ir if arg == HERE / "main.vva" else arg for arg in cmd]
+    # Invalid complete inputs must not expose even the opening play.
+    bad = [("play hit hit\n".encode() + b"x" * 262144, "input-limit"),
+           (b"play hit hit\n\xff", "utf8")]
+    for data, reason in bad:
+        result = subprocess.run(args, input=data, capture_output=True, timeout=40)
+        assert not result.returncode and not result.stderr, result.stderr[:300]
+        compare(reason, result.stdout.decode(), f"error 0 0 {reason}\n")
+    for n in (512, 513):
+        line = "play hit hit".ljust(n)
+        target = "tick 1 2 3 1 1 AB\n" if n == 512 else "error 1 1 line-limit\n"
+        compare(f"line {n}", run(args, line), target)
+    script = ("saved 1\nplay hit guard\nplay left zap\ndeliver A 1 extra\n"
+              "saved 2 invalid\nbatch B 1 A -1\nplay hit hit\nbatch B 1 A 1\nfinish\n")
+    first, _ = "".join(delayed("saved 1\nplay hit guard\n", 0)).split("cancel 1", 1)
+    tail = "".join(delayed("saved 1\nplay hit guard\nbatch B 1 A 1\nfinish\n", 0))
+    expected = (first + "error 3 3 action\nerror 4 4 extra\nerror 5 3 execution\n"
+                "error 6 5 tick\nerror 7 1 window\n" + tail[len(first):])
+    compare("rejected commands leave the pending ticket intact", run(args, script), expected)
+    print("complete 5/5 input controls")
+
+
 def check(args, work):
     rust = work / "witness"
     run(["rustc", "--edition=2021", "-O", HERE / "witness.rs", "-o", rust])
     cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", args.engine,
            "--grant", "out", "--grant", "input"]
-    if args.safety or (args.through >= 12 and not (args.functional or args.timings or args.mutation)):
+    if args.limits:
+        limits(cmd, work)
+        return
+    if args.mutation:
+        mutation(cmd, work)
+        return
+    if args.through >= 13 and not (args.functional or args.timings or args.safety):
+        import parallel
+        parallel.check(run, compare, V, FLAGS, args.engine, HERE / "main.vva", work,
+                       fixture, delayed)
+        if args.threads:
+            return
+        limits(cmd, work)
+    if args.through >= 12 and not (args.functional or args.timings):
         import safety
         safety.check(run, compare, V, FLAGS, args.engine, work)
         if args.safety:
             return
-    if args.timings or (args.through >= 11 and not args.functional and not args.mutation):
+    if args.through >= 11 and not args.functional:
         import timings
         ir = work / "duel.vvair"
         run([V, "ir", HERE / "main.vva", *FLAGS, "-o", ir])
@@ -325,9 +363,8 @@ def check(args, work):
         if args.timings:
             print("complete 6/6 timings with Rust")
             return
-    if args.mutation:
+    if args.through >= 6 and not args.functional:
         mutation(cmd, work)
-        return
     rows = "".join(arena())
     compare("Rust arena", run([rust]), rows)
     data = "arena\n"
@@ -364,6 +401,8 @@ def check(args, work):
             assert len(set(tails)) == 1 and "cancel 1 1 A" in tails[0]
         if args.through >= 10:
             text += fixture("shutdown")
+        if args.through >= 13:
+            text += fixture("wrap")
         rows += "".join(delayed(text, data.count("\n")))
         data += text
     compare("duel", run(cmd, data), rows)
@@ -373,13 +412,17 @@ def check(args, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 13), required=True)
-    parser.add_argument("--mutation", action="store_true")
+    parser.add_argument("--through", type=int, choices=range(1, 14), required=True)
     parser.add_argument("--half", type=int, choices=(1, 2))
-    parser.add_argument("--timings", action="store_true")
-    parser.add_argument("--functional", action="store_true")
-    parser.add_argument("--safety", action="store_true")
+    only = parser.add_mutually_exclusive_group()
+    only.add_argument("--functional", action="store_true")
+    sections = {"mutation": 6, "timings": 11, "safety": 12, "threads": 13, "limits": 13}
+    for name in sections:
+        only.add_argument("--" + name, action="store_true")
     args = parser.parse_args()
+    for name, stage in sections.items():
+        if getattr(args, name) and args.through < stage:
+            parser.error(f"--{name} requires --through {stage} or later")
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as temp:
         check(args, Path(temp))

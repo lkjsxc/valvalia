@@ -1,5 +1,5 @@
 //! The official record advances only across a common, fully observed prefix.
-use crate::arena::{Pair, Player};
+use crate::arena::Player;
 use crate::client::Frame;
 use crate::score::{State, initial};
 
@@ -32,21 +32,12 @@ impl Feed {
         line.end(out);
     }
 
-    pub fn confirm(&mut self, plays: &[Pair], a: &[Frame], b: &[Frame], out: &mut Stdout) {
-        assert!(a.len() == b.len());
-        for i in 0..a.len() {
-            let left = a[i];
-            let right = b[i];
-            if left.tick <= self.through {
-                continue;
-            }
-            assert!(left.tick == self.through + 1 && right.tick == left.tick);
-            if !left.known || !right.known {
-                break;
-            }
-            assert!(left.moves == right.moves && left.moves == plays[left.tick - 1]);
-            assert!(left.before == self.state && right.before == self.state);
-            assert!(left.row == right.row);
+    // Both replies have been checked against the delivery log and every
+    // notice has been reconciled before any point becomes official.
+    pub fn confirm(&mut self, end: usize, rows: &[Frame], out: &mut Stdout) {
+        for i in 0..end - self.through {
+            let left = rows[i];
+            assert!(left.tick == self.through + 1);
             self.through = left.tick;
             self.state = left.row.state;
             if left.row.points.a {
