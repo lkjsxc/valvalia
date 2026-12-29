@@ -1,0 +1,135 @@
+use crate::error::{fail, Fault};
+use crate::input::{Bundle, Reader};
+use crate::mapping::{self, Counters, Segment};
+use crate::segments::{self, Scanner};
+
+pub struct Job {
+    pub bundle: Bundle,
+    pub cuts: Vec<usize>,
+}
+
+pub fn jobs(r: &mut Reader<'_>) -> Result<Vec<Job>, Fault> {
+    let n = r.number(4)?;
+    if n == 0 {
+        return Err(fail("slots", r.at));
+    }
+    let mut jobs = Vec::new();
+    for _ in 0..n {
+        let bundle = r.bundle()?;
+        let count = r.number(1024)?;
+        let mut cuts = Vec::new();
+        let mut previous = 0usize;
+        for _ in 0..count {
+            let at = r.at;
+            let end = r.number(bundle.mappings.len())?;
+            if end < previous {
+                return Err(fail("backward", at));
+            }
+            cuts.push(end);
+            previous = end;
+        }
+        if previous != bundle.mappings.len() {
+            return Err(fail("short-cuts", r.at));
+        }
+        jobs.push(Job { bundle, cuts });
+    }
+    Ok(jobs)
+}
+
+pub enum Status {
+    More,
+    End,
+    Invalid(Fault),
+}
+
+pub struct Batch {
+    pub slot: usize,
+    pub round: usize,
+    pub start: usize,
+    pub end: usize,
+    pub rows: Vec<Segment>,
+    pub status: Status,
+}
+
+struct Decoder {
+    scan: Scanner,
+    counters: Counters,
+}
+
+impl Decoder {
+    fn read(&mut self, bundle: &Bundle, end: usize, eof: bool, rows: &mut Vec<Segment>)
+        -> Result<(), Fault> {
+        let bytes = bundle.mappings.as_bytes();
+        while self.scan.offset < end {
+            let c = bytes[self.scan.offset];
+            if let Some(fields) = self.scan.byte(c)? {
+                rows.push(self.counters.apply(bundle, fields)?);
+            }
+        }
+        if eof {
+            if let Some(last) = self.scan.finish()? {
+                rows.push(self.counters.apply(bundle, last)?);
+            }
+        }
+        Ok(())
+    }
+}
+
+pub struct Worker {
+    pub slot: usize,
+    round: usize,
+    decoder: Decoder,
+    pub finished: bool,
+    pub reply: Option<Batch>,
+}
+
+pub fn worker(slot: usize, job: &Job) -> Worker {
+    Worker {
+        slot,
+        round: 0,
+        decoder: Decoder {
+            scan: segments::start(job.bundle.lengths.len()),
+            counters: mapping::reset(),
+        },
+        finished: false,
+        reply: None,
+    }
+}
+
+impl Worker {
+    // Both the parser and the delta history stay with this logical slot.
+    // A drained worker may move to a different thread on the next call.
+    pub fn step(&mut self, jobs: &[Job]) {
+        if self.finished {
+            return;
+        }
+        let job = &jobs[self.slot];
+        let start = self.decoder.scan.offset;
+        let eof = self.round == job.cuts.len();
+        let end = if eof { start } else { job.cuts[self.round] };
+        let mut rows = Vec::new();
+        let status = match self.decoder.read(&job.bundle, end, eof, &mut rows) {
+            Err(e) => {
+                self.finished = true;
+                Status::Invalid(e)
+            }
+            Ok(()) => {
+                if eof {
+                    self.finished = true;
+                    Status::End
+                } else {
+                    Status::More
+                }
+            }
+        };
+        self.reply = Some(Batch {
+            slot: self.slot,
+            round: self.round,
+            start,
+            end: self.decoder.scan.offset,
+            rows,
+            status,
+        });
+        self.round += 1;
+    }
+}

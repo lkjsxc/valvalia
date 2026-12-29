@@ -1,0 +1,116 @@
+use crate::chunks::{self, Batch, Job, Worker, Status};
+use crate::error::{fail, Fault};
+use crate::input::Reader;
+use crate::mapping::{self, Segment};
+
+struct Receiver {
+    next: usize,
+    offset: usize,
+    ended: bool,
+    error: bool,
+    ready: Vec<Segment>,
+    report: String,
+}
+
+fn receiver() -> Receiver {
+    Receiver {
+        next: 0,
+        offset: 0,
+        ended: false,
+        error: false,
+        ready: Vec::new(),
+        report: String::new(),
+    }
+}
+
+impl Receiver {
+    fn accept(&mut self, slot: usize, job: &Job, batch: Batch) -> Result<(), Fault> {
+        if self.ended || batch.slot != slot || batch.round != self.next ||
+            batch.start != self.offset || batch.end < batch.start {
+            return Err(fail("decode-reply", slot));
+        }
+        let eof = self.next == job.cuts.len();
+        let expected = if eof { self.offset } else { job.cuts[self.next] };
+        if batch.end > expected {
+            return Err(fail("decode-offset", slot));
+        }
+        let count = batch.rows.len();
+        let state = match batch.status {
+            Status::Invalid(e) => {
+                self.error = true;
+                self.ended = true;
+                format!("error {} {}", e.kind, e.at)
+            }
+            Status::More => {
+                if eof || batch.end != expected {
+                    return Err(fail("decode-more", slot));
+                }
+                "more".to_string()
+            }
+            Status::End => {
+                if !eof || batch.end != job.bundle.mappings.len() {
+                    return Err(fail("decode-end", slot));
+                }
+                self.ended = true;
+                "end".to_string()
+            }
+        };
+        self.report.push_str(&format!("{} {} {} {} {}\n", self.next, batch.start,
+            batch.end, count, state));
+        self.offset = batch.end;
+        self.next += 1;
+        for s in batch.rows {
+            self.ready.push(s);
+        }
+        Ok(())
+    }
+
+    fn summarize(&self, index: usize, out: &mut String) {
+        out.push_str(&format!("slot {}\n", index));
+        out.push_str(&self.report);
+        // A rejected stream's partial rows never become queryable.
+        if !self.error {
+            out.push_str(&mapping::describe(&self.ready));
+        }
+    }
+}
+
+fn dispatch(workers: &mut Vec<Worker>, jobs: &[Job]) {
+    for w in workers {
+        w.step(jobs);
+    }
+}
+
+pub fn decode(r: &mut Reader<'_>) -> Result<String, Fault> {
+    let jobs = chunks::jobs(r)?;
+    r.end()?;
+    let mut workers = Vec::new();
+    let mut receivers = Vec::new();
+    for slot in 0..jobs.len() {
+        workers.push(chunks::worker(slot, &jobs[slot]));
+        receivers.push(receiver());
+    }
+    let mut active = jobs.len();
+    let mut largest = 0usize;
+    while active != 0 {
+        dispatch(&mut workers, &jobs);
+        for i in 0..workers.len() {
+            if receivers[i].ended {
+                continue;
+            }
+            let Some(batch) = workers[i].reply.take() else {
+                return Err(fail("missing-batch", i));
+            };
+            largest = largest.max(batch.rows.len());
+            receivers[i].accept(i, &jobs[i], batch)?;
+            if receivers[i].ended {
+                active -= 1;
+            }
+        }
+    }
+    let mut text = format!("largest {}\n", largest);
+    for i in 0..receivers.len() {
+        receivers[i].summarize(i, &mut text);
+    }
+    Ok(text)
+}

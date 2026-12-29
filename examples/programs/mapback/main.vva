@@ -1,3 +1,5 @@
+mod chunks;
+mod rounds;
 mod catalog;
 mod index;
 mod names;
@@ -35,6 +37,7 @@ fn request(state: &mut catalog::Catalog, data: &[u8]) -> Result<String, Fault> {
             reader.end()?;
             Ok(state.stats())
         }
+        b'C' => rounds::decode(&mut reader),
         _ => Err(fail("command", 0)),
     }
 }

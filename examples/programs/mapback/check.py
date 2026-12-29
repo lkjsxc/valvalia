@@ -198,6 +198,42 @@ def lifecycle(old, new, first, cancel):
     yield Case(install(old, a), "error build-used 1", False)
 
 
+def decoder_case(jobs):
+    body = pack(len(jobs))
+    expected = []
+    largest = 0
+    for slot, (lines, lengths, cuts) in enumerate(jobs):
+        text, absolute = encode(lines)
+        body += specimen(lines, lengths) + pack(cuts)
+        expected.append(f"slot {slot}")
+        # Count completed markers by their right delimiters, independently of VLQ.
+        boundaries = [i + 1 for i, c in enumerate(text)
+                      if c in ";," and i and text[i - 1] not in ";,"]
+        start = 0
+        for i, end in enumerate(cuts):
+            n = sum(start < b <= end for b in boundaries)
+            largest = max(largest, n)
+            expected.append(f"{i} {start} {end} {n} more")
+            start = end
+        n = int(bool(text) and text[-1] not in ";,")
+        largest = max(largest, n)
+        expected.extend([f"{len(cuts)} {start} {start} {n} end", absolute])
+    return Case("C" + body, "\n".join([f"largest {largest}", *expected]), False)
+
+
+def decoding():
+    complex_lines, lengths = list(maps())[-1]
+    for lines, sizes in [([[]], [0]), ([[(0, 0, 0, 0), (2,)]], [4]), (complex_lines, lengths)]:
+        n = len(encode(lines)[0])
+        for cut in range(n + 1):
+            yield decoder_case([(lines, sizes, [cut, cut, n])])
+    n = len(encode(complex_lines)[0])
+    yield decoder_case([(complex_lines, lengths, list(range(n+1))), ([[(0,)]], [1], [1])])
+    yield Case("C" + pack(2) + bundle("g") + pack([1]) + bundle("A,A") + pack([2, 3]),
+               "largest 1\nslot 0\n0 0 1 0 more\n1 1 1 0 error unfinished 1\nslot 1\n"
+               "0 0 2 1 more\n1 2 3 0 more\n2 3 3 0 error order 2", False)
+
+
 def cases(stage):
     sample = (HERE / "sample.in").read_text().rstrip("\n")
     yield Case(sample, "build v1 a.js 1 1 1 6 2\nframe a.js 0 1\nframe a.js 0 3")
@@ -295,6 +331,9 @@ def cases(stage):
         yield from lifecycle("old", "new", 1, False)
         yield from lifecycle("next", "last", 10, True)
 
+    if stage >= 9:
+        yield from decoding()
+
 
 def compare(cmd, tests, timeout=50):
     batch = "".join(t.line + "\n" for t in tests).encode()
@@ -322,7 +361,7 @@ def program(engine, main=HERE / "main.vva"):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 9))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 10))
     parser.add_argument("--mutation", action="store_true")
     args = parser.parse_args()
     WORK.mkdir(exist_ok=True, parents=True)
