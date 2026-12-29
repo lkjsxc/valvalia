@@ -1,0 +1,189 @@
+// Validation only reads the committed table. It reconstructs expected
+// positions from the command instead of invoking the worker's queue edits.
+use crate::batch::{Reply, Replacement};
+use crate::locks::{Table, Row, Request};
+use crate::plan::{Action, Job, Slot, assignment};
+use crate::trace::Op;
+
+
+fn check_position(actual: Request, old: Request, position: usize, held: usize, at: usize) -> Result<(), &'static str> {
+    if old.id != actual.id || old.at != actual.at || old.write != actual.write {
+        return Err("queue");
+    }
+    let since = if position >= held {
+        0
+    } else if old.since == 0 {
+        at
+    } else {
+        old.since
+    };
+    if since != actual.since {
+        return Err("since");
+    }
+    Ok(())
+}
+
+fn leading(row: &Row) -> usize {
+    if row.queue.is_empty() {
+        return 0;
+    }
+    if row.queue[0].write {
+        return 1;
+    }
+    let mut n = 0;
+    for request in &row.queue {
+        if request.write {
+            break;
+        }
+        n += 1;
+    }
+    n
+}
+
+fn check_queue(table: &Table, action: &Action, change: &Replacement) -> Result<(), &'static str> {
+    let row = &change.row;
+    let touch = &change.touch;
+    if row.key != touch.key || row.version != action.at {
+        return Err("row");
+    }
+    let pos = table.find(&touch.key);
+    let found = pos < table.rows.len() && table.rows[pos].key == touch.key;
+    if found != (touch.previous > 0) {
+        return Err("previous");
+    }
+    let held = leading(row);
+    if row.held != held {
+        return Err("prefix");
+    }
+    let mut next = 0;
+    let adding = action.op == Op::Request;
+    if found {
+        let old = &table.rows[pos];
+        if old.version != touch.previous || old.label != row.label {
+            return Err("origin");
+        }
+        for prior in &old.queue {
+            if !adding && prior.id == action.id {
+                continue;
+            }
+            if next == row.queue.len() {
+                return Err("queue");
+            }
+            check_position(row.queue[next], *prior, next, held, action.at)?;
+            next += 1;
+        }
+    } else if !adding || row.label != action.name {
+        return Err("origin");
+    }
+    if adding {
+        if next == row.queue.len() {
+            return Err("queue");
+        }
+        let request = Request {
+            id: action.id,
+            at: action.at,
+            write: action.write,
+            since: 0,
+        };
+        check_position(row.queue[next], request, next, held, action.at)?;
+        next += 1;
+    }
+    if next != row.queue.len() {
+        return Err("queue");
+    }
+    Ok(())
+}
+
+fn check_facts(change: &Replacement, at: usize) -> Result<(), &'static str> {
+    let row = &change.row;
+    let mut n = 0;
+    for r in &row.queue {
+        if r.since == at {
+            if n == change.grants.len() || change.grants[n] != *r {
+                return Err("grants");
+            }
+            n += 1;
+        }
+    }
+    if n != change.grants.len() {
+        return Err("grants");
+    }
+    let mut count = 0;
+    for i in row.held..row.queue.len() {
+        let waiting = row.queue[i];
+        for j in 0..i {
+            let earlier = row.queue[j];
+            if !waiting.write && !earlier.write {
+                continue;
+            }
+            if count == change.edges.len() {
+                return Err("edges");
+            }
+            let edge = change.edges[count];
+            if edge.waiter != waiting || edge.blocker != earlier || edge.holder != (j < row.held) {
+                return Err("edges");
+            }
+            count += 1;
+        }
+    }
+    if count != change.edges.len() {
+        return Err("edges");
+    }
+    Ok(())
+}
+
+fn check_one(table: &Table, slot: &Slot, width: usize, job: &Job, reply: &Reply, action: &Action) -> Result<(), &'static str> {
+    if job.tag != reply.tag || slot.revision != reply.tag.revision {
+        return Err("revision");
+    }
+    if reply.idle != job.keys.is_empty() {
+        return Err("idle");
+    }
+    if reply.changes.len() != job.keys.len() {
+        return Err("keys");
+    }
+    for i in 0..job.keys.len() {
+        let wanted = &job.keys[i];
+        let change = &reply.changes[i];
+        if change.touch.key != wanted.key || assignment(&wanted.key, width) != slot.id {
+            return Err("key");
+        }
+        if change.touch.previous != wanted.previous {
+            return Err("version");
+        }
+        if slot.keys.contains(&wanted.key) != (wanted.previous > 0) {
+            return Err("membership");
+        }
+        check_queue(table, action, change)?;
+        check_facts(change, action.at)?;
+    }
+    Ok(())
+}
+
+pub fn all(table: &Table, slots: &[Slot], run: usize, action: &Action, jobs: &[Job], replies: &[Reply]) -> Result<(), &'static str> {
+    if jobs.len() != slots.len() || replies.len() != slots.len() {
+        return Err("partial");
+    }
+    if !crate::coverage::complete(table, jobs, action) {
+        return Err("coverage");
+    }
+    let mut seen = vec![false; slots.len()];
+    for reply in replies {
+        let tag = reply.tag;
+        if tag.run != run {
+            return Err("stale");
+        }
+        if tag.at != action.at {
+            return Err("command");
+        }
+        if tag.slot >= slots.len() {
+            return Err("slot");
+        }
+        if seen[tag.slot] {
+            return Err("duplicate");
+        }
+        seen[tag.slot] = true;
+        check_one(table, &slots[tag.slot], slots.len(), &jobs[tag.slot], reply, action)?;
+    }
+    Ok(())
+}

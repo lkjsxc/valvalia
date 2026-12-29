@@ -1,0 +1,133 @@
+mod trace;
+mod owner;
+mod scheduling;
+mod parallel;
+mod validate;
+mod delivery;
+mod delay;
+mod coverage;
+mod audit;
+mod options;
+mod plan;
+mod batch;
+mod locks;
+mod report;
+mod edges;
+mod labels;
+mod cycles;
+mod incoming;
+use std::collections::BTreeMap;
+
+const INPUT: usize = 262144;
+const OUTPUT: usize = 8388608;
+
+fn read(input: &mut Stdin) -> Result<String, &'static str> {
+    let mut data = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        let n = match input.read(&mut buf) {
+            Ok(n) => n,
+            Err(_) => return Err("input read\n"),
+        };
+        if n == 0 {
+            break;
+        }
+        if data.len() + n > INPUT {
+            return Err("input limit\n");
+        }
+        data.extend_from_slice(&buf[..n]);
+    }
+    match String::from_utf8(data) {
+        Ok(text) => Ok(text),
+        Err(_) => Err("input encoding\n"),
+    }
+}
+
+fn run(run_id: usize, block: &str, prior: &mut Vec<batch::Reply>, log: &mut String) {
+    let mut lines = block.lines();
+    let Some(schedule) = scheduling::schedule(lines.next().unwrap_or("")) else {
+        log.push_str("error header\n");
+        return;
+    };
+    let header = schedule.header;
+    let Some(config) = options::parse(header) else {
+        log.push_str("error header\n");
+        return;
+    };
+    let mut names: BTreeMap<String, &str> = BTreeMap::new();
+    let parallel = schedule.slots > 0;
+    let width = if parallel { schedule.slots } else { config.width };
+    let mut engine = owner::Owner::new(run_id, width, parallel, schedule.reverse);
+    let mut observer = audit::new(config.id, config.target);
+    let mut starts = Vec::new();
+    for (i, line) in lines.enumerate() {
+        let at = i + 1;
+        if at > trace::COMMANDS {
+            log.push_str(&format!("{} error commands\n", at));
+            break;
+        }
+        let result = match trace::decode(line, at) {
+            Ok(c) if header != "trace" => match engine.accept(&c, config.capture == at,
+                                                          config.probe == at, prior, log) {
+                Ok(s) => {
+                    if c.op == trace::Op::Request {
+                        let name = c.name;
+                        names.entry(name.to_ascii_lowercase()).or_insert_with(|| name);
+                    }
+                    s
+                }
+                Err(e) => format!("error {}", e),
+            },
+            Ok(c) => trace::record(&c, &mut starts),
+            Err(e) => format!("error {}", e.reason()),
+        };
+        log.push_str(&format!("{} {}\n", at, result));
+        if header != "trace" {
+            let table = &engine.table;
+            report::queues(table, at, log);
+            let labels = labels::collect(&names);
+            edges::describe(&table.graph, &labels, log);
+            let groups = cycles::search(&table.live, &table.graph);
+            cycles::report(&groups, &table.graph, &labels, log);
+            if config.id > 0 {
+                log.push_str(&observer.observe(table, &groups, at));
+            }
+            if header == "verify" {
+                incoming::verify(table, log);
+            }
+        }
+        if log.len() > OUTPUT {
+            break;
+        }
+    }
+    if config.id > 0 {
+        observer.replay(block, log);
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let text = match read(&mut input) {
+        Ok(s) => s,
+        Err(e) => {
+            out.write(e.as_bytes());
+            return;
+        }
+    };
+    let mut prior = Vec::new();
+    let mut reports = Vec::new();
+    let mut size = 0usize;
+    for block in text.split("\n--\n") {
+        let mut log = String::new();
+        run(reports.len() + 1, block, &mut prior, &mut log);
+        log.push_str("--\n");
+        size += log.len();
+        if size > OUTPUT {
+            out.write(b"output limit\n");
+            return;
+        }
+        reports.push(log);
+    }
+    for log in &reports {
+        out.write(log.as_bytes());
+    }
+}

@@ -1,0 +1,179 @@
+// Kosaraju's two passes visit each transaction at most once per pass.
+// Use dense indices in increasing numeric ID order, independent of start time.
+use crate::edges::{Graph, Edge, evidence};
+use crate::labels::Labels;
+
+pub struct Adjacency {
+    pub ids: Vec<usize>,
+    pub forward: Vec<Vec<usize>>,
+    pub reverse: Vec<Vec<usize>>,
+}
+
+pub fn index(ids: &[usize], id: usize) -> usize {
+    ids.iter().position(|x| *x == id).unwrap()
+}
+
+pub fn adjacency(live: &[usize], graph: &Graph) -> Adjacency {
+    let mut ids = live.to_vec();
+    ids.sort();
+    let mut forward: Vec<Vec<usize>> = Vec::new();
+    let mut reverse: Vec<Vec<usize>> = Vec::new();
+    for _ in 0..ids.len() {
+        forward.push(Vec::new());
+        reverse.push(Vec::new());
+    }
+    for list in &graph.lists {
+        for e in list {
+            let from = index(&ids, e.waiter.id);
+            let to = index(&ids, e.blocker.id);
+            forward[from].push(to);
+            reverse[to].push(from);
+        }
+    }
+    for row in &mut forward {
+        row.sort();
+    }
+    Adjacency { ids, forward, reverse }
+}
+
+fn visit(v: usize, arcs: &[Vec<usize>], seen: &mut Vec<bool>, order: &mut Vec<usize>) {
+    if seen[v] {
+        return;
+    }
+    seen[v] = true;
+    for child in &arcs[v] {
+        visit(*child, arcs, seen, order);
+    }
+    order.push(v);
+}
+
+fn components(adj: &Adjacency) -> Vec<Vec<usize>> {
+    let n = adj.ids.len();
+    let mut finish = Vec::new();
+    let mut seen = vec![false; n];
+    for v in 0..n {
+        visit(v, &adj.forward, &mut seen, &mut finish);
+    }
+    let mut assigned = vec![false; n];
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    while let Some(v) = finish.pop() {
+        if !assigned[v] {
+            let mut group = Vec::new();
+            visit(v, &adj.reverse, &mut assigned, &mut group);
+            if group.len() >= 2 {
+                group.sort();
+                groups.push(group);
+            }
+        }
+    }
+    groups.sort_by_key(|group| group[0]);
+    groups
+}
+
+fn distances(adj: &Adjacency, root: usize) -> Vec<usize> {
+    let n = adj.ids.len();
+    let mut distance = vec![n; n];
+    let mut frontier = vec![root];
+    distance[root] = 0;
+    let mut head = 0;
+    while head < frontier.len() {
+        let v = frontier[head];
+        head += 1;
+        for prev in &adj.reverse[v] {
+            if distance[*prev] == n {
+                let length = distance[v] + 1;
+                distance[*prev] = length;
+                frontier.push(*prev);
+            }
+        }
+    }
+    distance
+}
+
+// A shortest return path decreases distance on every step. Forward lists
+// are sorted, so the first equal-distance choice wins each lexicographic tie.
+fn shortest(adj: &Adjacency, root: usize) -> Vec<usize> {
+    let distance = distances(adj, root);
+    let mut cycle = vec![adj.ids[root]];
+    let mut v = root;
+    loop {
+        let mut best = root;
+        let mut length = adj.ids.len();
+        for next in &adj.forward[v] {
+            if distance[*next] < length {
+                length = distance[*next];
+                best = *next;
+            }
+        }
+        v = best;
+        cycle.push(adj.ids[v]);
+        if v == root {
+            break;
+        }
+    }
+    cycle
+}
+
+pub struct Group {
+    pub members: Vec<usize>,
+    pub cycle: Vec<usize>,
+}
+
+pub fn search(live: &[usize], graph: &Graph) -> Vec<Group> {
+    let mut groups = Vec::new();
+    if !graph.lists.iter().any(|list| !list.is_empty()) {
+        return groups;
+    }
+    let adj = adjacency(live, graph);
+    for component in components(&adj) {
+        let cycle = shortest(&adj, component[0]);
+        let mut members = Vec::new();
+        for v in component {
+            members.push(adj.ids[v]);
+        }
+        groups.push(Group { members, cycle });
+    }
+    groups
+}
+
+pub fn proof(graph: &Graph, from: usize, to: usize) -> Option<(usize, Edge)> {
+    for i in 0..graph.lists.len() {
+        for e in &graph.lists[i] {
+            if e.waiter.id == from && e.blocker.id == to {
+                return Some((i, *e));
+            }
+        }
+    }
+    None
+}
+
+fn ids_line(out: &mut String, tag: &str, ids: &[usize]) {
+    out.push_str(tag);
+    for id in ids {
+        out.push_str(&format!(" {}", id));
+    }
+    out.push('\n');
+}
+
+pub fn report(groups: &[Group], graph: &Graph, labels: &Labels, out: &mut String) {
+    for group in groups {
+        ids_line(out, "group", &group.members);
+        ids_line(out, "cycle", &group.cycle);
+        for i in 1..group.cycle.len() {
+            let (key, edge) = proof(graph, group.cycle[i - 1], group.cycle[i]).unwrap();
+            out.push_str(&format!("via {}\n", evidence(labels.ordered[key], edge)));
+        }
+    }
+}
+
+// Start order survives retirement. Only current cycle members qualify.
+pub fn victim(groups: &[Group], starts: &[usize]) -> Option<usize> {
+    for id in starts.iter().rev() {
+        for group in groups {
+            if group.members.contains(id) {
+                return Some(*id);
+            }
+        }
+    }
+    None
+}

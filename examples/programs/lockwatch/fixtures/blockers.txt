@@ -1,0 +1,19 @@
+replay
+begin 9
+begin 7
+begin 6
+begin 5
+begin 4
+begin 3
+request 9 Unit R
+request 7 uNit R
+request 6 UNIT W
+request 5 unit R
+request 4 unit R
+request 3 unit W
+cancel 6
+finish 7
+finish 9
+cancel 4
+finish 5
+request 3 AXle W

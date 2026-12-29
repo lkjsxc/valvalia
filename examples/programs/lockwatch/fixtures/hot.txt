@@ -1,0 +1,25 @@
+hot
+begin 1
+begin 2
+begin 3
+begin 4
+begin 5
+begin 6
+begin 7
+begin 8
+begin 9
+begin 10
+begin 11
+begin 12
+request 1 Stock W
+request 2 Stock W
+request 3 Stock W
+request 4 Stock W
+request 5 Stock W
+request 6 Stock W
+request 7 Stock W
+request 8 Stock W
+request 9 Stock W
+request 10 Stock W
+request 11 Stock W
+request 12 Stock W
