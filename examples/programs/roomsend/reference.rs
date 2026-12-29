@@ -133,6 +133,35 @@ fn mix(s: &Sheet) -> Vec<[i64; 2]> {
     sums
 }
 
+fn audit(s: &Sheet, width: usize) -> String {
+    let end = s.tracks.iter().filter(|t| !t.data.is_empty()).map(|t| t.start + t.data.len()).max().unwrap_or(0);
+    let mut text = String::new();
+    let mut peak = 0;
+    for (index, start) in (0..end).step_by(width).enumerate() {
+        let stop = (start + width).min(end);
+        let mut ids = vec![];
+        for t in &s.tracks {
+            for pos in start.max(t.start)..stop.min(t.start + t.data.len()) {
+                for side in 0..2 {ids.push(active(t,pos,side))}
+            }
+        }
+        ids.sort(); ids.dedup();
+        if index % 2 == 1 {ids.reverse()}
+        peak = peak.max(ids.len());
+        text += &format!("table {start} {stop} {ids:?}\n");
+    }
+    let mut pending = 0;
+    for t in &s.tracks {
+        for c in 0..2 {
+            pending += channel(s,t,c).iter().skip(end).filter(|&&v| v != 0).count();
+        }
+    }
+    let count = s.tracks.len()*128;
+    text += &format!("released {end} nonzero {pending}\n");
+    text += &format!("samples 0 copies 0 sums {count} bytes {} table {}\n", count*8, 256+peak*24);
+    text
+}
+
 fn request(src: &str) -> Answer<String> {
     if src.len() > 65536 {return Err((0, "sheet-size"))}
     let s = parse(src)?;
@@ -149,9 +178,11 @@ fn request(src: &str) -> Answer<String> {
         }
         return Ok(text + &format!("frames {} clips {clips}\n", sums.len()));
     }
-    if let Some(text) = cmd.strip_prefix("ring ") {
+    if let Some(text) = cmd.strip_prefix("ring ").or_else(|| cmd.strip_prefix("borrow "))
+        .or_else(|| cmd.strip_prefix("audit ")) {
         if !text.parse::<usize>().is_ok_and(|n| (1..=256).contains(&n)) {return Err((1,"block"))}
-        return Ok(stereo(&mix(&s)));
+        let prefix = if cmd.starts_with("audit ") {audit(&s, text.parse().unwrap())} else {String::new()};
+        return Ok(prefix + &stereo(&mix(&s)));
     }
     if cmd == "mix" {return Ok(stereo(&mix(&s)))}
     if cmd == "stereo" {

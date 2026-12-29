@@ -125,6 +125,18 @@ def cases(stage):
             yield "ring " + width, "error 1 block\n"
 
 
+    if stage >= 8:
+        filters, tracks = wrap()
+        for n in [1, 3, 16, 65]:
+            yield f"borrow {n}\n" + sheet(filters, tracks), stereo(frames(filters, tracks))
+        filters, tracks = next(tails())
+        yield "borrow 3\n" + sheet(filters, tracks), stereo(frames(filters, tracks))
+        yield (HERE / "fixtures/audit.mix").read_text(), (
+            "table 0 1 [0, 1]\ntable 1 2 [1, 0]\ntable 2 3 [1, 2]\n"
+            "released 3 nonzero 1\nsamples 0 copies 0 sums 128 bytes 1024 table 304\n"
+            "0 -25600 0 -100\n0 0 0 0\n0 0 0 0\n25600 0 100 0\n0 0 0 0\nframes 5 clips 0 0\n")
+
+
 def wrap():
     filters = {"d": [256], "s": [-1, 128, 0], "a": [-256] + [0]*62 + [255]}
     noise = [((i*17111 + 91) % 65536) - 32768 for i in range(74)]
@@ -199,7 +211,7 @@ def verify(engine, stage, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 8), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 9), required=True)
     parser.add_argument("--mutant", action="store_true")
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)

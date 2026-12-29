@@ -1,7 +1,8 @@
+use crate::table::Table;
 // All track-owned state is numeric. No tap references are needed to
 // extract an echo after the input has ended.
 use crate::level::Frame;
-use crate::sheet::{Track, Filter, TAPS};
+use crate::sheet::{Track, TAPS};
 
 pub struct History {
     pub track: usize,
@@ -53,14 +54,14 @@ impl History {
         }
     }
 
-    pub fn feed(&mut self, at: usize, track: &Track, filters: &[Filter]) {
+    pub fn feed(&mut self, at: usize, track: &Track, filters: &Table) {
         if at < track.start || at >= track.start + track.samples.len() {
             return;
         }
         self.change(track, at);
         let x = track.samples[at - track.start];
-        self.apply(at, 0, x, &filters[self.left].taps);
-        self.apply(at, 1, x, &filters[self.right].taps);
+        self.apply(at, 0, x, filters.get(self.left));
+        self.apply(at, 1, x, filters.get(self.right));
     }
 
     pub fn take(&mut self, at: usize) -> Frame {
@@ -70,15 +71,20 @@ impl History {
         value
     }
 
+    pub fn nonzero(&self) -> usize {
+        let mut count = 0usize;
+        for i in 0..TAPS {
+            for channel in 0..2 {
+                if self.slots[i][channel] != 0 { count += 1; }
+            }
+        }
+        count
+    }
+
     pub fn drained(&self, at: usize) -> bool {
         if at < self.end || self.until != self.end {
             return false;
         }
-        for i in 0..TAPS {
-            if self.slots[i][0] != 0 || self.slots[i][1] != 0 {
-                return false;
-            }
-        }
-        true
+        self.nonzero() == 0
     }
 }

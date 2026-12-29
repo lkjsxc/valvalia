@@ -1,0 +1,6 @@
+audit 1
+filter a 0 0 0 256
+filter b -256
+filter c 0
+track click 0 a b 100 0 0
+change click 2 L c

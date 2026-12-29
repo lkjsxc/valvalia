@@ -1,0 +1,57 @@
+use crate::blocks;
+use crate::fault::Fault;
+use crate::history::History;
+use crate::level::{self, Output};
+use crate::schedule::Plan;
+use crate::sheet::Sheet;
+use crate::storage::{self, Audit};
+use crate::table;
+
+// This function consumes all input owners. Its caller keeps ordinary
+// histories and the output sink. There is no source from which to recover
+// a filter or sample during the subsequent flush.
+fn inputs(
+    sheet: Sheet,
+    plan: &Plan,
+    size: usize,
+    states: &mut [History],
+    output: &mut Output,
+    audit: &mut Audit,
+) {
+    while output.frames < plan.input {
+        let block = blocks::cut(output.frames, plan.input, size);
+        let needed = table::select(&sheet.tracks, &block);
+        let reverse = audit.blocks % 2 == 1;
+        let current = table::resolve(&sheet.filters, &needed, reverse);
+        audit.table(&block, &current);
+        blocks::render(states, &sheet.tracks, &current, &block, output);
+    }
+}
+
+fn flush(states: &mut [History], output: &mut Output, end: usize, size: usize) {
+    while output.frames < end {
+        let block = blocks::cut(output.frames, end, size);
+        for at in block.start..block.end {
+            let mut frame = [0i64; 2];
+            for state in states.iter_mut() {
+                if at < state.end {
+                    let tail = state.take(at);
+                    frame[0] += tail[0];
+                    frame[1] += tail[1];
+                }
+            }
+            output.push(frame);
+        }
+    }
+}
+
+pub fn run(sheet: Sheet, plan: &Plan, size: usize, trace: bool) -> Result<String, Fault> {
+    let mut states = blocks::histories(&sheet, plan);
+    let mut output = level::open();
+    let mut audit = storage::open(trace);
+    inputs(sheet, plan, size, &mut states, &mut output, &mut audit);
+    audit.release(output.frames, &states);
+    flush(&mut states, &mut output, plan.output, size);
+    blocks::shutdown(&states, plan, output.frames)?;
+    Ok(audit.finish(output.close()))
+}
