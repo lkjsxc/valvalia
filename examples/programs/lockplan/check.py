@@ -31,6 +31,20 @@ def cases(through):
                     for i, n in enumerate(("old", "new"), 1)]
         yield "independent", oracle.batch("report", book, projects), oracle.report(book, projects) + ".\n"
         assert (FIX / "08.out").read_text().endswith(oracle.report(book, projects) + ".\n")
+    if through >= 10:
+        book = {}
+        for v in (1, 2):
+            book["app", v] = [("codec", 1, 2)]
+            book["codec", v] = [("io", v, v)]
+            book["io", v] = []
+        roots = [("app", 2, 2)]
+        projects = [("upgrade", roots, {"app": 1, "codec": 1, "io": 1}, "io"),
+                    ("dropped", roots, {}, ""), ("empty", [], {}, ""),
+                    ("impossible", [("gone", 1, 1)], {}, "")]
+        expected = oracle.report(book, projects, {"dropped"}) + ".\n"
+        assert (FIX / "10.out").read_text().endswith(expected)
+        active = [p for p in projects if p[0] != "dropped"]
+        yield "survivors", oracle.batch("report", book, active), oracle.report(book, active) + ".\n"
     for n in range(1, through + 1):
         base = FIX / f"{n:02}"
         yield base.name, base.with_suffix(".in").read_text(), base.with_suffix(".out").read_text()
@@ -73,7 +87,7 @@ def run(engine, through, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 10))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 11))
     args = parser.parse_args()
     target = ROOT / "target"
     target.mkdir(exist_ok=True)

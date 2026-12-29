@@ -1,0 +1,95 @@
+// The owner tracks the obligations created at each join independently
+// of the private slot flags. A cancellation closes exactly one request,
+// but the associated reply must still pass through a slot.
+use crate::worker::Ticket;
+
+struct Account {
+    pending: Option<Ticket>,
+    last: usize,
+    cancelled: bool,
+    finished: bool,
+}
+
+pub struct Settlement {
+    accounts: Vec<Account>,
+    requests: usize,
+    accepted: usize,
+    ignored: usize,
+    cancelled: usize,
+    finished: usize,
+}
+
+impl Settlement {
+    pub fn new(count: usize) -> Self {
+        let mut accounts = Vec::new();
+        for _ in 0..count {
+            accounts.push(Account {
+                pending: None,
+                last: 0,
+                cancelled: false,
+                finished: false,
+            });
+        }
+        Settlement {
+            accounts,
+            requests: 0,
+            accepted: 0,
+            ignored: 0,
+            cancelled: 0,
+            finished: 0,
+        }
+    }
+
+    pub fn issue(&mut self, id: usize, ticket: Ticket) {
+        let account = &mut self.accounts[id];
+        assert_eq!(ticket.project, id);
+        assert_eq!(ticket.sequence, account.last + 1);
+        assert!(account.pending.is_none());
+        assert!(!account.cancelled && !account.finished);
+        account.pending = Some(ticket);
+        account.last = ticket.sequence;
+        self.requests += 1;
+    }
+
+    pub fn decision(&mut self, id: usize, ticket: Ticket, accepted: bool) {
+        let account = &mut self.accounts[id];
+        let current = match account.pending {
+            None => false,
+            Some(t) => t.matches(ticket),
+        };
+        assert_eq!(current, accepted);
+        if accepted {
+            account.pending = None;
+            self.accepted += 1;
+        } else {
+            self.ignored += 1;
+        }
+    }
+
+    pub fn cancel(&mut self, ticket: Ticket) {
+        let account = &mut self.accounts[ticket.project];
+        let outstanding = account.pending.take().unwrap();
+        assert!(outstanding.matches(ticket));
+        account.cancelled = true;
+        self.cancelled += 1;
+    }
+
+    pub fn finish(&mut self, id: usize, cancelled: bool) {
+        let account = &mut self.accounts[id];
+        assert_eq!(account.cancelled, cancelled);
+        assert!(!account.finished);
+        assert!(account.pending.is_none());
+        account.finished = true;
+        self.finished += 1;
+    }
+
+    pub fn close(&self, delivered: usize, audit: bool, out: &mut String) {
+        assert_eq!(self.finished, self.accounts.len());
+        assert_eq!(self.requests, self.accepted + self.cancelled);
+        assert_eq!(delivered, self.accepted + self.ignored);
+        if audit {
+            out.push_str(&format!("drained {} accepted {} cancelled {} ignored {} finished {}\n",
+                self.requests, self.accepted, self.cancelled, self.ignored, self.finished));
+        }
+    }
+}

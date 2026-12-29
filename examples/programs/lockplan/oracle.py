@@ -144,10 +144,13 @@ def paths():
         yield "dense-" + names, data, expected
 
 
-def report(book, projects):
+def report(book, projects, cancelled=()):
     counts = {}
     expected = ""
     for name, roots, old, target in projects:
+        if name in cancelled:
+            expected += f"project {name}\ncancelled\n"
+            continue
         lock = best(book, roots, old)
         expected += result(name, old, lock)
         if lock is not None:

@@ -92,3 +92,10 @@ with a changed request number or version. `cancel` retires just this
 waiter. Each original reply is still delivered. A worker logs every
 acceptance and refusal, including duplicates that arrive after completion.
 An `ignore` line gives the recipient before the rejected reply fields.
+
+A line containing `audit` before the first project in a request run
+prints a final reconciliation. Each request must end in exactly one
+acceptance or cancellation. Every delivery, including copies and delayed
+replies, must end in an acceptance or an ignore. The owner checks these
+identities even without the audit line. Before printing a winner the
+owner walks from the roots again using the original release manifests.

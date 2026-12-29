@@ -1,3 +1,4 @@
+#[path="settlement.vva"] mod settlement;
 #[path="schedule.vva"] mod schedule;
 #[path="cache.vva"] mod cache;
 #[path="rounds.vva"] mod rounds;

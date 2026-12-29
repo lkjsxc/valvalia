@@ -1,0 +1,46 @@
+ask 0 1 app 2
+ask 1 1 app 2
+done 2
+done 3
+read app 2 2
+cancel 1 1
+hold 1 1
+accept 0 1 app 2
+ask 0 2 codec 2
+done 1
+read codec 2 1
+accept 0 2 codec 2
+ask 0 3 io 2
+ignore 1 reply 1 1 app 2
+read io 2 1
+accept 0 3 io 2
+ask 0 4 codec 1
+read codec 1 1
+accept 0 4 codec 1
+ask 0 5 io 1
+read io 1 1
+accept 0 5 io 1
+done 0
+ignore 0 reply 0 5 io 1
+drained 6 accepted 5 cancelled 1 ignored 2 finished 4
+reads 5
+project upgrade
+lock app 2 codec 1 io 1
+changes 1 added 0
+delta app 1 2
+why io [2,2] app@2 [1,2] codec@1 [1,1] io@1
+loops
+uses upgrade app
+uses upgrade codec
+uses upgrade io
+project dropped
+cancelled
+project empty
+lock
+changes 0 added 0
+project impossible
+impossible
+count app 1
+count codec 1
+count io 1
+.
