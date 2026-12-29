@@ -115,3 +115,54 @@ def assignments():
         [first, []], [[], first], [[], []],
     ]:
         yield encode("assign 2", rows), assignment(rows, 2)
+
+
+def follow(rows, radius):
+    paths = {}
+    gaps = {}
+    out = []
+    for n, row in enumerate(rows):
+        points = {tag: (x, y) for tag, x, y in row}
+        active = [i for i, h in paths.items() if n - h[-1][0] <= 2]
+        predictions = [position(paths[i], n) for i in active]
+        options = [distances(p, row, radius) for p in predictions]
+        picks = winner(options)
+        for i, choice in zip(active, picks):
+            if choice:
+                k, c = choice
+                paths[i].append((n, k, *points.pop(k), c))
+            else:
+                gaps[i].append(n)
+        for k, pt in sorted(points.items()):
+            i = len(paths) + 1
+            paths[i] = [(n, k, *pt, 0)]
+            gaps[i] = []
+    for i, h in paths.items():
+        last = h[-1][0]
+        state = "closed" if last + 2 < len(rows) else "live"
+        cost = sum(s[-1] for s in h)
+        out.append(f"path {i} {state} {last} {len(h)} {len(gaps[i])} {fmt(cost)}\n")
+        sightings = {s[0]: s[1:] for s in h}
+        for f in sorted([*sightings, *gaps[i]]):
+            if f in sightings:
+                k, x, y, c = sightings[f]
+                out.append(f"at {f} {k} {x} {y} {fmt(c)}\n")
+            else:
+                out.append(f"gap {f}\n")
+    return "".join(out)
+
+
+def movies():
+    yield 2, [[], [(2, 1, 0), (1, 3, 0)], [(7, 2, 0), (8, -1, 0)], []]
+    yield 1, [[(1, 0, 0)], [], [(3, 1, 0)], [(4, 2, 0)], [], [], [(2, 0, 0)]]
+    yield 0, [[(2, 0, 1)], [], [], [(2, 0, 1)], []]
+    yield 2, [[], [], []]
+    yield 2, [[(0, -1, 1)], [], [(8, 0, 0)], [(3, 1, 0)], [], [(3, 3, 0)]]
+    yield 0, [[(0, i, i)] for i in range(32)]
+    yield 2, [[(9, 0, 0), (1, 3, 3)], [(2, 0, 1)], [(8, 3, 2), (7, 0, 2)]]
+    yield 0, [[(j, i, j) for j in reversed(range(6))] for i in range(4)]
+
+
+def histories(mode):
+    for r, rows in movies():
+        yield encode(f"{mode} {r}", rows), follow(rows, r)

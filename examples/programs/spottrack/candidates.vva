@@ -1,5 +1,5 @@
 use crate::input::{bad, Movie, Problem, Spot};
-use crate::motion::{forecast, fraction, predict, Prediction, Sighting};
+use crate::motion::{forecast, fraction, predict, Prediction, calibrate};
 
 #[derive(Clone, Copy)]
 pub struct Pair {
@@ -34,21 +34,8 @@ pub fn describe(id: usize, pairs: &[Pair], text: &mut String) {
 
 pub fn inspect(movie: &Movie) -> Result<String, Problem> {
     let now = movie.frames.len() - 1;
-    let mut history: Vec<Sighting> = Vec::new();
-    for n in 0..now {
-        let frame = &movie.frames[n];
-        if frame.spots.len() > 1 {
-            return Err(bad(n + 1, 5, "single"));
-        }
-        if let Some(last) = history.last() {
-            if n - last.frame > 2 {
-                return Err(bad(n + 1, 1, "closed"));
-            }
-        }
-        if frame.spots.len() == 1 {
-            history.push(Sighting { frame: n, point: frame.spots[0], cost: 0 });
-        }
-    }
+    let mut text = String::new();
+    let history = calibrate(movie, now, &mut text)?;
     let Some(last) = history.last() else {
         return Err(bad(now + 1, 1, "history"));
     };
@@ -56,7 +43,7 @@ pub fn inspect(movie: &Movie) -> Result<String, Problem> {
         return Err(bad(now + 1, 1, "closed"));
     }
     let p = predict(&history, now);
-    let mut text = forecast(p, now, 1);
+    text.push_str(&forecast(p, now, 1));
     let pairs = allowed(p, &movie.frames[now].spots, movie.radius);
     describe(1, &pairs, &mut text);
     Ok(text)

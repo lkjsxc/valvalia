@@ -46,3 +46,11 @@ the least tag list in ID order with misses last. The table keeps the
 best prefix for each used subset. Up to 12 active tracks fit in a
 36-bit order key with a three-bit digit per ID rank. Both an unused
 rank and a miss have distinct codes outside the six real tag ranks.
+
+`paths 1|0 1 0 0|1|2 3 1 0|3 4 2 0` follows a whole movie.
+A match resets consecutive misses. The second consecutive miss closes
+a track permanently. After assignment new IDs go to unclaimed spots in
+tag order. Each path header gives ID, state, last real frame, sighting
+count, gap count and total cost. An `at` row gives frame, tag, x, y
+and match cost (zero for a birth). Each `gap` names a missed frame,
+including a final or closing miss.

@@ -42,7 +42,7 @@ fn request(line: &str) -> Report {
     let mut rows = line.split('|');
     let header: Vec<_> = rows.next().unwrap().split_whitespace().collect();
     let mut radius = 0i64;
-    if header.len() == 2 && matches!(header[0], "edges" | "assign") {
+    if header.len() == 2 && matches!(header[0], "edges" | "assign" | "paths") {
         radius = header[1].parse().map_err(|_| (0, 2, "integer"))?;
         if !(0..=100000).contains(&radius) { return Err((0, 2, "radius")); }
     } else if header != ["frames"] && header != ["predict"] {
@@ -56,6 +56,7 @@ fn request(line: &str) -> Report {
     if header == ["predict"] { return trace(&frames); }
     if header[0] == "edges" { return edges(&frames, radius); }
     if header[0] == "assign" { return assign(&frames, radius); }
+    if header[0] == "paths" { return follow(&frames, radius); }
     let mut id = 0;
     for (n, frame) in frames.iter().enumerate() {
         writeln!(text, "frame {n} {}", frame.len()).unwrap();
@@ -195,6 +196,53 @@ fn assign(frames: &[Frame], r: i64) -> Report {
     }
     for (i, k) in left.keys().enumerate() {
         writeln!(text, "birth {} {k}", predictions.len()+i+1).unwrap();
+    }
+    Ok(text)
+}
+
+#[derive(Default, Clone)]
+struct Track {
+    path: History,
+    gaps: Vec<usize>,
+    missed: usize,
+}
+
+fn follow(frames: &[Frame], r: i64) -> Report {
+    let mut tracks: Vec<Track> = Vec::new();
+    let mut text = String::new();
+    for (n, frame) in frames.iter().enumerate() {
+        let mut active: Vec<_> = tracks.iter_mut().enumerate().filter(|(_,t)| t.missed < 2).collect();
+        let predictions: Vec<_> = active.iter().map(|(_,t)| forecast(&t.path, n)).collect();
+        let result = search(&predictions, frame, r);
+        let mut left = frame.clone();
+        for ((_, t), choice) in active.drain(..).zip(result.choices) {
+            match choice {
+                Some((tag,c)) => {
+                    let point = left.remove(&tag).unwrap();
+                    t.path.push((n,tag,point,c));
+                    t.missed = 0;
+                }
+                None => {
+                    t.missed += 1;
+                    t.gaps.push(n);
+                }
+            }
+        }
+        for (k,p) in left {
+            tracks.push(Track { path: vec![(n,k,p,0)], ..Track::default() });
+        }
+    }
+    for (i,t) in tracks.iter().enumerate() {
+        let last = t.path.last().unwrap().0;
+        let state = if t.missed == 2 { "closed" } else { "live" };
+        let total = frac(t.path.iter().map(|s| s.3).sum(), 4);
+        writeln!(text, "path {} {state} {last} {} {} {total}", i+1, t.path.len(), t.gaps.len()).unwrap();
+        let mut log = BTreeMap::new();
+        for &(f,k,(x,y),c) in &t.path {
+            log.insert(f, format!("at {f} {k} {x} {y} {}", frac(c,4)));
+        }
+        for f in &t.gaps { log.insert(*f, format!("gap {f}")); }
+        for line in log.values() { writeln!(text, "{line}").unwrap(); }
     }
     Ok(text)
 }
