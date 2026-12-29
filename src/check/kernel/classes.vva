@@ -39,6 +39,43 @@ pub(super) fn unnamed_views(types: &[Type], root: usize) -> bool {
     false
 }
 
+/// Whether a walk through storage of this type can reach an exclusive reference, also
+/// through shared ones. Something can be lent there: a view lent before the shared
+/// borrow stays, and only a later read through that borrow meets it. `inside` a
+/// container a stored view belongs to a class. Its loan names only bounds
+/// (`install`), so a walk ends there, from an exact name as from a bound.
+fn lends(types: &[Type], root: usize, inside: bool) -> bool {
+    let mut pending: Vec<(usize, bool)> = vec![(root, inside)];
+    let mut seen: BTreeSet<(usize, bool)> = BTreeSet::new();
+    while let Some((ty, inside)) = pending.pop() {
+        if !seen.insert((ty, inside)) { continue; }
+        match &types[ty].kind {
+            TypeKind::Ref { mutable: true, .. } => return true,
+            TypeKind::Ref { inner, .. } | TypeKind::Guard { reference: inner, .. } =>
+                if !inside { pending.push((*inner, false)); },
+            kind => {
+                let inside = inside || matches!(kind, TypeKind::Box { .. } | TypeKind::Rc { .. } | TypeKind::Weak { .. }
+                    | TypeKind::Vec { .. } | TypeKind::Array { .. } | TypeKind::Slice { .. }) || same_knot(types, ty, ty);
+                for child in children(kind) { pending.push((child, inside)); }
+            }
+        }
+    }
+    false
+}
+/// An exact name of local storage from which a walk can go on through stored
+/// references to what an exclusive one lent. A bound over that storage stops there.
+pub(super) fn leads_on(types: &[Type], function: &Function, source: &SourceBound) -> bool {
+    if !source.exact { return false; }
+    let Root::Local(local) = source.origin.root else { return false; };
+    let root = function.locals[local].ty;
+    let mut ty = root;
+    for step in &source.origin.projections {
+        let Some(next) = concrete_step(types, ty, step) else { return true; };
+        ty = next;
+    }
+    lends(types, ty, crosses(types, root, &source.origin.projections))
+}
+
 pub(super) fn forbidden(types: &[Type], root: usize) -> Option<String> {
     let mut pending = vec![root];
     let mut seen = BTreeSet::new();

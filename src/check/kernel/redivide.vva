@@ -294,7 +294,7 @@ fn lends(all: &[Member], index: usize) -> bool {
 fn given(loan: &Option<Loan>, side: Option<usize>, bound: &Bound, site: usize) -> Option<Loan> {
     let Some(old) = loan else { return None; };
     match side {
-        Some(side) => Some(renamed(old, bound, &bound.part(site, side))),
+        Some(side) => Some(footprint(old, bound, &bound.part(site, side))),
         None => Some(old.clone()),
     }
 }
@@ -395,6 +395,10 @@ fn named(name: &SourceBound, site: usize) -> bool {
     name.partitions.iter().any(|part| part.0 == site)
 }
 fn rename(sources: &mut Vec<SourceBound>, bound: &Bound, part: &SourceBound) {
+    renamed_parts(sources, bound, part);
+    normalize_sources(sources);
+}
+fn renamed_parts(sources: &mut Vec<SourceBound>, bound: &Bound, part: &SourceBound) {
     for index in 0..sources.len() {
         if bound.above(&sources[index]) {
             // An exact place stays one: what is stored in it is found by its path.
@@ -403,11 +407,12 @@ fn rename(sources: &mut Vec<SourceBound>, bound: &Bound, part: &SourceBound) {
             sources[index].exact = exact;
         }
     }
-    normalize_sources(sources);
 }
+// Whoever stores the result normalizes its sources: a loan keeps the names that
+// lead on (`normalize_names`), and a footprint needs none of them.
 fn renamed(loan: &Loan, bound: &Bound, part: &SourceBound) -> Loan {
     let mut next = loan.clone();
-    rename(&mut next.sources, bound, part);
+    renamed_parts(&mut next.sources, bound, part);
     for index in 0..next.parents.len() {
         let parent = loan.parents[index].clone();
         if parent.definite && !parent.only.is_empty() {
@@ -422,8 +427,15 @@ fn renamed(loan: &Loan, bound: &Bound, part: &SourceBound) -> Loan {
     }
     next
 }
+fn footprint(loan: &Loan, bound: &Bound, part: &SourceBound) -> Loan {
+    let mut next = renamed(loan, bound, part);
+    normalize_sources(&mut next.sources);
+    next
+}
 /// Returns whether a loan changed.
-fn apply(state: &mut State, all: &[Member], group: &[Option<usize>], bound: &Bound, site: usize) -> bool {
+fn apply(
+    types: &[Type], function: &Function, state: &mut State, all: &[Member], group: &[Option<usize>], bound: &Bound, site: usize,
+) -> bool {
     let mut changed = false;
     for index in 0..all.len() {
         let Some(side) = group[index] else { continue; };
@@ -431,7 +443,7 @@ fn apply(state: &mut State, all: &[Member], group: &[Option<usize>], bound: &Bou
         let place = match &all[index].key {
             Key::Holder(place) => place,
             Key::Slot(place) => {
-                changed |= slots::rename(state, place, |loan| renamed(loan, bound, &part));
+                changed |= slots::rename(state, place, |loan| footprint(loan, bound, &part));
                 continue;
             }
             Key::Retained(id) => {
@@ -442,7 +454,8 @@ fn apply(state: &mut State, all: &[Member], group: &[Option<usize>], bound: &Bou
         // Named first: the stored seed keeps the borrow of a scrutinee.
         let found = state.loans.get(place).cloned();
         if let Some(loan) = found {
-            let next = renamed(&loan, bound, &part);
+            let mut next = renamed(&loan, bound, &part);
+            normalize_names(types, function, &mut next.sources);
             if next != loan { state.loans.push(next); }
             changed |= state.loans.get(place) != Some(&loan);
         }
@@ -451,7 +464,9 @@ fn apply(state: &mut State, all: &[Member], group: &[Option<usize>], bound: &Bou
 }
 
 /// The new names, and whether `left` changed.
-pub(super) fn join(left: &mut State, right: &mut State, site: usize) -> (Vec<SourceBound>, bool) {
+pub(super) fn join(
+    types: &[Type], function: &Function, left: &mut State, right: &mut State, site: usize,
+) -> (Vec<SourceBound>, bool) {
     let mut minted: Vec<SourceBound> = Vec::new();
     let mut changed = false;
     if !left.reachable || !right.reachable { return (minted, changed); }
@@ -495,8 +510,8 @@ pub(super) fn join(left: &mut State, right: &mut State, site: usize) -> (Vec<Sou
             if !kept { divided = Some(group); }
         }
         let Some(group) = divided else { continue; };
-        changed |= apply(left, &all, &group, &bound, site);
-        let _ = apply(right, &all, &group, &bound, site);
+        changed |= apply(types, function, left, &all, &group, &bound, site);
+        let _ = apply(types, function, right, &all, &group, &bound, site);
         for side in group {
             if let Some(side) = side {
                 let part = bound.part(site, side);

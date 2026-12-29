@@ -1107,6 +1107,25 @@ The kernel runs the test only against the loans its root index lists for the
 roots of the access; the model proves that every loan the test refuses is
 listed there, also where only a crossed storage conflicts, and leaves the
 upkeep of the index to the kernel.
+
+A source names a place exactly, or it is a bound over that storage. From an exact
+name of local storage a walk goes on through the references stored there and meets
+what an exclusive one lent, also behind
+[a shared one](../tests/conformance/loan_ancestry/reject_exact_or_bound_shared.vva):
+a view lent before the shared borrow stays. From a bound it stops at the storage.
+The loan of a view stored in a container names only bounds, so a walk ends there
+from either name, and [a cursor over a list](../tests/conformance/loan_ancestry/exact_or_bound_list.vva)
+of such views needs no exact name.
+Where both names of such storage meet, after a branch, at a loop header or in one walk, the loan
+keeps both, and an access through its holder has to pass the checks of each.
+[A second exclusive view](../tests/conformance/loan_ancestry/reject_exact_or_bound_view.vva)
+is refused while the first lives and accepted
+[after it ended](../tests/conformance/loan_ancestry/exact_or_bound_ended.vva). A bound
+covers every other exact name of its storage.
+A view copied out through such a holder is an open gap: `let r = j.r` joins the loans of
+every place that `j` may name, and there a bound still replaces an exact name beside it.
+An access through the copy can then miss what was lent through the exact name.
+
 A call's result has a bound for its source, which names no field of the
 referent. A link to an exclusive holder with such a bound therefore also keeps
 the path taken from the holder's referent, where that path passes only fields,
@@ -1197,8 +1216,9 @@ An ended holder's footprint that the descendant's own sources already cover,
 at the same or stronger mutability, adds no restriction and is not kept, so a
 loop that advances a view restores its entry loan. When a backedge loan
 differs from its entry loan only because exact sources became bounds, the
-entry loan widens to those bounds and the body is checked again. Exactness
-only falls. Other loan differences still refuse.
+entry loan widens to those bounds and the body is checked again. An exact name
+through which something can be lent stays beside its bound, and a backedge that
+would lengthen such a name is refused. Exactness only falls otherwise. Other loan differences still refuse.
 
 A shared container class can also gain sources at a backedge. Its first
 store can introduce the class even if the sequence was empty on entry. The

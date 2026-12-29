@@ -1,0 +1,26 @@
+// expect: value 0
+// witness: {"rustAccept":true}
+// Another field of the record is not lent.
+struct Rec<'a> { b: &'a mut usize, n: usize }
+fn same<'a, 'b>(rec: &'a mut Rec<'b>) -> &'a mut Rec<'b> {
+    let mut held = Some(rec);
+    held.take().unwrap()
+}
+fn go(exact: bool) -> usize {
+    let (mut x, mut y, mut z) = (1usize, 5usize, 7usize);
+    let mut rec = Rec { b: &mut x, n: 0 };
+    let mut kept = Rec { b: &mut y, n: 0 };
+    let mut view = &mut z;
+    let holder;
+    if exact {
+        holder = &mut rec;
+        kept = Rec { b: &mut *holder.b, n: 0 };
+        view = &mut *same(&mut kept).b;
+    } else {
+        holder = same(&mut rec);
+    }
+    let n = holder.n;
+    *view += 1;
+    n
+}
+pub fn probe() -> usize { go(true) * 10 + go(false) }
