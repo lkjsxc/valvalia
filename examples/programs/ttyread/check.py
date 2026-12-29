@@ -1,6 +1,7 @@
 """Compare every complete response, including error locations and record ends."""
 import argparse
 from oracle import grid
+from speed import sample
 import os
 from pathlib import Path
 import subprocess
@@ -122,13 +123,18 @@ def run(engine, stage, tmp):
                      '--grant', 'out'], timeout=600)
         match_frames(data.decode(), matrix)
         tests.extend(matrix)
+    if stage >= 11:
+        for kind in (engine, 'rust'):
+            values = sample(kind, tmp, 12, call, V, FLAGS, HERE)
+            assert len(values) == 8
+        print('cut costs and outputs matched for 8/8 cases and Rust')
     print(f'complete {engine} through {stage}, {len(tests)}/{len(tests)} scripts with Rust')
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', type=int, choices=range(1, 11), required=True)
+    parser.add_argument('--through', type=int, choices=range(1, 12), required=True)
     args = parser.parse_args()
     TARGET.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=TARGET) as tmp:

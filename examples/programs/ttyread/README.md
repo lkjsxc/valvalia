@@ -5,8 +5,8 @@ Replay invented inputs passed as individual arguments. No terminal, command exec
 ```sh
 p=examples/programs/ttyread
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "$(dirname "$VALVALIA_COMPILER")/library" --engine interpreter --grant args --grant out -- "$(cat "$p/fixtures/decode.in")"
-python3 -B "$p/check.py" interpreter --through 10
-python3 -B "$p/check.py" native --through 10
+python3 -B "$p/check.py" interpreter --through 11
+python3 -B "$p/check.py" native --through 11
 rustc --edition=2021 "$p/witness.rs" -o target/ttyread-rust
 target/ttyread-rust "$(cat "$p/fixtures/decode.in")"
 ```
@@ -43,3 +43,24 @@ Use compare with two names after start. It prints the first command number where
 Replace compare with batch CUT to run exactly CUT commands, then an empty round, then the rest. CUT counts commands, including refusals and equal-tick commands. It can be zero or the script length. Each slot gets its own saved state and events. The owner checks run, batch, slot, command range and reply length before advancing either history. A reply includes changes to byte dispositions and the pending condition even when no read completes. Every advance reaches both slots.
 
 Use resume CUT with the same two names and commands as batch, followed by retry and the replacement suffix. Supply as many new commands as the original suffix, with ticks no earlier than the last saved command. Run 1 executes the original. Run 2 restores the earlier terminal states, truncates the appended steps, and reuses command numbers under a fresh run ID. The owner injects old-batch, abandoned-run, missing and duplicate replies. It checks each resulting pair against fresh serial replay. IDs are local to this scenario. The reply checks detect protocol mistakes among these workers, with no claim to authenticate foreign data.
+
+## Timing replay
+
+Run `python3 -B examples/programs/ttyread/speed.py --size 96` for four scripts. The size is a multiple of six in 6–510. The driver checks all cut observations against Python before printing times. There is one elapsed sample per row, so compare orders of magnitude. The table gives nanoseconds and the interpreter/native ratio. The Rust timing entry compiles the same kernel at -O. The separate Rust event loop remains the witness for functional tests.
+
+The measurement entry takes 1–16 scripts and needs clock in addition to args and out.
+
+```sh
+"$VALVALIA_COMPILER" run "$p/measure.vva" --no-store --library-dir "$(dirname "$VALVALIA_COMPILER")/library" --engine native --grant args --grant out --grant clock -- "$(cat "$p/fixtures/restart.in")"
+rustc --edition=2021 -O "$p/measure.rs" -o target/ttyread-measure
+target/ttyread-measure "$(cat "$p/fixtures/restart.in")"
+```
+
+For each successive nonempty prefix, replay reconstructs the terminal from scratch. Carry keeps it and executes only the new command. Both keep one observation per cut. Timing includes terminal setup, command dispatch, allocation and construction of observations. It excludes compilation, parsing, formatting, output and final destruction of observations.
+
+* Inspected counts executions of commands, including reconstructed ones.
+* Retained sums unread and unfinished bytes at published cuts. It excludes history, consumed prefixes, metadata and allocator capacity.
+* Timer changes count executions that change the observable deadline, including arming and cancellation.
+* Reply bytes count bytes returned by reads, including reconstructed ones.
+
+The header contains variant, those four counters and elapsed nanoseconds. Per-cut rows contain command number, unread bytes, unfinished bytes, complete record count, pending request number and deadline (zero for absent), then any completed reads. The speed check uses edit, one-byte reads, sparse typing and idle advances.

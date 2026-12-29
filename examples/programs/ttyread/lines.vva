@@ -25,10 +25,7 @@ impl Lines {
 
     fn close(&mut self, queue: &mut Queue) {
         self.lengths.push(self.edit.len());
-        for byte in &self.edit {
-            queue.put(*byte);
-        }
-        self.edit.clear();
+        queue.append_line(&mut self.edit);
     }
 
     pub fn accept(&mut self, queue: &mut Queue, byte: Byte, changes: &mut Vec<Mark>) {
@@ -58,6 +55,10 @@ impl Lines {
         let length = self.lengths[self.first];
         if size >= length {
             self.first += 1;
+            if self.first == self.lengths.len() {
+                self.first = 0;
+                self.lengths.clear();
+            }
             length
         } else {
             self.lengths[self.first] = length - size;
