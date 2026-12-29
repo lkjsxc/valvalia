@@ -19,6 +19,7 @@ struct Route {
     bins: Vec<i64>,
     yards: Vec<Yard>,
     points: Vec<Point>,
+    cuts: Vec<usize>,
 }
 
 struct Reader<'a> {
@@ -51,7 +52,7 @@ fn parse(line: &str) -> Answer<Route> {
     if line.len() > 32768 { return Err("error 0 length".into()); }
     let mut r = Reader { fields: line.split_ascii_whitespace().peekable(), next: 1 };
     let mode = r.pop()?.to_owned();
-    if mode != "parse" && mode != "clip" && mode != "edges" && mode != "yards" && mode != "visits" && mode != "trace" && mode != "scan" && mode != "index" { return Err("error 1 mode".into()); }
+    if mode != "parse" && mode != "clip" && mode != "edges" && mode != "yards" && mode != "visits" && mode != "trace" && mode != "scan" && mode != "index" && mode != "live" { return Err("error 1 mode".into()); }
     let gap = r.int(1, 1000000)?;
     let dwell = r.int(1, 1000000)?;
     let mut bins = vec![];
@@ -92,7 +93,14 @@ fn parse(line: &str) -> Answer<Route> {
     }
     if yards.is_empty() { return Err(format!("error {} map", r.next)); }
     let mut points: Vec<Point> = vec![];
-    while r.is("p") {
+    let mut cuts=vec![];
+    while r.is("p") || (mode=="live" && r.is("cut")) {
+        if r.is("cut") {
+            if cuts.len()==128 {return Err(format!("error {} batches", r.next));}
+            cuts.push(points.len());
+            r.pop()?;
+            continue;
+        }
         if points.len() == 512 { return Err(format!("error {} samples", r.next)); }
         r.pop()?;
         let index = r.next;
@@ -103,7 +111,7 @@ fn parse(line: &str) -> Answer<Route> {
     if !r.is("finish") { return Err(format!("error {} finish", r.next)); }
     r.pop()?;
     if r.fields.next().is_some() { return Err(format!("error {} trailing", r.next)); }
-    Ok(Route { mode, gap, dwell, bins, yards, points })
+    Ok(Route { mode, gap, dwell, bins, yards, points, cuts })
 }
 
 fn records(r: &Route) -> String {
@@ -143,6 +151,7 @@ fn run(line: &str) -> Answer<String> {
             Ok(if out.is_empty() { "empty".into() } else { out.join("|") })
         }
         "visits" | "trace" | "scan" | "index" => Ok(trace::trace(&r,&r.points)),
+        "live" => Ok(trace::stream(&r)),
         "parse" => Ok(records(&r)),
         _ => unreachable!(),
     }

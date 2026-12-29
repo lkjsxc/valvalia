@@ -12,7 +12,7 @@ p=examples/programs/fencecross
 mkdir -p target/fencecross
 rustc --edition=2021 -O "$p/reference.rs" -o target/fencecross/reference
 for engine in interpreter native rust; do
-    python3 -B "$p/check.py" "$engine" --through 8
+    python3 -B "$p/check.py" "$engine" --through 9
 done
 ```
 
@@ -71,3 +71,11 @@ a common denominator by prime factors and uses decimal digits.
 `index` gives the same report as `scan`. A balanced tree prunes bounds
 disjoint from the full box of each link. A miss still advances every
 zone so a visit can close. The index is shared read-only during a trip.
+
+`live` accepts up to 128 `cut` markers between reports, even consecutive
+ones. A line carries the whole session. Each `batch N` identifies the
+number of points seen. Its new gaps, completed visits and confirmed events
+are followed by a snapshot of `open NAME START FIRED`. The bit records
+whether dwell was reached. Events exactly at the latest sample wait until
+the next link or `finish` resolves their order. The `finish` record begins
+the last batch and flushes open visits, pending events and zone summaries.

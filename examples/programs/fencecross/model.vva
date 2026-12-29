@@ -33,6 +33,7 @@ pub struct Route {
     pub bins: Vec<i64>,
     pub zones: Vec<Zone>,
     pub points: Vec<Point>,
+    pub cuts: Vec<usize>,
 }
 
 pub struct Problem {

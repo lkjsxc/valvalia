@@ -33,13 +33,16 @@ impl Report {
 use crate::model::Route;
 use crate::visits::{self, Run, Reason};
 
-pub fn visits(out: &mut Report, route: &Route, run: &Run) {
-    for g in &run.gaps {
+pub fn write_visits(out: &mut Report, route: &Route, run: &Run, sent: &mut crate::live::Sent) {
+    for g in &run.gaps[sent.gaps..] {
         out.add(&format!("gap {} {}", g.from, g.to));
     }
+    sent.gaps = run.gaps.len();
     for i in 0..run.tracks.len() {
         let zone = &route.zones[i];
-        for stay in &run.tracks[i].stays {
+        let begin = sent.stays[i];
+        sent.stays[i] = run.tracks[i].stays.len();
+        for stay in &run.tracks[i].stays[begin..] {
             let reason = match stay.reason {
                 Reason::Left => "left",
                 Reason::Gap => "gap",
@@ -57,8 +60,9 @@ pub fn complete(route: &Route) -> Result<String, Problem> {
     run.advance(route, &index, &route.points);
     run.finish();
     let mut out = report();
-    visits(&mut out, route, &run);
-    if route.mode != "visits" { crate::events::write(&mut out, route, &run); }
+    let mut sent = crate::live::cursor(route.zones.len());
+    write_visits(&mut out, route, &run, &mut sent);
+    if route.mode != "visits" { crate::events::write(&mut out, route, &run, &mut sent, true); }
     if route.mode == "scan" || route.mode == "index" { crate::summary::write(&mut out, route, &run); }
     out.finish()
 }

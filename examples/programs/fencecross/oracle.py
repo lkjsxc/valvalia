@@ -104,7 +104,8 @@ def yard_cases():
         yield spec("yards", MAP) + samples(points) + " finish", "|".join(parts) or "empty"
 
 
-def trace(mode, yards, points, gap=6, dwell=3, bins=()):
+def trace(mode, yards, points, gap=6, dwell=3, bins=(), done=True):
+    opens = []
     events = []
     gaps = [(p[0], q[0]) for p, q in zip(points, points[1:]) if q[0] - p[0] > gap]
     out = [f"gap {p} {q}" for p, q in gaps]
@@ -115,6 +116,12 @@ def trace(mode, yards, points, gap=6, dwell=3, bins=()):
                 reason = "finish"
             if b in dict(gaps):
                 reason = "gap"
+            if reason == "finish" and not done:
+                opens.append(f"open {name} {fmt(a)} {int(b-a>=dwell)}")
+                events.append((a, name, 0))
+                if a+dwell < b:
+                    events.append((a+dwell, name, 1))
+                continue
             out.append(f"visit {name} {fmt(a)} {fmt(b)} {fmt(b-a)} {reason}")
             if mode != "visits":
                 events.extend([(a, name, 0), (b, name, 2)])
@@ -122,7 +129,8 @@ def trace(mode, yards, points, gap=6, dwell=3, bins=()):
                     events.append((a+dwell, name, 1))
     kinds = ["entry", "threshold", "exit"]
     out += [f"event {fmt(t)} {z} {kinds[k]}" for t, z, k in sorted(events)]
-    if mode in ("scan", "index"):
+    out.extend(opens)
+    if done and mode in ("scan", "index"):
         for name, rects in yards.items():
             lengths = [(b-a, a) for a,b in allowed(rects, points, gap)]
             total = sum((d for d,_ in lengths), F(0))
@@ -189,3 +197,32 @@ def index_cases():
         (MAP, [(0, 0, -4), (3, 1, 3), (6, 7, 0), (9, 3, 1)])]:
         for mode in ("scan", "index"):
             yield example(mode, zones, points, bins=(1, 3))
+
+
+def streaming(yards, batches, mode="live"):
+    request = spec(mode, yards, bins=(1, 3))
+    points, output, seen = [], [], set()
+    for i, batch in enumerate(batches):
+        final = i == len(batches) - 1
+        points += batch
+        request += samples(batch) + (" finish" if final else " cut")
+        output.append("finish" if final else f"batch {len(points)}")
+        snapshot = trace("scan", yards, points, bins=(1, 3), done=final)
+        for record in snapshot.split("|"):
+            if record != "empty" and record not in seen:
+                output.append(record)
+                if not record.startswith("open "):
+                    seen.add(record)
+    return request, "|".join(output)
+
+
+def live_cases():
+    groups = {"zen": [SQUARE], "ace": [("+", 2, 0, 5, 2)]}
+    for batches in [
+        [[], [], []],
+        [[(0, 1, 1)], [], [(3, 2, 1)], [(5, 4, 1)], []],
+        [[(0, 1, 1), (3, 1, 1)], [], [(4, 1, 1)], [(11, 1, 1)], [(14, 1, 1)]],
+        [[(0, 3, 1), (3, 2, 1)], [(6, 1, 1)], [(7, 1, 1)], []],
+        [[(0, 3, 1), (3, 2, 1)], [(5, 3, 1)], []],
+    ]:
+        yield streaming(groups, batches)

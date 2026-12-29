@@ -34,7 +34,8 @@ fn visits(r: &Route, zone: usize, points: &[Point]) -> Vec<Visit> {
     v
 }
 
-pub fn trace(r: &Route, points: &[Point]) -> String {
+fn prefix(r: &Route, points: &[Point], done:bool) -> Vec<String> {
+    let mut opens=vec![];
     let mut out = vec![];
     let mut events = vec![];
     let mut summaries = vec![];
@@ -43,7 +44,7 @@ pub fn trace(r: &Route, points: &[Point]) -> String {
     }
     for (i,yard) in r.yards.iter().enumerate() {
         let rows=visits(r,i,points);
-        if r.mode=="scan" || r.mode=="index" {
+        if done && !matches!(r.mode.as_str(),"visits"|"trace") {
             let durations: Vec<_>=rows.iter().map(|v|duration(v.start,v.end)).collect();
             let mut counts=vec![0;r.bins.len()+1];
             for &d in &durations {counts[r.bins.partition_point(|b|tick(*b)<=d)]+=1;}
@@ -58,6 +59,10 @@ pub fn trace(r: &Route, points: &[Point]) -> String {
                 events.push((v.start, &yard.name, 0));
                 let hit = Time(v.start.0+i128::from(r.dwell)*v.start.1,v.start.1);
                 if hit <= v.end { events.push((hit,&yard.name,1)); }
+                if v.cause=="finish" && !done {
+                    opens.push(format!("open {} {} {}",yard.name,v.start,(hit<=v.end) as usize));
+                    continue;
+                }
                 events.push((v.end, &yard.name, 2));
             }
             out.push(format!("visit {} {} {} {} {}",yard.name,v.start,v.end,duration(v.start,v.end),v.cause));
@@ -65,8 +70,28 @@ pub fn trace(r: &Route, points: &[Point]) -> String {
     }
     events.sort();
     for (t, name, kind) in events {
+        if !done && t>=tick(points.last().unwrap()[0]) {continue;}
         out.push(format!("event {t} {name} {}",["entry","threshold","exit"][kind]));
     }
     out.extend(summaries);
+    out.extend(opens);
+    out
+}
+
+pub fn trace(r:&Route,points:&[Point])->String {
+    let out=prefix(r,points,true);
     if out.is_empty() { "empty".into() } else { out.join("|") }
+}
+
+pub fn stream(r:&Route)->String {
+    let mut history=std::collections::HashSet::new();
+    let mut out=vec![];
+    for (i,&n) in r.cuts.iter().chain([r.points.len()].iter()).enumerate() {
+        let done=i==r.cuts.len();
+        out.push(if done {"finish".to_owned()} else {format!("batch {n}")});
+        for record in prefix(r,&r.points[..n],done) {
+            if record.starts_with("open ") || history.insert(record.clone()) {out.push(record);}
+        }
+    }
+    out.join("|")
 }

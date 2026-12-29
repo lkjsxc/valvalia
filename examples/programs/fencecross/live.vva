@@ -1,0 +1,59 @@
+use crate::model::{Route, Problem};
+use crate::visits::{Run, empty};
+use crate::report::{Report, report, write_visits};
+use crate::{index, events, summary};
+
+// Cursors cover only what the owner has actually published. A threshold
+// can have fired without its event being part of this prefix yet.
+pub struct Sent {
+    pub gaps: usize,
+    pub stays: Vec<usize>,
+    pub events: Vec<usize>,
+}
+
+pub fn cursor(count: usize) -> Sent {
+    Sent {
+        gaps: 0,
+        stays: vec![0usize; count],
+        events: vec![0usize; count],
+    }
+}
+
+fn unfinished(out: &mut Report, route: &Route, run: &Run) {
+    for i in 0..run.tracks.len() {
+        if let Some(open) = run.tracks[i].open {
+            out.add(&format!("open {} {} {}", route.zones[i].name,
+                open.start.text(), open.fired as usize));
+        }
+    }
+}
+
+pub fn publish(out: &mut Report, route: &Route, run: &Run, sent: &mut Sent, done: bool) {
+    write_visits(out, route, run, sent);
+    events::write(out, route, run, sent, done);
+    if done {
+        summary::write(out, route, run);
+    } else {
+        unfinished(out, route, run);
+    }
+}
+
+pub fn stream(route: &Route) -> Result<String, Problem> {
+    let count = route.zones.len();
+    let map = index::build(route, true);
+    let mut run = empty(count);
+    let mut sent = cursor(count);
+    let mut out = report();
+    let mut first = 0usize;
+    for &end in &route.cuts {
+        run.advance(route, &map, &route.points[first..end]);
+        out.add(&format!("batch {}", end));
+        publish(&mut out, route, &run, &mut sent, false);
+        first = end;
+    }
+    run.advance(route, &map, &route.points[first..]);
+    run.finish();
+    out.add("finish");
+    publish(&mut out, route, &run, &mut sent, true);
+    out.finish()
+}

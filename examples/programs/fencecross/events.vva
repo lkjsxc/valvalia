@@ -25,10 +25,17 @@ fn label(kind: usize) -> &'static str {
     "exit"
 }
 
-pub fn write(out: &mut Report, route: &Route, run: &Run) {
+pub fn write(out: &mut Report, route: &Route, run: &Run, sent: &mut crate::live::Sent, done: bool) {
     let mut events = Vec::new();
     for i in 0..run.tracks.len() {
-        for &event in &run.tracks[i].events {
+        let first = sent.events[i];
+        for &event in &run.tracks[i].events[first..] {
+            if !done {
+                if let Some(last) = run.last {
+                    if !event.at.before(crate::time::tick(last.t)) { break; }
+                }
+            }
+            sent.events[i] += 1;
             events.push(Named { zone: i, event });
         }
     }

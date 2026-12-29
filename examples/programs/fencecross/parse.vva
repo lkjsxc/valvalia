@@ -119,7 +119,7 @@ pub fn parse(line: &str) -> Result<Route, Problem> {
     let tokens = split(line);
     let mut words = Words { tokens, pos: 0 };
     let mode = String::from(words.take()?);
-    if mode != "parse" && mode != "clip" && mode != "edges" && mode != "yards" && mode != "visits" && mode != "trace" && mode != "scan" && mode != "index" { return Err(error(1, "mode")); }
+    if mode != "parse" && mode != "clip" && mode != "edges" && mode != "yards" && mode != "visits" && mode != "trace" && mode != "scan" && mode != "index" && mode != "live" { return Err(error(1, "mode")); }
     let gap = words.number(1, LIMIT)?;
     let dwell = words.number(1, LIMIT)?;
     let mut bins: Vec<i64> = Vec::new();
@@ -140,7 +140,14 @@ pub fn parse(line: &str) -> Result<Route, Problem> {
     }
     if zones.is_empty() { return Err(error(words.here(), "map")); }
     let mut points: Vec<Point> = Vec::new();
-    while words.peek() == "p" {
+    let mut cuts = Vec::new();
+    while words.peek() == "p" || (mode == "live" && words.peek() == "cut") {
+        if words.peek() == "cut" {
+            if cuts.len() == 128 { return Err(error(words.here(), "batches")); }
+            words.take()?;
+            cuts.push(points.len());
+            continue;
+        }
         if points.len() == MAX_POINTS { return Err(error(words.here(), "samples")); }
         words.take()?;
         let at = words.here();
@@ -156,5 +163,5 @@ pub fn parse(line: &str) -> Result<Route, Problem> {
     if (mode == "clip" || mode == "edges") && (zones.len() != 1 || total != 1 || points.len() != 2) {
         return Err(error(1, "shape"));
     }
-    Ok(Route { mode, gap, dwell, bins, zones, points })
+    Ok(Route { mode, gap, dwell, bins, zones, points, cuts })
 }
