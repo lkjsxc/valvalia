@@ -33,7 +33,11 @@ pub fn begin(jobs: &mut [Slot], number: usize) -> Inbox {
 }
 
 impl Inbox {
-    pub fn accept(&mut self, page: Page, out: &mut String) {
+    pub fn accept(&mut self, number: usize, page: Page, out: &mut String) {
+        if page.number != number {
+            out.push_str(&format!("reject request {} {}\n", page.number, page.id));
+            return;
+        }
         for i in 0..self.receipts.len() {
             if self.receipts[i].id == page.id {
                 let ack = &mut self.receipts[i];

@@ -259,6 +259,8 @@ def cases(stage):
         yield from edits()
     if stage >= 7:
         yield from scripts.rounds(sys.modules[__name__])
+    if stage >= 8:
+        yield from scripts.typing(sys.modules[__name__])
 
 
 def command(engine, path):
@@ -279,7 +281,7 @@ def compare(label, actual, expected):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("native", "interpreter"))
-    parser.add_argument("--through", type=int, choices=range(1, 8), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 9), required=True)
     args = parser.parse_args()
     TMP.mkdir(parents=True, exist_ok=True)
     tests = list(cases(args.through))

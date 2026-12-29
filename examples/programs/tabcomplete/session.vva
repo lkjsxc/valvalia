@@ -7,18 +7,32 @@ use crate::worker;
 pub fn replay(r: &mut Reader<'_>, sources: Vec<Catalog>) -> Result<String, Error> {
     let mut jobs = worker::slots(sources);
     let input = catalog::input(r)?;
-    let req = request::start(1, input)?;
+    let mut req = request::start(1, input)?;
+    let mut saved = crate::delivery::empty();
     let mut received = inbox::begin(&mut jobs, req.number);
     let mut out = format!("request {}\n", req.number);
     let count = r.number(128)?;
     for _ in 0..count {
         let at = r.at;
         let op = r.tag()?;
-        if op == b'p' {
+        if op == b'n' {
+            let number = req.number + 1;
+            req = request::start(number, catalog::input(r)?)?;
+            received = inbox::begin(&mut jobs, number);
+            out.push_str(&format!("request {}\n", number));
+        } else if op == b'd' {
+            for page in saved.replay() {
+                received.accept(req.number, page, &mut out);
+            }
+        } else if op == b'p' || op == b'h' {
             let budget = r.number(ROWS)?;
             let pages = worker::serial(&mut jobs, &req, budget);
-            for page in pages {
-                received.accept(page, &mut out);
+            if op == b'h' {
+                saved.hold(pages, &mut out);
+            } else {
+                for page in pages {
+                    received.accept(req.number, page, &mut out);
+                }
             }
         } else {
             return Err(fail("op", at));

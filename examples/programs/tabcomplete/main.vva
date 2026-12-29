@@ -11,6 +11,7 @@ mod request;
 mod worker;
 mod inbox;
 mod session;
+mod delivery;
 use wire::{Error, fail};
 
 fn request(raw: &str) -> Result<String, Error> {

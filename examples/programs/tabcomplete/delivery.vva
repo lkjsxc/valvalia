@@ -1,0 +1,48 @@
+use crate::worker::Page;
+use crate::search::Hit;
+
+// Retain exactly one bounded batch. Replaying a batch creates new owners
+// just as receiving a second copy of a packet would.
+pub struct Saved {
+    pages: Vec<Page>,
+}
+
+pub fn empty() -> Saved {
+    Saved { pages: Vec::new() }
+}
+
+fn duplicate(page: &Page) -> Page {
+    let mut hits = Vec::new();
+    for original in &page.hits {
+        hits.push(Hit {
+            name: original.name.clone(),
+            row: original.row,
+            id: original.id,
+        });
+    }
+    Page {
+        number: page.number,
+        id: page.id,
+        version: page.version,
+        pass: page.pass,
+        start: page.start,
+        end: page.end,
+        done: page.done,
+        hits,
+    }
+}
+
+impl Saved {
+    pub fn hold(&mut self, pages: Vec<Page>, out: &mut String) {
+        out.push_str(&format!("held {}\n", pages.len()));
+        self.pages = pages;
+    }
+
+    pub fn replay(&self) -> Vec<Page> {
+        let mut copy = Vec::new();
+        for page in &self.pages {
+            copy.push(duplicate(page));
+        }
+        copy
+    }
+}
