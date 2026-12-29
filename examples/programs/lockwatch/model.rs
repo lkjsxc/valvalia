@@ -55,7 +55,7 @@ fn run(block: &str, out: &mut String) {
     let mut lines = block.lines();
     let mut model = locks::Model::default();
     let header = lines.next().unwrap_or("");
-    if !matches!(header, "trace" | "replay" | "verify") {
+    if !matches!(header, "trace" | "replay" | "verify" | "slots 1" | "slots 2" | "slots 3" | "slots 4") {
         out.push_str("error header\n");
         return;
     }

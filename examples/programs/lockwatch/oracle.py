@@ -46,7 +46,7 @@ def record(ids, op, who, name, mode):
 def expected(block):
     lines = block.removesuffix("\n").split("\n")
     model = Model()
-    if lines[0] not in ("trace", "replay", "verify"):
+    if lines[0] not in ("trace", "replay", "verify", "slots 1", "slots 2", "slots 3", "slots 4"):
         return "error header\n--\n"
     ids, log = [], []
     for at, line in enumerate(lines[1:], 1):

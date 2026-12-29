@@ -1,4 +1,7 @@
 mod trace;
+mod owner;
+mod plan;
+mod batch;
 mod locks;
 mod report;
 mod edges;
@@ -32,15 +35,22 @@ fn read(input: &mut Stdin) -> Result<String, &'static str> {
     }
 }
 
-fn run(block: &str, log: &mut String) {
+fn run(run_id: usize, block: &str, log: &mut String) {
     let mut lines = block.lines();
     let header = lines.next().unwrap_or("");
-    if header != "trace" && header != "replay" && header != "verify" {
-        log.push_str("error header\n");
-        return;
-    }
+    let width = match header {
+        "trace" | "replay" | "verify" => 0usize,
+        "slots 1" => 1,
+        "slots 2" => 2,
+        "slots 3" => 3,
+        "slots 4" => 4,
+        _ => {
+            log.push_str("error header\n");
+            return;
+        }
+    };
     let mut names: BTreeMap<String, &str> = BTreeMap::new();
-    let mut table = locks::Table::new();
+    let mut engine = owner::Owner::new(run_id, width);
     let mut starts = Vec::new();
     for (i, line) in lines.enumerate() {
         let at = i + 1;
@@ -49,7 +59,7 @@ fn run(block: &str, log: &mut String) {
             break;
         }
         let result = match trace::decode(line, at) {
-            Ok(c) if header != "trace" => match table.apply(&c) {
+            Ok(c) if header != "trace" => match engine.accept(&c) {
                 Ok(s) => {
                     if c.op == trace::Op::Request {
                         let name = c.name;
@@ -64,13 +74,14 @@ fn run(block: &str, log: &mut String) {
         };
         log.push_str(&format!("{} {}\n", at, result));
         if header != "trace" {
-            report::queues(&table, at, log);
+            let table = &engine.table;
+            report::queues(table, at, log);
             let labels = labels::collect(&names);
             edges::describe(&table.graph, &labels, log);
             let groups = cycles::search(&table.live, &table.graph);
             cycles::report(&groups, &table.graph, &labels, log);
             if header == "verify" {
-                incoming::verify(&table, log);
+                incoming::verify(table, log);
             }
         }
         if log.len() > OUTPUT {
@@ -91,7 +102,7 @@ pub fn main(mut input: Stdin, mut out: Stdout) {
     let mut size = 0usize;
     for block in text.split("\n--\n") {
         let mut log = String::new();
-        run(block, &mut log);
+        run(reports.len() + 1, block, &mut log);
         log.push_str("--\n");
         size += log.len();
         if size > OUTPUT {

@@ -9,8 +9,8 @@ P=examples/programs/lockwatch
 mkdir -p target
 rustc --edition=2021 "$P/model.rs" -o target/watch
 target/watch < "$P/fixtures/trace.txt"
-python3 -B "$P/check.py" interpreter --through 7
-python3 -B "$P/check.py" native --through 7
+python3 -B "$P/check.py" interpreter --through 8
+python3 -B "$P/check.py" native --through 8
 ~~~
 
 Separate runs by a line containing two hyphens. Start with the header
@@ -84,3 +84,10 @@ With the verify header, replay also rebuilds all edges independently of
 the saved per-resource lists and checks every incoming count, including
 zeros. Incoming lines are ordered numerically. Canceling a request that
 never acquired its lock can still change other transactions' blockers.
+
+Use slots N with 1 through 4 for serial batches. Each folded key selects
+one slot by folding its bytes with (31 × slot + byte) modulo N from zero.
+The accepted rows stay in the owner's table. A slot keeps its keys and
+revision across rounds. A job includes its run, command, slot and revision
+plus a prior version for each changed key. Even an idle slot replies.
+The program records grants in key order regardless of slot order.

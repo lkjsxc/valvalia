@@ -12,6 +12,7 @@ pub struct Request {
 // All requests stay in arrival order, including the holders.
 #[derive(Clone)]
 pub struct Row {
+    pub version: usize,
     pub key: String,
     pub label: String,
     pub queue: Vec<Request>,
@@ -21,6 +22,7 @@ pub struct Row {
 impl Row {
     pub fn new(name: &str) -> Row {
         Row {
+            version: 0,
             key: name.to_ascii_lowercase(),
             label: name.to_string(),
             queue: Vec::new(),
@@ -29,6 +31,7 @@ impl Row {
     }
 
     pub fn admit(&mut self, at: usize) {
+        self.version = at;
         while self.held < self.queue.len() {
             let next = self.queue[self.held];
             if self.held > 0 && (self.queue[0].write || next.write) {

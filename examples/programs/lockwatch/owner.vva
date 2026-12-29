@@ -1,0 +1,52 @@
+use crate::locks::Table;
+use crate::plan::{self, Slot, Job};
+use crate::trace::Command;
+use crate::batch::{self, Reply};
+
+pub struct Owner {
+    pub run: usize,
+    pub table: Table,
+    pub slots: Vec<Slot>,
+}
+
+fn complete(jobs: &[Job], replies: &[Reply]) -> bool {
+    if jobs.len() != replies.len() {
+        return false;
+    }
+    for i in 0..jobs.len() {
+        let job = &jobs[i];
+        let reply = &replies[i];
+        if reply.tag != job.tag || reply.idle != job.keys.is_empty() {
+            return false;
+        }
+        if reply.changes.len() != job.keys.len() {
+            return false;
+        }
+        for j in 0..job.keys.len() {
+            if reply.changes[j].touch != job.keys[j] {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+impl Owner {
+    pub fn new(run: usize, width: usize) -> Owner {
+        Owner { run, table: Table::new(), slots: plan::workers(width) }
+    }
+
+    pub fn accept(&mut self, c: &Command) -> Result<String, &'static str> {
+        if self.slots.is_empty() {
+            return self.table.apply(c);
+        }
+        let action = plan::prepare(&self.table, c)?;
+        let jobs = plan::dispatch(&self.table, &self.slots, self.run, &action);
+        let replies = batch::serial(&self.table, &jobs, &action);
+        if !complete(&jobs, &replies) {
+            return Err("batch");
+        }
+        batch::commit(&mut self.table, &mut self.slots, &action, replies);
+        Ok(plan::decision(&self.table, &action))
+    }
+}

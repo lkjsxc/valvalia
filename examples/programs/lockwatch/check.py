@@ -48,6 +48,13 @@ def cases(n):
             yield fixture(name).replace("replay", "verify", 1)
 
 
+    if n >= 8:
+        yield fixture("multi")
+        for count in range(1, 5):
+            for name in ("locks", "two", "fifo"):
+                yield fixture(name).replace("replay", f"slots {count}", 1)
+
+
 def reader_pair():
     writer = fixture("reader") + "\nresolve"
     return writer, writer.replace("3 X W", "3 X R")
@@ -89,7 +96,7 @@ def check(engine, n):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 8))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 9))
     args = parser.parse_args()
     try:
         check(args.engine, args.through)

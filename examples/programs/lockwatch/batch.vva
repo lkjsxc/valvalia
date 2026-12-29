@@ -1,0 +1,100 @@
+use crate::locks::{Request, Row, Table};
+use crate::edges::{dependencies, Edge};
+use crate::trace::Op;
+use crate::plan::{Job, Tag, Action, Touch, Slot};
+
+pub struct Replacement {
+    pub touch: Touch,
+    pub row: Row,
+    pub grants: Vec<Request>,
+    pub edges: Vec<Edge>,
+}
+
+pub struct Reply {
+    pub tag: Tag,
+    pub idle: bool,
+    pub changes: Vec<Replacement>,
+}
+
+fn changed_row(table: &Table, action: &Action, touch: &Touch) -> Replacement {
+    let mut row = if touch.previous == 0 {
+        Row::new(&action.name)
+    } else {
+        let pos = table.find(&touch.key);
+        table.rows[pos].clone()
+    };
+    if action.op == Op::Request {
+        row.queue.push(Request {
+            id: action.id,
+            write: action.write,
+            at: action.at,
+            since: 0,
+        });
+    } else {
+        let i = row.queue.iter().position(|r| r.id == action.id).unwrap();
+        row.queue.remove(i);
+        if i < row.held {
+            row.held -= 1;
+        }
+    }
+    let first = row.held;
+    row.admit(action.at);
+    let mut grants = Vec::new();
+    for i in first..row.held {
+        grants.push(row.queue[i]);
+    }
+    row.version = action.at;
+    let edges = dependencies(&row);
+    Replacement { touch: touch.clone(), row, grants, edges }
+}
+
+pub fn propose(table: &Table, job: &Job, action: &Action) -> Reply {
+    let mut changes = Vec::new();
+    for touch in &job.keys {
+        changes.push(changed_row(table, action, touch));
+    }
+    Reply { tag: job.tag, idle: job.keys.is_empty(), changes }
+}
+
+pub fn serial(table: &Table, jobs: &[Job], action: &Action) -> Vec<Reply> {
+    let mut replies = Vec::new();
+    for job in jobs {
+        replies.push(propose(table, job, action));
+    }
+    replies
+}
+
+fn install(table: &mut Table, slot: &mut Slot, change: Replacement) {
+    let Replacement { row, touch, edges, grants: _ } = change;
+    let pos = table.find(&touch.key);
+    if touch.previous == 0 {
+        slot.keys.push(touch.key);
+        table.rows.insert(pos, row);
+        table.graph.lists.insert(pos, Vec::new());
+    } else {
+        table.rows[pos] = row;
+    }
+    crate::incoming::install(&mut table.graph, pos, edges);
+    slot.updates += 1;
+}
+
+pub fn commit(table: &mut Table, slots: &mut Vec<Slot>, action: &Action, replies: Vec<Reply>) {
+    for reply in replies {
+        let slot = &mut slots[reply.tag.slot];
+        if !reply.idle {
+            slot.revision = action.at;
+        }
+        for change in reply.changes {
+            install(table, slot, change);
+        }
+    }
+    if action.op == Op::Begin {
+        table.starts.push(action.id);
+        table.live.push(action.id);
+        table.graph.incoming.insert(action.id, 0);
+    }
+    if action.op == Op::Cancel || action.op == Op::Finish {
+        table.live.retain(|id| *id != action.id);
+        table.graph.incoming.remove(&action.id);
+    }
+}
