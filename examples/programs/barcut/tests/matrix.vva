@@ -1,12 +1,18 @@
 // Same lexicographic product order as oracle.jobs. Build ordinary Job values
 // in memory so the matrix spends its time searching, not tokenizing.
 mod model;
+mod memo;
 mod search;
 use model::{Bar, Job, Part};
 
 fn orders(job: &mut Job, out: &mut Stdout, remaining: usize) {
     if remaining == 0 {
         let answer = search::plain(job, 100);
+        let saved = search::saved(job, 100, false);
+        if saved != answer {
+            out.write(b"disagreement ");
+            out.write(saved.as_bytes());
+        }
         out.write(answer.as_bytes());
         out.write(b"\n");
         return;

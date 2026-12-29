@@ -52,3 +52,11 @@ placements instead.
 the planner's whole-remainder case disabled. The one-piece answer must stay
 at 11 units and one cut on bar 1. With both pieces, that change must produce
 12 units and two cuts on bar 2 in place of 11 units and one cut on bar 1.
+
+`saved` uses the same visit limit. `stats` appends visits and complete
+answers reused. Each search owns a table of at most 4,096 suffix answers.
+A hit still consumes one visit. Only finished subtrees, including proved
+failures, enter the table. The full key is the order position and every
+remaining length in bar number order. Thus a bar is still chargeable
+exactly when its length equals its initial length for this job. Keeping
+the vector in numeric order also preserves the last tie between equal bars.

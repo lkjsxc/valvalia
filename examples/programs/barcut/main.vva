@@ -1,6 +1,7 @@
 mod cut;
 mod replay;
 mod search;
+mod memo;
 mod input;
 mod model;
 
@@ -24,6 +25,11 @@ fn answer(line: &str) -> Result<String, Fault> {
             let limit = words.number(0, model::MAX_NODES)?;
             words.finish()?;
             Ok(search::plain(&job, limit))
+        }
+        "saved" | "stats" => {
+            let limit = words.number(0, model::MAX_NODES)?;
+            words.finish()?;
+            Ok(search::saved(&job, limit, mode == "stats"))
         }
         _ => Err(error(1, "command")),
     }

@@ -1,3 +1,4 @@
+use crate::memo::Table;
 use crate::model::{Job, MAX_BARS, MAX_PARTS};
 
 // All states use the rack's numeric order. The same index in two
@@ -106,28 +107,48 @@ impl Plan {
 
 // None means incomplete. A completed impossible subtree has its own
 // answer and participates normally in the minimum.
-fn visit(job: &Job, state: State, fuel: &mut usize) -> Option<Plan> {
+fn visit(job: &Job, state: State, fuel: &mut usize, table: &mut Table) -> Option<Plan> {
     if *fuel == 0 {
         return None;
     }
     *fuel -= 1;
+    if let Some(answer) = table.find(state) {
+        return Some(answer);
+    }
     if state.depth == job.parts.len() {
-        return Some(blank(true));
+        let answer = blank(true);
+        table.save(state, answer);
+        return Some(answer);
     }
     let mut answer = blank(false);
     for i in 0..job.bars.len() {
         if let Some(edge) = extend(job, state, i) {
-            let child = visit(job, edge.next, fuel)?;
+            let child = visit(job, edge.next, fuel, table)?;
             answer.consider(child.with_edge(edge));
         }
     }
+    table.save(state, answer);
     Some(answer)
 }
 
 pub fn plain(job: &Job, limit: usize) -> String {
     let mut fuel = limit;
-    match visit(job, initial(job), &mut fuel) {
+    let mut table = Table::new(false);
+    match visit(job, initial(job), &mut fuel, &mut table) {
         Some(plan) => plan.show(job.parts.len()),
         None => "limit".to_string(),
     }
+}
+
+pub fn saved(job: &Job, limit: usize, stats: bool) -> String {
+    let mut fuel = limit;
+    let mut table = Table::new(true);
+    let mut text = match visit(job, initial(job), &mut fuel, &mut table) {
+        Some(plan) => plan.show(job.parts.len()),
+        None => "limit".to_string(),
+    };
+    if stats {
+        text.push_str(&format!(" visits {} reused {}", limit - fuel, table.hits));
+    }
+    text
 }

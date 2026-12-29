@@ -14,7 +14,7 @@ ROOT = HERE.parents[2]
 V = Path(os.environ["VALVALIA_COMPILER"]).resolve()
 FLAGS = ["--no-store", "--library-dir", V.parent / "library"]
 GRANTS = ["--grant", "input", "--grant", "out"]
-STAGES = 4
+STAGES = 5
 
 
 def execute(cmd, data="", timeout=180):
@@ -46,7 +46,7 @@ def batch(cases):
 
 def census(engine, work):
     cases = matrix("plain")
-    for file in ["model.vva", "search.vva"]:
+    for file in ["model.vva", "memo.vva", "search.vva"]:
         shutil.copy(HERE / file, work)
     shutil.copy(HERE / "tests" / "matrix.vva", work)
     result = execute([V, "run", work / "matrix.vva", *FLAGS, "--engine", engine,
@@ -92,6 +92,8 @@ def check(engine, stage, work):
     if stage >= 4:
         cases.extend(fixture("search"))
         cases.extend(fixture("exact"))
+    if stage >= 5:
+        cases.extend(fixture("memo"))
     cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
     compare(engine, execute(cmd, batch(cases)), cases)
     if stage >= 4:
