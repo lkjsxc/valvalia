@@ -1,0 +1,73 @@
+// Accepted events, indexed by serial. Keep no copy of the job name and
+// no snapshots. References are positions in the original, immutable log.
+use crate::log;
+use crate::members::{self, Job, RUN, STOPPED};
+use crate::terminal::TerminalState;
+
+pub struct Trace {
+    pub number: usize,
+    pub serial: usize,
+    pub start: usize,
+    pub changes: Vec<usize>,
+    pub first: usize,
+}
+
+pub fn begin(c: &log::Command, serial: usize) -> Trace {
+    Trace {
+        number: c.job,
+        serial,
+        start: c.line,
+        changes: Vec::new(),
+        first: 0,
+    }
+}
+
+pub fn disagrees(job: &Job) -> bool {
+    let last = job.pipeline[job.pipeline.len() - 1].state;
+    if job.tally.running > 0 {
+        return last != RUN;
+    }
+    if job.tally.live > 0 {
+        return last != STOPPED;
+    }
+    last >= RUN
+}
+
+pub fn remember(trace: &mut Trace, job: &Job, line: usize) {
+    assert!(trace.serial == job.serial);
+    trace.changes.push(line);
+    if trace.first == 0 && disagrees(job) {
+        trace.first = line;
+    }
+}
+
+fn detail(trace: &Trace, through: usize) -> String {
+    let mut positions = Vec::new();
+    for &line in &trace.changes {
+        if line <= through {
+            positions.push(line);
+        }
+    }
+    let first = if trace.first <= through { trace.first } else { 0 };
+    format!(" cause={}@{} launch={} changes={:?} diverged={}",
+        trace.number, trace.serial, trace.start, positions, first)
+}
+
+pub fn query(book: &[Trace], jobs: &[Job], tty: &TerminalState, c: &log::Command) -> String {
+    if !c.inspect {
+        return String::new();
+    }
+    if c.op == log::WAIT {
+        if let Some(i) = members::find(jobs, c.job) {
+            if jobs[i].serial == c.serial {
+                return detail(&book[c.serial - 1], c.line);
+            }
+        }
+    } else if tty.last != 0 {
+        // Once released, subsequent individual continues cannot affect
+        // this explanation. A later takeover replaces the causal interval.
+        let through = if tty.owner == 0 { tty.changed } else { c.line };
+        return detail(&book[tty.last - 1], through);
+    }
+    String::from(" cause=none")
+}

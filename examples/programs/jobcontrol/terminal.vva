@@ -3,17 +3,19 @@ use crate::log;
 
 // No terminal capability. Serial zero denotes a free simulated terminal.
 pub struct TerminalState {
+    pub last: usize,
     pub owner: usize,
     pub changed: usize,
 }
 
 pub fn free() -> TerminalState {
-    TerminalState { owner: 0, changed: 0 }
+    TerminalState { last: 0, owner: 0, changed: 0 }
 }
 
 pub fn give(t: &mut TerminalState, serial: usize, at: usize) {
     assert!(t.owner == 0);
     t.owner = serial;
+    t.last = serial;
     t.changed = at;
 }
 

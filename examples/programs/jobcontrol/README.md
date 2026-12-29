@@ -9,8 +9,8 @@ its library and put rustc (edition 2021) on PATH.
 ```sh
 p=examples/programs/jobcontrol
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter --grant input --grant out < "$p/fixtures/01.log"
-python3 -B "$p/check.py" interpreter --through 9
-python3 -B "$p/check.py" native --through 9
+python3 -B "$p/check.py" interpreter --through 10
+python3 -B "$p/check.py" native --through 10
 rustc --edition=2021 "$p/model.rs" -o target/job-model
 target/job-model < "$p/fixtures/01.log"
 ```
@@ -27,7 +27,7 @@ field and reason. A refusal never uses up a serial.
 
 Bounded input is at most 1 MiB UTF-8, 16384 lines including separators,
 512 events per log and 256 bytes per command. Oversized input or a read
-failure stops the run. Member snapshots list R, S or final status in pipeline order. Each event fits within 1 KiB.
+failure stops the run. Member snapshots list R, S or final status in pipeline order. Each event fits within 4 KiB.
 The check writes expected bytes under target before comparing both readers.
 
 Snapshots include the aggregate state, the event that last changed it and
@@ -73,3 +73,11 @@ refusal reason, transition and complete next state against a private replay.
 Only validated replies reach the terminal. A failed proposal is discarded and
 retried serially. The audit entry tests 16 corrupt proposals with clean retries
 and all eight partitions of four consecutive reports.
+
+Use `why-interrupt` or `why-wait J S` to append the launch event, positions
+of accepted member changes (including effective resumes), and first divergence
+between the aggregate state and the rightmost member's state. Zero means no
+divergence. The tty pair identifies the last transfer, even for an unrelated
+wait. With no owner the interrupt explanation ends at release. References
+still resolve after a wait or job number reuse. Python checks every prefix
+through the reported divergence. Rust keeps complete state images.

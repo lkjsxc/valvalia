@@ -1,3 +1,4 @@
+mod witness;
 use std::io::{self, Read};
 
 impl Job {
@@ -120,10 +121,10 @@ fn decode(
         Some("stop") => (2, 4),
         Some("continue") => (3, 4),
         Some("exit") => (4, 5),
-        Some("interrupt") => (5, 1),
+        Some("interrupt" | "why-interrupt") => (5, 1),
         Some("fg") => (6, 3),
         Some("bg") => (7, 3),
-        Some("wait") => (8, 3),
+        Some("wait" | "why-wait") => (8, 3),
         _ => return Err("1 command".into()),
     };
     if w.len() != len {
@@ -215,12 +216,18 @@ fn main() {
     let mut text = String::new();
     io::stdin().read_to_string(&mut text).unwrap();
     for log in text.split_terminator(".\n") {
+        let mut history = witness::History::default();
         let mut tty = (0, 0);
         let mut serial = 0;
         let mut jobs = Vec::new();
         for (i, line) in log.lines().enumerate() {
-            let result = decode(&mut tty, i + 1, line, &mut jobs, &mut serial)
+            let explanation = history.why(line, &jobs, tty, i + 1);
+            let mut result = decode(&mut tty, i + 1, line, &mut jobs, &mut serial)
                 .unwrap_or_else(|e| format!("error {e}"));
+            if !result.starts_with("error ") {
+                result.push_str(&explanation);
+            }
+            history.observe(&jobs, tty.0, i + 1);
             print!("{} {result} tty={}:{}", i + 1, tty.0, tty.1);
             for job in &jobs {
                 print!(" | {}@{}", job.j, job.serial);

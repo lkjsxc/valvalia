@@ -20,6 +20,8 @@ def parse(line):
     require(len(line.encode()) <= 256, 1, "length")
     require(re.fullmatch(r"[ -~]*", line), 1, "ascii")
     w = line.split()
+    if w and w[0] in ("why-wait", "why-interrupt"):
+        w[0] = w[0][4:]
     require(w and w[0] in OPS, 1, "command")
     op = w[0]
     if op == "launch":
@@ -40,7 +42,8 @@ def parse(line):
 
 
 class Job:
-    def __init__(self, serial, ids, at, name):
+    def __init__(self, serial, ids, at, name, number):
+        self.start, self.number = at, number
         self.name = name
         self.changed = at
         self.serial = serial
@@ -95,7 +98,7 @@ class Model:
             if p == "fg" and self.terminal(at)[0]:
                 return "occupied"
             self.serial += 1
-            self.jobs[j] = Job(self.serial, x, at, s)
+            self.jobs[j] = Job(self.serial, x, at, s, j)
             if p == "fg":
                 self.takeover = at, self.jobs[j]
             names = sorted(job.name for job in self.jobs.values())
@@ -144,9 +147,40 @@ class Model:
         return f"report {OPS.index(op)+1} {j}@{s} {p}"
 
 
+    def why(self, at, line):
+        if not line.lstrip().startswith("why-"):
+            return ""
+        try:
+            op, j, serial, _, _ = parse(line)
+        except ValueError:
+            return ""
+        if op == "wait":
+            job = self.jobs.get(j)
+            if not job or job.serial != serial:
+                return " cause=none"
+        else:
+            if not self.takeover:
+                return " cause=none"
+            _, job = self.takeover
+            owner, change = self.terminal(at)
+            if not owner:
+                at = change
+        changes = sorted({t for events in job.history.values() for t, _, _ in events if t <= at})
+        first = 0
+        for t in range(job.start, at + 1):
+            states = [job.state(pid, t) for pid in job.history]
+            whole = "R" if "R" in states else "S" if "S" in states else "D"
+            last = states[-1] if states[-1] in ("R", "S") else "D"
+            if whole != last:
+                first = t
+                break
+        return (f" cause={job.number}@{job.serial} launch={job.start}"
+                f" changes={changes} diverged={first}")
+
     def replay(self, lines):
         for at, line in enumerate(lines, 1):
-            result = self.apply(at, line)
+            proof = self.why(at, line)
+            result = self.apply(at, line) + proof
             snapshot = "".join(f" | {j}@{job.serial}{job.snapshot()}"
                                for j, job in self.jobs.items())
             owner, changed = self.terminal(at)

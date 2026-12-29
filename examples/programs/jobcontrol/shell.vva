@@ -1,7 +1,8 @@
-use crate::{batch, counts, lane, ledger, log, members, resume, terminal, validate};
+use crate::{batch, explain, lane, ledger, log, members, resume, terminal, validate};
 use crate::log::Command;
 
 struct Shell {
+    book: Vec<explain::Trace>,
     tty: terminal::TerminalState,
     jobs: Vec<members::Job>,
     serial: usize,
@@ -15,6 +16,7 @@ fn execute(s: &mut Shell, c: &Command) -> String {
         if c.front && s.tty.owner != 0 { return String::from("occupied"); }
         s.serial += 1;
         if c.front { terminal::give(&mut s.tty, s.serial, c.line); }
+        s.book.push(explain::begin(c, s.serial));
         s.jobs.push(members::start(c, s.serial));
         let mode = if c.front { "fg" } else { "bg" };
         return format!("launch {}@{} {} {} {:?}", c.job, s.serial, c.name, mode, c.ids);
@@ -35,7 +37,12 @@ fn execute(s: &mut Shell, c: &Command) -> String {
         return format!("wait {}@{} {}", job.number, job.serial, last.state);
     }
     if c.op == log::FG || c.op == log::BG {
-        return resume::apply(&mut s.jobs[i], &mut s.tty, c);
+        let before = s.jobs[i].tally.running;
+        let result = resume::apply(&mut s.jobs[i], &mut s.tty, c);
+        if before != s.jobs[i].tally.running {
+            explain::remember(&mut s.book[c.serial - 1], &s.jobs[i], c.line);
+        }
+        return result;
     }
     unreachable!()
 }
@@ -61,6 +68,7 @@ fn flush(s: &mut Shell, pending: &mut Vec<lane::Event>, round: &mut usize, out: 
     for d in ordered {
         if d.reason == lane::ACCEPT {
             let j = batch::commit(&mut s.jobs, d);
+            explain::remember(&mut s.book[d.event.serial - 1], &s.jobs[j], d.event.line);
             terminal::release(&mut s.tty, &s.jobs[j], &d.event);
         }
         emit(s, d.event.line, lane::message(d), out);
@@ -69,7 +77,7 @@ fn flush(s: &mut Shell, pending: &mut Vec<lane::Event>, round: &mut usize, out: 
 }
 
 pub fn replay(lines: &[&str], out: &mut Stdout, cuts: usize) {
-    let mut s = Shell { tty: terminal::free(), jobs: Vec::new(), serial: 0 };
+    let mut s = Shell { book: Vec::new(), tty: terminal::free(), jobs: Vec::new(), serial: 0 };
     let mut slots = ledger::Slots::Empty;
     let mut pending = Vec::new();
     let mut round = 0usize;
@@ -86,12 +94,14 @@ pub fn replay(lines: &[&str], out: &mut Stdout, cuts: usize) {
                 }
                 flush(&mut s, &mut pending, &mut round, out);
                 let before = s.jobs.len();
+                let proof = explain::query(&s.book, &s.jobs, &s.tty, &c);
                 let mut text = execute(&mut s, &c);
                 if s.jobs.len() > before {
                     slots = ledger::open(slots, c.job, s.serial, c.name, &mut text);
                 } else if s.jobs.len() < before {
                     slots = ledger::wait(slots, c.serial, &mut text);
                 }
+                text.push_str(&proof);
                 text
             }
             Err(e) => {

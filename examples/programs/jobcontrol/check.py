@@ -40,6 +40,11 @@ def cases(n, exhaustive=False):
     if n >= 6:
         yield [cmd for s in range(1, 65) for cmd in
                ("launch 1 tiny bg 1", f"exit 1 {s} 1 7", f"wait 1 {s}")] + ["launch 1 full bg 1"]
+    if n >= 10:
+        trace = (HERE / "fixtures/10.log").read_text().splitlines()
+        # Independently cut the log at the first divergence and the release.
+        for end in [5, 6, 10, 11, 20, 22]:
+            yield trace[:end] + ["why-interrupt"]
     if exhaustive:
         moves = [f"{op} 1 1 {pid}" + (f" {code}" if op == "exit" else "")
                  for pid, code in [(1, 3), (2, 7)] for op in ["stop", "continue", "exit"]]
