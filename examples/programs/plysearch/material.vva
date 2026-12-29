@@ -1,0 +1,55 @@
+use crate::board::*;
+use crate::geometry::occupied;
+use crate::score::Evaluate;
+
+pub struct Material {}
+
+pub trait Values {
+    fn points(&self, kind: i32) -> i32;
+    fn balance(&self, b: &Board) -> i32;
+}
+
+impl Values for Material {
+    fn points(&self, kind: i32) -> i32 {
+        match kind {
+            PAWN => 100,
+            KNIGHT => 320,
+            BISHOP => 330,
+            ROOK => 500,
+            QUEEN => 900,
+            _ => 0,
+        }
+    }
+
+    fn balance(&self, b: &Board) -> i32 {
+        self.evaluate(b)
+    }
+}
+
+impl Evaluate<Board> for Material {
+    type Score = i32;
+
+    fn evaluate(&self, b: &Board) -> i32 {
+        let mut score = 0;
+        for at in 21..99 {
+            let piece = b.cells[at] * b.side;
+            if piece > 0 {
+                score += self.points(piece);
+            } else if piece < 0 {
+                score -= self.points(-piece);
+            }
+        }
+        score
+    }
+}
+
+// Expose the contribution of each friendly piece to a static score.
+pub fn explain(b: &Board, values: &dyn Values) -> String {
+    let mut text = String::new();
+    for at in occupied(b) {
+        let value = values.points(b.cells[at] * b.side);
+        text.push_str(&format!("{} {}\n", name(at), value));
+    }
+    text.push_str(&format!("balance {}", values.balance(b)));
+    text
+}

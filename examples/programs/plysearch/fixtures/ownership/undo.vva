@@ -1,0 +1,13 @@
+linear struct Ticket { key: usize }
+impl Ticket {
+    fn new() -> Self { Self { key: 1 } }
+    fn undo(self) -> usize {
+        let Ticket { key } = self;
+        key
+    }
+}
+pub fn main() {
+    let ticket = Ticket::new();
+    let first = ticket.undo();
+    assert_eq!(first, 1);
+}

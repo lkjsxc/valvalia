@@ -1,0 +1,51 @@
+use crate::board::*;
+use crate::legal;
+
+pub const MATE: i32 = 100000;
+pub const INF: i32 = 100001;
+
+pub trait Evaluate<P> {
+    type Score;
+    fn evaluate(&self, position: &P) -> Self::Score;
+}
+
+// A line owns all its moves. The score belongs to the player about
+// to move at the start of that line, including at terminal nodes.
+pub struct Line {
+    pub score: i32,
+    pub moves: Vec<Move>,
+}
+
+pub fn leaf(score: i32) -> Line {
+    Line { score, moves: Vec::new() }
+}
+
+pub fn terminal(b: &Board) -> Line {
+    if legal::in_check(b, b.side) {
+        leaf(-MATE)
+    } else {
+        leaf(0)
+    }
+}
+
+pub fn extend(first: Move, child: Line) -> Line {
+    let mut moves = Vec::new();
+    moves.push(first);
+    for m in child.moves {
+        moves.push(m);
+    }
+    Line { score: -child.score, moves }
+}
+
+pub fn write(line: &Line, depth: usize) -> String {
+    let mut best = String::from("-");
+    let mut pv = String::new();
+    for m in &line.moves {
+        if pv.is_empty() {
+            best = coordinate(*m);
+        }
+        pv.push(' ');
+        pv.push_str(&coordinate(*m));
+    }
+    format!("depth {} best {} score {} line{}", depth, best, line.score, pv)
+}

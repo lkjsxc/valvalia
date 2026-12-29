@@ -1,0 +1,41 @@
+// Statistics are per ply so a recursive call can borrow exactly
+// the suffix beyond its caller's frame.
+#[derive(Clone, Copy)]
+pub struct Frame {
+    pub nodes: u64,
+    pub cutoffs: u64,
+    pub hits: u64,
+    pub collisions: u64,
+}
+
+pub fn fresh() -> Frame {
+    Frame { nodes: 0, cutoffs: 0, hits: 0, collisions: 0 }
+}
+
+pub fn stack(depth: usize) -> Vec<Frame> {
+    let mut frames = Vec::new();
+    for _ in 0..depth + 1 {
+        frames.push(fresh());
+    }
+    frames
+}
+
+pub fn add(total: &mut Frame, next: &Frame) {
+    total.nodes += next.nodes;
+    total.cutoffs += next.cutoffs;
+    total.hits += next.hits;
+    total.collisions += next.collisions;
+}
+
+pub fn sum(frames: &[Frame]) -> Frame {
+    let mut total = fresh();
+    for frame in frames {
+        add(&mut total, frame);
+    }
+    total
+}
+
+pub fn write(frame: &Frame) -> String {
+    format!("nodes {} cutoffs {} hits {} collisions {}",
+        frame.nodes, frame.cutoffs, frame.hits, frame.collisions)
+}

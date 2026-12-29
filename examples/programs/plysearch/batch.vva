@@ -1,0 +1,87 @@
+// Proposals own their lines. A complete batch covers each sorted
+// root move once and can outlive both the plan and the position.
+use crate::board::Move;
+use crate::frames::Frame;
+use crate::score::Line;
+
+#[derive(Clone, Copy)]
+pub struct Request {
+    pub id: u64,
+    pub depth: usize,
+}
+
+pub struct Candidate {
+    pub index: usize,
+    pub line: Line,
+}
+
+pub struct Proposal {
+    pub request: Request,
+    pub lane: usize,
+    pub answers: Vec<Candidate>,
+    pub stats: Frame,
+}
+
+pub struct Batch {
+    pub request: Request,
+    pub roots: Vec<Move>,
+    pub replies: Vec<Proposal>,
+    pub terminal: Option<Line>,
+}
+
+fn starts_with(line: &Line, root: Move) -> bool {
+    if line.moves.is_empty() {
+        return false;
+    }
+    let first = line.moves[0];
+    first.from == root.from && first.to == root.to && first.promotion == root.promotion
+}
+
+fn complete_lane(batch: &Batch, reply: &Proposal) -> bool {
+    let tag = batch.request;
+    if reply.request.id != tag.id || reply.request.depth != tag.depth {
+        return false;
+    }
+    let mut index = reply.lane;
+    for candidate in &reply.answers {
+        if index >= batch.roots.len() || index != candidate.index {
+            return false;
+        }
+        if candidate.line.moves.len() > tag.depth
+            || !starts_with(&candidate.line, batch.roots[index]) {
+            return false;
+        }
+        index += 2;
+    }
+    index >= batch.roots.len()
+}
+
+pub fn complete(batch: &Batch) -> bool {
+    if batch.request.depth == 0 || batch.replies.len() != 2 {
+        return false;
+    }
+    if batch.roots.is_empty() != batch.terminal.is_some() {
+        return false;
+    }
+    let first = &batch.replies[0];
+    let second = &batch.replies[1];
+    first.lane < 2 && second.lane < 2 && first.lane != second.lane
+        && complete_lane(batch, first) && complete_lane(batch, second)
+}
+
+// Borrow the owned alternatives while comparing them. Walking worker
+// order is harmless only because equal values compare root indices.
+fn groups<'a>(batch: &'a Batch) -> Vec<Vec<&'a Candidate>> {
+    batch.replies.iter().map(|p| p.answers.iter().collect()).collect()
+}
+
+pub fn winner<'a>(batch: &'a Batch) -> &'a Line {
+    if let Some(line) = &batch.terminal {
+        return line;
+    }
+    let views = groups(batch);
+    let best = views.iter().flat_map(|v| v.iter().copied()).min_by_key(|c| {
+        (-c.line.score, c.index)
+    }).unwrap();
+    &best.line
+}

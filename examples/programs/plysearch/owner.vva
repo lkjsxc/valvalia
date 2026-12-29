@@ -1,0 +1,92 @@
+use crate::analysis::{self, Session};
+use crate::board::{Board, coordinate};
+use crate::command::{Command, Error};
+use crate::material::{self, Material};
+use crate::{divide, fen, frames, generate, geometry, legal, prune, publish, reference, score, table, trace};
+
+const INITIAL: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+
+pub struct Owner {
+    pub board: Board,
+    pub session: Session,
+}
+
+pub fn open() -> Owner {
+    Owner {
+        board: fen::parse(INITIAL).ok().unwrap(),
+        session: analysis::session(),
+    }
+}
+
+// Go is the only command with multiple publication points. Return
+// the number of rounds to the stream owner so it can write between joins.
+pub enum Output {
+    Text(String),
+    Rounds(usize),
+}
+
+pub fn execute(owner: &mut Owner, command: Command) -> Result<Output, Error> {
+    let board = &mut owner.board;
+    let s = &mut owner.session;
+    let answer = match command {
+        Command::Position(b) => {
+            publish::restart(&mut s.cursor)?;
+            *board = b;
+            fen::write(board)
+        }
+        Command::Coordinate(m) => coordinate(m),
+        Command::Trace(path) => trace::trace(board, &path),
+        Command::Attacks(side) => geometry::attacks(board, side),
+        Command::Material => material::explain(board, &Material {}),
+        Command::Candidates => generate::list(generate::candidates(board)),
+        Command::Legal => generate::list(legal::moves(board)),
+        Command::Count(d) => divide::print(&divide::divide(board, d)),
+        Command::Reference(d) => {
+            let mut nodes = 0u64;
+            let line = reference::search(board, d, &Material {}, &mut nodes);
+            s.stats = frames::fresh();
+            s.stats.nodes = nodes;
+            score::write(&line, d)
+        }
+        Command::Prune(d) => {
+            let mut empty = table::new(0);
+            let line = prune::search(board, d, &Material {}, &mut s.stats, &mut empty);
+            score::write(&line, d)
+        }
+        Command::Cached(d) => {
+            let line = prune::search(board, d, &Material {}, &mut s.stats, &mut s.table);
+            score::write(&line, d)
+        }
+        Command::Table(size) => {
+            s.table = table::new(size);
+            format!("table {}", s.table.capacity())
+        }
+        Command::Stats => frames::write(&s.stats),
+        Command::Workers => s.history.report(),
+        Command::Dispatch(paired) => {
+            s.team.parallel = paired;
+            if paired {
+                String::from("dispatch paired")
+            } else {
+                String::from("dispatch serial")
+            }
+        }
+        Command::Schedule(reverse) => {
+            s.team.reverse = reverse;
+            if reverse {
+                String::from("schedule reverse")
+            } else {
+                String::from("schedule normal")
+            }
+        }
+        Command::Go(limit) => {
+            analysis::start(s)?;
+            return Ok(Output::Rounds(limit));
+        }
+        Command::Hold(d) => analysis::hold(s, board, d)?,
+        Command::Submit(i) => analysis::deliver(s, i)?,
+        Command::Release(i) => s.held.release(i)?,
+        Command::Cancel => analysis::cancel(s),
+    };
+    Ok(Output::Text(answer))
+}
