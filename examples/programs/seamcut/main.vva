@@ -1,0 +1,49 @@
+mod scan;
+mod pgm;
+
+use scan::{Fault, Reader};
+
+fn request(command: &str, data: &[u8]) -> Result<String, Fault> {
+    let mut source = Reader::new(data);
+    let photo = pgm::read(&mut source)?;
+    source.finish()?;
+    match command {
+        "copy" => Ok(pgm::write(&photo)),
+        _ => Err(Fault::new("command", 0)),
+    }
+}
+
+// One command line followed by the exact file bytes. NUL separates requests.
+fn serve(packet: &[u8]) -> Result<String, Fault> {
+    let mut end = 0;
+    while end < packet.len() && packet[end] != b'\n' {
+        end += 1;
+    }
+    if end == packet.len() {
+        return Err(Fault::new("command", 0));
+    }
+    let command = std::str::from_utf8(&packet[..end])
+        .map_err(|_| Fault::new("command", 0))?;
+    request(command.trim(), &packet[end + 1..])
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let bytes = match input.read_to_end() {
+        Ok(bytes) => bytes,
+        Err(code) => {
+            out.write(format!("error read {}\n", code).as_bytes());
+            return;
+        },
+    };
+    let mut start = 0;
+    for end in 0..=bytes.len() {
+        if end == bytes.len() || bytes[end] == 0 {
+            if start != 0 { out.write(&[0]); }
+            match serve(&bytes[start..end]) {
+                Ok(text) => out.write(text.as_bytes()),
+                Err(e) => out.write(format!("error {} {}\n", e.kind, e.at).as_bytes()),
+            }
+            start = end + 1;
+        }
+    }
+}

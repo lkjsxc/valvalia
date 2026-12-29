@@ -1,0 +1,54 @@
+"""Run from the repository root with VALVALIA_COMPILER set."""
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+
+import oracle
+
+HERE = Path(__file__).resolve().parent
+COMPILER = Path(os.environ['VALVALIA_COMPILER']).resolve()
+FLAGS = ['--no-store', '--library-dir', COMPILER.parent / 'library']
+
+
+def run(argv, data=b''):
+    return subprocess.run(argv, input=data, capture_output=False, stdout=subprocess.PIPE,
+                          check=True, timeout=120).stdout
+
+
+def compare(who, names, expected, actual):
+    if expected == actual:
+        return
+    i = next((i for i, (x, y) in enumerate(zip(expected, actual)) if x != y),
+             min(len(expected), len(actual)))
+    case = min(expected[:i].count(b'\0'), len(names) - 1)
+    raise ValueError(f'{who} {names[case]} at byte {i}, expected {expected[i:i+90]!r}, '
+                     f'got {actual[i:i+90]!r}')
+
+
+def check(engine, stage, work):
+    rust = work / 'reference'
+    run(['rustc', '--edition=2021', HERE / 'model.rs', '-o', rust])
+    names, inputs, answers = zip(*oracle.cases(stage))
+    data = '\0'.join(inputs).encode()
+    expected = work / 'expected'
+    expected.write_bytes('\0'.join(answers).encode())
+    compare('Rust', names, expected.read_bytes(), run([rust], data))
+    command = [COMPILER, 'run', HERE / 'main.vva', *FLAGS, '--engine', engine,
+               '--grant', 'input', '--grant', 'out']
+    start = time.monotonic()
+    compare(engine, names, expected.read_bytes(), run(command, data))
+    print(f'{engine} through {stage} complete {len(names)}/{len(names)} cases, '
+          f'{expected.stat().st_size} bytes, {time.monotonic()-start:.3f}s')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('engine', choices=('interpreter', 'native'))
+    parser.add_argument('--through', type=int, choices=range(1, 2), default=1)
+    args = parser.parse_args()
+    Path('target').mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir='target') as folder:
+        check(args.engine, args.through, Path(folder))

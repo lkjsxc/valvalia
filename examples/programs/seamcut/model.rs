@@ -1,0 +1,111 @@
+// Independent Rust witness. Offsets refer to bytes following the command.
+use std::io::{self, Read, Write};
+type Error = (&'static str, usize);
+type Answer<T> = Result<T, Error>;
+
+struct Words<'a> {
+    bytes: &'a [u8],
+    at: usize,
+    start: usize,
+}
+impl<'a> Words<'a> {
+    fn token(&mut self) -> &'a [u8] {
+        let s = self.bytes;
+        while self.at < s.len() {
+            match s[self.at] {
+                9..=13 | 32 => self.at += 1,
+                b'#' => {
+                    while self.at < s.len() && !matches!(s[self.at], 10 | 13) {
+                        self.at += 1;
+                    }
+                }
+                _ => break,
+            }
+        }
+        self.start = self.at;
+        while self.at < s.len() && !matches!(s[self.at], 9..=13 | 32 | b'#') {
+            self.at += 1;
+        }
+        &s[self.start..self.at]
+    }
+    fn number(&mut self) -> Answer<usize> {
+        let word = self.token();
+        if word.is_empty() {
+            return Err(("missing", self.start));
+        }
+        word.iter().enumerate().try_fold(0usize, |n, (i, &v)| {
+            if !v.is_ascii_digit() {
+                return Err(("digit", self.start + i));
+            }
+            n.checked_mul(10)
+                .and_then(|x| x.checked_add((v - 48) as usize))
+                .ok_or(("overflow", self.start + i))
+        })
+    }
+    fn side(&mut self) -> Answer<usize> {
+        let n = self.number()?;
+        if !(1..=4096).contains(&n) {
+            return Err(("side", self.start));
+        }
+        Ok(n)
+    }
+    fn image(&mut self) -> Answer<Grid> {
+        if self.token() != b"P2" {
+            return Err(("magic", self.start));
+        }
+        let (w, h) = (self.side()?, self.side()?);
+        if w * h > 262144 {
+            return Err(("area", self.start));
+        }
+        if self.number()? != 255 {
+            return Err(("maximum", self.start));
+        }
+        (0..h)
+            .map(|_| {
+                (0..w)
+                    .map(|_| u8::try_from(self.number()?).map_err(|_| ("sample", self.start)))
+                    .collect()
+            })
+            .collect()
+    }
+}
+type Grid = Vec<Vec<u8>>;
+fn pgm(a: &Grid) -> String {
+    let mut s = format!("P2\n{} {}\n255\n", a[0].len(), a.len());
+    for n in a.iter().flatten() {
+        s += &format!("{n}\n")
+    }
+    s
+}
+fn process(packet: &[u8]) -> Answer<String> {
+    let mut parts = packet.splitn(2, |b| *b == 10);
+    let cmd = std::str::from_utf8(parts.next().unwrap())
+        .map_err(|_| ("command", 0))?
+        .trim();
+    let mut reader = Words {
+        bytes: parts.next().ok_or(("command", 0))?,
+        at: 0,
+        start: 0,
+    };
+    let a = reader.image()?;
+    if !reader.token().is_empty() {
+        return Err(("extra", reader.start));
+    }
+    match cmd {
+        "copy" => Ok(pgm(&a)),
+        _ => Err(("command", 0)),
+    }
+}
+fn main() {
+    let mut data = vec![];
+    io::stdin().read_to_end(&mut data).unwrap();
+    for (i, packet) in data.split(|&b| b == 0).enumerate() {
+        if i != 0 {
+            io::stdout().write_all(&[0]).unwrap()
+        }
+        match process(packet) {
+            Ok(s) => print!("{s}"),
+            Err((tag, n)) => println!("error {tag} {n}"),
+        }
+    }
+}

@@ -1,0 +1,87 @@
+// Offsets are zero-based bytes from the start of the payload.
+pub struct Fault {
+    pub kind: &'static str,
+    pub at: usize,
+}
+
+impl Fault {
+    pub fn new(kind: &'static str, at: usize) -> Self {
+        Self { kind, at }
+    }
+}
+
+pub struct Reader<'a> {
+    data: &'a [u8],
+    pos: usize,
+    pub start: usize,
+}
+
+fn space(b: u8) -> bool {
+    b == 32 || (b >= 9 && b <= 13)
+}
+
+impl<'a> Reader<'a> {
+    pub fn new(data: &'a [u8]) -> Self {
+        Self { data, pos: 0, start: 0 }
+    }
+
+    fn skip(&mut self) {
+        while self.pos < self.data.len() {
+            let b = self.data[self.pos];
+            if b == b'#' {
+                while self.pos < self.data.len() {
+                    let c = self.data[self.pos];
+                    if c == 10 || c == 13 { break; }
+                    self.pos += 1;
+                }
+            } else if space(b) {
+                self.pos += 1;
+            } else {
+                break;
+            }
+        }
+        self.start = self.pos;
+    }
+
+    pub fn magic(&mut self) -> Result<(), Fault> {
+        self.skip();
+        let p = self.pos;
+        let s = self.data;
+        if p + 2 > s.len() || s[p] != b'P' || s[p + 1] != b'2'
+            || (p + 2 < s.len() && !space(s[p + 2]) && s[p + 2] != b'#') {
+            return Err(Fault::new("magic", p));
+        }
+        self.pos += 2;
+        Ok(())
+    }
+
+    pub fn number(&mut self) -> Result<usize, Fault> {
+        self.skip();
+        if self.pos == self.data.len() {
+            return Err(Fault::new("missing", self.pos));
+        }
+        let mut value = 0usize;
+        while self.pos < self.data.len() {
+            let b = self.data[self.pos];
+            if space(b) || b == b'#' { break; }
+            if !b.is_ascii_digit() {
+                return Err(Fault::new("digit", self.pos));
+            }
+            let digit = (b - b'0') as usize;
+            if value > (usize::MAX - digit) / 10 {
+                return Err(Fault::new("overflow", self.pos));
+            }
+            value = value * 10 + digit;
+            self.pos += 1;
+        }
+        Ok(value)
+    }
+
+    pub fn finish(&mut self) -> Result<(), Fault> {
+        self.skip();
+        if self.pos != self.data.len() {
+            return Err(Fault::new("extra", self.pos));
+        }
+        Ok(())
+    }
+}
