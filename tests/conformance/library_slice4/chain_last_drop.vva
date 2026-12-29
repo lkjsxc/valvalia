@@ -1,0 +1,37 @@
+// expect: value 0
+// witness: {}
+// Iterators record 1 and 2 on drop. Their items record 3 and 4.
+// A zero separates the call from the drop of the returned item.
+use std::cell::Cell;
+struct Item<'a>(usize, &'a Cell<usize>);
+impl<'a> Drop for Item<'a> {
+    fn drop(&mut self) { self.1.set(self.1.get() * 10 + self.0); }
+}
+struct Page<'a> { id: usize, ready: bool, log: &'a Cell<usize> }
+impl<'a> Iterator for Page<'a> {
+    type Item = Item<'a>;
+    fn next(&mut self) -> Option<Item<'a>> {
+        if !self.ready { return None; }
+        self.ready = false;
+        Some(Item(self.id + 2, self.log))
+    }
+}
+impl<'a> Drop for Page<'a> {
+    fn drop(&mut self) { self.log.set(self.log.get() * 10 + self.id); }
+}
+fn trace(first: bool, second: bool) -> usize {
+    let log = Cell::new(0usize);
+    let left = Page { id: 1, ready: first, log: &log };
+    let right = Page { id: 2, ready: second, log: &log };
+    let last = left.chain(right).last();
+    log.set(log.get() * 10);
+    drop(last);
+    log.get()
+}
+pub fn probe() -> usize {
+    if trace(true, true) != 12304 { return 1; }
+    if trace(true, false) != 1203 { return 2; }
+    if trace(false, true) != 1204 { return 3; }
+    if trace(false, false) != 120 { return 4; }
+    0
+}

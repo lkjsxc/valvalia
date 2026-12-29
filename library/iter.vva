@@ -528,6 +528,8 @@ impl<T, I: Iterator<Item = T>, J: Iterator<Item = T>> Iterator for Chain<I, J> {
         let left = match &mut self.left { Some(left) => left.__valvalia_last(), None => None };
         self.left = None;
         let right = match &mut self.right { Some(right) => right.__valvalia_last(), None => None };
+        // Finish consuming the right iterator before discarding the left item.
+        self.right = None;
         if right.is_some() { right } else { left }
     }
 }
