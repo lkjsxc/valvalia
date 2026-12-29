@@ -1,0 +1,124 @@
+use crate::model::{Issue, issue};
+use crate::protocol::{self, Producer, Shared, Message, End, Page};
+use crate::schedule::Assignment;
+use crate::layer::{self, Detail};
+use crate::sweep::{Sweep, Calendar};
+
+pub struct Worker {
+    pub id: usize,
+    pub assigned: Assignment,
+    pub cursor: Sweep,
+    pub sent: usize,
+    pub retired: bool,
+    pub reply: Option<Message>,
+}
+
+pub fn start(plan: &Calendar, parts: &[Assignment]) -> Vec<Worker> {
+    let mut workers = Vec::new();
+    for (id, part) in parts.iter().enumerate() {
+        workers.push(Worker {
+            id,
+            assigned: *part,
+            cursor: plan.begin(),
+            sent: 0,
+            retired: false,
+            reply: None,
+        });
+    }
+    workers
+}
+
+impl Worker {
+    fn page(&mut self, shared: &Shared, k: i64) -> Result<Page, Issue> {
+        let section = self.cursor.next(shared.mesh, shared.table, shared.plan, k)?;
+        let body = layer::render(&section, k, Detail::Route)?;
+        Ok(Page { k, body })
+    }
+
+    fn summary(&self) -> End {
+        End {
+            worker: self.id,
+            sent: self.sent,
+            visits: self.cursor.visits,
+            tests: self.cursor.tests,
+            active: self.cursor.active.used,
+            peak: self.cursor.peak,
+        }
+    }
+
+    pub fn dispatch(&mut self, shared: &Shared) {
+        // Delivery of the previous reply is complete before the next step.
+        self.reply = protocol::step(self, shared);
+    }
+
+    pub fn check_end(&self, receipt: End) -> Result<(), Issue> {
+        let actual = self.summary();
+        if !self.retired || self.reply.is_some() ||
+           actual.worker != receipt.worker || actual.sent != receipt.sent ||
+           actual.sent != self.assigned.count || actual.visits != receipt.visits ||
+           actual.tests != receipt.tests || actual.active != receipt.active ||
+           actual.peak != receipt.peak {
+            return Err(issue(0, "shutdown"));
+        }
+        Ok(())
+    }
+}
+
+impl Producer for Worker {
+    type Reply = Message;
+
+    fn poll(&mut self, shared: &Shared) -> Option<Message> {
+        if self.retired {
+            return None;
+        }
+        if self.sent == self.assigned.count {
+            self.retired = true;
+            return Some(Message::Finished(self.summary()));
+        }
+        let k = self.assigned.at(self.sent);
+        self.sent += 1;
+        match self.page(shared, k) {
+            Ok(layer) => Some(Message::Data(layer)),
+            Err(error) => Some(Message::Failed(k, error)),
+        }
+    }
+}
+
+pub fn serial_round(workers: &mut [Worker], shared: &Shared) {
+    for state in workers {
+        state.dispatch(shared);
+    }
+}
+
+pub fn rehearse(
+    parts: &[Assignment], shared: &Shared, out: &mut Stdout,
+) -> Result<(), Issue> {
+    let mut workers = start(shared.plan, parts);
+    let mut remaining = workers.len();
+    let mut round = 0usize;
+    while remaining != 0 {
+        serial_round(&mut workers, shared);
+        out.write(format!("step {}\n", round).as_bytes());
+        for state in &mut workers {
+            match state.reply.take() {
+                Some(Message::Data(layer)) => {
+                    out.write(format!("worker {}\n", state.id).as_bytes());
+                    out.write(layer.body.as_bytes());
+                }
+                Some(Message::Finished(end)) => {
+                    state.check_end(end)?;
+                    out.write(end.text().as_bytes());
+                    remaining -= 1;
+                }
+                Some(Message::Failed(_, error)) => return Err(error),
+                None => {
+                    if !state.retired {
+                        return Err(issue(0, "lost-reply"));
+                    }
+                }
+            }
+        }
+        round += 1;
+    }
+    Ok(())
+}

@@ -70,3 +70,10 @@ keeps a dense unsorted prefix, with one reverse index per face and two
 sorted event lists. Entry is inclusive and exit exclusive. The caller checks
 the prefix length before passing the slice through two length contracts.
 The event cursors and face indices are still checked during execution.
+
+The steps diagnostic partitions consecutive heights into four contiguous
+bands. It shows each serial round before reordering. Each live worker sends
+one worker line and a layer, even for an empty layer, or one end record
+giving worker index, layer count, active face visits, final active count
+and peak active count at a cut. The first workers take any extra heights.
+All positions in the worker vector persist until the final join.

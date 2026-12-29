@@ -1,6 +1,7 @@
 """Cumulative checks from the repository root, one engine per invocation."""
 import argparse
 import shapes
+import stream
 import oracle
 import os
 from pathlib import Path
@@ -74,6 +75,8 @@ def check(engine, through, tmp):
         cases.extend(oracle.fills())
     if through >= 8:
         cases.extend(oracle.sweeps())
+    if through >= 9:
+        cases.extend(stream.steps())
     program = [V, "run", MAIN, *FLAGS, "--engine", engine, *GRANTS]
     compare(program, cases)
     if through >= 6:
@@ -85,7 +88,7 @@ def check(engine, through, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 9))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 10))
     args = parser.parse_args()
     started = monotonic()
     Path("target").mkdir(exist_ok=True)

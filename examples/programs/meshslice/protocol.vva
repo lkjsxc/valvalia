@@ -1,0 +1,48 @@
+// Workers share one immutable model for a round. Only owned replies leave it.
+use crate::model::{Mesh, Issue};
+use crate::edges::Topology;
+use crate::sweep::Calendar;
+
+pub struct Shared<'a> {
+    pub mesh: &'a Mesh,
+    pub table: &'a Topology,
+    pub plan: &'a Calendar,
+}
+
+pub struct Page {
+    pub k: i64,
+    pub body: String,
+}
+
+#[derive(Clone, Copy)]
+pub struct End {
+    pub worker: usize,
+    pub sent: usize,
+    pub visits: usize,
+    pub tests: usize,
+    pub active: usize,
+    pub peak: usize,
+}
+
+pub enum Message {
+    Data(Page),
+    Failed(i64, Issue),
+    Finished(End),
+}
+
+pub trait Producer {
+    type Reply;
+
+    fn poll(&mut self, shared: &Shared) -> Option<Self::Reply>;
+}
+
+pub fn step<T: Producer>(state: &mut T, shared: &Shared) -> Option<T::Reply> {
+    state.poll(shared)
+}
+
+impl End {
+    pub fn text(&self) -> String {
+        format!("end {} {} {} {} {}\n",
+            self.worker, self.sent, self.visits, self.active, self.peak)
+    }
+}

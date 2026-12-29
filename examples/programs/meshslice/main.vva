@@ -1,3 +1,6 @@
+mod schedule;
+mod protocol;
+mod worker;
 mod active;
 mod sweep;
 mod layer;
@@ -59,6 +62,15 @@ fn dispatch(block: &str, out: &mut Stdout) -> Result<(), Issue> {
                 out.write(sweep::ids(&layer).as_bytes());
                 out.write(data.as_bytes());
             }
+        }
+        "steps" => {
+            let table = edges::index(&mesh);
+            edges::closed(&table)?;
+            let plan = sweep::calendar(&mesh);
+            let parts = schedule::bands(&request);
+            schedule::validate(&parts, &request)?;
+            let shared = protocol::Shared { mesh: &mesh, table: &table, plan: &plan };
+            worker::rehearse(&parts, &shared, out)?;
         }
         "closed" => {
             edges::closed(&edges::index(&mesh))?;
