@@ -58,6 +58,26 @@ class Model:
             if sorted(b.scans[i] for i in picks) == codes:
                 yield picks
 
+    def optimum(self, b, available):
+        plans = [(0, (), set())]
+        for name in sorted(available):
+            off = self.rules[name][1]
+            matches = list(self.matches(b, name))
+            plans += [(cost - off, plan + ((name, picks),), used.union(picks))
+                      for cost, plan, used in plans for picks in matches
+                      if used.isdisjoint(picks)]
+        plans.sort(key=lambda p: p[:2])
+        return plans[0][1]
+
+    def show(self, b, plan):
+        saved = 0
+        for name, picks in plan:
+            off = self.rules[name][1]
+            saved += off
+            self.emit("use", name, *picks, off)
+        gross = sum(self.prices[x] for x in b.scans.values())
+        self.emit("price", gross, saved, gross - saved)
+
     def event(self, row):
         cmd = row.parts[0]
         if cmd == "product":
@@ -75,6 +95,10 @@ class Model:
             codes = sorted(self.lookup(row, j) for j in range(3, n))
             off = row.number(n, 1, sum(self.prices[x] for x in codes))
             self.rules[name] = codes, off
+        elif cmd == "price":
+            row.count(2)
+            b = self.baskets[row.number(2, 1, 1)]
+            self.show(b, self.optimum(b, self.rules))
         elif cmd == "eligible":
             row.count(2)
             b = self.baskets[row.number(2, 1, 1)]

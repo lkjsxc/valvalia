@@ -34,3 +34,7 @@ Add up to eight unique offers with `single NAME CODE OFF` or
 `pair NAME CODE CODE OFF`. OFF ranges from one cent to the combined price.
 `eligible 1` counts unordered product pairs and lists each matching set of
 distinct scans in declaration order. Only the Rust comparison owns rule names.
+
+`price 1` tries skipping and taking each rule, printing winning uses and
+gross, saved and due cents. Rules and scans are exclusive. A tie favors the
+lexicographically first sorted sequence of (name, increasing scan numbers).

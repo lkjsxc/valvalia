@@ -1,5 +1,6 @@
 //! A till reads a bounded script. Only the owner touches either stream.
 mod input;
+mod search;
 mod rule;
 mod offers;
 mod basket;

@@ -1,0 +1,21 @@
+product nut 100
+product milk 110
+pair Combo nut milk 55
+single X nut 30
+single Y milk 30
+price 1
+scan 1 nut
+scan 1 milk
+price 1
+scan 1 nut
+price 1
+reset
+product nut 100
+pair Duo nut nut 40
+single Z nut 20
+single A nut 20
+scan 1 nut
+scan 1 nut
+price 1
+scan 1 nut
+price 1

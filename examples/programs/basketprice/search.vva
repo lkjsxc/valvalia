@@ -1,0 +1,93 @@
+//! Search in name order, then scan order. Since every saving is positive,
+//! a take and a skip tying on value cannot have an empty winning skip.
+//! The earlier name therefore wins. The first tying take wins too.
+use crate::basket::{Basket, Catalogue};
+use crate::offers::{choices, Hit, Offers};
+use crate::rule::Rule;
+
+#[derive(Clone, Copy)]
+pub struct Pick {
+    pub id: usize,
+    pub hit: Hit,
+    pub amount: usize,
+}
+
+#[derive(Clone)]
+pub struct Plan {
+    pub saved: usize,
+    pub picks: Vec<Pick>,
+}
+
+pub fn none() -> Plan {
+    Plan {
+        saved: 0,
+        picks: Vec::new(),
+    }
+}
+
+impl Hit {
+    pub fn bits(&self) -> usize {
+        (1usize << self.first) | (1usize << self.last)
+    }
+}
+
+impl Plan {
+    pub fn show(&self, basket: &Basket, offers: &Offers, cat: &Catalogue, out: &mut String) {
+        for pick in &self.picks {
+            let name = offers.rules[pick.id].name();
+            let a = basket.active[pick.hit.first].serial;
+            let b = basket.active[pick.hit.last].serial;
+            if a == b {
+                out.push_str(&format!("use {name} {a} {}\n", pick.amount));
+            } else {
+                out.push_str(&format!("use {name} {a} {b} {}\n", pick.amount));
+            }
+        }
+        let mut gross = 0usize;
+        for unit in &basket.active {
+            gross += cat.items[unit.item].cents;
+        }
+        let due = gross - self.saved;
+        out.push_str(&format!("price {gross} {} {due}\n", self.saved));
+    }
+}
+
+fn branch(basket: &Basket, candidates: &[Rule], ids: &[usize], free: usize) -> Plan {
+    if ids.is_empty() || free == 0 {
+        return none();
+    }
+    let id = ids[0];
+    let rule = &candidates[0];
+    let amount = rule.saving();
+    // A whole-vector clone loses provenance for two borrowing variants.
+    let mut rest = Vec::new();
+    for candidate in &candidates[1..] {
+        rest.push(candidate.clone());
+    }
+    let mut best = branch(basket, &rest, &ids[1..], free);
+    let mut took = false;
+    for hit in choices(rule, &basket.active) {
+        let bits = hit.bits();
+        if free & bits == bits {
+            let mut sub = branch(basket, &rest, &ids[1..], free ^ bits);
+            sub.saved += amount;
+            if sub.saved > best.saved || (!took && sub.saved == best.saved) {
+                sub.picks.insert(0, Pick { id, hit, amount });
+                best = sub;
+                took = true;
+            }
+        }
+    }
+    best
+}
+
+pub fn best(basket: &Basket, offers: &Offers) -> Plan {
+    let mut ids: Vec<usize> = (0..offers.rules.len()).collect();
+    ids.sort_by(|a, b| offers.rules[*a].name().cmp(offers.rules[*b].name()));
+    let mut candidates = Vec::new();
+    for id in &ids {
+        candidates.push(offers.rules[*id].clone());
+    }
+    let free = (1usize << basket.active.len()) - 1;
+    branch(basket, &candidates, &ids, free)
+}

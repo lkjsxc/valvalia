@@ -18,6 +18,13 @@ impl<'a> Shop<'a> {
         match command {
             "product" => self.cat.add(row),
             "single" | "pair" => self.offers.add(&self.cat, row),
+            "price" => {
+                row.count(2)?;
+                row.number(2, 1, 1)?;
+                let plan = crate::search::best(&self.basket, &self.offers);
+                plan.show(&self.basket, &self.offers, &self.cat, out);
+                Ok(())
+            }
             "eligible" => {
                 row.count(2)?;
                 row.number(2, 1, 1)?;
