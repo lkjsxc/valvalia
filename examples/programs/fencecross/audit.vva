@@ -1,0 +1,75 @@
+// Exercise owner rejection and retry on the same snapshot. The failure
+// path uses the same checker as ordinary delivery. No I/O in either job.
+use crate::events::{Event, EXIT};
+use crate::model::{Point, Route};
+use crate::slots::{Reply, Tag};
+use crate::time::tick;
+use crate::verify;
+use crate::visits::{Gap, Run};
+
+pub fn previous(
+    route: &Route,
+    state: &Run,
+    points: &[Point],
+    left: Tag,
+    old: &Option<Reply>,
+) -> bool {
+    if let Some(answer) = old {
+        if verify::valid(route, state, points, left, answer) {
+            return false;
+        }
+        if answer.tag.revision != left.revision {
+            // An old generation must also fail when every other field
+            // *including* the request number would match the envelope.
+            let mut patched = answer.tag;
+            patched.revision = left.revision;
+            if verify::identity(patched, answer.tag) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+pub fn reject(
+    route: &Route,
+    state: &Run,
+    points: &[Point],
+    left: Tag,
+    right: Tag,
+    a: &mut Reply,
+    b: &mut Reply,
+) -> bool {
+    if !verify::both(route, state, points, left, right, a, b) {
+        return false;
+    }
+    if verify::valid(route, state, points, left, b) {
+        return false;
+    }
+
+    // The first slot always has a zone, even on a one-zone map. An
+    // extra event cannot be explained by the reported stays or carry.
+    a.change.tracks[0].events.push(Event {
+        at: tick(0),
+        kind: EXIT,
+    });
+    if verify::both(route, state, points, left, right, a, b) {
+        return false;
+    }
+    a.change.tracks[0].events.pop();
+
+    if let Some(open) = a.change.tracks[0].open {
+        let mut wrong = open;
+        wrong.fired = !wrong.fired;
+        a.change.tracks[0].open = Some(wrong);
+        if verify::both(route, state, points, left, right, a, b) {
+            return false;
+        }
+        a.change.tracks[0].open = Some(open);
+    }
+
+    // Keep the other reply intact. A failure on just one side must
+    // discard both. Retry will test this real left reply as a duplicate.
+    b.change.gaps.push(Gap { from: 1, to: 2 });
+    !verify::both(route, state, points, left, right, a, b)
+}

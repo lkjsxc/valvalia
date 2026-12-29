@@ -1,0 +1,148 @@
+// A worker can omit an entire crossing while returning a perfectly
+// consistent event log. On request, check the claimed coverage against
+// the map without using the index or the worker's clipping code.
+use crate::model::{Point, Rect, Route, Zone};
+use crate::slots::Reply;
+use crate::time::{fraction, tick, Span, Time};
+use crate::visits::{Run, Track};
+
+struct Link {
+    a: Point,
+    b: Point,
+}
+
+// Only interior crossings contribute cuts. At an endpoint the next
+// link may turn around, and a stationary axis needs no cuts at all.
+fn push_edge(cuts: &mut Vec<Time>, link: &Link, a: i64, b: i64, edge: i64) {
+    if a.min(b) < edge && edge < a.max(b) {
+        let n = link.a.t * (b - a) + (link.b.t - link.a.t) * (edge - a);
+        cuts.push(fraction(n, b - a));
+    }
+}
+
+impl Link {
+    fn cuts(&self, zone: &Zone) -> Vec<Time> {
+        let mut cuts = vec![tick(self.a.t), tick(self.b.t)];
+        for r in &zone.rects {
+            push_edge(&mut cuts, self, self.a.x, self.b.x, r.left);
+            push_edge(&mut cuts, self, self.a.x, self.b.x, r.right);
+            push_edge(&mut cuts, self, self.a.y, self.b.y, r.bottom);
+            push_edge(&mut cuts, self, self.a.y, self.b.y, r.top);
+        }
+        cuts.sort_by(|x, y| (x.n * y.d).cmp(&(y.n * x.d)));
+        cuts
+    }
+
+    // The mediant lies strictly inside a nonempty cell. Its denominator
+    // is at most 2,000. Form coordinates as the weighted sum of the two
+    // endpoints with a shared denominator at most 2,000,000,000.
+    fn inside(&self, zone: &Zone, begin: Time, end: Time) -> bool {
+        let n = begin.n + end.n;
+        let d = begin.d + end.d;
+        let left = self.b.t * d - n;
+        let right = n - self.a.t * d;
+        let x = left * self.a.x + right * self.b.x;
+        let y = left * self.a.y + right * self.b.y;
+        let mut included = false;
+        for r in &zone.rects {
+            if contains(r, x, y, left + right) {
+                if r.hole {
+                    return false;
+                }
+                included = true;
+            }
+        }
+        included
+    }
+}
+
+fn contains(r: &Rect, x: i64, y: i64, d: i64) -> bool {
+    if r.hole {
+        r.left * d <= x && x <= r.right * d && r.bottom * d <= y && y <= r.top * d
+    } else {
+        r.left * d < x && x < r.right * d && r.bottom * d < y && y < r.top * d
+    }
+}
+
+struct Claims<'a> {
+    track: &'a Track,
+    pos: usize,
+    through: Time,
+}
+
+impl<'a> Claims<'a> {
+    fn current(&self) -> Option<Span> {
+        if self.pos < self.track.stays.len() {
+            let s = self.track.stays[self.pos];
+            return Some(Span {
+                start: s.start,
+                end: s.end,
+            });
+        }
+        if self.pos == self.track.stays.len() {
+            if let Some(carry) = self.track.open {
+                return Some(Span {
+                    start: carry.start,
+                    end: self.through,
+                });
+            }
+        }
+        None
+    }
+
+    // Compare full cells, not just the probe points. A displaced endpoint
+    // inside a cell must fail even if the probe itself remains covered.
+    fn cell(&mut self, start: Time, end: Time, inside: bool) -> bool {
+        loop {
+            let Some(span) = self.current() else {
+                return !inside;
+            };
+            if !start.before(span.end) {
+                self.pos += 1;
+                continue;
+            }
+            if !inside {
+                return !span.start.before(end);
+            }
+            return !start.before(span.start) && !span.end.before(end);
+        }
+    }
+
+    fn link(&mut self, zone: &Zone, link: &Link) -> bool {
+        let cuts = link.cuts(zone);
+        for i in 1..cuts.len() {
+            let a = cuts[i - 1];
+            let b = cuts[i];
+            if a.before(b) && !self.cell(a, b, link.inside(zone, a, b)) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+// Call after the structural check. It has already established the
+// proposed last point, gap list, time bounds and disjointness of stays.
+pub fn matches_map(route: &Route, state: &Run, points: &[Point], reply: &Reply) -> bool {
+    let Some(last) = reply.change.last else {
+        return true;
+    };
+    for j in 0..reply.change.tracks.len() {
+        let zone = &route.zones[reply.tag.first + j];
+        let mut claims = Claims {
+            track: &reply.change.tracks[j],
+            pos: 0,
+            through: tick(last.t),
+        };
+        let mut previous = state.last;
+        for &b in points {
+            if let Some(a) = previous {
+                if b.t - a.t <= route.gap && !claims.link(zone, &Link { a, b }) {
+                    return false;
+                }
+            }
+            previous = Some(b);
+        }
+    }
+    true
+}

@@ -52,6 +52,8 @@ def cases(through, full=False):
         yield start + "cut fix 1 501 2 finish", "error 14 range"
         yield start + "fix 1 1 2 finish", "error 11 finish"
         yield start + "cut fix 0 0 0 finish", "batch 0|rejected 0|finish|total one 0/1 0 - - 0"
+    if through >= 13:
+        yield from oracle.thread_cases(full)
 
 
 def limits():
@@ -67,20 +69,23 @@ def limits():
     yield "a" * 32769, "error 0 length"
 
 
-def command(engine):
+def command(engine, threads=None):
     if engine == "rust":
         return [str(TARGET / "reference")]
     compiler = Path(os.environ["VALVALIA_COMPILER"]).resolve()
-    return [str(compiler), "run", str(HERE / "main.vva"), "--no-store",
+    cmd = [str(compiler), "run", str(HERE / "main.vva"), "--no-store",
             "--library-dir", str(compiler.parent / "library"), "--engine", engine,
             "--grant", "input", "--grant", "out"]
+    if threads is not None:
+        cmd += ["--entry", "threaded", "--grant", f"threads={threads}"]
+    return cmd
 
 
 def verify(label, args, rows):
     assert rows
     src = "".join(line + "\n" for line, _ in rows).encode()
     expected = "".join(ans + "\n" for _, ans in rows).encode()
-    result = subprocess.run(args, input=src, stdout=subprocess.PIPE, timeout=180)
+    result = subprocess.run(args, input=src, stdout=subprocess.PIPE, timeout=600)
     actual = result.stdout.splitlines()
     ok = sum(a.decode() == b for a, (_, b) in zip(actual, rows))
     details = (f"{label} expected={len(rows)} completed={len(actual)} matched={ok} "
@@ -98,17 +103,36 @@ def verify(label, args, rows):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=["interpreter", "native", "rust"])
-    p.add_argument("--through", required=True, type=int, choices=range(1, 13))
+    p.add_argument("--through", required=True, type=int, choices=range(1, 14))
+    p.add_argument("--threads", type=int, choices=(1, 2, 4), default=2)
+    p.add_argument("--slots-only", action="store_true")
     p.add_argument("--limits", action="store_true")
+    p.add_argument("--overflow", action="store_true")
     p.add_argument("--full", action="store_true")
     p.add_argument("--routes-only", action="store_true", help="run compiler probes separately")
     args = p.parse_args()
     TARGET.mkdir(parents=True, exist_ok=True)
-    rows = list(cases(args.through, args.full))
+    threads = args.threads if args.through >= 13 else None
+    if args.slots_only:
+        assert threads is not None
+        rows = list(oracle.thread_cases(args.full))
+    else:
+        rows = list(cases(args.through, args.full))
     if args.limits:
         rows.extend(limits())
-    verify(f"{args.engine} stage={args.through}", command(args.engine), rows)
-    if args.through >= 12 and not args.routes_only:
+    if args.overflow:
+        assert args.through >= 6
+        # Over 12,000 visits. Even a 90-byte visit plus event group
+        # exceeds the reply limit, with no need to retain a giant fixture.
+        zones = {chr(97+i//26) + chr(97+i%26): [oracle.SQUARE] for i in range(64)}
+        line = oracle.spec("trace", zones)
+        line += oracle.samples([(6*i, 3 if i % 2 else -1, 1) for i in range(201)])
+        rows.append((line + " finish", "error 1 output"))
+    label = f"{args.engine} stage={args.through}"
+    if threads is not None and args.engine != "rust":
+        label += f" threads={threads}"
+    verify(label, command(args.engine, threads), rows)
+    if args.through >= 12 and not (args.routes_only or args.slots_only):
         import mistakes
         for name in mistakes.PAIRS:
             if args.engine != "rust" or name != "join":

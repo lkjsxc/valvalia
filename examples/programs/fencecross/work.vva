@@ -10,7 +10,12 @@ pub struct Work {
 }
 
 pub fn zero() -> Work {
-    Work { candidates: 0, clips: 0, comparisons: 0, open: 0 }
+    Work {
+        candidates: 0,
+        clips: 0,
+        comparisons: 0,
+        open: 0,
+    }
 }
 
 pub fn measure(input: &mut Stdin, out: &mut Stdout, clock: &mut Clock) {
@@ -26,8 +31,13 @@ pub fn measure(input: &mut Stdin, out: &mut Stdout, clock: &mut Clock) {
                 let elapsed = clock.nanoseconds().unwrap() - start;
                 match answer {
                     Ok(s) => {
-                        out.write(format!("{} {} {} {} {} ", elapsed, work.candidates,
-                            work.clips, work.comparisons, work.open).as_bytes());
+                        out.write(
+                            format!(
+                                "{} {} {} {} {} ",
+                                elapsed, work.candidates, work.clips, work.comparisons, work.open
+                            )
+                            .as_bytes(),
+                        );
                         out.write(s.as_bytes());
                         out.write(b"\n");
                     }

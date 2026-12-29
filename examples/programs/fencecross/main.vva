@@ -1,63 +1,74 @@
-mod work;
+mod audit;
 mod checkpoint;
-mod live;
-mod index;
-mod summary;
-mod total;
-mod events;
-mod visits;
-mod yard;
-mod report;
 mod clip;
-mod time;
+mod coverage;
+mod events;
+mod index;
+mod live;
 mod model;
 mod parse;
+mod report;
+mod session;
+mod slots;
+mod summary;
+mod time;
+mod total;
+mod verify;
+mod visits;
+mod wire;
+mod work;
+mod yard;
 
-fn analyze(line: &str) -> Result<String, model::Problem> {
+fn analyze<D: live::Delivery>(line: &str, driver: &mut D) -> Result<String, model::Problem> {
     let route = parse::parse(line)?;
-    if route.mode == "live" { return live::stream(&route); }
-    if route.mode == "yards" { return yard::inspect(&route); }
-    if route.mode == "clip" || route.mode == "edges" { return Ok(clip::single(&route)); }
-    if route.mode == "parse" { return Ok(model::records(&route)); }
+    if route.mode == "live" {
+        return live::stream(&route, &mut live::Serial);
+    }
+    if route.mode == "pair" || route.mode == "reverse" || route.mode == "audit" {
+        return live::stream(&route, driver);
+    }
+    if route.mode == "yards" {
+        return yard::inspect(&route);
+    }
+    if route.mode == "clip" || route.mode == "edges" {
+        return Ok(clip::single(&route));
+    }
+    if route.mode == "parse" {
+        return Ok(model::records(&route));
+    }
     report::complete(&route, &mut work::zero())
 }
 
-fn respond(line: &[u8], out: &mut Stdout) {
-    if line.len() > 32768 {
-        out.write(b"error 0 length\n");
-        return;
-    }
-    let Ok(text) = std::str::from_utf8(line) else {
-        out.write(b"error 0 utf8\n");
-        return;
-    };
-    let result = match analyze(text) {
-        Ok(report) => report,
-        Err(e) => format!("error {} {}", e.at, e.code),
-    };
-    out.write(result.as_bytes());
-    out.write(b"\n");
+struct Requests<D> {
+    driver: D,
 }
 
-pub fn main(mut input: Stdin, mut out: Stdout) {
-    let mut chunk = [0u8; 4096];
-    let mut line = Vec::new();
-    loop {
-        let n = input.read(&mut chunk).unwrap();
-        if n == 0 { break; }
-        let mut i = 0usize;
-        while i < n {
-            let byte = chunk[i];
-            i += 1;
-            if byte == b'\n' {
-                respond(&line, &mut out);
-                line.clear();
-            } else if line.len() <= 32768 {
-                line.push(byte);
-            }
-        }
+impl<D: live::Delivery> wire::Handler for Requests<D> {
+    fn accept(&mut self, line: &str) -> Result<String, model::Problem> {
+        analyze(line, &mut self.driver)
     }
-    if !line.is_empty() { respond(&line, &mut out); }
+
+    fn unfinished(&self) -> bool {
+        false
+    }
+}
+
+pub fn main(input: Stdin, out: Stdout) {
+    let mut requests = Requests {
+        driver: live::Serial,
+    };
+    wire::serve(input, out, &mut requests);
+}
+
+pub fn threaded(input: Stdin, out: Stdout, threads: Threads) {
+    let mut requests = Requests {
+        driver: slots::owner(),
+    };
+    wire::serve(input, out, &mut requests);
+}
+
+pub fn listen(input: Stdin, out: Stdout, threads: Threads) {
+    wire::serve(input, out, &mut session::new());
 }
 
 pub fn timed(mut input: Stdin, mut out: Stdout, mut clock: Clock) {

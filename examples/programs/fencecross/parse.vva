@@ -1,5 +1,7 @@
-use crate::model::{Route, Zone, Rect, Point, Problem, error};
-use crate::model::{LIMIT, GRID, MAX_BINS, MAX_POINTS, MAX_RECTS, MAX_ZONES};
+use crate::model::{error, Point, Problem, Rect, Route, Zone};
+use crate::model::{
+    GRID, LIMIT, MAX_BATCHES, MAX_BINS, MAX_FIXES, MAX_POINTS, MAX_RECTS, MAX_ZONES,
+};
 
 struct Words<'a> {
     tokens: Vec<&'a str>,
@@ -24,10 +26,16 @@ fn decimal(word: &str, at: usize) -> Result<i64, NumberError> {
 }
 
 impl<'a> Words<'a> {
-    fn here(&self) -> usize { self.pos + 1 }
+    fn here(&self) -> usize {
+        self.pos + 1
+    }
 
     fn peek(&self) -> &'a str {
-        if self.pos < self.tokens.len() { self.tokens[self.pos] } else { "" }
+        if self.pos < self.tokens.len() {
+            self.tokens[self.pos]
+        } else {
+            ""
+        }
     }
 
     fn take(&mut self) -> Result<&'a str, Problem> {
@@ -62,31 +70,50 @@ impl<'a> Words<'a> {
         if left >= right || bottom >= top {
             return Err(error(at, "area"));
         }
-        Ok(Rect { hole, left, bottom, right, top })
+        Ok(Rect {
+            hole,
+            left,
+            bottom,
+            right,
+            top,
+        })
     }
 
     fn zone(&mut self, zones: &[Zone], total: &mut usize) -> Result<Zone, Problem> {
         let at = self.here();
-        if zones.len() == MAX_ZONES { return Err(error(at, "zones")); }
+        if zones.len() == MAX_ZONES {
+            return Err(error(at, "zones"));
+        }
         self.take()?;
         let name = self.take()?;
         if name.len() > 16 || !name.bytes().all(|b| b >= b'a' && b <= b'z') {
             return Err(error(at + 1, "name"));
         }
         for z in zones {
-            if z.name == name { return Err(error(at + 1, "duplicate")); }
+            if z.name == name {
+                return Err(error(at + 1, "duplicate"));
+            }
         }
         let mut rects = Vec::new();
         let mut included = false;
         while self.peek() == "+" || self.peek() == "-" {
-            if *total == MAX_RECTS { return Err(error(self.here(), "rectangles")); }
+            if *total == MAX_RECTS {
+                return Err(error(self.here(), "rectangles"));
+            }
             let r = self.rectangle()?;
-            if !r.hole { included = true; }
+            if !r.hole {
+                included = true;
+            }
             rects.push(r);
             *total += 1;
         }
-        if !included { return Err(error(at, "include")); }
-        Ok(Zone { name: String::from(name), rects })
+        if !included {
+            return Err(error(at, "include"));
+        }
+        Ok(Zone {
+            name: String::from(name),
+            rects,
+        })
     }
 
     fn point(&mut self) -> Result<Point, Problem> {
@@ -106,28 +133,33 @@ fn split(line: &str) -> Vec<&str> {
     let mut i = 0usize;
     while i < bytes.len() {
         if bytes[i] == 32 || bytes[i] == 9 || bytes[i] == 13 || bytes[i] == 12 {
-            if start < i { tokens.push(&line[start..i]); }
+            if start < i {
+                tokens.push(&line[start..i]);
+            }
             start = i + 1;
         }
         i += 1;
     }
-    if start < i { tokens.push(&line[start..i]); }
+    if start < i {
+        tokens.push(&line[start..i]);
+    }
     tokens
 }
 
-pub fn parse(line: &str) -> Result<Route, Problem> {
-    let tokens = split(line);
-    let mut words = Words { tokens, pos: 0 };
+fn header<'a>(words: &mut Words<'a>) -> Result<Route, Problem> {
     let mode = String::from(words.take()?);
     match mode.as_str() {
-        "parse" | "clip" | "edges" | "yards" | "visits" | "trace" | "scan" | "index" | "live" => {}
+        "parse" | "clip" | "edges" | "yards" | "visits" | "trace" | "scan" | "index" | "live"
+        | "pair" | "reverse" | "audit" => {}
         _ => return Err(error(1, "mode")),
     }
     let gap = words.number(1, LIMIT)?;
     let dwell = words.number(1, LIMIT)?;
     let mut bins: Vec<i64> = Vec::new();
     while words.peek() == "b" {
-        if bins.len() == MAX_BINS { return Err(error(words.here(), "bins")); }
+        if bins.len() == MAX_BINS {
+            return Err(error(words.here(), "bins"));
+        }
         words.take()?;
         let n = words.number(1, LIMIT)?;
         if !bins.is_empty() && n <= bins[bins.len() - 1] {
@@ -141,18 +173,47 @@ pub fn parse(line: &str) -> Result<Route, Problem> {
         let zone = words.zone(&zones, &mut total)?;
         zones.push(zone);
     }
-    if zones.is_empty() { return Err(error(words.here(), "map")); }
+    if zones.is_empty() {
+        return Err(error(words.here(), "map"));
+    }
+    Ok(Route {
+        mode,
+        gap,
+        dwell,
+        bins,
+        zones,
+        points: Vec::new(),
+        cuts: Vec::new(),
+        fixes: Vec::new(),
+    })
+}
+
+fn live_mode(mode: &str) -> bool {
+    mode == "live" || mode == "pair" || mode == "reverse" || mode == "audit"
+}
+
+pub fn parse(line: &str) -> Result<Route, Problem> {
+    let mut words = Words {
+        tokens: split(line),
+        pos: 0,
+    };
+    let mut route = header(&mut words)?;
     let mut points: Vec<Point> = Vec::new();
     let mut cuts = Vec::new();
     let mut fixes = Vec::new();
     let mut corrections = 0usize;
-    while words.peek() == "p" || (mode == "live" && words.peek() == "cut") {
+    let batches = live_mode(&route.mode);
+    while words.peek() == "p" || (batches && words.peek() == "cut") {
         if words.peek() == "cut" {
-            if cuts.len() == 128 { return Err(error(words.here(), "batches")); }
+            if cuts.len() == MAX_BATCHES {
+                return Err(error(words.here(), "batches"));
+            }
             words.take()?;
             cuts.push(points.len());
             if words.peek() == "fix" {
-                if corrections == 16 { return Err(error(words.here(), "corrections")); }
+                if corrections == MAX_FIXES {
+                    return Err(error(words.here(), "corrections"));
+                }
                 words.take()?;
                 fixes.push(Some(words.point()?));
                 corrections += 1;
@@ -161,7 +222,9 @@ pub fn parse(line: &str) -> Result<Route, Problem> {
             }
             continue;
         }
-        if points.len() == MAX_POINTS { return Err(error(words.here(), "samples")); }
+        if points.len() == MAX_POINTS {
+            return Err(error(words.here(), "samples"));
+        }
         words.take()?;
         let at = words.here();
         let point = words.point()?;
@@ -170,11 +233,93 @@ pub fn parse(line: &str) -> Result<Route, Problem> {
         }
         points.push(point);
     }
-    if words.peek() != "finish" { return Err(error(words.here(), "finish")); }
+    if words.peek() != "finish" {
+        return Err(error(words.here(), "finish"));
+    }
     words.take()?;
-    if words.peek() != "" { return Err(error(words.here(), "trailing")); }
-    if (mode == "clip" || mode == "edges") && (zones.len() != 1 || total != 1 || points.len() != 2) {
+    if words.peek() != "" {
+        return Err(error(words.here(), "trailing"));
+    }
+    if (route.mode == "clip" || route.mode == "edges")
+        && (route.zones.len() != 1 || route.zones[0].rects.len() != 1 || points.len() != 2)
+    {
         return Err(error(1, "shape"));
     }
-    Ok(Route { mode, gap, dwell, bins, zones, points, cuts, fixes })
+    route.points = points;
+    route.cuts = cuts;
+    route.fixes = fixes;
+    Ok(route)
+}
+
+// The session entry accepts the map first. Every later message is
+// validated to the end of its line before any of its points are used.
+pub fn open(line: &str) -> Result<Route, Problem> {
+    let mut words = Words {
+        tokens: split(line),
+        pos: 0,
+    };
+    let route = header(&mut words)?;
+    if !live_mode(&route.mode) {
+        return Err(error(1, "mode"));
+    }
+    if words.peek() != "" {
+        return Err(error(words.here(), "trailing"));
+    }
+    Ok(route)
+}
+
+pub enum Message {
+    Cut(Vec<Point>),
+    Finish(Vec<Point>),
+    Fix(Point),
+}
+
+pub fn message(line: &str, state: &crate::live::Session, fixes: usize) -> Result<Message, Problem> {
+    let mut words = Words {
+        tokens: split(line),
+        pos: 0,
+    };
+    if words.peek() == "fix" {
+        if fixes == MAX_FIXES {
+            return Err(error(1, "corrections"));
+        }
+        words.take()?;
+        let fix = words.point()?;
+        if words.peek() != "" {
+            return Err(error(words.here(), "trailing"));
+        }
+        return Ok(Message::Fix(fix));
+    }
+    let mut points = Vec::new();
+    let mut previous = state.previous();
+    while words.peek() == "p" {
+        if state.count() + points.len() == MAX_POINTS {
+            return Err(error(words.here(), "samples"));
+        }
+        words.take()?;
+        let at = words.here();
+        let point = words.point()?;
+        if let Some(old) = previous {
+            if point.t <= old.t {
+                return Err(error(at, "time"));
+            }
+        }
+        previous = Some(point);
+        points.push(point);
+    }
+    let at = words.here();
+    let marker = words.take()?;
+    if marker != "cut" && marker != "finish" {
+        return Err(error(at, "marker"));
+    }
+    if words.peek() != "" {
+        return Err(error(words.here(), "trailing"));
+    }
+    if marker == "finish" {
+        return Ok(Message::Finish(points));
+    }
+    if state.batches() == MAX_BATCHES {
+        return Err(error(at, "batches"));
+    }
+    Ok(Message::Cut(points))
 }

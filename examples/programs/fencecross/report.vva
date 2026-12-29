@@ -1,4 +1,4 @@
-use crate::model::{Problem, error};
+use crate::model::{error, Problem};
 
 const MAX_OUTPUT: usize = 1048576;
 
@@ -8,30 +8,41 @@ pub struct Report {
 }
 
 pub fn report() -> Report {
-    Report { text: String::new(), full: false }
+    Report {
+        text: String::new(),
+        full: false,
+    }
 }
 
 impl Report {
     pub fn add(&mut self, record: &str) {
-        if self.full { return; }
+        if self.full {
+            return;
+        }
         let sep = if self.text.is_empty() { 0usize } else { 1usize };
         if record.len() + sep > MAX_OUTPUT - self.text.len() {
             self.full = true;
             return;
         }
-        if sep != 0 { self.text.push_str("|"); }
+        if sep != 0 {
+            self.text.push_str("|");
+        }
         self.text.push_str(record);
     }
 
     pub fn finish(self) -> Result<String, Problem> {
-        if self.full { return Err(error(1, "output")); }
-        if self.text.is_empty() { return Ok(String::from("empty")); }
+        if self.full {
+            return Err(error(1, "output"));
+        }
+        if self.text.is_empty() {
+            return Ok(String::from("empty"));
+        }
         Ok(self.text)
     }
 }
 
 use crate::model::Route;
-use crate::visits::{self, Run, Reason};
+use crate::visits::{self, Reason, Run};
 
 pub fn write_visits(out: &mut Report, route: &Route, run: &Run, sent: &mut crate::live::Sent) {
     for g in &run.gaps[sent.gaps..] {
@@ -48,8 +59,14 @@ pub fn write_visits(out: &mut Report, route: &Route, run: &Run, sent: &mut crate
                 Reason::Gap => "gap",
                 Reason::Finish => "finish",
             };
-            out.add(&format!("visit {} {} {} {} {}", zone.name,
-                stay.start.text(), stay.end.text(), stay.duration().text(), reason));
+            out.add(&format!(
+                "visit {} {} {} {} {}",
+                zone.name,
+                stay.start.text(),
+                stay.end.text(),
+                stay.duration().text(),
+                reason
+            ));
         }
     }
 }
@@ -63,7 +80,11 @@ pub fn complete(route: &Route, work: &mut crate::work::Work) -> Result<String, P
     let mut out = report();
     let mut sent = crate::live::cursor(route.zones.len());
     write_visits(&mut out, route, &run, &mut sent);
-    if route.mode != "visits" { crate::events::write(&mut out, route, &run, &mut sent, true); }
-    if route.mode == "scan" || route.mode == "index" { crate::summary::write(&mut out, route, &run); }
+    if route.mode != "visits" {
+        crate::events::write(&mut out, route, &run, &mut sent, true);
+    }
+    if route.mode == "scan" || route.mode == "index" {
+        crate::summary::write(&mut out, route, &run);
+    }
     out.finish()
 }

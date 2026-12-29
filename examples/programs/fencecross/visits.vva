@@ -1,7 +1,7 @@
-use crate::events::{Event, ENTRY, THRESHOLD, EXIT};
 use crate::clip::Segment;
+use crate::events::{Event, ENTRY, EXIT, THRESHOLD};
 use crate::model::{Point, Route};
-use crate::time::{At, Span, Time, tick};
+use crate::time::{tick, At, Span, Time};
 use crate::yard;
 
 #[derive(Clone, Copy)]
@@ -19,7 +19,9 @@ pub struct Stay {
 }
 
 impl Stay {
-    pub fn duration(&self) -> Time { self.end.since(self.start) }
+    pub fn duration(&self) -> Time {
+        self.end.since(self.start)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -50,16 +52,32 @@ pub struct Run {
 pub fn empty(zones: usize) -> Run {
     let mut tracks = Vec::new();
     for _ in 0..zones {
-        tracks.push(Track { events: Vec::new(), open: None, stays: Vec::new() });
+        tracks.push(Track {
+            events: Vec::new(),
+            open: None,
+            stays: Vec::new(),
+        });
     }
-    Run { work: crate::work::zero(), tracks, gaps: Vec::new(), last: None }
+    Run {
+        work: crate::work::zero(),
+        tracks,
+        gaps: Vec::new(),
+        last: None,
+    }
 }
 
 impl Track {
     pub fn close(&mut self, end: Time, reason: Reason) {
         if let Some(open) = self.open {
-            self.events.push(Event { at: end, kind: EXIT });
-            self.stays.push(Stay { start: open.start, end, reason });
+            self.events.push(Event {
+                at: end,
+                kind: EXIT,
+            });
+            self.stays.push(Stay {
+                start: open.start,
+                end,
+                reason,
+            });
             self.open = None;
         }
     }
@@ -72,13 +90,22 @@ impl Track {
         }
         for part in parts {
             if self.open.is_none() {
-                self.events.push(Event { at: part.start, kind: ENTRY });
-                self.open = Some(Open { start: part.start, fired: false });
+                self.events.push(Event {
+                    at: part.start,
+                    kind: ENTRY,
+                });
+                self.open = Some(Open {
+                    start: part.start,
+                    fired: false,
+                });
             }
             let mut open = self.open.unwrap();
             let threshold = open.start.later(dwell);
             if !open.fired && !part.end.before(threshold) {
-                self.events.push(Event { at: threshold, kind: THRESHOLD });
+                self.events.push(Event {
+                    at: threshold,
+                    kind: THRESHOLD,
+                });
                 open.fired = true;
                 self.open = Some(open);
             }
@@ -97,6 +124,16 @@ impl Run {
     }
 
     pub fn advance(&mut self, route: &Route, index: &crate::index::Index, points: &[Point]) {
+        self.group(route, index, points, 0);
+    }
+
+    pub fn group(
+        &mut self,
+        route: &Route,
+        index: &crate::index::Index,
+        points: &[Point],
+        first: usize,
+    ) {
         let mut selection = crate::index::storage(route.zones.len());
         for &b in points {
             if let Some(a) = self.last {
@@ -107,9 +144,17 @@ impl Run {
                     let segment = Segment { a, b };
                     index.select(&segment, &mut selection);
                     for i in 0..self.tracks.len() {
-                        let parts = yard::pieces(&route.zones[i], &segment, selection.for_zone(i), &mut self.work);
+                        let zone = first + i;
+                        let parts = yard::pieces(
+                            &route.zones[zone],
+                            &segment,
+                            selection.for_zone(zone),
+                            &mut self.work,
+                        );
                         self.tracks[i].follow(&segment, &parts, route.dwell);
-                        if self.tracks[i].open.is_some() { self.work.open += 1; }
+                        if self.tracks[i].open.is_some() {
+                            self.work.open += 1;
+                        }
                     }
                 }
             }
@@ -126,5 +171,7 @@ impl Run {
 
 impl crate::summary::Measure for Stay {
     type Value = Time;
-    fn value(&self) -> Time { self.duration() }
+    fn value(&self) -> Time {
+        self.duration()
+    }
 }

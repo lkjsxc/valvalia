@@ -294,3 +294,39 @@ def mixed_cases():
             points.append((t, rng.randrange(-10, 11), rng.randrange(-10, 11)))
         for mode in ("scan", "index"):
             yield example(mode, yards, points, bins=(1, 2, 3))
+
+
+def partitions(points):
+    """All placements of an optional cut after each sample, including the last."""
+    for mask in range(1 << len(points)):
+        batches = [[]]
+        for i, p in enumerate(points):
+            batches[-1].append(p)
+            if mask & (1 << i):
+                batches.append([])
+        yield batches
+
+
+def thread_cases(full=False):
+    together = {"zen": [SQUARE], "ace": [SQUARE]}
+    apart = {"bay": [SQUARE], "far": [("+", 20, 20, 50, 50)]}
+    turns = [(0, -1, 1), (3, 1, 1), (6, 3, 1)]
+    pause = [(0, 1, 1), (3, 1, 1), (10, 1, 1), (13, 1, 1)]
+    paths = [(together, turns), (apart, pause[:3])]
+    if full:
+        paths += [(together, pause), (MAP, [(1, -3, 1), (6, 8, 3), (9, 0, 0)])]
+    for mode in ("live", "pair", "reverse", "audit"):
+        for yards, points in paths:
+            for batches in partitions(points):
+                yield streaming(yards, batches, mode)
+        for yards, batches, edits in [
+            (apart, [[p] for p in pause] + [[], []], {}),
+            (together, [pause[:2], [], pause[2:], []], {1: (0, -1, 1)}),
+            (together, [[turns[0]], [], [turns[1]], [turns[2]], []], {3: (3, 4, 1)}),
+            (BAY, [[], [], []], {1: (0, 1, 1)}),
+        ]:
+            yield streaming(yards, batches, mode, edits)
+        yield f"{mode} 2 1 z x + 0 0 2 2 cut p 1 2 3 p 1 4 5 finish", "error 17 time"
+        yield f"{mode} 2 1 z x + 0 0 2 2 cut fix 1 2 -501 finish", "error 15 range"
+        if full:
+            yield from correction_cases(mode)

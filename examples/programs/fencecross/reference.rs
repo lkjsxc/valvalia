@@ -77,7 +77,7 @@ fn parse(line: &str) -> Answer<Route> {
         && mode != "trace"
         && mode != "scan"
         && mode != "index"
-        && mode != "live"
+        && !matches!(mode.as_str(), "live" | "pair" | "reverse" | "audit")
     {
         return Err("error 1 mode".into());
     }
@@ -136,7 +136,8 @@ fn parse(line: &str) -> Answer<Route> {
     let mut cuts = vec![];
     let mut fixes = vec![];
     let mut corrections = 0;
-    while r.is("p") || (mode == "live" && r.is("cut")) {
+    let batches = matches!(mode.as_str(), "live" | "pair" | "reverse" | "audit");
+    while r.is("p") || (batches && r.is("cut")) {
         if r.is("cut") {
             if cuts.len() == 128 {
                 return Err(format!("error {} batches", r.next));
@@ -244,7 +245,7 @@ fn run(line: &str) -> Answer<String> {
             })
         }
         "visits" | "trace" | "scan" | "index" => Ok(trace::trace(&r, &r.points)),
-        "live" => Ok(trace::stream(&r)),
+        "live" | "pair" | "reverse" | "audit" => Ok(trace::stream(&r)),
         "parse" => Ok(records(&r)),
         _ => unreachable!(),
     }

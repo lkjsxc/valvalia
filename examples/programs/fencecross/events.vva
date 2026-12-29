@@ -20,8 +20,12 @@ struct Named {
 }
 
 fn label(kind: usize) -> &'static str {
-    if kind == ENTRY { return "entry"; }
-    if kind == THRESHOLD { return "threshold"; }
+    if kind == ENTRY {
+        return "entry";
+    }
+    if kind == THRESHOLD {
+        return "threshold";
+    }
     "exit"
 }
 
@@ -32,7 +36,9 @@ pub fn write(out: &mut Report, route: &Route, run: &Run, sent: &mut crate::live:
         for &event in &run.tracks[i].events[first..] {
             if !done {
                 if let Some(last) = run.last {
-                    if !event.at.before(crate::time::tick(last.t)) { break; }
+                    if !event.at.before(crate::time::tick(last.t)) {
+                        break;
+                    }
                 }
             }
             sent.events[i] += 1;

@@ -2,7 +2,7 @@
 // duration. Store nonnegative integers in base 10^6, low digit first.
 // Multipliers are at most 10^12, divisors at most 10^6, so a digit
 // product plus an incoming carry and one more digit always fits i64.
-use crate::time::{Time, gcd};
+use crate::time::{gcd, Time};
 
 const BASE: i64 = 1000000;
 
@@ -26,7 +26,9 @@ impl Natural {
     }
 
     fn divide(&mut self, divisor: i64) {
-        if divisor == 1 { return; }
+        if divisor == 1 {
+            return;
+        }
         let mut r = 0i64;
         let mut i = self.digits.len();
         while i > 0 {
@@ -41,7 +43,9 @@ impl Natural {
     }
 
     fn multiply(&mut self, factor: i64) {
-        if factor == 1 { return; }
+        if factor == 1 {
+            return;
+        }
         let mut carry = 0i64;
         for digit in &mut self.digits {
             let product = *digit * factor + carry;
@@ -58,8 +62,14 @@ impl Natural {
         let mut carry = 0i64;
         let mut i = 0usize;
         while i < term.digits.len() || carry > 0 {
-            if i == self.digits.len() { self.digits.push(0); }
-            let next = if i < term.digits.len() { term.digits[i] } else { 0 };
+            if i == self.digits.len() {
+                self.digits.push(0);
+            }
+            let next = if i < term.digits.len() {
+                term.digits[i]
+            } else {
+                0
+            };
             let sum = self.digits[i] + next * factor + carry;
             self.digits[i] = sum % BASE;
             carry = sum / BASE;
@@ -84,7 +94,10 @@ pub struct Total {
 }
 
 pub fn zero() -> Total {
-    Total { numerator: small(0), denominator: small(1) }
+    Total {
+        numerator: small(0),
+        denominator: small(1),
+    }
 }
 
 impl Total {

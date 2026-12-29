@@ -1,8 +1,8 @@
 use crate::checkpoint::{self, Checkpoint};
-use crate::model::{Route, Problem};
-use crate::visits::{Run, empty};
-use crate::report::{Report, report, write_visits};
-use crate::{index, events, summary};
+use crate::model::{Point, Problem, Route};
+use crate::report::{report, write_visits, Report};
+use crate::visits::{empty, Run};
+use crate::{events, index, summary};
 
 // Cursors cover only what the owner has actually published. A threshold
 // can have fired without its event being part of this prefix yet.
@@ -23,8 +23,12 @@ pub fn cursor(count: usize) -> Sent {
 fn unfinished(out: &mut Report, route: &Route, run: &Run) {
     for i in 0..run.tracks.len() {
         if let Some(open) = run.tracks[i].open {
-            out.add(&format!("open {} {} {}", route.zones[i].name,
-                open.start.text(), open.fired as usize));
+            out.add(&format!(
+                "open {} {} {}",
+                route.zones[i].name,
+                open.start.text(),
+                open.fired as usize
+            ));
         }
     }
 }
@@ -39,53 +43,179 @@ pub fn publish(out: &mut Report, route: &Route, run: &Run, sent: &mut Sent, done
     }
 }
 
-pub fn stream(route: &Route) -> Result<String, Problem> {
-    let count = route.zones.len();
-    let map = index::build(route, true);
-    let mut run = empty(count);
-    let mut sent = cursor(count);
+// Dispatch is static. The serial entry requires no thread grant.
+pub trait Delivery {
+    fn step(
+        &mut self,
+        route: &Route,
+        map: &index::Index,
+        run: &mut Run,
+        points: &[Point],
+        revision: usize,
+        done: bool,
+    ) -> Result<(), Problem>;
+}
+
+pub struct Serial;
+
+impl Delivery for Serial {
+    fn step(
+        &mut self,
+        route: &Route,
+        map: &index::Index,
+        run: &mut Run,
+        points: &[Point],
+        revision: usize,
+        done: bool,
+    ) -> Result<(), Problem> {
+        if route.mode != "live" {
+            return Err(crate::model::error(1, "entry"));
+        }
+        run.advance(route, map, points);
+        if done {
+            run.finish();
+        }
+        Ok(())
+    }
+}
+
+// The session owns confirmed state, including the point preceding the
+// next window. It may receive one line at a time or a recorded request.
+pub struct Session {
+    map: index::Index,
+    run: Run,
+    sent: Sent,
+    points: Vec<Point>,
+    history: Vec<Checkpoint>,
+    ends: Vec<usize>,
+    revision: usize,
+}
+
+pub fn start(route: &Route) -> Session {
+    let n = route.zones.len();
+    Session {
+        map: index::build(route, true),
+        run: empty(n),
+        sent: cursor(n),
+        points: Vec::new(),
+        history: Vec::new(),
+        ends: Vec::new(),
+        revision: 0,
+    }
+}
+
+impl Session {
+    pub fn count(&self) -> usize {
+        self.points.len()
+    }
+
+    pub fn batches(&self) -> usize {
+        self.history.len()
+    }
+
+    pub fn previous(&self) -> Option<Point> {
+        self.run.last
+    }
+
+    pub fn batch<D: Delivery>(
+        &mut self,
+        route: &Route,
+        driver: &mut D,
+        points: &[Point],
+        out: &mut Report,
+    ) -> Result<(), Problem> {
+        let before = checkpoint::save(&self.run, self.points.len());
+        driver.step(
+            route,
+            &self.map,
+            &mut self.run,
+            points,
+            self.revision,
+            false,
+        )?;
+        for &p in points {
+            self.points.push(p);
+        }
+        self.history.push(before);
+        let end = self.points.len();
+        self.ends.push(end);
+        out.add(&format!("batch {}", end));
+        publish(out, route, &self.run, &mut self.sent, false);
+        Ok(())
+    }
+
+    pub fn correct<D: Delivery>(
+        &mut self,
+        route: &Route,
+        driver: &mut D,
+        fix: Point,
+        out: &mut Report,
+    ) -> Result<(), Problem> {
+        let Some(i) = checkpoint::locate(&self.points, fix.t) else {
+            out.add(&format!("rejected {}", fix.t));
+            return Ok(());
+        };
+        let revision = self.revision + 1;
+        let from = checkpoint::containing(&self.ends, i);
+        let mut replacement = self.history[from].restore(&self.run);
+        let mut replay = self.history[from].first;
+        // Restoring before the point also restores its predecessor.
+        // The suffix includes the link to the successor, if known.
+        let mut suffix = Vec::new();
+        let mut edited = self.points[..].to_vec();
+        edited[i] = fix;
+        for j in from..self.ends.len() {
+            let stop = self.ends[j];
+            suffix.push(checkpoint::save(&replacement, replay));
+            driver.step(
+                route,
+                &self.map,
+                &mut replacement,
+                &edited[replay..stop],
+                revision,
+                false,
+            )?;
+            replay = stop;
+        }
+        self.history.truncate(from);
+        for saved in suffix {
+            self.history.push(saved);
+        }
+        self.run = replacement;
+        self.points = edited;
+        self.revision = revision;
+        self.sent = cursor(route.zones.len());
+        out.add(&format!("replace {}", fix.t));
+        publish(out, route, &self.run, &mut self.sent, false);
+        Ok(())
+    }
+
+    pub fn finish<D: Delivery>(
+        &mut self,
+        route: &Route,
+        driver: &mut D,
+        points: &[Point],
+        out: &mut Report,
+    ) -> Result<(), Problem> {
+        driver.step(route, &self.map, &mut self.run, points, self.revision, true)?;
+        out.add("finish");
+        publish(out, route, &self.run, &mut self.sent, true);
+        Ok(())
+    }
+}
+
+pub fn stream<D: Delivery>(route: &Route, driver: &mut D) -> Result<String, Problem> {
+    let mut session = start(route);
     let mut out = report();
     let mut first = 0usize;
-    let mut history: Vec<Checkpoint> = Vec::new();
-    let mut points = route.points[..].to_vec();
     for batch in 0..route.cuts.len() {
         let end = route.cuts[batch];
-        history.push(checkpoint::save(&run, first));
-        run.advance(route, &map, &points[first..end]);
-        out.add(&format!("batch {}", end));
-        publish(&mut out, route, &run, &mut sent, false);
+        session.batch(route, driver, &route.points[first..end], &mut out)?;
         first = end;
         if let Some(fix) = route.fixes[batch] {
-            let Some(i) = checkpoint::locate(&points[..end], fix.t) else {
-                out.add(&format!("rejected {}", fix.t));
-                continue;
-            };
-            let from = checkpoint::containing(&route.cuts, i);
-            let mut replacement = history[from].restore(&run);
-            let mut replay = history[from].first;
-            // Restoring before the point also restores its predecessor.
-            // The suffix includes the link to the successor, if known.
-            let mut suffix = Vec::new();
-            let mut edited = points[..].to_vec();
-            edited[i] = fix;
-            for j in from..batch + 1 {
-                let stop = route.cuts[j];
-                suffix.push(checkpoint::save(&replacement, replay));
-                replacement.advance(route, &map, &edited[replay..stop]);
-                replay = stop;
-            }
-            history.truncate(from);
-            for saved in suffix { history.push(saved); }
-            run = replacement;
-            points = edited;
-            sent = cursor(count);
-            out.add(&format!("replace {}", fix.t));
-            publish(&mut out, route, &run, &mut sent, false);
+            session.correct(route, driver, fix, &mut out)?;
         }
     }
-    run.advance(route, &map, &points[first..]);
-    run.finish();
-    out.add("finish");
-    publish(&mut out, route, &run, &mut sent, true);
+    session.finish(route, driver, &route.points[first..], &mut out)?;
     out.finish()
 }

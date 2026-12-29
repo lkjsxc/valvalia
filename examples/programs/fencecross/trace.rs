@@ -41,6 +41,32 @@ fn visits(r: &Route, zone: usize, points: &[Point]) -> Vec<Visit> {
     v
 }
 
+// Recompute both halves from the entire corrected prefix in a scope.
+// Workers return owned rows. The caller always merges in original map order.
+fn groups(r: &Route, points: &[Point]) -> Vec<Vec<Visit>> {
+    let count = r.yards.len();
+    let collect = |lo: usize, hi: usize| {
+        (lo..hi).map(|i| visits(r, i, points)).collect::<Vec<_>>()
+    };
+    if !matches!(r.mode.as_str(), "pair" | "reverse" | "audit") {
+        return collect(0, count);
+    }
+    let split = count.div_ceil(2);
+    std::thread::scope(|s| {
+        let left = s.spawn(|| (0, collect(0, split)));
+        let right = (1, collect(split, count));
+        let mut slots = [None, None];
+        let mut replies = [left.join().unwrap(), right];
+        if r.mode != "pair" {
+            replies.reverse();
+        }
+        for (i, result) in replies {
+            assert!(slots[i].replace(result).is_none());
+        }
+        slots.into_iter().flat_map(Option::unwrap).collect()
+    })
+}
+
 fn prefix(r: &Route, points: &[Point], done: bool) -> Vec<String> {
     let mut opens = vec![];
     let mut out = vec![];
@@ -49,8 +75,7 @@ fn prefix(r: &Route, points: &[Point], done: bool) -> Vec<String> {
     for w in points.windows(2).filter(|w| w[1][0] - w[0][0] > r.gap) {
         out.push(format!("gap {} {}", w[0][0], w[1][0]));
     }
-    for (i, yard) in r.yards.iter().enumerate() {
-        let rows = visits(r, i, points);
+    for (yard, rows) in r.yards.iter().zip(groups(r, points)) {
         if done && !matches!(r.mode.as_str(), "visits" | "trace") {
             let durations: Vec<_> = rows.iter().map(|v| duration(v.start, v.end)).collect();
             let mut counts = vec![0; r.bins.len() + 1];

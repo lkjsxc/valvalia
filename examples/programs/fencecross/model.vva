@@ -4,6 +4,8 @@ pub const MAX_POINTS: usize = 512;
 pub const MAX_RECTS: usize = 256;
 pub const MAX_ZONES: usize = 64;
 pub const MAX_BINS: usize = 16;
+pub const MAX_BATCHES: usize = 128;
+pub const MAX_FIXES: usize = 16;
 
 #[derive(Clone, Copy)]
 pub struct Point {
@@ -43,7 +45,10 @@ pub struct Problem {
 }
 
 pub fn error(at: usize, code: &str) -> Problem {
-    Problem { at, code: String::from(code) }
+    Problem {
+        at,
+        code: String::from(code),
+    }
 }
 
 pub fn records(route: &Route) -> String {
@@ -55,7 +60,10 @@ pub fn records(route: &Route) -> String {
         out.push_str(&format!(" z {}", zone.name));
         for r in &zone.rects {
             let op = if r.hole { "-" } else { "+" };
-            out.push_str(&format!(" {} {} {} {} {}", op, r.left, r.bottom, r.right, r.top));
+            out.push_str(&format!(
+                " {} {} {} {} {}",
+                op, r.left, r.bottom, r.right, r.top
+            ));
         }
     }
     for p in &route.points {

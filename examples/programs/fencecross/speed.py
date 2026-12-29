@@ -28,7 +28,7 @@ def main():
         results.setdefault(key, []).append(int(ns))
     assert len(results) == 6
     print(platform.node(), platform.machine(), args.engine, "median ns over", args.repeat)
-    print("map variant candidates clips axis-comparisons carried ns")
+    print("map variant candidates clips comparisons carried ns")
     for key, times in results.items():
         print(*key, int(statistics.median(times)))
     print(f"expected={len(rows)} completed={len(rows)} matched={len(rows)} missing=0 complete")

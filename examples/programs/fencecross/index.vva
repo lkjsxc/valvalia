@@ -15,7 +15,12 @@ struct Bounds {
 
 impl Bounds {
     fn rectangle(rect: &Rect) -> Bounds {
-        Bounds { x0: rect.left, y0: rect.bottom, x1: rect.right, y1: rect.top }
+        Bounds {
+            x0: rect.left,
+            y0: rect.bottom,
+            x1: rect.right,
+            y1: rect.top,
+        }
     }
 
     fn path(seg: &Segment) -> Bounds {
@@ -37,12 +42,15 @@ impl Bounds {
     // A strict separation is necessary here. A route lying along
     // a courtyard side really can remove positive time.
     fn intersects(&self, other: Bounds) -> bool {
-        self.x0 <= other.x1 && self.x1 >= other.x0 &&
-        self.y0 <= other.y1 && self.y1 >= other.y0
+        self.x0 <= other.x1 && self.x1 >= other.x0 && self.y0 <= other.y1 && self.y1 >= other.y0
     }
 
     fn center_key(&self, horizontal: bool) -> i64 {
-        if horizontal { self.x0 + self.x1 } else { self.y0 + self.y1 }
+        if horizontal {
+            self.x0 + self.x1
+        } else {
+            self.y0 + self.y1
+        }
     }
 }
 
@@ -72,7 +80,12 @@ fn partition(nodes: &mut Vec<Node>, items: &mut [Item], start: usize) {
         bounds.extend(item.bounds);
     }
     let id = nodes.len();
-    nodes.push(Node { bounds, start, end: start + items.len(), after: 0 });
+    nodes.push(Node {
+        bounds,
+        start,
+        end: start + items.len(),
+        after: 0,
+    });
     if items.len() > LEAF_SIZE {
         let horizontal = bounds.x1 - bounds.x0 >= bounds.y1 - bounds.y0;
         items.sort_by_key(|item| item.bounds.center_key(horizontal));
@@ -93,7 +106,11 @@ pub fn build(route: &Route, enabled: bool) -> Index {
             let zone = &route.zones[i];
             for j in 0..zone.rects.len() {
                 let bounds = Bounds::rectangle(&zone.rects[j]);
-                items.push(Item { zone: i, rect: j, bounds });
+                items.push(Item {
+                    zone: i,
+                    rect: j,
+                    bounds,
+                });
             }
         }
         partition(&mut nodes, &mut items[..], 0);
@@ -111,20 +128,31 @@ pub fn storage(count: usize) -> Selection {
     for _ in 0..count {
         lists.push(Vec::new());
     }
-    Selection { active: false, lists }
+    Selection {
+        active: false,
+        lists,
+    }
 }
 
 impl Selection {
     pub fn for_zone(&self, i: usize) -> Option<&[usize]> {
-        if self.active { Some(&self.lists[i][..]) } else { None }
+        if self.active {
+            Some(&self.lists[i][..])
+        } else {
+            None
+        }
     }
 }
 
 impl Index {
     pub fn select(&self, segment: &Segment, result: &mut Selection) {
-        if self.nodes.is_empty() { return; }
+        if self.nodes.is_empty() {
+            return;
+        }
         result.active = true;
-        for list in &mut result.lists { list.clear(); }
+        for list in &mut result.lists {
+            list.clear();
+        }
         let query = Bounds::path(segment);
         let mut i = 0usize;
         while i < self.nodes.len() {

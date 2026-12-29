@@ -1,0 +1,95 @@
+// Keep the current route open across input lines. A malformed message
+// leaves the last point and all its publication cursors unchanged.
+use crate::live::{self, Delivery, Session};
+use crate::model::{Problem, Route};
+use crate::parse::{self, Message};
+use crate::report::report;
+use crate::slots;
+use crate::wire::Handler;
+
+struct Active {
+    route: Route,
+    state: Session,
+    fixes: usize,
+}
+
+pub struct Connection {
+    active: Option<Active>,
+    worker: slots::Owner,
+}
+
+pub fn new() -> Connection {
+    Connection {
+        active: None,
+        worker: slots::owner(),
+    }
+}
+
+impl Active {
+    fn deliver<D: Delivery>(
+        &mut self,
+        driver: &mut D,
+        command: Message,
+    ) -> Result<String, Problem> {
+        let mut out = report();
+        match command {
+            Message::Cut(points) => {
+                self.state.batch(&self.route, driver, &points, &mut out)?;
+            }
+            Message::Fix(p) => {
+                self.state.correct(&self.route, driver, p, &mut out)?;
+                self.fixes += 1;
+            }
+            Message::Finish(points) => {
+                self.state.finish(&self.route, driver, &points, &mut out)?;
+            }
+        }
+        out.finish()
+    }
+}
+
+fn terminal(message: &Message) -> bool {
+    match message {
+        Message::Finish(_) => true,
+        _ => false,
+    }
+}
+
+fn too_large(result: &Result<String, Problem>) -> bool {
+    if let Err(problem) = result {
+        return problem.code == "output";
+    }
+    false
+}
+
+impl Handler for Connection {
+    fn accept(&mut self, line: &str) -> Result<String, Problem> {
+        if self.active.is_none() {
+            let route = parse::open(line)?;
+            let state = live::start(&route);
+            self.active = Some(Active {
+                route,
+                state,
+                fixes: 0,
+            });
+            return Ok(String::from("ready"));
+        }
+        let active = self.active.as_mut().unwrap();
+        let message = parse::message(line, &active.state, active.fixes)?;
+        let done = terminal(&message);
+        let answer = if active.route.mode == "live" {
+            active.deliver(&mut live::Serial, message)
+        } else {
+            active.deliver(&mut self.worker, message)
+        };
+        // On overflow there is no recoverable publication cursor.
+        if too_large(&answer) || (done && answer.is_ok()) {
+            self.active = None;
+        }
+        answer
+    }
+
+    fn unfinished(&self) -> bool {
+        self.active.is_some()
+    }
+}

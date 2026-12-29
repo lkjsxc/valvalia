@@ -21,10 +21,15 @@ pub fn fraction(mut n: i64, mut d: i64) -> Time {
         d = -d;
     }
     let factor = gcd(n.abs(), d);
-    Time { n: n / factor, d: d / factor }
+    Time {
+        n: n / factor,
+        d: d / factor,
+    }
 }
 
-pub fn tick(t: i64) -> Time { Time { n: t, d: 1 } }
+pub fn tick(t: i64) -> Time {
+    Time { n: t, d: 1 }
+}
 
 impl Time {
     pub fn before(self, other: Time) -> bool {
@@ -49,7 +54,9 @@ pub trait At<T> {
 }
 
 impl At<i64> for Time {
-    fn at(&self, t: i64) -> bool { self.n == t * self.d }
+    fn at(&self, t: i64) -> bool {
+        self.n == t * self.d
+    }
 }
 
 pub fn coincides<T: At<U>, U>(time: &T, value: U) -> bool {
@@ -65,6 +72,9 @@ impl Time {
 
 impl Time {
     pub fn later(self, ticks: i64) -> Time {
-        Time { n: self.n + ticks * self.d, d: self.d }
+        Time {
+            n: self.n + ticks * self.d,
+            d: self.d,
+        }
     }
 }

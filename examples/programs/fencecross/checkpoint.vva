@@ -1,5 +1,5 @@
 use crate::model::Point;
-use crate::visits::{Run, Open, Track};
+use crate::visits::{Open, Run, Track};
 
 // The history itself is append-only between corrections. A checkpoint
 // needs only the lengths of its prefixes and the small in-flight state.
@@ -26,7 +26,12 @@ pub fn save(run: &Run, first: usize) -> Checkpoint {
             stays: t.stays.len(),
         });
     }
-    Checkpoint { first, last: run.last, gaps: run.gaps.len(), marks }
+    Checkpoint {
+        first,
+        last: run.last,
+        gaps: run.gaps.len(),
+        marks,
+    }
 }
 
 impl Checkpoint {
@@ -43,7 +48,12 @@ impl Checkpoint {
                 events: track.events[..mark.events].to_vec(),
             });
         }
-        Run { work: crate::work::zero(), tracks, last: self.last, gaps: run.gaps[..self.gaps].to_vec() }
+        Run {
+            work: crate::work::zero(),
+            tracks,
+            last: self.last,
+            gaps: run.gaps[..self.gaps].to_vec(),
+        }
     }
 }
 
@@ -54,15 +64,23 @@ pub fn locate(points: &[Point], t: i64) -> Option<usize> {
     let mut hi = points.len();
     while lo < hi {
         let mid = lo + (hi - lo) / 2;
-        if points[mid].t < t { lo = mid + 1; }
-        else { hi = mid; }
+        if points[mid].t < t {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
     }
-    if lo < points.len() && points[lo].t == t { Some(lo) }
-    else { None }
+    if lo < points.len() && points[lo].t == t {
+        Some(lo)
+    } else {
+        None
+    }
 }
 
 pub fn containing(cuts: &[usize], i: usize) -> usize {
     let mut batch = 0usize;
-    while cuts[batch] <= i { batch += 1; }
+    while cuts[batch] <= i {
+        batch += 1;
+    }
     batch
 }
