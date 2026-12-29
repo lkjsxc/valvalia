@@ -1,0 +1,26 @@
+# Delete Preview
+
+Run from the repository root with the compiler and adjacent library.
+
+```sh
+V=$VALVALIA_COMPILER
+printf '%s\n' 'validate|project:A;task:B,project:cascade:A|A' |
+  "$V" run examples/programs/deletepreview/main.vva --no-store --library-dir "${V%/*}/library" --engine native --grant input --grant out
+python3 -B examples/programs/deletepreview/check.py interpreter --through 1
+python3 -B examples/programs/deletepreview/check.py native --through 1
+```
+
+Each stdin line has `validate|export|roots`. Separate rows by semicolons.
+Each row starts with `table:ID` and has zero to two comma-separated
+`field:rule:target` or `field:-` entries. Rules are cascade, clear and block.
+IDs are globally unique. All names have one to sixteen ASCII letters, digits
+or underscores and cannot start with a digit. Roots are distinct IDs separated
+by commas. Empty exports and root lists are valid. Each answer ends with a dot
+line. Error locations count rows and fields from one in input order. Row zero
+means the request and then item numbers count roots. Zero means the whole item.
+
+The limits are 256 rows per export, 131072 bytes per record, 2048 records,
+524288 input bytes and 1048576 output bytes. Batch errors replace all answers.
+Only stdin and stdout are needed. There is no database or file access.
+The check uses Python 3 and Rust 2024. It writes inputs, expected answers,
+the Rust executable and actual replies to `target/deletepreview/`.

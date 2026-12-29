@@ -1,0 +1,95 @@
+// Independent implementation using a sorted dictionary of IDs.
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::{self, Read};
+
+#[derive(Clone)]
+struct Row<'a> {
+    table: &'a str,
+    fields: BTreeMap<&'a str, (&'a str, &'a str)>,
+    edits: usize,
+}
+
+type Rows<'a> = BTreeMap<&'a str, Row<'a>>;
+type Roots<'a> = BTreeSet<&'a str>;
+
+fn ident(s: &str) -> bool {
+    (1..=16).contains(&s.len()) && !s.as_bytes()[0].is_ascii_digit()
+        && s.bytes().all(|b| b == b'_' || b.is_ascii_alphanumeric())
+}
+
+fn parse(source: &str) -> Result<Rows<'_>, String> {
+    let mut rows = Rows::new();
+    let mut links = vec![];
+    if source.is_empty() { return Ok(rows); }
+    for (i, part) in source.split(';').enumerate() {
+        let at = |j, why: &str| format!("error {} {j} {why}", i+1);
+        if i == 256 { return Err(at(0, "rows")); }
+        let mut parts = part.split(',');
+        let (table, id) = parts.next().unwrap().split_once(':').ok_or_else(|| at(0, "row"))?;
+        if !ident(table) { return Err(at(0, "table")); }
+        if !ident(id) { return Err(at(0, "id")); }
+        let mut fields = BTreeMap::new();
+        for (j, field) in parts.enumerate() {
+            let fail = |why| at(j+1, why);
+            if j >= 2 { return Err(fail("fields")); }
+            let (name, spec) = field.split_once(':').ok_or_else(|| fail("field"))?;
+            if !ident(name) { return Err(fail("name")); }
+            let edge = if spec == "-" { ("-", "") } else {
+                let (action, to) = spec.split_once(':').ok_or_else(|| fail("field"))?;
+                if !matches!(action, "cascade" | "clear" | "block") { return Err(fail("rule")); }
+                if !ident(to) { return Err(fail("target")); }
+                links.push((i+1, j+1, to));
+                (action, to)
+            };
+            if fields.insert(name, edge).is_some() { return Err(fail("duplicate-field")); }
+        }
+        if rows.insert(id, Row{table, fields, edits:0}).is_some() {
+            return Err(at(0, "duplicate-id"));
+        }
+    }
+    for (row, j, target) in links {
+        if !rows.contains_key(target) { return Err(format!("error {row} {j} missing-target")); }
+    }
+    Ok(rows)
+}
+
+fn request<'a>(rows: &Rows<'_>, ids: &'a str) -> Result<Roots<'a>, String> {
+    let mut roots = Roots::new();
+    if !ids.is_empty() {
+        for (i, id) in ids.split(',').enumerate() {
+            let error = |why: &str| format!("error 0 {} {why}", i+1);
+            if !ident(id) { return Err(error("root")); }
+            if !rows.contains_key(id) { return Err(error("unknown-root")); }
+            if !roots.insert(id) { return Err(error("duplicate-root")); }
+        }
+    }
+    Ok(roots)
+}
+
+fn solve(line: &str) -> Result<String, String> {
+    if line.len() > 131072 { return Err("error 0 0 record".into()); }
+    let parts: Vec<_> = line.split('|').collect();
+    let &[mode, source, ids] = parts.as_slice() else { return Err("error 0 0 syntax".into()); };
+    let rows = parse(source)?;
+    let roots = request(&rows, ids)?;
+    match mode {
+        "validate" => Ok(format!("valid {} {}", rows.len(), roots.len())),
+        _ => Err("error 0 0 mode".into()),
+    }
+}
+
+fn main() {
+    let mut bytes = Vec::new();
+    io::stdin().take(524289).read_to_end(&mut bytes).unwrap();
+    if bytes.len() > 524288 { return println!("error 0 0 input"); }
+    let Ok(input) = String::from_utf8(bytes) else { return println!("error 0 0 encoding"); };
+    let mut result = String::new();
+    for (i, line) in input.lines().enumerate() {
+        if i == 2048 { return println!("error 0 0 batch"); }
+        let body = solve(line).unwrap_or_else(|e| e);
+        result += &body;
+        result += "\n.\n";
+        if result.len() > 1048576 { return println!("error 0 0 output"); }
+    }
+    print!("{result}");
+}

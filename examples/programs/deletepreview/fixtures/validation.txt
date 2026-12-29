@@ -1,0 +1,24 @@
+validate||	valid 0 0
+validate|t:A;t:B,p:cascade:A|A,B	valid 2 2
+validate|x:B,z:clear:A,y:block:A;x:A,a:cascade:A|B	valid 2 1
+validate|x:b,f:cascade:A;y:A,f:cascade:b|	valid 2 0
+validate|x:_,e:-|_	valid 1 1
+validate|x:A	error 0 0 syntax
+validate|x:A;|	error 2 0 row
+validate|1:A|	error 1 0 table
+validate|x:9|	error 1 0 id
+validate|x:abcdefghijklmnop|	valid 1 0
+validate|x:abcdefghijklmnopq|	error 1 0 id
+validate|x:A;y:A|	error 2 0 duplicate-id
+validate|x:A,f:-,g:-,h:-|	error 1 3 fields
+validate|x:A,f:-,f:clear:A|	error 1 2 duplicate-field
+validate|x:A,+:clear:A|	error 1 1 name
+validate|x:A,a|	error 1 1 field
+validate|x:A,a:cascade|	error 1 1 field
+validate|x:A,f:skip:B|	error 1 1 rule
+validate|x:A,f:clear:|	error 1 1 target
+validate|x:A,z:-,a:block:B|	error 1 2 missing-target
+validate|x:A|A,A	error 0 2 duplicate-root
+validate|x:A|A,Z	error 0 2 unknown-root
+validate|x:A|A,	error 0 2 root
+validate|x:A|a	error 0 1 unknown-root

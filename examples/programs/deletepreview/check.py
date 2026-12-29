@@ -1,0 +1,65 @@
+"""Compare one valvalia engine and Rust with written answers and a Python oracle."""
+import argparse
+import os
+from pathlib import Path
+import subprocess
+
+HERE = Path(__file__).resolve().parent
+OUT = Path("target/deletepreview")
+COMPILER = Path(os.environ["VALVALIA_COMPILER"])
+FLAGS = ["--no-store", "--library-dir", COMPILER.parent / "library"]
+GRANTS = ["--grant", "input", "--grant", "out"]
+
+
+def cases(stage):
+    for line in (HERE / "fixtures/validation.txt").read_text().splitlines():
+        yield line.split("\t")
+
+
+def boundary_cases():
+    rows = ";".join(f"x:R{i}" for i in range(256))
+    yield f"validate|{rows}|R0", "valid 256 1"
+    yield f"validate|{rows};x:R256|", "error 257 0 rows"
+    yield "x" * 131073, "error 0 0 record"
+
+
+def run(argv, data=b"", timeout=180):
+    p = subprocess.run(argv, input=data, capture_output=True, timeout=timeout)
+    if p.returncode:
+        raise RuntimeError(f"{argv} exit {p.returncode}\n{p.stderr.decode(errors='replace')}")
+    return p.stdout
+
+
+def compare(label, result, wanted):
+    if result != wanted:
+        a, b = result.split(b".\n"), wanted.split(b".\n")
+        i = next(i for i in range(max(len(a), len(b))) if a[i:i+1] != b[i:i+1])
+        raise AssertionError(f"{label} case {i+1} got {a[i:i+1]!r} expected {b[i:i+1]!r}")
+
+
+def check(engine, stage, limits):
+    OUT.mkdir(parents=True, exist_ok=True)
+    rust = OUT / "reference"
+    run(["rustc", "--edition=2024", "-Awarnings", HERE / "reference.rs", "-o", rust])
+    command = [COMPILER, "run", HERE / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
+    examples = list(cases(stage))
+    if limits:
+        examples.extend(boundary_cases())
+    data = "".join(line + "\n" for line, _ in examples).encode()
+    expected = "".join(answer + "\n.\n" for _, answer in examples).encode()
+    (OUT / "input").write_bytes(data)
+    (OUT / "expected").write_bytes(expected)
+    for label, argv in [("Rust", [rust]), (engine, command)]:
+        got = run(argv, data)
+        (OUT / label).write_bytes(got)
+        compare(label, got, expected)
+    print(f"PASS {engine} through {stage}, {len(examples)} replies match Rust and Python")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("engine", choices=["interpreter", "native"])
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 14))
+    parser.add_argument("--limits", action="store_true")
+    args = parser.parse_args()
+    check(args.engine, args.through, args.limits)

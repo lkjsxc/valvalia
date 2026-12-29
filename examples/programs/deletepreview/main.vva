@@ -1,0 +1,55 @@
+mod model;
+mod parse;
+use model::{Problem, problem, INPUT_LIMIT, RECORD_LIMIT, BATCH_LIMIT, OUTPUT_LIMIT};
+
+fn execute(line: &str) -> Result<String, Problem> {
+    if line.len() > RECORD_LIMIT { return Err(problem(0, 0, "record")); }
+    let mut parts = line.split("|");
+    let mode = parts.next().unwrap();
+    let Some(source) = parts.next() else { return Err(problem(0, 0, "syntax")); };
+    let Some(request) = parts.next() else { return Err(problem(0, 0, "syntax")); };
+    if parts.next().is_some() { return Err(problem(0, 0, "syntax")); }
+    let data = parse::export(source, request)?;
+    match mode {
+        "validate" => Ok(format!("valid {} {}\n", data.rows.len(), data.roots.len())),
+        _ => Err(problem(0, 0, "mode")),
+    }
+}
+
+fn run(text: &str) -> String {
+    let mut body = String::new();
+    for (i, line) in text.lines().enumerate() {
+        if i == BATCH_LIMIT { return String::from("error 0 0 batch\n"); }
+        let response = match execute(line) {
+            Ok(answer) => answer,
+            Err(p) => format!("error {} {} {}\n", p.row, p.item, p.code),
+        };
+        if body.len() + response.len() + 2 > OUTPUT_LIMIT {
+            return String::from("error 0 0 output\n");
+        }
+        body.push_str(&response);
+        body.push_str(".\n");
+    }
+    body
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let mut bytes = Vec::new();
+    let mut block = [0u8; 4096];
+    loop {
+        let Ok(n) = input.read(&mut block) else {
+            out.write(b"error 0 0 read\n");
+            return;
+        };
+        if n == 0 { break; }
+        if bytes.len() + n > INPUT_LIMIT {
+            out.write(b"error 0 0 input\n");
+            return;
+        }
+        bytes.extend_from_slice(&block[..n]);
+    }
+    match String::from_utf8(bytes) {
+        Ok(text) => out.write(run(&text).as_bytes()),
+        Err(_) => out.write(b"error 0 0 encoding\n"),
+    }
+}
