@@ -9,6 +9,8 @@ pub enum Mode {
     Plan,
     Replay,
     Sections,
+    Proof,
+    Inspect,
 }
 
 #[derive(Clone, Copy)]
@@ -61,6 +63,8 @@ pub fn parse(words: &[&str]) -> Result<Job, Error> {
         "plan" => Mode::Plan,
         "replay" => Mode::Replay,
         "sections" => Mode::Sections,
+        "proof" => Mode::Proof,
+        "inspect" => Mode::Inspect,
         _ => return Err(error(1, "mode")),
     };
     let id = number(words, 1, 1000000000)?;
@@ -72,7 +76,7 @@ pub fn parse(words: &[&str]) -> Result<Job, Error> {
     if copies > MAX_KEYS / sheets {
         return Err(error(4, "sheets"));
     }
-    if words.len() > 6 {
+    if words.len() > 6 && !matches!(mode, Mode::Inspect) {
         return Err(error(7, "extra"));
     }
     Ok(Job { mode, id, pages, copies, section, tray, sheets, keys: sheets * copies })
@@ -83,6 +87,8 @@ pub fn header(job: Job) -> String {
         Mode::Plan => "plan",
         Mode::Replay => "replay",
         Mode::Sections => "sections",
+        Mode::Proof => "proof",
+        Mode::Inspect => "inspect",
     };
     format!("job {} {} {} {} {} {} {}\n", job.id, name, job.pages,
         job.copies, job.section, job.tray, job.keys)

@@ -42,6 +42,10 @@ def check(engine, stage):
         batch, result = oracle.boundaries()
         data += batch
         expected += result
+    if stage >= 3:
+        batch, result = oracle.folds()
+        data += batch
+        expected += result
     cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
     compare(engine, expected, run(cmd, data))
     n = len(data.splitlines())
@@ -52,6 +56,6 @@ def check(engine, stage):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=["interpreter", "native"])
-    p.add_argument("--through", type=int, required=True, choices=range(1, 3))
+    p.add_argument("--through", type=int, required=True, choices=range(1, 4))
     args = p.parse_args()
     check(args.engine, args.through)

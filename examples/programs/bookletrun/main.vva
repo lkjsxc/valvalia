@@ -1,3 +1,4 @@
+mod fold;
 mod layout;
 mod job;
 
@@ -6,6 +7,10 @@ fn process(line: &str, row: usize) -> String {
     match job::parse(&words) {
         Ok(j) => match j.mode {
             job::Mode::Sections => layout::describe(j),
+            job::Mode::Proof | job::Mode::Inspect => match fold::proof(j, &words) {
+                Ok(text) => text,
+                Err(e) => format!("error {} {} {}\n", row, e.field, e.reason),
+            },
             _ => job::header(j),
         },
         Err(e) => format!("error {} {} {}\n", row, e.field, e.reason),
