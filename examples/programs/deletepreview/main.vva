@@ -1,3 +1,4 @@
+mod index;
 mod model;
 mod parse;
 use model::{Problem, problem, INPUT_LIMIT, RECORD_LIMIT, BATCH_LIMIT, OUTPUT_LIMIT};
@@ -12,6 +13,7 @@ fn execute(line: &str) -> Result<String, Problem> {
     let data = parse::export(source, request)?;
     match mode {
         "validate" => Ok(format!("valid {} {}\n", data.rows.len(), data.roots.len())),
+        "index" => index::inspect(&data),
         _ => Err(problem(0, 0, "mode")),
     }
 }

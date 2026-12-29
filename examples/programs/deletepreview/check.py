@@ -11,9 +11,35 @@ FLAGS = ["--no-store", "--library-dir", COMPILER.parent / "library"]
 GRANTS = ["--grant", "input", "--grant", "out"]
 
 
+def graph(source):
+    rows = {}
+    for entry in source.split(";") if source else ():
+        head, *fields = entry.split(",")
+        table, name = head.split(":")
+        edges = {}
+        for value in fields:
+            key, action = value.split(":", 1)
+            edges[key] = None if action == "-" else tuple(action.split(":"))
+        rows[name] = table, edges
+    return rows
+
+
+def index(source):
+    rows = graph(source)
+    result = ["index"]
+    for name, (table, _) in sorted(rows.items()):
+        links = sorted(f"{i}.{k}" for i, (_, fields) in rows.items()
+                       for k, edge in fields.items() if edge and edge[1] == name)
+        result.append(" ".join([f"{table}:{name}", *links]))
+    return "\n".join(result)
+
+
 def cases(stage):
     for line in (HERE / "fixtures/validation.txt").read_text().splitlines():
         yield line.split("\t")
+    if stage >= 2:
+        for case in (HERE / "fixtures/graph.txt").read_text().splitlines():
+            yield f"index|{case}", index(case.split("|")[0])
 
 
 def boundary_cases():

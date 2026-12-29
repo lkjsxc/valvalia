@@ -6,8 +6,8 @@ Run from the repository root with the compiler and adjacent library.
 V=$VALVALIA_COMPILER
 printf '%s\n' 'validate|project:A;task:B,project:cascade:A|A' |
   "$V" run examples/programs/deletepreview/main.vva --no-store --library-dir "${V%/*}/library" --engine native --grant input --grant out
-python3 -B examples/programs/deletepreview/check.py interpreter --through 1
-python3 -B examples/programs/deletepreview/check.py native --through 1
+python3 -B examples/programs/deletepreview/check.py interpreter --through 2
+python3 -B examples/programs/deletepreview/check.py native --through 2
 ```
 
 Each stdin line has `validate|export|roots`. Separate rows by semicolons.
@@ -24,3 +24,7 @@ The limits are 256 rows per export, 131072 bytes per record, 2048 records,
 Only stdin and stdout are needed. There is no database or file access.
 The check uses Python 3 and Rust 2024. It writes inputs, expected answers,
 the Rust executable and actual replies to `target/deletepreview/`.
+
+Use `index` in place of `validate` to print each target and its incoming
+`child.field` entries in byte order. The program checks this list against
+a scan of the export, including targets with no children.

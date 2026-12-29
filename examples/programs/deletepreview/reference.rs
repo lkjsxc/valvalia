@@ -74,6 +74,18 @@ fn solve(line: &str) -> Result<String, String> {
     let roots = request(&rows, ids)?;
     match mode {
         "validate" => Ok(format!("valid {} {}", rows.len(), roots.len())),
+        "index" => {
+            let mut result = String::from("index");
+            for (id, row) in &rows {
+                result += &format!("\n{}:{id}", row.table);
+                for (child, src) in &rows {
+                    for (field, (_, target)) in &src.fields {
+                        if target == id { result += &format!(" {child}.{field}"); }
+                    }
+                }
+            }
+            Ok(result)
+        }
         _ => Err("error 0 0 mode".into()),
     }
 }
