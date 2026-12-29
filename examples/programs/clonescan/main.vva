@@ -1,4 +1,5 @@
 mod wire;
+mod progress;
 mod cursor;
 mod schedule;
 mod repeat;
@@ -12,7 +13,7 @@ use wire::{Fault, fault};
 
 fn execute(raw: &[u8]) -> Result<String, Fault> {
     let r = wire::request(raw)?;
-    if r.mode != 3 && r.mode != 4 && r.mode != 15 && r.mode != 8 && !r.extra.is_empty() {
+    if r.mode != 3 && r.mode != 4 && r.mode != 15 && r.mode != 8 && r.mode != 9 && !r.extra.is_empty() {
         return Err(fault("trailing", "request", raw.len() - r.extra.len()));
     }
     if r.mode == 1 {
@@ -49,7 +50,7 @@ fn execute(raw: &[u8]) -> Result<String, Fault> {
     if r.mode == 26 {
         return index::inspect(&left, &right, r.minimum);
     }
-    if r.mode == 7 || r.mode == 17 || r.mode == 8 {
+    if r.mode == 7 || r.mode == 17 || r.mode == 8 || r.mode == 9 {
         let idx = index::build(&right, r.minimum, 0, false);
         let view = repeat::View {
             left: &left,
@@ -62,6 +63,18 @@ fn execute(raw: &[u8]) -> Result<String, Fault> {
         if r.mode == 17 {
             return repeat::audit(&view);
         }
+        if r.mode == 9 {
+            if r.extra.len() < 12 {
+                return Err(fault("short", "plan", r.extra.len()));
+            }
+            let plan = schedule::parse(&r.extra[..12])?;
+            let limit = search::allowance(&r.extra[12..])?;
+            let mut log = String::new();
+            let owner = schedule::cycle(&view, plan, limit, true, &mut log)?;
+            progress::summary(&owner, &mut log);
+            log.push_str(&report::render(&left, &right, &owner.hits)?);
+            return wire::bounded(log);
+        }
         if r.mode == 8 {
             let plan = schedule::parse(r.extra)?;
             let owner = schedule::serial(&view, plan)?;
@@ -70,6 +83,7 @@ fn execute(raw: &[u8]) -> Result<String, Fault> {
         let answer = repeat::scan(&view)?;
         return report::render(&left, &right, &answer.hits);
     }
+
 
     Err(fault("mode", "request", 0))
 }

@@ -153,6 +153,32 @@ def cases(stage):
     yield request(8, extra=plan(5, 0, 1)), "error slots plan 0\n"
     yield request(8, extra=plan(2, 2, 1)), "error layout plan 4\n"
     yield request(8, extra=plan(2, 1, 0)), "error budget plan 8\n"
+    if stage < 9:
+        return
+    one = (b"a+b", b"x+y", 3)
+    yield request(9, *one, plan(1, 0, 1)), (
+        "page 0 1 1 0 0 open 0 0 0 0 0\n"
+        "page 0 2 1 0 0 compare 0 0 0 0 0\n"
+        "page 0 3 1 0 0 compare 0 0 0 1 1\n"
+        "page 0 4 1 0 0 compare 0 0 0 2 1\n"
+        "page 0 5 1 0 0 close 0 0 0 3 1\n"
+        "page 0 6 1 1 1 done 1 0 0 0 0\n"
+        "total 6 1 3 4 1\n" + evidence(*one))
+    yield request(9, *one, plan(1, 0, 200)), (
+        "page 0 1 6 1 1 done 1 0 0 0 3\ntotal 6 1 3 0 0\n" + evidence(*one))
+    yield request(9, *one, plan(1, 0, 5)+word(5)), "error exhausted work 5\n"
+    yield request(9, b"++", b"-", 1, plan(1, 0, 1)), (
+        "page 0 1 1 0 0 lookup 1 0 0 0 0\n"
+        "page 0 2 1 0 0 done 2 0 0 0 0\ntotal 2 0 0 0 0\ncomplete 0\n")
+    yield request(9, b"a+1", b"1+x", 3, plan(1, 0, 3)), (
+        "page 0 1 3 0 0 close 0 0 0 0 1\n"
+        "page 0 2 1 1 0 done 1 0 0 0 0\ntotal 4 1 1 1 1\ncomplete 0\n")
+    # A minimum of two is reached in mid-run. Neither edge has been closed.
+    yield request(9, b"a+1", b"x+1", 2, plan(1, 0, 4)), (
+        "page 0 1 4 0 0 compare 0 0 0 2 2\n"
+        "page 0 2 4 1 1 compare 1 0 1 0 1\n"
+        "page 0 3 3 1 0 done 2 0 0 0 3\ntotal 11 2 6 2 1\n"
+        + evidence(b"a+1", b"x+1", 2))
 
 
 def run(command, data=b"", timeout=2400):
@@ -193,7 +219,7 @@ def mutation(engine):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 9))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 10))
     parser.add_argument("--exhaustive", action="store_true")
     parser.add_argument("--mutation", action="store_true")
     args = parser.parse_args()

@@ -1,0 +1,49 @@
+use crate::cursor::{Cursor, Page, Phase};
+use crate::schedule::Owner;
+use crate::wire::{self, Fault, fault};
+
+fn phase(state: Cursor) -> &'static str {
+    match state.phase {
+        Phase::Lookup => "lookup",
+        Phase::Open => "open",
+        Phase::Compare => "compare",
+        Phase::Close => "close",
+        Phase::Done => "done",
+    }
+}
+
+// A frontier identifies an exact prefix of each slot's work list:
+// all earlier rows in its partition plus the first bucket entries of
+// the current row. Compare and Close also identify one unfinished pair.
+pub fn record(log: &mut String, page: &Page) -> Result<(), Fault> {
+    let c = page.state;
+    log.push_str(&format!("page {} {} {} {} {} {} {} {} {} {} {}\n",
+        c.slot, c.pass, page.work, page.closed, page.hits.len(),
+        phase(c), c.row, c.bucket, c.right, c.length, page.compared));
+    if log.len() > wire::OUTPUT {
+        return Err(fault("output", "report", wire::OUTPUT));
+    }
+    Ok(())
+}
+
+pub fn pending(states: &[Cursor]) -> usize {
+    let mut n = 0usize;
+    for state in states {
+        if state.pending() {
+            n += 1;
+        }
+    }
+    n
+}
+
+pub fn check(owner: &Owner) -> Result<(), Fault> {
+    if owner.opened != owner.closed + pending(&owner.states) {
+        return Err(fault("balance", "pairs", owner.closed));
+    }
+    Ok(())
+}
+
+pub fn summary(owner: &Owner, log: &mut String) {
+    log.push_str(&format!("total {} {} {} {} {}\n",
+        owner.work, owner.closed, owner.compared, owner.resumed, owner.peak));
+}

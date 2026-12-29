@@ -1,5 +1,6 @@
 use crate::cursor::{self, Cursor, Phase, Page};
 use crate::repeat::View;
+use crate::progress;
 use crate::search::Hit;
 use crate::wire::{self, Fault, fault, word};
 
@@ -38,6 +39,7 @@ pub struct Owner {
     pub closed: usize,
     pub compared: usize,
     pub resumed: usize,
+    pub peak: usize,
 }
 
 pub fn begin(rows: usize, plan: Plan) -> Owner {
@@ -53,6 +55,7 @@ pub fn begin(rows: usize, plan: Plan) -> Owner {
         closed: 0,
         compared: 0,
         resumed: 0,
+        peak: 0,
     }
 }
 
@@ -78,6 +81,7 @@ impl Owner {
         self.compared += page.compared;
         self.resumed += page.resumed;
         self.work += page.work;
+        self.peak = self.peak.max(self.opened - self.closed);
         for hit in page.hits {
             self.hits.push(hit);
         }
@@ -103,17 +107,33 @@ impl Owner {
 }
 
 pub fn serial(view: &View<'_>, plan: Plan) -> Result<Owner, Fault> {
+    cycle(view, plan, wire::WORK, false, &mut String::new())
+}
+
+pub fn cycle(
+    view: &View<'_>,
+    plan: Plan,
+    limit: usize,
+    trace: bool,
+    log: &mut String,
+) -> Result<Owner, Fault> {
     let mut owner = begin(view.sums.len(), plan);
     while !owner.done() {
         for slot in 0..plan.slots {
             let state = owner.states[slot];
             if state.phase != Phase::Done {
-                let remaining = wire::WORK - owner.work;
+                let remaining = limit - owner.work;
                 if remaining == 0 {
-                    return Err(fault("exhausted", "work", wire::WORK));
+                    return Err(fault("exhausted", "work", limit));
                 }
                 let batch = cursor::advance(view, state, plan.budget.min(remaining));
+                if trace {
+                    progress::record(log, &batch)?;
+                }
                 owner.receive(batch)?;
+                if trace {
+                    progress::check(&owner)?;
+                }
             }
         }
     }
