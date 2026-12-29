@@ -1,3 +1,4 @@
+mod batch;
 mod edits;
 mod history;
 mod reduce;
@@ -70,6 +71,9 @@ fn request(data: &[u8]) -> Result<String, String> {
     }
     if args[0] == "edit" && args.len() == 4 {
         return history::run(&space, text, search::budget(args[3])?);
+    }
+    if args[0] == "batch" && args.len() == 5 {
+        return history::challenge(&space, text, search::budget(args[3])?, args[4]);
     }
     Err(String::from("error command"))
 }

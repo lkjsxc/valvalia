@@ -159,6 +159,14 @@ def cases(n):
             ("y;3;+ a?=true/false", None),
         ]
         yield history_case("edit", base, changes)
+    if n >= 10:
+        base = "get;- a!=null/0;-;- a!=0;-"
+        for fault, why in [("ok", None), ("reverse", None), ("missing", "incomplete"),
+                           ("repeat", "duplicate"), ("contents", "contents"), ("cache", "cache"),
+                           *((k, "tag") for k in ["direction", "operation", "batch", "run", "revision"])]:
+            yield (f"batch 0 a 100 {fault}|{base}",
+                   "error " + why if why else oracle.history(("a", 0), base, []))
+        yield "batch 0 a 1 ok|" + base, "error budget"
     yield "wire 0 a|{}" + " "*(8192-11), "{}"
     yield 'wire 2 _Z,q_1|{"q_1":2,"_Z":null}', '{"_Z":null,"q_1":2}'
     yield "wire 0 a|{}" + " "*8192, "error size"
@@ -194,7 +202,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--mutation", action="store_true")
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 10), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 11), required=True)
     a = parser.parse_args()
     items = list(cases(a.through))
     count = len(items)

@@ -176,6 +176,16 @@ fn request(src: &[u8]) -> Result<String, &'static str> {
     if args[0]=="edit" && args.len()==4 {
         return history(&d,text,limit(args[3])?);
     }
+    if args[0]=="batch" && args.len()==5 {
+        let fresh=report(&d,&release(&d,text)?,limit(args[3])?)?;
+        return match args[4] {
+            "ok"|"reverse"=>Ok(format!("r0 hits=0 {fresh}")),
+            "missing"=>Err("incomplete"),"repeat"=>Err("duplicate"),
+            "contents"=>Err("contents"),"cache"=>Err("cache"),
+            "run"|"revision"|"direction"|"operation"|"batch"=>Err("tag"),
+            _=>Err("challenge")
+        }
+    }
     Err("command")
 }
 fn main() {
