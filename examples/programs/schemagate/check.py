@@ -1,4 +1,5 @@
 """Cumulative checks. Each request and its full expected response are paired here."""
+from controls import controls
 import oracle
 import argparse
 import json
@@ -233,13 +234,15 @@ def check(engine, n, tmp, items):
     compare(engine, run(cmd, data), expected, items)
     if n >= 11:
         speed(engine, tmp/"rust")
+    if n >= 12:
+        controls(engine, tmp, V, FLAGS)
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--mutation", action="store_true")
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 12), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 13), required=True)
     a = parser.parse_args()
     items = list(cases(a.through))
     count = len(items)
