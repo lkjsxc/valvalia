@@ -60,6 +60,23 @@ impl Hit {
         Some(Hit { slot: self.slot, range, source })
     }
 
+    pub fn clip_source(&self, query: Window) -> Option<Hit> {
+        let bounds = Window { start: self.source.low, end: self.source.high };
+        let overlap = bounds.intersect(query)?;
+        let offset = if self.source.reverse {
+            self.source.high - overlap.end
+        } else {
+            overlap.start - self.source.low
+        };
+        let source = Run {
+            master: self.source.master,
+            low: overlap.start,
+            high: overlap.end,
+            reverse: self.source.reverse,
+        };
+        Some(Hit::whole(self.slot, self.range.start + offset, source))
+    }
+
     pub fn describe(&self, stock: &Inventory, sheet: &Sheet) -> String {
         let label = stock.bins[self.slot].dest.label(sheet);
         let mark = if self.source.reverse { "-" } else { "+" };

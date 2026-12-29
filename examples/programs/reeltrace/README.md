@@ -9,7 +9,7 @@ p=examples/programs/reeltrace
 mkdir -p target/reeltrace
 rustc --edition 2024 -O "$p/witness.rs" -o target/reeltrace/witness
 for engine in interpreter native rust; do
-    python3 -B "$p/check.py" "$engine" --through 6
+    python3 -B "$p/check.py" "$engine" --through 7
 done
 ```
 
@@ -19,7 +19,7 @@ Separate words by spaces. `new NAME LENGTH` starts a master.
 `?master NAME` asks for its original length. Each reply starts with the
 one-based input record number. A successful change reports its revision.
 Names are one to sixteen ASCII letters, digits or underscores. Numbers use
-decimal digits through 20^12 inclusive. Lengths are positive. Limit a log to
+decimal digits through 10^12 inclusive. Lengths are positive. Limit a log to
 256 changes, 2,048 queries and 128 runs. A request fits in a million bytes of
 printable ASCII and LF. Output fits in four million bytes.
 
@@ -35,3 +35,10 @@ one-based record number. `?account` totals all three categories and
 `?back KIND ID START END` traces a nonempty half-open interval. A piece
 such as `box:Q@1-3=A@4-6-` puts A's labels 5 and 4 in positions 1 and 2.
 Bounds increase on both sides. The final sign gives direction.
+
+`?find MASTER START END` lists hits in increasing master order. The tail
+totals stock and scrap, then affected boxes in order of first hit.
+
+For each valvalia engine run `python3 -B "$p/mutant.py" "$engine" right`
+and again with `wrong`. The second check edits a scratch copy and requires
+the exact wrong interval on the forward query with all other bytes unchanged.

@@ -58,6 +58,11 @@ impl Shop {
             let hits = crate::trace::back_scan(&self.stock, query);
             return Ok(crate::trace::render(&self.stock, sheet, &hits, "back"));
         }
+        if row[0] == "?find" && row.len() == 4 {
+            let query = crate::recall::request(&self.stock, sheet, row)?;
+            let hits = crate::recall::scan(&self.stock, query);
+            return crate::recall::report(&self.stock, sheet, query, &hits);
+        }
         change(&mut self.stock, sheet, row, line)?;
         self.revision += 1;
         Ok(format!("ok {}", self.revision))

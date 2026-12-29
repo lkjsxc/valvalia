@@ -1,0 +1,87 @@
+//! Locate every affected label once, including waste and unboxed stock.
+use crate::trace::{Hit, Request, Window, render};
+use crate::stock::Inventory;
+use crate::manifest::Sheet;
+
+pub fn request(stock: &Inventory, sheet: &Sheet, row: &[&str])
+    -> Result<Request, &'static str> {
+    let key = sheet.id(row[1])?;
+    let m = stock.master(key)?;
+    let window = Window::read(row[2], row[3], m.length)?;
+    Ok(Request { key, window })
+}
+
+pub fn scan(stock: &Inventory, query: Request) -> Vec<Hit> {
+    let mut hits = Vec::new();
+    for slot in 0..stock.bins.len() {
+        let mut offset = 0usize;
+        for r in &stock.bins[slot].runs {
+            if r.master == query.key {
+                let whole = Hit::whole(slot, offset, *r);
+                if let Some(part) = whole.clip_source(query.window) {
+                    hits.push(part);
+                }
+            }
+            offset += r.length();
+        }
+    }
+    hits.sort_by_key(|h| h.source.low);
+    hits
+}
+
+struct BoxTotal {
+    slot: usize,
+    count: usize,
+}
+
+struct Totals {
+    stock: usize,
+    scrap: usize,
+    packed: Vec<BoxTotal>,
+}
+
+impl Totals {
+    fn add(&mut self, inventory: &Inventory, hit: Hit) {
+        let n = hit.range.length();
+        let dest = inventory.bins[hit.slot].dest;
+        if dest.is_roll() {
+            self.stock += n;
+        } else if dest.is_box() {
+            for item in &mut self.packed {
+                if item.slot == hit.slot {
+                    item.count += n;
+                    return;
+                }
+            }
+            self.packed.push(BoxTotal { slot: hit.slot, count: n });
+        } else {
+            self.scrap += n;
+        }
+    }
+
+    fn write(&self, stock: &Inventory, sheet: &Sheet, out: &mut String) {
+        out.push_str(&format!(" stock={} scrap={}", self.stock, self.scrap));
+        for item in &self.packed {
+            let label = stock.bins[item.slot].dest.label(sheet);
+            out.push_str(&format!(" {}={}", label, item.count));
+        }
+    }
+}
+
+pub fn report(stock: &Inventory, sheet: &Sheet, query: Request, hits: &[Hit])
+    -> Result<String, &'static str> {
+    let mut totals = Totals { stock: 0, scrap: 0, packed: Vec::new() };
+    let mut next = query.window.start;
+    for hit in hits {
+        if hit.source.master != query.key || hit.source.low != next
+            || hit.source.length() != hit.range.length() {
+            return Err("coverage");
+        }
+        totals.add(stock, *hit);
+        next = hit.source.high;
+    }
+    if next != query.window.end { return Err("coverage"); }
+    let mut out = render(stock, sheet, hits, "find");
+    totals.write(stock, sheet, &mut out);
+    Ok(out)
+}

@@ -4,6 +4,7 @@ mod shop;
 mod stock;
 mod destination;
 mod trace;
+mod recall;
 mod run;
 
 use manifest::Sheet;

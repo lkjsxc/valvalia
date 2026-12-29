@@ -159,6 +159,34 @@ impl Shop {
         parts
     }
 
+    fn destinations(&self) -> Vec<(String, Vec<String>)> {
+        let mut bins = vec![];
+        for (key, reel) in &self.rolls {
+            if reel.live { bins.push(self.locate("roll",key).unwrap()); }
+        }
+        for key in self.boxes.keys() { bins.push(self.locate("box",key).unwrap()); }
+        for line in self.scrap.keys() { bins.push(self.locate("scrap",&line.to_string()).unwrap()); }
+        bins
+    }
+
+    fn find(&self, key: &str, x: usize, y: usize) -> Vec<Piece> {
+        let mut hits = vec![];
+        for (label, seq) in self.destinations() {
+            for mut p in self.pieces(&label, &seq, 0, usize::MAX) {
+                if p.master != key || p.high <= x || y <= p.low { continue; }
+                let left = x.saturating_sub(p.low);
+                let right = p.high.saturating_sub(y);
+                p.start += if p.rev { right } else { left };
+                p.end -= if p.rev { left } else { right };
+                p.low += left;
+                p.high -= right;
+                hits.push(p);
+            }
+        }
+        hits.sort_by_key(|p| p.low);
+        hits
+    }
+
     fn execute(&mut self, row: &[&str], _line: usize) -> Reply {
         match row {
             ["new", key, n] => {
@@ -241,6 +269,22 @@ impl Shop {
                 let (x,y) = interval(a,b,size)?;
                 let parts = self.pieces(&label, &seq, x,y);
                 return Ok(format!("back {}",parts.iter().map(Piece::text).collect::<Vec<_>>().join(" ")));
+            }
+            ["?find", key, a, b] => {
+                let size = self.masters.get(name(key)?).ok_or("unknown")?;
+                let (x,y) = interval(a,b,*size)?;
+                let mut words = vec!["find".to_owned()];
+                let mut totals = vec![("stock".to_owned(),0),("scrap".to_owned(),0)];
+                for p in self.find(key,x,y) {
+                    words.push(p.text());
+                    let bucket = if p.label.starts_with("roll:") { "stock" }
+                        else if p.label.starts_with("scrap:") { "scrap" } else { &p.label };
+                    let n = p.end - p.start;
+                    if let Some((_, sum)) = totals.iter_mut().find(|(k,_)| k == bucket) { *sum += n; }
+                    else { totals.push((bucket.to_owned(), n)); }
+                }
+                for (k,n) in totals { words.push(format!("{k}={n}")); }
+                return Ok(words.join(" "));
             }
             ["?ends", key] => {
                 let length = self.live(name(key)?)?;

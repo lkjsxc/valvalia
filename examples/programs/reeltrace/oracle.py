@@ -74,6 +74,45 @@ class Shop:
             raise ValueError('kind')
         raise ValueError('unknown')
 
+    def destinations(self):
+        for key in self.rolls:
+            yield self.locate('roll', key)
+        for key in self.boxes:
+            yield self.locate('box', key)
+        for i in self.scrap:
+            yield self.locate('scrap', str(i))
+
+    def find(self, key, x, y):
+        # Invert individual labels, then walk positions in the affected interval.
+        slots = {}
+        totals = {'stock': 0, 'scrap': 0}
+        for label, seq in self.destinations():
+            for i, (master, pos, d) in enumerate(seq):
+                if master == key and x <= pos < y:
+                    assert pos not in slots
+                    slots[pos] = label, seq, i, d
+        result = ['find']
+        pos = x
+        while pos < y:
+            label, seq, index, sign = slots[pos]
+            step = 1 if sign == '+' else -1
+            n = 1
+            while pos + n < y:
+                target, _, j, direction = slots[pos + n]
+                if (target, j, direction) != (label, index + step*n, sign):
+                    break
+                n += 1
+            start = min(index, index + step*(n-1))
+            fragment = seq[start:start+n]
+            targets = list(range(pos, pos+n))[::step]
+            assert fragment == [(key, z, sign) for z in targets]
+            result.append(part(label, start, fragment))
+            bucket = label if label.startswith('box:') else ('stock' if label.startswith('roll:') else 'scrap')
+            totals[bucket] = totals.get(bucket, 0) + n
+            pos += n
+        assert sum(totals.values()) == y-x
+        return ' '.join(result + [f'{k}={v}' for k,v in totals.items()])
+
     def execute(self, line, words):
         match words:
             case ['new', raw, n]:
@@ -149,6 +188,12 @@ class Shop:
                 x, y = bounds(a, b, len(seq))
                 view = seq[x:y]
                 return 'back ' + ' '.join(part(label, x+i, view[i:j]) for i,j in groups(view))
+            case ['?find', raw, a, b]:
+                key = name(raw)
+                if key not in self.masters:
+                    raise ValueError('unknown')
+                x, y = bounds(a, b, self.masters[key])
+                return self.find(key, x, y)
             case ['?ends', raw]:
                 seq = self.live(name(raw))
                 a, x, _ = seq[0]
@@ -206,3 +251,27 @@ def logs(stage):
         yield fixture('packing')
     if stage >= 6:
         yield fixture('back')
+    if stage >= 7:
+        yield fixture('reversed')
+        yield fixture('recall')
+        yield from tiny()
+
+
+def tiny():
+    base = 'new A 2\nnew B 1\n'
+    for move in ['rewind A Z', 'cut A 1 L R', 'splice B A Z', 'pack A P', 'scrap A torn']:
+        log = base + move + '\n'
+        shop = Shop()
+        for i, row in enumerate(log.splitlines(), 1):
+            shop.execute(i, row.split())
+        for label, seq in shop.destinations():
+            kind, key, *_ = label.split(':')
+            for i in range(len(seq)):
+                for j in range(i+1, len(seq)+1):
+                    log += f'?back {kind} {key} {i} {j}\n'
+        for m, n in shop.masters.items():
+            for i in range(n):
+                for j in range(i+1, n+1):
+                    log += f'?find {m} {i} {j}\n'
+        yield log
+        yield log + 'new A 1\n'
