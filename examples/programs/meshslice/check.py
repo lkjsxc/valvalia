@@ -77,6 +77,8 @@ def check(engine, through, tmp):
         cases.extend(oracle.sweeps())
     if through >= 9:
         cases.extend(stream.steps())
+    if through >= 10:
+        cases.extend(stream.streams())
     program = [V, "run", MAIN, *FLAGS, "--engine", engine, *GRANTS]
     compare(program, cases)
     if through >= 6:
@@ -88,7 +90,7 @@ def check(engine, through, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 10))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 11))
     args = parser.parse_args()
     started = monotonic()
     Path("target").mkdir(exist_ok=True)

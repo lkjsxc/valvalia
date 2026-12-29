@@ -77,3 +77,22 @@ one worker line and a layer, even for an empty layer, or one end record
 giving worker index, layer count, active face visits, final active count
 and peak active count at a cut. The first workers take any extra heights.
 All positions in the worker vector persist until the final join.
+
+## Ordered output
+
+Use serial for a single sweep, bands for four contiguous bands or interleave
+for four ascending sequences of stride four. An optional fourth header field
+sets the per-layer segment limit, from 0 through 1024 (the default).
+Each join produces at most one message per live worker. The owner consumes
+these in worker order, writes the consecutive prefix in height order and retains
+later pages until their predecessors arrive. Interleaving needs at most
+four pending results. Bands can retain up to the request length, at most 64.
+
+The first failed layer in height order gets an error with k and its reason.
+Earlier complete layers stay written. The owner drains later work, checking
+the message order and each worker's final state. Its end records are followed
+by buffer, giving peak pending results and peak payload bytes (layer text
+alone, including newlines), visits to active faces, maximum sum of live
+prefix lengths after a step (including retired states), and rounds including
+the last end. The final complete or incomplete marker counts layers written.
+These counts exclude allocation overhead, scratch, index and input storage.

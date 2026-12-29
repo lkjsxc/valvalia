@@ -1,3 +1,6 @@
+mod stream;
+mod delivery;
+mod pending;
 mod schedule;
 mod protocol;
 mod worker;
@@ -63,15 +66,7 @@ fn dispatch(block: &str, out: &mut Stdout) -> Result<(), Issue> {
                 out.write(data.as_bytes());
             }
         }
-        "steps" => {
-            let table = edges::index(&mesh);
-            edges::closed(&table)?;
-            let plan = sweep::calendar(&mesh);
-            let parts = schedule::bands(&request);
-            schedule::validate(&parts, &request)?;
-            let shared = protocol::Shared { mesh: &mesh, table: &table, plan: &plan };
-            worker::rehearse(&parts, &shared, out)?;
-        }
+        "steps" | "serial" | "bands" | "interleave" => stream::run(&mesh, &request, out)?,
         "closed" => {
             edges::closed(&edges::index(&mesh))?;
             out.write(b"closed\n");

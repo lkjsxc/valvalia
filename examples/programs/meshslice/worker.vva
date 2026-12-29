@@ -31,6 +31,12 @@ pub fn start(plan: &Calendar, parts: &[Assignment]) -> Vec<Worker> {
 impl Worker {
     fn page(&mut self, shared: &Shared, k: i64) -> Result<Page, Issue> {
         let section = self.cursor.next(shared.mesh, shared.table, shared.plan, k)?;
+        if section.segments.len() > shared.budget {
+            return Err(Issue {
+                line: 0,
+                cause: format!("segment-limit {} {}", section.segments.len(), shared.budget),
+            });
+        }
         let body = layer::render(&section, k, Detail::Route)?;
         Ok(Page { k, body })
     }

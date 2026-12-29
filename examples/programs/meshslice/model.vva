@@ -33,6 +33,7 @@ pub fn issue(line: usize, cause: &str) -> Issue {
 
 pub struct Request<'a> {
     pub mode: &'a str,
+    pub budget: usize,
     pub first: i64,
     pub count: usize,
 }
@@ -42,6 +43,17 @@ pub fn header(line: &str) -> Result<Request<'_>, Issue> {
     let mode = parts.next().ok_or(issue(0, "header"))?;
     let start = parts.next().ok_or(issue(0, "header"))?;
     let size = parts.next().ok_or(issue(0, "header"))?;
+    let mut budget = MAX_FACES;
+    if let Some(word) = parts.next() {
+        match mode {
+            "serial" | "bands" | "interleave" => {}
+            _ => return Err(issue(0, "header")),
+        }
+        budget = word.parse::<usize>().map_err(|_| issue(0, "budget"))?;
+        if budget > MAX_FACES {
+            return Err(issue(0, "budget"));
+        }
+    }
     if parts.next().is_some() {
         return Err(issue(0, "header"));
     }
@@ -51,7 +63,7 @@ pub fn header(line: &str) -> Result<Request<'_>, Issue> {
         first + count > LIMIT {
         return Err(issue(0, "layers"));
     }
-    Ok(Request { mode, first, count: count as usize })
+    Ok(Request { mode, first, budget, count: count as usize })
 }
 
 fn coordinate(word: &str, line: usize) -> Result<i64, Issue> {

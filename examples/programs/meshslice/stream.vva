@@ -1,0 +1,41 @@
+use crate::model::{Request, Issue, Mesh, issue};
+use crate::protocol::Shared;
+use crate::{edges, sweep, schedule, worker, delivery, pending};
+
+pub fn run(mesh: &Mesh, request: &Request, out: &mut Stdout) -> Result<(), Issue> {
+    let table = edges::index(mesh);
+    edges::closed(&table)?;
+    let plan = sweep::calendar(mesh);
+    let shared = Shared {
+        mesh,
+        table: &table,
+        plan: &plan,
+        budget: request.budget,
+    };
+    let parts = match request.mode {
+        "serial" => schedule::serial(request),
+        "steps" | "bands" => schedule::bands(request),
+        _ => schedule::interleaved(request),
+    };
+    schedule::validate(&parts, request)?;
+    if request.mode == "steps" {
+        return worker::rehearse(&parts, &shared, out);
+    }
+    let limit = if request.mode == "bands" { request.count } else { parts.len() };
+    let mut pending = pending::begin(request.first, request.count, limit);
+    let mut audit = delivery::begin(parts.len());
+    let mut workers = worker::start(&plan, &parts);
+    while audit.remaining > 0 {
+        if audit.rounds > request.count {
+            return Err(issue(0, "worker-progress"));
+        }
+        worker::serial_round(&mut workers, &shared);
+        audit.collect(&mut workers, &mut pending)?;
+        pending.flush(out)?;
+    }
+    audit.shutdown(&workers, out)?;
+    let summary = format!("buffer {} {} visits {} active {} rounds {}\n",
+        pending.peak, pending.peak_bytes, audit.visits, audit.max_active, audit.rounds);
+    out.write(summary.as_bytes());
+    pending.finish(out)
+}

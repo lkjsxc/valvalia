@@ -7,6 +7,7 @@ pub struct Shared<'a> {
     pub mesh: &'a Mesh,
     pub table: &'a Topology,
     pub plan: &'a Calendar,
+    pub budget: usize,
 }
 
 pub struct Page {
