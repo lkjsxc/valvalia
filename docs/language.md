@@ -1079,6 +1079,14 @@ pub(in PATH) visibility applies to items, construction, fields, methods and re-e
 Ancestor restrictions resolve once to actual ancestor modules; aliases/imports
 cannot redefine the region. Unsupported/widening visibility rejects.
 
+A named import checks visibility separately in the type, value and macro
+namespaces. For example, a [public function](../tests/conformance/import_precedence/visibility_value_only.vva)
+can share its name with a private module. Another module can import the function
+while the [private qualifier](../tests/conformance/import_precedence/visibility_hidden_prefix.vva)
+remains inaccessible. A [grouped `self` import](../tests/conformance/import_precedence/visibility_self_private.vva)
+also checks the visibility of the module before `self`. When no binding is
+visible, the import fails even if unused.
+
 Aliases preserve nominal identity; sibling declarations with equal spelling remain
 distinct. Struct/enum constructors follow transparent alias/import chains, preserving
 visibility and written evaluation order. Constructor parameters bind separately
@@ -6529,7 +6537,7 @@ with `pub(crate) use name;`, imported with `use crate::macros::{name as alias};`
 and invoked by the imported name or an accessible module path. Nested groups,
 module aliases, explicit roots, glob reexports and block-local imports use the
 same source bindings. A grouped `self` leaf never imports a macro; for ordinary
-names it keeps binding every namespace of the named item, and a `self` segment
+names it binds the item in each visible namespace, and a `self` segment
 inside a path stays transparent, as before (both are valvalia extensions).
 Private, parent, crate and ancestor-restricted visibility apply at every path
 component; a reexport cannot widen the imported binding. A nonexported textual
