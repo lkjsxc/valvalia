@@ -7,8 +7,8 @@ valvalia executable with an adjacent library directory and Rust on PATH.
 export VALVALIA_COMPILER="$PWD/target/valvalia"
 P=examples/programs/basinfill
 "$VALVALIA_COMPILER" run "$P/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$P/fixtures/map.txt"
-python3 -B "$P/check.py" interpreter --through 10
-python3 -B "$P/check.py" native --through 10
+python3 -B "$P/check.py" interpreter --through 11
+python3 -B "$P/check.py" native --through 11
 rustc --edition=2021 -O "$P/witness.rs" -o target/basin-rust
 target/basin-rust < "$P/fixtures/map.txt"
 ```
@@ -37,7 +37,7 @@ already have put a cheaper frontier cell on the queue. A value of 256
 means unknown internally.
 
 `fill` adds depth rows, checked volume and the first deepest index. Run
-`--through 10` to also run a scratch diagonal-step mutation. The corner hole
+`--through 11` to also run a scratch diagonal-step mutation. The corner hole
 in [the control pair](fixtures/diagonal.txt) must have no effect on the
 center. A hole directly above it drains the center.
 
@@ -94,3 +94,52 @@ names the first cell with the largest absolute contribution, or none.
 A separate calculation subtracts the two totals. On the [remote
 example](fixtures/remote.txt) the new outlet saves 324 cubic units and
 the best path crosses three cuts.
+
+## Measurements
+
+The separate [profile entry](profile.vva) adds only Clock. Give it
+rounds frames with distinct interior openings and asks. Each opening
+reports whole-grid rebuild (`fresh`), in-place improvement (`lower`),
+reset of all strips (`reset`) and retained strip levels (`retain`). Rows
+give queue removals, live visits, outgoing offers, rounds and elapsed
+nanoseconds. A visit counts a non-stale removal, including repeat work
+in later rounds. Query timing includes path verification and the
+one-lower search. Its four flood counters are zero. All setup, compilation,
+input, output and comparisons between algorithms are outside the timers.
+
+```sh
+"$VALVALIA_COMPILER" run "$P/profile.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter --grant input --grant out --grant clock < "$P/fixtures/speed.txt"
+target/basin-rust < "$P/fixtures/speed.txt"
+```
+
+[The driver](speed.py) uses four grids of 15 by 5 cells, three openings,
+three asks and four slots each. Rust checks each field with full-grid
+sweeps until stable. Its measured strip variants start scoped threads
+each round. The profile entry runs serial strips. These absolute times
+include different scheduling and validation overheads. The driver checks
+every counter against Rust and all final levels and routes against Python
+before reporting. The [small heap workload](fixtures/reduced.vva)
+isolates insertions used by rebuilds. Timings are observations on a
+shared host, with no performance threshold.
+
+Observed on Linux x86-64 host `cw-3230e6f51d9e4388b92118f0` with the
+68b1964e6 compiler. These are sums across the four workloads for one
+run per engine. Rust is the run alongside native, compiled with
+`rustc 1.97.0 -O`. No times below include compilation.
+
+| Algorithm | Interpreter ns | Native ns | Rust ns | Interpreter / native |
+|---|---:|---:|---:|---:|
+| fresh | 2,090,795,228 | 234,520 | 60,341 | 8915.2× |
+| lower | 229,810,588 | 26,958 | 15,388 | 8524.8× |
+| reset | 3,482,443,553 | 430,778 | 1,603,477 | 8084.1× |
+| retain | 1,060,470,247 | 151,776 | 884,288 | 6987.1× |
+| query | 150,723,308 | 30,173 | 12,264 | 4995.3× |
+
+Resetting every strip took the most time, especially with the low
+passes. Retaining strips on opening cut removals and live visits from
+1,054 each to 105, offers from 438 to 49 and rounds from 36 to 25.
+Whole-grid improvement cut removals and visits from 900 to 105. The
+interpreter took 8,023.6 times native over the five timed operations
+combined. The reduced heap insertions took 1,000,044,229 ns interpreted
+and 54,453 ns native. That isolates a difference in one operation and
+does not attribute the entire application ratio to heap insertion.

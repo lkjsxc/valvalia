@@ -1,3 +1,4 @@
+mod input;
 mod change;
 mod evidence;
 mod audit;
@@ -61,20 +62,8 @@ fn frame(source: &str) -> String {
     text
 }
 
-// Bound the read before allocating a line index or solving any request.
-fn read_batch(input: &mut Stdin) -> Option<Vec<u8>> {
-    let mut block = [0u8; 4096];
-    let mut data = Vec::new();
-    loop {
-        let count = input.read(&mut block).ok()?;
-        if count == 0 { return Some(data); }
-        if data.len() + count > 1048576 { return None; }
-        data.extend_from_slice(&block[..count]);
-    }
-}
-
 pub fn main(mut input: Stdin, mut out: Stdout) {
-    let Some(bytes) = read_batch(&mut input) else {
+    let Some(bytes) = input::read_batch(&mut input) else {
         out.write(b"error 0 0 input\n");
         return;
     };

@@ -1,4 +1,5 @@
 """Independent answers and bounded, sequential runs from the repository root."""
+import speed
 import strips
 import histories
 import mutant
@@ -14,7 +15,7 @@ V = Path(os.environ["VALVALIA_COMPILER"]).resolve()
 FLAGS = ["--no-store", "--library-dir", V.parent / "library"]
 GRANTS = ["--grant", "input", "--grant", "out"]
 FIX = HERE / "fixtures"
-LATEST = 10
+LATEST = 11
 
 
 def call(argv, data=b"", limit=600):
@@ -129,6 +130,8 @@ def check(engine, stage, tmp):
     valid = [case for case in cases if case[2]]
     data, expected = batch(valid)
     same("rust", call([rust], data), expected)
+    if stage >= 11:
+        speed.check(engine, rust, V, FLAGS, GRANTS, HERE, call, request)
     print(f"{engine} through {stage} complete {len(cases)}/{len(cases)} histories, Rust {len(valid)}")
 
 
