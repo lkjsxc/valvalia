@@ -6,6 +6,8 @@ mod destination;
 mod trace;
 mod page;
 mod readers;
+mod rounds;
+mod message;
 mod recall;
 mod index;
 mod audit;
@@ -68,7 +70,7 @@ fn run(text: &str) -> String {
     result
 }
 
-pub fn main(mut input: Stdin, mut out: Stdout) {
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
     let mut bytes = Vec::new();
     let mut block = [0u8; 4096];
     loop {

@@ -1,0 +1,13 @@
+?round paired normal serve
+new Red 3
+cut Red 1 A B
+?open 0 1 find Red 0 3
+?round paired normal serve
+?open 1 1 find Red 0 3
+?round paired normal serve
+?round paired normal serve
+?round paired normal direction
+?round bad normal serve
+?round paired upside serve
+?round paired normal strange
+.

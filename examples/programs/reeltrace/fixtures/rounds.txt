@@ -1,0 +1,27 @@
+new A 6
+cut A 2 L R
+cut R 2 M N
+pack M B
+rewind N Z
+?open 0 1 find A 0 6
+?open 1 1 find A 0 6
+begin
+pack L B
+scrap Z wet
+commit
+?round paired normal hold
+?round paired normal late
+?round paired normal request
+?round paired normal slot
+?round paired normal reader
+?round paired normal revision
+?round paired normal position
+?round paired normal direction
+?round paired normal advance
+?round paired normal omit
+?pins
+?round paired normal serve
+?round paired normal serve
+?pins
+?find A 0 6
+.
