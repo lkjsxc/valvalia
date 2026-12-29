@@ -66,14 +66,24 @@ quote lists consecutive upload ranges up to that client's balance.
 Quoting spends nothing. The owner moves a cursor over each quote, charges
 the link and records a new circular position before settling the clients.
 
+For each tick the owner sends an owned batch per slot, including empty
+ones. A batch identifies the slot and tick. Each row identifies the client,
+upload, offset and count. The receiver checks the whole set, the ordered
+prefix of each quote and the approved total before any client pays. Only
+the last approved range per client can be partial.
+
+`retry` injects duplicate batches, damaged final rows, delayed batches and
+a second delivery after settlement. Each rejection leaves the good batch
+usable until the tick advances. The expected ledger is unchanged.
+
 From the repository root, with the compiler path exported, its library beside
 it and Rust on PATH, run
 
 ```sh
 p=examples/programs/uploadpace
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$p/fixtures/bounds.txt"
-python3 -B "$p/check.py" interpreter --through 7
-python3 -B "$p/check.py" native --through 7
+python3 -B "$p/check.py" interpreter --through 8
+python3 -B "$p/check.py" native --through 8
 ```
 
 In the first case of [pointer.txt](fixtures/pointer.txt) each meter has one

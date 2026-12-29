@@ -218,7 +218,7 @@ fn request(line: &str) -> Check<String> {
         jobs.push(Job { client, name, size });
     }
     match mode {
-        "send" | "ledger" | "offer" => simulate(link, clients, &jobs, &calendar, mode != "send"),
+        "send" | "ledger" | "offer" | "retry" => simulate(link, clients, &jobs, &calendar, mode != "send"),
         "inspect" => {
             if cancellation {
                 simulate(link, clients, &jobs, &calendar, false)?;

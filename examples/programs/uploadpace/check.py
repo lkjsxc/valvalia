@@ -44,8 +44,6 @@ def cases(stage):
                 if y:
                     row += f" 0 start 1 B {y}"
                 yield row, oracle.answer(row)
-
-
     if stage >= 4:
         yield from oracle.workloads(HERE / "fixtures/changes.txt")
         prefix = "send 3 1 1 1 0 1 1 "
@@ -58,21 +56,19 @@ def cases(stage):
             ("0 link 2 1000001", "range 12"),
         ]:
             yield prefix + text, f"error {expected}\n"
-
-
     if stage >= 5:
         yield from oracle.workloads(HERE / "fixtures/ledger.txt")
         for fixture in ("changes", "pointer", "sharing", "fifo"):
             for row, _ in oracle.workloads(HERE / f"fixtures/{fixture}.txt"):
                 ledger = row.replace("send", "ledger", 1)
                 yield ledger, oracle.answer(ledger)
-
-
     if stage >= 7:
         yield from oracle.workloads(HERE / "fixtures/offers.txt")
         for row, expected in cases(5):
             if row.startswith("ledger ") or (row.startswith("send ") and expected.startswith("error")):
                 yield "offer " + row.split(" ", 1)[1], expected
+    if stage >= 8:
+        yield from oracle.workloads(HERE / "fixtures/retry.txt")
 
 
 def command(engine, source):
@@ -152,7 +148,7 @@ def verify(engine, stage, work):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 8))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 9))
     args = parser.parse_args()
     target = ROOT / "target" / "uploadpace"
     target.mkdir(parents=True, exist_ok=True)

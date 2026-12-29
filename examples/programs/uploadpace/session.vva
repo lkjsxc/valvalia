@@ -1,4 +1,6 @@
 use crate::arbitrate::{Book, refill_link};
+use crate::retry::Replay;
+use crate::grant;
 use crate::audit::Audit;
 use crate::model::Plan;
 use crate::read::Fault;
@@ -15,17 +17,25 @@ pub fn record(report: &mut Audit, plan: &Plan, tick: usize, owner: &Owner,
     report.close(plan, tick, owner.next);
 }
 
-pub fn run(plan: &Plan) -> Result<String, Fault> {
+pub fn run(plan: &Plan, retry: bool) -> Result<String, Fault> {
     let layout = Layout::striped(plan.clients.len(), 2);
     let mut slots = layout.assign(plan);
     let mut owner = Owner::new(plan);
     let mut report = Audit::new(plan);
+    let mut replay = Replay::new();
     for tick in 0..plan.ticks {
         slots::prepare(&mut slots, plan, &layout, tick)?;
         refill_link(&mut owner, plan, tick);
         let mut book = Book::new(plan.clients.len());
         book.decide(&mut owner, &slots, &layout, tick);
-        book.apply(&mut slots);
+        let batches = grant::distribute(&slots, &book);
+        if retry {
+            replay.challenge(&mut slots, &book, &batches);
+        }
+        assert!(grant::settle(&mut slots, &book, batches));
+        if retry {
+            replay.after(&mut slots, &book);
+        }
         record(&mut report, plan, tick, &owner, &layout, &slots, &book);
     }
     report.finish(plan);

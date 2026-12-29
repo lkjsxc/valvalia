@@ -81,23 +81,6 @@ impl Book {
         }
     }
 
-    pub fn apply(&self, slots: &mut [Slot]) {
-        for slot in slots {
-            for member in &mut slot.members {
-                let mut left = self.cursors[member.id].total;
-                for range in &member.ranges {
-                    if left == 0 {
-                        break;
-                    }
-                    let count = left.min(range.count);
-                    member.state.advance(count);
-                    left -= count;
-                }
-                assert!(left == 0);
-            }
-            slot.tick += 1;
-        }
-    }
 }
 
 pub fn refill_link(owner: &mut Owner, plan: &Plan, tick: usize) {
