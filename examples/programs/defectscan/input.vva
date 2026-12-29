@@ -1,0 +1,123 @@
+// A bounded byte source. Keep unread bytes between rolls.
+pub const MAX_WIDTH: usize = 4096;
+pub const MAX_ROWS: usize = 1000000000;
+
+pub struct Reader {
+    input: Stdin,
+    bytes: [u8; 4096],
+    start: usize,
+    stop: usize,
+}
+
+pub struct Fault {
+    pub column: usize,
+    pub reason: &'static str,
+}
+
+struct ReadFailure {
+    column: usize,
+}
+
+impl From<ReadFailure> for Fault {
+    fn from(error: ReadFailure) -> Fault {
+        Fault { column: error.column, reason: "read" }
+    }
+}
+
+pub fn fault(column: usize, reason: &'static str) -> Fault {
+    Fault { column, reason }
+}
+
+impl Reader {
+    pub fn new(input: Stdin) -> Reader {
+        Reader { input, bytes: [0; 4096], start: 0, stop: 0 }
+    }
+
+    fn byte(&mut self, column: usize) -> Result<Option<u8>, ReadFailure> {
+        if self.start == self.stop {
+            self.start = 0;
+            self.stop = match self.input.read(&mut self.bytes) {
+                Ok(n) => n,
+                Err(_) => return Err(ReadFailure { column }),
+            };
+            if self.stop == 0 {
+                return Ok(None);
+            }
+        }
+        let b = self.bytes[self.start];
+        self.start += 1;
+        Ok(Some(b))
+    }
+
+    pub fn header(&mut self) -> Result<Option<Vec<u8>>, Fault> {
+        let mut line = Vec::new();
+        loop {
+            let Some(b) = self.byte(line.len())? else {
+                if line.is_empty() {
+                    return Ok(None);
+                }
+                return Err(fault(line.len(), "eof"));
+            };
+            if b == b'\n' {
+                return Ok(Some(line));
+            }
+            if line.len() == 80 {
+                return Err(fault(80, "header"));
+            }
+            line.push(b);
+        }
+    }
+
+    // Disambiguate "end" before applying the width bound, even at width one.
+    pub fn row(&mut self, width: usize, index: usize) -> Result<Option<Vec<u8>>, Fault> {
+        let mut marks = Vec::new();
+        loop {
+            let column = marks.len();
+            let Some(b) = self.byte(column)? else {
+                return Err(fault(column, "eof"));
+            };
+            if column == 0 && b == b'e' {
+                for expected in [b'n', b'd', b'\n'] {
+                    if self.byte(0)? != Some(expected) {
+                        return Err(fault(0, "byte"));
+                    }
+                }
+                return Ok(None);
+            }
+            if index >= MAX_ROWS {
+                return Err(fault(0, "limit"));
+            }
+            if b == b'\n' {
+                if column != width {
+                    return Err(fault(column, "width"));
+                }
+                return Ok(Some(marks));
+            }
+            if column == width {
+                return Err(fault(column, "width"));
+            }
+            if b != b'.' && b != b'#' {
+                return Err(fault(column, "byte"));
+            }
+            marks.push(b);
+        }
+    }
+}
+
+pub fn width(bytes: &[u8]) -> Result<usize, Fault> {
+    let mut n = 0usize;
+    for i in 0..bytes.len() {
+        let b = bytes[i];
+        if b < b'0' || b > b'9' {
+            return Err(fault(i, "header"));
+        }
+        n = 10 * n + (b - b'0') as usize;
+        if n > MAX_WIDTH {
+            return Err(fault(i, "header"));
+        }
+    }
+    if n == 0 {
+        return Err(fault(0, "header"));
+    }
+    Ok(n)
+}

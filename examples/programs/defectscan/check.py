@@ -1,0 +1,90 @@
+"""Cumulative, byte-for-byte checks. Run from the repository root."""
+import argparse
+import itertools
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+V = Path(os.environ["VALVALIA_COMPILER"]).resolve()
+FLAGS = ["--no-store", "--library-dir", V.parent / "library"]
+GRANTS = ["--grant", "input", "--grant", "out"]
+
+
+def call(argv, data=b"", timeout=40):
+    return subprocess.run(argv, input=data, stdout=subprocess.PIPE,
+                          timeout=timeout, check=True).stdout
+
+
+def same(name, got, want):
+    if got != want:
+        for i, (a, b) in enumerate(itertools.zip_longest(got.splitlines(True),
+                                                        want.splitlines(True))):
+            if a != b:
+                raise AssertionError(f"{name} line {i + 1}: got {a!r}, expected {b!r}")
+        raise AssertionError(name)
+
+
+class Check:
+    def __init__(self, folder, engine):
+        self.root = Path(folder)
+        self.engine = engine
+        self.count = 0
+        self.rust = self.root / "reference"
+        call(["rustc", "--edition=2021", "-O", HERE / "reference.rs", "-o", self.rust])
+        self.command = self.compile(HERE / "main.vva", "main")
+
+    def compile(self, source, stem):
+        ir = self.root / (stem + ".vvair")
+        call([V, "ir", source, *FLAGS, "-o", ir])
+        if self.engine == "native":
+            binary = self.root / stem
+            call([V, "build", ir, *FLAGS, *GRANTS, "-o", binary])
+            return [binary]
+        return [V, "run", ir, *FLAGS, "--engine", self.engine, *GRANTS]
+
+    def expect(self, name, data, expected, rust=False, size=1):
+        if rust:
+            same(name + " Rust", call([self.rust], data), expected)
+        same(name, call(self.command, data), expected)
+        self.count += size
+
+
+def rows(check):
+    data = []
+    expected = []
+    for width in range(1, 9):
+        data.append(f"{width}\n")
+        for y, digits in enumerate(itertools.product(".#", repeat=width)):
+            line = "".join(digits)
+            data.append(line + "\n")
+            spans = "".join(f" {m.start()}-{m.end()}" for m in re.finditer("#+", line))
+            expected.append(f"runs {y}{spans}\n")
+        data.append("end\n")
+        expected.append("end\n")
+    check.expect("every row", "".join(data).encode(), "".join(expected).encode(),
+                 rust=True, size=510)
+    fixtures = HERE / "fixtures"
+    check.expect("bad", (fixtures / "bad.in").read_bytes(), (fixtures / "bad.out").read_bytes())
+    for data, why in [(b"0\n", "0 header"), (b"4097\n", "3 header"),
+                      (b"3\n##\n", "2 width"), (b"1\n..\n", "1 width"),
+                      (b"3\n.\xff#\n", "1 byte"), (b"2\n#", "1 eof")]:
+        check.expect("invalid", data, f"error 0 {why}\n".encode())
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("engine", choices=["interpreter", "native"])
+    parser.add_argument("--through", type=int, choices=range(1, 2), required=True)
+    args = parser.parse_args()
+    Path("target").mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir="target") as folder:
+        check = Check(folder, args.engine)
+        rows(check)
+        print(f"complete {args.engine} stages 1..{args.through} PASS {check.count} cases")
+
+
+if __name__ == "__main__":
+    main()

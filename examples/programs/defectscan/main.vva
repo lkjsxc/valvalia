@@ -1,0 +1,53 @@
+mod input;
+mod runs;
+
+use input::{Fault, Reader};
+
+fn report(out: &mut Stdout, row: usize, error: Fault) {
+    out.write(format!("error {} {} {}\n", row, error.column, error.reason).as_bytes());
+}
+
+fn roll(reader: &mut Reader, out: &mut Stdout, width: usize) -> bool {
+    let mut row = 0usize;
+    loop {
+        match reader.row(width, row) {
+            Ok(Some(marks)) => {
+                runs::describe(row, &marks, out);
+                row += 1;
+            }
+            Ok(None) => {
+                out.write(b"end\n");
+                return true;
+            }
+            Err(error) => {
+                report(out, row, error);
+                return false;
+            }
+        }
+    }
+}
+
+fn next(reader: &mut Reader) -> Result<Option<usize>, Fault> {
+    let Some(line) = reader.header()? else {
+        return Ok(None);
+    };
+    Ok(Some(input::width(&line)?))
+}
+
+pub fn main(input: Stdin, mut out: Stdout) {
+    let mut reader = Reader::new(input);
+    loop {
+        match next(&mut reader) {
+            Ok(Some(width)) => {
+                if !roll(&mut reader, &mut out, width) {
+                    return;
+                }
+            }
+            Ok(None) => return,
+            Err(error) => {
+                report(&mut out, 0, error);
+                return;
+            }
+        }
+    }
+}

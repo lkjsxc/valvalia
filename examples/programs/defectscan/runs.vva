@@ -1,0 +1,48 @@
+#[derive(Clone, Copy)]
+pub struct Run {
+    pub left: usize,
+    pub right: usize,
+}
+
+impl Run {
+    pub fn length(&self) -> usize {
+        self.right - self.left
+    }
+}
+
+pub struct Scanner<'a> {
+    marks: &'a [u8],
+    column: usize,
+    stop: usize,
+}
+
+pub fn scan<'a>(marks: &'a [u8], left: usize, right: usize) -> Scanner<'a> {
+    Scanner { marks, column: left, stop: right }
+}
+
+impl<'a> Iterator for Scanner<'a> {
+    type Item = Run;
+
+    fn next(&mut self) -> Option<Run> {
+        while self.column < self.stop && self.marks[self.column] == b'.' {
+            self.column += 1;
+        }
+        if self.column == self.stop {
+            return None;
+        }
+        let left = self.column;
+        while self.column < self.stop && self.marks[self.column] == b'#' {
+            self.column += 1;
+        }
+        Some(Run { left, right: self.column })
+    }
+}
+
+pub fn describe(row: usize, marks: &[u8], out: &mut Stdout) {
+    let mut message = format!("runs {}", row);
+    for span in scan(marks, 0, marks.len()) {
+        message.push_str(&format!(" {}-{}", span.left, span.right));
+    }
+    message.push('\n');
+    out.write(message.as_bytes());
+}
