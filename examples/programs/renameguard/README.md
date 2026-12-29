@@ -9,7 +9,7 @@ p=examples/programs/renameguard
 mkdir -p target
 rustc --edition 2021 -O "$p/reference.rs" -o target/rename-rust
 for engine in interpreter native rust; do
-    python3 -B "$p/check.py" "$engine" --through 3
+    python3 -B "$p/check.py" "$engine" --through 4
 done
 ```
 
@@ -41,3 +41,6 @@ its first assignment. Repeated sites share the first site's number. A miss
 is `?spelling`. Paths go from the innermost function's name token towards
 the module (0), stopping at the owner. A function binds in its parent.
 These are static results. A read can still fail at run time.
+
+`inspect OFFSET` selects any byte of a name and shows all of its binding
+sites and reads in order. External reads group by spelling.

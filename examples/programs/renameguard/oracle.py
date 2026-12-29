@@ -42,6 +42,15 @@ def session(text, script):
     answer = ""
     tokens = scan(text)
     for line in script.splitlines():
+        if line.startswith("inspect "):
+            names = resolve(text)
+            sel = select(names, line[8:])
+            if sel is None:
+                answer += "error selector\n"
+            else:
+                answer += f"selected {sel.token.number} {sel.token.word} {sel.identity}\n"
+                answer += "".join(a.row() for a in names.values() if a.identity == sel.identity)
+            continue
         if line == "names":
             answer += "".join(a.row() for a in resolve(text).values())
             continue
@@ -118,3 +127,8 @@ def resolve(text):
                                    first.get((scope, t.word), "?" + t.word),
                                    "/".join(map(str, path)))
     return result
+
+
+def select(names, offset):
+    if offset.isdecimal():
+        return next((a for a in names.values() if a.token.start <= int(offset) < a.token.end), None)

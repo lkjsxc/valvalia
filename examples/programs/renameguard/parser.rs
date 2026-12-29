@@ -139,3 +139,9 @@ impl Tree {
         format!("name {} {} {} {} {} {} {} {}\n",i+1,t.row,t.col,role,t.w,self.identity(i),self.address(i).1,t.start)
     }
 }
+impl Tree {
+    pub fn select(&self,s:&str)->Option<usize>{
+        let off=s.parse::<usize>().ok()?;
+        self.t.iter().position(|t|t.name() && t.start<=off && off<t.end)
+    }
+}

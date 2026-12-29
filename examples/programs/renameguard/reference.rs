@@ -59,6 +59,11 @@ fn session(text:String,script:&str)->Answer<String>{
     for (n,cmd) in script.lines().filter(|s|!s.is_empty()).enumerate(){
         if n==128 {return Err("error commands\n".into())}
         match cmd {
+            _ if cmd.starts_with("inspect ")=>match tree.select(&cmd[8..]){
+                Some(i)=>{let id=tree.identity(i);writeln!(out,"selected {} {} {}",i+1,tokens[i].w,id).unwrap();
+                    for (j,t) in tokens.iter().enumerate(){if t.name() && tree.identity(j)==id{out.push_str(&tree.row(j));}}},
+                None=>out.push_str("error selector\n"),
+            },
             "names"=>for (i,t) in tokens.iter().enumerate(){if t.name(){out.push_str(&tree.row(i));}},
             "tokens"=>for (i,t) in tokens.iter().enumerate(){
                 writeln!(out,"token {} {} {} {} {} {} {}",i+1,t.start,t.end,t.row,t.col,t.level,t.w).unwrap();

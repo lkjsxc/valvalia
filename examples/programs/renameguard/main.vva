@@ -1,4 +1,5 @@
 //! Each pair of read-only input files opens an independent document.
+mod inspect;
 mod names;
 mod limits;
 mod source;
@@ -32,6 +33,7 @@ fn session(text: String, script: &str) -> Result<String, String> {
             "names" => names::all(&tree, &text, &addresses),
             "tokens" => source::listing(&tree.tokens, &text),
             "export" => format!("bytes {}\n{}\n", text.len(), text),
+            _ if line.starts_with("inspect ") => inspect::show(&tree, &text, &addresses, &line[8..]),
             _ => "error command\n".to_string(),
         };
         if out.len() + answer.len() > limits::OUTPUT { return Err("error output\n".to_string()); }
