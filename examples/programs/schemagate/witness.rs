@@ -189,6 +189,7 @@ fn request(src: &[u8]) -> Result<String, &'static str> {
     Err("command")
 }
 fn main() {
+    if std::env::args().nth(1).as_deref()==Some("speed"){speed();return}
     let mut src = Vec::new();
     io::stdin().read_to_end(&mut src).unwrap();
     for (i, data) in src.split_inclusive(|b| *b == 30).enumerate() {
@@ -431,4 +432,74 @@ fn history(d:&Domain,text:&str,budget:usize)->Result<String,Fail>{
         }
     }
     Ok(result.join("#"))
+}
+
+// A separate timed implementation. The witness above always searches the
+// complete domain, including when checking the reduced product.
+fn sample(d:&Domain,all:&Release,reduce:bool)->String {
+    let start=std::time::Instant::now();
+    let mut sets=0;
+    let mut tests=0;
+    let mut lines=vec![];
+    let mut breaks=0;
+    for (name,s) in all {
+        for (a,b,label) in DIRECTIONS {
+            let (from,to)=(&s[a],&s[b]);
+            let mut sent=false;
+            let mut best:Option<Map>=None;
+            let mut choices=BTreeMap::new();
+            for k in &d.keys {
+                let mut seen=std::collections::BTreeSet::new();
+                let mut options=vec![];
+                for rank in 1..=4+d.max {
+                    let passed=|schema:&Schema|schema.fields.get(k).map_or(schema.open,|(_,vs)|vs.contains(&rank));
+                    if !reduce||seen.insert((passed(from),passed(to))){options.push(rank)}
+                }
+                choices.insert(k.as_str(),options);
+            }
+            for size in 0..=d.keys.len(){
+                let mut masks=vec![];
+                keysets(&d.keys,size,&mut vec![],&mut masks);
+                for keys in masks {
+                    sets+=1;
+                    let has=|k:&String|keys.contains(&k.as_str());
+                    if reduce && (from.fields.iter().any(|(k,(required,_))|*required&&!has(k))
+                        || (!from.open&&keys.iter().any(|k|!from.fields.contains_key(*k)))
+                        || from.rules.iter().any(|(x,i,j)|has(i)&&*x==has(j))){continue}
+                    let count:usize=keys.iter().map(|k|choices[k].len()).product();
+                    for mut serial in 0..count{
+                        let mut m=Map::new();
+                        for k in keys.iter().rev(){
+                            let vs=&choices[k];
+                            m.insert(k.to_string(),vs[serial%vs.len()]);
+                            serial/=vs.len();
+                        }
+                        tests+=1;
+                        if !reasons(from,&m).is_empty(){continue}
+                        sent=true;
+                        if !reasons(to,&m).is_empty(){
+                            if best.as_ref().is_none_or(|old| &m<old){best=Some(m)}
+                            break
+                        }
+                    }
+                }
+                if best.is_some(){break}
+            }
+            let value=if let Some(m)=best{
+                breaks+=1;
+                format!("break {} {}",dump(&m),reasons(to,&m).join(","))
+            }else if sent{"included".into()}else{"included empty".into()};
+            lines.push(format!("{name}.{label} {value}"));
+        }
+    }
+    let text=lines.join("|");
+    let elapsed=start.elapsed().as_nanos();
+    format!("{elapsed} {sets} {tests} {} {breaks} {} {text}",lines.len(),text.len())
+}
+fn speed(){
+    let d=Domain{keys:vec!["a".to_owned(),"b".to_owned()],max:2};
+    for line in include_str!("fixtures/speed.txt").lines(){
+        let ops=release(&d,line).unwrap();
+        for reduced in [false,true]{println!("{}",sample(&d,&ops,reduced))}
+    }
 }

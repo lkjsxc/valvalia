@@ -167,9 +167,44 @@ def cases(n):
             yield (f"batch 0 a 100 {fault}|{base}",
                    "error " + why if why else oracle.history(("a", 0), base, []))
         yield "batch 0 a 1 ok|" + base, "error budget"
+    if n >= 11:
+        for spec in speed_cases():
+            yield "roll 2 a,b 100000|" + spec, oracle.report(("ab", 2), oracle.operations(spec))
     yield "wire 0 a|{}" + " "*(8192-11), "{}"
     yield 'wire 2 _Z,q_1|{"q_1":2,"_Z":null}', '{"_Z":null,"q_1":2}'
     yield "wire 0 a|{}" + " "*8192, "error size"
+
+
+def speed_cases():
+    return (HERE/"fixtures/speed.txt").read_text().splitlines()
+
+
+def speed(engine, rust):
+    import platform
+    specs = speed_cases()
+    reference = [oracle.report(("ab", 2), oracle.operations(x)) for x in specs]
+    timings = {}
+    counts = {}
+    for label, cmd in [("rust", [rust, "speed"]),
+                       (engine, [V, "run", HERE/"speed.vva", *FLAGS, "--engine", engine,
+                                 "--grant", "out", "--grant", "clock"])]:
+        rows = run(cmd).decode().splitlines()
+        assert len(rows) == 2 * len(reference) > 0
+        for i, row in enumerate(rows):
+            elapsed, sets, tests, answers, witnesses, size, text = row.split(" ", 6)
+            assert text == reference[i//2], row
+            assert int(size) == len(text) and int(answers) == 4
+            assert int(witnesses) == text.count(" break ")
+            assert int(sets) > 0 and int(tests) > 0
+            counters = (sets, tests, answers, witnesses, size)
+            assert counts.setdefault(i, counters) == counters
+            timings[label, i] = int(elapsed)
+    print("host", platform.node(), platform.machine())
+    for i, fields in counts.items():
+        name = specs[i//2].split(";")[0]
+        print(name, ("full", "reduced")[i%2], "sets combinations answers witnesses bytes",
+              *fields, engine, timings[engine, i], "rust", timings["rust", i], "ns")
+    print("timings expected=6 completed=6 verified=6 missing=0 complete")
 
 
 def run(cmd, data=b"", timeout=45):
@@ -192,17 +227,19 @@ def check(engine, n, tmp, items):
     data = b"\x1e".join(x.encode() for x, _ in items)
     expected = "".join(y+"\n" for _, y in items).encode()
     (tmp/"expected").write_bytes(expected)
-    run(["rustc", "--edition=2021", HERE/"witness.rs", "-o", tmp/"rust"])
+    run(["rustc", "-O", "--edition=2021", HERE/"witness.rs", "-o", tmp/"rust"])
     compare("rust", run([tmp/"rust"], data), expected, items)
     cmd = [V, "run", HERE/"main.vva", *FLAGS, "--engine", engine, *GRANTS]
     compare(engine, run(cmd, data), expected, items)
+    if n >= 11:
+        speed(engine, tmp/"rust")
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--mutation", action="store_true")
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 11), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 12), required=True)
     a = parser.parse_args()
     items = list(cases(a.through))
     count = len(items)

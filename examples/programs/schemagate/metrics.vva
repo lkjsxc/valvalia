@@ -1,0 +1,46 @@
+use crate::domain::Domain;
+use crate::versions::Release;
+use crate::rolling::{route, append};
+use crate::compare::{Answer, direction};
+
+pub struct Measurement {
+    pub sets: usize,
+    pub combinations: usize,
+    pub answers: usize,
+    pub witnesses: usize,
+    pub report: String,
+}
+
+impl Measurement {
+    pub fn line(&self) -> String {
+        format!("{} {} {} {} {} {}", self.sets, self.combinations, self.answers,
+                self.witnesses, self.report.len(), self.report)
+    }
+}
+
+pub fn measure(d: &Domain, release: &Release, reduced: bool, limit: usize)
+    -> Result<Measurement, String> {
+    let mut result = Measurement {
+        sets: 0,
+        combinations: 0,
+        answers: 0,
+        witnesses: 0,
+        report: String::new(),
+    };
+    for op in &release.ops {
+        for i in 0..4 {
+            let r = route(i);
+            let from = &op.sides[r.sender];
+            let to = &op.sides[r.receiver];
+            let row = direction(d, from, to, limit, reduced)?;
+            result.sets += row.work.sets;
+            result.combinations += row.work.combinations;
+            result.answers += 1;
+            if matches!(&row.answer, Answer::Break(_)) {
+                result.witnesses += 1;
+            }
+            append(&mut result.report, d, op, r, &row.answer)?;
+        }
+    }
+    Ok(result)
+}
