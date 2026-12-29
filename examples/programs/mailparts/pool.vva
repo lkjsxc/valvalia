@@ -4,20 +4,7 @@ use crate::mailbox::{self, Receipt};
 use crate::output::Checked;
 use crate::problem::{at, Fault};
 
-pub struct Plan {
-    pub width: usize,
-    pub budget: usize,
-}
-
-pub fn configure(spec: &str) -> Option<Plan> {
-    let (slots, chunk) = spec.split_once('|')?;
-    let width = slots.parse::<usize>().ok()?;
-    let budget = chunk.parse::<usize>().ok()?;
-    if width == 0 || width > 4 || budget == 0 {
-        return None;
-    }
-    Some(Plan { width, budget })
-}
+use crate::schedule::Plan;
 
 pub struct Session {
     sequence: usize,
@@ -74,12 +61,22 @@ impl Session {
         -> Result<Checked, Fault> {
         self.sequence += 1;
         self.resize(plan.width);
+        let result = self.execute(mail, nodes, ids, &plan);
+        for slot in &mut self.slots {
+            *slot = worker::idle();
+        }
+        result
+    }
+
+    fn execute(&mut self, mail: &[u8], nodes: &[Node], ids: &[usize], plan: &Plan)
+        -> Result<Checked, Fault> {
         let mut records = Vec::new();
         for &id in ids {
             records.push(mailbox::begin(self.sequence, &nodes[id].path));
         }
         let mut next = 0;
         let mut done = 0;
+        let mut pass = 0;
         while done < ids.len() {
             for slot in &mut self.slots {
                 if slot.task.is_none() && next < ids.len() {
@@ -88,8 +85,9 @@ impl Session {
                     slot.assign(next, ticket, node.head.body, node.end, &node.head.transfer);
                     next += 1;
                 }
-                slot.prepare(plan.budget);
             }
+            plan.prepare(&mut self.slots, pass)?;
+            pass += 1;
             for slot in &mut self.slots {
                 slot.run(mail);
             }

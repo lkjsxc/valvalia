@@ -7,7 +7,7 @@ Run from the repository root with the prebuilt compiler and its adjacent library
 V=$VALVALIA_COMPILER
 printf 'Subject: Example\r\n\r\nOne' | "$V" run examples/programs/mailparts/main.vva --no-store --library-dir "${V%/*}/library" --engine native --grant args --grant input --grant out -- headers
 for e in interpreter native; do
-    python3 -B examples/programs/mailparts/check.py "$e" --through 8
+    python3 -B examples/programs/mailparts/check.py "$e" --through 9
 done
 ```
 
@@ -89,3 +89,10 @@ for cmd in list 1.1.1 1.2 '1.1.1|2|1'; do
       "$V" run examples/programs/mailparts/main.vva --no-store --library-dir "${V%/*}/library" --engine interpreter --grant args --grant input --grant out -- "$cmd"
 done
 ```
+
+Append a third field for up to 4,096 manual passes. For example
+1|1|64|2/0/2/F reads two bytes, pauses, reads two more and finishes.
+Use commas between slot actions and / between passes. Zero waits, numbers
+are maximum byte counts, F finishes a fully read leaf. Even empty leaves
+need F. Passing the end without F leaves the schedule incomplete. Early
+finish and incomplete errors give the zero-based pass in place of an offset.

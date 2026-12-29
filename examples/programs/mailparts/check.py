@@ -63,6 +63,8 @@ def cases(stage):
         yield from stage7()
     if stage >= 8:
         yield from stage8()
+    if stage >= 9:
+        yield from stage9()
 
 
 def cases_end():
@@ -260,6 +262,27 @@ def stage8():
     for data, error, pos in [(b"=F","escape",0), (b"XX=G","hex",3)]:
         yield "1.1|2|1", first+tail+data+close, f"error {error} {len(first+tail)+pos}\n"
     yield "1|5|1", NL, "error plan 0\n"
+
+
+def stage9():
+    for transfer, body in [(b"base64", b"QUIA"), (b"quoted-printable", b"A=\r\nB=00")]:
+        mail = encoded(transfer)+body
+        for p in range(1, len(body)):
+            yield f"1|1|1|{p}/0/{len(body)-p}/F", mail, "414200\n"
+        yield "1|1|1|999/0", mail, "error incomplete 2\n"
+        yield "1|1|1|1/F", mail, "error early-finish 1\n"
+    raw, listing, _ = build([("x",b"AB\0",b"base64"),("x",b"\0",b"quoted-printable"),
+                             ("last",b"ok",b"7bit")])
+    # Hold two slots inside a token while the third completes.
+    script = "3|1|2,2,2/0,0,F/2,1,0/F,F,0"
+    yield "list|"+script, raw, listing
+    yield "1.2|"+script, raw, "00\n"
+    empty, rows, _ = build([("empty", b"", b"base64"), ("x", b"\0", b"quoted-printable")])
+    yield "list|1|1|F/1/0/2/F", empty, rows
+    yield "list|1|1|0", empty, "error incomplete 1\n"
+    fixture = (HERE/"fixtures/two-reports.txt").read_bytes().replace(b"\n",NL)
+    yield "1.1.1|2|1", fixture, "414200\n"
+    yield "1.2|2|1", fixture, "4200\n"
 
 
 def frame(cmd, mail):

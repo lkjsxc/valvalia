@@ -4,6 +4,7 @@ mod tree;
 mod mailbox;
 mod worker;
 mod pool;
+mod schedule;
 mod visit;
 mod wire;
 mod render;
@@ -32,7 +33,7 @@ fn process(session: &mut pool::Session, mail: &[u8], command: &str) -> Result<St
     let all = if spec.is_empty() {
         decode::validate(mail, &nodes, &listing.leaves, cuts)?
     } else {
-        let Some(plan) = pool::configure(spec) else {
+        let Some(plan) = schedule::configure(spec) else {
             return Err(problem::at("plan", 0));
         };
         session.decode(mail, &nodes, &listing.leaves, plan)?
