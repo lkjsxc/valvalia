@@ -74,7 +74,7 @@ impl Slot {
         let total = self.catalog.rows.len();
         let end = (start + input.budget).min(total);
         let q = input.pattern.query();
-        let ids = self.index.rows(&self.catalog, q.left, start, end);
+        let ids = self.index.rows(q.left, start, end);
         let hits = search::collect(&self.catalog, &ids, &q);
         self.pass += 1;
         self.next = end;

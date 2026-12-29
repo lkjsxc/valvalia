@@ -1,0 +1,177 @@
+// A pass covers one entire provider. Hold the first reply batch until
+// the second query. Compare identical edits, including their ordering,
+// with each of the three ways of selecting rows.
+use crate::catalog::{Catalog, Input};
+use crate::cursor::{self, Query};
+use crate::edit;
+use crate::index::{self, Index};
+use crate::request::{self, Request};
+use crate::search::{self, Hit};
+use crate::wire::{Error, OUTPUT, fail};
+use crate::words;
+
+pub enum Plan {
+    Scan,
+    Rebuild,
+    Keep,
+}
+
+pub struct Work {
+    pub sources: Vec<Catalog>,
+    pub sequence: Vec<Input>,
+}
+
+pub struct Counts {
+    pub examined: usize,
+    pub copied: usize,
+    pub pages: usize,
+    pub stale: usize,
+    pub builds: usize,
+}
+
+pub struct Event {
+    pub number: usize,
+    pub hits: Vec<Hit>,
+    pub edits: Vec<Input>,
+}
+
+pub struct Sample {
+    pub counts: Counts,
+    pub events: Vec<Event>,
+}
+
+struct Reply {
+    number: usize,
+    hits: Vec<Hit>,
+}
+
+fn counters() -> Counts {
+    Counts {
+        examined: 0,
+        copied: 0,
+        pages: 0,
+        stale: 0,
+        builds: 0,
+    }
+}
+
+fn prepare(sources: &[Catalog], counts: &mut Counts) -> Vec<Index> {
+    let mut indexes = Vec::new();
+    for source in sources {
+        indexes.push(index::build(source));
+        counts.builds += 1;
+    }
+    indexes
+}
+
+fn candidates(sources: &[Catalog], indexes: &[Index], i: usize,
+              q: &Query<'_>) -> Vec<usize> {
+    let cat = &sources[i];
+    let end = cat.rows.len();
+    if indexes.is_empty() {
+        return (0..end).collect::<Vec<usize>>();
+    }
+    indexes[i].rows(q.left, 0, end)
+}
+
+fn dispatch(sources: &[Catalog], indexes: &[Index],
+            req: &Request, counts: &mut Counts) -> Vec<Reply> {
+    let mut replies = Vec::new();
+    let q = req.pattern.query();
+    for i in 0..sources.len() {
+        let rows = candidates(sources, indexes, i, &q);
+        counts.examined += rows.len();
+        let hits = search::collect(&sources[i], &rows, &q);
+        counts.pages += 1;
+        for hit in &hits {
+            counts.copied += hit.name.len();
+        }
+        replies.push(Reply { number: req.number, hits });
+    }
+    replies
+}
+
+fn receive(replies: Vec<Reply>, number: usize, counts: &mut Counts,
+           winners: &mut Vec<Hit>) {
+    for reply in replies {
+        if reply.number != number {
+            counts.stale += reply.hits.len();
+        } else {
+            search::merge(winners, reply.hits);
+        }
+    }
+}
+
+fn change(req: &Request, hits: Vec<Hit>, remaining: &mut usize) -> Result<Event, Error> {
+    let mut edits = Vec::new();
+    for hit in &hits {
+        let next = edit::replace(&req.original.line, &req.words, &req.focus, &hit.name)?;
+        let charge = next.line.len() + hit.name.len() + 64;
+        if charge > *remaining {
+            return Err(fail("output", OUTPUT));
+        }
+        *remaining -= charge;
+        edits.push(next);
+    }
+    Ok(Event {
+        number: req.number,
+        hits,
+        edits,
+    })
+}
+
+pub fn run(work: &Work, plan: Plan) -> Result<Sample, Error> {
+    let mut counts = counters();
+    let mut indexes = Vec::new();
+    let mut events = Vec::new();
+    let mut deferred = Vec::new();
+    let mut remaining = OUTPUT;
+    if let Plan::Keep = plan {
+        indexes = prepare(&work.sources, &mut counts);
+    }
+    for i in 0..work.sequence.len() {
+        if let Plan::Rebuild = plan {
+            indexes = prepare(&work.sources, &mut counts);
+        }
+        let input = &work.sequence[i];
+        let req = request::start(i + 1, Input {
+            line: input.line.clone(),
+            cursor: input.cursor,
+        })?;
+        counts.copied += req.pattern.size();
+        let replies = dispatch(&work.sources, &indexes, &req, &mut counts);
+        if i == 0 {
+            deferred = replies;
+        } else {
+            let mut hits = Vec::new();
+            receive(replies, req.number, &mut counts, &mut hits);
+            if i == 1 {
+                receive(deferred, req.number, &mut counts, &mut hits);
+                deferred = Vec::new();
+            }
+            events.push(change(&req, hits, &mut remaining)?);
+        }
+    }
+    Ok(Sample { counts, events })
+}
+
+pub fn report(work: &Work, result: &Sample) -> Result<String, Error> {
+    let c = &result.counts;
+    let mut out = format!("counts {} {} {} {} {}\n",
+        c.examined, c.copied, c.pages, c.stale, c.builds);
+    for event in &result.events {
+        let input = &work.sequence[event.number - 1];
+        let tokens = words::parse(&input.line)?;
+        let focus = cursor::locate(&tokens, input.cursor)?;
+        let mut cmd = String::new();
+        let mut scratch = String::new();
+        let q = focus.query(&tokens, &input.line, &mut cmd, &mut scratch);
+        out.push_str(&format!("matches {}\n", event.hits.len()));
+        for j in 0..event.hits.len() {
+            out.push_str(&search::describe(&event.hits[j], &focus, &q));
+            out.push_str(&edit::describe(&event.edits[j]));
+        }
+    }
+    if out.len() > OUTPUT { return Err(fail("output", OUTPUT)); }
+    Ok(out)
+}

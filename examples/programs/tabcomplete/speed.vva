@@ -1,0 +1,68 @@
+// A separate entry keeps timing authority outside the completion engine.
+mod catalog;
+mod cursor;
+mod edit;
+mod index;
+mod request;
+mod route;
+mod search;
+mod trial;
+mod wire;
+mod words;
+
+use trial::{Plan, Work};
+use wire::{Error, Reader, fail};
+
+fn workload(reader: &mut Reader<'_>) -> Result<Work, Error> {
+    let sources = catalog::read(reader)?;
+    let edits = reader.number(128)?;
+    if edits < 2 { return Err(fail("sequence", reader.at)); }
+    let mut sequence = Vec::new();
+    for _ in 0..edits {
+        sequence.push(catalog::input(reader)?);
+    }
+    Ok(Work { sources, sequence })
+}
+
+fn timed(work: &Work, plan: Plan, clock: &mut Clock, out: &mut Stdout) -> Result<(), Error> {
+    let start = clock.nanoseconds().unwrap();
+    let sample = trial::run(work, plan)?;
+    let elapsed = clock.nanoseconds().unwrap() - start;
+    let text = trial::report(work, &sample)?;
+    out.write(text.as_bytes());
+    out.write(format!("ns {}\n", elapsed).as_bytes());
+    Ok(())
+}
+
+fn measure(data: &[u8], clock: &mut Clock, out: &mut Stdout) -> Result<(), Error> {
+    for i in 0..data.len() {
+        if data[i] < 32 || data[i] > 126 { return Err(fail("byte", i)); }
+    }
+    let raw = std::str::from_utf8(data).unwrap();
+    let mut r = wire::open(raw);
+    let count = r.number(8)?;
+    for _ in 0..count {
+        let work = workload(&mut r)?;
+        timed(&work, Plan::Scan, clock, out)?;
+        timed(&work, Plan::Rebuild, clock, out)?;
+        timed(&work, Plan::Keep, clock, out)?;
+    }
+    r.end()
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, mut clock: Clock) {
+    let mut bytes = Vec::new();
+    let mut block = [0u8; 4096];
+    loop {
+        let n = input.read(&mut block).unwrap();
+        if n == 0 { break; }
+        if bytes.len() + n > wire::FRAME {
+            out.write(b"error frame 65536\n");
+            return;
+        }
+        bytes.extend_from_slice(&block[..n]);
+    }
+    if let Err(e) = measure(&bytes, &mut clock, &mut out) {
+        out.write(format!("error {} {}\n", e.kind, e.at).as_bytes());
+    }
+}

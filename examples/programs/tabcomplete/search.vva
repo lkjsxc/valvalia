@@ -54,7 +54,7 @@ pub fn find(sources: &[Catalog], indexes: &[Index], q: &Query<'_>) -> Vec<Hit> {
         let rows = if indexes.is_empty() {
             (0..cat.rows.len()).collect::<Vec<usize>>()
         } else {
-            indexes[i].rows(cat, q.left, 0, cat.rows.len())
+            indexes[i].rows(q.left, 0, cat.rows.len())
         };
         merge(&mut result, collect(cat, &rows, q));
     }

@@ -232,7 +232,12 @@ fn run(line: &[u8]) -> Answer<String> {
     Err(("mode", 0))
 }
 
+mod speed;
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--speed") {
+        return speed::benchmark().unwrap();
+    }
     for frame in io::stdin().lock().split(b'\n') {
         match run(&frame.unwrap()) {
             Ok(s) if s.len() <= 262144 => print!("{s}"),

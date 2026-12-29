@@ -1,43 +1,71 @@
 use crate::catalog::Catalog;
 
+// Keys are independent of the row storage. Bounds probes read only the
+// index. The worker never consults a catalog row outside its assigned page.
+pub struct Entry {
+    key: String,
+    row: usize,
+}
+
 pub struct Index {
-    order: Vec<usize>,
+    entries: Vec<Entry>,
 }
 
 pub fn build(source: &Catalog) -> Index {
-    let mut order = Vec::new();
+    let mut entries = Vec::with_capacity(source.rows.len());
+    let mut ordered = true;
     for i in 0..source.rows.len() {
-        order.push(i);
+        if i > 0 && source.rows[i].name.as_str() < source.rows[i - 1].name.as_str() {
+            ordered = false;
+        }
+        entries.push(Entry {
+            key: source.rows[i].name.clone(),
+            row: i,
+        });
     }
-    order.sort_by(|a, b| source.rows[*a].name.cmp(&source.rows[*b].name));
-    Index { order }
+    if !ordered {
+        entries.sort_by(|a, b| a.key.cmp(&b.key));
+    }
+    Index { entries }
 }
 
 impl Index {
-    // Lexical order makes a prefix a contiguous run. Return original row
-    // numbers so that source order, page membership and ties survive sorting.
-    pub fn rows(&self, source: &Catalog, prefix: &str, start: usize, end: usize) -> Vec<usize> {
+    fn first(&self, prefix: &str) -> usize {
         let mut lo = 0usize;
-        let mut hi = self.order.len();
+        let mut hi = self.entries.len();
         while lo < hi {
             let mid = (lo + hi) / 2;
-            let name = &source.rows[self.order[mid]].name;
-            if name.as_str() < prefix {
+            if self.entries[mid].key.as_str() < prefix {
                 lo = mid + 1;
             } else {
                 hi = mid;
             }
         }
+        lo
+    }
+
+    pub fn rows(&self, prefix: &str, start: usize, end: usize) -> Vec<usize> {
+        if start == end { return Vec::new(); }
+        let n = self.entries.len();
+        // A prefix is one interval. If both extremes match, the entire
+        // page already qualifies and is in the desired delivery order.
+        if prefix.is_empty() || (self.entries[0].key.starts_with(prefix)
+                && self.entries[n - 1].key.starts_with(prefix)) {
+            return (start..end).collect::<Vec<usize>>();
+        }
+        let mut lo = self.first(prefix);
         let mut found = Vec::new();
-        while lo < self.order.len() {
-            let row = self.order[lo];
-            if !source.rows[row].name.starts_with(prefix) { break; }
-            if start <= row && row < end {
-                found.push(row);
+        while lo < n {
+            let entry = &self.entries[lo];
+            if !entry.key.starts_with(prefix) { break; }
+            if start <= entry.row && entry.row < end {
+                found.push(entry.row);
             }
             lo += 1;
         }
-        found.sort();
+        if found.len() > 1 {
+            found.sort();
+        }
         found
     }
 }
