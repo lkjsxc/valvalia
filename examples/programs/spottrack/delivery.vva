@@ -1,0 +1,156 @@
+use crate::audit::{equal, Action, Batch, Change};
+use crate::input::Frame;
+use crate::partition::{Routing, Slot};
+use crate::tracks::{absent, live, observe, start};
+
+pub struct Packet {
+    pub to: usize,
+    pub frame: usize,
+    pub edits: Vec<Action>,
+}
+
+pub enum Fault {
+    Stale,
+    Destination,
+    Track,
+    Duplicate,
+    Tag,
+    Cost,
+    Missing,
+    Decision,
+}
+
+pub fn reason(fault: Fault) -> String {
+    match fault {
+        Fault::Stale => "stale".to_string(),
+        Fault::Destination => "destination".to_string(),
+        Fault::Track => "track".to_string(),
+        Fault::Duplicate => "duplicate".to_string(),
+        Fault::Tag => "tag".to_string(),
+        Fault::Cost => "cost".to_string(),
+        Fault::Missing => "missing".to_string(),
+        Fault::Decision => "decision".to_string(),
+    }
+}
+
+// Birth IDs have already been chosen in sorted tag order at the owner.
+// Empty packets advance the same frame as all other packets.
+pub fn send(batch: &Batch, route: Routing) -> Vec<Packet> {
+    let mut packets = Vec::new();
+    for to in 0..route.count {
+        packets.push(Packet { to, frame: batch.frame, edits: Vec::new() });
+    }
+    for action in &batch.actions {
+        let destination = route.owner(action.id);
+        packets[destination].edits.push(*action);
+    }
+    packets
+}
+
+fn identity(slot: &Slot, packet: &Packet, frame: &Frame) -> Result<(), Fault> {
+    if packet.to != slot.number {
+        return Err(Fault::Destination);
+    }
+    if packet.frame != slot.next || packet.frame != frame.number {
+        return Err(Fault::Stale);
+    }
+    Ok(())
+}
+
+// Validate the whole delivery before permitting even the first edit.
+// Check cross-slot claims together, including the zero-coordinate case.
+fn validate(slots: &[Slot], packets: &[Packet], batch: &Batch, route: Routing,
+            frame: &Frame, next: usize) -> Result<usize, Fault> {
+    if slots.len() != packets.len() || route.count != slots.len() {
+        return Err(Fault::Destination);
+    }
+    if batch.frame != frame.number {
+        return Err(Fault::Stale);
+    }
+    let mut used = 0usize;
+    let mut count = 0usize;
+    for i in 0..slots.len() {
+        let packet = &packets[i];
+        identity(&slots[i], packet, frame)?;
+        let mut pos = 0usize;
+        for track in &slots[i].tracks {
+            if !live(track) { continue; }
+            if pos >= packet.edits.len() || packet.edits[pos].id != track.id {
+                return Err(Fault::Track);
+            }
+            pos += 1;
+        }
+        for j in 0..packet.edits.len() {
+            let a = packet.edits[j];
+            if a.frame != frame.number { return Err(Fault::Stale); }
+            if a.id == 0 || route.owner(a.id) != i ||
+               (j >= pos) != matches!(a.change, Change::Birth) {
+                return Err(Fault::Track);
+            }
+            if matches!(a.change, Change::Match | Change::Birth) {
+                if a.index >= frame.spots.len() || frame.spots[a.index].tag != a.tag {
+                    return Err(Fault::Tag);
+                }
+                let bit = 1usize << a.index;
+                if bit & used != 0 { return Err(Fault::Duplicate); }
+                used |= bit;
+            } else if a.index != 6 {
+                return Err(Fault::Decision);
+            }
+            count += 1;
+        }
+    }
+    if used != (1usize << frame.spots.len()) - 1 || count != batch.actions.len() {
+        return Err(Fault::Missing);
+    }
+    // Compare packet contents to the owner's immutable decision, with
+    // separate cursors because the decomposition can interleave IDs.
+    let mut offsets = vec![0usize; route.count];
+    let mut after = next;
+    for expected in &batch.actions {
+        let i = route.owner(expected.id);
+        let j = offsets[i];
+        if j >= packets[i].edits.len() { return Err(Fault::Missing); }
+        let got = packets[i].edits[j];
+        if got.id != expected.id { return Err(Fault::Track); }
+        if got.cost != expected.cost { return Err(Fault::Cost); }
+        if !equal(got, *expected) { return Err(Fault::Decision); }
+        if matches!(got.change, Change::Birth) {
+            if got.id != after { return Err(Fault::Track); }
+            after += 1;
+        }
+        offsets[i] += 1;
+    }
+    Ok(after)
+}
+
+pub fn install(slot: &mut Slot, packet: &Packet, frame: &Frame) {
+    let mut pos = 0usize;
+    for track in slot.tracks.iter_mut() {
+        if live(track) {
+            let action = packet.edits[pos];
+            if action.index == 6 {
+                absent(track, frame.number);
+            } else {
+                observe(track, frame.number, frame.spots[action.index], action.cost);
+            }
+            pos += 1;
+        }
+    }
+    while pos < packet.edits.len() {
+        let a = packet.edits[pos];
+        slot.tracks.push(start(a.id, frame.number, frame.spots[a.index]));
+        pos += 1;
+    }
+    slot.next += 1;
+}
+
+pub fn commit(slots: &mut [Slot], packets: &[Packet], batch: &Batch, route: Routing,
+              frame: &Frame, next: &mut usize) -> Result<(), Fault> {
+    let after = validate(slots, packets, batch, route, frame, *next)?;
+    for i in 0..slots.len() {
+        install(&mut slots[i], &packets[i], frame);
+    }
+    *next = after;
+    Ok(())
+}

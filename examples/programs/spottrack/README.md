@@ -83,3 +83,8 @@ again with reversed spot order. Each row is a subset of x = 0, 1, 2 at
 y = 0 with x as tag. Radii are 0, 1 and 2. The Python oracle enumerates
 partial injections with Fraction coordinates. The Rust solver memoizes
 suffixes, visiting tags in ascending order before skipping a match.
+
+`commit` exercises the same slot protocol. Delivery checks every packet
+against the current slots and owner plan before writing. A separate
+ordered map solves the movie again one frame at a time and checks all
+paths, gaps, costs, slot ownership and ID allocation after each commit.

@@ -202,3 +202,12 @@ def routed(mode):
     rows = [[(i, 0, 0) for i in range(4)], [(10, 0, 0), (-1, 0, 0)]]
     for order in ["reverse", "forward"]:
         yield encode(f"{mode} 0 2 alternate {order}", rows), follow(rows, 0, "audit")
+
+
+def contention(mode):
+    for r, rows in [
+        (0, [[(j, 0, 0) for j in range(4)], [(8, 0, 0)], []]),
+        (1, [[(4, 50, 0), (5, 1, 0)], [(2, 1, 1)], [(7, 52, 1), (3, 2, 2)]]),
+        (0, [[], [(8, -1, 0)], [], [], [(9, -1, 0)]]),
+    ]:
+        yield encode(f"{mode} {r} 4 alternate reverse", rows), follow(rows, r, "audit")

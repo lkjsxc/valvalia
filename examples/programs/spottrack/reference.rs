@@ -42,7 +42,7 @@ fn request(line: &str) -> Report {
     let mut rows = line.split('|');
     let header: Vec<_> = rows.next().unwrap().split_whitespace().collect();
     let mut radius = 0i64;
-    let grouped = header.len() == 5 && matches!(header[0], "slots");
+    let grouped = header.len() == 5 && matches!(header[0], "slots" | "commit");
     if grouped {
         let count = header[2].parse::<i64>().map_err(|_| (0, 3, "integer"))?;
         if !(1..=4).contains(&count) { return Err((0, 3, "slots")); }

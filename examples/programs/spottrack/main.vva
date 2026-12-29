@@ -1,3 +1,5 @@
+mod delivery;
+mod shadow;
 mod partition;
 mod proposal;
 mod merge;
@@ -14,7 +16,7 @@ mod input;
 use crate::input::{Movie, Problem};
 
 fn dispatch(movie: &Movie) -> Result<String, Problem> {
-    if movie.mode == "slots" { return rounds::run(movie); }
+    if matches!(movie.mode.as_str(), "slots" | "commit") { return rounds::run(movie); }
     if movie.mode == "paths" || matches!(movie.mode.as_str(), "walk" | "audit" | "compact") { return tracks::follow(movie); }
     if movie.mode == "assign" { return table::two_frames(movie); }
     if movie.mode == "edges" { return candidates::inspect(movie); }
