@@ -35,10 +35,20 @@ impl Worker {
         }
     }
 
-    pub fn query(&mut self, window: Window, series: &[Series], zones: &[Zone], out: &mut Vec<Duty>) {
+    pub fn query(
+        &mut self,
+        window: Window,
+        series: &[Series],
+        zones: &[Zone],
+        out: &mut Vec<Duty>,
+    ) {
         if self.counts.fresh {
             let mut all = vec![];
-            for (i, s) in series.iter().enumerate().filter(|(_, s)| s.team == self.team) {
+            for (i, s) in series
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| s.team == self.team)
+            {
                 self.counts.expanded += s.count;
                 self.live.fresh(i, s, zones, &mut all);
             }
@@ -69,7 +79,10 @@ impl Worker {
                 copy.update(key, change);
                 reply.added.extend(copy.rows[&key].current());
             } else {
-                reply.errors.push(Problem { line: task.line, reason: Reason::Missing });
+                reply.errors.push(Problem {
+                    line: task.line,
+                    reason: Reason::Missing,
+                });
             }
         }
         self.query(request.window, series, zones, &mut reply.unchanged);
@@ -80,7 +93,10 @@ impl Worker {
     }
 
     pub fn decide(&mut self, decision: Decision) {
-        let applied = self.trial.as_ref().is_some_and(|(id, _)| *id == decision.id);
+        let applied = self
+            .trial
+            .as_ref()
+            .is_some_and(|(id, _)| *id == decision.id);
         if applied {
             let (id, next) = self.trial.take().unwrap();
             if decision.commit {
@@ -104,7 +120,19 @@ impl Worker {
     }
 
     pub fn idle(&self) -> bool {
-        self.trial.is_none() && self.proposal.is_none() && self.acknowledgement.is_none()
+        self.trial.is_none()
+            && self.proposal.is_none()
+            && self.acknowledgement.is_none()
             && self.report.is_none()
+    }
+}
+
+impl Worker {
+    pub fn waiting(&self, id: usize) -> bool {
+        self.trial
+            .as_ref()
+            .is_some_and(|(pending, _)| *pending == id)
+            && self.proposal.is_none()
+            && self.acknowledgement.is_none()
     }
 }

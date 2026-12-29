@@ -1,0 +1,32 @@
+zone Zero 0
+series 1 First Ada Zero 0 00:00 60 earlier daily 1
+series 2 Second Ben Zero 0 01:00 60 earlier daily 1
+verify
+order reverse
+batch 0 é
+cancel 1 0
+end
+batch 120 0
+cancel 2 0
+end
+read 0 120
+batch 0 120
+move 1 0 0 01:00 earlier
+move 2 0 0 00:00 earlier
+hold
+replay 1
+order forward
+preview
+decide
+order forward
+inventory
+read 0 120
+batch 0 120
+cancel 2 0
+hold
+preview
+replay 1
+preview
+close
+reset
+shift 36524 23:59 -720 10080

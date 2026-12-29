@@ -1,13 +1,13 @@
-use crate::metrics::Counters;
-use crate::coverage::Window;
-use crate::series::Duty;
-use crate::inventory::{self, Inventory};
-use crate::protocol::{Ack, Decision};
 use crate::batch::{Problem, Reason};
 use crate::clock::Zone;
+use crate::coverage::Window;
 use crate::edit;
+use crate::inventory::{self, Inventory};
 use crate::live::Live;
+use crate::metrics::Counters;
+use crate::protocol::{Ack, Decision};
 use crate::protocol::{Patch, Pending, Proposal, Request};
+use crate::series::Duty;
 use crate::series::Series;
 
 pub struct Worker {
@@ -35,8 +35,13 @@ impl Worker {
         }
     }
 
-    pub fn query(&mut self, window: Window, series: &[Series], zones: &[Zone],
-                 out: &mut Vec<Duty>) {
+    pub fn query(
+        &mut self,
+        window: Window,
+        series: &[Series],
+        zones: &[Zone],
+        out: &mut Vec<Duty>,
+    ) {
         if self.counts.fresh {
             let mut scan = Vec::new();
             for (index, s) in series.iter().enumerate() {
@@ -47,7 +52,9 @@ impl Worker {
             }
             self.counts.examined += scan.len();
             for d in scan {
-                if window.overlaps(&d) { out.push(d); }
+                if window.overlaps(&d) {
+                    out.push(d);
+                }
             }
         } else {
             self.counts.examined += self.live.starts.query(window, out);
@@ -61,13 +68,18 @@ impl Worker {
         let mut patches = Vec::new();
         let mut routed = 0;
         for task in &request.tasks {
-            if task.team != self.team { continue; }
+            if task.team != self.team {
+                continue;
+            }
             routed += 1;
             let key = task.edit.key;
             let row = self.live.rows.get(&key).unwrap();
             match edit::resolve(task.edit, task.series, series, zones) {
                 None => {
-                    reply.errors.push(Problem { line: task.line, reason: Reason::Missing });
+                    reply.errors.push(Problem {
+                        line: task.line,
+                        reason: Reason::Missing,
+                    });
                 }
                 Some(change) => {
                     if let Some(before) = row.current() {
@@ -91,7 +103,10 @@ impl Worker {
             }
         }
         self.counts.proposal(routed, patches.len(), &reply);
-        self.pending = Some(Pending { id: request.id, patches });
+        self.pending = Some(Pending {
+            id: request.id,
+            patches,
+        });
         self.proposal = Some(reply);
     }
 
@@ -131,7 +146,15 @@ impl Worker {
     }
 
     pub fn idle(&self) -> bool {
-        self.pending.is_none() && self.proposal.is_none()
-            && self.acknowledgement.is_none() && self.report.is_none()
+        self.pending.is_none()
+            && self.proposal.is_none()
+            && self.acknowledgement.is_none()
+            && self.report.is_none()
+    }
+}
+
+impl Worker {
+    pub fn waiting(&self, id: usize) -> bool {
+        self.matches(id) && self.proposal.is_none() && self.acknowledgement.is_none()
     }
 }

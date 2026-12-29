@@ -1,19 +1,19 @@
+use crate::audit::Audit;
 use crate::inventory::Inventory;
-use crate::passes;
-use crate::coverage;
 use crate::protocol::{self, Proposal, Request};
 use crate::series::{self, Duty};
-use crate::worker::Worker;
-
-pub struct Verdict {
-    pub id: usize,
-    pub commit: bool,
-    pub result: String,
-}
+use crate::teams::Teams;
+use crate::verdict::{self, Verdict};
 
 fn describe(label: &str, duties: &[Duty], text: &mut String) {
     for d in duties {
-        text.push_str(&format!(" {}{}@{}..{}", label, series::label(d.key), d.start, d.end));
+        text.push_str(&format!(
+            " {}{}@{}..{}",
+            label,
+            series::label(d.key),
+            d.start,
+            d.end
+        ));
     }
 }
 
@@ -28,12 +28,11 @@ fn trace(reply: &Proposal, out: &mut String) {
     out.push('\n');
 }
 
-
 // Move each reply out exactly once. Deliberately deliver in descending
 // team number, so that the order cannot stand in for edit order.
-fn collect(workers: &mut [Worker], id: usize) -> Vec<Proposal> {
+fn collect(workers: &mut Teams, id: usize) -> Vec<Proposal> {
     let mut replies = Vec::new();
-    for worker in workers {
+    for worker in &mut workers.slots {
         let proposal = worker.proposal.take().unwrap();
         assert!(proposal.id == id && proposal.team == worker.team);
         replies.push(proposal);
@@ -43,16 +42,41 @@ fn collect(workers: &mut [Worker], id: usize) -> Vec<Proposal> {
     replies
 }
 
-pub fn inspect(workers: &mut [Worker], request: &Request, verbose: bool, out: &mut String) -> Verdict {
+pub fn discard_replies(workers: &mut Teams, id: usize, out: &mut String) {
+    let replies = collect(workers, id);
+    let n = replies.len();
+    drop(replies);
+    let mut pending = 0;
+    for worker in &workers.slots {
+        if worker.waiting(id) {
+            pending += 1;
+        }
+    }
+    assert!(pending == n);
+    out.push_str(&format!("lost {id} replies {n} pending {pending}\n"));
+}
+
+pub fn inspect(
+    workers: &mut Teams,
+    request: &Request,
+    audit: &Option<Audit>,
+    verbose: bool,
+    out: &mut String,
+) -> Verdict {
     let id = request.id;
     let mut problem = request.problem;
     let mut trial = Vec::new();
     let replies = collect(workers, id);
-    let mut remaining = workers.len();
-    for proposal in replies {
+    let mut remaining = workers.slots.len();
+    for mut proposal in replies {
         remaining -= 1;
         assert!(proposal.team == remaining);
-        if verbose { trace(&proposal, out); }
+        if verbose {
+            trace(&proposal, out);
+        }
+        if let Some(check) = audit {
+            check.proposal(&mut proposal, request);
+        }
         for issue in proposal.errors {
             problem = protocol::first(problem, issue);
         }
@@ -60,45 +84,55 @@ pub fn inspect(workers: &mut [Worker], request: &Request, verbose: bool, out: &m
             trial.push(d);
         }
         for d in proposal.added {
-            if request.window.overlaps(&d) { trial.push(d); }
+            if request.window.overlaps(&d) {
+                trial.push(d);
+            }
         }
     }
     assert!(remaining == 0);
-    if let Some(error) = problem {
-        return Verdict { id, commit: false, result: error.describe() };
+    let verdict = verdict::evaluate(id, request.window, problem, trial);
+    if let Some(check) = audit {
+        check.decision(&verdict, request);
     }
-    if let Some(gap) = coverage::first_gap(request.window, &mut trial) {
-        let result = format!("reject gap {} {}\n", gap.lo, gap.hi);
-        return Verdict { id, commit: false, result };
-    }
-    Verdict { id, commit: true, result: String::from("commit\n") }
+    verdict
 }
 
-pub fn broadcast(workers: &mut [Worker], decision: protocol::Decision, stale: bool,
-                 trace: bool, out: &mut String) {
-    passes::decide(workers, decision);
+pub fn broadcast(
+    workers: &mut Teams,
+    decision: protocol::Decision,
+    stale: bool,
+    trace: bool,
+    out: &mut String,
+) {
+    workers.decide(decision);
     let mut acknowledgements = Vec::new();
-    for worker in workers.iter_mut() {
+    for worker in workers.slots.iter_mut() {
         let ack = worker.acknowledgement.take().unwrap();
         assert!(ack.team == worker.team && ack.id == decision.id);
         assert!(ack.commit == decision.commit && ack.applied != stale);
         acknowledgements.push(ack);
     }
     acknowledgements.sort_by_key(|a| a.team);
-    assert!(acknowledgements.len() == workers.len());
+    assert!(acknowledgements.len() == workers.slots.len());
     for (i, ack) in acknowledgements.iter().enumerate() {
         assert!(i == ack.team);
         if trace {
-            let action = if stale { "stale" } else if ack.commit { "commit" } else { "discard" };
+            let action = if stale {
+                "stale"
+            } else if ack.commit {
+                "commit"
+            } else {
+                "discard"
+            };
             out.push_str(&format!("ack {} {} {}\n", ack.id, ack.team, action));
         }
     }
 }
 
-pub fn read(workers: &mut [Worker], id: usize) -> Vec<Inventory> {
-    passes::read(workers, id);
+pub fn read(workers: &mut Teams) -> Vec<Inventory> {
+    let id = workers.read();
     let mut replies = Vec::new();
-    for worker in workers.iter_mut() {
+    for worker in workers.slots.iter_mut() {
         let inv = worker.report.take().unwrap();
         assert!(inv.team == worker.team && inv.id == id);
         replies.push(inv);

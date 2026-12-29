@@ -1,0 +1,106 @@
+// Only the owner decides what to publish. Keep the proposed duties
+// available while the decision is held, without borrowing worker slots.
+use crate::batch::Problem;
+use crate::coverage::{self, Window};
+use crate::inventory::{self, Inventory};
+use crate::series::{Duty, Series};
+
+#[derive(Clone, Copy)]
+pub enum Outcome {
+    Commit,
+    Invalid(Problem),
+    Uncovered(Window),
+    Cancelled,
+}
+
+pub struct Verdict {
+    pub id: usize,
+    window: Window,
+    outcome: Outcome,
+    trial: Vec<Duty>,
+}
+
+pub fn evaluate(
+    id: usize,
+    window: Window,
+    problem: Option<Problem>,
+    mut trial: Vec<Duty>,
+) -> Verdict {
+    let outcome = match problem {
+        Some(error) => Outcome::Invalid(error),
+        None => match coverage::first_gap(window, &mut trial) {
+            Some(gap) => Outcome::Uncovered(gap),
+            None => Outcome::Commit,
+        },
+    };
+    Verdict {
+        id,
+        window,
+        outcome,
+        trial,
+    }
+}
+
+pub fn lost(id: usize, window: Window) -> Verdict {
+    Verdict {
+        id,
+        window,
+        outcome: Outcome::Cancelled,
+        trial: Vec::new(),
+    }
+}
+
+impl Verdict {
+    pub fn publish(&self) -> bool {
+        match self.outcome {
+            Outcome::Commit => true,
+            _ => false,
+        }
+    }
+
+    pub fn cancel(&mut self) {
+        self.outcome = Outcome::Cancelled;
+    }
+
+    pub fn result(&self) -> String {
+        match self.outcome {
+            Outcome::Commit => String::from("commit\n"),
+            Outcome::Invalid(problem) => problem.describe(),
+            Outcome::Uncovered(gap) => format!("reject gap {} {}\n", gap.lo, gap.hi),
+            Outcome::Cancelled => format!("cancelled {}\n", self.id),
+        }
+    }
+
+    pub fn preview(&self, reports: &[Inventory], series: &[Series]) -> String {
+        let current = inventory::flatten(reports);
+        let mut text = format!("current {}\n", self.id);
+        text.push_str(&coverage::show(self.window, &current, series));
+        // A bad edit has no defined destination. A partial trial would
+        // make it look like some of the other edits could be published.
+        match self.outcome {
+            Outcome::Invalid(_) | Outcome::Cancelled => {}
+            _ => {
+                text.push_str(&format!("proposed {}\n", self.id));
+                text.push_str(&coverage::show(self.window, &self.trial, series));
+            }
+        }
+        text.push_str("would ");
+        text.push_str(&self.result());
+        text
+    }
+
+    pub fn check(&self, expected: Option<Problem>, gap: Option<Window>) {
+        if let Some(error) = expected {
+            assert!(!self.publish());
+            assert!(self.result() == error.describe());
+            return;
+        }
+        match (self.outcome, gap) {
+            (Outcome::Commit, None) => {}
+            (Outcome::Uncovered(actual), Some(want)) => {
+                assert!(actual.lo == want.lo && actual.hi == want.hi);
+            }
+            _ => assert!(false),
+        }
+    }
+}

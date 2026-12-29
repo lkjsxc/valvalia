@@ -1,65 +1,54 @@
-use crate::metrics::Counters;
-use crate::inventory;
-use crate::transaction::{self, Transaction};
-use crate::batch::{Batch, Reason};
-use crate::index;
-use crate::edit;
-use crate::worker::Worker;
-use crate::protocol;
-use crate::round;
-use crate::coverage;
-use crate::series::{self, Series};
+use crate::audit;
 use crate::clock::{self, Zone};
-use crate::parse::{self, Fields, Fault};
+use crate::coverage;
+use crate::edit;
+use crate::index;
+use crate::inventory;
+use crate::metrics::Counters;
+use crate::parse::{self, Fault, Fields};
+use crate::round;
+use crate::series::{self, Series};
+use crate::teams::Teams;
 
 pub struct Book {
-    zones: Vec<Zone>,
-    series: Vec<Series>,
+    pub zones: Vec<Zone>,
+    pub series: Vec<Series>,
     teams: Vec<String>,
-    workers: Vec<Worker>,
-    serial: usize,
-    trace: bool,
-    verify: bool,
-    batch: Option<Batch>,
-    pending: Option<Transaction>,
-    closed: bool,
+    pub workers: Teams,
+    pub serial: usize,
+    pub trace: bool,
+    pub verify: bool,
     scan_mode: bool,
 }
 
 impl Book {
     pub fn new() -> Book {
-        Book { zones: Vec::new(), series: Vec::new(), teams: Vec::new(), workers: Vec::new(),
-            serial: 0, trace: false, verify: false, batch: None, pending: None, closed: false, scan_mode: false }
-    }
-
-    pub fn command(&mut self, line: &str, row: usize) -> String {
-        let result = match parse::fields(line) {
-            Ok(f) => self.dispatch(&f),
-            Err(e) => {
-                if let Some(b) = &mut self.batch {
-                    b.fail(Reason::Syntax);
-                    return String::new();
-                }
-                Err(e)
-            }
-        };
-        match result {
-            Ok(text) => text,
-            Err(e) => format!("error {row} {} {}\n", e.col, e.what),
+        Book {
+            zones: Vec::new(),
+            series: Vec::new(),
+            teams: Vec::new(),
+            workers: Teams::new(),
+            serial: 0,
+            trace: false,
+            verify: false,
+            scan_mode: false,
         }
     }
 
     fn fresh(&self, window: coverage::Window) -> Vec<series::Duty> {
         let mut all = Vec::new();
         for (i, s) in self.series.iter().enumerate() {
-            self.workers[s.team].live.fresh(i, s, &self.zones, &mut all);
+            self.workers
+                .member(s.team)
+                .live
+                .fresh(i, s, &self.zones, &mut all);
         }
         all.into_iter().filter(|d| window.overlaps(d)).collect()
     }
 
     fn indexed(&self, window: coverage::Window) -> Vec<series::Duty> {
         let mut duties = Vec::new();
-        for team in &self.workers {
+        for team in &self.workers.slots {
             team.live.starts.query(window, &mut duties);
         }
         if self.verify {
@@ -69,112 +58,33 @@ impl Book {
         duties
     }
 
-    fn verify_all(&self) {
+    pub fn verify_all(&self) {
         if self.verify {
-            self.indexed(coverage::Window { lo: clock::FIRST, hi: clock::LAST });
+            self.indexed(coverage::Window {
+                lo: clock::FIRST,
+                hi: clock::LAST,
+            });
         }
     }
 
-    pub fn finish(&mut self) -> String {
-        if self.closed { return String::new(); }
-        let mut text = String::new();
-        if self.batch.take().is_some() {
-            text.push_str("discard incomplete\n");
+    pub fn inventory(&mut self) -> String {
+        let reports = round::read(&mut self.workers);
+        if self.verify {
+            audit::validate(&reports, &self.series, &self.zones);
         }
-        if let Some(held) = self.pending.take() {
-            held.cancel(&mut self.workers, self.trace, &mut text);
-        }
-        for worker in &self.workers {
-            assert!(worker.idle());
-        }
-        if self.trace {
-            let reports = round::read(&mut self.workers, self.serial);
-            text.push_str("closed pending 0\n");
-            text.push_str(&inventory::describe(&reports));
-        }
-        self.closed = true;
-        text
+        inventory::describe(&reports, self.serial)
     }
 
-    fn dispatch(&mut self, f: &Fields) -> Result<String, Fault> {
-        if f.len() == 0 { return Ok(String::new()); }
-        if f.word(0) == "close" && f.len() == 1 {
-            return Ok(self.finish());
-        }
-        if self.closed && f.word(0) != "reset" {
-            return Err(f.fault(0, "closed"));
-        }
-        if self.pending.is_some() {
-            let mut answer = String::new();
-            match f.word(0) {
-                "replay" => {
-                    f.expect(2)?;
-                    let id = f.number(1, 1, self.serial as i64 - 1, "old-id")? as usize;
-                    let old = protocol::Decision { id, commit: true };
-                    round::broadcast(&mut self.workers, old, true, self.trace, &mut answer);
-                    answer.push_str(&format!("stale {id}\n"));
-                }
-                "abort" => {
-                    f.expect(1)?;
-                    let held = self.pending.take().unwrap();
-                    held.cancel(&mut self.workers, self.trace, &mut answer);
-                    self.verify_all();
-                }
-                "decide" => {
-                    f.expect(1)?;
-                    let pending = self.pending.take().unwrap();
-                    pending.settle(&mut self.workers, self.trace, &mut answer);
-                    self.verify_all();
-                }
-                _ => return Err(f.fault(0, "decision-pending")),
-            }
-            return Ok(answer);
-        }
-        if self.batch.is_some() {
-            if (f.word(0) == "end" || f.word(0) == "hold") && f.len() == 1 {
-                let b = self.batch.take().unwrap();
-                if b.invalid_header { return Ok(String::new()); }
-                self.serial += 1;
-                let mut answer = String::new();
-                let pending = transaction::propose(self.serial, b, &self.series, &self.zones,
-                    &mut self.workers, self.verify, self.trace, &mut answer);
-                if f.word(0) == "hold" {
-                    self.pending = Some(pending);
-                    answer.push_str(&format!("held {}\n", self.serial));
-                } else {
-                    pending.settle(&mut self.workers, self.trace, &mut answer);
-                    self.verify_all();
-                }
-                return Ok(answer);
-            }
-            self.batch.as_mut().unwrap().append(f);
-            return Ok(String::new());
-        }
+    pub fn execute(&mut self, f: &Fields) -> Result<String, Fault> {
         match f.word(0) {
-            "batch" => {
-                match coverage::window(f) {
-                    Ok(window) => self.batch = Some(Batch::begin(window)),
-                    Err(e) => {
-                        let mut invalid = Batch::begin(coverage::Window { lo: 0, hi: 1 });
-                        invalid.invalid_header = true;
-                        self.batch = Some(invalid);
-                        return Err(e);
-                    }
-                }
-                Ok(String::new())
-            }
+            "order" => self.workers.configure(f),
             "shift" => parse::shift(f),
             "zone" | "change" if !self.series.is_empty() => Err(f.fault(0, "zones-closed")),
             "series" => {
                 series::add(&mut self.series, &mut self.teams, &self.zones, f)?;
                 let i = self.series.len() - 1;
                 let s = &self.series[i];
-                if s.team == self.workers.len() {
-                    let mut worker = Worker::new(s.team);
-                    worker.counts = Counters::new(self.scan_mode);
-                    self.workers.push(worker);
-                }
-                self.workers[s.team].live.register(i, s, &self.zones);
+                self.workers.register(i, s, &self.zones, self.scan_mode);
                 Ok(String::new())
             }
             "move" | "cancel" | "restore" => {
@@ -186,18 +96,20 @@ impl Book {
                     return Err(f.fault(4, "missing-time"));
                 };
                 let team = self.series[i].team;
-                self.workers[team].live.update(request.key, change);
+                self.workers
+                    .member_mut(team)
+                    .live
+                    .update(request.key, change);
                 self.verify_all();
                 Ok(format!("changed {}\n", series::label(request.key)))
             }
             "inventory" => {
                 f.expect(1)?;
-                let reports = round::read(&mut self.workers, self.serial);
-                Ok(inventory::describe(&reports))
+                Ok(self.inventory())
             }
             "read" => {
                 let window = coverage::window(f)?;
-                let reports = round::read(&mut self.workers, self.serial);
+                let reports = round::read(&mut self.workers);
                 let duties = inventory::flatten(&reports);
                 Ok(coverage::show(window, &duties, &self.series))
             }
@@ -219,7 +131,7 @@ impl Book {
                     "index" => false,
                     _ => return Err(f.fault(1, "mode")),
                 };
-                for worker in &mut self.workers {
+                for worker in &mut self.workers.slots {
                     worker.counts = Counters::new(self.scan_mode);
                 }
                 Ok(String::new())
@@ -227,17 +139,23 @@ impl Book {
             "counts" => {
                 f.expect(1)?;
                 let mut total = Counters::new(self.scan_mode);
-                for worker in &self.workers { total.include(&worker.counts); }
+                for worker in &self.workers.slots {
+                    total.include(&worker.counts);
+                }
                 Ok(total.summary())
             }
             "show" => {
                 let window = coverage::window(f)?;
                 let mut duties = Vec::new();
-                for worker in &mut self.workers {
+                for worker in &mut self.workers.slots {
                     worker.query(window, &self.series, &self.zones, &mut duties);
                 }
                 if self.verify {
-                    let mut other = if self.scan_mode { self.indexed(window) } else { self.fresh(window) };
+                    let mut other = if self.scan_mode {
+                        self.indexed(window)
+                    } else {
+                        self.fresh(window)
+                    };
                     index::compare(&mut duties, &mut other);
                 }
                 Ok(coverage::show(window, &duties, &self.series))
@@ -246,7 +164,10 @@ impl Book {
                 f.expect(1)?;
                 let mut output = String::new();
                 for s in &self.series {
-                    self.workers[s.team].live.describe(s, &self.teams[s.team], &mut output);
+                    self.workers
+                        .member(s.team)
+                        .live
+                        .describe(s, &self.teams[s.team], &mut output);
                 }
                 Ok(output)
             }
@@ -257,7 +178,7 @@ impl Book {
                 f.expect(1)?;
                 *self = Book::new();
                 Ok(String::new())
-            },
+            }
             _ => Err(f.fault(0, "command")),
         }
     }

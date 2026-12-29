@@ -12,7 +12,9 @@ pub fn window(f: &Fields) -> Result<Window, Fault> {
     f.expect(3)?;
     let lo = f.number(1, FIRST, LAST, "utc")?;
     let hi = f.number(2, FIRST, LAST, "utc")?;
-    if hi <= lo { return Err(f.fault(2, "interval")); }
+    if hi <= lo {
+        return Err(f.fault(2, "interval"));
+    }
     Ok(Window { lo, hi })
 }
 
@@ -66,8 +68,16 @@ fn edges(window: Window, duties: &[Duty]) -> Vec<Edge> {
     let mut events = Vec::new();
     for d in duties {
         if window.overlaps(d) {
-            events.push(Edge { at: window.lo.max(d.start), enter: true, duty: *d });
-            events.push(Edge { at: window.hi.min(d.end), enter: false, duty: *d });
+            events.push(Edge {
+                at: window.lo.max(d.start),
+                enter: true,
+                duty: *d,
+            });
+            events.push(Edge {
+                at: window.hi.min(d.end),
+                enter: false,
+                duty: *d,
+            });
         }
     }
     events.sort_by_key(|event| event.at);
@@ -105,7 +115,11 @@ impl Totals {
 pub fn show(window: Window, duties: &[Duty], series: &[Series]) -> String {
     let events = edges(window, duties);
     let mut active: Vec<Duty> = Vec::new();
-    let mut totals = Totals { empty: 0, single: 0, multiple: 0 };
+    let mut totals = Totals {
+        empty: 0,
+        single: 0,
+        multiple: 0,
+    };
     let mut text = String::new();
     let mut cursor = window.lo;
     let mut i = 0;
@@ -114,14 +128,21 @@ pub fn show(window: Window, duties: &[Duty], series: &[Series]) -> String {
             update(&mut active, &events[i]);
             i += 1;
         }
-        let end = if i == events.len() { window.hi } else { events[i].at };
+        let end = if i == events.len() {
+            window.hi
+        } else {
+            events[i].at
+        };
         text.push_str(&format!("span {cursor} {end}"));
         write_active(&mut text, series, &active);
         text.push('\n');
         totals.count(active.len(), end - cursor);
         cursor = end;
     }
-    text.push_str(&format!("totals {} {} {}\n", totals.empty, totals.single, totals.multiple));
+    text.push_str(&format!(
+        "totals {} {} {}\n",
+        totals.empty, totals.single, totals.multiple
+    ));
     text
 }
 
@@ -131,12 +152,22 @@ pub fn first_gap(w: Window, duties: &mut Vec<Duty>) -> Option<Window> {
     duties.sort_by_key(|d| d.start);
     let mut until = w.lo;
     for d in duties.iter() {
-        if until >= w.hi { return None; }
+        if until >= w.hi {
+            return None;
+        }
         if d.start > until {
-            return Some(Window { lo: until, hi: d.start.min(w.hi) });
+            return Some(Window {
+                lo: until,
+                hi: d.start.min(w.hi),
+            });
         }
         until = until.max(d.end);
     }
-    if until < w.hi { return Some(Window { lo: until, hi: w.hi }); }
+    if until < w.hi {
+        return Some(Window {
+            lo: until,
+            hi: w.hi,
+        });
+    }
     None
 }

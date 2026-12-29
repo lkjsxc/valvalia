@@ -1,50 +1,91 @@
-use crate::passes;
+use crate::audit::{self, Audit};
 use crate::batch::Batch;
 use crate::clock::Zone;
-use crate::inventory::{self, Inventory};
 use crate::protocol::{self, Decision};
-use crate::round::{self, Verdict};
+use crate::round;
 use crate::series::Series;
-use crate::worker::Worker;
+use crate::teams::Teams;
+use crate::verdict::{self, Verdict};
 
 pub struct Transaction {
     verdict: Verdict,
-    before: Option<Vec<Inventory>>,
+    audit: Option<Audit>,
 }
 
-pub fn propose(id: usize, batch: Batch, series: &[Series], zones: &[Zone],
-               workers: &mut [Worker], verify: bool, trace: bool, out: &mut String) -> Transaction {
-    let before = if verify { Some(round::read(workers, id)) } else { None };
+pub struct Options {
+    pub verify: bool,
+    pub trace: bool,
+    pub lose_replies: bool,
+}
+
+pub fn propose(
+    id: usize,
+    batch: Batch,
+    series: &[Series],
+    zones: &[Zone],
+    workers: &mut Teams,
+    options: Options,
+    out: &mut String,
+) -> Transaction {
     let request = protocol::route(id, batch, series);
-    passes::prepare(workers, &request, series, zones);
-    let verdict = round::inspect(workers, &request, trace, out);
-    Transaction { verdict, before }
+    let audit = if options.verify {
+        let before = round::read(workers);
+        Some(audit::begin(before, &request, series, zones))
+    } else {
+        None
+    };
+
+    workers.prepare(&request, series, zones);
+    let verdict = if options.lose_replies {
+        // Simulate the owner losing every proposal after the join.
+        // The workers still have staged edits and cannot start again.
+        round::discard_replies(workers, id, out);
+        verdict::lost(id, request.window)
+    } else {
+        round::inspect(workers, &request, &audit, options.trace, out)
+    };
+    let transaction = Transaction { verdict, audit };
+    transaction.check_pending(workers);
+    transaction
 }
 
 impl Transaction {
-    pub fn settle(self, workers: &mut [Worker], trace: bool, out: &mut String) {
+    // A pending worker may answer a read. Only its live state is visible.
+    pub fn check_pending(&self, workers: &mut Teams) {
         let id = self.verdict.id;
-        let commit = self.verdict.commit;
-        round::broadcast(workers, Decision { id, commit }, false, trace, out);
-        for worker in workers.iter() {
-            assert!(worker.idle());
+        for worker in &workers.slots {
+            assert!(worker.waiting(id));
         }
-        if !commit {
-            let after = round::read(workers, id);
-            if let Some(before) = self.before {
-                inventory::unchanged(&before, &after);
+        if let Some(check) = &self.audit {
+            let current = round::read(workers);
+            check.still_live(&current);
+        }
+    }
+
+    pub fn preview(&self, workers: &mut Teams, series: &[Series]) -> String {
+        let reports = round::read(workers);
+        if let Some(check) = &self.audit {
+            check.still_live(&reports);
+        }
+        self.verdict.preview(&reports, series)
+    }
+
+    pub fn settle(self, workers: &mut Teams, trace: bool, out: &mut String) {
+        let id = self.verdict.id;
+        let commit = self.verdict.publish();
+        round::broadcast(workers, Decision { id, commit }, false, trace, out);
+        workers.require_idle();
+        if !commit || self.audit.is_some() {
+            let after = round::read(workers);
+            if let Some(check) = self.audit {
+                check.complete(commit, &after);
             }
         }
-        out.push_str(&self.verdict.result);
+        out.push_str(&self.verdict.result());
     }
-}
 
-impl Transaction {
-    // Collecting a proposal consumes the reply but leaves all its
-    // patches on the workers. Only a matching discard clears them.
-    pub fn cancel(mut self, workers: &mut [Worker], trace: bool, out: &mut String) {
-        self.verdict.commit = false;
-        self.verdict.result = format!("cancelled {}\n", self.verdict.id);
+    pub fn cancel(mut self, workers: &mut Teams, trace: bool, out: &mut String) {
+        self.verdict.cancel();
         self.settle(workers, trace, out);
     }
 }

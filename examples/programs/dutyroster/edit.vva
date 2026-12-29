@@ -1,6 +1,6 @@
 use crate::clock::Zone;
 use crate::parse::{Fault, Fields};
-use crate::series::{self, COUNT, Duty, MAX_ID, Series};
+use crate::series::{self, Duty, Series, COUNT, MAX_ID};
 
 #[derive(Clone, Copy)]
 pub enum Action {

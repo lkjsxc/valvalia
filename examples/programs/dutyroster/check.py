@@ -15,7 +15,7 @@ GRANTS = ["--grant", "input", "--grant", "out"]
 
 
 def execute(cmd, data=b""):
-    result = run(cmd, input=data, stdout=PIPE, stderr=PIPE, timeout=45)
+    result = run(cmd, input=data, stdout=PIPE, stderr=PIPE, timeout=150)
     if result.returncode or result.stderr:
         raise SystemExit(f"{cmd} returned {result.returncode}\n{result.stderr.decode()}")
     return result.stdout
@@ -61,7 +61,7 @@ def discard_test(engine, cmd, tmp):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 13))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 14))
     args = parser.parse_args()
     compiler = Path(os.environ["VALVALIA_COMPILER"]).resolve()
     flags = ["--no-store", "--library-dir", compiler.parent / "library"]
@@ -84,6 +84,8 @@ def main():
         execute(["rustc", "--edition=2021", "-O", "-Adead_code", HERE / "compare.rs", "-o", rust])
         compare("rust", execute([rust], data), expected)
         cmd = [compiler, "run", HERE / "main.vva", *flags, "--engine", args.engine, *GRANTS]
+        if args.through >= 13:
+            cmd.extend(["--grant", "threads=4"])
         compare(f"{args.engine} through {args.through}", execute(cmd, data), expected)
         if args.through >= 9:
             discard_test(args.engine, cmd, tmp)
@@ -93,6 +95,13 @@ def main():
         if args.through >= 11:
             import speed
             speed.benchmark(args.engine, tmp, compiler, flags, rust)
+        if args.through >= 13:
+            import threads
+            for label, command in [("rust", [rust]), (args.engine, cmd)]:
+                compare(f"{label} framing", execute(command, (INPUTS / "13.in").read_bytes()),
+                        (INPUTS / "13.out").read_bytes())
+            threads.exercise(args.engine, tmp, compiler, flags, rust)
+    print(f"complete {args.engine} stages {args.through}/{args.through}", flush=True)
 
 
 if __name__ == "__main__":

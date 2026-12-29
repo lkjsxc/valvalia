@@ -19,10 +19,18 @@ pub struct Inventory {
 pub fn capture(id: usize, team: usize, live: &Live) -> Inventory {
     let mut rows = Vec::new();
     for (key, row) in &live.rows {
-        rows.push(Record { key: *key, row: *row });
+        rows.push(Record {
+            key: *key,
+            row: *row,
+        });
     }
     let starts = live.starts.ordered();
-    Inventory { id, team, rows, starts }
+    Inventory {
+        id,
+        team,
+        rows,
+        starts,
+    }
 }
 
 fn interval(d: Option<Duty>) -> String {
@@ -40,10 +48,10 @@ fn kind(change: Override) -> &'static str {
     }
 }
 
-pub fn describe(all: &[Inventory]) -> String {
+pub fn describe(all: &[Inventory], transaction: usize) -> String {
     let mut text = String::new();
     for inv in all {
-        text.push_str(&format!("live {} {}\n", inv.id, inv.team));
+        text.push_str(&format!("live {} {}\n", transaction, inv.team));
         for item in &inv.rows {
             let key = series::label(item.key);
             let original = interval(item.row.original);
@@ -63,7 +71,7 @@ fn same_duty(a: Duty, b: Duty) -> bool {
     a.key == b.key && a.series == b.series && a.start == b.start && a.end == b.end
 }
 
-fn same_entry(a: Option<Duty>, b: Option<Duty>) -> bool {
+pub fn same_entry(a: Option<Duty>, b: Option<Duty>) -> bool {
     match (a, b) {
         (Some(left), Some(right)) => same_duty(left, right),
         (None, None) => true,
@@ -83,9 +91,7 @@ pub fn unchanged(before: &[Inventory], after: &[Inventory]) {
             let old = &a.rows[i];
             let new = &b.rows[i];
             assert!(old.key == new.key);
-            assert!(kind(old.row.change) == kind(new.row.change));
-            assert!(same_entry(old.row.original, new.row.original));
-            assert!(same_entry(old.row.current(), new.row.current()));
+            same_row(&old.row, &new.row);
         }
         for i in 0..a.starts.len() {
             assert!(same_duty(a.starts[i], b.starts[i]));
@@ -96,7 +102,15 @@ pub fn unchanged(before: &[Inventory], after: &[Inventory]) {
 pub fn flatten(all: &[Inventory]) -> Vec<Duty> {
     let mut out = Vec::new();
     for inv in all {
-        for duty in &inv.starts { out.push(*duty); }
+        for duty in &inv.starts {
+            out.push(*duty);
+        }
     }
     out
+}
+
+pub fn same_row(old: &Row, new: &Row) {
+    assert!(kind(old.change) == kind(new.change));
+    assert!(same_entry(old.original, new.original));
+    assert!(same_entry(old.current(), new.current()));
 }

@@ -1,5 +1,5 @@
 use crate::clock::{self, Zone};
-use crate::parse::{DAY, LAST_DAY, Fault, Fields};
+use crate::parse::{Fault, Fields, DAY, LAST_DAY};
 
 pub const MAX_SERIES: usize = 64;
 pub const MAX_TEAMS: usize = 16;
@@ -52,7 +52,11 @@ pub struct Duty {
 
 impl Series {
     fn days(&self) -> std::iter::Take<Days> {
-        Days { next_day: self.first, stride: self.stride }.take(self.count)
+        Days {
+            next_day: self.first,
+            stride: self.stride,
+        }
+        .take(self.count)
     }
 
     pub fn duty(&self, index: usize, ordinal: usize, start: i64) -> Duty {
@@ -79,10 +83,16 @@ impl Series {
     }
 }
 
-pub fn add(series: &mut Vec<Series>, teams: &mut Vec<String>, zones: &[Zone],
-           f: &Fields) -> Result<String, Fault> {
+pub fn add(
+    series: &mut Vec<Series>,
+    teams: &mut Vec<String>,
+    zones: &[Zone],
+    f: &Fields,
+) -> Result<String, Fault> {
     f.expect(11)?;
-    if series.len() == MAX_SERIES { return Err(f.fault(1, "series-limit")); }
+    if series.len() == MAX_SERIES {
+        return Err(f.fault(1, "series-limit"));
+    }
     let id = f.number(1, 1, MAX_ID as i64, "id")? as usize;
     if series.iter().any(|s| s.id == id) {
         return Err(f.fault(1, "duplicate-id"));
@@ -106,11 +116,24 @@ pub fn add(series: &mut Vec<Series>, teams: &mut Vec<String>, zones: &[Zone],
     let team = match teams.iter().position(|n| *n == team_name) {
         Some(i) => i,
         None => {
-            if teams.len() == MAX_TEAMS { return Err(f.fault(2, "team-limit")); }
+            if teams.len() == MAX_TEAMS {
+                return Err(f.fault(2, "team-limit"));
+            }
             teams.push(team_name);
             teams.len() - 1
         }
     };
-    series.push(Series { id, team, person, zone, first, minute, duration, later, stride, count });
+    series.push(Series {
+        id,
+        team,
+        person,
+        zone,
+        first,
+        minute,
+        duration,
+        later,
+        stride,
+        count,
+    });
     Ok(String::new())
 }

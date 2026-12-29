@@ -1,4 +1,4 @@
-use crate::parse::{Fields, Fault};
+use crate::parse::{Fault, Fields};
 
 pub const FIRST: i64 = -720;
 pub const LAST: i64 = 52606800;
@@ -18,7 +18,9 @@ pub struct Zone {
 
 pub fn find(zones: &[Zone], f: &Fields, at: usize) -> Result<usize, Fault> {
     for (index, zone) in zones.iter().enumerate() {
-        if zone.name == f.word(at) { return Ok(index); }
+        if zone.name == f.word(at) {
+            return Ok(index);
+        }
     }
     Err(f.fault(at, "unknown-zone"))
 }
@@ -26,10 +28,18 @@ pub fn find(zones: &[Zone], f: &Fields, at: usize) -> Result<usize, Fault> {
 pub fn declare(zones: &mut Vec<Zone>, f: &Fields) -> Result<String, Fault> {
     f.expect(3)?;
     let name = f.name(1)?;
-    if zones.len() == MAX_ZONES { return Err(f.fault(1, "zone-limit")); }
-    if find(zones, f, 1).is_ok() { return Err(f.fault(1, "duplicate-zone")); }
+    if zones.len() == MAX_ZONES {
+        return Err(f.fault(1, "zone-limit"));
+    }
+    if find(zones, f, 1).is_ok() {
+        return Err(f.fault(1, "duplicate-zone"));
+    }
     let initial = f.offset(2)?;
-    zones.push(Zone { name, initial, changes: Vec::new() });
+    zones.push(Zone {
+        name,
+        initial,
+        changes: Vec::new(),
+    });
     Ok(String::new())
 }
 
@@ -39,9 +49,13 @@ pub fn change(zones: &mut [Zone], f: &Fields) -> Result<String, Fault> {
     let at = f.number(2, FIRST, LAST, "utc")?;
     let offset = f.offset(3)?;
     let changes = &mut zones[id].changes;
-    if changes.len() == MAX_CHANGES { return Err(f.fault(2, "change-limit")); }
+    if changes.len() == MAX_CHANGES {
+        return Err(f.fault(2, "change-limit"));
+    }
     if let Some(prev) = changes.last() {
-        if at - prev.at <= 2880 { return Err(f.fault(2, "spacing")); }
+        if at - prev.at <= 2880 {
+            return Err(f.fault(2, "spacing"));
+        }
     }
     changes.push(Change { at, offset });
     Ok(String::new())
@@ -57,14 +71,18 @@ impl Zone {
         for event in &self.changes {
             let candidate = local - offset;
             if candidate >= from && candidate < event.at {
-                if !later { return Some(candidate); }
+                if !later {
+                    return Some(candidate);
+                }
                 answer = Some(candidate);
             }
             from = event.at;
             offset = event.offset;
         }
         let candidate = local - offset;
-        if candidate >= from { return Some(candidate); }
+        if candidate >= from {
+            return Some(candidate);
+        }
         answer
     }
 }

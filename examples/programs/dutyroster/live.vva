@@ -1,8 +1,8 @@
-use crate::index::Starts;
-use std::collections::BTreeMap;
 use crate::clock::Zone;
 use crate::edit::Override;
+use crate::index::Starts;
 use crate::series::{self, Duty, Series};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy)]
 pub struct Row {
@@ -23,35 +23,55 @@ pub struct Live {
 
 impl Live {
     pub fn empty() -> Live {
-        Live { rows: BTreeMap::new(), starts: Starts::empty() }
+        Live {
+            rows: BTreeMap::new(),
+            starts: Starts::empty(),
+        }
     }
 
     pub fn register(&mut self, index: usize, s: &Series, zones: &[Zone]) {
         for (ordinal, original) in s.expand(index, zones).into_iter().enumerate() {
             let key = series::key(s.id, ordinal);
-            if let Some(d) = original { self.starts.insert(d); }
-            self.rows.insert(key, Row { original, change: Override::Original });
+            if let Some(d) = original {
+                self.starts.insert(d);
+            }
+            self.rows.insert(
+                key,
+                Row {
+                    original,
+                    change: Override::Original,
+                },
+            );
         }
     }
 
     pub fn update(&mut self, key: usize, change: Override) {
         let row = self.rows.get_mut(&key).unwrap();
-        if let Some(d) = row.current() { self.starts.remove(d); }
+        if let Some(d) = row.current() {
+            self.starts.remove(d);
+        }
         row.change = change;
-        if let Some(d) = row.current() { self.starts.insert(d); }
+        if let Some(d) = row.current() {
+            self.starts.insert(d);
+        }
     }
 
     pub fn describe(&self, s: &Series, team: &str, text: &mut String) {
         for ordinal in 0..s.count {
             let key = series::key(s.id, ordinal);
             let row = self.rows.get(&key).unwrap();
-            text.push_str(&format!("duty {} {} {} ", series::label(key), team, s.person));
+            text.push_str(&format!(
+                "duty {} {} {} ",
+                series::label(key),
+                team,
+                s.person
+            ));
             match row.current() {
                 Some(d) => text.push_str(&format!("{} {}\n", d.start, d.end)),
                 None => match row.change {
                     Override::Cancelled => text.push_str("cancelled\n"),
                     _ => text.push_str("skip\n"),
-                }
+                },
             }
         }
     }

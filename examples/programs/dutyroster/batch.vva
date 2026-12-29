@@ -38,24 +38,32 @@ pub struct Batch {
     pub window: Window,
     pub edits: Vec<Edit>,
     pub problem: Option<Problem>,
-    pub invalid_header: bool,
 }
 
 impl Batch {
     pub fn begin(window: Window) -> Batch {
-        Batch { window, edits: Vec::new(), problem: None, invalid_header: false }
+        Batch {
+            window,
+            edits: Vec::new(),
+            problem: None,
+        }
     }
 
     // Keep consuming lines through end even after a syntax error. An
     // earlier syntactically correct edit may still turn out to be invalid.
     pub fn fail(&mut self, reason: Reason) {
         if self.problem.is_none() {
-            self.problem = Some(Problem { line: self.edits.len() + 1, reason });
+            self.problem = Some(Problem {
+                line: self.edits.len() + 1,
+                reason,
+            });
         }
     }
 
     pub fn append(&mut self, f: &Fields) {
-        if self.problem.is_some() || self.invalid_header { return; }
+        if self.problem.is_some() {
+            return;
+        }
         if self.edits.len() == EDIT_LIMIT {
             self.fail(Reason::Limit);
             return;

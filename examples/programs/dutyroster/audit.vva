@@ -1,0 +1,283 @@
+// Optional owner audit. Reconstruct the expected messages from pre-round
+// inventories by duty key, without using the worker's range search.
+use crate::batch::{Problem, Reason};
+use crate::clock::Zone;
+use crate::coverage::Window;
+use crate::edit::{self, Override};
+use crate::index;
+use crate::inventory::{self, Inventory};
+use crate::protocol::{Proposal, Request};
+use crate::series::{self, Duty, Series, COUNT};
+use crate::verdict::Verdict;
+
+struct Revision {
+    key: usize,
+    change: Override,
+}
+
+pub struct Audit {
+    before: Vec<Inventory>,
+    changes: Vec<Revision>,
+}
+
+fn belongs(d: &Duty, team: usize, series: &[Series]) -> bool {
+    if d.series >= series.len() {
+        return false;
+    }
+    let s = &series[d.series];
+    s.team == team
+        && d.key / COUNT == s.id
+        && d.key % COUNT < s.count
+        && d.end - d.start == s.duration
+}
+
+fn ordered(a: &Duty, b: &Duty) -> bool {
+    a.start < b.start || (a.start == b.start && a.key < b.key)
+}
+
+struct Original {
+    key: usize,
+    value: Option<Duty>,
+}
+
+fn validate_keys(inv: &Inventory, series: &[Series], zones: &[Zone]) {
+    let mut expected = Vec::new();
+    for (index, s) in series.iter().enumerate() {
+        if s.team == inv.team {
+            for (ordinal, value) in s.expand(index, zones).into_iter().enumerate() {
+                expected.push(Original {
+                    key: series::key(s.id, ordinal),
+                    value,
+                });
+            }
+        }
+    }
+    expected.sort_by_key(|row| row.key);
+    assert!(inv.rows.len() == expected.len());
+    for i in 0..expected.len() {
+        let item = &inv.rows[i];
+        assert!(expected[i].key == item.key);
+        assert!(inventory::same_entry(expected[i].value, item.row.original));
+        if let Some(d) = item.row.original {
+            assert!(belongs(&d, inv.team, series) && item.key == d.key);
+        }
+        if let Some(d) = item.row.current() {
+            assert!(belongs(&d, inv.team, series) && item.key == d.key);
+        }
+    }
+}
+
+fn validate_starts(inv: &Inventory) {
+    let mut expected = Vec::new();
+    for item in &inv.rows {
+        if let Some(duty) = item.row.current() {
+            expected.push(duty);
+        }
+    }
+    let mut actual = Vec::new();
+    for i in 0..inv.starts.len() {
+        if i > 0 {
+            assert!(ordered(&inv.starts[i - 1], &inv.starts[i]));
+        }
+        actual.push(inv.starts[i]);
+    }
+    index::compare(&mut actual, &mut expected);
+}
+
+pub fn validate(inventories: &[Inventory], series: &[Series], zones: &[Zone]) {
+    for s in series {
+        assert!(s.team < inventories.len());
+    }
+    for (team, inv) in inventories.iter().enumerate() {
+        assert!(inv.team == team);
+        validate_keys(inv, series, zones);
+        validate_starts(inv);
+    }
+}
+
+pub fn begin(
+    before: Vec<Inventory>,
+    request: &Request,
+    series: &[Series],
+    zones: &[Zone],
+) -> Audit {
+    validate(&before, series, zones);
+    let mut changes = Vec::new();
+    for task in &request.tasks {
+        if let Some(change) = edit::resolve(task.edit, task.series, series, zones) {
+            changes.push(Revision {
+                key: task.edit.key,
+                change,
+            });
+        }
+    }
+    Audit { before, changes }
+}
+
+impl Audit {
+    fn replacement(&self, key: usize) -> Option<Override> {
+        for revision in &self.changes {
+            if revision.key == key {
+                return Some(revision.change);
+            }
+        }
+        None
+    }
+
+    fn errors(&self, reply: &Proposal, request: &Request) {
+        let mut index = 0;
+        for task in &request.tasks {
+            if task.team != reply.team {
+                continue;
+            }
+            if self.replacement(task.edit.key).is_none() {
+                assert!(index < reply.errors.len());
+                assert!(reply.errors[index].line == task.line);
+                index += 1;
+            }
+        }
+        assert!(index == reply.errors.len());
+    }
+
+    // Each vector is checked separately. A swap between "unchanged"
+    // and "added" could be invisible in the final coverage spans.
+    pub fn proposal(&self, reply: &mut Proposal, request: &Request) {
+        let inv = &self.before[reply.team];
+        self.errors(reply, request);
+        let mut removed = Vec::new();
+        let mut added = Vec::new();
+        let mut unchanged = Vec::new();
+        for item in &inv.rows {
+            let old = item.row.current();
+            match self.replacement(item.key) {
+                Some(change) => {
+                    if let Some(d) = old {
+                        removed.push(d);
+                    }
+                    if let Some(d) = change.apply(item.row.original) {
+                        added.push(d);
+                    }
+                }
+                None => {
+                    if let Some(d) = old {
+                        if request.window.overlaps(&d) {
+                            unchanged.push(d);
+                        }
+                    }
+                }
+            }
+        }
+        index::compare(&mut reply.removed, &mut removed);
+        index::compare(&mut reply.added, &mut added);
+        index::compare(&mut reply.unchanged, &mut unchanged);
+    }
+
+    // Reconstruct the trial from the snapshots, ignoring the worker's
+    // chosen overlap range and the delivery order of the proposals.
+    pub fn decision(&self, verdict: &Verdict, request: &Request) {
+        let mut expected = request.problem;
+        for task in &request.tasks {
+            if self.replacement(task.edit.key).is_none() {
+                let missing = Problem {
+                    line: task.line,
+                    reason: Reason::Missing,
+                };
+                expected = match expected {
+                    Some(earlier) if earlier.line < missing.line => Some(earlier),
+                    _ => Some(missing),
+                };
+                break;
+            }
+        }
+        if expected.is_some() {
+            verdict.check(expected, None);
+            return;
+        }
+
+        let mut changes = Vec::new();
+        let window = request.window;
+        for team in &self.before {
+            for record in &team.rows {
+                let mut row = record.row;
+                if let Some(next) = self.replacement(record.key) {
+                    row.change = next;
+                }
+                if let Some(d) = row.current() {
+                    let start = window.lo.max(d.start);
+                    let end = window.hi.min(d.end);
+                    if start < end {
+                        changes.push(Boundary {
+                            at: start,
+                            delta: 1,
+                        });
+                        changes.push(Boundary { at: end, delta: -1 });
+                    }
+                }
+            }
+        }
+        verdict.check(None, uncovered(window, &mut changes));
+    }
+
+    pub fn still_live(&self, after: &[Inventory]) {
+        inventory::unchanged(&self.before, after);
+    }
+
+    pub fn complete(self, commit: bool, after: &[Inventory]) {
+        if !commit {
+            self.still_live(after);
+            return;
+        }
+        assert!(self.before.len() == after.len());
+        for team in 0..self.before.len() {
+            let before = &self.before[team];
+            let current = &after[team];
+            assert!(current.team == before.team);
+            assert!(before.rows.len() == current.rows.len());
+            for i in 0..before.rows.len() {
+                let old = &before.rows[i];
+                let new = &current.rows[i];
+                let mut predicted = old.row;
+                if let Some(change) = self.replacement(old.key) {
+                    predicted.change = change;
+                }
+                assert!(old.key == new.key);
+                inventory::same_row(&predicted, &new.row);
+            }
+            validate_starts(current);
+        }
+    }
+}
+
+struct Boundary {
+    at: i64,
+    delta: i64,
+}
+
+// Count depth at distinct UTC minutes. Only check between groups, so
+// tied departures and arrivals cannot create an instantaneous gap.
+fn uncovered(window: Window, changes: &mut Vec<Boundary>) -> Option<Window> {
+    changes.sort_by_key(|change| change.at);
+    let mut depth = 0i64;
+    let mut cursor = window.lo;
+    let mut i = 0;
+    while i < changes.len() {
+        let at = changes[i].at;
+        if depth == 0 && cursor < at {
+            return Some(Window { lo: cursor, hi: at });
+        }
+        while i < changes.len() && changes[i].at == at {
+            depth += changes[i].delta;
+            i += 1;
+        }
+        assert!(depth >= 0);
+        cursor = at;
+    }
+    assert!(depth == 0);
+    if cursor < window.hi {
+        return Some(Window {
+            lo: cursor,
+            hi: window.hi,
+        });
+    }
+    None
+}

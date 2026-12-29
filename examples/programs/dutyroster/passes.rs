@@ -5,7 +5,11 @@ use crate::protocol::{Decision, Request};
 use crate::series::Series;
 use crate::worker::Worker;
 
-fn run(workers: &mut [Worker], visit: impl Fn(&mut Worker) + Sync) {
+fn run(workers: &mut [Worker], parallel: bool, visit: impl Fn(&mut Worker) + Sync) {
+    if !parallel {
+        workers.iter_mut().for_each(visit);
+        return;
+    }
     std::thread::scope(|scope| {
         for worker in workers {
             scope.spawn(|| visit(worker));
@@ -13,14 +17,20 @@ fn run(workers: &mut [Worker], visit: impl Fn(&mut Worker) + Sync) {
     });
 }
 
-pub fn prepare(workers: &mut [Worker], request: &Request, series: &[Series], zones: &[Zone]) {
-    run(workers, |w| w.propose(request, series, zones));
+pub fn prepare(
+    workers: &mut [Worker],
+    request: &Request,
+    series: &[Series],
+    zones: &[Zone],
+    parallel: bool,
+) {
+    run(workers, parallel, |w| w.propose(request, series, zones));
 }
 
-pub fn decide(workers: &mut [Worker], decision: Decision) {
-    run(workers, |w| w.decide(decision));
+pub fn decide(workers: &mut [Worker], decision: Decision, parallel: bool) {
+    run(workers, parallel, |w| w.decide(decision));
 }
 
-pub fn read(workers: &mut [Worker], id: usize) {
-    run(workers, |w| w.read(id));
+pub fn read(workers: &mut [Worker], id: usize, parallel: bool) {
+    run(workers, parallel, |w| w.read(id));
 }

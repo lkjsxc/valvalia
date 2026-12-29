@@ -84,15 +84,15 @@ def time_run(cmd, data, answer, name):
     print(name, f"{seconds:.6f}s", result.stdout.splitlines()[-1].decode(), flush=True)
 
 
-def benchmark(engine, tmp, compiler, flags, rust, extra=()):
+def benchmark(engine, tmp, compiler, flags, rust):
     ir = Path(tmp) / "roster.vvair"
     execute([compiler, "ir", HERE / "main.vva", *flags, "-o", ir])
     if engine == "native":
         image = Path(tmp) / "roster"
-        execute([compiler, "build", ir, *flags, *GRANTS, *extra, "-o", image])
+        execute([compiler, "build", ir, *flags, *GRANTS, "--grant", "threads=1", "-o", image])
         command = [image]
     else:
-        command = [compiler, "run", ir, *flags, "--engine", engine, *GRANTS, *extra]
+        command = [compiler, "run", ir, *flags, "--engine", engine, *GRANTS, "--grant", "threads=1"]
     for mode in ("fresh", "index"):
         data, expected = workload(mode)
         time_run([rust], data, expected, f"rust {mode}")

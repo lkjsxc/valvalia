@@ -18,7 +18,13 @@ pub struct Counters {
 
 impl Counters {
     pub fn new(fresh: bool) -> Counters {
-        Counters { fresh, expanded: 0, examined: 0, staged: 0, bytes: 0 }
+        Counters {
+            fresh,
+            expanded: 0,
+            examined: 0,
+            staged: 0,
+            bytes: 0,
+        }
     }
 
     pub fn include(&mut self, part: &Counters) {
@@ -48,6 +54,9 @@ impl Counters {
     }
 
     pub fn summary(&self) -> String {
-        format!("counts {} {} {} {}\n", self.expanded, self.examined, self.staged, self.bytes)
+        format!(
+            "counts {} {} {} {}\n",
+            self.expanded, self.examined, self.staged, self.bytes
+        )
     }
 }

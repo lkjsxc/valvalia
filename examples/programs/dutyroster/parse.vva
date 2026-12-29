@@ -10,7 +10,10 @@ pub struct Fault {
 }
 
 pub fn error(col: usize, what: &str) -> Fault {
-    Fault { col, what: String::from(what) }
+    Fault {
+        col,
+        what: String::from(what),
+    }
 }
 
 pub struct Fields<'a> {
@@ -20,7 +23,9 @@ pub struct Fields<'a> {
 }
 
 pub fn fields(line: &str) -> Result<Fields<'_>, Fault> {
-    if line.len() > 256 { return Err(error(257, "line-limit")); }
+    if line.len() > 256 {
+        return Err(error(257, "line-limit"));
+    }
     let mut words = Vec::new();
     let mut columns = Vec::new();
     let data = line.as_bytes();
@@ -40,21 +45,33 @@ pub fn fields(line: &str) -> Result<Fields<'_>, Fault> {
             columns.push(begin + 1);
         }
     }
-    Ok(Fields { words, columns, end: data.len() + 1 })
+    Ok(Fields {
+        words,
+        columns,
+        end: data.len() + 1,
+    })
 }
 
 impl<'a> Fields<'a> {
-    pub fn len(&self) -> usize { self.words.len() }
+    pub fn len(&self) -> usize {
+        self.words.len()
+    }
 
-    pub fn word(&self, index: usize) -> &str { self.words[index] }
+    pub fn word(&self, index: usize) -> &str {
+        self.words[index]
+    }
 
     pub fn fault(&self, index: usize, what: &str) -> Fault {
-        if index >= self.len() { return error(self.end, what); }
+        if index >= self.len() {
+            return error(self.end, what);
+        }
         error(self.columns[index], what)
     }
 
     pub fn expect(&self, n: usize) -> Result<(), Fault> {
-        if self.len() != n { return Err(self.fault(n, "fields")); }
+        if self.len() != n {
+            return Err(self.fault(n, "fields"));
+        }
         Ok(())
     }
 
@@ -92,7 +109,9 @@ impl<'a> Fields<'a> {
         }
         let h = (b[0] - b'0') * 10 + b[1] - b'0';
         let m = (b[3] - b'0') * 10 + b[4] - b'0';
-        if h > 23 || m > 59 { return Err(self.fault(i, "time")); }
+        if h > 23 || m > 59 {
+            return Err(self.fault(i, "time"));
+        }
         Ok(h as i64 * 60 + m as i64)
     }
 
@@ -111,7 +130,9 @@ pub fn shift(f: &Fields) -> Result<String, Fault> {
 impl<'a> Fields<'a> {
     pub fn name(&self, i: usize) -> Result<String, Fault> {
         let word = self.word(i);
-        if word.len() > 24 { return Err(self.fault(i, "name")); }
+        if word.len() > 24 {
+            return Err(self.fault(i, "name"));
+        }
         for b in word.as_bytes() {
             if !b.is_ascii_alphanumeric() && *b != b'_' && *b != b'-' {
                 return Err(self.fault(i, "name"));
