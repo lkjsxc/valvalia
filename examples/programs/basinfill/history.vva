@@ -23,11 +23,11 @@ pub fn initial(g: &Grid) -> Result<State, Fault> {
     Ok(State { revision: 0, open, surface, fill })
 }
 
-pub fn reject(g: &Grid, state: &State, command: &Command) -> Option<&'static str> {
+pub fn reject(g: &Grid, open: &[bool], command: &Command) -> Option<&'static str> {
     let i = command.cell;
     if compass::edge(g, i) { return Some("edge"); }
-    if command.action == OPEN && state.open[i] { return Some("already"); }
-    if command.action == CLOSE && !state.open[i] { return Some("absent"); }
+    if command.action == OPEN && open[i] { return Some("already"); }
+    if command.action == CLOSE && !open[i] { return Some("absent"); }
     None
 }
 
@@ -91,7 +91,7 @@ pub fn play(plan: &Plan, out: &mut String) -> Result<(), Fault> {
             route::show("route", &cmd.name, &answer, out);
             continue;
         }
-        if let Some(reason) = reject(g, &state, cmd) {
+        if let Some(reason) = reject(g, &state.open, cmd) {
             out.push_str(&format!("refused {} {}\n", cmd.line, reason));
             continue;
         }

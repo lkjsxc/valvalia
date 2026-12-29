@@ -18,8 +18,10 @@ fn number(word: &str, line: usize, field: usize, limit: usize,
 
 fn header(line: &str) -> Result<Plan, Fault> {
     let fields: Vec<&str> = line.split_ascii_whitespace().collect();
-    if fields.len() != 4 { return Err(fault(1, 0, "header")); }
-    if fields[0] != "map" && fields[0] != "near" && fields[0] != "spill" && fields[0] != "fill"
+    let tiled = !fields.is_empty() && fields[0] == "tiles";
+    let wanted = if tiled { 5usize } else { 4usize };
+    if fields.len() != wanted { return Err(fault(1, 0, "header")); }
+    if !tiled && fields[0] != "map" && fields[0] != "near" && fields[0] != "spill" && fields[0] != "fill"
         && fields[0] != "route" && fields[0] != "edit" {
         return Err(fault(1, 1, "mode"));
     }
@@ -30,8 +32,13 @@ fn header(line: &str) -> Result<Plan, Fault> {
     if width * height > 4096 { return Err(fault(1, 3, "cells")); }
     let area = number(fields[3], 1, 4, 4, "area")?;
     if area != 1 && area != 4 { return Err(fault(1, 4, "area")); }
+    let slots = if tiled {
+        let k = number(fields[4], 1, 5, width.min(4), "slots")?;
+        if k == 0 { return Err(fault(1, 5, "slots")); }
+        k
+    } else { 1usize };
     let grid = Grid { width, height, area, ground: Vec::new() };
-    Ok(Plan { grid, mode: fields[0].to_string(), commands: Vec::new() })
+    Ok(Plan { slots, grid, mode: fields[0].to_string(), commands: Vec::new() })
 }
 
 fn read_row(grid: &mut Grid, row: &str, line: usize) -> Result<(), Fault> {
@@ -87,7 +94,7 @@ pub fn plan(source: &str) -> Result<Plan, Fault> {
         if result.commands.len() == 64 {
             return Err(fault(line, 1, "commands"));
         }
-        let next = command(&result.grid, result.mode == "edit", text, line)?;
+        let next = command(&result.grid, result.mode == "edit" || result.mode == "tiles", text, line)?;
         result.commands.push(next);
         line += 1;
     }

@@ -1,0 +1,47 @@
+// Inspect independent initial floods before delivery. An internal cut
+// is a wall during this step. It never adds an outlet.
+use crate::terrain::{Plan, Grid, Fault, fault};
+use crate::border::{self, Board, Batch};
+use crate::history::{self, ASK, OPEN};
+
+fn display(g: &Grid, batch: &Batch, out: &mut String) {
+    let s = &batch.surface;
+    out.push_str(&format!("tile {} {} {} {}\n",
+        batch.edit, batch.sender, s.left, s.right));
+    let width = s.right - s.left;
+    for y in 0..g.height {
+        let ground = border::segment(g, y, s.left, s.right);
+        let spills = &s.levels[y * width..(y + 1) * width];
+        out.push_str(&format!("local {:?} {:?}\n", ground, spills));
+    }
+    for offer in &batch.offers {
+        out.push_str(&format!("send {} {} {}\n", offer.src, offer.dst, offer.cost));
+    }
+}
+
+fn rehearse(g: &Grid, board: &mut Board, out: &mut String) {
+    let replies = border::serial(g, board);
+    let mut next = Vec::new();
+    for reply in replies {
+        display(g, &reply, out);
+        next.push(reply.surface);
+    }
+    board.strips = next;
+}
+
+pub fn play(plan: &Plan, out: &mut String) -> Result<(), Fault> {
+    let g = &plan.grid;
+    let mut board = border::start(g, plan.slots);
+    rehearse(g, &mut board, out);
+    for cmd in &plan.commands {
+        if cmd.action == ASK { return Err(fault(cmd.line, 1, "local")); }
+        if let Some(reason) = history::reject(g, &board.open, cmd) {
+            out.push_str(&format!("refused {} {}\n", cmd.line, reason));
+            continue;
+        }
+        border::restart(&mut board, cmd.cell, cmd.action == OPEN);
+        rehearse(g, &mut board, out);
+        if out.len() > 2097152 { return Err(fault(0, 0, "output")); }
+    }
+    Ok(())
+}

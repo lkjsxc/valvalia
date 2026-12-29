@@ -1,4 +1,5 @@
 """Independent answers and bounded, sequential runs from the repository root."""
+import strips
 import histories
 import mutant
 import oracle
@@ -13,7 +14,7 @@ V = Path(os.environ["VALVALIA_COMPILER"]).resolve()
 FLAGS = ["--no-store", "--library-dir", V.parent / "library"]
 GRANTS = ["--grant", "input", "--grant", "out"]
 FIX = HERE / "fixtures"
-LATEST = 6
+LATEST = 7
 
 
 def call(argv, data=b"", limit=600):
@@ -81,6 +82,10 @@ def examples(stage):
 
     if stage >= 6:
         yield from histories.cases(request)
+
+
+    if stage >= 7:
+        yield from strips.tiles(request)
 
 
 def terrain_cases():

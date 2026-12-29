@@ -7,8 +7,8 @@ valvalia executable with an adjacent library directory and Rust on PATH.
 export VALVALIA_COMPILER="$PWD/target/valvalia"
 P=examples/programs/basinfill
 "$VALVALIA_COMPILER" run "$P/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$P/fixtures/map.txt"
-python3 -B "$P/check.py" interpreter --through 6
-python3 -B "$P/check.py" native --through 6
+python3 -B "$P/check.py" interpreter --through 7
+python3 -B "$P/check.py" native --through 7
 rustc --edition=2021 -O "$P/witness.rs" -o target/basin-rust
 target/basin-rust < "$P/fixtures/map.txt"
 ```
@@ -37,7 +37,7 @@ already have put a cheaper frontier cell on the queue. A value of 256
 means unknown internally.
 
 `fill` adds depth rows, checked volume and the first deepest index. Run
-`--through 6` to also run a scratch diagonal-step mutation. The corner hole
+`--through 7` to also run a scratch diagonal-step mutation. The corner hole
 in [the control pair](fixtures/diagonal.txt) must have no effect on the
 center. A hole directly above it drains the center.
 
@@ -53,3 +53,11 @@ revision, target index, volume before and after, changed indices and new
 fill report. Opening runs a decreasing flood from the new drain. Closing
 rebuilds from the remaining outlets. Both compare every cell with a fresh
 solve. See [a complete cycle](fixtures/edit.txt).
+
+`tiles WIDTH HEIGHT AREA SLOTS` examines the first local solve in each
+vertical strip without delivery. Use 1 to min(4, width) slots. Output
+lists revision, slot, half-open column range, paired ground and local
+spill rows, then each outgoing offer as source, destination and cost.
+The mode takes edits only. Cuts never count as outlets, even when a strip
+contains just one column. Reopening work starts in the affected strip,
+while closing resets them all.

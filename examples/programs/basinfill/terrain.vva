@@ -36,6 +36,7 @@ pub struct Command {
 }
 
 pub struct Plan {
+    pub slots: usize,
     pub grid: Grid,
     pub mode: String,
     pub commands: Vec<Command>,

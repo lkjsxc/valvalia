@@ -1,3 +1,5 @@
+mod border;
+mod tiles;
 mod history;
 mod route;
 mod volume;
@@ -10,6 +12,7 @@ mod parse;
 use crate::terrain::{Plan, Fault};
 
 fn run(plan: &Plan, out: &mut String) -> Result<(), Fault> {
+    if plan.mode == "tiles" { return tiles::play(plan, out); }
     if plan.mode == "edit" { return history::play(plan, out); }
     if plan.mode == "route" {
         let g = &plan.grid;
