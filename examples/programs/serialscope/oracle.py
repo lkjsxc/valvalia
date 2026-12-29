@@ -234,6 +234,16 @@ def echoes():
         yield c.line("echo"), "@1\n" + "".join(echo_rows(c))
 
 
+def sample_row(sweep,t):
+    a, b, v, i, bit, source = next(x for x in sweep.spans if x[0] <= t < x[1])
+    text = f"sample {t} {i} {a} {b} {v} {boolean(bit)}"
+    if source:
+        f, g, value = sweep.spans[source-1][:3]
+        yield f"{text} force {source} {f} {g} {value}\n"
+    else:
+        yield f"{text} initial\n"
+
+
 def proof(c, side, n, k):
     sweep = Sweep([c.tx, c.rx][side-1])
     prefix = f"vote {side} {n} {k} "
@@ -242,13 +252,7 @@ def proof(c, side, n, k):
         yield row
         times = list(map(int, row.split()[4:7]))
         for t in times:
-            a, b, v, i, bit, source = next(x for x in sweep.spans if x[0] <= t < x[1])
-            text = f"sample {t} {i} {a} {b} {v} {boolean(bit)}"
-            if source:
-                f, g, value = sweep.spans[source-1][:3]
-                yield f"{text} force {source} {f} {g} {value}\n"
-            else:
-                yield f"{text} initial\n"
+            yield from sample_row(sweep,t)
         high = count_high(sweep, times[0], times[2]+1)
         yield f"majority {3-high} low {high} high\n"
     else:
@@ -406,3 +410,118 @@ def speeds():
     for _,c in workloads():
         for kind in ("ticks","jump"):
             yield c.line("count-"+kind), "@1\n"+metrics(c, kind=="jump")+"".join(trace_rows(c))
+
+
+def team_rows(c, a, b, ident):
+    yield f"capture {ident}\n"
+    x, y = Sweep(c.tx).end, Sweep(c.rx).end
+    cuts = [(min(x, a+i), min(y, b+i)) for i in range(3)] + [(x, y)]*3
+    for n, (left, right) in enumerate(cuts, 1):
+        tx, na, ta = snapshot(c.tx, c.preset, 1, left, n == 6)
+        rx, nb, tb = snapshot(c.rx, c.preset, 2, right, n == 6)
+        paired, pending = min(na, nb), abs(na-nb)
+        yield f"round {n} {paired} {pending}\n"
+        yield tx
+        yield rx
+        reasons = ["ended" if n == 6 else "round"]
+        if n == 3:
+            reasons += ["offset", "capture", "wire", "preset", "range", "payload", "evidence"]
+        for why in reasons:
+            yield f"refuse {why} {n+1} {left} {ta} {right} {tb} {paired} {pending}\n"
+    yield from trace_rows(c)
+
+
+def team_cases():
+    split = Case([(5,100), (1,500), (1,900), (33,100), (4,900)],
+                 [(2,900)] + frame(7, bad=True, low=True))
+    quiet = Case([(15,900)], [(2,100)], "O8")
+    yield (split, 2, 8), (quiet, 0, 1)
+    held = Case([(40,100),(4,900)], [(4,900),(44,100)])
+    yield (held, 2, 1), (quiet, 0, 1)
+    pair = Case(frame(85,"O8") + frame(170,"O8"),
+                [(1,100), (7,900)] + frame(85,"O8"), "O8")
+    yield (pair, 5, 4), (Case([], [(50,900)]), 0, 0)
+    mixed = Case([(5,900)] + frame(127), frame(127) + frame(10))
+    yield (mixed, 49, 0), (split, 7, 46)
+
+
+def teams():
+    for first, second in team_cases():
+        c, a, b = first
+        d, x, y = second
+        single = "@1\n" + "".join(team_rows(*first, 1))
+        double = single + "".join(team_rows(*second, 2))
+        more = d.line(f"pair/{x}/{y}")
+        for order in ("forward", "reverse"):
+            for slots in ("serial", 1, 2):
+                yield c.line(f"team/{slots}/{order}/{a}/{b}"), single
+            for slots in ("serial", 3, 4):
+                line = c.line(f"team/{slots}/{order}/{a}/{b}").rstrip()
+                yield f"{line} ; {more}", double
+    for command, reason in [
+        ("  team/5/forward/0/0 3 7 0 ||", "header"),
+        ("team/1/normal/0/0 3 7 0 ||", "header"),
+        ("team/1/forward/0/0 3 7 0 || ; pair/0/0 3 7 0 ||", "group"),
+        ("team/3/forward/0/0 3 7 0 ||", "group"),
+        ("team/2/forward/1/0 3 7 0 ||", "1 cut"),
+        ("team/4/reverse/0/0 3 7 0 || ; pair/0/1 3 7 0 ||", "2 cut"),
+        ("team/3/forward/0/0 3 7 0 || ; pair/0/0 3 7 0 | 1 1024 |", "2 1 2 level"),
+        ("team/serial/reverse/0/0 3 7 0 || ;", "header"),
+    ]:
+        yield command+"\n", f"@1\nerror team {reason}\n"
+
+
+def review_rows(c, arg):
+    tx, rx = full(c.tx, c.preset), full(c.rx, c.preset)
+    reports = list(echo_rows(c))
+    if arg == "first":
+        indices = [i for i,row in enumerate(reports)
+                   if not row.startswith("echo ") or "true" in row]
+        if not indices:
+            yield f"clean {len(reports)}\n"
+            return
+        index = indices[0]
+    else:
+        index = int(arg)-1
+    if index >= len(reports):
+        yield "no frame\n"
+        return
+    yield reports[index]
+    items = []
+    for side,(frames,runs) in enumerate([(tx,c.tx), (rx,c.rx)], 1):
+        if index < len(frames):
+            frame = frames[index]
+            yield f"frame {side} {frame.trial} {frame.start} {frame.tick} {frame.fields()}\n"
+            votes = list(trials(Sweep(runs),c.preset))[frame.trial-1][1]
+            items.append((side,frame,votes))
+    for k in range(11):
+        if len(items) == 2:
+            (_,a,x),(_,b,y) = items
+            flags = (x[k][3] != y[k][3],
+                     any(0 < v[k][2] < 7 for v in (x,y)),
+                     (k == 9 and (a.parity or b.parity)) or (k == 10 and (a.stop or b.stop)),
+                     k == 0 and not 0 <= b.start-a.start <= c.delay)
+            if not any(flags):
+                continue
+            yield f"inspect {k} " + " ".join(map(boolean, flags)) + "\n"
+        for side,frame,_ in items:
+            for row in proof(c,side,frame.trial,k):
+                if row.startswith("first "):
+                    break
+                yield row
+
+
+def reviews():
+    remap = Case([(1,100),(3,900)] + frame(3)+frame(4), [(4,900)] + frame(3)+frame(6))
+    split = Case([(5,100),(1,500),(1,900),(33,100),(4,900)], frame(0))
+    changed = Case(split.tx, [(3,900),(4,100),(4,900),(32,100),(4,900)])
+    for c in [*echo_cases(), changed, remap, Case([], []), Case(frame(12,"O8"),frame(9,"O8",True,True),"O8")]:
+        yield c.line("review/first"), "@1\n" + "".join(review_rows(c, "first"))
+    for arg in ("1", "2"):
+        yield split.line(f"review/{arg}"), "@1\n" + "".join(review_rows(split, arg))
+    sample = Case([(5,500),(7,100),(2,100),(1,500)], [])
+    for t in (0,4,5,13,14,15):
+        answer = "".join(sample_row(Sweep(sample.tx), t)) if t < 15 else "no sample\n"
+        yield sample.line(f"sample/1/{t}"), "@1\n" + answer
+    for cmd in ("review/0", "review/1/2", "sample/3/1"):
+        yield sample.line(cmd), "@1\nerror 0 1 command\n"

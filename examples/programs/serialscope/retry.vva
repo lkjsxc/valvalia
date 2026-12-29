@@ -120,7 +120,7 @@ pub fn challenge(out: &mut String, c: &Capture, owner: &Owner, p: Plan,
 }
 
 pub fn replay(out: &mut String, c: &Capture, owner: &Owner, old: Plan) {
-    if owner.round == 6 {
+    if owner.tx.state.ended {
         let mut data = owner.request(c, 1, c.tx.end, false);
         data.end += 1;
         reject(out, owner, request(c, owner, 1, data));

@@ -1,5 +1,6 @@
 """Generate invented captures and compare every output byte with written answers."""
 import oracle
+import threadcheck
 import argparse
 import fcntl
 import os
@@ -83,6 +84,12 @@ def cases(stage):
         yield from oracle.retries()
     if stage >= 11:
         yield from oracle.speeds()
+    if stage >= 13:
+        for name, generator in (("team", oracle.teams), ("review", oracle.reviews)):
+            examples = (HERE / "fixtures" / (name + ".txt")).read_text().splitlines()
+            inputs = list(generator())
+            assert examples and set(examples) <= {s.rstrip() for s, _ in inputs}
+            yield from inputs
 
 
 def check(engine, stage):
@@ -108,7 +115,8 @@ def check(engine, stage):
     (TMP / "expected").write_bytes(want)
     timed = (42 if engine == "interpreter" else 82) if stage >= 11 else 0
     twins = 24 if stage >= 12 else 0
-    total = count + timed + twins
+    teams = threadcheck.expected(engine) if stage >= 13 else 0
+    total = count + timed + twins + teams
     print(f"{engine} through {stage} expected={total}", flush=True)
     run(["rustc", "--edition=2021", HERE / "model.rs", "-O", "-o", TMP / "rust"])
     compare("Rust", run([TMP / "rust"], raw), want)
@@ -122,6 +130,9 @@ def check(engine, stage):
         from timing import measurement
         n = measurement(engine, run, compare, COMPILER, FLAGS, GRANTS, HERE, TMP)
         assert n == timed
+    if teams:
+        n = threadcheck.exercise(engine, run, compare, number, COMPILER, FLAGS, GRANTS, HERE, TMP)
+        assert n == teams
     print(f"{engine} through {stage} expected={total} completed={total} results={total} "
           f"missing=0 Rust=match bytes={len(want)} complete")
 
@@ -129,7 +140,7 @@ def check(engine, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 13))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 14))
     args = parser.parse_args()
     try:
         check(args.engine, args.through)

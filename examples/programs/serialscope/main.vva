@@ -1,3 +1,8 @@
+mod review;
+mod audit;
+mod team;
+mod workers;
+mod session;
 mod speed;
 mod retry;
 mod validate;
@@ -26,6 +31,8 @@ fn dispatch(line: &str, c: &capture::Capture) -> String {
         "data" => data::describe(c),
         "frames" => frames::describe(c),
         "echo" => echo::describe(c),
+        _ if command.starts_with("review/") => review::describe(command, c),
+        _ if command.starts_with("sample/") => evidence::sample_at(command, c),
         _ if command.starts_with("proof/") => evidence::describe(command, c),
         "ticks" | "jump" => trace::describe(c, command == "jump"),
         _ if command.starts_with("cut/") => owner::serial(command, c),
@@ -40,6 +47,11 @@ fn dispatch(line: &str, c: &capture::Capture) -> String {
 fn analyze(line: &str) -> String {
     if line.len() > LINE_BYTES {
         return String::from("error 0 0 line\n");
+    }
+    if let Some(command) = line.split_ascii_whitespace().next() {
+        if command.starts_with("team/") {
+            return team::analyze(line);
+        }
     }
     match capture::read(line) {
         Ok(c) => dispatch(line, &c),
@@ -66,7 +78,7 @@ fn load(input: &mut Stdin) -> Result<String, &'static str> {
     }
 }
 
-pub fn main(mut input: Stdin, mut out: Stdout) {
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
     let text = match load(&mut input) {
         Ok(text) => text,
         Err(message) => {

@@ -60,7 +60,7 @@ fn lookup<'a>(c: &Capture, wire: &'a Wire, tick: usize) -> Option<Sample<'a>> {
     None
 }
 
-fn explain(out: &mut String, c: &Capture, wire: &Wire, side: usize, vote: &Vote) {
+pub fn explain(out: &mut String, c: &Capture, wire: &Wire, side: usize, vote: &Vote) {
     vote.write(out, side);
     let mut count = 0usize;
     for tick in vote.center - 1..=vote.center + 1 {
@@ -137,5 +137,30 @@ pub fn describe(command: &str, c: &Capture) -> String {
         }
     }
     out.push_str("same data and boundaries\n");
+    out
+}
+
+// A tick before the first start can still have the initial high level.
+fn position(command: &str) -> Option<(usize, usize)> {
+    let mut fields = command.split('/');
+    fields.next()?;
+    let side: usize = fields.next()?.parse().ok()?;
+    let tick: usize = fields.next()?.parse().ok()?;
+    if side < 1 || side > 2 || fields.next().is_some() {
+        return None;
+    }
+    Some((side, tick))
+}
+
+pub fn sample_at(command: &str, c: &Capture) -> String {
+    let Some((side, tick)) = position(command) else {
+        return String::from("error 0 1 command\n");
+    };
+    let wire = if side == 1 { &c.tx } else { &c.rx };
+    let Some(sample) = lookup(c, wire, tick) else {
+        return String::from("no sample\n");
+    };
+    let mut out = String::new();
+    sample.write(&mut out);
     out
 }

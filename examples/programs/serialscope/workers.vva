@@ -1,0 +1,133 @@
+use crate::batch::{decode, Batch, Reply};
+use crate::capture::Capture;
+use crate::owner::Owner;
+use crate::retry::{issue, serial, Plan, Replies};
+use crate::session::Session;
+use crate::validate::Refusal;
+
+// Two wires share the same immutable capture. Each closure owns its
+// clipped runs and a copy of its slot's last accepted decoder.
+pub fn paired(c: &Capture, a: Batch, b: Batch) -> Replies {
+    let (worker, rx) = std::task::spawn(
+        move || decode(c, a),
+        move || decode(c, b),
+    );
+    let tx = worker.join();
+    Replies { tx, rx }
+}
+
+// Slot order is stable, independent of OS scheduling. For three slots
+// the last one owns both wires of the second capture. The vector holds
+// proposals only. No job gets a loan of the owner's accepted state.
+struct Slot {
+    group: usize,
+    batches: Vec<Batch>,
+    answers: Vec<Reply>,
+}
+
+impl Slot {
+    fn single(group: usize, batch: Batch) -> Self {
+        Self {
+            group,
+            batches: vec![batch],
+            answers: Vec::new(),
+        }
+    }
+
+    fn both(group: usize, tx: Batch, rx: Batch) -> Self {
+        // Pop send first and receive second.
+        Self {
+            group,
+            batches: vec![rx, tx],
+            answers: Vec::new(),
+        }
+    }
+
+    fn run(&mut self, shared: &Session) {
+        let input = &shared.inputs[self.group];
+        while let Some(batch) = self.batches.pop() {
+            let answer = decode(&input.capture, batch);
+            self.answers.push(answer);
+        }
+    }
+}
+
+fn fill(slots: &mut Vec<Slot>, group: usize, split: bool, a: Batch, b: Batch) {
+    if split {
+        slots.push(Slot::single(group, a));
+        slots.push(Slot::single(group, b));
+    } else {
+        slots.push(Slot::both(group, a, b));
+    }
+}
+
+fn take(slots: &mut Vec<Slot>, group: usize, split: bool) -> Result<Replies, Refusal> {
+    let Some(mut last) = slots.pop() else {
+        return Err(Refusal::Payload);
+    };
+    if last.group != group || !last.batches.is_empty() {
+        return Err(Refusal::Payload);
+    }
+    let Some(rx) = last.answers.pop() else {
+        return Err(Refusal::Payload);
+    };
+    if split {
+        if !last.answers.is_empty() {
+            return Err(Refusal::Payload);
+        }
+        let Some(first) = slots.pop() else {
+            return Err(Refusal::Payload);
+        };
+        last = first;
+    }
+    if last.group != group || last.answers.len() != 1 || !last.batches.is_empty() {
+        return Err(Refusal::Payload);
+    }
+    let tx = last.answers.pop().unwrap();
+    Ok(Replies { tx, rx })
+}
+
+fn many(shared: &Session, owners: &[Owner], plans: &[Plan]) -> Result<Vec<Replies>, Refusal> {
+    let mut slots = Vec::new();
+    for i in 0..shared.inputs.len() {
+        let c = &shared.inputs[i].capture;
+        let (a,b) = issue(c, &owners[i], plans[i])?;
+        let split = shared.slots == 4 || (shared.slots == 3 && i == 0);
+        fill(&mut slots, i, split, a, b);
+    }
+    if slots.len() != shared.slots {
+        return Err(Refusal::Payload);
+    }
+    std::slice::par_for_each(&mut slots, |_, slot| slot.run(shared));
+    // Recover by position before trusting any self-reported tag.
+    let mut result = Vec::new();
+    if shared.inputs.len() == 2 {
+        let second = take(&mut slots, 1, shared.slots == 4)?;
+        let first = take(&mut slots, 0, true)?;
+        result.push(first);
+        result.push(second);
+    } else {
+        result.push(take(&mut slots, 0, false)?);
+    }
+    if !slots.is_empty() {
+        return Err(Refusal::Payload);
+    }
+    Ok(result)
+}
+
+pub fn run(shared: &Session, owners: &[Owner], plans: &[Plan]) -> Result<Vec<Replies>, Refusal> {
+    if shared.slots == 1 || shared.slots >= 3 {
+        return many(shared, owners, plans);
+    }
+    let mut answers = Vec::new();
+    for i in 0..shared.inputs.len() {
+        let c = &shared.inputs[i].capture;
+        let (a,b) = issue(c, &owners[i], plans[i])?;
+        if shared.slots == 2 {
+            answers.push(paired(c, a, b));
+        } else {
+            answers.push(serial(c, a, b));
+        }
+    }
+    Ok(answers)
+}

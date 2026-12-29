@@ -18,6 +18,7 @@ pub enum Refusal {
     Offset,
     Range,
     Payload,
+    Evidence,
 }
 
 impl Refusal {
@@ -31,6 +32,7 @@ impl Refusal {
             Self::Offset => "offset",
             Self::Range => "range",
             Self::Payload => "payload",
+            Self::Evidence => "evidence",
         }
     }
 }
@@ -131,6 +133,9 @@ pub fn proposal(c: &Capture, saved: Decoder, tag: Tag, answer: &Reply) -> Result
     }
     if !same_state(&state, &answer.next) || !same_events(&expected, &answer.events) {
         return Err(Refusal::Payload);
+    }
+    if !crate::audit::verify(c, saved, answer) {
+        return Err(Refusal::Evidence);
     }
     Ok(())
 }

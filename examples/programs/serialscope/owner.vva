@@ -61,8 +61,12 @@ impl Owner {
     }
 
     pub fn progress(&self, out: &mut String) {
+        self.progress_at(out, self.round);
+    }
+
+    pub fn progress_at(&self, out: &mut String, round: usize) {
         out.push_str(&format!("round {} {} {}\n",
-            self.round, self.ledger.pairs.len(), self.ledger.pending()));
+            round, self.ledger.pairs.len(), self.ledger.pending()));
         snapshot(out, 1, &self.tx);
         snapshot(out, 2, &self.rx);
     }
