@@ -55,13 +55,24 @@ pub fn sections(job: Job) -> Vec<Section> {
 pub fn describe(job: Job) -> String {
     let mut text = String::new();
     for part in sections(job) {
-        text.push_str(&format!("section {} {} {} {} {} {}\n",
-            part.copy, part.number, part.first, part.pages,
-            part.count, part.count * 4 - part.pages));
+        text.push_str(&format!(
+            "section {} {} {} {} {} {}\n",
+            part.copy,
+            part.number,
+            part.first,
+            part.pages,
+            part.count,
+            part.count * 4 - part.pages
+        ));
         for i in 0..part.count {
             let k = part.key(i);
-            text.push_str(&format!("key {} {} {} {}\n",
-                part.start + i, k.copy, k.section, k.depth));
+            text.push_str(&format!(
+                "key {} {} {} {}\n",
+                part.start + i,
+                k.copy,
+                k.section,
+                k.depth
+            ));
         }
     }
     text

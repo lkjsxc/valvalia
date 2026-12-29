@@ -59,7 +59,11 @@ impl Delivery {
         item.position == 0
     }
 
-    pub fn rehearse(&mut self, original: &[Envelope], count: usize) -> Option<Vec<Envelope>> {
+    pub fn rehearse(
+        &mut self,
+        original: &[Envelope],
+        count: usize,
+    ) -> Option<Vec<Envelope>> {
         if matches!(self.fault, Fault::Clean) {
             return None;
         }
@@ -80,14 +84,14 @@ impl Delivery {
                             let previous = self.lost.unwrap();
                             bad.address = previous.address;
                             bad.pair = previous.pair;
-                        },
+                        }
                         Fault::OtherJob => bad.address.job += 1,
                         Fault::OtherKey => bad.address.key.depth += 1,
                         Fault::OtherSide => bad.address.back = false,
                         Fault::OldRequest => id -= 1,
                         Fault::OtherWorker => worker = original.len(),
                         Fault::OutOfRange => bad.position = count,
-                        Fault::Clean => {},
+                        Fault::Clean => {}
                     }
                     items.push(bad);
                 } else {

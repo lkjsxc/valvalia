@@ -31,7 +31,10 @@ pub struct Error {
 }
 
 pub fn error(field: usize, reason: &str) -> Error {
-    Error { field, reason: String::from(reason) }
+    Error {
+        field,
+        reason: String::from(reason),
+    }
 }
 
 pub fn number(words: &[&str], i: usize, limit: usize) -> Result<usize, Error> {
@@ -83,7 +86,16 @@ pub fn parse(words: &[&str]) -> Result<Job, Error> {
     if words.len() > 6 && !matches!(mode, Mode::Inspect | Mode::Replay) {
         return Err(error(7, "extra"));
     }
-    Ok(Job { mode, id, pages, copies, section, tray, sheets, keys: sheets * copies })
+    Ok(Job {
+        mode,
+        id,
+        pages,
+        copies,
+        section,
+        tray,
+        sheets,
+        keys: sheets * copies,
+    })
 }
 
 pub fn header(job: Job) -> String {
@@ -94,6 +106,8 @@ pub fn header(job: Job) -> String {
         Mode::Proof => "proof",
         Mode::Inspect => "inspect",
     };
-    format!("job {} {} {} {} {} {} {}\n", job.id, name, job.pages,
-        job.copies, job.section, job.tray, job.keys)
+    format!(
+        "job {} {} {} {} {} {} {}\n",
+        job.id, name, job.pages, job.copies, job.section, job.tray, job.keys
+    )
 }

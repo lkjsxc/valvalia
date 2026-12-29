@@ -126,19 +126,32 @@ pub fn proof(j: Job, words: &[&str]) -> Result<String, Error> {
             }
             for i in 0..count {
                 let p = 6 + 4 * i;
-                let front = Pair { left: value(words, p)?, right: value(words, p + 1)? };
-                let back = Pair { left: value(words, p + 2)?, right: value(words, p + 3)? };
+                let front = Pair {
+                    left: value(words, p)?,
+                    right: value(words, p + 1)?,
+                };
+                let back = Pair {
+                    left: value(words, p + 2)?,
+                    right: value(words, p + 3)?,
+                };
                 sheets[i].front = front;
                 sheets[i].back = back;
             }
-        },
+        }
         _ => {
             for s in &sheets {
-                result.push_str(&format!("sheet {} {} {} {} {} {} {}\n",
-                    s.key.copy, s.key.section, s.key.depth,
-                    s.front.left, s.front.right, s.back.left, s.back.right));
+                result.push_str(&format!(
+                    "sheet {} {} {} {} {} {} {}\n",
+                    s.key.copy,
+                    s.key.section,
+                    s.key.depth,
+                    s.front.left,
+                    s.front.right,
+                    s.back.left,
+                    s.back.right
+                ));
             }
-        },
+        }
     }
     read(j, &sheets, &mut result);
     Ok(result)

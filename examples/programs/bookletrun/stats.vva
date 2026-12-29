@@ -32,7 +32,9 @@ impl Stats {
     }
 
     pub fn describe(&self, fed: usize, spoiled: usize) -> String {
-        format!("stats {} {} {} {} {}\n",
-            self.pairs, fed, spoiled, self.passes, self.bytes)
+        format!(
+            "stats {} {} {} {} {}\n",
+            self.pairs, fed, spoiled, self.passes, self.bytes
+        )
     }
 }

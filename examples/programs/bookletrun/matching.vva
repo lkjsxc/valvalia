@@ -58,8 +58,13 @@ impl Expected {
         Ok(())
     }
 
-    pub fn collect(&self, batches: &[Envelope], orders: &[Order],
-                   routes: &[Route], keys: &[Key]) -> Result<Vec<Side>, Rejection> {
+    pub fn collect(
+        &self,
+        batches: &[Envelope],
+        orders: &[Order],
+        routes: &[Route],
+        keys: &[Key],
+    ) -> Result<Vec<Side>, Rejection> {
         let mut delivered = vec![false; self.slots];
         let mut by_position: Vec<Option<Side>> = vec![None; orders.len()];
         for batch in batches {

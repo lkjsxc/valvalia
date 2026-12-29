@@ -1,5 +1,5 @@
-use crate::ticket::Stamp;
 use crate::job::Job;
+use crate::ticket::Stamp;
 
 // A serial is issued once, at the first observed outcome of a front.
 // Serial zero is the sentinel for a key with no filed physical sheet.

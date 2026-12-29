@@ -1,3 +1,5 @@
+mod shutdown;
+mod schedule;
 mod stats;
 mod matching;
 mod delivery;
@@ -13,16 +15,16 @@ mod layout;
 mod job;
 
 fn process(line: &str, row: usize) -> String {
-    let mut fields: Vec<&str> = line.split_whitespace().take(11).collect();
-    let mut start = 0usize;
-    let mut slots = 1usize;
-    if !fields.is_empty() && fields[0] == "serial" {
-        match job::number(&fields, 1, 4) {
-            Ok(n) => slots = n,
-            Err(e) => return format!("error {} {} {}\n", row, start + e.field, e.reason),
-        }
-        start = 2;
-    }
+    // A trace flag, schedule, injection, six header fields and one
+    // extra word suffice to parse every mode except an explicit proof.
+    let mut fields: Vec<&str> = line.split_whitespace().take(14).collect();
+    let trace = !fields.is_empty() && fields[0] == "trace";
+    let offset = if trace { 1usize } else { 0usize };
+    let (schedule, size) = match schedule::parse(&fields[offset..]) {
+        Ok(setting) => setting,
+        Err(e) => return format!("error {} {} {}\n", row, offset + e.field, e.reason),
+    };
+    let mut start = offset + size;
     let mut fault = delivery::Fault::Clean;
     if fields.len() > start && fields[start] == "inject" {
         if fields.len() <= start + 1 {
@@ -38,7 +40,13 @@ fn process(line: &str, row: usize) -> String {
         fields = line.split_whitespace().collect();
     }
     let words = &fields[start..];
-    let config = dispatch::Config { slots, fault, report: false, rebuild: false };
+    let config = dispatch::Config {
+        schedule,
+        trace,
+        fault,
+        report: false,
+        rebuild: false,
+    };
     match job::parse(words) {
         Ok(j) => match j.mode {
             job::Mode::Sections => layout::describe(j),
@@ -55,12 +63,14 @@ fn process(line: &str, row: usize) -> String {
     }
 }
 
-pub fn main(mut input: Stdin, mut out: Stdout) {
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
     let mut bytes = Vec::new();
     let mut buf = [0u8; 4096];
     loop {
         let count = input.read(&mut buf).unwrap();
-        if count == 0 { break; }
+        if count == 0 {
+            break;
+        }
         if bytes.len() + count > job::MAX_BYTES {
             out.write(b"batch bytes\n");
             return;

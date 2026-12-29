@@ -7,6 +7,7 @@ import time
 import oracle
 import speed
 import ownership
+import parallel
 import shutil
 
 HERE = Path(__file__).resolve().parent
@@ -57,6 +58,13 @@ def check(engine, stage, suite):
     start = time.monotonic()
     WORK.mkdir(parents=True, exist_ok=True)
     cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
+    if suite.startswith("threads-") or suite == "sample" or (stage >= 13 and suite == "all"):
+        if stage < 13:
+            raise ValueError("parallel checks start at stage 13")
+        count = parallel.check(suite, cmd, WORK, run, compare)
+        print(f"{engine} through {stage} {suite} complete {count} parallel checks")
+        if suite != "all":
+            return
     if suite == "ownership" or (stage >= 12 and suite == "all"):
         if stage < 12:
             raise ValueError("ownership starts at stage 12")
@@ -123,18 +131,18 @@ def check(engine, stage, suite):
         data, expected = oracle.plans((1 if suite == "one" else 2,),
                                       pages.get(suite, range(1, 33)))
         compare("Rust plans", expected, run([rust], data))
-    elif suite == "all" and stage >= 4:
+    elif suite in ("all", "jobs") and stage >= 4:
         batch, result = oracle.plans()
         compare("Rust plans", result, run([rust], batch))
         data += batch
         expected += result
     compare(engine, expected, run(cmd, data))
-    if stage >= 8 and suite in ("core", "all"):
+    if stage >= 8 and suite in ("core", "all", "jobs"):
         malformed = (FIX / "errors.in").read_bytes()
         errors = (FIX / "errors.out").read_bytes()
         compare("bad records", errors, run(cmd, malformed))
         print(f"located errors {len(errors.splitlines())}/{len(malformed.splitlines())}")
-    if stage >= 4 and suite in ("core", "all"):
+    if stage >= 4 and suite in ("core", "all", "jobs"):
         mutant(cmd)
     n = len(data.splitlines())
     print(f"{engine} through {stage} {suite} complete {n}/{n} jobs, {len(expected)} bytes, "
@@ -144,8 +152,12 @@ def check(engine, stage, suite):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=["interpreter", "native"])
-    p.add_argument("--through", type=int, required=True, choices=range(1, 13))
-    p.add_argument("--suite", default="all", choices=["all", "one", "two", "two-odd", "two-even", "core", "ownership", "speed-small", "speed-large",
+    p.add_argument("--through", type=int, required=True, choices=range(1, 14))
+    p.add_argument("--suite", default="all", choices=[
+        "all", "jobs", "sample",
+        *[f"threads-{n}" for n in parallel.GRANTS],
+        *[f"threads-{n}-{g}" for n in parallel.GRANTS for g in parallel.GROUPS],
+        "one", "two", "two-odd", "two-even", "core", "ownership", "speed-small", "speed-large",
         *[f"speed-{tag}-{kind}{policy}" for tag in ("small", "large")
           for kind in ("clean", "fifth") for policy in ("", "-retain", "-rebuild")]])
     args = p.parse_args()

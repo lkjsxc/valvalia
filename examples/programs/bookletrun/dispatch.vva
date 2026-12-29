@@ -1,14 +1,17 @@
-use crate::matching::Expected;
-use crate::delivery::{Fault, Delivery};
-use crate::layout::Key;
+use crate::delivery::{Delivery, Fault};
 use crate::fold::Sheet;
 use crate::job::Job;
-use crate::protocol::{Address, Command, Envelope, Mail, Order, Receipt, Request, Route, Side};
+use crate::layout::Key;
+use crate::matching::Expected;
+use crate::protocol::{
+    Address, Command, Envelope, Mail, Order, Receipt, Request, Route, Side,
+};
 use crate::worker::{self, Worker};
 
 #[derive(Clone, Copy)]
 pub struct Config {
-    pub slots: usize,
+    pub schedule: crate::schedule::Schedule,
+    pub trace: bool,
     pub fault: Fault,
     pub rebuild: bool,
     pub report: bool,
@@ -23,14 +26,16 @@ pub struct Dispatch {
     pub stats: crate::stats::Stats,
     pub config: Config,
     pub job: Job,
+    pub history: String,
 }
 
 impl Dispatch {
     pub fn new(j: Job, book: &[Sheet], config: Config) -> Self {
-        let mut slots = Vec::with_capacity(config.slots);
-        for i in 0..config.slots {
+        let mut slots = Vec::with_capacity(config.schedule.slots);
+        for i in 0..config.schedule.slots {
             slots.push(Worker::new(i, j.id));
         }
+        let mut history = String::new();
         let mut keys = Vec::new();
         let mut routes = Vec::with_capacity(j.keys);
         let per_copy = (j.sheets + j.section - 1) / j.section;
@@ -38,13 +43,25 @@ impl Dispatch {
             let key = sheet.key;
             keys.push(key);
             let ordinal = (key.copy - 1) * per_copy + key.section - 1;
-            let worker = ordinal % config.slots;
+            let worker = config.schedule.assigned(ordinal);
             let local = slots[worker].assign(sheet);
+            if config.trace {
+                history.push_str(&format!(
+                    "assign {} {} {} {} {}\n",
+                    key.copy, key.section, key.depth, worker, local
+                ));
+            }
             routes.push(Route { worker, local });
         }
         Self {
-            config, stats: crate::stats::Stats::initial(j.keys),
-            slots, routes, keys, version: 0, job: j,
+            config,
+            history,
+            stats: crate::stats::Stats::initial(j.keys),
+            slots,
+            routes,
+            keys,
+            version: 0,
+            job: j,
             delivery: Delivery::new(config.fault),
         }
     }
@@ -60,8 +77,17 @@ impl Dispatch {
     fn route(&mut self, order: Order, back: bool, position: usize, result: Option<bool>) {
         let route = self.routes[order.slot];
         let key = self.slots[route.worker].stock[route.local].sheet.key;
-        let address = Address { job: self.job.id, key, serial: order.serial, back };
-        let request = Request { address, local: route.local, position };
+        let address = Address {
+            job: self.job.id,
+            key,
+            serial: order.serial,
+            back,
+        };
+        let request = Request {
+            address,
+            local: route.local,
+            position,
+        };
         let message = match result {
             Some(jam) => Command::Printed(request, jam),
             None => Command::Prepare(request),
@@ -69,21 +95,47 @@ impl Dispatch {
         self.slots[route.worker].inbox.commands.push(message);
     }
 
-    fn join(&mut self) -> Vec<Envelope> {
-        for i in 0..self.slots.len() {
-            worker::step(i, &mut self.slots[i]);
+    fn join(&mut self, prepare: bool, back: bool) -> Vec<Envelope> {
+        let schedule = self.config.schedule;
+        if schedule.parallel {
+            std::slice::par_for_each(&mut self.slots, worker::step);
+        } else {
+            for i in 0..self.slots.len() {
+                worker::step(i, &mut self.slots[i]);
+            }
         }
-        let mut answers = Vec::new();
-        for i in 0..self.slots.len() {
+
+        // No individual reply moves out before all the workers return.
+        // Even an idle worker must advance and reply to this request.
+        let mut answers = Vec::with_capacity(self.slots.len());
+        for position in 0..self.slots.len() {
+            let i = schedule.source(self.version, position);
             let answer = self.slots[i].reply.take().unwrap();
             assert_eq!(answer.id, self.version);
             assert_eq!(answer.worker, i);
+            if self.config.trace {
+                let kind = if prepare { "prepare" } else { "printed" };
+                let side = if back { "B" } else { "F" };
+                self.history.push_str(&format!(
+                    "deliver {} {} {} {} {}\n",
+                    answer.id,
+                    i,
+                    kind,
+                    side,
+                    answer.items.len()
+                ));
+            }
             answers.push(answer);
         }
         answers
     }
 
-    pub fn prepare(&mut self, orders: &[Order], back: bool, text: &mut String) -> Vec<Side> {
+    pub fn prepare(
+        &mut self,
+        orders: &[Order],
+        back: bool,
+        text: &mut String,
+    ) -> Vec<Side> {
         if orders.is_empty() {
             return Vec::new();
         }
@@ -92,7 +144,7 @@ impl Dispatch {
         for i in 0..orders.len() {
             self.route(orders[i], back, i, None);
         }
-        let batches = self.join();
+        let batches = self.join(true, back);
         let expected = Expected {
             job: self.job.id,
             id: self.version,
@@ -102,7 +154,9 @@ impl Dispatch {
         if back {
             if let Some(broken) = self.delivery.rehearse(&batches, orders.len()) {
                 match expected.collect(&broken, orders, &self.routes, &self.keys) {
-                    Err(reason) => text.push_str(&format!("refuse batch {}\n", reason.name())),
+                    Err(reason) => {
+                        text.push_str(&format!("refuse batch {}\n", reason.name()))
+                    }
                     Ok(_) => panic!("damaged delivery accepted"),
                 }
             }
@@ -123,7 +177,7 @@ impl Dispatch {
             let receipt = results[i];
             self.route(receipt.order, back, i, Some(receipt.jam));
         }
-        for answer in self.join() {
+        for answer in self.join(false, back) {
             assert!(answer.items.is_empty());
         }
     }
@@ -138,18 +192,58 @@ impl Dispatch {
         }
     }
 
-    pub fn close(&mut self, attempts: &[usize], finished: &[usize]) -> usize {
+    pub fn close(mut self, inventory: &[crate::shutdown::Position]) -> String {
+        let mut closed = Vec::new();
+        for slot in self.slots {
+            let state = slot.close();
+            assert_eq!(state.index, closed.len());
+            assert_eq!(state.job, self.job.id);
+            assert_eq!(state.version, self.version);
+            closed.push(state);
+        }
+        assert_eq!(closed.len(), self.config.schedule.slots);
+        assert_eq!(inventory.len(), self.routes.len());
+
+        // The local offsets in each worker must run from zero through the
+        // last assigned key with no duplicate, missing or extra entry.
+        let mut next = vec![0usize; closed.len()];
         for i in 0..self.routes.len() {
             let route = self.routes[i];
-            let item = &self.slots[route.worker].stock[route.local];
-            assert_eq!(item.attempts, attempts[i]);
-            assert_eq!(item.finished, finished[i]);
+            let position = inventory[i];
+            assert_eq!(next[route.worker], route.local);
+            next[route.worker] += 1;
+            let item = &closed[route.worker].stock[route.local];
+            assert!(item.sheet.key == self.keys[i]);
+            assert_eq!(item.attempts, position.attempts);
+            assert_eq!(item.finished, position.finished);
+            assert_eq!(item.waiting, position.waiting);
         }
-        let mut open = 0usize;
-        for slot in &mut self.slots {
-            assert_eq!(slot.last, self.version);
-            open += slot.close();
+        for state in closed {
+            assert_eq!(next[state.index], state.stock.len());
+            if self.config.trace {
+                let mut attempts = 0usize;
+                let mut done = 0usize;
+                let mut waiting = 0usize;
+                for item in &state.stock {
+                    attempts += item.attempts;
+                    if item.finished != 0 {
+                        done += 1;
+                    }
+                    if item.waiting != 0 {
+                        waiting += 1;
+                    }
+                }
+                self.history.push_str(&format!(
+                    "close {} {} {} {} {} {}\n",
+                    state.index,
+                    state.version,
+                    state.stock.len(),
+                    attempts,
+                    done,
+                    waiting
+                ));
+            }
         }
-        open
+        self.history
     }
 }

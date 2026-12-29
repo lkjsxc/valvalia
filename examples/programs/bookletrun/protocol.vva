@@ -60,7 +60,10 @@ pub struct Mail {
 
 impl Mail {
     pub fn empty(id: usize) -> Self {
-        Self { id, commands: Vec::new() }
+        Self {
+            id,
+            commands: Vec::new(),
+        }
     }
 }
 
