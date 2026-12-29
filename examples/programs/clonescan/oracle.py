@@ -35,3 +35,13 @@ def short():
                for xs in itertools.product([b"a", b"b", b"+"], repeat=n)]
     assert len(samples) == 40
     yield from itertools.product(samples, samples, [1, 2])
+
+
+def evidence(a, b, hits):
+    lines = []
+    for i, j, n in hits:
+        x, y = i+n, j+n
+        fields = ["match", i, x, j, y, a[i][2], a[x-1][3], b[j][2], b[y-1][3], n]
+        pairs = dict.fromkeys(f"{u[1]}={v[1]}" for u, v in zip(a[i:x], b[j:y]) if u[0] == "name")
+        lines.append(" ".join(map(str, [*fields, *pairs])))
+    return "".join(line + "\n" for line in lines) + f"complete {len(hits)}\n"

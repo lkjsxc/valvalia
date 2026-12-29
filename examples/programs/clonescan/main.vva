@@ -1,4 +1,5 @@
 mod wire;
+mod report;
 mod search;
 mod names;
 mod lex;
@@ -7,7 +8,7 @@ use wire::{Fault, fault};
 
 fn execute(raw: &[u8]) -> Result<String, Fault> {
     let r = wire::request(raw)?;
-    if r.mode != 3 && r.mode != 4 && !r.extra.is_empty() {
+    if r.mode != 3 && r.mode != 4 && r.mode != 15 && !r.extra.is_empty() {
         return Err(fault("trailing", "request", raw.len() - r.extra.len()));
     }
     if r.mode == 1 {
@@ -28,6 +29,13 @@ fn execute(raw: &[u8]) -> Result<String, Fault> {
         let limit = search::allowance(r.extra)?;
         let answer = search::all(&left, &right, r.minimum, limit)?;
         return search::positions(&answer.hits);
+    }
+    if r.mode == 5 {
+        let answer = search::all(&left, &right, r.minimum, wire::WORK)?;
+        return report::render(&left, &right, &answer.hits);
+    }
+    if r.mode == 15 {
+        return report::verify(&left, &right, r.minimum, r.extra);
     }
     Err(fault("mode", "request", 0))
 }

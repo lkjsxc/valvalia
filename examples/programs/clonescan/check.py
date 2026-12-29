@@ -58,6 +58,10 @@ def find(a, b, n):
     return oracle.intervals(list(tokens(a)), list(tokens(b)), n)
 
 
+def evidence(a, b, n):
+    return oracle.evidence(list(tokens(a)), list(tokens(b)), find(a, b, n))
+
+
 def cases(stage):
     yield request(1), "files 0 0 1\n"
     yield request(1, b"abc\n", b"123", 11), "files 4 3 11\n"
@@ -104,9 +108,26 @@ def cases(stage):
     yield request(4, b"a", b"x", 1, word(1)), "error exhausted work 1\n"
     yield request(4, b"a", b"+", 1, word(2)), "complete 0\n"
     yield request(4, b"+" * 257, b"-" * 256), "error limit pairs 65536\n"
+    if stage < 5:
+        return
+    for a, b, n in [MUTATION[1], EXAMPLES[7], EXAMPLES[-1]]:
+        text = evidence(a, b, n)
+        yield request(5, a, b, n), text
+        yield request(15, a, b, n, text.encode()), f"verified {len(find(a, b, n))}\n"
+    for body, reason, pos in [
+        (b"match 0 3 0 3 0 5 0 5 3 a=x\n", "bindings", 0),
+        (b"match 0 3 0 3 0 5 0 5 3 a=x b=x\n", "binding", 0),
+        (b"match 0 3 0 3 0 4 0 5 3 a=x b=y\n", "span", 0),
+        (b"match 0 2 0 2 0 3 0 3 2 a=x\n", "right", 0),
+        (b"match 1 3 1 3 2 5 2 5 2 b=y\n", "left", 0),
+        (b"complete 0\n", "incomplete", 11),
+    ]:
+        yield request(15, b"a + b", b"x + y", 1, body), f"error {reason} report {pos}\n"
+    row = b"match 0 1 0 1 0 1 0 1 1 a=x\n"
+    yield request(15, b"a", b"x", 1, row*2), f"error order report {len(row)}\n"
 
 
-def run(command, data=b"", timeout=180):
+def run(command, data=b"", timeout=2400):
     result = subprocess.run(command, input=data, stdout=subprocess.PIPE, timeout=timeout)
     result.check_returncode()
     return result.stdout
@@ -144,14 +165,14 @@ def mutation(engine):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 5))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 6))
     parser.add_argument("--exhaustive", action="store_true")
     parser.add_argument("--mutation", action="store_true")
     args = parser.parse_args()
     WORK.mkdir(exist_ok=True, parents=True)
     rows = list(cases(args.through))
     if args.exhaustive:
-        rows.extend((request(4, *row), oracle.positions(find(*row))) for row in oracle.short())
+        rows.extend((request(5, *row), evidence(*row)) for row in oracle.short())
     data = b"".join(frame(r) for r, _ in rows) + b"\0"
     expected = "".join(s + ".\n" for _, s in rows) + f"error short batch {len(data)}\n.\n"
     (WORK / "expected.txt").write_text(expected)

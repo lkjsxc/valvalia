@@ -1,0 +1,140 @@
+use crate::lex::Token;
+use crate::names;
+use crate::search::{self, Hit};
+use crate::wire::{self, Fault, fault};
+
+// A report row is self-contained. Only token origins are stored in hits.
+// Borrow both texts again for the short time needed to print the renaming.
+pub fn render<'a>(
+    a: &[Token<'a>],
+    b: &[Token<'a>],
+    hits: &[Hit],
+) -> Result<String, Fault> {
+    let mut text = String::new();
+    for h in hits {
+        let x = h.i + h.length;
+        let y = h.j + h.length;
+        let pairs = names::compare(a, b, h.i, h.j, h.length)
+            .map_err(|offset| fault("binding", "left", a[h.i + offset].start))?;
+        text.push_str(&format!("match {} {} {} {} {} {} {} {} {}",
+            h.i, x, h.j, y, a[h.i].start, a[x - 1].end,
+            b[h.j].start, b[y - 1].end, h.length));
+        pairs.describe(&mut text);
+        if text.len() > wire::OUTPUT {
+            return Err(fault("output", "report", wire::OUTPUT));
+        }
+    }
+    text.push_str(&format!("complete {}\n", hits.len()));
+    wire::bounded(text)
+}
+
+fn number(s: &str, at: usize) -> Result<usize, Fault> {
+    if s.is_empty() || (s.len() > 1 && s.as_bytes()[0] == b'0')
+        || !s.as_bytes().iter().all(|c| c.is_ascii_digit()) {
+        return Err(fault("number", "report", at));
+    }
+    s.parse::<usize>().map_err(|_| fault("number", "report", at))
+}
+
+fn row<'a>(
+    a: &[Token<'a>],
+    b: &[Token<'a>],
+    minimum: usize,
+    words: &[&str],
+    at: usize,
+) -> Result<Hit, Fault> {
+    if words.len() < 10 || words[0] != "match" {
+        return Err(fault("row", "report", at));
+    }
+    let i = number(words[1], at)?;
+    let x = number(words[2], at)?;
+    let j = number(words[3], at)?;
+    let y = number(words[4], at)?;
+    let length = number(words[9], at)?;
+    if length < minimum || i >= x || j >= y || x > a.len() || y > b.len()
+        || x - i != length || y - j != length {
+        return Err(fault("range", "report", at));
+    }
+    if number(words[5], at)? != a[i].start || number(words[6], at)? != a[x - 1].end
+        || number(words[7], at)? != b[j].start || number(words[8], at)? != b[y - 1].end {
+        return Err(fault("span", "report", at));
+    }
+
+    let mut pairs = names::compare(a, b, i, j, length)
+        .map_err(|_| fault("conflict", "report", at))?;
+    if words.len() != 10 + pairs.pairs.len() {
+        return Err(fault("bindings", "report", at));
+    }
+    for k in 0..pairs.pairs.len() {
+        let Some((left, right)) = words[10 + k].split_once('=') else {
+            return Err(fault("binding", "report", at));
+        };
+        if left != pairs.pairs[k].0 || right != pairs.pairs[k].1 {
+            return Err(fault("binding", "report", at));
+        }
+    }
+    // A successful predecessor would change the mapping, so reject
+    // immediately. A refusal leaves the mapping intact for the next test.
+    if i > 0 && j > 0 && pairs.accept(&a[i - 1], &b[j - 1]) {
+        return Err(fault("left", "report", at));
+    }
+    if x < a.len() && y < b.len() && pairs.accept(&a[x], &b[y]) {
+        return Err(fault("right", "report", at));
+    }
+    Ok(Hit { i, j, length })
+}
+
+pub fn read<'a>(
+    a: &[Token<'a>],
+    b: &[Token<'a>],
+    minimum: usize,
+    raw: &[u8],
+) -> Result<Vec<Hit>, Fault> {
+    if raw.len() > wire::OUTPUT {
+        return Err(fault("output", "report", wire::OUTPUT));
+    }
+    let text = std::str::from_utf8(raw).map_err(|_| fault("encoding", "report", 0))?;
+    let mut hits: Vec<Hit> = Vec::new();
+    let mut at = 0usize;
+    for line in text.split_terminator('\n') {
+        let words: Vec<&str> = line.split(' ').collect();
+        if words.len() == 2 && words[0] == "complete" {
+            if number(words[1], at)? == hits.len() && at + line.len() + 1 == text.len() {
+                return Ok(hits);
+            }
+            return Err(fault("count", "report", at));
+        }
+        let h = row(a, b, minimum, &words, at)?;
+        if let Some(last) = hits.last() {
+            if last.i > h.i || (last.i == h.i && last.j >= h.j) {
+                return Err(fault("order", "report", at));
+            }
+        }
+        hits.push(h);
+        at += line.len() + 1;
+    }
+    Err(fault("footer", "report", raw.len()))
+}
+
+pub fn verify<'a>(
+    a: &[Token<'a>],
+    b: &[Token<'a>],
+    minimum: usize,
+    raw: &[u8],
+) -> Result<String, Fault> {
+    let parsed = read(a, b, minimum, raw)?;
+    // Local checks alone accept any ordered subset. Compare the exact
+    // locations against the unindexed search as a separate obligation.
+    let full = search::all(a, b, minimum, wire::WORK)?;
+    if parsed.len() != full.hits.len() {
+        return Err(fault("incomplete", "report", raw.len()));
+    }
+    for k in 0..parsed.len() {
+        let h = parsed[k];
+        let wanted = full.hits[k];
+        if h.i != wanted.i || h.j != wanted.j || h.length != wanted.length {
+            return Err(fault("incomplete", "report", raw.len()));
+        }
+    }
+    Ok(format!("verified {}\n", parsed.len()))
+}
