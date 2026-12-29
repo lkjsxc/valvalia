@@ -1,5 +1,6 @@
 """Build independent expected replies before sending any mail."""
 import argparse
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -14,6 +15,15 @@ CT = b"Content-Type: "
 TE = b"Content-Transfer-Encoding: "
 CD = b"Content-Disposition: "
 NL = b"\r\n"
+
+
+def named(name):
+    return CD + b'attachment; filename="' + name.encode() + b'"' + NL
+
+
+def row(path, name, start, end, length, media="text/plain"):
+    label = json.dumps(name) if name else "-"
+    return f"{path} {media} {label} {start}..{end} {length}\n"
 
 
 def cases(stage):
@@ -35,6 +45,26 @@ def cases(stage):
         yield "headers", raw, f"error {code} {at}\n"
     for h in (CT + b"text/plain" + NL, TE + b"7bit" + NL):
         yield "headers", h + h.lower() + NL, f"error duplicate {len(h)}\n"
+    if stage >= 2:
+        yield from stage2()
+
+
+def cases_end():
+    pass
+
+
+def stage2():
+    for name, body in [("x", b""), ("../data\\test", b"Hi\r\n"), (" ", b"\t"), ("-", b"a")]:
+        h = CT + b"application/octet-stream" + NL + named(name) + NL
+        yield "list", h+body, row("1", name, len(h), len(h+body), len(body), "application/octet-stream")
+        yield "1", h+body, body.hex()+"\n"
+    yield "list", NL+b"ab", row("1", "", 2, 4, 2)
+    yield "1", NL, "error attachment 0\n"
+    yield "list", NL + b"A\n", "error 7bit 3\n"
+    yield "list", NL + b"\0", "error 7bit 2\n"
+    yield "list", named("x")*2+NL, f"error duplicate {len(named('x'))}\n"
+    for bad in ["", 'a"b']:
+        yield "list", named(bad)+NL, "error disposition 0\n"
 
 
 def frame(cmd, mail):

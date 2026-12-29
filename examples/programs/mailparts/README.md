@@ -7,7 +7,7 @@ Run from the repository root with the prebuilt compiler and its adjacent library
 V=$VALVALIA_COMPILER
 printf 'Subject: Example\r\n\r\nOne' | "$V" run examples/programs/mailparts/main.vva --no-store --library-dir "${V%/*}/library" --engine native --grant args --grant input --grant out -- headers
 for e in interpreter native; do
-    python3 -B examples/programs/mailparts/check.py "$e" --through 1
+    python3 -B examples/programs/mailparts/check.py "$e" --through 2
 done
 ```
 
@@ -26,3 +26,11 @@ No folding or repeated recognized fields. Ignore unrelated fields.
 Use text/plain and 7bit by default. Also accept application/octet-stream.
 The limits for the tree are 64 parts including groups, eight groups on one
 path and 8,192 decoded bytes per leaf.
+
+Use list (the default) or pass 1 to extract the root attachment.
+A list row gives path, media type, name or dash, encoded body range and
+decoded byte count. Extraction prints lowercase hex and LF. For a name use
+Content-Disposition: attachment; filename="../x". A nonempty quoted
+string allows printable ASCII except the double quote. A backslash is literal
+and prints doubled. No paths are opened. 7bit permits bytes 1 through 127
+with only paired CRLF line breaks and the same 998-column limit.

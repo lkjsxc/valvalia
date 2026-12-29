@@ -7,6 +7,7 @@ pub const MAX_DECODED: usize = 8192;
 
 pub struct Header {
     pub body: usize,
+    pub name: String,
     pub media: String,
     pub transfer: String,
 }
@@ -47,12 +48,28 @@ fn field(line: &str, start: usize) -> Result<(String, String), Fault> {
     Ok((key.to_ascii_lowercase(), value.trim().to_owned()))
 }
 
+fn parameter(value: &str, prefix: &str, pos: usize, code: &str) -> Result<String, Fault> {
+    if !value.to_ascii_lowercase().starts_with(prefix) {
+        return Err(at(code, pos));
+    }
+    let tail = &value[prefix.len()..];
+    if tail.len() < 3 || !tail.starts_with('"') || !tail.ends_with('"') {
+        return Err(at(code, pos));
+    }
+    let text = &tail[1..tail.len() - 1];
+    if text.contains('"') {
+        return Err(at(code, pos));
+    }
+    Ok(text.to_owned())
+}
+
 pub fn parse(mail: &[u8], start: usize) -> Result<Header, Fault> {
     let mut pos = start;
     let mut seen_type = false;
     let mut seen_encoding = false;
     let mut head = Header {
         body: 0,
+        name: String::new(),
         media: String::from("text/plain"),
         transfer: String::from("7bit"),
     };
@@ -83,7 +100,10 @@ pub fn parse(mail: &[u8], start: usize) -> Result<Header, Fault> {
                 return Err(at("encoding", pos));
             }
         } else if key == "content-disposition" {
-            return Err(at("disposition", pos));
+            if !head.name.is_empty() {
+                return Err(at("duplicate", pos));
+            }
+            head.name = parameter(&value, "attachment; filename=", pos, "disposition")?;
         }
         pos = end + 2;
     }

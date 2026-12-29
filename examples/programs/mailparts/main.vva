@@ -1,5 +1,7 @@
 mod header;
 mod wire;
+mod render;
+mod seven;
 mod problem;
 
 use problem::Fault;
@@ -12,7 +14,17 @@ fn process(mail: &[u8], command: &str) -> Result<String, Fault> {
     if command == "headers" {
         return Ok(format!("headers 0..{} {} {}\n", head.body, head.media, head.transfer));
     }
-    Err(problem::at("command", 0))
+    let bytes = seven::decode(mail, head.body, mail.len())?;
+    if command == "list" {
+        return Ok(render::row("1", &head, mail.len(), bytes.len()));
+    }
+    if command != "1" {
+        return Err(problem::at("missing", 0));
+    }
+    if head.name.is_empty() {
+        return Err(problem::at("attachment", 0));
+    }
+    Ok(render::hex(&bytes))
 }
 
 fn reply(mail: &[u8], command: &str) -> String {
@@ -25,7 +37,7 @@ fn reply(mail: &[u8], command: &str) -> String {
 pub fn main(mut input: Stdin, mut out: Stdout, mut args: Arguments) {
     let options = args.args();
     let command = if options.is_empty() {
-        "headers"
+        "list"
     } else {
         std::str::from_utf8(&options[0]).unwrap_or("")
     };

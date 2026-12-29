@@ -7,13 +7,20 @@ fn fail<T>(code: &str, at: usize) -> Answer<T> {
 
 struct Head {
     body: usize,
+    name: String,
     media: String,
     transfer: String,
 }
 
+fn param(v:&str, prefix:&str)->Option<String>{
+    if !v.to_ascii_lowercase().starts_with(prefix) {return None}
+    let s=v[prefix.len()..].strip_prefix('"')?.strip_suffix('"')?;
+    (!s.is_empty() && !s.contains('"')).then(||s.to_string())
+}
+
 fn header(raw: &[u8], mut pos: usize) -> Answer<Head> {
     let mut fields = std::collections::HashSet::new();
-    let mut h = Head {body: 0, media: "text/plain".into(), transfer: "7bit".into()};
+    let mut h = Head {body: 0, name:String::new(), media: "text/plain".into(), transfer: "7bit".into()};
     loop {
         let start = pos;
         while !raw[pos..].starts_with(b"\r\n") {
@@ -40,10 +47,38 @@ fn header(raw: &[u8], mut pos: usize) -> Answer<Head> {
                 _ => return fail("type",start)
             },
             "content-transfer-encoding" if lower != "7bit" => return fail("encoding",start),
-            "content-disposition" => return fail("disposition",start),
+            "content-disposition" => h.name = param(v.trim(),"attachment; filename=")
+                .ok_or_else(||format!("error disposition {start}\n"))?,
             _ => ()
         }
     }
+}
+
+fn decode(raw:&[u8],h:&Head,end:usize)->Answer<Vec<u8>>{
+    let bytes=&raw[h.body..end];
+    let mut col=0;
+    for (i,&b) in bytes.iter().enumerate(){
+        match b {
+            13 if bytes.get(i+1)==Some(&10)=>col=0,
+            10 if i>0 && bytes[i-1]==13=>(),
+            0|10|13|128..=255=>return fail("7bit",h.body+i),
+            _ if col==998=>return fail("line",h.body+i),
+            _=>col+=1
+        }
+    }
+    if bytes.len()>8192{return fail("decoded-size",h.body+8192)}
+    Ok(bytes.into())
+}
+
+fn row(path:&str,h:&Head,end:usize,len:usize)->String{
+    let name=if h.name.is_empty(){"-".into()}else{format!("{:?}",h.name)};
+    format!("{path} {} {name} {}..{end} {len}\n",h.media,h.body)
+}
+
+fn hex(data:&[u8])->String{
+    let mut out:String=data.iter().map(|x|format!("{x:02x}")).collect();
+    out.push('\n');
+    out
 }
 
 fn run(raw: &[u8], cmd: &str) -> Answer<String> {
@@ -52,14 +87,18 @@ fn run(raw: &[u8], cmd: &str) -> Answer<String> {
     if cmd=="headers" {
         return Ok(format!("headers 0..{} {} {}\n",h.body,h.media,h.transfer))
     }
-    fail("command",0)
+    let bytes=decode(raw,&h,raw.len())?;
+    if cmd=="list" {return Ok(row("1",&h,raw.len(),bytes.len()))}
+    if cmd!="1" {return fail("missing",0)}
+    if h.name.is_empty(){return fail("attachment",0)}
+    Ok(hex(&bytes))
 }
 
 fn main(){
     let mut input=Vec::new();
     io::stdin().read_to_end(&mut input).unwrap();
     let mut raw=&input[..];
-    let cmd=std::env::args().nth(1).unwrap_or_else(||"headers".into());
+    let cmd=std::env::args().nth(1).unwrap_or_else(||"list".into());
     if cmd!="batch" { print!("{}",run(raw,&cmd).unwrap_or_else(|e|e));return }
     while !raw.is_empty(){
         let i=raw.iter().position(|b|*b==10).unwrap();
