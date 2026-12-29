@@ -1,5 +1,6 @@
 //! Patch Cover. One request per line, one dot after each response.
 mod text;
+mod patch;
 mod lcov;
 
 use text::{bad, read, Fault};
@@ -10,6 +11,7 @@ fn execute(files: &mut ReadDirectory, cmd: &str) -> Result<String, Fault> {
     let name = words.next().ok_or(bad(0, "command"))?;
     let mut out = String::new();
     match op {
+        "patch" => patch::parse(&read(files, name)?)?.write(&mut out),
         "lcov" => {
             let input = read(files, name)?;
             let job = words.next().unwrap_or("job");

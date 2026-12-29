@@ -1,0 +1,17 @@
+--- a/z
++++ b/z
+@@ -1,2 +1,2 @@ title
+ same
+-old
++++ changed
+@@ -8,0 +9 @@
++hi
+--- /dev/null
++++ b/a
+@@ -0,0 +1,2 @@
++a
++b
+--- a/old
++++ /dev/null
+@@ -1 +0,0 @@
+-remove

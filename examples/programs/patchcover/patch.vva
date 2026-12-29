@@ -1,0 +1,178 @@
+//! Ranges are zero-based cuts. In -3,0 the cut follows line 3.
+//! In -3,1 it precedes line 3. This lets empty hunks meet nonempty ones.
+use crate::text::{bad, label, number, Fault, LINE, ROWS, WIDTH};
+
+struct Range {
+    cursor: usize,
+    end: usize,
+}
+
+impl Range {
+    fn parse(token: &str, at: usize) -> Result<Range, Fault> {
+        let (s, n) = token.split_once(',').unwrap_or((token, "1"));
+        let start = number(s, at, LINE)?;
+        let count = number(n, at, LINE)?;
+        if start == 0 && count > 0 {
+            return Err(bad(at, "start"));
+        }
+        let cursor = if count == 0 { start } else { start - 1 };
+        if cursor + count > LINE {
+            return Err(bad(at, "overflow"));
+        }
+        Ok(Range { cursor, end: cursor + count })
+    }
+
+    fn advance(&mut self, at: usize) -> Result<usize, Fault> {
+        if self.cursor >= self.end {
+            return Err(bad(at, "count"));
+        }
+        self.cursor += 1;
+        Ok(self.cursor)
+    }
+}
+
+struct Hunk {
+    old: Range,
+    new: Range,
+}
+
+impl Hunk {
+    fn parse(line: &str, at: usize) -> Result<Hunk, Fault> {
+        let header = line.strip_prefix("@@ -").ok_or(bad(at, "hunk"))?;
+        let (a, tail) = header.split_once(" +").ok_or(bad(at, "hunk"))?;
+        let (b, rest) = tail.split_once(" @@").ok_or(bad(at, "hunk"))?;
+        if !rest.is_empty() && !rest.starts_with(" ") {
+            return Err(bad(at, "hunk"));
+        }
+        Ok(Hunk { old: Range::parse(a, at)?, new: Range::parse(b, at)? })
+    }
+
+    fn full(&self) -> bool {
+        self.old.cursor == self.old.end && self.new.cursor == self.new.end
+    }
+
+    fn consume(&mut self, text: &str, at: usize) -> Result<Option<usize>, Fault> {
+        if text.starts_with("+") {
+            return Ok(Some(self.new.advance(at)?));
+        }
+        if text.starts_with("-") {
+            self.old.advance(at)?;
+        } else if text.starts_with(" ") {
+            self.old.advance(at)?;
+            self.new.advance(at)?;
+        } else {
+            return Err(bad(at, "count"));
+        }
+        Ok(None)
+    }
+}
+
+pub struct File {
+    pub path: String,
+    pub lines: Vec<usize>,
+}
+
+pub struct Patch {
+    pub files: Vec<File>,
+    pub size: usize,
+}
+
+impl Patch {
+    pub fn write(&self, out: &mut String) {
+        for file in &self.files {
+            for n in &file.lines {
+                out.push_str(&format!("+ {} {}\n", file.path, *n));
+            }
+        }
+    }
+
+    // Keep both the filename and its ordered, distinct lines in one place.
+    fn insert(&mut self, name: &str, line: usize, at: usize) -> Result<(), Fault> {
+        let mut i = 0usize;
+        while i < self.files.len() && self.files[i].path.as_str() < name {
+            i += 1;
+        }
+        if i == self.files.len() || self.files[i].path.as_str() != name {
+            self.files.insert(i, File { path: name.to_string(), lines: Vec::new() });
+        }
+        let rows = &mut self.files[i].lines;
+        if !rows.is_empty() && rows[rows.len() - 1] >= line {
+            return Err(bad(at, "overlap"));
+        }
+        if self.size == ROWS {
+            return Err(bad(at, "rows"));
+        }
+        rows.push(line);
+        self.size += 1;
+        Ok(())
+    }
+}
+
+fn path<'a>(s: &'a str, prefix: &str, at: usize) -> Result<&'a str, Fault> {
+    let name = s.strip_prefix(prefix).unwrap_or(s);
+    if label(name) {
+        Ok(name)
+    } else {
+        Err(bad(at, "path"))
+    }
+}
+
+struct Section {
+    old_end: usize,
+    new_end: usize,
+    hunks: usize,
+}
+
+impl Section {
+    fn start(&mut self, h: &Hunk, old: &str, new: &str, at: usize) -> Result<(), Fault> {
+        if h.old.cursor < self.old_end || h.new.cursor < self.new_end {
+            return Err(bad(at, "overlap"));
+        }
+        if old == "/dev/null" && h.old.end != 0 || new == "/dev/null" && h.new.end != 0 {
+            return Err(bad(at, "null"));
+        }
+        self.old_end = h.old.end;
+        self.new_end = h.new.end;
+        self.hunks += 1;
+        Ok(())
+    }
+}
+
+pub fn parse(input: &str) -> Result<Patch, Fault> {
+    let mut patch = Patch { files: Vec::new(), size: 0 };
+    let text: Vec<&str> = input.lines().collect();
+    let mut i = 0usize;
+    while i < text.len() {
+        let src = text[i].strip_prefix("--- ").ok_or(bad(i + 1, "old"))?;
+        let old = path(src, "a/", i + 1)?;
+        i += 1;
+        if i == text.len() {
+            return Err(bad(i + 1, "new"));
+        }
+        let dst = text[i].strip_prefix("+++ ").ok_or(bad(i + 1, "new"))?;
+        let new = path(dst, "b/", i + 1)?;
+        i += 1;
+        let mut section = Section { old_end: 0, new_end: 0, hunks: 0 };
+        while i < text.len() && !text[i].starts_with("--- ") {
+            let mut h = Hunk::parse(text[i], i + 1)?;
+            section.start(&h, old, new, i + 1)?;
+            i += 1;
+            while !h.full() {
+                if i == text.len() {
+                    return Err(bad(i + 1, "count"));
+                }
+                if text[i].len() > WIDTH {
+                    return Err(bad(i + 1, "length"));
+                }
+                if let Some(n) = h.consume(text[i], i + 1)? {
+                    patch.insert(new, n, i + 1)?;
+                }
+                i += 1;
+            }
+        }
+        if section.hunks == 0 {
+            return Err(bad(i + 1, "hunk"));
+        }
+    }
+    Ok(patch)
+}

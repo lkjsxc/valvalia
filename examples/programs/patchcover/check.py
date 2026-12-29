@@ -1,6 +1,7 @@
 """Generate complete expected output before invoking either reader."""
 import argparse
 import difflib
+import edits
 import os
 from pathlib import Path
 import subprocess
@@ -89,12 +90,25 @@ def cases(t, n):
             ("end_of_record\nTN:job\nSF:x\n", "5 pair"),
         ]:
             t.info("SF:x\nDA:1,0\n" + body + "end_of_record\n", f"error {error}\n")
+    if n >= 3:
+        hand = (HERE / "fixtures/multi.diff").read_text()
+        for patch, added in [(hand, edits.read_patch(hand)), *map(edits.generated,
+                              ["x==+======--x", "++", "---", "=+x-x=", ""])]:
+            t.case("patch " + t.put(patch), "".join(f"+ {p} {k}\n" for p, k in added))
+        for h, err in [
+            ("@@ -1 +1,2 @@\n x\n", "5 count"),
+            ("@@ -1 +1 @@\n x\n@@ -1 +2 @@\n+x\n-x\n", "5 overlap"),
+            ("@@ -1 +1 @@\n x\n@@ -2 +1 @@\n x\n", "5 overlap"),
+            ("@@ -0 +0 @@\n", "3 start"),
+            ("@@ -0,0 +1 @@\n-x\n", "4 count"),
+        ]:
+            t.case("patch " + t.put("--- a/f\n+++ b/f\n" + h), f"error {err}\n")
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=("interpreter", "native"))
-    p.add_argument("--through", type=int, choices=range(1, 3), required=True)
+    p.add_argument("--through", type=int, choices=range(1, 4), required=True)
     args = p.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
