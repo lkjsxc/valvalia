@@ -174,3 +174,9 @@ def mixed():
                 for i, name in enumerate(["app", "lib", "bad"], 1)]
     projects.append(("none", [], {}, "lib"))
     return book, projects
+
+
+def rehearsal():
+    book = {("a", 1): [], ("a", 2): [("gone", 1, 2)]}
+    projects = [("fallback", [("a", 1, 2)], {"a": 2}, ""), ("empty", [], {}, "")]
+    return book, projects

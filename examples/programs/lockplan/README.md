@@ -61,3 +61,17 @@ name. An impossible or incomplete search contributes nothing. The
 the project strings and temporary rows. The two-lifetime writer receives
 both names through a generic method. The owner projects the package by
 checking the index and reading the field explicitly.
+
+## Manifest requests
+
+`ask` solves the same update using one serial slot per project. The
+version index contains release keys in catalogue order. A worker chooses
+the next release, suspends the search and sends one owned request. Between
+passes the owner copies just that manifest into a table. Workers see a
+read-only table during the next pass. They retain IDs, ranges and decisions
+between calls. Each slot keeps its own undo log, incumbent and trial count.
+
+In the trace, projects are numbered from zero in input order and requests
+from one within each project. An `ask` or `accept` line contains project ID,
+request number, package name and version. A `done` line names the finished
+project ID. The final project sections are always in input order.

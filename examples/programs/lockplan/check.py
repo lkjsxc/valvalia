@@ -20,6 +20,10 @@ def cases(through):
     if through >= 6:
         book, projects = oracle.mixed()
         yield "usage", oracle.batch("report", book, projects), oracle.report(book, projects) + ".\n"
+    if through >= 7:
+        book, projects = oracle.rehearsal()
+        yield "eager", oracle.batch("report", book, projects), oracle.report(book, projects) + ".\n"
+        assert (FIX / "07.out").read_text().endswith(oracle.report(book, projects) + ".\n")
     for n in range(1, through + 1):
         base = FIX / f"{n:02}"
         yield base.name, base.with_suffix(".in").read_text(), base.with_suffix(".out").read_text()
@@ -60,7 +64,7 @@ def run(engine, through, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 7))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 8))
     args = parser.parse_args()
     target = ROOT / "target"
     target.mkdir(exist_ok=True)

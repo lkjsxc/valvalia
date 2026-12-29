@@ -1,0 +1,103 @@
+use crate::model::{Key, Project, Range};
+use crate::search::{Answer, Index, Search};
+
+// The sequence number belongs to a logical project, never a physical
+// thread. The key makes a reply self describing even across a rollback.
+#[derive(Clone, Copy)]
+pub struct Ticket {
+    pub project: usize,
+    pub sequence: usize,
+    pub key: Key,
+}
+
+impl Ticket {
+    pub fn matches(&self, other: Ticket) -> bool {
+        self.project == other.project &&
+        self.sequence == other.sequence &&
+        self.key.id == other.key.id &&
+        self.key.version == other.key.version
+    }
+}
+
+pub struct Request {
+    pub ticket: Ticket,
+    pub index: usize,
+}
+
+pub struct Reply {
+    pub ticket: Ticket,
+    pub index: usize,
+}
+
+pub enum Message {
+    Ask(Request),
+    Finished(Answer),
+}
+
+pub struct Decision {
+    pub accepted: bool,
+    pub ticket: Ticket,
+}
+
+pub struct Slot {
+    pub id: usize,
+    search: Search,
+    sequence: usize,
+    waiting: Option<Ticket>,
+    pub finished: bool,
+    pub inbox: Vec<Reply>,
+    pub decisions: Vec<Decision>,
+    pub sent: Option<Message>,
+}
+
+impl Slot {
+    pub fn new(id: usize, p: &Project, budget: usize) -> Self {
+        Slot {
+            id,
+            search: Search::new(&p.roots, budget, p.old, true),
+            sequence: 0,
+            waiting: None,
+            finished: false,
+            inbox: Vec::new(),
+            decisions: Vec::new(),
+            sent: None,
+        }
+    }
+
+    fn receive(&mut self, list: &Index, table: &[Vec<Range>]) {
+        for reply in &self.inbox {
+            let accepted = match self.waiting {
+                None => false,
+                Some(t) => {
+                    let key = list.keys[reply.index];
+                    t.matches(reply.ticket) && t.key.id == key.id && t.key.version == key.version
+                }
+            };
+            self.decisions.push(Decision { accepted, ticket: reply.ticket });
+            if accepted {
+                self.search.apply(&table[reply.index]);
+                self.waiting = None;
+            }
+        }
+        self.inbox.clear();
+    }
+
+    pub fn advance(&mut self, list: &Index, table: &[Vec<Range>]) {
+        self.receive(list, table);
+        if self.finished || self.waiting.is_some() {
+            return;
+        }
+        match self.search.advance(list) {
+            Some(index) => {
+                self.sequence += 1;
+                let ticket = Ticket { project: self.id, sequence: self.sequence, key: list.keys[index] };
+                self.waiting = Some(ticket);
+                self.sent = Some(Message::Ask(Request { ticket, index }));
+            }
+            None => {
+                self.finished = true;
+                self.sent = Some(Message::Finished(self.search.answer));
+            }
+        }
+    }
+}

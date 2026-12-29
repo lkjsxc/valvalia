@@ -43,6 +43,7 @@ struct Frame {
     next: usize,
 }
 
+#[derive(Clone, Copy)]
 pub struct Answer {
     pub found: bool,
     pub limit: bool,
