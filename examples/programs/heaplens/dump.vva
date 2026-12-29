@@ -19,6 +19,8 @@ pub struct Root<'a> {
 pub struct Rule<'a> {
     pub id: usize,
     pub source: usize,
+    pub key: usize,
+    pub weak: bool,
     pub field: &'a str,
     pub target: usize,
     pub line: usize,
@@ -102,13 +104,16 @@ fn edge<'a>(h: &mut Heap<'a>, row: &[&'a str], line: usize,
             used: &mut [bool]) -> Result<(), Error> {
     let id = number(row[1], line, 1, MAX_RULES)?;
     let source = object_id(row[2], line)?;
-    let field = name(row[3], line)?;
+    let weak = row[0] == "weak";
+    let pair = row[0] == "map";
+    let key = if pair { object_id(row[3], line)? } else { 0 };
+    let field = if pair { "" } else { name(row[3], line)? };
     let target = object_id(row[4], line)?;
     if used[id] {
         return Err(Error { line, kind: "duplicate-rule" });
     }
     used[id] = true;
-    h.rules.push(Rule { id, source, field, target, line });
+    h.rules.push(Rule { id, source, key, weak, field, target, line });
     Ok(())
 }
 
@@ -121,7 +126,7 @@ fn resolve(h: &Heap, present: &[bool]) -> Result<(), Error> {
         }
     }
     for rule in &h.rules {
-        if !present[rule.source] || !present[rule.target] {
+        if !present[rule.source] || !present[rule.target] || (rule.key != 0 && !present[rule.key]) {
             if first == 0 || rule.line < first {
                 first = rule.line;
             }
@@ -157,7 +162,7 @@ pub fn parse(text: &str) -> Result<Heap<'_>, Error> {
             object(&mut h, &row, line, &mut present)?;
         } else if row[0] == "root" && row.len() == 3 {
             root(&mut h, &row, line)?;
-        } else if row[0] == "edge" && row.len() == 5 {
+        } else if (row[0] == "edge" || row[0] == "weak" || row[0] == "map") && row.len() == 5 {
             edge(&mut h, &row, line, &mut used)?;
         } else {
             return Err(Error { line, kind: "syntax" });
@@ -179,7 +184,12 @@ pub fn records(h: &Heap) -> String {
         s.push_str(&format!("root {} {}\n", root.name, root.id));
     }
     for r in &h.rules {
-        s.push_str(&format!("edge {} {} {} {}\n", r.id, r.source, r.field, r.target));
+        if r.key != 0 {
+            s.push_str(&format!("map {} {} {} {}\n", r.id, r.source, r.key, r.target));
+        } else {
+            let kind = if r.weak { "weak" } else { "edge" };
+            s.push_str(&format!("{kind} {} {} {} {}\n", r.id, r.source, r.field, r.target));
+        }
     }
     s
 }

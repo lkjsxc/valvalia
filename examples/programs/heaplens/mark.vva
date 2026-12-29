@@ -27,7 +27,13 @@ pub fn scan(h: &Heap) -> Answer {
         let mut changed = false;
         for r in &h.rules {
             a.visits += 1;
-            if a.depth[r.source] < a.rounds && a.depth[r.target] == DEAD {
+            if r.weak || a.depth[r.source] >= a.rounds {
+                continue;
+            }
+            if r.key != 0 && a.depth[r.key] >= a.rounds {
+                continue;
+            }
+            if a.depth[r.target] == DEAD {
                 a.depth[r.target] = a.rounds;
                 changed = true;
             }

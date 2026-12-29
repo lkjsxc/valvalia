@@ -7,8 +7,8 @@ and Python 3 on PATH for comparisons.
 ```sh
 p=examples/programs/heaplens
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$p/fixtures/document.heap"
-python3 -B "$p/check.py" interpreter --through 2
-python3 -B "$p/check.py" native --through 2
+python3 -B "$p/check.py" interpreter --through 3
+python3 -B "$p/check.py" native --through 3
 ```
 
 Use one record per line with whitespace between words. Blank lines are ignored.
@@ -29,3 +29,7 @@ and the resolved records in ID or name order.
 Append `?live` to see each object with its minimum depth or unreachable status.
 Totals list live count, live bytes, unreachable count and unreachable bytes.
 Queries are separated by question marks. Each uses the same immutable dump.
+
+`weak RULE FROM FIELD TO` records a non-marking reference. `map RULE MAP KEY VALUE`
+marks VALUE one round after both inputs are live. They may coincide. A cycle
+through VALUE cannot supply a missing input. All rule kinds share one ID space.

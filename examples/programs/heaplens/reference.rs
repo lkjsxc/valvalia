@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, io::{self, Read}, fmt::Write};
 struct Heap<'a> {
     objects: BTreeMap<usize, (usize, &'a str)>,
     roots: BTreeMap<&'a str, usize>,
-    rules: BTreeMap<usize, (usize, &'a str, usize)>,
+    rules: BTreeMap<usize, (usize, &'a str, usize, usize, bool)>,
     total: usize,
 }
 
@@ -41,12 +41,13 @@ fn parse(text: &str) -> Result<Heap<'_>, String> {
                 if h.roots.insert(label,k).is_some() {return Err(err("duplicate-root"))}
                 targets.push((i+1,k));
             }
-            ["edge", num, from, field, to] => {
+            [kind @ ("weak" | "map" | "edge"), num, from, field, to] => {
                 let k = number(num,1,8192)?;
                 let src = id(from)?;
-                name(field)?;
+                let key=if *kind=="map" {id(field)?} else {name(field)?; 0};
+                if key>0 {targets.push((i+1,key))}
                 let dst = id(to)?;
-                if h.rules.insert(k,(src,field,dst)).is_some() {return Err(err("duplicate-rule"))}
+                if h.rules.insert(k,(src,field,dst,key,*kind=="weak")).is_some() {return Err(err("duplicate-rule"))}
                 targets.extend([(i+1,src),(i+1,dst)]);
             }
             _ => return Err(err("syntax")),
@@ -63,7 +64,13 @@ fn records(h: &Heap) -> String {
     let mut out = format!("dump {} {} {} {}\n",h.objects.len(),h.total,h.roots.len(),h.rules.len());
     for (k,(s,c)) in &h.objects {writeln!(out,"object {k} {s} {c}").unwrap()}
     for (n,k) in &h.roots {writeln!(out,"root {n} {k}").unwrap()}
-    for (k,(a,f,b)) in &h.rules {writeln!(out,"edge {k} {a} {f} {b}").unwrap()}
+    for (k,(a,f,b,key,weak)) in &h.rules {
+        if *key!=0 {writeln!(out,"map {k} {a} {key} {b}").unwrap()}
+        else {
+            let kind=if *weak {"weak"} else {"edge"};
+            writeln!(out,"{kind} {k} {a} {f} {b}").unwrap()
+        }
+    }
     out
 }
 

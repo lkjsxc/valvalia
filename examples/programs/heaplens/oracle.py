@@ -15,11 +15,16 @@ class Graph:
         self.roots = {}
         self.rules = {}
         for line in text.splitlines():
+            if not line.strip():
+                continue
             op, k, *rest = line.split()
             if op == "object":
                 self.objects[int(k)] = (int(rest[0]), rest[1])
             elif op == "root":
                 self.roots[k] = int(rest[0])
+            elif op == "map":
+                a, b, dst = map(int, rest)
+                self.rules[int(k)] = ((a, b), "", dst)
             elif op == "edge":
                 a, field, b = rest
                 self.rules[int(k)] = ((int(a),), field, int(b))

@@ -66,6 +66,16 @@ def cases(n):
             yield text + "\n?live", graph.live(graph.answer())
 
 
+    if n >= 3:
+        for text in [fixture("weak"), fixture("late"),
+                     fixture("weak").replace("root doc 2", ""),
+                     fixture("late") + "\nedge 11 1 direct 8"]:
+            graph = Graph(text)
+            yield text + "\n?live", graph.live(graph.answer())
+        yield "map 3 1 3 1\nobject 1 0 X", "error 1 unknown\n"
+        yield "weak 1 1 x 1\nmap 1 1 1 1", "error 2 duplicate-rule\n"
+
+
 def compare(label, actual, expected):
     if actual != expected:
         diff = difflib.unified_diff(expected.splitlines(True), actual.splitlines(True),
@@ -90,7 +100,7 @@ def check(engine, n):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", type=int, choices=range(1, 3), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 4), required=True)
     args = parser.parse_args()
     try:
         check(args.engine, args.through)
