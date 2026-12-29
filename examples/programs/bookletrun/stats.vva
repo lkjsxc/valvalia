@@ -1,0 +1,40 @@
+// Logical wire sizes, independent of Vec capacity, allocator padding and
+// the compiler's representation of an enum. No messages leave this process.
+pub const HEADER: usize = 24; // request ID, worker ID, element count
+pub const PREPARE: usize = 58; // job, key triple, serial, local, position, tag, side
+pub const PRINTED: usize = 59; // Prepare plus jam flag
+pub const REPLY: usize = 65; // job, key triple, serial, position, two pages, side
+
+pub struct Stats {
+    pub pairs: usize,
+    pub passes: usize,
+    pub bytes: usize,
+}
+
+impl Stats {
+    pub fn initial(sheets: usize) -> Self {
+        Self {
+            pairs: 2 * sheets,
+            passes: 0,
+            bytes: 0,
+        }
+    }
+
+    pub fn prepare(&mut self, workers: usize, items: usize) {
+        self.passes += 1;
+        self.bytes += 2 * HEADER * workers;
+        self.bytes += (PREPARE + REPLY) * items;
+    }
+
+    pub fn outcomes(&mut self, workers: usize, items: usize) {
+        self.bytes += 2 * HEADER * workers;
+        self.bytes += PRINTED * items;
+    }
+
+    pub fn describe(&self, fed: usize, spoiled: usize) -> String {
+        format!(
+            "stats {} {} {} {} {}\n",
+            self.pairs, fed, spoiled, self.passes, self.bytes
+        )
+    }
+}

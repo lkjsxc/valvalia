@@ -1,0 +1,186 @@
+use crate::job::{self, Error, Job, Mode};
+use crate::printer::Feed;
+
+pub const MAX_EVENTS: usize = 4096;
+
+#[derive(Clone, Copy)]
+pub enum Outcome {
+    Good,
+    Jam,
+    Pause,
+    Cancel,
+}
+
+#[derive(Clone, Copy)]
+pub struct Ack {
+    pub jam: bool,
+    pub job: usize,
+    pub serial: usize,
+    pub back: bool,
+}
+
+// A serial indexes its last accepted side. Keep the original physical
+// destination through a back jam and through a later retry.
+#[derive(Clone, Copy)]
+pub struct Observed {
+    pub slot: usize,
+    pub back: bool,
+    pub jam: bool,
+}
+
+pub struct Log {
+    pub cancel: bool,
+    pub automatic: bool,
+    pub records: Vec<Ack>,
+    pub position: usize,
+    pub jams: usize,
+    pub completed: usize,
+    pub seen: Vec<Observed>,
+}
+
+// Keep only the current event's borrowed words. Passing the whole list
+// of references through the decimal parser costs time on long logs.
+pub fn parse(j: Job, line: &str, skip: usize) -> Result<Log, Error> {
+    let automatic = matches!(j.mode, Mode::Plan);
+    let mut records = Vec::new();
+    let mut words = line.split_whitespace().skip(skip);
+    let mut i = 6usize;
+    let mut cancel = false;
+    while let Some(action) = words.next() {
+        if records.len() >= MAX_EVENTS {
+            return Err(job::error(i + 1, "events"));
+        }
+        if action == "cancel" {
+            if words.next().is_some() {
+                return Err(job::error(i + 2, "extra"));
+            }
+            cancel = true;
+            break;
+        }
+        if action != "ok" && action != "jam" {
+            return Err(job::error(i + 1, "event"));
+        }
+        let Some(owner) = words.next() else {
+            return Err(job::error(i + 2, "missing"));
+        };
+        let job = job::decimal(owner, i + 1, 1000000000)?;
+        let Some(number) = words.next() else {
+            return Err(job::error(i + 3, "missing"));
+        };
+        let serial = job::decimal(number, i + 2, 1000000000)?;
+        let Some(face) = words.next() else {
+            return Err(job::error(i + 4, "missing"));
+        };
+        let back = match face {
+            "F" => false,
+            "B" => true,
+            _ => return Err(job::error(i + 4, "side")),
+        };
+        records.push(Ack {
+            job,
+            serial,
+            back,
+            jam: action == "jam",
+        });
+        i += 4;
+    }
+    Ok(Log {
+        cancel,
+        automatic,
+        records,
+        position: 0,
+        jams: 0,
+        completed: 0,
+        seen: Vec::new(),
+    })
+}
+
+impl Log {
+    fn refusal(&self, j: Job, event: Ack, serial: usize, back: bool) -> String {
+        if event.job != j.id {
+            return String::from("job");
+        }
+        if event.serial <= self.seen.len() {
+            let observed = self.seen[event.serial - 1];
+            if observed.back || !event.back {
+                return String::from("duplicate");
+            }
+        }
+        if event.serial != serial {
+            return String::from("serial");
+        }
+        if event.back != back {
+            return String::from("side");
+        }
+        String::new()
+    }
+
+    pub fn accept(&mut self, j: Job, proposal: Feed, text: &mut String) -> Outcome {
+        let mut jam = false;
+        if !self.automatic {
+            loop {
+                if self.position == self.records.len() {
+                    return if self.cancel {
+                        Outcome::Cancel
+                    } else {
+                        Outcome::Pause
+                    };
+                }
+                let event = self.records[self.position];
+                self.position += 1;
+                let why = self.refusal(j, event, proposal.serial, proposal.back);
+                if why.is_empty() {
+                    jam = event.jam;
+                    break;
+                }
+                text.push_str(&format!("refuse {} {}\n", self.position, why));
+            }
+        }
+        if proposal.back {
+            let observed = &mut self.seen[proposal.serial - 1];
+            assert_eq!(observed.slot, proposal.slot);
+            assert!(!observed.back && !observed.jam);
+            observed.back = true;
+            observed.jam = jam;
+        } else {
+            assert_eq!(proposal.serial, self.seen.len() + 1);
+            self.seen.push(Observed {
+                slot: proposal.slot,
+                back: false,
+                jam,
+            });
+        }
+        if jam {
+            self.jams += 1;
+            Outcome::Jam
+        } else {
+            if proposal.back {
+                self.completed += 1;
+            }
+            Outcome::Good
+        }
+    }
+
+    pub fn reconcile(&self, paper: &crate::account::Paper, canceled: bool) {
+        assert_eq!(paper.fed, self.seen.len());
+        assert_eq!(paper.complete, self.completed);
+        let mut expected = self.jams;
+        if canceled {
+            expected += self.seen.len() - self.jams - self.completed;
+        }
+        assert_eq!(paper.spoiled, expected);
+        assert!(paper.balanced());
+    }
+
+    pub fn finish(&mut self, j: Job, text: &mut String) {
+        if !self.automatic {
+            while self.position < self.records.len() {
+                let event = self.records[self.position];
+                self.position += 1;
+                let why = self.refusal(j, event, 0, false);
+                text.push_str(&format!("refuse {} {}\n", self.position, why));
+            }
+            text.push_str("complete\n");
+        }
+    }
+}

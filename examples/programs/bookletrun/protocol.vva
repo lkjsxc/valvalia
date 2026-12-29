@@ -1,0 +1,73 @@
+use crate::fold::Pair;
+use crate::layout::Key;
+
+#[derive(Clone, Copy)]
+pub struct Route {
+    pub worker: usize,
+    pub local: usize,
+}
+
+#[derive(Clone, Copy)]
+pub struct Address {
+    pub job: usize,
+    pub key: Key,
+    pub serial: usize,
+    pub back: bool,
+}
+
+#[derive(Clone, Copy)]
+pub struct Order {
+    pub slot: usize,
+    pub serial: usize,
+}
+
+#[derive(Clone, Copy)]
+pub struct Request {
+    pub address: Address,
+    pub local: usize,
+    pub position: usize,
+}
+
+#[derive(Clone, Copy)]
+pub struct Side {
+    pub address: Address,
+    pub position: usize,
+    pub pair: Pair,
+}
+
+#[derive(Clone, Copy)]
+pub struct Receipt {
+    pub order: Order,
+    pub jam: bool,
+}
+
+pub struct Envelope {
+    pub id: usize,
+    pub worker: usize,
+    pub items: Vec<Side>,
+}
+
+pub enum Command {
+    Prepare(Request),
+    Printed(Request, bool),
+}
+
+// A round owns its commands, even for a worker with no orders.
+pub struct Mail {
+    pub id: usize,
+    pub commands: Vec<Command>,
+}
+
+impl Mail {
+    pub fn empty(id: usize) -> Self {
+        Self {
+            id,
+            commands: Vec::new(),
+        }
+    }
+}
+
+pub trait Service {
+    type Response;
+    fn receive(&mut self, mail: Mail) -> Self::Response;
+}

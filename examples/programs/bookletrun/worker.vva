@@ -1,0 +1,146 @@
+use crate::fold::{Pair, Sheet};
+use crate::job;
+use crate::protocol::{Command, Envelope, Mail, Request, Service, Side};
+
+pub struct Stock {
+    pub sheet: Sheet,
+    pub attempts: usize,
+    pub waiting: usize,
+    pub finished: usize,
+}
+
+impl Stock {
+    fn new(sheet: Sheet) -> Self {
+        Self {
+            sheet,
+            attempts: 0,
+            waiting: 0,
+            finished: 0,
+        }
+    }
+
+    // Preparation alone never consumes a sheet or attempt.
+    fn prepare(&self, request: Request) -> Pair {
+        let a = request.address;
+        assert!(a.key == self.sheet.key);
+        assert_eq!(self.finished, 0usize);
+        if a.back {
+            assert_eq!(self.waiting, a.serial);
+            self.sheet.back
+        } else {
+            assert_eq!(self.waiting, 0usize);
+            assert!(self.attempts < job::ATTEMPTS);
+            self.sheet.front
+        }
+    }
+
+    fn apply(&mut self, request: Request, jam: bool) {
+        let a = request.address;
+        assert!(a.key == self.sheet.key);
+        assert_eq!(self.finished, 0usize);
+        if a.back {
+            assert_eq!(self.waiting, a.serial);
+            self.waiting = 0;
+            if !jam {
+                self.finished = a.serial;
+            }
+        } else {
+            assert_eq!(self.waiting, 0usize);
+            self.attempts += 1;
+            assert!(self.attempts <= job::ATTEMPTS);
+            if !jam {
+                self.waiting = a.serial;
+            }
+        }
+    }
+}
+
+pub struct Worker {
+    pub index: usize,
+    pub job: usize,
+    pub stock: Vec<Stock>,
+    pub last: usize,
+    pub inbox: Mail,
+    pub reply: Option<Envelope>,
+}
+
+// Retiring a slot consumes the service. The owner can check final state
+// but cannot submit any further requests to a closed worker.
+pub struct Closed {
+    pub index: usize,
+    pub job: usize,
+    pub version: usize,
+    pub stock: Vec<Stock>,
+}
+
+impl Worker {
+    pub fn new(index: usize, job: usize) -> Self {
+        Self {
+            index,
+            job,
+            stock: Vec::new(),
+            last: 0,
+            inbox: Mail::empty(0),
+            reply: None,
+        }
+    }
+
+    pub fn assign(&mut self, sheet: Sheet) -> usize {
+        let local = self.stock.len();
+        self.stock.push(Stock::new(sheet));
+        local
+    }
+
+    pub fn close(self) -> Closed {
+        assert!(self.inbox.commands.is_empty());
+        assert_eq!(self.inbox.id, 0usize);
+        assert!(self.reply.is_none());
+        Closed {
+            index: self.index,
+            job: self.job,
+            version: self.last,
+            stock: self.stock,
+        }
+    }
+}
+
+impl Service for Worker {
+    type Response = Envelope;
+
+    fn receive(&mut self, mail: Mail) -> Envelope {
+        assert_eq!(mail.id, self.last + 1);
+        self.last = mail.id;
+        let mut items = Vec::new();
+        for command in mail.commands {
+            match command {
+                Command::Prepare(req) => {
+                    assert_eq!(req.address.job, self.job);
+                    let pair = self.stock[req.local].prepare(req);
+                    items.push(Side {
+                        address: req.address,
+                        position: req.position,
+                        pair,
+                    });
+                }
+                Command::Printed(req, jam) => {
+                    assert_eq!(req.address.job, self.job);
+                    self.stock[req.local].apply(req, jam);
+                }
+            }
+        }
+        Envelope {
+            id: self.last,
+            worker: self.index,
+            items,
+        }
+    }
+}
+
+// No capabilities or physical tickets cross this boundary.
+pub fn step(index: usize, worker: &mut Worker) {
+    assert_eq!(worker.index, index);
+    assert!(worker.reply.is_none());
+    let mail = std::mem::replace(&mut worker.inbox, Mail::empty(0));
+    let answer = worker.receive(mail);
+    worker.reply = Some(answer);
+}

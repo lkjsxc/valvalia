@@ -1,0 +1,11 @@
+parallel
+parallel 3
+parallel 0 normal forward plan 8 3 1 2 2
+serial 5 plan 8 3 1 2 2
+trace parallel 3 sideways forward plan 8 3 1 2 2
+parallel 4 normal
+parallel 4 reverse shuffle plan 8 3 1 2 2
+parallel 2 reverse rotate inject
+trace parallel 2 reverse rotate inject none plan 8 3 1 2 2
+parallel 1 reverse forward replay 99 9 1 1 4 ok 99 1 Z
+trace parallel 4 normal forward inject stale plan 7 8 1 2 2 x

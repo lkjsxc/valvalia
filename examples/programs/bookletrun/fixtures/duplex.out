@@ -1,0 +1,16 @@
+job 8 plan 8 1 2 1 2
+ok 1 1 1 1 F 8 1
+ok 1 1 1 1 B 2 7
+ok 2 1 1 2 F 6 3
+ok 2 1 1 2 B 4 5
+paper 2 0 2 0
+read 1 1 2 3 4 5 6 7 8
+fold ok
+job 8 plan 8 1 2 2 2
+ok 1 1 1 1 F 8 1
+ok 2 1 1 2 F 6 3
+ok 2 1 1 2 B 4 5
+ok 1 1 1 1 B 2 7
+paper 2 0 2 0
+read 1 1 2 3 4 5 6 7 8
+fold ok

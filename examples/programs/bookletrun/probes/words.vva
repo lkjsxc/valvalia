@@ -1,0 +1,24 @@
+// Read the same complete ASCII log in both loops. A borrowed slice
+// crosses a call boundary once per word in the materialized variant.
+fn length(words: &[&str], i: usize) -> usize {
+    words[i].len()
+}
+
+fn main(mut input: Stdin, mut clock: Clock, mut out: Stdout) {
+    let bytes = input.read_to_end().unwrap();
+    let log = std::str::from_utf8(&bytes).unwrap();
+    let start = clock.nanoseconds().unwrap();
+    let fields: Vec<&str> = log.split_whitespace().collect();
+    let mut before = 0usize;
+    for i in 0..fields.len() {
+        before += length(&fields, i);
+    }
+    let middle = clock.nanoseconds().unwrap();
+    let mut after = 0usize;
+    for word in log.split_whitespace() {
+        after += word.len();
+    }
+    let end = clock.nanoseconds().unwrap();
+    assert_eq!(before, after);
+    out.write(format!("{} {} {}\n", before, middle-start, end-middle).as_bytes());
+}

@@ -1,0 +1,12 @@
+linear struct Ticket { serial: usize }
+impl Ticket {
+    fn new(serial: usize) -> Self { Self { serial } }
+    fn file(self) -> usize { let Ticket { serial } = self; serial }
+}
+fn main() -> usize {
+    let mut tray = Vec::new();
+    tray.push((Ticket::new(4), 3usize));
+    let mut total = 0usize;
+    while let Some((ticket, slot)) = tray.pop() { total += ticket.file() + slot; }
+    total
+}

@@ -1,0 +1,10 @@
+fn tick(index: usize, item: &mut usize) {
+    *item += index + 1;
+}
+fn main(threads: Threads, mut out: Stdout) {
+    let mut counts = [0usize; 2];
+    for i in 0usize..4096 {
+        std::slice::par_for_each(&mut counts, tick);
+    }
+    out.write(format!("{}\n", counts[0] + counts[1]).as_bytes());
+}

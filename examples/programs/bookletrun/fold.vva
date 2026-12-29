@@ -1,0 +1,158 @@
+use crate::job::{self, Error, Job, Mode};
+use crate::layout::{self, Key, Section};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Pair {
+    pub left: usize,
+    pub right: usize,
+}
+
+#[derive(Clone, Copy)]
+pub struct Sheet {
+    pub key: Key,
+    pub front: Pair,
+    pub back: Pair,
+}
+
+fn page(part: Section, position: usize) -> usize {
+    if position < part.pages {
+        part.first + position
+    } else {
+        0
+    }
+}
+
+pub fn impose(part: Section, depth: usize) -> Sheet {
+    let low = depth * 2;
+    let high = part.count * 4 - 1 - low;
+    Sheet {
+        key: part.key(depth),
+        front: Pair {
+            left: page(part, high),
+            right: page(part, low),
+        },
+        back: Pair {
+            left: page(part, low + 1),
+            right: page(part, high - 1),
+        },
+    }
+}
+
+pub fn book(j: Job) -> Vec<Sheet> {
+    let mut sheets = Vec::with_capacity(j.keys);
+    for part in layout::sections(j) {
+        for i in 0..part.count {
+            sheets.push(impose(part, i));
+        }
+    }
+    sheets
+}
+
+// Walk each leaf as the reader would. Include blanks to distinguish a
+// missing inside page from a correctly padded final section.
+fn turn(text: &mut String, seen: usize, next: &mut usize, pages: usize) -> bool {
+    crate::printer::field(text, seen);
+    let wanted = if *next > pages { 0 } else { *next };
+    *next += 1;
+    seen == wanted
+}
+
+pub fn read(j: Job, sheets: &[Sheet], text: &mut String) -> bool {
+    if sheets.len() != j.keys {
+        text.push_str(&format!("reject sheets {} {}\n", sheets.len(), j.keys));
+        return false;
+    }
+    let mut good = true;
+    let mut next = 1usize;
+    for part in layout::sections(j) {
+        if part.number == 1 {
+            next = 1;
+            text.push_str(&format!("read {}", part.copy));
+        }
+        for i in 0..part.count {
+            let sheet = sheets[part.start + i];
+            if sheet.key != part.key(i) {
+                good = false;
+            }
+            if !turn(text, sheet.front.right, &mut next, j.pages) {
+                good = false;
+            }
+            if !turn(text, sheet.back.left, &mut next, j.pages) {
+                good = false;
+            }
+        }
+        let mut i = part.count;
+        while i > 0 {
+            i -= 1;
+            let sheet = sheets[part.start + i];
+            if !turn(text, sheet.back.right, &mut next, j.pages) {
+                good = false;
+            }
+            if !turn(text, sheet.front.left, &mut next, j.pages) {
+                good = false;
+            }
+        }
+        if next > j.pages {
+            text.push('\n');
+        }
+    }
+    if good {
+        text.push_str("fold ok\n");
+    } else {
+        text.push_str("reject fold\n");
+    }
+    good
+}
+
+fn value(words: &[&str], i: usize) -> Result<usize, Error> {
+    if words[i] == "0" {
+        Ok(0)
+    } else {
+        job::number(words, i, 1024)
+    }
+}
+
+pub fn proof(j: Job, words: &[&str]) -> Result<String, Error> {
+    let mut result = String::new();
+    let mut sheets = book(j);
+    match j.mode {
+        Mode::Inspect => {
+            if (words.len() - 6) % 4 != 0 {
+                return Err(job::error(words.len() + 1, "missing"));
+            }
+            let count = (words.len() - 6) / 4;
+            if count != sheets.len() {
+                return Ok(format!("reject sheets {} {}\n", count, j.keys));
+            }
+            for i in 0..count {
+                let p = 6 + 4 * i;
+                let front = Pair {
+                    left: value(words, p)?,
+                    right: value(words, p + 1)?,
+                };
+                let back = Pair {
+                    left: value(words, p + 2)?,
+                    right: value(words, p + 3)?,
+                };
+                sheets[i].front = front;
+                sheets[i].back = back;
+            }
+        }
+        _ => {
+            for s in &sheets {
+                result.push_str(&format!(
+                    "sheet {} {} {} {} {} {} {}\n",
+                    s.key.copy,
+                    s.key.section,
+                    s.key.depth,
+                    s.front.left,
+                    s.front.right,
+                    s.back.left,
+                    s.back.right
+                ));
+            }
+        }
+    }
+    read(j, &sheets, &mut result);
+    Ok(result)
+}
