@@ -1,0 +1,252 @@
+use crate::align::Shift;
+use crate::coverage::{self, Layer, Reading, Source};
+use crate::frames::Plan;
+use crate::rolling::{self, Band};
+use crate::ticket::{self, Phase, Refusal, Tagged, Ticket};
+
+#[derive(Clone, Copy)]
+pub struct Winner {
+    pub run: usize,
+    pub frame: usize,
+    pub shift: Shift,
+}
+
+// A worker sends the owner's exact proposed subtractions alongside additions.
+// A queue entry is immutable once published.
+pub struct Change {
+    pub ticket: Ticket,
+    pub winner: Winner,
+    pub outgoing: Option<Layer>,
+    pub incoming: Layer,
+}
+
+impl Tagged for Change {
+    fn ticket(&self) -> Ticket { self.ticket }
+}
+
+pub struct Stack {
+    pub plan: Plan,
+    pub run: usize,
+    pub next: usize,
+    pub bands: Vec<Band>,
+}
+
+pub fn new(p: Plan, run: usize) -> Stack {
+    let mut bands = Vec::with_capacity(p.slots);
+    for slot in 0..p.slots {
+        let begin = slot * p.height / p.slots;
+        let end = (slot + 1) * p.height / p.slots;
+        bands.push(rolling::band(p, begin, end));
+    }
+    Stack { plan: p, run, next: 0, bands }
+}
+
+fn departure(band: &Band, window: usize) -> Option<Layer> {
+    if band.queue.len() < window { return None; }
+    let layer = &band.queue[0];
+    Some(Layer {
+        frame: layer.frame,
+        shift: layer.shift,
+        samples: layer.samples.clone(),
+    })
+}
+
+fn equal(a: Option<Reading>, b: Option<Reading>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(x), Some(y)) => {
+            x.sensor == y.sensor && x.raw == y.raw && x.dark == y.dark && x.value == y.value
+        }
+        _ => false,
+    }
+}
+
+// No worker has authority to update a bin. Verify each outgoing sample against
+// the live queue and a positive bin before accepting any subtractions.
+fn check_exit(slot: usize, band: &Band, window: usize,
+              proposal: &Option<Layer>) -> Result<(), Refusal> {
+    if band.queue.len() < window {
+        if proposal.is_some() {
+            return Err(ticket::refuse(slot, "early"));
+        }
+        return Ok(());
+    }
+    let Some(exit) = proposal else {
+        return Err(ticket::refuse(slot, "eviction"));
+    };
+    let old = &band.queue[0];
+    if exit.frame != old.frame || exit.shift.key() != old.shift.key()
+        || exit.samples.len() != band.counts.len() {
+        return Err(ticket::refuse(slot, "departure"));
+    }
+    for i in 0..exit.samples.len() {
+        if !equal(old.samples[i], exit.samples[i]) {
+            return Err(ticket::refuse(slot, "old-sample"));
+        }
+        if let Some(sample) = exit.samples[i] {
+            if !band.counts[i].contains(sample.value) {
+                return Err(ticket::refuse(slot, "empty-bin"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_entry(p: Plan, expected: Ticket, shift: Shift,
+               input: &Source, layer: &Layer) -> Result<(), Refusal> {
+    if layer.frame != expected.frame || layer.shift.key() != shift.key() {
+        return Err(ticket::refuse(expected.slot, "arrival"));
+    }
+    let size = (expected.end - expected.begin) * p.width;
+    if layer.samples.len() != size {
+        return Err(ticket::refuse(expected.slot, "length"));
+    }
+    for i in 0..size {
+        let pixel = expected.begin * p.width + i;
+        let sensor = coverage::locate(p, pixel, shift);
+        match layer.samples[i] {
+            None => {
+                if sensor.is_some() {
+                    return Err(ticket::refuse(expected.slot, "lost"));
+                }
+            }
+            Some(r) => {
+                if sensor != Some(r.sensor) || r.raw != input.raw[r.sensor]
+                    || r.dark != input.dark[r.sensor] || r.value != input.signal[r.sensor]
+                    || r.value != r.raw.saturating_sub(r.dark) {
+                    return Err(ticket::refuse(expected.slot, "sample"));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+impl Stack {
+    pub fn request(&self, slot: usize) -> Ticket {
+        let band = &self.bands[slot];
+        Ticket {
+            run: self.run, frame: self.next, phase: Phase::Stack,
+            slot, begin: band.start, end: band.end,
+        }
+    }
+
+    pub fn propose(&self, slot: usize, winner: Winner, input: &Source) -> Change {
+        let ticket = self.request(slot);
+        let outgoing = departure(&self.bands[slot], self.plan.window);
+        let incoming = coverage::align(self.plan, self.next, input, winner.shift,
+                                       ticket.begin, ticket.end);
+        Change { ticket, winner, incoming, outgoing }
+    }
+
+    pub fn serial(&self, winner: Winner, input: &Source) -> Vec<Change> {
+        let mut proposals = Vec::with_capacity(self.plan.slots);
+        for slot in 0..self.plan.slots {
+            proposals.push(self.propose(slot, winner, input));
+        }
+        proposals
+    }
+
+    fn validate(&self, winner: Winner, input: &Source, proposals: &[Change]) -> Result<(), Refusal> {
+        let p = self.plan;
+        if winner.run != self.run || winner.frame != self.next {
+            return Err(ticket::refuse(0, "selection"));
+        }
+        let mut cursor = 0usize;
+        for slot in 0..p.slots {
+            let band = &self.bands[slot];
+            let proposal = &proposals[slot];
+            let expected = self.request(slot);
+            expected.verify(proposal.ticket)?;
+            if expected.begin != cursor || expected.end < cursor || expected.end > p.height {
+                return Err(ticket::refuse(slot, "coverage"));
+            }
+            cursor = expected.end;
+            if proposal.winner.run != self.run || proposal.winner.frame != self.next
+                || proposal.winner.shift.key() != winner.shift.key() {
+                return Err(ticket::refuse(slot, "winner"));
+            }
+            if band.queue.len() != self.next.min(p.window) {
+                return Err(ticket::refuse(slot, "history"));
+            }
+            check_exit(slot, band, p.window, &proposal.outgoing)?;
+            check_entry(p, expected, winner.shift, input, &proposal.incoming)?;
+        }
+        if cursor != p.height {
+            return Err(ticket::refuse(p.slots, "coverage"));
+        }
+        Ok(())
+    }
+
+    fn accept(&mut self, winner: Winner, input: &Source,
+                  mut proposals: Vec<Change>) -> Result<(), Refusal> {
+        ticket::order(&mut proposals, self.plan.slots, self.plan.reverse)?;
+        self.validate(winner, input, &proposals)?;
+        for change in proposals {
+            let band = &mut self.bands[change.ticket.slot];
+            if let Some(old) = change.outgoing {
+                band.queue.remove(0);
+                for i in 0..old.samples.len() {
+                    band.counts[i].remove(old.samples[i]);
+                }
+            }
+            band.insert(change.incoming);
+        }
+        self.next += 1;
+        Ok(())
+    }
+
+    pub fn review(&mut self, winner: Winner, input: &Source, mut changes: Vec<Change>,
+                  fault: usize) -> Result<(), Refusal> {
+        if fault != 0 {
+            let last = &self.bands[0].queue;
+            let prior = if last.is_empty() {
+                None
+            } else {
+                let layer = &last[last.len() - 1];
+                Some(Winner { run: self.run, frame: layer.frame, shift: layer.shift })
+            };
+            crate::retry::change_layers(fault, prior, &mut changes);
+        }
+        self.accept(winner, input, changes)
+    }
+
+    fn attempt(&mut self, winner: Winner, input: &Source,
+               fault: usize) -> Result<(), Refusal> {
+        if self.plan.mode == 13 {
+            return crate::dispatch::stack(self, winner, input, fault);
+        }
+        let proposals = self.serial(winner, input);
+        self.review(winner, input, proposals, fault)
+    }
+
+    pub fn advance(&mut self, winner: Winner, input: &Source,
+                   text: &mut String) -> Result<(), Refusal> {
+        let before = self.next;
+        let fault = crate::retry::stack_fault(self.plan, before);
+        if fault != 0 {
+            match self.attempt(winner, input, fault) {
+                Ok(()) => panic!("invalid bands admitted"),
+                Err(e) => crate::retry::report(text, before, "stack", e),
+            }
+            assert!(self.next == before);
+            crate::checkpoint::verify(self)?;
+        }
+        self.attempt(winner, input, 0)?;
+        assert!(self.next == before + 1);
+        if fault != 0 {
+            crate::checkpoint::verify(self)?;
+        }
+        Ok(())
+    }
+
+    pub fn report(&self, text: &mut String) {
+        for band in &self.bands {
+            let incoming = &band.queue[band.queue.len() - 1];
+            incoming.report_at(self.plan, band.start * self.plan.width, text);
+        }
+        for band in &self.bands {
+            band.report(self.plan, self.next - 1, text);
+        }
+    }
+}

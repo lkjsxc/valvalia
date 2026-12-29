@@ -1,0 +1,213 @@
+use crate::align::{self, Shift};
+use crate::frames::Plan;
+use crate::rows::{self, Scored};
+use crate::ticket::{self, Ticket, Phase, Refusal, Tagged};
+
+pub struct Pair<'a> {
+    pub first: &'a [u8],
+    pub next: &'a [u8],
+}
+
+struct Group {
+    scores: Vec<Shift>,
+    best: Option<Shift>,
+    through: usize,
+    terms: usize,
+}
+
+// Interleave a row-major candidate list. Never manufacture a score for
+// an empty group, even if the only real candidate scores zero.
+fn group(p: Plan, slot: usize) -> Group {
+    let mut scores = Vec::new();
+    let mut index = slot;
+    while index < p.side() * p.side() {
+        scores.push(align::candidate(p, index));
+        index += p.slots;
+    }
+    Group { scores, best: None, through: p.radius, terms: 0 }
+}
+
+pub struct Search {
+    plan: Plan,
+    run: usize,
+    frame: usize,
+    groups: Vec<Group>,
+    cursor: usize,
+}
+
+pub fn start(p: Plan, run: usize, frame: usize) -> Search {
+    let mut groups = Vec::with_capacity(p.slots);
+    for slot in 0..p.slots {
+        groups.push(group(p, slot));
+    }
+    Search { plan: p, run, frame, groups, cursor: p.radius }
+}
+
+pub struct Scores {
+    pub ticket: Ticket,
+    pub work: Scored,
+    winner: Option<Shift>,
+}
+
+impl Tagged for Scores {
+    fn ticket(&self) -> Ticket { self.ticket }
+}
+
+fn minimum(values: &[Shift]) -> Option<Shift> {
+    let mut best = None;
+    for value in values {
+        best = align::better(best, *value);
+    }
+    best
+}
+
+fn same(a: Option<Shift>, b: Option<Shift>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(x), Some(y)) => x.key() == y.key(),
+        _ => false,
+    }
+}
+
+impl Search {
+    // Keep each slot and candidate identity for the full observation.
+    // Only the accumulator and reference-row cursor reset between frames.
+    pub fn next_frame(&mut self, frame: usize) {
+        assert!(self.cursor == self.bottom());
+        assert!(self.frame + 1 == frame);
+        self.frame = frame;
+        self.cursor = self.plan.radius;
+        for slot in 0..self.groups.len() {
+            let group = &mut self.groups[slot];
+            group.through = self.plan.radius;
+            group.best = None;
+            group.terms = 0;
+            for i in 0..group.scores.len() {
+                group.scores[i].score = 0;
+            }
+        }
+    }
+
+    fn bottom(&self) -> usize {
+        self.plan.height - self.plan.radius
+    }
+
+    fn ticket(&self, slot: usize) -> Ticket {
+        Ticket {
+            run: self.run, frame: self.frame, phase: Phase::Search,
+            slot, begin: self.cursor, end: (self.cursor + 2).min(self.bottom()),
+        }
+    }
+
+    pub fn score(&self, slot: usize, pair: &Pair) -> Scores {
+        let request = self.ticket(slot);
+        let group = &self.groups[slot];
+        let work = rows::evaluate(self.plan, request, pair, &group.scores);
+        let winner = if request.end == self.bottom() {
+            minimum(&work.partial)
+        } else {
+            None
+        };
+        Scores { ticket: request, work, winner }
+    }
+
+    fn validate(&self, slot: usize, reply: &Scores) -> Result<(), Refusal> {
+        let expected = self.ticket(slot);
+        expected.verify(reply.ticket)?;
+        let group = &self.groups[slot];
+        if group.through != expected.begin || expected.begin >= expected.end {
+            return Err(ticket::refuse(slot, "progress"));
+        }
+        reply.work.verify(self.plan, expected, &group.scores)?;
+        let want = if expected.end == self.bottom() {
+            minimum(&reply.work.partial)
+        } else {
+            None
+        };
+        if !same(want, reply.winner) {
+            return Err(ticket::refuse(slot, "winner"));
+        }
+        Ok(())
+    }
+
+    pub fn accept(&mut self, mut replies: Vec<Scores>) -> Result<(), Refusal> {
+        ticket::order(&mut replies, self.plan.slots, self.plan.reverse)?;
+        for i in 0..replies.len() {
+            self.validate(i, &replies[i])?;
+        }
+        let end = replies[0].ticket.end;
+        for reply in replies {
+            let group = &mut self.groups[reply.ticket.slot];
+            group.terms += reply.work.terms;
+            group.scores = reply.work.partial;
+            group.through = end;
+            group.best = reply.winner;
+        }
+        self.cursor = end;
+        Ok(())
+    }
+
+    fn rehearse(&self, pair: &Pair) -> Vec<Scores> {
+        let mut replies = Vec::with_capacity(self.plan.slots);
+        for slot in 0..self.plan.slots {
+            replies.push(self.score(slot, pair));
+        }
+        replies
+    }
+
+    fn finish(&self, text: &mut String) -> Shift {
+        assert!(self.cursor == self.bottom());
+        let mut result = None;
+        for i in 0..self.groups.len() {
+            let group = &self.groups[i];
+            assert!(group.through == self.bottom());
+            assert!(group.terms == self.plan.interior() * group.scores.len());
+            if let Some(candidate) = group.best {
+                result = align::better(result, candidate);
+                if self.plan.mode == 8 {
+                    text.push_str(&format!("group {} {} {} {} {}\n",
+                        self.frame, i, candidate.dx, candidate.dy, candidate.score));
+                }
+            } else {
+                assert!(group.scores.is_empty());
+                if self.plan.mode == 8 {
+                    text.push_str(&format!("group {} {} idle\n", self.frame, i));
+                }
+            }
+        }
+        result.unwrap()
+    }
+
+    pub fn review(&mut self, mut replies: Vec<Scores>, fault: usize) -> Result<(), Refusal> {
+        if fault != 0 { crate::retry::change_scores(fault, &mut replies); }
+        self.accept(replies)
+    }
+
+    fn step(&mut self, pair: &Pair, fault: usize) -> Result<(), Refusal> {
+        if self.plan.mode == 13 {
+            let slots = self.plan.slots;
+            return crate::dispatch::search(self, pair, slots, fault);
+        }
+        let replies = self.rehearse(pair);
+        self.review(replies, fault)
+    }
+
+    pub fn solve(&mut self, pair: &Pair, text: &mut String) -> Shift {
+        while self.cursor < self.bottom() {
+            let fault = crate::retry::search_fault(self.plan, self.frame, self.cursor);
+            if fault != 0 {
+                let before = self.cursor;
+                match self.step(pair, fault) {
+                    Ok(()) => panic!("invalid scores accepted"),
+                    Err(e) => crate::retry::report(text, self.frame, "search", e),
+                }
+                assert!(self.cursor == before);
+                for group in &self.groups {
+                    assert!(group.through == before);
+                }
+            }
+            assert!(self.step(pair, 0).is_ok());
+        }
+        self.finish(text)
+    }
+}

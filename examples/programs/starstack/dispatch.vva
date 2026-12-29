@@ -1,0 +1,99 @@
+//! Scope ends at each dispatch. No worker retains its input or has access
+//! to the owner's streams. The owner alone accepts a complete proposal set.
+use crate::bands::{Change, Stack, Winner};
+use crate::coverage::Source;
+use crate::groups::{Pair, Scores, Search};
+use crate::ticket::{self, Refusal, Tagged};
+use std::task;
+
+// Both arms borrow the identical Search snapshot. The commit callback
+// runs after the join, so the test driver can reorder replies there.
+fn two_groups(state: &mut Search, pair: &Pair, fault: usize) -> Result<(), Refusal> {
+    let mut result = None;
+    task::update(state,
+        |before| before.score(0, pair),
+        |before| before.score(1, pair),
+        |owner, left, right| {
+            let reviewed = owner.review(vec![left, right], fault);
+            let old = std::mem::replace(&mut result, Some(reviewed));
+            assert!(old.is_none());
+        });
+    result.unwrap()
+}
+
+fn two_bands(state: &mut Stack, winner: Winner, input: &Source,
+             fault: usize) -> Result<(), Refusal> {
+    let mut result = None;
+    task::update(state,
+        |before| before.propose(0, winner, input),
+        |before| before.propose(1, winner, input),
+        |owner, left, right| {
+            let reviewed = owner.review(winner, input, vec![left, right], fault);
+            let old = std::mem::replace(&mut result, Some(reviewed));
+            assert!(old.is_none());
+        });
+    result.unwrap()
+}
+
+// For a variable fan-out each task gets exclusive access only to the
+// destination for its reply. Persistent state stays under a shared loan.
+struct Mailbox<T> {
+    slot: usize,
+    reply: Option<T>,
+}
+
+fn mailboxes<T>(count: usize) -> Vec<Mailbox<T>> {
+    let mut cells = Vec::with_capacity(count);
+    for slot in 0..count {
+        cells.push(Mailbox { slot, reply: None });
+    }
+    cells
+}
+
+fn collect<T: Tagged>(cells: Vec<Mailbox<T>>) -> Result<Vec<T>, Refusal> {
+    let mut replies = Vec::with_capacity(cells.len());
+    for cell in cells {
+        let Some(batch) = cell.reply else {
+            return Err(ticket::refuse(cell.slot, "empty"));
+        };
+        if batch.ticket().slot != cell.slot {
+            return Err(ticket::refuse(cell.slot, "delivery"));
+        }
+        replies.push(batch);
+    }
+    Ok(replies)
+}
+
+fn many_groups(state: &Search, pair: &Pair, slots: usize) -> Result<Vec<Scores>, Refusal> {
+    let mut cells = mailboxes::<Scores>(slots);
+    std::slice::par_for_each(&mut cells, |slot, cell| {
+        cell.reply = Some(state.score(slot, pair));
+    });
+    collect(cells)
+}
+
+fn many_bands(state: &Stack, winner: Winner, input: &Source) -> Result<Vec<Change>, Refusal> {
+    let mut cells = mailboxes::<Change>(state.plan.slots);
+    std::slice::par_for_each(&mut cells, |slot, cell| {
+        cell.reply = Some(state.propose(slot, winner, input));
+    });
+    collect(cells)
+}
+
+pub fn search(state: &mut Search, pair: &Pair, slots: usize,
+              fault: usize) -> Result<(), Refusal> {
+    if slots == 2 {
+        return two_groups(state, pair, fault);
+    }
+    let replies = many_groups(state, pair, slots)?;
+    state.review(replies, fault)
+}
+
+pub fn stack(state: &mut Stack, winner: Winner, input: &Source,
+             fault: usize) -> Result<(), Refusal> {
+    if state.plan.slots == 2 {
+        return two_bands(state, winner, input, fault);
+    }
+    let replies = many_bands(state, winner, input)?;
+    state.review(winner, input, replies, fault)
+}

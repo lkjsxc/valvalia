@@ -1,0 +1,31 @@
+// A dark is fixed to a sensor coordinate, even if the sky drifts.
+pub fn middle(samples: [u8; 3]) -> u8 {
+    let a = samples.map(|x| x as usize);
+    let low = a[0].min(a[1]).min(a[2]);
+    let high = a[0].max(a[1]).max(a[2]);
+    (a[0] + a[1] + a[2] - low - high) as u8
+}
+
+pub fn background(darks: [Vec<u8>; 3]) -> Vec<u8> {
+    let mut result = Vec::with_capacity(darks[0].len());
+    for i in 0..darks[0].len() {
+        result.push(middle([darks[0][i], darks[1][i], darks[2][i]]));
+    }
+    result
+}
+
+pub fn correct(raw: &[u8], dark: &[u8]) -> Vec<u8> {
+    let mut signal = Vec::with_capacity(raw.len());
+    for i in 0..raw.len() {
+        signal.push(raw[i].saturating_sub(dark[i]));
+    }
+    signal
+}
+
+pub fn report(dark: &[u8], images: &[Vec<u8>], text: &mut String) {
+    text.push_str(&format!("background {:?}\n", dark));
+    for i in 0..images.len() {
+        let signal = correct(&images[i], dark);
+        text.push_str(&format!("signal {} {:?}\n", i, signal));
+    }
+}

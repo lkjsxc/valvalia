@@ -1,0 +1,108 @@
+// An in-memory pause transfers ownership of the evidence. The handoff
+// carries no worker tasks, borrows or derived histogram state.
+use crate::bands::{self, Stack};
+use crate::coverage::{self, Layer};
+use crate::frames::Plan;
+use crate::rolling::{self, Band};
+use crate::ticket::{self, Refusal};
+
+pub struct Checkpoint {
+    plan: Plan,
+    run: usize,
+    next: usize,
+    queues: Vec<Vec<Layer>>,
+}
+
+pub fn pause(stack: Stack) -> Checkpoint {
+    let mut queues = Vec::new();
+    for band in stack.bands {
+        queues.push(band.queue);
+    }
+    Checkpoint { plan: stack.plan, run: stack.run, next: stack.next, queues }
+}
+
+// Reconstruct a fresh count table from the recorded values. The sensor
+// dark must still be the one belonging to this run.
+fn restore_band(p: Plan, slot: usize, next: usize, history: Vec<Layer>,
+                dark: &[u8], band: &mut Band) -> Result<(), Refusal> {
+    if history.len() != next.min(p.window) {
+        return Err(ticket::refuse(slot, "depth"));
+    }
+    let start = next - history.len();
+    let mut frame = start;
+    for layer in history {
+        if layer.frame != frame || layer.samples.len() != band.counts.len() {
+            return Err(ticket::refuse(slot, "layer"));
+        }
+        let shift = layer.shift;
+        if shift.dx.abs() > p.radius as i32 || shift.dy.abs() > p.radius as i32 {
+            return Err(ticket::refuse(slot, "shift"));
+        }
+        for i in 0..layer.samples.len() {
+            let pixel = band.start * p.width + i;
+            let sensor = coverage::locate(p, pixel, shift);
+            match layer.samples[i] {
+                None => {
+                    if sensor.is_some() { return Err(ticket::refuse(slot, "absent")); }
+                }
+                Some(sample) => {
+                    if sensor != Some(sample.sensor)
+                        || sample.dark != dark[sample.sensor]
+                        || sample.value != sample.raw.saturating_sub(sample.dark) {
+                        return Err(ticket::refuse(slot, "evidence"));
+                    }
+                }
+            }
+        }
+        band.insert(layer);
+        frame += 1;
+    }
+    Ok(())
+}
+
+pub fn resume(saved: Checkpoint, dark: &[u8]) -> Result<Stack, Refusal> {
+    let p = saved.plan;
+    if saved.next > p.count || saved.queues.len() != p.slots {
+        return Err(ticket::refuse(0, "checkpoint"));
+    }
+    let mut stack = bands::new(p, saved.run);
+    let mut slot = 0usize;
+    for history in saved.queues {
+        restore_band(p, slot, saved.next, history, dark, &mut stack.bands[slot])?;
+        slot += 1;
+    }
+    stack.next = saved.next;
+    verify(&stack)?;
+    Ok(stack)
+}
+
+// Verify the complete old window before retry. The oldest frame has
+// to remain available for exactly one subtraction from every covered bin.
+pub fn verify(stack: &Stack) -> Result<(), Refusal> {
+    let depth = stack.next.min(stack.plan.window);
+    let first = stack.next - depth;
+    for slot in 0..stack.plan.slots {
+        let band = &stack.bands[slot];
+        if band.queue.len() != depth {
+            return Err(ticket::refuse(slot, "depth"));
+        }
+        for i in 0..depth {
+            if band.queue[i].frame != first + i {
+                return Err(ticket::refuse(slot, "sequence"));
+            }
+            if band.queue[i].shift.key() != stack.bands[0].queue[i].shift.key() {
+                return Err(ticket::refuse(slot, "disagreement"));
+            }
+        }
+        for index in 0..band.counts.len() {
+            let mut rebuilt = rolling::blank();
+            for layer in &band.queue {
+                rebuilt.add(layer.samples[index]);
+            }
+            if !rebuilt.same(&band.counts[index]) {
+                return Err(ticket::refuse(slot, "counts"));
+            }
+        }
+    }
+    Ok(())
+}

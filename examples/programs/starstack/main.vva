@@ -1,0 +1,129 @@
+mod frames;
+mod calibrate;
+mod align;
+mod coverage;
+mod combine;
+mod rolling;
+mod audit;
+mod ticket;
+mod groups;
+mod bands;
+mod checkpoint;
+mod retry;
+mod dispatch;
+mod rows;
+
+fn process(run: usize, session: frames::Session, text: &mut String) {
+    if session.plan.mode == 1 {
+        frames::echo(&session, text);
+        return;
+    }
+    let darks: [Vec<u8>; 3] = session.darks.try_into().unwrap();
+    let dark = calibrate::background(darks);
+    let p = session.plan;
+    if p.mode == 2 {
+        calibrate::report(&dark, &session.images, text);
+        return;
+    }
+    let first = calibrate::correct(&session.images[0], &dark);
+    if p.mode >= 9 {
+        let mut stack = bands::new(p, run);
+        let mut search = groups::start(p, run, 1);
+        let mut images = session.images;
+        images.reverse();
+        if p.mode >= 10 && p.pause == 0 {
+            stack = checkpoint::resume(checkpoint::pause(stack), &dark).unwrap();
+        }
+        for frame in 0..p.count {
+            let winner = {
+                let raw = images.pop().unwrap();
+                let signal = calibrate::correct(&raw, &dark);
+                let shift = if frame == 0 {
+                    align::origin()
+                } else {
+                    let pair = groups::Pair { first: &first, next: &signal };
+                    if frame > 1 { search.next_frame(frame); }
+                    search.solve(&pair, text)
+                };
+                let winner = bands::Winner { run, frame, shift };
+                let source = coverage::Source { raw: &raw, dark: &dark, signal: &signal };
+                assert!(stack.advance(winner, &source, text).is_ok());
+                winner
+            };
+            // The incoming raw and corrected grids have dropped.
+            if p.mode >= 10 && p.pause == frame + 1 {
+                stack = checkpoint::resume(checkpoint::pause(stack), &dark).unwrap();
+            }
+            winner.shift.report(frame, text);
+            stack.report(text);
+        }
+        return;
+    }
+    let mut history = Vec::new();
+    let rows = if p.mode >= 6 { p.height } else { 0 };
+    let mut band = rolling::band(p, 0, rows);
+    for frame in 0..p.count {
+        let signal = calibrate::correct(&session.images[frame], &dark);
+        let winner = if frame == 0 {
+            align::origin()
+        } else if p.mode >= 8 {
+            let pair = groups::Pair { first: &first, next: &signal };
+            let mut search = groups::start(p, run, frame);
+            search.solve(&pair, text)
+        } else {
+            align::search(p, &first, &signal)
+        };
+        winner.report(frame, text);
+        if p.mode >= 4 {
+            let source = coverage::Source { raw: &session.images[frame], dark: &dark, signal: &signal };
+            let layer = coverage::align(p, frame, &source, winner, 0, p.height);
+            if p.mode == 4 {
+                layer.report_at(p, 0, text);
+            } else if p.mode == 5 {
+                combine::append(p, &mut history, layer, text);
+            } else {
+                if band.queue.len() == p.window { band.evict(p); }
+                band.insert(layer);
+                band.report(p, frame, text);
+            }
+        }
+    }
+}
+
+fn request(run: usize, line: &[u8], out: &mut Stdout) {
+    if line.len() > frames::MAX_LINE {
+        out.write(b"error line long\n.\n");
+        return;
+    }
+    let mut text = String::new();
+    match frames::read(line) {
+        Ok(session) => process(run, session, &mut text),
+        Err(e) => text.push_str(&format!("error {} {}\n", e.at, e.reason)),
+    }
+    out.write(text.as_bytes());
+    out.write(b".\n");
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let mut chunk = [0u8; 4096];
+    let mut line = Vec::new();
+    let mut run = 0usize;
+    loop {
+        let Ok(n) = input.read(&mut chunk) else {
+            out.write(b"error line read\n.\n");
+            return;
+        };
+        if n == 0 { break; }
+        for i in 0..n {
+            let ch = chunk[i];
+            if ch == b'\n' {
+                request(run, &line, &mut out);
+                run = run.checked_add(1).unwrap();
+                line.clear();
+            } else if line.len() <= frames::MAX_LINE {
+                line.push(ch);
+            }
+        }
+    }
+    if !line.is_empty() { request(run, &line, &mut out); }
+}

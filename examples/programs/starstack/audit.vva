@@ -1,0 +1,136 @@
+use crate::combine::Summary;
+use crate::coverage::{self, Reading};
+use crate::frames::Plan;
+use crate::rolling::Band;
+
+enum Decision {
+    Miss,
+    Keep(Reading),
+    Reject(Reading),
+}
+
+struct Entry {
+    frame: usize,
+    decision: Decision,
+}
+
+// Keep the predicate with the record under review. This erased closure is
+// called by the owner, outside any parallel arm.
+struct Interval {
+    test: Box<dyn Fn(u8) -> bool>,
+}
+
+fn limits(middle: usize, tolerance: usize) -> Interval {
+    let lower = middle.saturating_sub(tolerance);
+    let upper = middle + tolerance;
+    Interval {
+        test: Box::new(move |value| {
+            let n = value as usize;
+            n >= lower && n <= upper
+        }),
+    }
+}
+
+fn explain(p: Plan, band: &Band, summary: Summary) -> Vec<Entry> {
+    let index = p.query - band.start * p.width;
+    let interval = limits(summary.center, p.tolerance);
+    let mut entries = Vec::with_capacity(band.queue.len());
+    for layer in &band.queue {
+        let location = coverage::locate(p, p.query, layer.shift);
+        let decision = match layer.samples[index] {
+            None => {
+                assert!(location.is_none());
+                Decision::Miss
+            }
+            Some(sample) => {
+                assert!(location == Some(sample.sensor));
+                assert!(sample.raw.saturating_sub(sample.dark) == sample.value);
+                if (interval.test)(sample.value) {
+                    Decision::Keep(sample)
+                } else {
+                    Decision::Reject(sample)
+                }
+            }
+        };
+        entries.push(Entry { frame: layer.frame, decision });
+    }
+    entries
+}
+
+// The claimed lower middle must bracket rank (present - 1) / 2.
+// Count strictly smaller and equal values directly from the evidence.
+struct Reconstruction {
+    below: usize,
+    equal: usize,
+    present: usize,
+    retained: usize,
+    sum: usize,
+    rejected: Vec<usize>,
+}
+
+fn reconstruct(entries: &[Entry], middle: usize) -> Reconstruction {
+    let mut result = Reconstruction {
+        below: 0, equal: 0, present: 0, retained: 0,
+        sum: 0, rejected: Vec::new(),
+    };
+    for entry in entries {
+        let value = match entry.decision {
+            Decision::Miss => continue,
+            Decision::Keep(r) => {
+                result.retained += 1;
+                result.sum += r.value as usize;
+                r.value
+            }
+            Decision::Reject(r) => {
+                result.rejected.push(entry.frame);
+                r.value
+            }
+        };
+        if (value as usize) < middle { result.below += 1; }
+        if value as usize == middle { result.equal += 1; }
+        result.present += 1;
+    }
+    result
+}
+
+impl Reconstruction {
+    fn agrees(&self, result: Summary, rejected: &[usize]) -> bool {
+        if self.present != result.present || self.rejected.as_slice() != rejected {
+            return false;
+        }
+        if self.retained != result.kept || self.sum != result.sum {
+            return false;
+        }
+        if self.present == 0 {
+            return result.mean().is_none();
+        }
+        let rank = (self.present - 1) / 2;
+        self.retained > 0 && self.below <= rank && self.below + self.equal > rank
+            && result.mean() == Some(self.sum / self.retained)
+    }
+}
+
+fn fields(p: Plan, sample: Reading, verdict: &str, text: &mut String) {
+    text.push_str(&format!("{} {} {} {} {} {}\n",
+        sample.sensor % p.width, sample.sensor / p.width,
+        sample.raw, sample.dark, sample.value, verdict));
+}
+
+pub fn inspect(p: Plan, band: &Band, frame: usize, result: Summary,
+               rejected: &[usize], text: &mut String) {
+    let entries = explain(p, band, result);
+    let check = reconstruct(&entries, result.center);
+    assert!(check.agrees(result, rejected));
+    let start = (frame + 1).saturating_sub(p.window);
+    assert!(entries.len() == frame + 1 - start);
+    for i in 0..entries.len() {
+        let entry = &entries[i];
+        assert!(entry.frame == start + i);
+        text.push_str(&format!("audit {} {} ", frame, entry.frame));
+        match entry.decision {
+            Decision::Miss => text.push_str("- absent\n"),
+            Decision::Keep(r) => fields(p, r, "keep", text),
+            Decision::Reject(r) => fields(p, r, "reject", text),
+        }
+    }
+}

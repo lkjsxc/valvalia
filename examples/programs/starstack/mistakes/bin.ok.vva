@@ -1,0 +1,12 @@
+fn increment(a: &mut u8, b: &mut u8) {
+    *a += 1;
+    *b += 1;
+}
+fn main() {
+    let mut bins = [0u8; 256];
+    let (left, right) = bins.split_at_mut(128);
+    let a = &mut left[0];
+    let b = &mut right[0];
+    increment(a, b);
+    assert!(bins[0] == 1 && bins[128] == 1);
+}

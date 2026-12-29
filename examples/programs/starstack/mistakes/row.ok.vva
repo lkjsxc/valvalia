@@ -1,0 +1,8 @@
+fn row(grid: &[u8]) -> &[u8] {
+    let copy = vec![grid[0], grid[1]];
+    &grid[..]
+}
+fn main() {
+    let frame = [21u8, 42];
+    assert!(row(&frame)[1] == 42);
+}
