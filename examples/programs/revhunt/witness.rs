@@ -70,6 +70,7 @@ fn request(line: &str) -> String {
         if i > 0 { out.push_str(" / "); }
         out.push_str(&match command.trim() {
             "graph" => g.graph(),
+            "causes" => g.explain(&(1..g.names.len()).collect::<Vec<_>>()),
             _ => format!("reject {} command", i+1),
         });
         if out.len() > 262144 { return format!("error {} output", i+1); }
@@ -84,4 +85,36 @@ fn main() {
         return;
     }
     for line in text.lines() { println!("{}", request(line)); }
+}
+
+impl Graph<'_> {
+    // Walk edges backwards for each independent prediction.
+    fn fails(&self, test: usize, cause: usize) -> bool {
+        let mut pending = vec![test];
+        let mut seen = vec![false; self.names.len()];
+        while let Some(id) = pending.pop() {
+            if id == cause { return true; }
+            if id > cause && !seen[id] {
+                seen[id] = true;
+                pending.extend(&self.parents[id]);
+            }
+        }
+        false
+    }
+
+    fn explain(&self, possible: &[usize]) -> String {
+        let mut s = "causes".to_owned();
+        for &c in possible {
+            let mut node = self.names.len()-1;
+            let mut route = vec![self.names[node]];
+            while node != c {
+                node = *self.parents[node].iter().filter(|&&p| self.fails(p,c)).min().unwrap();
+                route.push(self.names[node]);
+            }
+            route.reverse();
+            s.push(' ');
+            s.push_str(&route.join(">"));
+        }
+        s
+    }
 }

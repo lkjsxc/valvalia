@@ -1,0 +1,50 @@
+"""A possible world is the set of tests that failed with one planted change."""
+
+
+def graphs():
+    for mask in range(8):
+        yield ("R A:R B:R" + (",A" if mask & 1 else "") + " C:R"
+               + (",A" if mask & 2 else "") + (",B" if mask & 4 else "") + " T:C,B,A")
+
+
+class Search:
+    def __init__(self, text):
+        self.text = text
+        self.names = []
+        self.parents = []
+        children = []
+        for word in text.split():
+            name, _, tail = word.partition(":")
+            i = len(self.names)
+            self.names.append(name)
+            children.append([])
+            self.parents.append(sorted(self.names.index(p) for p in tail.split(",") if p))
+            for p in self.parents[-1]:
+                children[p].append(i)
+        self.tip = len(children)-1
+        self.worlds = {}
+        for cause in range(1, self.tip+1):
+            failed = {cause}
+            for i in range(cause, self.tip):
+                if i in failed:
+                    failed.update(children[i])
+            assert self.tip in failed and 0 not in failed
+            self.worlds[cause] = failed
+        self.live = list(self.worlds)
+
+    def causes(self):
+        paths = []
+        for cause in self.live:
+            path = [self.tip]
+            while path[-1] != cause:
+                path.append(next(p for p in self.parents[path[-1]] if p in self.worlds[cause]))
+            paths.append(">".join(self.names[i] for i in reversed(path)))
+        return "causes " + " ".join(paths)
+
+    def execute(self, cmd):
+        if cmd == "causes":
+            return self.causes()
+        raise ValueError(cmd)
+
+    def case(self, script):
+        return self.text + "|" + script, " / ".join(self.execute(c) for c in script.split(";"))

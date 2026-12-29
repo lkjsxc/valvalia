@@ -1,4 +1,5 @@
 """Batch independent expected transcripts before executing either candidate."""
+from oracle import Search, graphs
 import argparse
 import os
 from pathlib import Path
@@ -38,6 +39,9 @@ def cases(stage):
     yield "r t:r|" + "x"*16384, "error 0 length"
     yield "r t:r|" + ";".join(["graph"]*97), "error 97 commands"
     yield "r t:r|bad", "reject 1 command"
+    if stage >= 2:
+        for graph in [*graphs(), chain(32), "R T:R", "R A:R B:A C:A T:C,B"]:
+            yield Search(graph).case("causes")
 
 
 def run(cmd, data=b"", timeout=50):

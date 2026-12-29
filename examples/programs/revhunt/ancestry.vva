@@ -1,0 +1,65 @@
+use crate::history::History;
+
+// The graph bound leaves room for every inclusive ancestor in one word.
+pub fn bit(id: usize) -> u64 {
+    1u64 << id
+}
+
+pub fn has(set: u64, id: usize) -> bool {
+    (set & bit(id)) != 0
+}
+
+pub fn build(h: &History) -> Vec<u64> {
+    let mut sets: Vec<u64> = Vec::new();
+    for row in &h.rows {
+        let mut set = bit(row.id);
+        for &parent in &row.parents {
+            set |= sets[parent];
+        }
+        sets.push(set);
+    }
+    sets
+}
+
+pub fn initial(sets: &[u64]) -> u64 {
+    sets[sets.len() - 1] & !bit(0)
+}
+
+fn predecessor(h: &History, sets: &[u64], cause: usize, child: usize) -> usize {
+    let mut selected = child;
+    for &parent in &h.rows[child].parents {
+        if parent < selected && has(sets[parent], cause) {
+            selected = parent;
+        }
+    }
+    // A strict ancestor of child must reach at least one direct parent.
+    assert!(selected < child);
+    selected
+}
+
+fn path(h: &History, sets: &[u64], cause: usize) -> Vec<usize> {
+    let mut node = h.rows.len() - 1;
+    let mut route = vec![node];
+    while node != cause {
+        node = predecessor(h, sets, cause, node);
+        route.push(node);
+    }
+    route.reverse();
+    route
+}
+
+pub fn explain(h: &History, sets: &[u64], possible: u64, out: &mut String) {
+    out.push_str("causes");
+    for row in &h.rows {
+        if has(possible, row.id) {
+            let route = path(h, sets, row.id);
+            out.push(' ');
+            for id in route {
+                if id != row.id {
+                    out.push('>');
+                }
+                out.push_str(&h.rows[id].name);
+            }
+        }
+    }
+}

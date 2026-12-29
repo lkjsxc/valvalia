@@ -1,3 +1,4 @@
+mod ancestry;
 mod history;
 
 fn request(line: &str) -> String {
@@ -12,6 +13,7 @@ fn request(line: &str) -> String {
         Err(e) => return format!("error {} {}", e.at, e.kind),
     };
     let mut out = String::new();
+    let sets = ancestry::build(&h);
     let mut count = 0usize;
     for command in script.split(';') {
         count += 1;
@@ -25,6 +27,8 @@ fn request(line: &str) -> String {
         if cmd == "graph" {
             out.push_str("graph");
             history::graph(&h, &mut out);
+        } else if cmd == "causes" {
+            ancestry::explain(&h, &sets, ancestry::initial(&sets), &mut out);
         } else {
             out.push_str(&format!("reject {} command", count));
         }
