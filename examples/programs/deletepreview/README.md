@@ -6,8 +6,8 @@ Run from the repository root with the compiler and adjacent library.
 V=$VALVALIA_COMPILER
 printf '%s\n' 'validate|project:A;task:B,project:cascade:A|A' |
   "$V" run examples/programs/deletepreview/main.vva --no-store --library-dir "${V%/*}/library" --engine native --grant input --grant out
-python3 -B examples/programs/deletepreview/check.py interpreter --through 2
-python3 -B examples/programs/deletepreview/check.py native --through 2
+python3 -B examples/programs/deletepreview/check.py interpreter --through 3
+python3 -B examples/programs/deletepreview/check.py native --through 3
 ```
 
 Each stdin line has `validate|export|roots`. Separate rows by semicolons.
@@ -28,3 +28,6 @@ the Rust executable and actual replies to `target/deletepreview/`.
 Use `index` in place of `validate` to print each target and its incoming
 `child.field` entries in byte order. The program checks this list against
 a scan of the export, including targets with no children.
+
+`cascade` lists all IDs reached through incoming cascade references,
+including the requested roots. Empty roots reach nothing.

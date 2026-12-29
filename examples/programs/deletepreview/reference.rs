@@ -66,6 +66,23 @@ fn request<'a>(rows: &Rows<'_>, ids: &'a str) -> Result<Roots<'a>, String> {
     Ok(roots)
 }
 
+// Queue each root once. For every popped parent, scan every original field.
+fn distances<'a>(rows: &Rows<'a>, roots: &Roots<'a>) -> BTreeMap<&'a str, usize> {
+    let mut todo: std::collections::VecDeque<_> = roots.iter().copied().collect();
+    let mut found: BTreeMap<_,_> = roots.iter().map(|&id| (id, 0)).collect();
+    while let Some(id) = todo.pop_front() {
+        let depth = found[id] + 1;
+        for (&child, row) in rows {
+            if !found.contains_key(child)
+                && row.fields.values().any(|edge| *edge == ("cascade", id)) {
+                found.insert(child, depth);
+                todo.push_back(child);
+            }
+        }
+    }
+    found
+}
+
 fn solve(line: &str) -> Result<String, String> {
     if line.len() > 131072 { return Err("error 0 0 record".into()); }
     let parts: Vec<_> = line.split('|').collect();
@@ -74,6 +91,10 @@ fn solve(line: &str) -> Result<String, String> {
     let roots = request(&rows, ids)?;
     match mode {
         "validate" => Ok(format!("valid {} {}", rows.len(), roots.len())),
+        "cascade" => {
+            let gone = distances(&rows, &roots);
+            Ok(gone.keys().fold("delete".to_owned(), |s, id| s + " " + id))
+        }
         "index" => {
             let mut result = String::from("index");
             for (id, row) in &rows {

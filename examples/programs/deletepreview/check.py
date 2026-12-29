@@ -34,12 +34,35 @@ def index(source):
     return "\n".join(result)
 
 
+def least(rows, roots):
+    # The intersection of all closed supersets, independent of reach order.
+    names = list(rows)
+    gone = set(names)
+    edges = [(link[1], child) for child, (_, fields) in rows.items()
+             for link in fields.values() if link and link[0] == "cascade"]
+    for mask in range(1 << len(names)):
+        candidate = {x for j, x in enumerate(names) if (mask >> j) & 1}
+        if roots <= candidate and all(a not in candidate or b in candidate for a, b in edges):
+            gone &= candidate
+    return gone
+
+
+def inputs(name):
+    for case in (HERE / f"fixtures/{name}.txt").read_text().splitlines():
+        source, ids = case.split("|")
+        yield case, graph(source), set(ids.split(",")) if ids else set()
+
+
 def cases(stage):
     for line in (HERE / "fixtures/validation.txt").read_text().splitlines():
         yield line.split("\t")
     if stage >= 2:
         for case in (HERE / "fixtures/graph.txt").read_text().splitlines():
             yield f"index|{case}", index(case.split("|")[0])
+
+    if stage >= 3:
+        for case, rows, roots in inputs("cascade"):
+            yield f"cascade|{case}", " ".join(["delete", *sorted(least(rows, roots))])
 
 
 def boundary_cases():
