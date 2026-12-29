@@ -1,0 +1,132 @@
+use crate::clock::{self, Zone};
+use crate::parse::{DAY, LAST_DAY, Fault, Fields};
+
+pub const MAX_SERIES: usize = 64;
+pub const MAX_TEAMS: usize = 16;
+pub const COUNT: usize = 64;
+pub const MAX_ID: usize = 99999;
+
+// An ordinal occupies the low six bits. No start minute is part of identity.
+pub fn key(id: usize, ordinal: usize) -> usize {
+    id * COUNT + ordinal
+}
+
+pub fn label(value: usize) -> String {
+    format!("{}.{}", value / COUNT, value % COUNT)
+}
+
+pub struct Series {
+    pub id: usize,
+    pub team: usize,
+    pub person: String,
+    pub zone: usize,
+    first: usize,
+    minute: i64,
+    pub duration: i64,
+    later: bool,
+    stride: usize,
+    pub count: usize,
+}
+
+struct Days {
+    next_day: usize,
+    stride: usize,
+}
+
+impl Iterator for Days {
+    type Item = usize;
+    fn next(&mut self) -> Option<usize> {
+        let day = self.next_day;
+        self.next_day += self.stride;
+        Some(day)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Duty {
+    pub key: usize,
+    pub series: usize,
+    pub start: i64,
+    pub end: i64,
+}
+
+impl Series {
+    fn days(&self) -> std::iter::Take<Days> {
+        Days { next_day: self.first, stride: self.stride }.take(self.count)
+    }
+
+    pub fn duty(&self, index: usize, ordinal: usize, start: i64) -> Duty {
+        Duty {
+            key: key(self.id, ordinal),
+            series: index,
+            start,
+            end: start + self.duration,
+        }
+    }
+
+    pub fn expand(&self, index: usize, zones: &[Zone]) -> Vec<Option<Duty>> {
+        let mut entries = Vec::with_capacity(self.count);
+        let zone = &zones[self.zone];
+        for (ordinal, day) in self.days().enumerate() {
+            let local = day as i64 * DAY + self.minute;
+            let resolved = match zone.resolve(local, self.later) {
+                Some(start) => Some(self.duty(index, ordinal, start)),
+                None => None,
+            };
+            entries.push(resolved);
+        }
+        entries
+    }
+}
+
+pub fn add(series: &mut Vec<Series>, teams: &mut Vec<String>, zones: &[Zone],
+           f: &Fields) -> Result<String, Fault> {
+    f.expect(11)?;
+    if series.len() == MAX_SERIES { return Err(f.fault(1, "series-limit")); }
+    let id = f.number(1, 1, MAX_ID as i64, "id")? as usize;
+    if series.iter().any(|s| s.id == id) {
+        return Err(f.fault(1, "duplicate-id"));
+    }
+    let team_name = f.name(2)?;
+    let person = f.name(3)?;
+    let zone = clock::find(zones, f, 4)?;
+    let first = f.day(5)? as usize;
+    let minute = f.time(6)?;
+    let duration = f.duration(7)?;
+    let later = f.later(8)?;
+    let stride = match f.word(9) {
+        "daily" => 1usize,
+        "weekly" => 7usize,
+        _ => return Err(f.fault(9, "period")),
+    };
+    let count = f.number(10, 1, COUNT as i64, "count")? as usize;
+    if first + (count - 1) * stride > LAST_DAY as usize {
+        return Err(f.fault(10, "last-day"));
+    }
+    let team = match teams.iter().position(|n| *n == team_name) {
+        Some(i) => i,
+        None => {
+            if teams.len() == MAX_TEAMS { return Err(f.fault(2, "team-limit")); }
+            teams.push(team_name);
+            teams.len() - 1
+        }
+    };
+    series.push(Series { id, team, person, zone, first, minute, duration, later, stride, count });
+    Ok(String::new())
+}
+
+pub fn list(series: &[Series], zones: &[Zone], teams: &[String]) -> String {
+    let mut text = String::new();
+    for (i, s) in series.iter().enumerate() {
+        let duties = s.expand(i, zones);
+        for (ordinal, entry) in duties.iter().enumerate() {
+            let name = label(key(s.id, ordinal));
+            text.push_str(&format!("duty {} {} {} ", name, teams[s.team], s.person));
+            match entry {
+                Some(d) => text.push_str(&format!("{} {}\n", d.start, d.end)),
+                None => text.push_str("skip\n"),
+            }
+        }
+    }
+    text
+}

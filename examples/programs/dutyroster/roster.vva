@@ -1,13 +1,16 @@
+use crate::series::{self, Series};
 use crate::clock::{self, Zone};
 use crate::parse::{self, Fields, Fault};
 
 pub struct Book {
     zones: Vec<Zone>,
+    series: Vec<Series>,
+    teams: Vec<String>,
 }
 
 impl Book {
     pub fn new() -> Book {
-        Book { zones: Vec::new() }
+        Book { zones: Vec::new(), series: Vec::new(), teams: Vec::new() }
     }
 
     pub fn command(&mut self, line: &str, row: usize) -> String {
@@ -25,6 +28,12 @@ impl Book {
         if f.len() == 0 { return Ok(String::new()); }
         match f.word(0) {
             "shift" => parse::shift(f),
+            "zone" | "change" if !self.series.is_empty() => Err(f.fault(0, "zones-closed")),
+            "series" => series::add(&mut self.series, &mut self.teams, &self.zones, f),
+            "list" => {
+                f.expect(1)?;
+                Ok(series::list(&self.series, &self.zones, &self.teams))
+            },
             "zone" => clock::declare(&mut self.zones, f),
             "change" => clock::change(&mut self.zones, f),
             "at" => clock::probe(&self.zones, f),

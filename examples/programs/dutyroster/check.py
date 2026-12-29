@@ -31,7 +31,7 @@ def compare(label, actual, expected):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 3))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 4))
     args = parser.parse_args()
     compiler = Path(os.environ["VALVALIA_COMPILER"]).resolve()
     flags = ["--no-store", "--library-dir", compiler.parent / "library"]
@@ -44,7 +44,7 @@ def main():
         expected += answers
     with TemporaryDirectory(dir=ROOT / "target") as tmp:
         rust = Path(tmp) / "rust"
-        execute(["rustc", "--edition=2021", "-O", HERE / "compare.rs", "-o", rust])
+        execute(["rustc", "--edition=2021", "-O", "-Adead_code", HERE / "compare.rs", "-o", rust])
         compare("rust", execute([rust], data), expected)
         cmd = [compiler, "run", HERE / "main.vva", *flags, "--engine", args.engine, *GRANTS]
         compare(f"{args.engine} through {args.through}", execute(cmd, data), expected)
