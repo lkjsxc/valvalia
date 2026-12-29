@@ -22,19 +22,22 @@ fn number(word: &str, line: usize, col: usize) -> Checked<usize> {
         .ok_or((line, col, "time"))
 }
 
-fn trace(map: &Map, keys: &[(usize, &str)]) -> String {
+#[derive(PartialEq, PartialOrd)]
+enum Event { Key=2, Timeout=1, End=3 }
+
+fn trace(map: &Map, keys: &[(usize, &str)], end: usize) -> String {
     let mut out = String::new();
     let mut start = 0;
-    for end in 0..keys.len() {
-        while start <= end {
+    let mut settle = |stop: usize, now: usize, forced: Option<&str>| {
+        while start < stop {
             let mut open = vec![];
             let mut longer = false;
-            for key in &keys[start..=end] {
+            for key in &keys[start..stop] {
                 open.push(key.1);
                 longer = map.rows.iter().any(|r| r.1.starts_with(&open) && r.1.len() > open.len());
                 if !longer { break; }
             }
-            if longer { break; }
+            if longer && forced.is_none() { break; }
             let best = map.rows.iter().filter(|r| open.starts_with(&r.1)).max_by_key(|r| r.1.len());
             let (kind, name, used, why) = match best {
                 Some((a, seq, _)) => ("action", *a, seq.len(),
@@ -42,9 +45,20 @@ fn trace(map: &Map, keys: &[(usize, &str)]) -> String {
                 None => ("literal", keys[start].1, 1,
                     if map.rows.iter().any(|r| r.1[0] == open[0]) { "mismatch" } else { "unbound" }),
             };
-            out += &format!("{} {kind} {name} {} {} {} {why}\n", map.name, start+1,
-                            start+used, keys[end].0);
+            let why = if longer { forced.unwrap() } else { why };
+            out += &format!("{} {kind} {name} {} {} {now} {why}\n", map.name, start+1, start+used);
             start += used;
+        }
+    };
+    for i in 0..=keys.len() {
+        let now = keys.get(i).map(|k| k.0).unwrap_or(end);
+        if i > 0 && keys[i-1].0 + map.wait <= now {
+            settle(i, keys[i-1].0 + map.wait, Some("timeout"));
+        }
+        if i == keys.len() {
+            settle(i, now, Some("end"));
+        } else {
+            settle(i+1, now, None);
         }
     }
     out
@@ -117,7 +131,7 @@ fn evaluate(text: &str) -> Checked<String> {
     }
     if !ended { return Err((text.lines().count() + 1, 1, "missing-end")); }
     if mode == "trace" {
-        return Ok(maps.iter().map(|m| trace(m, &keys)).collect());
+        return Ok(maps.iter().map(|m| trace(m, &keys, clock)).collect());
     }
     if mode == "lookup" {
         let mut out = String::new();
@@ -162,6 +176,7 @@ fn evaluate(text: &str) -> Checked<String> {
 }
 
 fn main() {
+    assert!(Event::Timeout < Event::Key && Event::Key < Event::End);
     let text = fs::read_to_string(env::args().nth(1).unwrap()).unwrap();
     for frame in text.split("\n.\n") {
         match evaluate(frame) {

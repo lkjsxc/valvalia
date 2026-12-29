@@ -1,4 +1,5 @@
 mod model;
+mod clock;
 mod decision;
 mod replay;
 mod tree;
@@ -45,6 +46,10 @@ fn evaluate(text: &str) -> String {
 }
 
 pub fn main(mut source: ReadDirectory, mut out: Stdout) {
+    if !clock::consistent() {
+        out.write(b"error order\n");
+        return;
+    }
     let Some(text) = load(&mut source) else {
         out.write(b"error input\n");
         return;

@@ -1,3 +1,4 @@
+use crate::clock::{Event, due};
 use crate::decision::{Decision, Reason, write};
 use crate::tree::{Tree, build};
 use crate::model::{Key, Map, Script};
@@ -6,6 +7,8 @@ pub struct Slot {
     node: usize,
     best: Option<usize>,
     pending: Vec<Key>,
+    pub expiry: Option<usize>,
+    pub timeouts: usize,
     pub replayed: usize,
     pub comparisons: usize,
 }
@@ -16,11 +19,46 @@ pub fn empty() -> Slot {
         best: None,
         pending: Vec::new(),
         comparisons: 0,
+        expiry: None,
+        timeouts: 0,
         replayed: 0,
     }
 }
 
 impl Slot {
+    fn flush(&mut self, map: &Map, tree: &Tree, now: usize, why: Reason,
+             out: &mut Vec<Decision>) {
+        self.expiry = None;
+        while !self.pending.is_empty() {
+            self.release(map, tree, now, why, out);
+        }
+    }
+
+    pub fn advance(&mut self, map: &Map, tree: &Tree, now: usize, event: Event,
+                   out: &mut Vec<Decision>) {
+        if let Some(expiry) = self.expiry {
+            if due(expiry, now, event) {
+                self.timeouts += 1;
+                self.flush(map, tree, expiry, Reason::Timeout, out);
+            }
+        }
+    }
+
+    pub fn key(&mut self, map: &Map, tree: &Tree, key: Key, out: &mut Vec<Decision>) {
+        self.advance(map, tree, key.time, Event::Key, out);
+        self.accept(map, tree, key, key.time, out);
+        self.expiry = if self.pending.is_empty() {
+            None
+        } else {
+            Some(key.time + map.wait)
+        };
+    }
+
+    pub fn finish(&mut self, map: &Map, tree: &Tree, now: usize, out: &mut Vec<Decision>) {
+        self.advance(map, tree, now, Event::End, out);
+        self.flush(map, tree, now, Reason::End, out);
+    }
+
     fn clear_path(&mut self) {
         self.node = 0;
         self.best = None;
@@ -84,8 +122,9 @@ pub fn run(script: &Script, map: &Map) -> Vec<Decision> {
     let mut state = empty();
     let mut decisions = Vec::new();
     for key in &script.keys {
-        state.accept(map, &tree, *key, key.time, &mut decisions);
+        state.key(map, &tree, *key, &mut decisions);
     }
+    state.finish(map, &tree, script.end, &mut decisions);
     decisions
 }
 

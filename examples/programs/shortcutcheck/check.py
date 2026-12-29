@@ -4,11 +4,20 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import shutil
+from oracle import answers
 
 HERE = Path(__file__).resolve().parent
 V = Path(os.environ["VALVALIA_COMPILER"])
 COMMON = ["--no-store", "--library-dir", V.parent / "library"]
 RUST = Path.home() / ".cargo/bin/rustc"
+
+
+def deadlines():
+    tie = (HERE / "fixtures/tie").read_text()
+    yield tie, "m action go 1 1 5 timeout\nm action go 2 2 10 timeout\n"
+    yield tie.replace("key 5", "key 4"), "m action top 1 2 4 exact\n"
+    yield tie.replace("key 5", "key 6"), "m action go 1 1 5 timeout\nm action go 2 2 11 timeout\n"
 
 
 def cases(stage):
@@ -69,6 +78,21 @@ def cases(stage):
                "key 1 a\nkey 2 b\nkey 3 c\nkey 4 x\nend 9"), (
             "m action two 1 2 4 mismatch\nm literal c 3 3 4 unbound\nm literal x 4 4 4 unbound\n")
 
+    if stage >= 6:
+        yield from deadlines()
+        for t in range(0, 8):
+            keys = [(0, 'a'), (1, 'b'), (t+1, 'a'), (t+2, 'z')]
+            bindings = {tuple("aba"): "trio", tuple("ab"): "duo", tuple("az"): "other"}
+            rows = answers(bindings, 5, keys, t+4)
+            yield ("map m 5\nbind trio a b a\nbind duo a b\nbind other a z\n"
+                   f"key 0 a\nkey 1 b\nkey {t+1} a\nkey {t+2} z\nend {t+4}"), (
+                       "".join(r.render("m") for r in rows))
+        yield "map m 5\nbind hi a b c\nkey 0 a\nkey 3 b\nend 4", (
+            "m literal a 1 1 4 end\nm literal b 2 2 4 unbound\n")
+        yield ("map m 5\nbind hi a b c\nkey 0 a\nkey 3 b\nkey 6 c\n"
+               "key 9 a\nend 14"), "m action hi 1 3 6 exact\nm literal a 4 4 14 timeout\n"
+        yield "map m 1\nbind hi a b\nkey 1 a\nend 1", "m literal a 1 1 1 end\n"
+
 
 def run(cmd, timeout=45):
     result = subprocess.run(cmd, stdout=subprocess.PIPE, timeout=timeout, check=True)
@@ -96,13 +120,34 @@ def check(engine, stage, root):
     cmd = [V, "run", HERE / "main.vva", *COMMON, "--engine", engine,
            "--grant", f"source={root}", "--grant", "out"]
     compare(engine, data, expected, run(cmd))
+    if stage >= 6:
+        scratch = root / "wrong"
+        scratch.mkdir()
+        for path in HERE.glob("*.vva"):
+            shutil.copyfile(path, scratch / path.name)
+        order = scratch / "clock.vva"
+        original = order.read_text()
+        needle = "expiry == now && Event::Timeout < event"
+        assert original.count(needle) == 1
+        order.write_text(original.replace(needle, "expiry == now && event == Event::End"))
+        tie, control, _ = deadlines()
+        scripts.write_text(tie[0].strip() + "\n.\n" + control[0])
+        wrong = run([*cmd[:2], scratch / "main.vva", *cmd[3:]])
+        assert wrong == "m action top 1 2 5 exact\n.\n" + control[1] + ".\n", wrong
+        try:
+            compare("mutant", [tie, control], tie[1] + ".\n" + control[1] + ".\n", wrong)
+        except AssertionError as ex:
+            assert ex.args[0][1] == 0
+            print(engine, "rejected key-first mutant", repr(wrong), "expected", repr(tie[1]))
+        else:
+            raise AssertionError("accepted key before timeout")
     print(f"PASS through {stage} {engine} + Rust, {len(data)} scripts, {len(expected)} bytes")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 6), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 7), required=True)
     args = parser.parse_args()
     Path("target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir="target") as work:

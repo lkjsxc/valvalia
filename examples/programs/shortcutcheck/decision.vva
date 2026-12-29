@@ -5,11 +5,15 @@ pub enum Reason {
     Exact,
     Unbound,
     Mismatch,
+    Timeout,
+    End,
 }
 
 pub fn label(reason: Reason) -> &'static str {
     match reason {
         Reason::Mismatch => "mismatch",
+        Reason::Timeout => "timeout",
+        Reason::End => "end",
         Reason::Exact => "exact",
         Reason::Unbound => "unbound",
     }

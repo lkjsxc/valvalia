@@ -12,8 +12,8 @@ p=examples/programs/shortcutcheck
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store \
   --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native \
   --grant source="$p/fixtures" --grant out
-python3 -B "$p/check.py" interpreter --through 3
-python3 -B "$p/check.py" native --through 3
+python3 -B "$p/check.py" interpreter --through 6
+python3 -B "$p/check.py" native --through 6
 ```
 
 ## Scripts
@@ -53,3 +53,21 @@ waits. If a later key rules them out, the longest complete prefix wins, or
 the first literal if none completed (`mismatch`). All unused keys, including
 the one which ruled out the extensions, go through the root again with
 their original numbers and the same decision time.
+
+Each pending path expires one wait after its most recent key. The next key
+replaces the deadline if a path remains open. A timeout takes precedence at
+the same time as a key or end. A flush consumes the whole buffer, repeatedly
+choosing the longest binding or one literal. A prefix that still has a
+longer choice at release gets `timeout` or `end`. A replayed suffix that
+needs no more input retains its own reason at the release time.
+
+For [the tie example](fixtures/tie) the two decisions are
+
+```text
+m action go 1 1 5 timeout
+m action go 2 2 10 timeout
+```
+
+Moving the second key one millisecond earlier produces one `top` at 4.
+The test driver changes just the equality case in a temporary copy and
+requires `top` at 5 there, preserving the 4 ms control.
