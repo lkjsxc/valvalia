@@ -1,5 +1,6 @@
 """Cumulative checks from the repository root, one engine per invocation."""
 import argparse
+import shapes
 import os
 from pathlib import Path
 import subprocess
@@ -58,6 +59,8 @@ def check(engine, through, tmp):
     run(["rustc", "--edition=2021", HERE / "witness.rs", "-o", rust])
     cases = list(models())
     compare([rust], cases)
+    if through >= 2:
+        cases.extend(shapes.faults())
     program = [V, "run", MAIN, *FLAGS, "--engine", engine, *GRANTS]
     compare(program, cases)
     return len(cases)
@@ -66,7 +69,7 @@ def check(engine, through, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 2))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 3))
     args = parser.parse_args()
     started = monotonic()
     Path("target").mkdir(exist_ok=True)

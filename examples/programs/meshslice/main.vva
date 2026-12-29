@@ -1,3 +1,4 @@
+mod edges;
 mod model;
 
 use model::{Issue, issue};
@@ -8,6 +9,11 @@ fn dispatch(block: &str, out: &mut Stdout) -> Result<(), Issue> {
     let mesh = model::parse(source)?;
     match request.mode {
         "model" => out.write(model::describe(&mesh).as_bytes()),
+        "edges" => out.write(edges::inspect(&edges::index(&mesh)).as_bytes()),
+        "closed" => {
+            edges::closed(&edges::index(&mesh))?;
+            out.write(b"closed\n");
+        }
         _ => return Err(issue(0, "mode")),
     }
     Ok(())

@@ -1,0 +1,102 @@
+// Edges get compact IDs in order of first appearance, independent of direction.
+use std::collections::BTreeMap;
+use crate::model::{Mesh, Issue, MAX_VERTICES};
+
+pub struct Edge {
+    pub a: usize,
+    pub b: usize,
+    pub line: usize,
+    pub count: usize,
+}
+
+pub struct Repetition {
+    pub line: usize,
+    pub original: usize,
+}
+
+pub struct Topology {
+    pub edges: Vec<Edge>,
+    pub sides: Vec<[usize; 3]>,
+    pub duplicates: Vec<Repetition>,
+}
+
+fn intern(
+    ids: &mut BTreeMap<usize, usize>,
+    edges: &mut Vec<Edge>,
+    u: usize,
+    v: usize,
+    line: usize,
+) -> usize {
+    let a = u.min(v);
+    let b = u.max(v);
+    let key = a * MAX_VERTICES + b;
+    if let Some(id) = ids.get(&key) {
+        edges[*id].count += 1;
+        return *id;
+    }
+    let next = edges.len();
+    edges.push(Edge { a, b, line, count: 1 });
+    ids.insert(key, next);
+    next
+}
+
+fn face_key(vertices: [usize; 3]) -> usize {
+    let [x, y, z] = vertices;
+    let a = x.min(y).min(z);
+    let c = x.max(y).max(z);
+    let b = x + y + z - a - c;
+    (a * MAX_VERTICES + b) * MAX_VERTICES + c
+}
+
+pub fn index(mesh: &Mesh) -> Topology {
+    let mut ids = BTreeMap::new();
+    let mut seen = BTreeMap::new();
+    let mut edges = Vec::new();
+    let mut sides = Vec::new();
+    let mut duplicates = Vec::new();
+    for f in &mesh.faces {
+        let key = face_key(f.v);
+        if let Some(old) = seen.get(&key) {
+            duplicates.push(Repetition { line: f.line, original: *old });
+        } else {
+            seen.insert(key, f.line);
+        }
+        let [x, y, z] = f.v;
+        sides.push([
+            intern(&mut ids, &mut edges, x, y, f.line),
+            intern(&mut ids, &mut edges, y, z, f.line),
+            intern(&mut ids, &mut edges, z, x, f.line),
+        ]);
+    }
+    Topology { edges, sides, duplicates }
+}
+
+fn incidence(e: &Edge) -> String {
+    let label = if e.count == 1 { "open" } else { "branch" };
+    format!("{} {} {} {}", label, e.a+1, e.b+1, e.count)
+}
+
+pub fn inspect(index: &Topology) -> String {
+    let mut report = format!("edges {}\n", index.edges.len());
+    for d in &index.duplicates {
+        report.push_str(&format!("line {} duplicate {}\n", d.line, d.original));
+    }
+    for e in &index.edges {
+        if e.count != 2 {
+            report.push_str(&format!("line {} {}\n", e.line, incidence(e)));
+        }
+    }
+    report
+}
+
+pub fn closed(index: &Topology) -> Result<(), Issue> {
+    if let Some(d) = index.duplicates.first() {
+        return Err(Issue { line: d.line, cause: format!("duplicate {}", d.original) });
+    }
+    for e in &index.edges {
+        if e.count != 2 {
+            return Err(Issue { line: e.line, cause: incidence(e) });
+        }
+    }
+    Ok(())
+}

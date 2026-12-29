@@ -21,3 +21,9 @@ Errors give the first bad OBJ line (1-based, zero for request errors) and a reas
 Use integer v x y z in [-64,64] and f a b c with positive one-based indices
 into earlier vertices. Whitespace and comments from # to end of line are ignored.
 Limits are 512 vertices and 1024 nondegenerate triangles. At least one face is required.
+
+Use edges for all repeated triangles and edges of incidence other than two,
+with the first incident line and the vertex pair. Use closed to stop at the
+first such problem (duplicates first). Either winding is allowed. All slicing
+assumes closed shells without self-intersection, contact or mutual intersection.
+Edge incidence alone cannot establish these geometric conditions.
