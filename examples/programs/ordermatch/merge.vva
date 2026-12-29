@@ -1,94 +1,26 @@
-use crate::batch::{Exchange, Reply};
-use crate::feed::{Feed, Command};
-use crate::{accept, batch, depth, fault, receipts};
-
-// A producer returns only its own symbols. Its second command can be
-// later than the first command of another producer.
-fn publish(exchange: &mut Exchange, replies: Vec<Reply>, commands: &[Command],
-           fault: usize, out: &mut String) {
-    let mut images = Vec::new();
-    for &sym in &exchange.symbols {
-        images.push(depth::snapshot(exchange.book(sym)));
-    }
-    let mut cursor = vec![0usize; replies.len()];
-    for &c in commands {
-        let slot = exchange.owner(c.sym);
-        let index = replies.iter().position(|r| r.stamp.slot == slot).unwrap();
-        let step = &replies[index].steps[cursor[index]];
-        cursor[index] += 1;
-        step.result.show(out);
-        exchange.issued += receipts::publish(&step.result, fault, out);
-        exchange.received += 1;
-        let symbol = exchange.symbols.iter().position(|s| *s == c.sym).unwrap();
-        images[symbol] = step.depth.clone();
-        for image in &images { image.show(out); }
-    }
-    for reply in replies {
-        exchange.slots[reply.stamp.slot] = reply.proposed;
-    }
-    exchange.round += 1;
-}
-
-fn dispatch(exchange: &Exchange, commands: &[Command], reverse: bool) -> Vec<Reply> {
-    let batches = exchange.route(commands);
-    let mut replies = batch::serial(exchange, batches);
-    if reverse { replies.reverse(); }
-    replies
-}
-
-fn attempt(exchange: &mut Exchange, commands: &[Command], f: &Feed,
-           selector: usize, out: &mut String) -> bool {
-    let mut replies = dispatch(exchange, commands, f.reverse);
-    if selector >= 4 {
-        let issued = exchange.issued;
-        let old = exchange.slots.clone();
-        if !fault::inject(exchange, &mut replies, selector) {
-            out.push_str("fault not applicable\n");
-            return false;
-        }
-        match accept::verify(exchange, &replies, commands) {
-            Ok(_) => {
-                out.push_str("accepted corruption\n");
-                return false;
-            }
-            Err(reason) => {
-                out.push_str(&format!("reject {} {}\n", exchange.round, reason.name));
-            }
-        }
-        if issued != exchange.issued || exchange.slots != old { return false; }
-        replies = dispatch(exchange, commands, f.reverse);
-    }
-    let trades = match accept::verify(exchange, &replies, commands) {
-        Ok(count) => count,
-        Err(reason) => {
-            out.push_str(&format!("invalid {} {}\n", exchange.round, reason.name));
-            return false;
-        }
-    };
-    let before = exchange.issued;
-    publish(exchange, replies, commands, f.fault, out);
-    if f.fault == 0 || f.fault >= 4 {
-        if exchange.issued != before + trades * 2 {
-            out.push_str("receipt count\n");
-            return false;
-        }
-    }
-    true
-}
+use crate::feed::Feed;
+use crate::batch;
 
 pub fn replay(f: &Feed, out: &mut String) {
-    let mut exchange = Exchange::new(f);
+    let mut owner = crate::owner::Owner::new(f);
     let mut start = 0usize;
     while start < f.commands.len() {
         let end = (start + f.span).min(f.commands.len());
         let commands = &f.commands[start..end];
-        if !crate::migration::boundary(&mut exchange, f, commands, out) {
+        if !crate::migration::boundary(&mut owner.exchange, f, commands, out) {
             out.push_str("migration failed\n");
             return;
         }
-        let fault = if start == 0 && f.mode >= 9 && f.fault != 11 { f.fault } else { 0usize };
-        if !attempt(&mut exchange, commands, f, fault, out) { return; }
+        if !owner.run(commands, f, out) { return; }
         start = end;
     }
-    batch::complete(&exchange, f, out);
+    // Selectors 1..3 deliberately break the per-command receipt audit.
+    // Those transcripts already contain the affected command numbers.
+    if f.fault == 0 || f.fault > 3 {
+        if let Err(reason) = owner.exchange.journal.reconcile(&owner.exchange, f) {
+            out.push_str(&format!("invalid journal {}\n", reason.name));
+            return;
+        }
+    }
+    batch::complete(&owner.exchange, f, out);
 }

@@ -4,14 +4,23 @@ mod ranking;
 mod trade;
 mod amend;
 mod history;
+mod lineup;
+mod contrast;
 mod receipts;
+mod journal;
+mod reconcile;
 mod ledger;
 mod integrity;
 mod batch;
 mod merge;
+mod allocation;
+mod positions;
+mod review;
 mod accept;
 mod fault;
 mod migration;
+mod workers;
+mod owner;
 mod depth;
 
 fn replay(f: &feed::Feed, out: &mut String) {
@@ -60,7 +69,7 @@ fn process(bytes: &[u8]) -> String {
     out
 }
 
-pub fn main(mut input: Stdin, mut out: Stdout) {
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
     let mut line = Vec::new();
     let mut page = [0u8; 4096];
     let mut written = 0usize;

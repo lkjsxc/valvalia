@@ -3,7 +3,8 @@
 An offline exchange replay with integer ticks and units. Symbols are independent.
 The only external data comes from standard input. From the repository root,
 with `VALVALIA_COMPILER` pointing at a compiler beside its matching `library`
-and Rust and Python 3 on PATH, run
+and Rust and Python 3 on PATH, these commands run the examples and checks
+on Linux.
 
 ```sh
 V=$VALVALIA_COMPILER
@@ -14,9 +15,15 @@ mkdir -p target
 rustc --edition=2021 "$D/model.rs" -o target/order-model
 target/order-model < "$D/fixtures/why.txt"
 for e in interpreter native; do
-  python3 -B "$D/check.py" "$e" --through 12 || exit 1
+  python3 -B "$D/check.py" "$e" --through 13 || exit 1
 done
 ```
+
+Use any stage from 1 through 13 for a cumulative check. The driver writes
+inputs, expected bytes, scratch variants, binaries and results under
+`target/ordermatch`. Run the two engines in sequence. The stage numbers
+govern the checks. The mode in each header selects the transcript and
+dispatch rules for a replay.
 
 ## Feed
 
@@ -72,7 +79,24 @@ A partial resting fill keeps its place. The resting limit sets the trade price.
 * `end` gives state, price, remainder, priority, quantity ahead at better
   prices and quantity ahead at the same price. Closed orders have zero ahead.
 
+An explicit query adds the following evidence after `end`, reconstructed
+from the symbol's history even if the book moved.
+
+* `place` gives the change number, reason (grow, reduce, same or reprice),
+  then better-price and earlier same-price quantities before and after
+  the request. These compare the same side before any immediate execution.
+* `lost` and `gained` list each order that overtook or was overtaken by the
+  requested ID, with change number, other ID, price, priority and size.
+* `contest` gives command.fill, then the winner and next eligible resting
+  order just before that fill. Each gets ID, price, priority and size.
+  The last word gives the deciding rule, `price`, `time`, or `only` with
+  `- 0 0 0` for no competitor. Include fills where the query came second
+  as well as fills where it traded.
+* `ahead` lists each remaining predecessor in queue order with ID, price,
+  priority, size and deciding rule. See [the query feeds](fixtures/places.txt).
+
 In the example, B wins the last sale. A's priority moved from 1 to 3.
+A's query includes `lost 3 B 10 2 1` and `contest 4.1 B 10 2 1 A 10 3 2 time`.
 The test driver also replaces the increase rule in a scratch copy under
 `target/ordermatch`. It requires exactly the wrong trade and book, and an
 unchanged result when A keeps size one. Rust scans a flat live list. Python
@@ -120,17 +144,33 @@ The expected transcript is identical to mode 7.
 
 In every batched mode proposals are private. The owner checks run, round,
 assignment epoch, one reply per slot, command coverage and order, refusal
-status, every trade, each depth image and the final proposed books. An
-owner-side replay on private copies uses the same matching code, plus the
-account scan. It catches transmission changes but cannot expose every
-systematic matching bug. The external models provide separate comparisons.
-Only a validated set can publish steps, issue receipts or advance the round.
+status, every trade, each depth image and the final proposed books. The
+owner [starts from flat balances](review.vva) and sorts eligible orders
+once per incoming order. A sweep must consume a prefix of that ranking.
+A separate [depth check](positions.vva) compares every position with the
+updated balance and proves membership, totals and queue order. The owner
+checks the proposed books against all prior and newly accepted history,
+including idle books and unused ID slots. A [sealed approval](accept.vva)
+keeps the precise replies with the plan for publishing their steps. Its
+consuming method issues receipts, installs the books and advances the round.
 
-Mode 9 enables test faults in the first nonempty round. Use
+The owner retains a [journal](journal.vva) for the current replay, one record
+per command. It records the issuing slot, run, round and assignment epoch and
+the actual postings left by the two linear receipts. At the end it replays
+the route changes and checks those stamps, refusals, accepted histories,
+per-ID balances and both sides' totals in units and ticks times units.
+Selectors 1–3 deliberately break the receipt audit and skip this final check.
+A [scratch mutation](mutation.py) substitutes an older pair with the same
+price and size from before a move. The count still matches but reconciliation
+rejects the trade identity. See [the passing control](fixtures/journal.txt).
+
+From mode 9 the owner can inject faults into the first round. Use
 [the acceptance feed](fixtures/accept.txt) and replace the zero selector.
-Each applicable fault produces `reject round reason` followed by a retry
-from the same committed books. An unsuitable workload gives
-`fault not applicable` and stops that replay.
+Selector 24 needs tied bids. Selector 25 targets the second round and needs
+prior history. See [the generated cases](parallel.py). Each applicable fault
+produces `reject round reason` followed by a retry from the same committed
+books. When the chosen round occurs but the fault cannot be applied, the
+owner prints `fault not applicable` and stops that replay.
 
 | Selector | Injected change | Expected reason |
 | --- | --- | --- |
@@ -146,6 +186,15 @@ from the same committed books. An unsuitable workload gives
 | 14 | Increase trade quantity | terms |
 | 15 | Remove accepted history | state |
 | 16 | Alter command price | command |
+| 17 | Replace one slot reply with another | repeated-slot |
+| 18 | Remove the runner-up | runner-up |
+| 19 | Alter buyer remainder | remainder |
+| 20 | Link an unused ID to a real order | directory |
+| 21 | Change refusal status | status |
+| 22 | Repeat a depth position | membership |
+| 23 | Change a depth priority | priority |
+| 24 | Swap tied bids | queue-order |
+| 25 | Edit history retained from round one | past |
 
 The two external witnesses supply expected fault labels for the applicable
 test feeds and independently compute the clean retry transcript. Only
@@ -166,6 +215,72 @@ same replies must give `reject round assignment`, even when X has already
 returned to the same slot. The owner retries with the new assignment.
 [Examples](fixtures/moves.txt) also run without the injected reply,
 without any moves and against the direct serial engine.
+
+## Scoped workers
+
+Mode 13 sends an owned batch to each slot in each round. With two slots
+[`std::task::update`](../../../docs/language.md#scoped-tasks) gives both
+arms a shared view of the same starting books. Each arm clones only its
+own slot to produce its proposal. Both finish before the commit callback
+receives the two results in argument order. The owner reverses delivery
+when requested and checks the whole round in the callback. For one, three
+or four slots [the dispatcher](workers.vva) uses `std::slice::par_for_each`
+over private job records. No worker does I/O. The persistent state belongs
+to the slot regardless of which system thread executes the next batch.
+Modes 10–12 on the main entry use the serial dispatcher.
+
+```sh
+for engine in interpreter native; do
+  for width in 1 2 4; do
+    "$V" run "$D/main.vva" --no-store --library-dir "${V%/*}/library" \
+      --engine "$engine" --grant input --grant out --grant "threads=$width" \
+      < "$D/fixtures/threads.txt" || exit 1
+  done
+done
+target/order-model < "$D/fixtures/threads.txt"
+```
+
+The [stage 13 check](parallel.py) compares full replies with mode 10,
+[Rust scoped workers](scoped.rs) and the unit oracle. It verifies paired
+calls in emitted valvalia IR and samples Linux `/proc/PID/task` on repeated
+[two- and four-slot runs](fixtures/busy.txt), including the main thread.
+A sample can span worker starts and exits. Slot count, permitted parallel
+work and observed task count are distinct. The grant does not guarantee a
+particular schedule or speedup. The scratch priority mutation must fail
+the owner check before any step or receipt appears.
+
+On `cw-3230e6f51d9e4388b92118f0` the stage 13 run sampled each
+configuration over 512 histories. Every repeated reply also matched.
+
+| Grant | Peak Linux tasks with 2 slots | Peak Linux tasks with 4 slots |
+| ---: | ---: | ---: |
+| 1 | 1 | 1 |
+| 2 | 2 | 2 |
+| 4 | 2 | 4 |
+
+An earlier four-slot probe with grant 4 sampled five tasks. These counts
+include threads in transition. They cannot establish a bound on the
+number of tasks visible to the kernel at every instant.
+
+### Comparing protocols
+
+The pinned library at 68b1964e6 has no phase, pool or stream calls. The
+following comparisons describe alternatives to the tested scoped calls.
+
+* A phase could collect each slot's ordered steps and its final proposed
+  book group. Sends stay ordered within a producer and the results group
+  producers in input order. In the four-slot example X has fills 5 and 9,
+  W has 6 and 11. Concatenating producers would put 9 before 6. The
+  owner still needs command coverage and a merge by command then fill.
+* A pool could keep the slots, live queues, closed IDs, history and ownership
+  mapping between rounds. Rejecting an outdated pool reply by identity or
+  version would leave worker mutations in place. Keep changes private
+  until acceptance, check the exchange assignment epoch separately and
+  shut each pool down exactly once on normal completion.
+* A stream could send one owned step per active slot per turn. `None` ends
+  that producer for the stream. An idle slot that must return in a later
+  round needs an explicit empty message or a fresh stream for each round.
+  A completed step still needs the same identity and trade checks.
 
 ## Matching cost
 

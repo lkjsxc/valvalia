@@ -1,0 +1,71 @@
+// A slot's identity and books live in Owner.exchange. A Job lives for a
+// single dispatch and cannot determine which system thread executes it.
+use crate::batch::{Batch, Reply, Slot, work, serial};
+use crate::owner::Owner;
+use std::task;
+
+fn paired(owner: &mut Owner, first: Batch, second: Batch) {
+    task::update(owner,
+        move |start| work(&start.exchange.slots[0], first),
+        move |start| work(&start.exchange.slots[1], second),
+        |state, worker, local| {
+            // update has joined both arms. Identity, coverage and all trade
+            // fields are checked together before the first receipt is issued.
+            let mut replies = Vec::new();
+            replies.push(worker);
+            replies.push(local);
+            state.receive(replies);
+        });
+}
+
+struct Job {
+    input: Option<Batch>,
+    output: Option<Reply>,
+}
+
+impl Job {
+    fn start(batch: Batch) -> Job {
+        Job { input: Some(batch), output: None }
+    }
+
+    fn execute(&mut self, current: &Slot) {
+        let batch = self.input.take().unwrap();
+        self.output = Some(work(current, batch));
+    }
+
+    fn finish(self) -> Reply {
+        self.output.unwrap()
+    }
+}
+
+fn indexed(slots: &[Slot], batches: Vec<Batch>) -> Vec<Reply> {
+    let mut jobs = Vec::new();
+    for batch in batches {
+        jobs.push(Job::start(batch));
+    }
+    // Even an empty input produces a typed reply. A worker has exclusive
+    // access to its mailbox and a shared view of the starting assignment.
+    std::slice::par_for_each(&mut jobs, |i, job| {
+        job.execute(&slots[i]);
+    });
+    let mut replies = Vec::new();
+    for job in jobs {
+        replies.push(job.finish());
+    }
+    replies
+}
+
+pub fn dispatch(owner: &mut Owner, parallel: bool) {
+    let mut batches = owner.exchange.route(&owner.commands);
+    if !parallel {
+        let replies = serial(&owner.exchange, batches);
+        owner.receive(replies);
+    } else if batches.len() == 2 {
+        let second = batches.pop().unwrap();
+        let first = batches.pop().unwrap();
+        paired(owner, first, second);
+    } else {
+        let replies = indexed(&owner.exchange.slots, batches);
+        owner.receive(replies);
+    }
+}

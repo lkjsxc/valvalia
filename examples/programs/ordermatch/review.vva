@@ -1,0 +1,142 @@
+// Owner-side verification for one symbol over one round. Seed a flat
+// directory from committed orders. Only commands from the owner's feed
+// may change it. The worker supplies a proposed allocation and a picture.
+use crate::accept::{Reason, require};
+use crate::batch::Step;
+use crate::book::{Book, Order};
+use crate::feed::Command;
+use crate::history::Entry;
+use crate::ranking::Work;
+use crate::trade::Outcome;
+use crate::{allocation, integrity, positions};
+
+pub struct Review {
+    pub sym: u8,
+    rows: Vec<Order>,
+    additions: Vec<Entry>,
+    work: Work,
+}
+
+fn classify(c: Command, old: Option<Order>) -> u8 {
+    if c.op == b'N' {
+        if old.is_some() { return 1; }
+        return 0;
+    }
+    let Some(order) = old else { return 2; };
+    if order.left == 0 { return 3; }
+    0
+}
+
+impl Review {
+    pub fn start(book: &Book) -> Review {
+        Review {
+            sym: book.sym,
+            rows: book.orders.clone(),
+            additions: Vec::new(),
+            work: book.work,
+        }
+    }
+
+    fn register(&mut self, c: Command) -> usize {
+        let index = self.rows.len();
+        self.rows.push(Order {
+            id: c.id,
+            side: c.side,
+            left: c.qty,
+            price: c.price,
+            priority: c.n,
+        });
+        index
+    }
+
+    fn update(&mut self, index: usize, c: Command) -> bool {
+        let row = &mut self.rows[index];
+        if c.op == b'C' {
+            self.work.edits += 1;
+            row.left = 0;
+            return false;
+        }
+        let repriced = row.price != c.price;
+        let increased = row.left < c.qty;
+        row.price = c.price;
+        row.left = c.qty;
+        if repriced || increased {
+            self.work.edits += 1;
+            row.priority = c.n;
+            return true;
+        }
+        false
+    }
+
+    fn apply(&mut self, c: Command, result: &Outcome) -> Result<(), Reason> {
+        let existing = self.rows.iter().position(|r| r.id == c.id);
+        let old = if let Some(i) = existing {
+            self.work.id_reads += 1;
+            Some(self.rows[i])
+        } else { None };
+        let status = classify(c, old);
+        require(status == result.status, "status")?;
+        if status != 0 {
+            require(result.trades.is_empty(), "trade-count")?;
+            return Ok(());
+        }
+        let (index, before, prior, incoming) = if let Some(i) = existing {
+            let entry = self.rows[i];
+            let active = self.update(i, c);
+            (i, entry.left, entry.priority, active)
+        } else {
+            (self.register(c), 0usize, 0usize, true)
+        };
+        if incoming {
+            allocation::verify(&mut self.rows, index, result, &mut self.work)?;
+        } else {
+            require(result.trades.is_empty(), "trade-count")?;
+        }
+        self.work.id_reads += 1;
+        self.additions.push(Entry {
+            result: result.clone(),
+            before,
+            prior,
+            priority: self.rows[index].priority,
+        });
+        Ok(())
+    }
+
+    pub fn check(&mut self, c: Command, step: &Step) -> Result<(), Reason> {
+        let got = &step.result;
+        require(got.command.sym == c.sym && step.depth.sym == c.sym, "symbol")?;
+        require(got.command == c, "command")?;
+        self.apply(c, got)?;
+        positions::verify(&self.rows, &step.depth)?;
+        require(step.checked, "worker-book")?;
+        Ok(())
+    }
+
+    fn histories(&self, original: &Book, proposed: &Book) -> Result<(), Reason> {
+        let old = original.history.len();
+        require(old + self.additions.len() == proposed.history.len(), "state")?;
+        for (i, prior) in original.history.iter().enumerate() {
+            require(proposed.history[i] == *prior, "past")?;
+        }
+        for (i, accepted) in self.additions.iter().enumerate() {
+            require(proposed.history[old + i] == *accepted, "history")?;
+        }
+        Ok(())
+    }
+
+    pub fn finish(&self, original: &Book, proposed: &Book) -> Result<(), Reason> {
+        require(proposed.sym == self.sym, "state")?;
+        require(proposed.orders == self.rows, "state")?;
+        require(proposed.work == self.work, "counters")?;
+        self.histories(original, proposed)?;
+        // Check unassigned ID slots too. A stray entry could turn a later
+        // submission into a refusal even while every live order looks right.
+        let mut ids = [0u8; 26];
+        for (i, row) in self.rows.iter().enumerate() {
+            ids[(row.id - b'A') as usize] = (i + 1) as u8;
+        }
+        require(proposed.by_id == ids, "directory")?;
+        require(integrity::valid(proposed), "queues")?;
+        Ok(())
+    }
+}

@@ -4,6 +4,7 @@ from oracle import answer
 from mutation import mutation
 from speed import benchmark
 from mistakes import ownership
+from parallel import threaded
 import os
 from itertools import product
 from pathlib import Path
@@ -112,7 +113,7 @@ def cases(stage):
     yield full + "|129 C X A", "error 129 count\n"
 
 
-def run(argv, data=b"", timeout=600):
+def run(argv, data=b"", timeout=850):
     return subprocess.run(argv, input=data, stdout=subprocess.PIPE, check=True,
                           timeout=timeout).stdout
 
@@ -140,11 +141,13 @@ def check(engine, stage):
     cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
     compare(engine, run(cmd, data), expected)
     if stage >= 4:
-        mutation(cmd, run, WORK, fixture('change')[:2], answer)
+        mutation(cmd, run, WORK, fixture('change')[:2], answer, stage >= 13)
     if stage >= 11:
         benchmark(cmd, model, run, engine, WORK)
     if stage >= 12:
         ownership(V, FLAGS, engine, WORK)
+    if stage >= 13:
+        threaded(cmd, model, engine, run, compare, fixture, FLAGS, WORK)
     print(f"complete {engine} through {stage}, {len(tests)}/{len(tests)} histories "
           f"matched Python and Rust, {len(expected)} bytes")
 

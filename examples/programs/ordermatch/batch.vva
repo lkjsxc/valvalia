@@ -47,6 +47,7 @@ pub struct Exchange {
     pub epoch: usize,
     pub received: usize,
     pub issued: usize,
+    pub journal: crate::journal::Journal,
 }
 
 impl Slot {
@@ -83,6 +84,7 @@ impl Exchange {
             epoch: 1,
             received: 0,
             issued: 0,
+            journal: crate::journal::Journal::new(),
         }
     }
 

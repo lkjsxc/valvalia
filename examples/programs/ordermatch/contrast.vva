@@ -1,0 +1,87 @@
+// Reconstruct the evidence at each fill before decrementing either side.
+// The final price, remaining quantity and priority could all have changed
+// since that fill, and an eligible runner-up may have closed by now.
+use crate::book::{Book, Order};
+use crate::history::Entry;
+use crate::lineup::{self, Line};
+use crate::trade::Trade;
+
+struct Timeline {
+    target: u8,
+    rows: Vec<Order>,
+}
+
+impl Timeline {
+    fn locate(&self, id: u8) -> usize {
+        self.rows.iter().position(|row| row.id == id).unwrap()
+    }
+
+    fn action(&mut self, entry: &Entry, out: &mut String) {
+        let c = entry.result.command;
+        if c.op == b'N' {
+            self.rows.push(Order {
+                id: c.id,
+                side: c.side,
+                price: c.price,
+                priority: entry.priority,
+                left: c.qty,
+            });
+            return;
+        }
+        let index = self.locate(c.id);
+        if c.op == b'C' {
+            self.rows[index].left = 0;
+            return;
+        }
+        let prior = self.rows[index];
+        let changed = Order {
+            id: c.id,
+            side: prior.side,
+            price: c.price,
+            priority: entry.priority,
+            left: c.qty,
+        };
+        if c.id == self.target {
+            lineup::compare(c.n, &self.rows, prior, changed, out);
+        }
+        self.rows[index] = changed;
+    }
+
+    fn contest(&self, t: Trade, out: &mut String) {
+        if self.target != t.buyer && self.target != t.seller && self.target != t.next {
+            return;
+        }
+        let maker = if t.resting == b'B' { t.buyer } else { t.seller };
+        let winner = self.rows[self.locate(maker)];
+        out.push_str(&format!("contest {}.{} {} {} {} {} ",
+            t.n, t.seq, maker as char, winner.price, winner.priority, winner.left));
+        if t.next == b'-' {
+            out.push_str("- 0 0 0 only\n");
+        } else {
+            let other = self.rows[self.locate(t.next)];
+            let reason = if other.price == winner.price { "time" } else { "price" };
+            out.push_str(&format!("{} {} {} {} {}\n",
+                other.id as char, other.price, other.priority, other.left, reason));
+        }
+    }
+
+    fn execute(&mut self, t: Trade, out: &mut String) {
+        self.contest(t, out);
+        let buy = self.locate(t.buyer);
+        let sell = self.locate(t.seller);
+        self.rows[buy].left -= t.qty;
+        self.rows[sell].left -= t.qty;
+    }
+}
+
+pub fn explain(book: &Book, order: Order, out: &mut String) {
+    let mut timeline = Timeline { target: order.id, rows: Vec::new() };
+    for entry in &book.history {
+        timeline.action(entry, out);
+        for &t in &entry.result.trades {
+            timeline.execute(t, out);
+        }
+    }
+    let line = Line::before(&timeline.rows, order);
+    line.show(order, out);
+}

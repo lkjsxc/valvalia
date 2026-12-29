@@ -1,0 +1,116 @@
+// Durable for a single replay, independent of slot lifetimes. A record
+// retains the actual signed postings, including across book migrations.
+// A refusal has a record too, and must carry no postings.
+use crate::batch::{Exchange, Stamp};
+use crate::feed::{Command, Feed};
+use crate::receipts::{self, Signed};
+use crate::trade::Outcome;
+use crate::reconcile::Balances;
+use crate::accept::{require, Reason};
+
+struct Record {
+    origin: Stamp,
+    command: Command,
+    status: u8,
+    postings: Vec<Signed>,
+}
+
+pub struct Journal {
+    records: Vec<Record>,
+}
+
+impl Journal {
+    pub fn new() -> Journal {
+        Journal { records: Vec::new() }
+    }
+
+    pub fn record(&mut self, origin: Stamp, result: &Outcome,
+                  fault: usize, out: &mut String) -> usize {
+        let postings = receipts::publish(result, fault, out);
+        let count = postings.len();
+        self.records.push(Record {
+            origin,
+            command: result.command,
+            status: result.status,
+            postings,
+        });
+        count
+    }
+
+    pub fn len(&self) -> usize {
+        self.records.len()
+    }
+
+    pub fn reconcile(&self, exchange: &Exchange, feed: &Feed) -> Result<(), Reason> {
+        require(self.records.len() == feed.commands.len(), "journal-size")?;
+        require(exchange.received == self.records.len(), "received")?;
+        let mut routes = Routes::new(feed);
+        let mut balances = Vec::new();
+        for &sym in &feed.symbols {
+            balances.push(Balances::new(sym));
+        }
+        let mut issued = 0usize;
+        for (i, record) in self.records.iter().enumerate() {
+            let c = feed.commands[i];
+            require(c == record.command, "journal-command")?;
+            routes.advance(feed, i)?;
+            let symbol = feed.symbols.iter().position(|v| *v == c.sym).unwrap();
+            let expected = Stamp {
+                run: exchange.run,
+                round: i / feed.span + 1,
+                epoch: routes.epoch,
+                slot: routes.owners[symbol],
+            };
+            require(expected == record.origin, "journal-stamp")?;
+            let book = exchange.book(c.sym);
+            balances[symbol].apply(book, c, record.status, &record.postings)?;
+            issued += record.postings.len();
+        }
+        require(issued == exchange.issued, "issued")?;
+        for group in balances {
+            group.finish(exchange.book(group.symbol))?;
+        }
+        routes.finish(feed, exchange)
+    }
+}
+
+// Replay the routing log independently. A move to an old slot number
+// must still change the epoch of all later commands.
+struct Routes {
+    owners: Vec<usize>,
+    moves: usize,
+    epoch: usize,
+}
+
+impl Routes {
+    fn new(feed: &Feed) -> Routes {
+        let mut owners = Vec::new();
+        for i in 0..feed.symbols.len() {
+            owners.push(i % feed.slots);
+        }
+        Routes { owners, moves: 0, epoch: 1 }
+    }
+
+    fn advance(&mut self, f: &Feed, after: usize) -> Result<(), Reason> {
+        while self.moves < f.moves.len() {
+            let item = f.moves[self.moves];
+            if item.after > after { break; }
+            require(item.after == after && after % f.span == 0, "boundary")?;
+            let symbol = f.symbols.iter().position(|s| *s == item.sym).unwrap();
+            require(self.owners[symbol] != item.destination, "unchanged")?;
+            self.owners[symbol] = item.destination;
+            self.moves += 1;
+            self.epoch += 1;
+        }
+        Ok(())
+    }
+
+    fn finish(&self, feed: &Feed, exchange: &Exchange) -> Result<(), Reason> {
+        require(self.moves == feed.moves.len(), "missing-move")?;
+        require(self.epoch == exchange.epoch, "epoch")?;
+        require(self.owners == exchange.owners, "routing")?;
+        let rounds = (feed.commands.len() + feed.span - 1) / feed.span;
+        require(exchange.round == rounds + 1, "rounds")?;
+        Ok(())
+    }
+}

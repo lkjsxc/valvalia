@@ -84,6 +84,7 @@ pub fn report(book: &Book, request: &[u8], out: &mut String) {
     for &order in &book.orders {
         if request.is_empty() || request[1] == order.id {
             explain(book, order, out);
+            if !request.is_empty() { crate::contrast::explain(book, order, out); }
         }
     }
 }

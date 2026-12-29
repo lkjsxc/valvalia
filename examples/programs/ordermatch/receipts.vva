@@ -17,9 +17,15 @@ impl<T: ?Drop> Pair<T> {
 }
 
 #[derive(Clone)]
-struct Signed {
+pub struct Signed {
     trade: Trade,
     side: u8,
+}
+
+impl Signed {
+    pub fn side(&self) -> u8 { self.side }
+
+    pub fn trade(&self) -> Trade { self.trade }
 }
 
 linear struct Receipt { signed: Signed }
@@ -89,7 +95,7 @@ pub fn count(result: &Outcome) -> usize {
     audit.len()
 }
 
-pub fn publish(result: &Outcome, fault: usize, out: &mut String) -> usize {
+pub fn publish(result: &Outcome, fault: usize, out: &mut String) -> Vec<Signed> {
     let mut audit = Vec::new();
     for &t in &result.trades {
         issue(t, &mut audit);
@@ -97,7 +103,7 @@ pub fn publish(result: &Outcome, fault: usize, out: &mut String) -> usize {
     perturb(&mut audit, fault);
     if !valid(&result.trades, &audit) {
         out.push_str(&format!("invalid receipts {}\n", result.command.n));
-        return 0;
+        return Vec::new();
     }
     for record in &audit {
         let t = record.trade;
@@ -105,5 +111,5 @@ pub fn publish(result: &Outcome, fault: usize, out: &mut String) -> usize {
         out.push_str(&format!("receipt {}.{} {} {} {} {} {}\n",
             t.n, t.seq, t.sym as char, record.side as char, id as char, t.price, t.qty));
     }
-    audit.len()
+    audit
 }

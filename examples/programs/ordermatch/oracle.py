@@ -1,5 +1,6 @@
 """Represent each individual unit by its own price, priority and offset."""
 from collections import Counter
+import reasons
 
 
 def snapshot(units, symbols):
@@ -21,13 +22,16 @@ def snapshot(units, symbols):
 def answer(line):
     header, *records = line.split("|")
     mode, symbols, slots, span, reverse, fault, *request = header.split()
+    detail = ""
     accounts = {}
     log, last, cancelled = {}, {}, set()
     out = ""
-    if int(mode) >= 9 and int(fault) >= 4 and int(fault) != 11:
+    if int(mode) >= 9 and int(fault) >= 4 and int(fault) not in (11,25):
         causes = {4: "run", 5: "trade-count", 6: "coverage", 7: "seller",
                   8: "batch", 9: "symbol", 10: "trade-order", 12: "slots",
-                  13: "depth", 14: "terms", 15: "state", 16: "command"}
+                  13: "depth", 14: "terms", 15: "state", 16: "command",
+                  17: "repeated-slot", 18: "runner-up", 19: "remainder", 20: "directory",
+                  21: "status", 22: "membership", 23: "priority", 24: "queue-order"}
         out += f"reject 1 {causes[int(fault)]}\n"
     units = []
     seen = set()
@@ -37,6 +41,8 @@ def answer(line):
             moved = True
             continue
         n, op, s, i, *args = record.split()
+        if fault == "25" and int(n) == int(span) + 1:
+            out += "reject 2 past\n"
         if moved and fault == "11":
             out += f"reject {1 + (int(n)-1)//int(span)} assignment\n"
         moved = False
@@ -74,6 +80,8 @@ def answer(line):
         log.setdefault(key, "")
         log[key] += f"action {n} {op} {price} {before} {qty} {prior} {t} {effect}\n"
         last[key] = side, price, t
+        if request and request[0] == s+i and old:
+            detail += reasons.movement(n, units, old, price, qty, t)
         if keep:
             units.extend(old[:qty])
             out += snapshot(units, symbols)
@@ -88,6 +96,8 @@ def answer(line):
         while eligible and incoming:
             _, resting, p, t, _, j = eligible[0]
             runner = next((u[-1] for u in eligible if u[-1] != j), "-")
+            if request and request[0] in (s+i, s+j, s+runner):
+                detail += reasons.contest(n, seq+1, eligible, runner)
             taken = 0
             while eligible and eligible[0][-1] == j and incoming:
                 units.remove(eligible.pop(0))
@@ -122,6 +132,10 @@ def answer(line):
                             better += (p > price if side == "B" else p < price)
                             earlier += (p == price and priority < t)
                 out += f"end {state} {price} {left} {t} {better} {earlier}\n"
+                if request:
+                    out += detail
+                    if left:
+                        out += reasons.ahead(units, s, side, price, t)
             if int(mode) >= 7:
                 for key, (start, up, down, filled, removed) in accounts.items():
                     if key[0] != s:

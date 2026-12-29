@@ -1,14 +1,15 @@
 // Reconstruct the proposed round privately. No output or linear tokens
 // are produced here. The input exchange remains reusable on every failure.
-use crate::batch::{Exchange, Reply, Step, Slot};
+use crate::batch::{Exchange, Reply};
 use crate::feed::Command;
-use crate::trade::Outcome;
+use crate::review::Review;
+use crate::depth;
 
 pub struct Reason {
     pub name: &'static str,
 }
 
-fn require(holds: bool, name: &'static str) -> Result<(), Reason> {
+pub fn require(holds: bool, name: &'static str) -> Result<(), Reason> {
     if !holds { return Err(Reason { name }); }
     Ok(())
 }
@@ -30,56 +31,95 @@ fn identities(exchange: &Exchange, replies: &[Reply]) -> Result<Vec<usize>, Reas
     Ok(indices)
 }
 
-fn executions(got: &Outcome, expected: &Outcome) -> Result<(), Reason> {
-    require(got.trades.len() == expected.trades.len(), "trade-count")?;
-    for (i, &t) in got.trades.iter().enumerate() {
-        let reference = expected.trades[i];
-        require(t.sym == got.command.sym, "symbol")?;
-        require(t.n == got.command.n && t.seq == i + 1, "trade-order")?;
-        require(t.seller == reference.seller, "seller")?;
-        require(t.buyer == reference.buyer, "buyer")?;
-        require(t == reference, "terms")?;
-    }
-    Ok(())
+// A plan fixes both the order in which replies may be read and the
+// expected number of settlements. It contains no references into jobs.
+struct Address {
+    reply: usize,
+    step: usize,
+    symbol: usize,
 }
 
-fn outcome(slot: &mut Slot, step: &Step, c: Command) -> Result<(), Reason> {
-    let got = &step.result;
-    require(got.command.sym == c.sym && step.depth.sym == c.sym, "symbol")?;
-    require(got.command == c, "command")?;
-    require(step.checked, "worker-book")?;
-    let expected = slot.advance(c);
-    require(expected.checked, "owner-book")?;
-    require(got.status == expected.result.status, "status")?;
-    executions(got, &expected.result)?;
-    require(step.depth == expected.depth, "depth")?;
-    Ok(())
+pub struct Plan {
+    order: Vec<Address>,
+    trades: usize,
 }
 
 pub fn verify(exchange: &Exchange, replies: &[Reply],
-              commands: &[Command]) -> Result<usize, Reason> {
+              commands: &[Command]) -> Result<Plan, Reason> {
     let indices = identities(exchange, replies)?;
-    let mut reference = exchange.slots.clone();
+    let mut reviews = Vec::new();
+    for &sym in &exchange.symbols {
+        reviews.push(Review::start(exchange.book(sym)));
+    }
     let mut cursors = vec![0usize; replies.len()];
+    let mut order = Vec::new();
     let mut trades = 0usize;
     for (offset, &c) in commands.iter().enumerate() {
         require(c.n == exchange.received + offset + 1, "feed")?;
-        let slot = exchange.owner(c.sym);
-        let r = &replies[indices[slot]];
+        let symbol = exchange.symbols.iter().position(|s| *s == c.sym).unwrap();
+        let slot = exchange.owners[symbol];
+        let reply = indices[slot];
         let i = cursors[slot];
-        require(i < r.steps.len(), "coverage")?;
-        let step = &r.steps[i];
+        require(i < replies[reply].steps.len(), "coverage")?;
+        let step = &replies[reply].steps[i];
         require(step.result.command.n == c.n, "coverage")?;
-        outcome(&mut reference[slot], step, c)?;
+        reviews[symbol].check(c, step)?;
+        order.push(Address { reply, step: i, symbol });
         cursors[slot] += 1;
         trades += step.result.trades.len();
     }
     for (slot, &index) in indices.iter().enumerate() {
         let r = &replies[index];
         require(cursors[slot] == r.steps.len(), "coverage")?;
-        // This includes closed IDs, accepted history, priorities, individual
-        // remainders and the complete queue representation.
-        require(r.proposed == reference[slot], "state")?;
+        let originals = &exchange.slots[slot].books;
+        let proposed = &r.proposed.books;
+        require(originals.len() == proposed.len(), "state")?;
+        // Check every symbol, including the ones that had no work.
+        for (j, before) in originals.iter().enumerate() {
+            let i = reviews.iter().position(|r| r.sym == before.sym).unwrap();
+            reviews[i].finish(before, &proposed[j])?;
+        }
     }
-    Ok(trades)
+    Ok(Plan { order, trades })
+}
+
+// Keep the plan and its exact owned replies together. Only this module
+// can construct the sealed value, and publication consumes it.
+pub sealed struct Approved {
+    replies: Vec<Reply>,
+    plan: Plan,
+}
+
+impl Approved {
+    pub fn check(exchange: &Exchange, replies: Vec<Reply>,
+                 commands: &[Command]) -> Result<Self, Reason> {
+        let plan = verify(exchange, &replies, commands)?;
+        Ok(Self { replies, plan })
+    }
+
+    pub fn publish(self, exchange: &mut Exchange, fault: usize,
+                   out: &mut String) -> bool {
+        let Self { replies, plan } = self;
+        let before = exchange.issued;
+        let mut images = Vec::new();
+        for &sym in &exchange.symbols {
+            images.push(depth::snapshot(exchange.book(sym)));
+        }
+        // The plan already puts the steps in global feed order, regardless
+        // of arrival order or how many symbols one producer owns.
+        for address in &plan.order {
+            let step = &replies[address.reply].steps[address.step];
+            step.result.show(out);
+            let stamp = replies[address.reply].stamp;
+            exchange.issued += exchange.journal.record(stamp, &step.result, fault, out);
+            exchange.received += 1;
+            images[address.symbol] = step.depth.clone();
+            for image in &images { image.show(out); }
+        }
+        for reply in replies {
+            exchange.slots[reply.stamp.slot] = reply.proposed;
+        }
+        exchange.round += 1;
+        fault != 0 || exchange.issued == before + plan.trades * 2
+    }
 }
