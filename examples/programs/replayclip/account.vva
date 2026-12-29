@@ -1,0 +1,75 @@
+//! Logical payload accounting, in bytes. Sample after a capture, at
+//! the join and at each transfer or retirement. Decoder diagnostic
+//! input is independent of capture, as are stdin and text formatting.
+use crate::recorder::Recorder;
+use crate::worker::Reply;
+
+#[derive(Default)]
+pub struct Totals {
+    pub enabled: bool,
+    pub stored: usize,
+    pub histories: usize,
+    pub packets: usize,
+    pub copied: usize,
+    pub coded: usize,
+    pub accepted: usize,
+    pub discarded: usize,
+    pub completed: usize,
+    pub cancelled: usize,
+}
+
+impl Totals {
+    pub fn observe_store(&mut self, bytes: usize) {
+        self.stored = self.stored.max(bytes);
+    }
+
+    pub fn report(&self, steps: usize, drain: usize, out: &mut Stdout) {
+        let peak = format!("peak {} {} {}\n", self.stored, self.histories, self.packets);
+        let traffic = format!("traffic {} {}\n", self.copied, self.coded);
+        let shutdown = format!("shutdown {} {} {} {} {} {}\n",
+            steps, drain, self.accepted, self.discarded, self.completed, self.cancelled);
+        out.write(peak.as_bytes());
+        out.write(traffic.as_bytes());
+        out.write(shutdown.as_bytes());
+    }
+}
+
+pub fn history_bytes(rec: &Recorder) -> usize {
+    let mut live = 0usize;
+    for worker in &rec.workers { live += worker.history_bytes(); }
+    for stream in &rec.streams { live += stream.history_bytes(); }
+    live
+}
+
+pub fn observe_history(rec: &mut Recorder) {
+    if rec.totals.enabled {
+        let bytes = history_bytes(rec);
+        rec.totals.histories = rec.totals.histories.max(bytes);
+    }
+}
+
+pub fn joined(rec: &mut Recorder, replies: &[Reply]) {
+    if !rec.totals.enabled { return; }
+    let mut bytes = 0usize;
+    for reply in replies { bytes += reply.byte_count(); }
+    rec.totals.packets = rec.totals.packets.max(bytes);
+    // Each sender creates a payload then updates its private raw history.
+    // The receiver decodes in place, moving the payload into its history.
+    rec.totals.coded += 2 * bytes;
+    observe_history(rec);
+}
+
+pub fn shutdown(rec: &Recorder, before: usize, out: &mut Stdout) {
+    assert!(rec.store.available() == 0);
+    assert!(rec.store.len() == 0);
+    assert!(history_bytes(rec) == 0);
+    for slot in 0..4 {
+        assert!(rec.slots[slot].name == 0);
+        assert!(rec.workers[slot].empty());
+    }
+    if rec.totals.enabled {
+        let t = &rec.totals;
+        assert!(t.coded == 2 * (t.accepted + t.discarded) * rec.width * rec.height);
+        t.report(rec.steps, rec.steps - before, out);
+    }
+}

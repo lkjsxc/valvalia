@@ -54,6 +54,33 @@ struct Request {
 }
 
 #[derive(Default)]
+struct Stats {
+    enabled: bool,
+    stored: usize,
+    history: usize,
+    peak_history: usize,
+    peak_packets: usize,
+    sent: usize,
+    discarded: usize,
+    completed: usize,
+    cancelled: usize,
+}
+impl Stats {
+    fn add_history(&mut self, count: usize) {
+        self.history += count;
+        self.peak_history = self.peak_history.max(self.history);
+    }
+    fn shutdown(&self, steps: usize, drain: usize, size: usize) {
+        assert_eq!(self.history, 0);
+        if self.enabled {
+            println!("peak {} {} {}",self.stored*size,self.peak_history*size,self.peak_packets*size);
+            println!("traffic 0 {}", (self.sent + self.discarded)*size*2);
+            println!("shutdown {steps} {drain} {} {} {} {}",self.sent,self.discarded,self.completed,self.cancelled);
+        }
+    }
+}
+
+#[derive(Default)]
 struct Capture {
     w: usize, h: usize, fps: usize, window: usize,
     used: std::collections::HashSet<usize>,
@@ -61,6 +88,7 @@ struct Capture {
     trace: bool,
     streaming: bool,
     steps: usize,
+    stats: Stats,
     generation: [usize;4],
     audit: Option<(usize,usize,Vec<u8>)>,
     next: usize,
@@ -97,12 +125,17 @@ impl Capture {
         }
     }
 
-    fn held(&self) {
+    fn ids(&self) -> std::collections::BTreeSet<usize> {
         let mut held = std::collections::BTreeSet::new();
         for (id, _) in &self.frames { held.insert(*id); }
         for r in &self.pending {
             for (id, _) in &r.frames { held.insert(*id); }
         }
+        held
+    }
+
+    fn held(&self) {
+        let held = self.ids();
         print!("held");
         for id in held { print!(" {id}"); }
         println!();
@@ -111,18 +144,30 @@ impl Capture {
     fn cancel(&mut self, name: usize) -> Answer<()> {
         let i = self.pending.iter().position(|r| r.name == name).ok_or((1,"missing"))?;
         let r = self.pending.remove(i);
+        if !r.prev.is_empty() { self.stats.history -= 2; }
+        self.stats.cancelled += 1;
         println!("cancelled {name} {}", r.sent);
         Ok(())
     }
 
     fn step(&mut self, mask: usize, cancel: usize) {
         self.steps += 1;
+        let mut count = 0;
+        for r in &self.pending {
+            if mask & (1 << r.slot) != 0 && r.ready && !r.frames.is_empty() {
+                count += 1;
+                if r.prev.is_empty() { self.stats.add_history(1); }
+            }
+        }
+        self.stats.peak_packets = self.stats.peak_packets.max(count);
         if self.trace { println!("joined {} 4",self.steps); }
         let mut discard = None;
         if cancel > 0 {
             let req = self.pending.iter().find(|r| r.name == cancel).unwrap();
             if req.ready && mask & (1 << req.slot) != 0 && !req.frames.is_empty() {
                 discard = Some(req.slot);
+                self.stats.discarded += 1;
+                if req.prev.is_empty() { self.stats.history -= 1; }
             }
             self.cancel(cancel).unwrap();
         }
@@ -139,10 +184,14 @@ impl Capture {
                     else { ("xor", raw.iter().zip(&r.prev).map(|(a,b)| a ^ b).collect()) };
                 println!("packet {} {id} {tag} {}", r.name, hex(&bytes));
                 println!("row {} {id} {}", r.name, hex(&raw));
+                if r.prev.is_empty() { self.stats.add_history(1); }
+                self.stats.sent += 1;
                 r.prev = raw;
                 r.sent += 1;
             } else {
                 println!("finish {} {}", r.name, r.sent);
+                self.stats.completed += 1;
+                self.stats.history -= 2;
                 self.pending.remove(i);
             }
         }
@@ -165,7 +214,10 @@ impl Capture {
         if self.w == 0 { return Err((1, "closed")); }
         match cmd {
             "end" => { f.done()?; self.finish(true);
+                self.frames.clear();
+                let start = self.steps;
                 while !self.pending.is_empty() { self.step(15,0); }
+                self.stats.shutdown(self.steps, self.steps-start, self.w*self.h);
                 self.w = 0; }
             "live" | "flat" => {
                 f.done()?;
@@ -173,6 +225,11 @@ impl Capture {
                     (&self.frames.make_contiguous()[..], &[][..])
                 } else { self.frames.as_slices() };
                 for (id, raw) in a.iter().chain(b) { println!("frame {id} {}", hex(raw)); }
+            }
+            "stats" => {
+                f.done()?;
+                if !self.streaming || self.next != 0 { return Err((1,"mode")); }
+                self.stats.enabled = true;
             }
             "stream" => { f.done()?; self.streaming = true; }
             "step" | "race" => {
@@ -276,6 +333,7 @@ impl Capture {
                     r.left -= 1;
                 }
                 self.frames.push_back((self.next, raw));
+                self.stats.stored = self.stats.stored.max(self.ids().len());
                 self.finish(false);
                 self.next += 1;
             }

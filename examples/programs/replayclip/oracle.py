@@ -41,13 +41,19 @@ def simulate(script):
                     rows.append(f"packet {save.name} {save.first+i} {mode} {data.hex()}")
                 rows.append(raw.hex())
 
-    def remaining():
-        held = set(range(max(0, len(frames) - window), len(frames)))
+    def retained():
+        held = set() if draining else set(range(max(0, len(frames) - window), len(frames)))
         for req in active.values():
             held.update(range(req.first + req.cursor, min(req.at + req.future, len(frames))))
+        return held
+
+    def remaining():
+        held = retained()
         rows.append("held" + "".join(f" {i}" for i in sorted(held)))
 
     def cancel(name):
+        nonlocal cancelled
+        cancelled += 1
         req = next(r for r in active.values() if r.name == name)
         if req in pending:
             pending.remove(req)
@@ -55,21 +61,31 @@ def simulate(script):
         rows.append(f"cancelled {req.name} {req.cursor}")
 
     def step(mask, remove=0):
-        nonlocal steps
+        nonlocal steps, peak_history, peak_packets, accepted, discarded, completed
         steps += 1
         if trace:
             rows.append(f"joined {steps} 4")
         batch = sorted(active.items())
+        sending = [req for slot, req in batch if mask & (1 << slot) and req.ready
+                   and req.first + req.cursor < min(req.at + req.future, len(frames))]
+        encoders = {r.slot for r in sending if not r.cursor}
+        peak_packets = max(peak_packets, len(sending))
+        def sample():
+            return len(encoders) + 2 * sum(r.cursor > 0 for r in active.values())
+        peak_history = max(peak_history, sample())
         if remove:
             cancel(remove)
+            encoders.intersection_update(active)
         for slot, req in batch:
             if not req.ready or not mask & (1 << slot):
                 continue
             selected = frames[req.first:req.at+req.future]
             if req.name == remove:
                 if req.cursor < len(selected):
+                    discarded += 1
                     rows.append(f"discard {steps} {slot} {remove} {w*h}")
             elif req.cursor == len(selected):
+                completed += 1
                 rows.append(f"finish {req.name} {req.cursor}")
                 del active[slot]
             else:
@@ -78,6 +94,9 @@ def simulate(script):
                 rows.append(f"packet {req.name} {i} {tag} {delta.hex()}")
                 rows.append(f"row {req.name} {i} {frames[i].hex()}")
                 req.cursor += 1
+                accepted += 1
+                encoders.discard(slot)
+                peak_history = max(peak_history, sample())
         remaining()
 
     for line_no, line in enumerate(script.decode().splitlines(), 1):
@@ -93,6 +112,10 @@ def simulate(script):
             generation = [0] * 4
             streaming = False
             steps = 0
+            stats = draining = False
+            peak_store = peak_history = peak_packets = 0
+            accepted = discarded = completed = cancelled = 0
+            size = w*h
         elif cmd == "save":
             name, past, *future = args
             assert 0 < past <= window and frames and name not in seen
@@ -109,18 +132,27 @@ def simulate(script):
             trace = True
         elif cmd == "held":
             remaining()
+        elif cmd == "stats":
+            stats = True
         elif cmd == "stream":
             streaming = True
         elif cmd in ("step", "race"):
             step(*args)
         elif cmd == "end":
             complete(True)
+            before = steps
+            draining = True
             while active:
                 step(15)
+            if stats:
+                rows.append(f"peak {peak_store*size} {peak_history*size} {peak_packets*size}")
+                rows.append(f"traffic 0 {(accepted + discarded)*size*2}")
+                rows.append(f"shutdown {steps} {steps-before} {accepted} {discarded} {completed} {cancelled}")
         else:
             raw = bytes.fromhex(line)
             assert len(raw) == w*h
             frames.append(raw)
+            peak_store = max(peak_store, len(retained()))
             complete()
     return "".join(row + "\n" for row in rows).encode()
 

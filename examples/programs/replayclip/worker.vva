@@ -39,6 +39,15 @@ pub struct Reply {
     pub message: Message,
 }
 
+impl Reply {
+    pub fn byte_count(&self) -> usize {
+        match &self.message {
+            Message::Data(packet) => packet.bytes.len(),
+            _ => 0,
+        }
+    }
+}
+
 pub struct Worker {
     encoder: Encoder,
     incoming: Option<Command>,
@@ -76,6 +85,14 @@ impl Worker {
 
     pub fn collect(&mut self) -> Reply {
         self.outgoing.take().unwrap()
+    }
+
+    pub fn empty(&self) -> bool {
+        self.incoming.is_none() && self.outgoing.is_none()
+    }
+
+    pub fn history_bytes(&self) -> usize {
+        self.encoder.history_bytes()
     }
 
     pub fn reset(&mut self) {

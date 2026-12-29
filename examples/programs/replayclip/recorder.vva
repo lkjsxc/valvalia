@@ -13,6 +13,7 @@ pub struct Recorder {
     pub fps: usize,
     pub window: usize,
     pub store: Store,
+    pub totals: crate::account::Totals,
     pub trace: bool,
     pub audit: crate::decoder::Decoder,
     pub slots: Vec<Clip>,
@@ -42,6 +43,7 @@ impl Recorder {
             steps: 0,
             generation: [0; 4],
             streaming: false,
+            totals: crate::account::Totals::default(),
             trace: false,
             audit: crate::decoder::Decoder::new(0, 0, 0),
             pending: Pending::new(),
@@ -56,6 +58,7 @@ impl Recorder {
         }
         let id = self.store.next;
         self.store.push(raw, self.pending.len());
+        self.totals.observe_store(self.store.len() * self.width * self.height);
         self.pending.advance(id, &mut self.slots);
         self.finish(false, out);
         Ok(())
@@ -94,6 +97,7 @@ impl Recorder {
             self.slots[slot] = Clip::idle();
             self.streams[slot] = Stream::idle();
             self.workers[slot].reset();
+            self.totals.cancelled += 1;
             out.write(format!("cancelled {} {}\n", name, start - first).as_bytes());
             return Ok(());
         }
@@ -117,9 +121,13 @@ impl Recorder {
 
 
     pub fn drain(&mut self, out: &mut Stdout) {
+        self.store.close();
+        let before = self.steps;
         while self.streams.iter().any(|s| s.ready) {
             crate::delivery::step(self, 15, 0, out).unwrap();
+            assert!(self.steps - before <= self.window + 32 + 1);
         }
+        crate::account::shutdown(self, before, out);
     }
 
     pub fn finish(&mut self, end: bool, out: &mut Stdout) {

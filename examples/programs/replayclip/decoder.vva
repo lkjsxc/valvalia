@@ -12,6 +12,10 @@ pub struct Decoder {
 }
 
 impl Decoder {
+    pub fn history_bytes(&self) -> usize {
+        self.previous.len()
+    }
+
     pub fn new(name: usize, first: usize, size: usize) -> Self {
         Decoder { name, next: first, size, previous: Vec::new() }
     }

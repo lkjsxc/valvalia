@@ -5,6 +5,10 @@ pub struct Encoder {
 }
 
 impl Encoder {
+    pub fn history_bytes(&self) -> usize {
+        self.previous.len()
+    }
+
     pub fn new() -> Self {
         Encoder { previous: Vec::new() }
     }

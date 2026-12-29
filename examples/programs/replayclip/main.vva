@@ -3,6 +3,7 @@ mod packet;
 mod encoder;
 mod decoder;
 mod clip;
+mod account;
 mod worker;
 mod delivery;
 mod stream;
@@ -68,6 +69,11 @@ fn execute(line: &str, rec: &mut Recorder, out: &mut Stdout) -> Result<(), Fault
                     rec.finish(true, out);
                     rec.drain(out);
                     rec.open = false;
+                }
+                "stats" => {
+                    fields.done()?;
+                    if !rec.streaming || rec.store.next != 0 { return Err(parse::fault(1, "mode")); }
+                    rec.totals.enabled = true;
                 }
                 "stream" => {
                     fields.done()?;

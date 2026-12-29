@@ -27,6 +27,10 @@ impl Stream {
         }
     }
 
+    pub fn history_bytes(&self) -> usize {
+        self.decoder.history_bytes()
+    }
+
     pub fn check(&self, packet: &Packet) -> Result<(), crate::parse::Fault> {
         self.decoder.check(packet)
     }

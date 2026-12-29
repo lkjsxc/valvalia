@@ -6,8 +6,8 @@ with its library beside it. Rust and Python 3 are required for the comparison.
 ```sh
 P=examples/programs/replayclip
 "$VALVALIA_COMPILER" run "$P/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$P/fixtures/01-capture.in"
-python3 -B "$P/check.py" interpreter --through 9
-python3 -B "$P/check.py" native --through 9
+python3 -B "$P/check.py" interpreter --through 10
+python3 -B "$P/check.py" native --through 10
 rustc --edition=2021 -O "$P/witness.rs" -o target/replay-rust
 target/replay-rust < "$P/fixtures/01-capture.in"
 ```
@@ -68,3 +68,17 @@ unsolicited packet lacks a request and is rejected without consuming a row.
 ordered delivery. `discard STEP SLOT NAME BYTES` accounts for an undelivered
 packet. In streaming mode trace also prints `joined STEP 4`. Request IDs
 start at one. A wait keeps encoder state and releases nothing.
+
+At end the owner closes the live window and drains the remaining intervals.
+After `stream` and before the first frame, `stats` requests three final rows.
+
+- `peak STORE HISTORIES PACKETS` gives separate byte peaks for raw retention,
+  encoder and decoder histories together, and all joined packets.
+- `traffic SAVE_COPIES CODEC_COPIES` counts payload bytes copied for retention
+  and for coding, including discarded replies. Both the payload and the next
+  encoder base copy one frame. The decoder takes ownership of packet storage.
+- `shutdown STEPS DRAIN ACCEPTED DISCARDED COMPLETED CANCELLED` gives total steps,
+  the subset during drain, packet counts, and counts of retired saves.
+
+These count logical payload at ownership boundaries. They exclude allocation
+slack, transient expressions, text, bookkeeping and the independent audit reader.
