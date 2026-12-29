@@ -155,5 +155,9 @@ pub fn plan(job: &Job, limit: usize) -> String {
     if !result.reconciles(job) || result.trace.taken != best.cost || result.trace.cuts != best.cuts {
         return "inventory-error".to_string();
     }
-    result.trace.report(job)
+    let text = result.trace.report(job);
+    if !crate::audit::accepts(job, job.parts.len(), &text) {
+        return "coverage-error".to_string();
+    }
+    text
 }

@@ -1,0 +1,11 @@
+accepted
+reject 18 piece-start
+accepted
+reject 15 T
+accepted
+reject 7 R
+reject 3 A
+reject 4 bar
+reject 14 loss
+reject 10 cut-end
+accepted

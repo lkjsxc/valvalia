@@ -7,14 +7,14 @@ import shutil
 import tempfile
 import time
 
-from oracle import matrix
+from oracle import matrix, mark
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 V = Path(os.environ["VALVALIA_COMPILER"]).resolve()
 FLAGS = ["--no-store", "--library-dir", V.parent / "library"]
 GRANTS = ["--grant", "input", "--grant", "out"]
-STAGES = 6
+STAGES = 7
 
 
 def execute(cmd, data="", timeout=180):
@@ -96,8 +96,15 @@ def check(engine, stage, work):
         cases.extend(fixture("memo"))
     if stage >= 6:
         cases.extend(fixture("clamp"))
+    if stage >= 7:
+        cases.extend(fixture("audit"))
     cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
-    compare(engine, execute(cmd, batch(cases)), cases)
+    output = execute(cmd, batch(cases))
+    compare(engine, output, cases)
+    if stage >= 7:
+        for (query, _), result in zip(cases, output.splitlines()):
+            if result.startswith("list ") and query.split()[0] in ("plan", "replay"):
+                mark(query, result)
     if stage >= 4:
         mutation(cmd, work)
         return len(cases) + census(engine, work)

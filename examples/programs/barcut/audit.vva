@@ -1,0 +1,164 @@
+// Read the actual wire format. This module deliberately does not use
+// Step, Record, Segment or the planner's length transition.
+use crate::input::Words;
+use crate::model::{Job, MAX_BARS};
+
+struct Reject {
+    token: usize,
+    expected: String,
+}
+
+fn reject(token: usize, expected: &str) -> Reject {
+    Reject { token, expected: expected.to_string() }
+}
+
+fn tag(words: &mut Words, expected: &str) -> Result<(), Reject> {
+    let at = words.pos + 1;
+    if let Ok(text) = words.word() {
+        if text == expected {
+            return Ok(());
+        }
+    }
+    Err(reject(at, expected))
+}
+
+fn number(words: &mut Words) -> Result<usize, Reject> {
+    // Totals can span eight complete bars and use seven digits.
+    let at = words.pos + 1;
+    if let Ok(field) = words.word() {
+        if field.len() <= 7 {
+            let mut n = 0usize;
+            for byte in field.bytes() {
+                if byte < b'0' || byte > b'9' {
+                    return Err(reject(at, "number"));
+                }
+                n = 10 * n + (byte - b'0') as usize;
+            }
+            return Ok(n);
+        }
+    }
+    Err(reject(at, "number"))
+}
+
+fn equal(words: &mut Words, target: usize, label: &str) -> Result<(), Reject> {
+    if number(words)? != target {
+        return Err(reject(words.pos, label));
+    }
+    Ok(())
+}
+
+// The covered prefix of each original interval ends at frontier[i].
+// A new piece, cut or saved tail must start at that exact coordinate.
+// R is a snapshot, never another contribution to physical coverage.
+struct Ledger {
+    frontier: [usize; MAX_BARS],
+    taken: usize,
+    pieces: usize,
+    cuts: usize,
+    loss: usize,
+    saved: usize,
+}
+
+impl Ledger {
+    fn new(job: &Job) -> Self {
+        let mut frontier = [0usize; MAX_BARS];
+        for i in 0..job.bars.len() {
+            frontier[i] = job.bars[i].start;
+        }
+        Self { frontier, taken: 0, pieces: 0, cuts: 0, loss: 0, saved: 0 }
+    }
+
+    fn piece(&mut self, job: &Job, order: usize, words: &mut Words) -> Result<(), Reject> {
+        let part = &job.parts[order];
+        tag(words, "P")?;
+        tag(words, part.name.as_str())?;
+        let id = number(words)?;
+        let Some(i) = job.position(id) else {
+            return Err(reject(words.pos, "bar"));
+        };
+        let bar = job.bars[i];
+        let low = self.frontier[i];
+        equal(words, low, "piece-start")?;
+        let high = number(words)?;
+        if high > bar.end || high != low + part.size {
+            return Err(reject(words.pos, "piece-end"));
+        }
+        if low == bar.start {
+            self.taken += bar.end - bar.start;
+        }
+        self.pieces += part.size;
+        self.frontier[i] = high;
+        if high < bar.end {
+            tag(words, "K")?;
+            equal(words, id, "cut-bar")?;
+            equal(words, high, "cut-start")?;
+            let end = number(words)?;
+            if end != high + job.saw || end > bar.end {
+                return Err(reject(words.pos, "cut-end"));
+            }
+            self.frontier[i] = end;
+            self.cuts += 1;
+            self.loss += end - high;
+        }
+        tag(words, "R")?;
+        equal(words, id, "rest-bar")?;
+        equal(words, self.frontier[i], "rest-start")?;
+        equal(words, bar.end, "rest-end")
+    }
+
+    fn inventory(&mut self, job: &Job, words: &mut Words) -> Result<(), Reject> {
+        for i in 0..job.bars.len() {
+            let bar = job.bars[i];
+            let next = self.frontier[i];
+            if next == bar.start {
+                tag(words, "U")?;
+                equal(words, bar.id, "unopened")?;
+            } else if next < bar.end {
+                tag(words, "T")?;
+                equal(words, bar.id, "tail-bar")?;
+                equal(words, next, "tail-start")?;
+                equal(words, bar.end, "tail-end")?;
+                self.saved += bar.end - next;
+                self.frontier[i] = bar.end;
+            }
+        }
+        if self.taken != self.pieces + self.loss + self.saved {
+            return Err(reject(words.pos, "balance"));
+        }
+        Ok(())
+    }
+
+    fn totals(&self, words: &mut Words) -> Result<(), Reject> {
+        tag(words, "total")?;
+        equal(words, self.taken, "stock")?;
+        equal(words, self.cuts, "cuts")?;
+        equal(words, self.loss, "loss")?;
+        if words.more() {
+            return Err(reject(words.pos + 1, "end"));
+        }
+        Ok(())
+    }
+}
+
+fn check(job: &Job, count: usize, words: &mut Words) -> Result<(), Reject> {
+    tag(words, "list")?;
+    let mut ledger = Ledger::new(job);
+    for order in 0..count {
+        ledger.piece(job, order, words)?;
+    }
+    ledger.inventory(job, words)?;
+    ledger.totals(words)
+}
+
+pub fn verdict(job: &Job, count: usize, words: &mut Words) -> String {
+    let before = words.pos;
+    match check(job, count, words) {
+        Ok(()) => "accepted".to_string(),
+        Err(e) => format!("reject {} {}", e.token - before, e.expected),
+    }
+}
+
+pub fn accepts(job: &Job, count: usize, text: &str) -> bool {
+    let mut words = Words::read(text);
+    check(job, count, &mut words).is_ok()
+}

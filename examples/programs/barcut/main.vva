@@ -3,6 +3,7 @@ mod replay;
 mod search;
 mod memo;
 mod clamp;
+mod audit;
 mod input;
 mod model;
 
@@ -37,6 +38,7 @@ fn answer(line: &str) -> Result<String, Fault> {
             words.finish()?;
             Ok(clamp::plan(&job, limit))
         }
+        "audit" => Ok(audit::verdict(&job, job.parts.len(), &mut words)),
         _ => Err(error(1, "command")),
     }
 }

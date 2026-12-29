@@ -74,3 +74,9 @@ six cover stock, one bar, proposed lists, exhaustive search, saved answers
 and linear delivery. The matrix uses [a typed fixture](tests/matrix.vva)
 to construct jobs without tokenizing a second copy of every input. The
 ordinary fixtures and changed planner use the text entry.
+
+`audit` takes a full `list ... total ...` after the job. It returns
+`accepted` or `reject token expected`, counting from the word `list`.
+The reader advances a covered prefix per bar. Pieces, saw intervals and
+final tails must meet edge to edge in that order. Remainders are snapshots.
+The Python check colors each individual unit of the original stock instead.
