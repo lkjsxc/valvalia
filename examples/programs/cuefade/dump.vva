@@ -14,6 +14,9 @@ pub fn decoded(show: &Show, out: &mut String) {
     }
     for e in &show.events {
         match e.action {
+            Action::Release(track, ch) => {
+                out.push_str(&format!("release {} {} {}\n", e.tick, show.tracks[track].name, ch + 1));
+            }
             Action::Go(id, duration) => {
                 out.push_str(&format!("go {} {} {}\n", e.tick, show.cues[id].name, duration));
             }

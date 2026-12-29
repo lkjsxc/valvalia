@@ -29,6 +29,8 @@ def level(segment, t):
 def timeline(tracks, cues, actions):
     by_key = {}
     for t, op, *fields in actions:
+        if op == "release":
+            by_key.setdefault((fields[0], int(fields[1])), []).append((t, None))
         if op == "go":
             name = fields[0]
             desk, levels = cues[name]

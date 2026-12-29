@@ -19,6 +19,7 @@ pub struct Cue<'a> {
 #[derive(Clone, Copy)]
 pub enum Action {
     Go(usize, usize),
+    Release(usize, usize),
 }
 
 #[derive(Clone, Copy)]

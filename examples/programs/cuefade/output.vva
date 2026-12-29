@@ -3,7 +3,14 @@ use crate::playback::{Board, Claim};
 use crate::playback;
 
 fn winner(board: &Board, show: &Show, ch: usize) -> Claim {
-    board.claims[ch]
+    let mut best = playback::idle();
+    for track in 0..show.tracks.len() {
+        let candidate = board.claims[track * show.channels + ch];
+        if candidate.active && (!best.active || candidate.level > best.level) {
+            best = candidate;
+        }
+    }
+    best
 }
 
 pub fn frame(board: &Board, show: &Show, tick: usize, out: &mut String) {

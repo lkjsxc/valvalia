@@ -11,6 +11,7 @@ struct Cue<'a> {
 #[derive(Copy, Clone)]
 enum Step {
     Go(usize, usize),
+    Release(usize, usize),
 }
 struct Sheet<'a> {
     mode: &'a str,
@@ -90,6 +91,11 @@ fn read(s: &str) -> Answer<Sheet<'_>> {
                             else { num(3, 0, 1_000_000, "duration")? };
                     Step::Go(id, d)
                 }
+                "release" => {
+                    exact(4)?;
+                    let desk = sheet.desks.iter().position(|d| d.0 == a[2]).ok_or(err(3, "track"))?;
+                    Step::Release(desk, num(3, 1, sheet.width, "channel")? - 1)
+                }
                 _ => return Err(err(1, "command")),
             };
             sheet.log.push((t, op));
@@ -112,6 +118,7 @@ fn render(s: &Sheet) -> String {
     }
     for &(t, op) in &s.log {
         match op {
+            Step::Release(i, ch) => writeln!(b, "release {t} {} {}", s.desks[i].0, ch+1).unwrap(),
             Step::Go(i, d) => writeln!(b, "go {t} {} {d}", s.cues[i].name).unwrap(),
         }
     }
@@ -142,6 +149,9 @@ fn expand(s: &Sheet, desk: usize) -> Table {
     let mut table: Table = vec![vec![None; s.width]; s.end+1];
     for &(t, op) in &s.log {
         match op {
+            Step::Release(i, ch) if i == desk => {
+                for row in &mut table[t..] { row[ch] = None; }
+            }
             Step::Go(id, d) if s.cues[id].owner == desk => {
                 for &(ch, target) in &s.cues[id].levels {
                     let a = table[t][ch].map_or(0, |p| p.level);

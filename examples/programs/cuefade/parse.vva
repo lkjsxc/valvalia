@@ -78,6 +78,12 @@ fn event(show: &Show, row: &Row) -> Result<Event, Error> {
             };
             Action::Go(id, duration)
         }
+        "release" => {
+            row.exact(4)?;
+            let track = show.track_id(row.fields[2]).ok_or(row.fail(2, "track"))?;
+            let ch = row.number(3, 1, show.channels, "channel")? - 1;
+            Action::Release(track, ch)
+        }
         _ => return Err(row.fail(0, "command")),
     };
     Ok(Event { tick, action })

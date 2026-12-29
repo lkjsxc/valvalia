@@ -58,6 +58,16 @@ def cases(stage):
             source = "play 1 4\ntrack key 3\ncue key A 1 100\ncue key B 1 0\n" + log
             yield source, expected(source)
 
+    if stage >= 5:
+        mix = ("play 1 5\ntrack one 0\ntrack two 0\ncue one A 1 100\ncue two B 1 100\n"
+               "cue one off 1 0\ncue two low 1 0\n")
+        for log in ("go 0 B\ngo 1 A\nrelease 2 one 1\nrelease 2 one 1\nrelease 4 two 1",
+                    "go 0 low\ngo 0 off\nrelease 1 one 1",
+                    "go 0 A 4\ngo 0 B\ngo 2 off 2\nrelease 2 two 1",
+                    "go 0 B 4\nrelease 2 two 1\ngo 2 B 2"):
+            yield mix + log, expected(mix + log)
+        yield mix + "release 0 no 1", "error 8 3 track\n"
+
 
 def run(cmd, data=b""):
     return subprocess.run(cmd, input=data, check=True, stdout=subprocess.PIPE,
@@ -87,7 +97,7 @@ def check(engine, stage, pairs):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=("interpreter", "native"))
-    p.add_argument("--through", type=int, required=True, choices=range(1, 5))
+    p.add_argument("--through", type=int, required=True, choices=range(1, 6))
     args = p.parse_args()
     tests = list(cases(args.through))
     try:

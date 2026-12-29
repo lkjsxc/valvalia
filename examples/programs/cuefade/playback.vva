@@ -29,6 +29,11 @@ pub fn start<'a>(show: &Show<'a>) -> Board<'a> {
 
 fn apply<'a>(board: &mut Board<'a>, show: &Show<'a>, event: Event) {
     match event.action {
+        Action::Release(track, ch) => {
+            let i = track * show.channels + ch;
+            board.claims[i] = idle();
+            board.names[i] = Names { first: "", last: "" };
+        }
         Action::Go(id, duration) => {
             let cue = &show.cues[id];
             for entry in &cue.targets {
