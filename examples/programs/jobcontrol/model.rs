@@ -27,7 +27,13 @@ struct Job {
     serial: u32,
     pipeline: Vec<(u32, String)>,
 }
-fn decode(at: usize, line: &str, jobs: &mut Vec<Job>, serial: &mut u32) -> Result<String, String> {
+fn decode(
+    tty: &mut (u32, usize),
+    at: usize,
+    line: &str,
+    jobs: &mut Vec<Job>,
+    serial: &mut u32,
+) -> Result<String, String> {
     if line.len() > 256 {
         return Err("1 length".into());
     }
@@ -84,7 +90,13 @@ fn decode(at: usize, line: &str, jobs: &mut Vec<Job>, serial: &mut u32) -> Resul
             if *serial == 64 {
                 return Ok("serial".into());
             }
+            if w[3] == "fg" && tty.0 != 0 {
+                return Ok("occupied".into());
+            }
             *serial += 1;
+            if w[3] == "fg" {
+                *tty = (*serial, at);
+            }
             jobs.push(Job {
                 changed: at,
                 j,
@@ -109,6 +121,16 @@ fn decode(at: usize, line: &str, jobs: &mut Vec<Job>, serial: &mut u32) -> Resul
     let s = if len > 1 { n(2, 1, 64)? } else { 0 };
     let p = if len >= 4 { n(3, 1, 999)? } else { 0 };
     let x = if len == 5 { n(4, 0, 255)? } else { 0 };
+    if op == 5 {
+        let delivery: Vec<u32> = jobs
+            .iter()
+            .filter(|job| job.serial == tty.0)
+            .flat_map(|job| &job.pipeline)
+            .filter(|(_, s)| s == "R" || s == "S")
+            .map(|(p, _)| *p)
+            .collect();
+        return Ok(format!("deliver {delivery:?}"));
+    }
     if (2..=4).contains(&op) {
         let Some(job) = jobs.iter_mut().find(|job| job.j == j) else {
             return Ok("unknown".into());
@@ -129,6 +151,9 @@ fn decode(at: usize, line: &str, jobs: &mut Vec<Job>, serial: &mut u32) -> Resul
         if job.summary().0 != old {
             job.changed = at;
         }
+        if job.serial == tty.0 && job.summary().0 != "running" {
+            *tty = (0, at);
+        }
         return Ok(format!("report {op} {j}@{s} {p}"));
     }
     Ok(format!("op {op} {j}@{s} {p} {x}"))
@@ -138,12 +163,13 @@ fn main() {
     let mut text = String::new();
     io::stdin().read_to_string(&mut text).unwrap();
     for log in text.split_terminator(".\n") {
+        let mut tty = (0, 0);
         let mut serial = 0;
         let mut jobs = Vec::new();
         for (i, line) in log.lines().enumerate() {
-            let result = decode(i + 1, line, &mut jobs, &mut serial)
+            let result = decode(&mut tty, i + 1, line, &mut jobs, &mut serial)
                 .unwrap_or_else(|e| format!("error {e}"));
-            print!("{} {result}", i + 1);
+            print!("{} {result} tty={}:{}", i + 1, tty.0, tty.1);
             for job in &jobs {
                 print!(" | {}@{}", job.j, job.serial);
                 let (kind, r, l) = job.summary();

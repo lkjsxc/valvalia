@@ -1,6 +1,7 @@
 """Run from the repository with VALVALIA_COMPILER set to the selected binary."""
 import argparse
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -34,11 +35,35 @@ def cases(n):
         if int(path.stem) <= n:
             for part in path.read_text().split("\n.\n"):
                 yield part.splitlines()
+    if n >= 4:
+        yield (HERE / "fixtures/04-extra.txt").read_text().splitlines()
     yield ["x" * 257, "launch 1 ok bg 9"]
 
 
 def encode(logs):
     return "".join("\n".join(lines) + "\n.\n" for lines in logs).encode()
+
+
+def mutation(command, work):
+    logs = [p.splitlines() for p in (HERE / "fixtures/04.log").read_text().split("\n.\n")]
+    answer = expected(logs)
+    changed = work / "early"
+    changed.mkdir()
+    for src in HERE.glob("*.vva"):
+        shutil.copy(src, changed / src.name)
+    source = changed / "terminal.vva"
+    good = "if job.tally.running == 0 {"
+    assert source.read_text().count(good) == 1
+    source.write_text(source.read_text().replace(good, "if event.op == log::STOP || job.tally.running == 0 {"))
+    actual = run([*command[:2], changed / "main.vva", *command[3:]], encode(logs))
+    right, control = answer.split(b".\n", 1)
+    wrong, twin = actual.split(b".\n", 1)
+    compare("negative control", twin, control)
+    assert b"deliver []" in twin
+    assert b"deliver [9, 2]" in right and b"deliver []" in wrong
+    fixed = wrong.replace(b"tty=0:2", b"tty=1:1").replace(b"deliver []", b"deliver [9, 2]")
+    compare("only early release", fixed, right)
+    print("Mutation caught, delivery [9, 2] became [], control [] unchanged")
 
 
 def check(engine, n, work):
@@ -53,6 +78,8 @@ def check(engine, n, work):
     command = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine,
                "--grant", "input", "--grant", "out"]
     compare(engine, run(command, data), answer)
+    if n >= 4:
+        mutation(command, work)
     print(f"PASS {engine} through {n}, Rust + Python, {len(logs)} logs, "
           f"{sum(map(len, logs))} events, {len(answer)} bytes")
 

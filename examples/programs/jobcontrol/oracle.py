@@ -45,8 +45,8 @@ class Job:
         self.serial = serial
         self.history = {pid: [] for pid in ids}
 
-    def state(self, pid):
-        past = self.history[pid]
+    def state(self, pid, through=513):
+        past = [e for e in self.history[pid] if e[0] <= through]
         if not past:
             return "R"
         at, op, status = past[-1]
@@ -67,6 +67,16 @@ class Model:
     def __init__(self):
         self.jobs = {}
         self.serial = 0
+        self.takeover = None
+
+    def terminal(self, at):
+        if not self.takeover:
+            return 0, 0
+        start, job = self.takeover
+        for t in range(start, at + 1):
+            if all(job.state(pid, t) != "R" for pid in job.history):
+                return 0, t
+        return job.serial, start
 
     def apply(self, at, line):
         try:
@@ -80,9 +90,18 @@ class Model:
                 return "full"
             if self.serial == 64:
                 return "serial"
+            if p == "fg" and self.terminal(at)[0]:
+                return "occupied"
             self.serial += 1
             self.jobs[j] = Job(self.serial, x, at)
+            if p == "fg":
+                self.takeover = at, self.jobs[j]
             return f"launch {j}@{self.serial} {s} {p} {x}"
+        if op == "interrupt":
+            owner, _ = self.terminal(at)
+            ids = [pid for job in self.jobs.values() if job.serial == owner
+                   for pid in job.history if job.state(pid) in ("R", "S")]
+            return f"deliver {ids}"
         if op in ("stop", "continue", "exit"):
             if j not in self.jobs:
                 return "unknown"
@@ -106,7 +125,8 @@ class Model:
             result = self.apply(at, line)
             snapshot = "".join(f" | {j}@{job.serial}{job.snapshot()}"
                                for j, job in self.jobs.items())
-            yield f"{at} {result}{snapshot}"
+            owner, changed = self.terminal(at)
+            yield f"{at} {result} tty={owner}:{changed}{snapshot}"
         yield "."
 
 
