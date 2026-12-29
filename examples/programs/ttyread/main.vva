@@ -1,6 +1,7 @@
 mod script;
 mod parse;
 mod translate;
+mod audit;
 mod buffer;
 mod lines;
 mod request;

@@ -1,5 +1,6 @@
 """Compare every complete response, including error locations and record ends."""
 import argparse
+from oracle import grid
 import os
 from pathlib import Path
 import subprocess
@@ -14,7 +15,7 @@ FLAGS = ['--no-store', '--library-dir', V.parent / 'library']
 GRANTS = ['--grant', 'args', '--grant', 'out']
 
 
-def call(cmd, timeout=45):
+def call(cmd, timeout=180):
     p = subprocess.run(cmd, cwd=ROOT, capture_output=True, timeout=timeout)
     if p.returncode or p.stderr:
         raise RuntimeError(f'{cmd[:4]} exit {p.returncode}\n{p.stderr.decode()}\n{p.stdout[:500]!r}')
@@ -27,6 +28,8 @@ def fixture(name):
 
 def cases(stage):
     yield fixture('decode')
+    if stage >= 6:
+        yield fixture("audit")
     if stage >= 5:
         for name in ("restart", "control", "expiry", "first"):
             yield fixture(name)
@@ -65,6 +68,10 @@ def cases(stage):
 
 def compare(cmd, tests):
     got = call([*cmd, *(s for s, _ in tests)]).decode()
+    match_frames(got, tests)
+
+
+def match_frames(got, tests):
     expected = ''.join(out + '.\n' for _, out in tests)
     if got != expected:
         frames = got.split('\n.\n')
@@ -81,13 +88,24 @@ def run(engine, stage, tmp):
     call(['rustc', '--edition=2021', HERE / 'witness.rs', '-o', rust])
     compare([rust], tests)
     compare([V, 'run', HERE / 'main.vva', *FLAGS, '--engine', engine, *GRANTS, '--'], tests)
+    if stage >= 6:
+        matrix = []
+        for line in (True, False):
+            group = list(grid(line))
+            assert len(group) == 625
+            compare([rust], group)
+            matrix.extend(group)
+        data = call([V, 'run', HERE / 'grid.vva', *FLAGS, '--engine', engine,
+                     '--grant', 'out'], timeout=600)
+        match_frames(data.decode(), matrix)
+        tests.extend(matrix)
     print(f'complete {engine} through {stage}, {len(tests)}/{len(tests)} scripts with Rust')
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', type=int, choices=range(1, 6), required=True)
+    parser.add_argument('--through', type=int, choices=range(1, 7), required=True)
     args = parser.parse_args()
     TARGET.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=TARGET) as tmp:

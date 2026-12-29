@@ -1,3 +1,4 @@
+use crate::audit::{Mark, erased};
 use crate::translate::Byte;
 use crate::buffer::Queue;
 
@@ -29,10 +30,19 @@ impl Lines {
         self.edit.clear();
     }
 
-    pub fn accept(&mut self, queue: &mut Queue, byte: Byte) {
+    pub fn accept(&mut self, queue: &mut Queue, byte: Byte, changes: &mut Vec<Mark>) {
         match byte.value {
-            127 => { self.edit.pop(); }
-            21 => self.edit.clear(),
+            127 => {
+                if let Some(old) = self.edit.pop() {
+                    erased(changes, old, byte.origin);
+                }
+            }
+            21 => {
+                for old in &self.edit {
+                    erased(changes, *old, byte.origin);
+                }
+                self.edit.clear();
+            }
             4 => self.close(queue),
             10 => {
                 self.edit.push(byte);

@@ -1,3 +1,4 @@
+use crate::audit::Ledger;
 use crate::terminal::{Terminal, Reason, Step};
 use crate::translate::Byte;
 use crate::script::Script;
@@ -63,10 +64,15 @@ fn finish(out: &mut String, terminal: &Terminal) {
 pub fn replay(script: &Script) -> String {
     let mut terminal = Terminal::new(script.profiles[script.first].rules);
     let mut out = String::new();
+    let mut ledger = Ledger::new(script.events.len());
     for e in &script.events {
         let step = terminal.step(*e);
         show(&mut out, &step);
+        ledger.apply(&step.changes);
     }
     finish(&mut out, &terminal);
+    if script.op.as_str() == "explain" {
+        ledger.describe(&mut out);
+    }
     out
 }

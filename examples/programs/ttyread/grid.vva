@@ -1,0 +1,52 @@
+// Test entry. Generate the same ordered set as oracle.py without making
+// the interpreter split 1250 near-identical command strings.
+mod script;
+mod translate;
+mod audit;
+mod buffer;
+mod lines;
+mod request;
+mod terminal;
+mod report;
+
+use crate::script::{Action, Event, Rules, Script, Profile};
+
+fn commands(mut code: usize) -> Vec<Event> {
+    let mut events = Vec::new();
+    events.push(Event { number: 1, tick: 0, action: Action::Read(3) });
+    let mut divisor = 125usize;
+    for tick in 1usize..5 {
+        let action = match code / divisor {
+            0 => Action::Advance,
+            1 => Action::Byte(120),
+            2 => Action::Byte(127),
+            3 => Action::Byte(10),
+            _ => Action::Byte(4),
+        };
+        events.push(Event { number: tick + 1, tick, action });
+        code %= divisor;
+        divisor /= 5;
+    }
+    events.push(Event { number: 6, tick: 7, action: Action::Advance });
+    events
+}
+
+pub fn main(mut out: Stdout) {
+    for mode in 0usize..2 {
+        let line = mode == 0;
+        let rules = Rules {
+            line,
+            cr: false,
+            min: if line { 0 } else { 3 },
+            timeout: if line { 0 } else { 2 },
+        };
+        let profiles = vec![Profile { name: String::from("test"), rules }];
+        let mut s = Script { op: String::from("trace"), profiles, first: 0, events: Vec::new() };
+        for i in 0usize..625 {
+            s.events = commands(i);
+            let text = report::replay(&s);
+            out.write(text.as_bytes());
+            out.write(b".\n");
+        }
+    }
+}

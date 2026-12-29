@@ -14,9 +14,10 @@ fn values(out: &mut String, bytes: impl IntoIterator<Item=Byte>) {
 pub fn run(script: &Script) -> String {
     let mut out = String::new();
     let rules = script.profiles[script.first].rules;
-    let mut queue = VecDeque::new();
+    let mut log = std::collections::BTreeMap::<usize, (u8, String)>::new();
+    let mut queue: VecDeque<Byte> = VecDeque::new();
     let mut lines: VecDeque<VecDeque<Byte>> = VecDeque::new();
-    let mut edit = VecDeque::new();
+    let mut edit: VecDeque<Byte> = VecDeque::new();
     let mut waiting: Option<(usize,usize,usize)> = None;
     let mut timer = None;
     for e in &script.events {
@@ -25,6 +26,9 @@ pub fn run(script: &Script) -> String {
             if deadline <= t {
                 let (id, start, n) = waiting.take().unwrap();
                 write!(out, "read {id} {start} {deadline} expiry").unwrap();
+                for (i, _) in queue.iter().take(n) {
+                    log.get_mut(i).unwrap().1 = format!("returned {id}");
+                }
                 values(&mut out, queue.drain(..n.min(queue.len())));
                 timer = None;
             }
@@ -32,10 +36,16 @@ pub fn run(script: &Script) -> String {
         match e.action {
             Action::Byte(b) => {
                 let b = if rules.cr && b == 13 { 10 } else { b };
+                let control = rules.line && matches!(b, 4 | 21 | 127);
+                log.insert(e.number, (b, if control { "control" } else { "queued" }.into()));
                 if rules.line {
                     match b {
-                        127 => { edit.pop_back(); }
-                        21 => edit.clear(),
+                        21 | 127 => {
+                            while let Some((i,_)) = edit.pop_back() {
+                                log.get_mut(&i).unwrap().1 = format!("erased {}", e.number);
+                                if b == 127 { break; }
+                            }
+                        }
                         4 | 10 => {
                             if b == 10 { edit.push_back((e.number, b)); }
                             lines.push_back(std::mem::take(&mut edit));
@@ -76,6 +86,9 @@ pub fn run(script: &Script) -> String {
             &mut queue
         };
         write!(out, "read {id} {start} {t} {reason}").unwrap();
+        for (i, _) in src.iter().take(size) {
+            log.get_mut(i).unwrap().1 = format!("returned {id}");
+        }
         values(&mut out, src.drain(..size.min(src.len())));
         if rules.line && src.is_empty() { lines.pop_front(); }
         waiting = None;
@@ -100,6 +113,11 @@ pub fn run(script: &Script) -> String {
             else { write!(out, "minimum {}", rules.min.min(size)).unwrap(); }
             if let Some(at) = timer { write!(out, " by {at}").unwrap(); }
             out.push('\n');
+        }
+    }
+    if script.op == "explain" {
+        for (id, (value, fate)) in log {
+            writeln!(out, "byte {id} {value} {fate}").unwrap();
         }
     }
     out

@@ -5,8 +5,8 @@ Replay invented inputs passed as individual arguments. No terminal, command exec
 ```sh
 p=examples/programs/ttyread
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "$(dirname "$VALVALIA_COMPILER")/library" --engine interpreter --grant args --grant out -- "$(cat "$p/fixtures/decode.in")"
-python3 -B "$p/check.py" interpreter --through 5
-python3 -B "$p/check.py" native --through 5
+python3 -B "$p/check.py" interpreter --through 6
+python3 -B "$p/check.py" native --through 6
 rustc --edition=2021 "$p/witness.rs" -o target/ttyread-rust
 target/ttyread-rust "$(cat "$p/fixtures/decode.in")"
 ```
@@ -31,3 +31,7 @@ A positive byte minimum is capped by the request size. Once this many bytes are 
 A positive timeout with zero minimum waits for the first byte, arming at the read tick. With both positive it starts at the first byte (at read start if prequeued) and restarts at every subsequent arrival until the threshold is reached. Expiry takes available bytes at the deadline, before commands at that tick. A pending timer is shown as by TICK.
 
 Run `python3 -B examples/programs/ttyread/mutation.py interpreter` and again with native to check the restart rule against a temporary version that never restarts. For arrivals at ticks 1, 3 and 5 with a timeout of 3, restarting returns ABC at 5. The mutant returns AB at 4 and leaves C. With C at tick 3 both return ABC at 3.
+
+Use explain for a final row per input byte, ordered by origin. The last column identifies the request which returned a byte or the command that erased it. A newline is data, even when translated from 13. The control category covers 4, 21 and 127 in line mode. Queued includes the unfinished edit.
+
+The check compiles the same decoder with Rust and runs a separate Rust event loop with its own queue of records and timer. An additional test entry grid.vva needs only out. It generates 625 six-command scripts per profile, in base-five order. Python undoes erases backwards inside terminated segments and compares the third arrival with the first gap of at least two ticks. Both paths compare every response including leftovers.

@@ -118,7 +118,7 @@ pub fn decode(bytes: &[u8]) -> Result<Script, Fault> {
     let fields: Vec<&str> = text.split_ascii_whitespace().collect();
     let mut words = Words { fields, pos: 0 };
     let op = words.take()?;
-    if op != "decode" && op != "trace" {
+    if op != "decode" && op != "trace" && op != "explain" {
         return Err(words.fault("operation"));
     }
     let profiles = words.catalog()?;

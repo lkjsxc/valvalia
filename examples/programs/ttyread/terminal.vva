@@ -1,3 +1,4 @@
+use crate::audit::{Mark, received, returned};
 use crate::request::Request;
 use crate::lines::Lines;
 use crate::script::{Rules, Event, Action};
@@ -33,6 +34,8 @@ pub struct Completion {
 pub struct Step {
     pub command: usize,
     pub busy: bool,
+    pub changes: Vec<Mark>,
+    pub pending: Option<Request>,
     pub completed: Vec<Completion>,
 }
 
@@ -87,6 +90,7 @@ impl Terminal {
         let command = event.number;
         let mut completed = Vec::new();
         let mut busy = false;
+        let mut changes = Vec::new();
         // One command can observe an expiry and submit a new read.
         if let Some(req) = self.pending {
             if let Some(at) = req.expired(event.tick) {
@@ -104,8 +108,9 @@ impl Terminal {
             }
             Action::Byte(value) => {
                 let byte = translate(self.rules.cr, command, value);
+                received(&mut changes, byte, self.rules.line);
                 if self.rules.line {
-                    self.lines.accept(&mut self.queue, byte);
+                    self.lines.accept(&mut self.queue, byte, &mut changes);
                 } else {
                     self.queue.put(byte);
                     if let Some(mut req) = self.pending {
@@ -121,6 +126,9 @@ impl Terminal {
                 completed.push(done);
             }
         }
-        Step { command, completed, busy }
+        for done in &completed {
+            returned(&mut changes, &done.bytes, done.request);
+        }
+        Step { command, completed, busy, changes, pending: self.pending }
     }
 }

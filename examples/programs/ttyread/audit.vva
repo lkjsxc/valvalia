@@ -1,0 +1,68 @@
+use crate::translate::Byte;
+
+#[derive(Clone, Copy)]
+pub enum Fate {
+    Queued,
+    Returned(usize),
+    Erased(usize),
+    Control,
+}
+
+#[derive(Clone, Copy)]
+pub struct Mark {
+    pub byte: Byte,
+    pub fate: Fate,
+}
+
+pub fn received(changes: &mut Vec<Mark>, byte: Byte, line: bool) {
+    let control = line && (byte.value == 4 || byte.value == 127 || byte.value == 21);
+    let fate = if control { Fate::Control } else { Fate::Queued };
+    changes.push(Mark { byte, fate });
+}
+
+pub fn erased(changes: &mut Vec<Mark>, byte: Byte, by: usize) {
+    changes.push(Mark { byte, fate: Fate::Erased(by) });
+}
+
+pub fn returned(changes: &mut Vec<Mark>, bytes: &[Byte], request: usize) {
+    for byte in bytes {
+        changes.push(Mark { byte: *byte, fate: Fate::Returned(request) });
+    }
+}
+
+// Fold changes by original command. Translation and later editing never
+// introduce a new origin. Pending reads leave the queued mark in place.
+pub struct Ledger {
+    entries: Vec<Option<Mark>>,
+}
+
+impl Ledger {
+    pub fn new(commands: usize) -> Ledger {
+        let mut entries = Vec::with_capacity(commands);
+        for _ in 0..commands {
+            entries.push(None);
+        }
+        Ledger { entries }
+    }
+
+    pub fn apply(&mut self, changes: &[Mark]) {
+        for mark in changes {
+            self.entries[mark.byte.origin - 1] = Some(*mark);
+        }
+    }
+
+    pub fn describe(&self, out: &mut String) {
+        for i in 0..self.entries.len() {
+            if let Some(mark) = self.entries[i] {
+                let byte = mark.byte;
+                out.push_str(&format!("byte {} {} ", byte.origin, byte.value));
+                match mark.fate {
+                    Fate::Queued => out.push_str("queued\n"),
+                    Fate::Control => out.push_str("control\n"),
+                    Fate::Returned(req) => out.push_str(&format!("returned {}\n", req)),
+                    Fate::Erased(by) => out.push_str(&format!("erased {}\n", by)),
+                }
+            }
+        }
+    }
+}
