@@ -7,8 +7,8 @@ adjacent library. The comparison uses Python 3 and rustc.
 ```sh
 V="$VALVALIA_COMPILER"
 "$V" run examples/programs/starstack/main.vva --no-store --library-dir "${V%/*}/library" --engine native --grant input --grant out < examples/programs/starstack/fixtures/row.txt
-python3 -B examples/programs/starstack/check.py interpreter --through 1
-python3 -B examples/programs/starstack/check.py native --through 1
+python3 -B examples/programs/starstack/check.py interpreter --through 6
+python3 -B examples/programs/starstack/check.py native --through 6
 rustc --edition=2021 examples/programs/starstack/reference.rs -o target/star-reference
 target/star-reference < examples/programs/starstack/fixtures/row.txt
 ```
@@ -27,3 +27,42 @@ input samples. Search is limited to two million comparisons across all shifts,
 interior pixels and nonreference frames. One score is at most 4096 × 255,
 one sum over a window at most 64 × 255. Keep runtime allocation and stack
 limits enabled.
+
+## Tables
+
+| Mode | Output |
+| --- | --- |
+| 1 | Dimensions and settings, darks and raw exposures |
+| 2 | Median background and corrected signals |
+| 3 | One `shift frame dx dy score` per arrival |
+| 4 | Shifts and `source frame x y sensor_x sensor_y value` |
+| 5 | Shifts and `pixel frame x y mean present kept [rejected IDs]` by sorting |
+| 6 | Same table from histograms, with an internal comparison to sorting |
+
+A dash means missing. In a source row it replaces all three sensor fields.
+Zero is a valid reading. Each signal is raw minus the median of the three
+darks at its sensor location, clamped at zero. At reference (x,y) a shift
+looks up (x+dx,y+dy). Search compares the first corrected frame to each new
+frame, cropping the reference by the radius on all sides. The least tuple
+of absolute difference sum, Manhattan distance, dy and dx wins.
+
+Keep the most recent window, including the latest arrival. Use the lower
+middle of present readings, keep the closed interval within tolerance and
+round the retained average down. Reject IDs are in arrival order. The count
+table uses 256 byte bins, four 64-bit occupancy words and a total per pixel.
+It evicts from an aligned queue, using each departing layer's original shift.
+With 64 frames a count fits in a byte. A complete queue has at most 262,144
+sample slots. Field widths here describe payloads and exclude allocator,
+container and interpreter costs.
+
+The Python oracle translates every sensor coordinate for each candidate
+and counts cumulative frequencies to find the median. Rust sorts directly.
+To check the distinction between missing and zero, run the following with
+each engine. The driver changes a scratch copy under `target/starstack`.
+It requires the original table, the exact changed right edge in the mutant
+and an unchanged zero-shift control.
+
+```sh
+python3 -B examples/programs/starstack/check.py interpreter --through 5 --mutant
+python3 -B examples/programs/starstack/check.py native --through 5 --mutant
+```

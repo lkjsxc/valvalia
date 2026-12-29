@@ -154,12 +154,23 @@ def cases(through):
     if through >= 5:
         for sky in windows():
             yield sky.encode(5), oracle(sky, 5)
+        # Mode 6 runs the rolling and rebuilding algorithms on each arrival.
+        mode = min(through, 6)
+        for sky in exhaustive():
+            yield sky.encode(mode), oracle(sky, mode)
+    if through >= 6:
+        for sky in windows():
+            yield sky.encode(6), oracle(sky, 6)
 
 
 def windows():
     yield from borders()
     yield Sky(3, 3, [point(4), point(0), point(8)], radius=1, window=1)
     yield Sky(1, 1, [[6],[9],[0],[8],[200]], window=8, tolerance=2)
+    yield Sky(1, 1, [[v] for v in (63,64,127,128,191,192,255,255,0)], window=3)
+
+
+def exhaustive():
     for seq in product((0,1,255), repeat=4):
         for w,t in product((1,2,3), (0,1,255)):
             yield Sky(1, 1, [[v] for v in seq], window=w, tolerance=t)

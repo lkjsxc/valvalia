@@ -3,6 +3,7 @@ mod calibrate;
 mod align;
 mod coverage;
 mod combine;
+mod rolling;
 
 fn process(session: frames::Session, text: &mut String) {
     if session.plan.mode == 1 {
@@ -18,6 +19,8 @@ fn process(session: frames::Session, text: &mut String) {
     }
     let first = calibrate::correct(&session.images[0], &dark);
     let mut history = Vec::new();
+    let rows = if p.mode >= 6 { p.height } else { 0 };
+    let mut band = rolling::band(p, 0, rows);
     for frame in 0..p.count {
         let signal = calibrate::correct(&session.images[frame], &dark);
         let winner = if frame == 0 {
@@ -31,8 +34,12 @@ fn process(session: frames::Session, text: &mut String) {
             let layer = coverage::align(p, frame, &source, winner, 0, p.height);
             if p.mode == 4 {
                 layer.report(p, text);
-            } else {
+            } else if p.mode == 5 {
                 combine::append(p, &mut history, layer, text);
+            } else {
+                if band.queue.len() == p.window { band.evict(p); }
+                band.insert(layer);
+                band.report(p, frame, text);
             }
         }
     }
