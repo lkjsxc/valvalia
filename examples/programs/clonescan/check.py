@@ -1,5 +1,7 @@
 """Cumulative byte comparisons. Run from the repository root."""
 import argparse
+import shutil
+import oracle
 from pathlib import Path
 import os
 import re
@@ -42,6 +44,20 @@ def tokens(source):
         yield (kind, v.decode(), m.start(), m.end())
 
 
+MUTATION = [(b"a + b", b"x + x", 3), (b"a + b", b"x + y", 3)]
+EXAMPLES = MUTATION + [
+    (b"", b"", 1), (b"a", b"", 1), (b"+++", b"++++", 1),
+    (b"p a b", b"q x y", 2), (b"p + a p", b"q + y z", 3),
+    (b"let v=01; // a\nreturn v", b"let x = 01;return x", 2),
+    (b"a a b b a", b"a b b a b", 2), (b"01", b"1", 1),
+    (b"+", b"-", 2), (b"abc + d", b"abc+d", 3),
+]
+
+
+def find(a, b, n):
+    return oracle.intervals(list(tokens(a)), list(tokens(b)), n)
+
+
 def cases(stage):
     yield request(1), "files 0 0 1\n"
     yield request(1, b"abc\n", b"123", 11), "files 4 3 11\n"
@@ -81,6 +97,13 @@ def cases(stage):
         (b"a", b"", 0, 0, 1, "error range proposal 4"),
     ]:
         yield request(3, a, b, n, word(i) + word(j)), result + "\n"
+    if stage < 4:
+        return
+    for a, b, n in EXAMPLES:
+        yield request(4, a, b, n), oracle.positions(find(a, b, n))
+    yield request(4, b"a", b"x", 1, word(1)), "error exhausted work 1\n"
+    yield request(4, b"a", b"+", 1, word(2)), "complete 0\n"
+    yield request(4, b"+" * 257, b"-" * 256), "error limit pairs 65536\n"
 
 
 def run(command, data=b"", timeout=180):
@@ -100,18 +123,42 @@ def command(engine, source=HERE / "main.vva"):
     return [V, "run", source, *FLAGS, "--engine", engine, "--grant", "input", "--grant", "out"]
 
 
+def mutation(engine):
+    scratch = WORK / "mutant"
+    scratch.mkdir(exist_ok=True)
+    for source in HERE.glob("*.vva"):
+        shutil.copyfile(source, scratch / source.name)
+    path = scratch / "names.vva"
+    original = path.read_text()
+    guard = "if self.pairs.iter().any(|p| p.1 == y)"
+    assert original.count(guard) == 1
+    path.write_text(original.replace(guard, "if false"))
+    data = b"".join(frame(request(4, *row)) for row in MUTATION)
+    expected = "".join(oracle.positions(find(*row)) + ".\n" for row in MUTATION).encode()
+    wrong = run(command(engine, scratch / "main.vva"), data)
+    assert expected == b"complete 0\n.\nhit 0 0 3\ncomplete 1\n.\n"
+    compare(wrong, b"hit 0 0 3\ncomplete 1\n.\n" * 2, "mutant")
+    print("reverse guard removed", engine, "oracle", expected, "mutant", wrong)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 4))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 5))
+    parser.add_argument("--exhaustive", action="store_true")
+    parser.add_argument("--mutation", action="store_true")
     args = parser.parse_args()
     WORK.mkdir(exist_ok=True, parents=True)
     rows = list(cases(args.through))
+    if args.exhaustive:
+        rows.extend((request(4, *row), oracle.positions(find(*row))) for row in oracle.short())
     data = b"".join(frame(r) for r, _ in rows) + b"\0"
     expected = "".join(s + ".\n" for _, s in rows) + f"error short batch {len(data)}\n.\n"
     (WORK / "expected.txt").write_text(expected)
     (WORK / "batch").write_bytes(data)
     compare(run(command(args.engine), data), expected.encode(), args.engine)
+    if args.mutation:
+        mutation(args.engine)
     print(f"PASS {args.engine} through {args.through} complete {len(rows)+1}/{len(rows)+1} replies")
 
 
