@@ -1,0 +1,7 @@
+pub fn main() -> usize {
+    let layer = vec![5usize, 9];
+    let mut sent = Vec::new();
+    sent.push(layer.clone());
+    sent.push(layer);
+    sent.len()
+}

@@ -114,3 +114,14 @@ a monotonic host clock. valvalia starts with freshly emitted IR, so the
 timings include loading, checking and any native emission. Rust starts with
 an optimized executable. These are one-shot application timings, sensitive
 to scheduling and startup cost. They cannot isolate kernel speed.
+
+## Ownership controls
+
+Stage 12 checks the six failing fixtures under fixtures/ownership and runs
+each matching _ok file. These cover aliasing the same endpoint, removing a
+path while its endpoint is in use, growing the vertex table under a borrowed
+face, escaping local scratch, reusing a moved layer and writing to the mesh
+while a parallel arm reads it. Rust checks the same function bodies as
+library functions. Only the parallel syntax is translated to two calls
+joined by std::thread::scope. The harness checks diagnostic codes on both
+sides and the source locations and reasons on valvalia.

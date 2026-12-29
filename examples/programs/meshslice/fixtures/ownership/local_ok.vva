@@ -1,0 +1,8 @@
+fn point(input: &[usize]) -> &usize {
+    let scratch = vec![input[0]];
+    &input[0]
+}
+pub fn main() -> usize {
+    let points = [7usize];
+    *point(&points)
+}

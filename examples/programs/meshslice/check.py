@@ -91,13 +91,17 @@ def check(engine, through, tmp):
         ir = tmp / "main.vvair"
         run([V, "ir", MAIN, *FLAGS, "-o", ir])
         speed.compare(run, [ir if arg == MAIN else arg for arg in program], rust, engine)
-    return len(cases) + (2 if through >= 11 else 0)
+    total = len(cases) + (2 if through >= 11 else 0)
+    if through >= 12:
+        import ownership
+        total += ownership.check(run, V, FLAGS, engine, tmp)
+    return total
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 12))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 13))
     args = parser.parse_args()
     started = monotonic()
     Path("target").mkdir(exist_ok=True)

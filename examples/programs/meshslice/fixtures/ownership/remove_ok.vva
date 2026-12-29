@@ -1,0 +1,6 @@
+pub fn main() -> usize {
+    let mut paths = vec![vec![3usize, 4], vec![1usize, 2]];
+    let end = paths[0][1];
+    paths.remove(0);
+    end
+}
