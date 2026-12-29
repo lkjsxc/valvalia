@@ -1,3 +1,4 @@
+mod comparison;
 mod reference;
 // Rust comparison for well-formed histories.
 use std::io::{self, Read};
@@ -56,6 +57,7 @@ fn main() {
         let (mode, grid) = read(&mut rows);
         match mode.as_str() {
             "map" => describe(&grid, rows),
+            "parallel" | "reverse" | "trace" | "edit" => comparison::play(&mode, &grid, rows),
             "rounds" => reference::profile(&grid, rows),
             _ => panic!("unknown request"),
         }

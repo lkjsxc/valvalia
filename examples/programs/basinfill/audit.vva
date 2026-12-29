@@ -86,3 +86,24 @@ pub fn inject(g: &Grid, board: &Board, replies: &[Batch],
     }
     Ok(())
 }
+
+// Test content independently of all packet tags. Keep this mutation
+// strictly inside a strip, away from outgoing source cells.
+pub fn unsupported(g: &Grid, board: &Board, replies: &[Batch],
+                   out: &mut String) -> Result<(), Fault> {
+    for j in 0..replies.len() {
+        let strip = &replies[j].surface;
+        for y in 1..g.height - 1 {
+            for x in strip.left + 1..strip.right - 1 {
+                let cell = g.index(y, x);
+                let k = strip.offset(g, cell);
+                if strip.levels[k] > g.ground[cell] as usize {
+                    let mut damaged = replies.to_vec();
+                    damaged[j].surface.levels[k] -= 1;
+                    return expect(g, board, &damaged, "unsupported", out);
+                }
+            }
+        }
+    }
+    Ok(())
+}

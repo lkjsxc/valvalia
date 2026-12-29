@@ -1,0 +1,155 @@
+// For a requested hollow show every outlet that could be the first one
+// reached at the minimum spill. An outlet absorbs a path, even if other
+// outlets are adjacent. Distances here are in steps, never height units.
+use crate::terrain::{Grid, Fault, fault};
+use crate::history::State;
+use crate::route::Escape;
+use crate::compass;
+
+struct Reach {
+    distance: Vec<usize>,
+    wall: Vec<bool>,
+    exits: Vec<usize>,
+    visited: usize,
+}
+
+fn explore(g: &Grid, open: &[bool], start: usize, height: usize) -> Reach {
+    let n = g.ground.len();
+    let mut distance = vec![n; n];
+    let mut wall = vec![false; n];
+    let mut queue = Vec::new();
+    let mut head = 0usize;
+    if g.ground[start] as usize <= height {
+        distance[start] = 0;
+        queue.push(start);
+    } else {
+        wall[start] = true;
+    }
+    while head < queue.len() {
+        let i = queue[head];
+        head += 1;
+        if open[i] { continue; }
+        for dir in compass::directions() {
+            let Some(j) = compass::step(g, i, dir) else { continue; };
+            if distance[j] != n { continue; }
+            if g.ground[j] as usize > height {
+                wall[j] = true;
+            } else {
+                distance[j] = distance[i] + 1;
+                queue.push(j);
+            }
+        }
+    }
+    let mut exits = Vec::new();
+    for i in 0..n {
+        if open[i] && distance[i] < n {
+            exits.push(i);
+        }
+    }
+    Reach { distance, wall, exits, visited: head }
+}
+
+// A short witness against any cheaper route. The reachable set at the
+// previous height contains no outlet. Every step out of it hits a listed
+// wall, and the chosen path demonstrates a way through that wall.
+fn barrier(g: &Grid, state: &State, path: &Escape, out: &mut String) -> Result<(), Fault> {
+    if path.cost == 0 {
+        out.push_str("barrier floor\n");
+        return Ok(());
+    }
+    let limit = path.cost - 1;
+    let start = path.cells[0];
+    let low = explore(g, &state.open, start, limit);
+    if !low.exits.is_empty() {
+        return Err(fault(0, 0, "leak"));
+    }
+    let mut blocked = Vec::new();
+    for i in 0..g.ground.len() {
+        if low.wall[i] {
+            if g.ground[i] as usize <= limit {
+                return Err(fault(g.row(i) + 2, g.column(i) + 1, "wall"));
+            }
+            blocked.push(i);
+        }
+    }
+    for &i in &path.cells {
+        if g.ground[i] as usize == path.cost {
+            if !low.wall[i] {
+                return Err(fault(g.row(i) + 2, g.column(i) + 1, "crossing"));
+            }
+            out.push_str(&format!("barrier {} {} {} {:?}\n", limit, low.visited, i, blocked));
+            return Ok(());
+        }
+    }
+    Err(fault(0, 0, "barrier"))
+}
+
+// Distances from the reachable outlets, on the same allowed ground.
+// The first step of a lexicographically least shortest path must be the
+// least adjacent cell with remaining distance one smaller.
+fn remaining(g: &Grid, exits: &[usize], height: usize) -> Vec<usize> {
+    let n = g.ground.len();
+    let mut steps = vec![n; n];
+    let mut pending = Vec::new();
+    for &cell in exits {
+        pending.push(cell);
+        steps[cell] = 0;
+    }
+    let mut head = 0usize;
+    while head < pending.len() {
+        let at = pending[head];
+        head += 1;
+        for dir in compass::directions() {
+            let Some(i) = compass::step(g, at, dir) else { continue; };
+            if g.ground[i] as usize <= height && steps[i] == n {
+                steps[i] = steps[at] + 1;
+                pending.push(i);
+            }
+        }
+    }
+    steps
+}
+
+fn shortest(g: &Grid, path: &Escape, exits: &[usize]) -> Result<(), Fault> {
+    let steps = remaining(g, exits, path.cost);
+    for k in 0..path.cells.len() {
+        let at = path.cells[k];
+        let left = path.cells.len() - 1 - k;
+        if steps[at] != left {
+            return Err(fault(g.row(at) + 2, g.column(at) + 1, "distance"));
+        }
+        if left == 0 { break; }
+        let mut first = g.ground.len();
+        for dir in compass::directions() {
+            if let Some(i) = compass::step(g, at, dir) {
+                if steps[i] == left - 1 {
+                    first = first.min(i);
+                }
+            }
+        }
+        if first != path.cells[k + 1] {
+            return Err(fault(g.row(at) + 2, g.column(at) + 1, "order"));
+        }
+    }
+    Ok(())
+}
+
+pub fn show(g: &Grid, state: &State, path: &Escape, out: &mut String) -> Result<(), Fault> {
+    let start = path.cells[0];
+    let reachable = explore(g, &state.open, start, path.cost);
+    let length = path.cells.len() - 1;
+    let last = path.cells[length];
+    let mut tied = 0usize;
+    let mut distances = Vec::new();
+    for &i in &reachable.exits {
+        let d = reachable.distance[i];
+        if d == length { tied += 1; }
+        distances.push(d);
+    }
+    if reachable.distance[last] != length || tied == 0 {
+        return Err(fault(0, 0, "exit"));
+    }
+    shortest(g, path, &reachable.exits)?;
+    out.push_str(&format!("choices {} {} {:?} {:?}\n", last, tied, reachable.exits, distances));
+    barrier(g, state, path, out)
+}

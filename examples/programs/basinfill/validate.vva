@@ -99,6 +99,9 @@ pub fn all(g: &Grid, board: &Board, replies: &[Batch]) -> Result<(), Fault> {
         identity(board, reply, &mut seen)?;
         shape(g, board, reply)?;
         offers(g, board, reply)?;
+        if board.parallel {
+            crate::support::verify(g, board, reply)?;
+        }
     }
     for present in seen {
         if !present { return Err(fault(0, 0, "incomplete")); }

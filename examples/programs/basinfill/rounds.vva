@@ -1,5 +1,5 @@
 use crate::{audit, validate};
-use crate::border::{self, Board, Batch};
+use crate::border::{Board, Batch};
 use crate::terrain::{Grid, Fault, fault};
 use crate::flood::Surface;
 
@@ -56,11 +56,21 @@ pub fn converge(g: &Grid, board: &mut Board, trace: bool,
         if board.round > 256 * g.ground.len() {
             return Err(fault(0, 0, "rounds"));
         }
-        let replies = border::serial(g, board);
+        if board.parallel { crate::delivery::ready(g, board)?; }
+        let mut replies = crate::dispatch::gather(g, board)?;
+        validate::all(g, board, &replies)?;
+        if board.reverse { replies.reverse(); }
         if board.audit && board.round == 0 {
             audit::inject(g, board, &replies, out)?;
+            if board.parallel && board.edit == 0 {
+                audit::unsupported(g, board, &replies, out)?;
+                crate::retry::switched(g, board, &replies, out)?;
+            }
+            if board.parallel {
+                replies = crate::retry::again(g, board, &replies, out)?;
+            }
         }
-        validate::all(g, board, &replies)?;
+        if board.detail { crate::delivery::show(g, board, &replies, out)?; }
         install(board, replies, &mut counts, trace, out);
         if out.len() > 2097152 { return Err(fault(0, 0, "output")); }
         if board.incoming.is_empty() {

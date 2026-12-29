@@ -17,7 +17,7 @@ fn number(word: &str, line: usize, field: usize, limit: usize,
 }
 
 fn tiled(mode: &str) -> bool {
-    mode == "tiles" || mode == "rounds" || mode == "audit" || mode == "explain"
+    crate::dispatch::parallel(mode) || mode == "tiles" || mode == "rounds" || mode == "audit" || mode == "explain"
 }
 
 fn header(line: &str) -> Result<Plan, Fault> {

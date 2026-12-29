@@ -1,22 +1,24 @@
 """Independent answers and bounded, sequential runs from the repository root."""
-import mistakes
-import speed
-import strips
-import histories
-import mutant
-import oracle
 import argparse
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 
+import histories
+import mistakes
+import mutant
+import oracle
+import parallel
+import speed
+import strips
+
 HERE = Path(__file__).resolve().parent
 V = Path(os.environ["VALVALIA_COMPILER"]).resolve()
 FLAGS = ["--no-store", "--library-dir", V.parent / "library"]
 GRANTS = ["--grant", "input", "--grant", "out"]
 FIX = HERE / "fixtures"
-LATEST = 12
+LATEST = 13
 
 
 def call(argv, data=b"", limit=600):
@@ -54,24 +56,20 @@ def examples(stage):
     ]:
         yield bad, f"error {reason}\n", False
 
-
     if stage >= 2:
         for w, h in [(1, 1), (1, 5), (5, 1), (2, 2), (4, 3)]:
             grid = [[0]*w for _ in range(h)]
             yield request("near", grid), oracle.near(grid), False
 
-
     if stage >= 3:
         for grid in terrain_cases():
             yield request("spill", grid), oracle.matrix("spill", oracle.threshold(grid), len(grid[0])), False
-
 
     if stage >= 4:
         yield from mutant.cases((FIX / "diagonal.txt").read_text(), oracle)
         for grid in terrain_cases():
             for area in (1, 4):
                 yield request("fill", grid, area), oracle.fill(grid, area), False
-
 
     if stage >= 5:
         for grid in [*terrain_cases(), [[0]*3 for _ in range(3)]]:
@@ -81,22 +79,17 @@ def examples(stage):
             expected = "".join(oracle.route(grid, f"c{i}", i) for i in cells)
             yield request("route", grid, 1, queries), expected, False
 
-
     if stage >= 6:
         yield from histories.cases(request)
-
 
     if stage >= 7:
         yield from strips.tiles(request)
 
-
     if stage >= 8:
         yield from strips.rounds(request)
 
-
     if stage >= 9:
         yield from strips.audits(request)
-
 
     if stage >= 10:
         yield from strips.evidence(request)
@@ -120,9 +113,9 @@ def batch(cases):
 def check(engine, stage, tmp):
     cases = list(examples(stage))
     data, expected = batch(cases)
-    cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
+    cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine, *GRANTS, "--grant", "threads=1"]
     same(engine, call(cmd, data), expected)
-    if stage == 4:
+    if stage >= 4:
         small, correct = batch(list(mutant.cases((FIX / "diagonal.txt").read_text(), oracle)))
         cmd[2] = mutant.patch(HERE, tmp)
         mutant.compare(call(cmd, small), correct)
@@ -135,10 +128,14 @@ def check(engine, stage, tmp):
         speed.check(engine, rust, V, FLAGS, GRANTS, HERE, call, request)
     if stage >= 12:
         mistakes.check(engine, V, FLAGS, FIX, tmp, call, same)
+    if stage >= 13:
+        parallel.check(engine, V, FLAGS, GRANTS, HERE, tmp, call, same, request, batch, rust)
     print(f"{engine} through {stage} complete {len(cases)}/{len(cases)} histories, Rust {len(valid)}")
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Checks require Python assertions")
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
     parser.add_argument("--through", type=int, choices=range(1, LATEST + 1), default=LATEST)

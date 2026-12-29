@@ -20,4 +20,4 @@ def wider():
 def cases(request):
     for grid, area, commands in itertools.chain(binary(), wider()):
         text = oracle.history(grid, area, commands)
-        yield request("edit", grid, area, commands), text, False
+        yield request("edit", grid, area, commands), text, True

@@ -87,10 +87,15 @@ pub fn play(plan: &Plan, out: &mut String) -> Result<(), Fault> {
     let mut state = initial(g)?;
     let tiled = plan.mode != "edit";
     let mut board = border::start(g, plan.slots);
-    board.audit = plan.mode == "audit";
+    board.parallel = crate::dispatch::parallel(&plan.mode);
+    board.reverse = crate::dispatch::reverse(&plan.mode);
+    board.audit = plan.mode == "audit" || plan.mode == "replay";
+    let detail = plan.mode == "inspect";
+    board.detail = detail;
+    let trace = plan.mode != "parallel" && plan.mode != "reverse";
     if tiled {
-        rounds::converge(g, &mut board, true, out)?;
-        rounds::compare(g, &board, &state.surface)?;
+        rounds::converge(g, &mut board, trace, out)?;
+        state = crate::assembly::collect(g, &board, state, detail, out)?;
     }
     snapshot(g, &state, out);
     let mut watch = plan.commands.len();
@@ -100,17 +105,19 @@ pub fn play(plan: &Plan, out: &mut String) -> Result<(), Fault> {
             watch = index;
             let answer = route::find(g, &state.open, &state.surface, cmd.cell)?;
             route::show("route", &cmd.name, &answer, out);
+            if detail { crate::choices::show(g, &state, &answer, out)?; }
+            if out.len() > 2097152 { return Err(fault(0, 0, "output")); }
             continue;
         }
         if let Some(reason) = reject(g, &state.open, cmd) {
             out.push_str(&format!("refused {} {}\n", cmd.line, reason));
             continue;
         }
-        let next = propose(g, &state, cmd)?;
+        let mut next = propose(g, &state, cmd)?;
         if tiled {
             border::restart(&mut board, cmd.cell, cmd.action == OPEN);
-            rounds::converge(g, &mut board, true, out)?;
-            rounds::compare(g, &board, &next.surface)?;
+            rounds::converge(g, &mut board, trace, out)?;
+            next = crate::assembly::collect(g, &board, next, detail, out)?;
         }
         report(&state, &next, cmd, out);
         if plan.mode == "explain" {

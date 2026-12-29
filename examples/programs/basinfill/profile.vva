@@ -1,4 +1,10 @@
 // A separate entry keeps the clock out of the normal inspector.
+mod delivery;
+mod retry;
+mod choices;
+mod assembly;
+mod support;
+mod dispatch;
 mod input;
 mod change;
 mod evidence;

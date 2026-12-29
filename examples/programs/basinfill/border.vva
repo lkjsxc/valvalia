@@ -30,7 +30,11 @@ pub struct Batch {
 // The owner retains the prior surfaces and input messages until all
 // proposals have been inspected. Revisions restart round numbering.
 pub struct Board {
+    pub parallel: bool,
+    pub reverse: bool,
+    pub completed: Vec<Batch>,
     pub audit: bool,
+    pub detail: bool,
     pub saved: Option<Offer>,
     pub edit: usize,
     pub round: usize,
@@ -53,7 +57,11 @@ pub fn start(g: &Grid, slots: usize) -> Board {
         strips.push(flood::blank(g, left, right));
     }
     Board {
+        parallel: false,
+        reverse: false,
+        completed: Vec::new(),
         audit: false,
+        detail: false,
         saved: None,
         edit: 0,
         round: 0,

@@ -1,3 +1,9 @@
+mod delivery;
+mod retry;
+mod choices;
+mod assembly;
+mod support;
+mod dispatch;
 mod input;
 mod change;
 mod evidence;
@@ -19,7 +25,7 @@ use crate::terrain::{Plan, Fault};
 
 fn run(plan: &Plan, out: &mut String) -> Result<(), Fault> {
     if plan.mode == "tiles" { return tiles::play(plan, out); }
-    if plan.mode == "edit" || plan.mode == "rounds" ||
+    if dispatch::parallel(&plan.mode) || plan.mode == "edit" || plan.mode == "rounds" ||
        plan.mode == "audit" || plan.mode == "explain" {
         return history::play(plan, out);
     }
@@ -62,7 +68,7 @@ fn frame(source: &str) -> String {
     text
 }
 
-pub fn main(mut input: Stdin, mut out: Stdout) {
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
     let Some(bytes) = input::read_batch(&mut input) else {
         out.write(b"error 0 0 input\n");
         return;
