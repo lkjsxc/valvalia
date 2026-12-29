@@ -93,6 +93,19 @@ pub fn number(out: &mut String, value: usize) {
     out.push((48u8 + (value % 10) as u8) as char);
 }
 pub fn column(out: &mut String, value: usize) {
-    out.push(' ');
-    number(out, value);
+    if value == 0 {
+        out.push_str(" 0");
+    } else if value < 1000 {
+        out.push(' ');
+        if value >= 100 {
+            out.push((48u8 + (value / 100) as u8) as char);
+        }
+        if value >= 10 {
+            out.push((48u8 + (value / 10 % 10) as u8) as char);
+        }
+        out.push((48u8 + (value % 10) as u8) as char);
+    } else {
+        out.push(' ');
+        number(out, value);
+    }
 }

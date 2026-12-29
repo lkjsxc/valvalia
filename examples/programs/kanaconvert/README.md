@@ -18,8 +18,9 @@ v="$VALVALIA_COMPILER"
 rustc --edition=2021 -O "$p/model.rs" -o target/kana-model
 target/kana-model < "$p/fixtures/kami.tsv"
 for engine in interpreter native; do
-    python3 -B "$p/check.py" "$engine" --through 10
+    python3 -B "$p/check.py" "$engine" --through 11
     python3 -B "$p/wrong.py" "$engine"
+    python3 -B "$p/speed.py" "$engine"
 done
 ```
 
@@ -149,6 +150,30 @@ Between them, V erases to the common prefix and appends one scalar at a
 time. For each reading it scans a fresh paste and checks every retained and
 new row against that result. The 128-command, work and output limits for
 scripts also apply here, counting each reading as one command.
+
+## Timed checks
+
+`speed.py` sends the same four edit scripts to the two strategies in
+[speed.vva](speed.vva) and to the Rust model with `--speed`. It checks
+every output byte before showing nanoseconds. Each row in
+`target/kanaconvert/speed.tsv` omits the mode and contains the dictionary
+header, entries and valid append and erase commands. The timing entry
+accepts up to eight such scripts. It needs `--grant clock` in addition to
+input and out. It times index setup, conversion, rendering and cleanup
+after parsing and before I/O. Compilation and process startup are excluded.
+
+Comparisons count scalar key comparisons during lookup, including the
+binary search and final arc test. Extensions count candidates before
+pruning. Retained counts sum prefix lengths reused at each edit. Bytes
+cover both paths after every edit and the `end` lines. Rust reuses the
+indexed match rows but recomputes right-to-left continuations, so its
+extension count differs from the forward table. The Python driver checks
+the comparison, retention and byte counts in both implementations and
+derives the forward extension count from the number of prefixes per class.
+
+[Paste reduction](fixtures/paste.vva) isolates numeric formatting for two
+256-word paths. Run it with the same compiler options and just
+`--grant clock --grant out`. It prints the byte count and elapsed nanoseconds.
 
 ## Bounds
 

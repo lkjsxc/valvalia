@@ -181,10 +181,16 @@ impl Table {
 }
 
 pub fn scan(book: &Catalog, tape: &Tape, counts: &[usize], end: usize) -> Vec<Choice> {
+    let mut ignored = 0usize;
+    measured_scan(book, tape, counts, end, &mut ignored)
+}
+
+pub fn measured_scan(book: &Catalog, tape: &Tape, counts: &[usize], end: usize,
+                     work: &mut usize) -> Vec<Choice> {
     let mut found = Vec::new();
     for (id, entry) in book.words.iter().enumerate() {
         let size = entry.units.len();
-        if size <= end && matches::fits(&tape.units, end - size, &entry.units) {
+        if size <= end && matches::compare(&tape.units, end - size, &entry.units, work) {
             found.push(matches::word(book, id, end - size, counts[id]));
         }
     }

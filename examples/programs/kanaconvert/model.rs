@@ -143,7 +143,14 @@ impl Route {
 }
 // Right to left. Context 2 denotes the uncharged left boundary.
 fn routes(b: &Book, rows: &[Vec<Edge>]) -> Vec<Route> {
-    let mut dp = vec![vec![vec![Route::default()]; 3]; rows.len() + 1];
+    best(b, rows, &mut 0)
+}
+
+fn best(b: &Book, rows: &[Vec<Edge>], extensions: &mut usize) -> Vec<Route> {
+    if rows.is_empty() {
+        return vec![Route::default()];
+    }
+    let mut dp = vec![vec![Vec::<(usize, usize, &Edge, usize)>::new(); 3]; rows.len()];
     for i in (0..rows.len()).rev() {
         for prev in 0..3 {
             let mut all = vec![];
@@ -153,38 +160,40 @@ fn routes(b: &Book, rows: &[Vec<Edge>]) -> Vec<Route> {
                 } else {
                     b.trans[prev * 2 + e.class]
                 };
-                for tail in &dp[e.hi][e.class] {
-                    let mut edges = vec![e.clone()];
-                    edges.extend_from_slice(&tail.edges);
-                    all.push(Route {
-                        cost: e.price + fee + tail.cost,
-                        edges,
-                    });
+                let cost = e.price + fee;
+                if e.hi == rows.len() {
+                    all.push((cost, 1, e, 0))
+                } else {
+                    for (rank, (price, depth, _, _)) in dp[e.hi][e.class].iter().enumerate() {
+                        all.push((cost + price, depth + 1, e, rank))
+                    }
                 }
             }
-            all.sort_by_key(|p| {
-                (
-                    p.cost,
-                    p.edges.len(),
-                    p.edges.iter().map(|e| e.id).collect::<Vec<_>>(),
-                )
-            });
+            *extensions += all.len();
+            // Equal first IDs imply the same successor row. Its order
+            // already breaks equal-cost, equal-depth ties by ID sequence.
+            all.sort_by_key(|&(cost, len, e, rank)| (cost, len, e.id, rank));
             all.truncate(2);
             dp[i][prev] = all;
         }
     }
-    dp[0].pop().unwrap()
-}
-fn request(raw: &[u8]) -> Answer<String> {
-    if raw.len() > 32768 {
-        return Err("line 0".into());
+    let mut out = vec![];
+    for initial in 0..dp[0][2].len() {
+        let mut p = Route {
+            cost: dp[0][2][initial].0,
+            edges: vec![],
+        };
+        let (mut pos, mut prev, mut rank) = (0, 2, initial);
+        while pos < rows.len() {
+            let (_, _, e, next) = dp[pos][prev][rank];
+            p.edges.push(e.clone());
+            (pos, prev, rank) = (e.hi, e.class, next);
+        }
+        out.push(p);
     }
-    let text = std::str::from_utf8(raw).map_err(|_| "utf8 0")?;
-    let mut r = Reader {
-        cells: text.split('\t').enumerate(),
-        n: 0,
-    };
-    let mode = r.take()?;
+    out
+}
+fn read_book(r: &mut Reader<'_>) -> Answer<Book> {
     let mut trans = [0; 4];
     for t in &mut trans {
         *t = r.int(1_000_000)?
@@ -198,7 +207,19 @@ fn request(raw: &[u8]) -> Answer<String> {
             base: r.int(1_000_000)?,
         });
     }
-    let book = Book { entries, trans };
+    Ok(Book { entries, trans })
+}
+fn request(raw: &[u8]) -> Answer<String> {
+    if raw.len() > 32768 {
+        return Err("line 0".into());
+    }
+    let text = std::str::from_utf8(raw).map_err(|_| "utf8 0")?;
+    let mut r = Reader {
+        cells: text.split('\t').enumerate(),
+        n: 0,
+    };
+    let mode = r.take()?;
+    let book = read_book(&mut r)?;
     let mut out = String::new();
     match mode {
         "E" | "F" | "B" => script(&book, &mut r, &mut out, mode)?,
@@ -299,7 +320,12 @@ fn request(raw: &[u8]) -> Answer<String> {
     }
     Ok(out)
 }
+mod speed;
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--speed") {
+        speed::measure();
+        return;
+    }
     let mut bytes = vec![];
     io::stdin().take(2097153).read_to_end(&mut bytes).unwrap();
     if bytes.len() > 2097152 {

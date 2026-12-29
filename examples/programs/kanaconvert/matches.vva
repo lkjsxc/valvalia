@@ -27,10 +27,16 @@ pub fn word(book: &Catalog, id: usize, start: usize, uses: usize) -> Choice {
 }
 
 pub fn fits(input: &[char], start: usize, key: &[char]) -> bool {
+    let mut ignored = 0usize;
+    compare(input, start, key, &mut ignored)
+}
+
+pub fn compare(input: &[char], start: usize, key: &[char], work: &mut usize) -> bool {
     if start + key.len() > input.len() {
         return false;
     }
     for i in 0..key.len() {
+        *work += 1;
         if input[start + i] != key[i] {
             return false;
         }

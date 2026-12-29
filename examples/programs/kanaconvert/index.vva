@@ -19,11 +19,12 @@ fn node() -> Node {
 }
 
 impl Node {
-    fn position(&self, scalar: char) -> usize {
+    fn position(&self, scalar: char, work: &mut usize) -> usize {
         let mut lo = 0usize;
         let mut hi = self.arcs.len();
         while lo < hi {
             let mid = lo + (hi - lo) / 2;
+            *work += 1;
             if self.arcs[mid].scalar < scalar {
                 lo = mid + 1;
             } else {
@@ -33,8 +34,11 @@ impl Node {
         lo
     }
 
-    fn find(&self, scalar: char) -> Option<usize> {
-        let pos = self.position(scalar);
+    fn find(&self, scalar: char, work: &mut usize) -> Option<usize> {
+        let pos = self.position(scalar, work);
+        if pos < self.arcs.len() {
+            *work += 1;
+        }
         if pos < self.arcs.len() && self.arcs[pos].scalar == scalar {
             return Some(self.arcs[pos].child);
         }
@@ -61,14 +65,15 @@ impl Index {
     fn insert(&mut self, key: &[char], id: usize) {
         let mut at = 0usize;
         let mut i = key.len();
+        let mut construction = 0usize;
         self.longest = self.longest.max(i);
         while i > 0 {
             i -= 1;
             let scalar = key[i];
-            if let Some(next) = self.nodes[at].find(scalar) {
+            if let Some(next) = self.nodes[at].find(scalar, &mut construction) {
                 at = next;
             } else {
-                let pos = self.nodes[at].position(scalar);
+                let pos = self.nodes[at].position(scalar, &mut construction);
                 let child = self.nodes.len();
                 self.nodes.push(node());
                 self.nodes[at].arcs.insert(pos, Arc { scalar, child });
@@ -80,20 +85,34 @@ impl Index {
 
     pub fn ending(&self, book: &Catalog, input: &[char], end: usize, offset: usize,
                   counts: &[usize]) -> Vec<Choice> {
+        let mut ignored = 0usize;
+        self.measured(book, input, end, offset, counts, &mut ignored)
+    }
+
+    pub fn measured(&self, book: &Catalog, input: &[char], end: usize, offset: usize,
+                    counts: &[usize], work: &mut usize) -> Vec<Choice> {
         let mut found = Vec::new();
         let mut at = 0usize;
         let mut pos = end;
+        let mut groups = 0usize;
         while pos != 0 && end - pos < self.longest {
             pos -= 1;
-            let Some(next) = self.nodes[at].find(input[pos]) else {
+            let Some(next) = self.nodes[at].find(input[pos], work) else {
                 break;
             };
             at = next;
+            if !self.nodes[at].ids.is_empty() {
+                groups += 1;
+            }
             for id in &self.nodes[at].ids {
                 found.push(matches::word(book, *id, offset + pos, counts[*id]));
             }
         }
-        found.sort_by_key(|edge: &Choice| edge.id);
+        // IDs at one terminal were inserted in order. Only interleaving
+        // different suffix lengths can disturb that order.
+        if groups > 1 {
+            found.sort_by_key(|edge: &Choice| edge.id);
+        }
         found
     }
 }

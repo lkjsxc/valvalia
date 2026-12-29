@@ -282,6 +282,16 @@ def fixtures(stage):
             yield line("B", book, COSTS, 2, *ops), session(book, ops, width=2)
         yield line("B", [], ZERO, 1, "X", "price", "+", "x"), "error fixture 0\n"
 
+    if stage >= 11:
+        # Exercise both output strategies on the same short edits here.
+        # speed.py checks the larger trials and the work counters separately.
+        for book, ops in [
+            ([("xななな", "X", 0, 0), ("なな", "N", 1, 1)], ["+", "xななな", "-", 1, "+", "な"]),
+            ([("か", str(i), i % 2, i % 3) for i in range(16)], ["+", "かか"]),
+        ]:
+            for mode in ("E", "F"):
+                yield line(mode, book, COSTS, *ops), session(book, ops)
+
 
 def run(cmd, data=b"", timeout=300):
     p = subprocess.run(cmd, input=data, stdout=subprocess.PIPE, timeout=timeout)
@@ -325,7 +335,7 @@ def check(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", type=int, choices=range(1, 11), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 12), required=True)
     options = parser.parse_args()
     try:
         check(options)
