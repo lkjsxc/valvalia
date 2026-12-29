@@ -7,8 +7,8 @@ Feed synthetic traces on stdin. From the repository root, set
 p=examples/programs/linebounce
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" \
     --engine interpreter --grant input --grant out < "$p/fixtures/basic.in"
-python3 -B "$p/check.py" interpreter --through 3
-python3 -B "$p/check.py" native --through 3
+python3 -B "$p/check.py" interpreter --through 4
+python3 -B "$p/check.py" native --through 4
 rustc --edition=2021 "$p/reference.rs" -o target/linebounce-rust
 target/linebounce-rust < "$p/fixtures/basic.in"
 ```
@@ -28,3 +28,16 @@ give ID, core, operation and field ID. IDs start at zero. Errors give a
 one-based line and token column plus the reason. A missing token points
 just beyond the line. Structural errors skip a trace. Stream errors stop
 the input and an I/O error uses zero for both positions.
+
+Each event row gives layout, event, line, hit or miss, and the core supplying
+dirty data (`-` if absent). Writes invalidate other live copies in ascending
+core order. A lost row gives layout, event, line, writer, victim, written word
+(original offset), whether sharing is true, last victim event on that word
+or `-`, last victim event on the line and that event's word. A word counts
+until invalidation even after the core touches another word or gives up
+exclusive ownership. No capacity evictions or prefetch occur.
+
+Append `--mutation` to either check command to test just the class decision
+with [the three controls](fixtures/sharing.in). The scratch version forgets
+all but the last word when classifying the victim. Only the first trace's
+original line should change, from true to false.

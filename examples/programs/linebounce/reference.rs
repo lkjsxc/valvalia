@@ -159,7 +159,14 @@ fn simulate(t: &Trace) -> String {
                     source = v.to_string();
                 }
                 if write {
-                    victims.push(v);
+                    let last = *old.touches.last().unwrap();
+                    let same = old
+                        .touches
+                        .iter()
+                        .rev()
+                        .find(|(_, word)| *word == f)
+                        .map(|p| p.0);
+                    victims.push((v, last, same));
                     table.remove(&line);
                 }
             }
@@ -173,8 +180,16 @@ fn simulate(t: &Trace) -> String {
         local.dirty |= write;
         local.touches.push((i, f));
         writeln!(report, "event 0 {i} {line} {state} {source}").unwrap();
-        for victim in victims {
-            writeln!(report, "lost 0 {i} {victim}").unwrap();
+        for (victim, (last, word), same) in victims {
+            let tag = same.map_or_else(|| "-".into(), |n| n.to_string());
+            writeln!(
+                report,
+                "lost 0 {i} {line} {c} {victim} {} {} {tag} {last} {}",
+                t.fields[f].1,
+                same.is_some(),
+                t.fields[word].1
+            )
+            .unwrap();
         }
     }
     report

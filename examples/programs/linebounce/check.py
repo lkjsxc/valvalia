@@ -54,12 +54,55 @@ def cases(stage):
                      (1,"W",0), (0,"R",0)), cores=3)
 
 
+    if stage >= 4:
+        yield from controls()
+        yield Trace(((0, "R", 0), (1, "R", 1), (2, "W", 0), (0, "R", 1),
+                     (2, "W", 0)), cores=3)
+
+
+def controls():
+    ops = ((0, "R", 0), (0, "R", 1), (1, "W", 0))
+    yield Trace(ops)
+    yield Trace(ops[1:])
+    yield Trace(ops, offsets=(0, 2))
+
+
 def compare(tag, got, expected):
     if got != expected:
         for n, (x, y) in enumerate(zip(got.splitlines(True), expected.splitlines(True)), 1):
             if x != y:
                 raise AssertionError(f"{tag} line {n} got {x!r}, expected {y!r}")
         raise AssertionError(f"{tag} size {len(got)}, expected {len(expected)}")
+
+
+def mutation(engine):
+    import shutil
+    scratch = WORK / "mutant"
+    scratch.mkdir(exist_ok=True)
+    for path in ROOT.glob("*.vva"):
+        shutil.copy(path, scratch)
+    subject = scratch / "sharing.vva"
+    source = subject.read_text()
+    key = "let shared = same.is_some();"
+    assert source.count(key) == 1
+    subject.write_text(source.replace(key, "let shared = last.field == written;"))
+    data = (ROOT / "fixtures" / "sharing.in").read_bytes()
+    assert data == "".join(t.source() + "\n" for t in controls()).encode()
+    expected = "".join(t.answer(i) for i, t in enumerate(controls(), 1)).encode()
+    wrong = b"lost 0 2 0 1 0 0 true 0 1 1"
+    assert expected.count(wrong) == 1
+    for root in [ROOT, scratch]:
+        got = run([V, "run", root / "main.vva", *FLAGS, "--engine", engine, *GRANTS], data)
+        if root == ROOT:
+            compare("control", got, expected)
+        else:
+            try:
+                compare("mutant", got, expected)
+            except AssertionError as error:
+                compare("specific difference", got, expected.replace(wrong, wrong.replace(b"true", b"false")))
+                print("unchanged oracle rejected only class", error)
+            else:
+                raise AssertionError("last-word change survived")
 
 
 def check(engine, stage):
@@ -78,6 +121,10 @@ def check(engine, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 4), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 5), required=True)
+    parser.add_argument("--mutation", action="store_true")
     args = parser.parse_args()
-    check(args.engine, args.through)
+    if args.mutation:
+        mutation(args.engine)
+    else:
+        check(args.engine, args.through)

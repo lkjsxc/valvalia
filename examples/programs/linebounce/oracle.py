@@ -56,6 +56,11 @@ class Trace:
             rows.append(f"event 0 {i} {line} {state} {source}")
             if op == "W":
                 for v in range(self.cores):
-                    if v != c and self.before(i, line, v):
-                        rows.append(f"lost 0 {i} {v}")
+                    history = self.before(i, line, v)
+                    if v != c and history:
+                        last, word = history[0]
+                        same = next((j for j, w in history if w == f), "-")
+                        kind = "false" if same == "-" else "true"
+                        rows.append(f"lost 0 {i} {line} {c} {v} {self.offsets[f]} "
+                                    f"{kind} {same} {last} {self.offsets[word]}")
         return rows

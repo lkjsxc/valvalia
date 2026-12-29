@@ -55,7 +55,7 @@ impl Line {
                     other.dirty = false;
                 }
                 if event.write && !other.touches.is_empty() {
-                    victims.push(core);
+                    victims.push(crate::sharing::classify(core, event.field, &other.touches));
                     other.touches.clear();
                 }
             }
@@ -75,5 +75,5 @@ pub struct Outcome {
     pub line: usize,
     pub hit: bool,
     pub source: Option<usize>,
-    pub victims: Vec<usize>,
+    pub victims: Vec<crate::sharing::Loss>,
 }

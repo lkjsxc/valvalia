@@ -1,6 +1,7 @@
 //! One synthetic trace per line. No ambient files, clocks or machine counters.
 mod trace;
 mod model;
+mod sharing;
 mod replay;
 mod report;
 

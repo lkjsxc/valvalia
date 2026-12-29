@@ -1,0 +1,25 @@
+//! A hit to another word does not undo an earlier touch.
+use crate::model::Touch;
+
+#[derive(Clone, Copy)]
+pub struct Loss {
+    pub core: usize,
+    pub shared: bool,
+    pub same: Option<usize>,
+    pub last: Touch,
+}
+
+pub fn classify(core: usize, written: usize, touches: &[Touch]) -> Loss {
+    let last = touches[touches.len() - 1];
+    let mut same = None;
+    let mut i = touches.len();
+    while i != 0 {
+        i -= 1;
+        if touches[i].field == written {
+            same = Some(touches[i].event);
+            break;
+        }
+    }
+    let shared = same.is_some();
+    Loss { core, shared, same, last }
+}
