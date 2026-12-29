@@ -43,6 +43,7 @@ def session(text, script):
     document, revision, request = 1, 0, 0
     pending = None
     history = []
+    previous = None
     for line in script.splitlines():
         if line.startswith("preview "):
             request += 1
@@ -56,6 +57,7 @@ def session(text, script):
                 answer += "error stale\n"
                 continue
             history.append(text)
+            previous = text
             text = pending[2]
             pending = None
             revision += 1
@@ -64,6 +66,7 @@ def session(text, script):
             if not history:
                 answer += "error history\n"
                 continue
+            previous = text
             text = history.pop()
             pending = None
             revision += 1
@@ -74,6 +77,9 @@ def session(text, script):
             document += 1
             revision = 0
             line = "state"
+        if line == "audit":
+            answer += audit(text, previous)
+            continue
         if line == "state":
             answer += f"state {document} {revision}\n"
             continue
@@ -211,3 +217,43 @@ def preview(text, args):
     for t, new in changes:
         report += f"edit {t.number} {t.start} {t.end} {t.word} {new}\n"
     return report, after
+
+
+def summaries(text):
+    import ast
+    root = ast.parse(text)
+    tokens = scan(text)
+    names = resolve(text)
+    by_pos = {(t.line, t.column - 1): t for t in tokens}
+    result = []
+    for node in root.body:
+        if not isinstance(node, ast.FunctionDef):
+            continue
+        head = by_pos[node.lineno, node.col_offset]
+        end = next(t for t in tokens if t.line == node.end_lineno and
+                   t.column - 1 + len(t.word) == node.end_col_offset)
+        body = text[head.start:end.end]
+        rows = [a for n, a in names.items() if head.number + 1 < n <= end.number]
+        deps = {(a.token.word, a.identity) for a in rows if a.path.endswith("/0")}
+        size = (24 + len(body) + sum(16 + len(w) for w, _ in deps)
+                + sum(24 + 8 * len(a.path.split("/")) for a in rows))
+        nested = sum(isinstance(n, ast.FunctionDef) for n in ast.walk(node))
+        result.append(((body, deps), (head.start, head.number), end.number-head.number+1,
+                       nested, sum(a.role == "bind" for a in rows), node.name, size))
+    return result
+
+
+def audit(text, previous):
+    before = summaries(previous) if previous is not None else []
+    now = summaries(text)
+    hits = rebased = retained = 0
+    for a, b in zip(before, now):
+        if a[0] == b[0]:
+            hits += 1
+            retained += b[3]
+            if a[1] != b[1]:
+                rebased += b[2]
+    total, sites, size = [sum(f[k] for f in now) for k in (3, 4, 6)]
+    middle = now[len(now)//2][5] if now else "-"
+    return (f"index {total} {sites} {middle} {retained}\n"
+            f"cache {len(now)-hits} {hits} {rebased} {size}\n")

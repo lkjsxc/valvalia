@@ -108,6 +108,15 @@ def cases(stage):
             "apply 1 0 3\nexport\nundo\nexport"), None
 
 
+    if stage >= 9:
+        text = ("g=0\ndef f(x):\n    return g + miss + x\n"
+                "def h():\n    def sub():\n        return g\n    return sub()\n"
+                "def t():\n    return miss\n")
+        yield "index", text, (f"audit\npreview {text.index('x')} longer\n"
+                              "apply 1 0 1\naudit\nnames\nundo\naudit\nnames\n"), None
+        yield "noindex", "a=b", "audit", None
+
+
 def compare(got, want, label):
     if got != want:
         diff = difflib.unified_diff(want.splitlines(True), got.splitlines(True),
@@ -150,7 +159,7 @@ def check(engine, stage, items):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native", "rust"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 9))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 10))
     args = parser.parse_args()
     items = list(cases(args.through))
     prefix = f"{args.engine} through={args.through} expected={len(items)}"

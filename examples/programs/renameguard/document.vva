@@ -21,13 +21,17 @@ pub struct Snapshot {
     pub text: String,
     pub tree: Tree,
     pub addresses: Vec<Address>,
+    pub cache: crate::cache::Cache,
+    index: crate::index::Summary,
 }
 
 impl Snapshot {
-    pub fn open(text: String) -> Result<Self, String> {
+    pub fn build(text: String, previous: &[crate::cache::Function]) -> Result<Self, String> {
         let tree = syntax::parse(&text)?;
-        let addresses = names::cold(&tree, &text);
-        Ok(Snapshot { text, tree, addresses })
+        let cache = crate::cache::refresh(&tree, &text, previous);
+        let addresses = crate::cache::assemble(&tree, &text, &cache.functions);
+        let index = crate::index::rebuild(&tree, &text, &cache.reused);
+        Ok(Snapshot { text, tree, addresses, cache, index })
     }
 
     pub fn export(&self) -> String {
@@ -54,7 +58,7 @@ pub struct Session {
 
 impl Session {
     pub fn open(text: String) -> Result<Self, String> {
-        let current = Snapshot::open(text)?;
+        let current = Snapshot::build(text, &[])?;
         Ok(Session {
             tag: Tag { document: 1, revision: 0, request: 0 },
             current,
@@ -100,7 +104,7 @@ impl Session {
         }
         let text = edits::splice(&self.current.text, &candidate.draft.edits)?;
         if text != candidate.draft.text { return Err("error source\n".to_string()); }
-        let next = Snapshot::open(text)?;
+        let next = Snapshot::build(text, &self.current.cache.functions)?;
         Ok(self.install(next, true))
     }
 
@@ -108,7 +112,7 @@ impl Session {
         let Some(previous) = self.history.last() else {
             return Err("error history\n".to_string());
         };
-        let next = Snapshot::open(previous.clone())?;
+        let next = Snapshot::build(previous.clone(), &self.current.cache.functions)?;
         self.history.pop();
         Ok(self.install(next, false))
     }
@@ -123,6 +127,16 @@ impl Session {
 
     pub fn command(&mut self, line: &str) -> Result<String, String> {
         let answer = match line {
+            "audit" => {
+                let snapshot = &self.current;
+                let cold = syntax::parse(&snapshot.text)?;
+                if !crate::cache::matches(&cold, &snapshot.text, &snapshot.addresses) {
+                    return Err("error index\n".to_string());
+                }
+                let idx = &snapshot.index;
+                format!("index {} {} {} {}\n{}", idx.total, idx.sites, idx.survivor,
+                    idx.retained, snapshot.cache.stats.report())
+            }
             "names" => names::all(&self.current.tree, &self.current.text, &self.current.addresses),
             "tokens" => crate::source::listing(&self.current.tree.tokens, &self.current.text),
             "export" => self.current.export(),

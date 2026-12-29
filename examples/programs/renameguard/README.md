@@ -9,7 +9,7 @@ p=examples/programs/renameguard
 mkdir -p target
 rustc --edition 2021 -O "$p/reference.rs" -o target/rename-rust
 for engine in interpreter native rust; do
-    python3 -B "$p/check.py" "$engine" --through 8
+    python3 -B "$p/check.py" "$engine" --through 9
 done
 ```
 
@@ -68,3 +68,15 @@ on rejection. `undo` restores the previous bytes at a fresh revision.
 `state` shows the document and revision (initially 1 and 0). Requests
 start at one and keep increasing for the input pair. Only `export` writes
 the document bytes to stdout.
+
+`audit` parses again and compares every answer with cold resolution. Its
+index row reports functions including nested ones, binding sites inside
+them, the spelling taken from the middle top-level function after dropping
+the index (`-` when empty), and functions retained during rebuilding. The
+cache row reports top-level functions revisited, hits, token positions
+rebased and logical summary bytes. A hit requires identical function text
+from `def` through its last token at the same function ordinal and identical
+module lookup results including misses. Only function interiors are cached.
+The byte count assumes three 64-bit header words plus source, two per
+dependency plus spelling, and three per name plus one per path element.
+It excludes allocator overhead.

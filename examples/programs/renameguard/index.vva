@@ -1,0 +1,105 @@
+//! Transient borrowed view of the functions in a single source snapshot.
+//! A vacant position has no usable declaration while it is being rebuilt.
+use crate::syntax::Tree;
+
+struct Scope<'a> {
+    id: usize,
+    name: &'a str,
+    locals: Vec<&'a str>,
+    children: Vec<Option<Scope<'a>>>,
+}
+
+fn branch<'a>(tree: &Tree, text: &'a str, number: usize) -> Scope<'a> {
+    let block = &tree.blocks[number];
+    let mut locals = Vec::new();
+    for i in &block.bindings {
+        locals.push(tree.tokens[*i].word(text));
+    }
+    let mut children = Vec::new();
+    let mut i = number + 1;
+    while i < tree.blocks.len() && tree.blocks[i].start < block.end {
+        if tree.blocks[i].parent == number {
+            children.push(Some(branch(tree, text, i)));
+        }
+        i += 1;
+    }
+    Scope {
+        id: block.id,
+        name: tree.tokens[block.id - 1].word(text),
+        locals,
+        children,
+    }
+}
+
+fn census(list: &[Option<Scope>]) -> (usize, usize) {
+    let mut functions = 0usize;
+    let mut sites = 0usize;
+    for item in list {
+        if let Some(scope) = item {
+            let (nested, bindings) = census(&scope.children);
+            functions += nested + 1;
+            sites += bindings + scope.locals.len();
+        }
+    }
+    (functions, sites)
+}
+
+pub struct Summary {
+    pub total: usize,
+    pub sites: usize,
+    pub survivor: String,
+    pub retained: usize,
+}
+
+// Pop the suffix onto a temporary stack. Vec::remove on these recursive
+// views is refused in the library's shift loop on the pinned compiler.
+fn compact<'a>(mut list: Vec<Option<Scope<'a>>>, middle: usize) -> (&'a str, usize) {
+    let mut suffix = Vec::new();
+    while list.len() > middle + 1 {
+        suffix.push(list.pop().unwrap());
+    }
+    let removed = list.pop().unwrap().unwrap();
+    while let Some(item) = suffix.pop() {
+        list.push(item);
+    }
+    let mut previous = 0usize;
+    for item in &list {
+        let current = item.as_ref().unwrap().id;
+        assert!(previous < current);
+        previous = current;
+    }
+    (removed.name, list.len())
+}
+
+pub fn rebuild(tree: &Tree, text: &str, hits: &[bool]) -> Summary {
+    let mut functions = Vec::new();
+    let mut slots = Vec::new();
+    for statement in &tree.statements {
+        let block = statement.function;
+        if block == 0 { continue; }
+        if hits[functions.len()] {
+            slots.push(Some(branch(tree, text, block)));
+        } else {
+            slots.push(None);
+        }
+        functions.push(block);
+    }
+    let retained = census(&slots).0;
+    for i in 0..slots.len() {
+        if slots[i].is_none() {
+            slots[i] = Some(branch(tree, text, functions[i]));
+        }
+    }
+    let (total, sites) = census(&slots);
+    let mut survivor = "-".to_string();
+    if !slots.is_empty() {
+        let middle = slots.len() / 2;
+        let block = functions[middle];
+        let (name, left) = compact(slots, middle);
+        // The index is gone. This spelling still points into the source.
+        assert!(left + 1 == functions.len());
+        assert!(name == tree.tokens[tree.blocks[block].id - 1].word(text));
+        survivor = name.to_string();
+    }
+    Summary { total, sites, survivor, retained }
+}

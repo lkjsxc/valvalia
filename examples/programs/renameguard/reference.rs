@@ -1,3 +1,5 @@
+mod cache;
+use cache::Cache;
 mod preview;
 mod parser;
 use parser::Tree;
@@ -56,6 +58,7 @@ fn lex(src:&str) -> Answer<Vec<Tok>> {
 fn session(mut text:String,script:&str)->Answer<String>{
     if script.len()>16384 {return Err("error size\n".into())}
     let mut tree=Tree::parse(lex(&text)?)?;
+    let mut cache=Cache::build(&tree,&text,&[]);
     let (mut doc,mut rev,mut req)=(1usize,0usize,0usize);
     let mut history=Vec::new();
     let mut pending:Option<(String,String,String)>=None;
@@ -79,6 +82,7 @@ fn session(mut text:String,script:&str)->Answer<String>{
                     history.push(text);
                     text=pending.take().unwrap().2;
                     tree=Tree::parse(lex(&text)?)?;
+                cache=Cache::build(&tree,&text,&cache.items);
                     rev+=1;
                     writeln!(out,"state {doc} {rev}").unwrap();
                 }else{out.push_str("error stale\n");}
@@ -86,6 +90,7 @@ fn session(mut text:String,script:&str)->Answer<String>{
             "undo"=>if let Some(before)=history.pop(){
                 text=before;
                 tree=Tree::parse(lex(&text)?)?;
+                cache=Cache::build(&tree,&text,&cache.items);
                 pending=None;
                 rev+=1;
                 writeln!(out,"state {doc} {rev}").unwrap();
@@ -97,6 +102,7 @@ fn session(mut text:String,script:&str)->Answer<String>{
                 rev=0;
                 writeln!(out,"state {doc} {rev}").unwrap();
             },
+            "audit"=>out.push_str(&cache.audit(&tree)),
             "state"=>writeln!(out,"state {doc} {rev}").unwrap(),
             _ if cmd.starts_with("inspect ")=>match tree.select(&cmd[8..]){
                 Some(i)=>{let id=tree.identity(i);writeln!(out,"selected {} {} {}",i+1,tokens[i].w,id).unwrap();
