@@ -1,0 +1,91 @@
+// The owner opens these views only after all workers have joined. The
+// outer index is spatial strip, the second is row, then local column.
+// Even a reversed assignment reads and breaks ties in column order.
+use crate::boundary::{span, COUNT};
+use crate::path::{absent, Entry, Path, BLOCKED};
+use crate::scan::Fault;
+use crate::strip::Strip;
+
+pub struct History<'a> {
+    strips: Vec<Vec<&'a [Entry]>>,
+    width: usize,
+    height: usize,
+}
+
+impl<'a> History<'a> {
+    pub fn open(workers: &'a [Strip], width: usize, height: usize) -> Result<Self, Fault> {
+        let mut strips = Vec::new();
+        for id in 0..width.min(COUNT) {
+            let mut rows = Vec::with_capacity(height);
+            for worker in workers {
+                if worker.span.id == id {
+                    for row in worker.entries().chunks(worker.span.width()) {
+                        rows.push(row);
+                    }
+                }
+            }
+            if rows.len() != height {
+                return Err(Fault::new("history", id));
+            }
+            strips.push(rows);
+        }
+        Ok(Self { strips, width, height })
+    }
+
+    pub fn cell(&self, x: usize, y: usize) -> Entry {
+        for id in 0..self.strips.len() {
+            let band = span(self.width, id);
+            if x < band.end {
+                return self.strips[id][y][x - band.start];
+            }
+        }
+        absent()
+    }
+
+    pub fn trace(&self) -> Result<Option<Path>, Fault> {
+        let mut end = absent();
+        for x in 0..self.width {
+            end.consider(x, self.cell(x, self.height - 1).total);
+        }
+        if end.total == BLOCKED {
+            return Ok(None);
+        }
+        let mut x = end.parent;
+        let mut columns = Vec::with_capacity(self.height);
+        for y in (0..self.height).rev() {
+            let here = self.cell(x, y);
+            columns.push(x);
+            if y == 0 { break; }
+            let previous = here.parent;
+            if previous >= self.width || previous.abs_diff(x) > 1
+                || self.cell(previous, y - 1).total == BLOCKED {
+                return Err(Fault::new("parent", y));
+            }
+            x = previous;
+        }
+        columns.reverse();
+        Ok(Some(Path { cost: end.total, columns }))
+    }
+
+    pub fn describe(&self) -> String {
+        let mut text = String::new();
+        for y in 0..self.height {
+            let mut first = true;
+            for band in &self.strips {
+                for cell in band[y] {
+                    if !first { text.push(' '); }
+                    first = false;
+                    if cell.total == BLOCKED {
+                        text.push('-');
+                    } else if cell.parent == BLOCKED {
+                        text.push_str(&cell.total.to_string());
+                    } else {
+                        text.push_str(&format!("{}/{}", cell.total, cell.parent));
+                    }
+                }
+            }
+            text.push('\n');
+        }
+        text
+    }
+}

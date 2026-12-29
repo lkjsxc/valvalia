@@ -1,0 +1,17 @@
+use crate::pgm;
+use crate::raster::Raster;
+use crate::scan::{Fault, Reader};
+
+pub fn attach(image: &mut Raster, source: &mut Reader<'_>) -> Result<(), Fault> {
+    let mask = pgm::read(source)?;
+    if image.width != mask.width || image.height != mask.height {
+        return Err(Fault::new("shape", 0));
+    }
+    for (i, &sample) in mask.samples.iter().enumerate() {
+        if sample != 0 && sample != 255 {
+            return Err(Fault::new("mask", i));
+        }
+        image.pixels[i].mask = sample;
+    }
+    Ok(())
+}

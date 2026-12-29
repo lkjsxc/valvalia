@@ -1,0 +1,47 @@
+use crate::scan::{Reader, Fault};
+
+pub const SIDE: usize = 4096;
+pub const AREA: usize = 262144;
+
+pub struct Image {
+    pub width: usize,
+    pub height: usize,
+    pub samples: Vec<u8>,
+}
+
+fn side(reader: &mut Reader<'_>) -> Result<usize, Fault> {
+    let n = reader.number()?;
+    if n == 0 || n > SIDE {
+        return Err(Fault::new("side", reader.start));
+    }
+    Ok(n)
+}
+
+pub fn read(reader: &mut Reader<'_>) -> Result<Image, Fault> {
+    reader.magic()?;
+    let width = side(reader)?;
+    let height = side(reader)?;
+    if height > AREA / width {
+        return Err(Fault::new("area", reader.start));
+    }
+    if reader.number()? != 255 {
+        return Err(Fault::new("maximum", reader.start));
+    }
+    let mut samples = Vec::with_capacity(width * height);
+    for _ in 0..width * height {
+        let value = reader.number()?;
+        if value > 255 {
+            return Err(Fault::new("sample", reader.start));
+        }
+        samples.push(value as u8);
+    }
+    Ok(Image { width, height, samples })
+}
+
+pub fn write(photo: &Image) -> String {
+    let mut text = format!("P2\n{} {}\n255\n", photo.width, photo.height);
+    for &n in &photo.samples {
+        text.push_str(&format!("{}\n", n));
+    }
+    text
+}

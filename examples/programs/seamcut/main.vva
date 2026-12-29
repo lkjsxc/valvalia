@@ -1,0 +1,119 @@
+mod export;
+mod verify;
+mod traffic;
+mod history;
+mod boundary;
+mod strip;
+mod rounds;
+mod routing;
+mod audit;
+mod updates;
+mod axis;
+mod records;
+mod restore;
+mod journal;
+mod plan;
+mod edit;
+mod mask;
+mod cut;
+mod path;
+mod raster;
+mod contrast;
+mod scan;
+mod pgm;
+
+use scan::{Fault, Reader};
+
+fn request(command: &str, data: &[u8]) -> Result<String, Fault> {
+    let mut source = Reader::new(data);
+    if command == "edges" { return routing::replay(&mut source); }
+    let photo = pgm::read(&mut source)?;
+    let mut image = raster::Raster::new(&photo);
+    if command.starts_with("resume ") || command == "verify"
+        || command == "mask" || command == "map" {
+        return restore::archive(image, source.remainder(), command, None);
+    }
+    let op = if let Some(name) = command.strip_suffix('+') {
+        mask::attach(&mut image, &mut source)?;
+        name
+    } else {
+        command
+    };
+    if op == "compare" {
+        let resized = pgm::read(&mut source)?;
+        let result = raster::Raster::new(&resized);
+        return restore::archive(result, source.remainder(), op, Some(&image));
+    }
+    source.finish()?;
+    if op == "twice" {
+        image.transpose();
+        image.transpose();
+        contrast::rebuild(&mut image);
+        return Ok(image.inspect());
+    }
+    if op.starts_with("resize ") || op.starts_with("audit ") || op.starts_with("measure ")
+        || op.starts_with("traffic ") || op.starts_with("parallel ") || op.starts_with("reverse ") {
+        let mut editor = edit::Editor::new(image);
+        let text = editor.audit.select(op)?;
+        editor.resize(text)?;
+        return Ok(editor.save());
+    }
+    if op == "copy" { return Ok(pgm::write(&photo)); }
+    contrast::rebuild(&mut image);
+    if op == "cost" { return Ok(image.grid()); }
+    if op == "cut" && image.width == 1 {
+        return Err(Fault::new("last", 0));
+    }
+    if op != "path" && op != "cut" {
+        return Err(Fault::new("command", 0));
+    }
+    let mut table = path::solve(&image);
+    match table.trace() {
+        None => {
+            let mut text = "impossible\n".to_string();
+            if op == "cut" { text.push_str(&image.inspect()); }
+            Ok(text)
+        },
+        Some(seam) => {
+            if op == "path" { return Ok(seam.describe()); }
+            cut::compact(&mut image, &seam);
+            contrast::rebuild(&mut image);
+            Ok(image.inspect())
+        },
+    }
+}
+
+// One command line followed by the exact file bytes. NUL separates requests.
+fn serve(packet: &[u8]) -> Result<String, Fault> {
+    let mut end = 0;
+    while end < packet.len() && packet[end] != b'\n' {
+        end += 1;
+    }
+    if end == packet.len() {
+        return Err(Fault::new("command", 0));
+    }
+    let command = std::str::from_utf8(&packet[..end])
+        .map_err(|_| Fault::new("command", 0))?;
+    request(command.trim(), &packet[end + 1..])
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let bytes = match input.read_to_end() {
+        Ok(bytes) => bytes,
+        Err(code) => {
+            out.write(format!("error read {}\n", code).as_bytes());
+            return;
+        },
+    };
+    let mut start = 0;
+    for end in 0..=bytes.len() {
+        if end == bytes.len() || bytes[end] == 0 {
+            if start != 0 { out.write(&[0]); }
+            match serve(&bytes[start..end]) {
+                Ok(text) => out.write(text.as_bytes()),
+                Err(e) => out.write(format!("error {} {}\n", e.kind, e.at).as_bytes()),
+            }
+            start = end + 1;
+        }
+    }
+}

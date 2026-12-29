@@ -1,0 +1,65 @@
+use crate::raster::{Pixel, Raster};
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Axis {
+    Vertical,
+    Horizontal,
+}
+
+impl Axis {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Axis::Vertical => "V",
+            Axis::Horizontal => "H",
+        }
+    }
+}
+
+impl Raster {
+    // Lend complete rows in caller order, even below the diagonal.
+    fn pair(&mut self, a: usize, b: usize) -> Option<(&mut [Pixel], &mut [Pixel])> {
+        if a == b || a >= self.height || b >= self.height {
+            return None;
+        }
+        let w = self.width;
+        if a < b {
+            let (top, bottom) = self.pixels.split_at_mut(b * w);
+            Some((&mut top[a * w..(a + 1) * w], &mut bottom[..w]))
+        } else {
+            let (top, bottom) = self.pixels.split_at_mut(a * w);
+            Some((&mut bottom[..w], &mut top[b * w..(b + 1) * w]))
+        }
+    }
+
+    fn square(&mut self) {
+        let n = self.width;
+        for y in 0..n {
+            for x in y + 1..n {
+                // Alternate caller order to exercise both halves.
+                let a = if y % 2 == 0 { y } else { x };
+                let b = if y % 2 == 0 { x } else { y };
+                let (first, second) = self.pair(a, b).unwrap();
+                let saved = first[b];
+                first[b] = second[a];
+                second[a] = saved;
+            }
+        }
+    }
+
+    pub fn transpose(&mut self) {
+        if self.width == self.height {
+            self.square();
+            return;
+        }
+        let mut columns = Vec::with_capacity(self.pixels.len());
+        for x in 0..self.width {
+            for y in 0..self.height {
+                columns.push(self.at(x, y));
+            }
+        }
+        self.pixels = columns;
+        let width = self.width;
+        self.width = self.height;
+        self.height = width;
+    }
+}
