@@ -5,8 +5,8 @@ Replay invented inputs passed as individual arguments. No terminal, command exec
 ```sh
 p=examples/programs/ttyread
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "$(dirname "$VALVALIA_COMPILER")/library" --engine interpreter --grant args --grant out -- "$(cat "$p/fixtures/decode.in")"
-python3 -B "$p/check.py" interpreter --through 11
-python3 -B "$p/check.py" native --through 11
+python3 -B "$p/check.py" interpreter --through 12
+python3 -B "$p/check.py" native --through 12
 rustc --edition=2021 "$p/witness.rs" -o target/ttyread-rust
 target/ttyread-rust "$(cat "$p/fixtures/decode.in")"
 ```
@@ -64,3 +64,7 @@ For each successive nonempty prefix, replay reconstructs the terminal from scrat
 * Reply bytes count bytes returned by reads, including reconstructed ones.
 
 The header contains variant, those four counters and elapsed nanoseconds. Per-cut rows contain command number, unread bytes, unfinished bytes, complete record count, pending request number and deadline (zero for absent), then any completed reads. The speed check uses edit, one-byte reads, sparse typing and idle advances.
+
+## Compiler checks
+
+The stage 12 check runs the working twin of each file in refusals, then requires the corresponding diagnostic, location and reason. The cases return a view into a local catalog, clear a catalog under an audit, borrow one setting twice in a swap, reuse a moved queue, join twice and move Stdout to a worker. The stream check expects the transfer diagnostic inside the pinned task library. Its passing twin sends bytes back to the owner for output. Rust compiles and runs the first five twins and rejects all five mistakes, using a scoped JoinHandle for the fifth. Rust has no matching valvalia stream grant.

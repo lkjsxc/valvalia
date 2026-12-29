@@ -1,0 +1,6 @@
+// expect: reject E_MOVE 5
+fn main() -> usize {
+    let queue = vec![10u8, 4, 13];
+    let sent = queue;
+    queue.len()
+}

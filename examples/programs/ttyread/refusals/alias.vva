@@ -1,0 +1,8 @@
+// expect: reject E_BORROW 6
+struct Setting { min: usize }
+fn main() -> usize {
+    let mut active = Setting { min: 1 };
+    let mut previous = Setting { min: 3 };
+    std::mem::swap(&mut active, &mut active);
+    active.min
+}

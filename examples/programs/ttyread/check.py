@@ -2,6 +2,7 @@
 import argparse
 from oracle import grid
 from speed import sample
+import mistakes
 import os
 from pathlib import Path
 import subprocess
@@ -128,13 +129,15 @@ def run(engine, stage, tmp):
             values = sample(kind, tmp, 12, call, V, FLAGS, HERE)
             assert len(values) == 8
         print('cut costs and outputs matched for 8/8 cases and Rust')
+    if stage >= 12:
+        mistakes.verify(engine, tmp, call, V, FLAGS, HERE)
     print(f'complete {engine} through {stage}, {len(tests)}/{len(tests)} scripts with Rust')
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', type=int, choices=range(1, 12), required=True)
+    parser.add_argument('--through', type=int, choices=range(1, 13), required=True)
     args = parser.parse_args()
     TARGET.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=TARGET) as tmp:
