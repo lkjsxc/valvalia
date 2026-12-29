@@ -3,6 +3,7 @@ import argparse
 from itertools import permutations
 import difflib
 import edits
+import speed
 from oracle import lcov, summary, replay, one_record_peak
 import os
 from pathlib import Path
@@ -14,7 +15,7 @@ ROOT = HERE.parents[2]
 
 
 def run(argv, **kw):
-    proc = subprocess.run(argv, cwd=ROOT, capture_output=True, timeout=45, **kw)
+    proc = subprocess.run(argv, cwd=ROOT, capture_output=True, timeout=kw.pop("timeout", 90), **kw)
     if proc.returncode:
         raise SystemExit(f"{argv[0]} exited {proc.returncode}\n{proc.stderr.decode()}")
     return proc.stdout
@@ -198,12 +199,14 @@ def cases(t, n):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=("interpreter", "native"))
-    p.add_argument("--through", type=int, choices=range(1, 11), required=True)
+    p.add_argument("--through", type=int, choices=range(1, 12), required=True)
     args = p.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         suite = Suite(Path(tmp))
         cases(suite, args.through)
         suite.verify(args.engine)
+        if args.through >= 11:
+            speed.verify(suite.root, args.engine, run, compare)
         print(f"{args.engine} stages 1..{args.through} complete, "
               f"{len(suite.commands)} requests, {len(suite.rust)} Rust comparisons")

@@ -47,8 +47,9 @@ impl Index {
 
     pub fn include(&mut self, patch: &Patch, report: &Report, job: usize) -> Result<(), Fault> {
         for (r, record) in report.records.iter().enumerate() {
+            let Some(positions) = patch.positions(&record.path) else { continue };
             for d in &record.rows {
-                if let Some(pos) = patch.lookup(&record.path, d.line) {
+                if let Some(pos) = positions.lookup(d.line) {
                     let line = &mut self.lines[pos];
                     if d.hits > COUNT - line.hits {
                         return Err(bad(record.at, "sum"));
@@ -99,9 +100,10 @@ impl Delta {
         let mut changes = Vec::new();
         let mut examined = 0usize;
         for (r, record) in report.records.iter().enumerate() {
+            examined += record.rows.len();
+            let Some(positions) = patch.positions(&record.path) else { continue };
             for d in &record.rows {
-                examined += 1;
-                if let Some(position) = patch.lookup(&record.path, d.line) {
+                if let Some(position) = positions.lookup(d.line) {
                     let base = match pending[position] {
                         Some(value) => value,
                         None => index.lines[position].without(job),

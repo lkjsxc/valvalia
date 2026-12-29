@@ -1,0 +1,100 @@
+//! One sample consists of sixteen replacements, two for each job.
+//! Generate each complete report before starting its timer.
+use crate::book::Book;
+use crate::coverage::Index;
+use crate::lcov::{Data, Record, Report};
+use crate::patch::{File, Patch};
+use crate::publication::cost;
+use crate::retry::Attempt;
+
+const JOBS: usize = 8;
+const ROWS: usize = 64;
+
+fn file_for(shared: bool, job: usize) -> usize {
+    if shared { if job == JOBS - 1 { 1 } else { 0 } } else { job }
+}
+
+fn patch(shared: bool) -> Patch {
+    let count = if shared { 2 } else { JOBS };
+    let mut files = Vec::new();
+    for i in 0..count {
+        let mut lines = Vec::new();
+        for n in 1..ROWS + 1 {
+            lines.push(n);
+        }
+        files.push(File { path: format!("f{}", i), lines });
+    }
+    Patch { files, size: count * ROWS }
+}
+
+fn report(shared: bool, job: usize, version: usize) -> Report {
+    let path = format!("f{}", file_for(shared, job));
+    let mut rows = Vec::new();
+    for line in 1..ROWS + 1 {
+        let hits = (line + 3 * job + version) % 5;
+        rows.push(Data { line, hits });
+    }
+    let record = Record { path, test: String::new(), at: 1, rows };
+    Report { records: vec![record] }
+}
+
+fn initial(patch: &Patch, shared: bool) -> Book {
+    let mut book = Book::new(patch, JOBS);
+    for job in 0..JOBS {
+        let key = Attempt { job, version: 1 };
+        book.accept(patch, key, Ok(report(shared, job, 1))).unwrap();
+    }
+    book.examined = 0;
+    book
+}
+
+fn rebuild(book: &mut Book, patch: &Patch, key: Attempt, next: Report) {
+    book.reports[key.job] = next;
+    book.versions[key.job] = key.version;
+    let mut index = Index::new(patch);
+    for job in 0..JOBS {
+        let accepted = &book.reports[job];
+        for record in &accepted.records {
+            book.examined += record.rows.len();
+        }
+        index.include(patch, accepted, job).unwrap();
+    }
+    book.index = index;
+}
+
+// The harness independently checks the weighted sum after every replacement.
+// Weight by position and include mentions, so a shifted file or stale zero
+// cannot disappear into an unweighted total of hits.
+fn fingerprint(index: &Index) -> usize {
+    let mut value = 0usize;
+    for (i, line) in index.lines.iter().enumerate() {
+        value += (i + 1) * (31 * line.mentions + line.hits);
+    }
+    value
+}
+
+pub fn measure(clock: &mut Clock, out: &mut Stdout, shared: bool, full: bool) {
+    let patch = patch(shared);
+    let mut book = initial(&patch, shared);
+    let mut times = 0usize;
+    let mut peak = 0usize;
+    let mut checks = String::new();
+    for step in 0..16 {
+        let job = step % JOBS;
+        let version = 2 + step / JOBS;
+        let key = Attempt { job, version };
+        let next = report(shared, job, version);
+        peak = peak.max(cost(&next.records[0]));
+        let start = clock.nanoseconds().unwrap();
+        if full {
+            rebuild(&mut book, &patch, key, next);
+        } else {
+            book.accept(&patch, key, Ok(next)).unwrap();
+        }
+        times += clock.nanoseconds().unwrap() - start;
+        checks.push_str(&format!(" {}", fingerprint(&book.index)));
+    }
+    let layout = if shared { "shared" } else { "disjoint" };
+    let method = if full { "rebuild" } else { "update" };
+    out.write(format!("{} {} {} {}{} {}\n", layout, method, book.examined, peak, checks, times).as_bytes());
+}

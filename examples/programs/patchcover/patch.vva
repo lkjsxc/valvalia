@@ -177,18 +177,41 @@ pub fn parse(input: &str) -> Result<Patch, Fault> {
     Ok(patch)
 }
 
+/// Resolve the path once per SF record, then locate each sorted DA row.
+/// A contiguous run needs only arithmetic. Distinct, increasing patch
+/// positions make the endpoint test sufficient, even for a singleton.
+pub struct Positions<'a> {
+    base: usize,
+    lines: &'a [usize],
+    contiguous: bool,
+}
+
+impl<'a> Positions<'a> {
+    pub fn lookup(&self, n: usize) -> Option<usize> {
+        if self.contiguous {
+            let start = self.lines[0];
+            if n >= start && n - start < self.lines.len() {
+                return Some(self.base + (n - start));
+            }
+            return None;
+        }
+        match self.lines.binary_search(&n) {
+            Ok(pos) => Some(self.base + pos),
+            Err(_) => None,
+        }
+    }
+}
+
 impl Patch {
-    /// Each added line has a dense, stable position for this entire run.
-    pub fn lookup(&self, name: &str, line: usize) -> Option<usize> {
+    pub fn positions(&self, name: &str) -> Option<Positions<'_>> {
         let mut base = 0usize;
         for file in &self.files {
+            let len = file.lines.len();
             if file.path.as_str() == name {
-                return match file.lines.binary_search(&line) {
-                    Ok(pos) => Some(base + pos),
-                    Err(_) => None,
-                };
+                let contiguous = len != 0 && file.lines[len - 1] - file.lines[0] + 1 == len;
+                return Some(Positions { base, lines: &file.lines, contiguous });
             }
-            base += file.lines.len();
+            base += len;
         }
         None
     }
