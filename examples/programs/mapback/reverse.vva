@@ -1,3 +1,4 @@
+use crate::index;
 use crate::error::{fail, Fault};
 use crate::forward::{self, Line, Map};
 use crate::input::{Reader, POSITION};
@@ -73,14 +74,19 @@ pub fn render(map: &Map, spans: &[Span<'_>], out: &mut String) {
     }
 }
 
-pub fn lookup(r: &mut Reader<'_>) -> Result<String, Fault> {
+pub fn lookup(r: &mut Reader<'_>, indexed: bool) -> Result<String, Fault> {
     let map = forward::prepare(r.bundle()?)?;
     let requests = queries(r)?;
     r.end()?;
     let mut out = String::new();
     let mut count = 0usize;
     for query in requests {
-        let spans = scan(&map, query);
+        let mut visits = 0usize;
+        let spans = if indexed {
+            index::reverse(&map, query, &mut visits)
+        } else {
+            scan(&map, query)
+        };
         count += spans.len();
         if count > 16384 {
             return Err(fail("ranges", count));

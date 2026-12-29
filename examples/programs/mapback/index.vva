@@ -1,0 +1,73 @@
+use crate::forward::{Line, Map};
+use crate::mapping::{Origin, Segment};
+use crate::reverse::{Query, Span};
+
+// Positions, never spelling, identify both the original and generated records.
+pub struct Entry {
+    point: Origin,
+    line: usize,
+    slot: usize,
+}
+
+pub fn build(lines: &[Line]) -> Vec<Entry> {
+    let mut entries = Vec::new();
+    for line in lines {
+        for i in 0..line.rows.len() {
+            let marker = line.rows[i];
+            if let Some(point) = marker.origin {
+                entries.push(Entry { point, line: marker.line, slot: i });
+            }
+        }
+    }
+    // Stable sort preserves generated order among all equal keys.
+    entries.sort_by_key(|e| e.point.key());
+    entries
+}
+
+pub fn forward<'a>(line: &'a Line, column: usize, visits: &mut usize) -> Option<&'a Segment> {
+    let mut lo = 0usize;
+    let mut hi = line.rows.len();
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        *visits += 1;
+        if line.rows[mid].column <= column {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    if lo == 0 { None } else { Some(&line.rows[lo - 1]) }
+}
+
+fn lower_bound(entries: &[Entry], p: Origin, visits: &mut usize) -> usize {
+    let mut lo = 0usize;
+    let mut hi = entries.len();
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        *visits += 1;
+        if entries[mid].point.key() < p.key() {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    lo
+}
+
+pub fn reverse<'a>(map: &'a Map, q: Query, visits: &mut usize) -> Vec<Span<'a>> {
+    let mut found = Vec::new();
+    let mut i = lower_bound(&map.entries, q.point, visits);
+    while i < map.entries.len() {
+        let entry = &map.entries[i];
+        *visits += 1;
+        if entry.point.key() != q.point.key() {
+            break;
+        }
+        let line = &map.lines[entry.line];
+        if let Some(hit) = line.span(entry.slot, q.limit) {
+            found.push(hit);
+        }
+        i += 1;
+    }
+    found
+}

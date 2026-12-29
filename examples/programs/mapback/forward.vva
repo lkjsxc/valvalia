@@ -1,3 +1,4 @@
+use crate::index;
 use crate::input::{Bundle, Frame, Reader};
 use crate::mapping::{self, Segment};
 use crate::error::Fault;
@@ -22,6 +23,7 @@ impl Line {
 pub struct Map {
     pub bundle: Bundle,
     pub lines: Vec<Line>,
+    pub entries: Vec<index::Entry>,
 }
 
 pub fn prepare(bundle: Bundle) -> Result<Map, Fault> {
@@ -33,7 +35,8 @@ pub fn prepare(bundle: Bundle) -> Result<Map, Fault> {
     for s in segments {
         lines[s.line].rows.push(s);
     }
-    Ok(Map { bundle, lines })
+    let entries = index::build(&lines);
+    Ok(Map { bundle, lines, entries })
 }
 
 pub fn label(b: &Bundle, s: &Segment) -> String {
@@ -47,27 +50,34 @@ pub fn label(b: &Bundle, s: &Segment) -> String {
     text
 }
 
-pub fn resolve(map: &Map, f: &Frame) -> String {
+pub fn resolve(map: &Map, f: &Frame, indexed: bool) -> String {
     if f.path != map.bundle.path {
         return "unknown".to_string();
     }
     if f.line >= map.lines.len() || f.column >= map.lines[f.line].length {
         return "outside".to_string();
     }
-    match map.lines[f.line].winner(f.column) {
+    let line = &map.lines[f.line];
+    let mut visits = 0usize;
+    let chosen = if indexed {
+        index::forward(line, f.column, &mut visits)
+    } else {
+        line.winner(f.column)
+    };
+    match chosen {
         Some(s) => label(&map.bundle, s),
         None => "unmapped".to_string(),
     }
 }
 
-pub fn trace(r: &mut Reader<'_>) -> Result<String, Fault> {
+pub fn trace(r: &mut Reader<'_>, indexed: bool) -> Result<String, Fault> {
     let id = r.id()?;
     let map = prepare(r.bundle()?)?;
     let frames = r.frames()?;
     r.end()?;
     let mut out = format!("trace {}\n", id);
     for i in 0..frames.len() {
-        out.push_str(&format!("{} {}\n", i, resolve(&map, &frames[i])));
+        out.push_str(&format!("{} {}\n", i, resolve(&map, &frames[i], indexed)));
     }
     Ok(out)
 }

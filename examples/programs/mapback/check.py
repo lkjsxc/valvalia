@@ -235,6 +235,25 @@ def cases(stage):
         yield breakpoint_case([[(1, *A), (3, *A), (5,)]], [8],
                               [(*A, n) for n in range(9)] + [(2, 1, 2, 9)])
 
+    if stage >= 7:
+        for lines, lengths in maps():
+            cells = paint(lines, lengths)
+            trace = [("a.js", i, j) for i, row in enumerate(cells) for j in range(len(row))]
+            text = specimen(lines, lengths)
+            cmd = "G" + pack("v") + text + frames(*trace)
+            yield Case(cmd, report("v", [frame_answer(cells, *f) for f in trace]), False)
+            queries = [(*key, n) for key in (A, B) for n in range(max(lengths) + 1)]
+            ref = breakpoint_case(lines, lengths, queries)
+            yield Case("B" + ref.line[1:], ref.answer, False)
+            if len(lines) > 1:
+                names = []
+                for *key, limit in queries:
+                    hits = ranges(cells, tuple(key), limit)
+                    ids = dict.fromkeys(n for _, _, _, n in hits if n is not None)
+                    names.append(f"names {len(ids)}")
+                    names.extend(f"{i} {NAMES[i]}" for i in ids)
+                yield Case("L" + ref.line[1:], "\n".join(names), False)
+
 
 def compare(cmd, tests, timeout=50):
     batch = "".join(t.line + "\n" for t in tests).encode()
@@ -262,7 +281,7 @@ def program(engine, main=HERE / "main.vva"):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 7))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 8))
     parser.add_argument("--mutation", action="store_true")
     args = parser.parse_args()
     WORK.mkdir(exist_ok=True, parents=True)

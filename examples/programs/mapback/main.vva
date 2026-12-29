@@ -1,3 +1,5 @@
+mod index;
+mod names;
 mod reverse;
 mod forward;
 mod mapping;
@@ -19,8 +21,11 @@ fn request(data: &[u8]) -> Result<String, Fault> {
         b'N' => number::single(&mut reader),
         b'S' => segments::inspect(&mut reader),
         b'D' => mapping::inspect(&mut reader),
-        b'F' => forward::trace(&mut reader),
-        b'R' => reverse::lookup(&mut reader),
+        b'F' => forward::trace(&mut reader, false),
+        b'R' => reverse::lookup(&mut reader, false),
+        b'G' => forward::trace(&mut reader, true),
+        b'B' => reverse::lookup(&mut reader, true),
+        b'L' => names::lookup(&mut reader),
         _ => Err(fail("command", 0)),
     }
 }
