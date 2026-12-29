@@ -1,0 +1,60 @@
+// File order is priority order. References point into the immutable input.
+pub struct Track<'a> {
+    pub name: &'a str,
+    pub default: usize,
+}
+
+#[derive(Clone, Copy)]
+pub struct Target {
+    pub channel: usize,
+    pub level: usize,
+}
+
+pub struct Cue<'a> {
+    pub track: usize,
+    pub name: &'a str,
+    pub targets: Vec<Target>,
+}
+
+#[derive(Clone, Copy)]
+pub enum Action {
+    Go(usize, usize),
+    Release(usize, usize),
+    Manual(usize, Option<usize>),
+    Black(bool),
+    Inspect(usize),
+}
+
+#[derive(Clone, Copy)]
+pub struct Event {
+    pub tick: usize,
+    pub action: Action,
+}
+
+pub struct Show<'a> {
+    pub mode: &'a str,
+    pub channels: usize,
+    pub last: usize,
+    pub tracks: Vec<Track<'a>>,
+    pub cues: Vec<Cue<'a>>,
+    pub events: Vec<Event>,
+    pub jumps: Vec<usize>,
+    pub windows: crate::windows::Options,
+    pub revision: Option<Result<crate::edit::Change, crate::field::Error>>,
+}
+
+impl<'a> Show<'a> {
+    pub fn track_id(&self, name: &str) -> Option<usize> {
+        for i in 0..self.tracks.len() {
+            if self.tracks[i].name == name { return Some(i); }
+        }
+        None
+    }
+
+    pub fn cue_id(&self, name: &str) -> Option<usize> {
+        for i in 0..self.cues.len() {
+            if self.cues[i].name == name { return Some(i); }
+        }
+        None
+    }
+}

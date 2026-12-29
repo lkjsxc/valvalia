@@ -1,0 +1,8 @@
+// expect: value 3
+fn main() -> usize {
+    let mut table = vec![String::from("red")];
+    let first = table[0].as_str();
+    let length = first.len();
+    table[0] = String::from("blue");
+    length
+}

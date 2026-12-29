@@ -1,0 +1,101 @@
+use crate::field::{Error, Row, bad};
+use crate::merge::{commit, new};
+use crate::model::Show;
+use crate::plan::build;
+use crate::delivery::initial;
+
+#[derive(Clone, Copy)]
+pub struct Options {
+    pub cut: usize,
+    pub slots: usize,
+    pub reverse: bool,
+    pub retry: bool,
+}
+
+pub fn enabled(mode: &str) -> bool {
+    mode == "block" || mode == "parallel" || mode == "scan" || mode == "active"
+}
+
+pub fn defaults() -> Options {
+    Options { cut: 8, slots: 2, reverse: false, retry: false }
+}
+
+pub fn options(row: &Row) -> Result<Options, Error> {
+    row.exact(7)?;
+    let cut = row.number(3, 1, 64, "cut")?;
+    let slots = row.number(4, 1, 4, "slots")?;
+    let reverse = row.number(5, 0, 1, "flag")? == 1;
+    let retry = row.number(6, 0, 1, "flag")? == 1;
+    if retry && slots < 2 { return Err(row.fail(4, "retry")); }
+    Ok(Options { cut, slots, reverse, retry })
+}
+
+// Keep all earlier completed windows. Hold back a real reply from the
+// first affected window until the replacement becomes current. Even an
+// identical replacement invalidates the earlier ticket.
+struct Pending {
+    begin: usize,
+    change: crate::edit::Change,
+}
+
+fn pending(show: &mut Show, out: &mut String) -> Option<Pending> {
+    let cut = show.windows.cut;
+    match show.revision.take()? {
+        Err(error) => {
+            out.push_str(&format!("rejected {} {} {}\n", error.line, error.field, error.reason));
+            None
+        }
+        Ok(change) => {
+            if let Some(tick) = crate::edit::first_use(show, change.cue) {
+                let kept = tick / cut;
+                out.push_str(&format!("edited {} {}\n", tick, kept));
+                Some(Pending { begin: kept * cut, change })
+            } else {
+                show.cues[change.cue].targets = change.targets;
+                out.push_str(&format!("edited - {}\n", show.last / cut + 1));
+                None
+            }
+        }
+    }
+}
+
+pub fn run(mut show: Show, out: &mut String) -> Result<(), Error> {
+    let settings = show.windows;
+    let parallel = show.mode == "parallel";
+    let mut update = pending(&mut show, out);
+    let mut round = initial(build(&show), settings.slots, 0);
+    round.sparse = show.mode != "scan";
+    let mut owner = new(&show);
+    let mut tried = false;
+    while round.next <= show.last {
+        round.end = (round.next + settings.cut).min(show.last + 1);
+        if let Some(next) = &update {
+            if next.begin == round.next {
+                let old = crate::dispatch::send(&round, parallel, settings.reverse);
+                let change = update.take().unwrap().change;
+                show.cues[change.cue].targets = change.targets;
+                round.plan = build(&show);
+                round.revision += 1;
+                crate::retry::reject(&mut owner, &show, &mut round, old, out,
+                    crate::accept::Fault::Revision)?;
+            }
+        }
+        if settings.retry && !tried && (round.next > 0 || round.end > show.last) {
+            crate::retry::exercise(&mut owner, &show, &mut round, out)?;
+            tried = true;
+        }
+        let batches = crate::dispatch::send(&round, parallel, settings.reverse);
+        if let Err(fault) = commit(&mut owner, &show, &mut round, batches, out) {
+            return Err(bad(0, 0, &crate::accept::describe(fault)));
+        }
+        if parallel && !crate::audit::aligned(&owner, &show, &round) {
+            return Err(bad(0, 0, "boundary"));
+        }
+    }
+    if update.is_some() { return Err(bad(0, 0, "revision")); }
+    if show.mode == "scan" || show.mode == "active" {
+        owner.metrics.changed = owner.trace.changed;
+        out.push_str(&owner.metrics.summary());
+    }
+    Ok(())
+}

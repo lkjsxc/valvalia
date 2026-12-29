@@ -1,0 +1,67 @@
+use crate::checkpoint::{save, restore, Checkpoint};
+use crate::model::Show;
+use crate::output::{inspect, record, sample};
+use crate::playback::{start, step, Board};
+
+pub fn due(tick: usize) -> bool {
+    (tick + 1) % 3 == 0
+}
+
+fn index(show: &Show) -> Vec<Checkpoint> {
+    let mut board = start(show);
+    let mut saved = Vec::new();
+    for tick in 0..show.last + 1 {
+        step(&mut board, show, tick);
+        if due(tick) {
+            saved.push(save(&board, show, tick, 0));
+        }
+    }
+    saved
+}
+
+// Return the number of completed checkpoints at or before the request.
+// With no earlier checkpoint we need the initial unclaimed board.
+fn preceding(saved: &[Checkpoint], tick: usize) -> usize {
+    let mut low = 0usize;
+    let mut high = saved.len();
+    while low < high {
+        let mid = low + (high - low) / 2;
+        if saved[mid].tick <= tick {
+            low = mid + 1;
+        } else {
+            high = mid;
+        }
+    }
+    low
+}
+
+fn seek<'a>(saved: &[Checkpoint], show: &Show<'a>, tick: usize) -> Board<'a> {
+    let count = preceding(saved, tick);
+    let mut next = 0usize;
+    let mut board = if count == 0 {
+        start(show)
+    } else {
+        let previous = &saved[count - 1];
+        next = previous.tick + 1;
+        restore(previous, show)
+    };
+    while next <= tick {
+        step(&mut board, show, next);
+        next += 1;
+    }
+    board
+}
+
+pub fn run(show: &Show, out: &mut String) {
+    let saved = index(show);
+    for request in &show.jumps {
+        let tick = *request;
+        let board = seek(&saved, show, tick);
+        for ch in 0..show.channels {
+            record(show, tick, ch, sample(&board, show, ch), out);
+        }
+        for ch in 0..show.channels {
+            inspect(&board, show, tick, ch, out);
+        }
+    }
+}

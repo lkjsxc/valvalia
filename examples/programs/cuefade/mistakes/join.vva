@@ -1,0 +1,5 @@
+// expect: reject E_OBLIGATION 2
+fn main() -> usize {
+    let (answer, local) = std::task::spawn(|| 7usize, || 5usize);
+    local
+}

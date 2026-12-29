@@ -1,0 +1,8 @@
+decode 2 10
+track front 3
+track back 0
+cue front sunset 2 255 1 19
+cue back night 1 0
+go 0 sunset
+go 3 night
+go 3 sunset 1

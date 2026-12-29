@@ -1,0 +1,40 @@
+use crate::model::Action;
+
+#[derive(Clone, Copy)]
+pub struct Channel {
+    pub manual: Option<usize>,
+}
+
+pub struct Controls {
+    pub channels: Vec<Channel>,
+    pub blackout: bool,
+}
+
+pub fn new(width: usize) -> Controls {
+    let empty = Channel { manual: None };
+    Controls { channels: vec![empty; width], blackout: false }
+}
+
+// Moving the selection out once also works for an exclusive view.
+fn selected<T>(item: T) -> T {
+    let mut slot = Some(item);
+    slot.take().unwrap()
+}
+
+impl Controls {
+    pub fn apply(&mut self, action: Action) {
+        match action {
+            Action::Manual(ch, level) => {
+                let channel = selected(&mut self.channels[ch]);
+                channel.manual = level;
+            }
+            Action::Black(on) => self.blackout = on,
+            _ => {}
+        }
+    }
+
+    pub fn level(&self, ch: usize, underlying: usize) -> usize {
+        if self.blackout { return 0; }
+        self.channels[ch].manual.unwrap_or(underlying)
+    }
+}

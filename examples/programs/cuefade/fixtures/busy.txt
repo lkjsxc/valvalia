@@ -1,0 +1,20 @@
+scan 4 47 16 2 0 0
+track key 6
+track back 4
+cue key rise 1 255 2 100 3 0 4 30
+cue key fall 1 0 2 60 3 240 4 0
+cue back even 1 80 2 80 3 80 4 80
+go 0 rise
+go 1 even
+go 2 fall
+go 5 rise
+go 8 fall
+go 11 rise
+go 16 fall
+go 20 rise
+go 24 fall
+go 28 rise
+go 32 fall
+go 36 rise
+go 40 fall
+inspect 44 1

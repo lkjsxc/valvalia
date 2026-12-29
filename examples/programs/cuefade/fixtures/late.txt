@@ -1,0 +1,23 @@
+parallel 2 9 3 2 1 0
+track key 6
+track side 0
+cue key top 1 100 2 255
+cue key dark 1 0
+cue side half 1 50
+cue side hold 1 50
+go 0 top
+manual 1 1 0
+black 2 1
+go 3 half
+inspect 3 1
+go 4 dark 4
+clear 4 1
+go 5 hold
+manual 5 2 10
+black 6 0
+clear 7 2
+release 8 side 1
+inspect 8 2
+inspect 8 1
+inspect 9 1
+replace key dark 2 25

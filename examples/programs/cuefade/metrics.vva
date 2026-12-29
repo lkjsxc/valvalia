@@ -1,0 +1,43 @@
+use crate::delivery::{Batch, Change};
+
+pub struct Metrics {
+    pub evaluated: usize,
+    pub changed: usize,
+    pub checkpoints: usize,
+    pub messages: usize,
+}
+
+pub fn zero() -> Metrics {
+    Metrics { evaluated: 0, changed: 0, checkpoints: 0, messages: 0 }
+}
+
+// Count the packed message payload. The in-memory representation is an
+// owned vector of typed records. No process or file transfer takes place.
+// Per batch: u8 revision and slot, u16 begin, end and count.
+// Per message: u16 tick, u8 index and tag. A level adds one byte.
+// A claim adds two IDs, level, start, target, u16 since, u24 duration.
+pub fn packed(batch: &Batch) -> usize {
+    let mut size = 8usize;
+    for message in &batch.messages {
+        size += match message.change {
+            Change::Level(_) => 5,
+            Change::Release => 4,
+            Change::Claim(_) => 14,
+        };
+    }
+    size
+}
+
+impl Metrics {
+    pub fn collect(&mut self, batches: &[Batch]) {
+        for b in batches {
+            self.messages += packed(b);
+            self.evaluated += b.evaluated;
+        }
+    }
+
+    pub fn summary(&self) -> String {
+        format!("counts {} {} {} {}\n",
+            self.evaluated, self.changed, self.checkpoints, self.messages)
+    }
+}
