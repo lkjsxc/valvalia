@@ -139,3 +139,39 @@ pub fn describe(plan: &Plan) -> String {
     }
     out
 }
+
+// Before the first overwrite the only choices are ascending IDs and
+// empty slots. Renumbering preserves the order among surviving words.
+pub fn stable_prefix(plan: &Plan, slots: usize, edited: usize) -> usize {
+    let mut used = 0usize;
+    for t in 0..edited {
+        used += plan.steps[t].writes.len();
+        if used > slots {
+            return t;
+        }
+    }
+    edited
+}
+
+pub fn resume(old: &Book, previous: &Plan, book: &Book, uses: &mut Uses, stop: usize) -> Plan {
+    let mut cache = Cache::new(book.dict.len(), book.shape.slots);
+    let mut steps = Vec::new();
+    let mut loads = 0usize;
+    for t in 0..stop {
+        let mut step = previous.steps[t].clone();
+        for i in 0..step.writes.len() {
+            let u = step.writes[i];
+            let id = crate::catalog::lookup(&book.dict, &old.dict[u.id]).unwrap();
+            step.writes[i].id = id;
+            cache.overwrite(u.slot, id);
+        }
+        loads += step.writes.len();
+        steps.push(step);
+    }
+    for t in stop..book.shape.frames {
+        let step = cache.draw(&book.frames[t], uses, t, true);
+        loads += step.writes.len();
+        steps.push(step);
+    }
+    Plan { steps, loads }
+}

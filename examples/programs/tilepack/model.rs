@@ -79,6 +79,7 @@ fn solve(line: &str) -> Answer<String> {
             }
         }
     }
+    if op == "edit" { return edits(&mut r,frames,s,w,h,k); }
     if op == "pack" || op == "mix" {
         let mut out = String::from("bytes");
         for t in frames.iter().flatten() {
@@ -344,4 +345,39 @@ fn playback(r: &mut Reader, query: Option<[usize;4]>) -> Answer<String> {
         return Ok(format!("{focus} {}",output.split_whitespace().nth(target).unwrap()));
     }
     Ok(format!("pixels {cost}{output}"))
+}
+
+fn edits(r: &mut Reader, mut frames: Vec<Vec<Pixels>>, s: usize, w: usize, h: usize, k: usize) -> Answer<String> {
+    let mut out = String::from("edit");
+    let mut book = index(&frames,s,k)?;
+    let mut plan = schedule(&book,k,true);
+    for _ in 0..r.num(8)? {
+        let mut next = frames.clone();
+        let t = r.small(frames.len()-1)?;
+        let x0 = r.small(w*s-1)?;
+        let y0 = r.small(h*s-1)?;
+        let dx = r.num(w*s-x0)?;
+        let dy = r.num(h*s-y0)?;
+        for y in y0..y0+dy {
+            for (x,pixel) in (x0..).zip(r.row(dx)?) {
+                next[t][y/s*w+x/s][y%s*s+x%s] = pixel;
+            }
+        }
+        match index(&next,s,k) {
+            Err(e) => out += &format!(" reject {e}"),
+            Ok(new) => {
+                let after = schedule(&new,k,true);
+                let writes = |b: &Book, p: &Plan, j:usize| -> Vec<_> {
+                    p[j].0.iter().map(|&(i,v)| (i,b.dict[v].clone())).collect()
+                };
+                let diff = (0..frames.len()).find(|&j| writes(&new,&after,j)!=writes(&book,&plan,j));
+                out += &format!(" first {} loads {}",diff.unwrap_or(frames.len()),loads(&after));
+                frames=next;
+                plan=after;
+                book=new;
+            }
+        }
+    }
+    if r.tokens.next().is_some() {return Err(format!("extra {}",r.at));}
+    Ok(format!("{out} {}",write_file(s,w,h,k,&book,&plan)))
 }

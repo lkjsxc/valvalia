@@ -1,0 +1,62 @@
+use crate::canon::{self, Tile};
+use crate::grid::{Movie, Shape};
+use crate::input::{fail, Fields, Fault};
+
+pub struct Rect {
+    pub frame: usize,
+    pub x: usize,
+    pub y: usize,
+    pub width: usize,
+    pub height: usize,
+    pub pixels: Vec<u8>,
+}
+
+pub fn read(fields: &mut Fields, s: Shape) -> Result<Rect, Fault> {
+    let frame = fields.bound(0, s.frames - 1)?;
+    let x = fields.bound(0, s.width() - 1)?;
+    let y = fields.bound(0, s.height() - 1)?;
+    let width = fields.bound(1, s.width() - x)?;
+    let height = fields.bound(1, s.height() - y)?;
+    let pixels = fields.pixels(width, height)?;
+    Ok(Rect { frame, x, y, width, height, pixels })
+}
+
+pub fn edits(fields: &mut Fields, s: Shape) -> Result<Vec<Rect>, Fault> {
+    let at = fields.pos;
+    let count = fields.bound(1, 8)?;
+    if s.cells() * s.frames * count > 16384 {
+        return Err(fail("edits", at));
+    }
+    let mut batch = Vec::new();
+    for _ in 0..count {
+        batch.push(read(fields, s)?);
+    }
+    fields.finish()?;
+    Ok(batch)
+}
+
+pub fn apply(movie: &Movie, rect: &Rect) -> Vec<u8> {
+    let mut frame = movie.grids[rect.frame].clone();
+    for row in 0..rect.height {
+        let dst = (rect.y + row) * movie.shape.width() + rect.x;
+        let src = row * rect.width;
+        frame[dst..dst + rect.width].copy_from_slice(&rect.pixels[src..src + rect.width]);
+    }
+    frame
+}
+
+pub fn update(s: Shape, old: &[Tile], rect: &Rect, pixels: &[u8]) -> (Vec<Tile>, usize) {
+    let mut tiles = old.to_vec();
+    let mut packed = 0usize;
+    let x_end = (rect.x + rect.width - 1) / s.side + 1;
+    let y_end = (rect.y + rect.height - 1) / s.side + 1;
+    for y in rect.y / s.side..y_end {
+        for x in rect.x / s.side..x_end {
+            let index = y * s.cols + x;
+            let tile = s.tile(pixels, index);
+            tiles[rect.frame * s.cells() + index] = canon::choose(&tile, s.side);
+            packed += 1;
+        }
+    }
+    (tiles, packed)
+}

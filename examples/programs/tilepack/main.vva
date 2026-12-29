@@ -8,6 +8,8 @@ mod tiny;
 mod wire;
 mod player;
 mod seek;
+mod editor;
+mod patch;
 mod input;
 mod grid;
 
@@ -26,6 +28,9 @@ fn execute(fields: &mut Fields) -> Result<String, Fault> {
         return tiny::answer(fields);
     }
     let movie = grid::read(fields)?;
+    if verb == "edit" {
+        return editor::edit(movie, fields);
+    }
     if verb == "pack" || verb == "mix" {
         let mut q = Vec::new();
         bits::enqueue(&mut q, &movie);

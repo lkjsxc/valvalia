@@ -172,6 +172,41 @@ def seeks(frames, k, period):
                        f"from {start} at {t} slot {j} since {since} bytes {v} flip {f} pixels {pixels}")
 
 
+def changed(frames, rect, w, s):
+    t,x,y,rows = rect
+    data = list(screens(frames,w,s)[t])
+    for j,row in enumerate(rows):
+        a = (y+j)*s*w+x
+        data[a:a+len(row)] = row
+    new = frames.copy()
+    new[t] = ["".join(data[(r*s+i)*s*w+c*s+u] for i in range(s) for u in range(s))
+              for r in range(len(frames[t])//w) for c in range(w)]
+    return new
+
+
+def edit_case(frames, rects, k=2, w=2, s=2):
+    q = request("edit",frames,k,w,s)+" "+str(len(rects))
+    out = "edit"
+    def writes(f):
+        words,steps = schedule(f,k,s)
+        return [[(j,words[i]) for j,i in u] for u,_ in steps]
+    for rect in rects:
+        t,x,y,rows = rect
+        q += f" {t} {x} {y} {len(rows[0])} {len(rows)} "+" ".join(rows)
+        new = changed(frames,rect,w,s)
+        size = len({canonical(p,s)[0] for p in new[t]})
+        if size>k:
+            out += f" reject capacity {t} {size} {k}"
+            continue
+        pairs = zip(writes(frames),writes(new))
+        first = next((i for i,(a,b) in enumerate(pairs) if a!=b),len(new))
+        frames = new
+        out += f" first {first} loads {cost(schedule(new,k,s)[1])}"
+    text = file_text(frames,k,w,s)
+    assert oracle.decode(text)[1]==screens(frames,w,s)
+    return q,out+" "+text
+
+
 def cases(n):
     yield (HERE / "fixtures/grid.txt").read_text().strip(), "tiles 0011 3202 2233 1000"
     yield "grid 2 1 1 1 2 00 11 22 33", "tiles 0011 2233"
@@ -243,6 +278,15 @@ def cases(n):
         for args,err in [("2 1 1 0","snapshot 2"),("2 0 2 0","frame 3"),("1 0 1 2","cell 4")]:
             yield "seek "+args+" "+text,"err "+err
 
+    if n >= 9:
+        yield edit_case(solid("01","22","00"), [(2,0,0,["1111","1111"])])
+        yield edit_case(solid("11","22","11","33"), [(3,0,0,["0000","0000"]), (0,1,0,["32"])])
+        yield edit_case(solid("0011","2222","0011"), [(0,0,0,["2"]), (1,1,1,["31","20"])],2)
+        yield edit_case(MIRRORS, [(0,0,0,["03","00"]), (0,2,0,["03","00"])],3)
+        yield edit_case(solid("01","22","00"), [(0,0,0,["0011"])])
+        yield request("edit",solid("01"))+" 9","err range 8"
+        yield request("edit",solid("01"))+" 1 0 3 0 2 1 00","err range 12"
+
 
 def run(argv, data=b""):
     result = subprocess.run(argv, input=data, stdout=subprocess.PIPE, timeout=240)
@@ -282,7 +326,7 @@ def check(engine, n, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 9), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 10), required=True)
     args = parser.parse_args()
     target = HERE.parents[2] / "target"
     target.mkdir(exist_ok=True)

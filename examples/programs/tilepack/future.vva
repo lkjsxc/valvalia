@@ -36,3 +36,26 @@ impl Uses {
         list[i]
     }
 }
+
+// Only one frame changed. Match lists by full bytes because inserting even
+// one new tile can shift every later dictionary index.
+pub fn revise(old: &Book, prior: &Uses, next: &Book, frame: usize) -> Uses {
+    let mut by_id = Vec::new();
+    for id in 0..next.dict.len() {
+        let mut list = Vec::new();
+        if let Some(i) = crate::catalog::lookup(&old.dict, &next.dict[id]) {
+            list = prior.by_id[i].clone();
+        }
+        let needed = next.frames[frame].need.contains(&id);
+        let pos = list.partition_point(|&t| t < frame);
+        let present = pos < list.len() && list[pos] == frame;
+        if needed && !present {
+            list.insert(pos, frame);
+        }
+        if !needed && present {
+            list.remove(pos);
+        }
+        by_id.push(list);
+    }
+    Uses { by_id, cursor: vec![0usize; next.dict.len()], visits: 0 }
+}
