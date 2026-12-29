@@ -32,3 +32,8 @@ take a set or return. Ending with a live frame is valid.
 
 `next` and `back` move one global event. A miss preserves the stop. Undo
 uses a detached image for a return, and the prior value for a set.
+
+`tree THREAD` gives the full recording's call forest in breadth-first order
+with enter, function, exit (dash if open) and parent (zero for roots).
+`names THREAD` gives the same calls in enter order. The names are borrowed
+from the symbol table and survive the temporary search index.

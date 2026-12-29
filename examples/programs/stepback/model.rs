@@ -119,6 +119,34 @@ fn show(state: &Stacks, t: usize, out: &mut String) {
     }
 }
 
+fn forest(events: &[Event], t: usize, names: bool, out: &mut String) {
+    let mut stack = Vec::new();
+    let mut calls = Vec::new();
+    if names {out.push_str("names");}
+    let mut roots = 0;
+    for e in events.iter().filter(|e| e.t == t) {
+        if e.op == "enter" {
+            if names {write!(out, " {}",e.name).unwrap();}
+            if stack.is_empty() {roots+=1;}
+            calls.push((stack.len(),e.id,e.name,stack.last().copied().unwrap_or(0)));
+            stack.push(e.id);
+        } else if e.op == "return" { stack.pop(); }
+    }
+    if names {out.push('\n'); return;}
+    writeln!(out,"roots {roots}").unwrap();
+    calls.sort();
+    for (depth,id,name,parent) in calls {
+        let mut d = depth+1;
+        let mut end = "-".to_string();
+        for e in events[id..].iter().filter(|e| e.t == t) {
+            if e.op == "enter" { d+=1; }
+            if e.op == "return" { d-=1; }
+            if d == depth {end=e.id.to_string(); break;}
+        }
+        writeln!(out,"call {id} {name} {end} parent {parent}").unwrap();
+    }
+}
+
 fn session(lines: &[&str]) -> Result<String,String> {
     let cut = lines.iter().position(|s| *s == "script")
         .ok_or_else(|| format!("error {} 1 script",lines.len()+1))?;
@@ -142,6 +170,10 @@ fn session(lines: &[&str]) -> Result<String,String> {
             ["seek",n] => match number(n).filter(|i| *i <= events.len()) {
                 Some(i) => {stop = i; out.push_str(&position(&events,stop));}
                 None => out.push_str("bad seek\n"),
+            },
+            ["names" | "tree",n] => match number(n).filter(|t| *t < 8) {
+                Some(t) => forest(&events,t,words[0]=="names",&mut out),
+                None => out.push_str("bad thread\n"),
             },
             ["show",n] => match number(n).filter(|t| *t < 8) {
                 Some(t) => show(&replay(&events, stop),t,&mut out),

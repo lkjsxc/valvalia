@@ -46,6 +46,21 @@ class Snapshot:
             text += f"frame {ident} {fn}{bindings}\n"
         return text
 
+    def forest(self, t, names):
+        enters, exits = [], {}
+        for k, e in enumerate(self.events[1:], 1):
+            if e[0] == t and e[2] == "enter":
+                earlier = self.states[k-1][t]
+                enters.append((len(earlier), k, e[3], earlier[-1][0] if earlier else 0))
+            elif e[0] == t and e[2] == "return":
+                exits[self.actors[k][0]] = k
+        if names:
+            return "names" + "".join(" "+e[2] for e in enters) + "\n"
+        text = f"roots {sum(d == 0 for d, *_ in enters)}\n"
+        for _, pos, name, parent in sorted(enters):
+            text += f"call {pos} {name} {exits.get(pos, '-')} parent {parent}\n"
+        return text
+
     def execute(self, commands):
         k = 0
         text = ""
@@ -66,6 +81,8 @@ class Snapshot:
                     text += "miss\n"
             elif op == "where":
                 text += self.position(k)
+            elif op in ("names", "tree"):
+                text += self.forest(int(args[0]), op == "names")
             elif op == "show":
                 t = int(args[0])
                 text += self.show(k, t) if 0 <= t < 8 else "bad thread\n"
