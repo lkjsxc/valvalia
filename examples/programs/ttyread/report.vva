@@ -5,6 +5,8 @@ use crate::script::Script;
 fn reason(r: Reason) -> &'static str {
     match r {
         Reason::Immediate => "immediate",
+        Reason::Line => "line",
+        Reason::Record => "record",
         Reason::Empty => "empty",
     }
 }
@@ -17,6 +19,9 @@ fn list(out: &mut String, bytes: &[Byte]) {
 }
 
 fn show(out: &mut String, step: &Step) {
+    if step.busy {
+        out.push_str(&format!("refuse {} busy\n", step.command));
+    }
     for c in &step.completed {
         out.push_str(&format!("read {} {} {} {}", c.request, c.start, c.end, reason(c.reason)));
         list(out, &c.bytes);
@@ -26,6 +31,17 @@ fn show(out: &mut String, step: &Step) {
 fn finish(out: &mut String, terminal: &Terminal) {
     out.push_str("left");
     list(out, terminal.queue.remaining());
+    if terminal.rules.line {
+        out.push_str("records");
+        for n in terminal.lines.sizes() {
+            out.push_str(&format!(" {}", n));
+        }
+        out.push_str("\nedit");
+        list(out, &terminal.lines.edit);
+    }
+    if let Some(req) = terminal.pending {
+        out.push_str(&format!("wait {} {} {} line\n", req.number, req.start, req.size));
+    }
 }
 
 pub fn replay(script: &Script) -> String {

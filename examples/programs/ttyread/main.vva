@@ -2,6 +2,7 @@ mod script;
 mod parse;
 mod translate;
 mod buffer;
+mod lines;
 mod terminal;
 mod report;
 

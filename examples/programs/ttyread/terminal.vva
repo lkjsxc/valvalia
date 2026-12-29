@@ -1,3 +1,4 @@
+use crate::lines::Lines;
 use crate::script::{Rules, Event, Action};
 use crate::buffer::Queue;
 use crate::translate::{Byte, translate};
@@ -5,12 +6,23 @@ use crate::translate::{Byte, translate};
 pub struct Terminal {
     pub rules: Rules,
     pub queue: Queue,
+    pub lines: Lines,
+    pub pending: Option<Request>,
 }
 
 #[derive(Clone, Copy)]
 pub enum Reason {
     Immediate,
     Empty,
+    Line,
+    Record,
+}
+
+#[derive(Clone, Copy)]
+pub struct Request {
+    pub number: usize,
+    pub start: usize,
+    pub size: usize,
 }
 
 pub struct Completion {
@@ -23,35 +35,70 @@ pub struct Completion {
 
 pub struct Step {
     pub command: usize,
+    pub busy: bool,
     pub completed: Vec<Completion>,
 }
 
 impl Terminal {
     pub fn new(rules: Rules) -> Terminal {
-        Terminal { rules, queue: Queue::new() }
+        Terminal {
+            rules,
+            queue: Queue::new(),
+            lines: Lines::new(),
+            pending: None,
+        }
+    }
+
+    fn ready(&mut self, req: Request, now: usize) -> Option<Completion> {
+        let mut size = req.size;
+        let reason = if self.rules.line {
+            if !self.lines.ready() {
+                return None;
+            }
+            size = self.lines.limit(size);
+            if size == 0 { Reason::Record } else { Reason::Line }
+        } else if self.queue.available() == 0 {
+            Reason::Empty
+        } else {
+            Reason::Immediate
+        };
+        self.pending = None;
+        Some(Completion {
+            request: req.number,
+            start: req.start,
+            end: now,
+            reason,
+            bytes: self.queue.take(size),
+        })
     }
 
     pub fn step(&mut self, event: Event) -> Step {
         let command = event.number;
         let mut completed = Vec::new();
+        let mut busy = false;
         match event.action {
             Action::Read(size) => {
-                let bytes = self.queue.take(size);
-                let reason = if bytes.is_empty() { Reason::Empty } else { Reason::Immediate };
-                completed.push(Completion {
-                    request: command,
-                    start: event.tick,
-                    end: event.tick,
-                    reason,
-                    bytes,
-                });
+                if self.pending.is_some() {
+                    busy = true;
+                } else {
+                    self.pending = Some(Request { number: command, start: event.tick, size });
+                }
             }
             Action::Byte(value) => {
                 let byte = translate(self.rules.cr, command, value);
-                self.queue.put(byte);
+                if self.rules.line {
+                    self.lines.accept(&mut self.queue, byte);
+                } else {
+                    self.queue.put(byte);
+                }
             }
             Action::Advance => {}
         }
-        Step { command, completed }
+        if let Some(req) = self.pending {
+            if let Some(done) = self.ready(req, event.tick) {
+                completed.push(done);
+            }
+        }
+        Step { command, completed, busy }
     }
 }
