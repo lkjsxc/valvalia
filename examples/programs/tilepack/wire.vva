@@ -1,0 +1,124 @@
+// The writer knows the catalog. The reader never invokes the planner.
+use crate::bits::hex;
+use crate::catalog::Book;
+use crate::grid::{self, Shape};
+use crate::input::{fail, Fault, Fields};
+use crate::plan::{Draw, Plan, Step, Upload};
+
+pub fn write(book: &Book, plan: &Plan) -> String {
+    let s = book.shape;
+    let mut text = format!("TP1 {} {} {} {} {} {}",
+        s.side, s.cols, s.rows, s.slots, s.frames, book.dict.len());
+    for word in &book.dict {
+        text.push(' ');
+        text.push_str(&hex(word));
+    }
+    for step in &plan.steps {
+        text.push_str(&format!(" F {}", step.writes.len()));
+        for u in &step.writes {
+            text.push_str(&format!(" {} {}", u.slot, u.id));
+        }
+        text.push_str(" D");
+        for d in &step.draws {
+            text.push_str(&format!(" {} {}", d.slot, d.flip));
+        }
+    }
+    text
+}
+
+pub struct FileData {
+    pub shape: Shape,
+    pub dict: Vec<Vec<u8>>,
+    pub steps: Vec<Step>,
+    pub loads: usize,
+}
+
+fn tag(fields: &mut Fields, name: &str) -> Result<(), Fault> {
+    let at = fields.pos;
+    if fields.word()? != name {
+        return Err(fail("tag", at));
+    }
+    Ok(())
+}
+
+fn digit(b: u8, at: usize) -> Result<u8, Fault> {
+    if b >= 48 && b <= 57 {
+        return Ok(b - 48);
+    }
+    if b >= 97 && b <= 102 {
+        return Ok(b - 87);
+    }
+    Err(fail("hex", at))
+}
+
+fn tile(fields: &mut Fields, side: usize) -> Result<Vec<u8>, Fault> {
+    let at = fields.pos;
+    let token = fields.word()?.as_bytes();
+    if token.len() != 4 * side {
+        return Err(fail("length", at));
+    }
+    let mut bytes = Vec::new();
+    for i in 0..2 * side {
+        let b = 16 * digit(token[i * 2], at)? + digit(token[i * 2 + 1], at)?;
+        if side == 2 && b & 63 != 0 {
+            return Err(fail("padding", at));
+        }
+        bytes.push(b);
+    }
+    Ok(bytes)
+}
+
+fn step(fields: &mut Fields, s: Shape, count: usize, loaded: &mut Vec<bool>) -> Result<Step, Fault> {
+    tag(fields, "F")?;
+    let n = fields.bound(0, s.slots)?;
+    let mut written = vec![false; s.slots];
+    let mut writes = Vec::new();
+    for _ in 0..n {
+        let at = fields.pos;
+        let slot = fields.bound(0, s.slots - 1)?;
+        if written[slot] {
+            return Err(fail("duplicate", at));
+        }
+        let id = fields.bound(0, count - 1)?;
+        writes.push(Upload { slot, id });
+        written[slot] = true;
+        loaded[slot] = true;
+    }
+    tag(fields, "D")?;
+    let mut draws = Vec::new();
+    for _ in 0..s.cells() {
+        let at = fields.pos;
+        let slot = fields.bound(0, s.slots - 1)?;
+        if !loaded[slot] {
+            return Err(fail("empty", at));
+        }
+        let flip = fields.bound(0, 3)?;
+        draws.push(Draw { slot, flip });
+    }
+    Ok(Step { writes, draws })
+}
+
+pub fn read(fields: &mut Fields) -> Result<FileData, Fault> {
+    tag(fields, "TP1")?;
+    let shape = grid::shape(fields)?;
+    let count = fields.bound(1, shape.frames * shape.cells())?;
+    let mut dict: Vec<Vec<u8>> = Vec::new();
+    for i in 0..count {
+        let at = fields.pos;
+        let entry = tile(fields, shape.side)?;
+        if i > 0 && dict[i - 1] >= entry {
+            return Err(fail("order", at));
+        }
+        dict.push(entry);
+    }
+    let mut steps = Vec::new();
+    let mut loaded = vec![false; shape.slots];
+    let mut loads = 0usize;
+    for _ in 0..shape.frames {
+        let frame = step(fields, shape, count, &mut loaded)?;
+        loads += frame.writes.len();
+        steps.push(frame);
+    }
+    fields.finish()?;
+    Ok(FileData { shape, dict, steps, loads })
+}

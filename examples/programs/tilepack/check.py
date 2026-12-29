@@ -1,5 +1,6 @@
 """Cumulative exact-output checks. All subprocesses have finite deadlines."""
 import argparse
+import oracle
 import os
 from pathlib import Path
 import subprocess
@@ -120,6 +121,41 @@ def optimum(sequence):
     return min(table.values())
 
 
+def file_text(frames,k=2,w=2,s=2,ahead=True):
+    words,steps = schedule(frames,k,s,ahead)
+    out = ["TP1",s,w,len(frames[0])//w,k,len(frames),len(words),*(v.hex() for v in words)]
+    for writes,draws in steps:
+        out.extend(["F",len(writes)])
+        for u in writes:
+            out.extend(u)
+        out.append("D")
+        for d in draws:
+            out.extend(d)
+    return " ".join(map(str,out))
+
+
+def screens(frames,w,s):
+    return ["".join(tile[y:y+s] for i in range(0,len(row),w)
+                    for y in range(0,s*s,s) for tile in row[i:i+w]) for row in frames]
+
+
+def malformed():
+    good = "play TP1 2 1 1 2 1 1 00000000 F 1 0 0 D 0 0"
+    for i, bad, why in [(1,"TP0","tag"),(7,"2","range"),(8,"00","length"),
+                        (8,"ff000000","padding"),(8,"0g000000","hex"),(9,"W","tag"),
+                        (10,"3","range"),(11,"2","range"),(12,"1","range"),(13,"F","tag"),
+                        (14,"1","empty"),(14,"2","range"),(15,"4","range")]:
+        words = good.split()
+        words[i]=bad
+        yield " ".join(words), f"err {why} {i}"
+    yield good.replace("F 1 0 0","F 2 0 0 0 0"), "err duplicate 13"
+    yield good.replace("F 1 0 0","F 0"), "err empty 12"
+    yield good+" 0", "err extra 16"
+    yield good[:-2], "err end 15"
+    yield "play TP1 2 1 1 1 2 2 00000000 00000000", "err order 9"
+    yield "play TP1 8 32 32 1 2", "err work 6"
+
+
 def cases(n):
     yield (HERE / "fixtures/grid.txt").read_text().strip(), "tiles 0011 3202 2233 1000"
     yield "grid 2 1 1 1 2 00 11 22 33", "tiles 0011 2233"
@@ -170,6 +206,20 @@ def cases(n):
         assert len(sequences)==819
         yield "tiny 819 "+" ".join(sequences), "cost "+"".join(str(optimum(p)) for p in sequences)
 
+    if n >= 7:
+        for frames,k in TRACES:
+            text = file_text(frames,k)
+            yield request("file",frames,k), text
+            yield "play "+text, f"pixels {cost(schedule(frames,k)[1])} "+" ".join(screens(frames,2,2))
+        frames = [["3"+"0"*63,"0"*63+"3"]]
+        text = file_text(frames,1,2,8)
+        yield request("file",frames,1,2,8), text
+        yield "play "+text, "pixels 1 "+screens(frames,2,8)[0]
+        frames = solid("01","22","00")
+        yield "play "+file_text(frames,ahead=False), "pixels 4 "+" ".join(screens(frames,2,2))
+        yield request("file",solid("01"),1), "err capacity 0 2 1"
+        yield from malformed()
+
 
 def run(argv, data=b""):
     result = subprocess.run(argv, input=data, stdout=subprocess.PIPE, timeout=240)
@@ -190,6 +240,10 @@ def compare(label, cmd, records, tmp):
             if got.splitlines()[i:i+1] != [a.encode()]:
                 raise AssertionError((i, q[:200], a[:400], got.splitlines()[i:i+1][0][:400] if i<count else None))
         raise AssertionError("extra output or missing newline")
+    for (q,_), row in zip(records,got.decode().splitlines()):
+        if row.startswith("TP1 "):
+            loads,pixels = oracle.decode(row)
+            assert "".join(pixels)=="".join(q.split()[6:])
     print(f"{label} exact bytes OK")
 
 
@@ -205,7 +259,7 @@ def check(engine, n, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 7), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 8), required=True)
     args = parser.parse_args()
     target = HERE.parents[2] / "target"
     target.mkdir(exist_ok=True)

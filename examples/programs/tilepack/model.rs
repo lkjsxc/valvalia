@@ -47,6 +47,7 @@ fn digits(p: &[u8]) -> String {
 fn solve(line: &str) -> Answer<String> {
     let mut r = Reader { tokens: line.split_whitespace(), at: 0 };
     let op = r.next()?;
+    if op == "play" { return playback(&mut r); }
     if op == "tiny" {
         let mut out = String::from("cost ");
         for _ in 0..r.num(1000)? {
@@ -120,6 +121,7 @@ fn solve(line: &str) -> Answer<String> {
     }
     if op == "lowest" { return Ok(describe(&schedule(&book,k,false))); }
     if op == "best" { return Ok(describe(&schedule(&book,k,true))); }
+    if op == "file" { return Ok(write_file(s,w,h,k,&book,&schedule(&book,k,true))); }
     Err("verb 0".into())
 }
 
@@ -233,4 +235,95 @@ fn describe(plan: &Plan) -> String {
         for (a,b) in draw { out += &format!(" {a} {b}"); }
     }
     out
+}
+
+fn write_file(s: usize, w: usize, h: usize, k: usize, book: &Book, plan: &Plan) -> String {
+    let mut out = format!("TP1 {s} {w} {h} {k} {} {}",plan.len(),book.dict.len());
+    for key in &book.dict { out += &format!(" {}",hex(key)); }
+    for (writes, draws) in plan {
+        out += &format!(" F {}",writes.len());
+        for (a,b) in writes { out += &format!(" {a} {b}"); }
+        out += " D";
+        for (a,b) in draws { out += &format!(" {a} {b}"); }
+    }
+    out
+}
+
+impl Reader<'_> {
+    fn tag(&mut self, tag: &str) -> Answer<()> {
+        if self.next()? != tag { return Err(format!("tag {}",self.at-1)); }
+        Ok(())
+    }
+    fn small(&mut self, hi: usize) -> Answer<usize> {
+        let i = self.at;
+        let x = self.next()?;
+        if !x.bytes().all(|b| b.is_ascii_digit()) { return Err(format!("digit {i}")); }
+        let v = x.parse().map_err(|_| format!("overflow {i}"))?;
+        if v>hi { return Err(format!("range {i}")); }
+        Ok(v)
+    }
+}
+
+fn playback(r: &mut Reader) -> Answer<String> {
+    r.tag("TP1")?;
+    let s = r.small(usize::MAX)?;
+    if s!=2 && s!=8 {return Err(format!("side {}",r.at-1));}
+    let w = r.num(64)?;
+    let h = r.num(64)?;
+    let k = r.num(64)?;
+    let n = r.num(256)?;
+    if w*h>1024 {return Err(format!("cells {}",r.at-3));}
+    if w*h*n>8192 || w*h*n*s*s>65536 || w*h*n*k*n>4000000 {
+        return Err(format!("work {}",r.at-1));
+    }
+    let count = r.num(w*h*n)?;
+    let mut prev = "";
+    let mut dict = vec![];
+    for _ in 0..count {
+        let at = r.at;
+        let word = r.next()?;
+        if word.len()!=4*s {return Err(format!("length {at}"));}
+        let mut v = vec![];
+        for pair in word.as_bytes().chunks(2) {
+            if !pair.iter().all(|&b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
+                return Err(format!("hex {at}"));
+            }
+            let byte = u8::from_str_radix(std::str::from_utf8(pair).unwrap(),16).unwrap();
+            if s==2 && byte%64!=0 {return Err(format!("padding {at}"));}
+            v.push(byte);
+        }
+        if word<=prev {return Err(format!("order {at}"));}
+        prev = word;
+        let p: Pixels = (0..s*s).map(|i| (v[i/s]>>(7-i%s)&1)+2*(v[s+i/s]>>(7-i%s)&1)).collect();
+        dict.push(p);
+    }
+    let mut bank = vec![None; k];
+    let mut output = String::new();
+    let mut cost = 0;
+    for _ in 0..n {
+        r.tag("F")?;
+        let mut written = vec![];
+        for _ in 0..r.small(k)? {
+            let j = r.small(k-1)?;
+            if written.contains(&j) {return Err(format!("duplicate {}",r.at-1));}
+            written.push(j);
+            bank[j] = Some(r.small(count-1)?);
+            cost+=1;
+        }
+        r.tag("D")?;
+        output.push(' ');
+        for _ in 0..h {
+            let mut row = vec![];
+            for _ in 0..w {
+                let j = r.small(k-1)?;
+                let id = bank[j].ok_or_else(|| format!("empty {}",r.at-1))?;
+                row.push(reflect(&dict[id],s,r.small(3)?));
+            }
+            for i in 0..s {
+                for p in &row {output+=&digits(&p[i*s..i*s+s]);}
+            }
+        }
+    }
+    if r.tokens.next().is_some() {return Err(format!("extra {}",r.at));}
+    Ok(format!("pixels {cost}{output}"))
 }

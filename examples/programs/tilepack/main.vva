@@ -5,6 +5,8 @@ mod catalog;
 mod plan;
 mod future;
 mod tiny;
+mod wire;
+mod player;
 mod input;
 mod grid;
 
@@ -12,6 +14,10 @@ use input::{Fields, Fault, fail};
 
 fn execute(fields: &mut Fields) -> Result<String, Fault> {
     let verb = fields.word()?;
+    if verb == "play" {
+        let file = wire::read(fields)?;
+        return Ok(player::play(&file));
+    }
     if verb == "tiny" {
         return tiny::answer(fields);
     }
@@ -46,6 +52,10 @@ fn execute(fields: &mut Fields) -> Result<String, Fault> {
     if verb == "best" {
         let best = plan::optimal(&book);
         return Ok(plan::describe(&best));
+    }
+    if verb == "file" {
+        let best = plan::optimal(&book);
+        return Ok(wire::write(&book, &best));
     }
     Err(fail("verb", 0))
 }

@@ -1,0 +1,62 @@
+use crate::grid::{digits, Shape};
+use crate::plan::Step;
+use crate::wire::FileData;
+
+// At draw time each occupied slot remembers the write that supplied its bytes.
+#[derive(Clone, Copy)]
+pub struct Resident {
+    pub id: usize,
+    pub since: usize,
+}
+
+pub fn empty(shape: Shape) -> Vec<Resident> {
+    vec![Resident { id: 0, since: shape.frames }; shape.slots]
+}
+
+pub fn upload(slots: &mut Vec<Resident>, step: &Step, t: usize) {
+    for u in &step.writes {
+        slots[u.slot] = Resident { id: u.id, since: t };
+    }
+}
+
+// Decode directly into display order. No calls into the encoder or canonicalizer.
+pub fn render(file: &FileData, slots: &[Resident], t: usize) -> Vec<u8> {
+    let s = file.shape;
+    let step = &file.steps[t];
+    let mut screen = Vec::new();
+    for y in 0..s.height() {
+        for col in 0..s.cols {
+            let cell = step.draws[y / s.side * s.cols + col];
+            let owner = slots[cell.slot];
+            assert!(owner.since <= t);
+            let word = &file.dict[owner.id];
+            let mut line = y % s.side;
+            if cell.flip >= 2 {
+                line = s.side - 1 - line;
+            }
+            let low = word[line];
+            let high = word[line + s.side];
+            for x in 0..s.side {
+                let mut bit = 7 - x;
+                if cell.flip % 2 == 1 {
+                    bit = 8 - s.side + x;
+                }
+                let pixel = ((low >> bit) & 1) | (((high >> bit) & 1) << 1);
+                screen.push(pixel);
+            }
+        }
+    }
+    screen
+}
+
+pub fn play(file: &FileData) -> String {
+    let mut out = format!("pixels {}", file.loads);
+    let mut slots = empty(file.shape);
+    for t in 0..file.shape.frames {
+        upload(&mut slots, &file.steps[t], t);
+        out.push(' ');
+        let data = render(file, &slots, t);
+        digits(&mut out, &data);
+    }
+    out
+}
