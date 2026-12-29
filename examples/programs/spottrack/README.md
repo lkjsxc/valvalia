@@ -1,0 +1,27 @@
+# Spot Track
+
+Work with invented point detections from consecutive frames. Send one movie
+per UTF-8 line on standard input. A period on a line by itself ends each
+reply. The owner reads the whole batch into memory.
+
+```sh
+V=$VALVALIA_COMPILER
+P=examples/programs/spottrack
+"$V" run "$P/main.vva" --no-store --library-dir "${V%/*}/library" --engine native \
+  --grant input --grant out < "$P/frames.txt"
+python3 -B "$P/check.py" interpreter --through 1
+python3 -B "$P/check.py" native --through 1
+rustc --edition=2021 -O "$P/reference.rs" -o target/reference
+target/reference < "$P/frames.txt"
+```
+
+Use `frames|0 7 -1 2 3 4 5|1|2 6 1 0` for an inventory. Separate frames
+with pipes. Each frame starts with its number followed by zero to six
+whitespace-separated triples of signed decimal integers, tag x y. Tags
+are unique within a frame and fit i64. Coordinates run from −10000 through
+10000 inclusive. Use 1 to 32 frames numbered from zero without gaps, so at
+most 192 tracks can start. Inventory treats every detection as a new
+track, numbering in frame then tag order. Rows give the frame and count,
+then one new ID and triple per spot. Errors give the one-based frame row
+(zero for the header), one-based word and reason. A rejected movie emits
+no partial results.

@@ -1,0 +1,39 @@
+mod input;
+
+use crate::input::{Movie, Problem};
+
+fn dispatch(movie: &Movie) -> Result<String, Problem> {
+    let mut text = String::new();
+    let mut id = 1usize;
+    for frame in &movie.frames {
+        text.push_str(&format!("frame {} {}\n", frame.number, frame.spots.len()));
+        for spot in &frame.spots {
+            text.push_str(&format!("new {} {} {} {}\n", id, spot.tag, spot.x, spot.y));
+            id += 1;
+        }
+    }
+    Ok(text)
+}
+
+fn request(line: &str) -> Result<String, Problem> {
+    let movie = input::read(line)?;
+    dispatch(&movie)
+}
+
+fn main(mut input: Stdin, mut out: Stdout) {
+    let Ok(bytes) = input.read_to_end() else {
+        out.write(b"error 0 0 read\n");
+        return;
+    };
+    let Ok(text) = String::from_utf8(bytes) else {
+        out.write(b"error 0 0 utf8\n");
+        return;
+    };
+    for line in text.lines() {
+        match request(line) {
+            Ok(report) => out.write(report.as_bytes()),
+            Err(p) => out.write(format!("error {} {} {}\n", p.row, p.word, p.reason).as_bytes()),
+        }
+        out.write(b".\n");
+    }
+}

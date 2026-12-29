@@ -1,0 +1,92 @@
+pub struct Problem {
+    pub row: usize,
+    pub word: usize,
+    pub reason: String,
+}
+
+pub fn bad(row: usize, word: usize, reason: &str) -> Problem {
+    Problem { row, word, reason: reason.to_string() }
+}
+
+#[derive(Clone, Copy)]
+pub struct Spot {
+    pub tag: i64,
+    pub x: i64,
+    pub y: i64,
+}
+
+pub struct Frame {
+    pub number: usize,
+    pub spots: Vec<Spot>,
+}
+
+pub struct Movie {
+    pub mode: String,
+    pub frames: Vec<Frame>,
+}
+
+fn integer(words: &[&str], row: usize, index: usize) -> Result<i64, Problem> {
+    match words[index].parse::<i64>() {
+        Ok(value) => Ok(value),
+        Err(_) => Err(bad(row, index + 1, "integer")),
+    }
+}
+
+fn coordinate(words: &[&str], row: usize, index: usize) -> Result<i64, Problem> {
+    let n = integer(words, row, index)?;
+    if n < -10000 || n > 10000 {
+        return Err(bad(row, index + 1, "coordinate"));
+    }
+    Ok(n)
+}
+
+fn parse_frame(text: &str, number: usize) -> Result<Frame, Problem> {
+    let row = number + 1;
+    if number >= 32 {
+        return Err(bad(row, 1, "limit"));
+    }
+    let words: Vec<&str> = text.split_whitespace().collect();
+    if words.is_empty() || integer(&words, row, 0)? != number as i64 {
+        return Err(bad(row, 1, "sequence"));
+    }
+    if (words.len() - 1) % 3 != 0 {
+        return Err(bad(row, words.len() + 1, "triple"));
+    }
+    if words.len() > 19 {
+        return Err(bad(row, 20, "spots"));
+    }
+    let mut spots: Vec<Spot> = Vec::new();
+    let mut i = 1usize;
+    while i < words.len() {
+        let tag = integer(&words, row, i)?;
+        for old in &spots {
+            if old.tag == tag {
+                return Err(bad(row, i + 1, "duplicate"));
+            }
+        }
+        let x = coordinate(&words, row, i + 1)?;
+        let y = coordinate(&words, row, i + 2)?;
+        spots.push(Spot { tag, x, y });
+        i += 3;
+    }
+    spots.sort_by_key(|s| s.tag);
+    Ok(Frame { number, spots })
+}
+
+pub fn read(line: &str) -> Result<Movie, Problem> {
+    let mut rows = line.split('|');
+    let header = rows.next().unwrap();
+    let words: Vec<&str> = header.split_whitespace().collect();
+    if words.len() != 1 || words[0] != "frames" {
+        return Err(bad(0, 1, "header"));
+    }
+    let mut frames = Vec::new();
+    for text in rows {
+        let frame = parse_frame(text, frames.len())?;
+        frames.push(frame);
+    }
+    if frames.is_empty() {
+        return Err(bad(1, 1, "sequence"));
+    }
+    Ok(Movie { mode: words[0].to_string(), frames })
+}

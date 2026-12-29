@@ -1,0 +1,30 @@
+frame 0 2
+new 1 -5 7 9
+new 2 3 2 -2
+frame 1 0
+frame 2 1
+new 3 4 -10000 10000
+.
+frame 0 0
+frame 1 2
+new 1 1 0 0
+new 2 2 0 0
+.
+frame 0 0
+.
+error 1 5 duplicate
+.
+error 2 1 sequence
+.
+error 1 1 sequence
+.
+error 1 4 triple
+.
+error 1 3 coordinate
+.
+error 1 4 integer
+.
+error 1 20 spots
+.
+error 1 1 sequence
+.
