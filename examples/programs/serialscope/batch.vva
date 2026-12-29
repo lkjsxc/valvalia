@@ -1,0 +1,79 @@
+use crate::capture::{Capture, Run, Wire};
+use crate::decoder::{Decoder, Events};
+use crate::preset::Preset;
+
+// A range carries original run IDs even when either boundary cuts a run.
+// Empty data and end of input are independent.
+#[derive(Clone, Copy)]
+pub struct Tag {
+    pub capture: usize,
+    pub side: usize,
+    pub preset: Preset,
+    pub round: usize,
+    pub first: usize,
+    pub end: usize,
+    pub finish: bool,
+}
+
+pub struct Batch {
+    pub tag: Tag,
+    pub part: Wire,
+    pub saved: Decoder,
+}
+
+pub struct Reply {
+    pub tag: Tag,
+    pub next: Decoder,
+    pub events: Events,
+}
+
+pub fn wire(c: &Capture, side: usize) -> &Wire {
+    if side == 1 { &c.tx } else { &c.rx }
+}
+
+fn portion(w: &Wire, first: usize, end: usize) -> Wire {
+    let mut runs = Vec::new();
+    if first < end {
+        for r in &w.runs {
+            if r.first >= end { break; }
+            if r.end > first {
+                runs.push(Run {
+                    id: r.id,
+                    first: r.first.max(first),
+                    end: r.end.min(end),
+                    level: r.level,
+                });
+            }
+        }
+    }
+    Wire { runs, end }
+}
+
+pub fn prepare(c: &Capture, saved: Decoder, tag: Tag) -> Batch {
+    let w = wire(c, tag.side);
+    let part = portion(w, tag.first, tag.end);
+    Batch { tag, part, saved }
+}
+
+// All inputs except the read-only configuration belong to this job.
+pub fn decode(c: &Capture, batch: Batch) -> Reply {
+    let mut next = batch.saved;
+    let mut events = Events::empty();
+    next.advance(c, &batch.part, &mut events, batch.tag.preset, true);
+    if batch.tag.finish {
+        next.finish(&mut events);
+    }
+    Reply { tag: batch.tag, next, events }
+}
+
+pub fn append(to: &mut Events, from: &Events) {
+    for v in &from.votes {
+        to.votes.push(*v);
+    }
+    for d in &from.readings {
+        to.readings.push(*d);
+    }
+    for trial in &from.decided {
+        to.decided.push(*trial);
+    }
+}

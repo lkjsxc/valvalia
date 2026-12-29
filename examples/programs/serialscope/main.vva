@@ -1,3 +1,5 @@
+mod batch;
+mod owner;
 mod trace;
 mod evidence;
 mod echo;
@@ -23,6 +25,7 @@ fn dispatch(line: &str, c: &capture::Capture) -> String {
         "echo" => echo::describe(c),
         _ if command.starts_with("proof/") => evidence::describe(command, c),
         "ticks" | "jump" => trace::describe(c, command == "jump"),
+        _ if command.starts_with("cut/") => owner::serial(command, c),
         "runs" => capture::describe(c),
         "levels" => levels::describe(c),
         _ => String::from("error 0 1 command\n"),

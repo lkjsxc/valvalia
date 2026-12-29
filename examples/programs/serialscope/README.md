@@ -14,8 +14,8 @@ s=examples/programs/serialscope
 "$VALVALIA_COMPILER" run "$s/main.vva" --no-store \
   --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter \
   --grant input --grant out < "$s/fixtures/center.txt"
-python3 -B "$s/check.py" interpreter --through 8
-python3 -B "$s/check.py" native --through 8
+python3 -B "$s/check.py" interpreter --through 9
+python3 -B "$s/check.py" native --through 9
 python3 -B "$s/mutant.py" interpreter
 python3 -B "$s/mutant.py" native
 rustc --edition=2021 -O "$s/model.rs" -o target/serial-model
@@ -84,3 +84,10 @@ with the unflipped second row unchanged.
   The final row counts visited ticks on each wire. Jumping visits the
   first tick of every run and every scheduled sample, counting overlaps
   once. All other commands use jumping unless explicitly measuring ticks.
+* `cut/SEND/RETURN` splits each wire at an independent exclusive tick.
+  Round 2 drains remaining send data. Round 3 is empty. Round 4 ends send
+  and drains return. Round 5 ends return. Each round shows paired and
+  pending counts and each wire's tick, high, source, trial count, decided
+  count and end flag. A live state adds start, bit, known bits, value,
+  partial count and mask. Run IDs survive cuts. The final trace should
+  match `jump` except for visit counts.

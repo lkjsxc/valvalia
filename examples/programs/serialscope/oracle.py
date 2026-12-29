@@ -310,3 +310,49 @@ def traces():
         for cmd in ("ticks", "jump"):
             a,b = [visited(Sweep(r), c.preset, cmd == "jump") for r in (c.tx,c.rx)]
             yield c.line(cmd), f"@1\n{rows}visited {a} {b}\n"
+
+
+def prefix(runs, end):
+    return [(min(end,b)-a,v) for a,b,v,*_ in Sweep(runs).spans if a<end]
+
+
+def snapshot(runs, preset, side, end, done):
+    data = Sweep(prefix(runs, end))
+    bit,source = data.spans[-1][4:] if data.spans else (True,0)
+    outcomes = list(decisions(data,preset))
+    count = len(outcomes)
+    decided = count
+    state = "idle"
+    if not done and outcomes and str(outcomes[-1]).startswith("short "):
+        decided -= 1
+        row = outcomes[-1].split()
+        state = "live " + " ".join([row[3], *row[5:]])
+    frames = sum(isinstance(d, Frame) for d in outcomes)
+    line = f"state {side} {end} {boolean(bit)} {source} {count} {decided} {boolean(done)} {state}\n"
+    return line,frames,count
+
+
+def cut_rows(c, a, b):
+    x, y = Sweep(c.tx).end,Sweep(c.rx).end
+    for i,(left,right) in enumerate([(a,b),(x,b),(x,b),(x,y),(x,y)], 1):
+        ta,na,_ = snapshot(c.tx,c.preset,1,left,i>=4)
+        tb,nb,_ = snapshot(c.rx,c.preset,2,right,i==5)
+        yield f"round {i} {min(na,nb)} {abs(na-nb)}\n"
+        yield ta
+        yield tb
+    yield from trace_rows(c)
+
+
+def cut_cases():
+    c = Case([(5,100),(1,500),(1,900),(33,100),(4,900)], [(3,900)] + frame(9))
+    for i in range(48):
+        yield c,min(i,44),47-i
+    yield Case([], [(3,100)]),0,2
+    yield Case([(2,100)],[]),1,0
+    yield Case(frame(89,"O8"),frame(9,"O8",True,True),"O8"),5,77
+
+
+def cuts():
+    for c,a,b in cut_cases():
+        yield c.line(f"cut/{a}/{b}"), "@1\n" + "".join(cut_rows(c,a,b))
+    yield Case([],[]).line("cut/0/1"), "@1\nerror 0 1 cut\n"

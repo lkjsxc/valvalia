@@ -94,6 +94,7 @@ fn analyze(cmd: &str, c: &Capture) -> String {
         "echo" => echo(c),
         _ if cmd.starts_with("proof/") => proof(cmd, c),
         "ticks" | "jump" => trace(c, cmd == "jump"),
+        _ if cmd.starts_with("cut/") => cut(cmd, c),
         "runs" => describe(c),
         "levels" => levels(c),
         _ => "error 0 1 command\n".into(),
@@ -390,5 +391,44 @@ fn trace(c: &Capture, jump: bool) -> String {
     let y = trace_wire(&mut out, c, 1, &b, jump);
     out.push_str(&echoes(&full(&a), &full(&b), c.delay));
     writeln!(out,"visited {x} {y}").unwrap();
+    out
+}
+
+fn snapshot(c: &Capture, side: usize, end: usize, done: bool) -> (String, usize, usize) {
+    let w: Vec<_> = c.wires[side-1].iter().take_while(|r|r.start < end)
+        .map(|r|Run {end:r.end.min(end), ..*r}).collect();
+    let ticks = expand(c,&w);
+    let high = ticks.last().is_none_or(|t|t.high);
+    let source = ticks.last().map_or(0, |t|t.source);
+    let events = scan(c,&w);
+    let mut live = " idle\n".to_owned();
+    let mut decided = events.decided.len();
+    if !done {
+        if let Some(Trial::Short(_,s,_,k,d,n,m)) = events.decided.last() {
+            live = format!(" live {s} {k} {} {d} {n} {m}\n", k.saturating_sub(1).min(8));
+            decided -= 1;
+        }
+    }
+    (format!("state {side} {end} {high} {source} {} {decided} {done}{live}", events.decided.len()),
+     full(&events).len(), events.decided.len())
+}
+
+fn cut(cmd: &str, c: &Capture) -> String {
+    let args: Vec<_> = cmd.split('/').skip(1).map(str::parse::<usize>).collect();
+    let [x,y] = c.wires.each_ref().map(|w|w.last().map_or(0,|r|r.end));
+    let [Ok(a),Ok(b)] = args[..] else {return "error 0 1 cut\n".into()};
+    if a>x || b>y {return "error 0 1 cut\n".into();}
+    let mut out = String::new();
+    for (i, (left,right)) in [(a,b),(x,b),(x,b),(x,y),(x,y)].into_iter().enumerate() {
+        let (sa,na,_) = snapshot(c,1,left,i>=3);
+        let (sb,nb,_) = snapshot(c,2,right,i==4);
+        writeln!(out, "round {} {} {}", i+1, na.min(nb), na.abs_diff(nb)).unwrap();
+        out.push_str(&sa);
+        out.push_str(&sb);
+    }
+    let [tx,rx] = c.wires.each_ref().map(|w|scan(c,w));
+    trace_wire(&mut out,c,0,&tx,false);
+    trace_wire(&mut out,c,1,&rx,false);
+    out.push_str(&echoes(&full(&tx),&full(&rx),c.delay));
     out
 }
