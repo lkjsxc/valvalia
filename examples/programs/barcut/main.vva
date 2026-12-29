@@ -1,5 +1,6 @@
 mod cut;
 mod replay;
+mod search;
 mod input;
 mod model;
 
@@ -19,6 +20,11 @@ fn answer(line: &str) -> Result<String, Fault> {
             Ok(cut::one(&job))
         }
         "replay" => Ok(replay::proposed(&job, &mut words)),
+        "plain" => {
+            let limit = words.number(0, model::MAX_NODES)?;
+            words.finish()?;
+            Ok(search::plain(&job, limit))
+        }
         _ => Err(error(1, "command")),
     }
 }

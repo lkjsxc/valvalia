@@ -3,15 +3,18 @@ import argparse
 import os
 from pathlib import Path
 import subprocess
+import shutil
 import tempfile
 import time
+
+from oracle import matrix
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 V = Path(os.environ["VALVALIA_COMPILER"]).resolve()
 FLAGS = ["--no-store", "--library-dir", V.parent / "library"]
 GRANTS = ["--grant", "input", "--grant", "out"]
-STAGES = 3
+STAGES = 4
 
 
 def execute(cmd, data="", timeout=180):
@@ -41,6 +44,42 @@ def batch(cases):
     return "".join(query + "\n" for query, _ in cases)
 
 
+def census(engine, work):
+    cases = matrix("plain")
+    for file in ["model.vva", "search.vva"]:
+        shutil.copy(HERE / file, work)
+    shutil.copy(HERE / "tests" / "matrix.vva", work)
+    result = execute([V, "run", work / "matrix.vva", *FLAGS, "--engine", engine,
+                      "--grant", "out"])
+    compare("matrix", result, cases)
+    return len(cases)
+
+
+def mutation(cmd, work):
+    source = work / "wrong"
+    source.mkdir()
+    for module in HERE.glob("*.vva"):
+        shutil.copy(module, source)
+    path = source / "search.vva"
+    old = path.read_text()
+    condition = "if left == size {"
+    assert old.count(condition) == 1
+    path.write_text(old.replace(condition, "if false {"))
+    test = fixture("exact")
+    wrong = cmd.copy()
+    wrong[2] = source / "main.vva"
+    output = execute(wrong, batch(test))
+    try:
+        compare("mutant", output, test)
+    except AssertionError:
+        # Only the two-piece case can change. A diagnostic is never a kill.
+        compare("mutation signature", output,
+                [test[0], (test[1][0], "best 12 2 2 2")])
+        print("exact-fit mutant rejected", output.splitlines())
+        return
+    raise AssertionError("exact-fit mutant survived")
+
+
 def check(engine, stage, work):
     cases = fixture("stock")
     rust = work / "witness"
@@ -50,8 +89,14 @@ def check(engine, stage, work):
         cases.extend(fixture("cut"))
     if stage >= 3:
         cases.extend(fixture("replay"))
+    if stage >= 4:
+        cases.extend(fixture("search"))
+        cases.extend(fixture("exact"))
     cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
     compare(engine, execute(cmd, batch(cases)), cases)
+    if stage >= 4:
+        mutation(cmd, work)
+        return len(cases) + census(engine, work)
     return len(cases)
 
 

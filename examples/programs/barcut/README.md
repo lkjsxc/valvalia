@@ -31,3 +31,24 @@ An impossible step gives the one-based order index.
 unknown or impossible assignment is reported by order index. `U id` marks
 an unopened bar, `T id low high` a positive offcut. Read the final three
 numbers as stock taken, cuts and saw loss.
+
+`plain` takes a node limit after the job. It visits all feasible children
+in piece order and returns `best stock cuts id...`, `none` for infeasible,
+or `limit` for unfinished. The root and terminal positions each count as
+one node. Minimize stock first, then cuts, then the numeric ID sequence.
+The checks include all 2,720 ordered two-bar jobs for lengths 2 through 5,
+saw 1 or 2 and up to three pieces of length 1 through 4.
+
+For a fixed ID list, consider a used bar of length L with n positive
+pieces totalling S. Every piece except its last needs one cut. The last
+piece either ends exactly at L, giving S + (n − 1) × saw = L, or costs
+another full cut, giving S + n × saw ≤ L. Both conditions suffice because
+each earlier prefix still has room for its cut and all later pieces.
+[The Python comparison](oracle.py) applies that equation to each complete
+ID list and takes the minimum tuple. The planner tries feasible next
+placements instead.
+
+[The two exact-fit jobs](exact.txt) also run on a scratch copy with just
+the planner's whole-remainder case disabled. The one-piece answer must stay
+at 11 units and one cut on bar 1. With both pieces, that change must produce
+12 units and two cuts on bar 2 in place of 11 units and one cut on bar 1.
