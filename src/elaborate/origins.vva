@@ -649,8 +649,12 @@ impl Compiler<'_> {
                 // A view inside the old referent is a new view only if it
                 // leads to one of the same type, as a list node leads to the
                 // next. A parser's tokens do not become a token's text.
-                if parameter == index && other.path.starts_with(&leaf.path)
-                    && !self.leads_to(self.leaf_type(locals[*index].ty, &other.path), self.leaf_type(locals[*index].ty, &leaf.path)) { continue; }
+                if parameter == index && other.path.starts_with(&leaf.path) {
+                    let source_ty = self.leaf_type(locals[*index].ty, &other.path);
+                    let target_ty = self.leaf_type(locals[*index].ty, &leaf.path);
+                    if !self.leads_to(source_ty, target_ty) { continue; }
+                    if self.slice_slot_only(other, leaf, source_ty, target_ty) { continue; }
+                }
                 // Avoid inventing exchanges between fields of an opaque
                 // generic receiver. A by-value key next to &mut storage
                 // (e.g. Entry) still supplies an independent input.
@@ -699,6 +703,22 @@ impl Compiler<'_> {
             }
         }
         (self.with_stores(locals, result, previous, stores), wider)
+    }
+
+    /// An element slot belongs to the shared slice itself. Only the
+    /// element's referent can lead to a different slice of the same type.
+    fn slice_slot_only(&self, source: &Leaf, target: &Leaf, from: Option<usize>, to: Option<usize>) -> bool {
+        let end = target.path.len();
+        if source.mutable || source.label != target.label || !matches!(target.label, Label::Lifetime(_))
+            || source.path.len() != end + 2usize || source.path[end] != ir::Projection::Deref
+            || source.path[end + 1usize] != ir::Projection::Each { return false; }
+        let (Some(element), Some(view)) = (from, to) else { return false; };
+        let ir::TypeKind::Ref { inner: slice, mutable: false } = self.types[view].kind else { return false; };
+        let ir::TypeKind::Slice { inner, .. } = self.types[slice].kind else { return false; };
+        if inner != element { return false; }
+        let ir::TypeKind::Ref { inner: storage, mutable: false } = self.types[element].kind else { return false; };
+        if self.contracts.as_ref().is_some_and(|c| c.rigid.contains_key(&storage)) { return false; }
+        !self.holds(from, to)
     }
 
     /// A shared field and a view behind it can name the same lifetime as

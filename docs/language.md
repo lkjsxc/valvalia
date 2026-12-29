@@ -1429,6 +1429,12 @@ live. The [slice must stay borrowed](../tests/conformance/own_stores/reject_slic
 until the last use of that result. With [separate lifetimes](../tests/conformance/own_stores/slice_separate.vva),
 the copied view can outlive the slice.
 
+For a [stored slice of shared views](../tests/conformance/own_stores/shared_slice_store.vva)
+such as `&'a [&'a str]`, each slot holds a reference to text. Reading the
+slice length through a mutable receiver leaves those slots in place. The caller
+[keeps the slots borrowed](../tests/conformance/own_stores/reject_shared_slice_store.vva)
+while the stored slice is in use.
+
 A named lifetime can link a setter's input to a stored view. For instance,
 `fn add<'a>(v: &mut Vec<&'a str>, s: &'a str) { v.push(s); }` keeps the source
 of `s` borrowed by the caller's vector. Independent elided lifetimes do not
