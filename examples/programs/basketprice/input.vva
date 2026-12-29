@@ -36,21 +36,41 @@ impl<'a> Row<'a> {
         Ok(s)
     }
 
-    pub fn number(&self, pos: usize, low: usize, high: usize) -> Result<usize, Fault> {
+    pub fn number(&self, pos: usize, low: usize, high: usize) -> Result<usize, NumberError> {
         let text = self.words[pos - 1];
+        if !text.bytes().all(|c| c.is_ascii_digit()) {
+            return Err(NumberError { field: pos, range: false });
+        }
         let mut n = 0usize;
         for c in text.bytes() {
-            if !c.is_ascii_digit() {
-                return Err(at(pos, "number"));
-            }
             n = n * 10 + (c - b'0') as usize;
             if n > high {
-                return Err(at(pos, "range"));
+                return Err(NumberError { field: pos, range: true });
             }
         }
         if n < low {
-            return Err(at(pos, "range"));
+            return Err(NumberError { field: pos, range: true });
         }
         Ok(n)
+    }
+}
+
+pub trait Read<'a>: Sized {
+    type Error;
+    fn read(row: &Row<'a>) -> Result<Self, Self::Error>;
+}
+
+pub struct NumberError {
+    pub field: usize,
+    pub range: bool,
+}
+
+impl From<NumberError> for Fault {
+    fn from(error: NumberError) -> Fault {
+        if error.range {
+            at(error.field, "range")
+        } else {
+            at(error.field, "number")
+        }
     }
 }

@@ -1,0 +1,25 @@
+product rice 80
+single R rice 20 3
+single S rice 10 1000000
+scan 1 rice
+scan 2 rice
+scan 3 rice
+scan 4 rice
+coupons
+begin 1 2 3 4
+deliver 4
+deliver 2
+deliver 1
+coupons
+finish
+coupons
+cancel 1
+cancel 2
+sell 3
+coupons
+batch 2 1
+coupons
+sell 5
+cancel 6
+coupons
+receipt 5

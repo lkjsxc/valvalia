@@ -3,7 +3,7 @@
 use crate::basket::{Basket, Catalogue};
 use crate::offers::Offers;
 use crate::rule::Rule;
-use crate::search::Plan;
+use crate::quote::Quote;
 
 struct Line<'a> {
     applied: Rule<'a>,
@@ -35,34 +35,29 @@ pub fn write(
     basket: &Basket,
     cat: &Catalogue,
     offers: &Offers,
-    plan: &Plan,
+    price: &Quote,
     out: &mut String,
 ) {
-    let mut net = 0usize;
-    let mut gross = 0usize;
-    let mut savings = 0usize;
-    for (i, scan) in basket.active.iter().enumerate() {
-        let p = &cat.items[scan.item];
-        let mut id = offers.rules.len();
-        let mut share = 0usize;
-        for pick in &plan.picks {
-            let first = pick.hit.first;
-            let last = pick.hit.last;
-            if first == i || last == i {
-                assert_eq!(id, offers.rules.len());
-                id = pick.id;
-                let earlier = basket.active[first].item;
-                let left = pick.amount.min(cat.items[earlier].cents);
-                share = if i == first { left } else { pick.amount - left };
-            }
+    crate::audit::quote(basket, cat, offers, price);
+    for pick in &price.plan.picks {
+        let name = offers.rules[pick.id].name();
+        let first = price.amounts[pick.hit.first].serial;
+        let last = price.amounts[pick.hit.last].serial;
+        if first == last {
+            out.push_str(&format!("use {name} {first} {}\n", pick.amount));
+        } else {
+            out.push_str(&format!("use {name} {first} {last} {}\n", pick.amount));
         }
-        let line = Line::new(&offers.rules, id, p.cents, share);
-        line.write(scan.serial, p.code, out);
-        net += line.net;
-        gross += line.gross;
-        savings += line.share;
     }
-    assert_eq!(savings, plan.saved);
-    assert_eq!(net + savings, gross);
-    out.push_str(&format!("total {net}\n"));
+    out.push_str(&format!("price {} {} {}\n", price.gross, price.plan.saved, price.due));
+    let mut sum = 0usize;
+    for amount in &price.amounts {
+        let code = cat.items[amount.item].code;
+        let id = amount.offer.unwrap_or(offers.rules.len());
+        let line = Line::new(&offers.rules, id, amount.original, amount.saving);
+        line.write(amount.serial, code, out);
+        sum += line.net;
+    }
+    assert_eq!(sum, price.due);
+    out.push_str(&format!("total {sum}\n"));
 }

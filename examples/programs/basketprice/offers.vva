@@ -8,12 +8,8 @@ pub struct Offers<'a> {
 }
 
 impl<'a> Offers<'a> {
-    pub fn add(&mut self, cat: &Catalogue, row: &Row<'a>) -> Result<(), Fault> {
+    pub fn read<'b>(&self, cat: &Catalogue, row: &Row<'b>) -> Result<Rule<'b>, Fault> {
         let two = row.words[0] == "pair";
-        let n = if two { 5 } else { 4 };
-        if row.words.len() != n + 1 {
-            row.count(n)?;
-        }
         let name = row.word(2)?;
         if self.rules.iter().any(|r| r.name() == name) {
             return Err(at(2, "duplicate"));
@@ -31,8 +27,7 @@ impl<'a> Offers<'a> {
             let off = row.number(4, 1, price)?;
             single(name, a, off)
         };
-        self.rules.push(rule);
-        Ok(())
+        Ok(rule)
     }
 
     pub fn eligible(&self, cat: &Catalogue, basket: &Basket, out: &mut String) {

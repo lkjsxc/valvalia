@@ -40,8 +40,9 @@ pub fn balances(baskets: &[Basket], ledger: &Ledger, offers: &Offers) {
         assert!(!locked[index]);
         locked[index] = true;
         assert_eq!(hold.revision, baskets[index].revision);
-        validate(&baskets[index], offers, &hold.plan);
-        for pick in &hold.plan.picks {
+        validate(&baskets[index], offers, &hold.price.plan);
+        ledger.book.verify_plan(hold.number, &hold.price.plan, &hold.vouchers, false);
+        for pick in &hold.price.plan.picks {
             held[pick.id] += 1;
         }
     }
@@ -50,4 +51,51 @@ pub fn balances(baskets: &[Basket], ledger: &Ledger, offers: &Offers) {
         assert_eq!(count.held, held[i]);
         assert_eq!(count.initial, count.free + count.held + count.sold);
     }
+}
+
+// The worker distributes by pick. The owner walks scans and checks each
+// share against the unused balance of the matching discount. This also
+// covers an undiscounted unit and the zero share of a discounted pair.
+pub fn quote(
+    basket: &Basket,
+    cat: &crate::basket::Catalogue,
+    offers: &Offers,
+    price: &crate::quote::Quote,
+) {
+    assert_eq!(price.revision, basket.revision);
+    assert_eq!(price.amounts.len(), basket.active.len());
+    validate(basket, offers, &price.plan);
+    let mut left = [0usize; 8];
+    let mut expected = [None; 10];
+    for pick in &price.plan.picks {
+        left[pick.id] = pick.amount;
+        expected[pick.hit.first] = Some(pick.id);
+        expected[pick.hit.last] = Some(pick.id);
+    }
+    let mut due = 0usize;
+    let mut gross = 0usize;
+    for (i, line) in price.amounts.iter().enumerate() {
+        let scan = basket.active[i];
+        assert_eq!(scan.serial, line.serial);
+        assert_eq!(scan.item, line.item);
+        assert_eq!(line.original, cat.items[scan.item].cents);
+        assert!(expected[i] == line.offer);
+        match line.offer {
+            None => assert_eq!(line.saving, 0),
+            Some(id) => {
+                let share = left[id].min(line.original);
+                assert_eq!(line.saving, share);
+                left[id] -= share;
+            }
+        }
+        assert_eq!(line.net + line.saving, line.original);
+        due += line.net;
+        gross += line.original;
+    }
+    for remaining in left {
+        assert_eq!(remaining, 0);
+    }
+    assert_eq!(price.gross, gross);
+    assert_eq!(price.due, due);
+    assert_eq!(price.plan.saved + due, gross);
 }

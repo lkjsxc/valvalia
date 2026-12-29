@@ -17,7 +17,8 @@ pub struct Hold {
     pub number: usize,
     pub lane: usize,
     pub revision: usize,
-    pub plan: Plan,
+    pub price: crate::quote::Quote,
+    pub vouchers: Vec<crate::coupons::Voucher>,
 }
 
 enum Change {
@@ -27,6 +28,7 @@ enum Change {
 
 pub struct Ledger {
     pub counts: Vec<Count>,
+    pub book: crate::coupons::Book,
     pub holds: Vec<Hold>,
     next: usize,
     changes: Vec<Change>,
@@ -35,6 +37,7 @@ pub struct Ledger {
 pub fn start() -> Ledger {
     Ledger {
         counts: Vec::new(),
+        book: crate::coupons::new(),
         holds: Vec::new(),
         next: 1,
         changes: Vec::new(),
@@ -47,6 +50,7 @@ impl Ledger {
     }
 
     pub fn stock(&mut self, initial: usize) {
+        self.book.stock(initial);
         self.counts.push(Count { initial, free: initial, held: 0, sold: 0 });
     }
 
@@ -61,9 +65,10 @@ impl Ledger {
         plan.picks.iter().all(|pick| self.counts[pick.id].free > 0)
     }
 
-    pub fn reserve(&mut self, lane: usize, basket: &Basket, plan: Plan, out: &mut String) {
+    pub fn reserve(&mut self, lane: usize, basket: &Basket, price: crate::quote::Quote, out: &mut String) {
         assert!(self.unlocked(lane).is_ok());
-        assert!(self.enough(&plan));
+        let plan = &price.plan;
+        assert!(self.enough(plan));
         for pick in &plan.picks {
             let count = &mut self.counts[pick.id];
             count.free -= 1;
@@ -71,7 +76,14 @@ impl Ledger {
         }
         let number = self.next;
         self.next += 1;
-        self.holds.push(Hold { number, lane, revision: basket.revision, plan });
+        let vouchers = self.book.allocate(number, plan);
+        self.holds.push(Hold {
+            number,
+            lane,
+            revision: basket.revision,
+            price,
+            vouchers,
+        });
         self.changes.push(Change::Issued(number));
         out.push_str(&format!("hold {number} lane {lane}\n"));
     }
@@ -80,7 +92,8 @@ impl Ledger {
         let i = self.holds.iter().position(|h| h.number == number)
             .ok_or(at(2, "ticket"))?;
         let hold = self.holds.remove(i);
-        for pick in &hold.plan.picks {
+        self.book.resolve(&hold.vouchers, number, sale);
+        for pick in &hold.price.plan.picks {
             let count = &mut self.counts[pick.id];
             count.held -= 1;
             if sale {

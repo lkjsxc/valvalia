@@ -1,0 +1,122 @@
+//! Physical slots can be reversed for the entire script. Request order,
+//! delivery order and closing reports all use logical lanes.
+use crate::basket::{Basket, Catalogue};
+use crate::batch::{Id, Proposal};
+use crate::ledger::Count;
+use crate::offers::Offers;
+use crate::worker::{new, serial, Worker};
+
+#[derive(Clone, Copy)]
+pub enum Mode {
+    Serial,
+    Parallel,
+    Reverse,
+}
+
+/// The optional transport selector precedes the script. It has no event
+/// number, so even the positions of rejected commands must be identical.
+pub fn header(text: &str) -> (Mode, &str) {
+    if let Some(rest) = text.strip_prefix("workers serial\n") {
+        return (Mode::Serial, rest);
+    }
+    if let Some(rest) = text.strip_prefix("workers reverse\n") {
+        return (Mode::Reverse, rest);
+    }
+    if let Some(rest) = text.strip_prefix("workers parallel\n") {
+        return (Mode::Parallel, rest);
+    }
+    (Mode::Parallel, text)
+}
+
+pub struct Team {
+    slots: Vec<Worker>,
+    mode: Mode,
+    sent: usize,
+    received: usize,
+}
+
+fn slot(mode: Mode, lane: usize) -> usize {
+    match mode {
+        Mode::Reverse => 4 - lane,
+        _ => lane - 1,
+    }
+}
+
+pub fn start(mode: Mode) -> Team {
+    let mut slots = Vec::new();
+    for i in 0..4 {
+        let lane = match mode {
+            Mode::Reverse => 4 - i,
+            _ => i + 1,
+        };
+        assert_eq!(slot(mode, lane), i);
+        slots.push(new(lane));
+    }
+    Team {
+        slots,
+        mode,
+        sent: 0,
+        received: 0,
+    }
+}
+
+impl Team {
+    pub fn worker(&mut self, lane: usize) -> &mut Worker {
+        let index = slot(self.mode, lane);
+        &mut self.slots[index]
+    }
+
+    pub fn invalidate(&mut self, lane: usize, revision: usize) {
+        let worker = self.worker(lane);
+        assert!(worker.idle());
+        worker.memo.invalidate(revision);
+    }
+
+    pub fn send(&mut self, id: Id, fresh: bool) {
+        self.worker(id.lane).send(id, fresh);
+        self.sent += 1;
+    }
+
+    pub fn join(
+        &mut self,
+        baskets: &[Basket],
+        cat: &Catalogue,
+        offers: &Offers,
+        counts: &[Count],
+    ) {
+        assert!(self.received < self.sent);
+        match self.mode {
+            Mode::Serial => serial(&mut self.slots, baskets, cat, offers, counts),
+            _ => crate::execute::joined(&mut self.slots, baskets, cat, offers, counts),
+        }
+    }
+
+    pub fn collect(&mut self, expected: Id) -> Proposal {
+        let reply = self.worker(expected.lane).collect(expected);
+        self.received += 1;
+        reply
+    }
+
+    pub fn check_idle(&self) {
+        assert_eq!(self.sent, self.received);
+        for worker in &self.slots {
+            assert!(worker.idle());
+        }
+    }
+
+    pub fn stats(&self, out: &mut String) {
+        for lane in 1..5 {
+            let index = slot(self.mode, lane);
+            self.slots[index].memo.report(lane, out);
+        }
+    }
+
+    pub fn shutdown(&self, out: &mut String) {
+        self.check_idle();
+        for lane in 1..5 {
+            let index = slot(self.mode, lane);
+            let size = self.slots[index].memo.table.size();
+            out.push_str(&format!("cache {lane} {size}\n"));
+        }
+    }
+}

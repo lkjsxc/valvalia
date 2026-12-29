@@ -1,0 +1,68 @@
+//! The queue specifies who can win next. This separate mailbox can still
+//! contain replies to withdrawn requests. It holds at most one message per
+//! lane until delivery, replacement by the next batch, or closing.
+use crate::batch::{Id, Proposal};
+
+pub struct Mailbox {
+    messages: Vec<Proposal>,
+    posted: usize,
+    delivered: usize,
+    discarded: usize,
+}
+
+pub fn empty() -> Mailbox {
+    Mailbox {
+        messages: Vec::new(),
+        posted: 0,
+        delivered: 0,
+        discarded: 0,
+    }
+}
+
+impl Mailbox {
+    fn position(&self, id: Id) -> Option<usize> {
+        self.messages.iter().position(|p| p.id.matches(id))
+    }
+
+    pub fn has(&self, id: Id) -> bool {
+        self.position(id).is_some()
+    }
+
+    pub fn post(&mut self, reply: Proposal) {
+        assert!(self.messages.len() < 4);
+        for pending in &self.messages {
+            assert!(pending.id.lane != reply.id.lane);
+        }
+        self.messages.push(reply);
+        self.posted += 1;
+    }
+
+    pub fn receive(&mut self, id: Id) -> Option<Proposal> {
+        let index = self.position(id)?;
+        let message = self.messages.remove(index);
+        self.delivered += 1;
+        Some(message)
+    }
+
+    // A false tag or a replay must never consume a pending reply for
+    // a different destination. Only retire an exact withdrawn ID here.
+    pub fn discard_late(&mut self, lane: usize, id: Id) {
+        if lane == id.lane {
+            if let Some(index) = self.position(id) {
+                self.messages.remove(index);
+                self.discarded += 1;
+            }
+        }
+    }
+
+    pub fn expire(&mut self) {
+        self.discarded += self.messages.len();
+        self.messages.clear();
+        assert_eq!(self.posted, self.discarded + self.delivered);
+    }
+
+    pub fn check(&self) {
+        let accounted = self.discarded + self.delivered + self.messages.len();
+        assert_eq!(self.posted, accounted);
+    }
+}

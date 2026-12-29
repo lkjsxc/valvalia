@@ -3,13 +3,14 @@
 use crate::basket::{Basket, Catalogue};
 use crate::ledger::{Hold, Ledger};
 use crate::offers::Offers;
-use crate::search::Plan;
+use crate::quote::Quote;
 
 struct Sale {
     ticket: usize,
     lane: usize,
     basket: Basket,
-    plan: Plan,
+    price: Quote,
+    vouchers: Vec<crate::coupons::Voucher>,
 }
 
 pub struct Journal {
@@ -33,8 +34,7 @@ pub fn new() -> Journal {
 impl Sale {
     fn print(&self, cat: &Catalogue, offers: &Offers, out: &mut String) {
         out.push_str(&format!("sale {} lane {}\n", self.ticket, self.lane));
-        self.plan.show(&self.basket, offers, cat, out);
-        crate::receipt::write(&self.basket, cat, offers, &self.plan, out);
+        crate::receipt::write(&self.basket, cat, offers, &self.price, out);
     }
 }
 
@@ -52,12 +52,13 @@ impl Journal {
             self.gross += cat.items[unit.item].cents;
         }
         self.units += archived.active.len();
-        self.savings += hold.plan.saved;
+        self.savings += hold.price.plan.saved;
         let record = Sale {
             ticket: hold.number,
             lane: hold.lane,
             basket: archived,
-            plan: hold.plan,
+            price: hold.price,
+            vouchers: hold.vouchers,
         };
         record.print(cat, offers, out);
         self.sales.push(record);
@@ -86,10 +87,12 @@ impl Journal {
     pub fn reconcile(&self, ledger: &Ledger, offers: &Offers, out: &mut String) {
         assert!(ledger.holds.is_empty());
         assert_eq!(ledger.issued(), self.sales.len() + self.cancelled);
+        ledger.book.verify(&ledger.counts);
         let mut sold = [0usize; 8];
         let mut value = 0usize;
         for sale in &self.sales {
-            for pick in &sale.plan.picks {
+            ledger.book.verify_plan(sale.ticket, &sale.price.plan, &sale.vouchers, true);
+            for pick in &sale.price.plan.picks {
                 sold[pick.id] += 1;
                 value += offers.rules[pick.id].saving();
             }

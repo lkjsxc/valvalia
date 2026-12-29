@@ -64,12 +64,8 @@ impl Worker {
             let basket = &baskets[self.lane - 1];
             assert_eq!(id.revision, basket.revision);
             let plan = self.preview(basket, offers, counts, job.fresh, id.attempt > 1);
-            let mut due = 0usize;
-            for scan in &basket.active {
-                due += catalogue.items[scan.item].cents;
-            }
-            assert!(plan.saved <= due);
-            self.reply = Some(Proposal { id, plan });
+            let price = crate::quote::price(basket, catalogue, plan);
+            self.reply = Some(Proposal { id, price });
         }
     }
 

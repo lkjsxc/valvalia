@@ -1,4 +1,10 @@
 // Rust witness for the shared source subset.
+#[path = "command.vva"] mod command;
+#[path = "mailbox.vva"] mod mailbox;
+#[path = "quote.vva"] mod quote;
+#[path = "coupons.vva"] mod coupons;
+mod execute;
+#[path = "lanes.vva"] mod lanes;
 #[path = "candidates.vva"] mod candidates;
 #[path = "audit.vva"] mod audit;
 #[path = "journal.vva"] mod journal;

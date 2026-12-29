@@ -48,6 +48,8 @@ class Model:
         self.prices = {}
         self.rules = {}
         self.initial = {}
+        self.serials = {}
+        self.release_order = {}
         self.holds = {}
         self.sales = {}
         self.archived = {}
@@ -176,7 +178,29 @@ class Model:
     def unlocked(self, lane):
         require(all(other != lane for other, _ in self.holds.values()), 2, "locked")
 
+    def coupons(self):
+        for name, count in self.initial.items():
+            table = self.serials[name]
+            for index, number in enumerate(table, 1):
+                if number is None:
+                    self.emit("coupon", name, index, "free")
+                else:
+                    assert number in self.sales or number in self.holds
+                    status = "sold" if number in self.sales else "held"
+                    self.emit("coupon", name, index, status, number)
+            if count > len(table):
+                self.emit("unused", name, len(table) + 1, count)
+
     def reserve(self, lane, plan):
+        for name, _ in plan:
+            table = self.serials[name]
+            free = [i for i, value in enumerate(table) if value is None]
+            if free:
+                i = max(free, key=lambda j: self.release_order[name, j])
+                table[i] = self.next_hold
+            else:
+                assert len(table) < self.initial[name]
+                table.append(self.next_hold)
         self.holds[self.next_hold] = lane, plan
         self.emit("hold", self.next_hold, "lane", lane)
         self.next_hold += 1
@@ -185,6 +209,11 @@ class Model:
         require(number in self.holds, 2, "ticket")
         lane, plan = self.holds.pop(number)
         self.emit("sale" if sale else "cancel", number, "lane", lane)
+        if not sale:
+            for name, _ in plan:
+                index = self.serials[name].index(number)
+                self.serials[name][index] = None
+                self.release_order[name, index] = max(self.release_order.values(), default=0) + 1
         if sale:
             self.sales[number] = lane, plan
             b = self.baskets[lane]
@@ -206,6 +235,8 @@ class Model:
         codes = [code for b in self.archived.values() for code in b.scans.values()]
         gross = sum(self.prices[c] for c in codes)
         savings = sum(self.saving(plan) for _, plan in self.sales.values())
+        for lane, b in self.baskets.items():
+            self.emit("cache", lane, len(b.memo))
         self.emit("closed", len(self.sales), self.next_hold - 1 - len(self.sales),
                   len(codes), gross, savings, gross - savings)
         self.audit(True)
@@ -231,7 +262,8 @@ class Model:
         self.attempt[lane] = attempt
         plan = self.searches(self.baskets[lane], attempt > 1)
         self.proposed[lane] = plan
-        self.emit("proposal", *self.tag(lane), self.saving(plan))
+        gross = sum(self.prices[c] for c in self.baskets[lane].scans.values())
+        self.emit("proposal", *self.tag(lane), self.saving(plan), gross - self.saving(plan))
 
     def begin(self, lanes):
         self.queue = lanes
@@ -273,7 +305,7 @@ class Model:
 
     def event(self, row):
         cmd = row.parts[0]
-        require(not self.queue or cmd in {"scan", "void", "list", "eligible", "stock",
+        require(not self.queue or cmd in {"scan", "void", "list", "eligible", "stock", "coupons",
                                           "deliver", "answer", "finish", "withdraw"}, 1, "busy")
         if cmd == "product":
             row.count(3)
@@ -295,6 +327,7 @@ class Model:
             off = row.number(n, 1, sum(self.prices[x] for x in codes))
             self.rules[name] = codes, off
             self.initial[name] = count
+            self.serials[name] = []
         elif cmd in ("batch", "begin"):
             self.begin(self.order(row))
             if cmd == "batch":
@@ -327,6 +360,9 @@ class Model:
             for lane, b in self.baskets.items():
                 self.emit("stats", lane, b.searches, b.states, b.hits, b.retries,
                           b.peak, len(b.memo))
+        elif cmd == "coupons":
+            row.count(1)
+            self.coupons()
         elif cmd == "stock":
             row.count(1)
         elif cmd == "receipt":

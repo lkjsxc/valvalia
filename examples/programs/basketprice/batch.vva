@@ -4,7 +4,7 @@
 use crate::basket::Basket;
 use crate::input::{at, Fault, Row};
 use crate::ledger::Ledger;
-use crate::search::Plan;
+use crate::quote::Quote;
 
 #[derive(Clone, Copy)]
 pub struct Id {
@@ -49,19 +49,18 @@ impl Id {
 
 pub struct Proposal {
     pub id: Id,
-    pub plan: Plan,
+    pub price: Quote,
 }
 
 impl Proposal {
     pub fn announce(&self, out: &mut String) {
         self.id.write("proposal", out);
-        out.push_str(&format!(" {}\n", self.plan.saved));
+        out.push_str(&format!(" {} {}\n", self.price.plan.saved, self.price.due));
     }
 }
 
 struct Request {
     expected: Id,
-    pending: Option<Proposal>,
     ready: Option<Proposal>,
 }
 
@@ -69,6 +68,7 @@ pub struct Batch {
     pub number: usize,
     awarding: bool,
     queue: Vec<Request>,
+    mail: crate::mailbox::Mailbox,
 }
 
 pub fn idle() -> Batch {
@@ -76,6 +76,7 @@ pub fn idle() -> Batch {
         number: 0,
         awarding: false,
         queue: Vec::new(),
+        mail: crate::mailbox::empty(),
     }
 }
 
@@ -86,6 +87,7 @@ impl Batch {
 
     pub fn begin(&mut self, lanes: &[usize], baskets: &[Basket]) -> Vec<Id> {
         assert!(!self.active());
+        self.mail.expire();
         self.number += 1;
         self.awarding = false;
         let mut ids = Vec::new();
@@ -99,7 +101,6 @@ impl Batch {
             ids.push(id);
             self.queue.push(Request {
                 expected: id,
-                pending: None,
                 ready: None,
             });
         }
@@ -128,10 +129,9 @@ impl Batch {
         let index = self.find(reply.id.lane).unwrap();
         let req = &mut self.queue[index];
         assert!(req.expected.matches(reply.id));
-        assert!(req.pending.is_none());
         assert!(req.ready.is_none());
         reply.announce(out);
-        req.pending = Some(reply);
+        self.mail.post(reply);
     }
 
     pub fn front(&self) -> Id {
@@ -149,7 +149,7 @@ impl Batch {
         if let Some(index) = self.find(lane) {
             let req = &mut self.queue[index];
             if req.expected.matches(id) && revision == id.revision {
-                if let Some(reply) = req.pending.take() {
+                if let Some(reply) = self.mail.receive(id) {
                     assert!(reply.id.matches(id));
                     req.ready = Some(reply);
                     self.awarding = true;
@@ -159,6 +159,7 @@ impl Batch {
                 }
             }
         }
+        self.mail.discard_late(lane, id);
         id.write("discard", out);
         out.push_str(&format!(" to {lane}\n"));
         false
@@ -181,7 +182,33 @@ impl Batch {
         self.queue.remove(0);
     }
 
+    pub fn check(&self, baskets: &[Basket], ledger: &Ledger) {
+        self.mail.check();
+        let mut lanes = [false; 4];
+        for (position, request) in self.queue.iter().enumerate() {
+            let id = request.expected;
+            let index = id.lane - 1;
+            assert!(!lanes[index]);
+            lanes[index] = true;
+            assert_eq!(id.batch, self.number);
+            assert_eq!(id.revision, baskets[index].revision);
+            assert!(ledger.unlocked(id.lane).is_ok());
+            // With stock frozen during a batch a retry can never lose again.
+            assert!(id.attempt == 1 || (id.attempt == 2 && position == 0));
+            match &request.ready {
+                Some(reply) => {
+                    assert!(position != 0);
+                    assert!(self.awarding);
+                    assert!(id.matches(reply.id));
+                    assert!(!self.mail.has(id));
+                }
+                None => assert!(self.mail.has(id)),
+            }
+        }
+    }
+
     pub fn abort(&mut self, out: &mut String) {
+        self.mail.expire();
         if self.active() {
             out.push_str(&format!("abort {}\n", self.number));
             self.queue.clear();

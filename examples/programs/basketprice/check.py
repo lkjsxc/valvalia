@@ -9,6 +9,7 @@ import tempfile
 
 from oracle import expected
 from refusals import check_contracts
+from threads import exercise
 from workload import workload
 
 HERE = Path(__file__).resolve().parent
@@ -50,6 +51,8 @@ def suite(n):
         for kind in ("contested", "disjoint"):
             for mode in ("fresh", "cached"):
                 scripts.append(workload(kind, mode, 2))
+    if n >= 13:
+        scripts.append((HERE / "fixtures/serials.txt").read_text())
     return "reset\n".join(scripts)
 
 
@@ -67,9 +70,14 @@ def main():
         (temp / "expected.txt").write_text(want)
         rust = temp / "comparison"
         execute(["rustc", "--edition=2021", HERE / "comparison.rs", "-o", rust])
-        compare("rust", want, execute([rust], script))
-        cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", args.engine, *GRANTS]
-        compare(args.engine, want, execute(cmd, script))
+        if args.through == 13:
+            exercise(HERE, V, FLAGS, GRANTS, args.engine, temp, script, want, rust,
+                     execute, compare)
+        else:
+            compare("rust", want, execute([rust], script))
+            cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", args.engine,
+                   *GRANTS, "--grant", "threads=1"]
+            compare(args.engine, want, execute(cmd, script))
         if args.through >= 12:
             check_contracts(V, FLAGS, args.engine, temp)
         print(f"PASS through {args.through} {args.engine} + rust, "

@@ -5,6 +5,17 @@ pub struct Product<'a> {
     pub cents: usize,
 }
 
+impl<'a> crate::input::Read<'a> for Product<'a> {
+    type Error = Fault;
+
+    fn read(row: &Row<'a>) -> Result<Self, Fault> {
+        row.count(3)?;
+        let code = row.word(2)?;
+        let cents = row.number(3, 1, 1000000)?;
+        Ok(Product { code, cents })
+    }
+}
+
 pub struct Catalogue<'a> {
     pub items: Vec<Product<'a>>,
 }
@@ -19,17 +30,14 @@ impl<'a> Catalogue<'a> {
         self.find(code).ok_or(at(pos, "unknown"))
     }
 
-    pub fn add(&mut self, row: &Row<'a>) -> Result<(), Fault> {
-        row.count(3)?;
-        let code = row.word(2)?;
-        let cents = row.number(3, 1, 1000000)?;
-        if self.find(code).is_some() {
+    pub fn add(&mut self, product: Product<'a>) -> Result<(), Fault> {
+        if self.find(product.code).is_some() {
             return Err(at(2, "duplicate"));
         }
         if self.items.len() == 64 {
             return Err(at(2, "catalogue"));
         }
-        self.items.push(Product { code, cents });
+        self.items.push(product);
         Ok(())
     }
 }

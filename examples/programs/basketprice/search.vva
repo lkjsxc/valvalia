@@ -1,7 +1,7 @@
 //! Search in name order, then scan order. Since every saving is positive,
 //! a take and a skip tying on value cannot have an empty winning skip.
 //! The earlier name therefore wins. The first tying take wins too.
-use crate::basket::{Basket, Catalogue};
+use crate::basket::Basket;
 use crate::offers::{Hit, Offers};
 use crate::candidates::RuleMatches;
 use crate::memo::{Memo, Table};
@@ -29,27 +29,6 @@ pub fn none() -> Plan {
 impl Hit {
     pub fn bits(&self) -> usize {
         (1usize << self.first) | (1usize << self.last)
-    }
-}
-
-impl Plan {
-    pub fn show(&self, basket: &Basket, offers: &Offers, cat: &Catalogue, out: &mut String) {
-        for pick in &self.picks {
-            let name = offers.rules[pick.id].name();
-            let a = basket.active[pick.hit.first].serial;
-            let b = basket.active[pick.hit.last].serial;
-            if a == b {
-                out.push_str(&format!("use {name} {a} {}\n", pick.amount));
-            } else {
-                out.push_str(&format!("use {name} {a} {b} {}\n", pick.amount));
-            }
-        }
-        let mut gross = 0usize;
-        for unit in &basket.active {
-            gross += cat.items[unit.item].cents;
-        }
-        let due = gross - self.saved;
-        out.push_str(&format!("price {gross} {} {due}\n", self.saved));
     }
 }
 

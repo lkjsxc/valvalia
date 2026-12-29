@@ -7,8 +7,6 @@ import tempfile
 
 from check import execute, compare, V, FLAGS, GRANTS, HERE, ROOT
 from oracle import expected
-
-
 from workload import workload
 
 
@@ -27,16 +25,18 @@ def benchmark(engine, temp, kinds, modes, batches):
     rust = temp / "rust"
     execute(["rustc", "--edition=2021", "-O", HERE / "comparison.rs", "-o", rust])
     execute([V, "ir", HERE / "main.vva", *FLAGS, "-o", ir])
+    access = [*GRANTS, "--grant", "threads=1"]
     if engine == "native":
         binary = temp / "shop"
-        execute([V, "build", ir, *FLAGS, *GRANTS, "-o", binary])
+        execute([V, "build", ir, *FLAGS, *access, "-o", binary])
         cmd = [binary]
     else:
-        cmd = [V, "run", ir, *FLAGS, "--engine", engine, *GRANTS]
+        cmd = [V, "run", ir, *FLAGS, "--engine", engine, *access]
     for kind in kinds:
         for mode in modes:
             script = workload(kind, mode, batches)
             want = expected(script)
+            script = "workers serial\n" + script
             counters = [list(map(int, row.split()[2:])) for row in want.splitlines()
                         if row.startswith("stats ")]
             totals = [sum(values) for values in zip(*counters)]
