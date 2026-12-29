@@ -1,3 +1,4 @@
+mod cut;
 mod input;
 mod model;
 
@@ -11,6 +12,10 @@ fn answer(line: &str) -> Result<String, Fault> {
         "stock" => {
             words.finish()?;
             Ok(job.summary())
+        }
+        "one" => {
+            words.finish()?;
+            Ok(cut::one(&job))
         }
         _ => Err(error(1, "command")),
     }

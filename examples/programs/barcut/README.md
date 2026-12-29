@@ -21,3 +21,8 @@ python3 -B "$B/check.py" native --through 1
 rustc --edition=2021 -O "$B/witness.rs" -o target/barcut-rust
 target/barcut-rust < "$B/stock.txt"
 ```
+
+`one` expects one bar. Read `P name id low high` as a piece and
+`K id low high` as the metal lost to one cut. `R id low high` is the new
+remainder. All intervals are half-open. Exact fits consume no saw width.
+An impossible step gives the one-based order index.

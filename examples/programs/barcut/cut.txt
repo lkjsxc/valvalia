@@ -1,0 +1,8 @@
+one 1 1 1 11 2 A 5 B 5
+one 2 1 7 6 1 A 5
+one 2 1 7 7 1 A 5
+one 2 1 7 5 1 A 5
+one 2 1 7 9 2 A 5 B 1
+one 2 1 7 12 1 A 5
+one 2 1 7 12 0
+one 1 0 0

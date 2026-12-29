@@ -11,7 +11,7 @@ ROOT = HERE.parents[2]
 V = Path(os.environ["VALVALIA_COMPILER"]).resolve()
 FLAGS = ["--no-store", "--library-dir", V.parent / "library"]
 GRANTS = ["--grant", "input", "--grant", "out"]
-STAGES = 1
+STAGES = 2
 
 
 def execute(cmd, data="", timeout=180):
@@ -46,6 +46,8 @@ def check(engine, stage, work):
     rust = work / "witness"
     execute(["rustc", "--edition=2021", "-O", HERE / "witness.rs", "-o", rust])
     compare("Rust", execute([rust], batch(cases)), cases)
+    if stage >= 2:
+        cases.extend(fixture("cut"))
     cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
     compare(engine, execute(cmd, batch(cases)), cases)
     return len(cases)
