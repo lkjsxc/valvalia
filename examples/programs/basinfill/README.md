@@ -7,8 +7,8 @@ valvalia executable with an adjacent library directory and Rust on PATH.
 export VALVALIA_COMPILER="$PWD/target/valvalia"
 P=examples/programs/basinfill
 "$VALVALIA_COMPILER" run "$P/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$P/fixtures/map.txt"
-python3 -B "$P/check.py" interpreter --through 9
-python3 -B "$P/check.py" native --through 9
+python3 -B "$P/check.py" interpreter --through 10
+python3 -B "$P/check.py" native --through 10
 rustc --edition=2021 -O "$P/witness.rs" -o target/basin-rust
 target/basin-rust < "$P/fixtures/map.txt"
 ```
@@ -37,7 +37,7 @@ already have put a cheaper frontier cell on the queue. A value of 256
 means unknown internally.
 
 `fill` adds depth rows, checked volume and the first deepest index. Run
-`--through 9` to also run a scratch diagonal-step mutation. The corner hole
+`--through 10` to also run a scratch diagonal-step mutation. The corner hole
 in [the control pair](fixtures/diagonal.txt) must have no effect on the
 center. A hole directly above it drains the center.
 
@@ -84,3 +84,13 @@ revision, round, unique sender, endpoints, direction, advertised cost and
 the full set of improvements before replacing any strip. These checks
 alone cannot prove local optimality. The separate serial solve checks the
 final field.
+
+`explain` adds edit evidence to rounds. The most recent ask selects the
+cell to follow. Each accepted edit prints both routes, the first criterion
+that changed (spill, steps, order or same), and the columns crossed at
+strip boundaries in traversal order. Change lines give index, old depth,
+new depth and signed saved volume. Positive means less fill. The result
+names the first cell with the largest absolute contribution, or none.
+A separate calculation subtracts the two totals. On the [remote
+example](fixtures/remote.txt) the new outlet saves 324 cubic units and
+the best path crosses three cuts.

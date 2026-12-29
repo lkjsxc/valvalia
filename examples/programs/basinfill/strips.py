@@ -145,3 +145,62 @@ def audits(request):
         evidence = f"replay {edit-1} {prev}\nreject {edit} stale\n"
         expected = expected.replace(before, evidence + before)
     yield request_for(request, "audit", grid, 2, commands, 4), expected, False
+
+
+def explanations(grid, k, area, commands, request):
+    w = len(grid[0])
+    z = sum(grid, [])
+    extra = set()
+    watch = None
+    reports = []
+
+    def cuts(path):
+        return [j*w//k for a, b in zip(path, path[1:]) for j in range(1, k)
+                if (a % w < j*w//k) != (b % w < j*w//k)]
+
+    for cmd in commands:
+        op, *args = cmd.split()
+        i = int(args[-2])*w + int(args[-1])
+        if op == "ask":
+            watch = args[0], i
+            continue
+        new = extra ^ {i}
+        old_h = oracle.threshold(grid, extra)
+        new_h = oracle.threshold(grid, new)
+        text = ""
+        if watch:
+            name, cell = watch
+            text += oracle.route(grid, name, cell, extra, "before")
+            text += oracle.route(grid, name, cell, new, "after")
+            h1, p1 = oracle.escape(grid, cell, extra)
+            h2, p2 = oracle.escape(grid, cell, new)
+            impact = next((kind for kind, changed in [
+                ("spill", h1 != h2), ("steps", len(p1) != len(p2)), ("order", p1 != p2)
+            ] if changed), "same")
+            text += f"impact {impact} cuts {cuts(p1)} {cuts(p2)}\n"
+        savings = [(a-b)*area for a, b in zip(old_h, new_h)]
+        for j, saved in enumerate(savings):
+            if saved:
+                text += f"change {j} {old_h[j]-z[j]} {new_h[j]-z[j]} {saved}\n"
+        largest = max(range(len(z)), key=lambda j: abs(savings[j])) if any(savings) else "none"
+        text += f"saved {sum(savings)} largest {largest}\n"
+        reports.append(text)
+        extra = new
+    expected = ""
+    for line in history(grid, area, k, commands).splitlines(keepends=True):
+        expected += line
+        if line.startswith(("open ", "close ")):
+            expected += reports.pop(0)
+    return request_for(request, "explain", grid, k, commands, area), expected, False
+
+
+def evidence(request):
+    remote = [[9]*11, [9]+[0]*9+[9], [9]*11]
+    case = explanations(remote, 4, 4, ["ask west 1 1", "open 1 9", "close 1 9"], request)
+    assert "round 1 3 " in case[1] and "saved 324 largest 12" in case[1]
+    yield case
+    flat = [[1]*5 for _ in range(5)]
+    case = explanations(flat, 2, 1, ["ask pit 2 2", "open 2 3", "close 2 3"], request)
+    assert "impact steps" in case[1] and "saved 0 largest none" in case[1]
+    yield case
+    yield explanations(winding(), 2, 1, ["ask turn 1 2", "open 1 4", "close 1 4"], request)
