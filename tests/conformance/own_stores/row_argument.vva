@@ -1,0 +1,18 @@
+// expect: value 3
+// witness: {}
+struct Row<'a> { name: &'a str }
+struct Table<'a> { rows: &'a [Row<'a>] }
+struct Count<'a> { table: Table<'a>, used: usize }
+impl<'a> Count<'a> {
+    fn add(&mut self, row: &Row<'a>) { self.used += row.name.len(); }
+    fn first(&mut self) {
+        let row = &self.table.rows[0];
+        self.add(row);
+    }
+}
+pub fn probe() -> usize {
+    let rows = [Row { name: "one" }];
+    let mut count = Count { table: Table { rows: &rows }, used: 0 };
+    count.first();
+    count.used
+}

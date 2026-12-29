@@ -1,0 +1,22 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// The name stored after a lookup still borrows its owner.
+struct Row<'a> { name: &'a str }
+struct Table<'a> { rows: &'a [Row<'a>] }
+impl<'a> Table<'a> { fn lookup(&self, i: usize) -> &'a Row<'a> { &self.rows[i] } }
+struct Keep<'a> { table: Table<'a>, last: &'a str }
+impl<'a> Keep<'a> {
+    fn put(&mut self, row: &Row<'a>) { self.last = row.name; }
+    fn next(&mut self) { let row = self.table.lookup(0); self.put(row); }
+}
+pub fn probe() -> usize {
+    let last;
+    {
+        let name = String::from("apple");
+        let rows = [Row { name: name.as_str() }];
+        let mut keep = Keep { table: Table { rows: &rows }, last: "" };
+        keep.next();
+        last = keep.last;
+    }
+    last.len()
+}

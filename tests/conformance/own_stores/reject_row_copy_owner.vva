@@ -1,0 +1,18 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0502"}
+// The name stored through the copied slice still borrows its owner.
+struct Row<'a> { name: &'a str }
+struct Log<'a> { rows: &'a [Row<'a>], last: &'a str }
+impl<'a> Log<'a> {
+    fn record(&mut self, row: &Row<'a>) { self.last = row.name; }
+    fn first(&mut self) { let rows = self.rows; self.record(&rows[0]); }
+}
+pub fn probe() -> usize {
+    let mut name = String::from("apple");
+    let rows = [Row { name: name.as_str() }];
+    let mut log = Log { rows: &rows, last: "" };
+    log.first();
+    let last = log.last;
+    name.push('x');
+    last.len()
+}

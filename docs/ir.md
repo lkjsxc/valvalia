@@ -1026,6 +1026,15 @@ referent must contain no views, including hidden ones. The copy keeps that
 bound inexact and joins all other matches and declared stores as usual.
 See the [iterator case](../tests/conformance/container_views/bound_entry.vva).
 
+An exclusive record parameter can hold a shared slice whose bound includes
+the entry referent of [one field of its elements](../tests/conformance/own_stores/row_argument.vva).
+Through nonrecursive record fields, one shared slice and further nonrecursive
+fields, the same complete search can account for this entry if it already
+found that element class. The field must be shared and its referent free of
+views. A [copy of the slice](../tests/conformance/own_stores/row_copy.vva)
+keeps the field's entry name as a bound, with the original cut. A store from
+another input [still ties its lifetime to the slice](../tests/conformance/own_stores/reject_row_argument.vva).
+
 Direct calls can declare writes behind exclusive parameters. A vector setter
 with destination parameter zero and source parameter one uses
 
