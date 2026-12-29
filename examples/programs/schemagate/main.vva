@@ -1,3 +1,7 @@
+mod audit;
+mod slots;
+mod receive;
+mod scoped;
 mod batch;
 mod edits;
 mod history;
@@ -75,6 +79,9 @@ fn request(data: &[u8]) -> Result<String, String> {
     if args[0] == "batch" && args.len() == 5 {
         return history::challenge(&space, text, search::budget(args[3])?, args[4]);
     }
+    if args[0] == "threads" && args.len() == 5 {
+        return scoped::run(&space, text, search::budget(args[3])?, args[4]);
+    }
     Err(String::from("error command"))
 }
 
@@ -95,7 +102,7 @@ fn respond(data: &[u8], out: &mut Stdout) {
     }
 }
 
-pub fn main(mut input: Stdin, mut out: Stdout) {
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
     let mut chunk = [0u8; 4096];
     let mut record = Vec::new();
     let mut count = 0usize;

@@ -46,7 +46,7 @@ fn build(d: &Domain, limit: usize, release: Release, prior: Option<&Snapshot>,
         batches.push(batch);
     }
     batches[0].challenge(challenge)?;
-    let checked = publish(d, limit, &release, epoch, &batches, prior)?;
+    let checked = publish(d, &release, epoch, &batches, prior)?;
     Ok(Snapshot { revision, release, answers: checked.answers, hits: checked.hits, text: checked.text })
 }
 

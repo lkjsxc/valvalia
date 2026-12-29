@@ -1,7 +1,7 @@
 // Publication is a separate step from computing answers. A batch is owned
 // so that rejecting it never writes through a reference to an older report.
 use crate::domain::{Domain, MAX_KEYS};
-use crate::compare::{Answer, direction};
+use crate::compare::Answer;
 use crate::versions::{Operation, Release};
 use crate::rolling::{append, route};
 
@@ -65,7 +65,7 @@ impl Reply {
         Ok(())
     }
 
-    pub fn check_answer(&self, d: &Domain, limit: usize, op: &Operation,
+    pub fn check_answer(&self, d: &Domain, op: &Operation,
                         reusable: Option<&Answer>) -> Result<(), String> {
         if let Some(prior) = reusable {
             if !self.reused || !equal(&self.answer, prior) {
@@ -73,13 +73,11 @@ impl Reply {
             }
         } else {
             if self.reused { return Err(String::from("error cache")); }
-            // Independently rerun the normalized search for new answers.
             // Replaying only the witness would not verify minimality or inclusion.
             let r = route(self.index);
             let a = &op.sides[r.sender];
             let b = &op.sides[r.receiver];
-            let expected = direction(d, a, b, limit, true)?;
-            if !equal(&self.answer, &expected.answer) {
+            if !crate::audit::verify(d, a, b, &self.answer) {
                 return Err(String::from("error contents"));
             }
         }
@@ -133,7 +131,7 @@ impl Batch {
     }
 }
 
-pub fn publish(d: &Domain, limit: usize, release: &Release, epoch: Epoch,
+pub fn publish(d: &Domain, release: &Release, epoch: Epoch,
                batches: &[Batch], old: Option<&crate::history::Snapshot>)
     -> Result<Published, String> {
     if batches.len() != release.ops.len() {
@@ -154,7 +152,7 @@ pub fn publish(d: &Domain, limit: usize, release: &Release, epoch: Epoch,
                     prior = Some(&snapshot.answers[i * 4 + j]);
                 }
             }
-            item.check_answer(d, limit, op, prior)?;
+            item.check_answer(d, op, prior)?;
             if item.reused { hits += 1; }
             append(&mut text, d, op, route(j), &item.answer)?;
             answers.push(item.answer.duplicate());

@@ -1,6 +1,7 @@
 """Cumulative checks. Each request and its full expected response are paired here."""
 from controls import controls
 import oracle
+import threads
 import argparse
 import json
 import os
@@ -173,6 +174,8 @@ def cases(n):
             yield "roll 2 a,b 100000|" + spec, oracle.report(("ab", 2), oracle.operations(spec))
     yield "wire 0 a|{}" + " "*(8192-11), "{}"
     yield 'wire 2 _Z,q_1|{"q_1":2,"_Z":null}', '{"_Z":null,"q_1":2}'
+    if n == 13:
+        yield from threads.cases(HERE)
     yield "wire 0 a|{}" + " "*8192, "error size"
 
 
@@ -230,8 +233,11 @@ def check(engine, n, tmp, items):
     (tmp/"expected").write_bytes(expected)
     run(["rustc", "-O", "--edition=2021", HERE/"witness.rs", "-o", tmp/"rust"])
     compare("rust", run([tmp/"rust"], data), expected, items)
-    cmd = [V, "run", HERE/"main.vva", *FLAGS, "--engine", engine, *GRANTS]
-    compare(engine, run(cmd, data), expected, items)
+    if n == 13:
+        threads.verify(engine, V, FLAGS, GRANTS, HERE, tmp, items, run, compare)
+    else:
+        cmd = [V, "run", HERE/"main.vva", *FLAGS, "--engine", engine, *GRANTS]
+        compare(engine, run(cmd, data), expected, items)
     if n >= 11:
         speed(engine, tmp/"rust")
     if n >= 12:
@@ -242,7 +248,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--mutation", action="store_true")
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 13), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 14), required=True)
     a = parser.parse_args()
     items = list(cases(a.through))
     count = len(items)

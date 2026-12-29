@@ -1,0 +1,196 @@
+// Independent owner-side check of a complete comparison. This never calls
+// the product search or reads its value groups, graph closure or counters.
+// For a fixed set of keys the sender accepts a Cartesian product. A reject
+// either holds for the whole product or requires one offending coordinate.
+use crate::domain::{Domain, Message, MAX_KEYS, MISSING, blank};
+use crate::schema::Schema;
+use crate::compare::Answer;
+
+struct Shape {
+    present: [bool; MAX_KEYS],
+    count: usize,
+}
+
+impl Shape {
+    fn decode(n: usize, mut serial: usize) -> Shape {
+        let mut present = [false; MAX_KEYS];
+        let mut count = 0usize;
+        for i in 0..n {
+            if serial % 2 != 0 {
+                present[i] = true;
+                count += 1;
+            }
+            serial /= 2;
+        }
+        Shape { present, count }
+    }
+
+    // Check the original edges directly. No propagation is necessary on
+    // a complete presence assignment, even when there are cycles.
+    fn allowed(&self, s: &Schema) -> bool {
+        for i in 0..MAX_KEYS {
+            if self.present[i] {
+                if !s.open && s.fields[i].allowed == 0 {
+                    return false;
+                }
+            } else if s.fields[i].required {
+                return false;
+            }
+        }
+        for rule in &s.rules {
+            if !self.present[rule.left] { continue; }
+            if rule.tag == "need" {
+                if !self.present[rule.right] { return false; }
+            } else if self.present[rule.right] {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+struct Minima {
+    // First sender value and first sender value outside the receiver.
+    first: Message,
+    outside: Message,
+}
+
+fn accepts(s: &Schema, key: usize, value: usize) -> bool {
+    let mask = s.fields[key].allowed;
+    if mask == 0 { return s.open; }
+    mask & (1usize << value) != 0
+}
+
+impl Minima {
+    fn compute(d: &Domain, from: &Schema, to: &Schema) -> Minima {
+        let mut first = blank();
+        let mut outside = blank();
+        for i in 0..d.keys.len() {
+            for value in 1..d.last() + 1 {
+                if !accepts(from, i, value) { continue; }
+                if first[i] == MISSING {
+                    first[i] = value;
+                }
+                if !accepts(to, i, value) {
+                    outside[i] = value;
+                    break;
+                }
+            }
+        }
+        Minima { first, outside }
+    }
+
+    fn base(&self, shape: &Shape) -> Option<Message> {
+        let mut msg = blank();
+        for i in 0..MAX_KEYS {
+            if shape.present[i] {
+                if self.first[i] == MISSING {
+                    return None;
+                }
+                msg[i] = self.first[i];
+            }
+        }
+        Some(msg)
+    }
+}
+
+struct Minimum {
+    count: usize,
+    message: Message,
+}
+
+fn next(values: &Message, mut pos: usize) -> usize {
+    while pos < MAX_KEYS && values[pos] == MISSING {
+        pos += 1;
+    }
+    pos
+}
+
+impl Minimum {
+    fn precedes(&self, other: &Minimum) -> bool {
+        if self.count != other.count {
+            return self.count < other.count;
+        }
+        let mut start = 0usize;
+        for _ in 0..self.count {
+            let a = next(&self.message, start);
+            let b = next(&other.message, start);
+            if a != b { return a < b; }
+            let x = self.message[a];
+            let y = other.message[b];
+            if x != y { return x < y; }
+            start = a + 1;
+        }
+        false
+    }
+
+    fn same(&self, proposed: &Message) -> bool {
+        for i in 0..MAX_KEYS {
+            if self.message[i] != proposed[i] { return false; }
+        }
+        true
+    }
+}
+
+struct Proof {
+    feasible: bool,
+    best: Option<Minimum>,
+}
+
+impl Proof {
+    fn consider(&mut self, shape: &Shape, message: Message) {
+        let item = Minimum { count: shape.count, message };
+        if let Some(previous) = &self.best {
+            if !item.precedes(previous) {
+                return;
+            }
+        }
+        self.best = Some(item);
+    }
+
+    fn inspect(&mut self, shape: &Shape, minima: &Minima, receiver: &Schema) {
+        let Some(base) = minima.base(shape) else { return; };
+        self.feasible = true;
+        if !shape.allowed(receiver) {
+            self.consider(shape, base);
+            return;
+        }
+
+        // For any actual witness, choose one coordinate rejected by the
+        // receiver. Keeping it outside and minimizing every coordinate can
+        // only decrease that witness. Try each such coordinate once.
+        for i in 0..MAX_KEYS {
+            if shape.present[i] && minima.outside[i] != MISSING {
+                let mut candidate = base;
+                candidate[i] = minima.outside[i];
+                self.consider(shape, candidate);
+            }
+        }
+    }
+
+    fn verifies(&self, proposed: &Answer) -> bool {
+        match proposed {
+            Answer::Empty => !self.feasible,
+            Answer::Included => self.feasible && self.best.is_none(),
+            Answer::Break(msg) => {
+                if let Some(ref best) = self.best {
+                    best.same(msg)
+                } else {
+                    false
+                }
+            }
+        }
+    }
+}
+
+pub fn verify(d: &Domain, sender: &Schema, receiver: &Schema, answer: &Answer) -> bool {
+    let minima = Minima::compute(d, sender, receiver);
+    let mut proof = Proof { feasible: false, best: None };
+    for serial in 0..(1usize << d.keys.len()) {
+        let shape = Shape::decode(d.keys.len(), serial);
+        if shape.allowed(sender) {
+            proof.inspect(&shape, &minima, receiver);
+        }
+    }
+    proof.verifies(answer)
+}
