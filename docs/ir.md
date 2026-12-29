@@ -1139,15 +1139,18 @@ a view lent before the shared borrow stays. From a bound it stops at the storage
 The loan of a view stored in a container names only bounds, so a walk ends there
 from either name, and [a cursor over a list](../tests/conformance/loan_ancestry/exact_or_bound_list.vva)
 of such views needs no exact name.
+A store into a container, and a slice of one value, turns the exact names of
+the view into bounds. It therefore uses, as a call does, everything that the named
+storage reaches. [A view lent before it](../tests/conformance/container_views/store_lent_box.vva)
+through a reference stored there has to [end first](../tests/conformance/container_views/store_after_lent.vva).
 Where both names of such storage meet, after a branch, at a loop header or in one walk, the loan
 keeps both, and an access through its holder has to pass the checks of each.
 [A second exclusive view](../tests/conformance/loan_ancestry/reject_exact_or_bound_view.vva)
 is refused while the first lives and accepted
 [after it ended](../tests/conformance/loan_ancestry/exact_or_bound_ended.vva). A bound
 covers every other exact name of its storage.
-A view copied out through such a holder is an open gap: `let r = j.r` joins the loans of
-every place that `j` may name, and there a bound still replaces an exact name beside it.
-An access through the copy can then miss what was lent through the exact name.
+A view [copied out through such a holder](../tests/conformance/loan_ancestry/reject_exact_or_bound_copy_sibling.vva)
+joins the loans of every place that the holder may name, and keeps both names as well.
 
 A call's result has a bound for its source, which names no field of the
 referent. A link to an exclusive holder with such a bound therefore also keeps

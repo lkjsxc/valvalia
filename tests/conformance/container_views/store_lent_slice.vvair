@@ -1,0 +1,82 @@
+valvalia-ir 1
+# expect: reject E_BORROW 65
+# A slice of one keeps only a bound for the value it views.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "u64" int 64 unsigned
+type "isize" int 64 signed
+type "u16" int 16 unsigned
+type "u32" int 32 unsigned
+type "i8" int 8 signed
+type "i16" int 16 signed
+type "char" char
+type "u128" int 128 unsigned
+type "i128" int 128 signed
+type "f32" f32
+type "&mut usize" ref mut 4
+type "Rec" struct move "b" 17
+type "&mut Rec" ref mut 18
+type "&Rec" ref shared 18
+type "Outer" struct move "r" 20
+type "[Outer]" slice shared 21
+type "&[Outer]" ref shared 22
+type "&usize" ref shared 4
+fn "same" 1 19
+return-leaf 0 bound 0
+local "r" 19 let
+@1:1 return 0
+endfn
+fn "main" 0 4
+local "x" 4 mut
+local "one" 4 let
+local "bx" 17 let
+local "rec" 18 mut
+local "bk" 17 let
+local "kept" 18 mut
+local "k" 19 let
+local "k2" 19 let
+local "view" 17 let
+local "old" 4 let
+local "step" 4 let
+local "sum" 4 let
+local "r" 20 let
+local "outer" 21 let
+local "list" 23 let
+local "at" 4 let
+local "second" 24 let
+local "value" 4 let
+@2:1 int 1 1
+@2:2 assign 1 0
+@3:1 borrow 2 mut 0
+@3:2 struct 3 2
+@4:1 borrow 4 mut 3 field 0 deref
+@4:2 struct 5 4
+@5:1 borrow 6 mut 5
+@5:2 call 7 0 6
+@5:3 borrow 8 mut 7 deref field 0 deref
+@5:4 drop 7
+@7:1 borrow 12 shared 3
+@7:2 struct 13 12
+@8:1 slice-borrow 14 shared 13
+@9:1 int 15 0
+@9:2 borrow 16 shared 14 deref index 15 field 0 deref field 0 deref
+@6:1 read 9 copy 8 deref
+@6:2 int 10 1
+@6:3 binary 11 "+" 9 10
+@6:4 assign 11 8 deref
+@6:5 drop 8
+@10:1 read 17 copy 16 deref
+@10:2 drop 16
+@10:3 drop 14
+@10:4 drop 13
+@10:5 drop 5
+@10:6 drop 3
+@10:7 drop 15
+@10:8 drop 0
+@10:9 return 17
+endfn

@@ -5063,6 +5063,9 @@ fn check_function_body(
                 // names no part of it. The view bounds the whole value.
                 if matches!(instruction.op, Op::SliceBorrow { .. }) && views_one_value(types,
                     place_type(types, function, place).unwrap(), function.locals[*dst].ty) {
+                    // `access` meets what was lent through the value's own references, but not
+                    // through a reference stored behind a shared one.
+                    classes::use_lent(&mut state, types, function, &resolved.sources, &resolved.parents, *mutable, line)?;
                     for index in 0..resolved.sources.len() {
                         resolved.sources[index].exact = false;
                     }
