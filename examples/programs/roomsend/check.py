@@ -105,6 +105,25 @@ def cases(stage):
                "change x 3 L 0\nchange x 4 R 0\nend\n")
 
 
+    if stage >= 6:
+        for filters, tracks in tails():
+            yield "mix\n" + sheet(filters, tracks), stereo(frames(filters, tracks))
+        filters, tracks = next(tails())
+        result = frames(filters, tracks)
+        assert len(result) == 66 and result[63] == (9*256, 0) and result[64:] == [(0,0)]*2
+        yield ("mix\nfilter a 0\nfilter d 1 2\ntrack t 4094 a a 0 0\nchange t 4095 R d",
+               "error 4 length\n")
+
+
+def tails():
+    bank = {"long": [0]*61 + [256, 0, 0], "s": [256], "z": [0]}
+    yield bank, [Track("early", 2, "long", "z", [9, 0, 1], [(3, 0, "s")])]
+    yield bank, [Track("early", 0, "s", "z", [1]), Track("late", 18, "s", "long", [0])]
+    yield bank, [Track("empty", 4095, "long", "long", [])]
+    yield {}, []
+    yield bank, [Track("x", 0, "long", "long", [0, 0, 0], [(1, 0, "s"), (2, 1, "s")])]
+
+
 def echo():
     filters = {"old": [0, 256], "dry": [256], "off": [0]}
     tracks = [Track("clap", 0, "old", "dry", [100, 0], [(1, 0, "off")])]
@@ -161,7 +180,7 @@ def verify(engine, stage, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 6), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 7), required=True)
     parser.add_argument("--mutant", action="store_true")
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)

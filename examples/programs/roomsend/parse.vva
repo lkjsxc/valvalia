@@ -77,6 +77,5 @@ pub fn read(source: &str) -> Result<Sheet, Fault> {
             _ => return Err(fail(line, "record")),
         }
     }
-    crate::schedule::validate(&sheet)?;
     Ok(sheet)
 }

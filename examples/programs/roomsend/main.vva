@@ -10,11 +10,11 @@ mod level;
 use crate::fault::{Fault, fail};
 use crate::sheet::Sheet;
 
-fn execute(command: &str, sheet: &Sheet) -> Result<String, Fault> {
+fn execute(command: &str, sheet: &Sheet, plan: &schedule::Plan) -> Result<String, Fault> {
     match command {
         "inspect" => Ok(inspect::describe(sheet)),
-        "stereo" => direct::stereo(sheet),
-        "mix" => Ok(level::stereo_text(&direct::mix(sheet))),
+        "stereo" => direct::stereo(sheet, plan.output),
+        "mix" => Ok(level::stereo_text(&direct::mix(sheet, plan.output))),
         "mono L" => direct::mono(sheet, false),
         "mono R" => direct::mono(sheet, true),
         _ => Err(fail(1, "command")),
@@ -28,7 +28,8 @@ fn request(source: &str) -> Result<String, Fault> {
     let mut lines = source.lines();
     let command = lines.next().unwrap_or("");
     let sheet = parse::read(source)?;
-    execute(command, &sheet)
+    let plan = schedule::plan(&sheet)?;
+    execute(command, &sheet, &plan)
 }
 
 fn read(input: &mut Stdin) -> Result<String, Fault> {

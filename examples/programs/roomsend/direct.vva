@@ -44,15 +44,16 @@ pub fn mono(sheet: &Sheet, right: bool) -> Result<String, Fault> {
     Ok(level::mono_text(&sums))
 }
 
-pub fn stereo(sheet: &Sheet) -> Result<String, Fault> {
+pub fn stereo(sheet: &Sheet, length: usize) -> Result<String, Fault> {
     if sheet.tracks.len() != 1 {
         return Err(fail(1, "one-track"));
     }
-    Ok(level::stereo_text(&mix(sheet)))
+    Ok(level::stereo_text(&mix(sheet, length)))
 }
 
-pub fn mix(sheet: &Sheet) -> Vec<Frame> {
-    let mut sums: Vec<Frame> = Vec::new();
+pub fn mix(sheet: &Sheet, length: usize) -> Vec<Frame> {
+    let mut sums: Vec<Frame> = Vec::with_capacity(length);
+    sums.resize(length, [0i64; 2]);
     for track in &sheet.tracks {
         let left = &sheet.filters[track.left].taps;
         let right = &sheet.filters[track.right].taps;
