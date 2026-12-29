@@ -1,0 +1,96 @@
+use crate::parser::{Fault, Parser};
+use crate::protocol::{Answer, Command, Progress, Reply, Request, Tag, READ, OFFER, RETURN};
+use crate::queue::Queue;
+use crate::record::Row;
+use crate::script::Action;
+
+pub struct Worker {
+    pub job: usize,
+    parser: Parser,
+    pub queue: Queue,
+    expected: usize,
+    request: Option<Request>,
+    reply: Option<Reply>,
+}
+
+pub fn apply(parser: &mut Parser, action: Action, rows: &mut Vec<Row>) -> Result<(), Fault> {
+    match action {
+        Action::Idle => Ok(()),
+        Action::End => parser.end(rows),
+        Action::Feed(bytes) => parser.feed(&bytes, rows),
+    }
+}
+
+impl Worker {
+    pub fn new(job: usize) -> Self {
+        Self {
+            job,
+            parser: Parser::new(job),
+            queue: Queue::new(),
+            expected: 0,
+            request: None,
+            reply: None,
+        }
+    }
+
+    pub fn send(&mut self, step: usize, phase: usize, command: Command) {
+        assert!(self.request.is_none());
+        assert!(self.reply.is_none());
+        let tag = Tag { step, job: self.job, phase };
+        assert!(self.expected == tag.sequence());
+        self.request = Some(Request { tag, command });
+    }
+
+    fn advance(&mut self, action: Action) -> Progress {
+        let mut rows = Vec::new();
+        let result = apply(&mut self.parser, action, &mut rows);
+        let added = rows.len();
+        if added != 0 {
+            self.queue.rows.append(&mut rows);
+            self.queue.order();
+        }
+        Progress {
+            mark: self.parser.mark,
+            ended: self.parser.ended,
+            added,
+            failure: result.err(),
+        }
+    }
+
+    pub fn run(&mut self) {
+        let request = self.request.take().unwrap();
+        let tag = request.tag;
+        assert!(tag.sequence() == self.expected);
+        let answer = match request.command {
+            Command::Advance(action) => {
+                tag.verify(self.job, self.expected / 3, READ);
+                Answer::Advanced(self.advance(action))
+            }
+            Command::Offer(window) => {
+                tag.verify(self.job, self.expected / 3, OFFER);
+                Answer::Offered(self.queue.offer(window.low, window.limit))
+            }
+            Command::Restore(rows) => {
+                tag.verify(self.job, self.expected / 3, RETURN);
+                for row in &rows {
+                    assert!(row.job == self.job);
+                }
+                self.queue.restore(rows);
+                Answer::Restored(self.queue.rows.len())
+            }
+        };
+        self.reply = Some(Reply { tag, answer });
+        self.expected += 1;
+    }
+
+    pub fn receive(&mut self, job: usize, step: usize, phase: usize) -> Answer {
+        let reply = self.reply.take().unwrap();
+        reply.tag.verify(job, step, phase);
+        assert!(self.expected == reply.tag.sequence() + 1);
+        reply.answer
+    }
+
+    pub fn idle(&self) -> bool {
+        self.reply.is_none() && self.request.is_none()
+    }
+}

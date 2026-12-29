@@ -6,6 +6,7 @@ pub struct Config {
     pub steps: usize,
     pub jobs: usize,
     pub heap: bool,
+    pub trace: bool,
     pub limit: usize,
 }
 
@@ -13,7 +14,8 @@ pub fn config(line: &[u8]) -> Option<Config> {
     if !line.ends_with(b"\n") { return None; }
     let mut parts = line[..line.len() - 1].split(|c| *c == b' ');
     let mode = parts.next()?;
-    let heap = mode == b"heap";
+    let trace = mode == b"trace";
+    let heap = trace || mode == b"heap";
     if !heap && mode != b"sort" { return None; }
     let steps = number(parts.next()?, 16384)?;
     let jobs = number(parts.next()?, 4)?;
@@ -22,7 +24,7 @@ pub fn config(line: &[u8]) -> Option<Config> {
         None => 65536,
     };
     if limit == 0 || jobs == 0 || parts.next().is_some() { return None; }
-    Some(Config { steps, jobs, limit, heap })
+    Some(Config { steps, jobs, limit, heap, trace })
 }
 
 pub enum Action {

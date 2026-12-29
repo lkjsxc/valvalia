@@ -6,8 +6,8 @@ beside its library. The comparison needs Python 3 and Rust 2021.
 ~~~sh
 P=examples/programs/logmerge
 "$VALVALIA_COMPILER" run "$P/main.vva" --no-store --library-dir "$(dirname "$VALVALIA_COMPILER")/library" --engine native --grant input --grant out < "$P/fixtures/raw.in"
-python3 -B "$P/check.py" interpreter --through 7
-python3 -B "$P/check.py" native --through 7
+python3 -B "$P/check.py" interpreter --through 8
+python3 -B "$P/check.py" native --through 8
 ~~~
 
 A session starts with `raw N` and LF followed by N lines (0 to 16384).
@@ -39,3 +39,8 @@ position K in any job has K predecessors in the global order too.
 Consequently the first K eligible rows per queue suffice. The heap
 contains one key per nonempty batch. Replacing a head ends the guard
 borrow and restores order before the next choice.
+Trace mode (trace N J K) adds a queue line per job, listing waiting
+entry IDs in next-first order before the step count. It checks the
+partition of completed IDs after every transfer. A request and reply
+carry the step, job and phase. The owner returns each unused batch
+suffix before reading the next step. Only keys are copied during merge.

@@ -1,45 +1,18 @@
-use crate::parser::{Fault, Parser};
-use crate::record::{MAX_TIME, Row};
-use crate::script::{self, Action, Config};
+use crate::parser::Fault;
+use crate::record::MAX_TIME;
+use crate::script::{self, Config};
 use crate::wire;
-use crate::queue::Queue;
-use crate::merge;
+use crate::reference::Reference;
+use crate::owner::Owner;
 
-fn apply(parser: &mut Parser, action: Action, rows: &mut Vec<Row>) -> Result<(), Fault> {
-    match action {
-        Action::Idle => Ok(()),
-        Action::End => parser.end(rows),
-        Action::Feed(bytes) => parser.feed(&bytes, rows),
-    }
-}
-
-fn cutoff(parsers: &[Parser]) -> usize {
-    let mut low = MAX_TIME + 1;
-    for p in parsers {
-        if !p.ended && p.mark < low { low = p.mark; }
-    }
-    low
-}
-
-fn publish(rows: &mut Vec<Row>, low: usize, limit: usize, out: &mut Stdout) -> usize {
-    rows.sort_by_key(|r| (r.tick, r.job, r.id));
-    let mut count = 0usize;
-    while count < limit && !rows.is_empty() && rows[0].tick < low {
-        let row = rows.remove(0);
-        wire::emit(&row, out);
-        count += 1;
-    }
-    count
+pub struct Error {
+    pub job: usize,
+    pub fault: Fault,
 }
 
 pub fn play(config: Config, input: &mut Stdin, out: &mut Stdout) {
-    let mut parsers = Vec::new();
-    let mut queues = Vec::new();
-    let mut waiting = Vec::new();
-    for job in 0..config.jobs {
-        queues.push(Queue::new());
-        parsers.push(Parser::new(job));
-    }
+    let mut owner = Owner::new(&config);
+    let mut reference = Reference::new(config.jobs);
     let mut failed = false;
     for i in 0..config.steps {
         let Some(line) = wire::read(input) else {
@@ -47,7 +20,7 @@ pub fn play(config: Config, input: &mut Stdin, out: &mut Stdout) {
             return;
         };
         if failed { continue; }
-        let mut actions = match script::step(&line, config.jobs) {
+        let actions = match script::step(&line, config.jobs) {
             Ok(a) => a,
             Err(why) => {
                 out.write(format!("script {why}\n").as_bytes());
@@ -55,39 +28,30 @@ pub fn play(config: Config, input: &mut Stdin, out: &mut Stdout) {
                 continue;
             }
         };
-        for job in 0..config.jobs {
-            let action = actions.remove(0);
-            let mut rows = Vec::new();
-            if let Err(e) = apply(&mut parsers[job], action, &mut rows) {
-                wire::fault(job, e.offset, e.reason, out);
-                failed = true;
-                break;
+        let result = if config.heap {
+            owner.run(i, actions, config.limit)
+        } else {
+            reference.run(actions, config.limit)
+        };
+        match result {
+            Ok(rows) => {
+                for row in &rows { wire::emit(row, out); }
+                if config.trace { owner.trace(out); }
+                out.write(format!("step {i} {}\n", rows.len()).as_bytes());
             }
-            if config.heap {
-                if !rows.is_empty() {
-                    queues[job].rows.append(&mut rows);
-                    queues[job].order();
-                }
-            } else {
-                waiting.append(&mut rows);
+            Err(e) => {
+                wire::fault(e.job, e.fault.offset, e.fault.reason, out);
+                failed = true;
             }
         }
-        if failed { continue; }
-        let low = cutoff(&parsers);
-        let count = if config.heap {
-            let winners = merge::take(&mut queues, low, config.limit);
-            for row in &winners { wire::emit(row, out); }
-            winners.len()
-        } else {
-            publish(&mut waiting, low, config.limit, out)
-        };
-        out.write(format!("step {i} {count}\n").as_bytes());
     }
     if failed { return; }
-    if cutoff(&parsers) <= MAX_TIME { out.write(b"script end\n"); return; }
-    for q in &queues {
-        if !q.rows.is_empty() { out.write(b"script drain\n"); return; }
+    let low = if config.heap { owner.low } else { reference.low };
+    if low <= MAX_TIME { out.write(b"script end\n"); return; }
+    if owner.pending > 0 || !reference.waiting.is_empty() {
+        out.write(b"script drain\n");
+        return;
     }
-    if !waiting.is_empty() { out.write(b"script drain\n"); return; }
+    owner.finish();
     out.write(b"done\n");
 }

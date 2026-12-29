@@ -84,7 +84,7 @@ fn main() {
         }
         let parts: Vec<_> = line.split_whitespace().collect();
         let n: usize = parts[1].parse().unwrap();
-        if matches!(parts[0], "sort" | "heap") {
+        if matches!(parts[0], "sort" | "heap" | "trace") {
             timeline(&mut input, &parts, n);
             continue;
         }
@@ -318,6 +318,15 @@ fn timeline(input: &mut impl BufRead, parts: &[&str], n: usize) {
             .count();
         for row in waiting.drain(..count) {
             emit(&row)
+        }
+        if parts[0] == "trace" {
+            for job in 0..jobs {
+                print!("queue {job}");
+                for r in waiting.iter().filter(|r| r.job == job) {
+                    print!(" {}", r.id)
+                }
+                println!();
+            }
         }
         println!("step {i} {count}");
     }

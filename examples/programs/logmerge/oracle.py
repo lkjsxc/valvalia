@@ -97,7 +97,7 @@ def script(steps, mode="sort", limit=65536):
     return out
 
 
-def replay(steps, limit=65536):
+def replay(steps, limit=65536, trace=False):
     jobs = len(steps[0])
     streams = [b""] * jobs
     ended = [False] * jobs
@@ -126,6 +126,11 @@ def replay(steps, limit=65536):
             assert row[1:3] not in seen
             seen.add(row[1:3])
             output += encode(row)
+        if trace:
+            for job in range(jobs):
+                ids = [str(r[2]) for r in sorted(closed)
+                       if r[1] == job and r[1:3] not in seen]
+                output += (" ".join(["queue", str(job), *ids])+"\n").encode()
         output += f"step {i} {len(eligible)}\n".encode()
     return output + (b"done\n" if all(ended) else b"script end\n")
 

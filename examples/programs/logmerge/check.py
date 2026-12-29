@@ -52,6 +52,13 @@ def cases(stage):
         for mode in ("sort", "heap"):
             yield mode, script(steps, mode, 2), replay(steps, 2)
 
+    if stage >= 8:
+        batch = tuple(f"{10*j+1} E x\n{10*j} I y\n".encode() for j in range(4))
+        steps = [batch, (None,)*4] + [("-",)*4]*3
+        yield "four full batches", script(steps, "trace", 2), replay(steps, 2, True)
+        for i, steps in enumerate(schedules()):
+            yield f"trace {i}", script(steps, "trace", 2), replay(steps, 2, True)
+
 
 def pipe_test(binary):
     import select
@@ -99,7 +106,7 @@ def compare(command, tests):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 8), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 9), required=True)
     args = parser.parse_args()
     TARGET.mkdir(exist_ok=True, parents=True)
     tests = list(cases(args.through))

@@ -1,6 +1,5 @@
 use std::collections::BinaryHeap;
 use crate::record::{Row, MAX_TIME, TOTAL};
-use crate::queue::Queue;
 
 // Complement each component to turn a max heap into a min heap.
 // A job appears at most once, so the third field never breaks a tie
@@ -32,18 +31,6 @@ pub fn select(offers: &mut [Vec<Row>], limit: usize) -> Vec<Row> {
         } else {
             heads.pop();
         }
-    }
-    winners
-}
-
-pub fn take(queues: &mut [Queue], low: usize, limit: usize) -> Vec<Row> {
-    let mut offers = Vec::new();
-    for job in 0..queues.len() {
-        offers.push(queues[job].offer(low, limit));
-    }
-    let winners = select(&mut offers, limit);
-    for job in 0..queues.len() {
-        queues[job].restore(offers.remove(0));
     }
     winners
 }
