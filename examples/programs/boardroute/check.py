@@ -91,7 +91,7 @@ def measure(engine, model):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 12))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 13))
     args = parser.parse_args()
     WORK.mkdir(exist_ok=True, parents=True)
     rows = list(cases(args.through))
@@ -102,6 +102,8 @@ def main():
     total = len(rows) * 2 + int(args.through >= 8)
     if args.through >= 11:
         total += 8
+    if args.through >= 12:
+        total += 22
     done = 0
     try:
         model = WORK / "model"
@@ -117,6 +119,10 @@ def main():
         if args.through >= 11:
             measure(args.engine, model)
             done += 8
+        if args.through >= 12:
+            import mistakes
+            mistakes.check(args.engine, V, FLAGS, WORK, run)
+            done += 22
         if not total or done != total:
             raise AssertionError("incomplete")
     finally:
