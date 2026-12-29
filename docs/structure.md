@@ -848,6 +848,18 @@ does not publish source. Body/item replacement may intentionally change
 behavior; successful type/ownership checking is not a claim of behavioral
 equivalence.
 
+In the plan's `program level=checked-ir` row, `fresh-checked` and
+`proof-reused` count candidate function bodies and sum to `checked-instances`.
+Even with `--no-store`, the checker can reuse a body it admitted in the
+original program during this edit attempt. It validates the candidate's
+structure first. Any change in the shared tables or function signatures
+requires a full check. Otherwise each complete IR function must match
+exactly to reuse its proof. The checker still verifies purity, recomputes
+mutation summaries and checks invariants across the program.
+The counts exclude the original check, any separate library validation
+or preservation replay, and the fresh check that `--roundtrip` runs to
+verify the verdict. `frontend-resumed` reports a separate stage.
+
 After the `changed=` lines, `edit --dry-run` reports each added or changed
 item's recorded direct reference targets in the candidate. Removed items have no
 candidate row. For example, adding `extra` with the body `{ a::norm(5) }` yields

@@ -630,7 +630,7 @@ fn transact(world: &mut World, request: &Request, stats: &mut Stats, writer: &mu
     after.private_source_digest = before.private_source_digest;
     after.store = before.store.take();
     replace_snapshot(&before, &mut after, &draft)?;
-    let new = super::compile(world, &active_options, stats, &mut after)
+    let new = super::compile_with_prior(world, &active_options, stats, &mut after, Some(old.original().checked()))
         .map_err(|problem| -> String { format!("transaction E_EDIT_CHECK identities={} {problem}",
             semantic::quote(&joined(&draft.identities))) })?;
     let new_catalog = after.catalog.take().ok_or("E_EDIT_SOURCE candidate source catalog is missing")?;

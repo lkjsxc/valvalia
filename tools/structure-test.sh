@@ -19,22 +19,41 @@ cp "$fixture/source/b.vva" "$fixture/untouched"
 common=(main.vva --source-dir "$fixture/source" --no-library --no-store)
 edit() { "$compiler" edit "${common[@]}" --request "$fixture/request" "$@" > "$fixture/plan" 2> "$fixture/error"; }
 snapshot() { (cd "$fixture/source"; sha256sum *.vva); }
+unchanged() {
+    snapshot > "$fixture/after"
+    cmp "$fixture/before" "$fixture/after"
+    test ! -e "$fixture/source/.valvalia-edit.pending"
+}
 refuse() {
     snapshot > "$fixture/before"
     if edit --store-key "$fixture/key"; then
         printf 'unexpected accepted structural transaction\n' >&2; exit 1
     fi
-    snapshot > "$fixture/after"
-    cmp "$fixture/before" "$fixture/after"
-    test ! -e "$fixture/source/.valvalia-edit.pending"
+    unchanged
     test -s "$fixture/error"
 }
-printf '%s\n' '{"version":1,"operations":[{"op":"replace-body","id":"a::first","source":"{ value + 2 }"}]}' > "$fixture/request"
+dry_counts() {
+    edit --dry-run --roundtrip
+    unchanged
+    grep -q 'mode=dry-run' "$fixture/plan"
+    local row
+    row=$(grep '^program level=checked-ir before=' "$fixture/plan")
+    [[ $row =~ before=([0-9a-f]{64})" after="([0-9a-f]{64})" " ]]
+    test "${BASH_REMATCH[1]}" != "${BASH_REMATCH[2]}"
+    [[ $row == *" $1 "* ]] || { echo "$row" >&2; exit 1; }
+}
 snapshot > "$fixture/before"
-edit --dry-run
-snapshot > "$fixture/after"
-cmp "$fixture/before" "$fixture/after"
-grep -q 'mode=dry-run' "$fixture/plan"
+# The bad replacement reaches the IR checker with the original graph.
+printf '%s\n' '{"version":1,"operations":[{"op":"replace-body","id":"a::first","source":"{ let x: i64; x }"}]}' > "$fixture/request"
+if edit --dry-run --roundtrip; then exit 1; fi
+unchanged
+test ! -s "$fixture/plan"
+grep -Fxq "transaction E_EDIT_CHECK identities=\"value@a::first\" $fixture/source/a.vva:1:47: E_MOVE x is uninitialized or moved on a reachable path" "$fixture/error"
+# Adding a function changes the graph. A same-width literal changes just one body.
+printf '%s\n' '{"version":1,"operations":[{"op":"add-item","id":"crate","source":"pub fn extra() -> i64 { 3i64 }"}]}' > "$fixture/request"
+dry_counts 'checked-instances=4 fresh-checked=4 proof-reused=0'
+printf '%s\n' '{"version":1,"operations":[{"op":"replace-body","id":"a::first","source":"{ value + 2 }"}]}' > "$fixture/request"
+dry_counts 'checked-instances=3 fresh-checked=1 proof-reused=2'
 grep -Fxq '"value@a::first" level=source-claim reference-coverage=complete targets=["value@a::first::param:value"]' "$fixture/plan"
 edit --store-key "$fixture/key"
 if grep -q ' reference-coverage=' "$fixture/plan"; then exit 1; fi

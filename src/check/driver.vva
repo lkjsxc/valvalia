@@ -1009,10 +1009,20 @@ fn compile(
     stats: &mut Stats,
     memo: &mut Memo,
 ) -> Result<crate::check::Selection, String> {
+    compile_with_prior(world, options, stats, memo, None)
+}
+
+fn compile_with_prior(
+    world: &mut World,
+    options: &Options,
+    stats: &mut Stats,
+    memo: &mut Memo,
+    prior: Option<&crate::check::CheckedProgram>,
+) -> Result<crate::check::Selection, String> {
     // A failed transaction guard cannot supply a reusable source snapshot.
     memo.valid_inputs = false;
     let stamps = structure::consistency::capture(world, options)?;
-    let result = compile_snapshot(world, options, stats, memo);
+    let result = compile_snapshot(world, options, stats, memo, prior);
     if let Err(problem) = structure::consistency::verify(world, &stamps) {
         memo.valid_inputs = false;
         return Err(problem);
@@ -3518,6 +3528,7 @@ fn compile_snapshot(
     options: &Options,
     stats: &mut Stats,
     memo: &mut Memo,
+    prior: Option<&crate::check::CheckedProgram>,
 ) -> Result<crate::check::Selection, String> {
     memo.inputs.clear();
     memo.source_inputs.clear();
@@ -3842,7 +3853,7 @@ fn compile_snapshot(
                     stats.mark("store_io")?;
                 }
 
-                let checked = check_reusing(resumed.program, memo, options.roundtrip, stats)
+                let checked = check_reusing_with_prior(resumed.program, memo, options.roundtrip, prior, stats)
                     .map_err(|problems| analysis_failure(&options.path, &mut loaded, problems, "resumed IR failed independent checking"))?;
                 stats.mark("check")?;
                 stats.count("ir_functions", checked.program().functions.len());
@@ -3907,7 +3918,7 @@ fn compile_snapshot(
     }
     memo.front_definitions += resolved.functions.len();
     memo.front_functions += meaning.functions.len();
-    let checked = match check_reusing(meaning, memo, options.roundtrip, stats) {
+    let checked = match check_reusing_with_prior(meaning, memo, options.roundtrip, prior, stats) {
         Ok(checked) => checked,
         Err(problems) => {
             let failure = analysis_failure(

@@ -1267,3 +1267,20 @@ measure compiler invocations alone. All 34 stored results matched fresh
 runs, including a missing grant and nested helper edits. The
 [directory tests](../tools/authority-report-test.py) exercise the same
 binding change and compare reports and refusals.
+
+## Reusing body checks within one edit (2026-12-29)
+
+The [edit driver](../src/check/driver/structure.vva) lends the original
+checked program to the candidate check in the same attempt. Compare
+`68b1964e6` with this change on the opening [structure test](../tools/structure-test.sh)
+using `edit --dry-run --no-library --no-store --roundtrip`.
+Changing `value + 1` to `value + 2` in `a::first` changed the checked
+identity. The candidate went from three fresh body checks to one fresh
+and two reused. Adding a public function instead required four fresh
+checks on both compilers. Both refused the uninitialized read with
+`E_EDIT_CHECK` and `E_MOVE` at `a.vva:1:47`.
+
+Keep the reduction in repeated body checks. The checker still compares
+the shared graph and entire functions, and `--roundtrip` also checks
+from scratch. These [counts](structure.md#one-checked-request) measure
+candidate bodies only. Elapsed edit time was not measured.
