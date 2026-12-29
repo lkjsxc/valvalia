@@ -49,6 +49,7 @@ def at(line, t):
 def expected(source):
     mode, width, end, tracks, cues, actions = read(source)
     lines = timeline(tracks, cues, actions)
+    last = {}
     out = []
     for t in range(end + 1):
         for ch in range(1, width + 1):
@@ -60,5 +61,34 @@ def expected(source):
                            if a[0] <= t and a[1] in ("manual", "clear") and int(a[2]) == ch), "-")
             black = next((int(a[2]) for a in reversed(actions) if a[0] <= t and a[1] == "black"), 0)
             final = 0 if black else value if manual == "-" else int(manual)
-            out.append(f"F {t} {ch} {final} {value} {desk} {name} {manual} {black}\n")
+            row = f"{final} {value} {desk} {name} {manual} {black}"
+            if mode == "play" or row != last.get(ch):
+                out.append(f"F {t} {ch} {row}\n")
+                last[ch] = row
+        for tick, op, *fields in actions:
+            if op != "inspect" or tick != t:
+                continue
+            ch = int(fields[0])
+            out.append(f"I {t} {ch}\n")
+            for desk in tracks:
+                seg = at(lines.get((desk, ch), []), t)
+                if seg:
+                    s, a, b, d, first, name = seg
+                    out.append(f"C {desk} {level(seg, t)} {a} {b} {s} {d} {first} {name}\n")
     return "".join(out)
+
+
+def reconstruct(source, answer):
+    rows = {}
+    for line in answer.splitlines():
+        if line.startswith("F "):
+            _, tick, ch, tail = line.split(" ", 3)
+            rows[int(tick), ch] = tail
+    frame = {}
+    dense = expected(source.replace("trace ", "play ", 1))
+    for line in dense.splitlines():
+        if line.startswith("F "):
+            _, tick, ch, tail = line.split(" ", 3)
+            frame[ch] = rows.get((int(tick), ch), frame.get(ch))
+            if frame[ch] != tail:
+                raise ValueError(f"unreconstructable frame {tick} channel {ch}")

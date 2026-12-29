@@ -1,5 +1,6 @@
 """Compare complete responses in one batch per engine."""
-from oracle import expected
+from oracle import expected, reconstruct
+from itertools import product
 import argparse
 import os
 from pathlib import Path
@@ -78,6 +79,23 @@ def cases(stage):
         yield mix + "manual 1 1 256", "error 8 4 level\n"
         yield mix + "black 1 2", "error 8 3 flag\n"
 
+    if stage >= 7:
+        trace = cover.replace("play", "trace").replace("go 4", "inspect 4 1\ngo 4")
+        trace += "inspect 8 2\ninspect 8 1\ninspect 9 1\n"
+        yield trace, expected(trace)
+        again = mix.replace("play", "trace") + (
+            "inspect 0 1\ngo 1 A\ngo 2 off\ninspect 2 1\nrelease 3 one 1\n"
+            "go 3 off\ninspect 3 1\ngo 4 low\ninspect 5 1")
+        yield again, expected(again)
+        # Exhaust the two-command alphabet both at one tick and a tick apart.
+        tiny = ("trace 1 2\ntrack a 2\ntrack b 1\ncue a x 1 0\ncue a y 1 3\n"
+                "cue b z 1 3\ncue b v 1 0\n")
+        ops = ["go {} x", "go {} y", "go {} z", "go {} v",
+               "release {} a 1", "release {} b 1", "manual {} 1 0", "black {} 1"]
+        for first, second, tick in product(ops, ops, (0, 1)):
+            src = tiny + first.format(0) + "\n" + second.format(tick) + "\ninspect 2 1"
+            yield src, expected(src)
+
 
 def run(cmd, data=b""):
     return subprocess.run(cmd, input=data, check=True, stdout=subprocess.PIPE,
@@ -91,6 +109,8 @@ def compare(name, pairs, output):
     for i, ((source, expected), actual) in enumerate(zip(pairs, chunks)):
         if expected != actual:
             raise ValueError(f"{name} case {i}\n{source}\nexpected {expected!r}\nreceived {actual!r}")
+        if source.startswith("trace ") and not expected.startswith("error"):
+            reconstruct(source, actual)
     print(f"{name} expected={len(pairs)} completed={len(chunks)} missing=0")
 
 
@@ -107,7 +127,7 @@ def check(engine, stage, pairs):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=("interpreter", "native"))
-    p.add_argument("--through", type=int, required=True, choices=range(1, 7))
+    p.add_argument("--through", type=int, required=True, choices=range(1, 8))
     args = p.parse_args()
     tests = list(cases(args.through))
     try:

@@ -35,6 +35,7 @@ pub fn start<'a>(show: &Show<'a>) -> Board<'a> {
 
 fn apply<'a>(board: &mut Board<'a>, show: &Show<'a>, event: Event) {
     match event.action {
+        Action::Inspect(_) => {}
         Action::Manual(_, _) | Action::Black(_) => board.controls.apply(event.action),
         Action::Release(track, ch) => {
             let i = track * show.channels + ch;

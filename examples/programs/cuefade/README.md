@@ -72,3 +72,23 @@ F TICK CHANNEL FINAL UNDERLYING TRACK CUE MANUAL BLACK
 
 A dash marks an absent track, cue or manual setting. An unclaimed channel has
 underlying level zero.
+
+## Trace and inspection
+
+Use `trace` in place of `play` for a complete tick 0 followed by changed
+records in channel order. A change means any field after the channel
+differs. To reconstruct each frame, keep the most recent record per channel.
+
+`inspect TICK CHANNEL` requests an explanation after all commands for the
+tick, even those following the request. The replies follow that tick's
+frame records in request order. Each I line is followed by a C line for
+each claim in priority order. An empty list means no track claims it.
+
+```text
+I TICK CHANNEL
+C TRACK LEVEL START TARGET START_TICK DURATION FIRST_CUE LAST_CUE
+```
+
+The endpoints describe the last go even after the fade completes. The first
+cue name dates from the first claim since release. Both names borrow the
+sheet text. The temporary change slot can go away immediately.

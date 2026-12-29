@@ -14,6 +14,7 @@ enum Step {
     Release(usize, usize),
     Set(usize, Option<usize>),
     Black(bool),
+    Inspect(usize),
 }
 struct Sheet<'a> {
     mode: &'a str,
@@ -52,7 +53,7 @@ fn read(s: &str) -> Answer<Sheet<'_>> {
         if line == 1 {
             exact(3)?;
             sheet.mode = a[0];
-            if !matches!(a[0], "play" | "decode") { return Err(err(1, "mode")); }
+            if !matches!(a[0], "play" | "trace" | "decode") { return Err(err(1, "mode")); }
             sheet.width = num(1, 1, 16, "channels")?;
             sheet.end = num(2, 0, 4095, "last")?;
             if sheet.width * (sheet.end + 1) > 8192 { return Err(err(3, "frames")); }
@@ -93,6 +94,10 @@ fn read(s: &str) -> Answer<Sheet<'_>> {
                             else { num(3, 0, 1_000_000, "duration")? };
                     Step::Go(id, d)
                 }
+                "inspect" => {
+                    exact(3)?;
+                    Step::Inspect(num(2, 1, sheet.width, "channel")?-1)
+                }
                 "manual" => {
                     exact(4)?;
                     Step::Set(num(2, 1, sheet.width, "channel")?-1, Some(num(3, 0, 255, "level")?))
@@ -132,6 +137,7 @@ fn render(s: &Sheet) -> String {
     }
     for &(t, op) in &s.log {
         match op {
+            Step::Inspect(c) => writeln!(b, "inspect {t} {}", c+1).unwrap(),
             Step::Set(c, Some(n)) => writeln!(b, "manual {t} {} {n}", c+1).unwrap(),
             Step::Set(c, None) => writeln!(b, "clear {t} {}", c+1).unwrap(),
             Step::Black(on) => writeln!(b, "black {t} {}", on as usize).unwrap(),
@@ -157,6 +163,7 @@ fn main() {
 
 #[derive(Copy, Clone)]
 struct Point {
+    since: usize, start: usize, target: usize, duration: usize, first: usize,
     cue: usize,
     level: usize,
 }
@@ -171,10 +178,11 @@ fn expand(s: &Sheet, desk: usize) -> Table {
             }
             Step::Go(id, d) if s.cues[id].owner == desk => {
                 for &(ch, target) in &s.cues[id].levels {
+                    let first = table[t][ch].map_or(id, |p| p.first);
                     let a = table[t][ch].map_or(0, |p| p.level);
                     for (k, row) in table[t..].iter_mut().enumerate() {
                         let value = if k >= d { target } else { ((d-k)*a + k*target) / d };
-                        row[ch] = Some(Point { cue: id, level: value });
+                        row[ch] = Some(Point { cue: id, level: value, first, since: t, start: a, target, duration: d });
                     }
                 }
             }
@@ -188,6 +196,7 @@ fn simulate(s: &Sheet) -> String {
     let tables: Vec<_> = (0..s.desks.len()).map(|i| expand(s, i)).collect();
     let mut output = String::new();
     let mut manual = vec![None; s.width];
+    let mut last = vec![String::new(); s.width];
     let mut black = false;
     for t in 0..=s.end {
         for &(_, op) in s.log.iter().filter(|x| x.0 == t) {
@@ -208,7 +217,23 @@ fn simulate(s: &Sheet) -> String {
             };
             let value = if black { 0 } else { manual[ch].unwrap_or(v) };
             let m = manual[ch].map_or("-".to_string(), |x| x.to_string());
-            writeln!(output, "F {t} {} {value} {v} {desk} {name} {m} {}", ch+1, black as usize).unwrap();
+            let row = format!("{value} {v} {desk} {name} {m} {}", black as usize);
+            if s.mode == "play" || row != last[ch] {
+                writeln!(output, "F {t} {} {row}", ch+1).unwrap();
+                last[ch] = row;
+            }
+        }
+        for &(_, op) in s.log.iter().filter(|x| x.0 == t) {
+            if let Step::Inspect(ch) = op {
+                writeln!(output, "I {t} {}", ch+1).unwrap();
+                for (i, table) in tables.iter().enumerate() {
+                    if let Some(p) = table[t][ch] {
+                        writeln!(output, "C {} {} {} {} {} {} {} {}", s.desks[i].0, p.level,
+                            p.start, p.target, p.since, p.duration, s.cues[p.first].name,
+                            s.cues[p.cue].name).unwrap();
+                    }
+                }
+            }
         }
     }
     output

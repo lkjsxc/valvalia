@@ -14,6 +14,9 @@ pub fn decoded(show: &Show, out: &mut String) {
     }
     for e in &show.events {
         match e.action {
+            Action::Inspect(ch) => {
+                out.push_str(&format!("inspect {} {}\n", e.tick, ch + 1));
+            }
             Action::Manual(ch, value) => {
                 if let Some(n) = value {
                     out.push_str(&format!("manual {} {} {}\n", e.tick, ch + 1, n));

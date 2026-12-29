@@ -6,7 +6,7 @@ const MAX_FADE: usize = 1000000;
 fn header<'a>(row: &Row<'a>) -> Result<Show<'a>, Error> {
     row.exact(3)?;
     let mode = row.fields[0];
-    if mode != "play" && mode != "decode" { return Err(row.fail(0, "mode")); }
+    if mode != "play" && mode != "trace" && mode != "decode" { return Err(row.fail(0, "mode")); }
     let channels = row.number(1, 1, 16, "channels")?;
     let last = row.number(2, 0, 4095, "last")?;
     if (last + 1) * channels > 8192 { return Err(row.fail(2, "frames")); }
@@ -77,6 +77,10 @@ fn event(show: &Show, row: &Row) -> Result<Event, Error> {
                 row.number(3, 0, MAX_FADE, "duration")?
             };
             Action::Go(id, duration)
+        }
+        "inspect" => {
+            row.exact(3)?;
+            Action::Inspect(row.number(2, 1, show.channels, "channel")? - 1)
         }
         "manual" => {
             row.exact(4)?;

@@ -1,6 +1,27 @@
-use crate::model::Show;
+use crate::model::{Action, Show};
 use crate::playback::{Board, Claim};
 use crate::playback;
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct Sample {
+    pub final_level: usize,
+    pub underlying: usize,
+    pub cue: Option<usize>,
+    pub manual: Option<usize>,
+    pub blackout: bool,
+}
+
+// A globally unique cue also identifies its playback. Changes of source
+// are significant even if every visible level remains zero.
+pub fn empty() -> Sample {
+    Sample {
+        final_level: 0,
+        underlying: 0,
+        cue: None,
+        manual: None,
+        blackout: false,
+    }
+}
 
 fn winner(board: &Board, show: &Show, ch: usize) -> Claim {
     let mut best = playback::idle();
@@ -13,31 +34,90 @@ fn winner(board: &Board, show: &Show, ch: usize) -> Claim {
     best
 }
 
-pub fn frame(board: &Board, show: &Show, tick: usize, out: &mut String) {
-    for ch in 0..show.channels {
-        let best = winner(board, show, ch);
-        let mut track = "-";
-        let mut name = "-";
-        if best.active {
-            let cue = &show.cues[best.cue];
-            track = show.tracks[cue.track].name;
-            name = board.names[cue.track * show.channels + ch].last;
+pub fn sample(board: &Board, show: &Show, ch: usize) -> Sample {
+    let best = winner(board, show, ch);
+    let cue = if best.active { Some(best.cue) } else { None };
+    Sample {
+        final_level: board.controls.level(ch, best.level),
+        underlying: best.level,
+        cue,
+        manual: board.controls.channels[ch].manual,
+        blackout: board.controls.blackout,
+    }
+}
+
+pub fn record(show: &Show, t: usize, ch: usize, row: Sample, out: &mut String) {
+    let mut track = "-";
+    let mut name = "-";
+    if let Some(id) = row.cue {
+        let cue = &show.cues[id];
+        track = show.tracks[cue.track].name;
+        name = cue.name;
+    }
+    let manual = match row.manual {
+        Some(n) => n.to_string(),
+        None => String::from("-"),
+    };
+    out.push_str(&format!("F {} {} {} {} {} {} {} {}\n",
+        t, ch + 1, row.final_level, row.underlying, track, name,
+        manual, row.blackout as usize));
+}
+
+pub fn inspect(board: &Board, show: &Show, tick: usize, ch: usize, out: &mut String) {
+    out.push_str(&format!("I {} {}\n", tick, ch + 1));
+    for track in 0..show.tracks.len() {
+        let i = track * show.channels + ch;
+        let claim = board.claims[i];
+        if claim.active {
+            let f = claim.fade;
+            let history = board.names[i];
+            out.push_str(&format!("C {} {} {} {} {} {} {} {}\n",
+                show.tracks[track].name, claim.level, f.start, f.target,
+                f.since, f.duration, history.first, history.last));
         }
-        let value = board.controls.level(ch, best.level);
-        let manual = match board.controls.channels[ch].manual {
-            Some(n) => n.to_string(),
-            None => String::from("-"),
-        };
-        out.push_str(&format!("F {} {} {} {} {} {} {} {}\n",
-            tick, ch + 1, value, best.level, track, name, manual,
-            board.controls.blackout as usize));
+    }
+}
+
+pub struct Trace {
+    pub previous: Vec<Sample>,
+    pub dense: bool,
+}
+
+impl Trace {
+    pub fn new(show: &Show) -> Trace {
+        Trace {
+            previous: vec![empty(); show.channels],
+            dense: show.mode == "play",
+        }
+    }
+
+    pub fn frame(&mut self, board: &Board, show: &Show, tick: usize, out: &mut String) {
+        for ch in 0..show.channels {
+            let next = sample(board, show, ch);
+            if self.dense || tick == 0 || next != self.previous[ch] {
+                record(show, tick, ch, next, out);
+                self.previous[ch] = next;
+            }
+        }
+        // Inspections see even the edits later on the same tick. Retain
+        // request order when two operators ask for different channels.
+        let mut start = board.cursor;
+        while start > 0 && show.events[start - 1].tick == tick {
+            start -= 1;
+        }
+        for i in start..board.cursor {
+            if let Action::Inspect(ch) = show.events[i].action {
+                inspect(board, show, tick, ch, out);
+            }
+        }
     }
 }
 
 pub fn play(show: &Show, out: &mut String) {
     let mut board = playback::start(show);
+    let mut trace = Trace::new(show);
     for t in 0..show.last + 1 {
         playback::step(&mut board, show, t);
-        frame(&board, show, t, out);
+        trace.frame(&board, show, t, out);
     }
 }
