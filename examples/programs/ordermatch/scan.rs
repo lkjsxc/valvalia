@@ -35,8 +35,27 @@ pub fn simulate(f: Feed) -> String {
     for c in f.commands {
         let ix = f.symbols.iter().position(|s| *s == c.sym).unwrap();
         let b = &mut books[ix];
-        b.live.push(Order { id:c.id, side:c.side, price:c.price, left:c.qty, priority:c.n });
         writeln!(out, "step {} ok", c.n).unwrap();
+        let mut incoming = Order { id:c.id, side:c.side, price:c.price, left:c.qty, priority:c.n };
+        let mut seq = 0;
+        while incoming.left > 0 {
+            let best = b.live.iter().enumerate().filter(|(_,o)| {
+                o.side != incoming.side && if o.side == 'B' {
+                    o.price >= incoming.price
+                } else { o.price <= incoming.price }
+            }).min_by_key(|(_,o)| (if o.side == 'B' {10000-o.price} else {o.price}, o.priority));
+            let Some((pos, _)) = best else { break };
+            let maker = &mut b.live[pos];
+            let q = maker.left.min(incoming.left);
+            maker.left -= q;
+            incoming.left -= q;
+            let (buy,sell) = if maker.side == 'B' { (&*maker,&incoming) } else { (&incoming,&*maker) };
+            seq += 1;
+            writeln!(out, "trade {}.{seq} {} {} {} {} {} {q} {} {}", c.n, c.sym,
+                buy.id, sell.id, maker.side, maker.price, buy.left, sell.left).unwrap();
+            if maker.left == 0 { b.live.remove(pos); }
+        }
+        if incoming.left > 0 { b.live.push(incoming); }
         for (b, &s) in books.iter().zip(&f.symbols) { b.show(s, &mut out); }
     }
     out

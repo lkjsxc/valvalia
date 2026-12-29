@@ -28,6 +28,9 @@ def fixture(name):
 
 
 def cases(stage):
+    if stage >= 3:
+        for line in fixture("trades"):
+            yield line, answer(line)
     if stage >= 2:
         for line in fixture("queues"):
             yield line, answer(line)

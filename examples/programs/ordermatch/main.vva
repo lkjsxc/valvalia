@@ -1,5 +1,6 @@
 mod feed;
 mod book;
+mod trade;
 
 fn replay(f: &feed::Feed, out: &mut String) {
     if f.mode == 1 {
@@ -12,8 +13,8 @@ fn replay(f: &feed::Feed, out: &mut String) {
     }
     for &c in &f.commands {
         let i = f.symbols.iter().position(|s| *s == c.sym).unwrap();
-        books[i].submit(c);
-        out.push_str(&format!("step {} ok\n", c.n));
+        let result = trade::apply(&mut books[i], c);
+        result.show(out);
         for b in &books { b.show(out); }
     }
 }

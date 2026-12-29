@@ -54,12 +54,12 @@ impl Book {
         }
     }
 
-    pub fn submit(&mut self, c: Command) {
+    pub fn submit(&mut self, c: Command) -> usize {
         let index = self.orders.len();
         self.orders.push(Order {
             id: c.id, side: c.side, price: c.price, left: c.qty, priority: c.n,
         });
-        self.rest(index);
+        index
     }
 
     pub fn levels(&self, side: u8) -> &[Level] {
