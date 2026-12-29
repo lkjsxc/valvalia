@@ -1,0 +1,147 @@
+// Version 1 projects admitted descriptors and original checked IR. Never
+// recover a selector from display text or resolve an environment variable.
+use super::{hex, quoted, Memo, Options};
+use crate::{authority, check, ir, meaning, program_directory, sha256, store};
+use crate::ir::EntryGrant;
+
+fn terminated(bytes: &[u8]) -> String {
+    quoted(std::str::from_utf8(&bytes[..bytes.len() - 1usize]).unwrap())
+}
+
+fn selector(plan: &program_directory::Plan, value: &str, grant: &EntryGrant) -> Result<String, String> {
+    let result = match grant {
+        EntryGrant::World => "{\"kind\":\"world\"}".to_string(),
+        EntryGrant::Directory(path) | EntryGrant::ReadDirectory(path) => {
+            if value.starts_with('/') {
+                format!("{{\"kind\":\"absolute_path\",\"path\":{}}}", terminated(path))
+            } else {
+                format!("{{\"kind\":\"relative_path\",\"base\":{},\"path\":{}}}", quoted(&plan.directory), terminated(path))
+            }
+        }
+        EntryGrant::Environment(name) | EntryGrant::DirectoryEnvironment(name)
+        | EntryGrant::ReadDirectoryEnvironment(name) | EntryGrant::UnixStreamEnvironment(name) => {
+            format!("{{\"kind\":\"environment\",\"name\":{}}}", terminated(name))
+        }
+        EntryGrant::UnixStream(path) | EntryGrant::ForeignCommand(path) => {
+            format!("{{\"kind\":\"absolute_path\",\"path\":{}}}", terminated(path))
+        }
+        EntryGrant::Listener(address) | EntryGrant::Connector(address) => {
+            let port = (address[2] as u16) * 256u16 + address[3] as u16;
+            format!("{{\"kind\":\"ipv4\",\"address\":\"{}.{}.{}.{}\",\"port\":{port}}}",
+                address[4], address[5], address[6], address[7])
+        }
+        EntryGrant::TcpPort(port) => format!("{{\"kind\":\"tcp_port\",\"port\":{port}}}"),
+        EntryGrant::Threads(width) => format!("{{\"kind\":\"threads\",\"width\":{width}}}"),
+        EntryGrant::Image(bytes) => {
+            format!("{{\"kind\":\"image\",\"path\":{},\"manifest_sha256\":\"{}\",\"image_sha256\":\"{}\"}}",
+                quoted(value), hex(&bytes[8usize..40usize]), hex(&bytes[40usize..72usize]))
+        }
+        EntryGrant::Arguments | EntryGrant::ExitStatus | EntryGrant::Stdout | EntryGrant::Stdin
+        | EntryGrant::Stderr | EntryGrant::Terminal | EntryGrant::Clock | EntryGrant::Process
+        | EntryGrant::NullDevice | EntryGrant::TemporaryFiles | EntryGrant::Readiness
+        | EntryGrant::Entropy | EntryGrant::Stop => "{\"kind\":\"none\"}".to_string(),
+        EntryGrant::ImagePath(_) | EntryGrant::EnvironmentValue(_) | EntryGrant::DirectoryEnvironmentValue(_, _)
+        | EntryGrant::ReadDirectoryEnvironmentValue(_, _) | EntryGrant::UnixStreamEnvironmentValue(_, _) => {
+            return Err("E_ENTRY expected an admitted, unresolved invocation descriptor".to_string());
+        }
+    };
+    Ok(result)
+}
+
+fn binding(plan: &program_directory::Plan, name: &str, grant: &EntryGrant) -> Result<String, String> {
+    // prepare has already proved uniqueness and matched grants to parameters.
+    for (index, text) in plan.grants.iter().enumerate() {
+        let end = text.find('=').unwrap_or(text.len());
+        if &text[..end] != name { continue; }
+        let value = if end < text.len() { &text[end + 1usize..] } else { "" };
+        let descriptor = selector(plan, value, grant)?;
+        let origin = format!("{{\"kind\":\"manifest\",\"path\":{},\"index\":{index},\"line\":{}}}",
+            quoted(&plan.manifest), plan.grant_lines[index]);
+        return Ok(format!("\"configured\":{},\"origin\":{origin},\"selector\":{descriptor}", quoted(text)));
+    }
+    let origin = match grant {
+        EntryGrant::World => "implicit",
+        EntryGrant::Threads(_) => "default",
+        _ => return Err("E_ENTRY admitted grant lacks a manifest origin".to_string()),
+    };
+    let descriptor = selector(plan, "", grant)?;
+    Ok(format!("\"configured\":null,\"origin\":{{\"kind\":\"{origin}\"}},\"selector\":{descriptor}"))
+}
+
+fn functions(program: &ir::Program, report: &authority::Report) -> String {
+    let mut out = String::new();
+    for function in &report.functions {
+        let id = function.function;
+        let definition = &program.functions[id];
+        if !out.is_empty() { out.push(','); }
+        out.push_str(&format!("{{\"id\":{id},\"name\":{},\"through_drop\":{},\"operations\":[",
+            quoted(&definition.name), function.through_drop));
+        for (index, op) in function.operations.iter().enumerate() {
+            if index != 0usize { out.push(','); }
+            let instruction = op.instruction.unwrap();
+            let file = definition.body[instruction].file.unwrap_or(definition.file);
+            let source = match program.sources.get(file) {
+                Some(path) => quoted(path),
+                None => "null".to_string(),
+            };
+            out.push_str(&format!("{{\"kind\":{},\"cleanup\":{},\"instruction\":{instruction},\"source\":{source},\"line\":{},\"column\":{}}}",
+                quoted(&op.name), op.cleanup, op.line, op.column));
+        }
+        out.push_str("]}");
+    }
+    out
+}
+
+fn inputs(plan: &program_directory::Plan, options: &Options, memo: &Memo, producer: &str) -> String {
+    // External reads include absent module candidates. Embedded library
+    // bytes are covered by the executable. A relative mount omits the cwd.
+    let digest = sha256::hex_digest(&store::encode_inputs(&memo.inputs));
+    let mut complete = memo.valid_inputs && !memo.inputs.is_empty() && options.macro_providers.is_empty();
+    let mut reads = String::new();
+    for input in &memo.inputs {
+        if !input.directory.starts_with('/') { complete = false; }
+        if !reads.is_empty() { reads.push(','); }
+        let hash = match &input.digest {
+            Some(digest) => quoted(digest),
+            None => "null".to_string(),
+        };
+        reads.push_str(&format!("{{\"root\":{},\"path\":{},\"sha256\":{hash}}}", quoted(&input.directory), quoted(&input.path)));
+    }
+    let config = options.configuration;
+    let library = match &options.library_directory {
+        Some(path) => quoted(path),
+        None => "null".to_string(),
+    };
+    let configuration = format!("{{\"debug_assertions\":{},\"doc\":{},\"doctest\":{},\"test\":{},\"no_library\":{},\"library_directory\":{library}}}",
+        config.debug_assertions, config.doc, config.doctest, config.test, options.no_library);
+    format!("{{\"complete\":{complete},\"compiler_sha256\":\"{producer}\",\"configuration\":{configuration},\"manifest_sha256\":\"{}\",\"source_root\":{},\"reads_sha256\":\"{digest}\",\"reads\":[{reads}]}}",
+        plan.manifest_sha256, quoted(&plan.directory))
+}
+
+pub(super) fn render(plan: &program_directory::Plan, checked: &check::CheckedProgram, report: &authority::Report,
+    grants: &[EntryGrant], options: &Options, memo: &Memo, producer: &str) -> Result<String, String> {
+    let program = checked.program();
+    let entry = &program.functions[report.entry];
+    let closure = meaning::closure_identity(checked, report.entry, true)?;
+    let mut parameters = String::new();
+    let mut bindings = String::new();
+    for (slot, grant) in grants.iter().enumerate() {
+        let local = &entry.locals[slot];
+        let kind = match program.types[local.ty].kind {
+            ir::TypeKind::World => "World",
+            ir::TypeKind::File => "File",
+            _ => report.manifest.requirements[slot].capability.as_str(),
+        };
+        let parameter = format!("\"slot\":{slot},\"name\":{},\"kind\":{}", quoted(&local.name), quoted(kind));
+        let details = binding(plan, &local.name, grant)?;
+        if slot != 0usize { parameters.push(','); bindings.push(','); }
+        parameters.push_str(&format!("{{{parameter}}}"));
+        bindings.push_str(&format!("{{{parameter},{details}}}"));
+    }
+    let selected = format!("{{\"manifest\":{},\"source\":{},\"name\":{},\"function\":{},\"full_world\":{},\"parameters\":[{parameters}]}}",
+        quoted(&plan.manifest), quoted(&plan.source), quoted(&plan.entry), report.entry, report.manifest.full_world);
+    let effects = functions(program, report);
+    let facts = format!("{{\"closure_sha256\":\"{}\",\"domain\":\"valvalia-checked-closure-diagnostics-1\",\"functions\":[{effects}]}}", closure.digest);
+    let observed = inputs(plan, options, memo, producer);
+    Ok(format!("{{\"schema\":\"valvalia-authority\",\"version\":1,\"entry\":{selected},\"checked\":{facts},\"bindings\":[{bindings}],\"inputs\":{observed}}}\n"))
+}

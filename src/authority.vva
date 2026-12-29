@@ -19,6 +19,7 @@ pub struct Manifest {
 }
 #[derive(Clone)]
 pub struct Operation {
+    pub instruction: Option<usize>,
     pub name: String,
     pub line: usize,
     pub column: usize,
@@ -211,6 +212,7 @@ fn operation(
         }
     }
     operations.push(Operation {
+        instruction: None,
         name: name.to_string(),
         line,
         column,
@@ -441,6 +443,15 @@ pub fn relations(checked: &CheckedProgram) -> Vec<Relations> {
     result
 }
 pub fn analyze(checked: &CheckedProgram, entry: usize) -> Result<Report, String> {
+    analyze_operations(checked, entry, false)
+}
+
+/// Retain every reachable instruction site. Structural cleanup at a site
+/// still reports the set of possible effects, independent of object counts.
+pub fn analyze_sites(checked: &CheckedProgram, entry: usize) -> Result<Report, String> {
+    analyze_operations(checked, entry, true)
+}
+fn analyze_operations(checked: &CheckedProgram, entry: usize, sites: bool) -> Result<Report, String> {
     let manifest = manifest(checked, entry)?;
     let program = checked.program();
     let mut seen = vec![false; program.functions.len()];
@@ -449,12 +460,14 @@ pub fn analyze(checked: &CheckedProgram, entry: usize) -> Result<Report, String>
     enqueue(entry, false, &mut seen, &mut pending);
     let mut functions: Vec<ReachableFunction> = Vec::new();
     let mut next = 0usize;
+    let mut stamp = 0usize;
     while next < pending.len() {
         let (index, through_drop) = pending[next];
         next += 1;
         let function = &program.functions[index];
         let reachable = reachable(function);
         let mut operations: Vec<Operation> = Vec::new();
+        let mut occurrences: Vec<Operation> = Vec::new();
         for (position, instruction) in function.body.iter().enumerate() {
             if !reachable[position] {
                 continue;
@@ -485,7 +498,7 @@ pub fn analyze(checked: &CheckedProgram, entry: usize) -> Result<Report, String>
                 Op::Drop { place } | Op::DropIf { place } => cleanup(
                     program,
                     place_type(program, function, place),
-                    index + 1,
+                    if sites { stamp += 1; stamp } else { index + 1 },
                     &mut visited_types,
                     &mut seen,
                     &mut pending,
@@ -495,11 +508,15 @@ pub fn analyze(checked: &CheckedProgram, entry: usize) -> Result<Report, String>
                 ),
                 _ => {}
             }
+            if sites && !operations.is_empty() {
+                for at in 0..operations.len() { operations[at].instruction = Some(position); }
+                occurrences.append(&mut operations);
+            }
         }
         functions.push(ReachableFunction {
             function: index,
             through_drop,
-            operations,
+            operations: if sites { occurrences } else { operations },
         });
     }
     Ok(Report {

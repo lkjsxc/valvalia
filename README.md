@@ -201,7 +201,10 @@ on destruction; dropping a live Child terminates and reaps it.
 
 `valvalia authority PATH` reports the declared entry grants and conservatively
 reachable effects, calls and owned cleanup from checked IR. Source and serialized
-IR produce the same report. The [HTTP example](examples/README.md) serves a granted
+IR produce the same report. For a program directory,
+[`valvalia authority DIR --format json-v1`](docs/language.md#directory-authority-reports)
+adds exact configured bindings, their origins and the observed inputs.
+The [HTTP example](examples/README.md) serves a granted
 directory with explicit Stdout, Directory, Listener and Clock parameters, and
 includes a generated-traffic harness with memory measurement and CPU profiling.
 

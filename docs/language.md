@@ -5784,7 +5784,7 @@ reproduction without Rust or Node. The optional witness lives under witness/.
 | valvalia build PATH [-o FILE]; valvalia build-entries SOURCE -o DIR --artifact NAME=ENTRY ... | Static executable(s); build defaults to PATH.elf and preserves an existing destination on rejection. Multi-entry checks one source/runtime snapshot and every entry/grant before publishing each NAME and its matched NAME.authority report. |
 | valvalia run PATH [--entry NAME] | Execute main, else probe, with native default or --engine interpreter. |
 | valvalia test PATH | Discover expectation cases or execute #[test]/IR test functions across native/interpreter routes; details on failure. A program directory runs its CASES, or the #[test] functions of its SOURCE when CASES is empty. Finding nothing to run is an error (E_TEST). Tests written by [`#[unnoticed_by]`](#changes-nobody-may-notice) also report when they pass. |
-| valvalia authority PATH | Entry grants and conservatively reachable operations/calls/owned cleanup, from checked IR alone. |
+| valvalia authority PATH | Entry grants and conservative checked operations, calls and owned cleanup. A directory accepts [--format json-v1](#directory-authority-reports). |
 | valvalia delta | Frequent accepted rewrites for a writer who knows Rust; ordered from retained diagnostic cases. |
 | valvalia build PATH --profile [--profile-ir IR]; valvalia profile FILE [--copy-sites --profile-ir IR --limit N --bytes B] | Sample CPU instruction/frame addresses to OUTPUT.samples.PID; optionally retain exact selected native IR. The default function/kind summary remains at most 40 lines. Explicit copy-site detail requires the matching companion and positive row/byte bounds; see [profile contract](ir.md#native-cpu-profiles-and-selected-ir). |
 
@@ -5809,6 +5809,60 @@ body stops at its diagnostic. Diagnostic-only placeholders preserve known signat
 for dependent checks, never executable authority. Shared resolution/signature errors
 block dependent work; no fabricated types or ownership facts continue analysis.
 Single-error APIs select the first diagnostic from these same production paths. When a rewrite is available, stderr adds VALVALIA_EDITS followed by one JSON object {version:1,path,code,edits:[{start,end,replacement}]}; edits use half-open UTF-8 byte offsets in the unchanged input named by path. Apply each nonoverlapping set atomically, then check the rewritten source again; display line/column values are not edit offsets.
+
+### Directory authority reports
+
+For a reviewed program directory, use `authority DIR --format json-v1`.
+This example compares two successful reads of the same program. Change the
+manifest between invocations to inspect a proposed grant.
+
+```sh
+set -e
+program="$PWD/examples/site"
+target/valvalia authority "$program" --format json-v1 > before.json
+target/valvalia authority "$program" --format json-v1 > after.json
+python3 -I tools/authority_changes.py before.json after.json
+```
+
+Success writes one UTF-8 JSON object after entry and image admission.
+Diagnostics and `--stats` go to stderr. Require exit zero, a complete object
+with `schema` equal to `valvalia-authority` and integer `version` equal to 1.
+Reject duplicate keys or slots, missing fields, unknown versions and truncated
+output. Human wording and JSON key order have no role in comparison.
+
+- `entry` records the manifest path, source, selected name, checked function
+  number, `full_world` and ordered `parameters` with slot, name and kind.
+  A sole World has one implicit binding. A parameterless entry has none.
+- `bindings` follows parameter order. Each row repeats the slot, name and kind.
+  `configured` is the exact decoded grant string. Its `origin` names the
+  manifest path, zero-based GRANTS index and one-based literal line.
+  An implicit World or default Threads width has a null string and origin kind
+  `implicit` or `default`. The admitted `selector.kind` is `world`, `none`,
+  `absolute_path`, `relative_path` (base and joined path), `environment`
+  (variable name only), `ipv4` (address and numeric port), `tcp_port`,
+  `threads` (width) or `image` (path and admitted manifest and ELF hashes).
+- `checked.closure_sha256` covers the diagnostic-inclusive projected IR after
+  the named `domain` and a zero byte. It excludes configured grants.
+  `checked.functions` groups reachable operation sites by function. Each
+  operation records its kind, structural cleanup flag, instruction index
+  and diagnostic source (null if unavailable), line and column. Each checked
+  instruction contributes each possible effect once. Indirect promises
+  and cleanup count even when execution never reaches them. Function numbers,
+  display names and sites can change between compilations.
+- `inputs` records the executable and manifest SHA-256, configuration,
+  source root and observed external reads. A null SHA-256 records an absent
+  candidate. The executable covers the embedded library. `reads_sha256`
+  hashes the ordered read count followed by each root, path and lowercase
+  digest (empty for absent). Counts and UTF-8 byte lengths use little-endian
+  u64. A relative root omits the working directory and makes `complete` false.
+  Query afresh when input evidence is incomplete. Keep reviewed inputs
+  immutable through build. These observations establish no live handle identity.
+
+The [comparison example](../tools/authority_changes.py) reports each changed
+entry field, parameter, binding, operation count by kind and cleanup, checked
+closure and input field separately. A binding change includes both origins.
+A changed closure alone proves no specific behavioral change. Reapply policy
+to every binding, including when the operations and closure stay identical.
 
 ### Interpreter capability traces
 

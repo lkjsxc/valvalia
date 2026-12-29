@@ -6,6 +6,7 @@ mod trace;
 mod unnoticed;
 mod live_catalog;
 mod query_check;
+mod authority_json;
 use crate::{
     ast, backend, check, driver_host, elaborate, embedded, interpreter, ir, ir_text, json, runtime,
     source, reuse, store, sha256, optimizer,
@@ -22,6 +23,7 @@ struct Options {
     proof: Option<String>,
     artifacts: Vec<String>,
     program: Option<crate::program_directory::Plan>,
+    authority_json: bool,
     grants: Vec<String>,
     trace: Option<String>,
     replay: bool,
@@ -76,7 +78,7 @@ struct Options {
 }
 
 fn usage() -> &'static str {
-    "valvalia check|build|check-units|build-units|build-entries|run|test|ir|authority|residual|proof|proof-digest|query|edit|compare|certificate <source.vva|program.vvair> [options]\nvalvalia proof INPUT --entry NAME --proof FILE\nvalvalia proof-digest INPUT --entry NAME\nvalvalia check|ir|build|run|test|authority PROGRAM_DIRECTORY [options]\n\nFind a definition and its dependencies/users together in an indexed snapshot:\n  query --kind neighborhood --id math::increment\n  (Use the task's declaration or .vva path; supply SOURCE/store selectors if not injected.)\n\n  check  Check all source or input IR\n  build  Write a static Linux x86-64 executable\n  build-entries  Write multiple entry images and matched authority reports\n  check-units  Independently check source units through authenticated interfaces\n  build-units  Check units and stream a static executable from admitted objects\n  build-child  Write a transfer-only ELF and authenticated .admission\n  image-authority  Authenticate exact child bytes and canonical checked slots\n  run    Execute main (or probe); bytes after -- are program arguments\n  test   Run #[test] functions through native and interpreter routes\n  ir     Write checked valvalia IR\n  authority  Report entry grants and reachable checked-IR effects\n  residual  List post-acquisition instruction traps in a checked function closure\n  query  Inspect authenticated definitions and dependencies\n  edit   Check and publish an identity-addressed transaction (--change FILE, --request JSON or --against SOURCE)\n  compare  Compare checked meaning with --against SOURCE\n  certificate  Certify checked changes with --against PARENT\n  delta  Print frequent accepted forms that differ from Rust\n\n  --target x86_64-uefi         Admit, build or model a UEFI entry\n  --target valvalia-user      Build the checked ring-3 image\n  --user-image PATH           Embed a valvalia-user image in a UEFI memory route\n  --entry NAME                 Select an entry\n  --artifact NAME=ENTRY       Select an image for build-entries; -o names its directory\n  --grant NAME[=VALUE]          Grant an owned entry capability (repeatable)\n  --engine native|interpreter  Select the execution route\n  --record PATH | --replay PATH  Record or replay interpreter run capabilities\n  -o PATH                     Write an artifact or IR\n  --stats                     Report phase times, counts and peak RSS\n  --items                     After a source check refusal, report which functions still check without the refused source\n  --blocker-sets              Observe independent blockers after source check refusal\n  --profile                   Sample CPU to OUTPUT.samples.PID in built programs\n  --profile-ir PATH           Write the exact selected native IR beside a profiled build\n  --copy-sites                Report profile sites with --profile-ir, --limit and --bytes\n  --index                     Publish a structural snapshot during a stored build\n  --kind QUESTION             Select query (see query --help)\n  --id ID                     Select an identity (default crate)\n  --snapshot HEX              Pin an immutable source snapshot\n  --cursor HEX                Continue the same authenticated question\n  --depth N --limit N --bytes N  Bound traversal, fact count and answer bytes\n  --inline-limit N            Recheck inlining of bodies with at most N IR operations (build: 48, otherwise 0)\n  --also-default              Test expectations at default and explicit --inline-limit\n  --stack-bytes N             Trap R0008 above N stack bytes per thread (default 268435456)\n  --no-opt                    Keep original checked IR for native emission\n  profile SAMPLES             Report top self and inclusive functions\n  --jobs N                    Native test workers (1..8)\n  --witness RUSTC             Compare marked cases with optional rustc\n  --source-dir DIR            Grant a root for source reads\n  --debug-assertions on|off    Select source cfg(debug_assertions), default on\n  --macro-provider CRATE:ALIAS=PATH  Select an explicit macro provider source root\n  --macro-provider-dependency OWNER:ALIAS=CRATE  Bind a provider dependency to a selected crate\n  --macro-provider-generated OWNER=PATH  Select one generated source file beneath --source-dir\n  --macro-provider-env OWNER:NAME=VALUE  Select an include-path environment value for a provider\n  --library-dir DIR           Use explicit library sources\n  --no-library                Compile without the source library\n  --runtime-source PATH       Use an explicit source runtime\n  --store DIR                 Reuse authenticated work beneath this Directory\n  --store-key PATH            Grant a private 32-byte key outside source roots\n  --image-key PATH            Private child-admission key outside all source grants\n  --admission PATH            Child admission record (default IMAGE.admission)\n  --store-bytes N             Bound disposable bytes (default 268435456)\n  --no-store                  Disable stored reuse\n  --input-bytes N             Bound cumulative source/include or one IR input (default 134217728)\n  --manifest-bytes N          Bound a program or unit manifest (default 16777216)\n  --unit-provider PATH         Select a separate raw IR provider for check or interpreter run\n  --unchecked-ir              Interpret raw IR for checker testing\n  runtime-ir                  Write the checked source runtime as IR\n  check-library               Check every source library body\n\nUnit manifests under --source-dir: literal UNITS (name=path), DEPENDS (name=dependency),\nENTRY (module::function). Group mutual recursion in one unit; use crate::UNIT.\nUnit commands require --store and private --store-key. build-units accepts -o/--grant;\nno --inline-limit. Nongeneric bodies link through interfaces; generics remain templates.\n\nScalar runs print the value; floats print exact bits as f32:0x01234567 or f64:0x0123456789abcdef.\n"
+    "valvalia check|build|check-units|build-units|build-entries|run|test|ir|authority|residual|proof|proof-digest|query|edit|compare|certificate <source.vva|program.vvair> [options]\nvalvalia proof INPUT --entry NAME --proof FILE\nvalvalia proof-digest INPUT --entry NAME\nvalvalia check|ir|build|run|test|authority PROGRAM_DIRECTORY [options]\n\nFind a definition and its dependencies/users together in an indexed snapshot:\n  query --kind neighborhood --id math::increment\n  (Use the task's declaration or .vva path; supply SOURCE/store selectors if not injected.)\n\n  check  Check all source or input IR\n  build  Write a static Linux x86-64 executable\n  build-entries  Write multiple entry images and matched authority reports\n  check-units  Independently check source units through authenticated interfaces\n  build-units  Check units and stream a static executable from admitted objects\n  build-child  Write a transfer-only ELF and authenticated .admission\n  image-authority  Authenticate exact child bytes and canonical checked slots\n  run    Execute main (or probe); bytes after -- are program arguments\n  test   Run #[test] functions through native and interpreter routes\n  ir     Write checked valvalia IR\n  authority  Report entry grants and reachable checked-IR effects (PROGRAM_DIRECTORY --format json-v1)\n  residual  List post-acquisition instruction traps in a checked function closure\n  query  Inspect authenticated definitions and dependencies\n  edit   Check and publish an identity-addressed transaction (--change FILE, --request JSON or --against SOURCE)\n  compare  Compare checked meaning with --against SOURCE\n  certificate  Certify checked changes with --against PARENT\n  delta  Print frequent accepted forms that differ from Rust\n\n  --target x86_64-uefi         Admit, build or model a UEFI entry\n  --target valvalia-user      Build the checked ring-3 image\n  --user-image PATH           Embed a valvalia-user image in a UEFI memory route\n  --entry NAME                 Select an entry\n  --artifact NAME=ENTRY       Select an image for build-entries; -o names its directory\n  --grant NAME[=VALUE]          Grant an owned entry capability (repeatable)\n  --engine native|interpreter  Select the execution route\n  --record PATH | --replay PATH  Record or replay interpreter run capabilities\n  -o PATH                     Write an artifact or IR\n  --stats                     Report phase times, counts and peak RSS\n  --items                     After a source check refusal, report which functions still check without the refused source\n  --blocker-sets              Observe independent blockers after source check refusal\n  --profile                   Sample CPU to OUTPUT.samples.PID in built programs\n  --profile-ir PATH           Write the exact selected native IR beside a profiled build\n  --copy-sites                Report profile sites with --profile-ir, --limit and --bytes\n  --index                     Publish a structural snapshot during a stored build\n  --kind QUESTION             Select query (see query --help)\n  --id ID                     Select an identity (default crate)\n  --snapshot HEX              Pin an immutable source snapshot\n  --cursor HEX                Continue the same authenticated question\n  --depth N --limit N --bytes N  Bound traversal, fact count and answer bytes\n  --inline-limit N            Recheck inlining of bodies with at most N IR operations (build: 48, otherwise 0)\n  --also-default              Test expectations at default and explicit --inline-limit\n  --stack-bytes N             Trap R0008 above N stack bytes per thread (default 268435456)\n  --no-opt                    Keep original checked IR for native emission\n  profile SAMPLES             Report top self and inclusive functions\n  --jobs N                    Native test workers (1..8)\n  --witness RUSTC             Compare marked cases with optional rustc\n  --source-dir DIR            Grant a root for source reads\n  --debug-assertions on|off    Select source cfg(debug_assertions), default on\n  --macro-provider CRATE:ALIAS=PATH  Select an explicit macro provider source root\n  --macro-provider-dependency OWNER:ALIAS=CRATE  Bind a provider dependency to a selected crate\n  --macro-provider-generated OWNER=PATH  Select one generated source file beneath --source-dir\n  --macro-provider-env OWNER:NAME=VALUE  Select an include-path environment value for a provider\n  --library-dir DIR           Use explicit library sources\n  --no-library                Compile without the source library\n  --runtime-source PATH       Use an explicit source runtime\n  --store DIR                 Reuse authenticated work beneath this Directory\n  --store-key PATH            Grant a private 32-byte key outside source roots\n  --image-key PATH            Private child-admission key outside all source grants\n  --admission PATH            Child admission record (default IMAGE.admission)\n  --store-bytes N             Bound disposable bytes (default 268435456)\n  --no-store                  Disable stored reuse\n  --input-bytes N             Bound cumulative source/include or one IR input (default 134217728)\n  --manifest-bytes N          Bound a program or unit manifest (default 16777216)\n  --unit-provider PATH         Select a separate raw IR provider for check or interpreter run\n  --unchecked-ir              Interpret raw IR for checker testing\n  runtime-ir                  Write the checked source runtime as IR\n  check-library               Check every source library body\n\nUnit manifests under --source-dir: literal UNITS (name=path), DEPENDS (name=dependency),\nENTRY (module::function). Group mutual recursion in one unit; use crate::UNIT.\nUnit commands require --store and private --store-key. build-units accepts -o/--grant;\nno --inline-limit. Nongeneric bodies link through interfaces; generics remain templates.\n\nScalar runs print the value; floats print exact bits as f32:0x01234567 or f64:0x0123456789abcdef.\n"
 }
 
 fn delta() -> &'static str {
@@ -116,6 +118,7 @@ fn options(bytes: Vec<Vec<u8>>) -> Result<Options, String> {
         proof: None,
         artifacts: Vec::new(),
         program: None,
+        authority_json: false,
         grants: Vec::new(),
         output: None,
         uefi: false,
@@ -194,7 +197,7 @@ fn options(bytes: Vec<Vec<u8>>) -> Result<Options, String> {
             "--items" => out.items = true,
             "--no-library" => out.no_library = true,
             "--no-store" => { out.no_store = true; out.store_directory = None; out.store_key = None; },
-            "--entry" | "--proof" | "--record" | "--replay" | "--artifact" | "-o" | "--engine" | "--engines" | "--source-dir" | "--macro-provider" | "--macro-provider-dependency" | "--macro-provider-generated" | "--macro-provider-env" | "--library-dir"
+            "--format" | "--entry" | "--proof" | "--record" | "--replay" | "--artifact" | "-o" | "--engine" | "--engines" | "--source-dir" | "--macro-provider" | "--macro-provider-dependency" | "--macro-provider-generated" | "--macro-provider-env" | "--library-dir"
             | "--runtime-source" | "--debug-assertions" | "--jobs" | "--witness" | "--grant" | "--store" | "--store-key" | "--store-bytes" | "--input-bytes" | "--manifest-bytes" | "--inline-limit" | "--stack-bytes" | "--image-key" | "--admission"
             | "--target" | "--user-image" | "--unit-provider" | "--kind" | "--id" | "--depth" | "--limit" | "--bytes" | "--snapshot" | "--cursor" | "--profile-ir"
             | "--require-unit-law" | "--unit-law-tool" | "--unit-law-arg" => {
@@ -221,6 +224,12 @@ fn options(bytes: Vec<Vec<u8>>) -> Result<Options, String> {
                     "--snapshot" => out.query.snapshot = Some(value),
                     "--cursor" => out.query.cursor = Some(value),
                     "--profile-ir" => out.profile_ir = Some(value),
+                    "--format" => {
+                        if out.command != "authority" || value != "json-v1" || out.authority_json {
+                            return Err("E_USAGE authority PROGRAM_DIRECTORY accepts --format json-v1 once".to_string());
+                        }
+                        out.authority_json = true;
+                    }
                     "--entry" => out.entry = Some(value),
                     "--proof" => {
                         if out.proof.is_some() { return Err("E_USAGE duplicate --proof".to_string()); }
@@ -2379,6 +2388,9 @@ fn execute(world: &mut World, options: &Options, stats: &mut Stats, memo: &mut M
             return Ok(0);
         }
     }
+    if options.authority_json {
+        return Err("E_USAGE authority --format json-v1 requires a program directory".to_string());
+    }
     execute_source(world, options, stats, memo)
 }
 
@@ -2575,7 +2587,19 @@ fn execute_source(world: &mut World, options: &Options, stats: &mut Stats, memo:
     if options.command == "authority" {
         let selected = checked_entry(checked.original().program(), &options.entry)?;
         if let Some(plan) = &options.program {
-            prepare_grants(checked.original().program(), selected, options)?;
+            let prepared = prepare_grants(checked.original().program(), selected, options)?;
+            if options.authority_json {
+                let grants = admitted_grants(world, prepared, options)?;
+                let original = checked.original().checked();
+                let analysis = crate::authority::analyze_sites(original, selected)?;
+                let producer = match &memo.store {
+                    Some(store) => store.query_producer(),
+                    None => hex(&child_producer(world)?),
+                };
+                let output = authority_json::render(plan, original, &analysis, &grants, options, memo, &producer)?;
+                world.stdout().write(output.as_bytes());
+                return Ok(0);
+            }
             world.stdout().write(format!("program {}\nconfigured grants:\n", quoted(&plan.manifest)).as_bytes());
             for grant in &plan.grants { world.stdout().write(format!("  {}\n", quoted(grant)).as_bytes()); }
         }
@@ -3491,7 +3515,7 @@ fn compile_snapshot(
         let path = diagnostic_source_path(&options.path, options);
         let bytes = if let Some(root) = options.source_directory.as_ref() {
             let mut directory = world.directory(root).map_err(|errno: i64| io(root, "open directory", errno))?;
-            let track_store = memo.store.is_some();
+            let track_store = memo.store.is_some() || options.authority_json;
             memo.read_source(&mut directory, root, &options.path, stats, track_store, &mut remaining)?
                 .ok_or_else(|| io(&path, "open", 2))?
         } else { memo.read_path(world, &options.path)? };
@@ -3545,6 +3569,7 @@ fn compile_snapshot(
     // reads still record exact inputs, including absent module candidates.
     let mut parse_store = memo.store.take();
     let track_store = parse_store.is_some();
+    let track_inputs = track_store || options.authority_json;
     let mut parsed_files = 0usize;
     let mut reused_files = 0usize;
     // Distinct roots/library mounts and configurations do not displace each
@@ -3581,19 +3606,19 @@ fn compile_snapshot(
         } else if path.starts_with("$std/") {
             match library.as_mut() {
                 Some(directory) => {
-                    let read = memo.read_source(directory, options.library_directory.as_ref().unwrap(), &path[5..], stats, track_store, &mut remaining);
+                    let read = memo.read_source(directory, options.library_directory.as_ref().unwrap(), &path[5..], stats, track_inputs, &mut remaining);
                     if library_unchanged && !matches!(&read, Ok(text) if *text == embedded::library(path)) { library_unchanged = false; }
                     read
                 },
                 None => Ok(embedded::library(path)),
             }
         } else if absolute_source && path.starts_with('/') {
-            memo.read_source(&mut directory, &directory_path, &path[1..], stats, track_store, &mut remaining)
+            memo.read_source(&mut directory, &directory_path, &path[1..], stats, track_inputs, &mut remaining)
         } else if options.source_directory.is_some() {
             let path = source::scoped_path(path)?;
-            memo.read_source(&mut directory, &directory_path, &path, stats, track_store, &mut remaining)
+            memo.read_source(&mut directory, &directory_path, &path, stats, track_inputs, &mut remaining)
         } else {
-            memo.read_source(&mut directory, &directory_path, path, stats, track_store, &mut remaining)
+            memo.read_source(&mut directory, &directory_path, path, stats, track_inputs, &mut remaining)
         };
         if let Ok(Some(bytes)) = &result {
             if memo.capture_catalog && path.starts_with("$std/") && options.library_directory.is_none() {

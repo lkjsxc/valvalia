@@ -257,5 +257,6 @@ for adopted in examples/site examples/journal examples/desk; do
         "$((($(date +%s%N) - adopted_built_ns) / 1000000))" \
         "$adopted_load_before" "$adopted_load_built" "$(cat /proc/loadavg)"
 done
+python3 -I tools/authority-report-test.py "$compiler"
 bash tools/programs-unit-cases.sh "$compiler" src/programs_directory_cases.vva
 printf 'ok program directories (checking, IR export, module discovery, cases, authority, exact grants, invocation environment, literal source, isolated cache identity)\n'

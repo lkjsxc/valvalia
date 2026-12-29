@@ -11,6 +11,7 @@ pub mod json;
 pub mod ir;
 pub mod entry_grants;
 pub mod program_directory;
+pub use std::sha256;
 
 fn reject(text: &str, fragment: &str) {
     match program_directory::parse("/specimen", text) {

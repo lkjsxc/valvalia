@@ -5,10 +5,12 @@ use crate::{ast, entry_grants, ir, source, syntax};
 #[derive(Clone)]
 pub struct Plan {
     pub manifest: String,
+    pub manifest_sha256: String,
     pub directory: String,
     pub source: String,
     pub entry: String,
     pub grants: Vec<String>,
+    pub grant_lines: Vec<usize>,
     pub cases: Vec<String>,
 }
 
@@ -52,7 +54,7 @@ fn string(program: &ast::Program, value: usize) -> Option<String> {
     }
 }
 
-fn strings(program: &ast::Program, value: usize) -> Option<Vec<String>> {
+fn strings(program: &ast::Program, value: usize) -> Option<(Vec<String>, Vec<usize>)> {
     let inner = match &program.exprs[value].kind {
         ast::Expr::Borrow { mutable: false, value } => *value,
         _ => return None,
@@ -60,8 +62,12 @@ fn strings(program: &ast::Program, value: usize) -> Option<Vec<String>> {
     match &program.exprs[inner].kind {
         ast::Expr::Array(items) => {
             let mut result = Vec::new();
-            for item in items { result.push(string(program, *item)?); }
-            Some(result)
+            let mut lines = Vec::new();
+            for item in items {
+                result.push(string(program, *item)?);
+                lines.push(program.exprs[*item].span.line);
+            }
+            Some((result, lines))
         }
         _ => None,
     }
@@ -89,7 +95,7 @@ pub fn parse_configured(directory: &str, text: &str, configuration: ast::BuildCo
     })?;
     let mut source: Option<String> = None;
     let mut entry: Option<String> = None;
-    let mut grants: Option<Vec<String>> = None;
+    let mut grants: Option<(Vec<String>, Vec<usize>)> = None;
     let mut cases: Option<Vec<String>> = None;
     for item in &program.items {
         let constant = match item {
@@ -127,7 +133,7 @@ pub fn parse_configured(directory: &str, text: &str, configuration: ast::BuildCo
                     grants = Some(value);
                 } else {
                     if cases.is_some() { return Err(problem(&location, "duplicate CASES")); }
-                    cases = Some(value);
+                    cases = Some(value.0);
                 }
             }
             _ => return Err(problem(&location, &format!("unknown constant {}", constant.name))),
@@ -135,7 +141,7 @@ pub fn parse_configured(directory: &str, text: &str, configuration: ast::BuildCo
     }
     let source = source.ok_or_else(|| problem(&manifest, "missing SOURCE: &str"))?;
     let entry = entry.ok_or_else(|| problem(&manifest, "missing ENTRY: &str"))?;
-    let grants = grants.ok_or_else(|| problem(&manifest, "missing GRANTS: &[&str]"))?;
+    let (grants, grant_lines) = grants.ok_or_else(|| problem(&manifest, "missing GRANTS: &[&str]"))?;
     let cases = cases.ok_or_else(|| problem(&manifest, "missing CASES: &[&str]"))?;
     if !beneath(&source) {
         return Err(problem(&manifest, "SOURCE must be a nonempty relative path beneath the program directory"));
@@ -153,7 +159,8 @@ pub fn parse_configured(directory: &str, text: &str, configuration: ast::BuildCo
         if seen.contains(&path) { return Err(problem(&manifest, &format!("duplicate CASES path {path}"))); }
         seen.push(path);
     }
-    Ok(Plan { manifest, directory: directory.to_string(), source, entry, grants, cases: seen })
+    let manifest_sha256 = crate::sha256::hex_digest(text.as_bytes());
+    Ok(Plan { manifest, manifest_sha256, directory: directory.to_string(), source, entry, grants, grant_lines, cases: seen })
 }
 
 pub fn load(world: &mut World, path: &str, configuration: ast::BuildConfiguration, limit: usize) -> Result<Option<Plan>, String> {
