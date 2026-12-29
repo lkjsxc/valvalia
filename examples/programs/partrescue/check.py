@@ -183,7 +183,25 @@ def audits():
         yield request(frame, "audit"), Model(frame).restore(audit=True)
 
 
+def serial():
+    frames = [archive(b"ABCD", 2, 1, [0, 1, 2]), archive(b"x", 1, 1, [0]),
+              archive(b"", 1, 16), archive(b"abcdefghi", 3, 1, [0, 1, 4, 5, 8]),
+              archive(bytes(range(70)), 3, 16, [0, 1, 3]), *disagreements()]
+    for count in range(1, 5):
+        for frame in frames:
+            yield request(frame, f"audit {count}"), Model(frame).restore(audit=True)
+        stalled = archive(b"ABCD", 2, 1, range(4))
+        m = Model(stalled)
+        m.restore(audit=True)
+        m.cells[1, 1] = b"D"
+        yield request(stalled, f"audit {count}") + "U 1 1 44\n", m.restore(audit=True)
+    for invalid in [0, 5]:
+        yield request(frames[0], f"audit {invalid}"), "error 1 workers\n"
+
+
 def cases(n):
+    if n >= 9:
+        yield from serial()
     if n >= 8:
         yield from audits()
     if n >= 7:
@@ -230,7 +248,7 @@ def check(engine, stage, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 9))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 10))
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:

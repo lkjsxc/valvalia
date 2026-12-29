@@ -65,11 +65,3 @@ impl Line {
         line
     }
 }
-
-pub fn scan_all(grid: &Grid) -> Vec<Line> {
-    let mut lines = Vec::new();
-    for id in 0..grid.rows + grid.cols {
-        lines.push(Line::scan(grid, id));
-    }
-    lines
-}

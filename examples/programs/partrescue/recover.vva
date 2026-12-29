@@ -1,37 +1,32 @@
 //! The owner inspects one snapshot at a time, including a final clean round.
 use crate::agreement;
 use crate::grid::Grid;
-use crate::lines::{self, Line};
+use crate::dispatch::{self, Workers};
+use crate::protocol::Request;
 use crate::offers::{self, Proposal};
 use crate::parse::{Archive, Mode};
 use crate::wire::hex;
 
 pub struct Session {
     pub grid: Grid,
-    lines: Vec<Line>,
-    round: usize,
+    workers: Workers,
+    id: Request,
     mode: Mode,
 }
 
-pub fn start(archive: Archive) -> Session {
-    let lines = lines::scan_all(&archive.grid);
+pub fn start(archive: Archive, number: usize) -> Session {
+    let workers = dispatch::create(&archive.grid, archive.workers);
     Session {
         grid: archive.grid,
-        lines,
-        round: 0,
+        workers,
+        id: Request { archive: number, step: 0 },
         mode: archive.mode,
     }
 }
 
 impl Session {
     fn update(&mut self, writes: &[Proposal]) {
-        for p in writes {
-            let r = p.pos / self.grid.cols;
-            let c = self.grid.rows + p.pos % self.grid.cols;
-            let data = &p.bytes[..self.grid.width];
-            self.lines[r].accept(p.pos, data);
-            self.lines[c].accept(p.pos, data);
-        }
+        self.workers.apply(self.id, writes);
         agreement::install(&mut self.grid, writes);
     }
 
@@ -60,11 +55,11 @@ impl Session {
     // True leaves the saved residuals available for a future supply.
     pub fn advance(&mut self, out: &mut Vec<u8>) -> bool {
         loop {
-            self.round += 1;
-            let mut report = offers::gather(&self.lines);
+            self.id.step += 1;
+            let mut report = self.workers.inspect(self.id);
             let trace = self.mode != Mode::Restore;
             if trace {
-                offers::show(out, &self.grid, self.round, &report);
+                offers::show(out, &self.grid, self.id.step, &report);
             }
             let audit = self.mode == Mode::Audit;
             let preview = self.mode == Mode::Scan;

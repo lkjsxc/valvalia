@@ -1,0 +1,100 @@
+//! One proposal join followed by one update join per accepted batch.
+use crate::grid::Grid;
+use crate::offers::{self, Proposal, Report};
+use crate::protocol::{self, Layout, Parcel, Reply, Request};
+use crate::worker::{self, Slot};
+
+pub struct Workers {
+    pub layout: Layout,
+    slots: Vec<Slot>,
+    pub complete: usize,
+}
+
+pub fn create(grid: &Grid, count: usize) -> Workers {
+    let layout = protocol::layout(grid, count);
+    let mut slots = Vec::new();
+    for index in 0..count {
+        slots.push(worker::assigned(grid, layout, index));
+    }
+    Workers { layout, slots, complete: 0 }
+}
+
+fn merge(report: &mut Report, reply: Reply, layout: Layout) {
+    for line in reply.report.errors {
+        assert!(layout.owner(line) == reply.worker);
+        report.errors.push(line);
+    }
+    for p in reply.report.proposals {
+        assert!(layout.owner(p.line) == reply.worker);
+        assert!(layout.contains(p.line, p.pos));
+        report.proposals.push(p);
+    }
+}
+
+pub fn route(id: Request, layout: Layout, writes: &[Proposal]) -> Vec<Parcel> {
+    let mut parcels: Vec<Parcel> = Vec::new();
+    for worker in 0..layout.workers {
+        parcels.push(Parcel { id, worker, updates: Vec::new() });
+    }
+    for p in writes {
+        let row = layout.row(p.pos);
+        let col = layout.column(p.pos);
+        // Even when these are the same slot they are two distinct lines.
+        parcels[layout.owner(row)].updates.push(protocol::update(id, row, p));
+        parcels[layout.owner(col)].updates.push(protocol::update(id, col, p));
+    }
+    parcels
+}
+
+impl Workers {
+    fn gather(&mut self, id: Request) {
+        for slot in &mut self.slots {
+            slot.inspect(id);
+        }
+    }
+
+    fn scatter(&mut self, id: Request) {
+        let layout = self.layout;
+        for slot in &mut self.slots {
+            slot.deliver(layout, id);
+        }
+    }
+
+    pub fn inspect(&mut self, id: Request) -> Report {
+        self.gather(id);
+        let mut report = offers::empty();
+        let mut examined = 0usize;
+        self.complete = 0;
+        // Move replies out only after every slot has finished.
+        for slot in &mut self.slots {
+            let reply = slot.reply.take().unwrap();
+            assert!(reply.id.matches(id));
+            assert!(reply.worker == slot.index);
+            assert!(reply.examined == slot.lines.len());
+            examined += reply.examined;
+            self.complete += reply.complete;
+            merge(&mut report, reply, self.layout);
+        }
+        assert!(examined == self.layout.lines());
+        report.proposals.sort_by_key(|p| p.line);
+        report.errors.sort();
+        report
+    }
+
+    pub fn apply(&mut self, id: Request, writes: &[Proposal]) {
+        let parcels = route(id, self.layout, writes);
+        for parcel in parcels {
+            let worker = parcel.worker;
+            self.slots[worker].parcel = Some(parcel);
+        }
+        self.scatter(id);
+        let mut delivered = 0usize;
+        for slot in &mut self.slots {
+            let receipt = slot.receipt.take().unwrap();
+            assert!(receipt.id.matches(id));
+            assert!(receipt.worker == slot.index);
+            delivered += receipt.applied;
+        }
+        assert!(delivered == writes.len() * 2);
+    }
+}

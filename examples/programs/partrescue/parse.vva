@@ -15,6 +15,7 @@ pub enum Mode {
 
 pub struct Archive {
     pub mode: Mode,
+    pub workers: usize,
     pub grid: Grid,
 }
 
@@ -73,9 +74,15 @@ fn check_record(p: &Fields, g: &mut Grid, seen: &mut [bool]) -> Result<(), Fault
 pub fn read(lines: &[Vec<u8>]) -> Result<Archive, Fault> {
     let header = fields(&lines[0], 1);
     let mut mode = Mode::Restore;
-    if header.words.len() == 6 {
+    let mut workers = 1usize;
+    if header.words.len() == 7 {
+        workers = header.number(6)?;
+        if workers == 0 || workers > 4 { return Err(fault(1, b"workers")); }
+    }
+    if header.words.len() == 6 || header.words.len() == 7 {
         let name = header.words[5];
-        if name == b"scan" { mode = Mode::Scan; }
+        if name == b"restore" { mode = Mode::Restore; }
+        else if name == b"scan" { mode = Mode::Scan; }
         else if name == b"step" { mode = Mode::Step; }
         else if name == b"list" { mode = Mode::List; }
         else if name == b"audit" { mode = Mode::Audit; }
@@ -109,5 +116,5 @@ pub fn read(lines: &[Vec<u8>]) -> Result<Archive, Fault> {
     if lines.len() != count + 1 {
         return Err(fault(lines.len() + 1, b"missing"));
     }
-    Ok(Archive { grid, mode })
+    Ok(Archive { grid, mode, workers })
 }

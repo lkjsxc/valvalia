@@ -7,8 +7,8 @@ beside its library, run the sample or the cumulative checks.
 p=examples/programs/partrescue
 V=$VALVALIA_COMPILER
 "$V" run "$p/main.vva" --no-store --library-dir "${V%/*}/library" --engine native --grant input --grant out < "$p/fixtures/pack.txt"
-python3 -B "$p/check.py" interpreter --through 8
-python3 -B "$p/check.py" native --through 8
+python3 -B "$p/check.py" interpreter --through 9
+python3 -B "$p/check.py" native --through 9
 rustc --edition=2021 -O "$p/witness.rs" -o target/comparison
 target/comparison < "$p/fixtures/pack.txt"
 ```
@@ -64,3 +64,10 @@ block to a linear boxed array. Explicit returns in each match arm
 discharge the token. The checker enforces consumption on normal return.
 It does not infer which cell owns that value, or whether two copies
 agree. The program checks those facts and compares the counts.
+
+An optional worker count from 1 to 4 follows the mode (`restore` is
+the default mode). Number the lines with rows first. Worker `i` owns
+all line IDs congruent to `i` modulo the count. Workers retain separate
+line records across requests, including while stalled. A request names
+the archive and round. Each installation sends one update for each
+incident line, even if the same worker owns both.
