@@ -1,0 +1,8 @@
+// expect: reject E_MOVE 7
+fn consume(batch: Vec<usize>) -> usize { batch[0] }
+fn main() -> usize {
+    let batch = vec![7usize];
+    let send = move || consume(batch);
+    let first = send();
+    first + send()
+}

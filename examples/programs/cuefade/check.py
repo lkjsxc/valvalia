@@ -1,6 +1,7 @@
 """Compare complete responses in one batch per engine."""
 from oracle import expected, reconstruct
 from itertools import product
+import negative
 import argparse
 import os
 from pathlib import Path
@@ -157,12 +158,14 @@ def check(engine, stage, pairs):
     compare("rust", pairs, run([TMP / "compare"], data))
     cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
     compare(engine, pairs, run(cmd, data))
+    if stage >= 12:
+        negative.run_pairs(V, FLAGS, engine, TMP)
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=("interpreter", "native"))
-    p.add_argument("--through", type=int, required=True, choices=range(1, 12))
+    p.add_argument("--through", type=int, required=True, choices=range(1, 13))
     args = p.parse_args()
     tests = list(cases(args.through))
     try:
@@ -172,4 +175,5 @@ if __name__ == "__main__":
     except Exception as error:
         print(f"failed expected={len(tests)} reason={error}", file=sys.stderr)
         raise
-    print(f"complete through={args.through} results={len(tests)}")
+    n = len(tests) + (12 if args.through >= 12 else 0)
+    print(f"complete through={args.through} expected={n} completed={n} results={n} missing=0")

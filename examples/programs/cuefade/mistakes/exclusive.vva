@@ -1,0 +1,11 @@
+// expect: reject E_BORROW 4
+struct Pair { x: usize, y: usize }
+fn select<'a>(p: &'a mut Pair) -> (&'a mut usize, &'a mut usize) {
+    (&mut p.x, &mut p.x)
+}
+fn main() -> usize {
+    let mut pair = Pair { x: 2, y: 3 };
+    let (left, right) = select(&mut pair);
+    *left += *right;
+    *left
+}

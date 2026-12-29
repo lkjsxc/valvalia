@@ -188,3 +188,47 @@ with no timing threshold.
 | busy | active | 927921067 | 133961 | 6926.8 | 47469 | 198 | 123 | 273 | 1766 |
 | black | scan | 723357529 | 150773 | 4797.7 | 84819 | 728 | 48 | 273 | 1162 |
 | black | active | 557564580 | 110397 | 5050.5 | 68077 | 208 | 48 | 273 | 1162 |
+
+## Compiler controls
+
+The [paired sources](mistakes/) cover a name outliving temporary text,
+mutation while a cue is borrowed, aliasing exclusive views, a consumed
+closure called again, a batch consumed twice and a worker result left
+unjoined. Each rejection is pinned to the diagnostic code and line. The
+passing partner must produce its exact value. Rust checks the five shared
+pairs with a scalar-printing entry. Joining is a valvalia obligation.
+Range, content, priority and freshness checks belong to Cue Fade.
+
+While developing the example, an unsuffixed captured integer in a generic
+policy call produced E_TRAIT. The program spells it `0usize`. Direct
+`self.last = *item` from a mutable name slot produced E_BORROW. The program
+reborrows the slot as shared for that assignment. The generic helper taking
+an optional mutable channel worked directly. Two mutable inputs given the
+same lifetime can also leave the origin of a returned pair ambiguous.
+The exclusive-view pair here uses two fields of one input.
+
+## Reproduce the comparisons
+
+With Rust and Python 3 on PATH and the compiler selected above, run from
+the repository root. The Rust program accepts the same valid request batches
+on stdin and is an independent bounded-fixture comparison. Only the valvalia
+entry enforces the byte and batch ceilings.
+
+```sh
+mkdir -p target/cuefade
+rustc --edition=2024 -O "$D/compare.rs" -o target/cuefade/compare
+target/cuefade/compare < "$D/fixtures/interrupt.txt"
+for engine in interpreter native; do
+  python3 -B "$D/check.py" "$engine" --through 12
+  python3 -B "$D/interrupt.py" "$engine"
+done
+```
+
+The harness writes its input and expected output under `target/cuefade`.
+The Python model builds a history per playback and channel, evaluates the
+segment in force with exact fractions and floors at the point of use.
+The Rust model fills complete playback tables before mixing. The trace
+test expands changes back to dense rows. It exhausts the 128 two-command
+scripts over eight choices at equal or adjacent ticks. The interruption
+test changes one expression in a scratch copy and requires exactly
+0, 25, 100, 50, 0 from that copy.
