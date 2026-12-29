@@ -1,0 +1,243 @@
+//! A blocked sender keeps its message until its turn. The head of each
+//! line keeps its place between notification and its next poll.
+use crate::executor::{Context, Erase, Pool, Task};
+use crate::wake::Waker;
+use std::collections::VecDeque;
+use std::rc::Rc;
+
+struct Line {
+    queue: VecDeque<Rc<Waker>>,
+}
+
+impl Line {
+    fn new() -> Line {
+        Line {
+            queue: VecDeque::new(),
+        }
+    }
+
+    fn turn(&self, id: usize) -> bool {
+        match self.queue.front() {
+            Some(w) => w.id == id,
+            None => true,
+        }
+    }
+
+    fn head(&self) -> Option<Rc<Waker>> {
+        if let Some(w) = self.queue.front() {
+            return Some(w.clone());
+        }
+        None
+    }
+
+    fn park(&mut self, waker: Rc<Waker>) {
+        if !self.queue.iter().any(|w| w.id == waker.id) {
+            self.queue.push_back(waker);
+        }
+    }
+
+    fn leave(&mut self, id: usize) {
+        if let Some(pos) = self.queue.iter().position(|w| w.id == id) {
+            self.queue.remove(pos);
+        }
+    }
+}
+
+pub struct Channel {
+    capacity: usize,
+    pub peak: usize,
+    closed: bool,
+    messages: VecDeque<usize>,
+    senders: Line,
+    readers: Line,
+}
+
+impl Channel {
+    pub fn new(capacity: usize) -> Channel {
+        assert!(capacity > 0);
+        Channel {
+            capacity,
+            peak: 0,
+            closed: false,
+            messages: VecDeque::new(),
+            senders: Line::new(),
+            readers: Line::new(),
+        }
+    }
+
+    fn writable(&self) -> bool {
+        self.messages.len() < self.capacity
+    }
+
+    pub fn drained(&self) -> bool {
+        self.messages.is_empty() && self.senders.queue.is_empty() && self.readers.queue.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.messages.len()
+    }
+}
+
+pub enum SendState {
+    Sent,
+    Pending,
+    Closed,
+}
+
+pub enum Delivery {
+    Message(usize),
+    Pending,
+    Closed,
+}
+
+impl Context {
+    pub fn channel(&mut self, capacity: usize) -> usize {
+        let index = self.ports.len();
+        self.ports.push(Channel::new(capacity));
+        index
+    }
+
+    fn notify(&mut self, port: usize) {
+        let ch = &self.ports[port];
+        let read = if ch.len() > 0 || ch.closed {
+            ch.readers.head()
+        } else {
+            None
+        };
+        let write = if ch.writable() || ch.closed {
+            ch.senders.head()
+        } else {
+            None
+        };
+        if let Some(w) = read {
+            self.wake(&w);
+        }
+        if let Some(w) = write {
+            self.wake(&w);
+        }
+    }
+
+    pub fn close(&mut self, port: usize) {
+        self.ports[port].closed = true;
+        self.notify(port);
+    }
+
+    pub fn send_setup(&mut self, port: usize, message: usize) {
+        let ch = &mut self.ports[port];
+        assert!(ch.writable() && !ch.closed);
+        ch.messages.push_back(message);
+        ch.peak = ch.peak.max(ch.len());
+    }
+
+    pub fn send(&mut self, port: usize, message: usize) -> SendState {
+        let me = self.handle(self.current);
+        let ch = &mut self.ports[port];
+        let status = if ch.closed {
+            SendState::Closed
+        } else if !ch.writable() || !ch.senders.turn(me.id) {
+            ch.senders.park(me);
+            return SendState::Pending;
+        } else {
+            ch.messages.push_back(message);
+            ch.peak = ch.peak.max(ch.len());
+            SendState::Sent
+        };
+        ch.senders.leave(me.id);
+        self.notify(port);
+        status
+    }
+
+    pub fn receive(&mut self, port: usize) -> Delivery {
+        let me = self.handle(self.current);
+        let ch = &mut self.ports[port];
+        if !ch.readers.turn(me.id) || (ch.len() == 0 && !ch.closed) {
+            ch.readers.park(me);
+            return Delivery::Pending;
+        }
+        ch.readers.leave(me.id);
+        let answer = match ch.messages.pop_front() {
+            Some(value) => Delivery::Message(value),
+            None => Delivery::Closed,
+        };
+        self.notify(port);
+        answer
+    }
+
+    pub fn withdraw(&mut self, port: usize, id: usize) {
+        self.ports[port].readers.leave(id);
+        self.ports[port].senders.leave(id);
+        self.notify(port);
+    }
+}
+
+struct Writer {
+    value: usize,
+}
+
+impl Task<Context> for Writer {
+    type Output = usize;
+
+    fn poll(&mut self, cx: &mut Context) -> Option<usize> {
+        match cx.send(0, self.value) {
+            SendState::Pending => {
+                cx.event("blocked", self.value);
+                None
+            }
+            SendState::Sent => {
+                cx.event("put", self.value);
+                Some(self.value)
+            }
+            SendState::Closed => {
+                cx.event("refused", self.value);
+                Some(0)
+            }
+        }
+    }
+}
+
+struct Reader {
+    seen: usize,
+}
+
+impl Task<Context> for Reader {
+    type Output = usize;
+
+    fn poll(&mut self, cx: &mut Context) -> Option<usize> {
+        match cx.receive(0) {
+            Delivery::Pending => {
+                cx.event("empty", self.seen);
+                None
+            }
+            Delivery::Closed => {
+                cx.event("end", self.seen);
+                Some(self.seen)
+            }
+            Delivery::Message(value) => {
+                self.seen += 1;
+                cx.event("get", value);
+                if self.seen == 3 {
+                    cx.close(0);
+                }
+                cx.again();
+                None
+            }
+        }
+    }
+}
+
+pub fn demo() -> String {
+    let mut pool = Pool::new();
+    pool.cx.channel(1);
+    pool.spawn(Box::new(Erase {
+        inner: Reader { seen: 0 },
+    }));
+    for value in 11..16usize {
+        pool.spawn(Box::new(Erase {
+            inner: Writer { value },
+        }));
+    }
+    pool.run();
+    let peak = pool.cx.ports[0].peak;
+    pool.cx.log.push_str(&format!("peak {}\n", peak));
+    pool.cx.log
+}

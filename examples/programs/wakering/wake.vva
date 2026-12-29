@@ -1,0 +1,66 @@
+//! Cloning a registration never copies a task or grants access to its state.
+use crate::executor::{Context, Erase, Pool, Task};
+use std::rc::Rc;
+
+pub struct Waker {
+    pub id: usize,
+}
+
+impl Waker {
+    pub fn new(id: usize) -> Rc<Waker> {
+        Rc::new(Waker { id })
+    }
+}
+
+struct Gate {
+    started: bool,
+}
+
+impl Task<Context> for Gate {
+    type Output = usize;
+
+    fn poll(&mut self, cx: &mut Context) -> Option<usize> {
+        if self.started {
+            cx.event("resume", 1);
+            return Some(1);
+        }
+        self.started = true;
+        cx.event("park", 0);
+        None
+    }
+}
+
+struct Bell {
+    target: Rc<Waker>,
+    turns: usize,
+}
+
+impl Task<Context> for Bell {
+    type Output = usize;
+
+    fn poll(&mut self, cx: &mut Context) -> Option<usize> {
+        self.turns += 1;
+        if self.turns < 3 {
+            cx.again();
+            cx.again();
+            return None;
+        }
+        cx.event("ring", self.target.id);
+        cx.wake(&self.target);
+        cx.wake(&self.target);
+        Some(self.turns)
+    }
+}
+
+pub fn demo() -> String {
+    let mut pool = Pool::new();
+    let id = pool.spawn(Box::new(Erase {
+        inner: Gate { started: false },
+    }));
+    let target = pool.cx.handle(id);
+    pool.spawn(Box::new(Erase {
+        inner: Bell { target, turns: 0 },
+    }));
+    pool.run();
+    pool.cx.log
+}

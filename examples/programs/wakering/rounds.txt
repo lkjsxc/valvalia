@@ -1,0 +1,15 @@
+0 poll 0
+0 add 2
+1 poll 1
+1 double 2
+2 poll 2
+2 add 1
+0 poll 0
+0 add 3
+1 poll 1
+1 double 4
+1 poll 1
+1 double 8
+0 result 3
+1 result 8
+2 result 1

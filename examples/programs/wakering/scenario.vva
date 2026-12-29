@@ -1,0 +1,56 @@
+//! Fixed-order, named settings. Keep line and field views tied to the
+//! original file, then copy only validated integers into the run.
+pub struct Scenario {
+    pub clients: usize,
+    pub capacity: usize,
+    pub batch: usize,
+    pub spacing: usize,
+    pub burst: usize,
+    pub refill: usize,
+    pub cost: usize,
+    pub timeout: usize,
+    pub attempts: usize,
+    pub backoff: usize,
+}
+
+pub struct Invalid {
+    pub line: usize,
+}
+
+fn fields<'a>(line: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+    line.split(' ').filter(|word| !word.is_empty())
+}
+
+fn setting(rows: &[Vec<&str>], index: usize, key: &str, limit: usize) -> Result<usize, Invalid> {
+    if index < rows.len() {
+        let row = &rows[index];
+        if row.len() == 2 && row[0] == key {
+            if let Ok(value) = row[1].parse::<usize>() {
+                if value > 0 && value <= limit {
+                    return Ok(value);
+                }
+            }
+        }
+    }
+    Err(Invalid { line: index + 1 })
+}
+
+pub fn parse(text: &str) -> Result<Scenario, Invalid> {
+    let rows: Vec<Vec<&str>> = text.lines().map(|line| fields(line).collect()).collect();
+    let config = Scenario {
+        clients: setting(&rows, 0, "clients", 2000)?,
+        capacity: setting(&rows, 1, "queue", 1024)?,
+        batch: setting(&rows, 2, "batch", 2000)?,
+        spacing: setting(&rows, 3, "spacing", 10000)?,
+        burst: setting(&rows, 4, "burst", 1000)?,
+        refill: setting(&rows, 5, "refill", 10000)?,
+        cost: setting(&rows, 6, "cost", 10000)?,
+        timeout: setting(&rows, 7, "timeout", 100000)?,
+        attempts: setting(&rows, 8, "attempts", 8)?,
+        backoff: setting(&rows, 9, "backoff", 10000)?,
+    };
+    if rows.len() > 10 {
+        return Err(Invalid { line: 11 });
+    }
+    Ok(config)
+}

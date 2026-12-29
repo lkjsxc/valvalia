@@ -1,0 +1,10 @@
+0 poll 0
+0 park 0
+1 poll 1
+1 poll 1
+1 poll 1
+1 ring 0
+0 poll 0
+0 resume 1
+0 result 1
+1 result 3

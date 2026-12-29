@@ -1,0 +1,169 @@
+//! One deadline covers one attempt, including time spent waiting for
+//! capacity. A fresh attempt may begin only after the backoff expires.
+use crate::executor::{Context, Erase, Pool, Task};
+use crate::select::{two, Either, Sleep, Tick, Wait};
+
+pub struct Timed<T> {
+    pub inner: T,
+    alarm: Sleep,
+}
+
+impl<T: Wait> Timed<T> {
+    pub fn new(inner: T, deadline: usize) -> Timed<T> {
+        Timed {
+            inner,
+            alarm: Sleep::until(deadline),
+        }
+    }
+}
+
+impl<T: Wait> Task<Context> for Timed<T> {
+    type Output = Result<T::Output, Tick>;
+
+    fn poll(&mut self, cx: &mut Context) -> Option<Result<T::Output, Tick>> {
+        match two(cx, &mut self.inner, &mut self.alarm)? {
+            Either::First(value) => Some(Ok(value)),
+            Either::Second(time) => Some(Err(time)),
+        }
+    }
+}
+
+impl<T: Wait> Wait for Timed<T> {
+    fn disarm(&mut self, cx: &mut Context) {
+        self.inner.disarm(cx);
+        self.alarm.disarm(cx);
+    }
+}
+
+pub trait Factory<T> {
+    fn make(&mut self, cx: &mut Context, attempt: usize, deadline: usize) -> T;
+    fn expired(&mut self, cx: &mut Context, attempt: usize);
+}
+
+pub struct Policy {
+    pub limit: usize,
+    pub timeout: usize,
+    pub backoff: usize,
+}
+
+enum State<T> {
+    Start,
+    Try(Timed<T>),
+    Delay(Sleep),
+}
+
+pub struct Retry<T, F> {
+    policy: Policy,
+    factory: F,
+    state: State<T>,
+    pub attempt: usize,
+}
+
+impl<T: Wait, F: Factory<T>> Retry<T, F> {
+    pub fn new(policy: Policy, factory: F) -> Retry<T, F> {
+        Retry {
+            policy,
+            factory,
+            state: State::Start,
+            attempt: 0,
+        }
+    }
+}
+
+impl<T: Wait, F: Factory<T>> Task<Context> for Retry<T, F> {
+    type Output = Result<T::Output, Tick>;
+
+    fn poll(&mut self, cx: &mut Context) -> Option<Result<T::Output, Tick>> {
+        loop {
+            match &mut self.state {
+                State::Start => {
+                    self.attempt += 1;
+                    let deadline = cx.clock.now + self.policy.timeout;
+                    let task = self.factory.make(cx, self.attempt, deadline);
+                    self.state = State::Try(Timed::new(task, deadline));
+                }
+                State::Try(job) => match job.poll(cx)? {
+                    Ok(value) => return Some(Ok(value)),
+                    Err(tick) => {
+                        self.factory.expired(cx, self.attempt);
+                        if self.attempt == self.policy.limit {
+                            return Some(Err(tick));
+                        }
+                        let delay = self.policy.backoff * self.attempt;
+                        self.state = State::Delay(Sleep::until(tick.at + delay));
+                    }
+                },
+                State::Delay(alarm) => {
+                    alarm.poll(cx)?;
+                    self.state = State::Start;
+                }
+            }
+        }
+    }
+}
+
+impl<T: Wait, F: Factory<T>> Wait for Retry<T, F> {
+    fn disarm(&mut self, cx: &mut Context) {
+        match &mut self.state {
+            State::Start => {}
+            State::Try(job) => job.disarm(cx),
+            State::Delay(alarm) => alarm.disarm(cx),
+        }
+    }
+}
+
+struct Probe {
+    succeed: usize,
+}
+
+impl Factory<Sleep> for Probe {
+    fn make(&mut self, cx: &mut Context, attempt: usize, deadline: usize) -> Sleep {
+        cx.event("attempt", cx.clock.now);
+        let extra = if attempt == self.succeed { 0 } else { 10 };
+        Sleep::until(deadline + extra)
+    }
+
+    fn expired(&mut self, cx: &mut Context, attempt: usize) {
+        cx.event("retry-timeout", attempt);
+    }
+}
+
+struct Test {
+    call: Retry<Sleep, Probe>,
+}
+
+impl Task<Context> for Test {
+    type Output = usize;
+
+    fn poll(&mut self, cx: &mut Context) -> Option<usize> {
+        match self.call.poll(cx)? {
+            Ok(tick) => {
+                cx.event("success", tick.at);
+                Some(self.call.attempt)
+            }
+            Err(tick) => {
+                cx.event("exhausted", tick.at);
+                Some(0)
+            }
+        }
+    }
+}
+
+pub fn demo() -> String {
+    let mut trace = String::new();
+    for succeed in 3..5usize {
+        let policy = Policy {
+            limit: 3,
+            timeout: 4,
+            backoff: 2,
+        };
+        let call = Retry::new(policy, Probe { succeed });
+        let mut pool = Pool::new();
+        pool.spawn(Box::new(Erase {
+            inner: Test { call },
+        }));
+        pool.run();
+        trace.push_str(&pool.cx.log);
+    }
+    trace
+}

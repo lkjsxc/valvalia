@@ -1,0 +1,8 @@
+struct Task { id: usize }
+struct Waker<'a> { task: &'a Task }
+fn main() {
+    let owner = Box::new(Task { id: 7 });
+    let waker = Waker { task: &*owner };
+    drop(owner);
+    assert_eq!(waker.task.id, 7);
+}

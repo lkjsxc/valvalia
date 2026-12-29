@@ -1,0 +1,54 @@
+use crate::executor::{Context, Erase, Pool, Task};
+
+struct Counter {
+    left: usize,
+    total: usize,
+}
+
+impl Task<Context> for Counter {
+    type Output = usize;
+
+    fn poll(&mut self, cx: &mut Context) -> Option<usize> {
+        self.total += self.left;
+        self.left -= 1;
+        cx.event("add", self.total);
+        if self.left == 0 {
+            return Some(self.total);
+        }
+        cx.again();
+        None
+    }
+}
+
+struct Double {
+    value: usize,
+}
+
+impl Task<Context> for Double {
+    type Output = usize;
+
+    fn poll(&mut self, cx: &mut Context) -> Option<usize> {
+        self.value *= 2;
+        cx.event("double", self.value);
+        if self.value >= 8 {
+            return Some(self.value);
+        }
+        cx.again();
+        None
+    }
+}
+
+pub fn demo() -> String {
+    let mut pool = Pool::new();
+    pool.spawn(Box::new(Erase {
+        inner: Counter { left: 2, total: 0 },
+    }));
+    pool.spawn(Box::new(Erase {
+        inner: Double { value: 1 },
+    }));
+    pool.spawn(Box::new(Erase {
+        inner: Counter { left: 1, total: 0 },
+    }));
+    pool.run();
+    pool.cx.log
+}

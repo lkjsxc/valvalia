@@ -1,0 +1,88 @@
+mod channel;
+mod cleanup;
+mod executor;
+mod input;
+mod join;
+mod limiter;
+mod load;
+mod manual;
+mod paired;
+mod parent;
+mod race;
+mod retry;
+mod rounds;
+mod scenario;
+mod select;
+mod service;
+mod shutdown;
+mod straight;
+mod timer;
+mod wake;
+
+use input::{Command, Problem};
+
+pub fn main(mut args: Arguments, mut files: ReadDirectory, mut out: Stdout, threads: Threads) {
+    let argv = args.args();
+    if let Err(error) = execute(&argv, &mut files, &mut out, &threads) {
+        out.write(error.report().as_bytes());
+    }
+}
+
+fn execute(
+    argv: &[Vec<u8>],
+    files: &mut ReadDirectory,
+    out: &mut Stdout,
+    threads: &Threads,
+) -> Result<(), Problem> {
+    match input::parse(argv)? {
+        Command::Service(path) => {
+            let text = input::read(files, path, 1)?;
+            out.write(service::run(&text).as_bytes());
+        }
+        Command::Pair(a, b, reverse) => {
+            let first = input::read(files, a, 1)?;
+            let second = input::read(files, b, 2)?;
+            let (left, right) = threads.run(|| paired::pair(&first, &second, reverse));
+            out.write(left.as_bytes());
+            out.write(right.as_bytes());
+        }
+        Command::Load(kind, width, turns) => {
+            out.write(load::run(kind, width, turns).as_bytes());
+        }
+        Command::Suite(stage) => suite(out, stage),
+    }
+    Ok(())
+}
+
+fn suite(out: &mut Stdout, stage: usize) {
+    out.write(rounds::demo().as_bytes());
+    if stage >= 2 {
+        out.write(wake::demo().as_bytes());
+    }
+    if stage >= 3 {
+        out.write(timer::demo().as_bytes());
+    }
+    if stage >= 4 {
+        out.write(channel::demo().as_bytes());
+    }
+    if stage >= 5 {
+        out.write(join::demo().as_bytes());
+    }
+    if stage >= 6 {
+        out.write(race::demo().as_bytes());
+    }
+    if stage >= 7 {
+        out.write(retry::demo().as_bytes());
+    }
+    if stage >= 8 {
+        out.write(cleanup::demo().as_bytes());
+    }
+    if stage >= 8 {
+        out.write(shutdown::demo().as_bytes());
+    }
+    if stage >= 9 {
+        let trace = manual::demo();
+        assert_eq!(trace, straight::demo());
+        out.write(trace.as_bytes());
+    }
+}

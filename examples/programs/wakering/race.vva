@@ -1,0 +1,128 @@
+use crate::channel::SendState;
+use crate::executor::{Context, Erase, Pool, Task};
+use crate::join::Join;
+use crate::select::{three, two, Choice, Either, Receive, Sleep};
+
+struct TimedRead {
+    rx: Receive,
+    alarm: Sleep,
+}
+
+impl Task<Context> for TimedRead {
+    type Output = usize;
+
+    fn poll(&mut self, cx: &mut Context) -> Option<usize> {
+        match two(cx, &mut self.rx, &mut self.alarm)? {
+            Either::First(msg) => {
+                let n = msg.unwrap();
+                cx.event("won", n);
+                Some(n)
+            }
+            Either::Second(tick) => {
+                cx.event("expired", tick.at);
+                Some(0)
+            }
+        }
+    }
+}
+
+struct LateSend {
+    start: Sleep,
+}
+
+impl Task<Context> for LateSend {
+    type Output = usize;
+
+    fn poll(&mut self, cx: &mut Context) -> Option<usize> {
+        let tick = self.start.poll(cx)?;
+        match cx.send(0, 73) {
+            SendState::Sent => {
+                cx.event("arrived", tick.at);
+                Some(73)
+            }
+            _ => None,
+        }
+    }
+}
+
+struct LaterRead {
+    start: Sleep,
+    rx: Receive,
+}
+
+impl Task<Context> for LaterRead {
+    type Output = usize;
+
+    fn poll(&mut self, cx: &mut Context) -> Option<usize> {
+        self.start.poll(cx)?;
+        let n = self.rx.poll(cx)?.unwrap();
+        cx.event("saved", n);
+        Some(n)
+    }
+}
+
+struct ThreeWay {
+    rx: Receive,
+    alarm: Sleep,
+    child: Option<Join>,
+}
+
+impl Task<Context> for ThreeWay {
+    type Output = usize;
+
+    fn poll(&mut self, cx: &mut Context) -> Option<usize> {
+        if self.child.is_none() {
+            self.child = Some(Join::start(cx, 3));
+        }
+        let join = self.child.as_mut().unwrap();
+        match three(cx, &mut self.rx, &mut self.alarm, join)? {
+            Choice::First(msg) => msg,
+            Choice::Second(tick) => Some(tick.at),
+            Choice::Third(reply) => {
+                let n = reply.ok()?;
+                cx.event("child", n);
+                Some(n)
+            }
+        }
+    }
+}
+
+pub fn demo() -> String {
+    let mut pool = Pool::new();
+    pool.cx.channel(1);
+    pool.cx.channel(1);
+    pool.cx.send_setup(1, 42);
+    pool.spawn(Box::new(Erase {
+        inner: TimedRead {
+            rx: Receive { port: 0 },
+            alarm: Sleep::until(2),
+        },
+    }));
+    pool.spawn(Box::new(Erase {
+        inner: LateSend {
+            start: Sleep::until(4),
+        },
+    }));
+    pool.spawn(Box::new(Erase {
+        inner: LaterRead {
+            start: Sleep::until(5),
+            rx: Receive { port: 0 },
+        },
+    }));
+    // The buffered value and the zero deadline are both ready.
+    pool.spawn(Box::new(Erase {
+        inner: TimedRead {
+            rx: Receive { port: 1 },
+            alarm: Sleep::until(0),
+        },
+    }));
+    pool.spawn(Box::new(Erase {
+        inner: ThreeWay {
+            rx: Receive { port: 1 },
+            alarm: Sleep::until(6),
+            child: None,
+        },
+    }));
+    pool.run();
+    pool.cx.log
+}
