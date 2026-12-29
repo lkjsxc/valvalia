@@ -1,0 +1,89 @@
+use crate::lex::Token;
+use crate::wire::{Fault, fault, word};
+
+pub struct Names<'a> {
+    pub pairs: Vec<(&'a str, &'a str)>,
+}
+
+pub fn empty<'a>() -> Names<'a> {
+    Names { pairs: Vec::new() }
+}
+
+impl<'a> Names<'a> {
+    // Release the borrow of the row before growing the vector. The
+    // partner itself belongs to the file and survives reallocation.
+    fn bind(&mut self, x: &'a str, y: &'a str) -> bool {
+        let partner = self.pairs.iter().find(|p| p.0 == x).map(|p| p.1);
+        match partner {
+            Some(old) => old == y,
+            None => {
+                if self.pairs.iter().any(|p| p.1 == y) {
+                    return false;
+                }
+                self.pairs.push((x, y));
+                true
+            }
+        }
+    }
+
+    pub fn accept(&mut self, a: &Token<'a>, b: &Token<'a>) -> bool {
+        if a.kind != b.kind {
+            return false;
+        }
+        if a.kind == "name" {
+            return self.bind(a.text, b.text);
+        }
+        a.text == b.text
+    }
+
+    pub fn describe(&self, out: &mut String) {
+        for pair in &self.pairs {
+            out.push_str(&format!(" {}={}", pair.0, pair.1));
+        }
+        out.push('\n');
+    }
+}
+
+pub fn compare<'a>(
+    left: &[Token<'a>],
+    right: &[Token<'a>],
+    start: usize,
+    other: usize,
+    length: usize,
+) -> Result<Names<'a>, usize> {
+    let mut names = empty();
+    for offset in 0..length {
+        if !names.accept(&left[start + offset], &right[other + offset]) {
+            return Err(offset);
+        }
+    }
+    Ok(names)
+}
+
+pub fn proposal<'a>(
+    left: &[Token<'a>],
+    right: &[Token<'a>],
+    length: usize,
+    extra: &[u8],
+) -> Result<String, Fault> {
+    let mut pos = 0usize;
+    let start = word(extra, &mut pos)?;
+    let other = word(extra, &mut pos)?;
+    if extra.len() != pos {
+        return Err(fault("trailing", "proposal", pos));
+    }
+    if start > left.len() || length > left.len() - start {
+        return Err(fault("range", "proposal", 0));
+    }
+    if other > right.len() || length > right.len() - other {
+        return Err(fault("range", "proposal", 4));
+    }
+    match compare(left, right, start, other, length) {
+        Ok(names) => {
+            let mut out = String::from("accept");
+            names.describe(&mut out);
+            Ok(out)
+        }
+        Err(offset) => Ok(format!("conflict {} {} {}\n", offset, start + offset, other + offset)),
+    }
+}

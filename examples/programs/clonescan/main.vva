@@ -1,11 +1,12 @@
 mod wire;
+mod names;
 mod lex;
 
 use wire::{Fault, fault};
 
 fn execute(raw: &[u8]) -> Result<String, Fault> {
     let r = wire::request(raw)?;
-    if !r.extra.is_empty() {
+    if r.mode != 3 && !r.extra.is_empty() {
         return Err(fault("trailing", "request", raw.len() - r.extra.len()));
     }
     if r.mode == 1 {
@@ -18,6 +19,9 @@ fn execute(raw: &[u8]) -> Result<String, Fault> {
         lex::describe(&left, "left", &mut text);
         lex::describe(&right, "right", &mut text);
         return wire::bounded(text);
+    }
+    if r.mode == 3 {
+        return names::proposal(&left, &right, r.minimum, r.extra);
     }
     Err(fault("mode", "request", 0))
 }

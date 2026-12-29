@@ -67,6 +67,20 @@ def cases(stage):
     yield request(2, b"", b"x\x00"), "error character right 1\n"
     yield request(2, b"//!\n@"), "error character left 4\n"
     yield request(2, b"+" * 1025), "error tokens left 1024\n"
+    if stage < 3:
+        return
+    for a, b, i, j, n, result in [
+        (b"a+b", b"x+x", 0, 0, 3, "conflict 2 2 2"),
+        (b"a+a", b"x+y", 0, 0, 3, "conflict 2 2 2"),
+        (b"p+a+b+a", b"x+y+x", 2, 0, 5, "accept a=x b=y"),
+        (b"a b a", b"x x", 1, 0, 2, "conflict 1 2 1"),
+        (b"if", b"z", 0, 0, 1, "conflict 0 0 0"),
+        (b"if", b"let", 0, 0, 1, "conflict 0 0 0"),
+        (b"+01", b"+1", 0, 0, 2, "conflict 1 1 1"),
+        (b"x 01", b"x 01", 0, 0, 2, "accept x=x"),
+        (b"a", b"", 0, 0, 1, "error range proposal 4"),
+    ]:
+        yield request(3, a, b, n, word(i) + word(j)), result + "\n"
 
 
 def run(command, data=b"", timeout=180):
@@ -89,7 +103,7 @@ def command(engine, source=HERE / "main.vva"):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 3))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 4))
     args = parser.parse_args()
     WORK.mkdir(exist_ok=True, parents=True)
     rows = list(cases(args.through))
