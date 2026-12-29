@@ -1,0 +1,18 @@
+// expect: value 324
+// witness: {}
+#[derive(Clone)]
+enum Label<'a> { Title(&'a str), Code { text: &'a str } }
+fn width(label: &Label) -> usize {
+    match label {
+        Label::Title(text) => text.len(),
+        Label::Code { text } => text.len(),
+    }
+}
+pub fn probe() -> usize {
+    let a = String::from("one");
+    let b = String::from("XX");
+    let input = [Label::Title(a.as_str()), Label::Code { text: b.as_str() }];
+    let mut copy = input.to_vec().clone();
+    copy.extend_from_slice(&input);
+    width(&copy[2]) * 100 + width(&copy[1]) * 10 + copy.len()
+}

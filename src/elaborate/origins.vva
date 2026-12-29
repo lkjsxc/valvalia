@@ -690,9 +690,17 @@ impl Compiler<'_> {
                 } else if parameter != index && self.member_stores(source_index, &proven, &other.label, &leaf.label) {
                     named.push(input.clone());
                     from.push(input);
+                } else if parameter != index && !other.mutable {
+                    // A projection through a borrowed element or its Clone
+                    // can keep several fields of T together. First try the
+                    // matching field. The fallback names other shared views
+                    // of the same type parameter, never another argument type.
+                    if let (Label::Parameter(left, _), Label::Parameter(right, _)) = (&leaf.label, &other.label) {
+                        if left == right { from.push(input); }
+                    }
                 }
             }
-            if !from.is_empty() {
+            if !named.is_empty() {
                 if named != from {
                     wider.push(ir::ReturnLeaf { store: Some(*parameter), separated: false,
                         projections: leaf.path.clone(), origin: ir::LeafOrigin::Inputs { inputs: from, exact: false } });

@@ -1,0 +1,12 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+#[derive(Clone)]
+struct Pair<'a, 'b> { left: &'a str, right: &'b str }
+fn append<'a, 'b, 'c>(target: &mut Vec<Pair<'a, 'b>>, input: &[Pair<'a, 'c>]) {
+    target.extend_from_slice(input);
+}
+pub fn probe() -> usize {
+    let mut rows = Vec::new();
+    append(&mut rows, &[Pair { left: "ok", right: "one" }]);
+    rows.len()
+}

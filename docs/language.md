@@ -1438,8 +1438,16 @@ while the stored slice is in use.
 A named lifetime can link a setter's input to a stored view. For instance,
 `fn add<'a>(v: &mut Vec<&'a str>, s: &'a str) { v.push(s); }` keeps the source
 of `s` borrowed by the caller's vector. Independent elided lifetimes do not
-authorize that store. The compiler also derives contracts for generic value
-transport. A method may store one shared view of its receiver in another field of
+authorize that store. When a generic function stores a value of type `T` through
+another parameter, the compiler first tries to match the views
+[field by field](../tests/conformance/own_stores/distinct_push.vva).
+If a [clone](../tests/conformance/own_stores/clone_variants.vva) or an element
+borrow keeps several views of `T` together, the caller may have to keep all
+those shared views live. A caller that declares independent lifetimes for
+those fields can then be refused. The store still requires the caller to
+[provide the declared lifetimes](../tests/conformance/own_stores/reject_clone_region.vva).
+
+A method may store one shared view of its receiver in another field of
 the same or a shorter declared lifetime, as in `self.now = &self.source[a..b]` or
 `self.names.push(name)`. The body shows which fields it exchanges. The caller then
 keeps the source borrowed for as long as the stored view lives, also after

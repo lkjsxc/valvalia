@@ -1,0 +1,21 @@
+// expect: value 122
+// witness: {}
+use std::cell::Cell;
+struct Item<'a> { id: usize, log: &'a Cell<usize> }
+impl<'a> Clone for Item<'a> {
+    fn clone(&self) -> Self {
+        self.log.set(self.log.get() * 10 + self.id);
+        Item { id: self.id, log: self.log }
+    }
+}
+#[derive(Clone)]
+struct Packet<T> { first: T, second: T }
+pub fn probe() -> usize {
+    let log = Cell::new(0usize);
+    let rows = vec![Packet {
+        first: Item { id: 1, log: &log },
+        second: Item { id: 2, log: &log },
+    }];
+    let copy = rows.clone();
+    log.get() * 10 + copy[0].second.id
+}

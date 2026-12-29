@@ -1,0 +1,13 @@
+// expect: value 32
+// witness: {}
+// A plain push must keep the two input lifetimes separate.
+struct Pair<'a, 'b> { left: &'a str, right: &'b str }
+fn push<T>(target: &mut Vec<T>, value: T) { target.push(value); }
+fn forward<'a, 'b>(target: &mut Vec<Pair<'a, 'b>>, value: Pair<'a, 'b>) {
+    push(target, value);
+}
+pub fn probe() -> usize {
+    let mut rows = Vec::new();
+    forward(&mut rows, Pair { left: "one", right: "XX" });
+    rows[0].left.len() * 10 + rows[0].right.len()
+}

@@ -1,0 +1,15 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+// Both views of T share a lifetime even if the first field alone survives.
+#[derive(Clone)]
+struct Pair<T> { left: T, right: T }
+pub fn probe() -> usize {
+    let long = String::from("long");
+    let kept;
+    {
+        let short = String::from("x");
+        let row = Pair { left: long.as_str(), right: short.as_str() };
+        kept = row.clone().left;
+    }
+    kept.len()
+}

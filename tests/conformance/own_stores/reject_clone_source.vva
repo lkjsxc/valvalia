@@ -1,0 +1,10 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+#[derive(Clone)]
+struct Pair<'a> { left: &'a str, right: &'a str }
+pub fn probe() -> usize {
+    let text = String::from("one");
+    let copy = vec![Pair { left: "ok", right: text.as_str() }].clone();
+    drop(text);
+    copy[0].right.len()
+}
