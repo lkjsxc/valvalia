@@ -1,0 +1,57 @@
+use crate::problem::{at, Fault};
+
+pub struct Mark {
+    pub start: usize,
+    pub after: usize,
+    pub closing: bool,
+}
+
+pub fn classify(line: &[u8], boundary: &[u8]) -> Option<bool> {
+    if !line.starts_with(b"--") {
+        return None;
+    }
+    let rest = &line[2..];
+    if rest == boundary {
+        return Some(false);
+    }
+    if rest.len() == boundary.len() + 2 && rest.starts_with(boundary) && rest.ends_with(b"--") {
+        return Some(true);
+    }
+    None
+}
+
+pub fn line_end(mail: &[u8], start: usize) -> usize {
+    let mut pos = start;
+    while pos + 1 < mail.len() {
+        if mail[pos] == 13 && mail[pos + 1] == 10 {
+            return pos;
+        }
+        pos += 1;
+    }
+    mail.len()
+}
+
+// The encapsulation CRLF belongs to the delimiter. Any earlier one is data.
+pub fn body_end(mail: &[u8], start: usize, mark: usize) -> usize {
+    let mut end = mark;
+    if end >= start + 2 && mail[end - 2] == 13 && mail[end - 1] == 10 {
+        end -= 2;
+    }
+    end
+}
+
+pub fn next(mail: &[u8], start: usize, boundary: &[u8]) -> Result<Mark, Fault> {
+    let mut pos = start;
+    while pos < mail.len() {
+        let end = line_end(mail, pos);
+        if let Some(closing) = classify(&mail[pos..end], boundary) {
+            if !closing && end == mail.len() {
+                return Err(at("open", pos));
+            }
+            let after = if end == mail.len() { end } else { end + 2 };
+            return Ok(Mark { start: pos, closing, after });
+        }
+        pos = end + 2;
+    }
+    Err(at("close", mail.len()))
+}

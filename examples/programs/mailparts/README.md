@@ -7,7 +7,7 @@ Run from the repository root with the prebuilt compiler and its adjacent library
 V=$VALVALIA_COMPILER
 printf 'Subject: Example\r\n\r\nOne' | "$V" run examples/programs/mailparts/main.vva --no-store --library-dir "${V%/*}/library" --engine native --grant args --grant input --grant out -- headers
 for e in interpreter native; do
-    python3 -B examples/programs/mailparts/check.py "$e" --through 2
+    python3 -B examples/programs/mailparts/check.py "$e" --through 3
 done
 ```
 
@@ -34,3 +34,14 @@ Content-Disposition: attachment; filename="../x". A nonempty quoted
 string allows printable ASCII except the double quote. A backslash is literal
 and prints doubled. No paths are opened. 7bit permits bytes 1 through 127
 with only paired CRLF line breaks and the same 998-column limit.
+
+For multipart/mixed use one quoted alphanumeric boundary as in
+Content-Type: multipart/mixed; boundary="b". The body starts with --b
+on a line of its own, then a child with its own headers. Require at least
+one child. The last line is --b-- with optional CRLF. No preamble or
+epilogue. A group cannot be an attachment. Drop exactly one CRLF before
+a delimiter when present inside the body. Use 1.1 for the first child.
+
+Run `python3 -B examples/programs/mailparts/mutant.py native` or substitute
+interpreter. The scratch copy changes the one-pair guard to a loop. The same
+four comparisons must detect only the two losses on the two-pair message.

@@ -1,4 +1,6 @@
 mod header;
+mod delimiter;
+mod tree;
 mod wire;
 mod render;
 mod seven;
@@ -14,17 +16,25 @@ fn process(mail: &[u8], command: &str) -> Result<String, Fault> {
     if command == "headers" {
         return Ok(format!("headers 0..{} {} {}\n", head.body, head.media, head.transfer));
     }
-    let bytes = seven::decode(mail, head.body, mail.len())?;
-    if command == "list" {
-        return Ok(render::row("1", &head, mail.len(), bytes.len()));
+    let leaves = tree::parse(mail, head)?;
+    let mut text = String::new();
+    let mut found = false;
+    for leaf in &leaves {
+        let bytes = seven::decode(mail, leaf.head.body, leaf.end)?;
+        if command == "list" {
+            text.push_str(&render::row(&leaf.path, &leaf.head, leaf.end, bytes.len()));
+        } else if leaf.path == command {
+            if leaf.head.name.is_empty() {
+                return Err(problem::at("attachment", 0));
+            }
+            found = true;
+            text = render::hex(&bytes);
+        }
     }
-    if command != "1" {
+    if command != "list" && !found {
         return Err(problem::at("missing", 0));
     }
-    if head.name.is_empty() {
-        return Err(problem::at("attachment", 0));
-    }
-    Ok(render::hex(&bytes))
+    Ok(text)
 }
 
 fn reply(mail: &[u8], command: &str) -> String {

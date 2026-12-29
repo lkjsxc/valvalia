@@ -1,0 +1,39 @@
+use crate::header::{self, Header, MAX_PARTS};
+use crate::delimiter::{body_end, next};
+use crate::problem::{at, Fault};
+
+pub struct Leaf {
+    pub path: String,
+    pub head: Header,
+    pub end: usize,
+}
+
+pub fn parse(mail: &[u8], root: Header) -> Result<Vec<Leaf>, Fault> {
+    let mut leaves = Vec::new();
+    if root.boundary.is_empty() {
+        leaves.push(Leaf { path: String::from("1"), head: root, end: mail.len() });
+        return Ok(leaves);
+    }
+    let boundary = root.boundary.as_bytes();
+    let mut mark = next(mail, root.body, boundary)?;
+    if mark.start != root.body || mark.closing {
+        return Err(at("open", root.body));
+    }
+    while !mark.closing {
+        if leaves.len() + 1 >= MAX_PARTS {
+            return Err(at("parts", mark.after));
+        }
+        let head = header::parse(mail, mark.after)?;
+        if !head.boundary.is_empty() {
+            return Err(at("depth", mark.after));
+        }
+        mark = next(mail, head.body, boundary)?;
+        let end = body_end(mail, head.body, mark.start);
+        let path = format!("1.{}", leaves.len() + 1);
+        leaves.push(Leaf { path, head, end });
+    }
+    if mark.after != mail.len() {
+        return Err(at("epilogue", mark.after));
+    }
+    Ok(leaves)
+}

@@ -8,6 +8,7 @@ fn fail<T>(code: &str, at: usize) -> Answer<T> {
 struct Head {
     body: usize,
     name: String,
+    boundary:String,
     media: String,
     transfer: String,
 }
@@ -19,8 +20,9 @@ fn param(v:&str, prefix:&str)->Option<String>{
 }
 
 fn header(raw: &[u8], mut pos: usize) -> Answer<Head> {
+    let origin=pos;
     let mut fields = std::collections::HashSet::new();
-    let mut h = Head {body: 0, name:String::new(), media: "text/plain".into(), transfer: "7bit".into()};
+    let mut h = Head {body: 0, name:String::new(),boundary:String::new(), media: "text/plain".into(), transfer: "7bit".into()};
     loop {
         let start = pos;
         while !raw[pos..].starts_with(b"\r\n") {
@@ -31,7 +33,8 @@ fn header(raw: &[u8], mut pos: usize) -> Answer<Head> {
         }
         let line = std::str::from_utf8(&raw[start..pos]).unwrap();
         pos += 2;
-        if line.is_empty() { h.body = pos; return Ok(h); }
+        if line.is_empty() { if !h.boundary.is_empty() && (!h.name.is_empty() || h.transfer!="7bit"){return fail("group-field",origin)}
+            h.body = pos; return Ok(h); }
         if line.starts_with(' ') { return fail("fold", start); }
         let Some((k,v)) = line.split_once(':') else { return fail("field", start); };
         if k.is_empty() || !k.bytes().all(|c| c.is_ascii_alphanumeric() || c == 45) {
@@ -44,6 +47,12 @@ fn header(raw: &[u8], mut pos: usize) -> Answer<Head> {
         match k.as_str() {
             "content-type" => match lower.as_str() {
                 "application/octet-stream" | "text/plain" => h.media = lower,
+                _ if lower.starts_with("multipart/mixed;")=>{
+                    h.boundary=param(v.trim(),"multipart/mixed; boundary=")
+                        .filter(|s|s.bytes().all(|b|b.is_ascii_alphanumeric()))
+                        .ok_or_else(||format!("error boundary {start}\n"))?;
+                    h.media="multipart/mixed".into();
+                },
                 _ => return fail("type",start)
             },
             "content-transfer-encoding" if lower != "7bit" => return fail("encoding",start),
@@ -81,17 +90,73 @@ fn hex(data:&[u8])->String{
     out
 }
 
+type Part=(String,Head,usize);
+
+fn line(raw:&[u8],pos:usize)->(&[u8],usize){
+    match raw[pos..].windows(2).position(|x|x==b"\r\n"){
+        Some(n)=>(&raw[pos..pos+n],pos+n+2),
+        None=>(&raw[pos..],raw.len())
+    }
+}
+
+fn descend(raw:&[u8],h:Head,path:String,stack:&mut Vec<String>,parts:&mut Vec<Part>,
+           count:&mut usize,start:usize)->Answer<usize>{
+    *count+=1;
+    if *count>64{return fail("parts",start)}
+    let mut pos=h.body;
+    if h.boundary.is_empty(){
+        if stack.is_empty(){pos=raw.len()}
+        while pos<raw.len(){
+            let (s,next)=line(raw,pos);
+            if stack.iter().any(|b|s==b.as_bytes() || s.strip_suffix(b"--")==Some(b.as_bytes())){break}
+            pos=next;
+        }
+        let end=if !stack.is_empty() && raw[h.body..pos].ends_with(b"\r\n"){pos-2}else{pos};
+        parts.push((path,h,end));
+        return Ok(pos)
+    }
+    if !stack.is_empty(){return fail("depth",start)}
+    let open=format!("--{}",h.boundary);
+    let close=format!("{open}--");
+    stack.push(open.clone());
+    let mut n=0;
+    loop{
+        let (s,next)=line(raw,pos);
+        if s==close.as_bytes() && n>0 {
+            stack.pop();
+            if stack.is_empty() && next!=raw.len(){return fail("epilogue",next)}
+            return Ok(next)
+        }
+        if s!=open.as_bytes() || next==pos+s.len() {
+            if n==0 {return fail("open",pos)}
+            return fail("close",pos)
+        }
+        n+=1;
+        pos=descend(raw,header(raw,next)?,format!("{path}.{n}"),stack,parts,count,next)?;
+    }
+}
+
 fn run(raw: &[u8], cmd: &str) -> Answer<String> {
     if raw.len()>65536 {return fail("message-size",65536)}
     let h=header(raw,0)?;
     if cmd=="headers" {
         return Ok(format!("headers 0..{} {} {}\n",h.body,h.media,h.transfer))
     }
-    let bytes=decode(raw,&h,raw.len())?;
-    if cmd=="list" {return Ok(row("1",&h,raw.len(),bytes.len()))}
-    if cmd!="1" {return fail("missing",0)}
-    if h.name.is_empty(){return fail("attachment",0)}
-    Ok(hex(&bytes))
+    let mut parts=Vec::new();
+    descend(raw,h,"1".into(),&mut vec![],&mut parts,&mut 0,0)?;
+    let mut text=String::new();
+    let mut found=false;
+    for (path,h,end) in parts {
+        let bytes=decode(raw,&h,end)?;
+        if cmd=="list" {text+=&row(&path,&h,end,bytes.len())}
+        else if cmd==path {
+            if h.name.is_empty(){return fail("attachment",0)}
+            found=true;
+            text=hex(&bytes);
+        }
+    }
+    if cmd!="list" && !found {return fail("missing",0)}
+    Ok(text)
 }
 
 fn main(){

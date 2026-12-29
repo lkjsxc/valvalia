@@ -8,6 +8,7 @@ pub const MAX_DECODED: usize = 8192;
 pub struct Header {
     pub body: usize,
     pub name: String,
+    pub boundary: String,
     pub media: String,
     pub transfer: String,
 }
@@ -70,12 +71,16 @@ pub fn parse(mail: &[u8], start: usize) -> Result<Header, Fault> {
     let mut head = Header {
         body: 0,
         name: String::new(),
+        boundary: String::new(),
         media: String::from("text/plain"),
         transfer: String::from("7bit"),
     };
     loop {
         let end = field_end(mail, pos)?;
         if end == pos {
+            if !head.boundary.is_empty() && (!head.name.is_empty() || head.transfer != "7bit") {
+                return Err(at("group-field", start));
+            }
             head.body = end + 2;
             return Ok(head);
         }
@@ -87,10 +92,20 @@ pub fn parse(mail: &[u8], start: usize) -> Result<Header, Fault> {
             }
             seen_type = true;
             let media = value.to_ascii_lowercase();
-            if media != "text/plain" && media != "application/octet-stream" {
+            if media.starts_with("multipart/mixed;") {
+                let boundary = parameter(&value, "multipart/mixed; boundary=", pos, "boundary")?;
+                for byte in boundary.bytes() {
+                    if !byte.is_ascii_alphanumeric() {
+                        return Err(at("boundary", pos));
+                    }
+                }
+                head.boundary = boundary;
+                head.media = String::from("multipart/mixed");
+            } else if media != "text/plain" && media != "application/octet-stream" {
                 return Err(at("type", pos));
+            } else {
+                head.media = media;
             }
-            head.media = media;
         } else if key == "content-transfer-encoding" {
             if seen_encoding {
                 return Err(at("duplicate", pos));

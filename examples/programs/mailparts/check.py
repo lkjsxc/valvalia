@@ -47,6 +47,8 @@ def cases(stage):
         yield "headers", h + h.lower() + NL, f"error duplicate {len(h)}\n"
     if stage >= 2:
         yield from stage2()
+    if stage >= 3:
+        yield from stage3()
 
 
 def cases_end():
@@ -65,6 +67,33 @@ def stage2():
     yield "list", named("x")*2+NL, f"error duplicate {len(named('x'))}\n"
     for bad in ["", 'a"b']:
         yield "list", named(bad)+NL, "error disposition 0\n"
+
+
+def mixed(b=b"b"):
+    return CT+b'multipart/mixed; boundary="'+b+b'"'+NL*2
+
+
+def strip_cases():
+    prefix = mixed()+b"--b"+NL+named("x")+NL
+    for body in (b"X", b"X"+NL):
+        mail = prefix+body+NL+b"--b--"
+        yield "list", mail, row("1.1", "x", len(prefix), len(prefix+body), len(body))
+        yield "1.1", mail, body.hex()+"\n"
+
+
+def stage3():
+    yield from strip_cases()
+    first = mixed(b"B")+b"--B"+NL*2
+    data = b"Ya"+NL+b"--B2"+NL
+    second = first+data+NL+b"--B"+NL+named("x")+NL
+    mail = second+b"--B--"+NL
+    yield "list", mail, (row("1.1", "", len(first), len(first+data), len(data))
+                         + row("1.2", "x", len(second), len(second), 0))
+    yield "list", second, f"error close {len(second)}\n"
+    yield "list", mail+b"x", f"error epilogue {len(mail)}\n"
+    yield "list", mixed(b"a-"), "error boundary 0\n"
+    for bad in (b"--b--", b"preamble\r\n--b\r\n\r\n--b--"):
+        yield "list", mixed()+bad, f"error open {len(mixed())}\n"
 
 
 def frame(cmd, mail):
