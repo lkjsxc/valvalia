@@ -1,0 +1,139 @@
+use crate::batch;
+use crate::board::Board;
+use crate::dispatch;
+use crate::edits::{self, Published};
+use crate::pads::Plan;
+use crate::receive;
+use crate::routing;
+use crate::slots::{self, Delivery, Snapshot, State};
+
+struct Owner {
+    instance: usize,
+    current: Published,
+    states: Vec<State>,
+    reverse: bool,
+}
+
+fn start(board: &Board, plan: &Plan, instance: usize, width: usize, reverse: bool) -> Owner {
+    Owner {
+        instance,
+        current: edits::initial(board, plan),
+        states: slots::initialize(width),
+        reverse,
+    }
+}
+
+impl Owner {
+    fn request(&self, plan: &Plan, board: &Board, revision: usize) -> Vec<Delivery> {
+        let view = Snapshot {
+            board: board.clone(),
+            plan: plan.clone(),
+            identity: batch::identity(plan, self.instance, revision),
+            previous_walls: self.current.board.walls.clone(),
+            slots: self.states.len(),
+        };
+        dispatch::send(view, &self.states, self.reverse)
+    }
+
+    fn apply(&mut self, plan: &Plan, board: &Board, revision: usize, packets: &[Delivery])
+        -> Result<(), String>
+    {
+        let expected = batch::identity(plan, self.instance, revision);
+        let result = receive::check(&self.current.board, board, plan, &expected,
+                                    &self.states, packets)?;
+        if result.layout.describe(board, plan) != routing::serial(board, plan) {
+            return Err("serial".to_string());
+        }
+        self.current.board = board.clone();
+        self.current.revision = revision;
+        self.current.layout = result.layout;
+        self.states = result.states;
+        Ok(())
+    }
+
+    fn describe(&self, plan: &Plan) -> String {
+        let mut s = self.current.describe(plan);
+        s.push('@');
+        for state in &self.states {
+            if state.slot != 0 { s.push(','); }
+            s.push_str(&format!("{}/{}/{}", state.rounds, state.searches, state.reused));
+        }
+        // No accepted slot exists while checking a late reply on a fresh
+        // instance. That private pre-publication state has no claims.
+        if self.states[0].rounds != 0 {
+            s.push('~');
+            s.push_str(&crate::claims::describe(&self.current.board, plan,
+                                               &self.current.layout, &self.states));
+        }
+        s
+    }
+
+    fn edit(&mut self, plan: &Plan, raw: &str) -> Result<(), String> {
+        let next = edits::prepare(&self.current.board, plan, raw)?;
+        let revision = self.current.revision + 1;
+        let replies = self.request(plan, &next, revision);
+        self.apply(plan, &next, revision, &replies)
+    }
+
+    fn reject(&mut self, plan: &Plan, raw: &str) -> Result<String, String> {
+        let fault = crate::faults::read(raw)?;
+        let next = self.current.board.clone();
+        let revision = self.current.revision + 1;
+        let mut replies = self.request(plan, &next, revision);
+        crate::faults::change(&mut replies, fault)?;
+        match self.apply(plan, &next, revision, &replies) {
+            Err(reason) => Ok(reason),
+            Ok(()) => Err("accepted".to_string()),
+        }
+    }
+
+    fn reopen(&mut self, plan: &Plan, raw: &str) -> Result<(), String> {
+        let next = edits::prepare(&self.current.board, plan, raw)?;
+        let old = self.request(plan, &self.current.board, self.current.revision);
+        let mut fresh = start(&next, plan, self.instance + 1, self.states.len(), self.reverse);
+        let before = fresh.describe(plan);
+        let late = fresh.apply(plan, &next, 0, &old);
+        match late {
+            Err(why) => assert!(why == "instance"),
+            Ok(()) => return Err("accepted".to_string()),
+        }
+        assert!(before == fresh.describe(plan));
+        let retry = fresh.request(plan, &next, 0);
+        fresh.apply(plan, &next, 0, &retry)?;
+        *self = fresh;
+        Ok(())
+    }
+}
+
+pub fn history(board: &Board, plan: &Plan, args: &[&str]) -> Result<String, String> {
+    if args.len() < 2 || args.len() > 10 { return Err("batches".to_string()); }
+    let width = crate::decimal::number(args[0])?;
+    if width != 1 && width != 2 && width != 4 {
+        return Err("slots".to_string());
+    }
+    let reverse = args[1] == "reverse";
+    if !reverse && args[1] != "forward" {
+        return Err("order".to_string());
+    }
+    let mut owner = start(board, plan, 1, width, reverse);
+    let initial = owner.request(plan, board, 0);
+    owner.apply(plan, board, 0, &initial)?;
+    let mut text = owner.describe(plan);
+    for &word in &args[2..] {
+        text.push(';');
+        let before = owner.describe(plan);
+        if let Some(raw) = word.strip_prefix("open:") {
+            owner.reopen(plan, raw)?;
+            text.push_str("!instance:retry:");
+        } else if let Some(raw) = word.strip_prefix("fault:") {
+            let why = owner.reject(plan, raw)?;
+            assert!(before == owner.describe(plan));
+            text.push_str(&format!("!{}:", why));
+        } else if let Err(why) = owner.edit(plan, word) {
+            assert!(before == owner.describe(plan));
+            text.push_str(&format!("!{}:", why));
+        }
+        text.push_str(&owner.describe(plan));
+    }
+    Ok(text)
+}

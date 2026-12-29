@@ -1,0 +1,112 @@
+// A slot is an owned search workspace and the last accepted proposals for
+// its strided list of priorities. Slot numbers have no OS thread affinity.
+use crate::batch::Identity;
+use crate::board::Board;
+use crate::pads::Plan;
+use crate::proposal::{self, Proposal};
+use crate::search::{self, Buffer};
+
+#[derive(Clone)]
+pub struct State {
+    pub slot: usize,
+    pub rounds: usize,
+    pub searches: usize,
+    pub reused: usize,
+    pub work: Buffer,
+    pub cache: Vec<Proposal>,
+}
+
+pub fn fresh(slot: usize) -> State {
+    State {
+        slot,
+        rounds: 0,
+        searches: 0,
+        reused: 0,
+        work: search::buffer(),
+        cache: Vec::new(),
+    }
+}
+
+pub fn initialize(width: usize) -> Vec<State> {
+    let mut states = Vec::new();
+    for i in 0..width {
+        states.push(fresh(i));
+    }
+    states
+}
+
+// The old obstacles are shared by the jobs. Each cached proposal was
+// computed on a board with no committed tracks. A conflict encountered
+// later in priority order never changes the slot's cache.
+pub struct Snapshot {
+    pub board: Board,
+    pub plan: Plan,
+    pub identity: Identity,
+    pub previous_walls: Vec<bool>,
+    pub slots: usize,
+}
+
+pub struct Assignment {
+    pub identity: Identity,
+    pub priorities: Vec<usize>,
+    pub state: State,
+}
+
+pub fn assign(snapshot: &Snapshot, old: &State) -> Assignment {
+    let mut priorities = Vec::new();
+    let mut i = old.slot;
+    while i < snapshot.plan.nets.len() {
+        priorities.push(i);
+        i += snapshot.slots;
+    }
+    Assignment {
+        identity: snapshot.identity.clone(),
+        priorities,
+        state: old.clone(),
+    }
+}
+
+#[derive(Clone)]
+pub struct Delivery {
+    pub identity: Identity,
+    pub state: State,
+    pub hits: Vec<bool>,
+}
+
+fn may_keep(snapshot: &Snapshot, cached: &Proposal) -> bool {
+    if cached.answer.route.cells.is_empty() {
+        return false;
+    }
+    let walls = &snapshot.board.walls;
+    for i in 0..walls.len() {
+        if snapshot.previous_walls[i] && !walls[i] {
+            return false;
+        }
+    }
+    for &x in &cached.answer.route.cells {
+        if walls[x] { return false; }
+    }
+    true
+}
+
+pub fn run(snapshot: &Snapshot, request: Assignment) -> Delivery {
+    let Assignment { identity, priorities, mut state } = request;
+    let mut next = Vec::new();
+    let mut hits = Vec::new();
+    for j in 0..priorities.len() {
+        let i = priorities[j];
+        if j < state.cache.len() && may_keep(snapshot, &state.cache[j]) {
+            next.push(state.cache[j].clone());
+            state.reused += 1;
+            hits.push(true);
+        } else {
+            let answer = proposal::propose(&snapshot.board, &snapshot.plan, i, &mut state.work);
+            next.push(answer);
+            state.searches += 1;
+            hits.push(false);
+        }
+    }
+    state.cache = next;
+    state.rounds += 1;
+    Delivery { identity, state, hits }
+}

@@ -1,0 +1,61 @@
+use crate::slots::{self, Assignment, Delivery, Snapshot, State};
+
+// The caller supplies a board version and receives a list of deliveries.
+// None of these jobs can publish a path or change the accepted slot states.
+struct Pair {
+    view: Snapshot,
+    replies: Vec<Delivery>,
+}
+
+fn two(view: Snapshot, states: &[State], reverse: bool) -> Vec<Delivery> {
+    let first = slots::assign(&view, &states[0]);
+    let second = slots::assign(&view, &states[1]);
+    let mut pair = Pair { view, replies: Vec::new() };
+    std::task::update(
+        &mut pair,
+        move |old| slots::run(&old.view, first),
+        move |old| slots::run(&old.view, second),
+        |owner, worker, local| {
+            if reverse {
+                owner.replies.push(local);
+                owner.replies.push(worker);
+            } else {
+                owner.replies.push(worker);
+                owner.replies.push(local);
+            }
+        },
+    );
+    pair.replies
+}
+
+struct Mailbox {
+    request: Option<Assignment>,
+    reply: Option<Delivery>,
+}
+
+fn many(view: &Snapshot, states: &[State], reverse: bool) -> Vec<Delivery> {
+    let mut boxes = Vec::new();
+    for old in states {
+        boxes.push(Mailbox {
+            request: Some(slots::assign(view, old)),
+            reply: None,
+        });
+    }
+    std::slice::par_for_each(&mut boxes, |_, mailbox| {
+        let request = mailbox.request.take().unwrap();
+        mailbox.reply = Some(slots::run(view, request));
+    });
+    let mut replies = Vec::new();
+    for mailbox in boxes {
+        replies.push(mailbox.reply.unwrap());
+    }
+    if reverse { replies.reverse(); }
+    replies
+}
+
+pub fn send(view: Snapshot, states: &[State], reverse: bool) -> Vec<Delivery> {
+    if states.len() == 2 {
+        return two(view, states, reverse);
+    }
+    many(&view, states, reverse)
+}

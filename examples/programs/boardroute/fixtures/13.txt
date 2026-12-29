@@ -1,0 +1,16 @@
+workers ../.. ../.. A:0:7,B:4:3 2 forward +1 -1 +2 -2
+workers ../.. ../.. A:0:7,B:4:3 2 reverse open:+1 -1 +5 -5
+workers .../.../... ###/###/### A:3:5,B:1:7 4 reverse +0 +8 -0 -8
+workers .../... .../... A:0:2 2 reverse +4 +5 -4 -5
+workers .../... .../... A:0:2,B:3:5 1 forward +1 -1 +4 -4
+workers .../... .../... A:0:2,B:3:5 4 forward +1,+3 +1,-1 +12 +1 -1
+workers ..../.... ..../.... Z:0:3,A:4:7,M:8:11,D:12:15 4 reverse +2 -2 +14 -14
+workers .../.../... .../.../... A:3:5,B:1:7,C:9:11 2 reverse +4 -4 +13 -13
+workers .#. ### A:0:2 2 forward -4 -3 -5
+workers ... ... A:0:2 2 reverse fault:round fault:slot fault:repeated fault:count fault:list fault:revision +1
+workers ... ... A:0:2 4 reverse fault:flags fault:reuse fault:partition fault:totals fault:content fault:missing +1
+workers ... ... A:0:2 3 reverse
+workers ... ... A:0:2 2 random
+workers .#. ### A:0:2 1 forward fault:content -1
+workers .../... .../... A:0:2 4 reverse open:+1 -1
+propose ../.. ../.. A:0:7,B:4:3

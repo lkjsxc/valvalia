@@ -1,0 +1,108 @@
+use crate::board::Board;
+use crate::pads::Plan;
+use crate::decimal::number;
+
+#[derive(Clone)]
+pub struct Route {
+    pub cells: Vec<usize>,
+    pub cost: usize,
+    pub vias: usize,
+}
+
+pub fn blank() -> Route {
+    Route { cells: Vec::new(), cost: 0, vias: 0 }
+}
+
+pub fn available(board: &Board, plan: &Plan, copper: &[usize], net: usize, id: usize) -> bool {
+    if id >= board.walls.len() || board.walls[id] || copper[id] != 0 {
+        return false;
+    }
+    let pad = plan.owner[id];
+    pad == 0 || pad == net + 1
+}
+
+pub fn step(board: &Board, a: usize, b: usize) -> usize {
+    let plane = board.width * board.height;
+    if a / plane != b / plane {
+        if a % plane == b % plane { return 3; }
+        return 0;
+    }
+    let x = a % board.width;
+    let y = a / board.width;
+    let distance = x.abs_diff(b % board.width) + y.abs_diff(b / board.width);
+    if distance == 1 { 1 } else { 0 }
+}
+
+// A route cannot revisit even its own copper. Reserve each cell on entry,
+// including both ends of a via and the first and last pad.
+pub fn inspect(board: &Board, plan: &Plan, copper: &[usize], net: usize, cells: &[usize])
+    -> Result<Route, String>
+{
+    let pads = &plan.nets[net];
+    let mut used = vec![false; copper.len()];
+    let mut route = blank();
+    for i in 0..cells.len() {
+        let here = cells[i];
+        if here >= copper.len() {
+            return Err(format!("outside@{}", i));
+        }
+        if i == 0 && here != pads.source.cell {
+            return Err("source@0".to_string());
+        }
+        if i != 0 {
+            let weight = step(board, cells[i-1], here);
+            if weight == 0 {
+                return Err(format!("move@{}", i));
+            }
+            route.cost = route.cost.checked_add(weight).unwrap();
+            if weight == 3 { route.vias += 1; }
+        }
+        if !available(board, plan, copper, net, here) || used[here] {
+            return Err(format!("busy@{}", i));
+        }
+        used[here] = true;
+        route.cells.push(here);
+    }
+    if cells.is_empty() || cells[cells.len()-1] != pads.destination.cell {
+        return Err(format!("destination@{}", cells.len()));
+    }
+    Ok(route)
+}
+
+pub fn place(copper: &mut [usize], net: usize, path: &Route) {
+    for &id in &path.cells {
+        copper[id] = net + 1;
+    }
+}
+
+pub fn show(board: &Board, route: &Route) -> String {
+    if route.cells.is_empty() { return "none".to_string(); }
+    let mut s = format!("{}/{}:{}", route.cost, route.vias, route.cells[0]);
+    for i in 1..route.cells.len() {
+        let id = route.cells[i];
+        let weight = step(board, route.cells[i-1], id);
+        s.push(if weight == 3 { 'v' } else { '-' });
+        s.push_str(&id.to_string());
+    }
+    s
+}
+
+pub fn supplied(board: &Board, plan: &Plan, jobs: &[&str]) -> Result<String, String> {
+    if jobs.len() != plan.nets.len() {
+        return Err("count".to_string());
+    }
+    let mut copper = vec![0usize; board.walls.len()];
+    let mut text = String::new();
+    for i in 0..jobs.len() {
+        let mut path = Vec::new();
+        for word in jobs[i].split(',') {
+            if path.len() == copper.len() { return Err("length".to_string()); }
+            path.push(number(word)?);
+        }
+        let route = inspect(board, plan, &copper, i, &path)?;
+        place(&mut copper, i, &route);
+        if i != 0 { text.push(' '); }
+        text.push_str(&show(board, &route));
+    }
+    Ok(text)
+}

@@ -1,0 +1,6 @@
+pub fn number(s: &str) -> Result<usize, String> {
+    if s.is_empty() || s.len() > 4 || !s.bytes().all(|c| c.is_ascii_digit()) {
+        return Err("number".to_string());
+    }
+    Ok(s.parse::<usize>().unwrap())
+}

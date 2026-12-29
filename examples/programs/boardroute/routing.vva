@@ -1,0 +1,119 @@
+use crate::board::Board;
+use crate::pads::Plan;
+use crate::failure;
+use crate::search::{self, Buffer};
+use crate::tracks::{self, Route};
+
+#[derive(Clone)]
+pub struct Answer {
+    pub route: Route,
+    pub report: String,
+}
+
+pub fn solve(board: &Board, plan: &Plan, copper: &[usize], i: usize, work: &mut Buffer)
+    -> Answer
+{
+    let route = work.find(board, plan, copper, i);
+    let report = if route.cells.is_empty() {
+        failure::explain(board, plan, copper, i, &work.settled)
+    } else {
+        String::new()
+    };
+    Answer { route, report }
+}
+
+pub fn valid(board: &Board, plan: &Plan, copper: &[usize], i: usize, result: &Answer) -> bool {
+    let path = &result.route;
+    if path.cells.is_empty() {
+        return path.cost == 0 && path.vias == 0
+            && failure::verify(board, plan, copper, i, &result.report);
+    }
+    if !result.report.is_empty() { return false; }
+    match tracks::inspect(board, plan, copper, i, &path.cells) {
+        Ok(replayed) => replayed.cost == path.cost && replayed.vias == path.vias,
+        Err(_) => false,
+    }
+}
+
+#[derive(Clone)]
+pub struct Layout {
+    pub answers: Vec<Answer>,
+    pub copper: Vec<usize>,
+    pub pops: usize,
+    pub searches: usize,
+}
+
+pub fn empty(board: &Board) -> Layout {
+    Layout {
+        answers: Vec::new(),
+        copper: vec![0usize; board.walls.len()],
+        pops: 0,
+        searches: 0,
+    }
+}
+
+impl Layout {
+    pub fn commit(&mut self, result: Answer) {
+        let i = self.answers.len();
+        tracks::place(&mut self.copper, i, &result.route);
+        self.answers.push(result);
+    }
+
+    pub fn replay(&self, board: &Board, plan: &Plan) -> bool {
+        if self.answers.len() != plan.nets.len() { return false; }
+        let mut occupied = vec![0usize; board.walls.len()];
+        for i in 0..self.answers.len() {
+            let result = &self.answers[i];
+            if !valid(board, plan, &occupied, i, result) { return false; }
+            for &cell in &result.route.cells {
+                if occupied[cell] != 0 || self.copper[cell] != i + 1 { return false; }
+                occupied[cell] = i + 1;
+            }
+            // No later track may be counted as a placement in this prefix.
+            for x in 0..occupied.len() {
+                if self.copper[x] <= i + 1 && occupied[x] != self.copper[x] {
+                    return false;
+                }
+            }
+        }
+        occupied == self.copper
+    }
+
+    pub fn describe(&self, board: &Board, plan: &Plan) -> String {
+        let mut text = String::new();
+        for i in 0..self.answers.len() {
+            let result = &self.answers[i];
+            if i != 0 { text.push(' '); }
+            text.push_str(&plan.nets[i].name);
+            text.push('=');
+            if result.route.cells.is_empty() {
+                text.push_str(&result.report);
+            } else {
+                text.push_str(&tracks::show(board, &result.route));
+            }
+        }
+        text.push('|');
+        for &owner in &self.copper {
+            text.push((b'0' + owner as u8) as char);
+        }
+        text
+    }
+}
+
+pub fn full(board: &Board, plan: &Plan) -> Layout {
+    let mut result = empty(board);
+    let mut work = search::buffer();
+    for i in 0..plan.nets.len() {
+        let answer = solve(board, plan, &result.copper, i, &mut work);
+        result.pops += work.pops;
+        result.searches += 1;
+        result.commit(answer);
+    }
+    result
+}
+
+pub fn serial(board: &Board, plan: &Plan) -> String {
+    let layout = full(board, plan);
+    assert!(layout.replay(board, plan));
+    layout.describe(board, plan)
+}

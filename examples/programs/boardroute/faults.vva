@@ -1,0 +1,95 @@
+// These controls run after both jobs have returned. They never change a
+// published board or a worker's last accepted cache.
+use crate::slots::Delivery;
+
+pub enum Fault {
+    Count,
+    Repeated,
+    Slot,
+    Round,
+    Revision,
+    List,
+    Partition,
+    Flags,
+    Reuse,
+    Totals,
+    Content,
+    Missing,
+}
+
+pub fn read(name: &str) -> Result<Fault, String> {
+    match name {
+        "count" => Ok(Fault::Count),
+        "repeated" => Ok(Fault::Repeated),
+        "slot" => Ok(Fault::Slot),
+        "round" => Ok(Fault::Round),
+        "revision" => Ok(Fault::Revision),
+        "list" => Ok(Fault::List),
+        "partition" => Ok(Fault::Partition),
+        "flags" => Ok(Fault::Flags),
+        "reuse" => Ok(Fault::Reuse),
+        "totals" => Ok(Fault::Totals),
+        "content" => Ok(Fault::Content),
+        "missing" => Ok(Fault::Missing),
+        _ => Err("fault".to_string()),
+    }
+}
+
+fn occupied(deliveries: &[Delivery]) -> usize {
+    // Target a nonempty slot even if the first message is empty.
+    for i in 0..deliveries.len() {
+        if !deliveries[i].state.cache.is_empty() {
+            return i;
+        }
+    }
+    deliveries.len()
+}
+
+pub fn change(replies: &mut Vec<Delivery>, fault: Fault) -> Result<(), String> {
+    let width = replies.len();
+    let i = occupied(replies);
+    if i == width { return Err("fault".to_string()); }
+    match fault {
+        Fault::Count => {
+            replies.pop();
+        }
+        Fault::Repeated => {
+            if width < 2 { return Err("fault".to_string()); }
+            let id = replies[0].state.slot;
+            replies[1].state.slot = id;
+        }
+        Fault::Slot => {
+            replies[i].state.slot = width;
+        }
+        Fault::Round => {
+            replies[i].state.rounds += 1;
+        }
+        Fault::Revision => {
+            replies[i].identity.revision += 1;
+        }
+        Fault::List => {
+            replies[i].identity.destinations.pop();
+        }
+        Fault::Partition => {
+            replies[i].state.cache[0].priority += 1;
+        }
+        Fault::Flags => {
+            replies[i].hits.pop();
+        }
+        Fault::Reuse => {
+            let used = replies[i].hits[0];
+            replies[i].hits[0] = !used;
+        }
+        Fault::Totals => {
+            replies[i].state.searches += 1;
+        }
+        Fault::Content => {
+            replies[i].state.cache[0].answer.route.cost += 1;
+        }
+        Fault::Missing => {
+            replies[i].state.cache.pop();
+            replies[i].hits.pop();
+        }
+    }
+    Ok(())
+}
