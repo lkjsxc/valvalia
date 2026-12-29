@@ -45,6 +45,24 @@ def vlq(n):
     return out + alphabet[value]
 
 
+def encode(lines):
+    previous = [0] * 5
+    text = ""
+    absolute = []
+    for i, markers in enumerate(lines):
+        if i:
+            text += ";"
+        previous[0] = 0
+        for j, marker in enumerate(markers):
+            if j:
+                text += ","
+            absolute.append(" ".join(map(str, (len(text), i, *marker))))
+            for k, value in enumerate(marker):
+                text += vlq(value - previous[k])
+                previous[k] = value
+    return text, "\n".join([f"absolute {len(absolute)}", *absolute])
+
+
 def cases(stage):
     sample = (HERE / "sample.in").read_text().rstrip("\n")
     yield Case(sample, "build v1 a.js 1 1 1 6 2\nframe a.js 0 1\nframe a.js 0 3")
@@ -86,6 +104,21 @@ def cases(stage):
         ]:
             yield Case("S" + bundle(text, [4] * count), answer)
 
+    if stage >= 4:
+        for text, why in [("D", "position 0"), ("ADAA", "position 0"),
+                          ("AADA", "position 0"), ("AAAD", "position 0"),
+                          ("AAAAD", "position 0"), ("ACAA", "source 0"),
+                          ("AAAAC", "name 0"), ("I", "column 0"),
+                          ("A,A", "order 2"), ("C,D", "order 2")]:
+            yield Case("D" + bundle(text), "error " + why)
+        huge = "AA" + vlq(1000000) + "A"
+        yield Case("D" + bundle(huge + ",CACA"), "error position 9")
+        yield Case("D" + bundle("A", [0]), "error column 0")
+        rows = [[(1, 1, 57, 1024, 1), (2,), (3, 1, 56, 2)], [], [],
+                [(0, 0, 4, 1, 0), (1, 0, 0, 99, 1)]]
+        text, desc = encode(rows)
+        yield Case("D" + bundle(text, (4, 0, 0, 2), ("a", "b"), ("x", "y")), desc)
+
 
 def compare(cmd, tests, timeout=50):
     batch = "".join(t.line + "\n" for t in tests).encode()
@@ -113,7 +146,7 @@ def program(engine, main=HERE / "main.vva"):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 4))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 5))
     args = parser.parse_args()
     WORK.mkdir(exist_ok=True, parents=True)
     tests = list(cases(args.through))

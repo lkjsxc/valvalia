@@ -30,6 +30,18 @@ fn request(data: &[u8]) -> Result<String, Fault> {
             }
             Ok(out)
         }
+        Some(b'D') => {
+            let b = r.bundle()?;
+            r.end()?;
+            let rows = decode(&b)?;
+            let mut out = format!("absolute {}\n", rows.len());
+            for (line, at, fields) in rows {
+                out += &format!("{at} {line}");
+                for v in fields { out += &format!(" {v}"); }
+                out += "\n";
+            }
+            Ok(out)
+        }
         _ => Err(fail("command", 0)),
     }
 }
@@ -90,5 +102,26 @@ fn scan(b: &input::Bundle) -> Result<Vec<Raw>, Fault> {
         } else { offset += 1; }
     }
     if lines != b.lengths.len() { return Err(fail("lines", b.mappings.len())); }
+    Ok(rows)
+}
+
+fn decode(b: &input::Bundle) -> Result<Vec<Raw>, Fault> {
+    let mut rows = scan(b)?;
+    let mut last = None;
+    let mut p = [0; 5];
+    for (line, at, fields) in &mut rows {
+        if last != Some(*line) { p[0] = 0; }
+        let prev = p[0];
+        for (field, state) in fields.iter_mut().zip(&mut p) {
+            *state += *field;
+            if !(0..=1000000).contains(state) { return Err(fail("position", *at)); }
+            *field = *state;
+        }
+        if last == Some(*line) && p[0] <= prev { return Err(fail("order", *at)); }
+        if p[0] as usize >= b.lengths[*line] { return Err(fail("column", *at)); }
+        if fields.len() >= 4 && p[1] as usize >= b.sources.len() { return Err(fail("source", *at)); }
+        if fields.len() == 5 && p[4] as usize >= b.names.len() { return Err(fail("name", *at)); }
+        last = Some(*line);
+    }
     Ok(rows)
 }
