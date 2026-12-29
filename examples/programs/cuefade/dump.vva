@@ -14,6 +14,16 @@ pub fn decoded(show: &Show, out: &mut String) {
     }
     for e in &show.events {
         match e.action {
+            Action::Manual(ch, value) => {
+                if let Some(n) = value {
+                    out.push_str(&format!("manual {} {} {}\n", e.tick, ch + 1, n));
+                } else {
+                    out.push_str(&format!("clear {} {}\n", e.tick, ch + 1));
+                }
+            }
+            Action::Black(on) => {
+                out.push_str(&format!("black {} {}\n", e.tick, on as usize));
+            }
             Action::Release(track, ch) => {
                 out.push_str(&format!("release {} {} {}\n", e.tick, show.tracks[track].name, ch + 1));
             }

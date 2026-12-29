@@ -56,5 +56,9 @@ def expected(source):
             desk, seg = max(active, key=lambda pair: level(pair[1], t), default=("-", None))
             value = level(seg, t)
             name = seg[-1] if seg else "-"
-            out.append(f"F {t} {ch} {value} {value} {desk} {name} - 0\n")
+            manual = next((a[3] if a[1] == "manual" else "-" for a in reversed(actions)
+                           if a[0] <= t and a[1] in ("manual", "clear") and int(a[2]) == ch), "-")
+            black = next((int(a[2]) for a in reversed(actions) if a[0] <= t and a[1] == "black"), 0)
+            final = 0 if black else value if manual == "-" else int(manual)
+            out.append(f"F {t} {ch} {final} {value} {desk} {name} {manual} {black}\n")
     return "".join(out)

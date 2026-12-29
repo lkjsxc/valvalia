@@ -23,8 +23,14 @@ pub fn frame(board: &Board, show: &Show, tick: usize, out: &mut String) {
             track = show.tracks[cue.track].name;
             name = board.names[cue.track * show.channels + ch].last;
         }
-        out.push_str(&format!("F {} {} {} {} {} {} - 0\n",
-            tick, ch + 1, best.level, best.level, track, name));
+        let value = board.controls.level(ch, best.level);
+        let manual = match board.controls.channels[ch].manual {
+            Some(n) => n.to_string(),
+            None => String::from("-"),
+        };
+        out.push_str(&format!("F {} {} {} {} {} {} {} {}\n",
+            tick, ch + 1, value, best.level, track, name, manual,
+            board.controls.blackout as usize));
     }
 }
 

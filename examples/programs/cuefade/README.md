@@ -50,3 +50,25 @@ A batch allows 256 shows, 262144 UTF-8 bytes and 8388608 bytes of replies.
 A batch error has location 0 0 and ends processing. Each show allows 1–16
 channels, last tick 0–4095 inclusive, at most 8192 tick/channel pairs,
 8 tracks, 128 cues, 512 events, levels 0–255 and durations 0–1000000.
+
+Commands can also be interleaved with go.
+
+```text
+release TICK TRACK CHANNEL
+manual TICK CHANNEL LEVEL
+clear TICK CHANNEL
+black TICK 0|1
+```
+
+Highest claimed level wins, ties going to the earliest track, including ties
+at zero. Release forgets that track's fade and name history on that channel.
+A manual setting overrides the winner, including at zero, until clear.
+Blackout (1) forces final output to zero until switched off (0). Neither
+control pauses any fade. See the [covered change](fixtures/cover.txt).
+
+```text
+F TICK CHANNEL FINAL UNDERLYING TRACK CUE MANUAL BLACK
+```
+
+A dash marks an absent track, cue or manual setting. An unclaimed channel has
+underlying level zero.

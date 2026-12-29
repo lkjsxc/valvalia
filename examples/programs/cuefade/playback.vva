@@ -18,17 +18,24 @@ pub struct Board<'a> {
     pub names: Vec<Names<'a>>,
     pub claims: Vec<Claim>,
     pub cursor: usize,
+    pub controls: crate::control::Controls,
 }
 
 pub fn start<'a>(show: &Show<'a>) -> Board<'a> {
     let size = show.tracks.len() * show.channels;
     let mut names = Vec::new();
     for _ in 0..size { names.push(Names { first: "", last: "" }); }
-    Board { claims: vec![idle(); size], names, cursor: 0 }
+    Board {
+        claims: vec![idle(); size],
+        names,
+        cursor: 0,
+        controls: crate::control::new(show.channels),
+    }
 }
 
 fn apply<'a>(board: &mut Board<'a>, show: &Show<'a>, event: Event) {
     match event.action {
+        Action::Manual(_, _) | Action::Black(_) => board.controls.apply(event.action),
         Action::Release(track, ch) => {
             let i = track * show.channels + ch;
             board.claims[i] = idle();

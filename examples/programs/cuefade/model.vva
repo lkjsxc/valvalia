@@ -20,6 +20,8 @@ pub struct Cue<'a> {
 pub enum Action {
     Go(usize, usize),
     Release(usize, usize),
+    Manual(usize, Option<usize>),
+    Black(bool),
 }
 
 #[derive(Clone, Copy)]

@@ -12,6 +12,8 @@ struct Cue<'a> {
 enum Step {
     Go(usize, usize),
     Release(usize, usize),
+    Set(usize, Option<usize>),
+    Black(bool),
 }
 struct Sheet<'a> {
     mode: &'a str,
@@ -91,6 +93,18 @@ fn read(s: &str) -> Answer<Sheet<'_>> {
                             else { num(3, 0, 1_000_000, "duration")? };
                     Step::Go(id, d)
                 }
+                "manual" => {
+                    exact(4)?;
+                    Step::Set(num(2, 1, sheet.width, "channel")?-1, Some(num(3, 0, 255, "level")?))
+                }
+                "clear" => {
+                    exact(3)?;
+                    Step::Set(num(2, 1, sheet.width, "channel")?-1, None)
+                }
+                "black" => {
+                    exact(3)?;
+                    Step::Black(num(2, 0, 1, "flag")? == 1)
+                }
                 "release" => {
                     exact(4)?;
                     let desk = sheet.desks.iter().position(|d| d.0 == a[2]).ok_or(err(3, "track"))?;
@@ -118,6 +132,9 @@ fn render(s: &Sheet) -> String {
     }
     for &(t, op) in &s.log {
         match op {
+            Step::Set(c, Some(n)) => writeln!(b, "manual {t} {} {n}", c+1).unwrap(),
+            Step::Set(c, None) => writeln!(b, "clear {t} {}", c+1).unwrap(),
+            Step::Black(on) => writeln!(b, "black {t} {}", on as usize).unwrap(),
             Step::Release(i, ch) => writeln!(b, "release {t} {} {}", s.desks[i].0, ch+1).unwrap(),
             Step::Go(i, d) => writeln!(b, "go {t} {} {d}", s.cues[i].name).unwrap(),
         }
@@ -170,7 +187,16 @@ fn expand(s: &Sheet, desk: usize) -> Table {
 fn simulate(s: &Sheet) -> String {
     let tables: Vec<_> = (0..s.desks.len()).map(|i| expand(s, i)).collect();
     let mut output = String::new();
+    let mut manual = vec![None; s.width];
+    let mut black = false;
     for t in 0..=s.end {
+        for &(_, op) in s.log.iter().filter(|x| x.0 == t) {
+            match op {
+                Step::Set(ch, value) => manual[ch] = value,
+                Step::Black(on) => black = on,
+                _ => (),
+            }
+        }
         for ch in 0..s.width {
             let best = tables.iter().rev().filter_map(|table| table[t][ch]).max_by_key(|p| p.level);
             let (v, desk, name) = match best {
@@ -180,7 +206,9 @@ fn simulate(s: &Sheet) -> String {
                     (p.level, s.desks[c.owner].0, c.name)
                 }
             };
-            writeln!(output, "F {t} {} {v} {v} {desk} {name} - 0", ch+1).unwrap();
+            let value = if black { 0 } else { manual[ch].unwrap_or(v) };
+            let m = manual[ch].map_or("-".to_string(), |x| x.to_string());
+            writeln!(output, "F {t} {} {value} {v} {desk} {name} {m} {}", ch+1, black as usize).unwrap();
         }
     }
     output

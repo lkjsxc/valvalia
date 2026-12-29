@@ -68,6 +68,16 @@ def cases(stage):
             yield mix + log, expected(mix + log)
         yield mix + "release 0 no 1", "error 8 3 track\n"
 
+    if stage >= 6:
+        cover = (HERE / "fixtures/cover.txt").read_text()
+        yield cover, expected(cover)
+        for log in ("manual 0 1 0\ngo 0 A\nclear 3 1", "black 0 1\nmanual 1 1 3\nblack 2 0",
+                    "clear 0 1\nmanual 1 1 0\nmanual 1 1 255\nclear 1 1"):
+            source = mix + log
+            yield source, expected(source)
+        yield mix + "manual 1 1 256", "error 8 4 level\n"
+        yield mix + "black 1 2", "error 8 3 flag\n"
+
 
 def run(cmd, data=b""):
     return subprocess.run(cmd, input=data, check=True, stdout=subprocess.PIPE,
@@ -97,7 +107,7 @@ def check(engine, stage, pairs):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=("interpreter", "native"))
-    p.add_argument("--through", type=int, required=True, choices=range(1, 6))
+    p.add_argument("--through", type=int, required=True, choices=range(1, 7))
     args = p.parse_args()
     tests = list(cases(args.through))
     try:

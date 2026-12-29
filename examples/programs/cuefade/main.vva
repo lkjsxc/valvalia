@@ -5,6 +5,7 @@ mod dump;
 mod policy;
 mod fade;
 mod history;
+mod control;
 mod playback;
 mod output;
 

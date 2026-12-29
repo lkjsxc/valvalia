@@ -78,6 +78,21 @@ fn event(show: &Show, row: &Row) -> Result<Event, Error> {
             };
             Action::Go(id, duration)
         }
+        "manual" => {
+            row.exact(4)?;
+            let ch = row.number(2, 1, show.channels, "channel")? - 1;
+            let value = row.number(3, 0, 255, "level")?;
+            Action::Manual(ch, Some(value))
+        }
+        "clear" => {
+            row.exact(3)?;
+            let ch = row.number(2, 1, show.channels, "channel")? - 1;
+            Action::Manual(ch, None)
+        }
+        "black" => {
+            row.exact(3)?;
+            Action::Black(row.number(2, 0, 1, "flag")? == 1)
+        }
         "release" => {
             row.exact(4)?;
             let track = show.track_id(row.fields[2]).ok_or(row.fail(2, "track"))?;
