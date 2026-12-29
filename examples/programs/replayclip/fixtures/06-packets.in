@@ -1,0 +1,14 @@
+video 2 1 24 3
+trace
+abcd
+abcd
+abce
+save 7 3
+audit 7 0
+packet 7 0 xor 0000
+packet 7 1 raw abcd
+packet 7 0 raw abcd
+packet 7 2 xor 0003
+packet 7 1 xor 0000
+packet 7 2 xor 0003
+end

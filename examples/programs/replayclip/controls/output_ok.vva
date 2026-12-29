@@ -1,0 +1,6 @@
+fn export(out: &mut Stdout) { out.write(b"row\n"); }
+fn idle() {}
+pub fn main(mut out: Stdout) {
+    par { idle(), idle() };
+    export(&mut out);
+}

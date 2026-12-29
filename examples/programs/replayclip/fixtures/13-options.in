@@ -1,0 +1,14 @@
+video 1 1 60 1
+ledger
+workers forward
+stream
+workers absent
+workers serial extra
+workers reverse
+step 0
+workers forward
+ledger
+step 16
+step -1
+race 3 1
+end

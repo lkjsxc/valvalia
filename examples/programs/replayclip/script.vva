@@ -1,0 +1,145 @@
+//! Read one command without mutating the recording. In particular, a
+//! valid prefix with an extra argument never starts a step or an export.
+use crate::parse::{fault, Fault, Fields};
+use crate::pixels::Alphabet;
+use crate::packet::Packet;
+use crate::recorder::Recorder;
+use crate::team::Order;
+
+pub struct Video {
+    pub width: usize,
+    pub height: usize,
+    pub fps: usize,
+    pub window: usize,
+}
+
+pub struct Trigger {
+    pub name: usize,
+    pub past: usize,
+    pub future: usize,
+}
+
+pub struct Step {
+    pub mask: usize,
+    pub cancel: usize,
+}
+
+pub struct Injection {
+    pub slot: usize,
+    pub generation: usize,
+    pub packet: Packet,
+}
+
+pub enum Command {
+    Video(Video),
+    End,
+    Frame(Vec<u8>),
+    Get(usize),
+    Rewind(bool),
+    Held,
+    Save(Trigger),
+    Cancel(usize),
+    Stream,
+    Layout(bool),
+    Workers(Order),
+    Ledger,
+    Stats,
+    Trace,
+    Step(Step),
+    Audit(usize, usize),
+    Packet(Packet),
+    Inject(Injection),
+}
+
+fn video(fields: &mut Fields) -> Result<Video, Fault> {
+    // Width and height bound both the byte count (4096) and encoded
+    // length (8192). Validate both before forming either product.
+    let width = fields.positive(64)?;
+    let height = fields.positive(64)?;
+    let fps = fields.positive(240)?;
+    let window = fields.positive(32)?;
+    fields.done()?;
+    Ok(Video { width, height, fps, window })
+}
+
+fn trigger(fields: &mut Fields, window: usize) -> Result<Trigger, Fault> {
+    let name = fields.positive(4095)?;
+    let past = fields.positive(window)?;
+    let future = if fields.more() { fields.number(32)? } else { 0 };
+    Ok(Trigger { name, past, future })
+}
+
+fn packet(fields: &mut Fields, size: usize, alphabet: &Alphabet) -> Result<Packet, Fault> {
+    let name = fields.positive(4095)?;
+    let id = fields.number(4095)?;
+    let kind = fields.column();
+    let delta = match fields.word() {
+        "raw" => false,
+        "xor" => true,
+        _ => return Err(fault(kind, "kind")),
+    };
+    let offset = fields.column() - 1;
+    let word = fields.word();
+    fields.done()?;
+    let bytes = alphabet.decode(word.as_bytes(), size, offset)?;
+    Ok(Packet { name, id, delta, bytes })
+}
+
+pub fn parse(line: &str, alphabet: &Alphabet, rec: &Recorder) -> Result<Command, Fault> {
+    let mut fields = Fields::new(line);
+    let verb = fields.command();
+    if verb == "video" {
+        if rec.open { return Err(fault(1, "open")); }
+        return Ok(Command::Video(video(&mut fields)?));
+    }
+    if !rec.open { return Err(fault(1, "closed")); }
+
+    let size = rec.width * rec.height;
+    let action = match verb {
+        "end" => Command::End,
+        "live" | "flat" => Command::Rewind(verb == "flat"),
+        "held" => Command::Held,
+        "get" => Command::Get(fields.number(4095)?),
+        "save" => Command::Save(trigger(&mut fields, rec.window)?),
+        "cancel" => Command::Cancel(fields.positive(4095)?),
+        "stream" => Command::Stream,
+        "ledger" => Command::Ledger,
+        "stats" => Command::Stats,
+        "trace" => Command::Trace,
+        "workers" => {
+            let col = fields.column();
+            Command::Workers(crate::team::parse(fields.word(), col)?)
+        }
+        "layout" => {
+            let col = fields.column();
+            match fields.word() {
+                "copy" => Command::Layout(true),
+                "shared" => Command::Layout(false),
+                _ => return Err(fault(col, "layout")),
+            }
+        }
+        "step" | "race" => {
+            let mask = fields.number(15)?;
+            let cancel = if verb == "race" { fields.positive(4095)? } else { 0 };
+            Command::Step(Step { mask, cancel })
+        }
+        "audit" => {
+            let name = fields.positive(4095)?;
+            let first = fields.number(4095)?;
+            Command::Audit(name, first)
+        }
+        "packet" => Command::Packet(packet(&mut fields, size, alphabet)?),
+        "inject" => {
+            let slot = fields.number(3)?;
+            let generation = fields.positive(4095)?;
+            let packet = packet(&mut fields, size, alphabet)?;
+            Command::Inject(Injection { slot, generation, packet })
+        }
+        _ => {
+            let raw = alphabet.decode(line.as_bytes(), size, 0)?;
+            return Ok(Command::Frame(raw));
+        }
+    };
+    fields.done()?;
+    Ok(action)
+}

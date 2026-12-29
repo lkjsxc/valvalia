@@ -1,0 +1,24 @@
+video 1 1 30 2
+stream
+0a
+14
+save 1 2
+save 2 2
+1e
+28
+step 1
+cancel 1
+save 3 2
+inject 0 1 1 1 xor 1e
+inject 0 2 1 2 raw 1e
+step 1
+inject 0 2 3 2 raw 1e
+held
+step 3
+cancel 2
+step 1
+save 4 2 3
+cancel 4
+cancel 4
+held
+end

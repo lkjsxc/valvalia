@@ -1,0 +1,8 @@
+use std::collections::VecDeque;
+pub fn main() {
+    let mut frames = VecDeque::new();
+    frames.push_back(7u8);
+    let first = frames.front().unwrap();
+    frames.pop_front();
+    assert!(*first == 7);
+}

@@ -1,0 +1,83 @@
+//! All state changes that consume an outstanding store reference happen
+//! on the owner, after collecting the entire batch of replies.
+use crate::worker::{self, Message, Reply, Request};
+use crate::recorder::Recorder;
+use crate::stream::{Stream, permitted};
+use crate::clip::Clip;
+use crate::parse::{fault, Fault};
+
+fn current(rec: &Recorder, request: Request, slot: usize) -> bool {
+    request.step == rec.steps
+        && request.slot == slot
+        && request.generation == rec.generation[slot]
+        && request.name == rec.slots[slot].name
+        && request.frame == rec.streams[slot].next
+}
+
+fn discard(request: Request, message: Message, out: &mut Stdout) {
+    if let Message::Data(packet) = message {
+        let text = format!("discard {} {} {} {}\n",
+            request.step, request.slot, request.name, packet.bytes.len());
+        out.write(text.as_bytes());
+    }
+}
+
+fn deliver(rec: &mut Recorder, slot: usize, reply: Reply, out: &mut Stdout) {
+    let request = reply.request;
+    if !current(rec, request, slot) {
+        if reply.byte_count() > 0 { rec.totals.discarded += 1; }
+        discard(request, reply.message, out);
+        return;
+    }
+    match reply.message {
+        Message::Waiting => {}
+        Message::Data(packet) => {
+            rec.validate(slot, request.generation, &packet).unwrap();
+            rec.totals.accepted += 1;
+            rec.streams[slot].deliver(packet, out);
+            rec.release(slot, request.frame, out);
+        }
+        Message::Finished => {
+            assert!(rec.streams[slot].ready);
+            assert!(request.frame == rec.slots[slot].last + 1);
+            let count = rec.slots[slot].count();
+            out.write(format!("finish {} {}\n", request.name, count).as_bytes());
+            rec.streams[slot] = Stream::idle();
+            rec.slots[slot] = Clip::idle();
+            rec.team.reset(slot);
+            rec.totals.completed += 1;
+        }
+    }
+}
+
+pub fn step(rec: &mut Recorder, mask: usize, cancel: usize, out: &mut Stdout) -> Result<(), Fault> {
+    if !rec.streaming { return Err(fault(1, "mode")); }
+    if cancel != 0 && !rec.slots.iter().any(|s| s.name == cancel) {
+        return Err(fault(1, "missing"));
+    }
+    rec.steps += 1;
+    for slot in 0..4 {
+        let cmd = worker::command(
+            rec.steps, slot, rec.generation[slot],
+            &rec.slots[slot], &rec.streams[slot], permitted(mask, slot),
+        );
+        rec.team.assign(cmd);
+    }
+    let replies = rec.team.join(&rec.store);
+    crate::replies::verify(rec, mask, &replies);
+    crate::account::joined(rec, &replies);
+    if rec.trace {
+        out.write(format!("joined {} {}\n", rec.steps, replies.len()).as_bytes());
+    }
+    if cancel != 0 { rec.cancel(cancel, out)?; }
+    let mut slot = 0usize;
+    for reply in replies {
+        deliver(rec, slot, reply, out);
+        crate::account::observe_history(rec);
+        slot += 1;
+    }
+    assert!(slot == 4);
+    crate::inspection::verify(rec);
+    rec.store.list(out);
+    Ok(())
+}

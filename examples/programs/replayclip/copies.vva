@@ -1,0 +1,82 @@
+//! Alternative for measurement. In this layout each save owns a queue
+//! of raw frames. An evicted original can drop its pixel vector immediately.
+use std::collections::VecDeque;
+
+struct SavedFrame {
+    id: usize,
+    raw: Vec<u8>,
+}
+
+struct Queue {
+    frames: VecDeque<SavedFrame>,
+}
+
+impl Queue {
+    fn new() -> Self {
+        Queue { frames: VecDeque::new() }
+    }
+
+    fn append(&mut self, id: usize, raw: &[u8]) {
+        if let Some(previous) = self.frames.back() {
+            assert!(previous.id + 1 == id);
+        }
+        self.frames.push_back(SavedFrame { id, raw: raw.to_vec() });
+    }
+
+    fn next(&self, expected: usize) -> &[u8] {
+        let first = self.frames.front().unwrap();
+        assert!(first.id == expected);
+        &first.raw
+    }
+
+    fn release(&mut self, expected: usize) {
+        let first = self.frames.pop_front().unwrap();
+        assert!(first.id == expected);
+    }
+}
+
+pub struct Copies {
+    queues: Vec<Queue>,
+    pub bytes_copied: usize,
+    pub count: usize,
+}
+
+impl Copies {
+    pub fn new() -> Self {
+        let mut queues = Vec::new();
+        for _ in 0..4 {
+            queues.push(Queue::new());
+        }
+        Copies { queues, bytes_copied: 0, count: 0 }
+    }
+
+    pub fn push(&mut self, slot: usize, id: usize, raw: &[u8]) {
+        self.queues[slot].append(id, raw);
+        self.bytes_copied += raw.len();
+        self.count += 1;
+    }
+
+    pub fn raw(&self, slot: usize, id: usize) -> &[u8] {
+        self.queues[slot].next(id)
+    }
+
+    pub fn verify(&self, spans: &[crate::inspection::Span], size: usize) {
+        let mut total = 0usize;
+        for span in spans {
+            let frames = &self.queues[span.slot].frames;
+            assert!(frames.len() == span.len());
+            for offset in 0..frames.len() {
+                let frame = &frames[offset];
+                assert!(frame.id == span.start + offset);
+                assert!(frame.raw.len() == size);
+            }
+            total += frames.len();
+        }
+        assert!(self.count == total);
+    }
+
+    pub fn release(&mut self, slot: usize, id: usize) {
+        self.queues[slot].release(id);
+        self.count -= 1;
+    }
+}

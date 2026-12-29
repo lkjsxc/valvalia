@@ -1,0 +1,55 @@
+//! One script can contain several independent captures.
+mod packet;
+mod encoder;
+mod decoder;
+mod clip;
+mod input;
+mod copies;
+mod account;
+mod worker;
+mod team;
+mod inspection;
+mod replies;
+mod delivery;
+mod stream;
+mod store;
+mod pending;
+mod parse;
+mod pixels;
+mod recorder;
+mod owner;
+mod script;
+
+use recorder::Recorder;
+
+fn execute(line: &str, alphabet: &pixels::Alphabet, rec: &mut Recorder, out: &mut Stdout) -> Result<(), parse::Fault> {
+    let command = script::parse(line, alphabet, rec)?;
+    owner::apply(rec, command, out)
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let bytes = match input::read(&mut input) {
+        Ok(data) => data,
+        Err(_) => { out.write(b"error 0 0 read\n"); return; }
+    };
+    if bytes.len() > input::LIMIT {
+        out.write(b"error 0 131073 size\n");
+        return;
+    }
+    let mut rec = Recorder::new(0, 0, 0, 0);
+    let alphabet = pixels::Alphabet::new();
+    let mut lines = input::Lines::new(&bytes);
+    while let Some(result) = lines.next() {
+        let action = match result {
+            Ok(line) => execute(line, &alphabet, &mut rec, &mut out),
+            Err(problem) => Err(problem),
+        };
+        inspection::verify(&rec);
+        if let Err(problem) = action {
+            out.write(format!("error {} {} {}\n", lines.row, problem.col, problem.why).as_bytes());
+        }
+    }
+    if rec.open {
+        out.write(format!("error {} 1 end\n", lines.row + 1).as_bytes());
+    }
+}

@@ -1,0 +1,55 @@
+//! A sending cursor and its owner-side decoder are private to one slot.
+use crate::clip::Clip;
+use crate::decoder::Decoder;
+use crate::packet::Packet;
+
+pub struct Stream {
+    pub ready: bool,
+    pub next: usize,
+    decoder: Decoder,
+}
+
+impl Stream {
+    pub fn idle() -> Self {
+        Stream {
+            ready: false,
+            next: 0,
+            decoder: Decoder::new(0, 0, 0),
+        }
+    }
+
+    pub fn start(clip: &Clip, size: usize) -> Self {
+        Stream {
+            ready: true,
+            next: clip.first,
+            decoder: Decoder::new(clip.name, clip.first, size),
+        }
+    }
+
+    pub fn history(&self) -> &[u8] {
+        self.decoder.history()
+    }
+
+    pub fn history_bytes(&self) -> usize {
+        self.decoder.history_bytes()
+    }
+
+    pub fn check(&self, packet: &Packet) -> Result<(), crate::parse::Fault> {
+        self.decoder.check(packet)
+    }
+
+    pub fn verify(&self, name: usize, next: usize) {
+        self.decoder.verify(name, next);
+    }
+
+    pub fn deliver(&mut self, packet: Packet, out: &mut Stdout) {
+        packet.write(out);
+        self.decoder.accept(packet).unwrap();
+        self.decoder.write(true, out);
+        self.next += 1;
+    }
+}
+
+pub fn permitted(mask: usize, slot: usize) -> bool {
+    (mask & (1usize << slot)) != 0
+}

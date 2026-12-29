@@ -1,0 +1,26 @@
+// Reduced converter. Pass 0 for per-digit chars, 1 for a reserved byte vector.
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let data = input.read_to_end().unwrap();
+    let digits = b"0123456789abcdef";
+    let mut sum = 0usize;
+    for _ in 0..96 {
+        let raw = &data[1..];
+        let row = if data[0] == 0 {
+            let mut text = String::new();
+            for b in raw {
+                text.push(digits[(*b / 16) as usize] as char);
+                text.push(digits[(*b % 16) as usize] as char);
+            }
+            text
+        } else {
+            let mut buf = Vec::with_capacity(raw.len() * 2);
+            for b in raw {
+                buf.push(digits[(*b / 16) as usize]);
+                buf.push(digits[(*b % 16) as usize]);
+            }
+            String::from_utf8(buf).unwrap()
+        };
+        sum += row.len() + row.as_bytes()[7] as usize;
+    }
+    out.write(format!("{}\n", sum).as_bytes());
+}

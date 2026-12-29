@@ -1,0 +1,13 @@
+clip 7 0 2 2 1 24 3 0
+packet 7 0 raw abcd
+abcd
+packet 7 1 xor 0000
+abcd
+packet 7 2 xor 0003
+abce
+error 8 1 kind
+error 9 1 sequence
+row 7 0 abcd
+error 11 1 sequence
+row 7 1 abcd
+row 7 2 abce
