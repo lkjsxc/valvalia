@@ -1,0 +1,21 @@
+version 1 10..20=a 20..30=b
+at 9 @9
+at 10 a
+at 19 a
+at 20 b
+at 29 b
+at 30 @30
+error 5 1 overlap
+version 1 10..20=a 20..30=b
+error 6 1 unload
+version 1 10..20=a 20..30=b
+error 7 1 range
+version 1 10..20=a 20..30=b
+error 8 1 overlap
+version 1 10..20=a 20..30=b
+error 9 1 overlap
+version 1 10..20=a 20..30=b
+at 10 a
+at 21 b
+version 2 10..20=d 20..30=b
+at 10 d

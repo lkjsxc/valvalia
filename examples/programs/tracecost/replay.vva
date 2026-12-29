@@ -1,0 +1,151 @@
+use crate::claims::{self, Claim};
+use crate::frames::{Record, describe};
+use crate::hot::summarize;
+use crate::plan::{Command, Limits, decode};
+use crate::store::Store;
+use crate::trace::Problem;
+use crate::worker::{Reader, Release};
+
+pub struct Replay {
+    store: Store,
+    readers: Vec<Reader>,
+    records: Vec<Record>,
+    log: String,
+    track: bool,
+    measure: bool,
+    parallel: bool,
+    reverse: bool,
+}
+
+impl Replay {
+    fn new(mode: &str) -> Self {
+        let mut readers = Vec::new();
+        readers.push(Reader::new(0));
+        readers.push(Reader::new(1));
+        Self {
+            store: Store::new(mode == "private"),
+            readers,
+            records: Vec::new(),
+            log: String::new(),
+            track: mode != "replay",
+            measure: mode != "replay" && mode != "track",
+            parallel: mode == "parallel" || mode == "reverse",
+            reverse: mode == "reverse",
+        }
+    }
+
+    fn round(&mut self, limits: Limits) -> Vec<Release> {
+        // The store is immutable until both readers return. Physical order
+        // affects dispatch only. Limits and replies follow logical IDs.
+        if self.parallel {
+            if self.reverse { self.readers.swap(0, 1); }
+            let store = &self.store;
+            std::slice::par_for_each(&mut self.readers, |_, reader| {
+                reader.drain(limits.for_worker(reader.id), store);
+            });
+            if self.reverse { self.readers.swap(0, 1); }
+        } else {
+            for reader in &mut self.readers {
+                reader.drain(limits.for_worker(reader.id), &self.store);
+            }
+        }
+        let mut returned = Vec::new();
+        for reader in &mut self.readers {
+            for reply in reader.collect() {
+                let done = reply.release;
+                self.log.push_str(&format!("done {} {} {}\n",
+                    done.batch, done.worker, done.version));
+                returned.push(done);
+                for record in reply.records {
+                    self.records.push(record);
+                }
+            }
+        }
+        returned
+    }
+
+    fn cancel(&mut self, line: usize, batch: usize) -> Result<Release, Problem> {
+        for reader in &mut self.readers {
+            if let Some(key) = reader.cancel(batch) {
+                self.log.push_str(&format!("cancel {} {} {}\n",
+                    key.batch, key.worker, key.version));
+                return Ok(key);
+            }
+        }
+        Err(Problem::Invalid(line, "pending".to_string()))
+    }
+
+    fn observe(&mut self) {
+        if self.track {
+            self.store.describe(&mut self.log);
+        }
+    }
+
+    pub fn finish(mut self) -> String {
+        self.store.close();
+        self.observe();
+        if self.measure { self.log.push_str(&self.store.costs.report()); }
+        if !self.records.iter().map(|r| r.seq).is_sorted() {
+            self.records.sort_by_key(|r| r.seq);
+        }
+        self.log.push_str(&describe(&self.records));
+        self.log.push_str(&summarize(&self.records));
+        self.log
+    }
+}
+
+fn complete(mut pending: Vec<Claim>, replay: &mut Replay, limits: Limits) -> Vec<Claim> {
+    let receipts = replay.round(limits);
+    pending = claims::settle_round(pending, &receipts);
+    for key in receipts {
+        replay.store.release(&key);
+    }
+    pending
+}
+
+pub fn run(body: &str, mode: &str) -> Result<String, Problem> {
+    Ok(execute(decode(body)?, mode)?.finish())
+}
+
+pub fn execute(commands: Vec<Command>, mode: &str) -> Result<Replay, Problem> {
+    let mut replay = Replay::new(mode);
+    let mut pending: Vec<Claim> = Vec::new();
+    for command in commands {
+        match command {
+            Command::Publish(change) => {
+                if let Err(error) = replay.store.publish(&change) {
+                    claims::abort(pending);
+                    return Err(error);
+                }
+            }
+            Command::Enqueue(batch) => {
+                let worker = batch.worker;
+                let key = Release { worker, batch: batch.id, version: batch.version };
+                replay.store.retain(&key);
+                pending.push(Claim::issue(key));
+                replay.readers[worker].enqueue(batch);
+            }
+            Command::Drain(limits) => {
+                pending = complete(pending, &mut replay, limits);
+            }
+            Command::Cancel(line, batch) => {
+                match replay.cancel(line, batch) {
+                    Ok(key) => {
+                        pending = claims::settle(pending, &key);
+                        replay.store.release(&key);
+                    }
+                    Err(error) => {
+                        claims::abort(pending);
+                        return Err(error);
+                    }
+                }
+            }
+        }
+        replay.observe();
+    }
+    let flush = Limits { left: 65536, right: 65536 };
+    pending = complete(pending, &mut replay, flush);
+    claims::finish(pending);
+    replay.observe();
+    Ok(replay)
+}

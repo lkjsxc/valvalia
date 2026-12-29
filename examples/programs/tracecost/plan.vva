@@ -1,0 +1,129 @@
+// Schedule parsing is independent of execution. No partial execution on bad input.
+use crate::fields::{scan, Fields};
+use crate::trace::{Thread, Publication, Sample, Problem, read_map, read_sample};
+
+pub struct Batch {
+    pub id: usize,
+    pub worker: usize,
+    pub version: usize,
+    pub samples: Vec<Sample>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Limits {
+    pub left: usize,
+    pub right: usize,
+}
+
+impl Limits {
+    pub fn for_worker(&self, worker: usize) -> usize {
+        if worker == 0 { self.left } else { self.right }
+    }
+}
+
+pub enum Command {
+    Publish(Publication),
+    Enqueue(Batch),
+    Drain(Limits),
+    Cancel(usize, usize),
+}
+
+struct Decoder {
+    threads: Vec<Thread>,
+    version: usize,
+    samples: usize,
+    batches: usize,
+}
+
+impl Decoder {
+    fn thread(&mut self, row: &mut Fields) -> Result<(), Problem> {
+        let id = row.number()?;
+        if self.threads.iter().any(|t| t.id == id) {
+            return Err(row.fail("duplicate").into());
+        }
+        let name = row.name()?;
+        row.end()?;
+        self.threads.push(Thread { id, name });
+        Ok(())
+    }
+
+    fn batch<'a>(&mut self, row: &mut Fields, lines: &mut std::str::Lines<'a>) -> Result<Batch, Problem> {
+        let worker = row.number()? as usize;
+        if worker > 1 { return Err(row.fail("worker").into()); }
+        let count = row.number()? as usize;
+        if count == 0 || count > 256 {
+            return Err(row.fail("batch").into());
+        }
+        if self.samples + count > 65536 {
+            return Err(row.fail("samples").into());
+        }
+        row.end()?;
+        let mut samples = Vec::with_capacity(count);
+        for offset in 0..count {
+            let i = row.line + offset;
+            let Some(line) = lines.next() else {
+                return Err(Problem::Invalid(i + 1, "sample".to_string()));
+            };
+            let mut hit = scan(i + 1, line);
+            if hit.take()? != "sample" { return Err(hit.fail("sample").into()); }
+            let sample = read_sample(&mut hit, &self.threads, self.samples, self.version)?;
+            samples.push(sample);
+            self.samples += 1;
+        }
+        let id = self.batches;
+        self.batches += 1;
+        Ok(Batch { id, worker, version: self.version, samples })
+    }
+}
+
+pub fn decode(body: &str) -> Result<Vec<Command>, Problem> {
+    // Consume the input once. Retaining a borrowed slice per line makes
+    // the interpreter check thousands of views on each numeric read.
+    let mut lines = body.lines();
+    let Some(first) = lines.next() else {
+        return Err(Problem::Invalid(1, "run".to_string()));
+    };
+    let mut header = scan(1, first);
+    if header.take()? != "run" { return Err(header.fail("run").into()); }
+    header.name()?;
+    header.end()?;
+
+    let mut decoder = Decoder {
+        threads: Vec::new(),
+        version: 0,
+        samples: 0,
+        batches: 0,
+    };
+    let mut commands = Vec::new();
+    let mut i = 1;
+    while let Some(line) = lines.next() {
+        let mut row = scan(i + 1, line);
+        i += 1;
+        match row.take()? {
+            "thread" => decoder.thread(&mut row)?,
+            "map" => {
+                let edit = read_map(&mut row)?;
+                commands.push(Command::Publish(edit));
+                decoder.version += 1;
+            }
+            "enqueue" => {
+                let batch = decoder.batch(&mut row, &mut lines)?;
+                i += batch.samples.len();
+                commands.push(Command::Enqueue(batch));
+            }
+            "cancel" => {
+                let id = row.number()? as usize;
+                row.end()?;
+                commands.push(Command::Cancel(row.line, id));
+            }
+            "drain" => {
+                let left = row.number()? as usize;
+                let right = row.number()? as usize;
+                row.end()?;
+                commands.push(Command::Drain(Limits { left, right }));
+            }
+            _ => return Err(row.fail("command").into()),
+        }
+    }
+    Ok(commands)
+}

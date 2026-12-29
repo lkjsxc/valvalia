@@ -1,0 +1,106 @@
+use crate::lookup::Names;
+use crate::maps::{Table, empty};
+use crate::trace::{Run, Event, Sample, Problem, address};
+
+/// A stack can go away before the names it selects.
+struct Frames<'m, 's> {
+    table: &'m Table,
+    bytes: &'s [u8],
+    index: usize,
+}
+
+struct Frame<'m> {
+    pc: u32,
+    name: Option<&'m str>,
+}
+
+impl<'m, 's> Iterator for Frames<'m, 's> {
+    type Item = Frame<'m>;
+
+    fn next(&mut self) -> Option<Frame<'m>> {
+        if self.index == self.bytes.len() / 4 { return None; }
+        let pc = address(self.bytes, self.index);
+        self.index += 1;
+        Some(Frame { pc, name: self.table.name(pc) })
+    }
+}
+
+fn frames<'m, 's>(table: &'m Table, bytes: &'s [u8]) -> Frames<'m, 's> {
+    Frames { table, bytes, index: 0 }
+}
+
+pub struct Record {
+    pub seq: usize,
+    pub version: usize,
+    pub thread: u32,
+    pub weight: u32,
+    pub names: Vec<String>,
+}
+
+pub fn resolve(table: &Table, sample: &Sample) -> Record {
+    resolve_tail(table, sample, Vec::with_capacity(sample.stack.len() / 4))
+}
+
+// Reuse only the common prefix of adjacent samples from one batch.
+// A byte match across publications conveys no information about names.
+pub fn adjacent(table: &Table, sample: &Sample, previous: &Sample, last: &Record) -> Record {
+    let depth = sample.stack.len() / 4;
+    let mut names = Vec::with_capacity(depth);
+    if table.id == last.version && last.seq == previous.seq {
+        let bytes = sample.stack.len().min(previous.stack.len());
+        let mut i = 0;
+        while i < bytes && sample.stack[i] == previous.stack[i] {
+            i += 1;
+        }
+        for j in 0..i / 4 {
+            names.push(last.names[j].clone());
+        }
+    }
+    resolve_tail(table, sample, names)
+}
+
+fn resolve_tail(table: &Table, sample: &Sample, mut names: Vec<String>) -> Record {
+    let offset = 4 * names.len();
+    for frame in frames(table, &sample.stack[offset..]) {
+        let name = match frame.name {
+            Some(s) => s.to_string(),
+            None => format!("@{}", frame.pc),
+        };
+        names.push(name);
+    }
+    Record {
+        seq: sample.seq,
+        version: sample.version,
+        thread: sample.thread,
+        weight: sample.weight,
+        names,
+    }
+}
+
+pub fn immediate(run: &Run) -> Result<Vec<Record>, Problem> {
+    let mut table = empty();
+    let mut records = Vec::new();
+    for event in &run.events {
+        match event {
+            Event::Map(change) => table = table.publish(change)?,
+            Event::Hit(sample) => {
+                assert_eq!(table.id, sample.version);
+                records.push(resolve(&table, sample));
+            }
+        }
+    }
+    Ok(records)
+}
+
+pub fn describe(records: &[Record]) -> String {
+    let mut out = String::new();
+    for r in records {
+        out.push_str(&format!("frame {} {} {} {}", r.seq, r.version, r.thread, r.weight));
+        for name in &r.names {
+            out.push(' ');
+            out.push_str(name);
+        }
+        out.push('\n');
+    }
+    out
+}
