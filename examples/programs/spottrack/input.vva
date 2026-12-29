@@ -81,7 +81,7 @@ pub fn read(line: &str) -> Result<Movie, Problem> {
     let words: Vec<&str> = header.split_whitespace().collect();
     let mut radius = 0i64;
     let mut route = crate::partition::Routing { count: 1, blocks: false, reverse: false };
-    let grouped = words.len() == 5 && matches!(words[0], "slots" | "commit");
+    let grouped = words.len() == 5 && matches!(words[0], "slots" | "commit" | "retry");
     if grouped {
         let count = integer(&words, 0, 2)?;
         if count < 1 || count > 4 { return Err(bad(0, 3, "slots")); }

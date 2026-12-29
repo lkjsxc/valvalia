@@ -88,3 +88,10 @@ suffixes, visiting tags in ascending order before skipping a match.
 against the current slots and owner plan before writing. A separate
 ordered map solves the movie again one frame at a time and checks all
 paths, gaps, costs, slot ownership and ID allocation after each commit.
+
+`retry` cancels the first proposal pass every frame. It rejects the
+superseded replies, a repeated source when possible, a bad packet frame,
+corrupt IDs, costs and tags, and a double claim whenever two detections
+exist. After a good retry it rejects the repeated commit. Each rejected
+delivery compares all slot state before and after. The transcript must
+be identical to one ordinary commit, even on empty frames.

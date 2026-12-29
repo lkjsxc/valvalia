@@ -211,3 +211,12 @@ def contention(mode):
         (0, [[], [(8, -1, 0)], [], [], [(9, -1, 0)]]),
     ]:
         yield encode(f"{mode} {r} 4 alternate reverse", rows), follow(rows, r, "audit")
+
+
+def cancelled():
+    yield from contention("retry")
+    for rows in [
+        [[(2, 1, 0), (1, 0, 0)], [(9, 1, 0), (4, 2, 0)], [], [(3, 3, 0)]],
+        [[(5, 0, 0)], [], [(1, 0, 0)], [], []],
+    ]:
+        yield encode("retry 2 2 alternate forward", rows), follow(rows, 2, "audit")

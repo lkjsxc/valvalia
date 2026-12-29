@@ -16,13 +16,23 @@ pub fn run(movie: &Movie) -> Result<String, Problem> {
         let rows = all_rows(&slots, &ids, frame, movie.radius);
         let mut replies = crate::proposal::collect(&slots, &ids, frame, movie.radius, 1);
         if route.reverse { replies.reverse(); }
-        let plan = crate::merge::accept(&replies, &rows, frame, route, 1)?;
+        let plan = if movie.mode == "retry" {
+            crate::retry::repeat(movie, &slots, &ids, frame, &rows, &replies)?
+        } else {
+            crate::merge::accept(&replies, &rows, frame, route, 1)?
+        };
         let batch = describe_plan(&rows, plan, frame, next);
         detail(&batch, &rows, &mut text);
         totals(&batch, &mut text);
+        if movie.mode == "retry" {
+            crate::retry::exercise(&mut slots, &batch, route, frame, &mut next)?;
+        }
         let packets = delivery::send(&batch, route);
         if let Err(fault) = delivery::commit(&mut slots, &packets, &batch, route, frame, &mut next) {
             return Err(bad(frame.number + 1, 1, &delivery::reason(fault)));
+        }
+        if movie.mode == "retry" {
+            crate::retry::duplicate(&mut slots, &packets, &batch, route, frame, &mut next)?;
         }
         crate::shadow::verify(&mut shadow, &slots, route, plan, frame, movie.radius, next)?;
     }
