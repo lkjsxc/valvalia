@@ -82,7 +82,29 @@ def scans():
         yield request(frame, "scan"), m.text()
 
 
+def disagreements():
+    conflict = archive(b"ABCD", 2, 1, [0]).replace("C 0 02", "C 0 03")
+    both = archive(b"ABCD", 2, 1, [0, 3]).replace("C 1 06", "C 1 07")
+    padding = archive(b"ABC", 2, 1, [3]).replace("R 1 43", "R 1 42").replace("C 1 42", "C 1 43")
+    yield conflict
+    yield both
+    yield padding
+    yield conflict.replace("R 1 07", "R 1 00").replace("C 1 06", "C 1 00")
+    yield both.replace("C 0 02", "C 0 ff")
+    yield archive(b"ABCD", 2, 1).replace("R 0 03", "R 0 ff").replace("R 1 07", "R 1 00")
+
+
+def steps():
+    for frame in [*(archive(b"ABCD", 2, 1, lost) for lost in [[], [0], [0, 1]]),
+                  *disagreements()]:
+        m = Model(frame)
+        m.step()
+        yield request(frame, "step"), m.text()
+
+
 def cases(n):
+    if n >= 5:
+        yield from steps()
     if n >= 4:
         yield from scans()
     if n >= 3:
@@ -115,7 +137,7 @@ def check(engine, stage, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 5))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 6))
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:

@@ -58,6 +58,28 @@ class Model:
             self.log.append(errors[0])
         return offers, errors
 
+    def step(self):
+        offers, errors = self.scan()
+        if errors:
+            return False
+        writes = {}
+        for pos in sorted({p for p, _ in offers}):
+            values = {value for key, value in offers if key == pos}
+            r, c = pos
+            if len(values) != 1:
+                self.log.append(f"conflict {r} {c}")
+                return False
+            block = values.pop()
+            limit = max(0, self.length - (r * self.cols + c) * self.width)
+            if any(block[limit:]):
+                self.log.append(f"padding {r} {c}")
+                return False
+            writes[pos] = block
+        for (r, c), block in writes.items():
+            self.log.append(f"put {r} {c} {block.hex()}")
+        self.cells.update(writes)
+        return True
+
     def text(self):
         return "".join(line + "\n" for line in self.log)
 

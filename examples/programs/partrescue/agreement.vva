@@ -1,0 +1,63 @@
+//! Prepare a whole step before touching either the file or a line.
+use crate::grid::Grid;
+use crate::offers::{coordinate, failed_line, Proposal, Report};
+use crate::wire::hex;
+
+fn reject(out: &mut Vec<u8>, g: &Grid, pos: usize, reason: &[u8]) {
+    out.extend_from_slice(reason);
+    coordinate(out, g, pos);
+    out.push(10);
+}
+
+// Each line reports at most once. Two offers for one cell must be from
+// opposite axes. A checked complete line has precedence over either offer.
+pub fn plan(g: &Grid, report: &mut Report, out: &mut Vec<u8>) -> Option<Vec<Proposal>> {
+    if failed_line(out, g, report) { return None; }
+    report.proposals.sort_by_key(|p| p.pos);
+    let mut writes = Vec::new();
+    let mut i = 0usize;
+    while i < report.proposals.len() {
+        let first = report.proposals[i];
+        let pos = first.pos;
+        i += 1;
+        let paired = i < report.proposals.len() && report.proposals[i].pos == pos;
+        if paired {
+            let second = report.proposals[i];
+            if first.bytes[..g.width] != second.bytes[..g.width] {
+                reject(out, g, pos, b"conflict");
+                return None;
+            }
+            i += 1;
+        }
+        if !g.valid(pos, &first.bytes[..g.width]) {
+            reject(out, g, pos, b"padding");
+            return None;
+        }
+        if paired {
+            // Retain exactly one of the matching row and column values.
+            writes.push(first);
+        } else {
+            writes.push(first);
+        }
+    }
+    Some(writes)
+}
+
+pub fn install(g: &mut Grid, writes: &[Proposal]) {
+    for p in writes {
+        let start = p.pos * g.width;
+        for j in 0..g.width {
+            g.data[start + j] = p.bytes[j];
+        }
+        g.known[p.pos] = true;
+    }
+}
+
+pub fn trace(out: &mut Vec<u8>, g: &Grid, writes: &[Proposal]) {
+    for p in writes {
+        out.extend_from_slice(b"put");
+        coordinate(out, g, p.pos);
+        hex(out, &p.bytes[..g.width]);
+        out.push(10);
+    }
+}

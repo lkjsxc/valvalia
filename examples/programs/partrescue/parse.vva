@@ -7,6 +7,7 @@ use crate::wire::{fields, fault, Fault, Fields};
 pub enum Mode {
     List,
     Scan,
+    Step,
 }
 
 pub struct Archive {
@@ -72,6 +73,7 @@ pub fn read(lines: &[Vec<u8>]) -> Result<Archive, Fault> {
     if header.words.len() == 6 {
         let name = header.words[5];
         if name == b"scan" { mode = Mode::Scan; }
+        else if name == b"step" { mode = Mode::Step; }
         else if name != b"list" { return Err(fault(1, b"mode")); }
     } else { header.count(5)?; }
     if header.words[0] != b"G" { return Err(fault(1, b"header")); }
