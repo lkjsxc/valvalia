@@ -35,6 +35,8 @@ class Shop:
     def __init__(self):
         self.masters = {}
         self.rolls = {}
+        self.boxes = {}
+        self.scrap = {}
         self.used = set()
         self.count = 0
         self.revision = 0
@@ -43,6 +45,21 @@ class Shop:
         if key not in self.rolls:
             raise ValueError("consumed" if key in self.used else "unknown")
         return self.rolls[key]
+
+    def locate(self, kind, key):
+        if kind == 'roll':
+            return 'roll:' + key, self.live(name(key))
+        if kind == 'box':
+            if name(key) in self.boxes:
+                return 'box:' + key, self.boxes[key]
+        elif kind == 'scrap':
+            i = number(key)
+            if i in self.scrap:
+                reason, seq = self.scrap[i]
+                return f'scrap:{i}:{reason}', seq
+        else:
+            raise ValueError('kind')
+        raise ValueError('unknown')
 
     def execute(self, line, words):
         match words:
@@ -95,6 +112,25 @@ class Shop:
                 self.used.add(new)
             case ['?runs', key]:
                 return f'runs {runs(self.live(name(key)))}'
+            case ['pack' | 'scrap' as op, raw, target]:
+                key, target = name(raw), name(target)
+                seq = self.live(key)
+                del self.rolls[key]
+                if op == 'pack':
+                    prior = self.boxes.setdefault(target, [])
+                    self.count += runs(prior + seq) - runs(prior) - runs(seq)
+                    prior.extend(seq)
+                else:
+                    self.scrap[line] = target, seq
+            case ['?size', kind, key]:
+                label, seq = self.locate(kind, key)
+                return f'{label} {len(seq)}'
+            case ['?account']:
+                stock = sum(map(len, self.rolls.values()))
+                packed = sum(map(len, self.boxes.values()))
+                scrap = sum(len(seq) for _, seq in self.scrap.values())
+                assert stock + packed + scrap == sum(self.masters.values())
+                return f'stock {stock} packed {packed} scrap {scrap}'
             case ['?ends', raw]:
                 seq = self.live(name(raw))
                 a, x, _ = seq[0]
@@ -148,3 +184,5 @@ def logs(stage):
         yield fixture('rewind')
     if stage >= 4:
         yield fixture('splice')
+    if stage >= 5:
+        yield fixture('packing')

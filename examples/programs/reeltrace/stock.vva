@@ -1,10 +1,11 @@
 //! Slots are never reused. A consumed roll keeps its place and name.
 use crate::run::{Run, cut};
+use crate::destination::Dest;
 use crate::manifest::Sheet;
 
 #[derive(Clone)]
 pub struct Bin {
-    pub name: usize,
+    pub dest: Dest,
     pub length: usize,
     pub runs: Vec<Run>,
 }
@@ -36,7 +37,7 @@ impl Inventory {
 
     fn fresh(&self, name: usize) -> Result<(), &'static str> {
         for bin in &self.bins {
-            if bin.name == name { return Err("used"); }
+            if bin.dest.roll_is(name) { return Err("used"); }
         }
         Ok(())
     }
@@ -44,7 +45,7 @@ impl Inventory {
     pub fn live(&self, name: usize) -> Result<usize, &'static str> {
         for i in 0..self.bins.len() {
             let bin = &self.bins[i];
-            if bin.name == name {
+            if bin.dest.roll_is(name) {
                 if bin.runs.is_empty() { return Err("consumed"); }
                 return Ok(i);
             }
@@ -54,7 +55,7 @@ impl Inventory {
 
     fn add(&mut self, name: usize, length: usize, runs: Vec<Run>) {
         self.count += runs.len();
-        self.bins.push(Bin { name, length, runs });
+        self.bins.push(Bin { dest: Dest::roll(name), length, runs });
     }
 
     fn take(&mut self, slot: usize) -> Vec<Run> {
@@ -118,6 +119,63 @@ impl Inventory {
         }
         self.add(new, length, runs);
         Ok(())
+    }
+
+    pub fn retire(&mut self, name: usize, dest: Dest) -> Result<(), &'static str> {
+        let slot = self.live(name)?;
+        let n = self.bins[slot].length;
+        let runs = self.take(slot);
+        if dest.is_box() {
+            for i in 0..self.bins.len() {
+                if self.bins[i].dest.box_is(dest.key()) {
+                    let prefix = self.take(i);
+                    let joined = crate::run::join(prefix, runs);
+                    self.count += joined.len();
+                    self.bins[i].runs = joined;
+                    self.bins[i].length += n;
+                    return Ok(());
+                }
+            }
+        }
+        self.count += runs.len();
+        self.bins.push(Bin { dest, length: n, runs });
+        Ok(())
+    }
+
+    pub fn locate(&self, sheet: &Sheet, kind: &str, key: &str) -> Result<usize, &'static str> {
+        if kind == "roll" { return self.live(sheet.id(key)?); }
+        if kind == "box" {
+            let id = sheet.id(key)?;
+            for i in 0..self.bins.len() {
+                if self.bins[i].dest.box_is(id) { return Ok(i); }
+            }
+        } else if kind == "scrap" {
+            let serial = crate::manifest::number(key)?;
+            for i in 0..self.bins.len() {
+                if self.bins[i].dest.scrap_is(serial) { return Ok(i); }
+            }
+        } else {
+            return Err("kind");
+        }
+        Err("unknown")
+    }
+
+    pub fn account(&self) -> String {
+        let mut stock = 0usize;
+        let mut scrap = 0usize;
+        let mut packed = 0usize;
+        for bin in &self.bins {
+            if !bin.runs.is_empty() {
+                if bin.dest.is_box() {
+                    packed += bin.length;
+                } else if bin.dest.is_roll() {
+                    stock += bin.length;
+                } else {
+                    scrap += bin.length;
+                }
+            }
+        }
+        format!("stock {} packed {} scrap {}", stock, packed, scrap)
     }
 
     pub fn ends(&self, sheet: &Sheet, name: usize) -> Result<String, &'static str> {

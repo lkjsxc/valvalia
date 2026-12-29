@@ -2,6 +2,7 @@
 mod manifest;
 mod shop;
 mod stock;
+mod destination;
 mod run;
 
 use manifest::Sheet;
@@ -12,7 +13,8 @@ fn process(text: &str, out: &mut String) {
     let mut line = 0usize;
     let mut commands = 0usize;
     let mut queries = 0usize;
-    for row in &sheet.rows {
+    for record in text.lines() {
+        let row = manifest::words(record);
         line += 1;
         if row.len() > 0 && row[0].starts_with("?") {
             queries += 1;
@@ -26,7 +28,7 @@ fn process(text: &str, out: &mut String) {
         let reply = if row.len() == 0 {
             Err("syntax")
         } else {
-            state.execute(&sheet, row, line)
+            state.execute(&sheet, &row, line)
         };
         let answer = match reply {
             Ok(value) => value,

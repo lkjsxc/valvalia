@@ -27,30 +27,33 @@ pub fn number(s: &str) -> Result<usize, &'static str> {
     Ok(n)
 }
 
+pub fn words(line: &str) -> Vec<&str> {
+    let mut row = Vec::new();
+    for word in line.split(' ') {
+        if !word.is_empty() { row.push(word); }
+        if row.len() == 13 { break; }
+    }
+    row
+}
+
 pub struct Sheet<'a> {
-    pub rows: Vec<Vec<&'a str>>,
     names: Vec<&'a str>,
 }
 
 impl<'a> Sheet<'a> {
     pub fn read(text: &'a str) -> Self {
-        let mut rows = Vec::new();
+        let mut count = 0usize;
         let mut names = Vec::new();
         for line in text.lines() {
-            let mut row = Vec::new();
-            for word in line.split(' ') {
-                if word.len() != 0 {
-                    if row.len() < 12 && identifier(word) && !names.contains(&word) {
-                        names.push(word);
-                    }
-                    row.push(word);
-                    if row.len() == 13 { break; }
-                }
+            count += 1;
+            if count > 2304 { break; }
+            let row = words(line);
+            for word in row {
+                if identifier(word) && !names.contains(&word) { names.push(word); }
             }
-            rows.push(row);
-            if rows.len() > 2304 { break; }
+            // The temporary token vector dies here. Views still point at text.
         }
-        Self { rows, names }
+        Self { names }
     }
 
     pub fn id(&self, name: &str) -> Result<usize, &'static str> {

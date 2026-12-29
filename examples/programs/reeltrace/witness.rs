@@ -34,6 +34,8 @@ struct Reel {
 struct Shop {
     masters: BTreeMap<String, usize>,
     rolls: BTreeMap<String, Reel>,
+    boxes: BTreeMap<String, Vec<String>>,
+    scrap: BTreeMap<usize, (String, String)>,
     count: usize,
     revision: usize,
 }
@@ -83,6 +85,22 @@ impl Shop {
         }
         cuts.sort_unstable();
         cuts
+    }
+
+    fn locate(&self, kind: &str, key: &str) -> Result<(String, Vec<String>), &'static str> {
+        match kind {
+            "roll" => {
+                self.live(name(key)?)?;
+                Ok((format!("roll:{key}"), vec![key.into()]))
+            }
+            "box" => Ok((format!("box:{key}"), self.boxes.get(name(key)?).ok_or("unknown")?.clone())),
+            "scrap" => {
+                let n = number(key)?;
+                let (reason, roll) = self.scrap.get(&n).ok_or("unknown")?;
+                Ok((format!("scrap:{n}:{reason}"), vec![roll.clone()]))
+            }
+            _ => Err("kind")
+        }
     }
 
     fn execute(&mut self, row: &[&str], _line: usize) -> Reply {
@@ -136,6 +154,30 @@ impl Shop {
                 self.live(name(key)?)?;
                 let n = self.boundaries(key).into_iter().filter(|&i| !self.continuous(key, i-1, key, i)).count();
                 return Ok(format!("runs {}", n+1));
+            }
+            [op @ ("pack" | "scrap"), old, target] => {
+                let (key, target) = (name(old)?, name(target)?);
+                self.live(key)?;
+                self.rolls.get_mut(key).unwrap().live = false;
+                if *op == "pack" {
+                    if let Some(prior) = self.boxes.get(target).and_then(|v| v.last()) {
+                        self.count -= self.continuous(prior, self.rolls[prior].size-1, key, 0) as usize;
+                    }
+                    self.boxes.entry(target.into()).or_default().push(key.into());
+                } else {
+                    self.scrap.insert(_line, (target.into(), key.into()));
+                }
+            }
+            ["?size", kind, key] => {
+                let (label, seq) = self.locate(kind, key)?;
+                let size: usize = seq.iter().map(|r| self.rolls[r].size).sum();
+                return Ok(format!("{label} {size}"));
+            }
+            ["?account"] => {
+                let stock: usize = self.rolls.values().filter(|r| r.live).map(|r| r.size).sum();
+                let packed: usize = self.boxes.values().flatten().map(|r| self.rolls[r].size).sum();
+                let scrap: usize = self.scrap.values().map(|(_,r)| self.rolls[r].size).sum();
+                return Ok(format!("stock {stock} packed {packed} scrap {scrap}"));
             }
             ["?ends", key] => {
                 let length = self.live(name(key)?)?;

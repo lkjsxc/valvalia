@@ -21,6 +21,11 @@ fn change(stock: &mut Inventory, sheet: &Sheet, row: &[&str], line: usize)
     if row[0] == "splice" && row.len() == 4 {
         return stock.splice(sheet.id(row[1])?, sheet.id(row[2])?, sheet.id(row[3])?);
     }
+    if (row[0] == "pack" || row[0] == "scrap") && row.len() == 3 {
+        let roll = sheet.id(row[1])?;
+        let dest = crate::destination::Dest::finish(sheet, row[0], row[2], line)?;
+        return stock.retire(roll, dest);
+    }
     Err("syntax")
 }
 
@@ -39,6 +44,14 @@ impl Shop {
         if row[0] == "?runs" && row.len() == 2 {
             let slot = self.stock.live(sheet.id(row[1])?)?;
             return Ok(format!("runs {}", self.stock.bins[slot].runs.len()));
+        }
+        if row[0] == "?account" && row.len() == 1 {
+            return Ok(self.stock.account());
+        }
+        if row[0] == "?size" && row.len() == 3 {
+            let slot = self.stock.locate(sheet, row[1], row[2])?;
+            let bin = &self.stock.bins[slot];
+            return Ok(format!("{} {}", bin.dest.label(sheet), bin.length));
         }
         change(&mut self.stock, sheet, row, line)?;
         self.revision += 1;

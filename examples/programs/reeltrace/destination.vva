@@ -1,0 +1,59 @@
+//! Only the manifest owns names. Inventory revisions copy small handles.
+use crate::manifest::Sheet;
+
+#[derive(Clone, Copy)]
+pub sealed enum Dest {
+    Roll(usize),
+    Packed(usize),
+    Scrap(usize, usize),
+}
+
+impl Dest {
+    pub fn roll(id: usize) -> Self {
+        Self::Roll(id)
+    }
+
+    pub fn finish(sheet: &Sheet, op: &str, text: &str, line: usize)
+        -> Result<Self, &'static str> {
+        let id = sheet.id(text)?;
+        if op == "pack" { return Ok(Self::Packed(id)); }
+        if op == "scrap" && line > 0 { return Ok(Self::Scrap(line, id)); }
+        Err("kind")
+    }
+
+    pub fn key(&self) -> usize {
+        match self {
+            Dest::Roll(n) => *n,
+            Dest::Packed(n) => *n,
+            Dest::Scrap(line, _) => *line,
+        }
+    }
+
+    pub fn is_box(&self) -> bool {
+        match self { Dest::Packed(_) => true, _ => false }
+    }
+
+    pub fn is_roll(&self) -> bool {
+        match self { Dest::Roll(_) => true, _ => false }
+    }
+
+    pub fn roll_is(&self, name: usize) -> bool {
+        self.is_roll() && self.key() == name
+    }
+
+    pub fn box_is(&self, name: usize) -> bool {
+        self.is_box() && self.key() == name
+    }
+
+    pub fn scrap_is(&self, line: usize) -> bool {
+        match self { Dest::Scrap(n, _) => *n == line, _ => false }
+    }
+
+    pub fn label(&self, sheet: &Sheet) -> String {
+        match self {
+            Dest::Roll(id) => format!("roll:{}", sheet.name(*id)),
+            Dest::Packed(id) => format!("box:{}", sheet.name(*id)),
+            Dest::Scrap(n, id) => format!("scrap:{}:{}", *n, sheet.name(*id)),
+        }
+    }
+}
