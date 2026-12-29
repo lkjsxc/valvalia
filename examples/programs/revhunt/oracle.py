@@ -69,6 +69,8 @@ class Search:
     def execute(self, cmd):
         if cmd == "causes":
             return self.causes()
+        if cmd == "rank":
+            return " ".join(["rank", *map(self.detail, sorted(self.scores(2)))])
         if cmd == "singles":
             return " ".join(["tests", *map(self.detail, self.scores(1))])
         if cmd == "state":
@@ -93,7 +95,8 @@ class Search:
     def scores(self, budget):
         useful = [i for i in range(1, self.tip) if i not in self.closed
                   and all(self.groups((i,)))]
-        return [self.score((t,)) for t in useful]
+        from itertools import combinations
+        return [self.score(ids) for n in range(1, budget+1) for ids in combinations(useful, n)]
 
     def label(self, ids):
         return "+".join(self.names[i] for i in ids)

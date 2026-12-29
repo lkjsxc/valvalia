@@ -72,6 +72,7 @@ fn request(line: &str) -> String {
         out.push_str(&match command.split_ascii_whitespace().collect::<Vec<_>>().as_slice() {
             ["graph"] => g.graph(),
             ["causes"] => g.explain(&e.live),
+            ["rank"] => e.ranked(&g),
             ["state"] => e.state(&g),
             ["singles"] => e.tests(&g),
             [v @ ("pass"|"fail"|"skip"),name] => e.report(&g,name,v),
@@ -169,6 +170,10 @@ struct Score {
 }
 
 impl Score {
+    fn key(&self) -> (usize,usize,usize,Vec<usize>) {
+        (self.worst,self.squares,self.ids.len(),self.ids.clone())
+    }
+
     fn predict(g: &Graph, live: &[usize], ids: Vec<usize>) -> Self {
         let mut groups = vec![vec![]; 1 << ids.len()];
         for &c in live {
@@ -192,7 +197,7 @@ impl Score {
 }
 
 impl Evidence {
-    fn scores(&self, g: &Graph) -> Vec<Score> {
+    fn scores(&self, g: &Graph, budget: usize) -> Vec<Score> {
         let mut scores = vec![];
         for i in 0..g.names.len() {
             if !self.closed[i] {
@@ -200,12 +205,29 @@ impl Evidence {
                 if single.worst < self.live.len() { scores.push(single); }
             }
         }
+        if budget == 2 {
+            let n = scores.len();
+            for i in 0..n {
+                for j in i+1..n {
+                    let ids = vec![scores[i].ids[0],scores[j].ids[0]];
+                    scores.push(Score::predict(g,&self.live,ids));
+                }
+            }
+        }
         scores
+    }
+
+    fn ranked(&self, g: &Graph) -> String {
+        let mut scores = self.scores(g,2);
+        scores.sort_by_key(Score::key);
+        let mut s = "rank".to_string();
+        for score in scores { write!(s," {}",score.detail(g)).unwrap(); }
+        s
     }
 
     fn tests(&self, g: &Graph) -> String {
         let mut s = "tests".to_string();
-        for score in self.scores(g) { write!(s," {}",score.detail(g)).unwrap(); }
+        for score in self.scores(g,1) { write!(s," {}",score.detail(g)).unwrap(); }
         s
     }
 }
