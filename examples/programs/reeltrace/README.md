@@ -9,7 +9,7 @@ p=examples/programs/reeltrace
 mkdir -p target/reeltrace
 rustc --edition 2024 -O "$p/witness.rs" -o target/reeltrace/witness
 for engine in interpreter native rust; do
-    python3 -B "$p/check.py" "$engine" --through 2
+    python3 -B "$p/check.py" "$engine" --through 3
 done
 ```
 
@@ -25,3 +25,4 @@ printable ASCII and LF. Output fits in four million bytes.
 
 `cut INPUT AT LEFT RIGHT` consumes a live roll. Its two output names must be new.
 `?ends NAME` prints length and the master and zero-based position of each end.
+Use `rewind INPUT NEW` to reverse a roll, including each run.

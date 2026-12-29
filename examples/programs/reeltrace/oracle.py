@@ -58,6 +58,14 @@ class Shop:
                 self.rolls[a], self.rolls[b] = seq[:at], seq[at:]
                 self.used.update([a, b])
                 self.count += 1
+            case ['rewind', old, new]:
+                old, new = name(old), name(new)
+                seq = self.live(old)
+                if new in self.used:
+                    raise ValueError('used')
+                del self.rolls[old]
+                self.rolls[new] = [(m, i, '-' if d == '+' else '+') for m, i, d in reversed(seq)]
+                self.used.add(new)
             case ['?ends', raw]:
                 seq = self.live(name(raw))
                 a, x, _ = seq[0]
@@ -107,3 +115,5 @@ def logs(stage):
     yield 'new A 1000000000000\n?master A\n\nnew B -1\n'
     if stage >= 2:
         yield fixture('cuts')
+    if stage >= 3:
+        yield fixture('rewind')

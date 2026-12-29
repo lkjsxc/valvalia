@@ -94,6 +94,19 @@ impl Inventory {
         Ok(())
     }
 
+    pub fn rewind(&mut self, old: usize, new: usize) -> Result<(), &'static str> {
+        let slot = self.live(old)?;
+        self.fresh(new)?;
+        let length = self.bins[slot].length;
+        let mut runs = self.take(slot);
+        runs.reverse();
+        for run in &mut runs {
+            run.reverse = !run.reverse;
+        }
+        self.add(new, length, runs);
+        Ok(())
+    }
+
     pub fn ends(&self, sheet: &Sheet, name: usize) -> Result<String, &'static str> {
         let slot = self.live(name)?;
         let bin = &self.bins[slot];

@@ -85,6 +85,14 @@ impl Shop {
                 }
                 self.count += 1;
             }
+            ["rewind", old, new] => {
+                let (old, new) = (name(old)?, name(new)?);
+                let size = self.live(old)?;
+                if self.rolls.contains_key(new) { return Err("used"); }
+                self.rolls.get_mut(old).unwrap().live = false;
+                let edge = Edge { parent: old.to_owned(), start: 0, size, reversed: true };
+                self.rolls.insert(new.to_owned(), Reel { size, live: true, parts: vec![edge] });
+            }
             ["?ends", key] => {
                 let length = self.live(name(key)?)?;
                 let (a, x) = self.origin(key, 0);
