@@ -444,7 +444,7 @@ impl Compiler<'_> {
                 flow.exchange((target, destination), (value, leaf), &mut exchanges);
             }
         }
-        self.exchange_contract(index, source, exchanges)
+        self.exchange_contract(index, source, &flow, exchanges)
     }
 
     /// The writes of values with views in them through a reference: the local it
@@ -488,9 +488,15 @@ impl Compiler<'_> {
                 }
             }
         }
-        // A call that stores B into C can read every source of B allowed
-        // on entry to the caller. If B is in another argument and can hold
-        // A from C's argument, the caller must also describe C from A.
+        self.exchange_contract(caller, source, &flow, exchanges)
+    }
+
+    fn exchange_contract(&self, index: usize, source: Option<usize>, flow: &Flow<'_>,
+        mut exchanges: BTreeSet<ViewMove>) -> Option<ir::ReturnSource> {
+        let function = flow.function;
+        // A direct write or a call that stores B into C can read every source
+        // of B allowed on entry. If B is in another argument and can hold A
+        // from C's argument, the body must also describe C from A.
         if let Some(ir::ReturnSource::Leaves(entry)) = &function.return_source {
             let mut indirect: Vec<ViewMove> = Vec::new();
             for ((parameter, to), (other, from)) in &exchanges {
@@ -510,12 +516,6 @@ impl Compiler<'_> {
             }
             for pair in indirect { exchanges.insert(pair); }
         }
-        self.exchange_contract(caller, source, exchanges)
-    }
-
-    fn exchange_contract(&self, index: usize, source: Option<usize>,
-        exchanges: BTreeSet<ViewMove>) -> Option<ir::ReturnSource> {
-        let function = &self.functions[index];
         let mut leaves: Vec<ir::ReturnLeaf> = Vec::new();
         for ((parameter, to), (other, from)) in exchanges {
             if parameter == other {

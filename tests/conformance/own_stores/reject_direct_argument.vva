@@ -1,0 +1,17 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0502"}
+// After clearing the item, the copy in last still borrows the text.
+struct Pair<'a> { first: &'a str, last: &'a str }
+impl<'a> Pair<'a> {
+    fn take(&mut self, item: &mut &'a str) { self.last = *item; }
+}
+pub fn probe() -> usize {
+    let mut text = String::from("abc");
+    let mut item = text.as_str();
+    let mut p = Pair { first: "", last: "" };
+    p.take(&mut item);
+    item = "";
+    p.first = "";
+    text.push_str("!");
+    item.len() + p.first.len() + p.last.len()
+}

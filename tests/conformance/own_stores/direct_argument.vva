@@ -1,0 +1,14 @@
+// expect: value 3
+// witness: {}
+// The item can already hold a view from either field on entry.
+struct Pair<'a> { first: &'a str, last: &'a str }
+impl<'a> Pair<'a> {
+    fn take(&mut self, item: &mut &'a str) { self.last = *item; }
+}
+pub fn probe() -> usize {
+    let text = String::from("abc");
+    let mut item = text.as_str();
+    let mut p = Pair { first: "", last: "" };
+    p.take(&mut item);
+    p.first.len() + p.last.len()
+}

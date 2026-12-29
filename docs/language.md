@@ -1463,8 +1463,9 @@ the same or a shorter declared lifetime, as in `self.now = &self.source[a..b]` o
 `self.names.push(name)`. The body shows which fields it exchanges. The caller then
 keeps the source borrowed for as long as the stored view lives, also after
 `source` itself is replaced ([cases](../tests/conformance/own_stores/)).
-A [forwarded call](../tests/conformance/own_stores/through_argument.vva) can read
-any view its caller may have stored in another argument. A view that reaches a
+A [direct assignment](../tests/conformance/own_stores/direct_argument.vva) or
+a [forwarded call](../tests/conformance/own_stores/through_argument.vva) can read
+any view the function may store in another argument. A view that reaches a
 field this way [keeps its source borrowed](../tests/conformance/own_stores/reject_through_argument.vva).
 If a body can copy a view from one field into a second and from there into a
 third, the third field keeps [both possible sources](../tests/conformance/own_stores/nested_exchange.vva).
