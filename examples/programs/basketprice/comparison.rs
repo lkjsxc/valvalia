@@ -1,4 +1,5 @@
 // Rust witness for the shared source subset.
+#[path = "receipt.vva"] mod receipt;
 #[path = "search.vva"] mod search;
 #[path = "owned.rs"] mod rule;
 #[path = "offers.vva"] mod offers;

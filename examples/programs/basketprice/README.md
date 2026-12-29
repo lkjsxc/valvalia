@@ -38,3 +38,7 @@ distinct scans in declaration order. Only the Rust comparison owns rule names.
 `price 1` tries skipping and taking each rule, printing winning uses and
 gross, saved and due cents. Rules and scans are exclusive. A tie favors the
 lexicographically first sorted sequence of (name, increasing scan numbers).
+
+A receipt prints serial, code, original cents, offer (or `-`), share and
+net for every active unit. The earlier member of a pair absorbs as many
+cents as possible. Both lines carry its name even if one share is zero.

@@ -78,6 +78,28 @@ class Model:
         gross = sum(self.prices[x] for x in b.scans.values())
         self.emit("price", gross, saved, gross - saved)
 
+        self.receipt(b, plan)
+
+    def receipt(self, b, plan):
+        lines = {}
+        for name, picks in plan:
+            left = self.rules[name][1]
+            for serial in sorted(picks):
+                assert serial not in lines
+                share = min(left, self.prices[b.scans[serial]])
+                lines[serial] = (name, share)
+                left -= share
+            assert left == 0
+        net = 0
+        for serial, code in b.scans.items():
+            name, share = lines.get(serial, ("-", 0))
+            price = self.prices[code]
+            self.emit("line", serial, code, price, name, share, price - share)
+            net += price - share
+        assert net == sum(self.prices[x] for x in b.scans.values()) - sum(
+            self.rules[n][1] for n, _ in plan)
+        self.emit("total", net)
+
     def event(self, row):
         cmd = row.parts[0]
         if cmd == "product":

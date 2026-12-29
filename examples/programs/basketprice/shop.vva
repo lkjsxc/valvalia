@@ -23,6 +23,7 @@ impl<'a> Shop<'a> {
                 row.number(2, 1, 1)?;
                 let plan = crate::search::best(&self.basket, &self.offers);
                 plan.show(&self.basket, &self.offers, &self.cat, out);
+                crate::receipt::write(&self.basket, &self.cat, &self.offers, &plan, out);
                 Ok(())
             }
             "eligible" => {
