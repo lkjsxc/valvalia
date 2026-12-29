@@ -7,7 +7,7 @@ Run from the repository root with the prebuilt compiler and its adjacent library
 V=$VALVALIA_COMPILER
 printf 'Subject: Example\r\n\r\nOne' | "$V" run examples/programs/mailparts/main.vva --no-store --library-dir "${V%/*}/library" --engine native --grant args --grant input --grant out -- headers
 for e in interpreter native; do
-    python3 -B examples/programs/mailparts/check.py "$e" --through 3
+    python3 -B examples/programs/mailparts/check.py "$e" --through 4
 done
 ```
 
@@ -45,3 +45,9 @@ a delimiter when present inside the body. Use 1.1 for the first child.
 Run `python3 -B examples/programs/mailparts/mutant.py native` or substitute
 interpreter. The scratch copy changes the one-pair guard to a loop. The same
 four comparisons must detect only the two losses on the two-pair message.
+
+Nested groups have distinct active boundaries. Reuse after close is fine.
+The tree is stored in file order, with a link past each subtree and slices
+into the message. A path starts at 1 and adds a dot and a one-based child
+number at each level. Groups, missing paths and unnamed leaves give separate
+errors. Two attachments can have the same name.

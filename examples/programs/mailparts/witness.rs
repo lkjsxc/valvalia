@@ -115,9 +115,10 @@ fn descend(raw:&[u8],h:Head,path:String,stack:&mut Vec<String>,parts:&mut Vec<Pa
         parts.push((path,h,end));
         return Ok(pos)
     }
-    if !stack.is_empty(){return fail("depth",start)}
+    if stack.len()>=8{return fail("depth",start)}
     let open=format!("--{}",h.boundary);
     let close=format!("{open}--");
+    if stack.contains(&open) {return fail("boundary-reuse",start)}
     stack.push(open.clone());
     let mut n=0;
     loop{
@@ -128,7 +129,9 @@ fn descend(raw:&[u8],h:Head,path:String,stack:&mut Vec<String>,parts:&mut Vec<Pa
             return Ok(next)
         }
         if s!=open.as_bytes() || next==pos+s.len() {
+            if stack[..stack.len()-1].iter().any(|b|s==b.as_bytes() || s.strip_suffix(b"--")==Some(b.as_bytes())){return fail("parent",pos)}
             if n==0 {return fail("open",pos)}
+            if pos<raw.len(){return fail("epilogue",pos)}
             return fail("close",pos)
         }
         n+=1;
@@ -146,6 +149,7 @@ fn run(raw: &[u8], cmd: &str) -> Answer<String> {
     descend(raw,h,"1".into(),&mut vec![],&mut parts,&mut 0,0)?;
     let mut text=String::new();
     let mut found=false;
+    let group=parts.iter().any(|(p,_,_)|p.starts_with(&format!("{cmd}.")));
     for (path,h,end) in parts {
         let bytes=decode(raw,&h,end)?;
         if cmd=="list" {text+=&row(&path,&h,end,bytes.len())}
@@ -155,6 +159,7 @@ fn run(raw: &[u8], cmd: &str) -> Answer<String> {
             text=hex(&bytes);
         }
     }
+    if group {return fail("group",0)}
     if cmd!="list" && !found {return fail("missing",0)}
     Ok(text)
 }

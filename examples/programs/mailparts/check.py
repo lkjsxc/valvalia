@@ -1,6 +1,8 @@
 """Build independent expected replies before sending any mail."""
 import argparse
 import json
+from email import policy
+from email.parser import BytesParser
 import os
 from pathlib import Path
 import subprocess
@@ -49,6 +51,8 @@ def cases(stage):
         yield from stage2()
     if stage >= 3:
         yield from stage3()
+    if stage >= 4:
+        yield from stage4()
 
 
 def cases_end():
@@ -94,6 +98,73 @@ def stage3():
     yield "list", mixed(b"a-"), "error boundary 0\n"
     for bad in (b"--b--", b"preamble\r\n--b\r\n\r\n--b--"):
         yield "list", mixed()+bad, f"error open {len(mixed())}\n"
+
+
+def build(tree):
+    # A group is a list, a leaf a (name, bytes, transfer) tuple.
+    plain, rows, out = {}, [], bytearray()
+
+    def plan(t, path):
+        if isinstance(t, list):
+            for i, part in enumerate(t, 1):
+                plan(part, f"{path}.{i}")
+        else:
+            name, data, _ = t
+            plain[path] = (name, len(data), data)
+
+    def write(t, path, depth):
+        if isinstance(t, list):
+            tag = f"B{depth}".encode()
+            out.extend(mixed(tag))
+            for i, part in enumerate(t, 1):
+                out.extend(b"--"+tag+NL)
+                write(part, f"{path}.{i}", depth+1)
+                out.extend(NL)
+            out.extend(b"--"+tag+b"--")
+            return
+        name, size, data = plain[path]
+        transfer = t[2]
+        if name:
+            out.extend(named(name))
+        out.extend(TE+transfer+NL*2)
+        start = len(out)
+        out.extend(data)
+        rows.append(row(path, name, start, len(out), size))
+
+    plan(tree, "1")
+    write(tree, "1", 1)
+    parsed = BytesParser(policy=policy.default).parsebytes(bytes(out))
+    observed = [(p.get_filename() or "", p.get_payload(decode=True))
+                for p in parsed.walk() if not p.is_multipart()]
+    assert observed == [(name, data) for name, _, data in plain.values()]
+    return bytes(out), "".join(rows), plain
+
+
+def generated(tree):
+    mail, rows, plain = build(tree)
+    yield "list", mail, rows
+    for path, (name, _, data) in plain.items():
+        if name:
+            yield path, mail, data.hex()+"\n"
+
+
+def stage4():
+    a = ("report.txt", b"one\r\n--B12", b"7bit")
+    b = ("report.txt", b"two\r\n", b"7bit")
+    tree = [[a], ("", b"note", b"7bit"), [b]]
+    yield from generated(tree)
+    raw, _, _ = build(tree)
+    for path, code in [("1","group"), ("1.1","group"), ("1.2","attachment"),
+                       ("1.4","missing"), ("1.01.1","missing")]:
+        yield path, raw, f"error {code} 0\n"
+    inner = mixed()+b"--b"+NL
+    bad = inner+mixed(b"b2")+b"--b2"+NL*2+b"message"+NL
+    yield "list", bad+b"--b--", f"error parent {len(bad)}\n"
+    yield "list", inner+mixed(), f"error boundary-reuse {len(inner)}\n"
+    chain = b"".join(mixed(bytes([c]))+b"--"+bytes([c])+NL for c in range(65,73))
+    yield "list", chain+mixed(b"i"), f"error depth {len(chain)}\n"
+    crowded = mixed()+(b"--b"+NL*2)*63+b"--b"+NL
+    yield "list", crowded+NL+b"--b--", f"error parts {len(crowded)}\n"
 
 
 def frame(cmd, mail):

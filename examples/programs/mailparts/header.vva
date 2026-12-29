@@ -9,6 +9,7 @@ pub struct Header {
     pub body: usize,
     pub name: String,
     pub boundary: String,
+    pub label: usize,
     pub media: String,
     pub transfer: String,
 }
@@ -72,6 +73,7 @@ pub fn parse(mail: &[u8], start: usize) -> Result<Header, Fault> {
         body: 0,
         name: String::new(),
         boundary: String::new(),
+        label: 0,
         media: String::from("text/plain"),
         transfer: String::from("7bit"),
     };
@@ -99,6 +101,7 @@ pub fn parse(mail: &[u8], start: usize) -> Result<Header, Fault> {
                         return Err(at("boundary", pos));
                     }
                 }
+                head.label = pos + line.trim_end().len() - boundary.len() - 1;
                 head.boundary = boundary;
                 head.media = String::from("multipart/mixed");
             } else if media != "text/plain" && media != "application/octet-stream" {
