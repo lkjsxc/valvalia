@@ -1,8 +1,11 @@
+mod clip;
+mod time;
 mod model;
 mod parse;
 
 fn analyze(line: &str) -> Result<String, model::Problem> {
     let route = parse::parse(line)?;
+    if route.mode == "clip" { return Ok(clip::single(&route)); }
     Ok(model::records(&route))
 }
 

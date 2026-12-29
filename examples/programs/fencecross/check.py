@@ -20,6 +20,7 @@ def written(name):
 
 def cases(through):
     yield from written("route")
+    if through >= 2: yield from written("cross")
 
 def limits():
     base = "parse 1 1 z a + 0 0 1 1"
@@ -62,7 +63,7 @@ def verify(label, args, rows):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=["interpreter", "native", "rust"])
-    p.add_argument("--through", required=True, type=int, choices=range(1, 2))
+    p.add_argument("--through", required=True, type=int, choices=range(1, 3))
     p.add_argument("--limits", action="store_true")
     args = p.parse_args()
     TARGET.mkdir(parents=True, exist_ok=True)

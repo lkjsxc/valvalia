@@ -12,7 +12,7 @@ p=examples/programs/fencecross
 mkdir -p target/fencecross
 rustc --edition=2021 -O "$p/reference.rs" -o target/fencecross/reference
 for engine in interpreter native rust; do
-    python3 -B "$p/check.py" "$engine" --through 1
+    python3 -B "$p/check.py" "$engine" --through 2
 done
 ```
 
@@ -30,3 +30,8 @@ Coordinates are integers in −500 through 500. Tick values are integers in
 16 cutoffs, 64 zones, 256 rectangles in total and 512 samples. The reader
 keeps up to 32,768 bytes per line plus one overflow byte. Use `--limits`
 with the checker to exercise the larger rejection cases.
+
+Use `clip` instead of `parse` with exactly one rectangle and two points.
+The result is `unknown` across a gap, `empty` for zero time inside or
+`piece NAME START END` with each time written as a reduced fraction.
+The rectangle is open. Endpoint samples may both lie outside it.
