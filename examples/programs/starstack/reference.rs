@@ -23,7 +23,7 @@ fn parse(line: &[u8]) -> Result<Input, Problem> {
     };
     let mut h = [0; 13];
     for (i, (lo, mut hi)) in [
-        (1,7), (1,64), (1,64), (0,8), (1,64), (0,255), (1,64),
+        (1,8), (1,64), (1,64), (0,8), (1,64), (0,255), (1,64),
         (0,0), (0,0), (1,4), (0,1), (0,0), (0,0)
     ].into_iter().enumerate() {
         match i {
@@ -89,7 +89,7 @@ fn observe(h: [usize; 13], grids: Vec<Vec<u8>>) -> String {
 
 type Winner = (usize, i32, i32, i32);
 
-fn search(h: &[usize; 13], first: &[u8], next: &[u8]) -> Winner {
+fn search(h: &[usize; 13], first: &[u8], next: &[u8]) -> Vec<Winner> {
     let w = h[1] as i32;
     let r = h[3] as i32;
     let mut options = vec![];
@@ -106,7 +106,7 @@ fn search(h: &[usize; 13], first: &[u8], next: &[u8]) -> Winner {
             options.push((score, dx.abs()+dy.abs(), dy, dx));
         }
     }
-    *options.iter().min().unwrap()
+    options
 }
 
 fn stack(h: [usize; 13], raw: &[Vec<u8>], dark: &[u8], signal: &[Vec<u8>]) -> String {
@@ -115,7 +115,22 @@ fn stack(h: [usize; 13], raw: &[Vec<u8>], dark: &[u8], signal: &[Vec<u8>]) -> St
     let mut out = String::new();
     for (n, image) in signal.iter().enumerate() {
         let (score, _, dy, dx) = if n == 0 { (0,0,0,0) } else {
-            std::thread::scope(|scope| scope.spawn(|| search(&h, &signal[0], image)).join().unwrap())
+            let choices = std::thread::scope(|scope|
+                scope.spawn(|| search(&h, &signal[0], image)).join().unwrap());
+            if h[0] == 8 {
+                let r = h[3] as i32;
+                for slot in 0..h[9] {
+                    let best = choices.iter().filter(|(_,_,dy,dx)|
+                        (((dy+r)*(r*2+1)+dx+r) as usize) % h[9] == slot
+                    ).min();
+                    if let Some((v,_,b,a)) = best {
+                        writeln!(out, "group {n} {slot} {a} {b} {v}").unwrap();
+                    } else {
+                        writeln!(out, "group {n} {slot} idle").unwrap();
+                    }
+                }
+            }
+            *choices.iter().min().unwrap()
         };
         writeln!(out, "shift {n} {dx} {dy} {score}").unwrap();
         if h[0] < 4 { continue; }

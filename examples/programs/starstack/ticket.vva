@@ -1,0 +1,68 @@
+// A batch covers a half-open set of reference rows. Empty bands are legal,
+// but they still owe one reply with the right identity.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    Search,
+    Stack,
+}
+
+#[derive(Clone, Copy)]
+pub struct Ticket {
+    pub run: usize,
+    pub frame: usize,
+    pub phase: Phase,
+    pub slot: usize,
+    pub begin: usize,
+    pub end: usize,
+}
+
+pub struct Refusal {
+    pub reason: &'static str,
+    pub slot: usize,
+}
+
+pub fn refuse(slot: usize, reason: &'static str) -> Refusal {
+    Refusal { reason, slot }
+}
+
+impl Ticket {
+    pub fn verify(&self, got: Ticket) -> Result<(), Refusal> {
+        if self.run != got.run {
+            return Err(refuse(self.slot, "run"));
+        }
+        if self.frame != got.frame {
+            return Err(refuse(self.slot, "frame"));
+        }
+        if self.phase != got.phase {
+            return Err(refuse(self.slot, "phase"));
+        }
+        if self.slot != got.slot {
+            return Err(refuse(self.slot, "slot"));
+        }
+        if self.begin != got.begin || self.end != got.end {
+            return Err(refuse(self.slot, "rows"));
+        }
+        Ok(())
+    }
+}
+
+pub trait Tagged {
+    fn ticket(&self) -> Ticket;
+}
+
+// Delivery order is arbitrary. Sort first, then compare the exact slot
+// sequence so one repeated reply cannot make up for an omitted one.
+pub fn order<T: Tagged>(replies: &mut Vec<T>, slots: usize,
+                        reverse: bool) -> Result<(), Refusal> {
+    if reverse { replies.reverse(); }
+    if replies.len() != slots {
+        return Err(refuse(replies.len(), "missing"));
+    }
+    replies.sort_by_key(|reply| reply.ticket().slot);
+    for i in 0..slots {
+        if replies[i].ticket().slot != i {
+            return Err(refuse(i, "slot"));
+        }
+    }
+    Ok(())
+}

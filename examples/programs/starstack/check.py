@@ -79,7 +79,17 @@ def observe(s, mode, dark, signal):
     lines = []
     shifts = []
     for i, frame in enumerate(signal):
-        score, _, dy, dx = min(candidates(s, signal[0], frame)) if i else (0,0,0,0)
+        scores = candidates(s, signal[0], frame) if i else [(0,0,0,0)]
+        if mode == 8 and i:
+            ordered = sorted(scores, key=lambda choice: choice[2:])
+            for slot in range(s.slots):
+                choices = ordered[slot::s.slots]
+                if choices:
+                    v,_,b,a = min(choices)
+                    lines.append(f"group {i} {slot} {a} {b} {v}")
+                else:
+                    lines.append(f"group {i} {slot} idle")
+        score, _, dy, dx = min(scores)
         lines.append(f"shift {i} {dx} {dy} {score}")
         if mode == 3:
             continue
@@ -171,8 +181,21 @@ def cases(through):
             yield sky.encode(6), oracle(sky, 6)
 
     if through >= 7:
+        assert (HERE/"fixtures/star.txt").read_text().strip() == drift().encode(7)
         for sky in inspect_cases():
             yield sky.encode(7), oracle(sky, 7)
+
+    if through >= 8:
+        for sky in grouped():
+            yield sky.encode(8), oracle(sky, 8)
+
+
+def grouped():
+    tied = list(shifts())[2]
+    for slots in range(1,5):
+        yield replace(tied, slots=slots, reverse=slots%2)
+    yield Sky(1,3,[[4,5,6]]*2, slots=4, reverse=1)
+    yield replace(drift(), slots=3)
 
 
 def drift():

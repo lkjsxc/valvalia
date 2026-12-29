@@ -7,8 +7,8 @@ adjacent library. The comparison uses Python 3 and rustc.
 ```sh
 V="$VALVALIA_COMPILER"
 "$V" run examples/programs/starstack/main.vva --no-store --library-dir "${V%/*}/library" --engine native --grant input --grant out < examples/programs/starstack/fixtures/row.txt
-python3 -B examples/programs/starstack/check.py interpreter --through 7
-python3 -B examples/programs/starstack/check.py native --through 7
+python3 -B examples/programs/starstack/check.py interpreter --through 8
+python3 -B examples/programs/starstack/check.py native --through 8
 rustc --edition=2021 examples/programs/starstack/reference.rs -o target/star-reference
 target/star-reference < examples/programs/starstack/fixtures/row.txt
 ```
@@ -75,3 +75,14 @@ and an unchanged zero-shift control.
 python3 -B examples/programs/starstack/check.py interpreter --through 5 --mutant
 python3 -B examples/programs/starstack/check.py native --through 5 --mutant
 ```
+
+## Search rounds
+
+Mode 8 adds `group frame slot dx dy score` (or `idle`) before each
+nonreference shift. Candidates in increasing dy then dx order go round
+robin to the specified slots. Each group carries a score per candidate
+across batches of at most two reference rows. The last batch alone
+returns a winner. The owner checks coverage, identities, score bounds
+and the reported local minimum before replacing any partial scores.
+Reverse 1 presents replies to the owner in reverse order. The group
+number restores canonical order. Idle groups cannot win a tie with zero.

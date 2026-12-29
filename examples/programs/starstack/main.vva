@@ -5,8 +5,10 @@ mod coverage;
 mod combine;
 mod rolling;
 mod audit;
+mod ticket;
+mod groups;
 
-fn process(session: frames::Session, text: &mut String) {
+fn process(run: usize, session: frames::Session, text: &mut String) {
     if session.plan.mode == 1 {
         frames::echo(&session, text);
         return;
@@ -26,6 +28,10 @@ fn process(session: frames::Session, text: &mut String) {
         let signal = calibrate::correct(&session.images[frame], &dark);
         let winner = if frame == 0 {
             align::origin()
+        } else if p.mode >= 8 {
+            let pair = groups::Pair { first: &first, next: &signal };
+            let mut search = groups::start(p, run, frame);
+            search.solve(&pair, text)
         } else {
             align::search(p, &first, &signal)
         };
@@ -46,14 +52,14 @@ fn process(session: frames::Session, text: &mut String) {
     }
 }
 
-fn request(line: &[u8], out: &mut Stdout) {
+fn request(run: usize, line: &[u8], out: &mut Stdout) {
     if line.len() > frames::MAX_LINE {
         out.write(b"error line long\n.\n");
         return;
     }
     let mut text = String::new();
     match frames::read(line) {
-        Ok(session) => process(session, &mut text),
+        Ok(session) => process(run, session, &mut text),
         Err(e) => text.push_str(&format!("error {} {}\n", e.at, e.reason)),
     }
     out.write(text.as_bytes());
@@ -63,6 +69,7 @@ fn request(line: &[u8], out: &mut Stdout) {
 pub fn main(mut input: Stdin, mut out: Stdout) {
     let mut chunk = [0u8; 4096];
     let mut line = Vec::new();
+    let mut run = 0usize;
     loop {
         let Ok(n) = input.read(&mut chunk) else {
             out.write(b"error line read\n.\n");
@@ -72,12 +79,13 @@ pub fn main(mut input: Stdin, mut out: Stdout) {
         for i in 0..n {
             let ch = chunk[i];
             if ch == b'\n' {
-                request(&line, &mut out);
+                request(run, &line, &mut out);
+                run = run.checked_add(1).unwrap();
                 line.clear();
             } else if line.len() <= frames::MAX_LINE {
                 line.push(ch);
             }
         }
     }
-    if !line.is_empty() { request(&line, &mut out); }
+    if !line.is_empty() { request(run, &line, &mut out); }
 }
