@@ -1,8 +1,10 @@
 use crate::model::{Catalogue, Key, Range, Release, EDGES, RELEASES};
+use crate::model::{Project, NAMES, PROJECTS};
 use crate::scan::{error, Error, Fields};
 
 pub struct Batch {
     pub book: Catalogue,
+    pub projects: Vec<Project>,
     pub command: String,
 }
 
@@ -46,7 +48,34 @@ fn release(book: &mut Catalogue, fields: &mut Fields) -> Result<(), Error> {
     Ok(())
 }
 
+fn project(book: &mut Catalogue, projects: &mut Vec<Project>, fields: &mut Fields) -> Result<(), Error> {
+    let name = fields.name()?.to_string();
+    if projects.len() == PROJECTS {
+        return Err(fields.bad("projects-limit"));
+    }
+    for other in projects.iter() {
+        if other.name == name {
+            return Err(fields.bad("duplicate-project"));
+        }
+    }
+    let roots = ranges(book, fields)?;
+    projects.push(Project { name, roots, old: [0; NAMES] });
+    Ok(())
+}
+
+fn old(book: &mut Catalogue, current: &mut Project, fields: &mut Fields) -> Result<(), Error> {
+    while fields.more() {
+        let id = package(book, fields)?;
+        if current.old[id] != 0 {
+            return Err(fields.bad("duplicate-lock"));
+        }
+        current.old[id] = fields.number()?;
+    }
+    Ok(())
+}
+
 pub fn parse(text: &str) -> Result<Batch, Error> {
+    let mut projects = Vec::new();
     let mut book = Catalogue::new();
     let mut command = String::new();
     let mut line = 0usize;
@@ -58,12 +87,17 @@ pub fn parse(text: &str) -> Result<Batch, Error> {
         }
         let op = fields.word()?;
         if command.is_empty() {
-            if op != "list" {
+            if op != "list" && op != "check" {
                 return Err(fields.bad("command"));
             }
             command = op.to_string();
             fields.finish()?;
-        } else if op == "release" {
+        } else if op == "project" && command != "list" {
+            project(&mut book, &mut projects, &mut fields)?;
+        } else if op == "old" && !projects.is_empty() {
+            let i = projects.len() - 1;
+            old(&mut book, &mut projects[i], &mut fields)?;
+        } else if op == "release" && projects.is_empty() {
             release(&mut book, &mut fields)?;
         } else {
             return Err(fields.bad("record"));
@@ -72,5 +106,8 @@ pub fn parse(text: &str) -> Result<Batch, Error> {
     if command.is_empty() {
         return Err(error(1, 1, "command"));
     }
-    Ok(Batch { book, command })
+    if command != "list" && projects.is_empty() {
+        return Err(error(1, 1, "no-project"));
+    }
+    Ok(Batch { book, command, projects })
 }

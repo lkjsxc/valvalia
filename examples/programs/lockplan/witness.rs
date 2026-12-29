@@ -1,3 +1,5 @@
+#[path="owner.vva"] mod owner;
+#[path="verify.vva"] mod verify;
 // Keep the exact same data structures and algorithms under rustc.
 #[path="model.vva"] mod model;
 #[path="scan.vva"] mod scan;

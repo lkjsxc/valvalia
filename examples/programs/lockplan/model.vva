@@ -100,3 +100,20 @@ impl Catalogue {
         out
     }
 }
+
+pub const PROJECTS: usize = 32;
+
+// No release can have version zero. An old version need not exist today.
+pub type Lock = [usize; NAMES];
+
+pub struct Project {
+    pub name: String,
+    pub roots: Vec<Range>,
+    pub old: Lock,
+}
+
+impl Range {
+    pub fn allows(&self, version: usize) -> bool {
+        self.low <= version && version <= self.high
+    }
+}
