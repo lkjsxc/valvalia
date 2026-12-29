@@ -85,6 +85,12 @@ def simulate(script):
             active[slot] = save
             pending.append(save)
             complete()
+        elif cmd == "cancel":
+            req = next(r for r in active.values() if r.name == args[0])
+            if req in pending:
+                pending.remove(req)
+            del active[req.slot]
+            rows.append(f"cancelled {req.name} {req.cursor}")
         elif cmd == "trace":
             trace = True
         elif cmd == "held":
@@ -136,6 +142,10 @@ def reassemble(output):
             assert int(num) == int(info[1]) + len(confirmed)
             assert data == decoded[len(confirmed)].hex().encode()
             confirmed.append(data)
+        elif op == b"cancelled":
+            name, count = map(int, args)
+            discarded = open_clips.pop(name, None)
+            assert count == (len(discarded[2]) if discarded else 0)
         elif op == b"finish":
             name, count = map(int, args)
             info, decoded, confirmed = open_clips.pop(name)

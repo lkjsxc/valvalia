@@ -77,6 +77,19 @@ fn execute(line: &str, rec: &mut Recorder, out: &mut Stdout) -> Result<(), Fault
                     if !rec.streaming { return Err(parse::fault(1, "mode")); }
                     rec.step(mask, out);
                 }
+                "cancel" => {
+                    let name = fields.positive(4095)?;
+                    fields.done()?;
+                    rec.cancel(name, out)?;
+                }
+                "inject" => {
+                    let slot = fields.number(3)?;
+                    let generation = fields.positive(4095)?;
+                    let packet = read_packet(&mut fields, rec.width * rec.height)?;
+                    rec.validate(slot, generation, &packet)?;
+                    // An unsolicited packet lacks a live worker request.
+                    return Err(parse::fault(1, "unsolicited"));
+                }
                 "trace" => {
                     fields.done()?;
                     rec.trace = true;

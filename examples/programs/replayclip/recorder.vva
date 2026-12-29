@@ -1,5 +1,6 @@
 use crate::parse::{fault, Fault};
 use crate::clip::Clip;
+use crate::packet::Packet;
 use crate::stream::{Stream, permitted};
 use crate::store::Store;
 use crate::pending::Pending;
@@ -72,6 +73,41 @@ impl Recorder {
         Ok(())
     }
 
+    pub fn cancel(&mut self, name: usize, out: &mut Stdout) -> Result<(), Fault> {
+        for slot in 0..4 {
+            if self.slots[slot].name != name { continue; }
+            let first = self.slots[slot].first;
+            let start = if self.streams[slot].ready {
+                self.streams[slot].next
+            } else {
+                self.pending.remove(slot);
+                first
+            };
+            let stop = self.slots[slot].last + 1;
+            for id in start..stop { self.store.release(id); }
+            self.slots[slot] = Clip::idle();
+            self.streams[slot] = Stream::idle();
+            out.write(format!("cancelled {} {}\n", name, start - first).as_bytes());
+            return Ok(());
+        }
+        Err(fault(1, "missing"))
+    }
+
+    pub fn validate(&self, slot: usize, generation: usize, packet: &Packet) -> Result<(), Fault> {
+        if self.generation[slot] != generation {
+            return Err(fault(1, "generation"));
+        }
+        let clip = &self.slots[slot];
+        let stream = &self.streams[slot];
+        if !stream.ready || packet.name != clip.name {
+            return Err(fault(1, "identity"));
+        }
+        if packet.id != stream.next || packet.id > clip.last {
+            return Err(fault(1, "sequence"));
+        }
+        stream.check(packet)
+    }
+
     pub fn step(&mut self, mask: usize, out: &mut Stdout) {
         for slot in 0..4 {
             if !self.streams[slot].ready || !permitted(mask, slot) { continue; }
@@ -82,7 +118,9 @@ impl Recorder {
                 self.streams[slot] = Stream::idle();
                 self.slots[slot] = Clip::idle();
             } else {
+                let generation = self.generation[slot];
                 let packet = self.streams[slot].send(&self.slots[slot], &self.store);
+                self.validate(slot, generation, &packet).unwrap();
                 self.streams[slot].deliver(packet, &mut self.store, out);
             }
         }

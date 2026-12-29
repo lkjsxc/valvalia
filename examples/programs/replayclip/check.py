@@ -68,6 +68,12 @@ def cases(stage):
         yield "pause", script, oracle.simulate(script)
 
 
+    if stage >= 8:
+        script = b"video 1 1 24 1\nstream\n00\nsave 1 1 2\nsave 2 1 1\nff\ncancel 1\n"
+        script += b"save 3 1\nstep 3\ncancel 2\nheld\nend\n"
+        yield "partial", script, oracle.simulate(script)
+
+
 def mutation(engine, work, command):
     script = (HERE / "fixtures/07-base.in").read_bytes()
     expected = oracle.simulate(script)
@@ -127,7 +133,7 @@ def check(engine, stage, work, mutate):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 8), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 9), required=True)
     parser.add_argument("--mutation", action="store_true")
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)

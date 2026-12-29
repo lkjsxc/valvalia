@@ -36,6 +36,10 @@ impl Stream {
         self.encoder.encode(clip.name, self.next, raw)
     }
 
+    pub fn check(&self, packet: &Packet) -> Result<(), crate::parse::Fault> {
+        self.decoder.check(packet)
+    }
+
     pub fn deliver(&mut self, packet: Packet, store: &mut Store, out: &mut Stdout) {
         packet.write(out);
         self.decoder.accept(packet).unwrap();

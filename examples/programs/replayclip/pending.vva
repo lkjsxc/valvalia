@@ -20,6 +20,10 @@ impl Pending {
         self.queue.len()
     }
 
+    pub fn remove(&mut self, slot: usize) {
+        self.queue.retain(|item| item.0 != slot);
+    }
+
     pub fn advance(&mut self, id: usize, slots: &mut [Clip]) {
         for (request, left) in &mut self.queue {
             slots[*request].last = id;

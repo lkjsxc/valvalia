@@ -166,7 +166,17 @@ impl Capture {
                 f.done()?;
                 self.audit = Some((name, first, vec![]));
             }
-            "packet" => {
+            "cancel" => {
+                let name = f.num(1,4095)?;
+                f.done()?;
+                let i = self.pending.iter().position(|r| r.name == name).ok_or((1,"missing"))?;
+                let r = self.pending.remove(i);
+                println!("cancelled {name} {}", r.sent);
+            }
+            "packet" | "inject" => {
+                let origin = if cmd == "inject" {
+                    Some((f.num(0,3)?, f.num(1,4095)?))
+                } else { None };
                 let name = f.num(1,4095)?;
                 let id = f.num(0,4095)?;
                 let col = f.column;
@@ -180,6 +190,14 @@ impl Capture {
                 if word.len() != size { return Err((start+size.min(word.len()),"length")); }
                 if let Some(i) = word.bytes().position(|b| !b.is_ascii_hexdigit()) {
                     return Err((start+i, "digit"));
+                }
+                if let Some((slot, generation)) = origin {
+                    if generation != self.generation[slot] { return Err((1,"generation")); }
+                    let req = self.pending.iter().find(|r| r.slot == slot && r.ready && r.name == name)
+                        .ok_or((1,"identity"))?;
+                    if req.frames.front().map(|f| f.0) != Some(id) { return Err((1,"sequence")); }
+                    if delta == req.prev.is_empty() { return Err((1,"kind")); }
+                    return Err((1,"unsolicited"));
                 }
                 let (wanted, next, prev) = self.audit.as_mut().ok_or((1,"identity"))?;
                 if name != *wanted { return Err((1,"identity")); }

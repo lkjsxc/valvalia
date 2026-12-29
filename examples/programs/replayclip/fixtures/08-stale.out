@@ -1,0 +1,25 @@
+begin 1 0 1 1 1 30 2 0 0 1
+begin 2 0 1 1 1 30 2 0 1 1
+packet 1 0 raw 0a
+row 1 0 0a
+held 0 1 2 3
+cancelled 1 1
+begin 3 2 3 1 1 30 2 0 0 2
+error 12 1 generation
+error 13 1 identity
+packet 3 2 raw 1e
+row 3 2 1e
+held 0 1 2 3
+error 15 1 sequence
+held 0 1 2 3
+packet 3 3 xor 36
+row 3 3 28
+packet 2 0 raw 0a
+row 2 0 0a
+held 1 2 3
+cancelled 2 1
+finish 3 2
+held 2 3
+cancelled 4 0
+error 22 1 missing
+held 2 3
