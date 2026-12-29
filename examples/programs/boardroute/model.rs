@@ -108,6 +108,9 @@ fn command(b:&Board,nets:&[Net],owner:&[usize],mode:&str,args:&[&str])->Answer<S
         }
         return Ok(replies.join(" "))
     }
+    if mode=="find" && args.is_empty() {
+        return Ok(b.show(&b.shortest(&nets[0],owner,1).0))
+    }
     Err("syntax")
 }
 fn main() {
@@ -136,5 +139,45 @@ impl Board {
             s.push_str(&pair[1].to_string())
         }
         format!("{}/{via}:{s}",p.len()-1+2*via)
+    }
+}
+
+impl Board {
+    fn weight(&self, x:usize, y:usize)->(usize,usize) {
+        if x.abs_diff(y)==self.w*self.h {(3,1)} else {(1,0)}
+    }
+    // Compute distances to the goal, with no paths on the heap.
+    fn shortest(&self,n:&Net,occ:&[usize],who:usize)->(Vec<usize>,usize) {
+        use std::collections::BinaryHeap;
+        use std::cmp::Reverse;
+        let mut dist=vec![(usize::MAX,0);occ.len()];
+        dist[n.d]=(0,0);
+        let mut queue=BinaryHeap::from([Reverse((0,0,n.d))]);
+        let mut pops=0;
+        while let Some(Reverse((cost,vias,x)))=queue.pop() {
+            pops+=1;
+            if dist[x]!=(cost,vias){continue}
+            if x==n.a{break}
+            for y in self.edges(x){
+                if self.walls[y]||occ[y]!=0&&occ[y]!=who{continue}
+                let (w,v)=self.weight(x,y);
+                let key=(cost+w,vias+v);
+                if key<dist[y]{
+                    dist[y]=key;
+                    queue.push(Reverse((key.0,key.1,y)));
+                }
+            }
+        }
+        if dist[n.a].0==usize::MAX{return (vec![],pops)}
+        let mut path=vec![n.a];
+        let mut x=n.a;
+        while x!=n.d {
+            x=self.edges(x).into_iter().find(|&y|{
+                let (w,v)=self.weight(x,y);
+                dist[y].0!=usize::MAX && (dist[y].0+w,dist[y].1+v)==dist[x]
+            }).unwrap();
+            path.push(x);
+        }
+        (path,pops)
     }
 }

@@ -1,5 +1,7 @@
 mod pads;
 mod tracks;
+mod search;
+mod queue;
 mod board;
 
 pub fn number(s: &str) -> Result<usize, String> {
@@ -43,6 +45,7 @@ fn command(board: &board::Board, plan: &pads::Plan, mode: &str, args: &[&str])
     -> Result<String, String>
 {
     if mode == "track" { return tracks::supplied(board, plan, args); }
+    if mode == "find" && args.is_empty() { return Ok(search::single(board, plan)); }
     Err("syntax".to_string())
 }
 

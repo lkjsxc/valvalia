@@ -24,6 +24,10 @@ def cases(stage):
         if not group:
             raise AssertionError(f"empty stage {i}")
         yield from group
+        if i == 4:
+            for mask in range(64):
+                cells = "." + "".join("#" if mask >> bit & 1 else "." for bit in range(6)) + "."
+                yield f"find {cells[:2]}/{cells[2:4]} {cells[4:6]}/{cells[6:]} A:0:7"
 
 
 def lines(rows):
@@ -43,7 +47,7 @@ def compare(label, data, got, expected):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 4))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 5))
     args = parser.parse_args()
     WORK.mkdir(exist_ok=True, parents=True)
     rows = list(cases(args.through))

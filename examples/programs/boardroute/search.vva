@@ -1,0 +1,86 @@
+use crate::board::Board;
+use crate::pads::Plan;
+use crate::queue;
+use crate::tracks::{self, Route};
+
+pub fn neighbors(board: &Board, id: usize) -> Vec<usize> {
+    let w = board.width;
+    let size = w * board.height;
+    let offset = id % size;
+    let mut out = Vec::with_capacity(5);
+    if offset >= w { out.push(id - w); }
+    if offset % w + 1 < w { out.push(id + 1); }
+    if offset + w < size { out.push(id + w); }
+    if offset % w != 0 { out.push(id - 1); }
+    if id < size {
+        out.push(id + size);
+    } else {
+        out.push(id - size);
+    }
+    out
+}
+
+#[derive(Clone)]
+pub struct Buffer {
+    frontier: queue::Queue,
+    pub settled: Vec<bool>,
+    pub pops: usize,
+}
+
+pub fn buffer() -> Buffer {
+    Buffer {
+        frontier: queue::new(),
+        settled: Vec::new(),
+        pops: 0,
+    }
+}
+
+impl Buffer {
+    fn begin(&mut self, size: usize, start: usize) {
+        self.frontier.reset();
+        self.settled.clear();
+        self.settled.resize(size, false);
+        self.pops = 0;
+        self.frontier.push(Route { cells: vec![start], cost: 0, vias: 0 });
+    }
+
+    fn extend(&mut self, prefix: &Route, next: usize, weight: usize) {
+        let mut cells = prefix.cells.clone();
+        cells.push(next);
+        let cost = prefix.cost.checked_add(weight).unwrap();
+        let vias = prefix.vias + if weight == 3 { 1usize } else { 0usize };
+        self.frontier.push(Route { cells, cost, vias });
+    }
+
+    pub fn find(&mut self, board: &Board, plan: &Plan, copper: &[usize], net: usize) -> Route {
+        let start = plan.nets[net].source.cell;
+        let goal = plan.nets[net].destination.cell;
+        self.begin(copper.len(), start);
+        // Every predecessor has strictly smaller cost. All optimal prefixes
+        // competing at a cell are queued before that cell is settled.
+        while let Some(prefix) = self.frontier.pop() {
+            self.pops += 1;
+            assert!(self.pops <= 1 + 5 * copper.len());
+            let id = prefix.cells[prefix.cells.len() - 1];
+            if self.settled[id] { continue; }
+            self.settled[id] = true;
+            if id == goal {
+                self.frontier.reset();
+                return prefix;
+            }
+            for next in neighbors(board, id) {
+                if !self.settled[next] && tracks::available(board, plan, copper, net, next) {
+                    self.extend(&prefix, next, tracks::step(board, id, next));
+                }
+            }
+        }
+        tracks::blank()
+    }
+}
+
+pub fn single(board: &Board, plan: &Plan) -> String {
+    let copper = vec![0usize; board.walls.len()];
+    let mut work = buffer();
+    let route = work.find(board, plan, &copper, 0);
+    tracks::show(board, &route)
+}

@@ -89,6 +89,8 @@ def command(b, mode, args):
             require(path[-1] == d, f"destination@{len(path)}")
             rendered.append(show(b, path))
         return " ".join(rendered)
+    if mode == "find" and not args:
+        return show(b, shortest(b, 0, {}))
     raise ValueError("syntax")
 
 
@@ -114,3 +116,43 @@ def show(b, p):
                    for x, y in zip(p, p[1:]))
     via = tail.count("v")
     return f"{len(p)-1+2*via}/{via}:{p[0]}{tail}"
+
+
+def free_cells(b, name, copper):
+    return {i for i, c in enumerate(b.cells)
+            if c == "." and i not in copper and b.pads.get(i, name) == name}
+
+
+def shortest(b, i, copper):
+    name, start, end = b.nets[i]
+    free = free_cells(b, name, copper)
+    edges = {x: set(neighbors(b, x)) & free for x in free}
+
+    def extend(prefix, y):
+        cost, vias, path = prefix
+        via = abs(path[-1]-y) == b.w*b.h
+        return cost+1+2*via, vias+via, path+(y,)
+
+    root = (0, 0, (start,))
+    if len(b.cells) <= 8:
+        def enumerate_paths(label):
+            x = label[2][-1]
+            if x == end:
+                yield label
+            else:
+                for y in edges[x] - set(label[2]):
+                    yield from enumerate_paths(extend(label, y))
+        result = min(enumerate_paths(root), default=None)
+    else:
+        best = {start: root}
+        for _ in range(len(free)-1):
+            old = best.copy()
+            for x, label in old.items():
+                for y in edges[x]:
+                    nxt = extend(label, y)
+                    if y not in best or nxt < best[y]:
+                        best[y] = nxt
+            if best == old:
+                break
+        result = best.get(end)
+    return result[2] if result else ()
