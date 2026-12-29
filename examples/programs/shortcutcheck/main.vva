@@ -1,4 +1,6 @@
 mod model;
+mod decision;
+mod replay;
 mod tree;
 mod lookup;
 mod bindings;
@@ -32,6 +34,9 @@ fn evaluate(text: &str) -> String {
             }
             if script.mode == "lookup" {
                 return lookup::inspect(&script);
+            }
+            if script.mode == "trace" {
+                return replay::trace(&script);
             }
             model::describe(&script)
         }

@@ -1,0 +1,78 @@
+use crate::decision::{Decision, Reason, write};
+use crate::tree::{Tree, build};
+use crate::model::{Key, Map, Script};
+
+pub struct Slot {
+    node: usize,
+    best: Option<usize>,
+    pending: Vec<Key>,
+    pub comparisons: usize,
+}
+
+pub fn empty() -> Slot {
+    Slot {
+        node: 0,
+        best: None,
+        pending: Vec::new(),
+        comparisons: 0,
+    }
+}
+
+impl Slot {
+    fn clear_path(&mut self) {
+        self.node = 0;
+        self.best = None;
+        self.pending.clear();
+    }
+
+    fn emit(&mut self, map: &Map, time: usize, reason: Reason, out: &mut Vec<Decision>) {
+        let count = match self.best {
+            Some(row) => map.rows[row].keys.len(),
+            None => 1,
+        };
+        out.push(Decision {
+            binding: self.best,
+            literal: self.pending[0].id,
+            first: self.pending[0].number,
+            last: self.pending[count - 1].number,
+            time,
+            reason,
+        });
+        self.clear_path();
+    }
+
+    pub fn input(&mut self, map: &Map, tree: &Tree, key: Key, out: &mut Vec<Decision>) {
+        self.pending.push(key);
+        let edge = tree.step(self.node, key.id, &mut self.comparisons);
+        if let Some(node) = edge {
+            self.node = node;
+            if let Some(binding) = tree.binding(node) {
+                self.best = Some(binding);
+            }
+            if !tree.longer(node) {
+                self.emit(map, key.time, Reason::Exact, out);
+            }
+        } else if self.pending.len() == 1 {
+            self.emit(map, key.time, Reason::Unbound, out);
+        }
+    }
+}
+
+pub fn run(script: &Script, map: &Map) -> Vec<Decision> {
+    let tree = build(map);
+    let mut state = empty();
+    let mut decisions = Vec::new();
+    for key in &script.keys {
+        state.input(map, &tree, *key, &mut decisions);
+    }
+    decisions
+}
+
+pub fn trace(script: &Script) -> String {
+    let mut out = String::new();
+    for map in &script.maps {
+        let decisions = run(script, map);
+        write(script, map, &decisions, &mut out);
+    }
+    out
+}

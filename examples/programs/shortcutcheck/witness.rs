@@ -22,12 +22,30 @@ fn number(word: &str, line: usize, col: usize) -> Checked<usize> {
         .ok_or((line, col, "time"))
 }
 
+fn trace(map: &Map, keys: &[(usize, &str)]) -> String {
+    let mut out = String::new();
+    let mut start = 0;
+    for end in 0..keys.len() {
+        let buffer: Vec<_> = keys[start..=end].iter().map(|k| k.1).collect();
+        if map.rows.iter().any(|r| r.1.starts_with(&buffer) && r.1.len() > buffer.len()) {
+            continue;
+        }
+        let (kind, name, why) = match map.rows.iter().find(|r| r.1 == buffer) {
+            Some(row) => ("action", row.0, "exact"),
+            None => ("literal", keys[start].1, "unbound"),
+        };
+        out += &format!("{} {kind} {name} {} {} {} {why}\n", map.name, start+1, end+1, keys[end].0);
+        start = end + 1;
+    }
+    out
+}
+
 fn evaluate(text: &str) -> Checked<String> {
     let mut maps: Vec<Map> = Vec::new();
     let mut keys = vec![];
     let mut clock = 0;
     let mut ended = false;
-    let mut mode = "parse";
+    let mut mode = "trace";
     for (i, raw) in text.lines().enumerate() {
         let n = i + 1;
         if raw.len() > 1024 { return Err((n, 1, "line")); }
@@ -42,7 +60,7 @@ fn evaluate(text: &str) -> Checked<String> {
             "show" if i == 0 => {
                 fields(2)?;
                 mode = words[1];
-                if mode != "pairs" && mode != "lookup" && mode != "parse" { return Err((n, 2, "mode")); }
+                if mode != "pairs" && mode != "lookup" && mode != "trace" && mode != "parse" { return Err((n, 2, "mode")); }
             }
             "map" if keys.is_empty() => {
                 fields(3)?;
@@ -88,6 +106,9 @@ fn evaluate(text: &str) -> Checked<String> {
         }
     }
     if !ended { return Err((text.lines().count() + 1, 1, "missing-end")); }
+    if mode == "trace" {
+        return Ok(maps.iter().map(|m| trace(m, &keys)).collect());
+    }
     if mode == "lookup" {
         let mut out = String::new();
         for map in maps {

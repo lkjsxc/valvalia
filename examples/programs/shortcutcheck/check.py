@@ -51,6 +51,13 @@ def cases(stage):
             "node a 0 - + [g x]\nnode a 3 delta . [g x z]\nnode a 3 delta . [x]\n"
             "node b 0 - + []\nnode b 7 other . [g]\n")
 
+    if stage >= 4:
+        yield ("map old 5\nbind go g\nbind top g g\nbind swap t | y\n"
+               "key 0 a\nkey 1 g\nkey 2 g\nkey 2 y\nend 4"), (
+            "old literal a 1 1 0 unbound\nold action top 2 3 2 exact\n"
+            "old action swap 4 4 2 exact\n")
+        yield "map empty 4\nend 1", ""
+
 
 def run(cmd, timeout=45):
     result = subprocess.run(cmd, stdout=subprocess.PIPE, timeout=timeout, check=True)
@@ -84,7 +91,7 @@ def check(engine, stage, root):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 4), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 5), required=True)
     args = parser.parse_args()
     Path("target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir="target") as work:

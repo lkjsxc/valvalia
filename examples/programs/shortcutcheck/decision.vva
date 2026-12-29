@@ -1,0 +1,43 @@
+use crate::model::{Map, Script};
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Reason {
+    Exact,
+    Unbound,
+}
+
+pub fn label(reason: Reason) -> &'static str {
+    match reason {
+        Reason::Exact => "exact",
+        Reason::Unbound => "unbound",
+    }
+}
+
+// Only the map and original script are needed for display. A reply can
+// outlive any temporary packet of keystrokes which helped produce it.
+#[derive(Clone, Copy)]
+pub struct Decision {
+    pub binding: Option<usize>,
+    pub literal: usize,
+    pub first: usize,
+    pub last: usize,
+    pub time: usize,
+    pub reason: Reason,
+}
+
+pub fn describe<'a>(script: &'a Script<'a>, map: &'a Map<'a>, d: &Decision)
+                    -> (&'a str, &'a str) {
+    match d.binding {
+        Some(row) => ("action", map.rows[row].action),
+        None => ("literal", script.words[d.literal]),
+    }
+}
+
+pub fn write(script: &Script, map: &Map, decisions: &[Decision], out: &mut String) {
+    for d in decisions {
+        let (kind, name) = describe(script, map, d);
+        let reason = label(d.reason);
+        out.push_str(&format!("{} {} {} {} {} {} {}\n", map.name, kind, name,
+                               d.first, d.last, d.time, reason));
+    }
+}
