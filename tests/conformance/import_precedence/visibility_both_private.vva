@@ -1,0 +1,11 @@
+// expect: reject E_PRIVACY
+// witness: {"root":true,"rustAccept":false,"rustCode":"E0603"}
+mod report {
+    mod visits { pub fn count() -> usize { 20 } }
+    fn visits() -> usize { visits::count() + 1 }
+}
+mod read {
+    use crate::report::visits;
+    pub fn call() -> usize { 42 }
+}
+pub fn probe() -> usize { read::call() }

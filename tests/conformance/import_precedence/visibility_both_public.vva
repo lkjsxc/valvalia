@@ -1,0 +1,11 @@
+// expect: value 41
+// witness: {"root":true}
+mod report {
+    pub mod visits { pub fn count() -> usize { 20 } }
+    pub fn visits() -> usize { visits::count() + 1 }
+}
+mod read {
+    use crate::report::visits as item;
+    pub fn call() -> usize { item() + item::count() }
+}
+pub fn probe() -> usize { read::call() }

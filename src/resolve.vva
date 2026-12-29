@@ -1476,11 +1476,17 @@ impl<'a> Resolver<'a> {
             Ok((changed, true))
         } else {
             let mut found = macro_found;
+            let mut privacy: Option<Diagnostic> = None;
             for slot in 0usize..2usize {
                 let ns = if slot == 0usize { Namespace::Type } else { Namespace::Value };
                 let resolved = match self.path(scope, &import.path, ns, import.span, false) {
-                    // An accessible macro does not import an inaccessible ordinary twin.
-                    Err(problem) if macro_found && problem.code == "E_PRIVACY" => None,
+                    // A named import can find an accessible binding in another namespace.
+                    Err(problem) if problem.code == "E_PRIVACY" => {
+                        // For path::{self}, a private type still blocks the qualifier.
+                        if import.type_only && ns == Namespace::Type { return Err(problem); }
+                        if privacy.is_none() { privacy = Some(problem); }
+                        continue;
+                    }
                     result => result?,
                 };
                 if let Some(binding) = resolved.and_then(|resolved| {
@@ -1503,16 +1509,17 @@ impl<'a> Resolver<'a> {
                     changed |= self.import_binding(index, &import, module, &import.alias, ns, &binding)?;
                 }
             }
-            if !found
-                && self
-                    .path(scope, &import.path, Namespace::Type, import.span, true)?
+            if !found {
+                if let Some(problem) = privacy { return Err(problem); }
+                if self.path(scope, &import.path, Namespace::Type, import.span, true)?
                     .is_some_and(|resolved| resolved.binding.is_none())
-            {
-                return Err(Diagnostic::new(
-                    import.span,
-                    "E_UNSUPPORTED",
-                    "import aliases for intrinsic types or functions are not implemented",
-                ));
+                {
+                    return Err(Diagnostic::new(
+                        import.span,
+                        "E_UNSUPPORTED",
+                        "import aliases for intrinsic types or functions are not implemented",
+                    ));
+                }
             }
             Ok((changed, found))
         }
