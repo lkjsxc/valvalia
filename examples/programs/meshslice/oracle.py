@@ -76,3 +76,70 @@ def contours():
         expected = "".join(row for k in range(-1,3) for row in describe(k, rings(shape,k)))
         for version in [shape, permute(shape)]:
             yield "loops -1 4\n" + obj(version), expected
+
+
+def edges(loops):
+    for path in loops:
+        yield from zip(path, path[1:]+path[:1])
+
+
+def interior(x, y, loops):
+    # Count rightward ray hits via oriented areas, without solving for x.
+    odd = False
+    for (a,b),(c,d) in edges(loops):
+        if (b > y) != (d > y):
+            cross = (c-a)*(y-b) - (d-b)*(x-a)
+            if (cross > 0) == (d > b):
+                odd = not odd
+    return odd
+
+
+def spans(loops):
+    import math
+    ys = [p[1] for ring in loops for p in ring]
+    if not ys:
+        return
+    for j in range(math.floor(min(ys)), math.ceil(max(ys))):
+        y = j + Q(1,2)
+        xs = sorted({a+(c-a)*(y-b)/(d-b) for (a,b),(c,d) in edges(loops)
+                     if min(b,d) <= y < max(b,d)})
+        inside = []
+        for l,r in zip(xs,xs[1:]):
+            if interior((l+r)/2,y,loops):
+                if inside and inside[-1][1] == l:
+                    inside[-1] = (inside[-1][0],r)
+                else:
+                    inside.append((l,r))
+        for l,r in inside:
+            yield j,l,r
+
+
+def samples():
+    from shapes import tube, union
+    # The lower and upper tangent corners lie exactly on scan lines.
+    diamond = ([(0,0,0),(2,2,0),(0,4,0),(-2,2,0),(0,2,2)],
+               [(0,1,2),(0,2,3),(0,1,4),(1,2,4),(2,3,4),(3,0,4)])
+    return [box(), tube(), union(tube(), box(4,4,0,6,6,2)), diamond, SLOPE]
+
+
+def filled(shape, heights):
+    for k in heights:
+        loops = list(rings(shape,k))
+        yield from describe(k, loops)
+        for j,l,r in spans(loops):
+            yield f"span {j} {l} {r}\n"
+
+
+def fills():
+    from pathlib import Path
+    from shapes import tube
+    assert obj(tube()) == (Path(__file__).parent/"fixtures/tube.obj").read_text()
+    for k in [0,1]:
+        assert list(spans(list(rings(box(),k)))) == [(0,0,2),(1,0,2)]
+        assert list(spans(list(rings(tube(),k)))) == [
+            (j,l,r) for j in range(10)
+            for l,r in ([(0,3),(7,10)] if 3 <= j < 7 else [(0,10)])]
+    for shape in samples():
+        yield "fill 0 2\n"+obj(shape), "".join(filled(shape, range(2)))
+    yield "crossings 0 1\n0 2 5", "error 0 odd-crossings 0\n"
+    yield "crossings 0 1\n0 2 2 3 4 4", "span 0 0 3\n"

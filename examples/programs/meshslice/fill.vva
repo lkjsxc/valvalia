@@ -1,0 +1,125 @@
+use crate::contour::Ring;
+use crate::exact::{Point, Ratio, reduced};
+use crate::model::{Issue, issue, LIMIT};
+
+#[derive(Clone, Copy)]
+pub struct Run {
+    pub j: i64,
+    pub start: Ratio,
+    pub stop: Ratio,
+}
+
+fn order(a: Ratio, b: Ratio) -> i64 {
+    a.n * b.d - b.n * a.d
+}
+
+fn intersection(u: Point, v: Point, row: i64) -> Option<Ratio> {
+    let (a, b) = if u.y * v.d < v.y * u.d { (u, v) } else { (v, u) };
+    // The same half-open test excludes horizontal edges at every height.
+    if 2 * a.y > row * a.d || 2 * b.y <= row * b.d {
+        return None;
+    }
+    let area = a.x * b.y - b.x * a.y;
+    let dx = b.x * a.d - a.x * b.d;
+    let dy = b.y * a.d - a.y * b.d;
+    Some(reduced(2 * area + row * dx, 2 * dy))
+}
+
+fn collect(ring: &Ring, j: i64, hits: &mut Vec<Ratio>) {
+    let points = &ring.points;
+    let mut previous = points[points.len()-1];
+    for current in points {
+        if let Some(x) = intersection(previous, *current, 2*j+1) {
+            let mut at = hits.len();
+            while at > 0 && order(hits[at-1], x) > 0 {
+                at -= 1;
+            }
+            hits.insert(at, x);
+        }
+        previous = *current;
+    }
+}
+
+fn pair(j: i64, hits: &[Ratio], runs: &mut Vec<Run>) -> Result<(), Issue> {
+    if hits.len() % 2 != 0 {
+        return Err(Issue { line: 0, cause: format!("odd-crossings {}", j) });
+    }
+    let mut i = 0usize;
+    while i < hits.len() {
+        let start = hits[i];
+        let stop = hits[i+1];
+        i += 2;
+        if order(start, stop) == 0 {
+            continue;
+        }
+        if let Some(last) = runs.last_mut() {
+            if last.j == j && order(last.stop, start) == 0 {
+                last.stop = stop;
+                continue;
+            }
+        }
+        runs.push(Run { j, start, stop });
+    }
+    Ok(())
+}
+
+// All boundaries participate in one parity calculation, including islands.
+fn row(rings: &[Ring], j: i64, runs: &mut Vec<Run>) -> Result<(), Issue> {
+    let mut hits = Vec::new();
+    for ring in rings {
+        collect(ring, j, &mut hits);
+    }
+    pair(j, &hits, runs)
+}
+
+fn extent(rings: &[Ring]) -> (i64, i64) {
+    let mut low = LIMIT;
+    let mut high = -LIMIT;
+    for ring in rings {
+        for p in &ring.points {
+            // First integer j with j+1/2 >= y is ceil(y-1/2).
+            let first = -(p.d - 2*p.y).div_euclid(2*p.d);
+            low = low.min(first);
+            high = high.max(first);
+        }
+    }
+    (low, high)
+}
+
+pub fn hatch(rings: &[Ring]) -> Result<Vec<Run>, Issue> {
+    let (first, stop) = extent(rings);
+    let mut runs = Vec::new();
+    for j in first..stop {
+        row(rings, j, &mut runs)?;
+    }
+    Ok(runs)
+}
+
+pub fn describe(runs: &[Run]) -> String {
+    let mut text = String::new();
+    for run in runs {
+        text.push_str(&format!("span {} {} {}\n", run.j, run.start.text(), run.stop.text()));
+    }
+    text
+}
+
+// Diagnostic input for parity errors that closed contours cannot produce.
+pub fn crossings(text: &str, j: i64) -> Result<String, Issue> {
+    let mut hits = Vec::new();
+    for part in text.split_whitespace() {
+        let x = part.parse::<i64>().map_err(|_| issue(1, "crossing"))?;
+        if x < -LIMIT || x > LIMIT || hits.len() >= 1024 {
+            return Err(issue(1, "crossing"));
+        }
+        let hit = Ratio { n: x, d: 1 };
+        if let Some(prev) = hits.last() {
+            if order(*prev, hit) > 0 {
+                return Err(issue(1, "order"));
+            }
+        }
+        hits.push(hit);
+    }
+    let mut runs = Vec::new();
+    pair(j, &hits, &mut runs)?;
+    Ok(describe(&runs))
+}

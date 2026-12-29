@@ -44,3 +44,15 @@ The loops mode starts each layer with its k even if no face crosses it.
 Each loop line lists the least x,y sequence among all rotations and both
 directions, followed by the first point once more. Ordering is numeric.
 Collinear points mark triangle boundaries. Loops appear in sequence order.
+
+The fill mode adds span j left right for y = j + 1/2. Include lower
+endpoints, exclude upper ones and skip horizontal edges. Pair all loops'
+crossings together, drop zero lengths and merge touching intervals. The
+crossings diagnostic takes up to 1024 sorted integer x values in [-64,64]
+instead of OBJ, using the first k as j. An odd count is an error.
+
+For homogeneous endpoints A,B ordered by y and r = 2j+1, the intersection
+numerator is 2(Xa Yb - Xb Ya) + r(Xb Da - Xa Db), denominator
+2(Yb Da - Ya Db). With |r| <= 127 these magnitudes are at most 2^31 and
+2^24, respectively. The denominator is positive on a crossing. Even a
+difference of two cross products in a ratio comparison fits in 2^56.

@@ -1,3 +1,4 @@
+mod fill;
 mod contour;
 mod stitch;
 mod section;
@@ -10,6 +11,10 @@ use model::{Issue, issue};
 fn dispatch(block: &str, out: &mut Stdout) -> Result<(), Issue> {
     let (command, source) = block.split_once('\n').ok_or(issue(0, "header"))?;
     let request = model::header(command)?;
+    if request.mode == "crossings" {
+        out.write(fill::crossings(source, request.first)?.as_bytes());
+        return Ok(());
+    }
     if request.mode == "chains" {
         out.write(stitch::chains(source)?.as_bytes());
         return Ok(());
@@ -18,7 +23,7 @@ fn dispatch(block: &str, out: &mut Stdout) -> Result<(), Issue> {
     match request.mode {
         "model" => out.write(model::describe(&mesh).as_bytes()),
         "edges" => out.write(edges::inspect(&edges::index(&mesh)).as_bytes()),
-        "segments" | "loops" => {
+        "segments" | "loops" | "fill" => {
             let table = edges::index(&mesh);
             edges::closed(&table)?;
             for i in 0..request.count {
@@ -28,7 +33,12 @@ fn dispatch(block: &str, out: &mut Stdout) -> Result<(), Issue> {
                     out.write(section::describe(&layer, k).as_bytes());
                 } else {
                     let rings = contour::contours(&layer)?;
-                    out.write(contour::describe(&rings, k).as_bytes());
+                    let mut text = contour::describe(&rings, k);
+                    if request.mode == "fill" {
+                        let runs = fill::hatch(&rings)?;
+                        text.push_str(&fill::describe(&runs));
+                    }
+                    out.write(text.as_bytes());
                 }
             }
         }
