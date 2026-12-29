@@ -1,7 +1,14 @@
 mod frames;
+mod calibrate;
 
 fn process(session: frames::Session, text: &mut String) {
-    frames::echo(&session, text);
+    if session.plan.mode == 1 {
+        frames::echo(&session, text);
+        return;
+    }
+    let darks: [Vec<u8>; 3] = session.darks.try_into().unwrap();
+    let dark = calibrate::background(darks);
+    calibrate::report(&dark, &session.images, text);
 }
 
 fn request(line: &[u8], out: &mut Stdout) {

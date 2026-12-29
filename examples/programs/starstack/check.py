@@ -47,6 +47,13 @@ class Sky:
 
 
 def oracle(s, mode):
+    if mode >= 2:
+        from statistics import median
+        dark = list(map(median, zip(*s.darks)))
+        signal = [[max(0, v-b) for v, b in zip(g, dark)] for g in s.frames]
+        lines = [f"background {dark}"]
+        lines += [f"signal {i} {g}" for i, g in enumerate(signal)]
+        return "\n".join(lines)
     lines = ["grid " + " ".join(map(str, s.header()))]
     lines += [f"dark {i} {g}" for i, g in enumerate(s.darks)]
     lines += [f"raw {i} {g}" for i, g in enumerate(s.frames)]
@@ -77,6 +84,15 @@ def cases(through):
     yield row, oracle(s, 1)
     yield from invalid()
     yield s.encode(1).replace(" ", "  "), oracle(s, 1)
+
+    if through >= 2:
+        for sky in [s, sensor()]:
+            yield sky.encode(2), oracle(sky, 2)
+
+
+def sensor():
+    return Sky(3, 3, [[6,0,253,0,240,0,0,1,0], [0,0,253,0,210,60,0,0,0]],
+               [[0,0,253,0,210,b,0,0,0] for b in (2,255,2)], radius=1)
 
 
 def run(cmd, data=b"", timeout=120):

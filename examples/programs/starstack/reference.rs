@@ -23,7 +23,7 @@ fn parse(line: &[u8]) -> Result<Input, Problem> {
     };
     let mut h = [0; 13];
     for (i, (lo, mut hi)) in [
-        (1,1), (1,64), (1,64), (0,8), (1,64), (0,255), (1,64),
+        (1,2), (1,64), (1,64), (0,8), (1,64), (0,255), (1,64),
         (0,0), (0,0), (1,4), (0,1), (0,0), (0,0)
     ].into_iter().enumerate() {
         match i {
@@ -54,6 +54,9 @@ fn parse(line: &[u8]) -> Result<Input, Problem> {
 fn answer(input: Input) -> String {
     let Input { h, grids } = input;
     let [_, w, y, r, win, t, n, ..] = h;
+    if h[0] > 1 {
+        return observe(h, grids);
+    }
     let mut out = format!("grid {w} {y} {r} {win} {t} {n}\n");
     for (i, a) in grids.iter().enumerate() {
         if i < 3 {
@@ -61,6 +64,22 @@ fn answer(input: Input) -> String {
         } else {
             writeln!(out, "raw {} {a:?}", i-3).unwrap();
         }
+    }
+    out
+}
+
+fn observe(h: [usize; 13], grids: Vec<Vec<u8>>) -> String {
+    let dark: Vec<_> = (0..h[1]*h[2]).map(|k| {
+        let mut triple = [grids[0][k], grids[1][k], grids[2][k]];
+        triple.sort();
+        triple[1]
+    }).collect();
+    let signal: Vec<Vec<u8>> = grids[3..].iter().map(|g|
+        g.iter().zip(&dark).map(|(v,b)| v.saturating_sub(*b)).collect()
+    ).collect();
+    let mut out = format!("background {dark:?}\n");
+    for (i,a) in signal.iter().enumerate() {
+        writeln!(out, "signal {i} {a:?}").unwrap();
     }
     out
 }
