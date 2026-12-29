@@ -52,6 +52,16 @@ def cases(n):
             ("|".join(f"x{i};-;-;-;-" for i in range(9)), "operations"),
         ]:
             yield prefix + value, "error " + reason
+    if n >= 3:
+        for mode in "!?":
+            for val in ["-", "null", "false", "0"]:
+                msg = "{}" if val == "-" else '{"a":'+val+'}'
+                why = "missing(a)" if val == "-" and mode == "!" else "ok"
+                yield f"read 0 a|- a{mode}=null/bool/int|{msg}", f"a={val} {why}"
+        yield ('read 2 f,e,d,c,b,a|- d!=null a!=int e?=true c!=null|{"b":0,"c":0,"f":0,"e":false}',
+               "a=- b=0 c=0 d=- e=false f=0 missing(a),missing(d),value(c),value(e),forbidden(b),forbidden(f)")
+        yield 'read 0 a|+|{"a":false}', "a=false ok"
+        yield 'read 0 a|- a!=0|{"a":null}', "a=null value(a)"
     yield "wire 0 a|{}" + " "*(8192-11), "{}"
     yield 'wire 2 _Z,q_1|{"q_1":2,"_Z":null}', '{"_Z":null,"q_1":2}'
     yield "wire 0 a|{}" + " "*8192, "error size"
@@ -86,7 +96,7 @@ def check(engine, n, tmp, items):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 3), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 4), required=True)
     a = parser.parse_args()
     items = list(cases(a.through))
     count = len(items)

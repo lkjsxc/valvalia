@@ -158,6 +158,11 @@ fn request(src: &[u8]) -> Result<String, &'static str> {
     }
     let text=std::str::from_utf8(tail).map_err(|_|"text")?;
     if args[0]=="versions" && args.len()==3 { return release(&d,text).map(describe); }
+    if args[0]=="read" && args.len()==3 {
+        let (spec,json)=text.split_once('|').ok_or("body")?;
+        let s=schema(&d,spec)?;
+        return Ok(wire(&d,json.as_bytes()).map(|m|audit(&d,&s,&m)).unwrap_or_else(|at|format!("error wire {at}")));
+    }
     Err("command")
 }
 fn main() {
@@ -249,4 +254,31 @@ fn describe(all:Release)->String{
         out.push(line);
     }
     out.join("|")
+}
+
+type Map = BTreeMap<String,usize>;
+fn reasons(s:&Schema,m:&Map)->Vec<String>{
+    let mut errors=vec![];
+    for (k,(required,_)) in &s.fields{
+        if *required && !m.contains_key(k){errors.push(format!("missing({k})"))}
+    }
+    for (k,v) in m{
+        if let Some((_,vs))=s.fields.get(k){
+            if !vs.contains(v){errors.push(format!("value({k})"))}
+        }
+    }
+    if !s.open {
+        for k in m.keys().filter(|k|!s.fields.contains_key(*k)){
+            errors.push(format!("forbidden({k})"))
+        }
+    }
+    errors
+}
+fn audit(d:&Domain,s:&Schema,m:&Map)->String{
+    let mut text=String::new();
+    for key in &d.keys{
+        text+=&format!("{key}={} ",literal(m.get(key).copied().unwrap_or(0)));
+    }
+    let errors=reasons(s,m);
+    text+&if errors.is_empty(){"ok".to_owned()}else{errors.join(",")}
 }

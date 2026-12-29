@@ -1,0 +1,82 @@
+use crate::domain::{Domain, Message, MISSING, literal};
+use crate::mode::{Mode, Record, Required, Optional};
+use crate::schema::Schema;
+
+pub struct Validation {
+    pub reads: usize,
+    pub problems: Vec<String>,
+}
+
+impl Validation {
+    pub fn accepted(&self) -> bool {
+        self.problems.is_empty()
+    }
+
+    pub fn reasons(&self) -> String {
+        if self.accepted() {
+            return String::from("ok");
+        }
+        let mut result = String::new();
+        for reason in &self.problems {
+            if !result.is_empty() { result.push(','); }
+            result.push_str(reason.as_str());
+        }
+        result
+    }
+
+    pub fn audit(&self, d: &Domain, data: &Message) -> String {
+        let mut text = String::new();
+        for i in 0..d.keys.len() {
+            if self.reads & (1usize << i) != 0 {
+                text.push_str(d.keys[i].as_str());
+                text.push('=');
+                text.push_str(&literal(data[i]));
+                text.push(' ');
+            }
+        }
+        text.push_str(&self.reasons());
+        text
+    }
+}
+
+pub fn check(d: &Domain, schema: &Schema, data: &Message) -> Validation {
+    let mut required = Record::new(Required);
+    let mut optional = Record::new(Optional);
+    let mut invalid = 0usize;
+    let mut forbidden = 0usize;
+    for i in 0..d.keys.len() {
+        let field = schema.fields[i];
+        let value = if field.required {
+            required.read(i, data).ok()
+        } else {
+            optional.read(i, data).unwrap()
+        };
+        if let Some(rank) = value {
+            if field.listed() {
+                if !field.accepts(rank) {
+                    invalid |= 1usize << i;
+                }
+            } else if !schema.open {
+                forbidden |= 1usize << i;
+            }
+        }
+    }
+
+    let mut problems = Vec::new();
+    for i in 0..d.keys.len() {
+        if required.failed(i) {
+            problems.push(format!("missing({})", d.keys[i]));
+        }
+    }
+    for i in 0..d.keys.len() {
+        if invalid & (1usize << i) != 0 {
+            problems.push(format!("value({})", d.keys[i]));
+        }
+    }
+    for i in 0..d.keys.len() {
+        if forbidden & (1usize << i) != 0 {
+            problems.push(format!("forbidden({})", d.keys[i]));
+        }
+    }
+    Validation { reads: required.reads | optional.reads, problems }
+}
