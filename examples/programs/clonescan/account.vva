@@ -1,0 +1,120 @@
+//! Reconstruct the cost of a page from its two frontiers and completed
+//! prefixes. This check is independent of the worker's step counters.
+use crate::cursor::{Cursor, Finished, Page, Phase};
+use crate::repeat::View;
+use crate::wire::{Fault, fault};
+
+struct Cost {
+    lookups: usize,
+    opens: usize,
+    forward: usize,
+    backward: usize,
+    closes: usize,
+}
+
+// A pending cursor carries the number of successful comparisons. In
+// Close it has also seen one failing token unless it reached a file end.
+fn paid(view: &View<'_>, cursor: Cursor) -> usize {
+    if !cursor.pending() {
+        return 0;
+    }
+    if cursor.phase == Phase::Close && view.more(cursor.row, cursor.right, cursor.length) {
+        return cursor.length + 1;
+    }
+    cursor.length
+}
+
+fn taken(state: Cursor) -> usize {
+    if state.phase == Phase::Done || state.phase == Phase::Lookup { 0 } else { 1 }
+}
+
+fn lookups(before: Cursor, after: Cursor) -> usize {
+    // A row advance can skip starts belonging to other slots. Identity
+    // validation has checked the stride and the direction of movement.
+    let advanced = (after.row - before.row) / before.stride;
+    advanced + taken(after) - taken(before)
+}
+
+fn validate_position(view: &View<'_>, c: Cursor) -> Result<(), Fault> {
+    if c.phase == Phase::Lookup || c.phase == Phase::Done {
+        if c.bucket != 0 || c.right != 0 || c.length != 0 {
+            return Err(fault("reset", "slot", c.slot));
+        }
+        return Ok(());
+    }
+    if c.row >= view.sums.len() || c.right >= view.index.end() {
+        return Err(fault("offset", "slot", c.slot));
+    }
+    if c.phase == Phase::Open && c.length != 0 {
+        return Err(fault("open", "slot", c.slot));
+    }
+    if c.length > view.left.len() - c.row || c.length > view.right.len() - c.right {
+        return Err(fault("prefix", "slot", c.slot));
+    }
+    if c.phase == Phase::Compare && !view.more(c.row, c.right, c.length) {
+        return Err(fault("end", "slot", c.slot));
+    }
+    Ok(())
+}
+
+impl Cost {
+    fn include(&mut self, view: &View<'_>, item: &Finished) -> Result<(), Fault> {
+        if item.row >= view.sums.len() || item.right >= view.index.end() {
+            return Err(fault("end", "row", item.row));
+        }
+        if item.prefix > view.left.len() - item.row
+            || item.prefix > view.right.len() - item.right {
+            return Err(fault("prefix", "row", item.row));
+        }
+        self.forward += item.prefix;
+        if view.more(item.row, item.right, item.prefix) {
+            self.forward += 1;
+        }
+        if item.row > 0 && item.right > 0 && item.prefix >= view.index.minimum {
+            self.backward += 1;
+        }
+        self.closes += 1;
+        Ok(())
+    }
+
+    fn work(&self) -> usize {
+        // A predecessor test is included in a close. No other work
+        // unit can inspect a second token pair.
+        self.lookups + self.opens + self.forward + self.closes
+    }
+}
+
+pub fn check(view: &View<'_>, before: Cursor, page: &Page) -> Result<(), Fault> {
+    let after = page.state;
+    validate_position(view, after)?;
+    let mut cost = Cost {
+        lookups: lookups(before, after),
+        opens: 0,
+        forward: paid(view, after),
+        backward: 0,
+        closes: 0,
+    };
+    for item in &page.finished {
+        cost.include(view, item)?;
+    }
+
+    // Prefixes already compared in the previous page must not be
+    // charged again. An open candidate similarly transfers one open.
+    let old = paid(view, before);
+    if cost.forward < old {
+        return Err(fault("rewind", "slot", before.slot));
+    }
+    cost.forward -= old;
+    let ends = cost.closes + after.pending() as usize;
+    if ends < before.pending() as usize {
+        return Err(fault("lost", "slot", before.slot));
+    }
+    cost.opens = ends - before.pending() as usize;
+    if cost.opens != page.opened || cost.closes != page.closed {
+        return Err(fault("frontier", "slot", before.slot));
+    }
+    if cost.work() != page.work || cost.forward + cost.backward != page.compared {
+        return Err(fault("charge", "slot", before.slot));
+    }
+    Ok(())
+}

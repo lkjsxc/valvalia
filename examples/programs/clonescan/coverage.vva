@@ -1,0 +1,131 @@
+use crate::cursor::{self, Cursor, Phase, Page};
+use crate::repeat::View;
+use crate::schedule::Plan;
+use crate::wire::{self, Fault, fault};
+
+// Each row has exactly one owner and a next expected right position.
+// Checking membership and order here detects a missing or repeated
+// candidate even when neither occurrence would have produced a hit.
+pub struct Row {
+    owner: usize,
+    next: usize,
+    closed: usize,
+    prefixes: Vec<(usize, usize)>,
+}
+
+pub struct Coverage {
+    rows: Vec<Row>,
+    pub pairs: usize,
+    pub checks: usize,
+    pub bindings: usize,
+    pub detail: bool,
+}
+
+pub fn start(view: &View<'_>, plan: Plan, detail: bool) -> Result<Coverage, Fault> {
+    let count = view.sums.len();
+    let mut rows = Vec::new();
+    for i in 0..count {
+        rows.push(Row {
+            owner: plan.slots,
+            next: view.index.first(view.sums[i]),
+            closed: 0,
+            prefixes: Vec::new(),
+        });
+    }
+    for slot in 0..plan.slots {
+        let region = cursor::partition(count, plan.slots, slot, plan.interleaved,
+            cursor::initial(view.index.minimum));
+        let mut i = region.row;
+        while i < region.end {
+            if i >= count || rows[i].owner != plan.slots {
+                return Err(fault("overlap", "row", i));
+            }
+            rows[i].owner = slot;
+            i += region.stride;
+        }
+    }
+    for i in 0..count {
+        if rows[i].owner == plan.slots {
+            return Err(fault("unassigned", "row", i));
+        }
+    }
+    Ok(Coverage { rows, pairs: 0, checks: 0, bindings: 0, detail })
+}
+
+impl Coverage {
+    fn frontier(&self, view: &View<'_>, state: Cursor) -> Result<(), Fault> {
+        if state.phase == Phase::Done {
+            if state.row < state.end {
+                return Err(fault("early", "slot", state.slot));
+            }
+            return Ok(());
+        }
+        if state.row >= self.rows.len() || state.row >= state.end {
+            return Err(fault("outside", "slot", state.slot));
+        }
+        let row = &self.rows[state.row];
+        if row.owner != state.slot || row.closed != state.bucket {
+            return Err(fault("frontier", "row", state.row));
+        }
+        if state.phase != Phase::Lookup {
+            if row.next != state.right || row.next == view.index.end() {
+                return Err(fault("position", "row", state.row));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn append(&mut self, view: &View<'_>, page: &Page) -> Result<(), Fault> {
+        if page.finished.len() != page.closed {
+            return Err(fault("missing", "slot", page.state.slot));
+        }
+        for item in &page.finished {
+            if item.row >= self.rows.len() {
+                return Err(fault("range", "row", item.row));
+            }
+            let row = &mut self.rows[item.row];
+            if row.owner != page.state.slot {
+                return Err(fault("owner", "row", item.row));
+            }
+            if item.right != row.next || row.next == view.index.end() {
+                return Err(fault("candidate", "row", item.row));
+            }
+            if self.detail {
+                row.prefixes.push((item.right, item.prefix));
+            }
+            row.next = view.index.after(row.next);
+            row.closed += 1;
+            self.pairs += 1;
+        }
+        self.frontier(view, page.state)
+    }
+
+    pub fn finish(&self, view: &View<'_>, closed: usize) -> Result<(), Fault> {
+        if self.pairs != closed {
+            return Err(fault("coverage", "pairs", self.pairs));
+        }
+        for i in 0..self.rows.len() {
+            if self.rows[i].next != view.index.end() {
+                return Err(fault("unfinished", "row", i));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn write(&self, work: usize, comparisons: usize, out: &mut String) -> Result<(), Fault> {
+        out.push_str(&format!("coverage {} {} {} {}\n",
+            self.rows.len(), self.pairs, comparisons, work));
+        if self.detail {
+            for i in 0..self.rows.len() {
+                for p in &self.rows[i].prefixes {
+                    out.push_str(&format!("candidate {} {} {}\n", i, p.0, p.1));
+                    if out.len() > wire::OUTPUT {
+                        return Err(fault("output", "report", wire::OUTPUT));
+                    }
+                }
+            }
+            out.push_str(&format!("checked {} {}\n", self.checks, self.bindings));
+        }
+        Ok(())
+    }
+}

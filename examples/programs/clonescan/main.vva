@@ -1,26 +1,33 @@
-mod input;
-mod wire;
-
-
-mod revision;
-mod progress;
+mod account;
+mod bindings;
+mod coverage;
 mod cursor;
-mod schedule;
-mod repeat;
 mod index;
-mod report;
-mod search;
-mod names;
+mod input;
 mod lex;
+mod names;
+mod parallel;
+mod progress;
+mod repeat;
+mod report;
+mod revision;
+mod schedule;
+mod search;
+mod wire;
+mod worker;
 
 use wire::{Fault, fault};
 
 fn execute(raw: &[u8]) -> Result<String, Fault> {
     let r = wire::request(raw)?;
-    if r.mode == 10 {
+    if r.mode == 10 || r.mode == 20 || r.mode == 30 {
         return revision::session(&r);
     }
-    if r.mode != 3 && r.mode != 4 && r.mode != 15 && r.mode != 8 && r.mode != 9 && !r.extra.is_empty() {
+    let grouped = r.mode == 13 || r.mode == 23 || r.mode == 33 || r.mode == 43
+        || r.mode == 53 || r.mode == 63;
+    let takes_extra = grouped || r.mode == 3 || r.mode == 4 || r.mode == 15
+        || r.mode == 8 || r.mode == 9;
+    if !takes_extra && !r.extra.is_empty() {
         return Err(fault("trailing", "request", raw.len() - r.extra.len()));
     }
     if r.mode == 1 {
@@ -57,7 +64,7 @@ fn execute(raw: &[u8]) -> Result<String, Fault> {
     if r.mode == 26 {
         return index::inspect(&left, &right, r.minimum);
     }
-    if r.mode == 7 || r.mode == 17 || r.mode == 8 || r.mode == 9 {
+    if grouped || r.mode == 7 || r.mode == 17 || r.mode == 8 || r.mode == 9 {
         let idx = index::build(&right, r.minimum, 0, false);
         let view = repeat::View {
             left: &left,
@@ -67,6 +74,9 @@ fn execute(raw: &[u8]) -> Result<String, Fault> {
             a: repeat::links(&left),
             b: repeat::links(&right),
         };
+        if grouped {
+            return parallel::run(&view, r.mode, r.extra);
+        }
         if r.mode == 17 {
             return repeat::audit(&view);
         }
@@ -90,8 +100,6 @@ fn execute(raw: &[u8]) -> Result<String, Fault> {
         let answer = repeat::scan(&view)?;
         return report::render(&left, &right, &answer.hits);
     }
-
-
     Err(fault("mode", "request", 0))
 }
 
@@ -100,7 +108,7 @@ fn error(e: Fault, out: &mut Stdout) {
     out.write(line.as_bytes());
 }
 
-pub fn main(mut input: Stdin, mut out: Stdout) {
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
     let data = match input::read(&mut input) {
         Ok(bytes) => bytes,
         Err(e) => {

@@ -1,16 +1,17 @@
 // Clock authority belongs to this entry only. The time interval covers
 // building the search data, finding hits and formatting their evidence.
-mod wire;
+mod bindings;
+mod cursor;
+mod index;
 mod input;
 mod lex;
 mod names;
-mod search;
-mod report;
-mod index;
-mod repeat;
-mod cursor;
-mod schedule;
 mod progress;
+mod repeat;
+mod report;
+mod schedule;
+mod search;
+mod wire;
 
 use wire::{Fault, fault};
 

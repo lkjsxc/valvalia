@@ -7,6 +7,7 @@ import os
 import re
 import struct
 import subprocess
+import time
 
 HERE = Path(__file__).resolve().parent
 WORK = Path("target/clonescan")
@@ -208,9 +209,23 @@ def cases(stage):
     # Use the ordinary scanner too. The clock entry has its own output below.
     for _, row in workloads():
         yield request(7, *row), evidence(*row)
-    if stage < 12:
+    # Stage 12 runs separate ownership cases with passing twins.
+    if stage < 13:
         return
-    # Rejection cases run separately, each paired with a successful execution.
+    for mapping, reason in [
+        (b"a=x a=y", "binding"), (b"b=y a=x", "binding"),
+        (b"a=y b=x", "binding"), (b"a=x b=y z=w", "bindings"),
+    ]:
+        line = b"match 0 3 0 3 0 5 0 5 3 "+mapping+b"\ncomplete 1\n"
+        yield request(15, *MUTATION[1], line), f"error {reason} report 0\n"
+    yield request(15, extra=b"\xff"), "error encoding report 0\n"
+    yield request(15, extra=b"x"*65537), "error output report 65536\n"
+    yield request(15, extra=b"complete 00\n"), "error number report 0\n"
+    yield request(15, extra=b"complete 0"), "error count report 0\n"
+    yield request(15, extra=b"complete 0\n"), "verified 0\n"
+    for row in [(b"p+a p", b"q+y z", 2), (b"z+v", b"z+v", 1)]:
+        text = evidence(*row)
+        yield request(15, *row, text.encode()), f"verified {len(find(*row))}\n"
 
 
 def run(command, data=b"", timeout=2400):
@@ -289,22 +304,177 @@ def profile(engine):
         print(name, mode, *metrics, ns, rs)
 
 
+def parallel_cases():
+    # Keep the serial proposal path and ordinary serial search in the same
+    # batch. A single missed candidate changes the detailed coverage rows.
+    for slots, layout, budget, row in [
+        (1, 0, 1, MUTATION[0]), (2, 1, 1, MUTATION[1]),
+        (2, 0, 4, (b"a+1", b"x+1", 2)),
+        (3, 0, 4, (b"a + b", b"x + y", 2)),
+        (4, 1, 3, (b"p+a p", b"q+y z", 2)),
+        (4, 0, 1, (b"a", b"x", 1)), (3, 1, 1, EXAMPLES[2]),
+        (2, 0, 1, (b"+1", b"1+", 2)),
+    ]:
+        a, b, n = row
+        expected = oracle.coverage(list(tokens(a)), list(tokens(b)), n, True)
+        settings = plan(slots, layout, budget)
+        yield request(8, *row, settings), evidence(*row)
+        yield request(43, *row, settings+word(0)), expected
+        for reverse in (0, 1):
+            yield request(33, *row, settings+word(reverse)), expected
+    for mode in (13, 23):
+        for order in (0, 1):
+            args = plan(2, 1, 1) + word(order)
+            yield request(mode, b"a+", b"x+", 2, args+word(4)), "error exhausted work 4\n"
+            yield request(mode, b"ok", b"z /", 1, args), "error slash right 2\n"
+            yield request(mode, b"a", b"x", 1, args), "coverage 1 1 1 4\n" + evidence(b"a", b"x", 1)
+    traced = (
+        "page 0 1 3 0 0 compare 0 0 0 1 1\n"
+        "page 1 1 0 0 0 done 1 0 0 0 0\n"
+        "page 0 2 3 1 1 done 2 0 0 0 2\n"
+        "page 1 2 0 0 0 done 1 0 0 0 0\n"
+        "coverage 1 1 3 6\n" + evidence(*MUTATION[1]))
+    for mode in (53, 63):
+        yield request(mode, *MUTATION[1], plan(2, 1, 3) + word(1)), traced
+    yield request(13, extra=plan(2, 0, 1)+word(2)), "error delivery plan 12\n"
+
+
+    # Both producers have an open pair after four units. Holding the
+    # second group preserves both states without retaining either file.
+    for mode in (20, 30):
+        def group(script):
+            extra = plan(2, 1, 4) + word(1) + script
+            return request(mode, b"a+1", b"x+1", 2, extra)
+
+        held = "held group 1 1 2 1 1 2\n"
+        accepted = "accepted group 1 1 2 1 1 2\n"
+        pending = "state 8 0 2 0\n"
+        late = "stale group 1 1 2 1 1 2\nstate 0 0 0 0\n"
+        result = "coverage 2 2 6 11\n" + evidence(b"a+1", b"x+1", 2)
+        yield group(b"HAASHAASF"), (
+            held + accepted + "pass group 1 1 2 1 1 2\n" + pending
+            + "held group 1 1 2 1 2 2\naccepted group 1 1 2 1 2 2\n"
+            "pass group 1 1 2 1 2 2\nstate 11 2 0 1\n" + result)
+        yield group(b"HASL"+frame(b"a-1")+b"ASF"), (
+            held + accepted + pending + "reuse 2 1 2 2\n" + late
+            + "coverage 2 0 0 2\ncomplete 0\n")
+        yield group(b"HAHR"+frame(b"")+b"ASF"), (
+            held + accepted + "held group 1 1 2 1 2 2\nrebuild 1 2 2 2\n"
+            "stale group 1 1 2 1 2 2\nstate 0 0 0 0\ncoverage 2 0 0 2\ncomplete 0\n")
+        yield group(b"HM"+word(1)+b"M"+word(2)+b"ASF"), (
+            held + "rebuild 1 1 1 2\nrebuild 1 1 2 3\n" + late + result)
+        yield group(b"A"), "error empty session 16\n"
+
+
+def emit():
+    ir = WORK / "main.vvair"
+    ir.unlink(missing_ok=True)
+    run([V, "ir", HERE / "main.vva", *FLAGS, "-o", ir])
+    bodies = ir.read_text().split("\nfn ")
+    for path in ["task::spawn", "slice::visit_chunks"]:
+        assert any(path in fn.splitlines()[0] and re.search(r"(?m)^@\S+ par$", fn)
+                   for fn in bodies), path
+    return ir
+
+
+def sample(ir, width):
+    # Files avoid pipe backpressure while sampling /proc. Use a large
+    # batch of identical, independently checked requests.
+    binary = WORK / f"workers-{width}"
+    run([V, "build", ir, *FLAGS, "--grant", "input", "--grant", "out",
+         "--grant", f"threads={width}", "-o", binary])
+    source = b"+" * 12
+    tokens_ = list(tokens(source))
+    copies = 240
+    data = frame(request(13, source, source, 3, plan(4, 1, 2000)+word(1)))
+    expected = oracle.coverage(tokens_, tokens_, 3, False).encode() + b".\n"
+    feed, output = WORK / "load", WORK / "result"
+    feed.write_bytes(data * copies)
+    peak = 0
+    with feed.open("rb") as inp, output.open("wb") as out:
+        with subprocess.Popen([binary], stdin=inp, stdout=out) as proc:
+            try:
+                deadline = time.monotonic() + 20
+                while proc.poll() is None:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError(binary)
+                    try:
+                        # A directory walk can mix departed and new tasks.
+                        # Read the kernel's thread count in one status snapshot.
+                        status = Path(f"/proc/{proc.pid}/status").read_bytes()
+                        nr = re.search(rb"(?m)^Threads:\s+(\d+)$", status)
+                        if nr:
+                            peak = max(peak, int(nr[1]))
+                    except (FileNotFoundError, ProcessLookupError):
+                        break
+                    time.sleep(0.0002)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+            assert proc.wait() == 0
+    compare(output.read_bytes(), expected * copies, f"sample {width}")
+    print(f"slots=4 grant={width} sampled_peak={peak} replies={copies}")
+    assert peak >= 1, "no live process sampled"
+
+
+def parallel(engine, ir):
+    rows = list(parallel_cases())
+    data = b"".join(frame(r) for r, _ in rows)
+    expected = "".join(s + ".\n" for _, s in rows).encode()
+    (WORK / "parallel-expected.txt").write_bytes(expected)
+    for width in (1, 2, 4):
+        cmd = command(engine, ir) + ["--grant", f"threads={width}"]
+        compare(run(cmd, data), expected, f"{engine} threads={width}")
+        if engine == "native":
+            sample(ir, width)
+        print(f"paired {engine} grant={width} complete {len(rows)}/{len(rows)} replies")
+
+
+def alphabet():
+    # Euler tour of the directed graph whose edges are all 27 triples.
+    from itertools import product
+    symbols = (b"a", b"b", b"+")
+    unused = {pair: list(symbols) for pair in product(symbols, repeat=2)}
+    stack = [(b"a", b"a")]
+    walk = []
+    while stack:
+        edge = stack[-1]
+        if unused[edge]:
+            stack.append((edge[1], unused[edge].pop()))
+        else:
+            walk.append(stack.pop())
+    sequence = [walk[-1][0], *(p[1] for p in reversed(walk))]
+    for n in range(1, 4):
+        assert {tuple(sequence[i:i+n]) for i in range(len(sequence)-n+1)} == set(product(symbols, repeat=n))
+    raw = b" ".join(sequence)
+    a = list(tokens(raw))
+    return request(17, raw, raw), oracle.audit(a, a)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 13))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 14))
     parser.add_argument("--exhaustive", action="store_true")
+    parser.add_argument("--alphabet", action="store_true")
     parser.add_argument("--mutation", action="store_true")
     args = parser.parse_args()
     WORK.mkdir(exist_ok=True, parents=True)
     rows = list(cases(args.through))
+    if args.alphabet:
+        rows.append(alphabet())
     if args.exhaustive:
         rows.extend((request(5, *row), evidence(*row)) for row in oracle.short())
     data = b"".join(frame(r) for r, _ in rows) + b"\0"
     expected = "".join(s + ".\n" for _, s in rows) + f"error short batch {len(data)}\n.\n"
     (WORK / "expected.txt").write_text(expected)
     (WORK / "batch").write_bytes(data)
-    compare(run(command(args.engine), data), expected.encode(), args.engine)
+    if args.through >= 13:
+        ir = emit()
+        compare(run(command(args.engine, ir), data), expected.encode(), args.engine)
+        parallel(args.engine, ir)
+    else:
+        compare(run(command(args.engine), data), expected.encode(), args.engine)
     if args.through >= 11:
         profile(args.engine)
     if args.through >= 12:

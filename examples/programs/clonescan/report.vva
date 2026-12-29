@@ -60,28 +60,9 @@ fn row<'a>(
         return Err(fault("span", "report", at));
     }
 
-    let mut pairs = names::compare(a, b, i, j, length)
-        .map_err(|_| fault("conflict", "report", at))?;
-    if words.len() != 10 + pairs.pairs.len() {
-        return Err(fault("bindings", "report", at));
-    }
-    for k in 0..pairs.pairs.len() {
-        let Some((left, right)) = words[10 + k].split_once('=') else {
-            return Err(fault("binding", "report", at));
-        };
-        if left != pairs.pairs[k].0 || right != pairs.pairs[k].1 {
-            return Err(fault("binding", "report", at));
-        }
-    }
-    // A successful predecessor would change the mapping, so reject
-    // immediately. A refusal leaves the mapping intact for the next test.
-    if i > 0 && j > 0 && pairs.accept(&a[i - 1], &b[j - 1]) {
-        return Err(fault("left", "report", at));
-    }
-    if x < a.len() && y < b.len() && pairs.accept(&a[x], &b[y]) {
-        return Err(fault("right", "report", at));
-    }
-    Ok(Hit { i, j, length })
+    let hit = Hit { i, j, length };
+    crate::bindings::prove(a, b, hit, &words[10..], at)?;
+    Ok(hit)
 }
 
 pub fn read<'a>(

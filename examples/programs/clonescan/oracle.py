@@ -97,3 +97,29 @@ def metrics(a, b, n, variant):
                 resumed += (work + tested + 1) // 8 - work // 8
             work += tested + 2
     return pairs, compared, resumed, int(resumed > 0)
+
+
+def coverage(a, b, n, detail):
+    candidates = []
+    left, right = windows(a, n), windows(b, n)
+    work = len(left)
+    comparisons = 0
+    for i, x in enumerate(left):
+        for j, y in enumerate(right):
+            if x != y:
+                continue
+            # Enumerate all possible ends, avoiding the searcher's cursor.
+            limit = min(len(a)-i, len(b)-j)
+            length = max(k for k in range(limit+1)
+                         if compatible(a[i:i+k], b[j:j+k]))
+            candidates.append((i, j, length))
+            tested = length + (length < limit)
+            work += tested + 2
+            comparisons += tested + (length >= n and i > 0 and j > 0)
+    text = f"coverage {len(left)} {len(candidates)} {comparisons} {work}\n"
+    hits = intervals(a, b, n)
+    if detail:
+        text += "".join(f"candidate {i} {j} {k}\n" for i, j, k in candidates)
+        count = sum(len({t[1] for t in a[i:i+k] if t[0]=="name"}) for i, j, k in hits)
+        text += f"checked {len(hits)} {count}\n"
+    return text + evidence(a, b, hits)

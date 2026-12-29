@@ -1,6 +1,7 @@
 use crate::cursor::{self, Page, Phase, Version};
 use crate::index::{self, Index};
 use crate::lex::{self, Token};
+use crate::parallel;
 use crate::progress;
 use crate::repeat::{self, View};
 use crate::report;
@@ -63,15 +64,21 @@ fn restart(
     schedule::begin(search::starts(left.len(), version.minimum), plan, version)
 }
 
+enum Session {
+    Single(Option<Page>),
+    Group(parallel::Session),
+}
+
 fn run<'a>(
     left: &[Token<'a>],
     right: &[Token<'a>],
     index: &Index,
     owner: &mut Owner,
     plan: Plan,
-    held: &mut Option<Page>,
+    session: &mut Session,
     log: &mut String,
     command: u8,
+    at: usize,
 ) -> Result<(), Fault> {
     let view = View {
         left,
@@ -81,6 +88,16 @@ fn run<'a>(
         a: repeat::links(left),
         b: repeat::links(right),
     };
+    let held = match session {
+        Session::Single(page) => page,
+        Session::Group(group) => return group.command(&view, owner, command, at, log),
+    };
+    if command == b'A' {
+        let Some(page) = held.as_ref() else {
+            return Err(fault("empty", "session", at));
+        };
+        return deliver(owner, page, log);
+    }
     if command == b'H' {
         let page = hold(&view, owner, plan.budget)?;
         log.push_str(&format!("held {} {} {}\n", page.state.slot, page.state.pass, page.work));
@@ -94,7 +111,8 @@ fn run<'a>(
 
 pub fn session(r: &Request<'_>) -> Result<String, Fault> {
     let data = r.extra;
-    if data.len() < 12 {
+    let mut pos = if r.mode == 10 { 12usize } else { 16usize };
+    if data.len() < pos {
         return Err(fault("short", "plan", data.len()));
     }
     let plan = schedule::parse(&data[..12])?;
@@ -103,9 +121,12 @@ pub fn session(r: &Request<'_>) -> Result<String, Fault> {
     let mut right = lex::scan(r.right, "right")?;
     let mut idx = index::build(&right, version.minimum, version.right, false);
     let mut owner = schedule::begin(search::starts(left.len(), version.minimum), plan, version);
-    let mut held: Option<Page> = None;
+    let mut session = if r.mode == 10 {
+        Session::Single(None)
+    } else {
+        Session::Group(parallel::session(r.mode, &data[..pos])?)
+    };
     let mut log = String::new();
-    let mut pos = 12usize;
     let mut commands = 0usize;
     while pos < data.len() {
         if commands == 64 {
@@ -133,15 +154,13 @@ pub fn session(r: &Request<'_>) -> Result<String, Fault> {
             // A change from n to m and back to n still retires replies.
             version.generation += 1;
             owner = restart(&left, &right, &mut idx, version, plan, &mut log);
-        } else if op == b'A' {
-            let Some(page) = held.as_ref() else {
-                return Err(fault("empty", "session", pos - 1));
-            };
-            deliver(&mut owner, page, &mut log)?;
+            if let Session::Group(group) = &mut session {
+                group.edit();
+            }
         } else if op == b'S' {
             status(&owner, &mut log);
-        } else if op == b'H' || op == b'F' {
-            run(&left, &right, &idx, &mut owner, plan, &mut held, &mut log, op)?;
+        } else if op == b'H' || op == b'F' || op == b'A' {
+            run(&left, &right, &idx, &mut owner, plan, &mut session, &mut log, op, pos - 1)?;
         } else {
             return Err(fault("command", "session", pos - 1));
         }

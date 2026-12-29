@@ -43,7 +43,6 @@ pub struct View<'a> {
     pub b: Links,
 }
 
-
 impl<'a> View<'a> {
     pub fn more(&self, i: usize, j: usize, length: usize) -> bool {
         i + length < self.left.len() && j + length < self.right.len()

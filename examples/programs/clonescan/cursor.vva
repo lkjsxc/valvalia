@@ -62,7 +62,16 @@ pub fn partition(rows: usize, slots: usize, id: usize, interleaved: bool, versio
     }
 }
 
+// Optional coverage records include unsuccessful candidates. A failed
+// token itself is excluded from the length of the compatible prefix.
+pub struct Finished {
+    pub row: usize,
+    pub right: usize,
+    pub prefix: usize,
+}
+
 pub struct Page {
+    pub finished: Vec<Finished>,
     pub state: Cursor,
     pub hits: Vec<Hit>,
     pub work: usize,
@@ -131,7 +140,12 @@ impl Cursor {
 
 // No references escape the call. The clipped previous-occurrence
 // distances encode the entire binding history needed to resume.
-pub fn advance(view: &View<'_>, mut state: Cursor, budget: usize) -> Page {
+pub fn advance(view: &View<'_>, state: Cursor, budget: usize) -> Page {
+    process(view, state, budget, false)
+}
+
+pub fn process(view: &View<'_>, mut state: Cursor, budget: usize, track: bool) -> Page {
+    let mut finished = Vec::new();
     let mut hits = Vec::new();
     let mut work = 0usize;
     let mut opened = 0usize;
@@ -156,11 +170,18 @@ pub fn advance(view: &View<'_>, mut state: Cursor, budget: usize) -> Page {
                 if state.length >= view.index.minimum && state.row > 0 && state.right > 0 {
                     compared += 1;
                 }
+                if track {
+                    finished.push(Finished {
+                        row: state.row,
+                        right: state.right,
+                        prefix: state.length,
+                    });
+                }
                 closed += 1;
                 state.close(view, &mut hits);
             }
             Phase::Done => break,
         }
     }
-    Page { state, hits, work, opened, closed, compared, resumed }
+    Page { finished, state, hits, work, opened, closed, compared, resumed }
 }

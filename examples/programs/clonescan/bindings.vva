@@ -1,0 +1,108 @@
+//! Read the claimed bijection before consulting the source. The reader
+//! does not call the name-table matcher that produced the evidence.
+use std::collections::BTreeMap;
+use crate::lex::{self, Token};
+use crate::search::Hit;
+use crate::wire::{Fault, fault};
+
+// Both maps point into the same sequence of evidence fields. Equality
+// of the field numbers means that two spellings form a reported pair.
+struct Claim<'a> {
+    left: BTreeMap<&'a str, usize>,
+    right: BTreeMap<&'a str, usize>,
+}
+
+fn decode<'a>(fields: &[&'a str], at: usize) -> Result<Claim<'a>, Fault> {
+    let mut left = BTreeMap::new();
+    let mut right = BTreeMap::new();
+    for i in 0..fields.len() {
+        let Some((x, y)) = fields[i].split_once('=') else {
+            return Err(fault("binding", "report", at));
+        };
+        if x.is_empty() || y.is_empty() {
+            return Err(fault("binding", "report", at));
+        }
+        if left.insert(x, i).is_some() || right.insert(y, i).is_some() {
+            return Err(fault("binding", "report", at));
+        }
+    }
+    Ok(Claim { left, right })
+}
+
+impl<'a> Claim<'a> {
+    fn matches(&self, a: &Token<'_>, b: &Token<'_>) -> bool {
+        if a.kind != lex::NAME || b.kind != lex::NAME {
+            return a.kind == b.kind && a.text == b.text;
+        }
+        // This method is only for an extension. Two absent endpoints
+        // allow a fresh binding. Exactly one absent endpoint forbids it.
+        let x = self.left.get(a.text);
+        let y = self.right.get(b.text);
+        match x {
+            Some(i) => match y {
+                Some(j) => *i == *j,
+                None => false,
+            },
+            None => y.is_none(),
+        }
+    }
+
+    fn consume(
+        &self,
+        a: &Token<'_>,
+        b: &Token<'_>,
+        seen: usize,
+        at: usize,
+    ) -> Result<usize, Fault> {
+        if a.kind != b.kind {
+            return Err(fault("conflict", "report", at));
+        }
+        if a.kind != lex::NAME {
+            if a.text != b.text {
+                return Err(fault("conflict", "report", at));
+            }
+            return Ok(seen);
+        }
+        let Some(x) = self.left.get(a.text) else {
+            return Err(fault("bindings", "report", at));
+        };
+        let Some(y) = self.right.get(b.text) else {
+            return Err(fault("bindings", "report", at));
+        };
+        if *x != *y || *x > seen {
+            return Err(fault("binding", "report", at));
+        }
+        if *x == seen {
+            return Ok(seen + 1);
+        }
+        Ok(seen)
+    }
+}
+
+// Precondition for this local proof: both nonempty token ranges were
+// checked against their files and have the same declared length.
+pub fn prove(
+    left: &[Token<'_>],
+    right: &[Token<'_>],
+    h: Hit,
+    fields: &[&str],
+    at: usize,
+) -> Result<(), Fault> {
+    let claim = decode(fields, at)?;
+    let mut seen = 0usize;
+    for k in 0..h.length {
+        seen = claim.consume(&left[h.i + k], &right[h.j + k], seen, at)?;
+    }
+    if seen != fields.len() {
+        return Err(fault("bindings", "report", at));
+    }
+    if h.i > 0 && h.j > 0 && claim.matches(&left[h.i - 1], &right[h.j - 1]) {
+        return Err(fault("left", "report", at));
+    }
+    let x = h.i + h.length;
+    let y = h.j + h.length;
+    if x < left.len() && y < right.len() && claim.matches(&left[x], &right[y]) {
+        return Err(fault("right", "report", at));
+    }
+    Ok(())
+}
