@@ -30,36 +30,45 @@ pub struct Log {
     pub seen: Vec<usize>,
 }
 
-pub fn parse(j: Job, words: &[&str]) -> Result<Log, Error> {
+// Keep only the current event's borrowed words. Passing the whole list
+// of references through the decimal parser costs time on long logs.
+pub fn parse(j: Job, line: &str, skip: usize) -> Result<Log, Error> {
     let automatic = matches!(j.mode, Mode::Plan);
     let mut records = Vec::new();
+    let mut words = line.split_whitespace().skip(skip);
     let mut i = 6usize;
     let mut cancel = false;
-    while i < words.len() {
+    while let Some(action) = words.next() {
         if records.len() >= MAX_EVENTS {
             return Err(job::error(i + 1, "events"));
         }
-        if words[i] == "cancel" {
-            if i + 1 != words.len() {
+        if action == "cancel" {
+            if words.next().is_some() {
                 return Err(job::error(i + 2, "extra"));
             }
             cancel = true;
             break;
         }
-        if words[i] != "ok" && words[i] != "jam" {
+        if action != "ok" && action != "jam" {
             return Err(job::error(i + 1, "event"));
         }
-        let job = job::number(words, i + 1, 1000000000)?;
-        let serial = job::number(words, i + 2, 1000000000)?;
-        if i + 3 >= words.len() {
+        let Some(owner) = words.next() else {
+            return Err(job::error(i + 2, "missing"));
+        };
+        let job = job::decimal(owner, i + 1, 1000000000)?;
+        let Some(number) = words.next() else {
+            return Err(job::error(i + 3, "missing"));
+        };
+        let serial = job::decimal(number, i + 2, 1000000000)?;
+        let Some(face) = words.next() else {
             return Err(job::error(i + 4, "missing"));
-        }
-        let back = match words[i + 3] {
+        };
+        let back = match face {
             "F" => false,
             "B" => true,
             _ => return Err(job::error(i + 4, "side")),
         };
-        records.push(Ack { job, serial, back, jam: words[i] == "jam" });
+        records.push(Ack { job, serial, back, jam: action == "jam" });
         i += 4;
     }
     Ok(Log { cancel, automatic, records, position: 0, jams: 0, completed: 0, seen: vec![0usize] })

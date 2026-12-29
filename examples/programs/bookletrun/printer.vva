@@ -52,6 +52,7 @@ pub struct Printer {
     pub paper: Paper,
     pub canceled: bool,
     pub exhausted: bool,
+    first: usize,
     pub text: String,
 }
 
@@ -73,13 +74,19 @@ impl Printer {
             paper: Paper::new(j),
             canceled: false,
             exhausted: false,
+            first: 0,
             text: job::header(j),
         }
     }
 
-    fn select(&self) -> Vec<usize> {
+    fn select(&mut self) -> Vec<usize> {
+        // The completed prefix is immutable. Stop at the earliest hole:
+        // it may be a jammed key awaiting its second or third attempt.
+        while self.first < self.job.keys && self.paper.finished[self.first] != 0 {
+            self.first += 1;
+        }
         let mut selected = Vec::new();
-        for slot in 0..self.job.keys {
+        for slot in self.first..self.job.keys {
             if self.paper.finished[slot] == 0 {
                 selected.push(slot);
                 if selected.len() == self.job.tray {
@@ -91,6 +98,10 @@ impl Printer {
     }
 
     fn check_limit(&mut self, slot: usize) {
+        if self.dispatch.config.rebuild {
+            self.book = fold::book(self.job);
+            self.dispatch.refresh(&self.book);
+        }
         if self.attempts[slot] == job::ATTEMPTS {
             self.exhausted = true;
         }
@@ -209,6 +220,10 @@ impl Printer {
         let open = self.dispatch.close(&self.attempts, &self.paper.finished);
         if !self.canceled {
             assert_eq!(open, self.paper.pending);
+        }
+        if self.dispatch.config.report {
+            let stats = self.dispatch.stats.describe(self.paper.fed, self.paper.spoiled);
+            self.text.push_str(&stats);
         }
         self.text
     }

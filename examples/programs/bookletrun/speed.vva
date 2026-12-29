@@ -1,0 +1,59 @@
+mod stats;
+mod matching;
+mod delivery;
+mod protocol;
+mod worker;
+mod dispatch;
+mod ticket;
+mod account;
+mod log;
+mod printer;
+mod fold;
+mod layout;
+mod job;
+
+// Trusted benchmark input uses the same bounded job and event parser.
+// Only this entry requests a clock. Output and parsing are outside timing.
+pub fn main(mut input: Stdin, mut out: Stdout, mut clock: Clock) {
+    let mut bytes = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        let got = input.read(&mut chunk).unwrap();
+        if got == 0 { break; }
+        if bytes.len() + got > job::MAX_BYTES {
+            out.write(b"batch bytes\n");
+            return;
+        }
+        bytes.extend_from_slice(&chunk[..got]);
+    }
+    let text = std::str::from_utf8(&bytes).unwrap();
+    for line in text.lines() {
+        let words: Vec<&str> = line.split_whitespace().take(7).collect();
+        assert!(words.len() >= 7);
+        let rebuild = match words[0] {
+            "retain" => false,
+            "rebuild" => true,
+            _ => panic!("unknown preparation policy"),
+        };
+        let spec = &words[1..];
+        let j = match job::parse(spec) {
+            Ok(value) => value,
+            Err(_) => panic!("invalid benchmark job"),
+        };
+        let records = match log::parse(j, line, 7) {
+            Ok(value) => value,
+            Err(_) => panic!("invalid benchmark log"),
+        };
+        let config = dispatch::Config {
+            slots: 1,
+            fault: delivery::Fault::Clean,
+            report: true,
+            rebuild,
+        };
+        let start = clock.nanoseconds().unwrap();
+        let report = printer::Printer::new(j, config).run(records);
+        let ns = clock.nanoseconds().unwrap() - start;
+        out.write(format!("ns {}\n", ns).as_bytes());
+        out.write(report.as_bytes());
+    }
+}

@@ -38,8 +38,12 @@ pub fn number(words: &[&str], i: usize, limit: usize) -> Result<usize, Error> {
     if i >= words.len() {
         return Err(error(i + 1, "missing"));
     }
+    decimal(words[i], i, limit)
+}
+
+pub fn decimal(word: &str, i: usize, limit: usize) -> Result<usize, Error> {
     let mut n = 0usize;
-    for b in words[i].as_bytes() {
+    for b in word.as_bytes() {
         if *b < b'0' || *b > b'9' {
             return Err(error(i + 1, "decimal"));
         }

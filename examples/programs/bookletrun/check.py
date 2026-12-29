@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import time
 import oracle
+import speed
 import shutil
 
 HERE = Path(__file__).resolve().parent
@@ -54,6 +55,14 @@ def mutant(cmd):
 def check(engine, stage, suite):
     start = time.monotonic()
     WORK.mkdir(parents=True, exist_ok=True)
+    cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
+    if suite.startswith("speed-") or (stage >= 11 and suite == "all"):
+        if stage < 11:
+            raise ValueError("speed starts at stage 11")
+        done = speed.check(engine, suite, cmd, run, compare, HERE, WORK)
+        print(f"{engine} through {stage} {suite} complete {done}/{done} speed cases")
+        if suite.startswith("speed-"):
+            return
     rust = WORK / "reference"
     run(["rustc", "--edition=2021", "-O", HERE / "reference.rs", "-o", rust])
     jobs = (FIX / "job.in").read_bytes()
@@ -111,7 +120,6 @@ def check(engine, stage, suite):
         compare("Rust plans", result, run([rust], batch))
         data += batch
         expected += result
-    cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
     compare(engine, expected, run(cmd, data))
     if stage >= 8 and suite in ("core", "all"):
         malformed = (FIX / "errors.in").read_bytes()
@@ -128,7 +136,9 @@ def check(engine, stage, suite):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=["interpreter", "native"])
-    p.add_argument("--through", type=int, required=True, choices=range(1, 11))
-    p.add_argument("--suite", default="all", choices=["all", "one", "two", "two-odd", "two-even", "core"])
+    p.add_argument("--through", type=int, required=True, choices=range(1, 12))
+    p.add_argument("--suite", default="all", choices=["all", "one", "two", "two-odd", "two-even", "core", "speed-small", "speed-large",
+        *[f"speed-{tag}-{kind}{policy}" for tag in ("small", "large")
+          for kind in ("clean", "fifth") for policy in ("", "-retain", "-rebuild")]])
     args = p.parse_args()
     check(args.engine, args.through, args.suite)

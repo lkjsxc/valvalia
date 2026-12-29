@@ -140,3 +140,72 @@ The owner checks every batch identity and source, then associates each
 reply with an outstanding position and checks the job, key, serial and
 side there. Only a complete unique set can feed the stack. At each tray
 boundary the accepted event counts are compared with the ticket ledger.
+
+## Comparing recovery policies
+
+The benchmark reads `retain` or `rebuild` and a complete replay line.
+It grants a clock only to the timing entry. The Rust timing twin takes
+the same generated input and assumes complete four-page sheets, successful
+fronts and no discarded acknowledgements. To run a single size use one of
+
+```sh
+python3 -B "$D/check.py" interpreter --through 11 --suite speed-small
+python3 -B "$D/check.py" native --through 11 --suite speed-large
+"$V" run "$D/probes/rebuild.vva" --engine native --no-store \
+    --library-dir "${V%/*}/library" --grant out --grant clock
+```
+
+The timed interval includes planning, log replay, ticket settlement,
+building the trace and folding. It excludes parsing the input, compiling
+and writing stdout. The Rust timing twin reconstructs the same physical
+paper trace with a local stack. It has no linear tickets or worker protocol.
+The separate Rust planner uses scoped threads. No timings establish
+parallel speedup. A single run on a shared host can vary.
+
+Three copies of 256 pages, eight sheets per section and a tray of 4 or 64
+use a single serial slot. Clean logs succeed throughout. In the other logs
+the first back of every fifth key jams. Both variants preserve physical
+paper and retry history. Rebuilding replaces every worker's imposed pairs
+after each jam. Retaining keeps that work. The checker compares every feed,
+all three copies and all five counters before accepting the timings.
+Each timing row gives nanoseconds, then pairs computed, sheets fed,
+spoiled sheets, passes and logical message bytes.
+
+Each direction has a 24-byte header per worker and round. Preparation uses
+58 bytes per order, replies 65 bytes per pair, and printed outcomes 59
+bytes per record. These are field sizes at eight bytes per number and
+one per flag or tag. The program never serializes them. Allocator
+overhead and layout padding are excluded.
+
+### One set of observations
+
+One sample per cell on shared x86-64 Linux, Rust 1.97.0 with `-O`, valvalia
+8b827a09f. These are elapsed nanoseconds. Small means 4 sheets and
+large means 64. See [the timing harness](speed.py) for the complete
+logs and work counters.
+
+| Tray | Log | Policy | Pairs | Fed | Spoiled | Passes | Bytes | Rust ns | Native ns | Interpreter ns | I/N |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| small | clean | retain | 384 | 192 | 0 | 96 | 79104 | 209293 | 406522 | 2065499374 | 5080.9 |
+| small | clean | rebuild | 384 | 192 | 0 | 96 | 79104 | 289553 | 374412 | 1841491534 | 4918.4 |
+| small | fifth | retain | 384 | 230 | 38 | 116 | 94856 | 65523 | 438944 | 2581275163 | 5880.6 |
+| small | fifth | rebuild | 14976 | 230 | 38 | 116 | 94856 | 81643 | 613160 | 4223293374 | 6887.8 |
+| large | clean | retain | 384 | 192 | 0 | 6 | 70464 | 48601 | 328326 | 1892030753 | 5762.7 |
+| large | clean | rebuild | 384 | 192 | 0 | 6 | 70464 | 58038 | 316634 | 2101766320 | 6637.8 |
+| large | fifth | retain | 384 | 230 | 38 | 10 | 84680 | 71925 | 377658 | 2087421702 | 5527.3 |
+| large | fifth | rebuild | 14976 | 230 | 38 | 10 | 84680 | 80952 | 556574 | 4184940967 | 7519.1 |
+
+The biggest avoidable cost was outside those timing intervals. Building
+a vector of all borrowed words and passing it to the number helper made
+the interpreter slow on long logs. Reading one event at a time avoids
+that cost. On the same 2500 bytes, [the reduced case](probes/words.vva)
+took 3.295 s collecting and measuring all words versus 0.697 s measuring
+as they arrived on the interpreter. Native times were 58670 ns and
+50885 ns. The other [reduced case](probes/rebuild.vva) isolates
+recomputation after 38 jams.
+
+```sh
+python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import speed; print(("retain " + speed.workload(4, True)[0])[:2500], end="")' "$D" |
+    "$V" run "$D/probes/words.vva" --engine interpreter --no-store \
+    --library-dir "${V%/*}/library" --grant input --grant clock --grant out
+```
