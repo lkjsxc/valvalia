@@ -1,0 +1,14 @@
+// expect: value 3
+// witness: {}
+struct Row<'a> { text: &'a str }
+pub fn probe() -> usize {
+    let mut rows: Vec<Row<'_>> = Vec::new();
+    for word in ["abc", "d"] {
+        if !rows.is_empty() {
+            let saved = rows[0].text;
+            return saved.len();
+        }
+        rows.push(Row { text: word });
+    }
+    0
+}

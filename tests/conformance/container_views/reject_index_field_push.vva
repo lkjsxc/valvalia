@@ -1,0 +1,16 @@
+// expect: reject E_BORROW 10
+// witness: {"rustCode":"E0502"}
+struct Row<'a> { text: &'a str }
+pub fn probe() -> usize {
+    let mut text = String::from("abc");
+    let mut rows: Vec<Row<'_>> = Vec::new();
+    for _ in 0..2usize {
+        if !rows.is_empty() {
+            let saved = rows[0].text;
+            text.clear();
+            return saved.len();
+        }
+        rows.push(Row { text: text.as_str() });
+    }
+    0
+}

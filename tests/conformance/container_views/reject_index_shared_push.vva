@@ -1,0 +1,16 @@
+// expect: reject E_BORROW 10
+// witness: {"rustCode":"E0502"}
+pub fn probe() -> usize {
+    let mut text = String::from("abc");
+    let mut lines: Vec<&str> = Vec::new();
+    let mut total = 0usize;
+    for _ in 0..2usize {
+        for part in &lines {
+            let saved = *part;
+            text.clear();
+            total += saved.len();
+        }
+        lines.push(text.as_str());
+    }
+    total
+}

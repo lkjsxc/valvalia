@@ -1,0 +1,14 @@
+// expect: value 3
+// witness: {}
+pub fn probe() -> usize {
+    let mut lines: Vec<&str> = Vec::new();
+    let mut total = 0usize;
+    for line in ["abc", "d"] {
+        for part in &lines {
+            let saved = *part;
+            total += saved.len();
+        }
+        lines.push(line);
+    }
+    total
+}

@@ -1204,9 +1204,13 @@ A shared container class can also gain sources at a backedge. Its first
 store can introduce the class even if the sequence was empty on entry. The
 checker repeats the body and checks earlier conflicts against the union.
 
-A direct indexed read of a local vector of views has no normal successor
-when the checker proves that the vector is still empty. The index and access
-must be valid, and the ordinary runtime bounds trap remains. Only `vec_new`
+When a local vector of views is provably empty, a direct indexed read has
+no normal successor, even if the read selects [fields of the element](../tests/conformance/container_views/index_field_empty.vvair).
+The same holds for a [shared element borrow](../tests/conformance/container_views/index_shared_empty.vvair)
+through a shared reference to that whole vector. The reference must identify
+one exact local. A slice, an inexact bound or a [choice between vectors](../tests/conformance/container_views/index_shared_choice.vvair)
+does not establish that fact. The index and access must be valid, and the
+ordinary runtime bounds trap remains. Only `vec_new`
 establishes this proof. A whole move between locals transfers it. A mutable
 borrow, a possible write or a move into a call or aggregate ends it. Every
 incoming edge must agree, including loop backedges. A push therefore causes
