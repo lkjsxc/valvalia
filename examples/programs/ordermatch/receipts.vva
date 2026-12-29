@@ -80,6 +80,15 @@ fn perturb(audit: &mut Vec<Signed>, fault: usize) {
     }
 }
 
+pub fn count(result: &Outcome) -> usize {
+    let mut audit = Vec::new();
+    for &t in &result.trades {
+        issue(t, &mut audit);
+    }
+    if !valid(&result.trades, &audit) { return 0; }
+    audit.len()
+}
+
 pub fn publish(result: &Outcome, fault: usize, out: &mut String) -> usize {
     let mut audit = Vec::new();
     for &t in &result.trades {

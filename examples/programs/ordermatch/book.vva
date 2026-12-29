@@ -20,6 +20,9 @@ pub struct Level {
 #[derive(Clone, PartialEq)]
 pub struct Book {
     pub sym: u8,
+    pub work: crate::ranking::Work,
+    // Positions are stable even after close. Zero denotes an unused ID.
+    pub by_id: [u8; 26],
     pub history: Vec<crate::history::Entry>,
     pub orders: Vec<Order>,
     pub bids: Vec<Level>,
@@ -43,10 +46,12 @@ fn enqueue(levels: &mut Vec<Level>, order: Order, index: usize) {
 
 impl Book {
     pub fn empty(sym: u8) -> Book {
-        Book { sym, history: Vec::new(), orders: Vec::new(), bids: Vec::new(), asks: Vec::new() }
+        Book { sym, work: crate::ranking::initial(), by_id: [0u8; 26], history: Vec::new(), orders: Vec::new(), bids: Vec::new(), asks: Vec::new() }
     }
 
     pub fn rest(&mut self, index: usize) {
+        if self.work.scan { return; }
+        self.work.edits += 1;
         let order = self.orders[index];
         if order.side == b'B' {
             enqueue(&mut self.bids, order, index);
@@ -57,6 +62,9 @@ impl Book {
 
     pub fn submit(&mut self, c: Command) -> usize {
         let index = self.orders.len();
+        if !self.work.linear_ids {
+            self.by_id[(c.id - b'A') as usize] = (index + 1) as u8;
+        }
         self.orders.push(Order {
             id: c.id, side: c.side, price: c.price, left: c.qty, priority: c.n,
         });

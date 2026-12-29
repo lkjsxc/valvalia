@@ -31,10 +31,13 @@ fn revise(book: &mut Book, i: usize, c: Command, result: &mut Outcome) {
         book.orders[i].left = c.qty;
         return;
     }
-    if old.side == b'B' {
-        unlink(&mut book.bids, old.price, i);
-    } else {
-        unlink(&mut book.asks, old.price, i);
+    if !book.work.scan {
+        book.work.edits += 1;
+        if old.side == b'B' {
+            unlink(&mut book.bids, old.price, i);
+        } else {
+            unlink(&mut book.asks, old.price, i);
+        }
     }
     book.orders[i].left = c.qty;
     if c.op == b'U' {
@@ -46,7 +49,7 @@ fn revise(book: &mut Book, i: usize, c: Command, result: &mut Outcome) {
 
 pub fn apply(book: &mut Book, c: Command) -> Outcome {
     let mut result = Outcome::new(c);
-    let position = book.orders.iter().position(|o| o.id == c.id);
+    let position = crate::ranking::lookup(book, c.id);
     let (before, prior) = if let Some(i) = position {
         (book.orders[i].left, book.orders[i].priority)
     } else { (0usize, 0usize) };

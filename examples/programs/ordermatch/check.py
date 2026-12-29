@@ -2,6 +2,7 @@
 import argparse
 from oracle import answer
 from mutation import mutation
+from speed import benchmark
 import os
 from itertools import product
 from pathlib import Path
@@ -133,12 +134,14 @@ def check(engine, stage):
     (WORK / "feed").write_bytes(data)
     (WORK / "expected").write_bytes(expected)
     model = WORK / "model"
-    run(["rustc", "--edition=2021", HERE / "model.rs", "-o", model])
+    run(["rustc", "-O", "--edition=2021", HERE / "model.rs", "-o", model])
     compare("rust", run([model], data), expected)
     cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
     compare(engine, run(cmd, data), expected)
     if stage >= 4:
         mutation(cmd, run, WORK, fixture('change')[:2], answer)
+    if stage >= 11:
+        benchmark(cmd, model, run, engine, WORK)
     print(f"complete {engine} through {stage}, {len(tests)}/{len(tests)} histories "
           f"matched Python and Rust, {len(expected)} bytes")
 

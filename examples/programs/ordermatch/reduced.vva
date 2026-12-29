@@ -1,0 +1,23 @@
+// Matching probe. All candidates have the same price. Lower priority wins.
+pub fn main() -> usize {
+    let mut live = Vec::new();
+    for priority in 1..25usize {
+        live.push((priority, 2usize));
+    }
+    let mut total = 0usize;
+    for _ in 0..64usize {
+        let mut first = 0usize;
+        let mut second = 0usize;
+        for &(priority, left) in &live {
+            if left == 0 { continue; }
+            if first == 0 || priority < first {
+                second = first;
+                first = priority;
+            } else if second == 0 || priority < second {
+                second = priority;
+            }
+        }
+        total += first * 10 + second;
+    }
+    total
+}

@@ -14,7 +14,7 @@ mkdir -p target
 rustc --edition=2021 "$D/model.rs" -o target/order-model
 target/order-model < "$D/fixtures/why.txt"
 for e in interpreter native; do
-  python3 -B "$D/check.py" "$e" --through 10 || exit 1
+  python3 -B "$D/check.py" "$e" --through 11 || exit 1
 done
 ```
 
@@ -166,3 +166,72 @@ same replies must give `reject round assignment`, even when X has already
 returned to the same slot. The owner retries with the new assignment.
 [Examples](fixtures/moves.txt) also run without the injected reply,
 without any moves and against the direct serial engine.
+
+## Matching cost
+
+Stage 11 adds a timing entry with `--grant clock` alongside input and out.
+It reads at most 16 one-symbol mode 11 histories in 65536 bytes. The
+driver writes the four measured feeds, repeated three times, under
+`target/ordermatch`. After running the check, reproduce a sample with
+
+```sh
+"$V" run "$D/profile.vva" --no-store --library-dir "${V%/*}/library" \
+  --engine native --grant input --grant out --grant clock < target/ordermatch/timing.in
+target/ordermatch/model --bench < target/ordermatch/timing.in
+"$V" run "$D/reduced.vva" --no-store --library-dir "${V%/*}/library" --engine interpreter
+```
+
+The reduced two-best scan gives 768. The timing driver compares these paths.
+
+* `scan` inspects all order records to find the best and runner-up.
+* `linear` uses price queues and searches the order table twice for an accepted
+  ID, at dispatch and when saving history. This is the pre-index strategy.
+* `queue` uses price queues with a 26-entry ID table, also used by `scan`.
+  An ID maps to its stable order index plus one, so zero means never entered.
+
+The two ranking implementations share a trait with an associated answer type.
+The scan builds depth after timing. The timer covers the matching loop,
+changes to history, book copies at round boundaries, and receipt auditing.
+It excludes compilation, parsing, formatting, final reconstruction and I/O.
+The Rust timing entry is limited to these accepted new/cancel feeds and has
+ordinary records in place of linear obligations. The Rust and valvalia
+timers measure the same workloads with different record layouts and
+allocation costs. The full Rust witness always uses flat live lists.
+
+Counters report order records inspected for ID lookups, candidates for
+best/runner-up selection, queue position insertions and removals, logical
+bytes copied in explicit book snapshots, and receipts. An indexed lookup
+miss reads no order record. Logical bytes count occupied fields at one
+byte per ID, symbol, side, operation, status or ID index and eight per other
+number. Each order costs 26, each history entry 53 and each trade 61.
+Add symbol, active ID table, level prices and positions. Vector capacity,
+headers, allocator traffic and measurement state are excluded.
+The driver checks steps, trades and counters across implementations and
+compares every valvalia trial's final book, explanations and accounts with
+Python before printing medians.
+
+### One observation
+
+On host `cw-3230e6f51d9e4388b92118f0` with compiler 68b1964e6 and Rust
+1.101.0 -O, the stage 11 run gave these median times. The ratio divides
+interpreter time by native time. Shared-host microsecond samples vary.
+
+| Feed | Strategy | Rust µs | Interpreter ms | Native µs | Ratio |
+| --- | --- | ---: | ---: | ---: | ---: |
+| equal | scan | 2.926 | 72.730 | 12.523 | 5808 |
+| equal | linear | 3.426 | 125.101 | 14.056 | 8900 |
+| equal | queue | 2.454 | 50.049 | 9.348 | 5354 |
+| distinct | scan | 2.445 | 79.373 | 12.724 | 6238 |
+| distinct | linear | 4.157 | 111.849 | 15.419 | 7254 |
+| distinct | queue | 3.387 | 60.625 | 10.490 | 5779 |
+| cancel | scan | 3.647 | 96.788 | 14.918 | 6488 |
+| cancel | linear | 4.829 | 162.840 | 25.548 | 6374 |
+| cancel | queue | 3.266 | 95.927 | 15.830 | 6060 |
+| sweep | scan | 2.384 | 173.940 | 21.600 | 8053 |
+| sweep | linear | 4.989 | 117.523 | 19.296 | 6090 |
+| sweep | queue | 4.438 | 81.421 | 14.557 | 5593 |
+
+On the cancellation stream indexing cut ID inspections from 1378 to 78
+and native time from 25.548 to 15.830 µs. The flat scan still had the
+lowest native time on that feed. Scanning the sweep inspected 1001
+candidates against 49 with queues and took the most interpreter time.

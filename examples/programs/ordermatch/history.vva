@@ -13,7 +13,7 @@ pub struct Entry {
 
 pub fn record(book: &mut Book, result: &Outcome, before: usize, prior: usize) {
     if result.status != 0 { return; }
-    let i = book.orders.iter().position(|o| o.id == result.command.id).unwrap();
+    let i = crate::ranking::lookup(book, result.command.id).unwrap();
     let priority = book.orders[i].priority;
     book.history.push(Entry {
         result: result.clone(), before, prior, priority,

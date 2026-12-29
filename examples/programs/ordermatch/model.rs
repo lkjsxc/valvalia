@@ -100,6 +100,7 @@ fn parse(line: &str) -> Result<Feed, Error> {
 }
 
 mod scan;
+mod perf;
 
 fn replay(f: Feed) -> String {
     if f.mode != 1 { return scan::simulate(f); }
@@ -115,6 +116,12 @@ fn replay(f: Feed) -> String {
 fn main() {
     let mut bytes = Vec::new();
     io::stdin().read_to_end(&mut bytes).unwrap();
+    if std::env::args().nth(1).as_deref() == Some("--bench") {
+        for line in std::str::from_utf8(&bytes).unwrap().lines() {
+            perf::profile(&parse(line).unwrap());
+        }
+        return;
+    }
     let mut total = 0;
     for (i, row) in bytes.split_inclusive(|&b| b == 10).enumerate() {
         if i == 2048 { println!("error 0 histories"); break; }

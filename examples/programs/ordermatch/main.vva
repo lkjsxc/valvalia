@@ -1,5 +1,6 @@
 mod feed;
 mod book;
+mod ranking;
 mod trade;
 mod amend;
 mod history;

@@ -29,6 +29,9 @@ pub fn valid(book: &Book) -> bool {
     if !check_side(book, b'S', &mut seen) { return false; }
     for (i, order) in book.orders.iter().enumerate() {
         if seen[i] != (order.left > 0) { return false; }
+        if !book.work.linear_ids && book.by_id[(order.id - b'A') as usize] as usize != i + 1 {
+            return false;
+        }
     }
     true
 }

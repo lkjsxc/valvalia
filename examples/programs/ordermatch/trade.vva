@@ -45,7 +45,21 @@ pub fn opposite(side: u8) -> u8 {
 
 // Before taking any quantity, record the next *different* eligible ID.
 // An order one level down may lie outside this aggressor's limit.
-pub fn pick(book: &Book, incoming: Order) -> Option<(usize, u8)> {
+pub struct Indexed;
+
+impl crate::ranking::Search for Indexed {
+    type Answer = crate::ranking::Selection;
+
+    fn choose(book: &Book, taker: Order) -> crate::ranking::Selection {
+        let winner = pick(book, taker);
+        let inspected = if let Some((_, next)) = winner {
+            if next == b'-' { 1usize } else { 2usize }
+        } else { 0usize };
+        crate::ranking::Selection { winner, inspected }
+    }
+}
+
+fn pick(book: &Book, incoming: Order) -> Option<(usize, u8)> {
     let levels = book.levels(opposite(incoming.side));
     if levels.is_empty() || better(incoming.side, levels[0].price, incoming.price) {
         return None;
@@ -88,7 +102,7 @@ fn execution(c: Command, seq: usize, maker: Order, taker: Order,
 
 pub fn cross(book: &mut Book, incoming: usize, outcome: &mut Outcome) {
     while book.orders[incoming].left != 0 {
-        let Some((index, next)) = pick(book, book.orders[incoming]) else { break; };
+        let Some((index, next)) = crate::ranking::select(book, incoming) else { break; };
         let qty = book.orders[index].left.min(book.orders[incoming].left);
         book.orders[incoming].left -= qty;
         book.orders[index].left -= qty;
@@ -96,7 +110,8 @@ pub fn cross(book: &mut Book, incoming: usize, outcome: &mut Outcome) {
         let taker = book.orders[incoming];
         let seq = outcome.trades.len() + 1;
         outcome.trades.push(execution(outcome.command, seq, maker, taker, qty, next));
-        if maker.left == 0 {
+        if maker.left == 0 && !book.work.scan {
+            book.work.edits += 1;
             if maker.side == b'B' {
                 pop_head(&mut book.bids);
             } else {
