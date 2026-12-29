@@ -93,6 +93,8 @@ def command(b, mode, args):
         return show(b, shortest(b, 0, {}))
     if mode == "explain" and not args:
         return report(b, 0, {}, shortest(b, 0, {}))
+    if mode == "route" and not args:
+        return serial(b)[0]
     raise ValueError("syntax")
 
 
@@ -184,3 +186,20 @@ def report(b, i, copper, path):
     seen = ",".join(map(str, sorted(reach)))
     boundary = ",".join(f"{x}={reason(x)}" for x in sorted(adjacent))
     return f"no[{seen}]({boundary})"
+
+
+def serial(b):
+    copper = {}
+    answers, paths = [], []
+    for i, (name, a, d) in enumerate(b.nets):
+        p = shortest(b, i, copper)
+        paths.append(p)
+        answers.append(name + "=" + report(b, i, copper, p))
+        if p:
+            assert (p[0], p[-1]) == (a, d)
+            assert len(set(p)) == len(p) and set(p) <= free_cells(b, name, copper)
+            assert all(y in neighbors(b, x) for x, y in zip(p, p[1:]))
+            copper.update(dict.fromkeys(p, name))
+    keys = {n[0]: str(i+1) for i, n in enumerate(b.nets)}
+    occupied = "".join(keys.get(copper.get(x), "0") for x in range(len(b.cells)))
+    return " ".join(answers) + "|" + occupied, paths

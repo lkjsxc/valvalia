@@ -115,6 +115,7 @@ fn command(b:&Board,nets:&[Net],owner:&[usize],mode:&str,args:&[&str])->Answer<S
         let path=b.shortest(&nets[0],owner,1).0;
         return Ok(b.report(nets,owner,owner,0,&path))
     }
+    if mode=="route" && args.is_empty(){return Ok(b.serial(nets,owner).0)}
     Err("syntax")
 }
 fn main() {
@@ -209,5 +210,25 @@ impl Board {
             format!("{y}={why}")
         }).collect::<Vec<_>>().join(",");
         format!("no[{cells}]({reasons})")
+    }
+}
+
+impl Board {
+    fn serial(&self,nets:&[Net],pads:&[usize])->(String,Vec<Vec<usize>>) {
+        let mut occ=pads.to_vec();
+        let mut copper=vec!['0';occ.len()];
+        let mut rows=vec![];
+        let mut paths=vec![];
+        for (i,n) in nets.iter().enumerate(){
+            let (p,_)=self.shortest(n,&occ,i+1);
+            rows.push(format!("{}={}",n.name,self.report(nets,pads,&occ,i,&p)));
+            for &x in &p {
+                assert_eq!(copper[x],'0');
+                occ[x]=i+1;
+                copper[x]=(b'1'+i as u8) as char;
+            }
+            paths.push(p);
+        }
+        (format!("{}|{}",rows.join(" "),copper.iter().collect::<String>()),paths)
     }
 }
