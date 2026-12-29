@@ -93,6 +93,7 @@ fn analyze(cmd: &str, c: &Capture) -> String {
         "frames" => frames(c),
         "echo" => echo(c),
         _ if cmd.starts_with("proof/") => proof(cmd, c),
+        "ticks" | "jump" => trace(c, cmd == "jump"),
         "runs" => describe(c),
         "levels" => levels(c),
         _ => "error 0 1 command\n".into(),
@@ -359,5 +360,35 @@ fn proof(cmd: &str, c: &Capture) -> String {
         }
     }
     out.push_str("same data and boundaries\n");
+    out
+}
+
+fn trace_wire(out: &mut String, c: &Capture, i: usize, events: &Events, jump: bool) -> usize {
+    let side = i+1;
+    let ticks = expand(c, &c.wires[i]);
+    let mut seen = vec![!jump; ticks.len()];
+    for r in &c.wires[i] { seen[r.start] = true; }
+    for v in &events.votes {
+        let m = v.center;
+        seen[m-1..=m+1].fill(true);
+        writeln!(out,"vote {side} {} {} {} {m} {} {} {}",v.trial,v.bit,m-1,m+1,v.mask,v.high).unwrap();
+    }
+    if let Some(Trial::Short(_,_,end,_,_,n,_)) = events.decided.last() {
+        seen[end-n..].fill(true);
+    }
+    write_trials(out, side, events);
+    let high = ticks.last().is_none_or(|t| t.high);
+    let source = ticks.last().map_or(0, |t| t.source);
+    writeln!(out,"end {side} {} {high} {source} {} false true",ticks.len(),events.decided.len()).unwrap();
+    seen.iter().filter(|&&b| b).count()
+}
+
+fn trace(c: &Capture, jump: bool) -> String {
+    let mut out = String::new();
+    let [a,b] = c.wires.each_ref().map(|w|scan(c,w));
+    let x = trace_wire(&mut out, c, 0, &a, jump);
+    let y = trace_wire(&mut out, c, 1, &b, jump);
+    out.push_str(&echoes(&full(&a), &full(&b), c.delay));
+    writeln!(out,"visited {x} {y}").unwrap();
     out
 }

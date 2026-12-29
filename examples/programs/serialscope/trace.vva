@@ -1,0 +1,44 @@
+use crate::capture::{Capture, Wire};
+use crate::decoder::{votes, Decoder, Events};
+use crate::echo::Ledger;
+use crate::frames;
+
+pub struct Trace {
+    pub state: Decoder,
+    pub events: Events,
+}
+
+pub fn whole(c: &Capture, wire: &Wire, jump: bool) -> Trace {
+    let mut state = Decoder::new(c.preset.width());
+    let mut events = Events::empty();
+    state.advance(c, wire, &mut events, c.preset, jump);
+    state.finish(&mut events);
+    Trace { state, events }
+}
+
+pub fn line(out: &mut String, side: usize, t: &Trace) {
+    votes(out, side, &t.events);
+    frames::write(out, side, &t.events);
+    let d = t.state;
+    out.push_str(&format!("end {} {} {} {} {} {} {}\n",
+        side, d.tick, d.signal.high, d.signal.source, d.trials, d.active, d.ended));
+}
+
+pub fn render(a: &Trace, b: &Trace, ledger: &Ledger) -> String {
+    let mut out = String::new();
+    line(&mut out, 1, a);
+    line(&mut out, 2, b);
+    ledger.write(&mut out);
+    out
+}
+
+pub fn describe(c: &Capture, jump: bool) -> String {
+    let a = whole(c, &c.tx, jump);
+    let b = whole(c, &c.rx, jump);
+    let mut ledger = Ledger::new(c.delay);
+    ledger.receive(1, &a.events, true);
+    ledger.receive(2, &b.events, true);
+    let mut out = render(&a, &b, &ledger);
+    out.push_str(&format!("visited {} {}\n", a.state.visited, b.state.visited));
+    out
+}

@@ -8,6 +8,8 @@ use crate::sampling::{Vote, Window};
 #[derive(Clone, Copy)]
 pub struct Decoder {
     pub tick: usize,
+    pub visited: usize,
+    pub changes: usize,
     pub signal: Signal,
     pub parity_error: bool,
     pub ended: bool,
@@ -34,6 +36,8 @@ impl Decoder {
     pub fn new(width: usize) -> Self {
         Self {
             tick: 0,
+            visited: 0,
+            changes: 0,
             signal: Signal::idle(),
             parity_error: false,
             ended: false,
@@ -89,20 +93,30 @@ impl Decoder {
         self.ended = true;
     }
 
-    pub fn advance(&mut self, c: &Capture, wire: &Wire, events: &mut Events, preset: Preset) {
+    pub fn advance(&mut self, c: &Capture, wire: &Wire, events: &mut Events, preset: Preset, jump: bool) {
         let width = preset.width();
         for run in &wire.runs {
+            self.changes += 1;
             let falling = self.signal.enter(&c.limits, run);
             if falling && !self.active {
                 self.begin(width);
             }
             while self.tick < run.end {
+                self.visited += 1;
                 if self.active && self.tick == self.window.next {
                     if let Some(vote) = self.window.sample(self.trials, width, self.signal.high) {
                         self.decide(vote, preset.odd(), events);
                     }
                 }
-                self.tick += 1;
+                // No change of level is possible inside this run. Its first
+                // tick was handled above, including a coincident sample.
+                if !jump {
+                    self.tick += 1;
+                } else if self.active && self.window.next < run.end {
+                    self.tick = self.window.next;
+                } else {
+                    self.tick = run.end;
+                }
             }
         }
     }
@@ -115,12 +129,12 @@ pub fn scan(c: &Capture, wire: &Wire) -> Events {
 pub fn scan_with(c: &Capture, wire: &Wire, preset: Preset) -> Events {
     let mut decoder = Decoder::new(preset.width());
     let mut events = Events::empty();
-    decoder.advance(c, wire, &mut events, preset);
+    decoder.advance(c, wire, &mut events, preset, true);
     decoder.finish(&mut events);
     events
 }
 
-fn votes(out: &mut String, side: usize, events: &Events) {
+pub fn votes(out: &mut String, side: usize, events: &Events) {
     for vote in &events.votes {
         vote.write(out, side);
     }

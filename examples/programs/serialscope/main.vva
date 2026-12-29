@@ -1,3 +1,4 @@
+mod trace;
 mod evidence;
 mod echo;
 mod frames;
@@ -21,6 +22,7 @@ fn dispatch(line: &str, c: &capture::Capture) -> String {
         "frames" => frames::describe(c),
         "echo" => echo::describe(c),
         _ if command.starts_with("proof/") => evidence::describe(command, c),
+        "ticks" | "jump" => trace::describe(c, command == "jump"),
         "runs" => capture::describe(c),
         "levels" => levels::describe(c),
         _ => String::from("error 0 1 command\n"),

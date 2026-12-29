@@ -270,3 +270,43 @@ def proofs():
         yield c.line(f"proof/{side}/{n}/{k}"), "@1\n" + "".join(proof(c,side,n,k))
     c = Case(frame(35,"O8") + frame(3,"O8"), [], "O8")
     yield c.line("proof/1/2/10"), "@1\n" + "".join(proof(c,1,2,10))
+
+
+def visited(sweep, preset, jump):
+    if not jump:
+        return sweep.end
+    times = {r[0] for r in sweep.spans}
+    w = int(preset[1])
+    for s, votes in trials(sweep,preset):
+        for k,m,mask,high in votes:
+            times.update(range(m-1,m+2))
+        if len(votes) < 11 and not (votes and votes[0][3]):
+            times.update(range(s + len(votes)*w + w//2 - 1, sweep.end))
+    return len(times)
+
+
+def trace_rows(c):
+    for side,runs in enumerate([c.tx,c.rx],1):
+        sweep = Sweep(runs)
+        yield from vote_rows(side,sweep,c.preset)
+        yield from frame_rows(side,sweep,c.preset)
+        bit,source = sweep.spans[-1][4:] if runs else (True,0)
+        total = len(list(trials(sweep,c.preset)))
+        yield f"end {side} {sweep.end} {boolean(bit)} {source} {total} false true\n"
+    yield from echo_rows(c)
+
+
+def long_cases():
+    yield Case([(32000,900)]+frame(63), [(32768,100)])
+    yield Case(frame(85)+frame(170), frame(0)+frame(0,low=True))
+    yield Case([(1,100),(87,500),(6,700),(11,0)], [], "E8")
+    yield Case([(1,100),(2,900),(1,100),(100,500)], [(1,100),(2,500)])
+    yield Case([(1,100)] * 44 + [(1,900),(3,100)], frame(7))
+
+
+def traces():
+    for c in long_cases():
+        rows = "".join(trace_rows(c))
+        for cmd in ("ticks", "jump"):
+            a,b = [visited(Sweep(r), c.preset, cmd == "jump") for r in (c.tx,c.rx)]
+            yield c.line(cmd), f"@1\n{rows}visited {a} {b}\n"

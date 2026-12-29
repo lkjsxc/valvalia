@@ -14,8 +14,8 @@ s=examples/programs/serialscope
 "$VALVALIA_COMPILER" run "$s/main.vva" --no-store \
   --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter \
   --grant input --grant out < "$s/fixtures/center.txt"
-python3 -B "$s/check.py" interpreter --through 7
-python3 -B "$s/check.py" native --through 7
+python3 -B "$s/check.py" interpreter --through 8
+python3 -B "$s/check.py" native --through 8
 python3 -B "$s/mutant.py" interpreter
 python3 -B "$s/mutant.py" native
 rustc --edition=2021 -O "$s/model.rs" -o target/serial-model
@@ -79,3 +79,8 @@ with the unflipped second row unchanged.
   the first changed parity flag per wire, or none. For example, try
   `proof/1/1/1 300 700 3 | 5 100 1 500 1 900 33 100 4 900 |`.
   Tick 5 holds low from run 1, tick 6 is high and tick 7 is low.
+* `ticks` and `jump` print the complete vote, trial, wire end and echo
+  traces. Each end includes tick, level, source, trials, active and ended.
+  The final row counts visited ticks on each wire. Jumping visits the
+  first tick of every run and every scheduled sample, counting overlaps
+  once. All other commands use jumping unless explicitly measuring ticks.
