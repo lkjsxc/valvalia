@@ -1,0 +1,263 @@
+valvalia-ir 1
+# expect: reject E_BORROW
+# The stored name comes from the new rows, which its store leaf leaves out.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "u64" int 64 unsigned
+type "isize" int 64 signed
+type "u16" int 16 unsigned
+type "u32" int 32 unsigned
+type "i8" int 8 signed
+type "i16" int 16 signed
+type "char" char
+type "u128" int 128 unsigned
+type "i128" int 128 signed
+type "f32" f32
+type "$std::net::Ipv4Addr" struct copy "a" 5 "b" 5 "c" 5 "d" 5
+type "$std::net::Ipv6Addr" struct copy "a" 9 "b" 9 "c" 9 "d" 9 "e" 9 "f" 9 "g" 9 "h" 9
+type "$std::duration::Duration" struct copy "secs" 7 "nanos" 10
+type "Log" struct move "rows" 24 "row" 25 "last" 22
+type "Row" struct move "name" 22 "id" 2
+type "&t2" ref shared 2
+type "[t21]" slice shared 21
+type "&t23" ref shared 23
+type "&t21" ref shared 21
+type "&mut t20" ref mut 20
+type "&mut t24" ref mut 24
+type "&mut t25" ref mut 25
+type "&mut t22" ref mut 22
+type "$const-value:1" struct copy
+type "[t21;1]" array 21 1
+type "&t31" ref shared 31
+fn "put_rows" 2 22
+return-leaf 0 bound 0 deref field 2 or 0 deref field 1 deref field 0 or 0 deref field 0 deref each field 0 or 1 deref each field 0
+store-leaf 0 deref field 2 from 0 deref field 1 deref field 0 or 0 deref field 0 deref each field 0 or 1 deref each field 0
+store-leaf 0 deref field 1 from 1
+store-leaf 0 deref field 0 from 1
+local "l" 26 let
+local "o" 24 let
+local "$" 24 let
+local "$" 27 let
+local "$" 24 let
+local "$" 0 let
+local "$" 4 let
+local "$" 22 let
+@3 read 2 copy 1
+@3 borrow 3 mut 0 deref field 0
+@3 intrinsic 4 "replace" 3 2
+@3 drop 4
+@3 unit 5
+@3 drop 5
+@3 int 6 0
+@3 read 7 copy 0 deref field 0 deref index 6 field 0
+@3 drop 6
+@3 drop 1
+@3 drop 0
+@3 return 7
+endfn
+fn "put_row" 2 22
+return-leaf 0 bound 0 deref field 2 or 0 deref field 1 deref field 0 or 0 deref field 0 deref each field 0 or 1 deref field 0
+store-leaf 0 deref field 2 from 0 deref field 1 deref field 0 or 0 deref field 0 deref each field 0 or 1 deref field 0
+store-leaf 0 deref field 1 from 1
+store-leaf 0 deref field 0 from 1
+local "l" 26 let
+local "o" 25 let
+local "$" 25 let
+local "$" 28 let
+local "$" 25 let
+local "$" 0 let
+local "$" 22 let
+@4 read 2 copy 1
+@4 borrow 3 mut 0 deref field 1
+@4 intrinsic 4 "replace" 3 2
+@4 drop 4
+@4 unit 5
+@4 drop 5
+@4 read 6 copy 0 deref field 1 deref field 0
+@4 drop 1
+@4 drop 0
+@4 return 6
+endfn
+fn "keep_rows" 2 0
+store-leaf 0 deref field 2 from 0 deref field 1 deref field 0 or 0 deref field 0 deref each field 0
+store-leaf 0 deref field 1 from 1
+store-leaf 0 deref field 0 from 1
+local "l" 26 let
+local "o" 24 let
+local "$" 24 let
+local "$" 27 let
+local "$" 24 let
+local "$" 0 let
+local "$" 4 let
+local "$" 22 let
+local "$" 29 let
+local "$" 22 let
+local "$" 0 let
+local "$" 0 let
+@5 read 2 copy 1
+@5 borrow 3 mut 0 deref field 0
+@5 intrinsic 4 "replace" 3 2
+@5 drop 4
+@5 unit 5
+@5 drop 5
+@5 int 6 0
+@5 read 7 copy 0 deref field 0 deref index 6 field 0
+@5 borrow 8 mut 0 deref field 2
+@5 intrinsic 9 "replace" 8 7
+@5 drop 9
+@5 unit 10
+@5 drop 10
+@5 drop 6
+@5 unit 11
+@5 drop 1
+@5 drop 0
+@5 return 11
+endfn
+fn "keep_row" 2 0
+store-leaf 0 deref field 2 from 0 deref field 1 deref field 0 or 0 deref field 0 deref each field 0 or 1 deref field 0
+store-leaf 0 deref field 1 from 1
+store-leaf 0 deref field 0 from 1
+local "l" 26 let
+local "o" 25 let
+local "$" 25 let
+local "$" 28 let
+local "$" 25 let
+local "$" 0 let
+local "$" 22 let
+local "$" 29 let
+local "$" 22 let
+local "$" 0 let
+local "$" 0 let
+@6 read 2 copy 1
+@6 borrow 3 mut 0 deref field 1
+@6 intrinsic 4 "replace" 3 2
+@6 drop 4
+@6 unit 5
+@6 drop 5
+@6 read 6 copy 0 deref field 1 deref field 0
+@6 borrow 7 mut 0 deref field 2
+@6 intrinsic 8 "replace" 7 6
+@6 drop 8
+@6 unit 9
+@6 drop 9
+@6 unit 10
+@6 drop 1
+@6 drop 0
+@6 return 10
+endfn
+fn "main" 0 2
+local "$" 2 let
+local "one" 2 let
+local "$" 2 let
+local "two" 2 let
+local "$" 22 let
+local "$" 2 let
+local "$" 21 let
+local "$" 31 let
+local "first" 31 let
+local "$" 22 let
+local "$" 2 let
+local "$" 21 let
+local "$" 31 let
+local "second" 31 let
+local "$" 32 let
+local "$" 24 let
+local "$" 25 let
+local "$" 22 let
+local "$" 20 let
+local "log" 20 mut
+local "$" 26 let
+local "$" 32 let
+local "$" 24 let
+local "$" 22 mut
+local "$" 2 let
+local "a" 2 let
+local "$" 26 let
+local "$" 25 let
+local "$" 22 mut
+local "$" 2 let
+local "b" 2 let
+local "$" 26 let
+local "$" 32 let
+local "$" 24 let
+local "$" 0 let
+local "$" 26 let
+local "$" 25 let
+local "$" 0 let
+local "$" 2 let
+local "$" 2 let
+local "$" 2 let
+local "$" 2 let
+local "$" 2 let
+local "$" 2 let
+local "$" 2 let
+local "$" 2 let
+local "$" 2 let
+@8 int 0 1
+@8 assign 0 1
+@9 int 2 2
+@9 assign 2 3
+@10 borrow 4 shared 1
+@10 int 5 0
+@10 struct 6 4 5
+@10 array 7 6
+@10 assign 7 8
+@11 borrow 9 shared 3
+@11 int 10 0
+@11 struct 11 9 10
+@11 array 12 11
+@11 assign 12 13
+@12 borrow 14 shared 8
+@12 slice-borrow 15 shared 14 deref
+@12 drop 14
+@12 borrow 16 shared 8 field 0
+@12 borrow 17 shared 1
+@12 struct 18 15 16 17
+@12 assign 18 19
+@13 borrow 20 mut 19
+@13 borrow 21 shared 13
+@13 slice-borrow 22 shared 21 deref
+@13 drop 21
+@13 call 23 0 20 22
+@13 read 24 copy 23 deref
+@13 drop 23
+@13 assign 24 25
+@14 borrow 26 mut 19
+@14 borrow 27 shared 13 field 0
+@14 call 28 1 26 27
+@14 read 29 copy 28 deref
+@14 drop 28
+@14 assign 29 30
+@15 borrow 31 mut 19
+@15 borrow 32 shared 13
+@15 slice-borrow 33 shared 32 deref
+@15 drop 32
+@15 call 34 2 31 33
+@7 drop 34
+@16 borrow 35 mut 19
+@16 borrow 36 shared 13 field 0
+@16 call 37 3 35 36
+@7 drop 37
+@17 read 38 copy 25
+@17 int 39 100
+@17 binary 40 "*" 38 39
+@17 read 41 copy 30
+@17 int 42 10
+@17 binary 43 "*" 41 42
+@17 binary 44 "+" 40 43
+@17 read 45 copy 19 field 2 deref
+@17 drop 19
+@17 drop 13
+@17 drop 8
+@17 binary 46 "+" 44 45
+@7 drop 30
+@7 drop 25
+@7 drop 3
+@7 drop 1
+@7 return 46
+endfn

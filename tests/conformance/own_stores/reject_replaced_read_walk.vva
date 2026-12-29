@@ -1,0 +1,24 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0506"}
+// The slot walks a list, so the result can be the name of a later node, which
+// the result's region does not list. The caller could then change that name.
+struct Node<'s, 'n> { next: Option<&'s Node<'s, 'n>>, name: &'n i32 }
+struct Hold<'s, 'n> { node: &'s Node<'s, 'n>, id: i32 }
+fn put<'s, 'n>(l: &mut Hold<'s, 'n>, o: &'s Node<'s, 'n>) -> &'n i32 {
+    l.node = o;
+    while let Some(n) = l.node.next { l.node = n; }
+    l.node.name
+}
+pub fn probe() -> usize {
+    let one = 1; let two = 2; let mut three = 3;
+    let r;
+    {
+        let first = Node { next: None, name: &one };
+        let last = Node { next: None, name: &three };
+        let second = Node { next: Some(&last), name: &two };
+        let mut hold = Hold { node: &first, id: 0 };
+        r = put(&mut hold, &second);
+    }
+    three = 9;
+    *r as usize
+}
