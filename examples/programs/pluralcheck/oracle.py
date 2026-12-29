@@ -77,3 +77,25 @@ def evidence(a, b, n):
         if x[k] != y[k]:
             result.append(f"{'missing' if x[k] > y[k] else 'extra'} {k} {abs(x[k]-y[k])}")
     return "\n".join(result) + "\n"
+
+
+def report(a, b, points):
+    failures = [n for n in points if evaluate(a, n)[2] != evaluate(b, n)[2]]
+    return evidence(a, b, min(failures)) if failures else "pass\n"
+
+
+def matrix(mode):
+    from itertools import product
+    tests = ("=0", "=1", "%2=0", "%3=1")
+    arms = ("", "$a", "$a$a")
+    templates = [f"[{t}|{x}|{y}]" for t, x, y in product(tests, arms, arms)]
+    pairs = list(product(templates, repeat=2))
+    assert len(pairs) == 1296
+    keys = [f"K{chr(65+i//26)}{chr(65+i%26)}" for i in range(36)]
+    body = "".join(f"{key}\t{text}\n" for key, text in zip(keys, templates))
+    expected = []
+    for i, (a, b) in enumerate(pairs):
+        failures = [n for n in range(66) if evaluate(a, n)[2] != evaluate(b, n)[2]]
+        witness = min(failures) if failures else "pass"
+        expected.append(f"{keys[i//36]} {keys[i%36]} {witness}\n")
+    yield f"{mode} 65\n@\n{body}@fr\n{body}.\n", "".join(expected)

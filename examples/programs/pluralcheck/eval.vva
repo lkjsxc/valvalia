@@ -12,7 +12,7 @@ pub struct Plan<'a> {
     pub right: Vec<usize>,
 }
 
-fn collect(tree: &Tree<String>, names: &mut Vec<String>) {
+pub fn collect(tree: &Tree<String>, names: &mut Vec<String>) {
     for node in &tree.nodes {
         if node.token.kind != b'N' { continue; }
         let text = node.token.name(&tree.text).text;
@@ -22,7 +22,7 @@ fn collect(tree: &Tree<String>, names: &mut Vec<String>) {
     }
 }
 
-fn indices(tree: &Tree<String>, names: &[String]) -> Vec<usize> {
+pub fn indices(tree: &Tree<String>, names: &[String]) -> Vec<usize> {
     let mut ids = Vec::with_capacity(tree.nodes.len());
     for node in &tree.nodes {
         if node.token.kind == b'N' {
@@ -69,7 +69,7 @@ pub fn blank(size: usize) -> Trace {
 }
 
 // Endpoints are exclusive. Do not even visit an unselected arm.
-fn walk(tree: &Tree<String>, ids: &[usize], n: usize, first: usize, end: usize,
+pub fn walk(tree: &Tree<String>, ids: &[usize], n: usize, first: usize, end: usize,
         result: &mut Trace, detail: bool) {
     let mut i = first;
     while i < end {
@@ -103,7 +103,7 @@ pub fn trials(plan: &Plan) -> Trials {
     Trials { source: blank(plan.names.len()), translation: blank(plan.names.len()) }
 }
 
-fn reset(trace: &mut Trace) {
+pub fn reset(trace: &mut Trace) {
     for f in &mut trace.frequency { *f = 0; }
     trace.order.clear();
     trace.path.clear();

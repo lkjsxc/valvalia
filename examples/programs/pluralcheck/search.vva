@@ -1,0 +1,63 @@
+use crate::catalog::{Request, Fault, command_error, absent, align};
+use crate::eval::{Plan, prepare, evaluate, trials, evidence};
+use crate::tree::compile;
+
+pub struct ResultSet {
+    pub first: Option<usize>,
+    pub tested: usize,
+    pub visits: usize,
+}
+
+pub fn scan(plan: &Plan, points: &[usize]) -> ResultSet {
+    let mut pair = trials(plan);
+    let mut first = None;
+    let mut visits = 0usize;
+    for &n in points {
+        let ok = evaluate(plan, n, &mut pair, false);
+        visits += pair.source.visits + pair.translation.visits;
+        if !ok && first.is_none() { first = Some(n); }
+    }
+    ResultSet { first, tested: points.len(), visits }
+}
+
+pub fn answer(plan: &Plan, first: Option<usize>, out: &mut String) {
+    match first {
+        Some(n) => evidence(plan, n, out),
+        None => out.push_str("pass\n"),
+    }
+}
+
+pub fn all(max: usize) -> Result<Vec<usize>, Fault> {
+    if max > 4095 { return Err(command_error("scan")); }
+    let mut points = Vec::with_capacity(max + 1);
+    for n in 0..=max { points.push(n); }
+    Ok(points)
+}
+
+// Charge a worst-case visit to every node on both sides per candidate
+// before starting the key. Count empty pairs as work too.
+pub fn reserve(work: &mut usize, plan: &Plan, size: usize) -> Result<(), Fault> {
+    let charge = (plan.a.nodes.len() + plan.b.nodes.len() + 1) * size;
+    if charge > *work { return Err(command_error("work")); }
+    *work -= charge;
+    Ok(())
+}
+
+pub fn check(req: &Request, out: &mut String) -> Result<(), Fault> {
+    if !req.args.is_empty() { return Err(command_error("arguments")); }
+    let mut work = 2000000usize;
+    let left = compile(&req.source)?;
+    let points = all(req.max)?;
+    for book in &req.locales {
+        let right = compile(book)?;
+        for p in align(&req.source, book) {
+            if absent(&req.source, book, &p, out) { continue; }
+            let plan = prepare(&left[p.left], &right[p.right]);
+            reserve(&mut work, &plan, points.len())?;
+            let result = scan(&plan, &points);
+            out.push_str(&format!("{} {} ", book.id, req.source.rows[p.left].key));
+            answer(&plan, result.first, out);
+        }
+    }
+    Ok(())
+}

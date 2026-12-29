@@ -5,8 +5,8 @@ Run from the repository root with `VALVALIA_COMPILER` set to the compiler beside
 ```sh
 p=examples/programs/pluralcheck
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$p/fixtures/keys.txt"
-python3 -B "$p/check.py" interpreter --through 4
-python3 -B "$p/check.py" native --through 4
+python3 -B "$p/check.py" interpreter --through 5
+python3 -B "$p/check.py" native --through 5
 ```
 
 Send LF lines. A request starts with `keys M`, where M is the inclusive maximum count
@@ -40,3 +40,13 @@ key to select one message, for example `at 120 61 fr File`. Y selects the first
 arm, N the second. Paths give choice spans, names preserve selection order,
 and frequencies and differences use byte order. Words and ordering do not
 affect the verdict. A second occurrence still counts.
+
+`scan M` checks every count through M (at most 4095) and prints the first
+failure with evidence or a pass per key. Missing and extra keys have separate
+lines. The request budget is 2000000 candidate visits, charging each count
+one plus the number of nodes on both sides, including unselected arms.
+
+For a possible key rename, `grid M` compares all source keys with all keys in
+one translation. It prints both keys and the least mismatch or `pass` for each
+pair. It tabulates each template once per count. The 2000000 budget covers
+all nodes plus (keys + pairs) times (distinct names + 1) per count.

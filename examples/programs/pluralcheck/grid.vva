@@ -1,0 +1,72 @@
+// Compare every source key against every translation key, for example
+// while reconciling a renamed catalog. Materialize each profile just once.
+use crate::catalog::{Request, Fault, command_error};
+use crate::tree::{Tree, compile};
+use crate::eval::{collect, indices, blank, reset, walk};
+use crate::search::all;
+
+struct Profile {
+    rows: Vec<Vec<usize>>,
+}
+
+fn profiles(trees: &[Tree<String>], names: &[String], points: &[usize]) -> Vec<Profile> {
+    let mut result = Vec::with_capacity(trees.len());
+    for tree in trees {
+        let ids = indices(tree, names);
+        let mut rows = Vec::with_capacity(points.len());
+        let mut state = blank(names.len());
+        for &n in points {
+            reset(&mut state);
+            walk(tree, &ids, n, 0, tree.nodes.len(), &mut state, false);
+            rows.push(state.frequency.clone());
+        }
+        result.push(Profile { rows });
+    }
+    result
+}
+
+fn first(a: &Profile, b: &Profile, points: &[usize]) -> Option<usize> {
+    for i in 0..points.len() {
+        if a.rows[i] != b.rows[i] { return Some(points[i]); }
+    }
+    None
+}
+
+pub fn compare(req: &Request, out: &mut String) -> Result<(), Fault> {
+    if !req.args.is_empty() || req.locales.len() != 1 {
+        return Err(command_error("arguments"));
+    }
+    let book = &req.locales[0];
+    let a = compile(&req.source)?;
+    let b = compile(book)?;
+    let mut names = Vec::new();
+    let mut nodes = 0usize;
+    for tree in &a {
+        collect(tree, &mut names);
+        nodes += tree.nodes.len();
+    }
+    for tree in &b {
+        collect(tree, &mut names);
+        nodes += tree.nodes.len();
+    }
+    let points = all(req.max)?;
+    // Charge both profile construction and all possible cell comparisons.
+    let cells = a.len() * b.len() + a.len() + b.len();
+    let per_count = nodes + cells * (names.len() + 1);
+    if per_count > 2000000 / points.len() {
+        return Err(command_error("work"));
+    }
+    let left = profiles(&a, &names, &points);
+    let right = profiles(&b, &names, &points);
+    for (i, source) in left.iter().enumerate() {
+        for (j, translation) in right.iter().enumerate() {
+            let x = &req.source.rows[i].key;
+            let y = &book.rows[j].key;
+            match first(source, translation, &points) {
+                Some(n) => out.push_str(&format!("{} {} {}\n", x, y, n)),
+                None => out.push_str(&format!("{} {} pass\n", x, y)),
+            }
+        }
+    }
+    Ok(())
+}

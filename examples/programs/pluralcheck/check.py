@@ -3,7 +3,7 @@ import argparse
 import os
 from pathlib import Path
 import subprocess
-from oracle import shared, evidence
+from oracle import shared, evidence, matrix, report
 
 HERE = Path(__file__).resolve().parent
 WORK = Path("target/pluralcheck")
@@ -72,7 +72,21 @@ def cases(stage):
                "fr B " + evidence("$b", "$b", 0))
 
 
-def run(cmd, data=b"", timeout=45):
+    if stage >= 5:
+        yield from matrix("grid")
+        for a, b in [
+            ("$x", "[=2|$x|[=2|$bad|$x]]"),
+            ("$x", "[=2|$x|[=2|$bad|[=65|$y|$x]]]"),
+            ("$a$b$a", "$b$a"), ("", "$$"),
+        ]:
+            yield frame("scan 65", a, b), "fr K " + report(a, b, range(66))
+        yield frame("scan 4096", "", ""), "error request 1 1 scan\n"
+        yield ("scan 1\n@\nB\t$x\nA\t\n@z\nA\t\n@de\nB\t\nC\t\n.\n",
+               "de A missing\nde B " + evidence("$x", "", 0) +
+               "de C extra\nz A pass\nz B missing\n")
+
+
+def run(cmd, data=b"", timeout=600):
     result = subprocess.run(cmd, input=data, stdout=subprocess.PIPE, timeout=timeout)
     result.check_returncode()
     return result.stdout
@@ -111,6 +125,6 @@ def check(engine, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 5))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 6))
     args = parser.parse_args()
     check(args.engine, args.through)
