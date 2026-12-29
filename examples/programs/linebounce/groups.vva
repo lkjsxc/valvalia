@@ -1,0 +1,103 @@
+use crate::route::{Plan, Request};
+use crate::worker::{Proposal, Slot};
+use crate::trace::Trace;
+use crate::replay::Replay;
+
+pub struct Session {
+    pub trace: usize,
+    pub plan: Plan,
+    pub slots: Vec<Slot>,
+    pub logs: Vec<Replay>,
+    pub cursor: usize,
+    pub batch: usize,
+}
+
+pub fn begin(t: &Trace, trace: usize, plan: Plan) -> Session {
+    let mut slots = Vec::new();
+    for i in 0..plan.slots {
+        slots.push(Slot::new(i, t.cores));
+    }
+    Session {
+        trace,
+        plan,
+        slots,
+        logs: vec![Replay::empty(), Replay::empty()],
+        cursor: 0,
+        batch: 0,
+    }
+}
+
+fn dispatch(slots: &[Slot], requests: Vec<Request>) -> Vec<Proposal> {
+    let mut replies = Vec::new();
+    for request in requests {
+        replies.push(crate::worker::propose(slots, request));
+    }
+    replies
+}
+
+impl Session {
+    fn merge(&mut self, proposals: Vec<Proposal>, end: usize) {
+        let mut items = Vec::new();
+        for proposal in proposals {
+            let id = proposal.stamp.slot;
+            assert!(proposal.next.id == id);
+            self.slots[id] = proposal.next;
+            for message in proposal.messages {
+                items.push(message);
+            }
+        }
+        // The model already orders victims within one event by core.
+        items.sort_by_key(|m| 2 * m.outcome.number + m.layout);
+        for message in items {
+            let log = &mut self.logs[message.layout];
+            assert!(log.results.len() == message.outcome.number);
+            log.results.push(message.outcome);
+            for retired in message.retired {
+                log.closed.push(retired);
+            }
+        }
+        self.cursor = end;
+        self.batch += 1;
+    }
+
+    pub fn round(&mut self, t: &Trace, end: usize) {
+        let requests = crate::route::batches(t, self.plan, self.trace,
+            self.batch, self.cursor, end);
+        let mut replies = dispatch(&self.slots, requests);
+        if self.plan.reverse {
+            replies.reverse();
+        }
+        self.merge(replies, end);
+    }
+
+    pub fn advance(&mut self, t: &Trace, until: usize) {
+        while self.cursor < until {
+            let end = (self.cursor + self.plan.batch).min(until);
+            self.round(t, end);
+        }
+    }
+
+    pub fn finish(self) -> Vec<Replay> {
+        let mut logs = self.logs;
+        for slot in self.slots {
+            let mut layout = 0usize;
+            for lines in slot.tables {
+                crate::replay::close(lines, &mut logs[layout].closed);
+                layout += 1;
+            }
+        }
+        logs
+    }
+}
+
+pub fn both(t: &Trace, trace: usize, plan: Plan) -> Vec<Replay> {
+    let mut session = begin(t, trace, plan);
+    session.round(t, 0);
+    session.advance(t, t.events.len());
+    let logs = session.finish();
+    for layout in 0..2 {
+        let reference = crate::replay::serial(t, layout);
+        assert!(logs[layout] == reference);
+    }
+    logs
+}

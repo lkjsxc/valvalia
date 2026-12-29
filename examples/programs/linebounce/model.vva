@@ -1,7 +1,7 @@
 //! One line holds one record per core. Capacity never evicts a copy.
 use crate::trace::Event;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Touch {
     pub event: usize,
     pub field: usize,
@@ -74,6 +74,7 @@ impl Line {
     }
 }
 
+#[derive(Clone, PartialEq)]
 pub struct Outcome {
     pub number: usize,
     pub line: usize,

@@ -1,0 +1,53 @@
+//! A slot does not depend on a thread identity. Its tables outlive rounds.
+//! Work from a snapshot so the owner can withhold proposed changes.
+use crate::model::{Line, Outcome};
+use crate::history::Retirement;
+use crate::route::{Item, Request, Stamp};
+
+#[derive(Clone)]
+pub struct Slot {
+    pub id: usize,
+    pub tables: Vec<Vec<Line>>,
+    pub cores: usize,
+}
+
+impl Slot {
+    pub fn new(id: usize, cores: usize) -> Self {
+        Self { id, tables: vec![Vec::new(), Vec::new()], cores }
+    }
+
+    fn apply(&mut self, item: Item) -> Message {
+        let table = &mut self.tables[item.layout];
+        let mut k = 0usize;
+        while k < table.len() && table[k].id != item.line {
+            k += 1;
+        }
+        if k == table.len() {
+            table.push(Line::cold(item.line, self.cores));
+        }
+        let mut retired = Vec::new();
+        let outcome = table[k].step(item.number, item.event, &mut retired);
+        Message { layout: item.layout, outcome, retired }
+    }
+}
+
+pub struct Message {
+    pub layout: usize,
+    pub outcome: Outcome,
+    pub retired: Vec<Retirement>,
+}
+
+pub struct Proposal {
+    pub stamp: Stamp,
+    pub next: Slot,
+    pub messages: Vec<Message>,
+}
+
+pub fn propose(slots: &[Slot], request: Request) -> Proposal {
+    let mut next = slots[request.stamp.slot].clone();
+    let mut messages = Vec::new();
+    for item in request.items {
+        messages.push(next.apply(item));
+    }
+    Proposal { stamp: request.stamp, next, messages }
+}

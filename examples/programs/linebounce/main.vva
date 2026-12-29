@@ -1,6 +1,9 @@
 //! One synthetic trace per line. No ambient files, clocks or machine counters.
 mod trace;
 mod model;
+mod groups;
+mod route;
+mod worker;
 mod account;
 mod history;
 mod pair;

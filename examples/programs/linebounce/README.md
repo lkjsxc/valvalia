@@ -7,8 +7,8 @@ Feed synthetic traces on stdin. From the repository root, set
 p=examples/programs/linebounce
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" \
     --engine interpreter --grant input --grant out < "$p/fixtures/basic.in"
-python3 -B "$p/check.py" interpreter --through 7
-python3 -B "$p/check.py" native --through 7
+python3 -B "$p/check.py" interpreter --through 8
+python3 -B "$p/check.py" native --through 8
 rustc --edition=2021 "$p/reference.rs" -o target/linebounce-rust
 target/linebounce-rust < "$p/fixtures/basic.in"
 ```
@@ -63,3 +63,11 @@ Fill gives layout, event and `first` or the event that actually removed
 this copy. Later writes while absent do not become the reason. Each fill
 must account for one retirement. The owner checks the sequence of touches
 against the input and expands the runs to verify exact coverage.
+
+The grouped replay assigns each layout and line to a stable slot. The
+owner sends numbered events in short batches, then orders replies by
+event and layout. The model keeps victims in ascending core order. Each
+layout is compared with a serial pass including all touches and final
+retirements. The Rust witness keeps a separate map per core and runs the
+two layouts in one thread scope. The Python oracle works back from each
+event to the last foreign write.

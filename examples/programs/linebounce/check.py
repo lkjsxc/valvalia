@@ -76,6 +76,11 @@ def cases(stage):
             yield Trace(events[:cut], cores=3)
 
 
+    if stage >= 8:
+        yield Trace(((0,"W",0),(1,"R",1),(2,"W",2),(0,"R",1),
+                     (2,"W",0),(1,"W",1)), cores=3, offsets=(50,51,90), names=("a","b","c"))
+
+
 def controls():
     ops = ((0, "R", 0), (0, "R", 1), (1, "W", 0))
     yield Trace(ops)
@@ -137,7 +142,7 @@ def check(engine, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 8), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 9), required=True)
     parser.add_argument("--mutation", action="store_true")
     args = parser.parse_args()
     if args.mutation:

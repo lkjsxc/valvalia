@@ -80,6 +80,7 @@ fn finish(state: State) -> Vec<Run> {
     }
 }
 
+#[derive(Clone, PartialEq)]
 pub struct Retirement {
     pub core: usize,
     pub line: usize,

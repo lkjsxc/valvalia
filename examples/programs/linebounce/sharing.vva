@@ -1,7 +1,7 @@
 //! A hit to another word does not undo an earlier touch.
 use crate::model::Touch;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Loss {
     pub core: usize,
     pub shared: bool,

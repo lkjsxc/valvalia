@@ -12,10 +12,11 @@ pub fn render(t: &Trace, number: usize) -> String {
         let op = if event.write { "W" } else { "R" };
         text.push_str(&format!("access {} {} {} {}\n", i, event.core, op, event.field));
     }
-    let given = crate::replay::serial(t, 0);
-    let padded = crate::replay::serial(t, 1);
-    layout(&mut text, t, 0, &given);
-    layout(&mut text, t, 1, &padded);
+    let logs = crate::groups::both(t, number, crate::route::Plan::standard());
+    let given = &logs[0];
+    let padded = &logs[1];
+    layout(&mut text, t, 0, given);
+    layout(&mut text, t, 1, padded);
     let changes = crate::compare::differences(&given.results, &padded.results);
     let first = if changes.is_empty() { String::from("-") } else { changes[0].to_string() };
     text.push_str(&format!("changes {} {}\n", changes.len(), first));

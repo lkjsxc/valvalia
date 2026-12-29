@@ -3,6 +3,7 @@ use crate::trace::Trace;
 
 use crate::history::Retirement;
 
+#[derive(PartialEq)]
 pub struct Replay {
     pub results: Vec<Outcome>,
     pub closed: Vec<Retirement>,
@@ -40,4 +41,10 @@ pub fn close(lines: Vec<Line>, closed: &mut Vec<Retirement>) {
         }
     }
     closed.sort_by_key(|r| r.start());
+}
+
+impl Replay {
+    pub fn empty() -> Self {
+        Self { results: Vec::new(), closed: Vec::new() }
+    }
 }
