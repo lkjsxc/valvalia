@@ -1001,6 +1001,9 @@ fn loop_view(
     let mut known: Vec<SourceBound> = parts.to_vec();
     if let Some(entry) = entry { known.extend_from_slice(&entry.sources); }
     let known: &[SourceBound] = &known;
+    // A bound alone would forget what was lent through an exact name.
+    if loan.sources.iter().any(|source| classes::leads_on(types, function, source)
+        && loop_name(source, known).is_none()) { return None; }
     let mut finite = loop_bounds(types, function, &mut view.sources, &outer, known);
     view.parents = Vec::new();
     let mut joined = view.clone();
@@ -1075,7 +1078,7 @@ fn loop_bounds(
     for index in 0..sources.len() {
         for wide in outer {
             if wide.origin != sources[index].origin && bound_covers(wide, &sources[index]) {
-                keep_name(types, function, &sources[index], &mut leading);
+                keep_name(types, function, &sources[index], known, &mut leading);
                 sources[index] = wide.clone();
                 sources[index].exact = false;
                 kept = false;
@@ -1088,7 +1091,7 @@ fn loop_bounds(
             sources[index].partitions = view.partitions.clone();
             kept &= *view == sources[index];
         } else if !loop_source(&sources[index]) {
-            keep_name(types, function, &sources[index], &mut leading);
+            keep_name(types, function, &sources[index], known, &mut leading);
             classes::bound(&mut sources[index]);
             kept = false;
         }
@@ -1099,13 +1102,22 @@ fn loop_bounds(
     }
     kept
 }
-// Keeps the whole place without its splits. Its path is finite already: no
-// container holds an exclusive reference, so only fields lead to the place.
-fn keep_name(types: &[Type], function: &Function, source: &SourceBound, leading: &mut Vec<SourceBound>) {
+fn keep_name(
+    types: &[Type], function: &Function, source: &SourceBound, known: &[SourceBound], leading: &mut Vec<SourceBound>,
+) {
     if !classes::leads_on(types, function, source) { return; }
+    if let Some(name) = loop_name(source, known) { leading.push(name); }
+}
+// The exact name that a loop can keep: the whole place without its splits, or
+// one that the header has already. A container can hold a shared reference that
+// leads to an exclusive one, so any other path could grow with every iteration.
+// `loop_view` refuses that.
+fn loop_name(source: &SourceBound, known: &[SourceBound]) -> Option<SourceBound> {
     let mut name = source.clone();
     name.partitions.clear();
-    if loop_source(&name) { leading.push(name); }
+    if loop_source(&name) { return Some(name); }
+    if known.contains(source) { return Some(source.clone()); }
+    None
 }
 fn loop_source(source: &SourceBound) -> bool {
     let mut elements = 0usize;
@@ -1468,15 +1480,15 @@ fn normalize_sources(sources: &mut Vec<SourceBound>) {
     *sources = distinct;
 }
 // The names of a loan that a place can be read through. A bound stops at the
-// storage it names. An exact name goes on through a reference stored there and
-// meets what was lent through it. So a bound is no wider than an exact name of
-// storage that lends (`classes::leads_on`): both stay, and an access through
-// their holder has to pass the checks of each.
+// storage it names. An exact name goes on through the references stored there,
+// shared ones too, and meets what an exclusive one lent. So a bound is no wider
+// than an exact name of storage that lends (`classes::leads_on`): both stay, and
+// an access through their holder has to pass the checks of each.
 //
 // `normalize_sources` alone is for a footprint, which is only tested for
-// overlap, for a shared loan, since nothing is lent exclusively below storage
-// while it is shared, and for parameter storage, whose names go on through
-// the references stored there.
+// overlap, and for parameter storage, whose names go on through the references
+// stored there. A shared loan needs both names as well: a view lent before the
+// shared borrow stays, and only a read through that borrow meets it.
 fn normalize_names(types: &[Type], function: &Function, sources: &mut Vec<SourceBound>) {
     if !sources.iter().any(|source| source.exact) || !sources.iter().any(|source| !source.exact) {
         normalize_sources(sources);

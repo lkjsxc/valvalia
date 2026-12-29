@@ -1,0 +1,19 @@
+// expect: reject E_BORROW 15
+// witness: {"rustAccept":false,"rustCode":"E0502"}
+// The shared reference lies in an Option.
+struct Rec<'a> { b: &'a mut usize, n: usize }
+fn same<'a, 'b>(rec: &'a mut Rec<'b>) -> &'a mut Rec<'b> { let mut held = Some(rec); held.take().unwrap() }
+fn look<'a, 'b, 'c>(o: &'a Option<&'b Rec<'c>>) -> &'a Option<&'b Rec<'c>> { let mut held = Some(o); held.take().unwrap() }
+fn go(exact: bool) -> usize {
+    let (mut x, mut y, mut z) = (1usize, 5usize, 7usize);
+    let mut rec = Rec { b: &mut x, n: 0 };
+    let mut kept = Rec { b: &mut y, n: 0 };
+    let mut view = &mut z;
+    let outer;
+    let j;
+    if exact { kept = Rec { b: &mut *rec.b, n: 0 }; view = &mut *same(&mut kept).b; outer = Some(&rec); j = &outer; } else { outer = Some(&rec); j = look(&outer); }
+    let second = match j { Some(r) => &*r.b, None => return 0 };
+    *view += 1;
+    *second
+}
+pub fn probe() -> usize { go(true) * 10 + go(false) }
