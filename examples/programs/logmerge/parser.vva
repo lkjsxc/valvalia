@@ -11,25 +11,42 @@ pub struct Parser {
     offset: usize,
     next: usize,
     carry: Vec<u8>,
+    open: Option<Row>,
     pub ended: bool,
 }
 
 impl Parser {
     pub fn new(job: usize) -> Self {
-        Self { job, offset: 0, next: 0, carry: Vec::new(), ended: false }
+        Self { job, offset: 0, next: 0, carry: Vec::new(), open: None, ended: false }
     }
 
     fn bad(&self, reason: &'static str) -> Fault {
         Fault { offset: self.offset, reason }
     }
 
+    fn close(&mut self, rows: &mut Vec<Row>) {
+        if let Some(row) = self.open.take() {
+            rows.push(row);
+        }
+    }
+
     fn complete(&mut self, line: Cow<[u8]>, rows: &mut Vec<Row>) -> Result<(), Fault> {
         if line[0] == b'\n' { return Err(self.bad("blank")); }
+        if line[0] == b' ' {
+            if self.open.is_none() { return Err(self.bad("orphan")); }
+            let bytes: &[u8] = line.as_ref();
+            if !record::printable(&bytes[..bytes.len()-1]) {
+                return Err(self.bad("text"));
+            }
+            self.open.as_mut().unwrap().bytes.extend_from_slice(bytes);
+            return Ok(());
+        }
+        self.close(rows);
         let tick = match record::header(line.as_ref()) {
             Ok(t) => t,
             Err(reason) => return Err(self.bad(reason)),
         };
-        rows.push(Row { tick, job: self.job, id: self.next, bytes: line.into_owned() });
+        self.open = Some(Row { tick, job: self.job, id: self.next, bytes: line.into_owned() });
         self.next += 1;
         Ok(())
     }
@@ -60,6 +77,7 @@ impl Parser {
     pub fn end(&mut self, rows: &mut Vec<Row>) -> Result<(), Fault> {
         if self.ended { return Err(self.bad("ended")); }
         if !self.carry.is_empty() { return Err(self.bad("fragment")); }
+        self.close(rows);
         self.ended = true;
         Ok(())
     }

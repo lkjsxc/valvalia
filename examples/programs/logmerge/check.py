@@ -22,6 +22,12 @@ def cases(stage):
                 yield single(f"cut {cut}", [data[:cut], b"", data[cut:]])
         yield single("fragment", [b"1 E oops"])
 
+    if stage >= 3:
+        yield single("trace", [b"1 E boom\n  at ", b"x\n   at", b" y\n2 I ok\n3 W z\n"])
+        yield single("orphan", [b"  lost\n"])
+        yield single("blank", [b"1 I ok\n\n"])
+        yield single("bad trace", [b"1 I ok\n \t\n"])
+
 
 def run(command, data=b"", limit=40):
     p = sp.run(command, input=data, stdout=sp.PIPE, timeout=limit)
@@ -45,7 +51,7 @@ def compare(command, tests):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 3), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 4), required=True)
     args = parser.parse_args()
     TARGET.mkdir(exist_ok=True, parents=True)
     tests = list(cases(args.through))

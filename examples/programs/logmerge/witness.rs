@@ -107,6 +107,7 @@ struct Parser {
     pending: Vec<u8>,
     next: usize,
     ended: bool,
+    open: Option<Row>,
 }
 
 fn decode(text: &[u8]) -> Option<Vec<u8>> {
@@ -136,6 +137,7 @@ impl Parser {
             if !self.pending.is_empty() {
                 return Err("fragment");
             }
+            rows.extend(self.open.take());
             self.ended = true;
             return Ok(());
         };
@@ -153,8 +155,18 @@ impl Parser {
                     return Err("blank");
                 }
                 let len = bytes.len();
+                if bytes.starts_with(b" ") {
+                    let open = self.open.as_mut().ok_or("orphan")?;
+                    if !bytes[..len - 1].iter().all(|c| (32..=126).contains(c)) {
+                        return Err("text");
+                    }
+                    open.bytes.extend_from_slice(&bytes);
+                    self.offset += len;
+                    continue;
+                }
+                rows.extend(self.open.take());
                 let tick = header(&bytes)?;
-                rows.push(Row {
+                self.open = Some(Row {
                     tick,
                     job,
                     id: self.next,

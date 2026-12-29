@@ -20,6 +20,15 @@ def parse(job, data, ended):
             reject("total")
         if not line:
             reject("blank")
+        if line.startswith(b" "):
+            if not rows:
+                reject("orphan")
+            if not all(32 <= b <= 126 for b in line):
+                reject("text")
+            t, j, i, text = rows[-1]
+            rows[-1] = (t, j, i, text + line + b"\n")
+            offset += len(line)+1
+            continue
         fields = line.split(b" ", 2)
         if not fields[0].isdigit() or int(fields[0]) > 4294967295:
             reject("time")
@@ -37,7 +46,7 @@ def parse(job, data, ended):
         raise Bad(job, offset, "long")
     if ended and offset != len(data):
         raise Bad(job, offset, "fragment")
-    return mark, rows
+    return mark, rows if ended else rows[:-1]
 
 
 def encode(row):
