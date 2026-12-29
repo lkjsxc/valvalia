@@ -1,0 +1,65 @@
+use std::collections::BTreeMap;
+use crate::clock::Zone;
+use crate::edit::Override;
+use crate::series::{self, Duty, Series};
+
+#[derive(Clone, Copy)]
+pub struct Row {
+    pub original: Option<Duty>,
+    pub change: Override,
+}
+
+impl Row {
+    pub fn current(&self) -> Option<Duty> {
+        self.change.apply(self.original)
+    }
+}
+
+pub struct Live {
+    pub rows: BTreeMap<usize, Row>,
+}
+
+impl Live {
+    pub fn empty() -> Live {
+        Live { rows: BTreeMap::new() }
+    }
+
+    pub fn register(&mut self, index: usize, s: &Series, zones: &[Zone]) {
+        for (ordinal, original) in s.expand(index, zones).into_iter().enumerate() {
+            let key = series::key(s.id, ordinal);
+            self.rows.insert(key, Row { original, change: Override::Original });
+        }
+    }
+
+    pub fn update(&mut self, key: usize, change: Override) {
+        let row = self.rows.get_mut(&key).unwrap();
+        row.change = change;
+    }
+
+    pub fn describe(&self, s: &Series, team: &str, text: &mut String) {
+        for ordinal in 0..s.count {
+            let key = series::key(s.id, ordinal);
+            let row = self.rows.get(&key).unwrap();
+            text.push_str(&format!("duty {} {} {} ", series::label(key), team, s.person));
+            match row.current() {
+                Some(d) => text.push_str(&format!("{} {}\n", d.start, d.end)),
+                None => match row.change {
+                    Override::Cancelled => text.push_str("cancelled\n"),
+                    _ => text.push_str("skip\n"),
+                }
+            }
+        }
+    }
+
+    // Recompute a series from the original clock rules and only the
+    // committed exceptions. A move may enter a query from any day.
+    pub fn fresh(&self, index: usize, s: &Series, zones: &[Zone], out: &mut Vec<Duty>) {
+        for (ordinal, original) in s.expand(index, zones).into_iter().enumerate() {
+            let key = series::key(s.id, ordinal);
+            let row = self.rows.get(&key).unwrap();
+            if let Some(d) = row.change.apply(original) {
+                out.push(d);
+            }
+        }
+    }
+}

@@ -1,0 +1,67 @@
+use crate::clock::Zone;
+use crate::parse::{Fault, Fields};
+use crate::series::{self, COUNT, Duty, MAX_ID, Series};
+
+#[derive(Clone, Copy)]
+pub enum Action {
+    Cancel,
+    Restore,
+    Move(i64, bool),
+}
+
+#[derive(Clone, Copy)]
+pub struct Edit {
+    pub key: usize,
+    pub action: Action,
+}
+
+pub fn read(f: &Fields) -> Result<Edit, Fault> {
+    let moving = f.word(0) == "move";
+    f.expect(if moving { 6 } else { 3 })?;
+    let id = f.number(1, 1, MAX_ID as i64, "id")? as usize;
+    let ordinal = f.number(2, 0, COUNT as i64 - 1, "ordinal")? as usize;
+    let key = series::key(id, ordinal);
+    let action = match f.word(0) {
+        "cancel" => Action::Cancel,
+        "restore" => Action::Restore,
+        "move" => Action::Move(f.local(3)?, f.later(5)?),
+        _ => return Err(f.fault(0, "edit")),
+    };
+    Ok(Edit { key, action })
+}
+
+pub fn locate(series: &[Series], key: usize) -> Option<usize> {
+    let id = key / COUNT;
+    let ordinal = key % COUNT;
+    series.iter().position(|s| s.id == id && ordinal < s.count)
+}
+
+#[derive(Clone, Copy)]
+pub enum Override {
+    Original,
+    Cancelled,
+    Moved(Duty),
+}
+
+pub fn resolve(edit: Edit, index: usize, series: &[Series], zones: &[Zone]) -> Option<Override> {
+    match edit.action {
+        Action::Cancel => Some(Override::Cancelled),
+        Action::Restore => Some(Override::Original),
+        Action::Move(local, later) => {
+            let s = &series[index];
+            let start = zones[s.zone].resolve(local, later)?;
+            let duty = s.duty(index, edit.key % COUNT, start);
+            Some(Override::Moved(duty))
+        }
+    }
+}
+
+impl Override {
+    pub fn apply(&self, original: Option<Duty>) -> Option<Duty> {
+        match self {
+            Override::Original => original,
+            Override::Cancelled => None,
+            Override::Moved(d) => Some(*d),
+        }
+    }
+}

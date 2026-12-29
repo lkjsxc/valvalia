@@ -1,3 +1,5 @@
+use crate::edit;
+use crate::live::Live;
 use crate::coverage;
 use crate::series::{self, Series};
 use crate::clock::{self, Zone};
@@ -7,11 +9,12 @@ pub struct Book {
     zones: Vec<Zone>,
     series: Vec<Series>,
     teams: Vec<String>,
+    live: Vec<Live>,
 }
 
 impl Book {
     pub fn new() -> Book {
-        Book { zones: Vec::new(), series: Vec::new(), teams: Vec::new() }
+        Book { zones: Vec::new(), series: Vec::new(), teams: Vec::new(), live: Vec::new() }
     }
 
     pub fn command(&mut self, line: &str, row: usize) -> String {
@@ -30,21 +33,42 @@ impl Book {
         match f.word(0) {
             "shift" => parse::shift(f),
             "zone" | "change" if !self.series.is_empty() => Err(f.fault(0, "zones-closed")),
-            "series" => series::add(&mut self.series, &mut self.teams, &self.zones, f),
+            "series" => {
+                series::add(&mut self.series, &mut self.teams, &self.zones, f)?;
+                let i = self.series.len() - 1;
+                let s = &self.series[i];
+                if s.team == self.live.len() { self.live.push(Live::empty()); }
+                self.live[s.team].register(i, s, &self.zones);
+                Ok(String::new())
+            }
+            "move" | "cancel" | "restore" => {
+                let request = edit::read(f)?;
+                let Some(i) = edit::locate(&self.series, request.key) else {
+                    return Err(f.fault(1, "unknown-duty"));
+                };
+                let Some(change) = edit::resolve(request, i, &self.series, &self.zones) else {
+                    return Err(f.fault(4, "missing-time"));
+                };
+                let team = self.series[i].team;
+                self.live[team].update(request.key, change);
+                Ok(format!("changed {}\n", series::label(request.key)))
+            }
             "show" => {
                 let window = coverage::window(f)?;
                 let mut duties = Vec::new();
                 for (i, s) in self.series.iter().enumerate() {
-                    for entry in s.expand(i, &self.zones) {
-                        if let Some(d) = entry { duties.push(d); }
-                    }
+                    self.live[s.team].fresh(i, s, &self.zones, &mut duties);
                 }
                 Ok(coverage::show(window, &duties, &self.series))
-            },
+            }
             "list" => {
                 f.expect(1)?;
-                Ok(series::list(&self.series, &self.zones, &self.teams))
-            },
+                let mut output = String::new();
+                for s in &self.series {
+                    self.live[s.team].describe(s, &self.teams[s.team], &mut output);
+                }
+                Ok(output)
+            }
             "zone" => clock::declare(&mut self.zones, f),
             "change" => clock::change(&mut self.zones, f),
             "at" => clock::probe(&self.zones, f),

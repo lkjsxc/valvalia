@@ -114,19 +114,3 @@ pub fn add(series: &mut Vec<Series>, teams: &mut Vec<String>, zones: &[Zone],
     series.push(Series { id, team, person, zone, first, minute, duration, later, stride, count });
     Ok(String::new())
 }
-
-pub fn list(series: &[Series], zones: &[Zone], teams: &[String]) -> String {
-    let mut text = String::new();
-    for (i, s) in series.iter().enumerate() {
-        let duties = s.expand(i, zones);
-        for (ordinal, entry) in duties.iter().enumerate() {
-            let name = label(key(s.id, ordinal));
-            text.push_str(&format!("duty {} {} {} ", name, teams[s.team], s.person));
-            match entry {
-                Some(d) => text.push_str(&format!("{} {}\n", d.start, d.end)),
-                None => text.push_str("skip\n"),
-            }
-        }
-    }
-    text
-}
