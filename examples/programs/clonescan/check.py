@@ -1,0 +1,74 @@
+"""Cumulative byte comparisons. Run from the repository root."""
+import argparse
+from pathlib import Path
+import os
+import struct
+import subprocess
+
+HERE = Path(__file__).resolve().parent
+WORK = Path("target/clonescan")
+V = Path(os.environ["VALVALIA_COMPILER"]).resolve()
+FLAGS = ["--no-store", "--library-dir", V.parent / "library"]
+
+
+def word(n):
+    return struct.pack("<I", n)
+
+
+def frame(raw):
+    return word(len(raw)) + raw
+
+
+def request(mode, a=b"", b=b"", minimum=1, extra=b""):
+    return bytes([mode]) + word(minimum) + frame(a) + frame(b) + extra
+
+
+def cases(stage):
+    yield request(1), "files 0 0 1\n"
+    yield request(1, b"abc\n", b"123", 11), "files 4 3 11\n"
+    yield request(1, minimum=0), "error minimum request 1\n"
+    yield request(1, b"x\xff"), "error ascii left 1\n"
+    yield request(1, b"", b"//\x80"), "error ascii right 2\n"
+    yield request(1, b" " * 16384), "files 16384 0 1\n"
+    yield request(1, b"", b" " * 16385), "error bytes right 16384\n"
+    yield request(1, b"abc")[:11], "error short left 2\n"
+    yield request(1, b"", b"abc")[:-1], "error short right 2\n"
+    yield b"\1", "error short request 1\n"
+    yield request(1, extra=b"?"), "error trailing request 13\n"
+    yield request(255), "error mode request 0\n"
+
+
+def run(command, data=b"", timeout=180):
+    result = subprocess.run(command, input=data, stdout=subprocess.PIPE, timeout=timeout)
+    result.check_returncode()
+    return result.stdout
+
+
+def compare(actual, expected, label):
+    if actual != expected:
+        i = next((k for k, (x, y) in enumerate(zip(actual, expected)) if x != y),
+                 min(len(actual), len(expected)))
+        raise AssertionError(f"{label} byte {i} got {actual[i:i+150]!r} expected {expected[i:i+150]!r}")
+
+
+def command(engine, source=HERE / "main.vva"):
+    return [V, "run", source, *FLAGS, "--engine", engine, "--grant", "input", "--grant", "out"]
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("engine", choices=["interpreter", "native"])
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 2))
+    args = parser.parse_args()
+    WORK.mkdir(exist_ok=True, parents=True)
+    rows = list(cases(args.through))
+    data = b"".join(frame(r) for r, _ in rows) + b"\0"
+    expected = "".join(s + ".\n" for _, s in rows) + f"error short batch {len(data)}\n.\n"
+    (WORK / "expected.txt").write_text(expected)
+    (WORK / "batch").write_bytes(data)
+    compare(run(command(args.engine), data), expected.encode(), args.engine)
+    print(f"PASS {args.engine} through {args.through} complete {len(rows)+1}/{len(rows)+1} replies")
+
+
+if __name__ == "__main__":
+    main()

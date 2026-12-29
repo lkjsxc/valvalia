@@ -1,0 +1,58 @@
+mod wire;
+
+use wire::{Fault, fault};
+
+fn execute(raw: &[u8]) -> Result<String, Fault> {
+    let r = wire::request(raw)?;
+    if !r.extra.is_empty() {
+        return Err(fault("trailing", "request", raw.len() - r.extra.len()));
+    }
+    if r.mode == 1 {
+        return Ok(format!("files {} {} {}\n", r.left.len(), r.right.len(), r.minimum));
+    }
+    Err(fault("mode", "request", 0))
+}
+
+fn read(input: &mut Stdin) -> Result<Vec<u8>, Fault> {
+    let mut bytes = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        let n = input.read(&mut buf).map_err(|_| fault("read", "batch", bytes.len()))?;
+        if n == 0 {
+            return Ok(bytes);
+        }
+        if n > wire::BATCH - bytes.len() {
+            return Err(fault("bytes", "batch", wire::BATCH));
+        }
+        bytes.extend_from_slice(&buf[..n]);
+    }
+}
+
+fn error(e: Fault, out: &mut Stdout) {
+    let line = format!("error {} {} {}\n.\n", e.reason, e.side, e.at);
+    out.write(line.as_bytes());
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let data = match read(&mut input) {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            error(e, &mut out);
+            return;
+        }
+    };
+    let mut pos = 0usize;
+    while pos < data.len() {
+        let Ok(raw) = wire::frame(&data, &mut pos) else {
+            error(fault("short", "batch", data.len()), &mut out);
+            return;
+        };
+        match execute(raw) {
+            Ok(reply) => {
+                out.write(reply.as_bytes());
+                out.write(b".\n");
+            }
+            Err(e) => error(e, &mut out),
+        }
+    }
+}
