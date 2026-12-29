@@ -88,20 +88,44 @@ fn process(packet: &[u8]) -> Answer<String> {
         start: 0,
     };
     let a = reader.image()?;
+    let mut s = state(&a);
+    let cmd = if let Some(name) = cmd.strip_suffix('+') {
+        let m = reader.image()?;
+        if m.len() != a.len() || m[0].len() != a[0].len() {
+            return Err(("shape", 0));
+        }
+        for (i, (p, n)) in s
+            .iter_mut()
+            .flatten()
+            .zip(m.into_iter().flatten())
+            .enumerate()
+        {
+            if !matches!(n, 0 | 255) {
+                return Err(("mask", i));
+            }
+            p.mask = n;
+        }
+        name
+    } else {
+        cmd
+    };
     if !reader.token().is_empty() {
         return Err(("extra", reader.start));
     }
+    let seam = trace(&solve(&energy(&s)));
     match cmd {
         "copy" => Ok(pgm(&a)),
+        "cost" => Ok(grid(&costs(&a))),
         "cut" => {
             if a[0].len() == 1 {
                 return Err(("last", 0));
             }
-            let (_, path) = trace(&solve(&costs(&a))).unwrap();
-            Ok(inspect(&remove(&state(&a), &path)))
+            Ok(match seam {
+                Some((_, path)) => inspect(&remove(&s, &path)),
+                None => "impossible\n".to_owned() + &inspect(&s),
+            })
         }
-        "cost" => Ok(grid(&costs(&a))),
-        "path" => Ok(describe(trace(&solve(&costs(&a))))),
+        "path" => Ok(describe(seam)),
         _ => Err(("command", 0)),
     }
 }
@@ -144,6 +168,9 @@ fn solve(c: &[Vec<usize>]) -> Table {
     let mut t = vec![vec![(INF, INF); w]; c.len()];
     for (y, row) in c.iter().enumerate() {
         for (x, &cost) in row.iter().enumerate() {
+            if cost == INF {
+                continue;
+            }
             if y == 0 {
                 t[y][x] = (cost, INF);
                 continue;
@@ -225,4 +252,14 @@ fn inspect(s: &State) -> String {
         text += &format!("# pixel {} {} {} {}\n", p.x, p.y, p.mask, c)
     }
     text
+}
+
+fn energy(s: &State) -> Vec<Vec<usize>> {
+    let mut c = costs(&values(s));
+    for (p, x) in s.iter().flatten().zip(c.iter_mut().flatten()) {
+        if p.mask == 255 {
+            *x = INF
+        }
+    }
+    c
 }

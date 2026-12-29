@@ -1,3 +1,4 @@
+mod mask;
 mod cut;
 mod path;
 mod raster;
@@ -10,30 +11,36 @@ use scan::{Fault, Reader};
 fn request(command: &str, data: &[u8]) -> Result<String, Fault> {
     let mut source = Reader::new(data);
     let photo = pgm::read(&mut source)?;
+    let mut image = raster::Raster::new(&photo);
+    let op = if let Some(name) = command.strip_suffix('+') {
+        mask::attach(&mut image, &mut source)?;
+        name
+    } else {
+        command
+    };
     source.finish()?;
-    match command {
-        "copy" => Ok(pgm::write(&photo)),
-        "cut" => {
-            if photo.width == 1 { return Err(Fault::new("last", 0)); }
-            let mut image = raster::Raster::new(&photo);
-            contrast::rebuild(&mut image);
-            let mut table = path::solve(&image);
-            let seam = table.trace().unwrap();
+    if op == "copy" { return Ok(pgm::write(&photo)); }
+    contrast::rebuild(&mut image);
+    if op == "cost" { return Ok(image.grid()); }
+    if op == "cut" && image.width == 1 {
+        return Err(Fault::new("last", 0));
+    }
+    if op != "path" && op != "cut" {
+        return Err(Fault::new("command", 0));
+    }
+    let mut table = path::solve(&image);
+    match table.trace() {
+        None => {
+            let mut text = "impossible\n".to_string();
+            if op == "cut" { text.push_str(&image.inspect()); }
+            Ok(text)
+        },
+        Some(seam) => {
+            if op == "path" { return Ok(seam.describe()); }
             cut::compact(&mut image, &seam);
             contrast::rebuild(&mut image);
             Ok(image.inspect())
         },
-        "cost" | "path" => {
-            let mut image = raster::Raster::new(&photo);
-            contrast::rebuild(&mut image);
-            if command == "cost" { return Ok(image.grid()); }
-            let mut table = path::solve(&image);
-            match table.trace() {
-                Some(seam) => Ok(seam.describe()),
-                None => Ok("impossible\n".to_string()),
-            }
-        },
-        _ => Err(Fault::new("command", 0)),
     }
 }
 

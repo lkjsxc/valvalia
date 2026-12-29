@@ -40,6 +40,10 @@ def cases(stage):
             yield f"cut-{i}", "cut\n" + pgm(a), answer
 
 
+    if stage >= 5:
+        yield from protection()
+
+
 def scenes():
     yield [[255]]
     yield [[0, 13, 155, 254, 255]]
@@ -114,3 +118,20 @@ def inspect(s):
     return pgm(a) + ''.join(f'# pixel {x} {y} {m} {c}\n'
                             for row, cc in zip(s, costs(a))
                             for (x, y, _, m), c in zip(row, cc))
+
+
+def protection():
+    a = [[1, 8, 0], [3, 0, 1], [6, 0, 8]]
+    for i, m in enumerate([[[0, 255, 255], [255, 0, 255], [255, 255, 0]],
+                           [[0]*3, [255]*3, [0]*3],
+                           [[0, 255, 255], [255, 255, 0], [0]*3],
+                           [[255, 255, 0]]*3, [[255]*3]*3]):
+        data = pgm(a) + pgm(m)
+        answer = best(a, m)
+        yield f'passage-{i}', 'path+\n'+data, describe(answer)
+        s = state(a, m)
+        if answer:
+            erase(s, answer[1])
+        yield f'protect-{i}', 'cut+\n'+data, ('' if answer else 'impossible\n') + inspect(s)
+    yield 'shape', 'cut+\n'+pgm(a)+pgm([[0]]), 'error shape 0\n'
+    yield 'mask', 'cut+\n'+pgm(a)+pgm([[0]*3, [0, 0, 128], [0]*3]), 'error mask 5\n'

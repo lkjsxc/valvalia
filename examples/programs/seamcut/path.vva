@@ -50,6 +50,10 @@ pub fn solve(image: &Raster) -> Table {
     for y in 0..image.height {
         for x in 0..width {
             let p = image.at(x, y);
+            if p.mask != 0 {
+                entries.push(absent());
+                continue;
+            }
             let mut best = absent();
             if y == 0 {
                 best.total = p.cost;

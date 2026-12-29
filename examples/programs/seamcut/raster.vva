@@ -4,6 +4,7 @@ use crate::pgm::Image;
 #[derive(Clone, Copy)]
 pub struct Pixel {
     pub value: u8,
+    pub mask: u8,
     pub x: usize,
     pub y: usize,
     pub horizontal: usize,
@@ -22,6 +23,7 @@ impl Raster {
         for (index, &value) in photo.samples.iter().enumerate() {
             pixels.push(Pixel {
                 value,
+                mask: 0,
                 x: index % photo.width,
                 y: index / photo.width,
                 horizontal: 0,
@@ -60,7 +62,7 @@ impl Raster {
     pub fn inspect(&self) -> String {
         let mut text = crate::pgm::write(&self.export());
         for p in &self.pixels {
-            text.push_str(&format!("# pixel {} {} 0 {}\n", p.x, p.y, p.cost));
+            text.push_str(&format!("# pixel {} {} {} {}\n", p.x, p.y, p.mask, p.cost));
         }
         text
     }
