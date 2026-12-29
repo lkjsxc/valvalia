@@ -1,5 +1,6 @@
 //! Part Rescue consumes only supplied bytes. All I/O belongs to this owner.
 mod wire;
+mod parse;
 mod parity;
 mod grid;
 
@@ -15,7 +16,36 @@ fn request(line: &[u8], out: &mut Vec<u8>) -> Result<(), Fault> {
     Err(fault(1, b"command"))
 }
 
+struct Frame {
+    lines: Vec<Vec<u8>>,
+}
+
+impl Frame {
+    fn accept(&mut self, line: Vec<u8>, reply: &mut Vec<u8>) -> bool {
+        let active = self.lines.len() != 0;
+        if !active && (line.len() == 0 || line[0] != 71) {
+            if let Err(e) = request(&line, reply) { error(reply, e); }
+            return true;
+        }
+        if active && line.as_slice() == b"." {
+            match parse::read(&self.lines) {
+                Ok(archive) => archive.grid.print(reply),
+                Err(e) => error(reply, e),
+            }
+            self.lines.clear();
+        } else {
+            if self.lines.len() == 1089 || line.len() > 96 {
+                error(reply, fault(self.lines.len() + 1, b"limit"));
+                return false;
+            }
+            self.lines.push(line);
+        }
+        true
+    }
+}
+
 pub fn main(mut input: Stdin, mut out: Stdout) {
+    let mut frame = Frame { lines: Vec::new() };
     let mut chunk = [0u8; 4096];
     let mut line: Vec<u8> = Vec::new();
     let mut reply: Vec<u8> = Vec::new();
@@ -25,12 +55,13 @@ pub fn main(mut input: Stdin, mut out: Stdout) {
         for i in 0..size {
             let byte = chunk[i];
             if byte == 10 {
-                if let Err(e) = request(&line, &mut reply) {
-                    error(&mut reply, e);
+                let complete = std::mem::take(&mut line);
+                let more = frame.accept(complete, &mut reply);
+                if reply.len() != 0 {
+                    out.write(&reply);
+                    reply.clear();
                 }
-                out.write(&reply);
-                reply.clear();
-                line.clear();
+                if !more { return; }
             } else {
                 if line.len() == 33000 {
                     out.write(b"error 1 limit\n");
@@ -40,5 +71,8 @@ pub fn main(mut input: Stdin, mut out: Stdout) {
             }
         }
     }
-    if line.len() != 0 { out.write(b"error 1 truncated\n"); }
+    if line.len() != 0 || frame.lines.len() != 0 {
+        error(&mut reply, fault(frame.lines.len() + 1, b"truncated"));
+        out.write(&reply);
+    }
 }

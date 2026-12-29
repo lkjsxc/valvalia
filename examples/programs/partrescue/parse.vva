@@ -1,0 +1,95 @@
+// Decode a complete frame privately. A missing data block still has its own
+// record. The seen bitmap is distinct from the grid's known bitmap.
+use crate::grid::{allocate, Grid};
+use crate::wire::{fields, fault, Fault, Fields};
+
+pub struct Archive {
+    pub grid: Grid,
+}
+
+fn checked_index(p: &Fields, field: usize, bound: usize) -> Result<usize, Fault> {
+    let index = p.number(field)?;
+    if index >= bound {
+        return Err(fault(p.record, b"coordinate"));
+    }
+    Ok(index)
+}
+
+pub fn position(p: &Fields, g: &Grid) -> Result<usize, Fault> {
+    let row = checked_index(p, 1, g.rows)?;
+    let col = checked_index(p, 2, g.cols)?;
+    Ok(row * g.cols + col)
+}
+
+fn claim(p: &Fields, seen: &mut [bool], index: usize) -> Result<(), Fault> {
+    if seen[index] {
+        return Err(fault(p.record, b"duplicate"));
+    }
+    seen[index] = true;
+    Ok(())
+}
+
+fn data_record(p: &Fields, g: &mut Grid, seen: &mut [bool]) -> Result<(), Fault> {
+    p.count(4)?;
+    let pos = position(p, g)?;
+    claim(p, seen, pos)?;
+    if p.words[3] == b"?" {
+        g.known[pos] = false;
+    } else {
+        let start = pos * g.width;
+        let end = start + g.width;
+        p.decode(3, &mut g.data[start..end])?;
+        if !g.valid(pos, g.block(pos)) {
+            return Err(fault(p.record, b"padding"));
+        }
+    }
+    Ok(())
+}
+
+fn check_record(p: &Fields, g: &mut Grid, seen: &mut [bool]) -> Result<(), Fault> {
+    p.count(3)?;
+    let line = if p.words[0] == b"R" {
+        checked_index(p, 1, g.rows)?
+    } else {
+        g.rows + checked_index(p, 1, g.cols)?
+    };
+    claim(p, seen, g.cells() + line)?;
+    let start = line * g.width;
+    let end = start + g.width;
+    p.decode(2, &mut g.checks[start..end])
+}
+
+pub fn read(lines: &[Vec<u8>]) -> Result<Archive, Fault> {
+    let header = fields(&lines[0], 1);
+    if header.words.len() == 6 {
+        if header.words[5] != b"list" { return Err(fault(1, b"mode")); }
+    } else { header.count(5)?; }
+    if header.words[0] != b"G" { return Err(fault(1, b"header")); }
+    let rows = header.number(1)?;
+    let cols = header.number(2)?;
+    let width = header.number(3)?;
+    let length = header.number(4)?;
+    let mut grid = allocate(cols, width, length)?;
+    if grid.rows != rows {
+        return Err(fault(1, b"dimensions"));
+    }
+    let count = grid.cells() + rows + cols;
+    let mut seen = vec![false; count];
+    grid.checks = vec![0u8; (rows + cols) * width];
+    for i in 1..lines.len() {
+        let p = fields(&lines[i], i + 1);
+        let tag = p.words[0];
+        if tag == b"D" {
+            data_record(&p, &mut grid, &mut seen)?;
+        } else if tag == b"R" || tag == b"C" {
+            check_record(&p, &mut grid, &mut seen)?;
+        } else {
+            return Err(fault(i + 1, b"record"));
+        }
+    }
+    // Every record claimed a different, in-range slot.
+    if lines.len() != count + 1 {
+        return Err(fault(lines.len() + 1, b"missing"));
+    }
+    Ok(Archive { grid })
+}

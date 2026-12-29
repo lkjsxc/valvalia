@@ -8,6 +8,7 @@ pub struct Grid {
     pub length: usize,
     pub data: Vec<u8>,
     pub checks: Vec<u8>,
+    pub known: Vec<bool>,
 }
 
 pub fn allocate(cols: usize, width: usize, length: usize) -> Result<Grid, Fault> {
@@ -20,7 +21,7 @@ pub fn allocate(cols: usize, width: usize, length: usize) -> Result<Grid, Fault>
     }
     let rows = (length + stride - 1) / stride;
     let data = vec![0u8; rows * stride];
-    Ok(Grid { rows, cols, width, length, data, checks: Vec::new() })
+    Ok(Grid { rows, cols, width, length, data, checks: Vec::new(), known: vec![true; rows * cols] })
 }
 
 impl Grid {
@@ -29,6 +30,16 @@ impl Grid {
     pub fn block(&self, pos: usize) -> &[u8] {
         let start = pos * self.width;
         &self.data[start..start + self.width]
+    }
+
+    pub fn valid(&self, pos: usize, block: &[u8]) -> bool {
+        if block.len() != self.width { return false; }
+        for j in 0..self.width {
+            if pos * self.width + j >= self.length && block[j] != 0 {
+                return false;
+            }
+        }
+        true
     }
 
     pub fn print(&self, out: &mut Vec<u8>) {
@@ -42,7 +53,8 @@ impl Grid {
             out.push(68);
             number(out, i / self.cols);
             number(out, i % self.cols);
-            hex(out, self.block(i));
+            if self.known[i] { hex(out, self.block(i)); }
+            else { out.extend_from_slice(b" ?"); }
             out.push(10);
         }
         parity::print(self, out);

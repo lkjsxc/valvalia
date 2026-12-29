@@ -64,7 +64,36 @@ def packs(n):
         yield case + "\n", want
 
 
+def listed(frame, reverse=False):
+    head, *body, dot = frame.splitlines()
+    if reverse:
+        body.reverse()
+    return "\n".join([head + " list", *body, dot]) + "\n"
+
+
+def records():
+    base = archive(b"ABC", 2, 1)
+    lost = base.replace("D 1 1 00", "D 1 1 ?")
+    for a in [base, lost, archive(b"", 3, 16), archive(bytes(range(37)), 2, 16)]:
+        yield listed(a, True), a
+    for old, new, record, why in [
+        ("G 2", "G 1", 1, "dimensions"), ("2 1 3", "2 1 2", 1, "dimensions"),
+        ("G 2", "G -2", 1, "number"), ("G ", "GX ", 1, "header"),
+        ("D 1 1 00", "D 1 0 ?", 5, "duplicate"), ("C 1", "C 0", 9, "duplicate"),
+        ("R 0", "R 2", 6, "coordinate"), ("D 0 1", "D 0 2", 3, "coordinate"),
+        ("D 0 1", "X 0 1", 3, "record"), ("42", "4z", 3, "hex"),
+        ("43", "0043", 4, "size"), ("D 1 1 00", "D 1 1 01", 5, "padding"),
+        ("D 1 1 00\n", "", 9, "missing"), ("R 0 03\n", "", 9, "missing"),
+        ("C 0 02", "C 0 ?", 8, "size"), ("C 1 42", "C 1 4X", 9, "hex"),
+        ("D 0 1 42", "D 0 1", 3, "fields"),
+    ]:
+        assert old in base, old
+        yield base.replace(old, new, 1), f"error {record} {why}\n"
+
+
 def cases(n):
+    if n >= 3:
+        yield from records()
     yield from packs(n)
     for command, why in [("P 0 1 -", "dimensions"), ("P 1 2 00", "dimensions"),
                          ("P 33 1 -", "dimensions"), ("P 1 1 " + "ff"*33, "length"),
@@ -93,7 +122,7 @@ def check(engine, stage, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 3))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 4))
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:

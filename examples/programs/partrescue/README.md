@@ -7,8 +7,8 @@ beside its library, run the sample or the cumulative checks.
 p=examples/programs/partrescue
 V=$VALVALIA_COMPILER
 "$V" run "$p/main.vva" --no-store --library-dir "${V%/*}/library" --engine native --grant input --grant out < "$p/fixtures/pack.txt"
-python3 -B "$p/check.py" interpreter --through 2
-python3 -B "$p/check.py" native --through 2
+python3 -B "$p/check.py" interpreter --through 3
+python3 -B "$p/check.py" native --through 3
 rustc --edition=2021 -O "$p/witness.rs" -o target/comparison
 target/comparison < "$p/fixtures/pack.txt"
 ```
@@ -21,3 +21,10 @@ Use 1–32 columns and width 1 or 16 bytes. At most 32 rows fit, so 16,384
 bytes is the largest file. The final row is zero-filled. Supply decimal numbers
 of one to five digits, ASCII spaces and hex in either case. Lines over 33,000
 bytes end the session. The Rust witness expects valid commands.
+
+Send an archive with an optional `list` after its header fields to read it
+back in canonical order. Replace lost data by `?`, even for padding. Every
+position and check must occur once, in any order. The first invalid record
+gets `error record reason`, counting the header as 1. The dot locates a
+missing record. Archive lines have a 96-byte limit and a frame has at most
+1,089 lines before its dot. Exceeding these limits ends the input session.
