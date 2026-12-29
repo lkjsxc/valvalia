@@ -1,3 +1,4 @@
+mod events;
 mod visits;
 mod yard;
 mod report;

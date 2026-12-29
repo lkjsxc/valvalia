@@ -62,3 +62,9 @@ impl Time {
         fraction(self.n * start.d - start.n * self.d, self.d * start.d)
     }
 }
+
+impl Time {
+    pub fn later(self, ticks: i64) -> Time {
+        Time { n: self.n + ticks * self.d, d: self.d }
+    }
+}

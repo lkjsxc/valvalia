@@ -1,3 +1,4 @@
+use crate::events::{Event, ENTRY, THRESHOLD, EXIT};
 use crate::clip::Segment;
 use crate::model::{Point, Route};
 use crate::time::{At, Span, Time, tick};
@@ -23,10 +24,12 @@ impl Stay {
 
 #[derive(Clone, Copy)]
 pub struct Open {
+    pub fired: bool,
     pub start: Time,
 }
 
 pub struct Track {
+    pub events: Vec<Event>,
     pub open: Option<Open>,
     pub stays: Vec<Stay>,
 }
@@ -46,7 +49,7 @@ pub struct Run {
 pub fn empty(zones: usize) -> Run {
     let mut tracks = Vec::new();
     for _ in 0..zones {
-        tracks.push(Track { open: None, stays: Vec::new() });
+        tracks.push(Track { events: Vec::new(), open: None, stays: Vec::new() });
     }
     Run { tracks, gaps: Vec::new(), last: None }
 }
@@ -54,6 +57,7 @@ pub fn empty(zones: usize) -> Run {
 impl Track {
     pub fn close(&mut self, end: Time, reason: Reason) {
         if let Some(open) = self.open {
+            self.events.push(Event { at: end, kind: EXIT });
             self.stays.push(Stay { start: open.start, end, reason });
             self.open = None;
         }
@@ -61,13 +65,21 @@ impl Track {
 
     // An interval ending at b remains undecided. Even an empty next
     // segment must call this method in order to settle the pending exit.
-    pub fn follow(&mut self, seg: &Segment, parts: &[Span]) {
+    pub fn follow(&mut self, seg: &Segment, parts: &[Span], dwell: i64) {
         if parts.is_empty() || !parts[0].start.at(seg.a.t) {
             self.close(tick(seg.a.t), Reason::Left);
         }
         for part in parts {
             if self.open.is_none() {
-                self.open = Some(Open { start: part.start });
+                self.events.push(Event { at: part.start, kind: ENTRY });
+                self.open = Some(Open { start: part.start, fired: false });
+            }
+            let mut open = self.open.unwrap();
+            let threshold = open.start.later(dwell);
+            if !open.fired && !part.end.before(threshold) {
+                self.events.push(Event { at: threshold, kind: THRESHOLD });
+                open.fired = true;
+                self.open = Some(open);
             }
             if !part.end.at(seg.b.t) {
                 self.close(part.end, Reason::Left);
@@ -93,7 +105,7 @@ impl Run {
                     let segment = Segment { a, b };
                     for i in 0..self.tracks.len() {
                         let parts = yard::pieces(&route.zones[i], &segment);
-                        self.tracks[i].follow(&segment, &parts);
+                        self.tracks[i].follow(&segment, &parts, route.dwell);
                     }
                 }
             }

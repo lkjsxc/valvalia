@@ -12,7 +12,7 @@ p=examples/programs/fencecross
 mkdir -p target/fencecross
 rustc --edition=2021 -O "$p/reference.rs" -o target/fencecross/reference
 for engine in interpreter native rust; do
-    python3 -B "$p/check.py" "$engine" --through 5
+    python3 -B "$p/check.py" "$engine" --through 6
 done
 ```
 
@@ -50,3 +50,9 @@ their interiors. A missing instant has no duration and does not split a piece.
 absence closes the visit with `left`. A gap or the end of input closes a
 visit reaching that sample with `gap` or `finish`, even at a rectangle edge.
 A single sample contributes no time. No interpolation crosses a gap.
+
+`trace` appends `event TIME NAME KIND`. Sort by exact time, then name,
+then entry, threshold, exit. A threshold at the exact exit counts.
+Short visits have no threshold event. Run the outside-endpoints control
+with `python3 -B "$p/mutant.py" ENGINE VERSION` for interpreter and native
+and each of `good` and `wrong`. The latter changes only a temporary copy.

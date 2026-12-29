@@ -1,0 +1,51 @@
+use crate::model::Route;
+use crate::report::Report;
+use crate::time::Time;
+use crate::visits::Run;
+
+pub const ENTRY: usize = 0;
+pub const THRESHOLD: usize = 1;
+pub const EXIT: usize = 2;
+
+#[derive(Clone, Copy)]
+pub struct Event {
+    pub at: Time,
+    pub kind: usize,
+}
+
+#[derive(Clone, Copy)]
+struct Named {
+    zone: usize,
+    event: Event,
+}
+
+fn label(kind: usize) -> &'static str {
+    if kind == ENTRY { return "entry"; }
+    if kind == THRESHOLD { return "threshold"; }
+    "exit"
+}
+
+pub fn write(out: &mut Report, route: &Route, run: &Run) {
+    let mut events = Vec::new();
+    for i in 0..run.tracks.len() {
+        for &event in &run.tracks[i].events {
+            events.push(Named { zone: i, event });
+        }
+    }
+    events.sort_by(|a, b| {
+        let x = a.event.at;
+        let y = b.event.at;
+        if x.before(y) || y.before(x) {
+            (x.n * y.d).cmp(&(y.n * x.d))
+        } else if a.zone != b.zone {
+            route.zones[a.zone].name.cmp(&route.zones[b.zone].name)
+        } else {
+            a.event.kind.cmp(&b.event.kind)
+        }
+    });
+    for item in events {
+        let name = &route.zones[item.zone].name;
+        let e = item.event;
+        out.add(&format!("event {} {} {}", e.at.text(), name, label(e.kind)));
+    }
+}

@@ -57,5 +57,6 @@ pub fn complete(route: &Route) -> Result<String, Problem> {
     run.finish();
     let mut out = report();
     visits(&mut out, route, &run);
+    if route.mode != "visits" { crate::events::write(&mut out, route, &run); }
     out.finish()
 }

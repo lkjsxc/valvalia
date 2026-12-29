@@ -36,13 +36,24 @@ fn visits(r: &Route, zone: usize, points: &[Point]) -> Vec<Visit> {
 
 pub fn trace(r: &Route, points: &[Point]) -> String {
     let mut out = vec![];
+    let mut events = vec![];
     for w in points.windows(2).filter(|w| w[1][0]-w[0][0]>r.gap) {
         out.push(format!("gap {} {}", w[0][0], w[1][0]));
     }
     for (i,yard) in r.yards.iter().enumerate() {
         for v in visits(r,i,points) {
+            if r.mode != "visits" {
+                events.push((v.start, &yard.name, 0));
+                let hit = Time(v.start.0+i128::from(r.dwell)*v.start.1,v.start.1);
+                if hit <= v.end { events.push((hit,&yard.name,1)); }
+                events.push((v.end, &yard.name, 2));
+            }
             out.push(format!("visit {} {} {} {} {}",yard.name,v.start,v.end,duration(v.start,v.end),v.cause));
         }
+    }
+    events.sort();
+    for (t, name, kind) in events {
+        out.push(format!("event {t} {name} {}",["entry","threshold","exit"][kind]));
     }
     if out.is_empty() { "empty".into() } else { out.join("|") }
 }

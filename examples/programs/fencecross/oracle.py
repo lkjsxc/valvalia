@@ -104,6 +104,7 @@ def yard_cases():
 
 
 def trace(mode, yards, points, gap=6, dwell=3, bins=()):
+    events = []
     gaps = [(p[0], q[0]) for p, q in zip(points, points[1:]) if q[0] - p[0] > gap]
     out = [f"gap {p} {q}" for p, q in gaps]
     for name, rects in yards.items():
@@ -114,6 +115,12 @@ def trace(mode, yards, points, gap=6, dwell=3, bins=()):
             if b in dict(gaps):
                 reason = "gap"
             out.append(f"visit {name} {fmt(a)} {fmt(b)} {fmt(b-a)} {reason}")
+            if mode != "visits":
+                events.extend([(a, name, 0), (b, name, 2)])
+                if b-a >= dwell:
+                    events.append((a+dwell, name, 1))
+    kinds = ["entry", "threshold", "exit"]
+    out += [f"event {fmt(t)} {z} {kinds[k]}" for t, z, k in sorted(events)]
     return "|".join(out) or "empty"
 
 
@@ -137,3 +144,11 @@ def visit_cases(full=False):
     grid = list(product((-1, 1, 3), repeat=2)) if full else [(-1, 1), (1, 1), (2, 1)]
     for a, b, c in product(grid, repeat=3):
         yield example("visits", BAY, [(0, *a), (2, *b), (5, *c)])
+
+
+def dwell_cases():
+    yards = {"zen": [SQUARE], "ace": [SQUARE]}
+    for points in [[(0, -1, 1), (6, 3, 1)], [(0, 1, 1), (1, 1, 1), (3, 1, 1)],
+                   [(0, 1, 1), (2, 1, 1), (9, 1, 1), (15, 1, 1)],
+                   [(0, 2, 1), (6, 0, 1), (12, 2, 1)]]:
+        yield example("trace", yards, points)
