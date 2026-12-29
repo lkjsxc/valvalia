@@ -1,0 +1,17 @@
+// expect: value 4
+// witness: {}
+// Both fields can name either input. Only names holds text.
+struct Names<'a> { ids: Vec<&'a str> }
+struct Owner<'a> { names: &'a Names<'a>, k: &'a usize, cur: usize }
+impl<'a> Owner<'a> {
+    fn new(names: &'a Names<'a>, k: &'a usize) -> Owner<'a> { Owner { names, k, cur: 0 } }
+    fn next(&mut self) { self.cur += self.names.ids.len() + *self.k; }
+}
+pub fn probe() -> usize {
+    let s = String::from("job");
+    let names = Names { ids: vec![s.as_str()] };
+    let k = 3usize;
+    let mut o = Owner::new(&names, &k);
+    o.next();
+    o.cur
+}

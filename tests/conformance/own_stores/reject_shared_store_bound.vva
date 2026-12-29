@@ -1,0 +1,20 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// Even when next only changes cur, k still shares the lifetime of names.
+struct Names<'a> { ids: Vec<&'a str> }
+struct Owner<'a> { names: &'a Names<'a>, k: &'a usize, cur: usize }
+impl<'a> Owner<'a> {
+    fn next(&mut self) { self.cur += self.names.ids.len() + *self.k; }
+}
+pub fn probe() -> usize {
+    let k = 3usize;
+    let saved;
+    {
+        let s = String::from("job");
+        let names = Names { ids: vec![s.as_str()] };
+        let mut o = Owner { names: &names, k: &k, cur: 0 };
+        o.next();
+        saved = o.k;
+    }
+    *saved
+}

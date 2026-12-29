@@ -624,8 +624,8 @@ impl Compiler<'_> {
         let mut read = false;
         for (parameter, leaf) in &inputs {
             if !leaf.mutable_storage || leaf.mutable { continue; }
-            let mut from = Vec::new();
-            let mut named = Vec::new();
+            let mut from: Vec<ir::InputLeaf> = Vec::new();
+            let mut named: Vec<ir::InputLeaf> = Vec::new();
             for (index, other) in &inputs {
                 if parameter == index && leaf.path == other.path { continue; }
                 if self.only_lends(self.leaf_type(locals[*index].ty, &other.path), self.leaf_type(locals[*parameter].ty, &leaf.path)) { continue; }
@@ -641,8 +641,14 @@ impl Compiler<'_> {
                 let same = !(parameter == index && other.mutable_storage)
                     && (other.label == leaf.label || self.label_outlives(source_index, &other.label, &leaf.label)
                         && self.holds(self.leaf_type(locals[*index].ty, &other.path), self.leaf_type(locals[*parameter].ty, &leaf.path)));
-                let input = ir::InputLeaf { index: *index, projections: other.path.clone() };
+                let mut input = ir::InputLeaf { index: *index, projections: other.path.clone() };
                 if same || self.applied_lifetime(&applications, &other.label, &leaf.label) {
+                    if same && parameter == index {
+                        if let Some(path) = self.shared_store_bound(locals[*index].ty, *index, other, leaf, &inputs) {
+                            input.projections = path;
+                            if from.contains(&input) { continue; }
+                        }
+                    }
                     named.push(input.clone());
                     from.push(input);
                 } else if families.supplies(&other.label, other.mutable, &leaf.label) {
@@ -676,6 +682,24 @@ impl Compiler<'_> {
             }
         }
         (self.with_stores(locals, result, previous, stores), wider)
+    }
+
+    /// A shared field and a view behind it can name the same lifetime as
+    /// another field without either being able to supply its value. Keep
+    /// the lifetime bound at the shared field. Looking up the inner view
+    /// would require every possible owner to contain that view as well.
+    fn shared_store_bound(&self, root: usize, index: usize, source: &Leaf, target: &Leaf,
+        inputs: &[(usize, Leaf)]) -> Option<Vec<ir::Projection>> {
+        if !source.borrowed || !matches!(source.label, Label::Lifetime(_)) || source.label != target.label { return None; }
+        let to = self.leaf_type(root, &target.path);
+        if self.holds(self.leaf_type(root, &source.path), to) { return None; }
+        for (parameter, field) in inputs {
+            if *parameter != index || !field.mutable_storage || field.mutable || field.label != source.label
+                || field.path == target.path || !source.path.starts_with(&field.path)
+                || source.path.get(field.path.len()) != Some(&ir::Projection::Deref) { continue; }
+            if !self.holds(self.leaf_type(root, &field.path), to) { return Some(field.path.clone()); }
+        }
+        None
     }
 
     /// The shared views stored directly behind an input view that can lead to a
