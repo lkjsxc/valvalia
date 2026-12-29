@@ -5,8 +5,8 @@ Run from the repository root with `VALVALIA_COMPILER` set to the compiler beside
 ```sh
 p=examples/programs/pluralcheck
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$p/fixtures/keys.txt"
-python3 -B "$p/check.py" interpreter --through 2
-python3 -B "$p/check.py" native --through 2
+python3 -B "$p/check.py" interpreter --through 3
+python3 -B "$p/check.py" native --through 3
 ```
 
 Send LF lines. A request starts with `keys M`, where M is the inclusive maximum count
@@ -27,3 +27,10 @@ A name starts with a dollar and takes all following ASCII letters. Two dollars
 encode one literal dollar. A single dollar elsewhere is an error. Brackets and
 vertical bars are structural tokens. The harness also compiles `model.rs` with
 Rust 2021. Its input lines contain a command and two templates separated by tabs.
+
+`tree M` checks the grammar and lists node counts and whole-choice spans
+with divisor (zero means exact) and value. Write `[=61|yes|no]` or
+`[%3=1|yes|no]`. Both bars are mandatory. Arms may be empty and may nest
+to depth 16. Decimal constants are 0 through 1000000000, divisors 2 through
+6, residues strictly less than the divisor. No whitespace inside conditions.
+Each ordinary text run, escape, name and choice counts as one node.

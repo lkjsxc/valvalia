@@ -1,3 +1,4 @@
+mod tree;
 mod lex;
 mod catalog;
 
@@ -7,6 +8,11 @@ fn execute(req: &Request, out: &mut String) -> Result<(), Fault> {
     if req.mode.as_str() == "tokens" && req.args.is_empty() {
         lex::list(&req.source, out)?;
         for book in &req.locales { lex::list(book, out)?; }
+        return Ok(());
+    }
+    if req.mode.as_str() == "tree" && req.args.is_empty() {
+        tree::inspect(&req.source, out)?;
+        for book in &req.locales { tree::inspect(book, out)?; }
         return Ok(());
     }
     if req.mode.as_str() != "keys" || !req.args.is_empty() {

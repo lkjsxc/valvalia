@@ -39,6 +39,23 @@ def cases(stage):
         yield f"keys 0\n@\n{rows}\n.\n", f"error {error}\n"
 
 
+    if stage >= 3:
+        yield frame("tree 0", "[=0||]", "[%6=5|[=1|$a|x]|$$]"), (
+            "source K nodes 1\nchoice 0..6 0 0\nfr K nodes 5\nchoice 0..19 6 5\nchoice 6..15 0 1\n")
+        yield frame("tree 0", "", "[=1000000000||]"), (
+            "source K nodes 0\nfr K nodes 1\nchoice 0..15 0 1000000000\n")
+        for template, at, cause in [
+            ("|", 0, "stray"), ("x]", 1, "stray"), ("[]", 1, "test"),
+            ("[=0]", 3, "first-bar"), ("[=0|x]", 5, "second-bar"),
+            ("[=1||", 5, "close"), ("[=0|||]", 5, "close"), ("[=||]", 2, "decimal"),
+            ("[%1=0||]", 2, "divisor"), ("[%7=0||]", 2, "divisor"),
+            ("[%2=2||]", 4, "residue"), ("[=1000000001||]", 11, "constant"),
+            ("[=0x||]", 3, "condition"), ("[ 1||]", 1, "equals"),
+            ("[=1|" * 17 + "|]" * 17, 64, "depth"),
+        ]:
+            yield frame("tree 0", "", template), f"error fr 1 {at+3} {cause}\n"
+
+
 def run(cmd, data=b"", timeout=45):
     result = subprocess.run(cmd, input=data, stdout=subprocess.PIPE, timeout=timeout)
     result.check_returncode()
@@ -78,6 +95,6 @@ def check(engine, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 3))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 4))
     args = parser.parse_args()
     check(args.engine, args.through)
