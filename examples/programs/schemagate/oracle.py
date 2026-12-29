@@ -95,3 +95,30 @@ def report(space, ops):
             parts.append(f"{name}.{client}.request " + direction(space, req, server_req))
             parts.append(f"{name}.{client}.response " + direction(space, server_res, res))
     return "|".join(parts)
+
+
+def history(space, base, changes):
+    ops = operations(base)
+    revision = 0
+    last = "r0 hits=0 " + report(space, ops)
+    lines = [last]
+    for change, error in changes:
+        if error:
+            lines.append("reject error " + error + " " + last)
+            continue
+        draft = {name: sides[:] for name, sides in ops.items()}
+        for part in change.split("|"):
+            name, side, schema = part.split(";")
+            draft[name][int(side)] = schema
+        # Each unchanged pair of requests or responses saves two directions.
+        hits = 0
+        for name in ops:
+            for i in [0, 1]:
+                if all(parse(ops[name][j], space[1]) == parse(draft[name][j], space[1])
+                       for j in [i, i+2]):
+                    hits += 2
+        ops = draft
+        revision += 1
+        last = f"r{revision} hits={hits} " + report(space, ops)
+        lines.append(last)
+    return "#".join(lines)

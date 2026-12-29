@@ -173,6 +173,9 @@ fn request(src: &[u8]) -> Result<String, &'static str> {
     if args[0]=="roll" && args.len()==4 {
         return report(&d,&release(&d,text)?,limit(args[3])?);
     }
+    if args[0]=="edit" && args.len()==4 {
+        return history(&d,text,limit(args[3])?);
+    }
     Err("command")
 }
 fn main() {
@@ -200,7 +203,7 @@ fn main() {
 }
 
 type Fail = &'static str;
-#[derive(Clone)]
+#[derive(Clone,PartialEq)]
 struct Schema {
     open: bool,
     rules: Vec<(bool,String,String)>,
@@ -371,4 +374,51 @@ fn report(d:&Domain,all:&Release,budget:usize)->Result<String,Fail>{
         }
     }
     Ok(out.join("|"))
+}
+
+fn revise(d:&Domain,base:&Release,update:&str)->Result<Release,Fail>{
+    let mut next=base.clone();
+    let mut seen=std::collections::BTreeSet::new();
+    for clause in update.split('|'){
+        let parts:Vec<_>=clause.split(';').collect();
+        if parts.len()!=3{return Err("edit")}
+        let op=next.get_mut(parts[0]).ok_or("operation")?;
+        let idx=number(parts[1],3).ok_or("side")?;
+        op[idx]=schema(d,parts[2])?;
+        if !seen.insert((parts[0],idx)){return Err("repeat")}
+    }
+    Ok(next)
+}
+fn hits(previous:&Release,next:&Release)->usize{
+    let mut total=0;
+    for (name,old) in previous{
+        let new=&next[name];
+        for (i,j,_) in DIRECTIONS{
+            total+=usize::from(old[i]==new[i]&&old[j]==new[j]);
+        }
+    }
+    total
+}
+fn history(d:&Domain,text:&str,budget:usize)->Result<String,Fail>{
+    let mut steps=text.split('#');
+    let mut base=release(d,steps.next().unwrap())?;
+    let mut rev=0;
+    let mut line=format!("r0 hits=0 {}",report(d,&base,budget)?);
+    let mut result=vec![line.clone()];
+    for edit in steps{
+        let attempt=revise(d,&base,edit).and_then(|next|{
+            let fresh=report(d,&next,budget)?;
+            Ok((next,fresh))
+        });
+        match attempt{
+            Err(e)=>result.push(format!("reject error {e} {line}")),
+            Ok((next,fresh))=>{
+                rev+=1;
+                line=format!("r{rev} hits={} {fresh}",hits(&base,&next));
+                base=next;
+                result.push(line.clone());
+            }
+        }
+    }
+    Ok(result.join("#"))
 }

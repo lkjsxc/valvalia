@@ -55,3 +55,13 @@ pub fn pair(d: &Domain, text: &str, limit: usize, reduced: bool) -> Result<Strin
     let row = direction(d, &from, &to, limit, reduced)?;
     row.answer.render(d, &from, &to)
 }
+
+impl Answer {
+    pub fn duplicate(&self) -> Answer {
+        match self {
+            Answer::Break(msg) => Answer::Break(*msg),
+            Answer::Empty => Answer::Empty,
+            Answer::Included => Answer::Included,
+        }
+    }
+}

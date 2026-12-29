@@ -47,6 +47,11 @@ def mutation(engine, tmp):
         raise AssertionError("wrong version escaped")
 
 
+def history_case(command, base, changes):
+    text = "#".join([base, *(x for x, _ in changes)])
+    return f"{command} 0 a,b 100|{text}", oracle.history(("ab", 0), base, changes)
+
+
 def cases(n):
     for line in (HERE / "fixtures/wire.txt").read_text().splitlines():
         yield line, canonical(json.loads(line.split("|")[1]))
@@ -140,6 +145,20 @@ def cases(n):
                        oracle.direction((keys, 2), a, b))
         yield "reduced 0 a 2|- a!=0|-", "error budget"
         yield "both 2 a,b 100|+ a!=null/int b?=true|+ a!=0..2", 'break {"a":null} value(a)'
+    if n >= 9:
+        plain = "- a?=null b?=bool"
+        linked = plain + " >a,b"
+        base = f"x;{plain};-;{linked};-|y;-;-;-;-"
+        changes = [
+            ("x;2;" + plain, None),
+            ("x;2;" + linked, None),
+            ("x;2;+|y;1;- a!=0..4", "range"),
+            ("x;2;+|x;2;-", "repeat"),
+            ("zz;0;+", "operation"),
+            ("x;1;+|y;3;+ a?=bool", None),
+            ("y;3;+ a?=true/false", None),
+        ]
+        yield history_case("edit", base, changes)
     yield "wire 0 a|{}" + " "*(8192-11), "{}"
     yield 'wire 2 _Z,q_1|{"q_1":2,"_Z":null}', '{"_Z":null,"q_1":2}'
     yield "wire 0 a|{}" + " "*8192, "error size"
@@ -175,7 +194,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--mutation", action="store_true")
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 9), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 10), required=True)
     a = parser.parse_args()
     items = list(cases(a.through))
     count = len(items)
