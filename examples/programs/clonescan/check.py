@@ -208,6 +208,9 @@ def cases(stage):
     # Use the ordinary scanner too. The clock entry has its own output below.
     for _, row in workloads():
         yield request(7, *row), evidence(*row)
+    if stage < 12:
+        return
+    # Rejection cases run separately, each paired with a successful execution.
 
 
 def run(command, data=b"", timeout=2400):
@@ -289,7 +292,7 @@ def profile(engine):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 12))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 13))
     parser.add_argument("--exhaustive", action="store_true")
     parser.add_argument("--mutation", action="store_true")
     args = parser.parse_args()
@@ -304,6 +307,9 @@ def main():
     compare(run(command(args.engine), data), expected.encode(), args.engine)
     if args.through >= 11:
         profile(args.engine)
+    if args.through >= 12:
+        import ownership
+        ownership.check(WORK, V, FLAGS, args.engine)
     if args.mutation:
         mutation(args.engine)
     print(f"PASS {args.engine} through {args.through} complete {len(rows)+1}/{len(rows)+1} replies")

@@ -1,0 +1,8 @@
+fn consume(hits: Vec<usize>) -> usize {
+    hits.len()
+}
+fn main() {
+    let hits = vec![1usize];
+    let n = consume(hits);
+    assert!(n == 1);
+}

@@ -1,6 +1,7 @@
 mod input;
 mod wire;
 
+
 mod revision;
 mod progress;
 mod cursor;
@@ -89,6 +90,7 @@ fn execute(raw: &[u8]) -> Result<String, Fault> {
         let answer = repeat::scan(&view)?;
         return report::render(&left, &right, &answer.hits);
     }
+
 
     Err(fault("mode", "request", 0))
 }

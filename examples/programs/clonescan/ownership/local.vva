@@ -1,0 +1,8 @@
+fn name<'a>(source: &'a str) -> &'a str {
+    let local = String::from("ab");
+    assert!(local.len() == 2);
+    &source[..1]
+}
+fn main() {
+    assert!(name("az") == "a");
+}

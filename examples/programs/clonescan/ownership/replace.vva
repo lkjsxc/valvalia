@@ -1,0 +1,7 @@
+fn main() {
+    let mut file = String::from("abc");
+    let tokens = vec![&file[..1]];
+    assert!(tokens[0] == "a");
+    file = String::from("xyz");
+    assert!(file.len() == 3);
+}

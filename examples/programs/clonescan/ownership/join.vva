@@ -1,0 +1,5 @@
+fn main() {
+    let (answer, local) = std::task::spawn(|| 1usize, || 1usize);
+    let n = answer.join();
+    assert!(n + local == 2);
+}
