@@ -85,6 +85,18 @@ def cases(n):
             yield session("trees", trace, [f"{op} {t}" for t in range(3) for op in ["tree", "names"]])
 
 
+    if n >= 6:
+        for trace in [MIXED, RECUR, *short_traces()]:
+            cmds = []
+            for t in range(2):
+                cmds += [f"thread {t}"]
+                for op in ["step", "over", "out"]:
+                    cmds += ["seek 2", op+" +", "show 1", op+" -", "show 0"]
+            yield session("directions", trace, cmds)
+        yield session("through return", MIXED, ["seek 4", "over +", "show 1", "seek 7",
+                       "out -", "thread 1", "step +", "out +", "where", "thread 8"])
+
+
 def run(cmd, data=b"", timeout=45):
     return subprocess.run(cmd, input=data, stdout=subprocess.PIPE, check=True, timeout=timeout).stdout
 
@@ -126,7 +138,7 @@ def check(engine, n, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 6))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 7))
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT/"target") as name:

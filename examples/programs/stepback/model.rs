@@ -147,6 +147,19 @@ fn forest(events: &[Event], t: usize, names: bool, out: &mut String) {
     }
 }
 
+fn positions(k: usize, size: usize, dir: &str) -> Vec<usize> {
+    if dir == "+" { (k+1..=size).collect() } else { (1..k).rev().collect() }
+}
+
+fn land(events: &[Event], stop: &mut usize, goal: Option<usize>, out: &mut String) {
+    if let Some(p) = goal {
+        *stop = p;
+        out.push_str(&position(events,p));
+    } else {
+        out.push_str("miss\n");
+    }
+}
+
 fn session(lines: &[&str]) -> Result<String,String> {
     let cut = lines.iter().position(|s| *s == "script")
         .ok_or_else(|| format!("error {} 1 script",lines.len()+1))?;
@@ -154,6 +167,7 @@ fn session(lines: &[&str]) -> Result<String,String> {
     let mut stacks: Stacks = Default::default();
     let mut changes = String::new();
     for &e in &events { changes.push_str(&apply(&mut stacks, e)?); }
+    let mut selected = 0;
     let mut stop = 0usize;
     let mut out = String::new();
     for (i, line) in lines.iter().enumerate().skip(cut+1) {
@@ -165,6 +179,19 @@ fn session(lines: &[&str]) -> Result<String,String> {
                 else if words[0] == "next" && stop < events.len() { stop += 1; }
                 else {out.push_str("miss\n"); continue;}
                 out.push_str(&position(&events,stop));
+            }
+            ["thread",n] => match number(n).filter(|t| *t < 8) {
+                Some(t) => {selected = t; writeln!(out,"selected {t}").unwrap();}
+                None => out.push_str("bad thread\n"),
+            },
+            [op @ ("step" | "over" | "out"), dir @ ("+" | "-")] => {
+                let start = replay(&events,stop)[selected].len();
+                let target = positions(stop,events.len(),dir).into_iter().find(|&k| {
+                    if events[k-1].t != selected {return false}
+                    let depth = replay(&events,k)[selected].len();
+                    *op == "step" || depth < start || (*op=="over" && depth==start)
+                });
+                land(&events,&mut stop,target,&mut out);
             }
             ["where"] => out.push_str(&position(&events,stop)),
             ["seek",n] => match number(n).filter(|i| *i <= events.len()) {

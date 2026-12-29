@@ -37,3 +37,8 @@ uses a detached image for a return, and the prior value for a set.
 with enter, function, exit (dash if open) and parent (zero for roots).
 `names THREAD` gives the same calls in enter order. The names are borrowed
 from the symbol table and survive the temporary search index.
+
+`thread T` selects a thread (initially zero). `step +` or `step -` moves
+strictly to its next or previous event, crossing all other events on the
+way. `over` requires the resulting depth to be at most the starting depth,
+`out` strictly less. Both directions land after the qualifying event.

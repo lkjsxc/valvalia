@@ -1,3 +1,5 @@
+mod route;
+mod stepping;
 mod forest;
 mod reverse;
 mod cursor;
@@ -21,7 +23,11 @@ fn command(cur: &mut cursor::Cursor, log: &Recording, history: &timeline::Timeli
         }
     } else {
         let words: Vec<&str> = line.split_whitespace().collect();
-        if !forest::command(&words, log, output) && !cur.navigate(&words, log, history, output) {
+        if forest::command(&words, log, output)
+            || stepping::command(cur, &words, log, history, output)
+            || cur.navigate(&words, log, history, output) {
+            return;
+        } else {
             output.push_str("bad command\n");
         }
     }

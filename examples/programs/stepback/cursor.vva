@@ -3,12 +3,13 @@ use crate::trace::{Recording, THREADS};
 use crate::decode::natural;
 
 pub struct Cursor {
+    pub selected: usize,
     pub stop: usize,
     pub stacks: Vec<Stack>,
 }
 
 pub fn start() -> Cursor {
-    Cursor { stop: 0, stacks: empty() }
+    Cursor { selected: 0, stop: 0, stacks: empty() }
 }
 
 fn frame_text(frame: &Frame, names: &[String], out: &mut String) {
@@ -70,6 +71,23 @@ impl Cursor {
         self.stop -= 1;
         let c = history.changes[self.stop];
         crate::reverse::undo(&mut self.stacks[c.event.thread], c, &history.exits[self.stop]);
+    }
+
+    // Search without mutating the cursor. Once a match is known,
+    // advance or undo the entire interval, including other threads.
+    pub fn land(&mut self, target: Option<usize>, log: &Recording,
+                history: &crate::timeline::Timeline, out: &mut String) {
+        if let Some(goal) = target {
+            while self.stop < goal {
+                self.advance(log);
+            }
+            while self.stop > goal {
+                self.back(history);
+            }
+            self.position(&history.changes, out);
+        } else {
+            out.push_str("miss\n");
+        }
     }
 
     pub fn navigate(&mut self, words: &[&str], log: &Recording, history: &crate::timeline::Timeline,

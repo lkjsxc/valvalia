@@ -61,7 +61,16 @@ class Snapshot:
             text += f"call {pos} {name} {exits.get(pos, '-')} parent {parent}\n"
         return text
 
+    def steps(self, k, t, mode, direction):
+        candidates = range(k+1, len(self.states)) if direction == "+" else range(k-1, 0, -1)
+        for j in candidates:
+            depth = len(self.states[j][t]) - len(self.states[k][t])
+            if self.events[j][0] == t and (mode == "step" or depth < int(mode == "over")):
+                return j
+        return None
+
     def execute(self, commands):
+        t = 0
         k = 0
         text = ""
         for command in commands:
@@ -79,13 +88,26 @@ class Snapshot:
                     text += self.position(k)
                 else:
                     text += "miss\n"
+            elif op == "thread":
+                if 0 <= int(args[0]) < 8:
+                    t = int(args[0])
+                    text += f"selected {t}\n"
+                else:
+                    text += "bad thread\n"
+            elif op in ("step", "over", "out"):
+                target = self.steps(k, t, op, args[0])
+                if target is None:
+                    text += "miss\n"
+                else:
+                    k = target
+                    text += self.position(k)
             elif op == "where":
                 text += self.position(k)
             elif op in ("names", "tree"):
                 text += self.forest(int(args[0]), op == "names")
             elif op == "show":
-                t = int(args[0])
-                text += self.show(k, t) if 0 <= t < 8 else "bad thread\n"
+                who = int(args[0])
+                text += self.show(k, who) if 0 <= who < 8 else "bad thread\n"
             elif command == "changes":
                 text += "".join(self.changes)
             else:
