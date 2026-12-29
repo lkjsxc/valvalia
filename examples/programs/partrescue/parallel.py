@@ -73,6 +73,18 @@ def matrix(run, compare, cmd, disagreements, threads):
         print("PASS", label, len(tests), "scenarios", len(actual), "output bytes")
 
 
+def live(task):
+    # Linux can clear a joined worker's TID before removing its task entry.
+    # Even state R can have PF_EXITING set. Flags are stat field 9, and
+    # the parenthesized name in field 2 can itself contain spaces and ')'.
+    try:
+        stat = (task / "stat").read_bytes()
+    except (FileNotFoundError, ProcessLookupError):
+        return False
+    flags = int(stat.rsplit(b") ", 1)[1].split()[6])
+    return not (flags & 0x00000004)  # PF_EXITING
+
+
 def observe(run, compare, builder, work, threads):
     exe = work / f"native-{threads}"
     run([*builder, *grants(threads), "-o", exe])
@@ -81,7 +93,8 @@ def observe(run, compare, builder, work, threads):
     source, output = work / "sample.in", work / "sample.out"
     source.write_text(command(frame, "audit 4 rotate") * repeat)
     expected = Model(frame).restore(audit=True) * repeat
-    peak = samples = 0
+    peak = raw_peak = samples = 0
+    observation_error = None
     with source.open() as stdin, output.open("w") as stdout:
         proc = subprocess.Popen([exe], stdin=stdin, stdout=stdout, stderr=subprocess.PIPE)
         tasks = Path(f"/proc/{proc.pid}/task")
@@ -91,21 +104,33 @@ def observe(run, compare, builder, work, threads):
                 if time.monotonic() >= deadline:
                     raise TimeoutError("thread sample")
                 try:
-                    count = len(list(tasks.iterdir()))
-                except FileNotFoundError:
+                    # Finish the listing first. All surviving tasks, including
+                    # the caller, coexisted at the end of that listing.
+                    listed = list(tasks.iterdir())
+                    raw_peak = max(raw_peak, len(listed))
+                    count = sum(live(task) for task in listed)
+                except (FileNotFoundError, ProcessLookupError):
                     break
-                peak = max(peak, count)
-                samples += 1
+                except OSError as exc:
+                    observation_error = exc
+                    break
+                if count:
+                    peak = max(peak, count)
+                    samples += 1
                 time.sleep(0.0005)
-            _, errors = proc.communicate(timeout=2)
-            assert proc.returncode == 0 and not errors, errors
+            _, errors = proc.communicate(timeout=max(0, deadline - time.monotonic()))
         finally:
             if proc.poll() is None:
                 proc.kill()
                 proc.wait()
+            print(f"native threads={threads} observed peak={peak} samples={samples} "
+                  f"archives={repeat} exit={proc.returncode} raw_peak={raw_peak}", flush=True)
+    assert proc.returncode == 0 and not errors, (proc.returncode, errors)
     compare("sampled executable", output.read_text(), expected)
-    assert 1 <= peak <= threads, (threads, peak)
-    print(f"native threads={threads} observed peak={peak} samples={samples} archives={repeat}")
+    if observation_error is not None:
+        raise AssertionError(f"thread observation failed: {observation_error}") from observation_error
+    assert samples, "no live tasks observed"
+    assert peak <= threads, (threads, peak)
 
 
 def sender(run, compare, cmd):
