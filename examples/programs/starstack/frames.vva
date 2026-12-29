@@ -1,0 +1,160 @@
+// A request is one line. Locations are zero-based token numbers in that line.
+pub const MAX_LINE: usize = 1200000;
+
+#[derive(Clone, Copy)]
+pub struct Plan {
+    pub mode: usize,
+    pub width: usize,
+    pub height: usize,
+    pub radius: usize,
+    pub window: usize,
+    pub tolerance: usize,
+    pub count: usize,
+    pub query: usize,
+    pub slots: usize,
+    pub reverse: bool,
+    pub fault: usize,
+    pub pause: usize,
+}
+
+impl Plan {
+    pub fn area(&self) -> usize {
+        self.width * self.height
+    }
+
+    pub fn side(&self) -> usize {
+        self.radius * 2 + 1
+    }
+
+    pub fn interior(&self) -> usize {
+        (self.width - 2 * self.radius) * (self.height - 2 * self.radius)
+    }
+}
+
+pub struct Session {
+    pub plan: Plan,
+    pub darks: Vec<Vec<u8>>,
+    pub images: Vec<Vec<u8>>,
+}
+
+pub struct Error {
+    pub at: usize,
+    pub reason: &'static str,
+}
+
+fn problem(at: usize, reason: &'static str) -> Error {
+    Error { at, reason }
+}
+
+struct Cursor<'a> {
+    line: &'a [u8],
+    pos: usize,
+    field: usize,
+}
+
+impl<'a> Cursor<'a> {
+    fn spaces(&mut self) {
+        while self.pos < self.line.len() && self.line[self.pos] == b' ' {
+            self.pos += 1;
+        }
+    }
+
+    fn number(&mut self, low: usize, high: usize) -> Result<usize, Error> {
+        self.spaces();
+        if self.pos == self.line.len() {
+            return Err(problem(self.field, "short"));
+        }
+        let mut value = 0usize;
+        while self.pos < self.line.len() {
+            let ch = self.line[self.pos];
+            if ch == b' ' { break; }
+            if ch < b'0' || ch > b'9' {
+                return Err(problem(self.field, "digit"));
+            }
+            // The largest accepted field is 255. Stop before the next multiply.
+            value = value * 10 + (ch - b'0') as usize;
+            if value > high {
+                return Err(problem(self.field, "range"));
+            }
+            self.pos += 1;
+        }
+        if value < low {
+            return Err(problem(self.field, "range"));
+        }
+        self.field += 1;
+        Ok(value)
+    }
+
+    fn plan(&mut self) -> Result<Plan, Error> {
+        let mode = self.number(1, 13)?;
+        if mode == 11 || mode == 12 {
+            return Err(problem(0, "mode"));
+        }
+        let width = self.number(1, 64)?;
+        let height = self.number(1, 64)?;
+        let radius = self.number(0, 8)?;
+        if width <= 2 * radius || height <= 2 * radius {
+            return Err(problem(3, "interior"));
+        }
+        let window = self.number(1, 64)?;
+        let tolerance = self.number(0, 255)?;
+        let count = self.number(1, 64)?;
+        let x = self.number(0, width - 1)?;
+        let y = self.number(0, height - 1)?;
+        let slots = self.number(1, 4)?;
+        let reverse = self.number(0, 1)? == 1;
+        let fault = self.number(0, 11)?;
+        if fault > 0 && (mode < 10 || count < 2
+            || (fault == 1 && height - 2 * radius <= 2)
+            || (fault == 7 && count <= window)
+            || (fault == 8 && count < 3)) {
+            return Err(problem(11, "scenario"));
+        }
+        let pause = self.number(0, count)?;
+        let plan = Plan {
+            mode, width, height, radius, window, tolerance, count,
+            query: y * width + x, slots, reverse, fault, pause,
+        };
+        let terms = plan.side() * plan.side() * plan.interior() * (count - 1);
+        if terms > 2000000 {
+            return Err(problem(6, "work"));
+        }
+        Ok(plan)
+    }
+
+    fn grids(&mut self, count: usize, area: usize) -> Result<Vec<Vec<u8>>, Error> {
+        let mut grids = Vec::with_capacity(count);
+        for _ in 0..count {
+            let mut grid = Vec::with_capacity(area);
+            for _ in 0..area {
+                grid.push(self.number(0, 255)? as u8);
+            }
+            grids.push(grid);
+        }
+        Ok(grids)
+    }
+}
+
+pub fn read(line: &[u8]) -> Result<Session, Error> {
+    let mut cursor = Cursor { line, pos: 0, field: 0 };
+    let plan = cursor.plan()?;
+    let darks = cursor.grids(3, plan.area())?;
+    let images = cursor.grids(plan.count, plan.area())?;
+    cursor.spaces();
+    if cursor.pos != line.len() {
+        return Err(problem(cursor.field, "extra"));
+    }
+    Ok(Session { plan, darks, images })
+}
+
+pub fn echo(session: &Session, text: &mut String) {
+    let p = session.plan;
+    text.push_str(&format!("grid {} {} {} {} {} {}\n",
+        p.width, p.height, p.radius, p.window, p.tolerance, p.count));
+    for i in 0..3 {
+        text.push_str(&format!("dark {} {:?}\n", i, session.darks[i]));
+    }
+    for i in 0..p.count {
+        text.push_str(&format!("raw {} {:?}\n", i, session.images[i]));
+    }
+}

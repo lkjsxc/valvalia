@@ -1,0 +1,85 @@
+//! Per-row receipts travel with a score proposal. A valid envelope alone
+//! cannot show that the worker visited consecutive rows inside its batch.
+use crate::align::{self, Shift};
+use crate::frames::Plan;
+use crate::groups::Pair;
+use crate::ticket::{self, Refusal, Ticket};
+
+pub struct Row {
+    pub y: usize,
+    deltas: Vec<usize>,
+}
+
+pub struct Scored {
+    pub rows: Vec<Row>,
+    pub partial: Vec<Shift>,
+    pub terms: usize,
+}
+
+pub fn evaluate(p: Plan, request: Ticket, pair: &Pair, initial: &[Shift]) -> Scored {
+    let mut rows = Vec::with_capacity(request.end - request.begin);
+    let mut partial = Vec::with_capacity(initial.len());
+    for original in initial {
+        partial.push(*original);
+    }
+    let mut terms = 0usize;
+    for y in request.begin..request.end {
+        let mut deltas = Vec::with_capacity(initial.len());
+        for i in 0..partial.len() {
+            let trial = partial[i];
+            let cost = align::rows(p, pair.first, pair.next, trial, y, y + 1);
+            deltas.push(cost);
+            partial[i].score = trial.score.checked_add(cost).unwrap();
+            terms += p.width - 2 * p.radius;
+        }
+        rows.push(Row { y, deltas });
+    }
+    Scored { rows, partial, terms }
+}
+
+impl Scored {
+    // Reconcile each candidate's score with its old running total and
+    // the row deltas. Pixel arithmetic is checked against external oracles.
+    pub fn verify(&self, p: Plan, expected: Ticket, old: &[Shift]) -> Result<(), Refusal> {
+        let slot = expected.slot;
+        let width = p.width - 2 * p.radius;
+        let height = expected.end - expected.begin;
+        if self.rows.len() != height {
+            return Err(ticket::refuse(slot, "rows"));
+        }
+        if self.partial.len() != old.len() {
+            return Err(ticket::refuse(slot, "candidates"));
+        }
+        if self.terms != height * width * old.len() {
+            return Err(ticket::refuse(slot, "terms"));
+        }
+        for k in 0..height {
+            let row = &self.rows[k];
+            if row.y != expected.begin + k {
+                return Err(ticket::refuse(slot, "rows"));
+            }
+            if row.deltas.len() != old.len() {
+                return Err(ticket::refuse(slot, "columns"));
+            }
+        }
+        for index in 0..old.len() {
+            let prior = old[index];
+            let next = self.partial[index];
+            if prior.dx != next.dx || prior.dy != next.dy {
+                return Err(ticket::refuse(slot, "candidate"));
+            }
+            let mut score = prior.score;
+            for row in &self.rows {
+                let term = row.deltas[index];
+                if term > width * 255 {
+                    return Err(ticket::refuse(slot, "range"));
+                }
+                score = score.checked_add(term).unwrap();
+            }
+            if score != next.score {
+                return Err(ticket::refuse(slot, "score"));
+            }
+        }
+        Ok(())
+    }
+}

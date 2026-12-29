@@ -1,0 +1,94 @@
+use crate::coverage::Layer;
+use crate::frames::Plan;
+
+#[derive(Clone, Copy)]
+pub struct Summary {
+    pub center: usize,
+    pub present: usize,
+    pub kept: usize,
+    pub sum: usize,
+}
+
+pub fn empty() -> Summary {
+    Summary { center: 0, present: 0, kept: 0, sum: 0 }
+}
+
+impl Summary {
+    pub fn accepts(&self, value: u8, tolerance: usize) -> bool {
+        self.center.abs_diff(value as usize) <= tolerance
+    }
+
+    pub fn include(&mut self, value: usize, amount: usize) {
+        self.kept = self.kept.checked_add(amount).unwrap();
+        self.sum = self.sum.checked_add(value * amount).unwrap();
+    }
+
+    pub fn mean(&self) -> Option<usize> {
+        if self.kept == 0 { None } else { Some(self.sum / self.kept) }
+    }
+
+    pub fn rejected(&self, history: &[Layer], index: usize, tolerance: usize) -> Vec<usize> {
+        let mut result = Vec::new();
+        for layer in history {
+            if let Some(sample) = layer.samples[index] {
+                if !self.accepts(sample.value, tolerance) {
+                    result.push(layer.frame);
+                }
+            }
+        }
+        result
+    }
+
+    pub fn report(&self, p: Plan, frame: usize, pixel: usize,
+                  rejected: &[usize], text: &mut String) {
+        let x = pixel % p.width;
+        let y = pixel / p.width;
+        if let Some(mean) = self.mean() {
+            text.push_str(&format!("pixel {} {} {} {} {} {} {:?}\n",
+                frame, x, y, mean, self.present, self.kept, rejected));
+        } else {
+            text.push_str(&format!("pixel {} {} {} - 0 0 []\n", frame, x, y));
+        }
+    }
+}
+
+// Rebuild from the active layers, ignoring absent samples even for a median of zero.
+pub fn sorted(history: &[Layer], index: usize, tolerance: usize) -> Summary {
+    // Insertion sort directly into bounded scratch. Equal values need no
+    // shifts, a common case in dark parts of an observation.
+    let mut values = [0u8; 64];
+    let mut result = empty();
+    for layer in history {
+        if let Some(sample) = layer.samples[index] {
+            let mut pos = result.present;
+            while pos > 0 && values[pos - 1] > sample.value {
+                values[pos] = values[pos - 1];
+                pos -= 1;
+            }
+            values[pos] = sample.value;
+            result.present += 1;
+        }
+    }
+    if result.present == 0 { return result; }
+    result.center = values[(result.present - 1) / 2] as usize;
+    for i in 0..result.present {
+        let value = values[i];
+        if result.accepts(value, tolerance) {
+            result.include(value as usize, 1);
+        }
+    }
+    result
+}
+
+pub fn append(p: Plan, history: &mut Vec<Layer>, layer: Layer, text: &mut String) {
+    let frame = layer.frame;
+    if history.len() == p.window {
+        history.remove(0);
+    }
+    history.push(layer);
+    for i in 0..p.area() {
+        let summary = sorted(history, i, p.tolerance);
+        let rejected = summary.rejected(history, i, p.tolerance);
+        summary.report(p, frame, i, &rejected, text);
+    }
+}

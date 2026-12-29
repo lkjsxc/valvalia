@@ -1,0 +1,5 @@
+fn sensor(dark: [u8; 3]) -> u8 { dark[1] }
+fn main() {
+    let dark = [1u8, 2];
+    assert!(sensor(dark) == 2);
+}

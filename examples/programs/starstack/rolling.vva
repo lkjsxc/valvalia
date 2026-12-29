@@ -1,0 +1,147 @@
+use crate::combine::{self, Summary};
+use crate::coverage::{self, Layer, Reading};
+use crate::frames::Plan;
+
+// At most 64 live layers. Keep one byte per possible reading. The bit index
+// lets a sparse window skip empty runs without scanning all 256 bins.
+pub struct Histogram {
+    bins: [u8; 256],
+    occupied: [u64; 4],
+    total: usize,
+}
+
+pub fn blank() -> Histogram {
+    Histogram { bins: [0; 256], occupied: [0; 4], total: 0 }
+}
+
+pub fn table(size: usize) -> Vec<Histogram> {
+    let mut counts = Vec::with_capacity(size);
+    for _ in 0..size {
+        counts.push(blank());
+    }
+    counts
+}
+
+impl Histogram {
+    pub fn add(&mut self, sample: Option<Reading>) {
+        if let Some(r) = sample {
+            let value = r.value as usize;
+            self.bins[value] += 1;
+            self.occupied[value / 64] |= 1u64 << (value % 64);
+            self.total += 1;
+        }
+    }
+
+    pub fn same(&self, other: &Histogram) -> bool {
+        self.total == other.total && self.occupied == other.occupied && self.bins == other.bins
+    }
+
+    pub fn contains(&self, value: u8) -> bool {
+        self.bins[value as usize] > 0
+    }
+
+    pub fn remove(&mut self, sample: Option<Reading>) {
+        if let Some(r) = sample {
+            let value = r.value as usize;
+            assert!(self.bins[value] > 0);
+            self.bins[value] -= 1;
+            if self.bins[value] == 0 {
+                self.occupied[value / 64] &= !(1u64 << (value % 64));
+            }
+            self.total -= 1;
+        }
+    }
+
+    fn middle(&self) -> usize {
+        let rank = (self.total - 1) / 2;
+        let mut seen = 0usize;
+        for word in 0usize..4 {
+            let mut bits = self.occupied[word];
+            while bits != 0 {
+                let value = word * 64 + bits.trailing_zeros() as usize;
+                seen += self.bins[value] as usize;
+                if seen > rank { return value; }
+                bits &= bits - 1;
+            }
+        }
+        panic!("histogram total exceeds occupied bins")
+    }
+
+    pub fn summary(&self, tolerance: usize) -> Summary {
+        let mut result = combine::empty();
+        if self.total == 0 { return result; }
+        result.present = self.total;
+        result.center = self.middle();
+        let low = result.center.saturating_sub(tolerance);
+        let high = (result.center + tolerance).min(255);
+        for word in low / 64..high / 64 + 1 {
+            let mut bits = self.occupied[word];
+            while bits != 0 {
+                let value = word * 64 + bits.trailing_zeros() as usize;
+                if value >= low && value <= high {
+                    result.include(value, self.bins[value] as usize);
+                }
+                bits &= bits - 1;
+            }
+        }
+        result
+    }
+}
+
+pub struct Band {
+    pub start: usize,
+    pub end: usize,
+    pub counts: Vec<Histogram>,
+    pub queue: Vec<Layer>,
+}
+
+pub fn band(p: Plan, start: usize, end: usize) -> Band {
+    Band {
+        start, end,
+        counts: table((end - start) * p.width),
+        queue: Vec::with_capacity(p.window),
+    }
+}
+
+impl Band {
+    pub fn evict(&mut self, p: Plan) {
+        let old = self.queue.remove(0);
+        for i in 0..self.counts.len() {
+            let pixel = self.start * p.width + i;
+            // The incoming shift says nothing about an older border.
+            let expected = coverage::locate(p, pixel, old.shift);
+            match old.samples[i] {
+                Some(r) => assert!(expected == Some(r.sensor)),
+                None => assert!(expected.is_none()),
+            }
+            self.counts[i].remove(old.samples[i]);
+        }
+    }
+
+    pub fn insert(&mut self, layer: Layer) {
+        for i in 0..self.counts.len() {
+            self.counts[i].add(layer.samples[i]);
+        }
+        self.queue.push(layer);
+    }
+
+    pub fn report(&self, p: Plan, frame: usize, text: &mut String) {
+        for i in 0..self.counts.len() {
+            let summary = self.counts[i].summary(p.tolerance);
+            if p.mode == 6 {
+                let check = combine::sorted(&self.queue, i, p.tolerance);
+                assert!(summary.present == check.present);
+                assert!(summary.kept == check.kept);
+                assert!(summary.center == check.center);
+                assert!(summary.sum == check.sum);
+                assert!(summary.mean() == check.mean());
+            }
+            let rejected = summary.rejected(&self.queue, i, p.tolerance);
+            let pixel = self.start * p.width + i;
+            summary.report(p, frame, pixel, &rejected, text);
+            if p.mode >= 7 && pixel == p.query {
+                crate::audit::inspect(p, self, frame, summary, &rejected, text);
+            }
+        }
+    }
+}

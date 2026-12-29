@@ -1,0 +1,62 @@
+use crate::align::Shift;
+use crate::coverage::Layer;
+use crate::frames::Plan;
+
+// Logical payload bytes. Use the same field widths in both measured
+// programs, independent of ABI padding, vector capacities and the allocator.
+pub struct Footprint {
+    pub terms: usize,
+    pub peak_samples: usize,
+    pub histogram_bytes: usize,
+    pub inspection_bytes: usize,
+}
+
+fn present(layer: &Layer) -> usize {
+    let mut count = 0usize;
+    for cell in &layer.samples {
+        if cell.is_some() { count += 1; }
+    }
+    count
+}
+
+fn score_terms(p: Plan, winners: &[Shift]) -> usize {
+    assert!(winners.len() == p.count);
+    let candidates = p.side() * p.side();
+    let interior = p.interior();
+    (winners.len() - 1) * candidates * interior
+}
+
+fn evidence_bytes(p: Plan, layers: usize, samples: usize) -> usize {
+    let header = 8 + 4 + 4 + 8; // frame, dx, dy, score
+    let presence = p.area() * layers;
+    let record = 8 + 1 + 1 + 1; // sensor, raw, dark, corrected
+    layers * header + presence + samples * record
+}
+
+pub fn count(p: Plan, shifts: &[Shift], layers: &[Layer]) -> Footprint {
+    let mut peak_samples = 0usize;
+    let mut inspection_bytes = 0usize;
+    let mut live = 0usize;
+    for frame in 0..layers.len() {
+        if frame >= p.window {
+            live -= present(&layers[frame - p.window]);
+        }
+        live += present(&layers[frame]);
+        peak_samples = peak_samples.max(live);
+        let depth = (frame + 1).min(p.window);
+        inspection_bytes = inspection_bytes.max(evidence_bytes(p, depth, live));
+    }
+    Footprint {
+        terms: score_terms(p, shifts),
+        peak_samples,
+        histogram_bytes: p.area() * (256 + 4 * 8 + 8),
+        inspection_bytes,
+    }
+}
+
+impl Footprint {
+    pub fn report(&self, text: &mut String) {
+        text.push_str(&format!("work {} {} {} {}\n",
+            self.terms, self.peak_samples, self.histogram_bytes, self.inspection_bytes));
+    }
+}

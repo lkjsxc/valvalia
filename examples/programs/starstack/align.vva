@@ -1,0 +1,70 @@
+use crate::frames::Plan;
+
+#[derive(Clone, Copy)]
+pub struct Shift {
+    pub dx: i32,
+    pub dy: i32,
+    pub score: usize,
+}
+
+pub fn origin() -> Shift {
+    Shift { dx: 0, dy: 0, score: 0 }
+}
+
+impl Shift {
+    pub fn key(&self) -> (usize, i32, i32, i32) {
+        (self.score, self.dx.abs() + self.dy.abs(), self.dy, self.dx)
+    }
+
+    pub fn report(&self, frame: usize, text: &mut String) {
+        text.push_str(&format!("shift {} {} {} {}\n", frame, self.dx, self.dy, self.score));
+    }
+}
+
+// Candidate index is independent of worker assignment and delivery order.
+pub fn candidate(p: Plan, index: usize) -> Shift {
+    Shift {
+        dx: (index % p.side()) as i32 - p.radius as i32,
+        dy: (index / p.side()) as i32 - p.radius as i32,
+        score: 0,
+    }
+}
+
+pub fn total<I: Iterator<Item = usize>>(mut terms: I) -> usize {
+    terms.try_fold(0usize, |s: usize, term: usize| s.checked_add(term)).unwrap()
+}
+
+fn row(p: Plan, first: &[u8], next: &[u8], shift: Shift, y: usize) -> usize {
+    let start = y * p.width + p.radius;
+    let source = ((y as i32 + shift.dy) as usize) * p.width
+        + (p.radius as i32 + shift.dx) as usize;
+    let length = p.width - 2 * p.radius;
+    total((0usize..length).map(|i| {
+        let a = first[start + i] as usize;
+        let b = next[source + i] as usize;
+        a.abs_diff(b)
+    }))
+}
+
+// Every shift gets exactly the same reference columns and half-open rows.
+pub fn rows(p: Plan, first: &[u8], next: &[u8], shift: Shift,
+            begin: usize, end: usize) -> usize {
+    total((begin..end).map(|y| row(p, first, next, shift, y)))
+}
+
+pub fn better(current: Option<Shift>, other: Shift) -> Option<Shift> {
+    match current {
+        Some(previous) if previous.key() <= other.key() => Some(previous),
+        _ => Some(other),
+    }
+}
+
+pub fn search(p: Plan, first: &[u8], next: &[u8]) -> Shift {
+    let mut best = None;
+    for index in 0..p.side() * p.side() {
+        let mut shift = candidate(p, index);
+        shift.score = rows(p, first, next, shift, p.radius, p.height - p.radius);
+        best = better(best, shift);
+    }
+    best.unwrap()
+}

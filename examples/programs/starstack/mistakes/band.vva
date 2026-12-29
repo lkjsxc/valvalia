@@ -1,0 +1,7 @@
+struct Band { counts: Vec<u8> }
+fn send(band: Band) -> Band { band }
+fn main() {
+    let band = Band { counts: vec![4u8] };
+    let reply = send(band);
+    assert!(band.counts[0] == 4);
+}
