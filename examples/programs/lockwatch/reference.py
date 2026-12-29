@@ -152,3 +152,30 @@ def challenge(before, model):
         if set(granted(queue)) - model.prior:
             text += " grants"
     return text + "\n"
+
+
+def watch(model, who, at, last):
+    now = {}
+    text = ""
+    for key, q in sorted(model.requests.items()):
+        name = model.labels[key]
+        holds = granted(q)
+        for i, r in enumerate(q):
+            if r[0] != who:
+                continue
+            now[r] = name, r in holds
+            role = "holds" if r in holds else "waits"
+            text += f"watch {at} {role} {name} {ticket(r)} place {i+1}\n"
+            if r not in holds and r[1] == q[0][1] == "R":
+                writer = next(x for x in q[:i] if x[1] == "W")
+                text += f"behind {at} {name} {ticket(r)} writer {ticket(writer)} needs"
+                text += "".join(" " + ticket(x) for x in holds) + "\n"
+    for r, (name, held) in last.items():
+        if r not in now:
+            role = "release" if held else "withdraw"
+            text += f"watch {at} {role} {name} {ticket(r)}\n"
+    for group, path, _ in components(edges(model.requests)):
+        if who in group:
+            step = path.index(who) + 1 if who in path else 0
+            text += f"member {at} {who} root {group[0]} rank {group.index(who)+1} step {step}\n"
+    return now, text

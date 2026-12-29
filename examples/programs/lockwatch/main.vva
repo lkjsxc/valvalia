@@ -2,6 +2,7 @@ mod trace;
 mod owner;
 mod validate;
 mod delivery;
+mod audit;
 mod options;
 mod plan;
 mod batch;
@@ -47,6 +48,7 @@ fn run(run_id: usize, block: &str, prior: &mut Vec<batch::Reply>, log: &mut Stri
     };
     let mut names: BTreeMap<String, &str> = BTreeMap::new();
     let mut engine = owner::Owner::new(run_id, config.width);
+    let mut observer = audit::new(config.id, config.target);
     let mut starts = Vec::new();
     for (i, line) in lines.enumerate() {
         let at = i + 1;
@@ -77,6 +79,9 @@ fn run(run_id: usize, block: &str, prior: &mut Vec<batch::Reply>, log: &mut Stri
             edges::describe(&table.graph, &labels, log);
             let groups = cycles::search(&table.live, &table.graph);
             cycles::report(&groups, &table.graph, &labels, log);
+            if config.id > 0 {
+                log.push_str(&observer.observe(table, &groups, at));
+            }
             if header == "verify" {
                 incoming::verify(table, log);
             }
@@ -84,6 +89,9 @@ fn run(run_id: usize, block: &str, prior: &mut Vec<batch::Reply>, log: &mut Stri
         if log.len() > OUTPUT {
             break;
         }
+    }
+    if config.id > 0 {
+        observer.replay(block, log);
     }
 }
 

@@ -63,6 +63,17 @@ def cases(n):
             yield fixture("multi").replace("slots 2", header, 1)
 
 
+    if n >= 10:
+        case = fixture("history")
+        varied = case.replace("sHELF", "shelf").replace("DESK", "dEsK")
+        assert case != varied and expected(case) == expected(varied)
+        yield case
+        yield varied
+        yield case.replace("audit 2 9", "audit 3 11")
+        yield case.replace("audit 2 9", "audit 2 88")
+        yield fixture("choice").replace("replay", "audit 8 10")
+
+
 def reader_pair():
     writer = fixture("reader") + "\nresolve"
     return writer, writer.replace("3 X W", "3 X R")
@@ -105,7 +116,7 @@ def check(engine, n):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 10))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 11))
     args = parser.parse_args()
     try:
         check(args.engine, args.through)

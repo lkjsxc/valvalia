@@ -9,8 +9,8 @@ P=examples/programs/lockwatch
 mkdir -p target
 rustc --edition=2021 "$P/model.rs" -o target/watch
 target/watch < "$P/fixtures/trace.txt"
-python3 -B "$P/check.py" interpreter --through 9
-python3 -B "$P/check.py" native --through 9
+python3 -B "$P/check.py" interpreter --through 10
+python3 -B "$P/check.py" native --through 10
 ~~~
 
 Separate runs by a line containing two hyphens. Start with the header
@@ -109,3 +109,14 @@ exact key list and previous versions, surviving requests in order, the
 compatible prefix, grant times, newly admitted requests and every conflict.
 Only then does it install the rows and search the graph. No proposal writes
 through a shared reference. A failed check therefore leaves no writes to undo.
+
+## Transaction history
+
+Use audit ID K to follow one transaction and replay its explanation at
+command K. Watch lines give queue positions (one-based), releases and
+withdrawals. Member lines give rank in the sorted group and step in the
+chosen cycle (zero if off that path). Behind names the first queued writer
+and every reader it needs. See fixtures/history.txt. At line 9 transaction
+2 is fourth on Shelf. Writer 3 needs readers 1 and 9 to leave. At line
+11 resolution removes 3, so 2 joins them. The final replay starts from
+an empty table and checks its observation against the original one.

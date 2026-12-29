@@ -25,7 +25,7 @@ pub fn groups(edges: &[Edge]) -> Vec<Vec<usize>> {
     groups
 }
 
-fn cycle(edges: &[Edge], start: usize) -> Vec<usize> {
+pub fn cycle(edges: &[Edge], start: usize) -> Vec<usize> {
     let mut queue = VecDeque::from([vec![start]]);
     let mut seen = BTreeSet::from([start]);
     while let Some(path) = queue.pop_front() {

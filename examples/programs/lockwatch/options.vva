@@ -1,10 +1,21 @@
 pub struct Options {
+    pub id: usize,
+    pub target: usize,
     pub width: usize,
     pub capture: usize,
     pub probe: usize,
 }
 
 pub fn parse(header: &str) -> Option<Options> {
+    if let Some(raw) = header.strip_prefix("audit ") {
+        let (id, target) = raw.split_once(' ')?;
+        let id = crate::trace::number(id).ok()?;
+        let target = crate::trace::number(target).ok()?;
+        if target > crate::trace::COMMANDS {
+            return None;
+        }
+        return Some(Options { width: 0, capture: 0, probe: 0, id, target });
+    }
     let mut capture = 0;
     let mut probe = 0;
     let width = match header {
@@ -29,5 +40,5 @@ pub fn parse(header: &str) -> Option<Options> {
             2
         }
     };
-    Some(Options { width, capture, probe })
+    Some(Options { width, capture, probe, id: 0, target: 0 })
 }

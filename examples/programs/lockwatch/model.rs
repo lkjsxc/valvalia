@@ -1,6 +1,7 @@
 // Independent, executable comparison. Keep the wire format identical.
 mod locks;
 mod probes;
+mod audit;
 mod groups;
 use std::io::{self, Read};
 use std::fmt::Write;
@@ -58,7 +59,9 @@ fn run(block: &str, out: &mut String, captured: &mut bool) {
     let header = lines.next().unwrap_or("");
     let capture = probes::line(header, "capture");
     let probe = probes::line(header, "probe");
-    if capture.is_none() && probe.is_none() && !matches!(header, "trace" | "replay" | "verify" | "slots 1" | "slots 2" | "slots 3" | "slots 4") {
+    let audit = audit::audit(header);
+    let mut history = audit::History::default();
+    if audit.is_none() && capture.is_none() && probe.is_none() && !matches!(header, "trace" | "replay" | "verify" | "slots 1" | "slots 2" | "slots 3" | "slots 4") {
         out.push_str("error header\n");
         return;
     }
@@ -86,6 +89,7 @@ fn run(block: &str, out: &mut String, captured: &mut bool) {
         }
         writeln!(out, "{at} {}", r.unwrap_or_else(|e| format!("error {e}"))).unwrap();
         if header != "trace" { model.report(&mut prior, out); }
+        if let Some((id,target)) = audit { history.watch(&model,id,target,at,out); }
         if header == "verify" {
             let mut ids = model.live.clone();
             ids.sort();
@@ -99,6 +103,7 @@ fn run(block: &str, out: &mut String, captured: &mut bool) {
         }
         if out.len() > 8388608 { break; }
     }
+    if let Some((id,target)) = audit { history.finish(id,target,out); }
 }
 
 fn main() {

@@ -1,7 +1,7 @@
 """Expected records from accepted requests in arrival order."""
 import re
 from copy import deepcopy
-from reference import challenge
+from reference import challenge, watch
 from reference import Model, edges
 from collections import Counter
 
@@ -55,7 +55,11 @@ def expected(block, history=None):
         mode, target = special[1], int(special[2])
     else:
         mode, target = "", 0
-    if not mode and lines[0] not in ("trace", "replay", "verify", "slots 1", "slots 2", "slots 3", "slots 4"):
+    audit = re.fullmatch(r"audit ([0-9]+) ([0-9]+)", lines[0])
+    selected, selected_at, previous, saved = 0, 0, {}, None
+    if audit and 1 <= int(audit[1]) <= 999999 and 1 <= int(audit[2]) <= 96:
+        selected, selected_at = map(int, audit.groups())
+    if not selected and not mode and lines[0] not in ("trace", "replay", "verify", "slots 1", "slots 2", "slots 3", "slots 4"):
         return "error header\n--\n"
     ids, log = [], []
     for at, line in enumerate(lines[1:], 1):
@@ -83,4 +87,11 @@ def expected(block, history=None):
         if lines[0] == "verify":
             counts = Counter(e[2][0] for e in edges(model.requests))
             log.append("incoming" + "".join(f" {x}={counts[x]}" for x in sorted(model.active)) + "\n")
+        if selected:
+            previous, text = watch(model, selected, at, previous)
+            log.append(text)
+            if selected_at == at:
+                saved = text
+    if selected:
+        log.append(f"replay {selected} {selected_at}\n{saved}" if saved is not None else "error audit line\n")
     return "".join(log) + "--\n"
