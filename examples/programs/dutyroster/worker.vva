@@ -1,3 +1,5 @@
+use crate::inventory::{self, Inventory};
+use crate::protocol::{Ack, Decision};
 use crate::batch::{Problem, Reason};
 use crate::clock::Zone;
 use crate::edit;
@@ -9,6 +11,9 @@ pub struct Worker {
     pub team: usize,
     pub live: Live,
     pending: Option<Pending>,
+    last: usize,
+    pub acknowledgement: Option<Ack>,
+    pub report: Option<Inventory>,
     pub proposal: Option<Proposal>,
 }
 
@@ -18,12 +23,16 @@ impl Worker {
             team,
             live: Live::empty(),
             pending: None,
+            last: 0,
+            acknowledgement: None,
+            report: None,
             proposal: None,
         }
     }
 
     pub fn propose(&mut self, request: &Request, series: &[Series], zones: &[Zone]) {
         assert!(self.pending.is_none() && self.proposal.is_none());
+        assert!(request.id > self.last);
         let mut reply = Proposal::empty(request.id, self.team);
         let mut patches = Vec::new();
         for task in &request.tasks {
@@ -59,13 +68,40 @@ impl Worker {
         self.proposal = Some(reply);
     }
 
-    pub fn finish(&mut self, id: usize, commit: bool) {
-        let pending = self.pending.take().unwrap();
-        assert!(pending.id == id);
-        if commit {
-            for patch in pending.patches {
-                self.live.update(patch.key, patch.change);
-            }
+    fn matches(&self, id: usize) -> bool {
+        match &self.pending {
+            Some(batch) => batch.id == id && id > self.last,
+            None => false,
         }
+    }
+
+    pub fn decide(&mut self, decision: Decision) {
+        assert!(self.acknowledgement.is_none());
+        let applied = self.matches(decision.id);
+        if applied {
+            let pending = self.pending.take().unwrap();
+            if decision.commit {
+                for patch in pending.patches {
+                    self.live.update(patch.key, patch.change);
+                }
+            }
+            self.last = decision.id;
+        }
+        self.acknowledgement = Some(Ack {
+            id: decision.id,
+            team: self.team,
+            commit: decision.commit,
+            applied,
+        });
+    }
+
+    pub fn read(&mut self, id: usize) {
+        assert!(self.report.is_none());
+        self.report = Some(inventory::capture(id, self.team, &self.live));
+    }
+
+    pub fn idle(&self) -> bool {
+        self.pending.is_none() && self.proposal.is_none()
+            && self.acknowledgement.is_none() && self.report.is_none()
     }
 }

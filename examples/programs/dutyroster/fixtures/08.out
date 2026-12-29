@@ -1,16 +1,25 @@
 proposal 1 2 =3.0@0..120
 proposal 1 1 -2.0@60..120
 proposal 1 0 -1.0@0..60
+ack 1 0 commit
+ack 1 1 commit
+ack 1 2 commit
 commit
 span 0 120 3.0=Jan
 totals 0 120 0
 proposal 2 2 =3.0@0..120
 proposal 2 1 !2
 proposal 2 0 !1
+ack 2 0 discard
+ack 2 1 discard
+ack 2 2 discard
 reject edit 1 missing-time
 proposal 3 2 -3.0@0..120
 proposal 3 1 +2.0@60..120
 proposal 3 0
+ack 3 0 discard
+ack 3 1 discard
+ack 3 2 discard
 reject gap 0 60
 span 0 120 3.0=Jan
 totals 0 120 0

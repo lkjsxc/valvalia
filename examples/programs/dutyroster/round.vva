@@ -1,3 +1,4 @@
+use crate::inventory::Inventory;
 use crate::clock::Zone;
 use crate::coverage;
 use crate::protocol::{self, Proposal, Request};
@@ -76,4 +77,44 @@ pub fn inspect(workers: &mut [Worker], request: &Request, verbose: bool, out: &m
         return Verdict { id, commit: false, result };
     }
     Verdict { id, commit: true, result: String::from("commit\n") }
+}
+
+pub fn broadcast(workers: &mut [Worker], decision: protocol::Decision, stale: bool,
+                 trace: bool, out: &mut String) {
+    for worker in workers.iter_mut() {
+        worker.decide(decision);
+    }
+    let mut acknowledgements = Vec::new();
+    for worker in workers.iter_mut() {
+        let ack = worker.acknowledgement.take().unwrap();
+        assert!(ack.team == worker.team && ack.id == decision.id);
+        assert!(ack.commit == decision.commit && ack.applied != stale);
+        acknowledgements.push(ack);
+    }
+    acknowledgements.sort_by_key(|a| a.team);
+    assert!(acknowledgements.len() == workers.len());
+    for (i, ack) in acknowledgements.iter().enumerate() {
+        assert!(i == ack.team);
+        if trace {
+            let action = if stale { "stale" } else if ack.commit { "commit" } else { "discard" };
+            out.push_str(&format!("ack {} {} {}\n", ack.id, ack.team, action));
+        }
+    }
+}
+
+pub fn read(workers: &mut [Worker], id: usize) -> Vec<Inventory> {
+    for worker in workers.iter_mut() {
+        worker.read(id);
+    }
+    let mut replies = Vec::new();
+    for worker in workers.iter_mut() {
+        let inv = worker.report.take().unwrap();
+        assert!(inv.team == worker.team && inv.id == id);
+        replies.push(inv);
+    }
+    replies.sort_by_key(|r| r.team);
+    for (index, inv) in replies.iter().enumerate() {
+        assert!(inv.team == index);
+    }
+    replies
 }

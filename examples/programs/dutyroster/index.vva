@@ -55,3 +55,13 @@ pub fn compare(actual: &mut Vec<Duty>, expected: &mut Vec<Duty>) {
         assert!(a.start == b.start && a.end == b.end);
     }
 }
+
+impl Starts {
+    pub fn ordered(&self) -> Vec<Duty> {
+        let mut entries = Vec::new();
+        for (_, duty) in &self.entries {
+            entries.push(*duty);
+        }
+        entries
+    }
+}

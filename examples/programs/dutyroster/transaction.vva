@@ -1,0 +1,39 @@
+use crate::batch::Batch;
+use crate::clock::Zone;
+use crate::inventory::{self, Inventory};
+use crate::protocol::{self, Decision};
+use crate::round::{self, Verdict};
+use crate::series::Series;
+use crate::worker::Worker;
+
+pub struct Transaction {
+    verdict: Verdict,
+    before: Option<Vec<Inventory>>,
+}
+
+pub fn propose(id: usize, batch: Batch, series: &[Series], zones: &[Zone],
+               workers: &mut [Worker], verify: bool, trace: bool, out: &mut String) -> Transaction {
+    let before = if verify { Some(round::read(workers, id)) } else { None };
+    let request = protocol::route(id, batch, series);
+    round::prepare(workers, &request, series, zones);
+    let verdict = round::inspect(workers, &request, trace, out);
+    Transaction { verdict, before }
+}
+
+impl Transaction {
+    pub fn settle(self, workers: &mut [Worker], trace: bool, out: &mut String) {
+        let id = self.verdict.id;
+        let commit = self.verdict.commit;
+        round::broadcast(workers, Decision { id, commit }, false, trace, out);
+        for worker in workers.iter() {
+            assert!(worker.idle());
+        }
+        if !commit {
+            let after = round::read(workers, id);
+            if let Some(before) = self.before {
+                inventory::unchanged(&before, &after);
+            }
+        }
+        out.push_str(&self.verdict.result);
+    }
+}

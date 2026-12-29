@@ -1,0 +1,25 @@
+proposal 1 1 =2.0@60..120
+proposal 1 0 -1.1@1440..1500 +1.1@3600..3660 =1.0@0..60
+ack 1 0 commit
+ack 1 1 commit
+commit
+proposal 2 1 -2.0@60..120
+proposal 2 0 -1.1@3600..3660 =1.0@0..60
+held 2
+ack 1 0 stale
+ack 1 1 stale
+stale 1
+ack 2 0 discard
+ack 2 1 discard
+reject gap 60 120
+live 2 0
+row 1.0 0..60 base 0..60
+row 1.1 1440..1500 move 3600..3660
+start 0 60 1.0
+start 3600 3660 1.1
+live 2 1
+row 2.0 60..120 base 60..120
+start 60 120 2.0
+span 0 60 1.0=Ann
+span 60 120 2.0=Bea
+totals 0 120 0

@@ -1,3 +1,5 @@
+use crate::inventory;
+use crate::transaction::{self, Transaction};
 use crate::batch::{Batch, Reason};
 use crate::index;
 use crate::edit;
@@ -18,12 +20,13 @@ pub struct Book {
     trace: bool,
     verify: bool,
     batch: Option<Batch>,
+    pending: Option<Transaction>,
 }
 
 impl Book {
     pub fn new() -> Book {
         Book { zones: Vec::new(), series: Vec::new(), teams: Vec::new(), workers: Vec::new(),
-            serial: 0, trace: false, verify: false, batch: None }
+            serial: 0, trace: false, verify: false, batch: None, pending: None }
     }
 
     pub fn command(&mut self, line: &str, row: usize) -> String {
@@ -71,20 +74,41 @@ impl Book {
 
     fn dispatch(&mut self, f: &Fields) -> Result<String, Fault> {
         if f.len() == 0 { return Ok(String::new()); }
+        if self.pending.is_some() {
+            let mut answer = String::new();
+            match f.word(0) {
+                "replay" => {
+                    f.expect(2)?;
+                    let id = f.number(1, 1, self.serial as i64 - 1, "old-id")? as usize;
+                    let old = protocol::Decision { id, commit: true };
+                    round::broadcast(&mut self.workers, old, true, self.trace, &mut answer);
+                    answer.push_str(&format!("stale {id}\n"));
+                }
+                "decide" => {
+                    f.expect(1)?;
+                    let pending = self.pending.take().unwrap();
+                    pending.settle(&mut self.workers, self.trace, &mut answer);
+                    self.verify_all();
+                }
+                _ => return Err(f.fault(0, "decision-pending")),
+            }
+            return Ok(answer);
+        }
         if self.batch.is_some() {
-            if f.word(0) == "end" && f.len() == 1 {
+            if (f.word(0) == "end" || f.word(0) == "hold") && f.len() == 1 {
                 let b = self.batch.take().unwrap();
                 if b.invalid_header { return Ok(String::new()); }
                 self.serial += 1;
-                let request = protocol::route(self.serial, b, &self.series);
                 let mut answer = String::new();
-                round::prepare(&mut self.workers, &request, &self.series, &self.zones);
-                let verdict = round::inspect(&mut self.workers, &request, self.trace, &mut answer);
-                for worker in &mut self.workers {
-                    worker.finish(verdict.id, verdict.commit);
+                let pending = transaction::propose(self.serial, b, &self.series, &self.zones,
+                    &mut self.workers, self.verify, self.trace, &mut answer);
+                if f.word(0) == "hold" {
+                    self.pending = Some(pending);
+                    answer.push_str(&format!("held {}\n", self.serial));
+                } else {
+                    pending.settle(&mut self.workers, self.trace, &mut answer);
+                    self.verify_all();
                 }
-                answer.push_str(&verdict.result);
-                self.verify_all();
                 return Ok(answer);
             }
             self.batch.as_mut().unwrap().append(f);
@@ -125,6 +149,17 @@ impl Book {
                 self.workers[team].live.update(request.key, change);
                 self.verify_all();
                 Ok(format!("changed {}\n", series::label(request.key)))
+            }
+            "inventory" => {
+                f.expect(1)?;
+                let reports = round::read(&mut self.workers, self.serial);
+                Ok(inventory::describe(&reports))
+            }
+            "read" => {
+                let window = coverage::window(f)?;
+                let reports = round::read(&mut self.workers, self.serial);
+                let duties = inventory::flatten(&reports);
+                Ok(coverage::show(window, &duties, &self.series))
             }
             "trace" => {
                 f.expect(1)?;

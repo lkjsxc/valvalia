@@ -80,3 +80,16 @@ impl Proposal {
         }
     }
 }
+
+#[derive(Clone, Copy)]
+pub struct Decision {
+    pub id: usize,
+    pub commit: bool,
+}
+
+pub struct Ack {
+    pub id: usize,
+    pub team: usize,
+    pub commit: bool,
+    pub applied: bool,
+}

@@ -3,6 +3,7 @@ import argparse
 import oracle
 from difflib import unified_diff
 import os
+import shutil
 from pathlib import Path
 from subprocess import run, PIPE
 from tempfile import TemporaryDirectory
@@ -28,10 +29,39 @@ def compare(label, actual, expected):
     print(label, "PASS", len(expected), "bytes", flush=True)
 
 
+def discard_test(engine, cmd, tmp):
+    data = (INPUTS / "discard.in").read_bytes()
+    expected = (INPUTS / "discard.out").read_bytes()
+    compare(f"{engine} discard", execute(cmd, data), expected)
+
+    copied = Path(tmp) / "mutant"
+    copied.mkdir()
+    for source in HERE.glob("*.vva"):
+        shutil.copy(source, copied)
+    worker = copied / "worker.vva"
+    source = worker.read_text()
+    site = "if decision.commit {"
+    if source.count(site) != 1:
+        raise SystemExit("discard branch has changed")
+    worker.write_text(source.replace(site, "if true {"))
+    mutated = [copied / "main.vva" if arg == HERE / "main.vva" else arg for arg in cmd]
+    wrong = execute(mutated, data)
+    # First apply the very same oracle, then require the specific divergence.
+    try:
+        compare("mutant", wrong, expected)
+    except SystemExit as failure:
+        print(f"{engine} mutant failed the discard oracle as expected\n{failure}")
+    else:
+        raise SystemExit("discard mutant escaped")
+    changed = {(1, 0): (30, 90), (2, 0): (90, 150)}
+    prediction = ["reject gap 0 30"] + oracle.show(changed, {1: "Ada", 2: "Ben"}, 0, 120)
+    compare(f"{engine} exact mutant difference", wrong, oracle.lines(prediction))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 9))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 10))
     args = parser.parse_args()
     compiler = Path(os.environ["VALVALIA_COMPILER"]).resolve()
     flags = ["--no-store", "--library-dir", compiler.parent / "library"]
@@ -52,6 +82,8 @@ def main():
         compare("rust", execute([rust], data), expected)
         cmd = [compiler, "run", HERE / "main.vva", *flags, "--engine", args.engine, *GRANTS]
         compare(f"{args.engine} through {args.through}", execute(cmd, data), expected)
+        if args.through >= 9:
+            discard_test(args.engine, cmd, tmp)
 
 
 if __name__ == "__main__":
