@@ -1,0 +1,89 @@
+use crate::delivery::{Ticket, first};
+use crate::clock::Event;
+use crate::decision::Decision;
+use crate::model::{Key, Map};
+use crate::replay::{Slot, empty};
+use crate::schedule::{Kind, Pass};
+use crate::tree::{Tree, build};
+
+pub struct Worker {
+    pub ticket: Ticket,
+    pub state: Slot,
+    tree: Tree,
+    pub seen: usize,
+}
+
+pub fn open(map: &Map, id: usize, position: usize) -> Worker {
+    Worker {
+        ticket: first(id, position),
+        state: empty(),
+        tree: build(map),
+        seen: 0,
+    }
+}
+
+impl Worker {
+    pub fn holds(&self, input: &[Key], first: usize) -> bool {
+        if self.seen > input.len() || first == 0 || first > self.seen + 1 {
+            return false;
+        }
+        self.state.holds(&self.tree, &input[first - 1..self.seen])
+    }
+}
+
+pub struct Batch {
+    pub pass: Pass,
+    pub keys: Vec<Key>,
+}
+
+pub fn pack(input: &[Key], pass: Pass) -> Batch {
+    Batch {
+        pass,
+        keys: input[pass.start..pass.stop].to_vec(),
+    }
+}
+
+#[derive(Clone)]
+pub struct Reply {
+    pub ticket: Ticket,
+    pub decisions: Vec<Decision>,
+    pub next: usize,
+    pub seen: usize,
+    pub expiry: Option<usize>,
+}
+
+pub struct Return {
+    pub worker: Worker,
+    pub reply: Reply,
+}
+
+// The only data kept from a batch are copies of small, numbered Key
+// records. The best row ID is meaningful in this worker's map only.
+pub fn process(mut worker: Worker, map: &Map, batch: Batch) -> Return {
+    let mut decisions = Vec::new();
+    let pass = batch.pass;
+    match pass.kind {
+        Kind::Keys => {
+            for key in &batch.keys {
+                worker.state.key(map, &worker.tree, *key, &mut decisions);
+                worker.seen += 1;
+            }
+        }
+        Kind::Advance => {
+            worker.state.advance(map, &worker.tree, pass.at, Event::End, &mut decisions);
+        }
+        Kind::End => {
+            worker.state.finish(map, &worker.tree, pass.at, &mut decisions);
+        }
+    }
+    let next = worker.state.first_open(worker.seen);
+    let reply = Reply {
+        ticket: worker.ticket,
+        decisions,
+        next,
+        seen: worker.seen,
+        expiry: worker.state.expiry,
+    };
+    worker.ticket.pass += 1;
+    Return { worker, reply }
+}

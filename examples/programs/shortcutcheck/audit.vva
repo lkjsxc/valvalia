@@ -1,0 +1,67 @@
+// Fault injection is local to the owner. The proposed worker states
+// and original answers remain available to retry the same delivery.
+use crate::batch::Reply;
+use crate::delivery::{Owner, Refusal};
+use crate::model::Script;
+use crate::schedule::Pass;
+
+pub struct Saved {
+    pub cancelled: Option<Reply>,
+}
+
+pub fn empty() -> Saved {
+    Saved { cancelled: None }
+}
+
+fn refused(result: Result<bool, Refusal>, expected: Refusal) -> bool {
+    match result {
+        Ok(_) => false,
+        Err(actual) => actual == expected,
+    }
+}
+
+pub fn retry(owner: &Owner, script: &Script, pass: Pass, a: &Reply, b: &Reply,
+             previous: &Option<Reply>, out: &mut String) -> bool {
+    if let Some(old) = previous {
+        if owner.pass == 1 {
+            if !refused(owner.inspect(script, pass, old, b), Refusal::ScriptId) {
+                return false;
+            }
+            out.push_str("reject cancelled script\n");
+        } else {
+            if !refused(owner.inspect(script, pass, old, b), Refusal::PassId) {
+                return false;
+            }
+            out.push_str("reject stale pass\n");
+        }
+    }
+    if !refused(owner.inspect(script, pass, a, a), Refusal::Duplicate) {
+        return false;
+    }
+    let mut altered = b.clone();
+    altered.ticket.map = 3;
+    if !refused(owner.inspect(script, pass, a, &altered), Refusal::MapId) {
+        return false;
+    }
+    altered.ticket = b.ticket;
+    // Damage the second side after the first has passed its range check.
+    if altered.decisions.is_empty() {
+        altered.next += 1;
+    } else {
+        altered.decisions[0].first += 1;
+    }
+    if !refused(owner.inspect(script, pass, a, &altered), Refusal::Range) {
+        return false;
+    }
+    let mut wrong_time = b.clone();
+    wrong_time.expiry = Some(0);
+    if !refused(owner.inspect(script, pass, a, &wrong_time), Refusal::Deadline) {
+        return false;
+    }
+    out.push_str("reject duplicate map range deadline\nretry saved\n");
+    true
+}
+
+pub fn repeated(owner: &Owner, script: &Script, pass: Pass, a: &Reply, b: &Reply) -> bool {
+    refused(owner.inspect(script, pass, a, b), Refusal::PassId)
+}

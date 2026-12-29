@@ -1,0 +1,71 @@
+use crate::decision::{Decision, write};
+use crate::model::Script;
+use crate::replay::run;
+
+pub fn covered(trace: &[Decision], count: usize) -> bool {
+    let mut next = 1usize;
+    let mut clock = 0usize;
+    for d in trace {
+        if d.first != next || d.last < d.first || d.last > count || d.time < clock {
+            return false;
+        }
+        next = d.last + 1;
+        clock = d.time;
+    }
+    next == count + 1
+}
+
+pub struct Timing {
+    pub key: usize,
+    pub before: usize,
+    pub after: usize,
+}
+
+pub struct Differences {
+    pub first: Option<usize>,
+    pub timing: Vec<Timing>,
+}
+
+pub fn report(diff: &Differences, out: &mut String) {
+    if let Some(key) = diff.first {
+        out.push_str(&format!("first {}\n", key));
+    } else {
+        out.push_str("first none\n");
+    }
+    for t in &diff.timing {
+        out.push_str(&format!("timing {} {} {}\n", t.key, t.before, t.after));
+    }
+}
+
+pub fn complete(script: &Script) -> String {
+    let left = run(script, &script.maps[0]);
+    let right = if script.maps.len() == 2 {
+        run(script, &script.maps[1])
+    } else {
+        Vec::new()
+    };
+    render(script, &left, &right)
+}
+
+pub fn render(script: &Script, left: &[Decision], right: &[Decision]) -> String {
+    let count = script.keys.len();
+    let mut out = String::new();
+    if !covered(left, count) {
+        return "error coverage\n".to_string();
+    }
+    write(script, &script.maps[0], left, &mut out);
+    if script.maps.len() == 2 {
+        if !covered(right, count) {
+            return "error coverage\n".to_string();
+        }
+        write(script, &script.maps[1], right, &mut out);
+        if script.mode != "trace" {
+            let mut progress = crate::progress::start();
+            let Some(differences) = progress.compare(script, left, right) else {
+                return "error progress\n".to_string();
+            };
+            report(&differences, &mut out);
+        }
+    }
+    out
+}

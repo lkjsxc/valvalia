@@ -1,0 +1,7 @@
+show trace
+map m 5
+bind go g
+bind top g g
+key 0 g
+key 5 g
+end 12

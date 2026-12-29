@@ -1,0 +1,23 @@
+pass 1 keys 0
+old next 1 seen 1 expiry 5
+new next 2 seen 1 expiry -
+new action go 1 1 0 exact
+settled 0
+first none
+pass 2 keys 0
+old next 1 seen 1 expiry 5
+new next 2 seen 1 expiry -
+settled 0
+first none
+pass 3 advance 5
+old next 2 seen 1 expiry -
+old action go 1 1 5 timeout
+new next 2 seen 1 expiry -
+settled 1
+first none
+timing 1 5 0
+pass 4 end 6
+old next 2 seen 1 expiry -
+new next 2 seen 1 expiry -
+settled 1
+first none

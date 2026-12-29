@@ -1,0 +1,12 @@
+use std::task;
+fn compare(expected: usize) -> usize {
+    let (worker, local) = task::spawn(|| 7usize, || 8usize);
+    if local != expected {
+        worker.join();
+        return 0;
+    }
+    worker.join()
+}
+fn main(threads: Threads) -> usize {
+    compare(7) + compare(8)
+}

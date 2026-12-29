@@ -1,0 +1,10 @@
+fn dispatch(a: &mut Vec<usize>, b: &mut Vec<usize>) -> usize {
+    a.push(1);
+    b.push(2);
+    a.len() + b.len()
+}
+fn main() -> usize {
+    let mut left = Vec::new();
+    let mut right: Vec<usize> = Vec::new();
+    dispatch(&mut left, &mut right)
+}
