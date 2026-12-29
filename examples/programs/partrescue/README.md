@@ -7,8 +7,8 @@ beside its library, run the sample or the cumulative checks.
 p=examples/programs/partrescue
 V=$VALVALIA_COMPILER
 "$V" run "$p/main.vva" --no-store --library-dir "${V%/*}/library" --engine native --grant input --grant out < "$p/fixtures/pack.txt"
-python3 -B "$p/check.py" interpreter --through 3
-python3 -B "$p/check.py" native --through 3
+python3 -B "$p/check.py" interpreter --through 4
+python3 -B "$p/check.py" native --through 4
 rustc --edition=2021 -O "$p/witness.rs" -o target/comparison
 target/comparison < "$p/fixtures/pack.txt"
 ```
@@ -28,3 +28,8 @@ position and check must occur once, in any order. The first invalid record
 gets `error record reason`, counting the header as 1. The dot locates a
 missing record. Archive lines have a 96-byte limit and a frame has at most
 1,089 lines before its dot. Exceeding these limits ends the input session.
+
+Header suffix `scan` traces one snapshot. Each `offer R row r c hex`
+or `offer C column r c hex` comes from a line with exactly one unknown.
+A complete line whose residual is nonzero reports `bad R row` or
+`bad C column`. Rows take priority over columns.

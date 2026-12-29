@@ -1,0 +1,69 @@
+//! Row IDs precede column IDs. Every cell belongs to exactly two lines.
+use crate::grid::Grid;
+
+pub type Block = [u8; 16];
+
+#[derive(Clone, Copy)]
+pub struct Line {
+    pub id: usize,
+    pub missing: usize,
+    pub index_xor: usize,
+    pub residual: Block,
+}
+
+pub fn zero(bytes: &[u8]) -> bool {
+    for byte in bytes {
+        if *byte != 0 { return false; }
+    }
+    true
+}
+
+impl Line {
+    fn known(&mut self, bytes: &[u8]) {
+        for j in 0..bytes.len() {
+            self.residual[j] ^= bytes[j];
+        }
+    }
+
+    fn observe(&mut self, grid: &Grid, pos: usize) {
+        if grid.known[pos] {
+            self.known(grid.block(pos));
+        } else {
+            self.missing += 1;
+            // With a single unknown this aggregate is its exact flat index.
+            self.index_xor ^= pos;
+        }
+    }
+
+    pub fn scan(grid: &Grid, id: usize) -> Self {
+        let mut line = Line {
+            id,
+            missing: 0,
+            index_xor: 0,
+            residual: [0u8; 16],
+        };
+        let start = id * grid.width;
+        for j in 0..grid.width {
+            line.residual[j] = grid.checks[start + j];
+        }
+        if id < grid.rows {
+            for col in 0..grid.cols {
+                line.observe(grid, id * grid.cols + col);
+            }
+        } else {
+            let col = id - grid.rows;
+            for row in 0..grid.rows {
+                line.observe(grid, row * grid.cols + col);
+            }
+        }
+        line
+    }
+}
+
+pub fn scan_all(grid: &Grid) -> Vec<Line> {
+    let mut lines = Vec::new();
+    for id in 0..grid.rows + grid.cols {
+        lines.push(Line::scan(grid, id));
+    }
+    lines
+}

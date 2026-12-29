@@ -5,6 +5,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from oracle import Model, archive, command as request
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 V = Path(os.environ["VALVALIA_COMPILER"]).resolve()
@@ -24,27 +26,6 @@ def compare(label, got, want):
         a, b = got.splitlines(keepends=True), want.splitlines(keepends=True)
         i = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
         raise SystemExit(f"{label} line {i+1} got {a[i:i+3]!r}, expected {b[i:i+3]!r}")
-
-
-def parity(blocks, width):
-    # Count ones independently at each bit position.
-    return bytes(sum((sum(b[j] >> k & 1 for b in blocks) % 2) << k
-                     for k in range(8)) for j in range(width))
-
-
-def archive(data, cols, width):
-    stride = cols * width
-    rows = (len(data) + stride - 1) // stride
-    padded = data.ljust(rows * stride, b"\0")
-    blocks = [padded[i:i+width] for i in range(0, len(padded), width)]
-    text = [f"G {rows} {cols} {width} {len(data)}"]
-    for i, block in enumerate(blocks):
-        text.append(f"D {i//cols} {i%cols} {block.hex()}")
-    for r in range(rows):
-        text.append(f"R {r} {parity(blocks[r*cols:(r+1)*cols], width).hex()}")
-    for c in range(cols):
-        text.append(f"C {c} {parity(blocks[c::cols], width).hex()}")
-    return "\n".join(text) + "\n.\n"
 
 
 def packs(n):
@@ -91,7 +72,19 @@ def records():
         yield base.replace(old, new, 1), f"error {record} {why}\n"
 
 
+def scans():
+    samples = [archive(b"ABCD", 2, 1, losses) for losses in ([0], [0, 1], [0, 3], [])]
+    samples += [archive(b"ABCD", 2, 1).replace("R 0 03", "R 0 01"),
+                archive(bytes(range(37)), 2, 16, [2, 3])]
+    for frame in samples:
+        m = Model(frame)
+        m.scan()
+        yield request(frame, "scan"), m.text()
+
+
 def cases(n):
+    if n >= 4:
+        yield from scans()
     if n >= 3:
         yield from records()
     yield from packs(n)
@@ -122,7 +115,7 @@ def check(engine, stage, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 4))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 5))
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:

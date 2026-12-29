@@ -3,7 +3,14 @@
 use crate::grid::{allocate, Grid};
 use crate::wire::{fields, fault, Fault, Fields};
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum Mode {
+    List,
+    Scan,
+}
+
 pub struct Archive {
+    pub mode: Mode,
     pub grid: Grid,
 }
 
@@ -61,8 +68,11 @@ fn check_record(p: &Fields, g: &mut Grid, seen: &mut [bool]) -> Result<(), Fault
 
 pub fn read(lines: &[Vec<u8>]) -> Result<Archive, Fault> {
     let header = fields(&lines[0], 1);
+    let mut mode = Mode::List;
     if header.words.len() == 6 {
-        if header.words[5] != b"list" { return Err(fault(1, b"mode")); }
+        let name = header.words[5];
+        if name == b"scan" { mode = Mode::Scan; }
+        else if name != b"list" { return Err(fault(1, b"mode")); }
     } else { header.count(5)?; }
     if header.words[0] != b"G" { return Err(fault(1, b"header")); }
     let rows = header.number(1)?;
@@ -91,5 +101,5 @@ pub fn read(lines: &[Vec<u8>]) -> Result<Archive, Fault> {
     if lines.len() != count + 1 {
         return Err(fault(lines.len() + 1, b"missing"));
     }
-    Ok(Archive { grid })
+    Ok(Archive { grid, mode })
 }

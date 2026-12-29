@@ -1,5 +1,7 @@
 //! Part Rescue consumes only supplied bytes. All I/O belongs to this owner.
 mod wire;
+mod lines;
+mod offers;
 mod parse;
 mod parity;
 mod grid;
@@ -29,7 +31,16 @@ impl Frame {
         }
         if active && line.as_slice() == b"." {
             match parse::read(&self.lines) {
-                Ok(archive) => archive.grid.print(reply),
+                Ok(archive) => {
+                    if archive.mode == parse::Mode::List {
+                        archive.grid.print(reply);
+                    } else {
+                        let lines = lines::scan_all(&archive.grid);
+                        let report = offers::gather(&lines);
+                        offers::show(reply, &archive.grid, 1, &report);
+                        offers::failed_line(reply, &archive.grid, &report);
+                    }
+                }
                 Err(e) => error(reply, e),
             }
             self.lines.clear();
