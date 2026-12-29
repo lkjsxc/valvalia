@@ -1,0 +1,148 @@
+//! Four persistent parser slots. Only the owner touches capabilities,
+//! assigns work or publishes reports. No message can be observed mid-step.
+use crate::text::Code;
+use crate::layout::Layout;
+use crate::pending::Pending;
+use crate::publication::Queue;
+use crate::retry::Owner;
+use crate::schedule::{Mode, Schedule, Source};
+use crate::shutdown::Audit;
+use crate::text::{bad, Fault};
+use crate::worker::{self, Input, Message, Worker, WIDTH};
+
+struct Pool {
+    workers: Vec<Worker>,
+    delayed: Vec<Option<Message>>,
+    layout: Layout,
+    audit: Audit,
+}
+
+impl Pool {
+    fn new(layout: Layout) -> Pool {
+        let mut workers = Vec::new();
+        let mut delayed = Vec::new();
+        for _i in 0..WIDTH {
+            workers.push(Worker::idle());
+            delayed.push(None);
+        }
+        Pool { workers, delayed, layout, audit: Audit::default() }
+    }
+
+    fn start(&mut self, sources: &[Source], defaults: &[&str]) -> Queue {
+        let mut entries = Vec::new();
+        for i in 0..sources.len() {
+            let slot = self.layout.slot(i);
+            let ticket = sources[i].ticket;
+            let mut item = Pending::new(ticket);
+            self.audit.begin(&self.workers[slot]);
+            self.workers[slot].begin(ticket);
+            if let Some(old) = self.delayed[slot].take() {
+                if !item.receive(old, defaults[ticket.key.job]) {
+                    self.audit.stale += 1;
+                }
+            }
+            entries.push(item);
+        }
+        Queue::new(entries)
+    }
+
+    fn stop(&mut self, slot: usize, source: &mut Source) {
+        self.audit.retire(&mut self.workers[slot]);
+        source.stream.close();
+    }
+
+    /// Fill in physical order. A host read error ends just that attempt.
+    fn inputs(&self, sources: &mut [Source], queue: &Queue) -> Vec<Input> {
+        let mut batch = Vec::new();
+        for slot in 0..WIDTH {
+            let i = self.layout.logical(slot);
+            if i >= sources.len() || queue.entries[i].done {
+                batch.push(Input::Idle);
+                continue;
+            }
+            let source = &mut sources[i];
+            match source.stream.next() {
+                Ok(input) => batch.push(input),
+                Err(e) => batch.push(Input::Error(e)),
+            }
+        }
+        batch
+    }
+
+    fn deliver(&mut self, slot: usize, source: &mut Source, item: &mut Pending,
+               input: Input, default: &str) {
+        let used = self.workers[slot].used;
+        let reply = self.workers[slot].reply.take();
+        if source.mode == Mode::Cancel {
+            item.reject(bad(0, Code::Cancel));
+        } else if let Some(mut message) = reply {
+            if source.mode == Mode::Late {
+                self.delayed[slot] = Some(message);
+                item.reject(bad(0, Code::Cancel));
+            } else {
+                if source.mode == Mode::Skip {
+                    message.sequence += 1;
+                }
+                if source.mode == Mode::Repeat && message.sequence != 0 {
+                    message.sequence -= 1;
+                }
+                if !item.receive(message, default) {
+                    self.audit.stale += 1;
+                }
+            }
+        }
+        if item.done {
+            self.stop(slot, source);
+        } else {
+            source.stream.give_back(input, used);
+        }
+    }
+
+    fn step(&mut self, sources: &mut [Source], queue: &mut Queue, defaults: &[&str]) {
+        let mut inputs = self.inputs(sources, queue);
+        if self.layout.parallel {
+            worker::joined(&mut self.workers, &inputs);
+        } else {
+            worker::round(&mut self.workers, &inputs);
+        }
+        // The join has ended every shared input loan. The owner can now
+        // move an unread tail back to a file cursor or release it.
+        for step in 0..sources.len() {
+            let i = self.layout.deliver(sources.len(), step);
+            if !queue.entries[i].done {
+                let slot = self.layout.slot(i);
+                let default = defaults[sources[i].ticket.key.job];
+                let input = std::mem::replace(&mut inputs[slot], Input::Idle);
+                self.deliver(slot, &mut sources[i], &mut queue.entries[i], input, default);
+            }
+        }
+    }
+
+    fn run(&mut self, sources: &mut [Source], owner: &mut Owner, out: &mut String) {
+        let mut queue = self.start(sources, &owner.names.defaults);
+        while queue.waiting() {
+            self.step(sources, &mut queue, &owner.names.defaults);
+            queue.flush(owner, out);
+        }
+        self.audit.finish_wave(queue);
+    }
+
+    fn shutdown(self, out: &mut String) {
+        self.audit.shutdown(self.workers, self.delayed, out);
+    }
+}
+
+pub fn execute(layout: Layout, files: &mut ReadDirectory, owner: &mut Owner,
+               plan: &str, out: &mut String) -> Result<(), Fault> {
+    let mut schedule = Schedule::new(plan);
+    let mut pool = Pool::new(layout);
+    loop {
+        let mut sources = schedule.wave(files, owner.names)?;
+        if sources.is_empty() {
+            break;
+        }
+        pool.run(&mut sources, owner, out);
+    }
+    pool.shutdown(out);
+    Ok(())
+}

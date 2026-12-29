@@ -1,0 +1,77 @@
+//! The owner accepts messages only for a live ticket, in exact sequence.
+//! Records never become visible on their own.
+use crate::text::Code;
+use crate::publication::{cost, BUDGET};
+use crate::lcov::Report;
+use crate::text::{bad, Fault};
+use crate::worker::{Body, Message, Ticket};
+
+pub struct Pending {
+    pub ticket: Ticket,
+    next: usize,
+    report: Report,
+    failure: Option<Fault>,
+    pub done: bool,
+    pub bytes: usize,
+    pub discarded: usize,
+}
+
+impl Pending {
+    pub fn new(ticket: Ticket) -> Pending {
+        Pending { ticket, next: 0, report: Report::new(), failure: None, done: false, bytes: 0, discarded: 0 }
+    }
+
+    pub fn reject(&mut self, error: Fault) {
+        self.failure = Some(error);
+        self.discarded += self.report.records.len();
+        self.bytes = 0;
+        self.done = true;
+        self.report = Report::new();
+    }
+
+    /// A stale packet cannot fail a current attempt, even when the
+    /// replacement has the same external job ID and attempt number.
+    pub fn receive(&mut self, message: Message, default: &str) -> bool {
+        if self.done || !self.ticket.same(message.ticket) {
+            return false;
+        }
+        if message.sequence != self.next {
+            self.reject(bad(0, Code::Sequence));
+            return true;
+        }
+        self.next += 1;
+        match message.body {
+            Body::Record(record) => {
+                let size = cost(&record);
+                if size > BUDGET - self.bytes {
+                    self.reject(bad(record.at, Code::Pending));
+                    return true;
+                }
+                self.bytes += size;
+                if let Err(e) = self.report.stage(record, default) {
+                    self.reject(e);
+                }
+            }
+            Body::Failure(e) => self.reject(e),
+            Body::Finish => self.done = true,
+        }
+        true
+    }
+
+    pub fn take(&mut self) -> Result<Report, Fault> {
+        if !self.done {
+            return Err(bad(0, Code::Unfinished));
+        }
+        self.bytes = 0;
+        if let Some(error) = self.failure.take() {
+            return Err(error);
+        }
+        Ok(std::mem::replace(&mut self.report, Report::new()))
+    }
+}
+
+impl Pending {
+    pub fn drained(&self) -> bool {
+        self.done && self.bytes == 0 && self.failure.is_none() && self.report.records.is_empty()
+    }
+}

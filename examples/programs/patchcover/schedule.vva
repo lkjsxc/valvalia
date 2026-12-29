@@ -1,0 +1,82 @@
+//! One wave assigns at most four attempts. A line containing just a dash
+//! starts a new wave, making an idle or cancelled slot available again.
+use crate::text::Code;
+use crate::manifest::Names;
+use crate::retry::request;
+use crate::text::{bad, number, Fault};
+use crate::worker::{Ticket, WIDTH};
+use crate::stream::Stream;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Mode {
+    Normal,
+    Cancel,
+    Late,
+    Skip,
+    Repeat,
+}
+
+pub struct Source {
+    pub ticket: Ticket,
+    pub mode: Mode,
+    pub stream: Stream,
+}
+
+fn mode(s: &str, at: usize) -> Result<Mode, Fault> {
+    match s {
+        "normal" => Ok(Mode::Normal),
+        "cancel" => Ok(Mode::Cancel),
+        "late" => Ok(Mode::Late),
+        "skip" => Ok(Mode::Skip),
+        "repeat" => Ok(Mode::Repeat),
+        _ => Err(bad(at, Code::Mode)),
+    }
+}
+
+impl Source {
+    fn open(files: &mut ReadDirectory, line: &str, at: usize, names: &Names) -> Result<Source, Fault> {
+        let (head, options) = line.split_once("|").ok_or(bad(at, Code::Schedule))?;
+        let item = request(head, names, at)?;
+        let mut fields = options.split_whitespace();
+        let block = number(fields.next().ok_or(bad(at, Code::Schedule))?, at, 4096)?;
+        let delay = number(fields.next().ok_or(bad(at, Code::Schedule))?, at, 128)?;
+        let policy = mode(fields.next().ok_or(bad(at, Code::Schedule))?, at)?;
+        if block == 0 || fields.next().is_some() {
+            return Err(bad(at, Code::Schedule));
+        }
+        let stream = Stream::open(files, item.path, block, delay);
+        let ticket = Ticket { key: item.key, ordinal: at };
+        Ok(Source { ticket, mode: policy, stream })
+    }
+
+}
+
+pub struct Schedule<'a> {
+    lines: Vec<&'a str>,
+    at: usize,
+}
+
+impl<'a> Schedule<'a> {
+    pub fn new(plan: &'a str) -> Schedule<'a> {
+        Schedule { lines: plan.lines().collect(), at: 0 }
+    }
+
+    pub fn wave(&mut self, files: &mut ReadDirectory, names: &Names) -> Result<Vec<Source>, Fault> {
+        let mut items = Vec::new();
+        while self.at < self.lines.len() {
+            let line = self.lines[self.at];
+            self.at += 1;
+            if line == "-" {
+                if !items.is_empty() {
+                    break;
+                }
+            } else {
+                if items.len() == WIDTH {
+                    return Err(bad(self.at, Code::Width));
+                }
+                items.push(Source::open(files, line, self.at, names)?);
+            }
+        }
+        Ok(items)
+    }
+}
