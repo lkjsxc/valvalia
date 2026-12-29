@@ -1,0 +1,18 @@
+// expect: reject E_UNSUPPORTED
+// witness: {"rustAccept":false}
+use std::ops::Index;
+struct Spot(usize);
+struct View<'a> { rows: &'a [usize] }
+impl<'a, 'k: 'a> Index<&'k Spot> for View<'a> {
+    type Output = usize;
+    fn index(&self, key: &'k Spot) -> &usize { &self.rows[key.0] }
+}
+fn get<T: for<'k> Index<&'k Spot, Output = usize>>(v: &T) -> usize {
+    let k = Spot(1);
+    v[&k]
+}
+pub fn probe() -> usize {
+    let rows = [40usize, 42];
+    let v = View { rows: &rows };
+    get(&v)
+}

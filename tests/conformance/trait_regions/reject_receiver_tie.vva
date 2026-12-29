@@ -1,0 +1,13 @@
+// expect: reject E_UNSUPPORTED
+// witness: {"rustAccept":false}
+struct Slot<'a, 'b>(&'a usize, &'b usize);
+trait Store<K> { fn store(&mut self, k: K); }
+impl<'a, 'k> Store<&'k usize> for Slot<'a, 'k> {
+    fn store(&mut self, k: &'k usize) { self.1 = k; }
+}
+pub fn probe() -> usize {
+    let x = 2usize;
+    let mut s = Slot(&x, &x);
+    { let y = 40usize; s.store(&y); }
+    *s.1
+}

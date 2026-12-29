@@ -1,0 +1,18 @@
+// expect: value 42
+// witness: {}
+use std::ops::{Index, IndexMut};
+struct Spot(usize);
+struct View<'a> { rows: &'a mut [usize] }
+impl<'a> Index<&Spot> for View<'a> {
+    type Output = usize;
+    fn index(&self, key: &Spot) -> &usize { &self.rows[key.0] }
+}
+impl<'a, 'k> IndexMut<&'k Spot> for View<'a> {
+    fn index_mut(&mut self, key: &'k Spot) -> &mut usize { &mut self.rows[key.0] }
+}
+pub fn probe() -> usize {
+    let mut values = [40usize, 0];
+    let mut v = View { rows: &mut values };
+    v[&Spot(0)] += 2;
+    v[&Spot(0)]
+}

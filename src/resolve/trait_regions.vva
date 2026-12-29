@@ -252,6 +252,28 @@ fn constructors(source: &Program, owner: usize, position: usize) -> bool {
     true
 }
 
+/// Selection sees the nominal type but erases its lifetimes. Each must
+/// therefore be available independently of the trait arguments and the
+/// other receiver lifetimes, including that of an outer reference.
+fn independent_receiver(source: &Program, implementation: &Impl, referent: TypeId) -> bool {
+    let Some(header) = implementation.trait_ty else { return false; };
+    let Type::Path(path) = &source.types[referent].kind else { return false; };
+    let Some(declaration) = path.declaration else { return false; };
+    let parameters = match source.declarations[declaration].item {
+        Item::Struct(owner) => &source.structs[owner].generics,
+        Item::Enum(owner) => &source.enums[owner].generics,
+        _ => return false,
+    };
+    // Count every lifetime slot before relying on the written names.
+    if !path.bindings.is_empty() || path.args.len() != parameters.len() { return false; }
+    for (parameter, argument) in parameters.iter().zip(&path.args) {
+        if parameter.lifetime {
+            if !matches!(&source.types[*argument].kind, Type::Path(name) if name.name.starts_with('\'')) { return false; }
+        } else if trait_argument_regions(source, *argument) != (false, false) { return false; }
+    }
+    holds_for_every(source, implementation, header, implementation.target)
+}
+
 fn check_impl(source: &Program, index: usize, owner: usize, position: usize,
     lifetime: &str, span: Span, annotations: &mut Vec<(TypeId, TraitRegion)>) -> Result<(), Diagnostic> {
     let implementation = &source.impls[index];
@@ -264,10 +286,11 @@ fn check_impl(source: &Program, index: usize, owner: usize, position: usize,
         }
         *inner
     } else { target };
-    if trait_argument_regions(source, referent) != (false, false)
-        && !(tied_result(source, index, lifetime) && constructors(source, owner, position)) {
+    let nested = trait_argument_regions(source, referent) != (false, false);
+    if nested && !(tied_result(source, index, lifetime) && constructors(source, owner, position))
+        && !independent_receiver(source, implementation, referent) {
         return Err(Diagnostic::new(source.types[target].span, "E_UNSUPPORTED",
-            "regional trait implementations require a receiver with no nested regions"));
+            "regional trait implementations require independent receiver lifetimes"));
     }
     // A prerequisite that names no lifetime asks the same for each of them.
     let regional = |bound: &TypeId| -> bool {
@@ -302,9 +325,9 @@ fn check_impl(source: &Program, index: usize, owner: usize, position: usize,
         if lifetime == "'static" {
             let Type::Ref { lifetime: written, .. } = &source.types[parameter.ty].kind else { continue; };
             if written != "'static" {
-                // A call by path or by dot sees this parameter, not the application, so it
-                // would accept any lifetime. Traits without members keep that older form.
-                if source.traits[owner].associated.is_empty() || standard_operator(source, owner, position) { continue; }
+                // A call by path or by dot sees this parameter and would accept
+                // any lifetime. Keep the older exceptions for plain receivers.
+                if !nested && (source.traits[owner].associated.is_empty() || standard_operator(source, owner, position)) { continue; }
                 return Err(Diagnostic::new(source.types[parameter.ty].span, "E_UNSUPPORTED",
                     "a method of an implementation for a 'static argument must take it for 'static; help: write &'static here too"));
             }
@@ -369,8 +392,8 @@ fn written(source: &Program, first: TypeId) -> Option<Vec<String>> {
     Some(found)
 }
 
-/// Whether an implementation holds for every choice of the lifetimes in one of
-/// its trait's arguments. Types do not record lifetimes, so it can be selected
+/// Whether an implementation holds for every choice of the lifetimes in its
+/// receiver or a trait argument. Types do not record lifetimes, so it can be selected
 /// by type alone exactly when no choice is left out: each lifetime is one of its
 /// own and stands nowhere else in the header.
 fn holds_for_every(source: &Program, implementation: &Impl, header: TypeId, argument: TypeId) -> bool {

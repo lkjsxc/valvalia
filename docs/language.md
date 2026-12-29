@@ -3186,6 +3186,17 @@ parameter used only in the corresponding impl argument also permits every
 input region. Fixed arguments consumed by trait calls still need their
 ordinary reference origins to outlive the selected region. Both execution
 routes run the resulting ordinary checked calls.
+
+A struct or enum receiver can also carry [independent lifetimes](../tests/conformance/trait_regions/receiver_index.vva),
+as in `impl<'a> Index<&Spot> for View<'a>`. Write each receiver lifetime
+as `'_` or as a separate implementation parameter used once in the header.
+The receiver can take a [value holding a view](../tests/conformance/trait_regions/receiver_record.vva)
+under the same rule. A reference returned by indexing can outlive the key
+but [must keep the receiver alive](../tests/conformance/trait_regions/reject_receiver_owner.vva).
+Sharing the key's lifetime with [any receiver parameter](../tests/conformance/trait_regions/reject_receiver_tie.vva)
+or [requiring the key to outlive the receiver's data](../tests/conformance/trait_regions/reject_receiver_bound.vva)
+does not establish independence.
+
 A call by the trait's path, such as `Trait::member(x, &key)` or
 `<T as Trait<&'q X>>::member(x, key)`, finds the bound
 [as a method call does](../tests/conformance/trait_paths/bound_reference_argument.vva).

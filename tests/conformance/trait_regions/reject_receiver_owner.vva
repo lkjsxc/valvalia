@@ -1,0 +1,15 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+use std::ops::Index;
+struct Spot(usize);
+struct View<'a> { rows: &'a [usize] }
+impl<'a> Index<&Spot> for View<'a> {
+    type Output = usize;
+    fn index(&self, key: &Spot) -> &usize { &self.rows[key.0] }
+}
+pub fn probe() -> usize {
+    let values = [42usize];
+    let keep;
+    { let v = View { rows: &values }; keep = &v[&Spot(0)]; }
+    *keep
+}
