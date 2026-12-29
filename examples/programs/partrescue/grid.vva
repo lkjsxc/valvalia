@@ -1,0 +1,63 @@
+use crate::wire::{fault, number, hex, Fault, Fields};
+
+pub struct Grid {
+    pub rows: usize,
+    pub cols: usize,
+    pub width: usize,
+    pub length: usize,
+    pub data: Vec<u8>,
+}
+
+pub fn allocate(cols: usize, width: usize, length: usize) -> Result<Grid, Fault> {
+    if cols == 0 || cols > 32 || (width != 1 && width != 16) {
+        return Err(fault(1, b"dimensions"));
+    }
+    let stride = cols * width;
+    if length > stride * 32 {
+        return Err(fault(1, b"length"));
+    }
+    let rows = (length + stride - 1) / stride;
+    let data = vec![0u8; rows * stride];
+    Ok(Grid { rows, cols, width, length, data })
+}
+
+impl Grid {
+    pub fn cells(&self) -> usize { self.rows * self.cols }
+
+    pub fn block(&self, pos: usize) -> &[u8] {
+        let start = pos * self.width;
+        &self.data[start..start + self.width]
+    }
+
+    pub fn print(&self, out: &mut Vec<u8>) {
+        out.push(71);
+        number(out, self.rows);
+        number(out, self.cols);
+        number(out, self.width);
+        number(out, self.length);
+        out.push(10);
+        for i in 0..self.cells() {
+            out.push(68);
+            number(out, i / self.cols);
+            number(out, i % self.cols);
+            hex(out, self.block(i));
+            out.push(10);
+        }
+        out.extend_from_slice(b".\n");
+    }
+}
+
+pub fn pack(p: &Fields) -> Result<Grid, Fault> {
+    p.count(4)?;
+    let cols = p.number(1)?;
+    let width = p.number(2)?;
+    let bytes = p.words[3];
+    let empty = bytes == b"-";
+    let length = if empty { 0 } else { bytes.len() / 2 };
+    let mut g = allocate(cols, width, length)?;
+    if !empty {
+        if length == 0 { return Err(fault(1, b"size")); }
+        p.decode(3, &mut g.data[..length])?;
+    }
+    Ok(g)
+}

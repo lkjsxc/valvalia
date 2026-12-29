@@ -1,0 +1,43 @@
+//! Part Rescue consumes only supplied bytes. All I/O belongs to this owner.
+mod wire;
+mod grid;
+
+use wire::{fields, error, fault, Fault};
+
+fn request(line: &[u8], out: &mut Vec<u8>) -> Result<(), Fault> {
+    let p = fields(line, 1);
+    if p.words[0] == b"P" {
+        let g = grid::pack(&p)?;
+        g.print(out);
+        return Ok(());
+    }
+    Err(fault(1, b"command"))
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let mut chunk = [0u8; 4096];
+    let mut line: Vec<u8> = Vec::new();
+    let mut reply: Vec<u8> = Vec::new();
+    loop {
+        let size = input.read(&mut chunk).unwrap();
+        if size == 0 { break; }
+        for i in 0..size {
+            let byte = chunk[i];
+            if byte == 10 {
+                if let Err(e) = request(&line, &mut reply) {
+                    error(&mut reply, e);
+                }
+                out.write(&reply);
+                reply.clear();
+                line.clear();
+            } else {
+                if line.len() == 33000 {
+                    out.write(b"error 1 limit\n");
+                    return;
+                }
+                line.push(byte);
+            }
+        }
+    }
+    if line.len() != 0 { out.write(b"error 1 truncated\n"); }
+}
