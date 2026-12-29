@@ -7,8 +7,8 @@ valvalia executable with an adjacent library directory and Rust on PATH.
 export VALVALIA_COMPILER="$PWD/target/valvalia"
 P=examples/programs/basinfill
 "$VALVALIA_COMPILER" run "$P/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$P/fixtures/map.txt"
-python3 -B "$P/check.py" interpreter --through 8
-python3 -B "$P/check.py" native --through 8
+python3 -B "$P/check.py" interpreter --through 9
+python3 -B "$P/check.py" native --through 9
 rustc --edition=2021 -O "$P/witness.rs" -o target/basin-rust
 target/basin-rust < "$P/fixtures/map.txt"
 ```
@@ -37,7 +37,7 @@ already have put a cheaper frontier cell on the queue. A value of 256
 means unknown internally.
 
 `fill` adds depth rows, checked volume and the first deepest index. Run
-`--through 8` to also run a scratch diagonal-step mutation. The corner hole
+`--through 9` to also run a scratch diagonal-step mutation. The corner hole
 in [the control pair](fixtures/diagonal.txt) must have no effect on the
 center. A hole directly above it drains the center.
 
@@ -73,3 +73,14 @@ and produces no offers. Every neighboring pair then satisfies the same
 relaxation rule, including across cuts. Following any optimal path from
 its outlet shows that no cell can still be too high. The program checks
 each result against the whole-grid solver before answering queries.
+
+`audit` uses the rounds format and deliberately damages copies of
+the first replies. It checks the specific reason for each rejection.
+On each following edit it also replays the cheapest offer from the
+preceding revision, if one exists, before accepting the undamaged
+batches. Even a valid destination and a physically possible height
+cannot make an old offer current. The owner checks coverage, completion,
+revision, round, unique sender, endpoints, direction, advertised cost and
+the full set of improvements before replacing any strip. These checks
+alone cannot prove local optimality. The separate serial solve checks the
+final field.

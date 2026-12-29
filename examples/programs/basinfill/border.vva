@@ -16,6 +16,7 @@ pub struct Offer {
     pub cost: usize,
 }
 
+#[derive(Clone)]
 pub struct Batch {
     pub edit: usize,
     pub round: usize,
@@ -29,6 +30,8 @@ pub struct Batch {
 // The owner retains the prior surfaces and input messages until all
 // proposals have been inspected. Revisions restart round numbering.
 pub struct Board {
+    pub audit: bool,
+    pub saved: Option<Offer>,
     pub edit: usize,
     pub round: usize,
     pub reset: bool,
@@ -50,6 +53,8 @@ pub fn start(g: &Grid, slots: usize) -> Board {
         strips.push(flood::blank(g, left, right));
     }
     Board {
+        audit: false,
+        saved: None,
         edit: 0,
         round: 0,
         reset: true,

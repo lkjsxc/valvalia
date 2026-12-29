@@ -1,0 +1,88 @@
+// Exercise the same accept/reject boundary used for real replies. Keep
+// each injected fault separate and require its specific rejection.
+use crate::border::{Board, Batch};
+use crate::terrain::{Grid, Fault, fault};
+use crate::validate;
+
+fn expect(g: &Grid, board: &Board, damaged: &[Batch], why: &str,
+          out: &mut String) -> Result<(), Fault> {
+    if let Err(e) = validate::all(g, board, damaged) {
+        if e.kind == why {
+            out.push_str(&format!("reject {} {}\n", board.edit, why));
+            return Ok(());
+        }
+    }
+    Err(fault(0, 0, "audit"))
+}
+
+fn envelopes(g: &Grid, board: &Board, replies: &[Batch],
+             out: &mut String) -> Result<(), Fault> {
+    let mut damaged = replies.to_vec();
+    let last = damaged.pop().unwrap();
+    expect(g, board, &damaged, "incomplete", out)?;
+    damaged.push(last);
+    damaged.push(replies[0].clone());
+    expect(g, board, &damaged, "repeat", out)?;
+    damaged.pop();
+    damaged[0].edit += 1;
+    expect(g, board, &damaged, "edit", out)?;
+    damaged[0].edit -= 1;
+    damaged[0].round += 1;
+    expect(g, board, &damaged, "round", out)?;
+    damaged[0].round -= 1;
+    damaged[0].settled = false;
+    expect(g, board, &damaged, "unfinished", out)?;
+    damaged[0].settled = true;
+    damaged[0].sender = replies.len();
+    expect(g, board, &damaged, "sender", out)?;
+    damaged[0].sender = 0;
+    damaged[0].surface.left += 1;
+    expect(g, board, &damaged, "coverage", out)
+}
+
+fn messages(g: &Grid, board: &Board, replies: &[Batch], j: usize,
+            out: &mut String) -> Result<(), Fault> {
+    let mut damaged = replies.to_vec();
+    let original = replies[j].offers[0];
+    damaged[j].offers[0].round += 1;
+    expect(g, board, &damaged, "late", out)?;
+    damaged[j].offers[0] = original;
+    damaged[j].offers[0].sender += 1;
+    expect(g, board, &damaged, "origin", out)?;
+    damaged[j].offers[0] = original;
+    damaged[j].offers[0].side = 9;
+    expect(g, board, &damaged, "direction", out)?;
+    damaged[j].offers[0] = original;
+    damaged[j].offers[0].dst = g.ground.len();
+    expect(g, board, &damaged, "coordinate", out)?;
+    damaged[j].offers[0] = original;
+    damaged[j].offers[0].cost += 1;
+    expect(g, board, &damaged, "cost", out)?;
+    damaged[j].offers[0] = original;
+    damaged[j].offers.push(original);
+    expect(g, board, &damaged, "duplicate", out)?;
+    damaged[j].offers.pop();
+    damaged[j].offers.pop();
+    expect(g, board, &damaged, "missing", out)
+}
+
+pub fn inject(g: &Grid, board: &Board, replies: &[Batch],
+              out: &mut String) -> Result<(), Fault> {
+    if board.edit == 0 {
+        envelopes(g, board, replies, out)?;
+        for j in 0..replies.len() {
+            if !replies[j].offers.is_empty() {
+                messages(g, board, replies, j, out)?;
+                break;
+            }
+        }
+    }
+    if let Some(old) = board.saved {
+        let mut damaged = replies.to_vec();
+        damaged[old.sender].offers.push(old);
+        out.push_str(&format!("replay {} {} {} {}\n",
+            old.edit, old.src, old.dst, old.cost));
+        expect(g, board, &damaged, "stale", out)?;
+    }
+    Ok(())
+}

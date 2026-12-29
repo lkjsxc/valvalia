@@ -5,6 +5,7 @@ use crate::compass;
 // Every real spill, including 255, is strictly below this marker.
 pub const UNKNOWN: usize = 256;
 
+#[derive(Clone)]
 pub struct Surface {
     pub left: usize,
     pub right: usize,
@@ -26,6 +27,7 @@ impl Surface {
     }
 }
 
+#[derive(Clone)]
 pub struct Work {
     pub removed: usize,
     pub visited: usize,

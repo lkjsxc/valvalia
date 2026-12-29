@@ -1,3 +1,4 @@
+use crate::{audit, validate};
 use crate::border::{self, Board, Batch};
 use crate::terrain::{Grid, Fault, fault};
 use crate::flood::Surface;
@@ -13,20 +14,9 @@ pub fn zero() -> Counts {
     Counts { rounds: 0, messages: 0, removed: 0, visited: 0 }
 }
 
-fn check(board: &Board, replies: &[Batch]) -> Result<(), Fault> {
-    if replies.len() != board.strips.len() {
-        return Err(fault(0, 0, "incomplete"));
-    }
-    for slot in 0..replies.len() {
-        if replies[slot].sender != slot || !replies[slot].settled {
-            return Err(fault(0, 0, "unfinished"));
-        }
-    }
-    Ok(())
-}
-
 fn install(board: &mut Board, replies: Vec<Batch>, counts: &mut Counts,
            trace: bool, out: &mut String) {
+    if board.round == 0 { board.saved = None; }
     let mut strips = Vec::new();
     let mut mail = Vec::new();
     let mut sizes = Vec::new();
@@ -36,6 +26,13 @@ fn install(board: &mut Board, replies: Vec<Batch>, counts: &mut Counts,
         counts.messages += reply.offers.len();
         sizes.push(reply.offers.len());
         for offer in reply.offers {
+            if board.audit {
+                let lower = match board.saved {
+                    Some(best) => offer.cost < best.cost,
+                    None => true,
+                };
+                if lower { board.saved = Some(offer); }
+            }
             mail.push(offer);
         }
         strips.push(reply.surface);
@@ -60,7 +57,10 @@ pub fn converge(g: &Grid, board: &mut Board, trace: bool,
             return Err(fault(0, 0, "rounds"));
         }
         let replies = border::serial(g, board);
-        check(board, &replies)?;
+        if board.audit && board.round == 0 {
+            audit::inject(g, board, &replies, out)?;
+        }
+        validate::all(g, board, &replies)?;
         install(board, replies, &mut counts, trace, out);
         if out.len() > 2097152 { return Err(fault(0, 0, "output")); }
         if board.incoming.is_empty() {

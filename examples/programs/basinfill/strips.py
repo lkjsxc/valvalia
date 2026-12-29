@@ -128,3 +128,20 @@ def rounds(request):
         yield request_for(request, "rounds", grid, k, commands, 4), expected, False
     grid = [[255]*3, [255, 0, 255], [255]*3]
     yield request_for(request, "rounds", grid, 3, commands=[]), history(grid, 1, 3, []), False
+
+
+def audits(request):
+    grid = [[9]*6, [9, 1, 1, 1, 1, 9], [9]*6]
+    commands = ["open 1 2", "close 1 2", "ask after 1 3"] * 2
+    expected = history(grid, 4, 2, commands)
+    kinds = ("incomplete repeat edit round unfinished sender coverage "
+             "late origin direction coordinate cost duplicate missing")
+    expected = "".join(f"reject 0 {k}\n" for k in kinds.split()) + expected
+    for edit in range(1, 5):
+        # The first initial cheapest offer is top row at nine. After
+        # opening the center-left border, its one crosses to center-right.
+        prev = "8 9 1" if edit % 2 == 0 else "2 3 9"
+        before = f"round {edit} 0 "
+        evidence = f"replay {edit-1} {prev}\nreject {edit} stale\n"
+        expected = expected.replace(before, evidence + before)
+    yield request_for(request, "audit", grid, 2, commands, 4), expected, False

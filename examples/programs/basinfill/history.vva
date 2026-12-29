@@ -85,8 +85,9 @@ pub fn snapshot(g: &Grid, state: &State, out: &mut String) {
 pub fn play(plan: &Plan, out: &mut String) -> Result<(), Fault> {
     let g = &plan.grid;
     let mut state = initial(g)?;
-    let tiled = plan.mode == "rounds";
+    let tiled = plan.mode == "rounds" || plan.mode == "audit";
     let mut board = border::start(g, plan.slots);
+    board.audit = plan.mode == "audit";
     if tiled {
         rounds::converge(g, &mut board, true, out)?;
         rounds::compare(g, &board, &state.surface)?;

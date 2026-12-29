@@ -1,3 +1,5 @@
+mod audit;
+mod validate;
 mod rounds;
 mod border;
 mod tiles;
@@ -14,7 +16,7 @@ use crate::terrain::{Plan, Fault};
 
 fn run(plan: &Plan, out: &mut String) -> Result<(), Fault> {
     if plan.mode == "tiles" { return tiles::play(plan, out); }
-    if plan.mode == "edit" || plan.mode == "rounds" { return history::play(plan, out); }
+    if plan.mode == "edit" || plan.mode == "rounds" || plan.mode == "audit" { return history::play(plan, out); }
     if plan.mode == "route" {
         let g = &plan.grid;
         let open = flood::outlets(g);
