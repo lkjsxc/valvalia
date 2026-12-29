@@ -1,0 +1,74 @@
+use crate::job::Job;
+use crate::ticket::Stamp;
+
+// A serial is issued once, at the first observed outcome of a front.
+// Serial zero is the sentinel for a key with no filed physical sheet.
+pub struct Paper {
+    pub fed: usize,
+    pub pending: usize,
+    pub complete: usize,
+    pub spoiled: usize,
+    pub finished: Vec<usize>,
+    pub rejects: Vec<Stamp>,
+    pub paused: Vec<Stamp>,
+}
+
+impl Paper {
+    pub fn new(j: Job) -> Self {
+        Self {
+            fed: 0,
+            pending: 0,
+            complete: 0,
+            spoiled: 0,
+            finished: vec![0usize; j.keys],
+            rejects: Vec::new(),
+            paused: Vec::new(),
+        }
+    }
+
+    pub fn issue(&mut self, serial: usize) {
+        assert_eq!(serial, self.fed + 1);
+        self.fed = serial;
+        self.pending += 1;
+    }
+
+    pub fn file(&mut self, slot: usize, serial: usize) {
+        assert_eq!(self.finished[slot], 0usize);
+        self.finished[slot] = serial;
+        self.pending -= 1;
+        self.complete += 1;
+    }
+
+    pub fn spoil(&mut self) {
+        self.pending -= 1;
+        self.spoiled += 1;
+    }
+
+    pub fn balanced(&self) -> bool {
+        self.fed == self.pending + self.complete + self.spoiled
+    }
+
+    pub fn audit(&self) {
+        assert!(self.balanced());
+        assert_eq!(self.pending, 0usize);
+        assert_eq!(self.complete, self.finished.len());
+        let mut used = vec![false; self.fed + 1];
+        for &serial in &self.finished {
+            assert!(serial > 0 && serial <= self.fed);
+            assert!(!used[serial]);
+            used[serial] = true;
+        }
+    }
+
+    pub fn report(&self, text: &mut String) {
+        assert_eq!(self.paused.len(), self.pending);
+        assert_eq!(self.rejects.len(), self.spoiled);
+        assert!(self.balanced());
+        text.push_str("paper");
+        crate::printer::field(text, self.fed);
+        crate::printer::field(text, self.pending);
+        crate::printer::field(text, self.complete);
+        crate::printer::field(text, self.spoiled);
+        text.push('\n');
+    }
+}

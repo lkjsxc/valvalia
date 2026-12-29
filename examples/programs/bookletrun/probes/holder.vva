@@ -1,0 +1,12 @@
+linear struct Ticket { sides: Box<usize> }
+impl Ticket {
+    fn new() -> Self { Self { sides: Box::new(1usize) } }
+    fn mark(&mut self) { *self.sides += 1; }
+    fn file(self) -> usize { let sides = self.sides; *sides }
+}
+sealed struct Holder { sheet: Ticket }
+impl Holder {
+    fn new() -> Self { Self { sheet: Ticket::new() } }
+    fn print(mut self) -> usize { self.sheet.mark(); self.sheet.file() }
+}
+fn main() -> usize { Holder::new().print() }

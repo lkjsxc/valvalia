@@ -1,0 +1,16 @@
+plan 1 8 1 2 2
+replay 15 256 4 16 3
+plan 1000000000 1024 2 64 128
+plan 7 1 8 1 1
+bad 1 1 1 1 1
+plan 0 1 1 1 1
+plan 3 -1 1 1 1
+plan 1 1025 1 1 1
+plan 1 1024 3 1 1
+plan 9 8 9 2 1
+plan 4 8 2 65 1
+plan 4 8 2 2 129
+plan 4 8 2 2
+plan 4 8 2 2 1 extra
+
+replay 123456789012345678900 8 2 2 1

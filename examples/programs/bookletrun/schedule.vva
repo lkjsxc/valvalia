@@ -1,0 +1,82 @@
+use crate::job::{self, Error};
+
+#[derive(Clone, Copy)]
+pub enum DeliveryOrder {
+    Forward,
+    Reverse,
+    Rotate,
+}
+
+#[derive(Clone, Copy)]
+pub struct Schedule {
+    pub slots: usize,
+    pub parallel: bool,
+    pub reversed: bool,
+    pub order: DeliveryOrder,
+}
+
+impl Schedule {
+    pub fn serial(slots: usize) -> Self {
+        Self {
+            slots,
+            parallel: false,
+            reversed: false,
+            order: DeliveryOrder::Forward,
+        }
+    }
+
+    // Only the section ordinal affects placement. A jam cannot send a
+    // retry to a different worker, even if the tray composition changes.
+    pub fn assigned(&self, ordinal: usize) -> usize {
+        let i = ordinal % self.slots;
+        if self.reversed {
+            self.slots - 1 - i
+        } else {
+            i
+        }
+    }
+
+    // Delivery is an owner operation, independent of arm completion order.
+    // The first rotating round starts with slot 1 when it exists.
+    pub fn source(&self, round: usize, position: usize) -> usize {
+        match self.order {
+            DeliveryOrder::Forward => position,
+            DeliveryOrder::Reverse => self.slots - 1 - position,
+            DeliveryOrder::Rotate => (round + position) % self.slots,
+        }
+    }
+}
+
+pub fn parse(words: &[&str]) -> Result<(Schedule, usize), Error> {
+    if words.is_empty() || (words[0] != "parallel" && words[0] != "serial") {
+        return Ok((Schedule::serial(1), 0));
+    }
+    let slots = job::number(words, 1, 4)?;
+    if words[0] == "serial" {
+        return Ok((Schedule::serial(slots), 2));
+    }
+    if words.len() < 3 {
+        return Err(job::error(3, "missing"));
+    }
+    let reversed = match words[2] {
+        "normal" => false,
+        "reverse" => true,
+        _ => return Err(job::error(3, "assignment")),
+    };
+    if words.len() < 4 {
+        return Err(job::error(4, "missing"));
+    }
+    let order = match words[3] {
+        "forward" => DeliveryOrder::Forward,
+        "reverse" => DeliveryOrder::Reverse,
+        "rotate" => DeliveryOrder::Rotate,
+        _ => return Err(job::error(4, "order")),
+    };
+    let schedule = Schedule {
+        slots,
+        parallel: true,
+        reversed,
+        order,
+    };
+    Ok((schedule, 4))
+}

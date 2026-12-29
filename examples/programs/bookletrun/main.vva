@@ -1,0 +1,95 @@
+mod shutdown;
+mod schedule;
+mod stats;
+mod matching;
+mod delivery;
+mod protocol;
+mod worker;
+mod dispatch;
+mod ticket;
+mod account;
+mod log;
+mod printer;
+mod fold;
+mod layout;
+mod job;
+
+fn process(line: &str, row: usize) -> String {
+    // A trace flag, schedule, injection, six header fields and one
+    // extra word suffice to parse every mode except an explicit proof.
+    let mut fields: Vec<&str> = line.split_whitespace().take(14).collect();
+    let trace = !fields.is_empty() && fields[0] == "trace";
+    let offset = if trace { 1usize } else { 0usize };
+    let (schedule, size) = match schedule::parse(&fields[offset..]) {
+        Ok(setting) => setting,
+        Err(e) => return format!("error {} {} {}\n", row, offset + e.field, e.reason),
+    };
+    let mut start = offset + size;
+    let mut fault = delivery::Fault::Clean;
+    if fields.len() > start && fields[start] == "inject" {
+        if fields.len() <= start + 1 {
+            return format!("error {} {} missing\n", row, start + 2);
+        }
+        match delivery::parse(fields[start + 1], start + 2) {
+            Ok(test) => fault = test,
+            Err(e) => return format!("error {} {} {}\n", row, e.field, e.reason),
+        }
+        start += 2;
+    }
+    if fields.len() > start && fields[start] == "inspect" {
+        fields = line.split_whitespace().collect();
+    }
+    let words = &fields[start..];
+    let config = dispatch::Config {
+        schedule,
+        trace,
+        fault,
+        report: false,
+        rebuild: false,
+    };
+    match job::parse(words) {
+        Ok(j) => match j.mode {
+            job::Mode::Sections => layout::describe(j),
+            job::Mode::Proof | job::Mode::Inspect => match fold::proof(j, words) {
+                Ok(text) => text,
+                Err(e) => format!("error {} {} {}\n", row, start + e.field, e.reason),
+            },
+            job::Mode::Plan | job::Mode::Replay => match log::parse(j, line, start + 6) {
+                Ok(records) => printer::Printer::new(j, config).run(records),
+                Err(e) => format!("error {} {} {}\n", row, start + e.field, e.reason),
+            },
+        },
+        Err(e) => format!("error {} {} {}\n", row, start + e.field, e.reason),
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let mut bytes = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        let count = input.read(&mut buf).unwrap();
+        if count == 0 {
+            break;
+        }
+        if bytes.len() + count > job::MAX_BYTES {
+            out.write(b"batch bytes\n");
+            return;
+        }
+        bytes.extend_from_slice(&buf[..count]);
+    }
+    match std::str::from_utf8(&bytes) {
+        Err(_) => out.write(b"batch utf8\n"),
+        Ok(text) => {
+            let mut row = 0usize;
+            for line in text.lines() {
+                row += 1;
+                if row > job::MAX_LINES {
+                    out.write(b"batch lines\n");
+                    break;
+                }
+                let report = process(line, row);
+                out.write(report.as_bytes());
+            }
+        }
+    }
+}

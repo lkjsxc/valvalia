@@ -1,0 +1,150 @@
+// Compare the physical ledger with the log and each worker's last state.
+// A paused ticket and a ticket spoiled by cancel both correspond to an
+// unanswered front at the worker. A front jam has no such outstanding back.
+use crate::account::Paper;
+use crate::fold::Sheet;
+use crate::job;
+use crate::log::{Log, Observed};
+use crate::ticket::Stamp;
+
+#[derive(Clone, Copy)]
+pub struct Position {
+    pub attempts: usize,
+    pub waiting: usize,
+    pub finished: usize,
+}
+
+impl Position {
+    fn empty() -> Self {
+        Self {
+            attempts: 0,
+            waiting: 0,
+            finished: 0,
+        }
+    }
+
+    fn record(&mut self, serial: usize, outcome: Observed) {
+        assert_eq!(self.finished, 0usize);
+        assert_eq!(self.waiting, 0usize);
+        self.attempts += 1;
+        assert!(self.attempts <= job::ATTEMPTS);
+        if !outcome.jam {
+            if outcome.back {
+                self.finished = serial;
+            } else {
+                self.waiting = serial;
+            }
+        }
+    }
+}
+
+struct Audit {
+    positions: Vec<Position>,
+    accounted: Vec<bool>,
+    waiting: usize,
+}
+
+impl Audit {
+    fn from_log(keys: usize, log: &Log) -> Self {
+        let mut positions = vec![Position::empty(); keys];
+        let mut waiting = 0usize;
+        for i in 0..log.seen.len() {
+            let outcome = log.seen[i];
+            positions[outcome.slot].record(i + 1, outcome);
+            if !outcome.back && !outcome.jam {
+                waiting += 1;
+            }
+        }
+        Self {
+            positions,
+            accounted: vec![false; log.seen.len()],
+            waiting,
+        }
+    }
+
+    fn claim(&mut self, serial: usize) {
+        assert!(serial > 0 && serial <= self.accounted.len());
+        assert!(!self.accounted[serial - 1]);
+        self.accounted[serial - 1] = true;
+    }
+
+    fn check_stamp(&mut self, log: &Log, book: &[Sheet], stamp: &Stamp) -> Observed {
+        self.claim(stamp.serial);
+        let outcome = log.seen[stamp.serial - 1];
+        assert_eq!(outcome.slot, stamp.slot);
+        assert!(outcome.back == stamp.back);
+        assert!(book[stamp.slot].front == stamp.front);
+        outcome
+    }
+
+    fn verify_open(&self, stamp: &Stamp) {
+        assert!(!stamp.back);
+        assert_eq!(self.positions[stamp.slot].waiting, stamp.serial);
+    }
+
+    fn check_spoiled(
+        &mut self,
+        log: &Log,
+        book: &[Sheet],
+        paper: &Paper,
+        canceled: bool,
+    ) {
+        let mut discarded = 0usize;
+        for stamp in &paper.rejects {
+            let outcome = self.check_stamp(log, book, stamp);
+            if !outcome.jam {
+                assert!(canceled);
+                self.verify_open(stamp);
+                discarded += 1;
+            }
+        }
+        assert_eq!(paper.spoiled, log.jams + discarded);
+        assert_eq!(self.waiting, paper.pending + discarded);
+        if canceled {
+            assert_eq!(paper.pending, 0usize);
+        }
+    }
+
+    fn check_paused(&mut self, log: &Log, book: &[Sheet], paper: &Paper) {
+        for stamp in &paper.paused {
+            let outcome = self.check_stamp(log, book, stamp);
+            assert!(!outcome.jam);
+            self.verify_open(stamp);
+        }
+    }
+
+    fn check_filed(&mut self, paper: &Paper, attempts: &[usize]) {
+        assert_eq!(attempts.len(), self.positions.len());
+        let mut done = 0usize;
+        for index in 0..self.positions.len() {
+            let position = self.positions[index];
+            assert_eq!(position.attempts, attempts[index]);
+            assert_eq!(position.finished, paper.finished[index]);
+            if position.finished != 0 {
+                self.claim(position.finished);
+                done += 1;
+            }
+        }
+        assert_eq!(paper.complete, done);
+    }
+}
+
+// Reconstruct from actual outcomes in issue order. Workers keep no
+// physical tickets and do not decide whether a pause was a cancellation.
+pub fn inventory(
+    log: &Log,
+    book: &[Sheet],
+    paper: &Paper,
+    attempts: &[usize],
+    canceled: bool,
+) -> Vec<Position> {
+    assert_eq!(log.seen.len(), paper.fed);
+    let mut audit = Audit::from_log(book.len(), log);
+    audit.check_spoiled(log, book, paper, canceled);
+    audit.check_paused(log, book, paper);
+    audit.check_filed(paper, attempts);
+    for &used in &audit.accounted {
+        assert!(used);
+    }
+    audit.positions
+}

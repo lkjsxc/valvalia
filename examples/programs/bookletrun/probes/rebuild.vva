@@ -1,0 +1,30 @@
+fn impose() -> Vec<(usize, usize)> {
+    let mut sides = Vec::new();
+    for i in 0usize..192 {
+        let first = (i % 64) * 4 + 1;
+        sides.push((first + 3, first));
+        sides.push((first + 1, first + 2));
+    }
+    sides
+}
+
+fn count(rebuild: bool) -> usize {
+    let mut plan = impose();
+    let mut sum = 0usize;
+    for i in 1usize..39 {
+        if rebuild { plan = impose(); }
+        let pair = plan[10 * i - 1];
+        sum += pair.0 + pair.1;
+    }
+    sum
+}
+
+fn main(mut clock: Clock, mut out: Stdout) {
+    let start = clock.nanoseconds().unwrap();
+    let before = count(true);
+    let middle = clock.nanoseconds().unwrap();
+    let after = count(false);
+    let end = clock.nanoseconds().unwrap();
+    assert_eq!(before, after);
+    out.write(format!("{} {} {}\n", before, middle - start, end - middle).as_bytes());
+}
