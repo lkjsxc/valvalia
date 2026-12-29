@@ -1,0 +1,18 @@
+// expect: value 5
+// witness: {}
+struct Row<'a> { name: &'a str }
+struct Log<'a> { rows: &'a [Row<'a>], last: &'a str }
+impl<'a> Log<'a> {
+    fn record(&mut self, row: &Row<'a>) { self.last = row.name; }
+    fn first(&mut self) {
+        let rows = self.rows;
+        self.record(&rows[0]);
+    }
+}
+pub fn probe() -> usize {
+    let name = String::from("apple");
+    let rows = [Row { name: name.as_str() }];
+    let mut log = Log { rows: &rows, last: "" };
+    log.first();
+    log.last.len()
+}

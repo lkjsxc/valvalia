@@ -617,23 +617,53 @@ pub(super) fn join(left: &mut Loan, right: &Loan) {
     left.effects = scoped::intersect_permissions(&left.effects, &right.effects);
 }
 
+fn record_fields(types: &[Type], mut ty: usize, path: &[Projection]) -> Option<usize> {
+    for projection in path {
+        let Projection::Field(field) = projection else { return None; };
+        let TypeKind::Struct { fields, .. } = &types[ty].kind else { return None; };
+        if same_knot(types, ty, ty) { return None; }
+        ty = fields.get(*field)?.ty;
+    }
+    Some(ty)
+}
+
+// A store can tie a shared slice to the referent of a field of its
+// elements. Identify that field's entry name and the slice it belongs to.
+// The element class lies behind a shared reference, so a write through
+// the parameter cannot replace the field itself.
+fn element_entry(types: &[Type], function: &Function, source: &SourceBound) -> Option<(Origin, Origin)> {
+    let Root::Parameter(index) = source.origin.root else { return None; };
+    let TypeKind::Ref { inner, mutable: true } = types[function.locals[index].ty].kind else { return None; };
+    let path = &source.origin.projections;
+    if source.cut != path.len() || !source.partitions.is_empty() || path.last() != Some(&Projection::Deref) { return None; }
+    let at = path.iter().position(|step| *step == Projection::Deref)?;
+    if path.get(at + 1usize) != Some(&Projection::Each) || at + 3usize >= path.len() { return None; }
+    let field = record_fields(types, inner, &path[..at])?;
+    let TypeKind::Ref { inner: slice, mutable: false } = types[field].kind else { return None; };
+    let TypeKind::Slice { inner: element, mutable: false } = types[slice].kind else { return None; };
+    if unnamed_views(types, element) { return None; }
+    let slot = record_fields(types, element, &path[at + 2usize..path.len() - 1usize])?;
+    let TypeKind::Ref { inner: value, mutable: false } = types[slot].kind else { return None; };
+    if any_view(types, value) || unnamed_views(types, value) { return None; }
+    let mut address = source.origin.clone();
+    let _ = address.projections.pop();
+    Some((address, Origin { root: source.origin.root.clone(), projections: path[..at].to_vec() }))
+}
+
 // A call can select both a record and the referent of a shared field
 // searched in that record. The latter stores no further views. Account for
 // it only by its own entry name, with the same cut and partitions.
 fn selected_field(types: &[Type], function: &Function, found: &Found, bound: &SourceBound) -> Option<Origin> {
     if !found.complete { return None; }
+    if let Some((address, _)) = element_entry(types, function, bound) {
+        if !bound.exact && found.addresses.contains(&address) { return Some(address); }
+    }
     let Root::Parameter(index) = bound.origin.root else { return None; };
     let TypeKind::Ref { inner, mutable: false } = types[function.locals[index].ty].kind else { return None; };
     let mut address = bound.origin.clone();
     if address.projections.pop() != Some(Projection::Deref) || address.projections.is_empty()
         || !found.addresses.contains(&address) { return None; }
-    let mut ty = inner;
-    for step in &address.projections {
-        let Projection::Field(field) = step else { return None; };
-        let TypeKind::Struct { fields, .. } = &types[ty].kind else { return None; };
-        if same_knot(types, ty, ty) { return None; }
-        ty = fields.get(*field)?.ty;
-    }
+    let ty = record_fields(types, inner, &address.projections)?;
     let TypeKind::Ref { inner, mutable: false } = types[ty].kind else { return None; };
     if any_view(types, inner) || unnamed_views(types, inner) { return None; }
     let mut source = referent(types, function, &address);
@@ -672,7 +702,17 @@ pub(super) fn read(
                 vec![source]
             };
             if let Some(permitted) = state.stores.get(&address) {
-                sources.extend_from_slice(permitted);
+                // As in walk_origin, a replacement bounds the copy. The
+                // element field's referent is no exact slice of records.
+                for input in permitted {
+                    let mut bound = input.clone();
+                    if bound.exact {
+                        if let Some((_, slice)) = element_entry(types, function, input) {
+                            if slice == address { bound.exact = false; }
+                        }
+                    }
+                    sources.push(bound);
+                }
                 normalize_sources(&mut sources);
             }
             Loan { created: site_history(state.site), holder: holder.clone(), sources,
