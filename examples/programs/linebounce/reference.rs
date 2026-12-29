@@ -178,6 +178,7 @@ fn simulate(t: &Trace, layout: usize) -> (String, Vec<Outcome>) {
     let mut report = String::new();
     let mut outcomes = vec![];
     let mut closed = BTreeMap::new();
+    let mut lost = BTreeMap::new();
     for (i, &(c, write, f)) in t.events.iter().enumerate() {
         let line = if layout == 0 {
             t.fields[f].1 / t.width
@@ -205,6 +206,7 @@ fn simulate(t: &Trace, layout: usize) -> (String, Vec<Outcome>) {
                         .map(|p| p.0);
                     victims.push((v, last, same));
                     pairs[c][v][if same.is_some() { 1 } else { 2 }] += 1;
+                    lost.insert((v, line), i);
                     let log = table.remove(&line).unwrap().touches;
                     closed.insert(log[0].0, (v, line, Some(i), log));
                 }
@@ -216,6 +218,12 @@ fn simulate(t: &Trace, layout: usize) -> (String, Vec<Outcome>) {
         local.dirty |= write;
         local.touches.push((i, f));
         writeln!(report, "event {layout} {i} {line} {state} {}", tag(source)).unwrap();
+        if !hit {
+            let why = lost
+                .remove(&(c, line))
+                .map_or_else(|| "first".into(), |j| j.to_string());
+            writeln!(report, "fill {layout} {i} {why}").unwrap();
+        }
         for &(victim, (last, word), same) in &victims {
             writeln!(
                 report,

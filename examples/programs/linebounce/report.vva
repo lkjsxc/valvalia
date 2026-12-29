@@ -38,6 +38,13 @@ fn layout(text: &mut String, t: &Trace, id: usize, replay: &crate::replay::Repla
         let state = if result.hit { "hit" } else { "miss" };
         let source = optional(result.source);
         text.push_str(&format!("event {} {} {} {} {}\n", id, result.number, result.line, state, source));
+        if !result.hit {
+            let reason = match result.reload {
+                Some(previous) => previous.to_string(),
+                None => String::from("first"),
+            };
+            text.push_str(&format!("fill {} {} {}\n", id, result.number, reason));
+        }
         for loss in &result.victims {
             let e = t.events[result.number];
             let word = t.fields[e.field].offset;
@@ -48,12 +55,13 @@ fn layout(text: &mut String, t: &Trace, id: usize, replay: &crate::replay::Repla
                 loss.last.event, t.fields[loss.last.field].offset));
         }
     }
-    for retired in &replay.closed {
+    let groups = crate::account::verify(t, id, replay);
+    for i in 0..replay.closed.len() {
+        let retired = &replay.closed[i];
         let end = optional(retired.end);
         text.push_str(&format!("retire {} {} {} {} {} {} {}\n", id, retired.start(),
             retired.core, retired.line, end, retired.last(), retired.log.len()));
-        let runs = retired.compress(t, id);
-        for run in runs {
+        for run in &groups[i] {
             text.push_str(&format!("run {} {} {} {} {} {}\n", id, retired.start(),
                 run.field, run.first, run.last, run.count));
         }

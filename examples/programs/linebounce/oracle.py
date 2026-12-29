@@ -64,6 +64,12 @@ class Trace:
                 later.add(writer)
             state = "hit" if hit else "miss"
             rows.append(f"event {layout} {i} {line} {state} {source}")
+            if not hit:
+                previous = next((j for j in prefix if self.events[j][0] == c), None)
+                loss = "first"
+                if previous is not None:
+                    loss = next(j for j in reversed(prefix) if j > previous and self.events[j][1] == "W")
+                rows.append(f"fill {layout} {i} {loss}")
             victims = []
             if op == "W":
                 for v in range(self.cores):

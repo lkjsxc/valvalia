@@ -10,6 +10,7 @@ pub struct Touch {
 #[derive(Clone)]
 pub struct Resident {
     pub dirty: bool,
+    pub lost: Option<usize>,
     pub touches: Vec<Touch>,
 }
 
@@ -23,7 +24,7 @@ impl Line {
     pub fn cold(id: usize, cores: usize) -> Self {
         let mut copies = Vec::new();
         for _ in 0..cores {
-            copies.push(Resident { dirty: false, touches: Vec::new() });
+            copies.push(Resident { dirty: false, lost: None, touches: Vec::new() });
         }
         Self { id, copies }
     }
@@ -56,18 +57,20 @@ impl Line {
                 }
                 if event.write && !other.touches.is_empty() {
                     victims.push(crate::sharing::classify(core, event.field, &other.touches));
+                    other.lost = Some(number);
                     let log = std::mem::take(&mut other.touches);
                     closed.push(crate::history::Retirement { core, line: self.id, end: Some(number), log });
                 }
             }
         }
         let local = &mut self.copies[event.core];
+        let reload = local.lost.take();
         if event.write {
             local.dirty = true;
         }
         local.touches.push(Touch { event: number, field: event.field });
         self.check();
-        Outcome { number, line: self.id, hit, source, victims }
+        Outcome { number, line: self.id, hit, reload, source, victims }
     }
 }
 
@@ -75,6 +78,7 @@ pub struct Outcome {
     pub number: usize,
     pub line: usize,
     pub hit: bool,
+    pub reload: Option<usize>,
     pub source: Option<usize>,
     pub victims: Vec<crate::sharing::Loss>,
 }

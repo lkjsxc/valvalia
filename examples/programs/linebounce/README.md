@@ -7,8 +7,8 @@ Feed synthetic traces on stdin. From the repository root, set
 p=examples/programs/linebounce
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" \
     --engine interpreter --grant input --grant out < "$p/fixtures/basic.in"
-python3 -B "$p/check.py" interpreter --through 6
-python3 -B "$p/check.py" native --through 6
+python3 -B "$p/check.py" interpreter --through 7
+python3 -B "$p/check.py" native --through 7
 rustc --edition=2021 "$p/reference.rs" -o target/linebounce-rust
 target/linebounce-rust < "$p/fixtures/basic.in"
 ```
@@ -58,3 +58,8 @@ last access and count. Each following run gives layout, fill, field ID,
 first and last access, and count. Intervening events by other cores or on
 other lines do not split a run. The owner carries a linear history through
 clean and dirty states and consumes it to produce the runs.
+
+Fill gives layout, event and `first` or the event that actually removed
+this copy. Later writes while absent do not become the reason. Each fill
+must account for one retirement. The owner checks the sequence of touches
+against the input and expands the runs to verify exact coverage.
