@@ -23,7 +23,7 @@ fn parse(line: &[u8]) -> Result<Input, Problem> {
     };
     let mut h = [0; 13];
     for (i, (lo, mut hi)) in [
-        (1,4), (1,64), (1,64), (0,8), (1,64), (0,255), (1,64),
+        (1,5), (1,64), (1,64), (0,8), (1,64), (0,255), (1,64),
         (0,0), (0,0), (1,4), (0,1), (0,0), (0,0)
     ].into_iter().enumerate() {
         match i {
@@ -111,6 +111,7 @@ fn search(h: &[usize; 13], first: &[u8], next: &[u8]) -> Winner {
 
 fn stack(h: [usize; 13], _raw: &[Vec<u8>], _dark: &[u8], signal: &[Vec<u8>]) -> String {
     let w = h[1];
+    let mut history = Vec::new();
     let mut out = String::new();
     for (n, image) in signal.iter().enumerate() {
         let (score, _, dy, dx) = if n == 0 { (0,0,0,0) } else {
@@ -128,6 +129,29 @@ fn stack(h: [usize; 13], _raw: &[Vec<u8>], _dark: &[u8], signal: &[Vec<u8>]) -> 
                 None
             }
         }).collect();
+        if h[0] >= 5 {
+            history.push(aligned);
+            let start = (n+1).saturating_sub(h[4]);
+            for k in 0..image.len() {
+                let readings: Vec<_> = (start..=n).filter_map(|i|
+                    history[i][k].map(|(_,v)| (i,v as usize))
+                ).collect();
+                let mut values: Vec<_> = readings.iter().map(|r| r.1).collect();
+                values.sort();
+                write!(out, "pixel {n} {} {} ", k%w, k/w).unwrap();
+                if values.is_empty() {
+                    writeln!(out, "- 0 0 []").unwrap();
+                    continue;
+                }
+                let mid = values[(values.len()-1)/2];
+                let (kept, bad): (Vec<_>,Vec<_>) = readings.into_iter()
+                    .partition(|r| r.1.abs_diff(mid) <= h[5]);
+                let ids: Vec<_> = bad.iter().map(|r| r.0).collect();
+                let mean = kept.iter().map(|r| r.1).sum::<usize>() / kept.len();
+                writeln!(out, "{mean} {} {} {ids:?}", values.len(), kept.len()).unwrap();
+            }
+            continue;
+        }
         for (k, v) in aligned.iter().enumerate() {
             write!(out, "source {n} {} {} ", k%w, k/w).unwrap();
             if let Some((j, b)) = v {

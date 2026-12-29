@@ -77,10 +77,23 @@ def candidates(s, first, frame):
 
 def observe(s, mode, dark, signal):
     lines = []
+    shifts = []
     for i, frame in enumerate(signal):
         score, _, dy, dx = min(candidates(s, signal[0], frame)) if i else (0,0,0,0)
         lines.append(f"shift {i} {dx} {dy} {score}")
         if mode == 3:
+            continue
+        shifts.append((dx,dy))
+        if mode >= 5:
+            for y,x in product(range(s.h), range(s.w)):
+                readings = {}
+                for n in range(max(0, i-s.window+1), i+1):
+                    u,v = shifts[n]
+                    if 0 <= x+u < s.w and 0 <= y+v < s.h:
+                        j = (y+v)*s.w + x+u
+                        readings[n] = (j, max(0, s.frames[n][j]-dark[j]))
+                result, rejected = combine(s, readings)
+                lines.append(f"pixel {i} {x} {y} {result} {rejected}")
             continue
         mapped = {(k%s.w-dx, k//s.w-dy): k for k in range(len(frame))}
         for y,x in product(range(s.h), range(s.w)):
@@ -88,6 +101,17 @@ def observe(s, mode, dark, signal):
             value = "-" if j is None else f"{j%s.w} {j//s.w} {frame[j]}"
             lines.append(f"source {i} {x} {y} {value}")
     return "\n".join(lines)
+
+
+def combine(s, readings):
+    if not readings:
+        return "- 0 0", []
+    values = [v for _,v in readings.values()]
+    middle = next(b for b in range(256)
+                  if 2*sum(v <= b for v in values) >= len(values))
+    reject = [n for n,(_,v) in readings.items() if abs(v-middle) > s.tolerance]
+    keep = [v for n,(_,v) in readings.items() if n not in reject]
+    return f"{sum(keep)//len(keep)} {len(values)} {len(keep)}", reject
 
 
 def invalid():
@@ -126,6 +150,19 @@ def cases(through):
     if through >= 4:
         for sky in borders():
             yield sky.encode(4), oracle(sky, 4)
+
+    if through >= 5:
+        for sky in windows():
+            yield sky.encode(5), oracle(sky, 5)
+
+
+def windows():
+    yield from borders()
+    yield Sky(3, 3, [point(4), point(0), point(8)], radius=1, window=1)
+    yield Sky(1, 1, [[6],[9],[0],[8],[200]], window=8, tolerance=2)
+    for seq in product((0,1,255), repeat=4):
+        for w,t in product((1,2,3), (0,1,255)):
+            yield Sky(1, 1, [[v] for v in seq], window=w, tolerance=t)
 
 
 def borders():
@@ -169,6 +206,42 @@ def compare(name, output, pairs):
             raise AssertionError(f"{name} request {i} {req[:140]}\n" + "\n".join(delta)[:1200])
 
 
+def mutation(engine):
+    import shutil
+    scratch = WORK / "mutant"
+    scratch.mkdir(parents=True, exist_ok=True)
+    for path in HERE.glob("*.vva"):
+        shutil.copyfile(path, scratch / path.name)
+    path = scratch / "coverage.vva"
+    code = path.read_text()
+    old = "let sensor = locate(p, pixel, shift)?;"
+    new = """let Some(sensor) = locate(p, pixel, shift) else {
+            return Some(Reading { sensor: 0, raw: 0, dark: 0, value: 0 });
+        };"""
+    assert code.count(old) == 1
+    path.write_text(code.replace(old, new))
+    skies = list(borders())[-2:]
+    pairs = [(s.encode(5), oracle(s, 5)) for s in skies]
+    data = "".join(r+"\n" for r,_ in pairs).encode()
+    cmd = ["--engine", engine, *FLAGS, *GRANTS]
+    good = run([V, "run", HERE/"main.vva", *cmd], data)
+    compare("correct", good, pairs)
+    changed = run([V, "run", scratch/"main.vva", *cmd], data)
+    try:
+        compare("mutated", changed, pairs)
+    except AssertionError:
+        pass
+    else:
+        raise AssertionError("missing-as-zero survived")
+    wrong = pairs[0][1]
+    for y in range(3):
+        wrong = wrong.replace(f"pixel 1 2 {y} 10 1 1 []", f"pixel 1 2 {y} 5 2 2 []")
+    compare("exact changed edge", changed, [(pairs[0][0], wrong), pairs[1]])
+    assert "shift 1 1 0 0" in wrong and "pixel 1 2 1 5 2 2 []" in wrong
+    assert "shift 1 0 0 0" in pairs[1][1] and "pixel 1 2 1 5 2 2 []" in pairs[1][1]
+    print(f"{engine} mutant complete 2/2 at (2,1) shift 1,0 gives 10 1 1 -> 5 2 2, shift 0,0 both 5 2 2")
+
+
 def check(engine, through):
     WORK.mkdir(parents=True, exist_ok=True)
     pairs = list(cases(through))
@@ -185,5 +258,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
     parser.add_argument("--through", type=int, required=True)
+    parser.add_argument("--mutant", action="store_true")
     args = parser.parse_args()
-    check(args.engine, args.through)
+    if args.mutant:
+        WORK.mkdir(parents=True, exist_ok=True)
+        mutation(args.engine)
+    else:
+        check(args.engine, args.through)

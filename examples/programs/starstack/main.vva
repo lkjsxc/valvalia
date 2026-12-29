@@ -2,6 +2,7 @@ mod frames;
 mod calibrate;
 mod align;
 mod coverage;
+mod combine;
 
 fn process(session: frames::Session, text: &mut String) {
     if session.plan.mode == 1 {
@@ -16,6 +17,7 @@ fn process(session: frames::Session, text: &mut String) {
         return;
     }
     let first = calibrate::correct(&session.images[0], &dark);
+    let mut history = Vec::new();
     for frame in 0..p.count {
         let signal = calibrate::correct(&session.images[frame], &dark);
         let winner = if frame == 0 {
@@ -27,7 +29,11 @@ fn process(session: frames::Session, text: &mut String) {
         if p.mode >= 4 {
             let source = coverage::Source { raw: &session.images[frame], dark: &dark, signal: &signal };
             let layer = coverage::align(p, frame, &source, winner, 0, p.height);
-            layer.report(p, text);
+            if p.mode == 4 {
+                layer.report(p, text);
+            } else {
+                combine::append(p, &mut history, layer, text);
+            }
         }
     }
 }
