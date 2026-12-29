@@ -1,6 +1,7 @@
 """Build independent expected replies before sending any mail."""
 import argparse
 import json
+import quopri
 import base64
 from email import policy
 from email.parser import BytesParser
@@ -56,6 +57,8 @@ def cases(stage):
         yield from stage4()
     if stage >= 5:
         yield from stage5()
+    if stage >= 6:
+        yield from stage6()
 
 
 def cases_end():
@@ -131,6 +134,8 @@ def build(tree):
             out.extend(named(name))
         out.extend(TE+transfer+NL*2)
         start = len(out)
+        if transfer == b"quoted-printable":
+            data = quopri.encodestring(data, quotetabs=True).replace(b"\r\n", b"\n").replace(b"\n", NL)
         if transfer == b"base64":
             data = base64.encodebytes(data).replace(b"\n", NL).removesuffix(NL)
         out.extend(data)
@@ -194,6 +199,29 @@ def stage5():
                           (b"AAA!","base64",3), (b"AA A","base64",2),
                           (b"A\rX","crlf",1), (b"AAAA\n","crlf",4)]:
         yield from splits(h, bad, f"error {code} {len(h)+at}\n")
+
+
+def partitions(body):
+    for mask in range(1 << (len(body)-1)):
+        points = [0] + [i for i in range(1, len(body)) if mask & (1 << (i-1))] + [len(body)]
+        yield [b-a for a, b in zip(points, points[1:])]
+
+
+def stage6():
+    qp = b"quoted-printable"
+    yield from generated([("note", b"hi \x00\xff" * 20, qp), ("other", b"\x00", b"base64")])
+    for transfer, body, total in [(b"base64", b"QUIA", 8), (qp, b"A=\r\nB=00", 128)]:
+        chunks = list(partitions(body))
+        assert len(chunks) == total
+        for sizes in chunks:
+            yield "1@"+",".join(map(str,sizes)), encoded(transfer)+body, "414200\n"
+    h = encoded(qp)
+    yield from splits(h, b"=0a =ff\r\n=\r\n=", f"error escape {len(h)+12}\n")
+    yield from splits(h, b"=0a =ff\r\n=\r\n=00", "0a20ff0d0a00\n")
+    for data, code, p in [(b"xx=","escape",2), (b"=f","escape",0),
+                          (b"=0g","hex",2), (b"=\r","crlf",1), (b"a\t","printable",1),
+                          (b"=\rX","crlf",1), (b"=0\r\n","hex",2)]:
+        yield from splits(h, data, f"error {code} {len(h)+p}\n")
 
 
 def frame(cmd, mail):

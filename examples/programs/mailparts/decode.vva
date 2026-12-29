@@ -3,9 +3,13 @@ use crate::header::{LINE, MAX_DECODED};
 use crate::problem::{at, Fault};
 use crate::tree::Node;
 
+use crate::token::{Invalid, Tokens};
+use crate::quoted::{self, Escape, Printable};
+
 pub enum Encoding {
     Seven,
     Base64,
+    Quoted,
 }
 
 // No views into a dispatch buffer. Even a CR on the last byte of a
@@ -13,6 +17,7 @@ pub enum Encoding {
 pub struct Decoder {
     encoding: Encoding,
     quartet: Quartet,
+    escape: Escape,
     cr: Option<usize>,
     column: usize,
     produced: usize,
@@ -21,12 +26,15 @@ pub struct Decoder {
 pub fn start(transfer: &str) -> Decoder {
     let encoding = if transfer == "base64" {
         Encoding::Base64
+    } else if transfer == "quoted-printable" {
+        Encoding::Quoted
     } else {
         Encoding::Seven
     };
     Decoder {
         encoding,
         quartet: base64::empty(),
+        escape: quoted::empty(),
         cr: None,
         column: 0,
         produced: 0,
@@ -37,7 +45,7 @@ impl Decoder {
     fn broken_line(&self, pos: usize) -> Fault {
         match self.encoding {
             Encoding::Seven => at("7bit", pos),
-            Encoding::Base64 => at("crlf", pos),
+            Encoding::Quoted | Encoding::Base64 => at("crlf", pos),
         }
     }
 
@@ -47,6 +55,9 @@ impl Decoder {
                 return Err(self.broken_line(first));
             }
             self.column = 0;
+            if matches!(self.encoding, Encoding::Quoted) {
+                return self.escape.newline(first, out);
+            }
             if matches!(self.encoding, Encoding::Seven) {
                 out.push(13);
                 out.push(10);
@@ -72,11 +83,21 @@ impl Decoder {
                 out.push(b);
                 Ok(())
             }
+            Encoding::Quoted => self.escape.accept(b, pos, out),
             Encoding::Base64 => self.quartet.accept(b, pos, out),
         }
     }
 
     pub fn feed(&mut self, mail: &[u8], start: usize, end: usize, out: &mut Vec<u8>) -> Result<(), Fault> {
+        if matches!(self.encoding, Encoding::Quoted) {
+            let result = read_tokens(mail, start, end, Printable, self, out);
+            if let Err(bad) = result {
+                // The iterator is gone. Its token still points into the input.
+                assert_eq!(bad.token[0], mail[bad.fault.offset]);
+                return Err(bad.into());
+            }
+            return Ok(());
+        }
         for pos in start..end {
             let before = out.len();
             self.accept(mail[pos], pos, out)?;
@@ -92,8 +113,35 @@ impl Decoder {
         if let Some(pos) = self.cr {
             return Err(self.broken_line(pos));
         }
+        self.escape.finish()?;
         self.quartet.finish()
     }
+}
+
+fn read_tokens<'a>(
+    mail: &'a [u8],
+    start: usize,
+    end: usize,
+    decoder: Printable,
+    state: &mut Decoder,
+    out: &mut Vec<u8>,
+) -> Result<(), Invalid<'a>> {
+    let mut pos = start;
+    for item in (Tokens { mail, cursor: start, end, decoder }) {
+        let b = item?;
+        let before = out.len();
+        if let Err(fault) = state.accept(b, pos, out) {
+            let token = &mail[fault.offset..fault.offset + 1];
+            return Err(Invalid { fault, token });
+        }
+        state.produced += out.len() - before;
+        if state.produced > MAX_DECODED {
+            let token = &mail[pos..pos + 1];
+            return Err(Invalid { fault: at("decoded-size", pos), token });
+        }
+        pos += 1;
+    }
+    Ok(())
 }
 
 pub fn leaf(mail: &[u8], node: &Node, cuts: &str) -> Result<Vec<u8>, Fault> {

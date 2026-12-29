@@ -7,7 +7,7 @@ Run from the repository root with the prebuilt compiler and its adjacent library
 V=$VALVALIA_COMPILER
 printf 'Subject: Example\r\n\r\nOne' | "$V" run examples/programs/mailparts/main.vva --no-store --library-dir "${V%/*}/library" --engine native --grant args --grant input --grant out -- headers
 for e in interpreter native; do
-    python3 -B examples/programs/mailparts/check.py "$e" --through 5
+    python3 -B examples/programs/mailparts/check.py "$e" --through 6
 done
 ```
 
@@ -58,3 +58,10 @@ A short group points to its first symbol, unused bits to the symbol holding
 them and malformed CRLF to the lone CR or LF. For tests append @ followed
 by comma-separated positive chunk lengths to a command. Any remainder is
 one last chunk. Rust decodes the whole stream for comparison.
+
+Quoted-printable permits printable ASCII (including literal spaces), =HH
+in either case, hard CRLF and soft = followed by CRLF. Encode tabs as =09.
+Missing hex digits at EOF point to =, invalid digits to the offending byte.
+Tokens borrow the failing byte until the owner converts the error to offsets.
+The consumer uses the concrete Printable decoder because a bounded generic
+consumer with the same fallible loop is refused by the pinned compiler.

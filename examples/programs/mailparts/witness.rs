@@ -55,7 +55,7 @@ fn header(raw: &[u8], mut pos: usize) -> Answer<Head> {
                 },
                 _ => return fail("type",start)
             },
-            "content-transfer-encoding" if lower=="base64"=>h.transfer=lower,
+            "content-transfer-encoding" if lower=="base64" || lower=="quoted-printable"=>h.transfer=lower,
             "content-transfer-encoding" if lower != "7bit" => return fail("encoding",start),
             "content-disposition" => h.name = param(v.trim(),"attachment; filename=")
                 .ok_or_else(||format!("error disposition {start}\n"))?,
@@ -108,8 +108,41 @@ fn base64(data:&[u8],base:usize)->Answer<Vec<u8>>{
     Ok(bytes)
 }
 
+fn quoted(data:&[u8],base:usize)->Answer<Vec<u8>>{
+    let mut out=Vec::new();
+    let mut i=0;
+    let mut col=0;
+    while i<data.len(){
+        let at=base+i;
+        if data[i..].starts_with(b"=\r\n"){
+            if col==998{return fail("line",at)}
+            i+=3;col=0;
+        }else if data[i..].starts_with(b"\r\n"){
+            i+=2;col=0;out.extend(b"\r\n");
+        }else if data[i]==61{
+            let mut value=0;
+            for j in 1..=2 {
+                let Some(&c)=data.get(i+j) else{return fail("escape",at)};
+                if c==10 || (c==13 && data.get(i+j+1)!=Some(&10)){return fail("crlf",at+j)}
+                if c!=13 && !(32..=126).contains(&c){return fail("printable",at+j)}
+                let Some(d)=(c as char).to_digit(16) else{return fail("hex",at+j)};
+                value=value*16+d;
+            }
+            out.push(value as u8);i+=3;col+=3;
+        }else{
+            if matches!(data[i],13|10){return fail("crlf",at)}
+            if !(32..=126).contains(&data[i]){return fail("printable",at)}
+            out.push(data[i]);i+=1;col+=1;
+        }
+        if col>998{return fail("line",at)}
+        if out.len()>8192{return fail("decoded-size",base+i-1)}
+    }
+    Ok(out)
+}
+
 fn decode(raw:&[u8],h:&Head,end:usize)->Answer<Vec<u8>>{
     let bytes=&raw[h.body..end];
+    if h.transfer=="quoted-printable"{return quoted(bytes,h.body)}
     if h.transfer=="base64"{return base64(bytes,h.body)}
     let mut col=0;
     for (i,&b) in bytes.iter().enumerate(){
