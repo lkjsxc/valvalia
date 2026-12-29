@@ -24,11 +24,12 @@ struct Sheet<'a> {
     cues: Vec<Cue<'a>>,
     log: Vec<(usize, Step)>,
     jumps: Vec<usize>,
+    revision: String,
 }
 
 fn read(s: &str) -> Answer<Sheet<'_>> {
     let mut sheet = Sheet {
-        mode: "", width: 0, end: 0, desks: vec![], cues: vec![], log: vec![], jumps: vec![],
+        mode: "", width: 0, end: 0, desks: vec![], cues: vec![], log: vec![], jumps: vec![], revision: String::new(),
     };
     let mut line = 0;
     for row in s.lines() {
@@ -54,10 +55,32 @@ fn read(s: &str) -> Answer<Sheet<'_>> {
         if line == 1 {
             exact(3)?;
             sheet.mode = a[0];
-            if !matches!(a[0], "play" | "trace" | "jump" | "decode") { return Err(err(1, "mode")); }
+            if !matches!(a[0], "play" | "trace" | "jump" | "edit" | "decode") { return Err(err(1, "mode")); }
             sheet.width = num(1, 1, 16, "channels")?;
             sheet.end = num(2, 0, 4095, "last")?;
             if sheet.width * (sheet.end + 1) > 8192 { return Err(err(3, "frames")); }
+        } else if !sheet.revision.is_empty() {
+            return Err(err(1, "section"));
+        } else if a[0] == "replace" {
+            if sheet.mode != "edit" { return Err(err(1, "mode")); }
+            let revision = (|| -> Answer<String> {
+                if a.len() < 5 || a.len() % 2 == 0 { return Err(err(a.len()+1, "missing")); }
+                let mut changes = vec![];
+                for i in (3..a.len()).step_by(2) {
+                    let ch = num(i, 1, sheet.width, "channel")? - 1;
+                    if changes.iter().any(|&(x,_)| x == ch) { return Err(err(i+1, "duplicate")); }
+                    changes.push((ch, num(i+1, 0, 255, "level")?));
+                }
+                let id = sheet.cues.iter().position(|c| c.name == a[2]).ok_or(err(3, "cue"))?;
+                if sheet.desks[sheet.cues[id].owner].0 != a[1] { return Err(err(2, "track")); }
+                sheet.cues[id].levels = changes;
+                let used = sheet.log.iter().find(|(_, op)| matches!(op, Step::Go(i, _) if *i == id));
+                Ok(match used {
+                    Some((t,_)) => format!("edited {t} {}\n", t/3),
+                    None => format!("edited - {}\n", (sheet.end+1)/3),
+                })
+            })();
+            sheet.revision = revision.unwrap_or_else(|msg| msg.replacen("error", "rejected", 1));
         } else if a[0] == "seek" {
             if sheet.mode != "jump" { return Err(err(1, "mode")); }
             exact(2)?;
@@ -134,6 +157,7 @@ fn read(s: &str) -> Answer<Sheet<'_>> {
     if sheet.desks.is_empty() { return Err(format!("error {n} 1 track\n")); }
     if sheet.cues.is_empty() { return Err(format!("error {n} 1 cue\n")); }
     if sheet.mode == "jump" && sheet.jumps.is_empty() { return Err(format!("error {n} 1 seek\n")); }
+    if sheet.mode == "edit" && sheet.revision.is_empty() { return Err(format!("error {n} 1 replace\n")); }
     Ok(sheet)
 }
 
@@ -204,7 +228,7 @@ fn expand(s: &Sheet, desk: usize) -> Table {
 
 fn simulate(s: &Sheet) -> String {
     let tables: Vec<_> = (0..s.desks.len()).map(|i| expand(s, i)).collect();
-    let mut output = String::new();
+    let mut output = s.revision.clone();
     let mut frames = vec![];
     let mut manual = vec![None; s.width];
     let mut last = vec![String::new(); s.width];

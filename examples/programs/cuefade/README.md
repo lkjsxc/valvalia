@@ -106,3 +106,16 @@ The checkpoint stores the event cursor, blackout and manual settings, and
 one entry per track/channel pair. An active entry includes both cue IDs, the
 level, endpoints, start tick and full duration. This private encoding lives
 for one show only.
+
+## Replace a definition
+
+Use `edit` instead of `trace`. Append a single
+`replace TRACK CUE CHANNEL LEVEL [CHANNEL LEVEL ...]`. A successful edit
+prints `edited FIRST_USE KEPT` before the revised trace. A dash for first
+use means the cue never ran. KEPT counts the old checkpoints strictly before
+that first use. Their trace bytes and state remain valid. Playback resumes
+one tick after the last retained checkpoint, or from the beginning.
+
+A replacement with a bad assignment or changed track prints
+`rejected LINE FIELD REASON` followed by the unmodified trace. Syntax errors
+outside the replacement still fail the show.

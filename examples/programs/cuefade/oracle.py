@@ -47,6 +47,8 @@ def at(line, t):
 
 
 def expected(source):
+    if source.startswith("edit "):
+        return revised(source)
     mode, width, end, tracks, cues, actions = read(source)
     lines = timeline(tracks, cues, actions)
     last = {}
@@ -96,3 +98,21 @@ def reconstruct(source, answer):
             frame[ch] = rows.get((int(tick), ch), frame.get(ch))
             if frame[ch] != tail:
                 raise ValueError(f"unreconstructable frame {tick} channel {ch}")
+
+
+def revised(source):
+    lines = source.splitlines()
+    _, track, name, *words = lines.pop().split()
+    lines[0] = lines[0].replace("edit", "trace")
+    i = next(i for i, row in enumerate(lines) if row.startswith("cue ") and row.split()[2] == name)
+    duplicates = [k for k, x in enumerate(words[::2]) if x in words[:2*k:2]]
+    if duplicates:
+        prefix = f"rejected {len(lines)+1} {4+2*duplicates[0]} duplicate\n"
+    elif lines[i].split()[1] != track:
+        prefix = f"rejected {len(lines)+1} 2 track\n"
+    else:
+        lines[i] = " ".join(["cue", track, name, *words])
+        uses = [int(r.split()[1]) for r in lines if r.startswith("go ") and r.split()[2] == name]
+        bound = min(uses) if uses else int(lines[0].split()[2])+1
+        prefix = f"edited {min(uses) if uses else '-'} {bound//3}\n"
+    return prefix + expected("\n".join(lines))

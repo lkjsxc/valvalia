@@ -107,6 +107,13 @@ def cases(stage):
         yield long + "\nseek 7", "error 11 2 tick\n"
         yield long + "\ngo 3 a", "error 11 1 section\n"
 
+    if stage >= 9:
+        revision = trace.replace("trace", "edit").replace("go 0 top", "cue side spare 1 2\ngo 0 top")
+        for change in ("key top 2 100", "key dark 2 22", "side hold 1 0 2 255",
+                       "side spare 1 33", "side half 1 12 1 17", "key hold 1 5"):
+            src = revision + "replace " + change
+            yield src, expected(src)
+
 
 def run(cmd, data=b""):
     return subprocess.run(cmd, input=data, check=True, stdout=subprocess.PIPE,
@@ -138,7 +145,7 @@ def check(engine, stage, pairs):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=("interpreter", "native"))
-    p.add_argument("--through", type=int, required=True, choices=range(1, 9))
+    p.add_argument("--through", type=int, required=True, choices=range(1, 10))
     args = p.parse_args()
     tests = list(cases(args.through))
     try:

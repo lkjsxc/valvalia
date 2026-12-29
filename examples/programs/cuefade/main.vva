@@ -10,11 +10,14 @@ mod playback;
 mod output;
 mod checkpoint;
 mod jump;
+mod edit;
 
 fn request(text: &str, out: &mut String) -> Result<(), field::Error> {
     let show = parse::read(text)?;
     if show.mode == "decode" {
         dump::decoded(&show, out);
+    } else if show.mode == "edit" {
+        edit::run(show, out);
     } else if show.mode == "jump" {
         jump::run(&show, out);
     } else {

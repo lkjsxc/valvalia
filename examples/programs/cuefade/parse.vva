@@ -6,7 +6,7 @@ const MAX_FADE: usize = 1000000;
 fn header<'a>(row: &Row<'a>) -> Result<Show<'a>, Error> {
     row.exact(3)?;
     let mode = row.fields[0];
-    if mode != "play" && mode != "trace" && mode != "jump" && mode != "decode" { return Err(row.fail(0, "mode")); }
+    if mode != "play" && mode != "trace" && mode != "jump" && mode != "edit" && mode != "decode" { return Err(row.fail(0, "mode")); }
     let channels = row.number(1, 1, 16, "channels")?;
     let last = row.number(2, 0, 4095, "last")?;
     if (last + 1) * channels > 8192 { return Err(row.fail(2, "frames")); }
@@ -16,6 +16,7 @@ fn header<'a>(row: &Row<'a>) -> Result<Show<'a>, Error> {
         cues: Vec::new(),
         events: Vec::new(),
         jumps: Vec::new(),
+        revision: None,
     })
 }
 
@@ -34,7 +35,7 @@ fn track<'a>(show: &Show, row: &Row<'a>) -> Result<Track<'a>, Error> {
     Ok(Track { name, default })
 }
 
-fn targets(row: &Row, channels: usize) -> Result<Vec<Target>, Error> {
+pub fn targets(row: &Row, channels: usize) -> Result<Vec<Target>, Error> {
     if row.fields.len() < 5 || row.fields.len() % 2 == 0 {
         return Err(row.fail(row.fields.len(), "missing"));
     }
@@ -118,10 +119,15 @@ pub fn read<'a>(text: &'a str) -> Result<Show<'a>, Error> {
     for text in lines {
         line += 1;
         let row = Row::read(line, text)?;
+        if show.revision.is_some() { return Err(row.fail(0, "section")); }
         if !show.jumps.is_empty() && row.fields[0] != "seek" {
             return Err(row.fail(0, "section"));
         }
         match row.fields[0] {
+            "replace" => {
+                if show.mode != "edit" { return Err(row.fail(0, "mode")); }
+                show.revision = Some(crate::edit::validate(&show, &row));
+            }
             "seek" => {
                 if show.mode != "jump" { return Err(row.fail(0, "mode")); }
                 row.exact(2)?;
@@ -152,6 +158,9 @@ pub fn read<'a>(text: &'a str) -> Result<Show<'a>, Error> {
     if show.cues.is_empty() { return Err(bad(line + 1, 1, "cue")); }
     if show.mode == "jump" && show.jumps.is_empty() {
         return Err(bad(line + 1, 1, "seek"));
+    }
+    if show.mode == "edit" && show.revision.is_none() {
+        return Err(bad(line + 1, 1, "replace"));
     }
     Ok(show)
 }
