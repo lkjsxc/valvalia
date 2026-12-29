@@ -2,29 +2,140 @@ use crate::delivery::{allowance, arrange, Rule};
 use crate::model::Job;
 use crate::protocol::Owner;
 use crate::serial::Settings;
-use crate::slots::{collect, open, sequential};
+use crate::slots::{open, Batch, Request, Slot};
 
-// A stop invalidates the search even when it occurs before the first
-// cut and the returned stock has exactly the old lengths.
-pub fn run(job: &Job, number: usize, cfg: Settings, rule: Rule) -> String {
-    let mut owner = Owner::new(job, number, 0, cfg.width);
-    let mut slots = open(job, cfg.width, true);
-    for pass in 0..cfg.passes {
-        if owner.complete(job) {
-            break;
-        }
-        let budget = allowance(rule, pass, cfg.budget);
-        let request = owner.request(budget);
-        sequential(job, &mut slots, request);
-        let mut replies = collect(&mut slots);
-        if matches!(rule, Rule::OldRevision) {
-            owner = Owner::new(job, number, 1, cfg.width);
-        }
-        arrange(&mut replies, rule, budget);
-        if let Err(problem) = owner.commit(job, budget, replies) {
-            return format!("refuse {}", problem);
+// Scheduling can change without changing the validation or settlement
+// procedure. Each call returns owned replies and leaves slots in place.
+pub trait Dispatch {
+    type Reply;
+    fn round(&self, job: &Job, slots: &mut Vec<Slot>, request: Request) -> Vec<Self::Reply>;
+}
+
+#[derive(Clone, Copy)]
+pub struct Schedule {
+    pub number: usize,
+    pub revision: usize,
+    pub settings: Settings,
+    pub rule: Rule,
+}
+
+// The physical identity of a slot survives every pass, including a pass
+// where that slot was parked. The first-choice partition never moves.
+pub struct Session {
+    pub owner: Owner,
+    slots: Vec<Slot>,
+    cursor: usize,
+}
+
+impl Session {
+    pub fn start(job: &Job, number: usize, revision: usize, width: usize) -> Self {
+        Self {
+            owner: Owner::new(job, number, revision, width),
+            slots: open(job, width, true),
+            cursor: 0,
         }
     }
+
+    // Keep the requested group size, preferentially selecting slots
+    // with remaining branches. Rotate so a series of small groups will
+    // eventually visit every busy slot, even on a deep first branch.
+    fn choose(&mut self, job: &Job, width: usize) -> [bool; 4] {
+        let n = self.slots.len();
+        let mut active = [false; 4];
+        let mut count = 0usize;
+        for _ in 0..n {
+            let i = self.cursor;
+            self.cursor = (i + 1) % n;
+            if self.owner.has_work(job, i) {
+                active[i] = true;
+                count += 1;
+                if count == width {
+                    return active;
+                }
+            }
+        }
+        for i in 0..n {
+            if !active[i] {
+                active[i] = true;
+                count += 1;
+                if count == width {
+                    break;
+                }
+            }
+        }
+        active
+    }
+
+    fn dispatch<D: Dispatch<Reply = Batch>>(
+        &mut self,
+        driver: &D,
+        job: &Job,
+        request: Request,
+        active: [bool; 4],
+        width: usize,
+    ) -> Vec<Batch> {
+        if width == self.slots.len() {
+            return driver.round(job, &mut self.slots, request);
+        }
+        let mut parked = Vec::new();
+        let mut group = Vec::new();
+        while let Some(slot) = self.slots.pop() {
+            if active[slot.index] {
+                group.push(slot);
+            } else {
+                parked.push(slot);
+            }
+        }
+        group.reverse();
+        let replies = driver.round(job, &mut group, request);
+        for slot in group {
+            self.slots.push(slot);
+        }
+        for slot in parked {
+            self.slots.push(slot);
+        }
+        self.slots.sort_by_key(|slot| slot.index);
+        replies
+    }
+
+    pub fn advance<D: Dispatch<Reply = Batch>>(
+        &mut self,
+        driver: &D,
+        job: &Job,
+        cfg: Settings,
+        rule: Rule,
+    ) -> Result<(), String> {
+        for pass in 0..cfg.passes {
+            if self.owner.complete(job) {
+                break;
+            }
+            let budget = allowance(rule, pass, cfg.budget);
+            let request = self.owner.request(budget);
+            let active = self.choose(job, cfg.width);
+            let mut replies = self.dispatch(driver, job, request, active, cfg.width);
+            // Return the entire inventory untouched after the old jobs
+            // joined. Their actual replies must fail against the new owner.
+            if matches!(rule, Rule::OldRevision) {
+                self.owner = Owner::new(job, request.job, request.revision + 1, self.slots.len());
+            }
+            arrange(&mut replies, rule, budget);
+            self.owner.commit(job, budget, active, replies)?;
+        }
+        Ok(())
+    }
+}
+
+pub fn evaluate<D: Dispatch<Reply = Batch>>(
+    runner: &D,
+    job: &Job,
+    schedule: Schedule,
+) -> Result<Owner, String> {
+    let mut session = Session::start(job, schedule.number, schedule.revision, schedule.settings.width);
+    session.advance(runner, job, schedule.settings, schedule.rule)?;
+    Ok(session.owner)
+}
+
+pub fn status(job: &Job, owner: &Owner) -> String {
     let summary = &owner.summary;
     format!("closed {} pruned {} {}", summary.count, summary.pruned, owner.decision(job))
 }

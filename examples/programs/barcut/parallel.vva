@@ -1,0 +1,42 @@
+use crate::model::Job;
+use crate::slots::{Request, Slot};
+
+fn work(job: &Job, mut slot: Slot, request: Request) -> Slot {
+    slot.step(job, request);
+    slot
+}
+
+fn pair(job: &Job, slots: &mut Vec<Slot>, request: Request) {
+    let second = slots.pop().unwrap();
+    let first = slots.pop().unwrap();
+    let (ticket, local) = std::task::spawn(
+        move || work(job, first, request),
+        move || work(job, second, request),
+    );
+    // The local branch might already have a perfect fit. The other
+    // answer can still win on ID and the right to join must be consumed.
+    let worker = ticket.join();
+    slots.push(worker);
+    slots.push(local);
+}
+
+pub fn step(job: &Job, slots: &mut Vec<Slot>, request: Request) {
+    if slots.len() == 2 {
+        pair(job, slots, request);
+    } else {
+        std::slice::par_for_each(slots, |index, slot| {
+            slot.step(job, request);
+        });
+    }
+}
+
+pub struct Scoped;
+
+impl crate::finish::Dispatch for Scoped {
+    type Reply = crate::slots::Batch;
+
+    fn round(&self, job: &Job, slots: &mut Vec<Slot>, request: Request) -> Vec<crate::slots::Batch> {
+        step(job, slots, request);
+        crate::slots::collect(slots)
+    }
+}

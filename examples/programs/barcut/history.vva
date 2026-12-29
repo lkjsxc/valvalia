@@ -1,0 +1,127 @@
+// Read a sequence of paper lists against a single original rack.
+// Each individual list can balance even when two shifts have both
+// consumed the same piece of a bar. Never reset the original offsets.
+use crate::audit::{end, equal, read, reject, tag, Ledger, Reject};
+use crate::input::{Fault, Words};
+use crate::model::{Bar, Job, Part, MAX_BARS, MAX_PARTS};
+
+// This record is in original bar order. A removed bar can never return.
+// Do not use the planner's inventory reconstruction or scoring here.
+struct History {
+    next: [usize; MAX_BARS],
+    made: usize,
+    taken: usize,
+    pieces: usize,
+    cuts: usize,
+    lost: usize,
+}
+
+impl History {
+    fn new(job: &Job) -> Self {
+        let mut next = [0usize; MAX_BARS];
+        for i in 0..job.bars.len() {
+            next[i] = job.bars[i].start;
+        }
+        Self { next, made: 0, taken: 0, pieces: 0, cuts: 0, lost: 0 }
+    }
+
+    fn remaining(&self, original: &Job) -> Job {
+        let mut bars = Vec::new();
+        for i in 0..original.bars.len() {
+            let old = original.bars[i];
+            if self.next[i] < old.end {
+                bars.push(Bar { id: old.id, start: self.next[i], end: old.end });
+            }
+        }
+        let mut parts = Vec::new();
+        for i in self.made..original.parts.len() {
+            let part = &original.parts[i];
+            parts.push(Part { name: part.name.clone(), size: part.size });
+        }
+        Job { bars, parts, saw: original.saw }
+    }
+
+    fn record(&mut self, original: &Job, job: &Job, count: usize, ledger: &Ledger) {
+        for i in 0..job.bars.len() {
+            let bar = job.bars[i];
+            let at = original.position(bar.id).unwrap();
+            let stock = original.bars[at];
+            if self.next[at] == stock.start && ledger.frontier[i] > stock.start {
+                self.taken += stock.length();
+            }
+            self.next[at] = ledger.frontier[i];
+        }
+        self.made += count;
+        self.pieces += ledger.pieces;
+        self.cuts += ledger.cuts;
+        self.lost += ledger.loss;
+    }
+
+    fn due(&self, original: &Job, words: &mut Words) -> Result<(), Reject> {
+        tag(words, "|")?;
+        tag(words, "due")?;
+        for i in self.made..original.parts.len() {
+            let part = &original.parts[i];
+            tag(words, part.name.as_str())?;
+            equal(words, part.size, "due-size")?;
+        }
+        tag(words, "|")
+    }
+
+    // A saved tail is physical stock. Its use on a later shift changes
+    // that shift's price but cannot withdraw the original bar again.
+    fn receipt(&self, original: &Job, token: usize) -> Result<String, Reject> {
+        let mut offcuts = 0usize;
+        let mut result = format!("accepted rack {} pieces {} cuts {} loss {}",
+                                 self.taken, self.pieces, self.cuts, self.lost);
+        for i in 0..original.bars.len() {
+            let bar = original.bars[i];
+            let low = self.next[i];
+            if low == bar.start {
+                result.push_str(&format!(" U {}", bar.id));
+            } else if low < bar.end {
+                result.push_str(&format!(" T {} {} {}", bar.id, low, bar.end));
+                offcuts += bar.end - low;
+            }
+        }
+        if self.taken != self.pieces + self.lost + offcuts {
+            return Err(reject(token, "rack-balance"));
+        }
+        Ok(result)
+    }
+}
+
+fn check(original: &Job, counts: &[usize], words: &mut Words) -> Result<String, Reject> {
+    let mut history = History::new(original);
+    for i in 0..counts.len() {
+        if i > 0 {
+            history.due(original, words)?;
+        }
+        let job = history.remaining(original);
+        let count = counts[i];
+        let ledger = read(&job, count, words)?;
+        history.record(original, &job, count, &ledger);
+    }
+    end(words)?;
+    history.receipt(original, words.pos)
+}
+
+// Declare the number of completed pieces before each stop. This is
+// external evidence, separate from the submitted list and "due" lines.
+pub fn verdict(job: &Job, words: &mut Words) -> Result<String, Fault> {
+    let n = words.number(1, MAX_PARTS)?;
+    let mut remaining = job.parts.len();
+    let mut counts = Vec::new();
+    for _ in 0..n {
+        let count = words.number(0, remaining)?;
+        remaining -= count;
+        counts.push(count);
+    }
+    counts.push(remaining);
+    let start = words.pos;
+    let answer = match check(job, &counts, words) {
+        Ok(text) => text,
+        Err(e) => format!("reject {} {}", e.token - start, e.expected),
+    };
+    Ok(answer)
+}

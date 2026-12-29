@@ -1,7 +1,7 @@
 use crate::input::{error, Fault, Words};
 use crate::model::{Job, MAX_BARS, MAX_NODES};
 use crate::search::{blank, Plan};
-use crate::slots::{collect, open, sequential, Batch, Request};
+use crate::slots::{collect, open, sequential, Batch, Request, Slot};
 
 #[derive(Clone, Copy)]
 pub struct Settings {
@@ -92,4 +92,15 @@ pub fn run(job: &Job, number: usize, cfg: Settings) -> String {
         }
     }
     summary.report(job)
+}
+
+pub struct Sequential;
+
+impl crate::finish::Dispatch for Sequential {
+    type Reply = Batch;
+
+    fn round(&self, job: &Job, slots: &mut Vec<Slot>, request: Request) -> Vec<Batch> {
+        sequential(job, slots, request);
+        collect(slots)
+    }
 }

@@ -16,6 +16,8 @@ pub enum Rule {
     WrongBranch,
     WrongSlot,
     OverBudget,
+    BadScore,
+    Misplaced,
 }
 
 pub fn read(words: &mut Words) -> Result<Rule, Fault> {
@@ -31,6 +33,8 @@ pub fn read(words: &mut Words) -> Result<Rule, Fault> {
         "branch" => Ok(Rule::WrongBranch),
         "slot" => Ok(Rule::WrongSlot),
         "over" => Ok(Rule::OverBudget),
+        "score" => Ok(Rule::BadScore),
+        "origin" => Ok(Rule::Misplaced),
         _ => Err(error(words.pos, "delivery")),
     }
 }
@@ -86,6 +90,12 @@ pub fn arrange(replies: &mut Vec<Batch>, rule: Rule, budget: usize) {
         }
         Rule::WrongSlot => {
             replies[0].slot = 4;
+        }
+        Rule::BadScore => {
+            replies[0].candidate.cost += 1;
+        }
+        Rule::Misplaced => {
+            replies[0].candidate.ids[0] = 0;
         }
         Rule::OverBudget => {
             replies[0].visits = budget + 1;

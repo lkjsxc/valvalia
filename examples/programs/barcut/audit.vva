@@ -3,16 +3,16 @@
 use crate::input::Words;
 use crate::model::{Job, MAX_BARS};
 
-struct Reject {
-    token: usize,
-    expected: String,
+pub struct Reject {
+    pub token: usize,
+    pub expected: String,
 }
 
-fn reject(token: usize, expected: &str) -> Reject {
+pub fn reject(token: usize, expected: &str) -> Reject {
     Reject { token, expected: expected.to_string() }
 }
 
-fn tag(words: &mut Words, expected: &str) -> Result<(), Reject> {
+pub fn tag(words: &mut Words, expected: &str) -> Result<(), Reject> {
     let at = words.pos + 1;
     if let Ok(text) = words.word() {
         if text == expected {
@@ -40,7 +40,7 @@ fn number(words: &mut Words) -> Result<usize, Reject> {
     Err(reject(at, "number"))
 }
 
-fn equal(words: &mut Words, target: usize, label: &str) -> Result<(), Reject> {
+pub fn equal(words: &mut Words, target: usize, label: &str) -> Result<(), Reject> {
     if number(words)? != target {
         return Err(reject(words.pos, label));
     }
@@ -50,12 +50,12 @@ fn equal(words: &mut Words, target: usize, label: &str) -> Result<(), Reject> {
 // The covered prefix of each original interval ends at frontier[i].
 // A new piece, cut or saved tail must start at that exact coordinate.
 // R is a snapshot, never another contribution to physical coverage.
-struct Ledger {
-    frontier: [usize; MAX_BARS],
+pub struct Ledger {
+    pub frontier: [usize; MAX_BARS],
     taken: usize,
-    pieces: usize,
-    cuts: usize,
-    loss: usize,
+    pub pieces: usize,
+    pub cuts: usize,
+    pub loss: usize,
     saved: usize,
 }
 
@@ -119,7 +119,6 @@ impl Ledger {
                 equal(words, next, "tail-start")?;
                 equal(words, bar.end, "tail-end")?;
                 self.saved += bar.end - next;
-                self.frontier[i] = bar.end;
             }
         }
         if self.taken != self.pieces + self.loss + self.saved {
@@ -132,22 +131,33 @@ impl Ledger {
         tag(words, "total")?;
         equal(words, self.taken, "stock")?;
         equal(words, self.cuts, "cuts")?;
-        equal(words, self.loss, "loss")?;
-        if words.more() {
-            return Err(reject(words.pos + 1, "end"));
-        }
-        Ok(())
+        equal(words, self.loss, "loss")
     }
 }
 
-fn check(job: &Job, count: usize, words: &mut Words) -> Result<(), Reject> {
+// The frontier immediately after cutting, before returning saved tails,
+// is also the exact starting coordinate on the next stock revision.
+pub fn read(job: &Job, count: usize, words: &mut Words) -> Result<Ledger, Reject> {
     tag(words, "list")?;
     let mut ledger = Ledger::new(job);
     for order in 0..count {
         ledger.piece(job, order, words)?;
     }
     ledger.inventory(job, words)?;
-    ledger.totals(words)
+    ledger.totals(words)?;
+    Ok(ledger)
+}
+
+pub fn end(words: &Words) -> Result<(), Reject> {
+    if words.more() {
+        return Err(reject(words.pos + 1, "end"));
+    }
+    Ok(())
+}
+
+fn check(job: &Job, count: usize, words: &mut Words) -> Result<(), Reject> {
+    read(job, count, words)?;
+    end(words)
 }
 
 pub fn verdict(job: &Job, count: usize, words: &mut Words) -> String {

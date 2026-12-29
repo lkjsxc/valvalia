@@ -105,7 +105,7 @@ impl Delivery {
 // Only a proved feasible plan enters the linear path. Each original
 // length is issued on first use. Switching bars transfers the old occupant
 // back to the rack before the new piece is split.
-pub fn deliver(job: &Job, plan: Plan, count: usize) -> Delivery {
+fn deliver(job: &Job, plan: Plan, count: usize) -> Delivery {
     let mut trace = Record::empty(job);
     let mut rack: Vec<Segment> = Vec::new();
     let mut clamp = Clamp::empty();
@@ -144,6 +144,30 @@ pub fn deliver(job: &Job, plan: Plan, count: usize) -> Delivery {
     Delivery { trace, saved }
 }
 
+// Settle the whole score only on full delivery. A shorter prefix can
+// leave a planned bar on the rack and avoid all its cuts.
+pub fn checked(job: &Job, best: Plan, count: usize) -> Result<(Delivery, String), String> {
+    let result = deliver(job, best, count);
+    if !result.reconciles(job) {
+        return Err("inventory".to_string());
+    }
+    if count == job.parts.len() {
+        if result.trace.taken != best.cost || result.trace.cuts != best.cuts {
+            return Err("score".to_string());
+        }
+    }
+    let text = result.trace.report(job);
+    if !crate::audit::accepts(job, count, &text) {
+        return Err("coverage".to_string());
+    }
+    Ok((result, text))
+}
+
+pub fn settle(job: &Job, best: Plan) -> Result<String, String> {
+    let (_, text) = checked(job, best, job.parts.len())?;
+    Ok(text)
+}
+
 pub fn plan(job: &Job, limit: usize) -> String {
     let Some(best) = solve(job, limit) else {
         return "limit".to_string();
@@ -151,13 +175,8 @@ pub fn plan(job: &Job, limit: usize) -> String {
     if !best.possible {
         return "none".to_string();
     }
-    let result = deliver(job, best, job.parts.len());
-    if !result.reconciles(job) || result.trace.taken != best.cost || result.trace.cuts != best.cuts {
-        return "inventory-error".to_string();
+    match settle(job, best) {
+        Ok(text) => text,
+        Err(reason) => format!("{}-error", reason),
     }
-    let text = result.trace.report(job);
-    if !crate::audit::accepts(job, job.parts.len(), &text) {
-        return "coverage-error".to_string();
-    }
-    text
 }

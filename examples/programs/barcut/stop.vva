@@ -1,11 +1,10 @@
-use crate::audit::accepts;
-use crate::clamp::{deliver, Delivery};
+use crate::clamp::{checked, plan, Delivery};
 use crate::model::{Bar, Job, Part};
 use crate::search::{solve, Plan};
 
 // A revision starts at the returned physical intervals. An unopened bar
 // keeps its previous start and a completely spent bar disappears.
-pub fn remainder(job: &Job, issued: &Delivery, count: usize) -> Job {
+fn remainder(job: &Job, issued: &Delivery, count: usize) -> Job {
     let mut bars = Vec::new();
     for i in 0..job.bars.len() {
         let original = job.bars[i];
@@ -25,7 +24,7 @@ pub fn remainder(job: &Job, issued: &Delivery, count: usize) -> Job {
     Job { bars, parts, saw: job.saw }
 }
 
-fn outstanding(job: &Job) -> String {
+pub fn outstanding(job: &Job) -> String {
     let mut text = "due".to_string();
     for part in &job.parts {
         text.push_str(&format!(" {} {}", part.name, part.size));
@@ -33,50 +32,37 @@ fn outstanding(job: &Job) -> String {
     text
 }
 
-fn resume(job: &Job, limit: usize) -> String {
+pub struct Revision {
+    pub next: Job,
+    pub report: String,
+}
+
+// A physical stop settles the prefix on a known optimum. Only completed
+// pieces and their saw loss leave inventory. The next order starts with
+// just the returned stock and has an independent price and score.
+pub fn change(job: &Job, best: Plan, count: usize) -> Result<Revision, String> {
+    let (prefix, report) = checked(job, best, count)?;
+    let next = remainder(job, &prefix, count);
+    let mut removed = prefix.trace.lost;
+    for i in 0..count {
+        removed += job.parts[i].size;
+    }
+    if removed + next.stock() != job.stock() {
+        return Err("recovery".to_string());
+    }
+    Ok(Revision { next, report })
+}
+
+pub fn run(job: &Job, limit: usize, count: usize) -> String {
     let Some(best) = solve(job, limit) else {
         return "limit".to_string();
     };
     if !best.possible {
         return "none".to_string();
     }
-    let count = job.parts.len();
-    let resumed = deliver(job, best, count);
-    let text = resumed.trace.report(job);
-    if !resumed.reconciles(job) || !accepts(job, count, &text) {
-        return "inventory-error".to_string();
+    match change(job, best, count) {
+        Ok(revision) => format!("{} | {} | {}", revision.report,
+                                outstanding(&revision.next), plan(&revision.next, limit)),
+        Err(reason) => format!("{}-error", reason),
     }
-    if best.cost != resumed.trace.taken || best.cuts != resumed.trace.cuts {
-        return "score-error".to_string();
-    }
-    text
-}
-
-pub fn interrupt(job: &Job, plan: Plan, count: usize, limit: usize) -> String {
-    let prefix = deliver(job, plan, count);
-    let log = prefix.trace.report(job);
-    if !prefix.reconciles(job) || !accepts(job, count, &log) {
-        return "inventory-error".to_string();
-    }
-    let next = remainder(job, &prefix, count);
-    // Only finished pieces and the kerfs before the stop leave the
-    // inventory. The suffix is a new order with independent costs.
-    let mut removed = prefix.trace.lost;
-    for i in 0..count {
-        removed += job.parts[i].size;
-    }
-    if removed + next.stock() != job.stock() {
-        return "recovery-error".to_string();
-    }
-    format!("{} | {} | {}", log, outstanding(&next), resume(&next, limit))
-}
-
-pub fn run(job: &Job, limit: usize, count: usize) -> String {
-    let Some(plan) = solve(job, limit) else {
-        return "limit".to_string();
-    };
-    if !plan.possible {
-        return "none".to_string();
-    }
-    interrupt(job, plan, count, limit)
 }

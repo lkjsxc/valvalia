@@ -1,4 +1,5 @@
 use crate::model::Job;
+use crate::register::Register;
 use crate::serial::Summary;
 use crate::slots::{Batch, Request};
 
@@ -11,6 +12,7 @@ pub struct Owner {
     next: [usize; 4],
     pass: usize,
     pub summary: Summary,
+    pub register: Register,
 }
 
 impl Owner {
@@ -22,6 +24,7 @@ impl Owner {
             next: [0, 1, 2, 3],
             pass: 0,
             summary: Summary::new(job),
+            register: Register::new(),
         }
     }
 
@@ -37,7 +40,13 @@ impl Owner {
 
     // Inspect the entire set first. A duplicate at the end must not
     // advance any branch or publish the first candidate of that set.
-    fn validate(&self, job: &Job, budget: usize, replies: &[Batch]) -> Result<(), String> {
+    fn validate(
+        &self,
+        job: &Job,
+        budget: usize,
+        active: [bool; 4],
+        replies: &[Batch],
+    ) -> Result<(), String> {
         let mut seen = [false; 4];
         for batch in replies {
             if batch.job != self.number {
@@ -50,7 +59,7 @@ impl Owner {
                 return Err("pass".to_string());
             }
             let index = batch.slot;
-            if index >= self.width {
+            if index >= self.width || !active[index] {
                 return Err("slot".to_string());
             }
             if seen[index] {
@@ -70,26 +79,38 @@ impl Owner {
             if plan.possible && plan.ids[0] != job.bars[first].id {
                 return Err("origin".to_string());
             }
+            self.register.verify(job, batch)?;
             seen[index] = true;
         }
         for slot in 0..self.width {
-            if !seen[slot] && self.next[slot] < job.bars.len() {
+            if active[slot] && !seen[slot] && self.next[slot] < job.bars.len() {
                 return Err("missing".to_string());
             }
         }
         Ok(())
     }
 
-    pub fn commit(&mut self, job: &Job, budget: usize, replies: Vec<Batch>) -> Result<(), String> {
-        self.validate(job, budget, &replies)?;
+    pub fn commit(
+        &mut self,
+        job: &Job,
+        budget: usize,
+        active: [bool; 4],
+        replies: Vec<Batch>,
+    ) -> Result<(), String> {
+        self.validate(job, budget, active, &replies)?;
         for batch in replies {
             if batch.complete {
                 self.next[batch.slot] += self.width;
             }
+            self.register.accept(&batch);
             self.summary.add(batch);
         }
         self.pass += 1;
         Ok(())
+    }
+
+    pub fn has_work(&self, job: &Job, slot: usize) -> bool {
+        self.next[slot] < job.bars.len()
     }
 
     pub fn complete(&self, job: &Job) -> bool {

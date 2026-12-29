@@ -158,26 +158,39 @@ def prefixes(full):
 
 
 def mark_stop(query, result):
-    before, due, after = result.split(" | ")
-    mark(query, before, only=int(query.split()[-1]))
     fields = query.split()
     saw, n = map(int, fields[1:3])
-    original = dict(zip(map(int, fields[3:3+2*n:2]), map(int, fields[4:3+2*n:2])))
-    tokens = iter(before.split()[1:])
-    remaining = {}
-    offsets = {}
-    for tag in tokens:
-        if tag == "total":
+    bars = dict(zip(map(int, fields[3:3+2*n:2]), map(int, fields[4:3+2*n:2])))
+    first = 3 + 2 * n
+    last = first + 1 + 2 * int(fields[first])
+    due = fields[first + 1:last]
+    counts = fields[-1:] if fields[0] == "stop" else fields[last+4::5]
+    offsets = dict.fromkeys(bars, 0)
+    reports = iter(result.split(" | "))
+    for field in [*counts, None]:
+        count = int(field) if field is not None else len(due) // 2
+        text = next(reports)
+        if text.startswith(("pending ", "refuse ", "limit")):
             break
-        if tag == "U":
-            i = int(next(tokens))
-            offsets[i], remaining[i] = 0, original[i]
-            continue
-        if tag == "P":
-            next(tokens)
-        i, a, b = (int(next(tokens)) for _ in range(3))
-        if tag == "T":
-            offsets[i], remaining[i] = a, b - a
-    rest = due.split()[1:]
-    suffix = f"plan {spec(remaining, saw, ())[:-1]}{len(rest)//2} " + " ".join(rest)
-    mark(suffix, after, offsets)
+        job = f"plan {spec(bars, saw, ())[:-1]}{len(due)//2} " + " ".join(due)
+        mark(job, text, offsets, count)
+        if field is None:
+            break
+        due = due[2 * count:]
+        assert next(reports).split() == ["due", *due]
+        tokens = iter(text.split()[1:])
+        remaining = {}
+        for tag in tokens:
+            if tag == "total":
+                break
+            if tag == "U":
+                i = int(next(tokens))
+                remaining[i] = bars[i]
+                continue
+            if tag == "P":
+                next(tokens)
+            i, low, high = (int(next(tokens)) for _ in range(3))
+            if tag == "T":
+                offsets[i], remaining[i] = low, high - low
+        bars = remaining
+    assert list(reports) == []

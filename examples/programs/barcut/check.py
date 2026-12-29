@@ -14,7 +14,7 @@ ROOT = HERE.parents[2]
 V = Path(os.environ["VALVALIA_COMPILER"]).resolve()
 FLAGS = ["--no-store", "--library-dir", V.parent / "library"]
 GRANTS = ["--grant", "input", "--grant", "out"]
-STAGES = 12
+STAGES = 13
 
 
 def execute(cmd, data="", timeout=900):
@@ -112,15 +112,22 @@ def check(engine, stage, work, all_prefixes):
         compare("Rust metrics", "\n".join(s.rsplit(" ns ", 1)[0] for s in samples), speed)
         jobs = matrix("plain")
         compare("Rust scoped", execute([rust], batch(jobs)), jobs)
+    if stage >= 13:
+        import parallel_check
+        threaded = fixture("threads") + fixture("waves") + parallel_check.examples()
+        cases.extend(threaded)
+        cases.extend(fixture("history"))
     cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
     output = execute(cmd, batch(cases))
     compare(engine, output, cases)
     if stage >= 7:
         for (query, _), result in zip(cases, output.splitlines()):
-            if result.startswith("list ") and query.split()[0] in ("plan", "replay"):
+            if result.startswith("list ") and query.split()[0] in ("plan", "replay", "work"):
                 mark(query, result)
-            if query.startswith("stop ") and " | " in result:
+            if query.startswith(("stop ", "resume ")) and " | " in result:
                 mark_stop(query, result)
+            if query.startswith("waves ") and " | list " in result:
+                mark(query, result.rsplit(" | ", 1)[1])
     count = len(cases)
     if stage >= 4:
         mutation(cmd, work)
@@ -128,6 +135,9 @@ def check(engine, stage, work, all_prefixes):
     if stage >= 12:
         import twins
         count += twins.check(work, execute, V, FLAGS, engine)
+    if stage >= 13:
+        count += parallel_check.check(engine, work, fixture("finish") + threaded,
+                                      V, FLAGS, GRANTS, execute, compare, batch)
     return count
 
 
