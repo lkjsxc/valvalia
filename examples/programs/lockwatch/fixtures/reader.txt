@@ -1,0 +1,9 @@
+replay
+begin 1
+begin 2
+begin 3
+request 1 X R
+request 2 Y W
+request 3 X W
+request 2 X R
+request 1 Y W

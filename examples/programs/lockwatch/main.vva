@@ -3,6 +3,7 @@ mod locks;
 mod report;
 mod edges;
 mod labels;
+mod cycles;
 use std::collections::BTreeMap;
 
 const INPUT: usize = 262144;
@@ -66,6 +67,8 @@ fn run(block: &str, log: &mut String) {
             let labels = labels::collect(&names);
             let graph = edges::rebuild(&table);
             edges::describe(&graph, &labels, log);
+            let groups = cycles::search(&table.live, &graph);
+            cycles::report(&groups, &graph, &labels, log);
         }
         if log.len() > OUTPUT {
             break;

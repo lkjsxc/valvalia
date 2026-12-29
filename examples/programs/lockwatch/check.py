@@ -37,6 +37,11 @@ def cases(n):
         yield fixture("blockers")
 
 
+    if n >= 5:
+        yield fixture("choice")
+        yield fixture("reader")
+
+
 def run(cmd, data=b"", timeout=90):
     return subprocess.run(cmd, input=data, stdout=subprocess.PIPE, check=True, timeout=timeout).stdout
 
@@ -69,7 +74,7 @@ def check(engine, n):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 5))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 6))
     args = parser.parse_args()
     try:
         check(args.engine, args.through)

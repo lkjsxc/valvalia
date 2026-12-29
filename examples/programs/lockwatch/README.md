@@ -9,8 +9,8 @@ P=examples/programs/lockwatch
 mkdir -p target
 rustc --edition=2021 "$P/model.rs" -o target/watch
 target/watch < "$P/fixtures/trace.txt"
-python3 -B "$P/check.py" interpreter --through 4
-python3 -B "$P/check.py" native --through 4
+python3 -B "$P/check.py" interpreter --through 5
+python3 -B "$P/check.py" native --through 5
 ~~~
 
 Separate runs by a line containing two hyphens. Start with the header
@@ -50,3 +50,8 @@ blocking ticket. A read can depend on a queued writer even when it conflicts
 with no holder. With at most 24 waiters and 15 predecessors per request the
 graph has at most 360 edges. Labels are borrowed from the trace by folded key
 for the duration of each explanation.
+
+A group lists all mutually reachable IDs in increasing order. The cycle
+starts and ends at the least ID. Among shortest routes, the least ID at
+the first difference wins. The via lines identify the exact dependencies.
+A waiter with only a path into a group is excluded.

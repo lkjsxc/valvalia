@@ -93,9 +93,11 @@ impl Model {
             }
             out.push('\n');
         }
-        for e in self.edges() {
+        let edges = self.edges();
+        for e in &edges {
             writeln!(out, "edge {}", e.evidence()).unwrap();
         }
+        crate::groups::report(&edges, out);
     }
 }
 

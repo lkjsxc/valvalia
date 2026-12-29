@@ -68,7 +68,9 @@ class Model:
                 row.append(("+" if r in prefix else "-") + text)
             state.append(" ".join(row) + "\n")
         self.prior = now
-        return log + state + [f"edge {evidence(self.labels, e)}\n" for e in edges(self.requests)]
+        graph = list(edges(self.requests))
+        state.extend(f"edge {evidence(self.labels, e)}\n" for e in graph)
+        return log + state + list(group_lines(graph, self.labels))
 
 
 def ticket(r):
@@ -88,3 +90,43 @@ def evidence(labels, edge):
     key, r, blocker, holds = edge
     state = "holder" if holds else "waiter"
     return f"{labels[key]} {ticket(r)} {state} {ticket(blocker)}"
+
+
+def components(graph):
+    # Enumerate each simple cycle once from its smallest vertex.
+    arcs = {(a[0], b[0]): e for e in graph for _, a, b, _ in [e]}
+    loops = []
+
+    def walk(path):
+        for u, v in arcs:
+            if path[-1] != u:
+                continue
+            if v == path[0]:
+                loops.append(path)
+            elif v > path[0] and v not in path:
+                walk(path + [v])
+
+    for root in {a for a, b in arcs}:
+        walk([root])
+    # Intersecting cycles are in the same maximal group.
+    groups = []
+    for path in loops:
+        members = set(path)
+        for old in groups.copy():
+            if members & old:
+                members.update(old)
+                groups.remove(old)
+        groups.append(members)
+    for members in sorted(groups, key=min):
+        root = min(members)
+        rotated = [p[p.index(root):] + p[:p.index(root)] for p in loops if root in p]
+        cycle = min(rotated, key=lambda p: (len(p), p)) + [root]
+        yield sorted(members), cycle, [arcs[pair] for pair in zip(cycle, cycle[1:])]
+
+
+def group_lines(graph, labels):
+    for members, path, proof in components(graph):
+        yield "group " + " ".join(map(str, members)) + "\n"
+        yield "cycle " + " ".join(map(str, path)) + "\n"
+        for e in proof:
+            yield f"via {evidence(labels, e)}\n"

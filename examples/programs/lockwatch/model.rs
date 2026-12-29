@@ -1,5 +1,6 @@
 // Independent, executable comparison. Keep the wire format identical.
 mod locks;
+mod groups;
 use std::io::{self, Read};
 use std::fmt::Write;
 
