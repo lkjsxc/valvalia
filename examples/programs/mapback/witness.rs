@@ -60,6 +60,7 @@ fn request(data: &[u8]) -> Result<String, Fault> {
             Ok(text)
         }
         Some(b'R') => reverse(&mut r),
+        Some(b'Q') | Some(b'q') => measure(&mut r, data[0] == b'q'),
         _ => Err(fail("command", 0)),
     }
 }
@@ -185,5 +186,108 @@ fn reverse(r: &mut Reader<'_>) -> Result<String, Fault> {
         for s in hits { out += &format!("{s}\n"); }
     }
     r.end()?;
+    Ok(out)
+}
+
+type Key = [i64; 3];
+#[derive(Clone)]
+struct Prepared {
+    bundle: input::Bundle,
+    rows: Vec<Raw>,
+    lines: Vec<Vec<usize>>,
+    original: Vec<(Key, usize)>,
+}
+
+fn boundary(n: usize, mut before: impl FnMut(usize) -> bool, visits: &mut usize) -> usize {
+    let (mut a, mut b) = (0, n);
+    while a < b {
+        *visits += 1;
+        let mid = (a+b)/2;
+        if before(mid) { a = mid + 1; } else { b = mid; }
+    }
+    a
+}
+
+fn measure(r: &mut Reader<'_>, timed: bool) -> Result<String, Fault> {
+    let mode = r.number(2)?;
+    let at = r.at;
+    let b = r.bundle()?;
+    let bytes = r.at - at;
+    let rows = decode(&b)?;
+    let frames = r.frames()?;
+    let mut requests = Vec::new();
+    for _ in 0..r.number(256)? {
+        requests.push(([r.number(255)? as i64, r.number(1000000)? as i64, r.number(1000000)? as i64],
+                       r.number(1000000)?));
+    }
+    r.end()?;
+    let mut lines = vec![vec![]; b.lengths.len()];
+    let mut original = vec![];
+    for (i, (line, _, v)) in rows.iter().enumerate() {
+        lines[*line].push(i);
+        if v.len() >= 4 { original.push(([v[1], v[2], v[3]], i)); }
+    }
+    original.sort_by_key(|x| x.0);
+    let digits = b.mappings.bytes().filter(|&c| c != b',' && c != b';').count();
+    let source = Prepared { bundle: b, rows, lines, original };
+    let start = std::time::Instant::now();
+    let copy = (mode == 2).then(|| source.clone());
+    let map = copy.as_ref().unwrap_or(&source);
+    let mut visits = 0;
+    let mut hits = vec![];
+    for (i, frame) in frames.iter().enumerate() {
+        if mode != 0 && i > 0 {
+            let prev = &frames[i-1];
+            if prev.path == frame.path && prev.line == frame.line && prev.column == frame.column {
+                if let Some(&(k, offset, _)) = hits.last() {
+                    if k == i-1 { hits.push((i, offset, 0)); }
+                }
+                continue;
+            }
+        }
+        if frame.path != map.bundle.path || frame.line >= map.lines.len() ||
+            frame.column >= map.bundle.lengths[frame.line] { continue; }
+        let best = if mode == 0 {
+            visits += map.rows.len();
+            map.rows.iter().filter(|(l, _, v)| *l == frame.line && v[0] as usize <= frame.column)
+                .max_by_key(|x| x.2[0])
+        } else {
+            let ids = &map.lines[frame.line];
+            let k = boundary(ids.len(), |j| map.rows[ids[j]].2[0] as usize <= frame.column, &mut visits);
+            k.checked_sub(1).map(|j| &map.rows[ids[j]])
+        };
+        if let Some((_, offset, v)) = best {
+            if v.len() > 1 { hits.push((i, *offset, 0)); }
+        }
+    }
+    for (j, &(key, limit)) in requests.iter().enumerate() {
+        let mut record = |i: usize| {
+            let (line, offset, fields) = &map.rows[i];
+            if fields[0] as usize >= limit { return; }
+            let end = map.rows.get(i+1).filter(|x| x.0 == *line)
+                .map_or(map.bundle.lengths[*line], |x| x.2[0] as usize).min(limit);
+            hits.push((frames.len()+j, *offset, end));
+        };
+        if mode == 0 {
+            for (i, (_, _, v)) in map.rows.iter().enumerate() {
+                visits += 1;
+                if v.get(1..4) == Some(&key) { record(i); }
+            }
+        } else {
+            let sorted = &map.original;
+            let first = boundary(sorted.len(), |k| sorted[k].0 < key, &mut visits);
+            for &(p, index) in &sorted[first..] {
+                visits += 1;
+                if p != key { break; }
+                record(index);
+            }
+        }
+    }
+    drop(copy);
+    let elapsed = start.elapsed().as_nanos();
+    let mut out = if timed { format!("{elapsed} ") } else { String::new() };
+    let copied = if mode == 2 { bytes } else { 0 };
+    out += &format!("work {digits} {visits} {} {bytes} {copied}\n", hits.len());
+    for (request, offset, end) in hits { out += &format!("{request} {offset} {end}\n"); }
     Ok(out)
 }

@@ -72,14 +72,23 @@ pub fn resolve(map: &Map, f: &Frame, indexed: bool) -> String {
     }
 }
 
+pub fn repeated(previous: &Frame, current: &Frame) -> bool {
+    previous.line == current.line && previous.column == current.column &&
+        previous.path == current.path
+}
+
 pub fn trace(r: &mut Reader<'_>, indexed: bool) -> Result<String, Fault> {
     let id = r.id()?;
     let map = prepare(r.bundle()?)?;
     let frames = r.frames()?;
     r.end()?;
     let mut out = format!("trace {}\n", id);
+    let mut previous = String::new();
     for i in 0..frames.len() {
-        out.push_str(&format!("{} {}\n", i, resolve(&map, &frames[i], indexed)));
+        if !indexed || i == 0 || !repeated(&frames[i - 1], &frames[i]) {
+            previous = resolve(&map, &frames[i], indexed);
+        }
+        out.push_str(&format!("{} {}\n", i, previous));
     }
     Ok(out)
 }

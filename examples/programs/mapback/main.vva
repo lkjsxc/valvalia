@@ -1,3 +1,4 @@
+mod work;
 mod delivery;
 mod traces;
 mod chunks;
@@ -42,6 +43,7 @@ fn request(state: &mut catalog::Catalog, data: &[u8]) -> Result<String, Fault> {
         b'C' => rounds::decode(&mut reader),
         b'*' => state.submit(&mut reader, true),
         b'T' => traces::advance(state, &mut reader),
+        b'Q' => work::run(&mut reader),
         _ => Err(fail("command", 0)),
     }
 }

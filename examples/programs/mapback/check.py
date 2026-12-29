@@ -266,6 +266,79 @@ def trace_rounds():
                        report(f"{first+i} {build}", values) + "\n" + stats, False)
 
 
+def probes(seq, before):
+    start, end, count = 0, len(seq), 0
+    while start < end:
+        count += 1
+        mid = (start + end) // 2
+        if before(seq[mid]):
+            start = mid + 1
+        else:
+            end = mid
+    return start, count
+
+
+def workloads(n):
+    dense = [[(i, *(A if i % 2 else B)) for i in range(n)]]
+    short = [[(0, *A)] for _ in range(n)]
+    for label, lines, sizes, points, queries in [
+        ("dense", dense, [n], [(0, i) for i in range(n)], []),
+        ("short", short, [1] * n, [(i, 0) for i in range(n)], []),
+        ("repeat", dense, [n], [(0, n-1)] * n, []),
+        ("ranges", short, [1] * n, [], [(*A, 1)] * 4),
+    ]:
+        cells = paint(lines, sizes)
+        text, absolute = encode(lines)
+        digits = len(text.replace(",", "").replace(";", ""))
+        offsets = {}
+        for row in absolute.splitlines()[1:]:
+            offset, i, col, *_ = map(int, row.split())
+            offsets[i, col] = offset
+        hits = []
+        indexed = 0
+        for k, (i, col) in enumerate(points):
+            marker = cells[i][col]
+            if not k or points[k-1] != (i, col):
+                indexed += probes(lines[i], lambda m: m[0] <= col)[1]
+            hits.append(f"{k} {offsets[i, marker[0]]} 0")
+        keys = sorted(m[1:4] for row in lines for m in row)
+        for k, (*point, limit) in enumerate(queries, len(points)):
+            key = tuple(point)
+            pos, count = probes(keys, lambda v: v < key)
+            indexed += count + min(keys.count(key) + 1, len(keys) - pos)
+            for i, start, end, _ in ranges(cells, key, limit):
+                hits.append(f"{k} {offsets[i, start]} {end}")
+        wire = specimen(lines, sizes)
+        payload = wire + frames(*[("a.js", i, j) for i, j in points])
+        payload += pack(len(queries)) + "".join(pack(*q) for q in queries)
+        for mode in range(3):
+            visits = indexed if mode else len(keys) * (len(points) + len(queries))
+            copied = len(wire) if mode == 2 else 0
+            header = f"work {digits} {visits} {len(hits)} {len(wire)} {copied}"
+            yield label, Case("Q" + pack(mode) + payload, "\n".join([header, *hits]))
+
+
+def speed(engine):
+    tests = list(workloads(48))
+    for name, cmd in [("rust", rust()), (engine, program(engine, HERE / "speed.vva") + ["--grant", "clock"])]:
+        data = "".join("q" + t.line[1:] + "\n" for _, t in tests)
+        result = subprocess.check_output(cmd, input=data.encode(), timeout=50)
+        parts = result.decode().split("\n.\n")
+        assert parts.pop() == ""
+        rows = []
+        for (label, case), part in zip(tests, parts, strict=True):
+            ns, actual = part.split(" ", 1)
+            assert actual == case.answer, (label, actual[:120], case.answer[:120])
+            rows.append((label, case.line[1], int(ns), actual.splitlines()[0]))
+        for row in rows:
+            print(name, *row, flush=True)
+    reduced = program(engine, HERE / "scan.vva")
+    reduced[-3] = "clock"
+    answer, ns = subprocess.check_output(reduced, timeout=30).split()
+    assert answer == b"1128"
+    print(engine, "reduced", int(ns))
+
+
 def cases(stage):
     sample = (HERE / "sample.in").read_text().rstrip("\n")
     yield Case(sample, "build v1 a.js 1 1 1 6 2\nframe a.js 0 1\nframe a.js 0 3")
@@ -369,6 +442,10 @@ def cases(stage):
     if stage >= 10:
         yield from trace_rounds()
 
+    if stage >= 11:
+        for _, test in workloads(12):
+            yield test
+
 
 def compare(cmd, tests, timeout=50):
     batch = "".join(t.line + "\n" for t in tests).encode()
@@ -396,10 +473,14 @@ def program(engine, main=HERE / "main.vva"):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 11))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 12))
     parser.add_argument("--mutation", action="store_true")
+    parser.add_argument("--speed", action="store_true")
     args = parser.parse_args()
     WORK.mkdir(exist_ok=True, parents=True)
+    if args.speed:
+        speed(args.engine)
+        return
     if args.mutation:
         mutation(args.engine)
         return

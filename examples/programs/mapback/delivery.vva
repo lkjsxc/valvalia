@@ -48,9 +48,14 @@ pub fn plan(groups: &mut Vec<Group>, build: &Build, ticket: &Ticket, end: usize,
 impl Group {
     pub fn resolve(&mut self, build: &Build, ticket: &Ticket) {
         let mut rows = Vec::new();
-        for &number in &self.routed {
-            let text = build.lookup(&ticket.frames[number]);
-            rows.push(Answer { number, text });
+        let mut text = String::new();
+        for i in 0..self.routed.len() {
+            let number = self.routed[i];
+            if i == 0 || !crate::forward::repeated(&ticket.frames[self.routed[i - 1]],
+                &ticket.frames[number]) {
+                text = build.lookup(&ticket.frames[number]);
+            }
+            rows.push(Answer { number, text: text.clone() });
         }
         self.attempts += 1;
         self.batch = Some(Batch {
