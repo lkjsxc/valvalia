@@ -1,0 +1,7 @@
+pub fn probe() -> usize {
+    let mut data = vec![42u8];
+    let block = &data[..];
+    let saved = block[0];
+    data.push(0);
+    saved as usize
+}

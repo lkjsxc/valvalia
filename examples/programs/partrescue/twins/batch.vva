@@ -1,0 +1,6 @@
+fn send(batch: Vec<usize>) -> usize { batch[0] }
+pub fn probe() -> usize {
+    let updates = vec![42usize];
+    let delivered = send(updates);
+    delivered
+}

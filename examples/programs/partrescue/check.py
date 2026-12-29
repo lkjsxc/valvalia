@@ -276,6 +276,9 @@ def check(engine, stage, work):
     if stage >= 11:
         from speed import measure
         measure(engine, run, compare, cmd, rust)
+    if stage >= 12:
+        import mistakes
+        mistakes.check(engine, V, FLAGS, work, run)
     print(f"PASS {engine} through {stage} complete {len(batch)}/{len(batch)} "
           f"cases and Rust packing, {len(want)} output bytes")
 
@@ -283,7 +286,7 @@ def check(engine, stage, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 12))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 13))
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:

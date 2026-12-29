@@ -1,0 +1,11 @@
+fn halves(a: &mut [u8]) -> (&mut [u8], &mut [u8]) {
+    let (row, col) = a.split_at_mut(1);
+    (row, col)
+}
+pub fn probe() -> usize {
+    let mut sums = [0u8; 2];
+    let (r, c) = halves(&mut sums);
+    r[0] = 20;
+    c[0] = 22;
+    r[0] as usize + c[0] as usize
+}

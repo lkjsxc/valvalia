@@ -7,8 +7,8 @@ beside its library, run the sample or the cumulative checks.
 p=examples/programs/partrescue
 V=$VALVALIA_COMPILER
 "$V" run "$p/main.vva" --no-store --library-dir "${V%/*}/library" --engine native --grant input --grant out < "$p/fixtures/pack.txt"
-python3 -B "$p/check.py" interpreter --through 11
-python3 -B "$p/check.py" native --through 11
+python3 -B "$p/check.py" interpreter --through 12
+python3 -B "$p/check.py" native --through 12
 rustc --edition=2021 -O "$p/witness.rs" -o target/comparison
 target/comparison < "$p/fixtures/pack.txt"
 ```
@@ -105,3 +105,12 @@ target/comparison keep < "$p/fixtures/damaged.txt"
 Rust accepts well-formed pack, restore and trace inputs. Its default is a
 fresh scan. `keep` updates retained line records and uses scoped Rust
 threads for multiple workers. Python independently rescans every round.
+
+### Ownership controls
+
+[The controls](twins/) each return 42. [Six edits](mistakes.py) duplicate
+a writable check region, grow a live input, consume an offer twice, skip
+consumption on disagreement, reuse a moved batch and lend one mutable
+line to both workers. Each refusal is checked by diagnostic and source line.
+Rust runs the same controls with ordinary structs in place of linear ones.
+It rejects five edits and allows the offer to drop on disagreement.

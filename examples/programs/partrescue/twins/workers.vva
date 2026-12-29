@@ -1,0 +1,12 @@
+fn worker(line: &mut [usize]) -> usize {
+    line[0] += 1;
+    line[0]
+}
+fn dispatch(a: &mut [usize], b: &mut [usize]) -> usize {
+    worker(a) + worker(b)
+}
+pub fn probe() -> usize {
+    let mut lines = [20usize, 20];
+    let (left, right) = lines.split_at_mut(1);
+    dispatch(left, right)
+}
