@@ -1,0 +1,3 @@
+struct Steps {}
+impl Steps { const ALL: [usize; 4] = [0, 1, 2, 3]; }
+fn main() -> usize { Steps::ALL[3] }

@@ -1,0 +1,80 @@
+// The owner keeps its old strips until the entire reply set passes.
+// The task commit callback collects the answers. It has no authority
+// to make an individual strip visible to the next round.
+use crate::border::{self, Batch, Board};
+use crate::terrain::{Grid, Fault, fault};
+
+pub fn parallel(mode: &str) -> bool {
+    mode == "parallel" || mode == "reverse" || mode == "trace" ||
+        mode == "replay" || mode == "inspect"
+}
+
+pub fn reverse(mode: &str) -> bool {
+    mode == "reverse" || mode == "replay"
+}
+
+fn paired(g: &Grid, board: &mut Board) {
+    std::task::update(
+        board,
+        |snapshot| border::propose(g, snapshot, 0),
+        |snapshot| border::propose(g, snapshot, 1),
+        |owner, worker, local| {
+            owner.completed.push(worker);
+            owner.completed.push(local);
+        },
+    );
+}
+
+fn many(g: &Grid, board: &Board) -> Vec<Batch> {
+    let mut boxes: Vec<Option<Batch>> = Vec::new();
+    for _ in 0..board.strips.len() {
+        boxes.push(None);
+    }
+    std::slice::par_for_each(&mut boxes, |slot, destination| {
+        *destination = Some(border::propose(g, board, slot));
+    });
+    let mut replies = Vec::new();
+    for item in boxes {
+        if let Some(answer) = item {
+            replies.push(answer);
+        }
+    }
+    replies
+}
+
+pub fn gather(g: &Grid, board: &mut Board) -> Result<Vec<Batch>, Fault> {
+    let mut replies = if !board.parallel {
+        border::serial(g, board)
+    } else if board.strips.len() == 2 {
+        if !board.completed.is_empty() {
+            return Err(fault(0, 0, "undelivered"));
+        }
+        paired(g, board);
+        std::mem::take(&mut board.completed)
+    } else {
+        many(g, board)
+    };
+    if board.reverse { replies.reverse(); }
+    assigned(board, &replies)?;
+    Ok(replies)
+}
+
+pub fn assigned(board: &Board, replies: &[Batch]) -> Result<(), Fault> {
+    if replies.len() != board.strips.len() {
+        return Err(fault(0, 0, "incomplete"));
+    }
+    // Check against the job *position*, independently of the set check.
+    // A permutation of otherwise valid senders must not rebind a job.
+    for index in 0..replies.len() {
+        let expected = if board.reverse {
+            replies.len() - 1 - index
+        } else {
+            index
+        };
+        let batch = &replies[index];
+        if batch.sender != expected || batch.round != board.round || batch.edit != board.edit {
+            return Err(fault(0, 0, "identity"));
+        }
+    }
+    Ok(())
+}

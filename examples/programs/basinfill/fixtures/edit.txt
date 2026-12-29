@@ -1,0 +1,9 @@
+edit 3 3 4
+9 9 9
+9 1 9
+9 9 9
+ask pit 1 1
+open 1 1
+ask pit 1 1
+close 1 1
+ask pit 1 1

@@ -1,0 +1,6 @@
+fn send(offers: Vec<usize>) -> usize { offers.len() }
+fn main() -> usize {
+    let offers = vec![7usize, 9];
+    let sent = send(offers);
+    sent + offers.len()
+}

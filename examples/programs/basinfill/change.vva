@@ -1,0 +1,72 @@
+// Positive contributions mean saved fill. Use signed units for closing
+// an outlet as well. Bounds are tighter than i64 even on a full map.
+use crate::history::{State, OPEN};
+use crate::terrain::{Command, Grid, Fault, fault};
+
+pub struct CellChange {
+    pub cell: usize,
+    pub before: usize,
+    pub after: usize,
+    pub saved: i64,
+}
+
+pub struct Balance {
+    pub changes: Vec<CellChange>,
+    pub saved: i64,
+    pub largest: Option<usize>,
+}
+
+fn contribution(g: &Grid, before: usize, after: usize) -> Result<i64, Fault> {
+    let difference = (before as i64) - (after as i64);
+    difference.checked_mul(g.area as i64).ok_or(fault(0, 0, "contribution"))
+}
+
+// Reconstruct the changes using ground and the two spill fields. This
+// calculation never uses the stored depths to compute a volume.
+pub fn reconcile(g: &Grid, old: &State, new: &State,
+                 cmd: &Command) -> Result<Balance, Fault> {
+    let mut sum = 0i64;
+    let mut changes = Vec::new();
+    let mut largest = None;
+    let mut greatest = 0i64;
+    for r in 0..g.height {
+        let ground = g.line(r);
+        for c in 0..ground.len() {
+            let i = g.index(r, c);
+            let z = ground[c] as usize;
+            let before = old.surface.levels[i] - z;
+            let after = new.surface.levels[i] - z;
+            if before != old.fill.depth[i] || after != new.fill.depth[i] {
+                return Err(fault(r + 2, c + 1, "depth"));
+            }
+            if before == after { continue; }
+            let saved = contribution(g, before, after)?;
+            if (saved > 0) != (cmd.action == OPEN) {
+                return Err(fault(r + 2, c + 1, "sign"));
+            }
+            sum = sum.checked_add(saved).ok_or(fault(r + 2, c + 1, "sum"))?;
+            if saved.abs() > greatest {
+                greatest = saved.abs();
+                largest = Some(i);
+            }
+            changes.push(CellChange { cell: i, before, after, saved });
+        }
+    }
+    let difference = old.fill.volume as i64 - new.fill.volume as i64;
+    if difference != sum {
+        return Err(fault(cmd.line, 1, "balance"));
+    }
+    Ok(Balance { changes, saved: sum, largest })
+}
+
+pub fn show(balance: &Balance, out: &mut String) {
+    for cell in &balance.changes {
+        out.push_str(&format!("change {} {} {} {}\n",
+            cell.cell, cell.before, cell.after, cell.saved));
+    }
+    if let Some(i) = balance.largest {
+        out.push_str(&format!("saved {} largest {}\n", balance.saved, i));
+    } else {
+        out.push_str("saved 0 largest none\n");
+    }
+}
