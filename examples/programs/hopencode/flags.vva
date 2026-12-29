@@ -1,0 +1,102 @@
+use crate::table::Op;
+
+// Defined status bits occupy their architectural positions.
+pub const CF: u8 = 1;
+pub const PF: u8 = 4;
+pub const ZF: u8 = 64;
+pub const SF: u8 = 128;
+pub const OF: u16 = 2048;
+
+pub fn condition(flags: u16, code: u8) -> bool {
+    let overflow = flags & OF != 0;
+    let low = (flags & 255) as u8;
+    let zero = low & ZF != 0;
+    let sign = low & SF != 0;
+    let carry = low & CF != 0;
+    let yes = match code / 2 {
+        0 => overflow,
+        1 => carry,
+        2 => zero,
+        3 => carry || zero,
+        4 => sign,
+        5 => low & PF != 0,
+        6 => sign != overflow,
+        _ => zero || sign != overflow,
+    };
+    yes != (code & 1 != 0)
+}
+
+pub fn mask(bits: u8) -> u64 {
+    match bits { 8 => 255, 32 => 4294967295, _ => u64::MAX }
+}
+
+fn status(n: u64, sign: u64, carry: bool, overflow: bool) -> u16 {
+    let mut value = 0u8;
+    if carry { value |= CF; }
+    if (n & 255).count_ones() % 2 == 0 { value |= PF; }
+    if n == 0 { value |= ZF; }
+    if n & sign != 0 { value |= SF; }
+    let mut result = value as u16;
+    if overflow { result |= OF; }
+    result
+}
+
+fn signed(n: u64, bits: u8) -> i64 {
+    let shift = 64 - bits;
+    ((n << shift) as i64) >> shift
+}
+
+fn multiply(x: u64, y: u64, bits: u8) -> (u64, u16) {
+    let a = signed(x, bits);
+    let b = signed(y, bits);
+    let wide = a.wrapping_mul(b);
+    let overflow = a.checked_mul(b).is_none();
+    let n = (wide as u64) & mask(bits);
+    let truncated = overflow || signed(n, bits) != wide;
+    // For IMUL only CF and OF are defined.
+    let flags = if truncated { OF | 1 } else { 0 };
+    (n, flags)
+}
+
+pub fn alu(op: Op, x: u64, y: u64, bits: u8, old: u16) -> (u64, u16) {
+    let sign = 1u64 << (bits - 1);
+    let limit = mask(bits);
+    let a = x & limit;
+    let b = y & limit;
+    let mut carry = false;
+    let mut overflow = false;
+    let n = match op {
+        Op::Add => {
+            let result = a.wrapping_add(b) & limit;
+            carry = result < a;
+            overflow = (!(a ^ b) & (a ^ result) & sign) != 0;
+            result
+        }
+        Op::Sub | Op::Cmp => {
+            let result = a.wrapping_sub(b) & limit;
+            carry = a < b;
+            overflow = ((a ^ b) & (a ^ result) & sign) != 0;
+            result
+        }
+        Op::And | Op::Test => a & b,
+        Op::Or => a | b,
+        Op::Xor => a ^ b,
+        Op::Imul => return multiply(a, b, bits),
+        _ => {
+            let amount = (b & (bits as u64 - 1)) as u8;
+            if amount == 0 { return (a, old); }
+            if op == Op::Shl {
+                let result = (a << amount) & limit;
+                carry = (a >> (bits - amount)) & 1 != 0;
+                overflow = amount == 1 && ((result & sign != 0) != carry);
+                result
+            } else {
+                carry = (a >> (amount - 1)) & 1 != 0;
+                overflow = amount == 1 && op == Op::Shr && a & sign != 0;
+                if op == Op::Sar { ((signed(a, bits) >> amount) as u64) & limit }
+                else { a >> amount }
+            }
+        }
+    };
+    (n, status(n, sign, carry, overflow))
+}

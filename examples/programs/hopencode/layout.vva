@@ -1,0 +1,204 @@
+// Blocks have an explicit terminator. Conditional blocks initially have
+// two explicit exits so the original ordering never implies a successor.
+use crate::types::*;
+use crate::table::{Row, Form, Op, ANY};
+
+struct Block<'a> {
+    name: &'a str,
+    body: Vec<&'a str>,
+    test: u8,
+    yes: &'a str,
+    no: &'a str,
+}
+
+fn new_block(name: &str) -> Block<'_> {
+    Block { name, body: Vec::new(), test: ANY, yes: "", no: "" }
+}
+
+fn split<'a>(rows: &[Row], text: &'a str) -> Result<Vec<Block<'a>>, Error> {
+    let mut blocks = Vec::new();
+    let mut current = new_block("");
+    let mut done = false;
+    let mut line = 0;
+    for s in text.split('|') {
+        line += 1;
+        if s.ends_with(':') {
+            if !current.name.is_empty() {
+                if !done { return Err(fault(line, "unterminated")); }
+                blocks.push(current);
+            }
+            current = new_block(&s[..s.len()-1]);
+            done = false;
+            continue;
+        }
+        if done || current.name.is_empty() { return Err(fault(line, "block")); }
+        let ins = crate::encode::read(s)?;
+        let mut branch = ANY;
+        for row in rows {
+            if row.name == ins.name && row.op == Op::Branch { branch = row.cc; break; }
+        }
+        if ins.name == "jmp" {
+            current.no = match ins.a {
+                Arg::Label(label) => label,
+                _ => return Err(fault(line, "direct edge required")),
+            };
+            done = true;
+        } else if current.test != ANY {
+            return Err(fault(line, "missing false edge"));
+        } else if branch != ANY {
+            current.test = branch;
+            current.yes = match ins.a {
+                Arg::Label(label) => label,
+                _ => return Err(fault(line, "direct edge required")),
+            };
+        } else if ins.name == "ret" {
+            done = true;
+        } else {
+            if ins.name == "call" || s.contains("rip") {
+                return Err(fault(line, "position dependent"));
+            }
+            current.body.push(s);
+        }
+    }
+    if !done { return Err(fault(line, "unterminated")); }
+    blocks.push(current);
+    Ok(blocks)
+}
+
+struct Edge<'a> {
+    from: &'a str,
+    to: &'a str,
+    count: u64,
+}
+
+fn edges(input: &str) -> Result<Vec<Edge<'_>>, Error> {
+    let mut result = Vec::new();
+    if input.is_empty() { return Ok(result); }
+    for entry in input.split(',') {
+        let (pair, value) = entry.split_once('=').ok_or(fault(1, "count"))?;
+        let (from, to) = pair.split_once('>').ok_or(fault(1, "edge"))?;
+        let count = value.parse::<u64>().map_err(|_| fault(1, "count"))?;
+        result.push(Edge { from, to, count });
+    }
+    Ok(result)
+}
+
+trait Weights {
+    fn get(&self, from: &str, to: &str) -> u64;
+}
+
+struct Profile<'a> {
+    edges: Vec<Edge<'a>>,
+}
+
+impl<'a> Weights for Profile<'a> {
+    fn get(&self, from: &str, to: &str) -> u64 {
+        for e in &self.edges {
+            if e.from == from && e.to == to { return e.count; }
+        }
+        0
+    }
+}
+
+struct Choice {
+    beats: Box<dyn Fn(u64) -> bool>,
+}
+
+// Follow the hottest remaining edge, keeping the input order for ties.
+// If the chain ends, resume at the first block not yet placed.
+fn order(blocks: &[Block<'_>], weights: &dyn Weights) -> Vec<usize> {
+    let mut sequence = Vec::new();
+    let mut used = vec![false; blocks.len()];
+    let mut next = 0;
+    while sequence.len() < blocks.len() {
+        sequence.push(next);
+        used[next] = true;
+        let current = &blocks[next];
+        let mut first = blocks.len();
+        let mut found = blocks.len();
+        let mut best = 0;
+        for i in 0..blocks.len() {
+            if used[i] { continue; }
+            if first == blocks.len() { first = i; }
+            let dest = blocks[i].name;
+            if dest == current.yes || dest == current.no {
+                let score = weights.get(current.name, dest);
+                let threshold = best;
+                let rule = Choice { beats: Box::new(move |n| n > threshold) };
+                if found == blocks.len() || (rule.beats)(score) {
+                    best = score;
+                    found = i;
+                }
+            }
+        }
+        next = if found == blocks.len() { first } else { found };
+    }
+    sequence
+}
+
+fn emit(out: &mut String, line: &str) {
+    if !out.is_empty() { out.push('|'); }
+    out.push_str(line);
+}
+
+fn branch(rows: &[Row], out: &mut String, cc: u8, dest: &str) {
+    for row in rows {
+        if row.form == Form::Short && row.cc == cc {
+            emit(out, row.name);
+            out.push(' ');
+            out.push_str(dest);
+            return;
+        }
+    }
+}
+
+fn rewrite(rows: &[Row], blocks: &[Block<'_>], sequence: &[usize]) -> (String, String) {
+    let mut out = String::new();
+    let mut names = String::new();
+    for i in 0..sequence.len() {
+        let b = &blocks[sequence[i]];
+        let next = if i + 1 < sequence.len() { blocks[sequence[i+1]].name } else { "" };
+        if !names.is_empty() { names.push(','); }
+        names.push_str(b.name);
+        emit(&mut out, b.name);
+        out.push(':');
+        for s in &b.body { emit(&mut out, s); }
+        if b.no.is_empty() {
+            emit(&mut out, "ret");
+        } else if b.test != ANY && b.yes == next {
+            // Consecutive condition codes are complements.
+            branch(rows, &mut out, b.test ^ 1, b.no);
+        } else {
+            if b.test != ANY { branch(rows, &mut out, b.test, b.yes); }
+            if b.no != next { branch(rows, &mut out, ANY, b.no); }
+        }
+    }
+    (names, out)
+}
+
+fn measure(rows: &[Row], source: &str) -> Result<(usize, crate::machine::Machine), Error> {
+    let image = crate::assemble::assemble(rows, source).map_err(|p| p.source)?;
+    let state = crate::machine::run(rows, &image.bytes, crate::machine::LIMIT)?;
+    Ok((image.bytes.len(), state))
+}
+
+pub fn optimize(rows: &[Row], input: &str) -> Result<String, Error> {
+    let (counts, text) = input.split_once(';').ok_or(fault(1, "profile"))?;
+    let blocks = split(rows, text)?;
+    let profile = Profile { edges: edges(counts)? };
+    for edge in &profile.edges {
+        if !blocks.iter().any(|b| b.name == edge.from && (edge.to == b.no || edge.to == b.yes)) {
+            return Err(fault(1, "edge"));
+        }
+    }
+    let sequence = order(&blocks, &profile);
+    let (names, after) = rewrite(rows, &blocks, &sequence);
+    let (old_size, old) = measure(rows, text)?;
+    let (new_size, new) = measure(rows, &after)?;
+    if old.regs != new.regs || old.flags != new.flags {
+        return Err(fault(1, "layout changed result"));
+    }
+    let saved = old_size as i64 - new_size as i64;
+    let taken = old.taken as i64 - new.taken as i64;
+    Ok(format!("{} {} {}", names, saved, taken))
+}
