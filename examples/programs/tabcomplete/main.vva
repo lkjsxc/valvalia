@@ -6,13 +6,16 @@ mod cursor;
 mod route;
 mod index;
 mod search;
+mod edit;
 use wire::{Error, fail};
 
 fn request(raw: &str) -> Result<String, Error> {
     let mut reader = wire::open(raw);
     let mode = reader.tag()?;
     let sources = catalog::read(&mut reader)?;
-    if mode == b'M' { return search::batch(&mut reader, &sources); }
+    if mode == b'M' || mode == b'E' {
+        return search::batch(&mut reader, &sources, mode == b'E');
+    }
     let input = catalog::input(&mut reader)?;
     reader.end()?;
     if mode == b'I' {

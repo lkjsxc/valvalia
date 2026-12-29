@@ -78,7 +78,7 @@ fn equal(a: &[Hit], b: &[Hit]) -> bool {
     true
 }
 
-pub fn batch(r: &mut Reader<'_>, sources: &[Catalog]) -> Result<String, Error> {
+pub fn batch(r: &mut Reader<'_>, sources: &[Catalog], edits: bool) -> Result<String, Error> {
     let mut indexes = Vec::new();
     for source in sources {
         indexes.push(index::build(source));
@@ -98,6 +98,10 @@ pub fn batch(r: &mut Reader<'_>, sources: &[Catalog]) -> Result<String, Error> {
         out.push_str(&format!("matches {}\n", hits.len()));
         for hit in &hits {
             out.push_str(&describe(hit, &f, &q));
+            if edits {
+                let next = crate::edit::replace(&input.line, &words, &f, &hit.name)?;
+                out.push_str(&crate::edit::describe(&next));
+            }
             if out.len() > OUTPUT { return Err(fail("output", OUTPUT)); }
         }
     }

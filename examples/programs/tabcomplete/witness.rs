@@ -150,6 +150,14 @@ fn describe(out: &mut String, q: &Query, hit: Winner) {
     writeln!(out, "hit {} {id} {row} {} {} {}", field(name), field(middle), q.start, q.end).unwrap();
 }
 
+fn edit(text: &str, q: &Query, name: &str) -> Answer<String> {
+    let token = format!("{name:?}");
+    let mut line = text.to_owned();
+    line.replace_range(q.start..q.end, &token);
+    if line.len() > 512 { return Err(("length", line.len())); }
+    Ok(format!("edit {} {}\n", q.start + token.len(), field(&line)))
+}
+
 fn run(line: &[u8]) -> Answer<String> {
     if line.len() > 65536 { return Err(("frame", 65536)); }
     if let Some(i) = line.iter().position(|c| !(32..=126).contains(c)) {
@@ -164,7 +172,7 @@ fn run(line: &[u8]) -> Answer<String> {
         if sources.iter().any(|old| old.id == cat.id) { return Err(("duplicate", at)); }
         sources.push(cat);
     }
-    if mode == b'M' {
+    if mode == b'M' || mode == b'E' {
         let mut out = String::new();
         for _ in 0..r.num(256)? {
             let pos = r.num(1000000)?;
@@ -174,7 +182,10 @@ fn run(line: &[u8]) -> Answer<String> {
             let q = locate(&words, pos)?;
             let hits = search(&sources, &q);
             writeln!(out, "matches {}", hits.len()).unwrap();
-            for hit in hits { describe(&mut out, &q, hit); }
+            for hit in hits {
+                describe(&mut out, &q, hit);
+                if mode == b'E' { out.push_str(&edit(text, &q, hit.0)?); }
+            }
         }
         if r.at != r.data.len() { return Err(("tail", r.at)); }
         return Ok(out);

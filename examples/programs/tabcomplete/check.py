@@ -221,6 +221,29 @@ def all_positions():
             if pos not in line.forbidden]
 
 
+def splice(line, pos, name):
+    _, start, end, _, _ = focus(line, pos)
+    new = Line().word(("q", name)).raw
+    result = line.raw[:start] + new + line.raw[end:]
+    return f"edit {start + len(new)} {field(result)}\n"
+
+
+def edits():
+    extra = [(plain(""), 0),
+             (Line().word(("p", "g"), ("q", "o")).spaces(1).word(("q", "a b")), 7),
+             (Line().word(("q", "a"), ("p", "b")).spaces(1).word(("p", "x")), 2)]
+    queries = all_positions() + extra
+    out = ""
+    for line, pos in queries:
+        hits = winners(line, pos, SOURCES)
+        out += f"matches {len(hits)}\n"
+        for hit in hits:
+            out += report(line, pos, [hit]).split("\n", 1)[1]
+            out += splice(line, pos, hit[0])
+    yield batch(queries, SOURCES, "E"), out
+    yield batch([(Line().spaces(512), 0)], [(1, "x", commands("X"))], "E"), "error length 515\n"
+
+
 def cases(stage):
     yield from inputs()
     if stage >= 2:
@@ -231,6 +254,8 @@ def cases(stage):
         yield from routed()
     if stage >= 5:
         yield from matching()
+    if stage >= 6:
+        yield from edits()
 
 
 def command(engine, path):
@@ -251,7 +276,7 @@ def compare(label, actual, expected):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("native", "interpreter"))
-    parser.add_argument("--through", type=int, choices=range(1, 6), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 7), required=True)
     args = parser.parse_args()
     TMP.mkdir(parents=True, exist_ok=True)
     tests = list(cases(args.through))
