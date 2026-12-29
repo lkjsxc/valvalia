@@ -30,5 +30,10 @@ pub fn preview(tree:&Tree,text:&str,args:&str)->Answer<(String,String)> {
     for (range,to) in edits.iter().rev(){new.replace_range(range.clone(),to)}
     let after=Tree::parse(lex(&new)?)?;
     assert_eq!(tree.t.len(),after.t.len());
+    for (i,t) in tree.t.iter().enumerate().filter(|(_,t)|t.name()){
+        if tree.identity(i)!=after.identity(i){
+            return Err(format!("conflict {} {} {} {} {} {} {} {}\n",i+1,t.row,t.col,t.w,tree.identity(i),tree.address(i).1,after.identity(i),after.address(i).1))
+        }
+    }
     Ok((format!("preview {}\n{rows}",edits.len()),new))
 }

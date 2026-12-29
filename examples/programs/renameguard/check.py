@@ -72,6 +72,15 @@ def cases(stage):
                                f"preview {src.index('missing')} v\nexport"), None
 
 
+    if stage >= 6:
+        capture = (FIX / "capture.py").read_text()
+        yield "unchanged", capture, (FIX / "capture.cmd").read_text(), None
+        child = "def f(x):\n    def g(y):\n        return x+y\n    return g(x)\n"
+        yield "child", child, "preview 6 y\npreview 6 long_name\n", None
+        yield "merge", "a=1\nb=2\na=3\n", "preview 0 b\npreview 4 a", None
+        yield "miss", "def f(x):\n    return y+x", "preview 6 y", None
+
+
 def compare(got, want, label):
     if got != want:
         diff = difflib.unified_diff(want.splitlines(True), got.splitlines(True),
@@ -114,7 +123,7 @@ def check(engine, stage, items):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native", "rust"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 6))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 7))
     args = parser.parse_args()
     items = list(cases(args.through))
     prefix = f"{args.engine} through={args.through} expected={len(items)}"

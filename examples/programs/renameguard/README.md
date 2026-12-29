@@ -9,7 +9,7 @@ p=examples/programs/renameguard
 mkdir -p target
 rustc --edition 2021 -O "$p/reference.rs" -o target/rename-rust
 for engine in interpreter native rust; do
-    python3 -B "$p/check.py" "$engine" --through 5
+    python3 -B "$p/check.py" "$engine" --through 6
 done
 ```
 
@@ -48,3 +48,10 @@ sites and reads in order. External reads group by spelling.
 `preview OFFSET TARGET` selects through any site or read. A successful
 preview lists only changed tokens with token number, old half-open byte
 range and exact old and new spellings. The proposed source is parsed again.
+
+Every name must keep its identity, including sites and untouched reads.
+A conflict gives the first changed token, original line, column, spelling,
+then the old identity and path followed by their replacements.
+Run `python3 -B "$p/mutant.py" interpreter edited` to check that skipping
+untouched names wrongly accepts the capture fixture. Use `correct` for the
+unmodified program and repeat with `native`.

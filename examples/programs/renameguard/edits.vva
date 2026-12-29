@@ -101,5 +101,7 @@ pub fn preview(tree: &Tree, text: &str, addresses: &[Address], args: &str)
     let proposed = splice(text, &edits)?;
     let next = parse(&proposed)?;
     if next.tokens.len() != tree.tokens.len() { return Err("error alignment\n".to_string()); }
-    Ok(Draft { text: proposed, tree: next, edits })
+    let draft = Draft { text: proposed, tree: next, edits };
+    crate::conflict::verify(tree, text, addresses, &draft)?;
+    Ok(draft)
 }

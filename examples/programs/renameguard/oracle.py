@@ -170,6 +170,12 @@ def preview(text, args):
         assert "duplicate argument" in e.msg
         return f"error duplicate {e.lineno} {e.offset}\n", None
     assert names.keys() == proposed.keys()
+    for number, old in names.items():
+        new = proposed[number]
+        if old.identity != new.identity:
+            t = old.token
+            return (f"conflict {number} {t.line} {t.column} {t.word} {old.identity} "
+                    f"{old.path} {new.identity} {new.path}\n"), None
     report = f"preview {len(changes)}\n"
     for t, new in changes:
         report += f"edit {t.number} {t.start} {t.end} {t.word} {new}\n"

@@ -1,0 +1,33 @@
+//! Name occurrences align by number even when length changes. In particular
+//! an unedited read can start referring to the renamed binding.
+use crate::edits::Draft;
+use crate::syntax::Tree;
+use crate::names::{Address, cold};
+use crate::source::Kind;
+
+pub fn changed(old: &Address, before: &str, new: &Address, after: &str) -> bool {
+    old.id != new.id || (old.id == 0 && before != after)
+}
+
+pub fn explain(tree: &Tree, text: &str, i: usize, old: &Address,
+               draft: &Draft, new: &Address) -> String {
+    let tok = tree.tokens[i];
+    let before = tok.word(text);
+    let after = draft.tree.tokens[i].word(&draft.text);
+    format!("conflict {} {} {} {} {} {} {} {}\n", i + 1, tok.line, tok.column,
+        before, old.identity(before), old.route(), new.identity(after), new.route())
+}
+
+pub fn verify(tree: &Tree, text: &str, addresses: &[Address], draft: &Draft)
+        -> Result<(), String> {
+    let next = cold(&draft.tree, &draft.text);
+    for (i, tok) in tree.tokens.iter().enumerate() {
+        if tok.kind != Kind::Name { continue; }
+        let before = tok.word(text);
+        let after = draft.tree.tokens[i].word(&draft.text);
+        if changed(&addresses[i], before, &next[i], after) {
+            return Err(explain(tree, text, i, &addresses[i], draft, &next[i]));
+        }
+    }
+    Ok(())
+}
