@@ -7,7 +7,7 @@ with its library alongside. Put rustc and Python 3 on PATH.
 V=$VALVALIA_COMPILER
 "$V" run examples/programs/defectscan/main.vva --no-store --library-dir "${V%/*}/library" --engine native --grant input --grant out < examples/programs/defectscan/fixtures/bad.in
 for engine in interpreter native; do
-    python3 -B examples/programs/defectscan/check.py "$engine" --through 4
+    python3 -B examples/programs/defectscan/check.py "$engine" --through 5
 done
 ```
 
@@ -17,5 +17,7 @@ Append ` runs` to the width for runs alone. A runs reply gives the zero-based ro
 Append ` 4` (default) or ` 8` for streaming components.
 Eight neighbours connect corners without sharing sides.
 Groups list key row and column, pixel area, top, left, exclusive bottom and right, and exposed unit sides.
+After a good row, newly closed groups in key order precede `row Y COUNT`.
+At end the remaining groups precede `end COUNT AREA PERIMETER` for the entire roll.
 Errors terminate the stream with the zero-based row, column and reason.
 The 80-byte header has its own column numbers at row zero.

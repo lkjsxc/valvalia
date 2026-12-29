@@ -4,39 +4,37 @@ mod geometry;
 mod contact;
 mod forest;
 mod front;
+mod output;
 
 use input::{Fault, Reader};
 use front::Front;
-use geometry::Summary;
+use output::Totals;
 
 fn report(out: &mut Stdout, row: usize, error: Fault) {
     out.write(format!("error {} {} {}\n", row, error.column, error.reason).as_bytes());
-}
-
-fn publish(mut closed: Vec<Summary>, out: &mut Stdout) {
-    closed.sort_by_key(|s| (s.key.row, s.key.column));
-    for group in closed {
-        group.write(out);
-    }
 }
 
 fn roll(reader: &mut Reader, out: &mut Stdout, size: (usize, usize)) -> bool {
     let (width, rule) = size;
     let mut state = Front::new(rule);
     let mut row = 0usize;
+    let mut totals = Totals::new();
     loop {
         match reader.row(width, row) {
             Ok(Some(marks)) => {
                 if rule == 0 {
                     runs::describe(row, &marks, out);
                 } else {
-                    publish(state.advance(row, &marks), out);
+                    totals.row(row, state.advance(row, &marks), out);
                 }
                 row += 1;
             }
             Ok(None) => {
-                publish(state.flush(), out);
-                out.write(b"end\n");
+                if rule == 0 {
+                    out.write(b"end\n");
+                } else {
+                    totals.end(state.flush(), out);
+                }
                 return true;
             }
             Err(error) => {

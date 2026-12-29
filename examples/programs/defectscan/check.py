@@ -78,7 +78,7 @@ def rows(check):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 5), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 6), required=True)
     args = parser.parse_args()
     Path("target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir="target") as folder:
@@ -92,6 +92,18 @@ def main():
         if args.through >= 4:
             for rule in [4, 8]:
                 oracle.whole(check, oracle.BRIDGES, rule)
+        if args.through >= 5:
+            oracle.whole(check, [oracle.SCRATCH, ["#", "."], oracle.SCRATCH], 4)
+            prefix = b"3\n#.#\n..#\n"
+            prior = b"row 0 0\ngroup 0 0 1 0 0 1 1 4\nrow 1 1\n"
+            for suffix, reason in [(b"", "0 eof"), (b"#.x\nend\n", "2 byte"),
+                                   (b"###", "3 eof"), (b"#\n", "1 width")]:
+                check.expect("abort", prefix + suffix, prior + f"error 2 {reason}\n".encode())
+            check.expect("empty", b"3\nend\n", b"end 0 0 0\n")
+            if args.engine == "native":
+                from pipe_test import interactive
+                interactive(check.command, oracle.SCRATCH)
+                check.count += 1
         print(f"complete {args.engine} stages 1..{args.through} PASS {check.count} cases")
 
 

@@ -1,0 +1,34 @@
+use crate::geometry::Summary;
+
+pub struct Totals {
+    count: usize,
+    area: usize,
+    perimeter: usize,
+}
+
+impl Totals {
+    pub fn new() -> Totals {
+        Totals { count: 0, area: 0, perimeter: 0 }
+    }
+
+    fn publish(&mut self, mut groups: Vec<Summary>, out: &mut Stdout) {
+        groups.sort_by_key(|s| (s.key.row, s.key.column));
+        for group in groups {
+            self.count += 1;
+            self.area += group.area;
+            self.perimeter += group.perimeter;
+            group.write(out);
+        }
+    }
+
+    pub fn row(&mut self, row: usize, groups: Vec<Summary>, out: &mut Stdout) {
+        let count = groups.len();
+        self.publish(groups, out);
+        out.write(format!("row {} {}\n", row, count).as_bytes());
+    }
+
+    pub fn end(&mut self, groups: Vec<Summary>, out: &mut Stdout) {
+        self.publish(groups, out);
+        out.write(format!("end {} {} {}\n", self.count, self.area, self.perimeter).as_bytes());
+    }
+}

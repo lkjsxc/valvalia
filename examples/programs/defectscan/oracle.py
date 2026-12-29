@@ -54,12 +54,27 @@ BRIDGES = [
 ]
 
 
+SCRATCH = ["#...#", "#.#..", "#..#.", "#....", "##...", ".#..."]
+
+
+def replies(rows, rule):
+    closed = [[] for _ in range(len(rows) + 1)]
+    area, perimeter, count = 0, 0, 0
+    for v, _ in components(rows, rule):
+        closed[v[5]].append(group(v))
+        area += v[2]
+        perimeter += v[7]
+        count += 1
+    result = ["".join(groups) + f"row {y} {len(groups)}\n"
+              for y, groups in enumerate(closed[:-1])]
+    result.append("".join(closed[-1]) + f"end {count} {area} {perimeter}\n")
+    return result
+
+
 def whole(check, shapes, rule):
     data, expected = [], []
     for rows in shapes:
         data.extend([f"{len(rows[0])} {rule}", *rows, "end"])
-        ordered = sorted((v for v, _ in components(rows, rule)), key=lambda v: (v[5], v[:2]))
-        expected.extend(group(v) for v in ordered)
-        expected.append("end\n")
+        expected.extend(replies(rows, rule))
     check.expect("whole", ("\n".join(data) + "\n").encode(),
                  "".join(expected).encode(), size=len(shapes))
