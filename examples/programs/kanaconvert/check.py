@@ -1,5 +1,6 @@
 """Independent fixtures. Run from the repository root."""
 import argparse
+from itertools import product
 from pathlib import Path
 import os
 import subprocess
@@ -65,6 +66,23 @@ def show(paths, s, t):
     return out
 
 
+def grid():
+    options = [("か", "蚊", 0, 0), ("か", "科", 1, 1), ("き", "木", 1, 0),
+               ("かき", "柿", 0, 2)]
+    for mask in range(16):
+        words = [w for i, w in enumerate(options) if mask & (1 << i)]
+        for length in range(5):
+            for letters in product("かき", repeat=length):
+                for t in [ZERO, COSTS]:
+                    yield words, "".join(letters), t
+
+
+def controls():
+    for book in [KAMI, KAMI[::2]]:
+        s = "かみを"
+        yield line("A", book, COSTS, s), show(exhaustive(book, s, COSTS), s, COSTS)
+
+
 def fixtures(stage):
     yield (HERE / "fixtures/kami.tsv").read_bytes().rstrip(b"\n"), dump(KAMI)
     yield line("D"), dump([])
@@ -100,8 +118,16 @@ def fixtures(stage):
             yield line("P", book, t, s), show(exhaustive(book, s, t), s, t)
         yield line("P", twins, ZERO, "か"*9), "error work 0\n"
 
+    if stage >= 4:
+        yield from controls()
+        yield line("A", twins, ZERO, "かか"), show(exhaustive(twins, "かか", ZERO), "かか", ZERO)
+        matrix = list(grid())
+        assert len(matrix) == 992
+        for book, s, t in matrix:
+            yield line("A", book, t, s), show(exhaustive(book, s, t), s, t)
 
-def run(cmd, data=b"", timeout=50):
+
+def run(cmd, data=b"", timeout=300):
     p = subprocess.run(cmd, input=data, stdout=subprocess.PIPE, timeout=timeout)
     p.check_returncode()
     return p.stdout
@@ -142,7 +168,7 @@ def check(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", type=int, choices=range(1, 4), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 5), required=True)
     options = parser.parse_args()
     try:
         check(options)
