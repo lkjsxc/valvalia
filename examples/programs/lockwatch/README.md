@@ -1,0 +1,35 @@
+# Lock Watch
+
+Read invented transactions from standard input. Run from the repository root
+with VALVALIA_COMPILER set to the compiler beside its library.
+
+~~~sh
+P=examples/programs/lockwatch
+"$VALVALIA_COMPILER" run "$P/main.vva" --no-store --library-dir "$(dirname "$VALVALIA_COMPILER")/library" --engine interpreter --grant input --grant out < "$P/fixtures/trace.txt"
+mkdir -p target
+rustc --edition=2021 "$P/model.rs" -o target/watch
+target/watch < "$P/fixtures/trace.txt"
+python3 -B "$P/check.py" interpreter --through 1
+python3 -B "$P/check.py" native --through 1
+~~~
+
+Separate runs by a line containing two hyphens. Start with the header
+~~~text
+trace
+begin 87
+request 87 Stock R
+finish 87
+begin 1
+cancel 1
+resolve
+~~~
+
+Trace mode decodes each command. Begins get a start ordinal. Requests show
+both spelling and folded key. The first command is line 1. Errors take a
+line, and each output run ends with two hyphens.
+
+Use LF, UTF-8, ASCII whitespace within commands, decimal IDs 1 to 999999,
+one to twenty ASCII letters per resource and R or W for mode. Each run
+allows 96 commands of up to 128 bytes and 24 distinct starts. Exceeding
+the command limit stops the run. Input over 256 KiB, invalid UTF-8 or
+output over 8 MiB replaces the whole batch with one error.

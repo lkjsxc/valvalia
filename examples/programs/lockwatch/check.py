@@ -1,0 +1,65 @@
+"""Run from repository root. Each comparison includes the entire output."""
+import argparse
+import os
+from pathlib import Path
+import subprocess
+
+from oracle import expected
+
+HERE = Path(__file__).resolve().parent
+WORK = Path("target/lockwatch")
+V = Path(os.environ["VALVALIA_COMPILER"])
+FLAGS = ["--no-store", "--library-dir", V.parent / "library"]
+GRANTS = ["--grant", "input", "--grant", "out"]
+
+
+def fixture(name):
+    return (HERE / "fixtures" / (name + ".txt")).read_text().rstrip("\n")
+
+
+def cases(n):
+    yield fixture("trace")
+    yield "trace\n" + "\n".join(f"begin {i}" for i in range(1, 26))
+    yield "trace\nbegin +2\ncancel " + "9" * 30 + "\n" + "x" * 129 + "\nresolve" * 96
+    yield "unknown"
+
+
+def run(cmd, data=b"", timeout=90):
+    return subprocess.run(cmd, input=data, stdout=subprocess.PIPE, check=True, timeout=timeout).stdout
+
+
+def compare(label, actual, want):
+    (WORK / (label + ".actual")).write_bytes(actual)
+    if actual != want:
+        a, b = actual.splitlines(keepends=True), want.splitlines(keepends=True)
+        index = next((i for i, pair in enumerate(zip(a, b)) if pair[0] != pair[1]), min(len(a), len(b)))
+        raise AssertionError(f"{label} line {index+1} got {a[index:index+2]} expected {b[index:index+2]}")
+
+
+def check(engine, n):
+    blocks = list(cases(n))
+    data = ("\n--\n".join(blocks) + "\n").encode()
+    want = "".join(map(expected, blocks)).encode()
+    assert 0 < len(data) <= 262144 and 0 < len(want) <= 8388608
+    WORK.mkdir(parents=True, exist_ok=True)
+    (WORK / "input").write_bytes(data)
+    (WORK / "expected").write_bytes(want)
+    rust = WORK / "model"
+    run(["rustc", "--edition=2021", HERE / "model.rs", "-o", rust])
+    compare("rust", run([rust], data), want)
+    cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
+    compare(engine, run(cmd, data), want)
+    print(f"complete through {n} {engine} and Rust: {len(blocks)}/{len(blocks)} traces, "
+          f"{len(want.splitlines())} lines each")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("engine", choices=["interpreter", "native"])
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 2))
+    args = parser.parse_args()
+    try:
+        check(args.engine, args.through)
+    except Exception as failure:
+        print(f"failed through {args.through} {args.engine}: {failure}")
+        raise

@@ -1,0 +1,70 @@
+mod trace;
+
+const INPUT: usize = 262144;
+const OUTPUT: usize = 8388608;
+
+fn read(input: &mut Stdin) -> Result<String, &'static str> {
+    let mut data = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        let n = match input.read(&mut buf) {
+            Ok(n) => n,
+            Err(_) => return Err("input read\n"),
+        };
+        if n == 0 {
+            break;
+        }
+        if data.len() + n > INPUT {
+            return Err("input limit\n");
+        }
+        data.extend_from_slice(&buf[..n]);
+    }
+    match String::from_utf8(data) {
+        Ok(text) => Ok(text),
+        Err(_) => Err("input encoding\n"),
+    }
+}
+
+fn run(block: &str, log: &mut String) {
+    let mut lines = block.lines();
+    if lines.next() != Some("trace") {
+        log.push_str("error header\n");
+        return;
+    }
+    let mut starts = Vec::new();
+    for (i, line) in lines.enumerate() {
+        let at = i + 1;
+        if at > trace::COMMANDS {
+            log.push_str(&format!("{} error commands\n", at));
+            break;
+        }
+        let result = match trace::decode(line, at) {
+            Ok(c) => trace::record(&c, &mut starts),
+            Err(e) => format!("error {}", e.reason()),
+        };
+        log.push_str(&format!("{} {}\n", at, result));
+        if log.len() > OUTPUT {
+            break;
+        }
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let text = match read(&mut input) {
+        Ok(s) => s,
+        Err(e) => {
+            out.write(e.as_bytes());
+            return;
+        }
+    };
+    let mut log = String::new();
+    for block in text.split("\n--\n") {
+        run(block, &mut log);
+        log.push_str("--\n");
+        if log.len() > OUTPUT {
+            out.write(b"output limit\n");
+            return;
+        }
+    }
+    out.write(log.as_bytes());
+}

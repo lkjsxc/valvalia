@@ -1,0 +1,82 @@
+// Independent, executable comparison. Keep the wire format identical.
+use std::io::{self, Read};
+use std::fmt::Write;
+
+#[derive(Clone, Copy)]
+struct Command<'a> {
+    verb: &'a str,
+    id: usize,
+    name: &'a str,
+    mode: &'a str,
+}
+
+fn parse(line: &str) -> Result<Command<'_>, &'static str> {
+    if line.len() > 128 { return Err("line"); }
+    let fields: Vec<_> = line.split_ascii_whitespace().collect();
+    let (verb, raw, name, mode) = match fields.as_slice() {
+        ["resolve"] => ("resolve", "0", "", ""),
+        [v @ ("begin" | "finish" | "cancel"), who] => (*v, *who, "", ""),
+        ["request", who, key, m] => ("request", *who, *key, *m),
+        _ => return Err("syntax")
+    };
+    let id = raw.parse().map_err(|_| "id")?;
+    if verb != "resolve" && (!(1..=999999).contains(&id) || raw.starts_with('+')) {
+        return Err("id");
+    }
+    if verb == "request" {
+        if name.len() > 20 || !name.chars().all(|c| c.is_ascii_alphabetic()) {
+            return Err("name");
+        }
+        if !matches!(mode, "R" | "W") { return Err("mode"); }
+    }
+    Ok(Command { verb, id, name, mode })
+}
+
+fn start(ids: &mut Vec<usize>, id: usize) -> Result<String, &'static str> {
+    if ids.contains(&id) { return Err("repeat"); }
+    if ids.len() == 24 { return Err("transactions"); }
+    ids.push(id);
+    Ok(format!("begin {id} {}", ids.len()))
+}
+
+fn record(c: Command, ids: &mut Vec<usize>) -> Result<String, &'static str> {
+    let Command { verb, id, name, mode } = c;
+    Ok(match verb {
+        "begin" => return start(ids, id),
+        "request" => format!("request {id} {name} {} {mode}", name.to_ascii_lowercase()),
+        "resolve" => verb.to_owned(),
+        _ => format!("{verb} {id}")
+    })
+}
+
+fn run(block: &str, out: &mut String) {
+    let mut lines = block.lines();
+    if lines.next() != Some("trace") {
+        out.push_str("error header\n");
+        return;
+    }
+    let mut ids = Vec::new();
+    for (at, line) in (1..).zip(lines) {
+        if at > 96 {
+            out.push_str("97 error commands\n");
+            break;
+        }
+        let r = parse(line).and_then(|c| record(c, &mut ids));
+        writeln!(out, "{at} {}", r.unwrap_or_else(|e| format!("error {e}"))).unwrap();
+        if out.len() > 8388608 { break; }
+    }
+}
+
+fn main() {
+    let mut bytes = Vec::new();
+    io::stdin().take(262145).read_to_end(&mut bytes).unwrap();
+    if bytes.len() > 262144 { return println!("input limit"); }
+    let Ok(text) = String::from_utf8(bytes) else { return println!("input encoding") };
+    let mut out = String::new();
+    for block in text.split("\n--\n") {
+        run(block, &mut out);
+        out.push_str("--\n");
+        if out.len() > 8388608 { return println!("output limit"); }
+    }
+    print!("{out}");
+}

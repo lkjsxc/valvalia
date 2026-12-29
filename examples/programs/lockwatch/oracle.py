@@ -1,0 +1,58 @@
+"""Expected records from accepted requests in arrival order."""
+import re
+
+
+def parse(line):
+    if len(line.encode()) > 128:
+        raise ValueError("line")
+    words = re.findall(r"[^ \t\n\r\f]+", line)
+    if not words or len(words) != dict(begin=2, request=4, finish=2, cancel=2, resolve=1).get(words[0]):
+        raise ValueError("syntax")
+    op = words[0]
+    if op == "resolve":
+        return op, 0, "", ""
+    if not re.fullmatch("[0-9]+", words[1]) or not 1 <= int(words[1]) <= 999999:
+        raise ValueError("id")
+    name, mode = (words[2], words[3]) if op == "request" else ("", "")
+    if op == "request":
+        if not re.fullmatch("[a-zA-Z]{1,20}", name):
+            raise ValueError("name")
+        if mode not in ("R", "W"):
+            raise ValueError("mode")
+    return op, int(words[1]), name, mode
+
+
+def begin(ids, who):
+    if who in ids:
+        raise ValueError("repeat")
+    if len(ids) >= 24:
+        raise ValueError("transactions")
+    ids.append(who)
+    return f"begin {who} {len(ids)}"
+
+
+def record(ids, op, who, name, mode):
+    if op == "begin":
+        return begin(ids, who)
+    if op == "request":
+        return f"request {who} {name} {name.lower()} {mode}"
+    if op == "resolve":
+        return op
+    return f"{op} {who}"
+
+
+def expected(block):
+    lines = block.removesuffix("\n").split("\n")
+    if lines[0] != "trace":
+        return "error header\n--\n"
+    ids, log = [], []
+    for at, line in enumerate(lines[1:], 1):
+        if at > 96:
+            log.append("97 error commands\n")
+            break
+        try:
+            result = record(ids, *parse(line))
+        except ValueError as e:
+            result = f"error {e}"
+        log.append(f"{at} {result}\n")
+    return "".join(log) + "--\n"
