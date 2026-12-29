@@ -1,0 +1,56 @@
+use crate::trace::Action;
+use crate::stack::{Stack, Frame, Change};
+
+fn erase_first_write(frame: &mut Frame, name: usize) {
+    for i in 0..frame.locals.len() {
+        if frame.locals[i].key == name {
+            frame.locals.remove(i);
+            return;
+        }
+    }
+}
+
+// The archive contains detached frames. Reattach the current caller,
+// which may itself have been restored by an earlier backward step.
+fn attach(frame: &mut Frame, saved: &mut Vec<Box<Frame>>) {
+    frame.caller = saved.pop();
+}
+
+fn restore(stack: &mut Stack, image: &Frame) {
+    let mut saved = Vec::new();
+    if let Some(caller) = stack.top.take() {
+        saved.push(caller);
+    }
+    let mut frame = Box::new(Frame {
+        id: image.id,
+        function: image.function,
+        locals: image.locals.clone(),
+        caller: None,
+    });
+    attach(&mut *frame, &mut saved);
+    stack.live += frame.locals.len();
+    stack.depth += 1;
+    stack.top = Some(frame);
+}
+
+pub fn undo(stack: &mut Stack, change: Change, popped: &Option<Box<Frame>>) {
+    let e = change.event;
+    match e.action {
+        Action::Enter => {
+            let mut frame = stack.top.take().unwrap();
+            stack.top = frame.caller.take();
+            stack.depth -= 1;
+        }
+        Action::Set => {
+            let top = stack.top.as_mut().unwrap();
+            if let Some(old) = change.old {
+                top.put(e.symbol, old);
+            } else {
+                erase_first_write(&mut **top, e.symbol);
+                stack.live -= 1;
+            }
+        }
+        Action::Return => restore(stack, popped.as_ref().unwrap()),
+    }
+    stack.last = change.previous;
+}

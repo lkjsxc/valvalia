@@ -1,0 +1,7 @@
+pub fn main() {
+    let mut frames = vec![Box::new(12usize)];
+    let popped = frames.pop().unwrap();
+    let restored = popped;
+    assert!(*popped == 12);
+    assert!(*restored == 12);
+}

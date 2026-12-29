@@ -1,0 +1,81 @@
+use crate::dispatch::{self, Envelope, Order};
+use crate::{audit, merge};
+use crate::batch::{Failure, Reason, Stamp, failure};
+use crate::stack::{Stack, empty};
+use crate::timeline::Timeline;
+use crate::trace::{Recording, Event, EVENTS};
+
+pub struct RecordingView {
+    pub log: Recording,
+    pub history: Timeline,
+    pub reports: String,
+}
+
+pub struct Journal {
+    pub view: RecordingView,
+    pub states: Vec<Stack>,
+    pub next: Stamp,
+    pub order: Order,
+}
+
+pub fn new(names: Vec<String>, id: usize, order: Order) -> Journal {
+    let log = Recording { names, events: Vec::new() };
+    let history = Timeline { changes: Vec::new(), exits: Vec::new() };
+    let view = RecordingView { log, history, reports: String::new() };
+    let next = Stamp { recording: id, number: 1, start: 1, generation: 1 };
+    Journal { view, states: empty(), next, order }
+}
+
+impl Journal {
+    pub fn header(&self, id: usize, number: usize, count: usize) -> Result<(), Failure> {
+        let start = self.next.start;
+        if id != self.next.recording {
+            return Err(failure(start, Reason::Identity));
+        }
+        if number != self.next.number {
+            return Err(failure(start, Reason::Sequence));
+        }
+        if self.view.log.events.len() + count > EVENTS {
+            return Err(failure(start, Reason::Limit));
+        }
+        Ok(())
+    }
+
+    pub fn propose(&mut self, events: Vec<Event>) -> Envelope {
+        dispatch::issue(self.next, self.order, &mut self.states, events)
+    }
+
+    pub fn check(&self, proposal: &Envelope) -> Result<(), Failure> {
+        audit::inspect(&self.states, &proposal.events, &proposal.answers,
+                       self.next, dispatch::slots(self.order))
+    }
+
+    pub fn publish(&mut self, proposal: Envelope) -> Result<(), Failure> {
+        self.check(&proposal)?;
+        let size = proposal.events.len();
+        let prefix = merge::arrange(proposal.answers, self.next.start, size);
+        self.states = merge::install(prefix, &mut self.view.log, &mut self.view.history);
+        self.next.start += size;
+        self.next.number += 1;
+        Ok(())
+    }
+
+    pub fn reopen(&mut self) {
+        self.states = empty();
+        self.view.log.events.clear();
+        self.view.history.changes.clear();
+        self.view.history.exits.clear();
+        self.next.start = 1;
+        self.next.number = 1;
+        self.next.generation += 1;
+        self.view.reports.push_str("reopened\n");
+    }
+
+    pub fn report(&mut self, number: usize, outcome: Result<(), Failure>) {
+        let line = match outcome {
+            Ok(()) => format!("accepted {} {}\n", number, self.view.log.events.len()),
+            Err(e) => format!("rejected {} {} {}\n", number, e.pos, e.text()),
+        };
+        self.view.reports.push_str(&line);
+    }
+}

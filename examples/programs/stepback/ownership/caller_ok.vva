@@ -1,0 +1,9 @@
+struct Frame<'a> { name: &'a str, caller: Option<Box<Frame<'a>>> }
+pub fn main() {
+    let name = "outer".to_string();
+    let mut top = Frame { name: "inner", caller: None };
+    {
+        top.caller = Some(Box::new(Frame { name: name.as_str(), caller: None }));
+    }
+    assert!(top.caller.unwrap().name == "outer");
+}

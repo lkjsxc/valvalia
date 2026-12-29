@@ -1,0 +1,135 @@
+use crate::trace::{Action, Event, THREADS};
+
+pub const DEPTH: usize = 64;
+pub const LIVE: usize = 128;
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct Local {
+    pub key: usize,
+    pub value: i64,
+}
+
+pub struct Frame {
+    pub id: usize,
+    pub function: usize,
+    pub locals: Vec<Local>,
+    pub caller: Option<Box<Frame>>,
+}
+
+impl Frame {
+    pub fn get(&self, key: usize) -> Option<i64> {
+        for binding in &self.locals {
+            if binding.key == key {
+                return Some(binding.value);
+            }
+        }
+        None
+    }
+
+    pub fn put(&mut self, key: usize, value: i64) {
+        for i in 0..self.locals.len() {
+            if self.locals[i].key == key {
+                self.locals[i].value = value;
+                return;
+            }
+        }
+        self.locals.push(Local { key, value });
+    }
+}
+
+pub struct Stack {
+    pub top: Option<Box<Frame>>,
+    pub depth: usize,
+    pub live: usize,
+    pub last: usize,
+}
+
+pub fn empty() -> Vec<Stack> {
+    let mut stacks = Vec::new();
+    for _ in 0..THREADS {
+        stacks.push(Stack { top: None, depth: 0, live: 0, last: 0 });
+    }
+    stacks
+}
+
+// A return's actor belongs to the pre-state. depth always describes
+// the post-state, so steppers never have to special-case a return.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Change {
+    pub event: Event,
+    pub id: usize,
+    pub function: usize,
+    pub depth: usize,
+    pub previous: usize,
+    pub old: Option<i64>,
+    pub new: Option<i64>,
+}
+
+pub struct Transition {
+    pub change: Change,
+    pub popped: Option<Box<Frame>>,
+}
+
+pub fn value(v: Option<i64>) -> String {
+    match v {
+        Some(n) => n.to_string(),
+        None => "-".to_string(),
+    }
+}
+
+impl Change {
+    pub fn describe(&self) -> String {
+        format!("event {} frame {} {} -> {}\n",
+                self.event.pos, self.id, value(self.old), value(self.new))
+    }
+}
+
+impl Stack {
+    pub fn apply(&mut self, event: Event) -> Result<Transition, &'static str> {
+        let previous = self.last;
+        if event.action == Action::Enter {
+            if self.depth == DEPTH {
+                return Err("depth");
+            }
+            let caller = self.top.take();
+            self.top = Some(Box::new(Frame {
+                id: event.pos,
+                function: event.symbol,
+                locals: Vec::new(),
+                caller,
+            }));
+            self.depth += 1;
+        }
+        let Some(top) = self.top.as_mut() else {
+            return Err("empty");
+        };
+        let id = top.id;
+        let function = top.function;
+        let mut old = None;
+        let mut new = None;
+        if event.action == Action::Set {
+            old = top.get(event.symbol);
+            if old.is_none() {
+                if self.live == LIVE {
+                    return Err("live");
+                }
+                self.live += 1;
+            }
+            top.put(event.symbol, event.value);
+            new = Some(event.value);
+        }
+        let mut popped = None;
+        if event.action == Action::Return {
+            let mut frame = self.top.take().unwrap();
+            self.live -= frame.locals.len();
+            self.top = frame.caller.take();
+            self.depth -= 1;
+            popped = Some(frame);
+        }
+        self.last = event.pos;
+        let change = Change {
+            event, id, function, depth: self.depth, previous, old, new,
+        };
+        Ok(Transition { change, popped })
+    }
+}

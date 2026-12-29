@@ -1,0 +1,234 @@
+// Check proposals using flat stacks. This deliberately does not use
+// Stack::apply, the routine that produced the changes being checked.
+use crate::batch::{Reply, Failure, Reason, Stamp, failure};
+use crate::stack::{Frame, Local, Stack, Transition, DEPTH, LIVE};
+use crate::trace::{Action, Event, THREADS};
+
+struct Entry {
+    id: usize,
+    function: usize,
+    locals: Vec<Local>,
+}
+
+struct Expected {
+    frames: Vec<Entry>,
+    last: usize,
+    live: usize,
+}
+
+fn copy_chain(top: &Frame, frames: &mut Vec<Entry>) {
+    if let Some(parent) = top.caller.as_ref() {
+        copy_chain(parent, frames);
+    }
+    frames.push(Entry {
+        id: top.id,
+        function: top.function,
+        locals: top.locals.clone(),
+    });
+}
+
+fn initial(state: &Stack) -> Expected {
+    let mut frames = Vec::new();
+    if let Some(top) = state.top.as_ref() {
+        copy_chain(top, &mut frames);
+    }
+    Expected { frames, last: state.last, live: state.live }
+}
+
+fn agrees(entry: &Entry, frame: &Frame) -> bool {
+    if entry.id != frame.id || entry.function != frame.function {
+        return false;
+    }
+    if entry.locals.len() != frame.locals.len() {
+        return false;
+    }
+    for i in 0..entry.locals.len() {
+        if entry.locals[i] != frame.locals[i] {
+            return false;
+        }
+    }
+    true
+}
+
+fn same_stack(expected: &Expected, actual: &Stack) -> bool {
+    if expected.frames.len() != actual.depth || expected.live != actual.live
+        || expected.last != actual.last {
+        return false;
+    }
+    let mut i = expected.frames.len();
+    let mut current = actual.top.as_ref();
+    while let Some(top) = current {
+        if i == 0 {
+            return false;
+        }
+        i -= 1;
+        if !agrees(&expected.frames[i], top) {
+            return false;
+        }
+        current = top.caller.as_ref();
+    }
+    i == 0
+}
+
+fn vacant(state: &Stack) -> bool {
+    state.depth == 0 && state.live == 0 && state.last == 0 && state.top.is_none()
+}
+
+fn local(entry: &Entry, name: usize) -> Option<usize> {
+    for i in 0..entry.locals.len() {
+        if entry.locals[i].key == name {
+            return Some(i);
+        }
+    }
+    None
+}
+
+fn invalid(state: &Expected, e: Event) -> Option<Failure> {
+    if e.action == Action::Enter {
+        if state.frames.len() == DEPTH {
+            return Some(failure(e.pos, Reason::Depth));
+        }
+        return None;
+    }
+    if state.frames.is_empty() {
+        return Some(failure(e.pos, Reason::Empty));
+    }
+    if e.action == Action::Set && state.live == LIVE {
+        let top = &state.frames[state.frames.len() - 1];
+        if local(top, e.symbol).is_none() {
+            return Some(failure(e.pos, Reason::Live));
+        }
+    }
+    None
+}
+
+fn check_set(state: &mut Expected, row: &Transition, e: Event) -> bool {
+    let i = state.frames.len() - 1;
+    let top = &mut state.frames[i];
+    let mut old = None;
+    if let Some(index) = local(top, e.symbol) {
+        old = Some(top.locals[index].value);
+        top.locals[index].value = e.value;
+    } else {
+        top.locals.push(Local { key: e.symbol, value: e.value });
+        state.live += 1;
+    }
+    row.change.old == old && row.change.new == Some(e.value)
+}
+
+fn check_exit(state: &mut Expected, row: &Transition) -> bool {
+    let Some(frame) = row.popped.as_ref() else {
+        return false;
+    };
+    let top = state.frames.pop().unwrap();
+    state.live -= top.locals.len();
+    frame.caller.is_none() && agrees(&top, frame)
+}
+
+fn check_row(state: &mut Expected, row: &Transition, e: Event) -> bool {
+    let change = row.change;
+    if change.event != e || change.previous != state.last {
+        return false;
+    }
+    if e.action == Action::Enter {
+        state.frames.push(Entry {
+            id: e.pos,
+            function: e.symbol,
+            locals: Vec::new(),
+        });
+    }
+    let i = state.frames.len() - 1;
+    if change.id != state.frames[i].id || change.function != state.frames[i].function {
+        return false;
+    }
+    if e.action == Action::Set {
+        if !check_set(state, row, e) {
+            return false;
+        }
+    } else if change.old.is_some() || change.new.is_some() {
+        return false;
+    }
+    if e.action == Action::Return {
+        if !check_exit(state, row) {
+            return false;
+        }
+    } else if row.popped.is_some() {
+        return false;
+    }
+    state.last = e.pos;
+    change.depth == state.frames.len()
+}
+
+// A failed producer stops at its first error. Check its prefix, its
+// error and its proposed state as carefully as a successful producer.
+fn verify(before: &[Stack], events: &[Event], reply: &Reply, count: usize) -> bool {
+    if reply.stacks.len() != THREADS {
+        return false;
+    }
+    let mut expected = Vec::new();
+    for state in before {
+        expected.push(initial(state));
+    }
+    let mut consumed = 0usize;
+    let mut problem = None;
+    for e in events {
+        let thread = e.thread;
+        if thread % count != reply.slot {
+            continue;
+        }
+        if let Some(error) = invalid(&expected[thread], *e) {
+            problem = Some(error);
+            break;
+        }
+        if consumed == reply.rows.len() {
+            return false;
+        }
+        if !check_row(&mut expected[thread], &reply.rows[consumed], *e) {
+            return false;
+        }
+        consumed += 1;
+    }
+    if consumed != reply.rows.len() || problem != reply.error {
+        return false;
+    }
+    for t in 0..THREADS {
+        if t % count == reply.slot {
+            if !same_stack(&expected[t], &reply.stacks[t]) {
+                return false;
+            }
+        } else if !vacant(&reply.stacks[t]) {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn inspect(before: &[Stack], events: &[Event], replies: &[Reply],
+               stamp: Stamp, count: usize) -> Result<(), Failure> {
+    let bad = failure(stamp.start, Reason::Reply);
+    if replies.len() != count {
+        return Err(bad);
+    }
+    let mut seen = [false; 2];
+    let mut earliest = None;
+    let mut minimum = stamp.start + events.len();
+    for reply in replies {
+        if reply.stamp != stamp || reply.slot >= count || seen[reply.slot] {
+            return Err(bad);
+        }
+        seen[reply.slot] = true;
+        if !verify(before, events, reply, count) {
+            return Err(bad);
+        }
+        if let Some(error) = reply.error {
+            if error.pos < minimum {
+                minimum = error.pos;
+                earliest = Some(error);
+            }
+        }
+    }
+    if let Some(problem) = earliest {
+        return Err(problem);
+    }
+    Ok(())
+}
