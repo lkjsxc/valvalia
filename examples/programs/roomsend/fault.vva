@@ -1,0 +1,33 @@
+// A record error is located by the parser. Batch failures use line zero.
+pub struct Fault {
+    pub line: usize,
+    pub code: String,
+}
+
+pub fn fail(line: usize, code: &str) -> Fault {
+    Fault { line, code: String::from(code) }
+}
+
+impl Fault {
+    pub fn message(&self) -> String {
+        format!("error {} {}\n", self.line, self.code)
+    }
+}
+
+pub struct BadNumber {
+    pub line: usize,
+    pub field: String,
+}
+
+impl From<BadNumber> for Fault {
+    fn from(bad: BadNumber) -> Fault {
+        Fault { line: bad.line, code: bad.field }
+    }
+}
+
+pub fn number(word: &str, line: usize, field: &str, low: i32, high: i32) -> Result<i32, BadNumber> {
+    if let Ok(n) = word.parse::<i32>() {
+        if n >= low && n <= high { return Ok(n); }
+    }
+    Err(BadNumber { line, field: String::from(field) })
+}

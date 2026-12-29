@@ -1,0 +1,48 @@
+use crate::table::Table;
+use crate::history::History;
+use crate::sheet::{MAX_FILTERS, TAPS};
+use crate::blocks::Range;
+
+// Numeric payload accounting for a 64-bit target. Count view descriptors
+// separately from audio. Source, formatted output and allocation overhead
+// are outside the processor's history and table payload.
+pub struct Audit {
+    pub enabled: bool,
+    pub blocks: usize,
+    peak_rows: usize,
+    trace: String,
+}
+
+pub fn open(enabled: bool) -> Audit {
+    Audit { enabled, blocks: 0, peak_rows: 0, trace: String::new() }
+}
+
+impl Audit {
+    pub fn table(&mut self, range: &Range, table: &Table) {
+        self.blocks += 1;
+        self.peak_rows = self.peak_rows.max(table.ids.len());
+        if self.enabled {
+            self.trace.push_str(&format!("table {} {} {:?}\n", range.start, range.end, table.ids));
+        }
+    }
+
+    pub fn release(&mut self, at: usize, states: &[History]) {
+        if !self.enabled { return; }
+        let mut pending = 0usize;
+        for state in states {
+            pending += state.nonzero();
+        }
+        let slots = states.len() * TAPS * 2;
+        let history = slots * 8;
+        // Fixed ID map plus an ID and a (pointer,length) per row.
+        let table = MAX_FILTERS * 8 + self.peak_rows * 24;
+        self.trace.push_str(&format!("released {at} nonzero {pending}\n"));
+        self.trace.push_str(&format!("samples 0 copies 0 sums {slots} bytes {history} table {table}\n"));
+    }
+
+    pub fn finish(mut self, frames: String) -> String {
+        if !self.enabled { return frames; }
+        self.trace.push_str(&frames);
+        self.trace
+    }
+}

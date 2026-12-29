@@ -1,0 +1,73 @@
+use crate::fault::{Fault, fail, number};
+use crate::sheet::{Sheet, Track};
+use crate::table::{self, Table};
+use crate::schedule::Plan;
+use crate::level::{self, Output, Frame};
+use crate::history::{self, History};
+
+pub fn width(text: &str) -> Result<usize, Fault> {
+    Ok(number(text, 1, "block", 1, 256)? as usize)
+}
+
+pub struct Range {
+    pub start: usize,
+    pub end: usize,
+}
+
+pub fn cut(at: usize, stop: usize, size: usize) -> Range {
+    Range { start: at, end: (at + size).min(stop) }
+}
+
+pub fn histories(sheet: &Sheet, plan: &Plan) -> Vec<History> {
+    let mut states = Vec::with_capacity(sheet.tracks.len());
+    for index in 0..sheet.tracks.len() {
+        let end = plan.tracks[index].output;
+        states.push(history::start(index, &sheet.tracks[index], end));
+    }
+    states
+}
+
+pub fn render(
+    states: &mut [History],
+    tracks: &[Track],
+    filters: &Table,
+    block: &Range,
+    output: &mut Output,
+) {
+    for at in block.start..block.end {
+        let mut frame: Frame = Default::default();
+        for state in states.iter_mut() {
+            if at < state.end {
+                state.feed(at, &tracks[state.track], filters);
+                let pair = state.take(at);
+                frame[0] += pair[0];
+                frame[1] += pair[1];
+            }
+        }
+        output.push(frame);
+    }
+}
+
+pub fn shutdown(states: &[History], plan: &Plan, count: usize) -> Result<(), Fault> {
+    if count != plan.output { return Err(fail(0, "frame-count")); }
+    let mut products = 0usize;
+    for state in states {
+        if !state.drained(count) { return Err(fail(0, "pending")); }
+        products += state.products;
+    }
+    if products != plan.products { return Err(fail(0, "products")); }
+    Ok(())
+}
+
+pub fn run(sheet: &Sheet, plan: &Plan, size: usize) -> Result<String, Fault> {
+    let mut states = histories(sheet, plan);
+    let mut output = level::open();
+    let needed = table::all(&sheet.filters);
+    let table = table::resolve(&sheet.filters, &needed, false);
+    while output.frames < plan.output {
+        let block = cut(output.frames, plan.output, size);
+        render(&mut states, &sheet.tracks, &table, &block, &mut output);
+    }
+    shutdown(&states, plan, output.frames)?;
+    Ok(output.close())
+}

@@ -1,0 +1,34 @@
+// The common case is a stereo response with the same length on both
+// sides. Compute the index once per stereo tap, borrowing a whole row.
+// A circular destination wraps at most once per response.
+use crate::level::Frame;
+use crate::sheet::TAPS;
+
+pub fn add(dst: &mut [Frame], sample: i16, left: &[i16], right: &[i16]) {
+    let x = sample as i64;
+    let count = left.len();
+    let mut j = 0usize;
+    while j < count {
+        let frame = &mut dst[j];
+        frame[0] += x * (left[j] as i64);
+        frame[1] += x * (right[j] as i64);
+        j += 1;
+    }
+}
+
+pub fn wrap(
+    slots: &mut [Frame],
+    at: usize,
+    sample: i16,
+    left: &[i16],
+    right: &[i16],
+) {
+    let first = at % TAPS;
+    let room = TAPS - first;
+    if left.len() <= room {
+        add(&mut slots[first..], sample, left, right);
+    } else {
+        add(&mut slots[first..], sample, &left[..room], &right[..room]);
+        add(&mut slots[..first], sample, &left[room..], &right[room..]);
+    }
+}

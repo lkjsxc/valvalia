@@ -1,0 +1,63 @@
+// Logical counts for choosing a render method without running the mix.
+// Stored sums count the accumulator arrays only, in i64 elements. The
+// producer and receiver vectors are a separate cost for joined rounds.
+use crate::message::WIDTH;
+use crate::schedule::Plan;
+use crate::sheet::{Sheet, TAPS};
+use crate::blocks;
+
+struct Traffic {
+    rounds: usize,
+    messages: usize,
+    peak: usize,
+}
+
+fn worker_ends(plan: &Plan) -> [usize; WIDTH] {
+    let mut ends = [0usize; WIDTH];
+    for index in 0..plan.tracks.len() {
+        let id = index % WIDTH;
+        ends[id] = ends[id].max(plan.tracks[index].output);
+    }
+    ends
+}
+
+// At a join, all replies are still owned when the owner allocates its
+// mixing block. They coexist briefly, before the first accept consumes one.
+fn traffic(plan: &Plan, size: usize) -> Traffic {
+    let ends = worker_ends(plan);
+    let mut at = 0usize;
+    let mut result = Traffic { rounds: 0, messages: 0, peak: 0 };
+    while at < plan.output {
+        let limit = if at < plan.input { plan.input } else { plan.output };
+        let stop = blocks::cut(at, limit, size).end;
+        let mut frames = stop - at;
+        for i in 0..WIDTH {
+            if ends[i] > at {
+                result.messages += 1;
+                frames += stop.min(ends[i]) - at;
+            }
+        }
+        result.rounds += 1;
+        result.peak = result.peak.max(frames * 2);
+        at = stop;
+    }
+    result
+}
+
+pub fn report(sheet: &Sheet, plan: &Plan, size: usize) -> String {
+    let mut text = String::new();
+    for i in 0..plan.tracks.len() {
+        let extent = &plan.tracks[i];
+        let name = &sheet.tracks[i].name;
+        text.push_str(&format!("track {} input {} output {} products {}\n",
+            name, extent.input, extent.output, extent.products));
+    }
+    let full = plan.output * 2;
+    let rings = plan.tracks.len() * TAPS * 2;
+    let cost = traffic(plan, size);
+    text.push_str(&format!("mix {} products {} full {} rings {}\n",
+        plan.output, plan.products, full, rings));
+    text.push_str(&format!("rounds {} replies {} extra {}\n",
+        cost.rounds, cost.messages, cost.peak));
+    text
+}

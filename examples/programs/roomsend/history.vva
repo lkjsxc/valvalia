@@ -1,0 +1,118 @@
+use crate::table::Table;
+use crate::schedule::Change;
+use crate::window::Input;
+// All track-owned state is numeric. No tap references are needed to
+// extract an echo after the input has ended.
+use crate::level::Frame;
+use crate::sheet::{Track, TAPS};
+
+pub struct History {
+    pub track: usize,
+    pub end: usize,
+    slots: [Frame; TAPS],
+    left: usize,
+    right: usize,
+    pub cursor: usize,
+    pub fed: usize,
+    pub until: usize,
+    pub products: usize,
+}
+
+pub fn start(index: usize, track: &Track, end: usize) -> History {
+    History {
+        track: index,
+        end,
+        slots: [[0i64; 2]; TAPS],
+        left: track.left,
+        right: track.right,
+        cursor: 0,
+        fed: 0,
+        until: 0,
+        products: 0,
+    }
+}
+
+impl History {
+    fn apply(&mut self, at: usize, channel: usize, sample: i16, taps: &[i16]) {
+        self.until = self.until.max(at + taps.len());
+        self.products += taps.len();
+        let x = sample as i64;
+        for delay in 0..taps.len() {
+            // All offsets are in 0..64. Only offset zero can address
+            // the current slot, even on the last frame before wrapping.
+            let slot = (at + delay) % TAPS;
+            self.slots[slot][channel] += x * (taps[delay] as i64);
+        }
+    }
+
+    fn change(&mut self, changes: &[Change], first: usize, at: usize) {
+        while self.cursor < first + changes.len() {
+            let next = &changes[self.cursor - first];
+            if next.at != at { break; }
+            if next.right {
+                self.right = next.id;
+            } else {
+                self.left = next.id;
+            }
+            self.cursor += 1;
+        }
+    }
+
+    pub fn feed(&mut self, at: usize, track: &Track, filters: &Table) {
+        if at < track.start || at >= track.start + track.samples.len() {
+            return;
+        }
+        self.change(&track.changes, 0, at);
+        self.schedule(at, track.samples[at - track.start], filters);
+    }
+
+    pub fn window(&mut self, at: usize, input: &Input, filters: &Table) {
+        if at < input.start || at >= input.start + input.data.len() {
+            return;
+        }
+        self.change(input.changes, input.first_change, at);
+        self.schedule(at, input.data[at - input.start], filters);
+    }
+
+    fn schedule(&mut self, at: usize, x: i16, filters: &Table) {
+        self.fed += 1;
+        let left = filters.get(self.left);
+        let right = filters.get(self.right);
+        if left.len() == right.len() {
+            self.until = self.until.max(at + left.len());
+            self.products += left.len() + right.len();
+            crate::paired::wrap(&mut self.slots, at, x, left, right);
+        } else {
+            self.apply(at, 0, x, left);
+            self.apply(at, 1, x, right);
+        }
+    }
+
+    pub fn pending(&self, at: usize) -> Frame {
+        self.slots[at % TAPS]
+    }
+
+    pub fn take(&mut self, at: usize) -> Frame {
+        let slot = at % TAPS;
+        let value = self.slots[slot];
+        self.slots[slot] = [0i64; 2];
+        value
+    }
+
+    pub fn nonzero(&self) -> usize {
+        let mut count = 0usize;
+        for i in 0..TAPS {
+            for channel in 0..2 {
+                if self.slots[i][channel] != 0 { count += 1; }
+            }
+        }
+        count
+    }
+
+    pub fn drained(&self, at: usize) -> bool {
+        if at < self.end || self.until != self.end {
+            return false;
+        }
+        self.nonzero() == 0
+    }
+}

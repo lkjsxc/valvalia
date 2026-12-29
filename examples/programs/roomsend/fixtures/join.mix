@@ -1,0 +1,6 @@
+parallel frames normal 1,3,16,65
+filter old 0 256
+filter dry 256
+filter off 0
+track clap 0 old dry 100 0
+change clap 1 L off

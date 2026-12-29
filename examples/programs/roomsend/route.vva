@@ -1,0 +1,72 @@
+// A block pattern lets a caller model a sound editor that supplies
+// differently sized chunks. The split before the tail is mandatory.
+use crate::blocks::{self, Range};
+use crate::fault::{Fault, fail};
+
+pub struct Mode {
+    widths: Vec<usize>,
+    pub parallel: bool,
+    pub export: bool,
+    pub trace: bool,
+    pub reverse_delivery: bool,
+    pub reverse_assignment: bool,
+}
+
+impl Mode {
+    pub fn block(&self, start: usize, limit: usize, round: usize) -> Range {
+        let width = self.widths[round % self.widths.len()];
+        blocks::cut(start, limit, width)
+    }
+}
+
+pub fn serial(size: &str, reverse: bool) -> Result<Mode, Fault> {
+    let mut widths = Vec::new();
+    widths.push(blocks::width(size)?);
+    Ok(Mode {
+        widths,
+        parallel: false,
+        export: false,
+        trace: false,
+        reverse_delivery: reverse,
+        reverse_assignment: false,
+    })
+}
+
+fn pattern(text: &str) -> Result<Vec<usize>, Fault> {
+    let mut widths = Vec::new();
+    for field in text.split(',') {
+        if widths.len() == 32 {
+            return Err(fail(1, "pattern"));
+        }
+        widths.push(blocks::width(field)?);
+    }
+    if widths.is_empty() { return Err(fail(1, "pattern")); }
+    Ok(widths)
+}
+
+pub fn parallel(arguments: &str) -> Result<Mode, Fault> {
+    let mut words = Vec::new();
+    for word in arguments.split_ascii_whitespace() {
+        if words.len() == 3 { return Err(fail(1, "command")); }
+        words.push(word);
+    }
+    if words.len() != 3 { return Err(fail(1, "command")); }
+    let export = words[0] == "wav";
+    let trace = words[0] == "trace";
+    if !export && !trace && words[0] != "frames" {
+        return Err(fail(1, "output"));
+    }
+    let reverse_assignment = match words[1] {
+        "normal" => false,
+        "reverse" => true,
+        _ => return Err(fail(1, "assignment")),
+    };
+    Ok(Mode {
+        widths: pattern(words[2])?,
+        parallel: true,
+        export,
+        trace,
+        reverse_delivery: false,
+        reverse_assignment,
+    })
+}

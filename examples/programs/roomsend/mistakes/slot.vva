@@ -1,0 +1,8 @@
+fn main() -> i64 {
+    let mut ring = [0i64; 64];
+    let a = &mut ring[0];
+    let b = &mut ring[0];
+    *a = 3;
+    *b = 4;
+    *a + *b
+}

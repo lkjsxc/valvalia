@@ -1,0 +1,86 @@
+use crate::fault::{Fault, fail, number};
+use crate::sheet::{Sheet, Track, Filter, MAX_FILTERS, MAX_TRACKS, MAX_SAMPLES, MAX_OUTPUT, TAPS};
+
+fn name(word: &str, line: usize) -> Result<String, Fault> {
+    if word.is_empty() || word.len() > 24 {
+        return Err(fail(line, "name"));
+    }
+    for b in word.bytes() {
+        if !b.is_ascii_alphanumeric() && b != b'_' {
+            return Err(fail(line, "name"));
+        }
+    }
+    Ok(String::from(word))
+}
+
+fn filter(sheet: &mut Sheet, row: &[&str], line: usize) -> Result<(), Fault> {
+    if row.len() < 3 || row.len() > TAPS + 2 {
+        return Err(fail(line, "taps"));
+    }
+    if sheet.filters.len() == MAX_FILTERS {
+        return Err(fail(line, "filters"));
+    }
+    let id = name(row[1], line)?;
+    if sheet.filter_id(row[1]).is_some() {
+        return Err(fail(line, "duplicate-filter"));
+    }
+
+    let mut taps = Vec::with_capacity(row.len() - 2);
+    for i in 2..row.len() {
+        let tap = number(row[i], line, "tap", -256, 256)?;
+        taps.push(tap as i16);
+    }
+    sheet.filters.push(Filter { name: id, taps });
+    Ok(())
+}
+
+fn track(sheet: &mut Sheet, row: &[&str], line: usize) -> Result<(), Fault> {
+    if row.len() < 5 { return Err(fail(line, "initial")); }
+    if sheet.tracks.len() == MAX_TRACKS {
+        return Err(fail(line, "tracks"));
+    }
+    if row.len() > 5 + MAX_SAMPLES {
+        return Err(fail(line, "samples"));
+    }
+    let id = name(row[1], line)?;
+    if sheet.track_id(row[1]).is_some() {
+        return Err(fail(line, "duplicate-track"));
+    }
+    let start = number(row[2], line, "start", 0, 4095)? as usize;
+    let left = sheet.filter_id(row[3]).ok_or(fail(line, "left"))?;
+    let right = sheet.filter_id(row[4]).ok_or(fail(line, "right"))?;
+    let count = row.len() - 5;
+    if start + count > MAX_OUTPUT { return Err(fail(line, "length")); }
+
+    let mut samples = Vec::with_capacity(count);
+    for i in 5..row.len() {
+        let sample = number(row[i], line, "sample", -32768, 32767)?;
+        samples.push(sample as i16);
+    }
+    sheet.tracks.push(Track { name: id, start, left, right, samples, line, changes: Vec::new() });
+    Ok(())
+}
+
+pub fn read(source: &str) -> Result<Sheet, Fault> {
+    let mut sheet = Sheet { filters: Vec::new(), tracks: Vec::new() };
+    let mut line = 0usize;
+    for text in source.lines() {
+        line += 1;
+        if line == 1 { continue; }
+        // Keep one excess token so every oversized row still fails.
+        // A track uses at most five leading fields plus MAX_SAMPLES.
+        let mut row = Vec::new();
+        for word in text.split_ascii_whitespace() {
+            row.push(word);
+            if row.len() == 6 + MAX_SAMPLES { break; }
+        }
+        if row.is_empty() { continue; }
+        match row[0] {
+            "filter" => filter(&mut sheet, &row, line)?,
+            "track" => track(&mut sheet, &row, line)?,
+            "change" => crate::schedule::add(&mut sheet, &row, line)?,
+            _ => return Err(fail(line, "record")),
+        }
+    }
+    Ok(sheet)
+}
