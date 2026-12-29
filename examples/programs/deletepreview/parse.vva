@@ -106,3 +106,9 @@ pub fn export<'a>(text: &'a str, request: &str) -> Result<Export<'a>, Problem> {
     let order: Vec<usize> = ids.values().copied().collect();
     Ok(Export { rows, roots, order })
 }
+
+pub fn request(data: &Export<'_>, request: &str) -> Result<Vec<usize>, Problem> {
+    let mut ids = BTreeMap::new();
+    for (i, row) in data.rows.iter().enumerate() { ids.insert(row.id, i); }
+    roots(request, &ids)
+}

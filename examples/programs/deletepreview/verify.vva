@@ -1,0 +1,112 @@
+// A depth certificate proves least closure without running the queue.
+// A decreasing edge from every non-root proves reachability. A distance
+// inequality on every cascade edge rules out any shorter path.
+use crate::model::{Export, Problem, Rule, problem};
+use crate::cascade::{self, UNSEEN};
+use crate::reasons::{self, Cause, Plan};
+use crate::{trial, survivors};
+
+fn number(data: &Export<'_>, id: &str) -> Option<usize> {
+    data.rows.iter().position(|row| row.id == id)
+}
+
+struct Claim {
+    child: usize,
+    depth: usize,
+    cause: Option<Cause>,
+}
+
+fn decode(data: &Export<'_>, line: &str) -> Option<Claim> {
+    let mut parts = line.split(" ");
+    if parts.next()? != "delete" { return None; }
+    let child = number(data, parts.next()?)?;
+    let depth = parts.next()?.parse::<usize>().ok()?;
+    if depth >= data.rows.len() { return None; }
+    let from = parts.next()?;
+    let name = parts.next()?;
+    if parts.next().is_some() { return None; }
+    let cause = if depth == 0 {
+        if from != "-" || name != "-" { return None; }
+        None
+    } else {
+        let parent = number(data, from)?;
+        let fields = &data.rows[child].fields;
+        let field = fields.iter().position(|link| link.name == name)?;
+        if fields[field].rule != Rule::Cascade || fields[field].to != parent {
+            return None;
+        }
+        Some(Cause { parent, field })
+    };
+    Some(Claim { child, depth, cause })
+}
+
+fn read(data: &Export<'_>, candidate: &str) -> Option<Plan> {
+    let mut marks = cascade::start(data.rows.len(), &[]);
+    let mut causes = vec![None; data.rows.len()];
+    let mut parts = candidate.split("/");
+    if parts.next()? != "plan" { return None; }
+    for line in parts {
+        if !line.starts_with("delete ") { break; }
+        let claim = decode(data, line)?;
+        if marks.depth[claim.child] != UNSEEN { return None; }
+        marks.depth[claim.child] = claim.depth;
+        marks.queue.push(claim.child);
+        causes[claim.child] = claim.cause;
+    }
+    Some(reasons::arrange(data, marks, causes))
+}
+
+fn proof(data: &Export<'_>, plan: &Plan) -> bool {
+    let d = &plan.marks.depth;
+    for (child, row) in data.rows.iter().enumerate() {
+        if data.roots.contains(&child) != (d[child] == 0) { return false; }
+        if let Some(cause) = plan.causes[child] {
+            if d[cause.parent] + 1 != d[child] { return false; }
+        } else if d[child] != UNSEEN && d[child] != 0 {
+            return false;
+        }
+        for (field, edge) in row.fields.iter().enumerate() {
+            if edge.rule != Rule::Cascade || d[edge.to] == UNSEEN { continue; }
+            if d[child] == UNSEEN || d[child] > d[edge.to] + 1 { return false; }
+            if d[child] == d[edge.to] + 1 {
+                let Some(chosen) = plan.causes[child] else { return false; };
+                let other = Cause { parent: edge.to, field };
+                if reasons::earlier(data, child, other, chosen) { return false; }
+            }
+        }
+    }
+    true
+}
+
+pub fn check(data: &Export<'_>, candidate: &str) -> Result<String, Problem> {
+    let invalid = String::from("invalid\n");
+    let Some(plan) = read(data, candidate) else { return Ok(invalid); };
+    if !proof(data, &plan) { return Ok(invalid); }
+    // Reproduce the exact canonical bytes, including all clear and block
+    // occurrences, the verdict, audit names and every post-change field.
+    let actions = survivors::collect(data, &plan)?;
+    let mut work = trial::copy(data);
+    let answer = trial::apply(data, &mut work, &plan, &actions)?;
+    let mut submitted = candidate.split("/");
+    for line in answer.lines() {
+        if submitted.next() != Some(line) { return Ok(invalid); }
+    }
+    if submitted.next().is_some() { return Ok(invalid); }
+    Ok(String::from("verified\n"))
+}
+
+pub fn again(data: &Export<'_>, second: Vec<usize>) -> Result<String, Problem> {
+    let mut work = trial::copy(data);
+    let first = reasons::explain_all(data, cascade::close(data))?;
+    let actions = survivors::collect(data, &first)?;
+    if actions.block.is_empty() { return Err(problem(0, 0, "first-allowed")); }
+    let mut reply = trial::apply(data, &mut work, &first, &actions)?;
+    work.roots = second;
+    // Reuse the same rows. The first request must have left all numbers,
+    // names, edit counts and fields intact.
+    let next = reasons::explain_all(&work, cascade::close(&work))?;
+    let edits = survivors::collect(&work, &next)?;
+    reply.push_str("next\n");
+    reply.push_str(&trial::apply(data, &mut work, &next, &edits)?);
+    Ok(reply)
+}

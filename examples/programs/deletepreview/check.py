@@ -89,6 +89,43 @@ def cases(stage):
                 yield f"preview|{case}", preview(rows, roots)
 
 
+    if stage >= 7:
+        yield from claims()
+
+
+def claims():
+    originals = []
+    for case, rows, roots in inputs("claims"):
+        good = preview(rows, roots).replace("\n", "/")
+        originals.append((case, good))
+        yield f"verify|{case}|{good}", "verified"
+    for i, old, new in [
+        (0, "/allowed", "/delete B 1 C p/delete C 2 B p/allowed"),
+        (0, "/delete A 0 - -", ""),
+        (1, "delete C 1 A q", "delete C 2 B p"),
+        (1, "/delete C 1 A q", ""),
+        (1, "delete B 1 A p", "delete B 0 - -"),
+        (1, "delete B 1 A p", "delete B 999999999999999999999999 A p"),
+        (1, "delete B 1 A p", "delete B 1 A p/delete B 1 A p"),
+        (2, "/clear B z A", ""),
+        (2, "row t B 2", "row t B 1"),
+        (2, "z:-", "z:clear:A"),
+        (2, "/removed t A", ""),
+        (3, "/block B z A", ""),
+        (3, "blocked", "allowed"),
+        (4, "delete B 1 A a", "delete B 1 A z"),
+        (4, "delete B 1 A a", "delete B 1 A a/extra"),
+    ]:
+        case, good = originals[i]
+        assert old in good
+        yield f"verify|{case}|{good.replace(old, new)}", "invalid"
+    source = "t:A;t:B,lock:block:A;t:C,p:clear:A"
+    rows = graph(source)
+    yield f"again|{source}|A|B,A", preview(rows, {"A"}) + "\nnext\n" + preview(rows, {"A", "B"})
+    yield f"again|{source}|B|A", "error 0 0 first-allowed"
+    yield f"again|{source}|A|X", "error 0 1 unknown-root"
+
+
 def preview(rows, roots):
     best = oracle.paths(rows, roots)
     assert set(best) == least(rows, roots)

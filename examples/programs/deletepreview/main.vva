@@ -1,3 +1,4 @@
+mod verify;
 mod trial;
 mod survivors;
 mod reasons;
@@ -13,9 +14,15 @@ fn execute(line: &str) -> Result<String, Problem> {
     let mode = parts.next().unwrap();
     let Some(source) = parts.next() else { return Err(problem(0, 0, "syntax")); };
     let Some(request) = parts.next() else { return Err(problem(0, 0, "syntax")); };
+    let argument = parts.next();
+    if matches!(mode, "verify" | "again") != argument.is_some() {
+        return Err(problem(0, 0, "syntax"));
+    }
     if parts.next().is_some() { return Err(problem(0, 0, "syntax")); }
     let data = parse::export(source, request)?;
     match mode {
+        "verify" => verify::check(&data, argument.unwrap()),
+        "again" => verify::again(&data, parse::request(&data, argument.unwrap())?),
         "validate" => Ok(format!("valid {} {}\n", data.rows.len(), data.roots.len())),
         "index" => index::inspect(&data),
         "cascade" => Ok(cascade::members(&data)),

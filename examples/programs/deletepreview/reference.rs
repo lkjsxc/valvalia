@@ -86,11 +86,27 @@ fn distances<'a>(rows: &Rows<'a>, roots: &Roots<'a>) -> BTreeMap<&'a str, usize>
 fn solve(line: &str) -> Result<String, String> {
     if line.len() > 131072 { return Err("error 0 0 record".into()); }
     let parts: Vec<_> = line.split('|').collect();
-    let &[mode, source, ids] = parts.as_slice() else { return Err("error 0 0 syntax".into()); };
+    let [mode, source, ids, rest @ ..] = parts.as_slice() else { return Err("error 0 0 syntax".into()); };
+    let mode = *mode;
+    if rest.len() != usize::from(matches!(mode, "verify" | "again")) {
+        return Err("error 0 0 syntax".into());
+    }
     let rows = parse(source)?;
     let roots = request(&rows, ids)?;
     match mode {
         "validate" => Ok(format!("valid {} {}", rows.len(), roots.len())),
+        "verify" => {
+            let expected = trial(&mut rows.clone(), &causes(&rows, &roots));
+            Ok(if rest[0] == expected.replace('\n', "/") { "verified" } else { "invalid" }.into())
+        }
+        "again" => {
+            let second = request(&rows, rest[0])?;
+            let mut work = rows.clone();
+            let first = trial(&mut work, &causes(&rows, &roots));
+            if !first.contains("\nblocked") { return Err("error 0 0 first-allowed".into()); }
+            let next = causes(&work, &second);
+            Ok(first + "\nnext\n" + &trial(&mut work, &next))
+        }
         "preview" => Ok(trial(&mut rows.clone(), &causes(&rows, &roots))),
         "effects" => Ok(effects(&rows, &causes(&rows, &roots))),
         "reasons" => Ok(reasons(&causes(&rows, &roots), None)),

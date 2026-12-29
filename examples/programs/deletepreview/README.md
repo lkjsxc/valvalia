@@ -6,8 +6,8 @@ Run from the repository root with the compiler and adjacent library.
 V=$VALVALIA_COMPILER
 printf '%s\n' 'validate|project:A;task:B,project:cascade:A|A' |
   "$V" run examples/programs/deletepreview/main.vva --no-store --library-dir "${V%/*}/library" --engine native --grant input --grant out
-python3 -B examples/programs/deletepreview/check.py interpreter --through 6
-python3 -B examples/programs/deletepreview/check.py native --through 6
+python3 -B examples/programs/deletepreview/check.py interpreter --through 7
+python3 -B examples/programs/deletepreview/check.py native --through 7
 ```
 
 Each stdin line has `validate|export|roots`. Separate rows by semicolons.
@@ -46,3 +46,12 @@ count intact. Otherwise removed names appear in deletion order and each
 cleared field counts as one edit. Rows appear by ID and fields by name.
 Run the same checks with `--exhaustive` to select the 2,000 three-row
 previews, or `--limits` to add the larger row and byte cases.
+
+`verify|export|roots|candidate` accepts a preview with its lines joined
+by slashes, omitting the terminal dot. The verifier checks a decreasing
+witness for every non-root, then the distance inequality on every cascade
+edge. Together these exclude disconnected cycles and longer paths. It
+replays the claimed plan to check exact order, edits and resulting rows.
+
+`again|export|roots|second` requires a blocked first request, then tests
+the second root list on the same working copy.
