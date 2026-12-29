@@ -1,0 +1,15 @@
+// expect: reject E_BORROW 11
+// witness: {"rustAccept":false,"rustCode":"E0502"}
+// So does an assignment to that field.
+struct Rec<'a> { b: &'a mut usize }
+struct Node<'a, 'b> { v: &'a Rec<'b>, next: Option<Box<Node<'a, 'b>>> }
+fn same<'a, 'b>(rec: &'a mut Rec<'b>) -> &'a mut Rec<'b> { let mut held = Some(rec); held.take().unwrap() }
+fn probe() -> usize {
+    let (mut x, mut y) = (1usize, 5usize); let mut rec = Rec { b: &mut x }; let other = Rec { b: &mut y };
+    let mut kept = Rec { b: &mut *rec.b };
+    let view = &mut *same(&mut kept).b;
+    let mut list = Node { v: &other, next: None }; list.v = &rec;
+    let r = list.v; let second = &*r.b;
+    *view += 1;
+    *second + *other.b
+}
