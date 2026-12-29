@@ -43,7 +43,6 @@ def cases(stage):
         for graph in [*graphs(), chain(32), "R T:R", "R A:R B:A C:A T:C,B"]:
             yield Search(graph).case("causes")
 
-
     if stage >= 3:
         yield fixture("skip")
         yield fixture("pass")
@@ -83,7 +82,6 @@ def cases(stage):
                              "reply 1 2 B pass;plan 2;reply 1 1 A fail;pending;state;"
                              "reply 1 1 A pass;reply 1 1 A pass;pending;plan 2;issue 2")
 
-
     if stage >= 8:
         for graph in graphs():
             yield Search(graph).case("issue 2;restart;state;pending;causes;plan 2;issue 2;"
@@ -92,7 +90,6 @@ def cases(stage):
             "issue 2;reply 1 2 B skip;restart;state;plan 2;issue 2;reply 1 1 A fail;"
             "reply 2 1 B fail;pending;reply 2 1 A skip;reply 2 1 A pass;pending;"
             "reply 2 2 B fail;state;plan 2;restart;causes;issue 2;reply 2 2 B skip;pending")
-
 
     if stage >= 9:
         for i, graph in enumerate(graphs()):
@@ -103,7 +100,6 @@ def cases(stage):
                                              "reply 1 2 B fail;round 4 2;audit;restart;audit")
         yield "R T:R|round 5 1;round 2 0", "reject layout / reject layout"
         yield Search("R T:R").case("round 4 2;audit")
-
 
     if stage >= 10:
         graph = "R A:R B:R C:R D:R T:A,B,C,D"
@@ -118,7 +114,6 @@ def cases(stage):
         for fault in ("slot", "version", "missing", "count", "group", "size"):
             yield Search(graph).case(f"round 2 2;audit;pass D;hold 2 2;deliver {fault};audit;"
                                      "round 2 2;audit;state")
-
 
     if stage >= 11:
         from speed import WORKLOADS
@@ -148,7 +143,7 @@ def compare(name, data, expected, observed):
     print(f"{name} {len(rows)}/{len(rows)} matched", flush=True)
 
 
-def check(engine, stage):
+def core(engine, stage):
     WORK.mkdir(parents=True, exist_ok=True)
     tests = list(cases(stage))
     data, expected = (("".join(x + "\n" for x in column)).encode() for column in zip(*tests))
@@ -168,14 +163,28 @@ def check(engine, stage):
     return len(tests)
 
 
+def check(engine, stage, part):
+    WORK.mkdir(parents=True, exist_ok=True)
+    completed = 0
+    if part in ("all", "core"):
+        completed += core(engine, stage)
+    if stage >= 12 and part in ("all", "ownership"):
+        import mistakes
+        completed += mistakes.check(engine, run, V, FLAGS, WORK)
+    if not completed:
+        raise ValueError(f"no cases for {part} through {stage}")
+    return completed
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("native", "interpreter"))
     parser.add_argument("--through", type=int, required=True, choices=range(1, 14))
+    parser.add_argument("--part", choices=("all", "core", "ownership"), default="all")
     args = parser.parse_args()
     try:
-        n = check(args.engine, args.through)
+        n = check(args.engine, args.through, args.part)
     except Exception as err:
         print(f"failed through {args.through} {err}", flush=True)
         raise
-    print(f"complete {args.engine} through {args.through} expected={n} completed={n} mismatches=0")
+    print(f"complete {args.engine} through {args.through} {args.part} expected={n} completed={n} mismatches=0")

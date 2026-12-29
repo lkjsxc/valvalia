@@ -13,8 +13,8 @@ From the repository root with VALVALIA_COMPILER pointing at the binary beside li
 ```sh
 p=examples/programs/revhunt
 echo 'R A:R B:R T:B,A | graph' | "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter --grant input --grant out
-python3 -B "$p/check.py" interpreter --through 11
-python3 -B "$p/check.py" native --through 11
+python3 -B "$p/check.py" interpreter --through 12
+python3 -B "$p/check.py" native --through 12
 ```
 
 The check also builds the independent witness with rustc and saves input and
@@ -84,3 +84,9 @@ outside the interval. check.py compares all rows before reporting the median
 sum of four intervals over three runs. Timings exclude compilation. Rust
 uses parent walks and retains explicit groups. Visits count new cause
 placements, excluding pruning, eligibility tests and validation.
+
+The optional --part core runs the transcripts, mutation and timings.
+--part ownership runs the six mistakes and twins independently. For the
+two job cases the Rust test supplies a scoped worker and a single-use
+wrapper for its completed answer. Each failure must name the expected
+operation and location. The default includes both checks.

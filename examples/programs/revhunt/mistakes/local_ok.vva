@@ -1,0 +1,8 @@
+fn pick<'a>(history: &'a [String]) -> &'a str {
+    let local = vec!["A".to_string()];
+    history[0].as_str()
+}
+fn main() {
+    let h = vec!["A".to_string()];
+    assert!(pick(&h) == "A");
+}

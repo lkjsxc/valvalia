@@ -1,0 +1,5 @@
+fn main() {
+    let (job, local) = std::task::spawn(|| 1usize, || 2usize);
+    let first = job.join();
+    assert!(first + job.join() == 3);
+}
