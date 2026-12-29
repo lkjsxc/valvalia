@@ -77,6 +77,14 @@ fn old(book: &mut Catalogue, current: &mut Project, fields: &mut Fields) -> Resu
     Ok(())
 }
 
+fn known_command(command: &str) -> bool {
+    match command {
+        "list" | "check" | "solve" | "update" | "report" => true,
+        "ask" | "share" | "test" | "full" | "demand" => true,
+        _ => false,
+    }
+}
+
 pub fn parse(text: &str) -> Result<Batch, Error> {
     let mut audit = false;
     let mut budget = 4096usize;
@@ -93,7 +101,7 @@ pub fn parse(text: &str) -> Result<Batch, Error> {
         }
         let op = fields.word()?;
         if command.is_empty() {
-            if op != "list" && op != "check" && op != "solve" && op != "update" && op != "report" && op != "ask" && op != "share" && op != "test" {
+            if !known_command(op) {
                 return Err(fields.bad("command"));
             }
             command = op.to_string();

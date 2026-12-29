@@ -99,3 +99,29 @@ acceptance or cancellation. Every delivery, including copies and delayed
 replies, must end in an acceptance or an ignore. The owner checks these
 identities even without the audit line. Before printing a winner the
 owner walks from the roots again using the original release manifests.
+
+## Comparing loads
+
+`full` copies every manifest into a private snapshot per project.
+`demand` uses the shared cache with trace output disabled. Both print the
+same lock and change sections as `update`, preceded by batch counters.
+A trial assigns a matching version. A backtrack withdraws that assignment,
+including after scoring a solution. A request is a round trip for a release
+the worker has not yet accepted. A read loads a dependency list, even an
+empty one. An accepted fact remains usable by its recipient across rollbacks.
+
+Bytes are a logical transport model. Count eight bytes for each integer.
+A manifest has a three-word header (package ID, version, length) and
+three words per edge. Charge one such transfer per load, and a four-word
+ticket in each direction per request. The immutable table is borrowed
+during a pass. The common index, result and trace are excluded. These
+figures do not measure allocation, hardware traffic or standard I/O.
+
+[The timing case](fixtures/speed.in) has four projects, eight names and
+two releases per name. Following the upper chain reaches a constraint
+from h back to a at the last step. The timing script checks every byte
+against complete-assignment enumeration. It reports medians for three
+processes per mode and engine. Each process runs three batches in the
+interpreter or 600 in native code and Rust, to amortize process startup.
+The interpreter reads freshly emitted IR. Compilation is outside the
+interval. The reported ratios compare milliseconds per batch.

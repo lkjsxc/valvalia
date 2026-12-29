@@ -1,0 +1,58 @@
+trials 76 backtracks 76 requests 0 reads 64 bytes 3072
+project clean
+lock a 2 b 1 c 1 d 1 e 1 f 1 g 1 h 1
+changes 0 added 8
+delta a 0 2
+delta b 0 1
+delta c 0 1
+delta d 0 1
+delta e 0 1
+delta f 0 1
+delta g 0 1
+delta h 0 1
+project stable
+lock a 1 b 1 c 1 d 1 e 1 f 1 g 1 h 1
+changes 0 added 0
+project pin
+lock a 2 b 1 c 1 d 1 e 1 f 1 g 1 h 1
+changes 0 added 8
+delta a 0 2
+delta b 0 1
+delta c 0 1
+delta d 0 1
+delta e 0 1
+delta f 0 1
+delta g 0 1
+delta h 0 1
+project conflict
+impossible
+.
+trials 76 backtracks 76 requests 48 reads 16 bytes 3840
+project clean
+lock a 2 b 1 c 1 d 1 e 1 f 1 g 1 h 1
+changes 0 added 8
+delta a 0 2
+delta b 0 1
+delta c 0 1
+delta d 0 1
+delta e 0 1
+delta f 0 1
+delta g 0 1
+delta h 0 1
+project stable
+lock a 1 b 1 c 1 d 1 e 1 f 1 g 1 h 1
+changes 0 added 0
+project pin
+lock a 2 b 1 c 1 d 1 e 1 f 1 g 1 h 1
+changes 0 added 8
+delta a 0 2
+delta b 0 1
+delta c 0 1
+delta d 0 1
+delta e 0 1
+delta f 0 1
+delta g 0 1
+delta h 0 1
+project conflict
+impossible
+.

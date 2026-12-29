@@ -9,7 +9,9 @@ pub fn dispatch(batch: Batch) -> String {
     let mut out = String::new();
     let requests = batch.command == "ask" || batch.command == "share" || batch.command == "test";
     let reporting = batch.command == "report" || requests;
-    let answers = if requests {
+    let answers = if batch.command == "full" {
+        crate::eager::run(&batch, &list, &mut out)
+    } else if requests || batch.command == "demand" {
         crate::rounds::run(&batch, &list, &mut out)
     } else {
         Vec::new()

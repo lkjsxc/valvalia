@@ -1,3 +1,5 @@
+#[path="metrics.vva"] mod metrics;
+#[path="eager.vva"] mod eager;
 #[path="settlement.vva"] mod settlement;
 #[path="schedule.vva"] mod schedule;
 #[path="cache.vva"] mod cache;

@@ -17,6 +17,7 @@ pub fn run(batch: &Batch, list: &Index, out: &mut String) -> Vec<Answer> {
         finished.push(None);
     }
     let mut cache = Cache::new(list.keys.len());
+    let verbose = batch.command != "demand";
     let shared = batch.command != "ask";
     let mut delivery = crate::schedule::Delivery::new();
     let mut queued = false;
@@ -31,6 +32,9 @@ pub fn run(batch: &Batch, list: &Index, out: &mut String) -> Vec<Answer> {
         for slot in &mut slots {
             for d in &slot.decisions {
                 accounts.decision(slot.id, d.ticket, d.accepted);
+                if !verbose {
+                    continue;
+                }
                 if d.accepted {
                     trace(out, &batch.book, "accept", d.ticket);
                 } else {
@@ -42,7 +46,10 @@ pub fn run(batch: &Batch, list: &Index, out: &mut String) -> Vec<Answer> {
             if let Some(message) = slot.sent.take() {
                 match message {
                     Message::Ask(request) => {
-                        trace(out, &batch.book, "ask", request.ticket);
+                        if verbose {
+                            trace(out, &batch.book, "ask", request.ticket);
+                        }
+                        cache.metrics.exchange();
                         accounts.issue(slot.id, request.ticket);
                         cache.enqueue(request);
                     }
@@ -50,13 +57,15 @@ pub fn run(batch: &Batch, list: &Index, out: &mut String) -> Vec<Answer> {
                         accounts.finish(slot.id, answer.cancelled);
                         finished[slot.id] = Some(answer);
                         remaining -= 1;
-                        out.push_str(&format!("done {}\n", slot.id));
+                        if verbose {
+                            out.push_str(&format!("done {}\n", slot.id));
+                        }
                     }
                 }
             }
         }
         delivery.release(&mut slots);
-        for reply in cache.serve(&batch.book, shared, out) {
+        for reply in cache.serve(&batch.book, shared, verbose, out) {
             let ticket = reply.ticket;
             delivery.route(&mut slots, &batch.actions, reply, out);
             if slots[ticket.project].cancelled() {
@@ -72,12 +81,15 @@ pub fn run(batch: &Batch, list: &Index, out: &mut String) -> Vec<Answer> {
         }
     }
     accounts.close(delivered, batch.audit, out);
-    if shared {
+    if shared && verbose {
         out.push_str(&format!("reads {}\n", cache.reads));
     }
     let mut answers = Vec::new();
     for answer in finished {
         answers.push(answer.unwrap());
+    }
+    if !verbose {
+        cache.metrics.finish(&answers, out);
     }
     answers
 }

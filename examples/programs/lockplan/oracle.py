@@ -183,3 +183,25 @@ def rehearsal():
     book = {("a", 1): [], ("a", 2): [("gone", 1, 2)]}
     projects = [("fallback", [("a", 1, 2)], {"a": 2}, ""), ("empty", [], {}, "")]
     return book, projects
+
+
+def speed(requests):
+    book = {}
+    for v in (1, 2):
+        book["a", v] = [("b", 1, 2)]
+        for left, right in zip("bcdefg", "cdefgh"):
+            book[left, v] = [(right, v, v)]
+        book["h", v] = [("a", 1, 3 - v)]
+    projects = [("clean", [("a", 1, 2)], {}),
+                ("stable", [("a", 1, 2)], dict.fromkeys("abcdefgh", 1)),
+                ("pin", [("a", 2, 2), ("b", 1, 1)], {}),
+                ("conflict", [("a", 2, 2), ("b", 2, 2)], {})]
+    # Two unrestricted searches try both a versions and both seven-name
+    # chains for each a. Each pinned search tries one whole chain.
+    trials = 2 * (2 + 4 * 7) + 2 * 8
+    reads = len(book) * (1 if requests else len(projects))
+    size = reads * 48 + requests * 64
+    text = f"trials {trials} backtracks {trials} requests {requests} reads {reads} bytes {size}\n"
+    for name, roots, old in projects:
+        text += result(name, old, best(book, roots, old))
+    return text + ".\n"

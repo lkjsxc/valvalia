@@ -1,4 +1,4 @@
-use crate::model::{Key, Project, Range};
+use crate::model::{Key, Project, Range, RELEASES};
 use crate::search::{Answer, Index, Search};
 
 // The sequence number belongs to a logical project, never a physical
@@ -43,6 +43,7 @@ pub struct Slot {
     pub id: usize,
     search: Search,
     sequence: usize,
+    known: [bool; RELEASES],
     waiting: Option<Ticket>,
     pub finished: bool,
     pub inbox: Vec<Reply>,
@@ -56,6 +57,7 @@ impl Slot {
             id,
             search: Search::new(&p.roots, budget, p.old, true),
             sequence: 0,
+            known: [false; RELEASES],
             waiting: None,
             finished: false,
             inbox: Vec::new(),
@@ -85,6 +87,7 @@ impl Slot {
             };
             self.decisions.push(Decision { accepted, ticket: reply.ticket });
             if accepted {
+                self.known[reply.index] = true;
                 self.search.apply(&table[reply.index]);
                 self.waiting = None;
             }
@@ -97,22 +100,29 @@ impl Slot {
         if self.finished || self.waiting.is_some() {
             return;
         }
-        if self.cancelled() {
-            self.finished = true;
-            self.sent = Some(Message::Finished(self.search.answer));
-            return;
-        }
-        match self.search.advance(list) {
-            Some(index) => {
-                self.sequence += 1;
-                let ticket = Ticket { project: self.id, sequence: self.sequence, key: list.keys[index] };
-                self.waiting = Some(ticket);
-                self.sent = Some(Message::Ask(Request { ticket, index }));
+        // A fact survives rollback. A worker can consult that index again
+        // only after accepting its own reply for this immutable release.
+        while !self.cancelled() {
+            match self.search.advance(list) {
+                Some(index) => {
+                    if self.known[index] {
+                        self.search.apply(&table[index]);
+                        continue;
+                    }
+                    self.sequence += 1;
+                    let ticket = Ticket {
+                        project: self.id,
+                        sequence: self.sequence,
+                        key: list.keys[index],
+                    };
+                    self.waiting = Some(ticket);
+                    self.sent = Some(Message::Ask(Request { ticket, index }));
+                    return;
+                }
+                None => break,
             }
-            None => {
-                self.finished = true;
-                self.sent = Some(Message::Finished(self.search.answer));
-            }
         }
+        self.finished = true;
+        self.sent = Some(Message::Finished(self.search.answer));
     }
 }

@@ -45,6 +45,8 @@ def cases(through):
         assert (FIX / "10.out").read_text().endswith(expected)
         active = [p for p in projects if p[0] != "dropped"]
         yield "survivors", oracle.batch("report", book, active), oracle.report(book, active) + ".\n"
+    if through >= 11:
+        assert (FIX / "11.out").read_text() == oracle.speed(0) + oracle.speed(48)
     for n in range(1, through + 1):
         base = FIX / f"{n:02}"
         yield base.name, base.with_suffix(".in").read_text(), base.with_suffix(".out").read_text()
@@ -87,7 +89,7 @@ def run(engine, through, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 11))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 12))
     args = parser.parse_args()
     target = ROOT / "target"
     target.mkdir(exist_ok=True)
