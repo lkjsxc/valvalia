@@ -1,5 +1,6 @@
 """Match each scheduled run to a complete serial replay. Sample only native binaries."""
 from pathlib import Path
+import select
 import subprocess
 import time
 
@@ -77,7 +78,6 @@ def paired_calls(path):
 
 
 def sample(binary, work, grant, slots, fixture, compare):
-    # Use files for input and output so the target can finish without a reader.
     block = fixture("parallel").removeprefix("parallel 2 reverse ")
     count = 128
     heading = f"parallel {slots} reverse "
@@ -89,28 +89,46 @@ def sample(binary, work, grant, slots, fixture, compare):
     dest = work / (name + ".output")
     src.write_bytes(data)
     peak = samples = 0
-    with src.open("rb") as source, dest.open("wb") as output:
-        with subprocess.Popen([binary], stdin=source, stdout=output) as child:
+    observation_error = None
+    timed_out = False
+    # Lock Watch writes only after all runs. Keep the pipe smaller than the
+    # report so even a late observer can sample before the child exits.
+    with src.open("rb") as source:
+        with subprocess.Popen([binary], stdin=source, stdout=subprocess.PIPE,
+                              pipesize=4096) as child:
             deadline = time.monotonic() + 60
             tasks = Path(f"/proc/{child.pid}/task")
             try:
-                while child.poll() is None:
-                    if time.monotonic() > deadline:
-                        raise TimeoutError(name)
+                while child.poll() is None and time.monotonic() < deadline:
                     try:
                         peak = max(peak, len(list(tasks.iterdir())))
                         samples += 1
-                    except FileNotFoundError:
+                    except OSError as error:
+                        observation_error = error
                         break
-                    time.sleep(0.0002)
+                    if select.select([child.stdout], [], [], 0.0002)[0]:
+                        break
+                actual, _ = child.communicate(timeout=max(0, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                child.kill()
+                actual, _ = child.communicate()
             finally:
                 if child.poll() is None:
                     child.kill()
                 child.wait()
-            assert child.returncode == 0 and peak > 0
-    compare(name, dest.read_bytes(), want)
-    print(f"native grant {grant}, slots {slots}, {count} runs, "
-          f"{samples} samples, peak {peak} Linux tasks")
+    dest.write_bytes(actual)
+    observed = samples > 0 and peak > 0
+    details = (f"native grant {grant}, slots {slots}, {count} runs, "
+               f"returncode={child.returncode}, timeout={timed_out}, "
+               f"samples={samples}, peak={peak} Linux tasks, "
+               f"bytes={len(actual)}/{len(want)}, match={actual == want}")
+    if not observed:
+        details += ", Linux tasks not observed"
+    print(details, flush=True)
+    compare(name, actual, want)
+    if timed_out or child.returncode != 0 or not observed:
+        raise AssertionError(details) from observation_error
 
 
 def verify(engine, rust, compiler, flags, grants, here, work, fixture, run, compare):
