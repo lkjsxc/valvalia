@@ -1,0 +1,38 @@
+use crate::catalog::Book;
+
+pub struct Uses {
+    pub by_id: Vec<Vec<usize>>,
+    pub cursor: Vec<usize>,
+    pub visits: usize,
+}
+
+pub fn index(book: &Book) -> Uses {
+    let mut by_id: Vec<Vec<usize>> = Vec::new();
+    for _ in 0..book.dict.len() {
+        by_id.push(Vec::new());
+    }
+    for t in 0..book.frames.len() {
+        for &id in &book.frames[t].need {
+            by_id[id].push(t);
+        }
+    }
+    Uses { by_id, cursor: vec![0usize; book.dict.len()], visits: 0 }
+}
+
+impl Uses {
+    // Entries for a tile advance monotonically, at most once each.
+    pub fn next(&mut self, id: usize, t: usize) -> usize {
+        let list = &self.by_id[id];
+        let mut i = self.cursor[id];
+        while i < list.len() && list[i] <= t {
+            self.visits += 1;
+            i += 1;
+        }
+        self.cursor[id] = i;
+        if i == list.len() {
+            return usize::MAX;
+        }
+        self.visits += 1;
+        list[i]
+    }
+}

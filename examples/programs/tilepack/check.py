@@ -66,7 +66,7 @@ def describe(frames):
 MIRRORS = [["3000","0300","0003","0030"],["0000","1111","0030","3000"]]
 
 
-def schedule(frames, k=2, s=2):
+def schedule(frames, k=2, s=2, ahead=True):
     words, cells = catalog(frames,s)
     required = [{i for i, _ in row} for row in cells]
     bank = [None]*k
@@ -76,6 +76,11 @@ def schedule(frames, k=2, s=2):
         for i in sorted(needs - set(bank)):
             if None in bank:
                 slot = bank.index(None)
+            elif ahead:
+                def distance(j):
+                    return next((u for u in range(t+1,len(required)) if bank[j] in required[u]),
+                                len(required))
+                slot = max((j for j in range(k) if bank[j] not in needs),key=distance)
             else:
                 slot = next(j for j in range(k) if bank[j] not in needs)
             writes.append((slot,i))
@@ -102,6 +107,17 @@ def plan_text(steps):
 
 TRACES = [(solid("01","22","00"),2), (solid("01","20","20","33"),2),
           (solid("0102","3032","1011"),3), (MIRRORS,3), (solid("11","11","22"),1)]
+
+
+def optimum(sequence):
+    import itertools
+    states = [frozenset(v) for size in range(3) for v in itertools.combinations("012",size)]
+    table = {frozenset(): 0}
+    for i in range(0,len(sequence),2):
+        demand = set(sequence[i:i+2])
+        table = {new:min(v+len(new-old) for old,v in table.items())
+                 for new in states if demand <= new}
+    return min(table.values())
 
 
 def cases(n):
@@ -144,7 +160,15 @@ def cases(n):
 
     if n >= 5:
         for frames,k in TRACES:
-            yield request("lowest",frames,k), plan_text(schedule(frames,k)[1])
+            yield request("lowest",frames,k), plan_text(schedule(frames,k,ahead=False)[1])
+
+    if n >= 6:
+        import itertools
+        for frames,k in TRACES:
+            yield request("best",frames,k), plan_text(schedule(frames,k)[1])
+        sequences = ["".join(p) for size in (2,4,6) for p in itertools.product("012",repeat=size)]
+        assert len(sequences)==819
+        yield "tiny 819 "+" ".join(sequences), "cost "+"".join(str(optimum(p)) for p in sequences)
 
 
 def run(argv, data=b""):
@@ -181,7 +205,7 @@ def check(engine, n, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 6), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 7), required=True)
     args = parser.parse_args()
     target = HERE.parents[2] / "target"
     target.mkdir(exist_ok=True)

@@ -3,6 +3,8 @@ mod bits;
 mod canon;
 mod catalog;
 mod plan;
+mod future;
+mod tiny;
 mod input;
 mod grid;
 
@@ -10,6 +12,9 @@ use input::{Fields, Fault, fail};
 
 fn execute(fields: &mut Fields) -> Result<String, Fault> {
     let verb = fields.word()?;
+    if verb == "tiny" {
+        return tiny::answer(fields);
+    }
     let movie = grid::read(fields)?;
     if verb == "pack" || verb == "mix" {
         let mut q = Vec::new();
@@ -37,6 +42,10 @@ fn execute(fields: &mut Fields) -> Result<String, Fault> {
     if verb == "lowest" {
         let baseline = plan::lowest(&book);
         return Ok(plan::describe(&baseline));
+    }
+    if verb == "best" {
+        let best = plan::optimal(&book);
+        return Ok(plan::describe(&best));
     }
     Err(fail("verb", 0))
 }

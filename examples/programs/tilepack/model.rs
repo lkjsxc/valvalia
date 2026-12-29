@@ -47,6 +47,16 @@ fn digits(p: &[u8]) -> String {
 fn solve(line: &str) -> Answer<String> {
     let mut r = Reader { tokens: line.split_whitespace(), at: 0 };
     let op = r.next()?;
+    if op == "tiny" {
+        let mut out = String::from("cost ");
+        for _ in 0..r.num(1000)? {
+            let frames: Vec<_> = r.next()?.as_bytes().chunks(2)
+                .map(|row| row.iter().map(|x| vec![x-48;4]).collect()).collect();
+            let plan = schedule(&index(&frames,2,2)?,2,true);
+            out += &loads(&plan).to_string();
+        }
+        return Ok(out);
+    }
     let s = r.num(usize::MAX)?;
     if ![2,8].contains(&s) { return Err("side 1".into()); }
     let w = r.num(64)?;
@@ -108,7 +118,8 @@ fn solve(line: &str) -> Answer<String> {
         }
         return Ok(out);
     }
-    if op == "lowest" { return Ok(describe(&schedule(&book,k))); }
+    if op == "lowest" { return Ok(describe(&schedule(&book,k,false))); }
+    if op == "best" { return Ok(describe(&schedule(&book,k,true))); }
     Err("verb 0".into())
 }
 
@@ -183,7 +194,7 @@ fn index(frames: &[Vec<Pixels>], s: usize, k: usize) -> Answer<Book> {
 type Pair = (usize,usize);
 type Plan = Vec<(Vec<Pair>,Vec<Pair>)>;
 
-fn schedule(book: &Book, k: usize) -> Plan {
+fn schedule(book: &Book, k: usize, ahead: bool) -> Plan {
     let mut slots = vec![None; k];
     let mut steps = vec![];
     for (t,need) in book.needs.iter().enumerate() {
@@ -191,7 +202,12 @@ fn schedule(book: &Book, k: usize) -> Plan {
         for &id in need {
             if slots.contains(&Some(id)) { continue; }
             let slot = slots.iter().position(Option::is_none).unwrap_or_else(|| {
-                (0..k).find(|&i| !need.contains(&slots[i].unwrap())).unwrap()
+                let mut eligible = (0..k).filter(|&i| !need.contains(&slots[i].unwrap()));
+                if !ahead { return eligible.next().unwrap(); }
+                eligible.rev().max_by_key(|&i| {
+                    book.needs[t+1..].iter().position(|row| row.contains(&slots[i].unwrap()))
+                        .unwrap_or(usize::MAX)
+                }).unwrap()
             });
             slots[slot] = Some(id);
             writes.push((slot,id));

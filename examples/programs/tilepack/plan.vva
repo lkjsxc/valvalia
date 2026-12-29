@@ -1,3 +1,4 @@
+use crate::future::{self, Uses};
 use crate::catalog::{Book, Frame};
 
 #[derive(Clone, Copy)]
@@ -60,28 +61,36 @@ impl Cache {
         pinned
     }
 
-    fn select(&self, pinned: &[bool]) -> usize {
+    fn select(&self, pinned: &[bool], uses: &mut Uses, t: usize, ahead: bool) -> usize {
         for slot in 0..self.absent {
             if self.resident[slot] == self.empty {
                 return slot;
             }
         }
+        let mut choice = self.absent;
+        let mut latest = 0usize;
         for slot in 0..self.absent {
             if !pinned[slot] {
-                return slot;
+                if !ahead {
+                    return slot;
+                }
+                let when = uses.next(self.resident[slot], t);
+                if when > latest {
+                    choice = slot;
+                    latest = when;
+                }
             }
         }
-        // The catalog checked capacity before the first load.
-        self.absent
+        choice
     }
 
-    fn draw(&mut self, frame: &Frame) -> Step {
+    fn draw(&mut self, frame: &Frame, uses: &mut Uses, t: usize, ahead: bool) -> Step {
         let mut writes = Vec::new();
         let mut draws = Vec::new();
         let mut pinned = self.pins(frame);
         for &id in &frame.need {
             if self.location[id] == self.absent {
-                let slot = self.select(&pinned);
+                let slot = self.select(&pinned, uses, t, ahead);
                 self.overwrite(slot, id);
                 pinned[slot] = true;
                 writes.push(Upload { slot, id });
@@ -96,11 +105,20 @@ impl Cache {
 }
 
 pub fn lowest(book: &Book) -> Plan {
+    schedule(book, false)
+}
+
+pub fn optimal(book: &Book) -> Plan {
+    schedule(book, true)
+}
+
+fn schedule(book: &Book, ahead: bool) -> Plan {
+    let mut uses = future::index(book);
     let mut cache = Cache::new(book.dict.len(), book.shape.slots);
     let mut steps = Vec::new();
     let mut loads = 0usize;
-    for frame in &book.frames {
-        let step = cache.draw(frame);
+    for t in 0..book.frames.len() {
+        let step = cache.draw(&book.frames[t], &mut uses, t, ahead);
         loads += step.writes.len();
         steps.push(step);
     }

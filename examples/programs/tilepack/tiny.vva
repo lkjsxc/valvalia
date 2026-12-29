@@ -1,0 +1,58 @@
+// A compact plan query for two-cell screens drawn from three solid tiles.
+// Their packed-byte order is 0, 2, 1, including when one is never used.
+use crate::catalog::{Book, Cell, Frame};
+use crate::grid::Shape;
+use crate::input::{Fault, Fields, fail};
+use crate::plan;
+use crate::bits;
+
+fn id(c: u8, at: usize) -> Result<usize, Fault> {
+    if c == 48 {
+        return Ok(0);
+    }
+    if c == 49 {
+        return Ok(2);
+    }
+    if c == 50 {
+        return Ok(1);
+    }
+    Err(fail("solid", at))
+}
+
+fn frame(a: usize, b: usize) -> Frame {
+    let mut need = vec![a];
+    if a < b {
+        need.push(b);
+    } else if b < a {
+        need = vec![b, a];
+    }
+    let cells = vec![Cell { id: a, flip: 0 }, Cell { id: b, flip: 0 }];
+    Frame { cells, need }
+}
+
+pub fn answer(fields: &mut Fields) -> Result<String, Fault> {
+    let n = fields.bound(1, 1000)?;
+    let mut out = String::from("cost ");
+    let dict = vec![
+        bits::pack(2, &[0u8; 4]),
+        bits::pack(2, &[2u8; 4]),
+        bits::pack(2, &[1u8; 4]),
+    ];
+    for _ in 0..n {
+        let at = fields.pos;
+        let word = fields.word()?.as_bytes();
+        if word.len() < 2 || word.len() > 6 || word.len() % 2 != 0 {
+            return Err(fail("length", at));
+        }
+        let mut frames = Vec::new();
+        for i in 0..word.len() / 2 {
+            frames.push(frame(id(word[2 * i], at)?, id(word[2 * i + 1], at)?));
+        }
+        let shape = Shape { side: 2, cols: 2, rows: 1, slots: 2, frames: frames.len() };
+        let book = Book { shape, dict: dict.clone(), frames };
+        let cost = plan::optimal(&book).loads;
+        out.push((48 + cost as u8) as char);
+    }
+    fields.finish()?;
+    Ok(out)
+}
