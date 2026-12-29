@@ -12,6 +12,8 @@ pub enum Fault {
     Range,
     Revision,
     Contents,
+    Messages,
+    Count,
 }
 
 pub fn describe(fault: Fault) -> String {
@@ -22,6 +24,8 @@ pub fn describe(fault: Fault) -> String {
         Fault::Range => "range",
         Fault::Revision => "revision",
         Fault::Contents => "contents",
+        Fault::Messages => "messages",
+        Fault::Count => "count",
     })
 }
 
@@ -81,7 +85,7 @@ fn verify(slot: &mut Slot, inst: Instruction, tick: usize, stream: &mut Cursor) 
     true
 }
 
-fn contents(round: &Round, batch: &Batch) -> bool {
+fn contents(round: &Round, batch: &Batch) -> Result<(), Fault> {
     let input = &round.slots[batch.ticket.slot];
     let mut shadow = input.fork();
     let mut stream = Cursor { messages: &batch.messages, next: 0 };
@@ -92,29 +96,30 @@ fn contents(round: &Round, batch: &Batch) -> bool {
         while let Some(i) = visits.next() {
             if shadow.cells[i].claim.active {
                 evaluated += 1;
-                if !advance(&mut shadow, i, tick, &mut stream) { return false; }
+                if !advance(&mut shadow, i, tick, &mut stream) { return Err(Fault::Messages); }
                 if round.sparse { shadow.moving.track(i, shadow.cells[i].claim, tick); }
             }
         }
         for step in plan.offsets[tick]..plan.offsets[tick + 1] {
             let inst = plan.steps[step];
-            if !verify(&mut shadow, inst, tick, &mut stream) { return false; }
+            if !verify(&mut shadow, inst, tick, &mut stream) { return Err(Fault::Messages); }
             if round.sparse && shadow.owns(inst.index) {
                 let offset = inst.index - shadow.base;
                 shadow.moving.track(offset, shadow.cells[offset].claim, tick);
             }
         }
     }
-    if stream.next != stream.messages.len() { return false; }
+    if stream.next != stream.messages.len() { return Err(Fault::Messages); }
     let proposal = &batch.proposed;
-    if batch.evaluated != evaluated || shadow.moving != proposal.moving { return false; }
+    if batch.evaluated != evaluated { return Err(Fault::Count); }
+    if shadow.moving != proposal.moving { return Err(Fault::Contents); }
     if proposal.base != shadow.base || proposal.cells.len() != shadow.cells.len() {
-        return false;
+        return Err(Fault::Contents);
     }
     for i in 0..shadow.cells.len() {
-        if proposal.cells[i] != shadow.cells[i] { return false; }
+        if proposal.cells[i] != shadow.cells[i] { return Err(Fault::Contents); }
     }
-    true
+    Ok(())
 }
 
 // Map priority slots to their arrival positions. Duplicate tickets cannot
@@ -137,7 +142,7 @@ pub fn check(round: &Round, batches: &[Batch]) -> Result<Vec<usize>, Fault> {
         if *position == batches.len() { return Err(Fault::Missing); }
     }
     for position in &order {
-        if !contents(round, &batches[*position]) { return Err(Fault::Contents); }
+        contents(round, &batches[*position])?;
     }
     Ok(order)
 }

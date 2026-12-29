@@ -1,0 +1,30 @@
+F 0 1 0 0 front path - 0
+F 0 2 0 0 front path - 0
+I 0 2
+C front 0 0 0 0 3 path path
+C back 0 0 0 0 3 fill fill
+F 1 1 33 33 front path - 0
+F 2 1 66 66 front path - 0
+I 2 1
+C front 66 0 99 0 3 path path
+C back 66 0 99 0 3 fill fill
+F 3 1 99 99 back fill - 0
+F 4 1 0 99 back fill 0 0
+F 5 1 0 99 back fill 0 1
+F 5 2 0 0 front path - 1
+F 6 1 0 99 back low 0 1
+F 7 1 0 76 back low 0 1
+I 7 1
+C back 76 99 30 6 3 fill low
+F 8 1 0 60 front return - 1
+I 8 1
+C front 60 0 60 8 0 return return
+C back 53 99 30 6 3 fill low
+F 9 1 99 99 back fill - 0
+F 9 2 0 0 front path - 0
+I 9 1
+C front 60 60 99 9 3 return path
+C back 99 30 99 9 0 fill fill
+I 11 1
+C front 86 60 99 9 3 return path
+C back 99 30 99 9 0 fill fill

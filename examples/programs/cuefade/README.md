@@ -123,7 +123,7 @@ outside the replacement still fail the show.
 ## Consecutive windows
 
 ```text
-block CHANNELS LAST CUT SLOTS REVERSE RETRY
+block|parallel CHANNELS LAST CUT SLOTS REVERSE RETRY
 ```
 
 The log and output follow `trace`. CUT is 1–64 ticks and the final window
@@ -135,14 +135,79 @@ window. It sends a completion even when it has no tracks or no changes.
 REVERSE and RETRY are 0 or 1. Reverse presents replies in reverse order.
 Retry needs at least two slots. On the second window (the only one for a
 short show), it deliberately drops a completion, repeats a slot, shifts a
-range, forges a slot ID, changes a revision and corrupts a proposed value.
-Each test prints `rejected REASON BEGIN END` before the normal retry.
+range, forges a slot ID, changes a revision, corrupts a proposed value,
+damages a message and miscounts the evaluations. Each test prints
+`rejected REASON BEGIN END` before the normal retry. Each refusal checks
+that the encoded board, accepted slots, trace position, previous samples
+and counters still agree with the last completed boundary.
 
-Validation checks coverage and shape before reading any producer-supplied
-index. A shadow of each accepted slot checks message order and contents
-against the instruction list, including silent holds and the final proposed
-state. Only then does the owner merge by tick and priority, run the controls
+Validation checks coverage and shape before using a producer-supplied
+index to address a slot or channel. A shadow of each accepted slot checks
+message order and contents against the instruction list, including silent
+holds and the final proposed state. Only then does the owner merge by tick and priority, run the controls
 in file order, inspect and commit. Controls cannot affect a track's fade.
+
+Both window modes allow one final `replace`. Here KEPT counts complete
+windows before the first affected block. At that boundary the owner asks
+for the block under the old definition, installs the new definition and
+then takes delivery. The genuine old replies have the right tick interval
+and a stale revision. They produce `rejected revision BEGIN END` even if
+the edit repeats the old targets. The next attempt starts from the same
+accepted slots. An unused cue keeps every window. A bad replacement keeps
+the original show. See [a change during blackout](fixtures/late.txt) and
+[the resulting trace](fixtures/late.out).
+
+## Scoped workers
+
+`block` produces the replies one slot at a time. `parallel` uses
+[`std::task::update`](dispatch.vva) for two slots. Both jobs read one
+snapshot. The library calls `spawn` and joins its worker answer once
+before handing both owned proposals to the owner. The callback only
+collects them. For one, three or four slots, `std::slice::par_for_each`
+fills separate result cells. In both paths the owner can reverse the
+delivery after the join. Only the owner holds input and output grants.
+
+Slot identity survives changes of system thread. The owner keeps the
+latest accepted cells, their first cue IDs, start levels, targets, times,
+last cues and active sets in priority order. At each parallel boundary
+[the audit](audit.vva) checks the slots against the board, including
+the hidden claims, the event cursor and the last printed samples.
+
+```sh
+for n in 1 2 4; do
+  "$VALVALIA_COMPILER" run "$D/main.vva" --no-store \
+    --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native \
+    --grant input --grant out --grant threads="$n" < "$D/fixtures/restart.txt"
+done
+```
+
+The optional Threads grant defaults to one. The [restart case](fixtures/restart.txt)
+uses two slots, a zero tie, equal rising fades and a release. After silent
+windows the front track returns under blackout with a new first cue.
+[The answer](fixtures/restart.out) names both claims at the tie. A manual
+zero and blackout mask the fade without preventing the other track from
+reaching 53 at tick 8.
+
+### Ordering with other task designs
+
+The library used here has no phase, pool or stream API. These are design
+considerations for the same protocol.
+
+* A phase would group sends by producer in input order, keeping local
+  order. Request one completion per producer. To recover time order,
+  keep a cursor per group and consume the current tick in priority order,
+  just as [the merge](merge.vva) does for a vector of replies.
+* With a pool, rejecting an old reply would leave worker mutations intact.
+  Have workers prepare private proposals and install only the accepted
+  versions. One shutdown would return the latest installed state per slot
+  in input order, including holds and unfinished fades. Pool identity and
+  version alone cannot check a cue revision, ticket interval, contents,
+  ownership of channels, coverage or tie breaking. Those remain program
+  checks.
+* A stream could deliver one window per step in slot order. Each live slot
+  must return a completion, including `Some(batch)` with no messages on a
+  hold. Reserve `None` for the end of that producer. Validate the complete
+  step, then merge by tick and track before beginning the next step.
 
 ## Cost of scanning
 
@@ -161,7 +226,9 @@ in [metrics.vva](metrics.vva), including empty completions. Neither includes
 allocator overhead, trace text or the proposed slot returned by ownership
 transfer.
 
-Time the same two modes after parsing on each engine and in Rust.
+Time the same two modes after parsing on each engine and in Rust. The
+separate [profiling entry](profile.vva) takes a Clock grant in addition
+to input and out. It expects the small trusted benchmark sheets.
 
 ```sh
 for case in holds busy black; do
@@ -182,12 +249,12 @@ with no timing threshold.
 
 | Case | Mode | Interpreter ns | Native ns | Ratio | Rust ns | Evaluations | F rows | Checkpoint B | Message B |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| holds | scan | 566920875 | 88176 | 6429.4 | 88386 | 1140 | 14 | 393 | 316 |
-| holds | active | 278868402 | 41367 | 6741.3 | 65513 | 20 | 14 | 393 | 316 |
-| busy | scan | 976935367 | 162665 | 6005.8 | 56216 | 372 | 123 | 273 | 1766 |
-| busy | active | 927921067 | 133961 | 6926.8 | 47469 | 198 | 123 | 273 | 1766 |
-| black | scan | 723357529 | 150773 | 4797.7 | 84819 | 728 | 48 | 273 | 1162 |
-| black | active | 557564580 | 110397 | 5050.5 | 68077 | 208 | 48 | 273 | 1162 |
+| holds | scan | 736451782 | 92544 | 7957.9 | 107542 | 1140 | 14 | 393 | 316 |
+| holds | active | 222107536 | 32892 | 6752.6 | 213330 | 20 | 14 | 393 | 316 |
+| busy | scan | 1081756492 | 165170 | 6549.4 | 59401 | 372 | 123 | 273 | 1766 |
+| busy | active | 1135519046 | 135283 | 8393.7 | 49332 | 198 | 123 | 273 | 1766 |
+| black | scan | 685330712 | 127639 | 5369.3 | 88065 | 728 | 48 | 273 | 1162 |
+| black | active | 782474932 | 82675 | 9464.5 | 72085 | 208 | 48 | 273 | 1162 |
 
 ## Compiler controls
 
@@ -209,7 +276,7 @@ The exclusive-view pair here uses two fields of one input.
 
 ## Reproduce the comparisons
 
-With Rust and Python 3 on PATH and the compiler selected above, run from
+With Rust (edition 2024) and Python 3 on PATH and the compiler selected above, run from
 the repository root. The Rust program accepts the same valid request batches
 on stdin and is an independent bounded-fixture comparison. Only the valvalia
 entry enforces the byte and batch ceilings.
@@ -219,7 +286,7 @@ mkdir -p target/cuefade
 rustc --edition=2024 -O "$D/compare.rs" -o target/cuefade/compare
 target/cuefade/compare < "$D/fixtures/interrupt.txt"
 for engine in interpreter native; do
-  python3 -B "$D/check.py" "$engine" --through 12
+  python3 -B "$D/check.py" "$engine" --through 13
   python3 -B "$D/interrupt.py" "$engine"
 done
 ```
@@ -232,3 +299,30 @@ test expands changes back to dense rows. It exhausts the 128 two-command
 scripts over eight choices at equal or adjacent ticks. The interruption
 test changes one expression in a scratch copy and requires exactly
 0, 25, 100, 50, 0 from that copy.
+
+Use `--through N` for any checkpoint from 1 through 13. At 13 the harness
+emits fresh valvalia IR, follows the update call to spawn and join, checks
+both paired call sites and runs the entire batch at thread grants 1, 2
+and 4. The Rust comparison assigns whole playbacks to scoped workers by
+stride and restores priority before mixing. For each threaded script the
+harness compares the complete response with serial windows, including
+errors. It also checks the valid frames and explanations against playback
+from tick zero with the final sheet.
+
+On Linux the native check builds an executable per grant and samples
+`/proc/PID/task` during 32 copies of [five playbacks](fixtures/groups.txt)
+with one-tick windows, first with two slots and then four. The sample
+includes the main thread. Counts can miss short-lived workers and a
+directory read may span starts and exits. The harness checks every reply
+and reports observations separately from the grant and slot count.
+
+Observed on devmain with the checked executable for each grant.
+
+| Threads grant | Slots | Peak tasks | Samples |
+| ---: | ---: | ---: | ---: |
+| 1 | 2 | 1 | 22 |
+| 1 | 4 | 1 | 21 |
+| 2 | 2 | 2 | 87 |
+| 2 | 4 | 2 | 74 |
+| 4 | 2 | 2 | 99 |
+| 4 | 4 | 5 | 328 |

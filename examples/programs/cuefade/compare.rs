@@ -25,12 +25,13 @@ struct Sheet<'a> {
     log: Vec<(usize, Step)>,
     jumps: Vec<usize>,
     revision: String,
+    late: Option<usize>,
     cut: usize, slots: usize, reverse: bool, retry: bool,
 }
 
 fn read(s: &str) -> Answer<Sheet<'_>> {
     let mut sheet = Sheet {
-        mode: "", width: 0, end: 0, desks: vec![], cues: vec![], log: vec![], jumps: vec![], revision: String::new(), cut: 8, slots: 2, reverse: false, retry: false,
+        mode: "", width: 0, end: 0, desks: vec![], cues: vec![], log: vec![], jumps: vec![], revision: String::new(), late: None, cut: 8, slots: 2, reverse: false, retry: false,
     };
     let mut line = 0;
     for row in s.lines() {
@@ -55,7 +56,7 @@ fn read(s: &str) -> Answer<Sheet<'_>> {
         if a.len() > 35 { return Err(err(36, "extra")); }
         if line == 1 {
             sheet.mode = a[0];
-            if matches!(a[0], "block" | "active" | "scan") {
+            if matches!(a[0], "parallel" | "block" | "active" | "scan") {
                 exact(7)?;
                 sheet.cut = num(3, 1, 64, "cut")?;
                 sheet.slots = num(4, 1, 4, "slots")?;
@@ -65,14 +66,14 @@ fn read(s: &str) -> Answer<Sheet<'_>> {
             } else {
                 exact(3)?;
             }
-            if !matches!(a[0], "play" | "trace" | "jump" | "edit" | "block" | "scan" | "active" | "decode") { return Err(err(1, "mode")); }
+            if !matches!(a[0], "play" | "trace" | "jump" | "edit" | "parallel" | "block" | "scan" | "active" | "decode") { return Err(err(1, "mode")); }
             sheet.width = num(1, 1, 16, "channels")?;
             sheet.end = num(2, 0, 4095, "last")?;
             if sheet.width * (sheet.end + 1) > 8192 { return Err(err(3, "frames")); }
         } else if !sheet.revision.is_empty() {
             return Err(err(1, "section"));
         } else if a[0] == "replace" {
-            if sheet.mode != "edit" { return Err(err(1, "mode")); }
+            if !matches!(sheet.mode, "edit" | "block" | "parallel") { return Err(err(1, "mode")); }
             let revision = (|| -> Answer<String> {
                 if a.len() < 5 || a.len() % 2 == 0 { return Err(err(a.len()+1, "missing")); }
                 let mut changes = vec![];
@@ -85,9 +86,17 @@ fn read(s: &str) -> Answer<Sheet<'_>> {
                 if sheet.desks[sheet.cues[id].owner].0 != a[1] { return Err(err(2, "track")); }
                 sheet.cues[id].levels = changes;
                 let used = sheet.log.iter().find(|(_, op)| matches!(op, Step::Go(i, _) if *i == id));
+                let window = sheet.mode != "edit";
+                let step = if window { sheet.cut } else { 3 };
                 Ok(match used {
-                    Some((t,_)) => format!("edited {t} {}\n", t/3),
-                    None => format!("edited - {}\n", (sheet.end+1)/3),
+                    Some((t,_)) => {
+                        if window { sheet.late = Some(t/step*step); }
+                        format!("edited {t} {}\n", t/step)
+                    }
+                    None => {
+                        let n = if window { sheet.end/step+1 } else { (sheet.end+1)/3 };
+                        format!("edited - {n}\n")
+                    }
                 })
             })();
             sheet.revision = revision.unwrap_or_else(|msg| msg.replacen("error", "rejected", 1));
@@ -244,10 +253,45 @@ fn expand(s: &Sheet, desk: usize) -> Table {
     table
 }
 
+// Each scoped worker expands whole playback tables. The coordinator checks
+// the returned offsets and sorts by playback priority before mixing. The
+// expected late-reply diagnostic comes from first use in the uncut log.
+fn scoped(s: &Sheet) -> Vec<Table> {
+    std::thread::scope(|scope| {
+        let mut jobs = Vec::new();
+        for slot in 0..s.slots {
+            let job = scope.spawn(move || {
+                // Distribute by stride to avoid assuming the same partition
+                // as the valvalia producer.
+                let tables: Vec<_> = (slot..s.desks.len())
+                    .step_by(s.slots)
+                    .map(|desk| (desk, expand(s, desk)))
+                    .collect();
+                (slot, tables)
+            });
+            jobs.push((slot, job));
+        }
+        if s.reverse { jobs.reverse(); }
+        let mut ordered: Vec<Option<Table>> = vec![None; s.desks.len()];
+        for (id, job) in jobs {
+            let (slot, tables) = job.join().unwrap();
+            assert_eq!(id, slot);
+            for (desk, table) in tables {
+                assert_eq!(desk % s.slots, id);
+                assert_eq!(table.len(), s.end + 1);
+                assert!(table.iter().all(|row| row.len() == s.width));
+                assert!(ordered[desk].replace(table).is_none());
+            }
+        }
+        ordered.into_iter().map(Option::unwrap).collect()
+    })
+}
+
 fn simulate(s: &Sheet) -> String {
     let mut counts = Counts::default();
     let timing = matches!(s.mode, "scan" | "active");
     let tables: Vec<_> = if timing { measured(s, &mut counts) }
+        else if s.mode == "parallel" { scoped(s) }
         else { (0..s.desks.len()).map(|i| expand(s, i)).collect() };
     let mut output = s.revision.clone();
     let mut frames = vec![];
@@ -256,8 +300,11 @@ fn simulate(s: &Sheet) -> String {
     let mut black = false;
     for t in 0..=s.end {
         let offset = output.len();
+        if s.late == Some(t) {
+            writeln!(output, "rejected revision {t} {}", (t+s.cut).min(s.end+1)).unwrap();
+        }
         if s.retry && t == (if s.cut <= s.end { s.cut } else { 0 }) {
-            for fault in ["missing", "repeated", "range", "identity", "revision", "contents"] {
+            for fault in ["missing", "repeated", "range", "identity", "revision", "contents", "messages", "count"] {
                 writeln!(output, "rejected {fault} {t} {}", (t+s.cut).min(s.end+1)).unwrap();
             }
         }

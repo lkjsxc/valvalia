@@ -17,6 +17,9 @@ mod producer;
 mod accept;
 mod merge;
 mod windows;
+mod dispatch;
+mod audit;
+mod retry;
 mod active;
 mod metrics;
 
@@ -24,8 +27,8 @@ fn request(text: &str, out: &mut String) -> Result<(), field::Error> {
     let show = parse::read(text)?;
     if show.mode == "decode" {
         dump::decoded(&show, out);
-    } else if show.mode == "block" || show.mode == "active" || show.mode == "scan" {
-        windows::run(&show, out)?;
+    } else if windows::enabled(show.mode) {
+        windows::run(show, out)?;
     } else if show.mode == "edit" {
         edit::run(show, out);
     } else if show.mode == "jump" {
@@ -47,7 +50,7 @@ fn batch(input: &mut Stdin) -> Option<Vec<u8>> {
     }
 }
 
-pub fn main(mut input: Stdin, mut out: Stdout) {
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
     let Some(data) = batch(&mut input) else {
         out.write(b"error 0 0 input\n");
         return;

@@ -17,6 +17,9 @@ mod producer;
 mod accept;
 mod merge;
 mod windows;
+mod dispatch;
+mod audit;
+mod retry;
 mod active;
 mod metrics;
 
@@ -32,7 +35,7 @@ pub fn main(mut input: Stdin, mut out: Stdout, mut clock: Clock) {
         };
         let mut trace = String::new();
         let start = clock.nanoseconds().unwrap();
-        let result = windows::run(&show, &mut trace);
+        let result = windows::run(show, &mut trace);
         let elapsed = clock.nanoseconds().unwrap() - start;
         if result.is_err() { out.write(b"bad proposal\n"); return; }
         out.write(format!("ns {}\n", elapsed).as_bytes());

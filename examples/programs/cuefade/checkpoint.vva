@@ -52,7 +52,7 @@ fn encode_claim(data: &mut Vec<u8>, board: &Board, show: &Show, i: usize) {
     data.push((fade.duration >> 16) as u8);
 }
 
-pub fn save(board: &Board, show: &Show, tick: usize, offset: usize) -> Checkpoint {
+pub fn encode(board: &Board, show: &Show) -> Vec<u8> {
     let mut data = Vec::new();
     put16(&mut data, board.cursor);
     data.push(board.controls.blackout as u8);
@@ -62,7 +62,11 @@ pub fn save(board: &Board, show: &Show, tick: usize, offset: usize) -> Checkpoin
     for i in 0..board.claims.len() {
         encode_claim(&mut data, board, show, i);
     }
-    Checkpoint { tick, offset, data }
+    data
+}
+
+pub fn save(board: &Board, show: &Show, tick: usize, offset: usize) -> Checkpoint {
+    Checkpoint { tick, offset, data: encode(board, show) }
 }
 
 pub fn restore<'a>(saved: &Checkpoint, show: &Show<'a>) -> Board<'a> {

@@ -5,13 +5,15 @@ const MAX_FADE: usize = 1000000;
 
 fn header<'a>(row: &Row<'a>) -> Result<Show<'a>, Error> {
     let mode = row.fields[0];
-    let windows = if mode == "block" || mode == "active" || mode == "scan" {
+    let windows = if crate::windows::enabled(mode) {
         crate::windows::options(row)?
     } else {
         row.exact(3)?;
+        if mode != "play" && mode != "trace" && mode != "jump" && mode != "edit" && mode != "decode" {
+            return Err(row.fail(0, "mode"));
+        }
         crate::windows::defaults()
     };
-    if mode != "play" && mode != "trace" && mode != "jump" && mode != "edit" && mode != "block" && mode != "scan" && mode != "active" && mode != "decode" { return Err(row.fail(0, "mode")); }
     let channels = row.number(1, 1, 16, "channels")?;
     let last = row.number(2, 0, 4095, "last")?;
     if (last + 1) * channels > 8192 { return Err(row.fail(2, "frames")); }
@@ -131,7 +133,9 @@ pub fn read<'a>(text: &'a str) -> Result<Show<'a>, Error> {
         }
         match row.fields[0] {
             "replace" => {
-                if show.mode != "edit" { return Err(row.fail(0, "mode")); }
+                if show.mode != "edit" && show.mode != "block" && show.mode != "parallel" {
+                    return Err(row.fail(0, "mode"));
+                }
                 show.revision = Some(crate::edit::validate(&show, &row));
             }
             "seek" => {

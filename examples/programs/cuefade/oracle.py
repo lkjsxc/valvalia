@@ -46,9 +46,10 @@ def at(line, t):
     return next((s for start, s in reversed(line) if start <= t), None)
 
 
-def expected(source):
-    if source.startswith("edit "):
-        return revised(source)
+def expected(source, late=None):
+    if "\nreplace " in source:
+        clean, prefix, block = revised(source)
+        return prefix + expected(clean, block)
     mode, width, end, tracks, cues, actions = read(source)
     lines = timeline(tracks, cues, actions)
     last = {}
@@ -57,10 +58,12 @@ def expected(source):
     if mode == "jump":
         ticks = [a[0] for a in actions if a[1] == "seek"]
     for t in ticks:
-        if mode in ("block", "scan", "active"):
+        if mode in ("block", "parallel", "scan", "active"):
             cut, slots, reverse, retry = map(int, source.splitlines()[0].split()[3:])
+            if late == t:
+                out.append(f"rejected revision {t} {min(end+1, t+cut)}\n")
             if retry and t == (cut if cut <= end else 0):
-                for kind in ("missing", "repeated", "range", "identity", "revision", "contents"):
+                for kind in ("missing", "repeated", "range", "identity", "revision", "contents", "messages", "count"):
                     out.append(f"rejected {kind} {t} {min(end+1, t+cut)}\n")
         for ch in range(1, width + 1):
             active = [(desk, seg) for desk in tracks if (seg := at(lines.get((desk, ch), []), t))]
@@ -99,7 +102,10 @@ def reconstruct(source, answer):
             _, tick, ch, tail = line.split(" ", 3)
             rows[int(tick), ch] = tail
     frame = {}
-    dense = expected(source.replace("trace ", "play ", 1))
+    if "\nreplace " in source:
+        source, _, _ = revised(source)
+    header, rest = source.split("\n", 1)
+    dense = expected("play " + " ".join(header.split()[1:3]) + "\n" + rest)
     for line in dense.splitlines():
         if line.startswith("F "):
             _, tick, ch, tail = line.split(" ", 3)
@@ -111,6 +117,9 @@ def reconstruct(source, answer):
 def revised(source):
     lines = source.splitlines()
     _, track, name, *words = lines.pop().split()
+    window = not lines[0].startswith("edit ")
+    cut = int(lines[0].split()[3]) if window else 3
+    late = None
     lines[0] = lines[0].replace("edit", "trace")
     i = next(i for i, row in enumerate(lines) if row.startswith("cue ") and row.split()[2] == name)
     duplicates = [k for k, x in enumerate(words[::2]) if x in words[:2*k:2]]
@@ -122,8 +131,13 @@ def revised(source):
         lines[i] = " ".join(["cue", track, name, *words])
         uses = [int(r.split()[1]) for r in lines if r.startswith("go ") and r.split()[2] == name]
         bound = min(uses) if uses else int(lines[0].split()[2])+1
-        prefix = f"edited {min(uses) if uses else '-'} {bound//3}\n"
-    return prefix + expected("\n".join(lines))
+        kept = bound // cut
+        if window and uses:
+            late = kept * cut
+        if window and not uses:
+            kept = (bound + cut - 1) // cut
+        prefix = f"edited {min(uses) if uses else '-'} {kept}\n"
+    return "\n".join(lines), prefix, late
 
 
 def counters(source, answer):

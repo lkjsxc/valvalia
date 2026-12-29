@@ -2,6 +2,7 @@
 from oracle import expected, reconstruct
 from itertools import product
 import negative
+import threaded
 import argparse
 import os
 from pathlib import Path
@@ -132,6 +133,9 @@ def cases(stage):
                 src = data.replace("block", mode)
                 yield src, expected(src)
 
+    if stage >= 13:
+        yield from threaded.cases()
+
 
 def run(cmd, data=b""):
     return subprocess.run(cmd, input=data, check=True, stdout=subprocess.PIPE,
@@ -145,35 +149,78 @@ def compare(name, pairs, output):
     for i, ((source, expected), actual) in enumerate(zip(pairs, chunks)):
         if expected != actual:
             raise ValueError(f"{name} case {i}\n{source}\nexpected {expected!r}\nreceived {actual!r}")
-        if source.startswith("trace ") and not expected.startswith("error"):
+        if source.startswith(("trace ", "block ", "parallel ", "edit ")) and not expected.startswith("error"):
             reconstruct(source, actual)
+    if any(s.startswith("parallel ") for s, _ in pairs):
+        count = threaded.crosscheck(pairs, chunks)
+        print(f"{name} serial/parallel comparisons={count}")
     print(f"{name} expected={len(pairs)} completed={len(chunks)} missing=0")
 
 
-def check(engine, stage, pairs):
-    data = "\n%\n".join(s for s, _ in pairs).encode()
-    (TMP / "batch.txt").write_bytes(data)
-    (TMP / "expected.txt").write_text("".join(e+".\n" for _, e in pairs))
-    run(["rustc", "--edition=2024", "-O", HERE / "compare.rs", "-o", TMP / "compare"])
-    compare("rust", pairs, run([TMP / "compare"], data))
-    cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
-    compare(engine, pairs, run(cmd, data))
-    if stage >= 12:
-        negative.run_pairs(V, FLAGS, engine, TMP)
+class Check:
+    def __init__(self, engine, stage, pairs):
+        self.completed = 0
+        self.engine = engine
+        self.stage = stage
+        self.pairs = pairs
+        self.widths = threaded.WIDTHS if stage >= 13 else ()
+        self.expected = len(pairs) * max(1, len(self.widths))
+        if stage >= 12:
+            self.expected += 12
+        if engine == "native":
+            self.expected += len(self.widths) * len(threaded.SAMPLE_SLOTS) * threaded.COPIES
+
+    def compare(self, cmd, data, label):
+        output = run(cmd, data)
+        compare(label, self.pairs, output)
+        self.completed += len(self.pairs)
+
+    def check(self):
+        data = "\n%\n".join(s for s, _ in self.pairs).encode()
+        if not 1 <= len(self.pairs) <= 256 or len(data) > 262144:
+            raise ValueError("test batch outside input limits")
+        (TMP / "batch.txt").write_bytes(data)
+        (TMP / "expected.txt").write_text("".join(e+".\n" for _, e in self.pairs))
+        run(["rustc", "--edition=2024", "-O", HERE / "compare.rs", "-o", TMP / "compare"])
+        compare("rust", self.pairs, run([TMP / "compare"], data))
+        source = HERE / "main.vva"
+        if self.widths:
+            ir = TMP / "show.vvair"
+            run([V, "ir", source, *FLAGS, "-o", ir])
+            threaded.verify_ir(ir)
+            for width in self.widths:
+                options = [*FLAGS, *GRANTS, "--grant", f"threads={width}"]
+                cmd = [V, "run", ir, *options, "--engine", self.engine]
+                self.compare(cmd, data, f"{self.engine} grant={width}")
+                if self.engine == "native":
+                    binary = TMP / f"sample-{width}"
+                    run([V, "build", ir, *options, "-o", binary])
+                    for slots in threaded.SAMPLE_SLOTS:
+                        threaded.sample(binary, TMP, width, slots)
+                        self.completed += threaded.COPIES
+        else:
+            cmd = [V, "run", source, *FLAGS, "--engine", self.engine, *GRANTS]
+            self.compare(cmd, data, self.engine)
+        if self.stage >= 12:
+            negative.run_pairs(V, FLAGS, self.engine, TMP)
+            self.completed += 12
+        if self.completed != self.expected:
+            raise ValueError("incomplete check")
+
+    def totals(self):
+        n = self.completed
+        return f"expected={self.expected} completed={n} results={n} missing={self.expected-n}"
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=("interpreter", "native"))
-    p.add_argument("--through", type=int, required=True, choices=range(1, 13))
+    p.add_argument("--through", type=int, required=True, choices=range(1, 14))
     args = p.parse_args()
-    tests = list(cases(args.through))
+    suite = Check(args.engine, args.through, list(cases(args.through)))
     try:
-        if not tests:
-            raise ValueError("empty case set")
-        check(args.engine, args.through, tests)
+        suite.check()
     except Exception as error:
-        print(f"failed expected={len(tests)} reason={error}", file=sys.stderr)
+        print(f"failed through={args.through} {suite.totals()} reason={error}", file=sys.stderr)
         raise
-    n = len(tests) + (12 if args.through >= 12 else 0)
-    print(f"complete through={args.through} expected={n} completed={n} results={n} missing=0")
+    print(f"complete through={args.through} {suite.totals()}")

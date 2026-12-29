@@ -1,10 +1,8 @@
-use crate::accept::{Fault, describe};
-use crate::delivery::{Batch, Round, initial};
 use crate::field::{Error, Row, bad};
-use crate::merge::{Owner, commit, new};
+use crate::merge::{commit, new};
 use crate::model::Show;
 use crate::plan::build;
-use crate::producer::serial;
+use crate::delivery::initial;
 
 #[derive(Clone, Copy)]
 pub struct Options {
@@ -12,6 +10,10 @@ pub struct Options {
     pub slots: usize,
     pub reverse: bool,
     pub retry: bool,
+}
+
+pub fn enabled(mode: &str) -> bool {
+    mode == "block" || mode == "parallel" || mode == "scan" || mode == "active"
 }
 
 pub fn defaults() -> Options {
@@ -28,67 +30,69 @@ pub fn options(row: &Row) -> Result<Options, Error> {
     Ok(Options { cut, slots, reverse, retry })
 }
 
-fn damage(round: &Round, fault: Fault) -> Vec<Batch> {
-    let mut proposed = serial(round);
-    match fault {
-        Fault::Missing => { proposed.pop(); }
-        Fault::Repeated => proposed[1].ticket.slot = 0,
-        Fault::Range => proposed[0].ticket.begin = round.end,
-        Fault::Identity => proposed[0].ticket.slot = round.slots.len(),
-        Fault::Revision => proposed[0].ticket.revision += 1,
-        Fault::Contents => proposed[0].proposed.cells[0].claim.level = 256,
-    }
-    proposed
+// Keep all earlier completed windows. Hold back a real reply from the
+// first affected window until the replacement becomes current. Even an
+// identical replacement invalidates the earlier ticket.
+struct Pending {
+    begin: usize,
+    change: crate::edit::Change,
 }
 
-fn rejected<'a>(
-    owner: &mut Owner<'a>,
-    show: &Show<'a>,
-    round: &mut Round,
-    out: &mut String,
-    fault: Fault,
-) -> Result<(), Error> {
-    let from = round.next;
-    let length = out.len();
-    let cursor = owner.board.cursor;
-    let batches = damage(round, fault);
-    let result = commit(owner, show, round, batches, out);
-    let Err(reason) = result else { return Err(bad(0, 0, "accepted")); };
-    if reason != fault || round.next != from || length != out.len() || cursor != owner.board.cursor {
-        return Err(bad(0, 0, "retry"));
+fn pending(show: &mut Show, out: &mut String) -> Option<Pending> {
+    let cut = show.windows.cut;
+    match show.revision.take()? {
+        Err(error) => {
+            out.push_str(&format!("rejected {} {} {}\n", error.line, error.field, error.reason));
+            None
+        }
+        Ok(change) => {
+            if let Some(tick) = crate::edit::first_use(show, change.cue) {
+                let kept = tick / cut;
+                out.push_str(&format!("edited {} {}\n", tick, kept));
+                Some(Pending { begin: kept * cut, change })
+            } else {
+                show.cues[change.cue].targets = change.targets;
+                out.push_str(&format!("edited - {}\n", show.last / cut + 1));
+                None
+            }
+        }
     }
-    out.push_str(&format!("rejected {} {} {}\n", describe(reason), from, round.end));
-    Ok(())
 }
 
-pub fn run(show: &Show, out: &mut String) -> Result<(), Error> {
+pub fn run(mut show: Show, out: &mut String) -> Result<(), Error> {
     let settings = show.windows;
-    let mut round = initial(build(show), settings.slots, 0);
+    let parallel = show.mode == "parallel";
+    let mut update = pending(&mut show, out);
+    let mut round = initial(build(&show), settings.slots, 0);
     round.sparse = show.mode != "scan";
-    let mut owner = new(show);
+    let mut owner = new(&show);
     let mut tried = false;
     while round.next <= show.last {
         round.end = (round.next + settings.cut).min(show.last + 1);
-        if settings.retry && !tried && (round.next > 0 || round.end > show.last) {
-            let faults = [
-                Fault::Missing,
-                Fault::Repeated,
-                Fault::Range,
-                Fault::Identity,
-                Fault::Revision,
-                Fault::Contents,
-            ];
-            for fault in faults {
-                rejected(&mut owner, show, &mut round, out, fault)?;
+        if let Some(next) = &update {
+            if next.begin == round.next {
+                let old = crate::dispatch::send(&round, parallel, settings.reverse);
+                let change = update.take().unwrap().change;
+                show.cues[change.cue].targets = change.targets;
+                round.plan = build(&show);
+                round.revision += 1;
+                crate::retry::reject(&mut owner, &show, &mut round, old, out,
+                    crate::accept::Fault::Revision)?;
             }
+        }
+        if settings.retry && !tried && (round.next > 0 || round.end > show.last) {
+            crate::retry::exercise(&mut owner, &show, &mut round, out)?;
             tried = true;
         }
-        let mut batches = serial(&round);
-        if settings.reverse { batches.reverse(); }
-        if let Err(fault) = commit(&mut owner, show, &mut round, batches, out) {
-            return Err(bad(0, 0, &describe(fault)));
+        let batches = crate::dispatch::send(&round, parallel, settings.reverse);
+        if let Err(fault) = commit(&mut owner, &show, &mut round, batches, out) {
+            return Err(bad(0, 0, &crate::accept::describe(fault)));
+        }
+        if parallel && !crate::audit::aligned(&owner, &show, &round) {
+            return Err(bad(0, 0, "boundary"));
         }
     }
+    if update.is_some() { return Err(bad(0, 0, "revision")); }
     if show.mode == "scan" || show.mode == "active" {
         owner.metrics.changed = owner.trace.changed;
         out.push_str(&owner.metrics.summary());

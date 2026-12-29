@@ -1,0 +1,91 @@
+// Inject one fault in a fresh owned set of replies. After each refusal
+// compare with the accepted input, then request the same range again.
+use crate::accept::{Fault, describe};
+use crate::delivery::{Batch, Change, Message, Round};
+use crate::dispatch::send;
+use crate::field::{Error, bad};
+use crate::merge::{Owner, commit};
+use crate::model::Show;
+
+fn break_message(batch: &mut Batch) {
+    // Exercise the empty case too. A completion with no expected events
+    // cannot legitimately supply even one out-of-range release.
+    if batch.messages.is_empty() {
+        batch.messages.push(Message {
+            tick: batch.ticket.end,
+            index: batch.proposed.base + batch.proposed.cells.len(),
+            change: Change::Release,
+        });
+    } else {
+        let last = batch.messages.len() - 1;
+        batch.messages[last].index = batch.proposed.base + batch.proposed.cells.len();
+    }
+}
+
+fn damage(replies: &mut Vec<Batch>, count: usize, fault: Fault) {
+    match fault {
+        Fault::Missing => { replies.pop(); }
+        Fault::Repeated => {
+            let other = replies[0].ticket.slot;
+            replies[1].ticket.slot = other;
+        }
+        Fault::Range => {
+            let end = replies[0].ticket.end;
+            replies[0].ticket.begin = end;
+        }
+        Fault::Identity => replies[0].ticket.slot = count,
+        Fault::Revision => replies[0].ticket.revision += 1,
+        Fault::Messages => break_message(&mut replies[0]),
+        Fault::Count => replies[0].evaluated += 1,
+        Fault::Contents => {
+            // The last slot may own zero tracks.
+            for b in replies {
+                if b.ticket.slot == 0 {
+                    b.proposed.cells[0].claim.level = 256;
+                }
+            }
+        }
+    }
+}
+
+pub fn reject<'a>(
+    owner: &mut Owner<'a>,
+    show: &Show<'a>,
+    round: &mut Round,
+    replies: Vec<Batch>,
+    out: &mut String,
+    fault: Fault,
+) -> Result<(), Error> {
+    let saved = crate::audit::before(owner, show, round, out.len());
+    let result = commit(owner, show, round, replies, out);
+    let Err(reason) = result else { return Err(bad(0, 0, "accepted")); };
+    if reason != fault || !saved.unchanged(owner, show, round, out.len()) {
+        return Err(bad(0, 0, "retry"));
+    }
+    out.push_str(&format!("rejected {} {} {}\n", describe(reason), round.next, round.end));
+    Ok(())
+}
+
+pub fn exercise<'a>(
+    owner: &mut Owner<'a>,
+    show: &Show<'a>,
+    round: &mut Round,
+    out: &mut String,
+) -> Result<(), Error> {
+    let faults = [
+        Fault::Missing,
+        Fault::Repeated,
+        Fault::Range,
+        Fault::Identity,
+        Fault::Revision,
+        Fault::Contents,
+        Fault::Messages,
+        Fault::Count,
+    ];
+    for fault in faults {
+        let mut replies = send(round, show.mode == "parallel", show.windows.reverse);
+        damage(&mut replies, round.slots.len(), fault);
+        reject(owner, show, round, replies, out, fault)?;
+    }
+    Ok(())
+}
