@@ -5,8 +5,8 @@ Replay invented inputs passed as individual arguments. No terminal, command exec
 ```sh
 p=examples/programs/ttyread
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "$(dirname "$VALVALIA_COMPILER")/library" --engine interpreter --grant args --grant out -- "$(cat "$p/fixtures/decode.in")"
-python3 -B "$p/check.py" interpreter --through 4
-python3 -B "$p/check.py" native --through 4
+python3 -B "$p/check.py" interpreter --through 5
+python3 -B "$p/check.py" native --through 5
 rustc --edition=2021 "$p/witness.rs" -o target/ttyread-rust
 target/ttyread-rust "$(cat "$p/fixtures/decode.in")"
 ```
@@ -27,3 +27,7 @@ Use `trace` in place of decode for immediate byte mode (MIN and TIMEOUT both zer
 In line mode 127 erases one byte, 21 clears the unfinished line, 10 closes it including the newline, and 4 closes it without adding data. Even an empty record completes exactly one read. A short read leaves the suffix first. Records gives the remaining lengths in left, including zeros. Edit gives the unfinished line. A second read reports busy until the first finishes.
 
 A positive byte minimum is capped by the request size. Once this many bytes are ready, the read takes everything that fits. With timeout zero it waits indefinitely. Editing controls have no special meaning in byte mode. The last wait row gives request number, start, size and condition. End of script never completes a read.
+
+A positive timeout with zero minimum waits for the first byte, arming at the read tick. With both positive it starts at the first byte (at read start if prequeued) and restarts at every subsequent arrival until the threshold is reached. Expiry takes available bytes at the deadline, before commands at that tick. A pending timer is shown as by TICK.
+
+Run `python3 -B examples/programs/ttyread/mutation.py interpreter` and again with native to check the restart rule against a temporary version that never restarts. For arrivals at ticks 1, 3 and 5 with a timeout of 3, restarting returns ABC at 5. The mutant returns AB at 4 and leaves C. With C at tick 3 both return ABC at 3.

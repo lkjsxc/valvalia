@@ -1,3 +1,4 @@
+use crate::request::Request;
 use crate::lines::Lines;
 use crate::script::{Rules, Event, Action};
 use crate::buffer::Queue;
@@ -13,18 +14,12 @@ pub struct Terminal {
 #[derive(Clone, Copy)]
 pub enum Reason {
     Minimum,
+    First,
+    Expiry,
     Immediate,
     Empty,
     Line,
     Record,
-}
-
-#[derive(Clone, Copy)]
-pub struct Request {
-    pub number: usize,
-    pub start: usize,
-    pub size: usize,
-    pub target: usize,
 }
 
 pub struct Completion {
@@ -64,36 +59,47 @@ impl Terminal {
                 return None;
             }
             Reason::Minimum
+        } else if self.rules.timeout > 0 {
+            if self.queue.available() == 0 {
+                return None;
+            }
+            Reason::First
         } else if self.queue.available() == 0 {
             Reason::Empty
         } else {
             Reason::Immediate
         };
+        Some(self.complete(req, now, size, reason))
+    }
+
+    fn complete(&mut self, req: Request, now: usize, size: usize, reason: Reason) -> Completion {
         self.pending = None;
-        Some(Completion {
+        Completion {
             request: req.number,
             start: req.start,
             end: now,
             reason,
             bytes: self.queue.take(size),
-        })
+        }
     }
 
     pub fn step(&mut self, event: Event) -> Step {
         let command = event.number;
         let mut completed = Vec::new();
         let mut busy = false;
+        // One command can observe an expiry and submit a new read.
+        if let Some(req) = self.pending {
+            if let Some(at) = req.expired(event.tick) {
+                completed.push(self.complete(req, at, req.size, Reason::Expiry));
+            }
+        }
         match event.action {
             Action::Read(size) => {
                 if self.pending.is_some() {
                     busy = true;
                 } else {
-                    self.pending = Some(Request {
-                        number: command,
-                        start: event.tick,
-                        size,
-                        target: self.rules.min.min(size),
-                    });
+                    let req = Request::start(command, event.tick, size, self.rules, self.queue.available());
+                    self.pending = Some(req);
                 }
             }
             Action::Byte(value) => {
@@ -102,6 +108,10 @@ impl Terminal {
                     self.lines.accept(&mut self.queue, byte);
                 } else {
                     self.queue.put(byte);
+                    if let Some(mut req) = self.pending {
+                        req.arrival(event.tick, self.rules.timeout);
+                        self.pending = Some(req);
+                    }
                 }
             }
             Action::Advance => {}

@@ -5,6 +5,8 @@ use crate::script::Script;
 fn reason(r: Reason) -> &'static str {
     match r {
         Reason::Immediate => "immediate",
+        Reason::First => "first",
+        Reason::Expiry => "expiry",
         Reason::Minimum => "minimum",
         Reason::Line => "line",
         Reason::Record => "record",
@@ -45,7 +47,15 @@ fn finish(out: &mut String, terminal: &Terminal) {
         if terminal.rules.line {
             out.push_str("line\n");
         } else {
-            out.push_str(&format!("minimum {}\n", req.target));
+            if req.target == 0 {
+                out.push_str("first");
+            } else {
+                out.push_str(&format!("minimum {}", req.target));
+            }
+            if let Some(at) = req.deadline {
+                out.push_str(&format!(" by {}", at));
+            }
+            out.push_str("\n");
         }
     }
 }

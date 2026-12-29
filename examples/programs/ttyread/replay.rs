@@ -17,9 +17,18 @@ pub fn run(script: &Script) -> String {
     let mut queue = VecDeque::new();
     let mut lines: VecDeque<VecDeque<Byte>> = VecDeque::new();
     let mut edit = VecDeque::new();
-    let mut waiting = None;
+    let mut waiting: Option<(usize,usize,usize)> = None;
+    let mut timer = None;
     for e in &script.events {
         let t = e.tick;
+        if let Some(deadline) = timer {
+            if deadline <= t {
+                let (id, start, n) = waiting.take().unwrap();
+                write!(out, "read {id} {start} {deadline} expiry").unwrap();
+                values(&mut out, queue.drain(..n.min(queue.len())));
+                timer = None;
+            }
+        }
         match e.action {
             Action::Byte(b) => {
                 let b = if rules.cr && b == 13 { 10 } else { b };
@@ -35,9 +44,17 @@ pub fn run(script: &Script) -> String {
                     }
                 } else {
                     queue.push_back((e.number, b));
+                    if rules.timeout != 0 && rules.min != 0 && waiting.is_some() {
+                        timer = Some(t + rules.timeout);
+                    }
                 }
             }
-            Action::Read(n) if waiting.is_none() => waiting = Some((e.number, t, n)),
+            Action::Read(n) if waiting.is_none() => {
+                waiting = Some((e.number, t, n));
+                if rules.timeout != 0 && (rules.min == 0 || !queue.is_empty()) {
+                    timer = Some(t + rules.timeout);
+                }
+            }
             Action::Read(_) => writeln!(out, "refuse {} busy", e.number).unwrap(),
             Action::Advance => (),
         }
@@ -49,13 +66,20 @@ pub fn run(script: &Script) -> String {
             front
         } else {
             if queue.len() < rules.min.min(size) { continue; }
-            reason = if rules.min > 0 { "minimum" } else if queue.is_empty() { "empty" } else { "immediate" };
+            reason = match (rules.min, rules.timeout, queue.is_empty()) {
+                (0, 0, true) => "empty",
+                (0, 0, false) => "immediate",
+                (0, _, true) => continue,
+                (0, _, false) => "first",
+                _ => "minimum",
+            };
             &mut queue
         };
         write!(out, "read {id} {start} {t} {reason}").unwrap();
         values(&mut out, src.drain(..size.min(src.len())));
         if rules.line && src.is_empty() { lines.pop_front(); }
         waiting = None;
+        timer = None;
     }
     out.push_str("left");
     if rules.line {
@@ -71,7 +95,11 @@ pub fn run(script: &Script) -> String {
         if rules.line {
             writeln!(out, "wait {id} {start} {size} line").unwrap();
         } else {
-            writeln!(out, "wait {id} {start} {size} minimum {}", rules.min.min(size)).unwrap();
+            write!(out, "wait {id} {start} {size} ").unwrap();
+            if rules.min == 0 { out.push_str("first"); }
+            else { write!(out, "minimum {}", rules.min.min(size)).unwrap(); }
+            if let Some(at) = timer { write!(out, " by {at}").unwrap(); }
+            out.push('\n');
         }
     }
     out

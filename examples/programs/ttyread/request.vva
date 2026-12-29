@@ -1,0 +1,35 @@
+use crate::script::Rules;
+
+#[derive(Clone, Copy)]
+pub struct Request {
+    pub number: usize,
+    pub start: usize,
+    pub size: usize,
+    pub target: usize,
+    pub deadline: Option<usize>,
+}
+
+impl Request {
+    pub fn start(number: usize, now: usize, size: usize, rules: Rules, queued: usize) -> Request {
+        let target = rules.min.min(size);
+        // A timed minimum needs a first byte to start the clock.
+        let armed = rules.timeout > 0 && (target == 0 || queued > 0);
+        let deadline = if armed { Some(now + rules.timeout) } else { None };
+        Request { number, start: now, size, target, deadline }
+    }
+
+    pub fn arrival(&mut self, tick: usize, timeout: usize) {
+        if self.target > 0 && timeout > 0 {
+            self.deadline = Some(tick + timeout);
+        }
+    }
+
+    pub fn expired(&self, tick: usize) -> Option<usize> {
+        if let Some(deadline) = self.deadline {
+            if deadline <= tick {
+                return Some(deadline);
+            }
+        }
+        None
+    }
+}

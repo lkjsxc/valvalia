@@ -27,6 +27,13 @@ def fixture(name):
 
 def cases(stage):
     yield fixture('decode')
+    if stage >= 5:
+        for name in ("restart", "control", "expiry", "first"):
+            yield fixture(name)
+        yield ("trace byte b keep 1 1 start b 0 read 3 1000000 advance",
+               "left\nwait 1 0 3 minimum 1\n")
+        yield ("trace byte b keep 0 1000000 start b 1000000 read 1",
+               "left\nwait 1 1000000 1 first by 2000000\n")
     if stage >= 4:
         yield fixture("minimum")
         yield ("trace byte a keep 512 0 start a 0 byte 1 0 byte 2 0 read 1 0 read 2",
@@ -80,7 +87,7 @@ def run(engine, stage, tmp):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', type=int, choices=range(1, 5), required=True)
+    parser.add_argument('--through', type=int, choices=range(1, 6), required=True)
     args = parser.parse_args()
     TARGET.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=TARGET) as tmp:
