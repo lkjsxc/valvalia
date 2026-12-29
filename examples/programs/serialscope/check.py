@@ -107,12 +107,17 @@ def check(engine, stage):
     (TMP / "input").write_bytes(raw)
     (TMP / "expected").write_bytes(want)
     timed = (42 if engine == "interpreter" else 82) if stage >= 11 else 0
-    total = count + timed
+    twins = 24 if stage >= 12 else 0
+    total = count + timed + twins
     print(f"{engine} through {stage} expected={total}", flush=True)
     run(["rustc", "--edition=2021", HERE / "model.rs", "-O", "-o", TMP / "rust"])
     compare("Rust", run([TMP / "rust"], raw), want)
     command = [COMPILER, "run", HERE / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
     compare(engine, run(command, raw), want)
+    if twins:
+        from mistakes import exercise
+        checked = exercise(engine, COMPILER, FLAGS, TMP)
+        assert checked == twins
     if timed:
         from timing import measurement
         n = measurement(engine, run, compare, COMPILER, FLAGS, GRANTS, HERE, TMP)
@@ -124,7 +129,7 @@ def check(engine, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 12))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 13))
     args = parser.parse_args()
     try:
         check(args.engine, args.through)

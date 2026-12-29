@@ -14,8 +14,8 @@ s=examples/programs/serialscope
 "$VALVALIA_COMPILER" run "$s/main.vva" --no-store \
   --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter \
   --grant input --grant out < "$s/fixtures/center.txt"
-python3 -B "$s/check.py" interpreter --through 11
-python3 -B "$s/check.py" native --through 11
+python3 -B "$s/check.py" interpreter --through 12
+python3 -B "$s/check.py" native --through 12
 python3 -B "$s/mutant.py" interpreter
 python3 -B "$s/mutant.py" native
 rustc --edition=2021 -O "$s/model.rs" -o target/serial-model
@@ -126,3 +126,25 @@ Rust uses its tick scanner as the reference and schedules only samples
 and run boundaries for the jump timing. Optimizers can collapse pure
 loops, especially Rust's idle path. Visit counts describe the algorithm.
 These short observations include clock overhead and host scheduling noise.
+
+## Compiler controls
+
+Stage 12 writes six pairs of small programs under `target/serialscope/mistakes`.
+Each working twin must return 42. The valvalia check pins the first diagnostic
+and its source location. Rust also runs the positive twins.
+
+| Mistake | valvalia | Rust |
+| --- | --- | --- |
+| Forge thresholds outside the module | E_SEAL with public fields | E0451 with private fields |
+| Return a sample of a local capture | E_BORROW | E0515 |
+| Clear the run list before reading the sample | E_BORROW | E0502 |
+| Consume a frame batch twice | E_MOVE | E0382 |
+| Lend one decoder exclusively to both jobs | E_BORROW | E0499 |
+| Leave a scoped answer unjoined | E_OBLIGATION | Scope completes, returns 42 |
+
+Rust has no direct equivalent to the sealed representation rule or the
+linear join right. The comparison uses private Rust fields and scoped
+Rust threads. The actual threshold constructor checks order and range.
+The invariant language in this compiler supports a single comparison, so
+the sealed predicate checks order. The associated default uses the named
+enum constructor. Level validation uses an ordinary numeric comparison.
