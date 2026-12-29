@@ -1,0 +1,59 @@
+// Return every feasible exact set, not just the local winner.
+// Each named action includes the original signed tag and exact cost.
+// A mask only has meaning relative to the sorted frame in this round.
+use crate::audit::{decision, Action};
+use crate::input::Frame;
+use crate::partition::{local_rows, Slot};
+use crate::table::{pick, solve, Plan, Row};
+
+pub struct Alternative {
+    pub plan: Plan,
+    pub actions: Vec<Action>,
+}
+
+pub struct Reply {
+    pub frame: usize,
+    pub pass: usize,
+    pub source: usize,
+    pub offers: Vec<Alternative>,
+}
+
+pub fn explain(plan: Plan, rows: &[Row], frame: &Frame) -> Alternative {
+    let mut actions = Vec::new();
+    for r in rows {
+        let index = pick(plan, r.rank);
+        actions.push(decision(r, index, frame));
+    }
+    Alternative { plan, actions }
+}
+
+pub fn produce(slot: &Slot, ids: &[usize], frame: &Frame, radius: i64, pass: usize) -> Reply {
+    let rows = local_rows(slot, ids, frame, radius);
+    let table = solve(&rows, frame.spots.len());
+    let mut offers = Vec::new();
+    for plan in table {
+        if plan.valid {
+            offers.push(explain(plan, &rows, frame));
+        }
+    }
+    Reply {
+        frame: slot.next,
+        pass,
+        source: slot.number,
+        offers,
+    }
+}
+
+pub fn collect(
+    slots: &[Slot],
+    ids: &[usize],
+    frame: &Frame,
+    radius: i64,
+    pass: usize,
+) -> Vec<Reply> {
+    let mut replies = Vec::new();
+    for slot in slots {
+        replies.push(produce(slot, ids, frame, radius, pass));
+    }
+    replies
+}

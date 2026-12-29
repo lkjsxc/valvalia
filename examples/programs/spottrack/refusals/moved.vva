@@ -1,0 +1,6 @@
+fn publish(choices: Vec<usize>) -> usize { choices[0] }
+fn main() -> usize {
+    let table = vec![3usize, 4];
+    let first = publish(table);
+    first + table[1]
+}

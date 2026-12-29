@@ -1,0 +1,9 @@
+            // This slot cannot win the tag globally. Send it to the
+            // second local ID, with valid identity, eligibility and cost.
+            if slot.next == 1 && slot.number == 0 && plan.used == 1 {
+                let prefix = crate::table::miss(crate::table::empty(), rows[0].rank);
+                let forged = crate::table::take(prefix, rows[1].rank, rows[1].pairs[0]);
+                offers.push(explain(forged, &rows, frame));
+            } else {
+                offers.push(explain(plan, &rows, frame));
+            }

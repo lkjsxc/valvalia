@@ -1,0 +1,170 @@
+use crate::candidates::{allowed, distance};
+use crate::input::{Frame, Movie, Problem, Spot};
+use crate::motion::{fraction, predict, Sighting};
+use crate::table::{choose, pick, Plan, Row};
+use std::collections::BTreeMap;
+
+pub struct Totals {
+    pub cost: i64,
+    pub missed: usize,
+}
+
+pub struct Track {
+    pub id: usize,
+    pub history: Vec<Sighting>,
+    pub gaps: Vec<usize>,
+    pub totals: Totals,
+}
+
+pub fn start(id: usize, n: usize, point: Spot) -> Track {
+    let first = Sighting {
+        frame: n,
+        point,
+        cost: 0,
+    };
+    Track {
+        id,
+        history: vec![first],
+        gaps: Vec::new(),
+        totals: Totals { cost: 0, missed: 0 },
+    }
+}
+
+pub fn live(track: &Track) -> bool {
+    track.totals.missed < 2
+}
+
+pub fn row(track: &Track, rank: usize, frame: &Frame, radius: i64) -> Row {
+    let predicted = predict(&track.history, frame.number);
+    let pairs = allowed(predicted, &frame.spots, radius);
+    Row {
+        missed: track.totals.missed == 1,
+        id: track.id,
+        rank,
+        predicted,
+        pairs,
+    }
+}
+
+pub fn observe(track: &mut Track, n: usize, point: Spot, cost: i64) {
+    track.history.push(Sighting {
+        frame: n,
+        point,
+        cost,
+    });
+    track.totals.cost += cost;
+    track.totals.missed = 0;
+}
+
+pub fn absent(track: &mut Track, n: usize) {
+    track.gaps.push(n);
+    track.totals.missed += 1;
+}
+
+pub fn apply(track: &mut Track, r: &Row, plan: Plan, frame: &Frame) {
+    let choice = pick(plan, r.rank);
+    if choice == 6 {
+        absent(track, frame.number);
+    } else {
+        let point = frame.spots[choice];
+        observe(track, frame.number, point, distance(r.predicted, point));
+    }
+}
+
+pub fn print_path(t: &Track, text: &mut String) {
+    let state = if live(t) { "live" } else { "closed" };
+    let last = t.history[t.history.len() - 1].frame;
+    let total = fraction(t.totals.cost, 4);
+    text.push_str(&format!(
+        "path {} {} {} {} {} {}\n",
+        t.id,
+        state,
+        last,
+        t.history.len(),
+        t.gaps.len(),
+        total
+    ));
+    let mut h = 0usize;
+    let mut g = 0usize;
+    while h < t.history.len() || g < t.gaps.len() {
+        if h == t.history.len() || (g < t.gaps.len() && t.gaps[g] < t.history[h].frame) {
+            text.push_str(&format!("gap {}\n", t.gaps[g]));
+            g += 1;
+        } else {
+            let sight = t.history[h];
+            let s = sight.point;
+            text.push_str(&format!(
+                "at {} {} {} {} {}\n",
+                sight.frame,
+                s.tag,
+                s.x,
+                s.y,
+                fraction(sight.cost, 4)
+            ));
+            h += 1;
+        }
+    }
+}
+
+pub fn prepare(tracks: &BTreeMap<usize, Track>, frame: &Frame, radius: i64) -> Vec<Row> {
+    let mut rows = Vec::new();
+    for track in tracks.values() {
+        if live(track) {
+            let rank = rows.len();
+            rows.push(row(track, rank, frame, radius));
+        }
+    }
+    rows
+}
+
+pub fn births(tracks: &mut BTreeMap<usize, Track>, plan: Plan, frame: &Frame) {
+    for i in 0..frame.spots.len() {
+        if plan.used & (1usize << i) == 0 {
+            let id = tracks.len() + 1;
+            tracks.insert(id, start(id, frame.number, frame.spots[i]));
+        }
+    }
+}
+
+pub fn follow(movie: &Movie) -> Result<String, Problem> {
+    let mut tracks = BTreeMap::new();
+    let mut text = String::new();
+    let mut log = Vec::new();
+    for frame in &movie.frames {
+        let rows = prepare(&tracks, frame, movie.radius);
+        let plan = choose(&rows, frame.spots.len());
+        if movie.mode == "audit" || movie.mode == "compact" {
+            let batch = crate::audit::describe_plan(&rows, plan, frame, tracks.len() + 1);
+            if movie.mode == "audit" {
+                crate::audit::detail(&batch, &rows, &mut text);
+            }
+            crate::audit::totals(&batch, &mut text);
+            log.push(batch);
+        }
+        if movie.mode == "walk" {
+            crate::edit::walk(&mut tracks, &rows, plan, frame);
+        } else {
+            for r in &rows {
+                let track = tracks.get_mut(&r.id).unwrap();
+                apply(track, r, plan, frame);
+            }
+        }
+        births(&mut tracks, plan, frame);
+    }
+    let mut paths = String::new();
+    for track in tracks.values() {
+        print_path(track, &mut paths);
+    }
+    if !log.is_empty() {
+        let replay = crate::replay::check(movie, &log)?;
+        let mut shadow = String::new();
+        for track in &replay {
+            print_path(track, &mut shadow);
+        }
+        if shadow != paths {
+            return Err(crate::input::bad(0, 1, "replay"));
+        }
+    }
+    text.push_str(&paths);
+    Ok(text)
+}

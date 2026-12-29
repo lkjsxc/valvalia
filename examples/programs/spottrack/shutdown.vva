@@ -1,0 +1,164 @@
+// Consume the workers after the last commit. No synthetic empty frames:
+// the last real positions of still-live tracks belong to the caller.
+use crate::input::{bad, Movie, Problem};
+use crate::motion::Sighting;
+use crate::partition::{Routing, Slot};
+use crate::tracks::{live, print_path, Track};
+
+#[derive(Clone, Copy)]
+struct Last {
+    id: usize,
+    sight: Sighting,
+    age: usize,
+}
+
+struct Exit {
+    slot: usize,
+    completed: usize,
+    paths: Vec<Track>,
+    remaining: Vec<Last>,
+}
+
+fn finish(slot: Slot) -> Exit {
+    let mut remaining = Vec::new();
+    for track in &slot.tracks {
+        if live(track) {
+            let sight = track.history[track.history.len() - 1];
+            remaining.push(Last {
+                id: track.id,
+                sight,
+                age: track.totals.missed,
+            });
+        }
+    }
+    Exit {
+        slot: slot.number,
+        completed: slot.next,
+        paths: slot.tracks,
+        remaining,
+    }
+}
+
+fn gather(mut slots: Vec<Slot>, threaded: bool, reverse: bool) -> Vec<Exit> {
+    let mut results = Vec::new();
+    if threaded && slots.len() == 2 {
+        let right = slots.pop().unwrap();
+        let left = slots.pop().unwrap();
+        let (worker, local) = std::task::spawn(move || finish(left), move || finish(right));
+        let first = worker.join();
+        results.push(first);
+        results.push(local);
+    } else {
+        for slot in slots {
+            results.push(finish(slot));
+        }
+    }
+    if reverse {
+        results.reverse();
+    }
+    results
+}
+
+fn same_sighting(a: Sighting, b: Sighting) -> bool {
+    a.frame == b.frame
+        && a.cost == b.cost
+        && a.point.tag == b.point.tag
+        && a.point.x == b.point.x
+        && a.point.y == b.point.y
+}
+
+fn check_handoff(exit: &Exit, route: Routing, end: usize) -> bool {
+    let mut previous = 0usize;
+    let mut i = 0usize;
+    for track in &exit.paths {
+        if track.id <= previous || route.owner(track.id) != exit.slot {
+            return false;
+        }
+        previous = track.id;
+        if track.history.is_empty() {
+            return false;
+        }
+        let last = track.history[track.history.len() - 1];
+        if last.frame >= end {
+            return false;
+        }
+        let age = end - 1 - last.frame;
+        if age >= 2 {
+            if live(track) {
+                return false;
+            }
+        } else {
+            if i >= exit.remaining.len() {
+                return false;
+            }
+            let item = exit.remaining[i];
+            if item.id != track.id || item.age != age || !same_sighting(item.sight, last) {
+                return false;
+            }
+            i += 1;
+        }
+    }
+    i == exit.remaining.len()
+}
+
+fn remaining(rows: &[Last], text: &mut String) {
+    text.push_str(&format!("live {}\n", rows.len()));
+    for item in rows {
+        let last = item.sight;
+        let point = last.point;
+        text.push_str(&format!(
+            "last {} {} {} {} {} {}\n",
+            item.id, last.frame, point.tag, point.x, point.y, item.age
+        ));
+    }
+}
+
+pub fn close(
+    slots: Vec<Slot>,
+    movie: &Movie,
+    next: usize,
+    threaded: bool,
+    text: &mut String,
+) -> Result<(), Problem> {
+    let route = movie.route;
+    let end = movie.frames.len();
+    let exits = gather(slots, threaded, route.reverse);
+    let mut received = 0usize;
+    let mut paths = Vec::new();
+    let mut positions = Vec::new();
+    for exit in exits {
+        if exit.completed != end || exit.slot >= route.count {
+            return Err(bad(end, 1, "shutdown_frame"));
+        }
+        let bit = 1usize << exit.slot;
+        if received & bit != 0 {
+            return Err(bad(end, 1, "shutdown_slot"));
+        }
+        received |= bit;
+        if !check_handoff(&exit, route, end) {
+            return Err(bad(end, 1, "shutdown_history"));
+        }
+        for track in exit.paths {
+            paths.push(track);
+        }
+        for item in exit.remaining {
+            positions.push(item);
+        }
+    }
+    if received != (1usize << route.count) - 1 || paths.len() + 1 != next {
+        return Err(bad(end, 1, "shutdown_count"));
+    }
+    paths.sort_by_key(|track| track.id);
+    crate::reconcile::verify(movie, &paths)?;
+    for i in 0..paths.len() {
+        if paths[i].id != i + 1 {
+            return Err(bad(end, 1, "shutdown_id"));
+        }
+        print_path(&paths[i], text);
+    }
+    if movie.mode == "shutdown" {
+        positions.sort_by_key(|item| item.id);
+        remaining(&positions, text);
+    }
+    Ok(())
+}

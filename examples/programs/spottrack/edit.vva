@@ -1,0 +1,68 @@
+use crate::candidates::distance;
+use crate::input::Frame;
+use crate::motion::Sighting;
+use crate::table::{pick, Plan, Row};
+use crate::tracks::{absent, live, Totals, Track};
+use std::collections::BTreeMap;
+
+fn selected(t: &mut Track) -> &mut Track {
+    t
+}
+
+fn fields(track: &mut Track) -> (&mut Vec<Sighting>, &mut Totals) {
+    let t = selected(track);
+    (&mut t.history, &mut t.totals)
+}
+
+struct Parent<'a> {
+    history: &'a mut Vec<Sighting>,
+    totals: &'a mut Totals,
+}
+
+struct Child<'a> {
+    history: &'a mut Vec<Sighting>,
+}
+
+impl Child<'_> {
+    fn append(&mut self, item: Sighting) {
+        self.history.push(item);
+    }
+}
+
+impl Parent<'_> {
+    fn record(&mut self, item: Sighting) {
+        {
+            let mut child = Child {
+                history: &mut *self.history,
+            };
+            child.append(item);
+        }
+        self.totals.cost += item.cost;
+        self.totals.missed = 0;
+    }
+}
+
+// The table owns ranks and predictions. Revisit each live value once
+// after assignment, in the same key order, without retaining cursor loans.
+pub fn walk(tracks: &mut BTreeMap<usize, Track>, rows: &[Row], plan: Plan, frame: &Frame) {
+    let mut rank = 0usize;
+    for track in tracks.values_mut() {
+        if live(track) {
+            let choice = pick(plan, rank);
+            if choice == 6 {
+                absent(track, frame.number);
+            } else {
+                let point = frame.spots[choice];
+                let cost = distance(rows[rank].predicted, point);
+                let (history, totals) = fields(track);
+                let mut edit = Parent { history, totals };
+                edit.record(Sighting {
+                    frame: frame.number,
+                    point,
+                    cost,
+                });
+            }
+            rank += 1;
+        }
+    }
+}

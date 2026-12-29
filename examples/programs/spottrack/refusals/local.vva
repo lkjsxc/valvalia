@@ -1,0 +1,8 @@
+fn sighting(input: &[usize]) -> &usize {
+    let frame = vec![7usize];
+    &frame[0]
+}
+fn main() -> usize {
+    let points = vec![7usize];
+    *sighting(&points)
+}

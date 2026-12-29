@@ -1,0 +1,84 @@
+mod audit;
+mod candidates;
+mod delivery;
+mod edit;
+mod exchange;
+mod input;
+mod journal;
+mod merge;
+mod motion;
+mod partition;
+mod proposal;
+mod reconcile;
+mod replay;
+mod retry;
+mod rounds;
+mod scoped;
+mod shadow;
+mod sheets;
+mod shutdown;
+mod table;
+mod tracks;
+
+use crate::input::{Movie, Problem};
+
+fn dispatch(movie: &Movie, supplied: Option<&str>) -> Result<String, Problem> {
+    if matches!(
+        movie.mode.as_str(),
+        "slots" | "commit" | "retry" | "parallel" | "shutdown" | "offers" | "journal" | "verify"
+    ) {
+        return rounds::run(movie, supplied);
+    }
+    if movie.mode == "paths" || matches!(movie.mode.as_str(), "walk" | "audit" | "compact") {
+        return tracks::follow(movie);
+    }
+    if movie.mode == "assign" {
+        return table::two_frames(movie);
+    }
+    if movie.mode == "edges" {
+        return candidates::inspect(movie);
+    }
+    if movie.mode == "predict" {
+        return motion::trace(movie);
+    }
+    let mut text = String::new();
+    let mut id = 1usize;
+    for frame in &movie.frames {
+        text.push_str(&format!("frame {} {}\n", frame.number, frame.spots.len()));
+        for spot in &frame.spots {
+            text.push_str(&format!("new {} {} {} {}\n", id, spot.tag, spot.x, spot.y));
+            id += 1;
+        }
+    }
+    Ok(text)
+}
+
+fn request(line: &str) -> Result<String, Problem> {
+    let (head, supplied) = match line.split_once('@') {
+        Some((head, log)) => (head, Some(log)),
+        None => (line, None),
+    };
+    let movie = input::read(head)?;
+    if supplied.is_some() && movie.mode != "verify" {
+        return Err(input::bad(0, 1, "log_header"));
+    }
+    dispatch(&movie, supplied)
+}
+
+fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let Ok(bytes) = input.read_to_end() else {
+        out.write(b"error 0 0 read\n");
+        return;
+    };
+    let Ok(text) = String::from_utf8(bytes) else {
+        out.write(b"error 0 0 utf8\n");
+        return;
+    };
+    for line in text.lines() {
+        match request(line) {
+            Ok(report) => out.write(report.as_bytes()),
+            Err(p) => out.write(format!("error {} {} {}\n", p.row, p.word, p.reason).as_bytes()),
+        }
+        out.write(b".\n");
+    }
+}
