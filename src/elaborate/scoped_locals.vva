@@ -241,6 +241,17 @@ impl Builder<'_, '_> {
                     "invalid annotated place",
                 )
             })?;
+        // Check the static slice itself at the initializer and on every
+        // write. Its immutable text elements cannot be replaced separately.
+        if self.compiler.static_text_slice(syntax, ty) {
+            let span = self.compiler.source.types[syntax].span;
+            return Ok(vec![Annotation {
+                place: place.clone(),
+                region: Region { scope: 0, name: "'static".to_string() },
+                created: (span.line, span.column),
+                invariant: false,
+            }]);
+        }
         let mut annotations = Vec::new();
         for leaf in self.fixed_regions(syntax, ty)? {
             let mut projected = place.clone();

@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0515"}
+// The text lives forever, but the array is built from a runtime argument.
+fn names(name: &'static str) -> &'static [&'static str] { &[name] }
+pub fn probe() -> usize { names("one").len() }

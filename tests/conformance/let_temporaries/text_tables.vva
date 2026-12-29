@@ -1,0 +1,12 @@
+// expect: value 0
+struct Byline<'a> { names: &'a [&'a str] }
+const NAMES: &[&str] = &["Ibis", "Fenn"];
+fn byline() -> Byline<'static> { Byline { names: &["Fenn"] } }
+fn names() -> &'static [&'static str] { NAMES }
+fn repeat() -> &'static [&'static str] { &["猫"; 3] }
+pub fn probe() -> i32 {
+    if byline().names[0] != "Fenn" { return 1; }
+    if names()[0] != "Ibis" || names()[1] != "Fenn" { return 2; }
+    if repeat().len() != 3 || repeat()[2].len() != 3 { return 3; }
+    0
+}

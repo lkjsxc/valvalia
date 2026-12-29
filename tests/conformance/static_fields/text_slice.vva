@@ -1,0 +1,8 @@
+// expect: value 4
+struct Table { rows: &'static [&'static str] }
+fn table() -> Table {
+    let rows: &'static [&'static str] = &["one", "four"];
+    Table { rows }
+}
+fn width(rows: &'static [&'static str]) -> usize { rows[1].len() }
+pub fn probe() -> usize { width(table().rows) }

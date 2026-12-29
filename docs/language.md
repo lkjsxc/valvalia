@@ -1354,9 +1354,20 @@ stores the whole constant in the image. A runtime index keeps its usual bounds c
 Returning a [reference stored in a constant](../tests/conformance/let_temporaries/constant_reference_result.vva)
 uses the image of its referent. For a [borrow of an associated constant](../tests/conformance/let_temporaries/trait_constant_reference.vva)
 such as `&<T as Flag>::VALUE`, each instance uses the selected implementation's
-initializer. A local copy still ends with the block. Borrowing an enum such as
-`&None`, a value with embedded references or a receiver without a written `&`
-as in `[1, 2].get(0)` still does not let that borrow leave the block.
+initializer. A local copy still ends with the block.
+
+In a whole program, a shared borrow of a [constant array of string literals](../tests/conformance/let_temporaries/text_tables.vva)
+such as `&["Fenn"]` can use image storage for both the array and its text.
+A [stored `&'static [&'static str]`](../tests/conformance/static_fields/text_slice.vva)
+requires static storage for the slice itself, even if every element of a
+[local array](../tests/conformance/static_fields/reject_text_slice.vva) is a literal.
+An array built from a [runtime argument](../tests/conformance/let_temporaries/reject_text_argument.vva)
+keeps its ordinary temporary lifetime. Separately linked source units also
+keep the temporary because their image data must be pointer-free.
+
+Borrowing an enum such as `&None`, other aggregates with embedded references
+or a receiver without a written `&` as in `[1, 2].get(0)` still does not let
+that borrow leave the block.
 
 In a `let`, the operand of a `&` that the initializer returns directly, inside a
 tuple, array, struct or constructor call such as `Some(&x())`, or as the value of a block,
@@ -1736,7 +1747,12 @@ even when used only to read. Passing the [slot itself to a helper](../tests/conf
 or storing it in a tuple remains unsupported.
 A [local annotation](../tests/conformance/static_fields/locals.vva) checks the
 initializer and every later write, including a [call through a mutable alias](../tests/conformance/static_fields/reject_local_alias.vva).
-Static aliases and promises behind another reference remain unsupported. `&[]` of bytes is static data, as `b""` is.
+For a local `&'static [&'static str]`, the slice and its contents share the
+same static requirement. Its [mutable address](../tests/conformance/static_fields/text_slot.vva)
+must keep a single source across [branches](../tests/conformance/static_fields/reject_text_join.vva)
+and [reassignments](../tests/conformance/static_fields/reject_text_reassign.vva).
+Static aliases and independent promises behind another reference remain unsupported.
+`&[]` of bytes is static data, as `b""` is.
 [Static fields and calls](../tests/conformance/static_fields/).
 Direct IR can express mixed per-leaf maps. [Static view](../tests/reference/static_view.vva).
 

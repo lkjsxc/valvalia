@@ -385,6 +385,12 @@ impl Compiler<'_> {
                             mutable: *mutable,
                         });
                     }
+                    // The outer static promise already covers every shared
+                    // string in this immutable slice. Keep the inner origins
+                    // for region checking and for input/output contracts.
+                    if purpose == LeafPurpose::StoredPromises && self.static_text_slice(syntax, concrete) {
+                        continue;
+                    }
                     // A type that views itself has a leaf at every depth. Behind a
                     // referent of the same type the lifetimes repeat, and the leaf
                     // that reaches it already borrows the storage holding them.

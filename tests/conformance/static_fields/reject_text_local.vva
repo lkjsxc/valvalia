@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+pub fn probe() -> usize {
+    let local = ["short"];
+    let mut names: &'static [&'static str] = &["one"];
+    let slot = &mut names;
+    *slot = &local;
+    names.len()
+}

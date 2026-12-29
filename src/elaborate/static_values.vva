@@ -218,6 +218,14 @@ impl Trace<'_> {
         self.required(local, path).iter().any(|suffix| suffix.is_empty())
     }
 
+    // A local text table annotation constrains the address of its slot
+    // even for reads. Each write still needs an independent static source.
+    fn local_text_slot(&self, slot: &Slot) -> bool {
+        slot.1.is_empty()
+            && super::image_data::shared_text_slice(&self.program.types, self.function.locals[slot.0].ty)
+            && self.promises.locals.get(&self.id).is_some_and(|locals: &Vec<Slot>| locals.contains(slot))
+    }
+
     // Follow a write through its mutable borrows. Box dereferences are
     // owned paths. A reference parameter can also name a nominal field.
     fn destinations(&self, initial: Slot) -> Vec<Slot> {
@@ -446,7 +454,7 @@ impl Trace<'_> {
                 Op::Borrow { place, mutable: true, .. } | Op::SliceBorrow { place, mutable: true, .. }
                 | Op::ViewRange { place, mutable: true, .. } => {
                     let slot = self.place(place);
-                    if self.promised(slot.0, &slot.1) {
+                    if self.promised(slot.0, &slot.1) || self.local_text_slot(&slot) {
                         if let Op::Borrow { dst, .. } = &instruction.op {
                             slots.push((*dst, span));
                             continue;
@@ -484,6 +492,13 @@ impl Trace<'_> {
         let before = pending.len();
         match op {
             Op::Text { .. } | Op::ImageRef { .. } if path.is_empty() => return Some(true),
+            // A call can forward both the table and its element class.
+            // The image initializer carries the bytes of each text as well.
+            Op::ImageRef { dst, .. } if path.len() == 2 && path[0] == Projection::Deref && path[1] == Projection::Each => {
+                let types = &self.program.types;
+                let ty = crate::check::projected_type(types, self.function.locals[*dst].ty, path)?;
+                if super::image_data::shared_text(types, ty) { return Some(true); }
+            }
             Op::Array { elements, .. } if elements.is_empty() => return Some(true),
             Op::Variant { variant, .. } => {
                 if let Some(Projection::VariantField(tag, _)) = path.first() {

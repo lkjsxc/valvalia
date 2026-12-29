@@ -10,6 +10,17 @@ fn expression_boundary(span: a::Span) -> a::Diagnostic {
     err(span, "E_UNSUPPORTED", "static initializer requires a closed const data expression")
 }
 
+pub(super) fn shared_text(types: &[ir::Type], ty: usize) -> bool {
+    matches!(types[ty].kind, ir::TypeKind::Ref { inner, mutable: false }
+        if matches!(types[inner].kind, ir::TypeKind::Str))
+}
+
+pub(super) fn shared_text_slice(types: &[ir::Type], ty: usize) -> bool {
+    let ir::TypeKind::Ref { mutable: false, inner: slice } = types[ty].kind else { return false; };
+    matches!(types[slice].kind, ir::TypeKind::Slice { inner: element, mutable: false }
+        if shared_text(types, element))
+}
+
 impl Compiler<'_> {
     pub(super) fn check_image_statics(&mut self, all_library: bool) -> Result<()> {
         for index in 0usize..self.source.constants.len() {
@@ -46,8 +57,7 @@ impl Compiler<'_> {
                     ir::TypeKind::Str => {}
                     ir::TypeKind::Array { inner, .. } if inner == ir::U8 => {}
                     ir::TypeKind::Slice { inner, mutable: false } if inner == ir::U8
-                        || matches!(self.types[inner].kind, ir::TypeKind::Ref { inner, mutable: false }
-                            if matches!(self.types[inner].kind, ir::TypeKind::Str)) => {}
+                        || shared_text(&self.types, inner) => {}
                     _ => return Err(err(span, "E_UNSUPPORTED", "static reference type requires a checked relocation")),
                 },
                 _ => return Err(err(span, "E_UNSUPPORTED", "static type requires storage outside immutable image data")),

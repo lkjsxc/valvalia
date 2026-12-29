@@ -1,0 +1,10 @@
+// expect: value 3
+// witness: {}
+pub fn probe() -> usize {
+    let mut names: &'static [&'static str] = &["one"];
+    let slot = &mut names;
+    let old = slot.len();
+    let alias = &mut *slot;
+    *alias = &["two", "three"];
+    old + names.len()
+}

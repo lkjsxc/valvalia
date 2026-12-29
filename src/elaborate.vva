@@ -169,6 +169,9 @@ struct Compiler<'a> {
     source: &'a a::Program,
     file_paths: Vec<String>,
     unit_prefix: Option<String>,
+    // Unit linking cannot relocate embedded references. This also applies
+    // to the verifier that supplies unit templates without owning derives.
+    pointer_free_images: bool,
     names: crate::resolve::Resolver<'a>,
     implementations: crate::generics::ImplementationIndex,
     field_positions: Vec<BTreeMap<String, usize>>,
@@ -462,6 +465,7 @@ pub(crate) fn infer_resolved_report_with_source_paths<'source>(
     }
     compiler.file_paths = paths.to_vec();
     compiler.unit_prefix = unit_prefix.map(|prefix| prefix.to_string());
+    compiler.pointer_free_images = unit_prefix.is_some();
     if let std::result::Result::Err(error) = compiler.check_associated_constants(all_library) {
         return std::result::Result::Err(vec![error]);
     }
@@ -1059,6 +1063,7 @@ impl<'a> Compiler<'a> {
             source,
             file_paths: source.files.iter().map(|file| file.path.clone()).collect(),
             unit_prefix: None,
+            pointer_free_images: false,
             names,
             implementations,
             field_positions,

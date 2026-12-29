@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+struct Table { rows: &'static [&'static str] }
+pub fn probe() -> usize {
+    let local = ["one"];
+    let mut t = Table { rows: &["four"] };
+    t.rows = &local;
+    t.rows.len()
+}

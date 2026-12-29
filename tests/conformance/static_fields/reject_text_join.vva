@@ -1,0 +1,9 @@
+// expect: reject E_UNSUPPORTED
+// witness: {}
+fn width<'a>(short: &'a [&'a str], flag: bool) -> usize {
+    let mut names: &'static [&'static str] = &["one"];
+    let mut other = short;
+    let slot = if flag { &mut names } else { &mut other };
+    slot.len()
+}
+pub fn probe() -> usize { width(&["ab", "cd"], false) }

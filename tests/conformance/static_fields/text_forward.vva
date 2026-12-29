@@ -1,0 +1,4 @@
+// expect: value 5
+fn forward(names: &'static [&'static str]) -> &'static [&'static str] { names }
+fn read(names: &'static [&'static str]) -> usize { names[0].len() }
+pub fn probe() -> usize { read(forward(&["alpha"])) }

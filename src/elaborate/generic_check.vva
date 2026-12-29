@@ -219,6 +219,7 @@ pub(super) fn validate_report<'source>(
 ) -> Result<(Compiler<'source>, DefinitionEvidence, Vec<a::Diagnostic>)> {
     let mut compiler = Compiler::new_with_capture(source, capture_references)?;
     compiler.file_paths = paths.to_vec();
+    compiler.pointer_free_images = unit_prefix.is_some();
     let (evidence, problems) = validate_selected(source, &mut compiler, definitions, true, unit_prefix)?;
     Ok((compiler, evidence, problems))
 }

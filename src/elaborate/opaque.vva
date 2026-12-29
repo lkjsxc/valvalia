@@ -180,6 +180,7 @@ impl Compiler<'_> {
         };
         let mut definitions = BTreeMap::new(); definitions.insert(index, definition);
         let mut verifier = Compiler::new_with_capture(self.source, self.capture_references)?;
+        verifier.pointer_free_images = self.pointer_free_images;
         let (evidence, problems) = super::generic_check::validate_demand(self.source, &mut verifier, definitions)?;
         for (expression, selection) in evidence.methods { self.method_selections.insert(expression, selection); }
         for (site, steps) in evidence.walks { self.walks.insert(site, steps); }

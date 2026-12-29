@@ -1,7 +1,7 @@
 //! A result may hold static views beside borrowed ones, `Result<&str, &'static str>`:
 //! each leaf of the return contract has its own origin. A trait's method and its
 //! implementations are compared as a whole, so there every view must be static.
-use super::{Result, a, err};
+use super::{Compiler, Result, a, err};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn explicit_static(kind: &a::Type) -> bool {
@@ -27,13 +27,36 @@ fn children(kind: &a::Type, pending: &mut Vec<usize>) {
     }
 }
 
+// A shared static slice of shared static text has one stored promise.
+// Its immutable elements must live for the entire borrow of the slice.
+fn static_text_element(source: &a::Program, referent: usize) -> Option<usize> {
+    let a::Type::Slice(element) = &source.types[referent].kind else { return None; };
+    let a::Type::Ref { mutable: false, lifetime, inner } = &source.types[*element].kind else { return None; };
+    if lifetime != "'static" { return None; }
+    match &source.types[*inner].kind {
+        a::Type::Path(path) if path.declaration.is_none() && path.name == "str" && path.args.is_empty() => Some(*element),
+        _ => None,
+    }
+}
+
+impl Compiler<'_> {
+    pub(super) fn static_text_slice(&self, syntax: usize, ty: usize) -> bool {
+        let a::Type::Ref { mutable: false, lifetime, inner } = &self.source.types[syntax].kind else { return false; };
+        lifetime == "'static" && static_text_element(self.source, *inner).is_some()
+            && super::image_data::shared_text_slice(&self.types, ty)
+    }
+}
+
 // A reference ends a stored selector. A static constraint behind it,
 // on an alias or on a function type has no independently checked slot.
 fn stored(source: &a::Program, ty: usize, field: bool, allowed: &mut Vec<bool>) {
     let mut pending = vec![ty];
     while let Some(id) = pending.pop() {
         match &source.types[id].kind {
-            a::Type::Ref { mutable: false, lifetime, .. } if lifetime == "'static" => allowed[id] = true,
+            a::Type::Ref { mutable: false, lifetime, inner } if lifetime == "'static" => {
+                allowed[id] = true;
+                if let Some(element) = static_text_element(source, *inner) { allowed[element] = true; }
+            }
             a::Type::Array { inner, .. } => pending.push(*inner),
             a::Type::Tuple(fields) => pending.extend_from_slice(fields),
             a::Type::Path(path) => {
