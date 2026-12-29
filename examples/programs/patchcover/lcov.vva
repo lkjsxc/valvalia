@@ -171,13 +171,5 @@ impl Report {
 }
 
 pub fn parse(input: &str, default: &str) -> Result<Report, Fault> {
-    let mut decoder = Decoder::new();
-    let mut report = Report::new();
-    for line in input.lines() {
-        if let Some(record) = decoder.accept(line)? {
-            report.stage(record, default)?;
-        }
-    }
-    decoder.finish()?;
-    Ok(report)
+    crate::blocks::collect(input.as_bytes(), &[], default)
 }

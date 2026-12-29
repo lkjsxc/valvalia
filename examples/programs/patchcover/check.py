@@ -153,12 +153,28 @@ def cases(t, n):
         plan = "".join(f"{j} {v} {t.put(lcov(table))}\n" for j, v, table in events)
         t.case(f"retry 100 retry.diff retry.jobs {t.put(plan)}",
                replay([("f", 4), ("f", 5)], events, 100, {}))
+    if n >= 8:
+        short = "SF:f\r\nDA:4,123\r\nend_of_record\r\n"
+        name = t.put(short)
+        cuts = [f"{i} {i}" for i in range(len(short) + 1)]
+        cuts.append(" ".join(map(str, range(len(short) + 1))))
+        table = [("", "f", {4: 123})]
+        for cut in cuts:
+            plan = t.put(f"A 1 {name} | {cut}\n")
+            t.case(f"blocks 100 retry.diff retry.jobs {plan}",
+                   replay([("f", 4), ("f", 5)], [("A", 1, table)], 100, {}))
+        bad = t.put(short + "SF:g\nDA:1,1")
+        tail = t.put(short.rstrip())
+        plan = t.put(f"A 1 a.info | 0 0 4\nA 2 {bad} | 8 19\nA 3 {tail} | 6 13\n")
+        t.case(f"blocks 100 retry.diff retry.jobs {plan}",
+               replay([("f", 4), ("f", 5)],
+                      [("A", 1, pair(1, 0)), ("A", 2, "6 end"), ("A", 3, table)], 100, {}))
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=("interpreter", "native"))
-    p.add_argument("--through", type=int, choices=range(1, 8), required=True)
+    p.add_argument("--through", type=int, choices=range(1, 9), required=True)
     args = p.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:

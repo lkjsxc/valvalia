@@ -1,7 +1,7 @@
 //! Accept a complete candidate or leave the book exactly as it was.
 use crate::book::Book;
 use crate::coverage::Delta;
-use crate::lcov::{self, Report};
+use crate::lcov::Report;
 use crate::manifest::Names;
 use crate::patch::Patch;
 use crate::summary::Gate;
@@ -72,12 +72,14 @@ impl<'a> Owner<'a> {
         self.book.show(self.patch, self.names, self.gate, out);
     }
 
-    pub fn replay(&mut self, files: &mut ReadDirectory, input: &str, out: &mut String) -> Result<(), Fault> {
+    pub fn replay(&mut self, split: bool, files: &mut ReadDirectory, input: &str, out: &mut String) -> Result<(), Fault> {
         for (i, line) in input.lines().enumerate() {
-            let req = request(line, self.names, i + 1)?;
+            let (header, tail) = if split { line.split_once("|").unwrap_or((line, "")) } else { (line, "") };
+            let req = request(header, self.names, i + 1)?;
+            let cuts = crate::blocks::offsets(tail, i + 1)?;
             let default = self.names.defaults[req.key.job];
             let candidate = match read(files, req.path) {
-                Ok(info) => lcov::parse(&info, default),
+                Ok(info) => crate::blocks::collect(info.as_bytes(), &cuts, default),
                 Err(e) => Err(e),
             };
             self.publish(req.key, candidate, out);
