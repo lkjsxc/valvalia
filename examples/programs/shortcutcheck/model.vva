@@ -19,6 +19,14 @@ pub struct Key {
     pub id: usize,
 }
 
+impl crate::lookup::Symbol for Key {
+    type Id = usize;
+
+    fn symbol(&self) -> usize {
+        self.id
+    }
+}
+
 pub struct Script<'a> {
     pub words: Vec<&'a str>,
     pub maps: Vec<Map<'a>>,

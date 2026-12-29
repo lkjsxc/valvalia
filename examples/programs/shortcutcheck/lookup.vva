@@ -22,30 +22,54 @@ impl<'a> Cursor<'a> {
     }
 }
 
-pub fn scan(rows: &[Row], prefix: &[usize], comparisons: &mut usize) -> (Option<usize>, bool) {
+// Both a row prefix and a live buffer support this read.
+pub trait Symbol {
+    type Id;
+    fn symbol(&self) -> Self::Id;
+}
+
+impl Symbol for usize {
+    type Id = usize;
+
+    fn symbol(&self) -> usize {
+        *self
+    }
+}
+
+pub fn scan<T: Symbol<Id = usize>>(rows: &[Row], prefix: &[T], comparisons: &mut usize)
+                                     -> (Option<usize>, bool) {
+    // A live path can grow only until the longest binding ends.
+    // Project once per key instead of once per candidate row.
+    let mut ids = [0usize; crate::parse::MAX_WIDTH];
+    let width = prefix.len();
+    for j in 0..width {
+        ids[j] = prefix[j].symbol();
+    }
+    let mut probes = 0usize;
     let mut binding = None;
     let mut longer = false;
     for i in 0..rows.len() {
         let keys = &rows[i].keys;
-        if keys.len() < prefix.len() {
+        if keys.len() < width {
             continue;
         }
         let mut matches = true;
-        for j in 0..prefix.len() {
-            *comparisons += 1;
-            if keys[j] != prefix[j] {
+        for j in 0..width {
+            probes += 1;
+            if keys[j] != ids[j] {
                 matches = false;
                 break;
             }
         }
         if matches {
-            if keys.len() == prefix.len() {
+            if keys.len() == width {
                 binding = Some(i);
             } else {
                 longer = true;
             }
         }
     }
+    *comparisons += probes;
     (binding, longer)
 }
 

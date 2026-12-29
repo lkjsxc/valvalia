@@ -1,0 +1,119 @@
+// Only the separate timed entry has a Clock. All synthetic input and
+// indexes are ready before a timed interval begins. Reading the answer
+// afterwards also keeps each run observable to the checker.
+use crate::compare::covered;
+use crate::decision::{Decision, write};
+use crate::model::Script;
+use crate::replay::{Strategy, execute};
+use crate::tree::{Tree, build};
+
+const TRIALS: usize = 3;
+
+#[derive(Clone, Copy, PartialEq)]
+struct Counts {
+    comparisons: usize,
+    replayed: usize,
+    timeouts: usize,
+    decisions: usize,
+    peak: usize,
+}
+
+struct Run {
+    counts: Counts,
+    decisions: Vec<Decision>,
+    elapsed: usize,
+}
+
+fn trial(script: &Script, tree: &Tree, strategy: Strategy, timer: &mut Clock) -> Option<Run> {
+    let map = &script.maps[0];
+    let start = timer.nanoseconds().ok()?;
+    let (state, decisions) = execute(script, map, tree, strategy);
+    let stop = timer.nanoseconds().ok()?;
+    if stop < start || !covered(&decisions, script.keys.len()) {
+        return None;
+    }
+    let counts = Counts {
+        comparisons: state.comparisons,
+        replayed: state.replayed,
+        timeouts: state.timeouts,
+        decisions: decisions.len(),
+        peak: state.peak,
+    };
+    Some(Run { counts, decisions, elapsed: stop - start })
+}
+
+struct Series {
+    reference: Run,
+    times: Vec<usize>,
+}
+
+impl Series {
+    fn record(&mut self, next: Run) -> bool {
+        if next.counts != self.reference.counts || next.decisions != self.reference.decisions {
+            return false;
+        }
+        self.times.push(next.elapsed);
+        true
+    }
+
+    fn describe(&self, label: &str, out: &mut String) {
+        let c = self.reference.counts;
+        out.push_str(&format!("{} {} {} {} {} {}", label, c.comparisons, c.replayed,
+                              c.timeouts, c.decisions, c.peak));
+        for elapsed in &self.times {
+            out.push_str(&format!(" {}", elapsed));
+        }
+        out.push('\n');
+    }
+}
+
+fn series(reference: Run) -> Series {
+    let mut times = Vec::new();
+    times.push(reference.elapsed);
+    Series { reference, times }
+}
+
+fn agree(scan: &Run, indexed: &Run) -> bool {
+    // Only the indexing work may change.
+    let a = scan.counts;
+    let b = indexed.counts;
+    a.replayed == b.replayed && a.timeouts == b.timeouts &&
+        a.peak == b.peak && scan.decisions == indexed.decisions
+}
+
+pub fn time(script: &Script, timer: &mut Clock) -> Option<String> {
+    if script.maps.len() != 1 || script.mode != "compare" {
+        return None;
+    }
+    let tree = build(&script.maps[0]);
+    let first = trial(script, &tree, Strategy::Scan, timer)?;
+    let second = trial(script, &tree, Strategy::Tree, timer)?;
+    if !agree(&first, &second) {
+        return None;
+    }
+    let mut scan = series(first);
+    let mut indexed = series(second);
+    for i in 1..TRIALS {
+        // Alternate trial order while keeping the rows and events fixed.
+        if i % 2 == 1 {
+            if !indexed.record(trial(script, &tree, Strategy::Tree, timer)?) {
+                return None;
+            }
+            if !scan.record(trial(script, &tree, Strategy::Scan, timer)?) {
+                return None;
+            }
+        } else {
+            if !scan.record(trial(script, &tree, Strategy::Scan, timer)?) {
+                return None;
+            }
+            if !indexed.record(trial(script, &tree, Strategy::Tree, timer)?) {
+                return None;
+            }
+        }
+    }
+    let mut out = String::new();
+    scan.describe("scan", &mut out);
+    indexed.describe("tree", &mut out);
+    write(script, &script.maps[0], &scan.reference.decisions, &mut out);
+    Some(out)
+}

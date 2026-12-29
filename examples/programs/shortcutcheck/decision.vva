@@ -21,7 +21,7 @@ pub fn label(reason: Reason) -> &'static str {
 
 // Only the map and original script are needed for display. A reply can
 // outlive any temporary packet of keystrokes which helped produce it.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Decision {
     pub binding: Option<usize>,
     pub literal: usize,

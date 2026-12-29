@@ -12,8 +12,8 @@ p=examples/programs/shortcutcheck
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store \
   --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native \
   --grant source="$p/fixtures" --grant out
-python3 -B "$p/check.py" interpreter --through 10
-python3 -B "$p/check.py" native --through 10
+python3 -B "$p/check.py" interpreter --through 11
+python3 -B "$p/check.py" native --through 11
 ```
 
 ## Scripts
@@ -90,7 +90,7 @@ with both maps in a thread scope. The driver compares all outputs, including
 zero with a 2 ms wait and ending 3 ms after the last key.
 
 ```sh
-"$HOME/.cargo/bin/rustc" --edition=2024 "$p/witness.rs" -o target/shortcut-rust
+"$HOME/.cargo/bin/rustc" --edition=2024 -O "$p/witness.rs" -o target/shortcut-rust
 target/shortcut-rust "$p/fixtures/tie"
 ```
 
@@ -144,3 +144,56 @@ In this mode `cancel` can replace `end TIME`. It sends unsent keys, requires
 at least one pass and discards both slots without a flush. The next delivery
 test tries one real reply saved across cancellation. Even with the same
 first pass, map names and key numbers, it belongs to a different script.
+
+## Timing a replay
+
+The separate `timed` entry takes the same file with one map per script,
+using the default mode. Give it a clock in addition to the usual grants.
+For example, after building the Rust witness above run
+
+```sh
+"$VALVALIA_COMPILER" run "$p/main.vva" --no-store \
+  --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native \
+  --entry timed --grant source="$p/fixtures/timed" --grant out --grant timer
+target/shortcut-rust "$p/fixtures/timed/scripts" timed
+```
+
+Two lines precede the trace. Each begins with `scan` or `tree`, then key
+comparisons, replayed keys, timeout flushes, decisions, peak pending keys
+and three elapsed times in nanoseconds. One probe of a sorted edge counts
+as one comparison. A replay counts each key tried again, including multiple
+retries. A timeout counts once even when it releases several answers.
+
+Both strategies run three times with alternating order. Parsing, interning,
+tree building, checking the answers and writing the report are outside
+the timed region. The Rust timing witness uses a cursor over the original
+keys and verifies the trace against its ordinary row scan.
+
+[The driver](performance.py) checks counts and traces independently. Ten
+six-key groups exercise 40 bindings differing at the first or last key,
+with either all hits or the last key of every group changed to a miss.
+A separate small example expires twice with a replay between deadlines.
+
+Observed medians on a shared Linux host at compiler revision `68b1964e6`
+with Rust 1.97.0 (`-O`) follow. I/N divides interpreter by native elapsed
+time. The ratio varies with the host load and clock resolution, particularly
+for the tiny timeout case.
+
+| Input | Lookup | Probes | Replays | Timeouts | Decisions | Peak | Interpreter ns | Native ns | Rust ns | I/N |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| wide-exact | scan | 2550 | 0 | 0 | 10 | 6 | 144123043 | 9017 | 3166 | 15,983 |
+| wide-exact | tree | 95 | 0 | 0 | 10 | 6 | 23719568 | 3656 | 692 | 6,488 |
+| wide-miss | scan | 4550 | 50 | 0 | 60 | 6 | 275814064 | 16681 | 3286 | 16,535 |
+| wide-miss | tree | 385 | 50 | 0 | 60 | 6 | 56753562 | 9698 | 1513 | 5,852 |
+| shared-exact | scan | 8400 | 0 | 0 | 10 | 6 | 408862210 | 10931 | 4278 | 37,404 |
+| shared-exact | tree | 95 | 0 | 0 | 10 | 6 | 30292243 | 3487 | 521 | 8,687 |
+| shared-miss | scan | 10400 | 50 | 0 | 60 | 6 | 463877182 | 18505 | 5590 | 25,068 |
+| shared-miss | tree | 150 | 50 | 0 | 60 | 6 | 50804877 | 7815 | 722 | 6,501 |
+| timeout | scan | 12 | 1 | 2 | 3 | 2 | 3776482 | 671 | 90 | 5,628 |
+| timeout | tree | 6 | 1 | 2 | 3 | 2 | 3170575 | 642 | 140 | 4,939 |
+
+The shared-prefix near miss required the most work in the full scan.
+In separate runs, projecting pending IDs once per scan and accumulating
+comparisons locally brought the native median from 39.6 to 19.7 µs.
+Interpreter medians were 892 and 957 ms, with variation also visible on
+the unchanged tree path (75 and 103 ms). Ordinary replay uses the tree.

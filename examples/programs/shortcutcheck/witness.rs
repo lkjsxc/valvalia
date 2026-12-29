@@ -1,3 +1,4 @@
+mod speed;
 use std::{env, fs};
 
 type Fault = (usize, usize, &'static str);
@@ -133,7 +134,7 @@ fn batches(maps: &[Map], keys: &[(usize, &str)], passes: &[Pass],
     out
 }
 
-fn evaluate(text: &str, id: usize, stale: &mut bool) -> Checked<String> {
+fn evaluate(text: &str, id: usize, stale: &mut bool, timed: bool) -> Checked<String> {
     let mut maps: Vec<Map> = Vec::new();
     let mut keys = vec![];
     let mut clock = 0;
@@ -238,6 +239,10 @@ fn evaluate(text: &str, id: usize, stale: &mut bool) -> Checked<String> {
         }
     }
     if !ended { return Err((text.lines().count() + 1, 1, "missing-end")); }
+    if timed {
+        assert_eq!(maps.len(), 1);
+        return Ok(speed::measure(&maps[0], &keys, clock));
+    }
     if matches!(mode, "batches" | "delivery") {
         let audit = mode == "delivery";
         let result = batches(&maps, &keys, &passes, id, audit, cancelled, *stale);
@@ -300,8 +305,9 @@ fn main() {
     assert!(Event::Timeout < Event::Key && Event::Key < Event::End);
     let text = fs::read_to_string(env::args().nth(1).unwrap()).unwrap();
     let mut stale = false;
+    let timed = env::args().nth(2).as_deref() == Some("timed");
     for (i, frame) in text.split("\n.\n").enumerate() {
-        match evaluate(frame, i+1, &mut stale) {
+        match evaluate(frame, i+1, &mut stale, timed) {
             Ok(out) => print!("{out}"),
             Err((line, col, why)) => println!("error {line} {col} {why}"),
         }

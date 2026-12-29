@@ -3,7 +3,15 @@ use crate::decision::{Decision, Reason};
 use crate::tree::{Tree, build};
 use crate::model::{Key, Map, Script};
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum Strategy {
+    Tree,
+    Scan,
+}
+
 pub struct Slot {
+    pub strategy: Strategy,
+    pub peak: usize,
     node: usize,
     best: Option<usize>,
     pending: Vec<Key>,
@@ -16,6 +24,8 @@ pub struct Slot {
 pub fn empty() -> Slot {
     Slot {
         node: 0,
+        strategy: Strategy::Tree,
+        peak: 0,
         best: None,
         pending: Vec::new(),
         comparisons: 0,
@@ -105,18 +115,30 @@ impl Slot {
         }
     }
 
+    fn resolve(&mut self, map: &Map, tree: &Tree, id: usize) -> (Option<usize>, bool) {
+        if self.strategy == Strategy::Scan {
+            return crate::lookup::scan(&map.rows, &self.pending, &mut self.comparisons);
+        }
+        if let Some(node) = tree.step(self.node, id, &mut self.comparisons) {
+            self.node = node;
+            return (tree.binding(node), tree.longer(node));
+        }
+        (None, false)
+    }
+
     fn accept(&mut self, map: &Map, tree: &Tree, key: Key, now: usize,
               out: &mut Vec<Decision>) {
         self.pending.push(key);
-        let edge = tree.step(self.node, key.id, &mut self.comparisons);
-        if let Some(node) = edge {
-            self.node = node;
-            if let Some(binding) = tree.binding(node) {
-                self.best = Some(binding);
-            }
-            if !tree.longer(node) {
-                self.emit(map, now, Reason::Exact, out);
-            }
+        self.peak = self.peak.max(self.pending.len());
+        let (binding, longer) = self.resolve(map, tree, key.id);
+        if binding.is_some() {
+            self.best = binding;
+        }
+        if longer {
+            return;
+        }
+        if binding.is_some() {
+            self.emit(map, now, Reason::Exact, out);
         } else if self.pending.len() == 1 {
             self.emit(map, now, Reason::Unbound, out);
         } else {
@@ -125,13 +147,20 @@ impl Slot {
     }
 }
 
-pub fn run(script: &Script, map: &Map) -> Vec<Decision> {
-    let tree = build(map);
+pub fn execute(script: &Script, map: &Map, tree: &Tree, strategy: Strategy)
+               -> (Slot, Vec<Decision>) {
     let mut state = empty();
+    state.strategy = strategy;
     let mut decisions = Vec::new();
     for key in &script.keys {
-        state.key(map, &tree, *key, &mut decisions);
+        state.key(map, tree, *key, &mut decisions);
     }
-    state.finish(map, &tree, script.end, &mut decisions);
+    state.finish(map, tree, script.end, &mut decisions);
+    (state, decisions)
+}
+
+pub fn run(script: &Script, map: &Map) -> Vec<Decision> {
+    let tree = build(map);
+    let (_, decisions) = execute(script, map, &tree, Strategy::Tree);
     decisions
 }

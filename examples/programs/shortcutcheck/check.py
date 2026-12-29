@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import shutil
+from performance import check_speed
 from oracle import answers, paired, exhaustive, OLD, batched, splits, NEW, FAILED
 
 HERE = Path(__file__).resolve().parent
@@ -147,6 +148,14 @@ def cases(stage):
         yield ("show delivery\nmap a 1\nmap b 2\nkey 0 a\ncancel\nend 0",
                "error 6 1 after-end\n")
 
+    if stage >= 11:
+        # A full-width path fills the scan's fixed key ID array exactly.
+        full = " ".join("abcdefghijklmnop")
+        expected = "".join(f"node m 0 - + [{' '.join('abcdefghijklmnop'[:i])}]\n"
+                           for i in range(16))
+        yield (f"show lookup\nmap m 5\nbind leaf {full}\nend 0",
+               expected + f"node m 3 leaf . [{full}]\n")
+
 
 def run(cmd, timeout=360):
     result = subprocess.run(cmd, stdout=subprocess.PIPE, timeout=timeout, check=True)
@@ -170,7 +179,7 @@ def check(engine, stage, root):
     scripts.write_text("\n.\n".join(text.rstrip("\n") for text, _ in data))
     expected = "".join(out + ".\n" for _, out in data)
     rust = root / "witness"
-    run([RUST, "--edition=2024", HERE / "witness.rs", "-o", rust])
+    run([RUST, "--edition=2024", "-O", HERE / "witness.rs", "-o", rust])
     compare("Rust", data, expected, run([rust, scripts]))
     cmd = [V, "run", HERE / "main.vva", *COMMON, "--engine", engine,
            "--grant", f"source={root}", "--grant", "out"]
@@ -196,13 +205,15 @@ def check(engine, stage, root):
             print(engine, "rejected key-first mutant", repr(wrong), "expected", repr(tie[1]))
         else:
             raise AssertionError("accepted key before timeout")
+    if stage >= 11:
+        check_speed(root, rust, cmd, run, engine)
     print(f"PASS through {stage} {engine} + Rust, {len(data)} scripts, {len(expected)} bytes")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 11), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 12), required=True)
     args = parser.parse_args()
     Path("target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir="target") as work:
