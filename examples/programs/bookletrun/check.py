@@ -66,6 +66,8 @@ def check(engine, stage):
         else:
             expected += header + b"\n"
     compare("Rust jobs", expected, run([rust], jobs))
+    expected = expected.replace(b"job 15 replay 256 4 16 3 256\n",
+                                oracle.model([15, 256, 4, 16, 3], [])[0].encode())
     if stage >= 2:
         batch, result = oracle.boundaries()
         data += batch
@@ -79,6 +81,10 @@ def check(engine, stage):
         compare("Rust plans", result, run([rust], batch))
         data += batch + (FIX / "duplex.in").read_bytes()
         expected += result + (FIX / "duplex.out").read_bytes()
+    if stage >= 5:
+        batch, result = oracle.prefixes()
+        data += batch
+        expected += result
     cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
     compare(engine, expected, run(cmd, data))
     if stage >= 4:
@@ -91,6 +97,6 @@ def check(engine, stage):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=["interpreter", "native"])
-    p.add_argument("--through", type=int, required=True, choices=range(1, 5))
+    p.add_argument("--through", type=int, required=True, choices=range(1, 6))
     args = p.parse_args()
     check(args.engine, args.through)

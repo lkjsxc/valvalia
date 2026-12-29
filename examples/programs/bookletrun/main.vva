@@ -1,3 +1,4 @@
+mod log;
 mod printer;
 mod fold;
 mod layout;
@@ -12,8 +13,10 @@ fn process(line: &str, row: usize) -> String {
                 Ok(text) => text,
                 Err(e) => format!("error {} {} {}\n", row, e.field, e.reason),
             },
-            job::Mode::Plan => printer::Printer::new(j).run(),
-            _ => job::header(j),
+            job::Mode::Plan | job::Mode::Replay => match log::parse(j, &words) {
+                Ok(records) => printer::Printer::new(j).run(records),
+                Err(e) => format!("error {} {} {}\n", row, e.field, e.reason),
+            },
         },
         Err(e) => format!("error {} {} {}\n", row, e.field, e.reason),
     }

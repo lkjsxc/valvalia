@@ -1,6 +1,7 @@
 use crate::fold::{self, Pair, Sheet};
 use crate::job::{self, Job};
 use crate::layout::Key;
+use crate::log::Log;
 
 #[derive(Clone, Copy)]
 pub struct Feed {
@@ -78,12 +79,16 @@ impl Printer {
         selected
     }
 
-    fn tray(&mut self, selected: &[usize]) {
+    fn tray(&mut self, selected: &[usize], log: &mut Log) -> bool {
         let mut stack = Vec::new();
         for &slot in selected {
             let sheet = self.book[slot];
             let serial = self.fed + 1;
             let front = Feed { slot, serial, back: false, pair: sheet.front };
+            if !log.accept(self.job, front, &mut self.text) {
+                front.write(sheet.key, &mut self.text, "next");
+                return false;
+            }
             front.write(sheet.key, &mut self.text, "ok");
             self.fed = serial;
             self.output[slot].front = front.pair;
@@ -93,20 +98,28 @@ impl Printer {
             let sheet = self.book[slot];
             let pair = self.book[slot].back;
             let back = Feed { slot, serial, back: true, pair };
+            if !log.accept(self.job, back, &mut self.text) {
+                back.write(sheet.key, &mut self.text, "next");
+                return false;
+            }
             back.write(sheet.key, &mut self.text, "ok");
             self.output[slot].back = back.pair;
             self.finished[slot] = serial;
         }
+        true
     }
 
-    pub fn run(mut self) -> String {
+    pub fn run(mut self, mut log: Log) -> String {
         loop {
             let selected = self.select();
             if selected.is_empty() {
                 break;
             }
-            self.tray(&selected);
+            if !self.tray(&selected, &mut log) {
+                return self.text;
+            }
         }
+        log.finish(self.job, &mut self.text);
         fold::read(self.job, &self.output, &mut self.text);
         self.text
     }

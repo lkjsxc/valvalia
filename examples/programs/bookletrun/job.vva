@@ -76,7 +76,7 @@ pub fn parse(words: &[&str]) -> Result<Job, Error> {
     if copies > MAX_KEYS / sheets {
         return Err(error(4, "sheets"));
     }
-    if words.len() > 6 && !matches!(mode, Mode::Inspect) {
+    if words.len() > 6 && !matches!(mode, Mode::Inspect | Mode::Replay) {
         return Err(error(7, "extra"));
     }
     Ok(Job { mode, id, pages, copies, section, tray, sheets, keys: sheets * copies })

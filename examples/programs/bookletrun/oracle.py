@@ -80,32 +80,85 @@ def folds():
     return "".join(data).encode(), "".join(expected).encode()
 
 
-def model(args):
+def model(args, log=None):
     job, n, copies, section, tray = args
     book = make_book(n, copies, section)
-    lines = [f"job {job} plan {n} {copies} {section} {tray} {len(book)}\n"]
+    mode = "plan" if log is None else "replay"
+    lines = [f"job {job} {mode} {n} {copies} {section} {tray} {len(book)}\n"]
     paper = {}
     complete = {}
     events = []
+    accepted = set()
+    source = iter(enumerate(log or [], 1))
+
+    def ack(serial, key, side, pair):
+        rest = f"{serial} {numbers(key)} {side} {numbers(pair)}\n"
+        if log is not None:
+            for i, event in source:
+                action, origin, number, face = event.split()
+                identity = (int(number), face)
+                if int(origin) != job:
+                    reason = "job"
+                elif identity in accepted:
+                    reason = "duplicate"
+                elif int(number) != serial:
+                    reason = "serial"
+                elif face != side:
+                    reason = "side"
+                else:
+                    break
+                lines.append(f"refuse {i} {reason}\n")
+            else:
+                if serial:
+                    lines.append("next " + rest)
+                return False
+        lines.append("ok " + rest)
+        accepted.add((serial, side))
+        events.append(f"ok {job} {serial} {side}")
+        return True
+
     while len(complete) < len(book):
         selected = [k for k in book if k not in complete][:tray]
         stack = []
         for key in selected:
             serial = len(paper) + 1
             pair = book[key][:2]
-            lines.append(f"ok {serial} {numbers(key)} F {numbers(pair)}\n")
-            events.append(f"ok {job} {serial} F")
+            if not ack(serial, key, "F", pair):
+                return "".join(lines), events
             paper[serial] = (key, pair)
             stack.append(serial)
         for requested in reversed(selected):
             serial = stack.pop()
             key, front = paper[serial]
             pair = book[requested][2:]
-            lines.append(f"ok {serial} {numbers(key)} B {numbers(pair)}\n")
-            events.append(f"ok {job} {serial} B")
+            if not ack(serial, key, "B", pair):
+                return "".join(lines), events
             complete[key] = front + pair
+    if log is not None:
+        ack(0, (), "F", ())
+        lines.append("complete\n")
     lines.append(read(complete, n, copies, section))
     return "".join(lines), events
+
+
+def replay(args, log):
+    return (" ".join(["replay", numbers(args), *log]) + "\n", model(args, log)[0])
+
+
+def prefixes():
+    lines = []
+    for args in [(5, 8, 1, 2, 2), (5, 9, 2, 2, 4)]:
+        _, log = model(args)
+        for i in range(len(log) + 1):
+            lines.append(replay(args, log[:i]))
+        for bad in ("ok 6 1 F", "ok 5 1 F", "ok 5 90 B", "ok 5 2 B"):
+            lines.append(replay(args, [log[0], bad, *log[1:]]))
+        lines.append(replay(args, [*log, log[-1]]))
+    return batch(lines)
+
+
+def batch(pairs):
+    return tuple("".join(items).encode() for items in zip(*pairs))
 
 
 def plans():

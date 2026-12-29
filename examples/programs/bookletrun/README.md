@@ -55,3 +55,10 @@ The check makes that one change in a scratch copy and requires the exact
 wrong reading order. Python builds the pages by turning blank leaves and
 tracks physical serials on a separate stack. The Rust comparison uses
 scoped threads for independent sections and its own physical stack.
+* `replay` takes zero or more acknowledgements after the header, each
+  `ok JOB SERIAL SIDE`. Use F or B for SIDE. The limit is 4096 events.
+  Replay always starts at the beginning. A refused record gives its
+  one-based event index and reason. Only an acknowledgement for the
+  expected job, serial and side advances the run. A `next` line has the
+  same fields as `ok` and describes an uncharged proposal. Append another
+  record to the line and run again to continue.
