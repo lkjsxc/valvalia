@@ -1,3 +1,5 @@
+mod matching;
+mod delivery;
 mod protocol;
 mod worker;
 mod dispatch;
@@ -20,8 +22,19 @@ fn process(line: &str, row: usize) -> String {
         }
         start = 2;
     }
+    let mut fault = delivery::Fault::Clean;
+    if fields.len() > start && fields[start] == "inject" {
+        if fields.len() <= start + 1 {
+            return format!("error {} {} missing\n", row, start + 2);
+        }
+        match delivery::parse(fields[start + 1], start + 2) {
+            Ok(test) => fault = test,
+            Err(e) => return format!("error {} {} {}\n", row, e.field, e.reason),
+        }
+        start += 2;
+    }
     let words = &fields[start..];
-    let config = dispatch::Config { slots };
+    let config = dispatch::Config { slots, fault };
     match job::parse(words) {
         Ok(j) => match j.mode {
             job::Mode::Sections => layout::describe(j),

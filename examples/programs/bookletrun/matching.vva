@@ -1,0 +1,101 @@
+use crate::layout::Key;
+use crate::protocol::{Envelope, Order, Route, Side};
+
+// The owner's projection is independent of the reply's proposed key and
+// serial. Positions only locate the comparison, never the physical sheet.
+pub struct Expected {
+    pub job: usize,
+    pub id: usize,
+    pub slots: usize,
+    pub back: bool,
+}
+
+#[derive(Clone, Copy)]
+pub enum Rejection {
+    Generation,
+    Worker,
+    Position,
+    Job,
+    Key,
+    Serial,
+    Side,
+    Duplicate,
+    Missing,
+}
+
+impl Rejection {
+    pub fn name(self) -> String {
+        let msg = match self {
+            Rejection::Generation => "request",
+            Rejection::Worker => "worker",
+            Rejection::Position => "position",
+            Rejection::Job => "job",
+            Rejection::Key => "key",
+            Rejection::Serial => "serial",
+            Rejection::Side => "side",
+            Rejection::Duplicate => "duplicate",
+            Rejection::Missing => "missing",
+        };
+        String::from(msg)
+    }
+}
+
+impl Expected {
+    fn check(&self, proposed: Side, key: Key, order: Order) -> Result<(), Rejection> {
+        let a = proposed.address;
+        if a.job != self.job {
+            return Err(Rejection::Job);
+        }
+        if a.key != key {
+            return Err(Rejection::Key);
+        }
+        if a.serial != order.serial {
+            return Err(Rejection::Serial);
+        }
+        if a.back != self.back {
+            return Err(Rejection::Side);
+        }
+        Ok(())
+    }
+
+    pub fn collect(&self, batches: &[Envelope], orders: &[Order],
+                   routes: &[Route], keys: &[Key]) -> Result<Vec<Side>, Rejection> {
+        let mut delivered = vec![false; self.slots];
+        let mut by_position: Vec<Option<Side>> = vec![None; orders.len()];
+        for batch in batches {
+            if batch.id != self.id {
+                return Err(Rejection::Generation);
+            }
+            if batch.worker >= self.slots || delivered[batch.worker] {
+                return Err(Rejection::Worker);
+            }
+            delivered[batch.worker] = true;
+            for &side in &batch.items {
+                let at = side.position;
+                if at >= orders.len() {
+                    return Err(Rejection::Position);
+                }
+                let order = orders[at];
+                if routes[order.slot].worker != batch.worker {
+                    return Err(Rejection::Worker);
+                }
+                self.check(side, keys[order.slot], order)?;
+                if by_position[at].is_some() {
+                    return Err(Rejection::Duplicate);
+                }
+                by_position[at] = Some(side);
+            }
+        }
+        if batches.len() != self.slots {
+            return Err(Rejection::Missing);
+        }
+        let mut ready = Vec::with_capacity(orders.len());
+        for entry in by_position {
+            match entry {
+                Some(item) => ready.push(item),
+                None => return Err(Rejection::Missing),
+            }
+        }
+        Ok(ready)
+    }
+}

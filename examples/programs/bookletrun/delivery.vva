@@ -1,0 +1,106 @@
+use crate::job::{self, Error};
+use crate::protocol::{Envelope, Side};
+
+// A delivery rehearsal damages one copy of the replies. Preserve the
+// originals so the owner can ask for delivery again without reprinting.
+#[derive(Clone, Copy)]
+pub enum Fault {
+    Clean,
+    Missing,
+    Duplicate,
+    Stale,
+    OtherJob,
+    OtherKey,
+    OtherSide,
+    OldRequest,
+    OtherWorker,
+    OutOfRange,
+}
+
+pub fn parse(name: &str, field: usize) -> Result<Fault, Error> {
+    match name {
+        "missing" => Ok(Fault::Missing),
+        "duplicate" => Ok(Fault::Duplicate),
+        "stale" => Ok(Fault::Stale),
+        "job" => Ok(Fault::OtherJob),
+        "key" => Ok(Fault::OtherKey),
+        "side" => Ok(Fault::OtherSide),
+        "request" => Ok(Fault::OldRequest),
+        "worker" => Ok(Fault::OtherWorker),
+        "position" => Ok(Fault::OutOfRange),
+        _ => Err(job::error(field, "delivery")),
+    }
+}
+
+pub struct Delivery {
+    pub fault: Fault,
+    pub lost: Option<Side>,
+}
+
+impl Delivery {
+    pub fn new(fault: Fault) -> Self {
+        Self { fault, lost: None }
+    }
+
+    pub fn save(&mut self, spoiled: Side) {
+        if matches!(self.fault, Fault::Stale) && self.lost.is_none() {
+            self.lost = Some(spoiled);
+        }
+    }
+
+    fn applicable(&self, item: Side) -> bool {
+        if matches!(self.fault, Fault::Stale) {
+            if let Some(old) = self.lost {
+                return item.address.key == old.address.key
+                    && item.address.serial != old.address.serial;
+            }
+            return false;
+        }
+        item.position == 0
+    }
+
+    pub fn rehearse(&mut self, original: &[Envelope], count: usize) -> Option<Vec<Envelope>> {
+        if matches!(self.fault, Fault::Clean) {
+            return None;
+        }
+        let mut copy = Vec::new();
+        let mut changed = false;
+        for batch in original {
+            let mut items = Vec::new();
+            let mut id = batch.id;
+            let mut worker = batch.worker;
+            for &item in &batch.items {
+                if !changed && self.applicable(item) {
+                    changed = true;
+                    let mut bad = item;
+                    match self.fault {
+                        Fault::Missing => continue,
+                        Fault::Duplicate => items.push(item),
+                        Fault::Stale => {
+                            let previous = self.lost.unwrap();
+                            bad.address = previous.address;
+                            bad.pair = previous.pair;
+                        },
+                        Fault::OtherJob => bad.address.job += 1,
+                        Fault::OtherKey => bad.address.key.depth += 1,
+                        Fault::OtherSide => bad.address.back = false,
+                        Fault::OldRequest => id -= 1,
+                        Fault::OtherWorker => worker = original.len(),
+                        Fault::OutOfRange => bad.position = count,
+                        Fault::Clean => {},
+                    }
+                    items.push(bad);
+                } else {
+                    items.push(item);
+                }
+            }
+            copy.push(Envelope { id, worker, items });
+        }
+        if changed {
+            self.fault = Fault::Clean;
+            Some(copy)
+        } else {
+            None
+        }
+    }
+}

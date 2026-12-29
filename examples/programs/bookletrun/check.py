@@ -95,6 +95,10 @@ def check(engine, stage, suite):
         batch, result = oracle.workers()
         data += batch
         expected += result
+    if stage >= 10:
+        batch, result = oracle.deliveries()
+        data += batch
+        expected += result
     if suite == "one" or suite.startswith("two"):
         if stage < 4:
             raise ValueError("matrix starts at stage 4")
@@ -124,7 +128,7 @@ def check(engine, stage, suite):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=["interpreter", "native"])
-    p.add_argument("--through", type=int, required=True, choices=range(1, 10))
+    p.add_argument("--through", type=int, required=True, choices=range(1, 11))
     p.add_argument("--suite", default="all", choices=["all", "one", "two", "two-odd", "two-even", "core"])
     args = p.parse_args()
     check(args.engine, args.through, args.suite)

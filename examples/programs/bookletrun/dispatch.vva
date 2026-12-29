@@ -1,3 +1,6 @@
+use crate::matching::Expected;
+use crate::delivery::{Fault, Delivery};
+use crate::layout::Key;
 use crate::fold::Sheet;
 use crate::job::Job;
 use crate::protocol::{Address, Command, Envelope, Mail, Order, Receipt, Request, Route, Side};
@@ -6,11 +9,14 @@ use crate::worker::{self, Worker};
 #[derive(Clone, Copy)]
 pub struct Config {
     pub slots: usize,
+    pub fault: Fault,
 }
 
 pub struct Dispatch {
     pub slots: Vec<Worker>,
     pub routes: Vec<Route>,
+    pub keys: Vec<Key>,
+    pub delivery: Delivery,
     pub version: usize,
     pub job: Job,
 }
@@ -21,16 +27,21 @@ impl Dispatch {
         for i in 0..config.slots {
             slots.push(Worker::new(i, j.id));
         }
+        let mut keys = Vec::new();
         let mut routes = Vec::with_capacity(j.keys);
         let per_copy = (j.sheets + j.section - 1) / j.section;
         for &sheet in book {
             let key = sheet.key;
+            keys.push(key);
             let ordinal = (key.copy - 1) * per_copy + key.section - 1;
             let worker = ordinal % config.slots;
             let local = slots[worker].assign(sheet);
             routes.push(Route { worker, local });
         }
-        Self { slots, routes, version: 0, job: j }
+        Self {
+            slots, routes, keys, version: 0, job: j,
+            delivery: Delivery::new(config.fault),
+        }
     }
 
     fn begin(&mut self) {
@@ -67,7 +78,7 @@ impl Dispatch {
         answers
     }
 
-    pub fn prepare(&mut self, orders: &[Order], back: bool) -> Vec<Side> {
+    pub fn prepare(&mut self, orders: &[Order], back: bool, text: &mut String) -> Vec<Side> {
         if orders.is_empty() {
             return Vec::new();
         }
@@ -76,15 +87,24 @@ impl Dispatch {
             self.route(orders[i], back, i, None);
         }
         let batches = self.join();
-        let mut ordered = Vec::new();
-        for batch in batches {
-            for side in batch.items {
-                ordered.push(side);
+        let expected = Expected {
+            job: self.job.id,
+            id: self.version,
+            slots: self.slots.len(),
+            back,
+        };
+        if back {
+            if let Some(broken) = self.delivery.rehearse(&batches, orders.len()) {
+                match expected.collect(&broken, orders, &self.routes, &self.keys) {
+                    Err(reason) => text.push_str(&format!("refuse batch {}\n", reason.name())),
+                    Ok(_) => panic!("damaged delivery accepted"),
+                }
             }
         }
-        ordered.sort_by_key(|item| item.position);
-        assert_eq!(ordered.len(), orders.len());
-        ordered
+        match expected.collect(&batches, orders, &self.routes, &self.keys) {
+            Ok(ordered) => ordered,
+            Err(_) => panic!("invalid worker reply"),
+        }
     }
 
     pub fn notify(&mut self, results: &[Receipt], back: bool) {

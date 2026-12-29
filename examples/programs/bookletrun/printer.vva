@@ -119,7 +119,7 @@ impl Printer {
         for i in 0..selected.len() {
             fronts.push(Order { slot: selected[i], serial: self.paper.fed + i + 1 });
         }
-        let replies = self.dispatch.prepare(&fronts, false);
+        let replies = self.dispatch.prepare(&fronts, false, &mut self.text);
         let mut outcomes = Vec::new();
         let mut survivors = Vec::new();
         let mut stack = Vec::new();
@@ -158,7 +158,7 @@ impl Printer {
             survivors.clear();
         }
         survivors.reverse();
-        let backs = self.dispatch.prepare(&survivors, true);
+        let backs = self.dispatch.prepare(&survivors, true, &mut self.text);
         let mut position = 0usize;
         let mut returned = Vec::new();
         // Even the paused and canceled paths must observe an empty pop.
@@ -187,6 +187,7 @@ impl Printer {
                     let mut marked = ticket;
                     marked.mark(back);
                     if matches!(outcome, Outcome::Jam) {
+                        self.dispatch.delivery.save(backs[position - 1]);
                         back.write(sheet.key, &mut self.text, "jam");
                         marked.spoil(&mut self.paper);
                         self.check_limit(slot);
@@ -200,6 +201,7 @@ impl Printer {
             }
         }
         self.dispatch.notify(&returned, true);
+        log.reconcile(&self.paper, self.canceled);
         !stopped
     }
 

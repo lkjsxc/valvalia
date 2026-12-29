@@ -24,6 +24,8 @@ pub struct Log {
     pub automatic: bool,
     pub records: Vec<Ack>,
     pub position: usize,
+    pub jams: usize,
+    pub completed: usize,
     // Index by serial. Zero is reserved, one means front, two means both.
     pub seen: Vec<usize>,
 }
@@ -60,7 +62,7 @@ pub fn parse(j: Job, words: &[&str]) -> Result<Log, Error> {
         records.push(Ack { job, serial, back, jam: words[i] == "jam" });
         i += 4;
     }
-    Ok(Log { cancel, automatic, records, position: 0, seen: vec![0usize] })
+    Ok(Log { cancel, automatic, records, position: 0, jams: 0, completed: 0, seen: vec![0usize] })
 }
 
 impl Log {
@@ -105,7 +107,26 @@ impl Log {
         } else {
             self.seen.push(1);
         }
-        if jam { Outcome::Jam } else { Outcome::Good }
+        if jam {
+            self.jams += 1;
+            Outcome::Jam
+        } else {
+            if proposal.back {
+                self.completed += 1;
+            }
+            Outcome::Good
+        }
+    }
+
+    pub fn reconcile(&self, paper: &crate::account::Paper, canceled: bool) {
+        assert_eq!(paper.fed, self.seen.len() - 1);
+        assert_eq!(paper.complete, self.completed);
+        let mut expected = self.jams;
+        if canceled {
+            expected += self.seen.len() - 1 - self.jams - self.completed;
+        }
+        assert_eq!(paper.spoiled, expected);
+        assert!(paper.balanced());
     }
 
     pub fn finish(&mut self, j: Job, text: &mut String) {

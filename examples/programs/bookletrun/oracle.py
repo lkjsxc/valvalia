@@ -253,3 +253,22 @@ def workers():
                 line, result = replay(args, records)
                 cases.append((f"serial {count} " + line, result))
     return batch(cases)
+
+
+def deliveries():
+    cases = []
+    args = (10, 13, 2, 2, 4)
+    for fault in ("missing", "duplicate", "job", "key", "side", "request", "worker",
+                  "position", "stale"):
+        log = generate(args, {4} if fault == "stale" else set())
+        line, answer = replay(args, log)
+        lines = answer.splitlines(keepends=True)
+        for i, row in enumerate(lines):
+            if " B " in row and (fault != "stale" or int(row.split()[1]) > 4):
+                reason = "serial" if fault == "stale" else fault
+                lines.insert(i, f"refuse batch {reason}\n")
+                break
+        else:
+            raise AssertionError("no target back")
+        cases.append((f"serial 3 inject {fault} " + line, "".join(lines)))
+    return batch(cases)

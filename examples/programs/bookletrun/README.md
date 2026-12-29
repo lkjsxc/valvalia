@@ -12,8 +12,8 @@ D=examples/programs/bookletrun
 V="$VALVALIA_COMPILER"
 "$V" run "$D/main.vva" --no-store --library-dir "${V%/*}/library" --engine native \
     --grant input --grant out < "$D/fixtures/duplex.in"
-python3 -B "$D/check.py" interpreter --through 9
-python3 -B "$D/check.py" native --through 9
+python3 -B "$D/check.py" interpreter --through 10
+python3 -B "$D/check.py" native --through 10
 mkdir -p target
 rustc --edition=2021 -O "$D/reference.rs" -o target/booklet-reference
 target/booklet-reference < "$D/fixtures/duplex.in"
@@ -125,3 +125,18 @@ If the two-copy suite takes too long in one process, split it into
 `--suite two-odd` and `--suite two-even` by page count. Separate suites
 change case order and start fresh processes. Jobs carry no state across
 input lines.
+
+## Delivery rehearsal
+
+Insert `inject NAME` before the job mode, after any worker prefix. The
+owner checks a damaged copy, reports a refusal, then accepts the original
+complete delivery under the same request. This changes no feed or charge.
+The names `missing`, `duplicate`, `job`, `key`, `side`, `request`, `worker`
+and `position` each change the first back delivery. `stale` waits for a
+spoiled back and uses its actual pair and old serial when the same key
+returns. A job with no such retry cannot exercise that fault.
+
+The owner checks every batch identity and source, then associates each
+reply with an outstanding position and checks the job, key, serial and
+side there. Only a complete unique set can feed the stack. At each tray
+boundary the accepted event counts are compared with the ticket ledger.
