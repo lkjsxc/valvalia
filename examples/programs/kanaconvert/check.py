@@ -104,13 +104,37 @@ def edit_cases(stage):
         yield [], ["!", 1, 0, "~", "~", "+", "😀", "!", 1, 3, "~", "~"]
 
 
-def session(book, ops, t=COSTS):
+def partitions():
+    yield [("かみを", "髪を", 1, 1)], ["+", "か", "+", "み", "+", "を", "-", 1, "+", "を"]
+    yield KAMI, ["+", "かみを", "!", 2, 1, "~", "-", 2, "+", "みを"]
+    yield [("a", "A", 0, 0), ("b", "B", 0, 0)], ["+", "ab", "-", 3, "!", 1, 1, "~"]
+    yield [], ["+", "😀", "!", 2, 1, "!", 1, 0, "~"]
+
+
+def batches(book, s, counts, width, prefix):
+    out = ""
+    for slot in range(width):
+        size = max([len(w[0]) for w in book[slot::width]], default=0)
+        hits = []
+        for i in range(len(s)):
+            for j, _, k, v, c, b in choices(book, s, i, counts):
+                if j < len(book) and j % width == slot and i + len(k) > prefix:
+                    hits.append((i+len(k), j, i, b))
+        tail = s[-size:] if size else ""
+        out += f"batch {slot} {prefix} {len(s)} {len(hits)}\t{tail}\n"
+        for hi, j, lo, price in sorted(hits):
+            out += f"match {hi} {j} {lo} {price}\n"
+    return out
+
+
+def session(book, ops, t=COSTS, width=0):
     s = out = ""
     rev = 0
     counts = [0]*len(book)
     history = []
     commands = iter(ops)
     for op in commands:
+        old, start = rev, len(s)
         if op == "+":
             s += next(commands)
             rev += 1
@@ -150,6 +174,9 @@ def session(book, ops, t=COSTS):
                 rev += 1
         else:
             assert op == "?"
+        if width and old != rev:
+            prefix = start if op == "+" else len(s) if op == "-" else 0
+            out += batches(book, s, counts, width, prefix)
         out += f"state {rev} {len(s)}\n"
         out += "uses" + "".join(f" {n}" for n in counts) + "\n"
         out += show(exhaustive(book, s, t, counts), s, t)
@@ -227,6 +254,13 @@ def fixtures(stage):
         yield line("E", [], ZERO, *(["?"]*129)), "error commands 135\n"
         yield line("E", [], ZERO, "+") + b"\t\xff", "error utf8 0\n"
 
+    if stage >= 9:
+        for book, ops in partitions():
+            for width in range(1, 5):
+                yield line("B", book, COSTS, width, *ops), session(book, ops, width=width)
+        for width in (0, 5):
+            yield line("B", [], ZERO, width, "?"), "error range 7\n"
+
 
 def run(cmd, data=b"", timeout=300):
     p = subprocess.run(cmd, input=data, stdout=subprocess.PIPE, timeout=timeout)
@@ -270,7 +304,7 @@ def check(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", type=int, choices=range(1, 9), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 10), required=True)
     options = parser.parse_args()
     try:
         check(options)

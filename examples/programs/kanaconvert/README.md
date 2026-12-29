@@ -18,7 +18,7 @@ v="$VALVALIA_COMPILER"
 rustc --edition=2021 -O "$p/model.rs" -o target/kana-model
 target/kana-model < "$p/fixtures/kami.tsv"
 for engine in interpreter native; do
-    python3 -B "$p/check.py" "$engine" --through 8
+    python3 -B "$p/check.py" "$engine" --through 9
     python3 -B "$p/wrong.py" "$engine"
 done
 ```
@@ -44,6 +44,7 @@ mode's arguments. Numbers are unsigned decimal. A class is 0 or 1.
 | A | reading | Best two paths from a fresh scan and path table |
 | I | reading | Check the index against a scan, print hits by end and ID, then paths |
 | V | one or more readings | Compare every prefix row for a paste and successive scalar appends, then print paths for each reading |
+| B | slot count, command fields | Serial partitioned dictionary search |
 | E | command fields | Incremental edits |
 | F | command fields | Same edits with a fresh scan after each change |
 
@@ -89,6 +90,20 @@ position, follow the new text backward in the trie, visiting each terminal
 along the way. The index stores IDs, so the price can change without
 rebuilding it. In I, a separate candidate list borrows names from a
 longer-lived catalog. The catalog owns the strings, even after a list moves.
+
+## Dictionary batches
+
+B takes 1 to 4 slots and the same commands as E. Entry ID modulo the
+width determines its permanent slot. A worker keeps its reverse index
+and the last scalars up to its longest reading. An erase restores that
+suffix from the owner's retained tape. A worker with no words keeps
+an empty suffix.
+
+Each accepted change emits one `batch SLOT PREFIX LIMIT SIZE` line per
+slot with its new tail after a tab. Each `match END ID START PRICE`
+line describes one of the SIZE dictionary hits. Endings satisfy
+`PREFIX < END <= LIMIT`. Quiet slots send empty batches. Hits are sorted
+by ending and ID. The owner merges those lists and adds literals.
 
 ## Why keep two per class?
 

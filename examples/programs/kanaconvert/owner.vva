@@ -1,0 +1,105 @@
+use crate::batch::{self, Batch, Range, Reply, Request, Slot};
+use crate::catalog::Catalog;
+use crate::lattice::Table;
+use crate::matches::Choice;
+use crate::tape::Tape;
+use crate::wire::{self, Fault};
+
+// The cursor for each slot only goes forward. Partitioning by ID modulo
+// width means the owner must merge even within a single ending.
+struct Merge {
+    cursors: Vec<usize>,
+}
+
+fn begin(width: usize) -> Merge {
+    Merge { cursors: vec![0usize; width] }
+}
+
+impl Merge {
+    fn next(&self, replies: &[Reply], end: usize) -> Option<usize> {
+        let mut best = None;
+        let mut id = usize::MAX;
+        for i in 0..replies.len() {
+            let hits = &replies[i].batch.hits;
+            let pos = self.cursors[i];
+            if pos < hits.len() && hits[pos].end == end && hits[pos].id < id {
+                id = hits[pos].id;
+                best = Some(i);
+            }
+        }
+        best
+    }
+
+    fn at(&mut self, replies: &[Reply], end: usize) -> Vec<Choice> {
+        let mut edges = Vec::new();
+        while let Some(slot) = self.next(replies, end) {
+            let pos = self.cursors[slot];
+            edges.push(replies[slot].batch.hits[pos]);
+            self.cursors[slot] += 1;
+        }
+        edges
+    }
+}
+
+fn describe(batch: &Batch, tail: &[char], out: &mut String) {
+    out.push_str("batch");
+    wire::column(out, batch.slot);
+    wire::column(out, batch.range.prefix);
+    wire::column(out, batch.range.limit);
+    wire::column(out, batch.hits.len());
+    out.push('\t');
+    for unit in tail {
+        out.push(*unit);
+    }
+    out.push('\n');
+    for edge in &batch.hits {
+        out.push_str("match");
+        wire::column(out, edge.end);
+        wire::column(out, edge.id);
+        wire::column(out, edge.start);
+        wire::column(out, edge.price);
+        out.push('\n');
+    }
+}
+
+pub struct Owner {
+    pub slots: Vec<Slot>,
+    trace: String,
+}
+
+pub fn new(book: &Catalog, width: usize) -> Owner {
+    Owner { slots: batch::partition(book, width), trace: String::new() }
+}
+
+impl Owner {
+    pub fn active(&self) -> bool {
+        !self.slots.is_empty()
+    }
+
+    pub fn drain(&mut self, out: &mut String) {
+        out.push_str(&self.trace);
+        self.trace.clear();
+    }
+
+    fn install(&mut self, replies: Vec<Reply>) {
+        for reply in replies {
+            let slot = reply.batch.slot;
+            describe(&reply.batch, &reply.next.tail, &mut self.trace);
+            self.slots[slot].state = reply.next;
+        }
+    }
+
+    pub fn update(&mut self, book: &Catalog, tape: &Tape, counts: &[usize],
+                  table: &mut Table) -> Result<(), Fault> {
+        let range = Range { prefix: table.len(), limit: tape.len() };
+        let request = Request { book, tape, counts, range };
+        let replies = batch::serial(&self.slots, &request);
+        let mut merge = begin(replies.len());
+        for pos in range.prefix..range.limit {
+            let edges = merge.at(&replies, pos + 1);
+            table.advance(book, &edges)?;
+        }
+        self.install(replies);
+        Ok(())
+    }
+}

@@ -1,0 +1,106 @@
+use crate::catalog::Catalog;
+use crate::index::{self, Index};
+use crate::matches::Choice;
+use crate::tape::Tape;
+
+// A partition never owns the whole sentence. Its durable data is the
+// immutable dictionary index and a short suffix of the last accepted input.
+pub struct Slot {
+    pub id: usize,
+    pub index: Index,
+    pub state: State,
+}
+
+pub struct State {
+    pub consumed: usize,
+    pub tail: Vec<char>,
+}
+
+pub fn partition(book: &Catalog, width: usize) -> Vec<Slot> {
+    let mut slots = Vec::new();
+    for id in 0..width {
+        let index = index::build(book, id, width);
+        let state = State { consumed: 0, tail: Vec::new() };
+        slots.push(Slot { id, index, state });
+    }
+    slots
+}
+
+// The half-open input range [prefix, limit) requests all dictionary
+// matches with prefix < end <= limit. Empty ranges still move tails.
+#[derive(Copy, Clone)]
+pub struct Range {
+    pub prefix: usize,
+    pub limit: usize,
+}
+
+pub struct Request<'a> {
+    pub book: &'a Catalog,
+    pub tape: &'a Tape,
+    pub counts: &'a [usize],
+    pub range: Range,
+}
+
+pub struct Batch {
+    pub slot: usize,
+    pub range: Range,
+    pub hits: Vec<Choice>,
+}
+
+pub struct Reply {
+    pub next: State,
+    pub batch: Batch,
+}
+
+// An erase can expose scalars outside even the largest retained suffix.
+// In that case reconstruct the suffix directly from the retained tape.
+fn start_window(slot: &Slot, request: &Request<'_>) -> Vec<char> {
+    let prefix = request.range.prefix;
+    if prefix == slot.state.consumed {
+        return slot.state.tail.clone();
+    }
+    let from = prefix.saturating_sub(slot.index.longest);
+    let mut window = Vec::new();
+    for i in from..prefix {
+        window.push(request.tape.units[i]);
+    }
+    window
+}
+
+fn finish_window(window: &[char], consumed: usize, longest: usize) -> State {
+    let first = window.len().saturating_sub(longest);
+    let mut tail = Vec::new();
+    for pos in first..window.len() {
+        tail.push(window[pos]);
+    }
+    State { consumed, tail }
+}
+
+// Read one snapshot and return a proposal by value. No worker edits the
+// owner, lends a string, performs I/O or manufactures literal choices.
+pub fn search(slot: &Slot, request: &Request<'_>) -> Reply {
+    let range = request.range;
+    let mut window = start_window(slot, request);
+    let origin = range.prefix - window.len();
+    let mut hits = Vec::new();
+    for i in range.prefix..range.limit {
+        window.push(request.tape.units[i]);
+        let found = slot.index.ending(
+            request.book, &window, window.len(), origin, request.counts,
+        );
+        for edge in found {
+            hits.push(edge);
+        }
+    }
+    let next = finish_window(&window, range.limit, slot.index.longest);
+    let batch = Batch { slot: slot.id, range, hits };
+    Reply { next, batch }
+}
+
+pub fn serial(slots: &[Slot], request: &Request<'_>) -> Vec<Reply> {
+    let mut replies = Vec::with_capacity(slots.len());
+    for slot in slots {
+        replies.push(search(slot, request));
+    }
+    replies
+}

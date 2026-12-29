@@ -8,6 +8,8 @@ mod index;
 mod candidates;
 mod editor;
 mod learning;
+mod batch;
+mod owner;
 
 use crate::wire::{Fault, fault};
 
@@ -23,8 +25,15 @@ fn request(data: &[u8], out: &mut String) -> Result<(), Fault> {
     let book = catalog::read(&mut fields)?;
     if mode == "D" {
         catalog::describe(&book, out);
-    } else if mode == "E" || mode == "F" {
-        editor::script(&book, &mut fields, mode == "F", out)?;
+    } else if mode == "E" || mode == "F" || mode == "B" {
+        let mut width = 0usize;
+        if mode == "B" {
+            width = fields.number(4)?;
+            if width == 0 {
+                return Err(fault("range", fields.pos));
+            }
+        }
+        editor::script(&book, &mut fields, mode == "F", width, out)?;
     } else if mode == "V" {
         editor::verify(&book, &mut fields, out)?;
     } else if mode == "M" || mode == "P" || mode == "A" || mode == "I" {

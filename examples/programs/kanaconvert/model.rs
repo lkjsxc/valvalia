@@ -201,7 +201,7 @@ fn request(raw: &[u8]) -> Answer<String> {
     let book = Book { entries, trans };
     let mut out = String::new();
     match mode {
-        "E" | "F" => script(&book, &mut r, &mut out, mode)?,
+        "E" | "F" | "B" => script(&book, &mut r, &mut out, mode)?,
         "D" => {
             let [a, b, c, d] = book.trans;
             writeln!(out, "costs {a} {b} {c} {d}").unwrap();
@@ -331,6 +331,15 @@ fn main() {
 }
 
 fn script(b: &Book, r: &mut Reader<'_>, out: &mut String, mode: &str) -> Answer<()> {
+    let width = if mode == "B" {
+        let n = r.int(4)?;
+        if n == 0 {
+            return Err(format!("range {}", r.n));
+        }
+        n
+    } else {
+        0
+    };
     let mut revision = 0;
     let mut reading = String::new();
     let mut history = Vec::new();
@@ -343,6 +352,8 @@ fn script(b: &Book, r: &mut Reader<'_>, out: &mut String, mode: &str) -> Answer<
         if steps > 128 {
             return Err(format!("commands {}", r.n));
         }
+        let previous = revision;
+        let start = reading.chars().count();
         match op {
             "+" => {
                 let add = r.take()?;
@@ -418,6 +429,14 @@ fn script(b: &Book, r: &mut Reader<'_>, out: &mut String, mode: &str) -> Answer<
         if work * (counts.len() + 1) > 65536 {
             return Err("work 0".into());
         }
+        if width > 0 && revision != previous {
+            let prefix = match op {
+                "+" => start,
+                "-" => reading.chars().count(),
+                _ => 0,
+            };
+            report_batches(b, &reading, &counts, width, prefix, out);
+        }
         writeln!(out, "state {revision} {}", reading.chars().count()).unwrap();
         out.push_str("uses");
         for n in &counts {
@@ -435,4 +454,45 @@ fn script(b: &Book, r: &mut Reader<'_>, out: &mut String, mode: &str) -> Answer<
         return Err(format!("missing {}", r.n + 1));
     }
     Ok(())
+}
+
+fn report_batches(
+    b: &Book,
+    text: &str,
+    counts: &[usize],
+    width: usize,
+    prefix: usize,
+    out: &mut String,
+) {
+    let rows = search(b, text, counts);
+    for slot in 0..width {
+        let longest = b
+            .entries
+            .iter()
+            .skip(slot)
+            .step_by(width)
+            .map(|w| w.key.chars().count())
+            .max()
+            .unwrap_or(0);
+        let suffix: String = text
+            .chars()
+            .skip(rows.len().saturating_sub(longest))
+            .collect();
+        let mut hits = rows
+            .iter()
+            .flatten()
+            .filter(|e| e.id < b.entries.len() && e.id % width == slot && e.hi > prefix)
+            .collect::<Vec<_>>();
+        hits.sort_by_key(|e| (e.hi, e.id));
+        writeln!(
+            out,
+            "batch {slot} {prefix} {} {}\t{suffix}",
+            rows.len(),
+            hits.len()
+        )
+        .unwrap();
+        for e in hits {
+            writeln!(out, "match {} {} {} {}", e.hi, e.id, e.lo, e.price).unwrap();
+        }
+    }
 }
