@@ -2142,7 +2142,7 @@ impl<H: Host> Interpreter<'_, H> {
         }
         if self.stack.used.saturating_add(charge) > self.host.stack_bytes() / STACK_CELL_BYTES {
             // The native frame constructor also reports the callee's first line.
-            let (file, instruction) = self.instruction_at(function, 0usize)?;
+            let (file, instruction) = self.instruction_at(self.program, function, 0usize)?;
             self.site = Site { function, file, line: instruction.line };
             return Err(self.trap(8, "stack exhausted"));
         }
@@ -3131,591 +3131,599 @@ impl<H: Host> Interpreter<'_, H> {
         }
         self.put_local(frame, dst, result)
     }
-    fn instruction_at(
+    fn instruction_at<'p>(
         &self,
+        program: &'p Program,
         function: usize,
         pc: usize,
-    ) -> Result<(usize, ir::Instruction), RunError> {
-        let declaration = self
-            .program
+    ) -> Result<(usize, &'p Instruction), RunError> {
+        let declaration = program
             .functions
             .get(function)
             .ok_or_else(|| self.invalid("unknown function"))?;
         let instruction = declaration
             .body
             .get(pc)
-            .ok_or_else(|| self.invalid("function reaches its end without returning"))?
-            .clone();
+            .ok_or_else(|| self.invalid("function reaches its end without returning"))?;
         let file = instruction.file.unwrap_or(declaration.file);
         Ok((file, instruction))
     }
-    fn step(&mut self, mut frame: Frame, machine: &mut Option<&mut MachineModel>) -> Result<(), RunError> {
-        let (file, instruction) = self.instruction_at(frame.function, frame.pc)?;
-        self.site = Site {
-            function: frame.function,
-            file,
-            line: instruction.line,
-        };
-        let pc = frame.pc;
-        frame.pc += 1;
-        match instruction.op {
-            Op::Int { dst, value } => {
-                let value = if matches!(self.kind(self.local(&frame, dst)?.ty)?, TypeKind::Int { bits: 128, .. }) {
-                    Value::Wide(scalar::Wide { low: value as u64, high: if value < 0 { !0u64 } else { 0 } })
-                } else { Value::Bits(value as u64) };
-                self.put_local(&frame, dst, value)?;
-            }
-            Op::Float { dst, bits } => {
-                match self.kind(self.local(&frame, dst)?.ty)? {
-                    TypeKind::F32 if bits > 0xffff_ffff => return Err(self.invalid("float bit pattern exceeds f32 width")),
-                    TypeKind::F32 if bits & 0x7fff_ffff > 0x7f80_0000 && bits != 0x7fc0_0000 => {
-                        return Err(self.invalid("NaN literal must use the canonical representation"));
-                    }
-                    TypeKind::F32 | TypeKind::F64 => {}
-                    _ => return Err(self.invalid("float destination is not f64 or f32")),
+    /// Keep the current frame here until a call, cleanup or return suspends it.
+    /// The program is immutable throughout the run, including across host calls.
+    /// Constant evaluation counts work items and finite searches can inspect each
+    /// write, so those callers still yield after every instruction.
+    fn run_frame(
+        &mut self, program: &Program, mut frame: Frame,
+        machine: &mut Option<&mut MachineModel>, single_step: bool,
+    ) -> Result<(), RunError> {
+        loop {
+            let (file, instruction) = self.instruction_at(program, frame.function, frame.pc)?;
+            self.site = Site {
+                function: frame.function,
+                file,
+                line: instruction.line,
+            };
+            let pc = frame.pc;
+            frame.pc += 1;
+            match instruction.op {
+                Op::Int { dst, value } => {
+                    let value = if matches!(self.kind(self.local(&frame, dst)?.ty)?, TypeKind::Int { bits: 128, .. }) {
+                        Value::Wide(scalar::Wide { low: value as u64, high: if value < 0 { !0u64 } else { 0 } })
+                    } else { Value::Bits(value as u64) };
+                    self.put_local(&frame, dst, value)?;
                 }
-                self.put_local(&frame, dst, Value::Bits(bits))?;
-            }
-            Op::Unit { dst } => self.put_local(&frame, dst, Value::Unit)?,
-            Op::Text { dst, bytes } => {
-                let (inner, mutable) = self.reference_type(self.local(&frame, dst)?.ty)?;
-                if mutable {
-                    return Err(self.invalid("text literal needs a shared str reference"));
-                };
-                match self.kind(inner)? {
-                    TypeKind::Str => {
-                        if std::str::from_utf8(&bytes).is_err() {
-                            return Err(self.invalid("text literal is not UTF-8"));
+                Op::Float { dst, bits } => {
+                    match self.kind(self.local(&frame, dst)?.ty)? {
+                        TypeKind::F32 if bits > 0xffff_ffff => return Err(self.invalid("float bit pattern exceeds f32 width")),
+                        TypeKind::F32 if bits & 0x7fff_ffff > 0x7f80_0000 && bits != 0x7fc0_0000 => {
+                            return Err(self.invalid("NaN literal must use the canonical representation"));
                         }
+                        TypeKind::F32 | TypeKind::F64 => {}
+                        _ => return Err(self.invalid("float destination is not f64 or f32")),
                     }
-                    TypeKind::Array { inner, len } if *inner == ir::U8 && *len == bytes.len() => {}
-                    _ => {
-                        return Err(
-                            self.invalid("byte constant requires str or an exact-length u8 array")
-                        );
-                    }
+                    self.put_local(&frame, dst, Value::Bits(bits))?;
                 }
-                let key = (inner, bytes.clone());
-                let existing = match self.texts.get(&key) {
-                    Some(cell) => Some(*cell),
-                    None => None,
-                };
-                let cell = match existing {
-                    Some(cell) => cell,
-                    None => {
-                        let mut elements = Vec::new();
-                        for byte in &bytes {
-                            elements.push(self.allocate(
-                                ir::U8,
-                                Some(Value::Bits(*byte as u64)),
-                                true,
-                            )?);
-                        }
-                        let cell = self.allocate(inner, Some(Value::Sequence(elements)), true)?;
-                        self.texts.insert(key, cell);
-                        cell
-                    }
-                };
-                let access = Access {
-                    callable: Slot::none(),
-                    witness: Slot::none(),
-                    extent: Span::none(),
-                    cell,
-                    ty: inner,
-                    permissions: Vec::new(),
-                    writable: false,
-                };
-                let reference = self.borrow(&access, inner, false)?;
-                self.put_local(&frame, dst, reference)?;
-            }
-            Op::ImageRef { dst, name, bytes } => {
-                let (inner, mutable) = self.reference_type(self.local(&frame, dst)?.ty)?;
-                if mutable || name.is_empty() {
-                    return Err(self.invalid("image data requires a named shared reference"));
-                }
-                self.require_initializer(frame.function, inner)?;
-                let cell = self.image_object(inner, name, bytes)?;
-                let reference = self.borrow(&image_data::image_access(cell, inner), inner, false)?;
-                self.put_local(&frame, dst, reference)?;
-            }
-            Op::Read { dst, place, moving } => {
-                let source = self.resolve(&frame, &place)?;
-                if source.ty != self.local(&frame, dst)?.ty {
-                    return Err(self.invalid("read type differs"));
-                }
-                let value = if moving {
-                    self.keep_lent_owner(&source)?;
-                    let value = self.take_whole(&source)?;
-                    self.mark_hollow(source.cell);
-                    value
-                } else {
-                    self.copy_value(&source)?
-                };
-                self.put_local(&frame, dst, value)?;
-            }
-            Op::Borrow {
-                dst,
-                ref place,
-                mutable,
-            }
-            | Op::SliceBorrow {
-                dst,
-                ref place,
-                mutable,
-            } => {
-                let source = self.resolve(&frame, place)?;
-                let (inner, expected) = self.reference_type(self.local(&frame, dst)?.ty)?;
-                if expected != mutable {
-                    return Err(self.invalid("borrow mutability differs"));
-                }
-                let mut source = source;
-                if matches!(instruction.op, Op::SliceBorrow { .. }) {
-                    let element = match self.kind(source.ty)? {
-                        TypeKind::Slice { .. } | TypeKind::Str | TypeKind::Function { .. } | TypeKind::Dyn { .. } =>
-                            return Err(self.invalid("slice element must be sized")),
-                        _ if matches!(self.kind(inner)?, TypeKind::Slice { inner, .. } if *inner == source.ty) => {
-                            source.extent = Span::some(SequenceExtent { start: 0, count: 1, single: true });
-                            source.ty
-                        }
-                        TypeKind::Vec { inner } | TypeKind::Array { inner, .. } => *inner,
-                        _ => return Err(self.invalid("slice borrow requires Vec, array or one element")),
+                Op::Unit { dst } => self.put_local(&frame, dst, Value::Unit)?,
+                Op::Text { dst, ref bytes } => {
+                    let (inner, mutable) = self.reference_type(self.local(&frame, dst)?.ty)?;
+                    if mutable {
+                        return Err(self.invalid("text literal needs a shared str reference"));
                     };
-                    if !matches!(self.kind(inner)?, TypeKind::Slice { inner, .. } if *inner == element)
-                    {
-                        return Err(self.invalid("slice element differs"));
-                    }
-                    if matches!(self.kind(source.ty)?, TypeKind::Array { len: 0usize, .. }) && !source.extent.is_some() {
-                        // The view covers no storage, so it keeps nothing of the array.
-                        if mutable && !source.writable {
-                            return Err(self.error(InterpreterError::ConflictingAccess, "mutable borrow through an immutable place"));
+                    match self.kind(inner)? {
+                        TypeKind::Str => {
+                            if std::str::from_utf8(bytes).is_err() {
+                                return Err(self.invalid("text literal is not UTF-8"));
+                            }
                         }
-                        self.access(&source, mutable, true)?;
-                        source.cell = Location::nowhere();
-                        source.permissions = Vec::new();
-                        source.extent = Span::some(SequenceExtent { start: 0, count: 0, single: false });
+                        TypeKind::Array { inner, len } if *inner == ir::U8 && *len == bytes.len() => {}
+                        _ => {
+                            return Err(
+                                self.invalid("byte constant requires str or an exact-length u8 array")
+                            );
+                        }
                     }
-                } else if inner != source.ty {
-                    return Err(self.invalid("borrow referent type differs"));
+                    let key = (inner, bytes.clone());
+                    let existing = match self.texts.get(&key) {
+                        Some(cell) => Some(*cell),
+                        None => None,
+                    };
+                    let cell = match existing {
+                        Some(cell) => cell,
+                        None => {
+                            let mut elements = Vec::new();
+                            for byte in bytes {
+                                elements.push(self.allocate(
+                                    ir::U8,
+                                    Some(Value::Bits(*byte as u64)),
+                                    true,
+                                )?);
+                            }
+                            let cell = self.allocate(inner, Some(Value::Sequence(elements)), true)?;
+                            self.texts.insert(key, cell);
+                            cell
+                        }
+                    };
+                    let access = Access {
+                        callable: Slot::none(),
+                        witness: Slot::none(),
+                        extent: Span::none(),
+                        cell,
+                        ty: inner,
+                        permissions: Vec::new(),
+                        writable: false,
+                    };
+                    let reference = self.borrow(&access, inner, false)?;
+                    self.put_local(&frame, dst, reference)?;
                 }
-                let reference = self.borrow(&source, inner, mutable)?;
-                self.put_local(&frame, dst, reference)?;
-            }
-            Op::ViewRange {
-                dst,
-                ref place,
-                start,
-                end,
-                inclusive,
-                mutable,
-            } => {
-                let mut source = self.resolve(&frame, place)?;
-                let (inner, expected) = self.reference_type(self.local(&frame, dst)?.ty)?;
-                if expected != mutable {
-                    return Err(self.invalid("range mutability differs"));
+                Op::ImageRef { dst, ref name, ref bytes } => {
+                    let (inner, mutable) = self.reference_type(self.local(&frame, dst)?.ty)?;
+                    if mutable || name.is_empty() {
+                        return Err(self.invalid("image data requires a named shared reference"));
+                    }
+                    self.require_initializer(frame.function, inner)?;
+                    let cell = self.image_object(inner, name.clone(), bytes.clone())?;
+                    let reference = self.borrow(&image_data::image_access(cell, inner), inner, false)?;
+                    self.put_local(&frame, dst, reference)?;
                 }
-                let text = matches!(self.kind(source.ty)?, TypeKind::Str);
-                match self.kind(source.ty)? {
-                    TypeKind::Vec { inner: item }
-                    | TypeKind::Array { inner: item, .. }
-                    | TypeKind::Slice { inner: item, .. } => {
-                        if !matches!(self.kind(inner)?, TypeKind::Slice { inner: result, .. } if item == result)
+                Op::Read { dst, ref place, moving } => {
+                    let source = self.resolve(&frame, place)?;
+                    if source.ty != self.local(&frame, dst)?.ty {
+                        return Err(self.invalid("read type differs"));
+                    }
+                    let value = if moving {
+                        self.keep_lent_owner(&source)?;
+                        let value = self.take_whole(&source)?;
+                        self.mark_hollow(source.cell);
+                        value
+                    } else {
+                        self.copy_value(&source)?
+                    };
+                    self.put_local(&frame, dst, value)?;
+                }
+                Op::Borrow {
+                    dst,
+                    ref place,
+                    mutable,
+                }
+                | Op::SliceBorrow {
+                    dst,
+                    ref place,
+                    mutable,
+                } => {
+                    let source = self.resolve(&frame, place)?;
+                    let (inner, expected) = self.reference_type(self.local(&frame, dst)?.ty)?;
+                    if expected != mutable {
+                        return Err(self.invalid("borrow mutability differs"));
+                    }
+                    let mut source = source;
+                    if matches!(instruction.op, Op::SliceBorrow { .. }) {
+                        let element = match self.kind(source.ty)? {
+                            TypeKind::Slice { .. } | TypeKind::Str | TypeKind::Function { .. } | TypeKind::Dyn { .. } =>
+                                return Err(self.invalid("slice element must be sized")),
+                            _ if matches!(self.kind(inner)?, TypeKind::Slice { inner, .. } if *inner == source.ty) => {
+                                source.extent = Span::some(SequenceExtent { start: 0, count: 1, single: true });
+                                source.ty
+                            }
+                            TypeKind::Vec { inner } | TypeKind::Array { inner, .. } => *inner,
+                            _ => return Err(self.invalid("slice borrow requires Vec, array or one element")),
+                        };
+                        if !matches!(self.kind(inner)?, TypeKind::Slice { inner, .. } if *inner == element)
                         {
-                            return Err(self.invalid("range element type differs"));
+                            return Err(self.invalid("slice element differs"));
                         }
+                        if matches!(self.kind(source.ty)?, TypeKind::Array { len: 0usize, .. }) && !source.extent.is_some() {
+                            // The view covers no storage, so it keeps nothing of the array.
+                            if mutable && !source.writable {
+                                return Err(self.error(InterpreterError::ConflictingAccess, "mutable borrow through an immutable place"));
+                            }
+                            self.access(&source, mutable, true)?;
+                            source.cell = Location::nowhere();
+                            source.permissions = Vec::new();
+                            source.extent = Span::some(SequenceExtent { start: 0, count: 0, single: false });
+                        }
+                    } else if inner != source.ty {
+                        return Err(self.invalid("borrow referent type differs"));
                     }
-                    TypeKind::Str if !mutable && matches!(self.kind(inner)?, TypeKind::Str) => {}
-                    _ => return Err(self.invalid("range source or result type differs")),
+                    let reference = self.borrow(&source, inner, mutable)?;
+                    self.put_local(&frame, dst, reference)?;
                 }
-                if self.local(&frame, start)?.ty != ir::U64
-                    || self.local(&frame, end)?.ty != ir::U64
-                {
-                    return Err(self.invalid("range bounds must be usize"));
-                }
-                self.access(&source, mutable, true)?;
-                let (_, Value::Bits(start)) = self.take_local(&frame, start)? else {
-                    return Err(self.invalid("range start is not scalar"));
-                };
-                let (_, Value::Bits(mut end)) = self.take_local(&frame, end)? else {
-                    return Err(self.invalid("range end is not scalar"));
-                };
-                let count = self.sequence(&source)?.len() as u64;
-                if inclusive {
-                    if end >= count {
+                Op::ViewRange {
+                    dst,
+                    ref place,
+                    start,
+                    end,
+                    inclusive,
+                    mutable,
+                } => {
+                    let mut source = self.resolve(&frame, place)?;
+                    let (inner, expected) = self.reference_type(self.local(&frame, dst)?.ty)?;
+                    if expected != mutable {
+                        return Err(self.invalid("range mutability differs"));
+                    }
+                    let text = matches!(self.kind(source.ty)?, TypeKind::Str);
+                    match self.kind(source.ty)? {
+                        TypeKind::Vec { inner: item }
+                        | TypeKind::Array { inner: item, .. }
+                        | TypeKind::Slice { inner: item, .. } => {
+                            if !matches!(self.kind(inner)?, TypeKind::Slice { inner: result, .. } if item == result)
+                            {
+                                return Err(self.invalid("range element type differs"));
+                            }
+                        }
+                        TypeKind::Str if !mutable && matches!(self.kind(inner)?, TypeKind::Str) => {}
+                        _ => return Err(self.invalid("range source or result type differs")),
+                    }
+                    if self.local(&frame, start)?.ty != ir::U64
+                        || self.local(&frame, end)?.ty != ir::U64
+                    {
+                        return Err(self.invalid("range bounds must be usize"));
+                    }
+                    self.access(&source, mutable, true)?;
+                    let (_, Value::Bits(start)) = self.take_local(&frame, start)? else {
+                        return Err(self.invalid("range start is not scalar"));
+                    };
+                    let (_, Value::Bits(mut end)) = self.take_local(&frame, end)? else {
+                        return Err(self.invalid("range end is not scalar"));
+                    };
+                    let count = self.sequence(&source)?.len() as u64;
+                    if inclusive {
+                        if end >= count {
+                            return Err(self.trap(3, "range out of bounds"));
+                        }
+                        end += 1;
+                    }
+                    if start > end || end > count {
                         return Err(self.trap(3, "range out of bounds"));
                     }
-                    end += 1;
-                }
-                if start > end || end > count {
-                    return Err(self.trap(3, "range out of bounds"));
-                }
-                if text {
-                    for side in 0usize..2 {
-                        let endpoint = if side == 0 { start } else { end };
-                        if endpoint != 0 && endpoint < count {
-                            let cell = self.sequence(&source)?.at(endpoint as usize);
-                            let Value::Bits(byte) = self.value(cell)? else {
-                                return Err(self.invalid("text boundary is not a byte"));
-                            };
-                            if byte & 0xc0 == 0x80 {
-                                return Err(self.trap(3, "range endpoint is not a UTF-8 boundary"));
+                    if text {
+                        for side in 0usize..2 {
+                            let endpoint = if side == 0 { start } else { end };
+                            if endpoint != 0 && endpoint < count {
+                                let cell = self.sequence(&source)?.at(endpoint as usize);
+                                let Value::Bits(byte) = self.value(cell)? else {
+                                    return Err(self.invalid("text boundary is not a byte"));
+                                };
+                                if byte & 0xc0 == 0x80 {
+                                    return Err(self.trap(3, "range endpoint is not a UTF-8 boundary"));
+                                }
                             }
                         }
                     }
+                    source.extent = Span::some(SequenceExtent {
+                        start: source.extent.get().map_or(0, |extent| extent.start) + start as usize,
+                        count: (end - start) as usize,
+                        single: source.extent.get().map_or(false, |extent| extent.single),
+                    });
+                    let reference = self.borrow(&source, inner, mutable)?;
+                    self.put_local(&frame, dst, reference)?;
                 }
-                source.extent = Span::some(SequenceExtent {
-                    start: source.extent.get().map_or(0, |extent| extent.start) + start as usize,
-                    count: (end - start) as usize,
-                    single: source.extent.get().map_or(false, |extent| extent.single),
-                });
-                let reference = self.borrow(&source, inner, mutable)?;
-                self.put_local(&frame, dst, reference)?;
-            }
-            Op::Assign { place, src } => {
-                let destination = self.resolve(&frame, &place)?;
-                if self.initialized(destination.cell)? && !destination.writable {
-                    return Err(self.error(
-                        InterpreterError::ConflictingAccess,
-                        "assignment through an immutable place",
-                    ));
-                }
-                self.access(&destination, true, false)?;
-                if self.owner_payload(destination.cell)?
-                    && !(self.initialized(destination.cell)? && self.is_copy(destination.ty)?) {
-                    return Err(self.lost_obligation("assignment replaces or restores the payload of a must-consume owner"));
-                }
-                let (ty, value) = self.take_local(&frame, src)?;
-                if ty != destination.ty {
-                    return Err(self.invalid("assignment type differs"));
-                }
-                if let Some(old) = self.cells[destination.cell.index].value.take() {
-                    self.discard_scalar(old)?;
-                }
-                self.put(destination.cell, value)?;
-            }
-            Op::Drop { ref place } | Op::DropIf { ref place } => {
-                let optional = matches!(instruction.op, Op::DropIf { .. });
-                let access = self.resolve(&frame, place)?;
-                if matches!(self.kind(access.ty)?, TypeKind::Dyn { .. }) {
-                    return Err(self.invalid("dynamic payload can only be dropped through its owning box"));
-                }
-                let site = self.site;
-                self.push_work(Work::Frame(frame))?;
-                self.push_work(Work::Drop(DropWork {
-                    access,
-                    custom: CustomDrop::Static,
-                    release: false,
-                    optional,
-                    site,
-                }))?;
-                return Ok(());
-            }
-            Op::Unary { dst, op, src } => {
-                let (ty, value) = self.take_local(&frame, src)?;
-                if ty != self.local(&frame, dst)?.ty {
-                    return Err(self.invalid("unary result type differs"));
-                }
-                let value = match (self.kind(ty)?, value) {
-                    (TypeKind::Int { bits: 128, signed }, Value::Wide(value)) =>
-                        Value::Wide(self.wide_number(scalar::wide_unary(*signed, op, value))?),
-                    (_, Value::Bits(value)) => Value::Bits(self.number(scalar::unary(self.kind(ty)?, op, value))?),
-                    _ => return Err(self.invalid("unary operand is not scalar")),
-                };
-                self.put_local(&frame, dst, value)?;
-            }
-            Op::Binary {
-                dst,
-                op,
-                left,
-                right,
-            } => {
-                let (left_ty, left) = self.take_local(&frame, left)?;
-                let (right_ty, right) = self.take_local(&frame, right)?;
-                if left_ty != right_ty {
-                    return Err(self.invalid("binary operand types differ"));
-                }
-                let comparison = matches!(
-                    op,
-                    ir::BinaryOp::Eq
-                        | ir::BinaryOp::Ne
-                        | ir::BinaryOp::Lt
-                        | ir::BinaryOp::Le
-                        | ir::BinaryOp::Gt
-                        | ir::BinaryOp::Ge
-                );
-                if self.local(&frame, dst)?.ty != if comparison { ir::BOOL } else { left_ty } {
-                    return Err(self.invalid("binary result type differs"));
-                }
-                let value = match (self.kind(left_ty)?, left, right) {
-                    (TypeKind::Int { bits: 128, signed }, Value::Wide(left), Value::Wide(right)) => {
-                        let value = self.wide_number(scalar::wide_binary(*signed, op, left, right))?;
-                        if comparison { Value::Bits(value.low) } else { Value::Wide(value) }
+                Op::Assign { ref place, src } => {
+                    let destination = self.resolve(&frame, place)?;
+                    if self.initialized(destination.cell)? && !destination.writable {
+                        return Err(self.error(
+                            InterpreterError::ConflictingAccess,
+                            "assignment through an immutable place",
+                        ));
                     }
-                    (_, Value::Bits(left), Value::Bits(right)) =>
-                        Value::Bits(self.number(scalar::binary(self.kind(left_ty)?, op, left, right))?),
-                    _ => return Err(self.invalid("binary operands are not scalar")),
-                };
-                self.put_local(&frame, dst, value)?;
-            }
-            Op::DynBind { dst, witness, source } => {
-                if matches!(self.kind(self.local(&frame, dst)?.ty)?, TypeKind::Box { .. } | TypeKind::Rc { .. } | TypeKind::Weak { .. }) {
-                    self.bind_dyn_owner(&frame, dst, witness, source)?;
+                    self.access(&destination, true, false)?;
+                    if self.owner_payload(destination.cell)?
+                        && !(self.initialized(destination.cell)? && self.is_copy(destination.ty)?) {
+                        return Err(self.lost_obligation("assignment replaces or restores the payload of a must-consume owner"));
+                    }
+                    let (ty, value) = self.take_local(&frame, src)?;
+                    if ty != destination.ty {
+                        return Err(self.invalid("assignment type differs"));
+                    }
+                    if let Some(old) = self.cells[destination.cell.index].value.take() {
+                        self.discard_scalar(old)?;
+                    }
+                    self.put(destination.cell, value)?;
+                }
+                Op::Drop { ref place } | Op::DropIf { ref place } => {
+                    let optional = matches!(instruction.op, Op::DropIf { .. });
+                    let access = self.resolve(&frame, place)?;
+                    if matches!(self.kind(access.ty)?, TypeKind::Dyn { .. }) {
+                        return Err(self.invalid("dynamic payload can only be dropped through its owning box"));
+                    }
+                    let site = self.site;
                     self.push_work(Work::Frame(frame))?;
+                    self.push_work(Work::Drop(DropWork {
+                        access,
+                        custom: CustomDrop::Static,
+                        release: false,
+                        optional,
+                        site,
+                    }))?;
                     return Ok(());
                 }
-                let (interface, mutable) = self.reference_type(self.local(&frame, dst)?.ty)?;
-                let declaration = self.program.dyn_witnesses.get(witness)
-                    .ok_or_else(|| self.invalid("dynamic binding has an unknown witness"))?;
-                let payload = declaration.payload;
-                if declaration.owned || declaration.interface != interface || !matches!(self.kind(interface)?, TypeKind::Dyn { .. }) {
-                    return Err(self.invalid("dynamic binding witness belongs to another interface"));
-                }
-                let (source_ty, source_mutable) = self.reference_type(self.local(&frame, source)?.ty)?;
-                if source_ty != payload || source_mutable != mutable {
-                    return Err(self.invalid("dynamic binding source differs from its payload or receiver mode"));
-                }
-                let Value::Reference(mut reference) = self.take_local(&frame, source)?.1 else {
-                    return Err(self.invalid("dynamic binding source is not a reference"));
-                };
-                self.reference_access(&reference)?;
-                if reference.callable.is_some() || reference.witness.is_some() || reference.extent.is_some() {
-                    return Err(self.invalid("dynamic binding requires a thin concrete reference"));
-                }
-                reference.referent = interface;
-                reference.witness = Slot::some(witness);
-                self.dyn_reference(&reference)?;
-                self.put_local(&frame, dst, Value::Reference(reference))?;
-            }
-            Op::DynCall { dst, callee, slot, args } => {
-                let Value::Reference(mut reference) = self.take_local(&frame, callee)?.1 else {
-                    return Err(self.invalid("dynamic invocation target is not a reference"));
-                };
-                self.reference_access(&reference)?;
-                let function = self.dyn_target(&reference, slot)?;
-                let declaration = &self.program.functions[function];
-                if declaration.result != self.local(&frame, dst)?.ty || declaration.params != args.len() + 1usize {
-                    return Err(self.invalid("dynamic invocation signature differs"));
-                }
-                let receiver_ty = declaration.locals[0].ty;
-                let (payload, mutable) = self.reference_type(receiver_ty)?;
-                if mutable != reference.mutable { return Err(self.invalid("dynamic invocation receiver mode differs")); }
-                reference.referent = payload;
-                reference.witness = Slot::none();
-                let mut values = vec![(receiver_ty, Value::Reference(reference))];
-                for arg in args { values.push(self.take_local(&frame, arg)?); }
-                let destination = self.local(&frame, dst)?.cell;
-                self.push_work(Work::Frame(frame))?;
-                self.push_frame(function, values, ReturnTo::Cell(destination))?;
-                return Ok(());
-            }
-            Op::Bind { dst, function, environment } => {
-                let (signature, mutable) = self.reference_type(self.local(&frame, dst)?.ty)?;
-                if mutable || !matches!(self.kind(signature)?, TypeKind::Function { .. }) {
-                    return Err(self.invalid("binding destination is not a shared callable"));
-                }
-                let (environment_ty, environment_mutable) = self.reference_type(self.local(&frame, environment)?.ty)?;
-                if environment_mutable || matches!(self.kind(environment_ty)?, TypeKind::Function { .. } | TypeKind::Dyn { .. } | TypeKind::Str | TypeKind::Slice { .. }) {
-                    return Err(self.invalid("binding requires a thin shared environment"));
-                }
-                let Value::Reference(mut reference) = self.take_local(&frame, environment)?.1 else {
-                    return Err(self.invalid("binding environment is not a reference"));
-                };
-                self.reference_access(&reference)?;
-                reference.referent = signature;
-                reference.callable = Slot::some(function);
-                self.callable_target(&reference)?;
-                self.put_local(&frame, dst, Value::Reference(reference))?;
-            }
-            Op::Invoke { dst, callee, args } => {
-                let Value::Reference(mut reference) = self.take_local(&frame, callee)?.1 else {
-                    return Err(self.invalid("invocation target is not a reference"));
-                };
-                self.reference_access(&reference)?;
-                let function = self.callable_target(&reference)?;
-                let declaration = &self.program.functions[function];
-                if declaration.result != self.local(&frame, dst)?.ty || declaration.params != args.len() + 1usize {
-                    return Err(self.invalid("invocation signature differs"));
-                }
-                let environment_ty = declaration.locals[0].ty;
-                let inner = match self.kind(environment_ty)? { TypeKind::Ref { inner, .. } => *inner, _ => unreachable!() };
-                reference.referent = inner;
-                reference.callable = Slot::none();
-                let mut values = vec![(environment_ty, Value::Reference(reference))];
-                for arg in args { values.push(self.take_local(&frame, arg)?); }
-                let destination = self.local(&frame, dst)?.cell;
-                self.push_work(Work::Frame(frame))?;
-                self.push_frame(function, values, ReturnTo::Cell(destination))?;
-                return Ok(());
-            }
-            Op::Call {
-                dst,
-                function,
-                args,
-            } => {
-                if self
-                    .program
-                    .destructors
-                    .iter()
-                    .any(|entry| entry.1 == function)
-                {
-                    return Err(self.invalid("destructor called without drop"));
-                }
-                let destination = self.local(&frame, dst)?;
-                let declaration = self
-                    .program
-                    .functions
-                    .get(function)
-                    .ok_or_else(|| self.invalid("unknown call target"))?;
-                if declaration.result != destination.ty {
-                    return Err(self.invalid("call result type differs"));
-                }
-                let mut values = Vec::new();
-                for arg in args {
-                    values.push(self.take_local(&frame, arg)?);
-                }
-                let provided = match machine.as_mut() {
-                    Some(model) => self.machine_call(&mut **model, function, &values)?,
-                    None => match self.runtime_call(function, &values)? {
-                        Some(word) => Some(Value::Bits(word)),
-                        None => None,
-                    },
-                };
-                match provided {
-                    Some(value) => {
-                        self.put(destination.cell, value)?;
+                Op::Unary { dst, op, src } => {
+                    let (ty, value) = self.take_local(&frame, src)?;
+                    if ty != self.local(&frame, dst)?.ty {
+                        return Err(self.invalid("unary result type differs"));
                     }
-                    None => {
+                    let value = match (self.kind(ty)?, value) {
+                        (TypeKind::Int { bits: 128, signed }, Value::Wide(value)) =>
+                            Value::Wide(self.wide_number(scalar::wide_unary(*signed, op, value))?),
+                        (_, Value::Bits(value)) => Value::Bits(self.number(scalar::unary(self.kind(ty)?, op, value))?),
+                        _ => return Err(self.invalid("unary operand is not scalar")),
+                    };
+                    self.put_local(&frame, dst, value)?;
+                }
+                Op::Binary {
+                    dst,
+                    op,
+                    left,
+                    right,
+                } => {
+                    let (left_ty, left) = self.take_local(&frame, left)?;
+                    let (right_ty, right) = self.take_local(&frame, right)?;
+                    if left_ty != right_ty {
+                        return Err(self.invalid("binary operand types differ"));
+                    }
+                    let comparison = matches!(
+                        op,
+                        ir::BinaryOp::Eq
+                            | ir::BinaryOp::Ne
+                            | ir::BinaryOp::Lt
+                            | ir::BinaryOp::Le
+                            | ir::BinaryOp::Gt
+                            | ir::BinaryOp::Ge
+                    );
+                    if self.local(&frame, dst)?.ty != if comparison { ir::BOOL } else { left_ty } {
+                        return Err(self.invalid("binary result type differs"));
+                    }
+                    let value = match (self.kind(left_ty)?, left, right) {
+                        (TypeKind::Int { bits: 128, signed }, Value::Wide(left), Value::Wide(right)) => {
+                            let value = self.wide_number(scalar::wide_binary(*signed, op, left, right))?;
+                            if comparison { Value::Bits(value.low) } else { Value::Wide(value) }
+                        }
+                        (_, Value::Bits(left), Value::Bits(right)) =>
+                            Value::Bits(self.number(scalar::binary(self.kind(left_ty)?, op, left, right))?),
+                        _ => return Err(self.invalid("binary operands are not scalar")),
+                    };
+                    self.put_local(&frame, dst, value)?;
+                }
+                Op::DynBind { dst, witness, source } => {
+                    if matches!(self.kind(self.local(&frame, dst)?.ty)?, TypeKind::Box { .. } | TypeKind::Rc { .. } | TypeKind::Weak { .. }) {
+                        self.bind_dyn_owner(&frame, dst, witness, source)?;
                         self.push_work(Work::Frame(frame))?;
-                        self.push_frame(function, values, ReturnTo::Cell(destination.cell))?;
                         return Ok(());
                     }
-                }
-            }
-            Op::Struct { dst, ref fields }
-            | Op::Variant {
-                dst, ref fields, ..
-            } => {
-                let ty = self.local(&frame, dst)?.ty;
-                let variant = match instruction.op {
-                    Op::Variant { variant, .. } => Some(variant),
-                    _ => None,
-                };
-                self.require_representation(frame.function, ty)?;
-                let expected = self.constructor_types(ty, variant)?;
-                let fields = self.fields(&frame, fields, &expected)?;
-                self.put_local(&frame, dst, Value::Aggregate { variant, fields })?;
-            }
-            Op::Array { dst, elements } => {
-                let (inner, len) = match self.kind(self.local(&frame, dst)?.ty)? {
-                    TypeKind::Array { inner, len } => (*inner, *len),
-                    _ => return Err(self.invalid("array constructor has wrong type")),
-                };
-                let expected = vec![inner; len];
-                let fields = self.fields(&frame, &elements, &expected)?;
-                self.put_local(&frame, dst, Value::Sequence(fields))?;
-            }
-            Op::Discriminant { dst, .. } | Op::TagTest { dst, .. } => {
-                let mut place = match &instruction.op {
-                    Op::Discriminant { src, .. } => Place::local(*src),
-                    Op::TagTest { place, .. } => place.clone(),
-                    _ => unreachable!(),
-                };
-                let initial = self.resolve(&frame, &place)?;
-                if matches!(
-                    self.kind(self.cell(initial.cell)?.ty)?,
-                    TypeKind::Ref { .. }
-                ) {
-                    place.projections.push(Projection::Deref);
-                }
-                let access = self.resolve(&frame, &place)?;
-                self.require_representation(frame.function, access.ty)?;
-                self.access(&access, false, true)?;
-                let variant = match self.value(access.cell)? {
-                    Value::Aggregate {
-                        variant: Some(variant),
-                        ..
-                    } => *variant,
-                    _ => return Err(self.invalid("tag read requires an enum")),
-                };
-                let value = match instruction.op {
-                    Op::TagTest {
-                        variant: expected, ..
-                    } => (variant == expected) as u64,
-                    _ => variant as u64,
-                };
-                self.put_local(&frame, dst, Value::Bits(value))?;
-            }
-            Op::Intrinsic { dst, name, args } => self.intrinsic(&frame, dst, name, &args)?,
-            Op::If { condition } => {
-                let (ty, value) = self.take_local(&frame, condition)?;
-                if ty != ir::BOOL {
-                    return Err(self.invalid("if requires bool"));
-                }
-                let Value::Bits(condition) = value else {
-                    return Err(self.invalid("if condition is not scalar"));
-                };
-                if condition == 0 {
-                    frame.pc = self.flow[frame.function].as_ref().unwrap().jump[pc].unwrap();
-                }
-            }
-            Op::Else | Op::Break | Op::Continue | Op::BreakTo { .. } | Op::ContinueTo { .. } => {
-                frame.pc = self.flow[frame.function].as_ref().unwrap().jump[pc]
-                    .ok_or_else(|| self.invalid("control transfer has no target"))?;
-            }
-            Op::End => {
-                if let Some(target) = self.flow[frame.function].as_ref().unwrap().jump[pc] {
-                    frame.pc = target;
-                }
-            }
-            Op::Par => {
-                // The normal frame continuation executes left then right. Inspect
-                // both sets of live cells before either call consumes its inputs.
-                let mut slots = BTreeSet::new();
-                for index in frame.pc..frame.pc + 2usize {
-                    let (_, arm) = self.instruction_at(frame.function, index)?;
-                    let Op::Call { dst, args, .. } = arm.op else {
-                        return Err(self.invalid("par needs two direct calls"));
-                    };
-                    if !slots.insert(dst) || self.initialized(self.local(&frame, dst)?.cell)? {
-                        return Err(self.invalid("par requires fresh result slots"));
+                    let (interface, mutable) = self.reference_type(self.local(&frame, dst)?.ty)?;
+                    let declaration = self.program.dyn_witnesses.get(witness)
+                        .ok_or_else(|| self.invalid("dynamic binding has an unknown witness"))?;
+                    let payload = declaration.payload;
+                    if declaration.owned || declaration.interface != interface || !matches!(self.kind(interface)?, TypeKind::Dyn { .. }) {
+                        return Err(self.invalid("dynamic binding witness belongs to another interface"));
                     }
+                    let (source_ty, source_mutable) = self.reference_type(self.local(&frame, source)?.ty)?;
+                    if source_ty != payload || source_mutable != mutable {
+                        return Err(self.invalid("dynamic binding source differs from its payload or receiver mode"));
+                    }
+                    let Value::Reference(mut reference) = self.take_local(&frame, source)?.1 else {
+                        return Err(self.invalid("dynamic binding source is not a reference"));
+                    };
+                    self.reference_access(&reference)?;
+                    if reference.callable.is_some() || reference.witness.is_some() || reference.extent.is_some() {
+                        return Err(self.invalid("dynamic binding requires a thin concrete reference"));
+                    }
+                    reference.referent = interface;
+                    reference.witness = Slot::some(witness);
+                    self.dyn_reference(&reference)?;
+                    self.put_local(&frame, dst, Value::Reference(reference))?;
+                }
+                Op::DynCall { dst, callee, slot, ref args } => {
+                    let Value::Reference(mut reference) = self.take_local(&frame, callee)?.1 else {
+                        return Err(self.invalid("dynamic invocation target is not a reference"));
+                    };
+                    self.reference_access(&reference)?;
+                    let function = self.dyn_target(&reference, slot)?;
+                    let declaration = &self.program.functions[function];
+                    if declaration.result != self.local(&frame, dst)?.ty || declaration.params != args.len() + 1usize {
+                        return Err(self.invalid("dynamic invocation signature differs"));
+                    }
+                    let receiver_ty = declaration.locals[0].ty;
+                    let (payload, mutable) = self.reference_type(receiver_ty)?;
+                    if mutable != reference.mutable { return Err(self.invalid("dynamic invocation receiver mode differs")); }
+                    reference.referent = payload;
+                    reference.witness = Slot::none();
+                    let mut values = vec![(receiver_ty, Value::Reference(reference))];
+                    for arg in args { values.push(self.take_local(&frame, *arg)?); }
+                    let destination = self.local(&frame, dst)?.cell;
+                    self.push_work(Work::Frame(frame))?;
+                    self.push_frame(function, values, ReturnTo::Cell(destination))?;
+                    return Ok(());
+                }
+                Op::Bind { dst, function, environment } => {
+                    let (signature, mutable) = self.reference_type(self.local(&frame, dst)?.ty)?;
+                    if mutable || !matches!(self.kind(signature)?, TypeKind::Function { .. }) {
+                        return Err(self.invalid("binding destination is not a shared callable"));
+                    }
+                    let (environment_ty, environment_mutable) = self.reference_type(self.local(&frame, environment)?.ty)?;
+                    if environment_mutable || matches!(self.kind(environment_ty)?, TypeKind::Function { .. } | TypeKind::Dyn { .. } | TypeKind::Str | TypeKind::Slice { .. }) {
+                        return Err(self.invalid("binding requires a thin shared environment"));
+                    }
+                    let Value::Reference(mut reference) = self.take_local(&frame, environment)?.1 else {
+                        return Err(self.invalid("binding environment is not a reference"));
+                    };
+                    self.reference_access(&reference)?;
+                    reference.referent = signature;
+                    reference.callable = Slot::some(function);
+                    self.callable_target(&reference)?;
+                    self.put_local(&frame, dst, Value::Reference(reference))?;
+                }
+                Op::Invoke { dst, callee, ref args } => {
+                    let Value::Reference(mut reference) = self.take_local(&frame, callee)?.1 else {
+                        return Err(self.invalid("invocation target is not a reference"));
+                    };
+                    self.reference_access(&reference)?;
+                    let function = self.callable_target(&reference)?;
+                    let declaration = &self.program.functions[function];
+                    if declaration.result != self.local(&frame, dst)?.ty || declaration.params != args.len() + 1usize {
+                        return Err(self.invalid("invocation signature differs"));
+                    }
+                    let environment_ty = declaration.locals[0].ty;
+                    let inner = match self.kind(environment_ty)? { TypeKind::Ref { inner, .. } => *inner, _ => unreachable!() };
+                    reference.referent = inner;
+                    reference.callable = Slot::none();
+                    let mut values = vec![(environment_ty, Value::Reference(reference))];
+                    for arg in args { values.push(self.take_local(&frame, *arg)?); }
+                    let destination = self.local(&frame, dst)?.cell;
+                    self.push_work(Work::Frame(frame))?;
+                    self.push_frame(function, values, ReturnTo::Cell(destination))?;
+                    return Ok(());
+                }
+                Op::Call {
+                    dst,
+                    function,
+                    ref args,
+                } => {
+                    if self
+                        .program
+                        .destructors
+                        .iter()
+                        .any(|entry| entry.1 == function)
+                    {
+                        return Err(self.invalid("destructor called without drop"));
+                    }
+                    let destination = self.local(&frame, dst)?;
+                    let declaration = self
+                        .program
+                        .functions
+                        .get(function)
+                        .ok_or_else(|| self.invalid("unknown call target"))?;
+                    if declaration.result != destination.ty {
+                        return Err(self.invalid("call result type differs"));
+                    }
+                    let mut values = Vec::new();
                     for arg in args {
-                        if !slots.insert(arg) { return Err(self.invalid("par reused an input or result slot")); }
-                        let input = self.local(&frame, arg)?;
-                        self.access(&input, true, true)?;
-                        if let Value::Reference(reference) = self.value(input.cell)? {
-                            self.access(&self.reference_access(reference)?, reference.mutable, true)?;
+                        values.push(self.take_local(&frame, *arg)?);
+                    }
+                    let provided = match machine.as_mut() {
+                        Some(model) => self.machine_call(&mut **model, function, &values)?,
+                        None => match self.runtime_call(function, &values)? {
+                            Some(word) => Some(Value::Bits(word)),
+                            None => None,
+                        },
+                    };
+                    match provided {
+                        Some(value) => {
+                            self.put(destination.cell, value)?;
+                        }
+                        None => {
+                            self.push_work(Work::Frame(frame))?;
+                            self.push_frame(function, values, ReturnTo::Cell(destination.cell))?;
+                            return Ok(());
                         }
                     }
                 }
-            }
-            Op::Loop => {}
-            Op::Return { src } => {
-                let (ty, value) = self.take_local(&frame, src)?;
-                self.finish_frame(frame, ty, value)?;
-                return Ok(());
-            }
-            Op::Trap { message } => {
-                let mut messages: Vec<String> = Vec::new();
-                for function in &self.program.functions {
-                    for instruction in &function.body {
-                        if let Op::Trap { message } = &instruction.op {
-                            if !messages.contains(message) {
-                                messages.push(message.clone());
+                Op::Struct { dst, ref fields }
+                | Op::Variant {
+                    dst, ref fields, ..
+                } => {
+                    let ty = self.local(&frame, dst)?.ty;
+                    let variant = match instruction.op {
+                        Op::Variant { variant, .. } => Some(variant),
+                        _ => None,
+                    };
+                    self.require_representation(frame.function, ty)?;
+                    let expected = self.constructor_types(ty, variant)?;
+                    let fields = self.fields(&frame, fields, &expected)?;
+                    self.put_local(&frame, dst, Value::Aggregate { variant, fields })?;
+                }
+                Op::Array { dst, ref elements } => {
+                    let (inner, len) = match self.kind(self.local(&frame, dst)?.ty)? {
+                        TypeKind::Array { inner, len } => (*inner, *len),
+                        _ => return Err(self.invalid("array constructor has wrong type")),
+                    };
+                    let expected = vec![inner; len];
+                    let fields = self.fields(&frame, elements, &expected)?;
+                    self.put_local(&frame, dst, Value::Sequence(fields))?;
+                }
+                Op::Discriminant { dst, .. } | Op::TagTest { dst, .. } => {
+                    let mut place = match &instruction.op {
+                        Op::Discriminant { src, .. } => Place::local(*src),
+                        Op::TagTest { place, .. } => place.clone(),
+                        _ => unreachable!(),
+                    };
+                    let initial = self.resolve(&frame, &place)?;
+                    if matches!(
+                        self.kind(self.cell(initial.cell)?.ty)?,
+                        TypeKind::Ref { .. }
+                    ) {
+                        place.projections.push(Projection::Deref);
+                    }
+                    let access = self.resolve(&frame, &place)?;
+                    self.require_representation(frame.function, access.ty)?;
+                    self.access(&access, false, true)?;
+                    let variant = match self.value(access.cell)? {
+                        Value::Aggregate {
+                            variant: Some(variant),
+                            ..
+                        } => *variant,
+                        _ => return Err(self.invalid("tag read requires an enum")),
+                    };
+                    let value = match instruction.op {
+                        Op::TagTest {
+                            variant: expected, ..
+                        } => (variant == expected) as u64,
+                        _ => variant as u64,
+                    };
+                    self.put_local(&frame, dst, Value::Bits(value))?;
+                }
+                Op::Intrinsic { dst, name, ref args } => self.intrinsic(&frame, dst, name, args)?,
+                Op::If { condition } => {
+                    let (ty, value) = self.take_local(&frame, condition)?;
+                    if ty != ir::BOOL {
+                        return Err(self.invalid("if requires bool"));
+                    }
+                    let Value::Bits(condition) = value else {
+                        return Err(self.invalid("if condition is not scalar"));
+                    };
+                    if condition == 0 {
+                        frame.pc = self.flow[frame.function].as_ref().unwrap().jump[pc].unwrap();
+                    }
+                }
+                Op::Else | Op::Break | Op::Continue | Op::BreakTo { .. } | Op::ContinueTo { .. } => {
+                    frame.pc = self.flow[frame.function].as_ref().unwrap().jump[pc]
+                        .ok_or_else(|| self.invalid("control transfer has no target"))?;
+                }
+                Op::End => {
+                    if let Some(target) = self.flow[frame.function].as_ref().unwrap().jump[pc] {
+                        frame.pc = target;
+                    }
+                }
+                Op::Par => {
+                    // The normal frame continuation executes left then right. Inspect
+                    // both sets of live cells before either call consumes its inputs.
+                    let mut slots = BTreeSet::new();
+                    for index in frame.pc..frame.pc + 2usize {
+                        let (_, arm) = self.instruction_at(program, frame.function, index)?;
+                        let Op::Call { dst, ref args, .. } = arm.op else {
+                            return Err(self.invalid("par needs two direct calls"));
+                        };
+                        if !slots.insert(dst) || self.initialized(self.local(&frame, dst)?.cell)? {
+                            return Err(self.invalid("par requires fresh result slots"));
+                        }
+                        for arg in args {
+                            if !slots.insert(*arg) { return Err(self.invalid("par reused an input or result slot")); }
+                            let input = self.local(&frame, *arg)?;
+                            self.access(&input, true, true)?;
+                            if let Value::Reference(reference) = self.value(input.cell)? {
+                                self.access(&self.reference_access(reference)?, reference.mutable, true)?;
                             }
                         }
                     }
                 }
-                messages.sort();
-                let mut index = 0usize;
-                while index < messages.len() && messages[index] != message {
-                    index += 1;
+                Op::Loop => {}
+                Op::Return { src } => {
+                    let (ty, value) = self.take_local(&frame, src)?;
+                    self.finish_frame(frame, ty, value)?;
+                    return Ok(());
                 }
-                let code = 16 + index as u64;
-                return Err(self.trap(code, &message));
+                Op::Trap { ref message } => {
+                    let mut messages: Vec<String> = Vec::new();
+                    for function in &self.program.functions {
+                        for instruction in &function.body {
+                            if let Op::Trap { message } = &instruction.op {
+                                if !messages.contains(message) {
+                                    messages.push(message.clone());
+                                }
+                            }
+                        }
+                    }
+                    messages.sort();
+                    let mut index = 0usize;
+                    while index < messages.len() && messages[index] != *message {
+                        index += 1;
+                    }
+                    let code = 16 + index as u64;
+                    return Err(self.trap(code, message));
+                }
             }
+            if single_step { return self.push_work(Work::Frame(frame)); }
+            if self.host.interrupted() { return Err(self.invalid("host interrupted")); }
         }
-        self.push_work(Work::Frame(frame))?;
-        Ok(())
     }
 }
 
@@ -4121,7 +4129,7 @@ fn run_inner<'a, H: Host>(
         }
         if interpreter.host.interrupted() { return Err(interpreter.invalid("host interrupted")); }
         match work {
-            Work::Frame(frame) => interpreter.step(frame, &mut machine)?,
+            Work::Frame(frame) => interpreter.run_frame(program, frame, &mut machine, constant)?,
             Work::Drop(work) => interpreter.drop_work(work)?,
             Work::Release(cell) => interpreter.release(cell)?,
         }

@@ -15,6 +15,17 @@ weak, counterproductive, superseded, reverted, census-cut and reopened approache
 Preserve the original decision and append later results with their workload and
 revision. Positive reductions mean lower wall time.
 
+## Interpreter dispatch and storage
+
+[Showcase workloads and reproduction](../bench/interpreter-showcases.md)
+compare checked IR from three pinned programs on both engines. Each time is
+the sum of per-input wall medians in seconds, in Log Merge, Rollback Duel
+and Patch Cover order.
+
+| Change | Baseline | Before | After | Decision |
+| --- | --- | --- | --- | --- |
+| Borrow instructions and retain the frame between work boundaries | `cfe8a5c94` | 75.577, 21.813, 10.143 | 66.026, 18.864, 9.644 | Keep. Matched all 15 outputs. Shared rebuild slowed within Patch Cover. |
+
 ## Llama loop placement
 
 In the [offline placement trial](../bench/machine/design.md#experiment-2-loop-placement)
