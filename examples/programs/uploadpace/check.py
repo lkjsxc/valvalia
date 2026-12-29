@@ -1,6 +1,8 @@
 """Batch workloads through independent implementations, one engine at a time."""
 import argparse
 import difflib
+import itertools
+import shutil
 import os
 from pathlib import Path
 import subprocess
@@ -13,7 +15,7 @@ V = Path(os.environ["VALVALIA_COMPILER"]).resolve()
 FLAGS = ["--no-store", "--library-dir", V.parent / "library"]
 
 
-def run(command, data=b"", timeout=45):
+def run(command, data=b"", timeout=480):
     p = subprocess.run(command, input=data, stdout=subprocess.PIPE, timeout=timeout)
     p.check_returncode()
     return p.stdout
@@ -35,6 +37,19 @@ def cases(stage):
         yield from oracle.workloads(HERE / "fixtures/fifo.txt")
 
 
+    if stage >= 3:
+        yield from oracle.workloads(HERE / "fixtures/pointer.txt")
+        yield from oracle.workloads(HERE / "fixtures/sharing.txt")
+        for link, a, b in itertools.product(range(3), repeat=3):
+            for x, y in itertools.product(range(4), repeat=2):
+                row = f"send 3 2 2 {link} 0 2 {a} 1 2 {b}"
+                if x:
+                    row += f" 0 start 0 A {x}"
+                if y:
+                    row += f" 0 start 1 B {y}"
+                yield row, oracle.answer(row)
+
+
 def command(engine, source):
     return [V, "run", source, *FLAGS, "--engine", engine, "--grant", "input", "--grant", "out"]
 
@@ -50,6 +65,31 @@ def compare(tool, actual, samples):
             raise AssertionError(f"case {i} {line[:150]}\n" + "\n".join(diff)[:1600])
 
 
+def mutation(engine, work):
+    source = work / "reset"
+    source.mkdir()
+    for path in HERE.glob("*.vva"):
+        shutil.copy(path, source)
+    file = source / "serial.vva"
+    marker = "owner.link.refill();"
+    text = file.read_text()
+    assert text.count(marker) == 1
+    file.write_text(text.replace(marker, "owner.next = 0; " + marker))
+    samples = list(oracle.workloads(HERE / "fixtures/pointer.txt"))
+    data = "".join(row + "\n" for row, _ in samples).encode()
+    changed = run(command(engine, source / "main.vva"), data)
+    try:
+        compare("pointer reset", changed, samples)
+    except AssertionError as error:
+        assert str(error).startswith("case 0 ")
+    else:
+        raise AssertionError("pointer reset escaped")
+    wrong = "send 0 A 0 1\nsend 1 A 1 1\nsend 2 B 0 1\nsend 3 B 1 1\n"
+    assert changed == (wrong + ".\n" + samples[1][1] + ".\n").encode()
+    assert [r.split()[2] for r in samples[0][1].splitlines()] == list("ABAB")
+    print(f"{engine} pointer oracle ABAB, scratch AABB rejected, single-client AA agrees")
+
+
 def verify(engine, stage, work):
     samples = list(cases(stage))
     data = "".join(s + "\n" for s, _ in samples).encode()
@@ -57,13 +97,15 @@ def verify(engine, stage, work):
     run(["rustc", "--edition=2021", "-O", HERE / "witness.rs", "-o", model])
     compare("rust", run([model], data), samples)
     compare(engine, run(command(engine, HERE / "main.vva"), data), samples)
+    if stage >= 3:
+        mutation(engine, work)
     return len(samples)
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 3))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 4))
     args = parser.parse_args()
     target = ROOT / "target" / "uploadpace"
     target.mkdir(parents=True, exist_ok=True)

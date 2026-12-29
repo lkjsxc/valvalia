@@ -52,9 +52,7 @@ struct Job<'a> {
 
 fn simulate(ticks: usize, link: (usize, usize), clients: &[(usize, usize)],
             jobs: &[Job]) -> Check<String> {
-    if clients.len() != 1 {
-        return Err(("single", 3));
-    }
+    let mut circle: VecDeque<_> = (0..clients.len()).collect();
     let mut ready = vec![VecDeque::new(); clients.len()];
     let mut credit = vec![0; clients.len()];
     let mut remaining = jobs.iter().map(|j| j.size).collect::<Vec<_>>();
@@ -70,10 +68,11 @@ fn simulate(ticks: usize, link: (usize, usize), clients: &[(usize, usize)],
         }
         let mut sends: Vec<(usize, usize, usize)> = vec![];
         while shared > 0 {
-            let winner = 0;
-            if ready[winner].is_empty() || credit[winner] == 0 {
-                break;
-            }
+            let Some(skip) = circle.iter().position(|&i| !ready[i].is_empty() && credit[i] > 0)
+                else { break; };
+            circle.rotate_left(skip);
+            let winner = circle[0];
+            circle.rotate_left(1);
             let job = *ready[winner].front().unwrap();
             if let Some(last) = sends.last_mut().filter(|r| r.0 == job) {
                 last.2 += 1;

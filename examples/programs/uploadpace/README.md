@@ -19,10 +19,12 @@ so the caller must fit that batch and its work space in available memory.
 The reply gives `valid ticks clients events bytes` or `error kind word` at
 the one-based word position. Position zero covers whole input or line errors.
 
-Use `send` in place of `inspect` for a single client. At each tick, enqueue
+Use `send` in place of `inspect` to simulate sharing. At each tick, enqueue
 arrivals, add one refill to both balances (initially zero), cap each and send
 while both can pay. Each `send tick name offset count` is a maximal consecutive
-run within a tick. Offsets start at zero.
+run within a tick. Offsets start at zero. Scan clients cyclically from zero for the
+first ready client. Move past each byte winner, retaining that position on
+idle scans and across tick boundaries.
 
 From the repository root, with the compiler path exported, its library beside
 it and Rust on PATH, run
@@ -30,6 +32,24 @@ it and Rust on PATH, run
 ```sh
 p=examples/programs/uploadpace
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$p/fixtures/bounds.txt"
-python3 -B "$p/check.py" interpreter --through 2
-python3 -B "$p/check.py" native --through 2
+python3 -B "$p/check.py" interpreter --through 3
+python3 -B "$p/check.py" native --through 3
 ```
+
+In the first case of [pointer.txt](fixtures/pointer.txt) each meter has one
+credit per tick. Both uploads arrive at tick 0 and need two bytes. The
+expected output is
+
+```text
+send 0 A 0 1
+send 1 B 0 1
+send 2 A 1 1
+send 3 B 1 1
+.
+```
+
+Resetting the pointer to zero before each refill gives A, A, B, B. The test
+driver makes this edit in a scratch copy and requires that exact failure.
+The second case removes B and must still agree. The token oracle also covers
+three ticks with capacity two, each rate from zero to two, and each initial
+length from zero (absent) to three. Rust rotates a queue of client numbers.

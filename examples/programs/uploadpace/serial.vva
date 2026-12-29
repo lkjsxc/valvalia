@@ -4,29 +4,61 @@ use crate::queue::Client;
 use crate::read::Fault;
 use crate::trace::Trace;
 
-pub fn schedule(plan: &Plan) -> Result<String, Fault> {
-    if plan.clients.len() != 1 {
-        return Err(Fault { kind: "single", at: 3 });
+pub struct Owner {
+    pub link: Meter,
+    pub next: usize,
+}
+
+impl Owner {
+    pub fn new(plan: &Plan) -> Owner {
+        Owner { link: Meter::empty(plan.link), next: 0 }
     }
-    let mut link = Meter::empty(plan.link);
-    let mut client = Client::new(plan.clients[0]);
+
+    fn choose(&self, clients: &[Client]) -> Option<usize> {
+        for distance in 0..clients.len() {
+            let i = (self.next + distance) % clients.len();
+            if clients[i].ready() {
+                return Some(i);
+            }
+        }
+        None
+    }
+
+    fn serve(&mut self, clients: &mut [Client], tick: usize, trace: &mut Trace) {
+        while self.link.available() != 0 {
+            let Some(winner) = self.choose(clients) else { break; };
+            let head = clients[winner].queue[0];
+            trace.send(tick, head.upload, head.offset, 1);
+            self.link.spend(1);
+            clients[winner].advance(1);
+            self.next = (winner + 1) % clients.len();
+        }
+    }
+}
+
+pub fn schedule(plan: &Plan) -> Result<String, Fault> {
+    let mut owner = Owner::new(plan);
+    let mut clients = Vec::new();
+    for limit in &plan.clients {
+        clients.push(Client::new(*limit));
+    }
     let mut trace = Trace::empty();
     let mut cursor = 0usize;
     for tick in 0..plan.ticks {
         while cursor < plan.events.len() && plan.events[cursor].tick == tick {
             match plan.events[cursor].action {
-                Action::Start(i) => client.enqueue(i, plan.uploads[i].length),
+                Action::Start(i) => {
+                    let spec = &plan.uploads[i];
+                    clients[spec.client].enqueue(i, spec.length);
+                }
             }
             cursor += 1;
         }
-        link.refill();
-        client.meter.refill();
-        while link.available() != 0 && client.ready() {
-            let head = client.queue[0];
-            trace.send(tick, head.upload, head.offset, 1);
-            link.spend(1);
-            client.advance(1);
+        owner.link.refill();
+        for client in &mut clients {
+            client.meter.refill();
         }
+        owner.serve(&mut clients, tick, &mut trace);
     }
     let mut text = String::new();
     trace.write(plan, &mut text);
