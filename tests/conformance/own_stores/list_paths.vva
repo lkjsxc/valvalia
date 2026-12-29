@@ -1,0 +1,13 @@
+// expect: value 3
+// witness: {}
+// All three paths to value must remain in the closure's store contract.
+struct Node<'a, 'v> { next: Option<&'a Node<'a, 'v>>, value: &'v usize }
+struct Hold<'v> { value: &'v usize }
+fn writer<'a: 'x, 'v: 'x, 'x>(out: &'x mut Hold<'v>, node: &'a Node<'a, 'v>) -> impl FnMut() + 'x {
+    move || {
+        let p = match node.next { Some(n) => n, None => node };
+        let q = match p.next { Some(n) => n, None => p };
+        out.value = q.value;
+    }
+}
+pub fn probe() -> usize { 3 }

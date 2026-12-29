@@ -1,0 +1,17 @@
+// expect: reject E_BORROW 9
+// witness: {"rustAccept":false}
+// The cursor can still name start. Its lifetime must cover the output slot.
+struct Node<'a> { next: Option<&'a Node<'a>>, n: usize }
+struct Hold<'a> { node: &'a Node<'a> }
+fn step<'a, 'b>(out: &mut Hold<'a>, start: &'b Node<'b>) {
+    let mut cursor = start;
+    if let Some(next) = cursor.next { cursor = next; }
+    out.node = cursor;
+}
+pub fn probe() -> usize {
+    let tail = Node { next: None, n: 3 };
+    let first = Node { next: Some(&tail), n: 2 };
+    let mut h = Hold { node: &tail };
+    step(&mut h, &first);
+    h.node.n
+}

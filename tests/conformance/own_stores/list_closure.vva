@@ -1,0 +1,19 @@
+// expect: value 3
+// witness: {}
+// The returned closure makes the recursive call's writes visible to its creator.
+struct Node<'a> { next: Option<&'a Node<'a>>, n: usize }
+struct Hold<'a> { node: &'a Node<'a> }
+fn put<'a>(out: &mut Hold<'a>, node: &'a Node<'a>) {
+    out.node = node;
+    if let Some(next) = node.next { put(out, next); }
+}
+fn writer<'a, 'x>(out: &'x mut Hold<'a>, node: &'a Node<'a>) -> impl FnMut() + 'x {
+    move || put(out, node)
+}
+pub fn probe() -> usize {
+    let tail = Node { next: None, n: 3 };
+    let first = Node { next: Some(&tail), n: 2 };
+    let mut h = Hold { node: &first };
+    put(&mut h, &first);
+    h.node.n
+}

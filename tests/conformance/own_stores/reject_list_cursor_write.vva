@@ -1,0 +1,17 @@
+// expect: reject E_BORROW 15
+// witness: {"rustCode":"E0506"}
+// A write through the slot carries the shared borrow into its caller.
+struct Node<'a> { next: Option<&'a Node<'a>>, n: usize }
+fn last<'a>(out: &mut &'a Node<'a>, start: &'a Node<'a>) {
+    let mut cursor = start;
+    while let Some(next) = cursor.next { cursor = next; }
+    *out = cursor;
+}
+pub fn probe() -> usize {
+    let mut first = Node { next: None, n: 2 };
+    let old = Node { next: None, n: 4 };
+    let mut end = &old;
+    last(&mut end, &first);
+    first.n = 5;
+    end.n
+}

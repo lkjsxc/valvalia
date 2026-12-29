@@ -1,0 +1,32 @@
+// expect: value 933
+// witness: {}
+// The local can keep its initial value or receive a reference read from itself.
+struct Node<'a> { next: Option<&'a Node<'a>>, n: usize }
+struct Hold<'a> { node: &'a Node<'a> }
+fn step<'a>(out: &mut Hold<'a>, start: &'a Node<'a>) {
+    let mut cursor = start;
+    if let Some(next) = cursor.next { cursor = next; }
+    out.node = cursor;
+}
+fn last<'a>(out: &mut &'a Node<'a>, start: &'a Node<'a>) {
+    let mut cursor = start;
+    while let Some(next) = cursor.next { cursor = next; }
+    *out = cursor;
+}
+// Reassigning the parameter leaves only one definition to follow.
+fn walk<'a>(out: &mut Hold<'a>, mut cursor: &'a Node<'a>) {
+    while let Some(next) = cursor.next { cursor = next; }
+    out.node = cursor;
+}
+pub fn probe() -> usize {
+    let tail = Node { next: None, n: 3 };
+    let middle = Node { next: Some(&tail), n: 9 };
+    let first = Node { next: Some(&middle), n: 2 };
+    let mut h = Hold { node: &first };
+    step(&mut h, &first);
+    let mut end = &first;
+    last(&mut end, &first);
+    let stepped = h.node.n;
+    walk(&mut h, &first);
+    stepped * 100 + end.n * 10 + h.node.n
+}

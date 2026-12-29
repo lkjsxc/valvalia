@@ -273,46 +273,56 @@ impl Compiler<'_> {
     /// captures, can be places of one recursive class in the caller. The
     /// declarations of callees tell which inputs only stand in for others.
     fn class_moves(&self, root: usize, declarations: &BTreeMap<usize, usize>) -> BTreeSet<ViewMove> {
-        let mut moves: BTreeMap<usize, BTreeSet<ViewMove>> = BTreeMap::new();
-        let mut pending = vec![root];
-        while let Some(id) = pending.pop() {
-            if moves.contains_key(&id) { continue; }
-            moves.insert(id, self.own_moves(id, declarations));
-            for (callee, _, _) in self.inner_bodies(id) { pending.push(callee); }
+        let mut callers: BTreeMap<usize, Vec<(usize, Vec<usize>, bool)>> = BTreeMap::new();
+        let mut seen: BTreeSet<usize> = BTreeSet::new();
+        let mut bodies = vec![root];
+        let mut pending: Vec<(usize, ViewMove)> = Vec::new();
+        while let Some(id) = bodies.pop() {
+            if !seen.insert(id) { continue; }
+            for pair in self.own_moves(id, declarations) { pending.push((id, pair)); }
+            for (callee, args, built) in self.inner_bodies(id) {
+                if !callers.contains_key(&callee) { callers.insert(callee, Vec::<(usize, Vec<usize>, bool)>::new()); }
+                callers.get_mut(&callee).unwrap().push((id, args, built));
+                bodies.push(callee);
+            }
         }
-        let mut bodies: Vec<usize> = Vec::new();
-        for id in moves.keys() { bodies.push(*id); }
-        let mut changed = true;
-        while changed {
-            changed = false;
-            for id in &bodies {
+        // Follow each move back to callers. A recursive call may pass the
+        // next link in a list and add another dereference to the same move.
+        let mut visited: BTreeSet<(usize, ViewMove)> = BTreeSet::new();
+        let mut active: Vec<(usize, (usize, ViewMove))> = Vec::new();
+        let mut result = BTreeSet::new();
+        while let Some((callee, (to, from))) = pending.pop() {
+            let body = &self.functions[callee];
+            let left = visit_len(&self.types, body.locals[to.0].ty, &to.1);
+            let right = visit_len(&self.types, body.locals[from.0].ty, &from.1);
+            let key = if left == to.1.len() && right == from.1.len() { None } else {
+                Some((callee, ((to.0, to.1[..left].to_vec()), (from.0, from.1[..right].to_vec()))))
+            };
+            if !enter(&mut active, pending.len(), key) { continue; }
+            if !visited.insert((callee, (to.clone(), from.clone()))) { continue; }
+            if callee == root { result.insert((to.clone(), from.clone())); }
+            let Some(sites) = callers.get(&callee) else { continue; };
+            for (id, args, built) in sites {
+                let mut target = to.1.clone();
+                let mut value = from.1.clone();
+                if *built {
+                    // A closure's body reaches its captures through its receiver.
+                    if to.0 != 0usize || from.0 != 0usize { continue; }
+                    let receiver = body.locals[0].ty;
+                    if matches!(self.types[receiver].kind, ir::TypeKind::Ref { .. }) {
+                        target.remove(0usize);
+                        value.remove(0usize);
+                    }
+                }
                 let mut flow = Flow::new(&self.types, &self.functions, &self.functions[*id]);
                 flow.standing = self.standing_inputs(*id, declarations);
-                for (callee, args, built) in self.inner_bodies(*id) {
-                    let entering: BTreeSet<ViewMove> = moves.get(&callee).unwrap().clone();
-                    for (to, from) in entering {
-                        let mut target: (usize, Vec<ir::Projection>) = to;
-                        let mut value: (usize, Vec<ir::Projection>) = from;
-                        if built {
-                            // A closure's body reaches its captures through its receiver.
-                            if target.0 != 0usize || value.0 != 0usize { continue; }
-                            let receiver = self.functions[callee].locals[0].ty;
-                            if matches!(self.types[receiver].kind, ir::TypeKind::Ref { .. }) {
-                                target.1.remove(0usize);
-                                value.1.remove(0usize);
-                            }
-                        }
-                        let supplies = flow.leaves((args[value.0], value.1));
-                        for found in flow.leaves((args[target.0], target.1)) {
-                            for other in &supplies {
-                                changed |= moves.get_mut(id).unwrap().insert((found.clone(), other.clone()));
-                            }
-                        }
-                    }
+                let supplies = flow.leaves((args[from.0], value));
+                for found in flow.leaves((args[to.0], target)) {
+                    for other in &supplies { pending.push((*id, (found.clone(), other.clone()))); }
                 }
             }
         }
-        moves.remove(&root).unwrap()
+        result
     }
 
     /// The inputs in the contracts of a body's callees that only stand in for
@@ -608,6 +618,37 @@ fn supplied(contract: &Option<ir::ReturnSource>, parameter: usize, to: &[ir::Pro
 /// A place of a parameter that takes a view, and the one that it comes from.
 type ViewMove = ((usize, Vec<ir::Projection>), (usize, Vec<ir::Projection>));
 
+// Owned classes end at references. A cursor assigned from its own
+// next field can therefore revisit a local with an ever longer class.
+// For cycle detection only, stop at the first repeated referent, as
+// in the input inventory. Keep its dereference to distinguish the
+// reference from a view behind it. A store still uses the full class.
+fn visit_len(types: &[ir::Type], mut ty: usize, class: &[ir::Projection]) -> usize {
+    if !class.contains(&ir::Projection::Deref) { return class.len(); }
+    let mut referents = Vec::new();
+    for at in 0usize..class.len() {
+        if let ir::TypeKind::Ref { inner, .. } = types[ty].kind {
+            if referents.contains(&inner) { return at + 1usize; }
+            referents.push(inner);
+        }
+        let Some(next) = crate::check::projected_type(types, ty, &class[at..at + 1usize]) else { break; };
+        ty = next;
+    }
+    class.len()
+}
+
+/// Compare shortened paths only with ancestors. Sibling branches can
+/// name distinct sources beyond the same prefix. Each visit records how
+/// many entries were below it when popped. Its last child still has that
+/// many entries below it. A sibling has fewer.
+fn enter<T: PartialEq>(active: &mut Vec<(usize, T)>, depth: usize, key: Option<T>) -> bool {
+    while !active.is_empty() && active[active.len() - 1usize].0 > depth { active.pop(); }
+    let Some(key) = key else { return true; };
+    for (_, ancestor) in active.iter() { if ancestor.eq(&key) { return false; } }
+    active.push((depth, key));
+    true
+}
+
 /// A callee, a view in its result, and an input that its contract names for it
 /// only because the referent can hide views.
 type StandIn = (usize, Vec<ir::Projection>, ir::InputLeaf);
@@ -700,10 +741,13 @@ impl<'a> Flow<'a> {
         let mut found = Vec::new();
         let mut pending = vec![start];
         let mut visited: BTreeSet<(usize, Vec<ir::Projection>)> = BTreeSet::new();
+        let mut active: Vec<(usize, (usize, Vec<ir::Projection>))> = Vec::new();
         while let Some((local, path)) = pending.pop() {
-            // A cursor that advances in a loop lengthens its path at every
-            // step; its classes are finite.
-            let Some(class) = crate::check::class_path(self.types, self.function.locals[local].ty, &path) else { continue; };
+            let root = self.function.locals[local].ty;
+            let Some(class) = crate::check::class_path(self.types, root, &path) else { continue; };
+            let len = visit_len(self.types, root, &class);
+            let key = if len == class.len() { None } else { Some((local, class[..len].to_vec())) };
+            if !enter(&mut active, pending.len(), key) { continue; }
             if !visited.insert((local, class.clone())) { continue; }
             if local < self.function.params { found.push((local, class.clone())); }
             let Some(definitions) = self.definitions.get(&local) else { continue; };

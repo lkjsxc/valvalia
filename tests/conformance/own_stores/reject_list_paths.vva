@@ -1,0 +1,13 @@
+// expect: reject E_BORROW 6
+// witness: {"rustAccept":false}
+// No path can supply a value of the unrelated output lifetime.
+struct Node<'a, 'v> { next: Option<&'a Node<'a, 'v>>, value: &'v usize }
+struct Hold<'v> { value: &'v usize }
+fn writer<'a: 'x, 'v: 'x, 'x, 'u>(out: &'x mut Hold<'u>, node: &'a Node<'a, 'v>) -> impl FnMut() + 'x {
+    move || {
+        let p = match node.next { Some(n) => n, None => node };
+        let q = match p.next { Some(n) => n, None => p };
+        out.value = q.value;
+    }
+}
+pub fn probe() -> usize { 3 }

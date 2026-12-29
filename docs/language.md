@@ -2875,6 +2875,12 @@ what the body returns. An exclusive reference borrowed for its own lifetime, as 
 again after the call.
 Rust refuses more callers there.
 
+A [list cursor](../tests/conformance/own_stores/list_cursor.vva) can follow links and store
+the node it reaches through an exclusive reference. The starting reference must
+[outlive the stored view](../tests/conformance/own_stores/reject_list_cursor.vva).
+The caller [keeps the list borrowed](../tests/conformance/own_stores/reject_list_cursor_write.vva)
+while it uses that view.
+
 A recursive type can give the next node its lifetimes [in the other order](../tests/conformance/exchanged_regions/values.vva).
 The checker does not tell its nodes apart. A function that keeps the two lifetimes separate can read
 such a value, but it cannot [store](../tests/conformance/exchanged_regions/reject_store.vva),
