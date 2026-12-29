@@ -5,6 +5,8 @@ mod report;
 mod proof;
 mod removal;
 mod fields;
+mod waiting;
+mod indexed;
 
 fn read(input: &mut Stdin) -> Result<String, &'static str> {
     let mut bytes = Vec::new();
@@ -36,6 +38,9 @@ fn query(h: &dump::Heap, command: &str) -> String {
     let words: Vec<&str> = lines[0].split_whitespace().collect();
     if words.len() == 2 && (words[0] == "why" || words[0] == "replay") {
         return proof::query(h, &words, &lines[1..]);
+    }
+    if words[0] == "audit" {
+        return indexed::audit(h, &words[1..]);
     }
     if words[0] == "omit" {
         return removal::omit(h, &words[1..]);

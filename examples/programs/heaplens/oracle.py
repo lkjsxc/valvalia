@@ -14,10 +14,12 @@ class Graph:
         self.objects = {}
         self.roots = {}
         self.rules = {}
+        self.rule_count = 0
         for line in text.splitlines():
             if not line.strip():
                 continue
             op, k, *rest = line.split()
+            self.rule_count += op in {"edge", "weak", "map"}
             if op == "object":
                 self.objects[int(k)] = (int(rest[0]), rest[1])
             elif op == "root":
@@ -130,3 +132,17 @@ class Graph:
         keys = ["root", "map"] + sorted(set(groups) - {"root", "map"})
         return "".join(f"{key} {len(groups[key])} {sum(groups[key])}\n" for key in keys
                        ) + f"retained {count} {size}\n"
+
+    def costs(self, d):
+        rounds = max(d.values(), default=0) + 1
+        visits = sum(len(d.keys() & set(args)) for args, _, _ in self.rules.values())
+        return rounds, self.rule_count * rounds, visits
+
+    def trace(self, omit):
+        d = self.answer(omit)
+        rounds, _, visits = self.costs(d)
+        proof = self.reasons(d, omit)
+        lines = [f"step {step}" for step in range(rounds + 1)]
+        for k in sorted(d):
+            lines[d[k]] += f" {k}={proof[k][0].split()[1]}"
+        return "\n".join(lines) + f"\ncost {rounds} {visits}\n"

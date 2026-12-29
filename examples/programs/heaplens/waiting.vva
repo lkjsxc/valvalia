@@ -1,0 +1,138 @@
+// An index owns only rule positions and numeric operands. No dump loan
+// is needed to retain a partly satisfied entry between visits.
+use crate::dump::Heap;
+use std::collections::BTreeMap;
+
+struct Slot {
+    first: usize,
+    second: usize,
+    target: usize,
+    seen_first: bool,
+    seen_second: bool,
+    fired: bool,
+}
+
+struct Subscribers {
+    slots: Vec<usize>,
+    delivered: bool,
+}
+
+pub struct Index {
+    by_input: BTreeMap<usize, Subscribers>,
+    slots: Vec<Option<Slot>>,
+    pub fired: usize,
+    pub pending: usize,
+    pub visits: usize,
+}
+
+fn subscribe(index: &mut Index, id: usize, position: usize) {
+    let row = index.by_input.entry(id).or_insert(Subscribers {
+        slots: Vec::new(),
+        delivered: false,
+    });
+    row.slots.push(position);
+}
+
+pub fn build(h: &Heap, worker: usize, width: usize) -> Index {
+    let mut index = Index {
+        by_input: BTreeMap::new(),
+        slots: Vec::new(),
+        fired: 0,
+        pending: 0,
+        visits: 0,
+    };
+    for i in 0..h.rules.len() {
+        let r = &h.rules[i];
+        if r.weak || r.id % width != worker {
+            index.slots.push(None);
+            continue;
+        }
+        subscribe(&mut index, r.source, i);
+        if r.key > 0 && r.key != r.source {
+            subscribe(&mut index, r.key, i);
+        }
+        index.slots.push(Some(Slot {
+            first: r.source,
+            second: r.key,
+            target: r.target,
+            seen_first: false,
+            seen_second: r.key == 0,
+            fired: false,
+        }));
+        index.pending += 1;
+    }
+    index
+}
+
+pub fn reset(index: &mut Index) {
+    for slot in index.slots.iter_mut() {
+        if let Some(state) = slot {
+            state.seen_first = false;
+            state.seen_second = state.second == 0;
+            state.fired = false;
+        }
+    }
+    for (_, row) in index.by_input.iter_mut() {
+        row.delivered = false;
+    }
+    index.pending += index.fired;
+    index.fired = 0;
+    index.visits = 0;
+}
+
+pub struct Hit {
+    pub rule: usize,
+    pub target: usize,
+}
+
+fn arrive(slot: &mut Slot, id: usize) -> bool {
+    if slot.fired {
+        return false;
+    }
+    if id == slot.first {
+        slot.seen_first = true;
+    }
+    if id == slot.second {
+        slot.seen_second = true;
+    }
+    if !slot.seen_first || !slot.seen_second {
+        return false;
+    }
+    slot.fired = true;
+    true
+}
+
+struct Notice {
+    id: usize,
+    position: usize,
+}
+
+fn changes(rows: &mut BTreeMap<usize, Subscribers>, batch: &[usize]) -> Vec<Notice> {
+    let mut notices = Vec::new();
+    for (id, row) in rows.iter_mut().filter(|p| batch.contains(p.0)) {
+        if !row.delivered {
+            row.delivered = true;
+            for position in &row.slots {
+                notices.push(Notice { id: *id, position: *position });
+            }
+        }
+    }
+    notices
+}
+
+pub fn notify(index: &mut Index, batch: &[usize]) -> Vec<Hit> {
+    let mut hits = Vec::new();
+    let notices = changes(&mut index.by_input, batch);
+    for notice in &notices {
+        let position = notice.position;
+        index.visits += 1;
+        if let Some(slot) = &mut index.slots[position] {
+            if arrive(slot, notice.id) {
+                hits.push(Hit { rule: position, target: slot.target });
+                index.fired += 1;
+                index.pending -= 1;
+            }
+        }
+    }
+    hits
+}

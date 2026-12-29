@@ -120,6 +120,19 @@ def cases(n):
                 yield order + "\n?fields?live?rank?why 4", expected
 
 
+    if n >= 7:
+        for name in ["document", "diamond", "weak", "late"]:
+            text = fixture(name)
+            g = Graph(text)
+            queries = ""
+            expected = ""
+            for omit in subsets(g.roots):
+                queries += "?audit " + " ".join(sorted(omit))
+                rounds, scan, _ = g.costs(g.answer(omit))
+                expected += f"scan {rounds} {scan}\n" + g.trace(omit)
+            yield text + "\n" + queries, expected
+
+
 def compare(label, actual, expected):
     if actual != expected:
         diff = difflib.unified_diff(expected.splitlines(True), actual.splitlines(True),
@@ -175,7 +188,7 @@ def check(engine, n):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", type=int, choices=range(1, 7), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 8), required=True)
     parser.add_argument("--mutant", action="store_true")
     args = parser.parse_args()
     try:

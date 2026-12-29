@@ -7,8 +7,8 @@ and Python 3 on PATH for comparisons.
 ```sh
 p=examples/programs/heaplens
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$p/fixtures/document.heap"
-python3 -B "$p/check.py" interpreter --through 6
-python3 -B "$p/check.py" native --through 6
+python3 -B "$p/check.py" interpreter --through 7
+python3 -B "$p/check.py" native --through 7
 ```
 
 Use one record per line with whitespace between words. Blank lines are ignored.
@@ -50,3 +50,9 @@ a temporary version that ignores the key.
 
 `?fields` groups the chosen reasons by field, with separate root and map
 groups. Each line gives count and bytes. The retained line sums all groups.
+
+`?audit [NAME ...]` omits the named roots, runs both the full scan and the
+waiting index and compares every frontier with its chosen reasons. Step zero
+lists roots. The final empty step establishes closure. The two cost rows give
+rounds and visits. A scan visits every rule per round, including weak links.
+The index counts a visit for each distinct live input of a marking rule.

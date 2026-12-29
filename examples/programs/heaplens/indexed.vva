@@ -1,0 +1,92 @@
+use crate::dump::Heap;
+use crate::mark::{Answer, DEAD, start};
+use crate::waiting;
+
+pub fn roots(h: &Heap, a: &Answer) -> Vec<usize> {
+    let mut ids = Vec::new();
+    for o in &h.objects {
+        if a.depth[o.id] == 0 {
+            ids.push(o.id);
+        }
+    }
+    ids
+}
+
+// Position order is rule ID order. Only reasons at the current
+// depth can change, never an already published earlier reason.
+pub fn accept(a: &mut Answer, next: &mut Vec<usize>, id: usize, rule: usize) {
+    if a.depth[id] == DEAD {
+        a.depth[id] = a.rounds;
+        a.reason[id] = rule;
+        next.push(id);
+    } else if a.depth[id] == a.rounds && rule < a.reason[id] {
+        a.reason[id] = rule;
+    }
+}
+
+pub fn solve(h: &Heap, omitted: &[bool]) -> Answer {
+    let mut index = waiting::build(h, 0, 1);
+    waiting::reset(&mut index);
+    let mut a = start(h, omitted);
+    let mut batch = roots(h, &a);
+    loop {
+        a.rounds += 1;
+        let hits = waiting::notify(&mut index, &batch);
+        let mut next = Vec::new();
+        for hit in &hits {
+            accept(&mut a, &mut next, hit.target, hit.rule);
+        }
+        if next.is_empty() {
+            a.visits = index.visits;
+            return a;
+        }
+        batch = next;
+    }
+}
+
+pub fn step(h: &Heap, a: &Answer, depth: usize) -> String {
+    let mut line = format!("step {depth}");
+    for o in &h.objects {
+        if a.depth[o.id] == depth {
+            let pos = a.reason[o.id];
+            if depth == 0 {
+                line.push_str(&format!(" {}={}", o.id, h.roots[pos].name));
+            } else {
+                line.push_str(&format!(" {}={}", o.id, h.rules[pos].id));
+            }
+        }
+    }
+    line.push('\n');
+    line
+}
+
+// Each ID has exactly one first depth, so these rows reconstruct
+// every new frontier, including the empty closing step.
+pub fn trace(h: &Heap, a: &Answer) -> String {
+    let mut out = String::new();
+    for d in 0..a.rounds + 1 {
+        out.push_str(&step(h, a, d));
+    }
+    out.push_str(&format!("cost {} {}\n", a.rounds, a.visits));
+    out
+}
+
+pub fn audit(h: &Heap, names: &[&str]) -> String {
+    let flags = match crate::removal::mask(h, names) {
+        Ok(flags) => flags,
+        Err(code) => return format!("error {code}\n"),
+    };
+    let scan = crate::mark::excluding(h, &flags);
+    let indexed = solve(h, &flags);
+    if scan.rounds != indexed.rounds {
+        return "error rounds\n".to_string();
+    }
+    for d in 0..scan.rounds + 1 {
+        if step(h, &scan, d) != step(h, &indexed, d) {
+            return format!("error step {d}\n");
+        }
+    }
+    let mut out = format!("scan {} {}\n", scan.rounds, scan.visits);
+    out.push_str(&trace(h, &indexed));
+    out
+}
