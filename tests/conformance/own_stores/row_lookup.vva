@@ -1,0 +1,21 @@
+// expect: value 4
+// witness: {}
+struct Row<'a> { name: &'a str }
+struct Table<'a> { rows: &'a [Row<'a>] }
+impl<'a> Table<'a> {
+    fn lookup(&self, i: usize) -> &'a Row<'a> { &self.rows[i] }
+}
+struct Count<'a> { table: Table<'a>, used: usize }
+impl<'a> Count<'a> {
+    fn add(&mut self, row: &Row<'a>) { self.used += row.name.len(); }
+    fn next(&mut self) {
+        let row = self.table.lookup(1);
+        self.add(row);
+    }
+}
+pub fn probe() -> usize {
+    let rows = [Row { name: "one" }, Row { name: "four" }];
+    let mut count = Count { table: Table { rows: &rows }, used: 0 };
+    count.next();
+    count.used
+}

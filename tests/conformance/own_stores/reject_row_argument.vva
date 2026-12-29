@@ -1,0 +1,19 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// The row still shares the slice's lifetime even if add only counts.
+struct Row<'a> { name: &'a str }
+struct Count<'a> { rows: &'a [Row<'a>], used: usize }
+impl<'a> Count<'a> {
+    fn add(&mut self, row: &Row<'a>) { self.used += row.name.len(); }
+}
+pub fn probe() -> usize {
+    let rows = [Row { name: "one" }];
+    let saved;
+    {
+        let name = String::from("short");
+        let mut count = Count { rows: &rows, used: 0 };
+        count.add(&Row { name: name.as_str() });
+        saved = count.rows;
+    }
+    saved[0].name.len()
+}

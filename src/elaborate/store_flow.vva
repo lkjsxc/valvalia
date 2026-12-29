@@ -654,7 +654,10 @@ impl<'a> Flow<'a> {
     /// Record where a shared view moves between parameter leaves.
     fn exchange(&self, target: (usize, Vec<ir::Projection>), value: (usize, Vec<ir::Projection>),
         exchanges: &mut BTreeSet<ViewMove>) {
-        let supplies = self.leaves(value);
+        let mut supplies = self.leaves(value.clone());
+        if supplies.is_empty() {
+            supplies = self.element_fields(value.0, &value.1);
+        }
         for (parameter, to) in self.leaves(target) {
             for (other, from) in &supplies {
                 if (*other == parameter && *from == to) || from.is_empty() { continue; }
@@ -665,6 +668,32 @@ impl<'a> Flow<'a> {
                 if shared { exchanges.insert(((parameter, to.clone()), (*other, from.clone()))); }
             }
         }
+    }
+
+    /// A lookup may return a shared reference to a record bounded by a
+    /// shared slice. Its contract names the reference, not each field
+    /// behind it. Project a forwarded field at the slice's element class.
+    fn element_fields(&self, local: usize, path: &[ir::Projection]) -> Vec<(usize, Vec<ir::Projection>)> {
+        let mut found: Vec<(usize, Vec<ir::Projection>)> = Vec::new();
+        if path.len() < 2usize || path[0] != ir::Projection::Deref
+            || !path[1usize..].iter().all(|p| matches!(p, ir::Projection::Field(_))) { return found; }
+        let ty = self.function.locals[local].ty;
+        let ir::TypeKind::Ref { inner: record, mutable: false } = self.types[ty].kind else { return found; };
+        if !matches!(self.types[record].kind, ir::TypeKind::Struct { .. }) { return found; }
+        for (parameter, mut field) in self.leaves((local, Vec::new())) {
+            let root = self.function.locals[parameter].ty;
+            let Some(view) = crate::check::projected_type(self.types, root, &field) else { continue; };
+            let ir::TypeKind::Ref { inner, mutable: false } = self.types[view].kind else { continue; };
+            if !matches!(self.types[inner].kind, ir::TypeKind::Slice { inner: element, mutable: false }
+                if element == record) { continue; }
+            field.push(ir::Projection::Deref);
+            field.push(ir::Projection::Each);
+            field.extend_from_slice(&path[1usize..]);
+            if let Some(class) = crate::check::class_path(self.types, root, &field) {
+                found.push((parameter, class));
+            }
+        }
+        found
     }
 
     fn leaves(&self, start: (usize, Vec<ir::Projection>)) -> Vec<(usize, Vec<ir::Projection>)> {
