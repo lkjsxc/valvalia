@@ -1,0 +1,68 @@
+// A reproducible interrupted request. The owner takes the joined
+// messages but deliberately defers delivery to the next query.
+use crate::dump::Heap;
+use crate::messages::Batch;
+use crate::session::{self, Session};
+use crate::workers::{self, Team};
+
+fn deferred(team: &mut Team, s: &Session) -> Vec<Batch> {
+    workers::dispatch(team, &s.round);
+    workers::collect(team)
+}
+
+fn reject(s: &mut Session, delayed: Vec<Batch>) -> String {
+    match session::receive(s, delayed, false) {
+        Err(code) => format!("rejected {code}\n"),
+        Ok(()) => "error accepted\n".to_string(),
+    }
+}
+
+fn wrong_step(s: &Session) -> Vec<Batch> {
+    let mut messages = Vec::new();
+    for worker in 0..crate::messages::WIDTH {
+        messages.push(Batch {
+            worker,
+            query: s.round.query,
+            step: s.round.depth + 1,
+            received: 0,
+            proposals: Vec::new(),
+        });
+    }
+    messages
+}
+
+fn exercise(h: &Heap, mut team: Team, first: &[bool], second: &[bool]) -> String {
+    let stopped = session::start(h, &mut team, first);
+    let delayed = deferred(&mut team, &stopped);
+    let mut current = session::start(h, &mut team, second);
+    let mut out = reject(&mut current, delayed);
+    let early = wrong_step(&current);
+    out.push_str(&reject(&mut current, early));
+    out.push_str(&session::resume(h, &mut team, &mut current, false));
+
+    // A third query asks the original question with every root restored.
+    // Compare all batches, not just the final live set.
+    let flags = vec![false; h.roots.len()];
+    let restored = session::run(h, &mut team, &flags, false);
+    let mut fresh = workers::prepare(h);
+    let baseline = session::run(h, &mut fresh, &flags, false);
+    if restored != baseline {
+        return "error reset\n".to_string();
+    }
+    out.push_str("restored\n");
+    out.push_str(&restored);
+    out
+}
+
+pub fn switch(h: &Heap, words: &[&str]) -> String {
+    on_team(h, workers::prepare(h), words)
+}
+
+pub fn on_team(h: &Heap, team: Team, words: &[&str]) -> String {
+    let first = crate::removal::mask(h, &words[1..2]);
+    let second = crate::removal::mask(h, &words[2..3]);
+    match (first, second) {
+        (Ok(a), Ok(b)) => exercise(h, team, &a, &b),
+        _ => "error unknown-root\n".to_string(),
+    }
+}

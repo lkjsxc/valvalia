@@ -1,0 +1,74 @@
+// Validate the entire delivery before changing the answer or advancing
+// the frontier. A zero-proposal reply is still a receipt for one partition.
+use crate::messages::{Batch, Round, WIDTH};
+
+struct Receipts {
+    seen: [bool; 4],
+    count: usize,
+}
+
+fn register(book: &mut Receipts, worker: usize) -> Result<(), &'static str> {
+    if worker >= WIDTH {
+        return Err("worker");
+    }
+    if book.seen[worker] {
+        return Err("duplicate");
+    }
+    book.seen[worker] = true;
+    book.count += 1;
+    Ok(())
+}
+
+fn check_time(round: &Round, batch: &Batch) -> Result<(), &'static str> {
+    if batch.query != round.query {
+        return Err("query");
+    }
+    if batch.step != round.depth {
+        return Err("step");
+    }
+    for proposal in &batch.proposals {
+        if proposal.query != round.query {
+            return Err("query");
+        }
+        if proposal.depth != round.depth {
+            return Err("depth");
+        }
+    }
+    Ok(())
+}
+
+pub fn validate(round: &Round, replies: &[Batch]) -> Result<(), &'static str> {
+    let mut book = Receipts { seen: [false; 4], count: 0 };
+    for reply in replies {
+        check_time(round, reply)?;
+        register(&mut book, reply.worker)?;
+    }
+    if book.count != WIDTH {
+        return Err("missing");
+    }
+    Ok(())
+}
+
+// Simulate losing an empty acknowledgement when possible. Duplicating
+// its header requires no copy of the original proposal vector.
+pub fn disrupt(replies: &mut Vec<Batch>, duplicate: bool) {
+    let mut pos = 0usize;
+    for i in 0..replies.len() {
+        if replies[i].proposals.is_empty() {
+            pos = i;
+            break;
+        }
+    }
+    if duplicate {
+        let extra = Batch {
+            worker: replies[pos].worker,
+            step: replies[pos].step,
+            query: replies[pos].query,
+            received: 0,
+            proposals: Vec::new(),
+        };
+        replies.push(extra);
+    } else {
+        replies.remove(pos);
+    }
+}

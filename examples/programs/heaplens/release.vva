@@ -1,0 +1,209 @@
+// Find every minimum-cardinality removal that releases one object.
+// At a live target we have one concrete proof. Any successful extension
+// must remove a named root in that proof, even when another proof would
+// then replace it. This lets us search without visiting unrelated roots.
+use std::collections::BTreeMap;
+use crate::dump::{self, Heap};
+use crate::mark::{Answer, DEAD};
+use crate::workers::Team;
+use crate::{joined, proof, removal, retainers, shutdown};
+
+struct Problem {
+    target: usize,
+    trials: usize,
+    allowed: Vec<bool>,
+}
+
+fn parse(h: &Heap, words: &[&str]) -> Result<Problem, &'static str> {
+    if words.len() < 2 {
+        return Err("query");
+    }
+    let target = retainers::target(h, words[0])?;
+    let trials = match dump::number(words[1], 0, 1, 1024) {
+        Ok(value) => value,
+        Err(_) => return Err("trials"),
+    };
+    let allowed = if words.len() == 2 {
+        vec![true; h.roots.len()]
+    } else {
+        removal::mask(h, &words[2..])?
+    };
+    Ok(Problem { target, trials, allowed })
+}
+
+struct OptionRow {
+    names: u64,
+    count: usize,
+    bytes: usize,
+}
+
+struct Retained {
+    ids: Vec<bool>,
+    count: usize,
+    bytes: usize,
+}
+
+fn baseline(h: &Heap, a: &Answer) -> Retained {
+    let mut kept = Retained { ids: vec![false; h.width], count: 0, bytes: 0 };
+    for o in &h.objects {
+        if a.depth[o.id] != DEAD {
+            kept.ids[o.id] = true;
+            kept.count += 1;
+            kept.bytes += o.size;
+        }
+    }
+    kept
+}
+
+fn score(h: &Heap, before: &Retained, after: &Answer, names: u64)
+    -> Result<OptionRow, &'static str> {
+    let mut count = before.count;
+    let mut bytes = before.bytes;
+    for o in &h.objects {
+        if after.depth[o.id] != DEAD {
+            if !before.ids[o.id] {
+                return Err("nonmonotone");
+            }
+            count -= 1;
+            bytes -= o.size;
+        }
+    }
+    Ok(OptionRow { names, count, bytes })
+}
+
+// Each layer contains sets of exactly one size. Different paths to the
+// same set cost one trial. Stop retaining entries once the layer cannot
+// fit in the remaining budget. We may still finish the previous layer.
+struct Layer {
+    scheduled: BTreeMap<u64, bool>,
+    items: Vec<u64>,
+    capacity: usize,
+    full: bool,
+}
+
+fn empty(capacity: usize) -> Layer {
+    Layer {
+        scheduled: BTreeMap::new(),
+        items: Vec::new(),
+        capacity,
+        full: false,
+    }
+}
+
+fn enqueue(layer: &mut Layer, names: u64) {
+    if layer.full || layer.scheduled.contains_key(&names) {
+        return;
+    }
+    if layer.items.len() == layer.capacity {
+        layer.full = true;
+        return;
+    }
+    layer.scheduled.insert(names, true);
+    layer.items.push(names);
+}
+
+fn branch(h: &Heap, job: &Problem, removed: u64, a: &Answer,
+          layer: &mut Layer) -> Result<bool, &'static str> {
+    let mut possible = false;
+    for id in proof::dependencies(h, a, &[job.target]) {
+        if a.depth[id] == 0 {
+            let i = a.reason[id];
+            let bit = 1u64 << (63 - i);
+            if removed & bit != 0 {
+                return Err("removed-proof");
+            }
+            if job.allowed[i] {
+                possible = true;
+                enqueue(layer, removed | bit);
+            }
+        }
+    }
+    // A proof with no eligible name survives every legal removal.
+    Ok(possible)
+}
+
+fn flags(h: &Heap, names: u64) -> Vec<bool> {
+    let mut omitted = Vec::new();
+    for i in 0..h.roots.len() {
+        omitted.push(names & (1u64 << (63 - i)) != 0);
+    }
+    omitted
+}
+
+fn labels(h: &Heap, names: u64) -> String {
+    let mut text = String::new();
+    for i in 0..h.roots.len() {
+        if names & (1u64 << (63 - i)) != 0 {
+            text.push_str(&format!(" {}", h.roots[i].name));
+        }
+    }
+    text
+}
+
+fn solutions(h: &Heap, width: usize, mut rows: Vec<OptionRow>) -> String {
+    // Earlier names occupy higher bits. Within one cardinality this
+    // orders name sequences lexicographically before the stable byte sort.
+    rows.sort_by(|a, b| b.names.cmp(&a.names));
+    rows.sort_by_key(|row| row.bytes);
+    let mut text = format!("minimum {width} {}\n", rows.len());
+    for row in &rows {
+        let names = labels(h, row.names);
+        text.push_str(&format!("option {} {}{names}\n", row.count, row.bytes));
+    }
+    text
+}
+
+fn protected(h: &Heap, job: &Problem, a: &Answer) -> String {
+    let mut out = format!("protected {}\n", job.target);
+    out.push_str(&proof::explain(h, a, job.target));
+    out
+}
+
+fn search(h: &Heap, job: &Problem, team: &mut Team,
+          current: &mut Answer) -> Result<String, &'static str> {
+    if current.depth[job.target] == DEAD {
+        return Ok(format!("already-dead {}\n", job.target));
+    }
+    let before = baseline(h, current);
+    let mut remaining = job.trials - 1;
+    let mut layer = empty(remaining);
+    if !branch(h, job, 0, current, &mut layer)? {
+        return Ok(protected(h, job, current));
+    }
+    let mut width = 1usize;
+    loop {
+        if layer.full {
+            return Ok("unfinished trials\n".to_string());
+        }
+        if layer.items.is_empty() || width > h.roots.len() {
+            return Err("search");
+        }
+        remaining -= layer.items.len();
+        let mut next = empty(remaining);
+        let mut rows = Vec::new();
+        for names in &layer.items {
+            let omitted = flags(h, *names);
+            *current = joined::full(h, team, &omitted)?;
+            if current.depth[job.target] == DEAD {
+                rows.push(score(h, &before, current, *names)?);
+            } else if rows.is_empty() && !branch(h, job, *names, current, &mut next)? {
+                return Ok(protected(h, job, current));
+            }
+        }
+        if !rows.is_empty() {
+            return Ok(solutions(h, width, rows));
+        }
+        layer = next;
+        width += 1;
+    }
+}
+
+pub fn report(h: &Heap, mut team: Team, words: &[&str]) -> Result<String, &'static str> {
+    let job = parse(h, words)?;
+    let keep = vec![false; h.roots.len()];
+    let mut current = joined::full(h, &mut team, &keep)?;
+    let result = search(h, &job, &mut team, &mut current)?;
+    let summary = shutdown::close(h, team)?;
+    shutdown::check_closed(h, &current, &summary)?;
+    Ok(result)
+}

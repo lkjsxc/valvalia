@@ -1,0 +1,19 @@
+object 1 1 Seed
+object 2 2 Key
+object 3 3 Table
+object 4 4 Value
+object 5 5 Value
+object 6 6 Value
+object 7 7 Key
+object 8 8 Value
+object 9 9 Value
+root start 1
+edge 8 1 key 2
+map 9 2 2 3
+map 7 3 1 4
+map 10 1 3 5
+map 5 4 5 6
+map 2 1 7 8
+edge 3 8 back 7
+weak 4 1 hint 7
+weak 1 6 spare 9

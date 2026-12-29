@@ -1,0 +1,14 @@
+root a 1
+root b 2
+root c 3
+root d 4
+object 1 2 Map
+object 2 1 Key
+object 3 1 Map
+object 4 2 Key
+object 5 2048 Buffer
+object 6 8 Metadata
+map 4 1 2 5
+map 6 3 4 5
+edge 2 5 length 6
+weak 5 6 cached 5

@@ -1,0 +1,7 @@
+root doc 10
+edge 21 10 buffer 30
+object 10 24 Document
+root cache 20
+object 20 8 Cache
+edge 32 20 recent 30
+object 30 4096 Buffer

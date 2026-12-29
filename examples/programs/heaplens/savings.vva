@@ -1,0 +1,149 @@
+// Marginal loss is not additive. A buffer reachable via two roots may
+// require both removals. Conversely either removal can break a map rule.
+// Decompose the actual joint loss instead of summing the rank table.
+use crate::dump::Heap;
+use crate::mark::{Answer, DEAD};
+use crate::workers::Team;
+use crate::{joined, removal, shutdown};
+
+struct Independent {
+    // The dump allows exactly 64 roots. Bit i says removing that one
+    // root also frees this object. Distinct names retain distinct bits.
+    causes: Vec<u64>,
+    scores: Vec<Score>,
+}
+
+struct Score {
+    root: usize,
+    count: usize,
+    bytes: usize,
+}
+
+fn single(h: &Heap, baseline: &Answer, trial: &Answer, root: usize,
+          causes: &mut [u64]) -> Result<Score, &'static str> {
+    let mut score = Score { root, count: 0, bytes: 0 };
+    for o in &h.objects {
+        if trial.depth[o.id] < baseline.depth[o.id] {
+            return Err("nonmonotone");
+        }
+        if trial.depth[o.id] == DEAD && baseline.depth[o.id] != DEAD {
+            score.count += 1;
+            score.bytes += o.size;
+            causes[o.id] |= 1u64 << root;
+        }
+    }
+    Ok(score)
+}
+
+fn isolated(h: &Heap, team: &mut Team, baseline: &Answer, omitted: &[bool])
+    -> Result<Independent, &'static str> {
+    let mut flags = vec![false; h.roots.len()];
+    let mut scores = Vec::new();
+    let mut causes = vec![0u64; h.width];
+    for i in 0..h.roots.len() {
+        if omitted[i] {
+            flags[i] = true;
+            let trial = joined::full(h, team, &flags)?;
+            scores.push(single(h, baseline, &trial, i, &mut causes)?);
+            flags[i] = false;
+        }
+    }
+    scores.sort_by_key(|row| h.total - row.bytes);
+    Ok(Independent { causes, scores })
+}
+
+struct Bucket {
+    count: usize,
+    bytes: usize,
+}
+
+fn empty() -> Bucket {
+    Bucket { count: 0, bytes: 0 }
+}
+
+fn include(group: &mut Bucket, size: usize) {
+    group.count += 1;
+    group.bytes += size;
+}
+
+struct Breakdown {
+    joint: Bucket,
+    unique: Bucket,
+    overlap: Bucket,
+}
+
+fn classify(h: &Heap, baseline: &Answer, trial: &Answer, causes: &[u64])
+    -> Result<Breakdown, &'static str> {
+    let mut joint = empty();
+    let mut unique = empty();
+    let mut overlap = empty();
+    for o in &h.objects {
+        let bits = causes[o.id];
+        if trial.depth[o.id] != DEAD {
+            if bits != 0 || baseline.depth[o.id] == DEAD {
+                return Err("nonmonotone");
+            }
+            continue;
+        }
+        if baseline.depth[o.id] == DEAD {
+            continue;
+        }
+        if bits == 0 {
+            include(&mut joint, o.size);
+        } else if bits & (bits - 1) == 0 {
+            include(&mut unique, o.size);
+        } else {
+            include(&mut overlap, o.size);
+        }
+    }
+    Ok(Breakdown { joint, unique, overlap })
+}
+
+fn bucket(name: &str, b: &Bucket) -> String {
+    format!("{name} {} {}\n", b.count, b.bytes)
+}
+
+fn labels(h: &Heap, bits: u64) -> String {
+    let mut names = String::new();
+    for i in 0..h.roots.len() {
+        if bits & (1u64 << i) != 0 {
+            names.push_str(&format!(" {}", h.roots[i].name));
+        }
+    }
+    names
+}
+
+fn describe(h: &Heap, lost: &removal::Loss, one: &Independent, split: &Breakdown)
+    -> Result<String, &'static str> {
+    let total = split.joint.bytes + split.unique.bytes + split.overlap.bytes;
+    let count = split.joint.count + split.unique.count + split.overlap.count;
+    if total != lost.bytes || count != lost.ids.len() {
+        return Err("conservation");
+    }
+    let mut out = format!("lost {count} {total}\n");
+    for score in &one.scores {
+        let name = h.roots[score.root].name;
+        out.push_str(&format!("alone {name} {} {}\n", score.count, score.bytes));
+    }
+    out.push_str(&bucket("joint", &split.joint));
+    out.push_str(&bucket("unique", &split.unique));
+    out.push_str(&bucket("overlap", &split.overlap));
+    for id in &lost.ids {
+        let names = labels(h, one.causes[*id]);
+        out.push_str(&format!("sufficient {id}{names}\n"));
+    }
+    Ok(out)
+}
+
+pub fn report(h: &Heap, mut team: Team, names: &[&str]) -> Result<String, &'static str> {
+    let selected = removal::mask(h, names)?;
+    let keep = vec![false; h.roots.len()];
+    let baseline = joined::full(h, &mut team, &keep)?;
+    let one = isolated(h, &mut team, &baseline, &selected)?;
+    let trial = joined::full(h, &mut team, &selected)?;
+    let summary = shutdown::close(h, team)?;
+    shutdown::check_closed(h, &trial, &summary)?;
+    let lost = removal::difference(h, &baseline, &trial);
+    let split = classify(h, &baseline, &trial, &one.causes)?;
+    describe(h, &lost, &one, &split)
+}

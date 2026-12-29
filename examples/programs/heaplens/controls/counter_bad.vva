@@ -1,0 +1,10 @@
+fn update(a: &mut usize, b: &mut usize) -> usize {
+    *a += 1;
+    *b += 2;
+    *a + *b
+}
+pub fn main() -> usize {
+    let mut live = 0usize;
+    let mut dead = 0usize;
+    update(&mut live, &mut live)
+}

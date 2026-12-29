@@ -1,0 +1,7 @@
+pub fn main() -> usize {
+    let mut slots = vec![Some(7usize)];
+    let waiting = &slots[0];
+    let size = waiting.unwrap();
+    slots[0] = None;
+    size
+}

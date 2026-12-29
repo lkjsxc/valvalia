@@ -1,0 +1,195 @@
+// An index owns only rule positions and numeric operands. No dump loan
+// is needed to retain a partly satisfied entry between visits.
+use crate::dump::Heap;
+use crate::mark::DEAD;
+use std::collections::BTreeMap;
+
+struct Slot {
+    first: usize,
+    second: usize,
+    target: usize,
+    first_depth: usize,
+    second_depth: usize,
+    fired: bool,
+}
+
+struct Subscribers {
+    slots: Vec<usize>,
+    delivered: bool,
+}
+
+pub struct Index {
+    by_input: BTreeMap<usize, Subscribers>,
+    slots: Vec<Option<Slot>>,
+    pub fired: usize,
+    pub pending: usize,
+    pub visits: usize,
+}
+
+fn subscribe(index: &mut Index, id: usize, position: usize) {
+    let row = index.by_input.entry(id).or_insert(Subscribers {
+        slots: Vec::new(),
+        delivered: false,
+    });
+    row.slots.push(position);
+}
+
+pub fn build(h: &Heap, worker: usize, width: usize) -> Index {
+    let mut index = Index {
+        by_input: BTreeMap::new(),
+        slots: Vec::new(),
+        fired: 0,
+        pending: 0,
+        visits: 0,
+    };
+    for i in 0..h.rules.len() {
+        let r = &h.rules[i];
+        if r.weak || r.id % width != worker {
+            index.slots.push(None);
+            continue;
+        }
+        subscribe(&mut index, r.source, i);
+        if r.key > 0 && r.key != r.source {
+            subscribe(&mut index, r.key, i);
+        }
+        index.slots.push(Some(Slot {
+            first: r.source,
+            second: r.key,
+            target: r.target,
+            first_depth: DEAD,
+            second_depth: DEAD,
+            fired: false,
+        }));
+        index.pending += 1;
+    }
+    index
+}
+
+pub fn reset(index: &mut Index) {
+    for slot in index.slots.iter_mut() {
+        if let Some(state) = slot {
+            state.first_depth = DEAD;
+            state.second_depth = DEAD;
+            state.fired = false;
+        }
+    }
+    for (_, row) in index.by_input.iter_mut() {
+        row.delivered = false;
+    }
+    index.pending += index.fired;
+    index.fired = 0;
+    index.visits = 0;
+}
+
+pub struct Hit {
+    pub cause: crate::cause::Cause,
+    pub rule: usize,
+    pub target: usize,
+}
+
+fn arrive(slot: &mut Slot, id: usize, depth: usize) -> bool {
+    if slot.fired {
+        return false;
+    }
+    if id == slot.first {
+        slot.first_depth = depth;
+    }
+    if id == slot.second {
+        slot.second_depth = depth;
+    }
+    if slot.first_depth == DEAD || (slot.second != 0 && slot.second_depth == DEAD) {
+        return false;
+    }
+    slot.fired = true;
+    true
+}
+
+struct Notice {
+    id: usize,
+    position: usize,
+}
+
+// Only one notification per object per query can change state. Look up
+// the new IDs directly. Walking every subscriber for a one-ID batch
+// turned a chain back into a quadratic traversal.
+fn changes(rows: &mut BTreeMap<usize, Subscribers>, batch: &[usize]) -> Vec<Notice> {
+    let mut notices = Vec::new();
+    for id in batch {
+        if let Some(row) = rows.get_mut(id) {
+            if !row.delivered {
+                row.delivered = true;
+                for position in &row.slots {
+                    notices.push(Notice { id: *id, position: *position });
+                }
+            }
+        }
+    }
+    notices
+}
+
+pub fn notify(index: &mut Index, batch: &[usize], depth: usize) -> Vec<Hit> {
+    let mut hits = Vec::new();
+    let notices = changes(&mut index.by_input, batch);
+    for notice in &notices {
+        let position = notice.position;
+        index.visits += 1;
+        if let Some(slot) = &mut index.slots[position] {
+            if arrive(slot, notice.id, depth) {
+                let cause = crate::cause::capture(
+                    slot.first, slot.first_depth, slot.second, slot.second_depth,
+                );
+                hits.push(Hit { cause, rule: position, target: slot.target });
+                index.fired += 1;
+                index.pending -= 1;
+            }
+        }
+    }
+    hits
+}
+
+// Recount the actual slots before dropping an index. Count distinct
+// inputs here as well as in subscribe, especially for (map == key).
+pub struct Inventory {
+    pub fired: usize,
+    pub pending: usize,
+    pub visits: usize,
+}
+
+fn inspect_slot(slot: &Slot, row: &mut Inventory) -> Result<(), &'static str> {
+    let first = slot.first_depth != DEAD;
+    let second = slot.second_depth != DEAD;
+    if slot.first == slot.second && slot.first_depth != slot.second_depth {
+        return Err("equal-input");
+    }
+    if slot.second == 0 && second {
+        return Err("extra-key");
+    }
+    if first {
+        row.visits += 1;
+    }
+    if second && slot.first != slot.second {
+        row.visits += 1;
+    }
+    if slot.fired != (first && (slot.second == 0 || second)) {
+        return Err("slot-readiness");
+    }
+    if slot.fired {
+        row.fired += 1;
+    } else {
+        row.pending += 1;
+    }
+    Ok(())
+}
+
+pub fn inventory(index: &Index) -> Result<Inventory, &'static str> {
+    let mut row = Inventory { fired: 0, pending: 0, visits: 0 };
+    for cell in &index.slots {
+        if let Some(slot) = cell {
+            inspect_slot(slot, &mut row)?;
+        }
+    }
+    if row.fired != index.fired || row.pending != index.pending || row.visits != index.visits {
+        return Err("slot-count");
+    }
+    Ok(row)
+}

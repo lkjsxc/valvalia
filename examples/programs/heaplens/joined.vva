@@ -1,0 +1,77 @@
+use crate::dump::Heap;
+use crate::workers::{self, Team};
+use crate::completion::{self, Outcome};
+use crate::shutdown;
+
+pub fn prepare(h: &Heap, mapping: &str) -> Result<Team, &'static str> {
+    if mapping != "serial" && mapping != "forward" && mapping != "reverse" {
+        return Err("mapping");
+    }
+    let mut team = workers::prepare(h);
+    team.parallel = mapping != "serial";
+    if mapping == "reverse" {
+        team.members.reverse();
+    }
+    Ok(team)
+}
+
+fn execute(h: &Heap, words: &[&str]) -> Result<String, &'static str> {
+    if words.len() < 3 {
+        return Err("query");
+    }
+    let mut team = prepare(h, words[1])?;
+    if words[2] == "class" {
+        return crate::group::report(h, team, &words[3..]);
+    }
+    if words[2] == "savings" {
+        return crate::savings::report(h, team, &words[3..]);
+    }
+    if words[2] == "release" {
+        return crate::release::report(h, team, &words[3..]);
+    }
+    if words[2] == "inspect" {
+        return crate::retainers::inspect(h, team, &words[2..]);
+    }
+    if words[2] == "compare" {
+        return crate::impact::report(h, team, &words[3..]);
+    }
+    if words[2] == "switch" && words.len() == 5 {
+        return Ok(crate::restart::on_team(h, team, &words[2..]));
+    }
+    let req = completion::request(h, &words[2..])?;
+    let answer = completion::solve(h, &mut team, &req);
+    let summary = shutdown::close(h, team)?;
+    let mut out = match answer {
+        Err(code) => format!("error {code}\n"),
+        Ok(result) => {
+            if let Outcome::Closed(a) = &result {
+                shutdown::check_closed(h, a, &summary)?;
+            }
+            completion::report(h, result)
+        }
+    };
+    out.push_str(&shutdown::report(&summary));
+    Ok(out)
+}
+
+pub fn query(h: &Heap, words: &[&str]) -> String {
+    match execute(h, words) {
+        Ok(text) => text,
+        Err(code) => format!("error {code}\n"),
+    }
+}
+
+// A productive step consumes at least one previously unseen object.
+// This budget includes an extra empty step even for an empty frontier.
+pub fn full(h: &Heap, team: &mut Team, omitted: &[bool]) -> Result<crate::mark::Answer, &'static str> {
+    let req = completion::Request {
+        limit: h.objects.len() + 1,
+        missing: false,
+        duplicate: false,
+        omitted: omitted.to_vec(),
+    };
+    match completion::solve(h, team, &req)? {
+        Outcome::Closed(a) => Ok(a),
+        Outcome::Unfinished(_) => Err("round-bound"),
+    }
+}

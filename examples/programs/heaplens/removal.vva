@@ -1,0 +1,82 @@
+use crate::dump::Heap;
+use crate::mark::{Answer, DEAD, scan, excluding};
+
+// Root names have one canonical position, even if several point at
+// the same object. Repeating a name is an idempotent removal.
+pub fn mask(h: &Heap, names: &[&str]) -> Result<Vec<bool>, &'static str> {
+    let mut omitted = vec![false; h.roots.len()];
+    for name in names {
+        let mut found = false;
+        for i in 0..h.roots.len() {
+            if h.roots[i].name == *name {
+                omitted[i] = true;
+                found = true;
+                break;
+            }
+        }
+        if !found {
+            return Err("unknown-root");
+        }
+    }
+    Ok(omitted)
+}
+
+pub struct Loss {
+    pub ids: Vec<usize>,
+    pub bytes: usize,
+}
+
+pub fn difference(h: &Heap, before: &Answer, after: &Answer) -> Loss {
+    let mut ids = Vec::new();
+    let mut bytes = 0usize;
+    for o in &h.objects {
+        if before.depth[o.id] != DEAD && after.depth[o.id] == DEAD {
+            ids.push(o.id);
+            bytes += o.size;
+        }
+    }
+    Loss { ids, bytes }
+}
+
+pub fn lost(loss: &Loss) -> String {
+    let mut s = format!("lost {} {}\n", loss.ids.len(), loss.bytes);
+    for id in &loss.ids {
+        s.push_str(&format!("freed {id}\n"));
+    }
+    s
+}
+
+pub fn omit(h: &Heap, names: &[&str]) -> String {
+    let omitted = match mask(h, names) {
+        Ok(flags) => flags,
+        Err(code) => return format!("error {code}\n"),
+    };
+    let before = scan(h);
+    let after = excluding(h, &omitted);
+    lost(&difference(h, &before, &after))
+}
+
+struct Score {
+    index: usize,
+    bytes: usize,
+}
+
+pub fn rank(h: &Heap) -> String {
+    let before = scan(h);
+    let mut flags = vec![false; h.roots.len()];
+    let mut scores = Vec::new();
+    for i in 0..h.roots.len() {
+        flags[i] = true;
+        let after = excluding(h, &flags);
+        let loss = difference(h, &before, &after);
+        scores.push(Score { index: i, bytes: loss.bytes });
+        flags[i] = false;
+    }
+    // Stable sort preserves lexicographic root order on ties.
+    scores.sort_by_key(|s| h.total - s.bytes);
+    let mut text = format!("roots {}\n", scores.len());
+    for score in &scores {
+        text.push_str(&format!("rank {} {}\n", h.roots[score.index].name, score.bytes));
+    }
+    text
+}

@@ -1,0 +1,49 @@
+use crate::dump::Heap;
+use crate::mark::{Answer, DEAD};
+use std::collections::BTreeMap;
+
+struct Counts {
+    live: usize,
+    bytes: usize,
+    dead: usize,
+    unreachable: usize,
+}
+
+fn zero() -> Counts {
+    Counts { live: 0, bytes: 0, dead: 0, unreachable: 0 }
+}
+
+fn count(c: &mut Counts, size: usize, depth: usize) {
+    if depth == DEAD {
+        c.dead += 1;
+        c.unreachable += size;
+    } else {
+        c.live += 1;
+        c.bytes += size;
+    }
+}
+
+fn totals(c: &Counts) -> String {
+    format!("{} {} {} {}\n", c.live, c.bytes, c.dead, c.unreachable)
+}
+
+pub fn live(h: &Heap, a: &Answer) -> String {
+    let mut text = String::new();
+    let mut all = zero();
+    let mut classes: BTreeMap<&str, Counts> = BTreeMap::new();
+    for o in &h.objects {
+        let depth = a.depth[o.id];
+        count(&mut all, o.size, depth);
+        count(classes.entry(o.class).or_insert(zero()), o.size, depth);
+        if depth == DEAD {
+            text.push_str(&format!("unreachable {}\n", o.id));
+        } else {
+            text.push_str(&format!("live {} {}\n", o.id, depth));
+        }
+    }
+    for (class, c) in &classes {
+        text.push_str(&format!("class {} {}", class, totals(c)));
+    }
+    text.push_str(&format!("total {}", totals(&all)));
+    text
+}
