@@ -1,0 +1,72 @@
+// A report describes one snapshot. No proposal mutates that snapshot.
+use crate::grid::Grid;
+use crate::lines::{Block, Line, zero};
+use crate::parity::label;
+use crate::wire::{number, hex};
+
+#[derive(Clone, Copy)]
+pub struct Proposal {
+    pub line: usize,
+    pub pos: usize,
+    pub bytes: Block,
+}
+
+pub struct Report {
+    pub proposals: Vec<Proposal>,
+    pub errors: Vec<usize>,
+    pub invalid: Option<crate::inventory::Invalid>,
+}
+
+pub fn empty() -> Report {
+    Report { proposals: Vec::new(), errors: Vec::new(), invalid: None }
+}
+
+pub fn gather(lines: &[Line]) -> Report {
+    let mut report = empty();
+    for line in lines {
+        if line.missing == 0 {
+            if !zero(&line.residual) {
+                report.errors.push(line.id);
+            }
+        } else if line.missing == 1 {
+            report.proposals.push(Proposal {
+                line: line.id,
+                pos: line.only(),
+                bytes: line.residual,
+            });
+        }
+    }
+    report
+}
+
+pub fn coordinate(out: &mut Vec<u8>, g: &Grid, pos: usize) {
+    number(out, pos / g.cols);
+    number(out, pos % g.cols);
+}
+
+pub fn show(out: &mut Vec<u8>, g: &Grid, round: usize, report: &Report) {
+    out.extend_from_slice(b"round");
+    number(out, round);
+    out.push(10);
+    for p in &report.proposals {
+        out.extend_from_slice(b"offer ");
+        label(out, g.rows, p.line);
+        coordinate(out, g, p.pos);
+        hex(out, &p.bytes[..g.width]);
+        out.push(10);
+    }
+}
+
+pub fn failed_line(out: &mut Vec<u8>, g: &Grid, report: &Report) -> bool {
+    if let Some(why) = report.invalid {
+        out.extend_from_slice(b"reply ");
+        out.extend_from_slice(why.name());
+        out.push(10);
+        return true;
+    }
+    if report.errors.len() == 0 { return false; }
+    out.extend_from_slice(b"bad ");
+    label(out, g.rows, report.errors[0]);
+    out.push(10);
+    true
+}

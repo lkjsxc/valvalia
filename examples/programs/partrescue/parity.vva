@@ -1,0 +1,41 @@
+// Rows precede columns. A block contributes once to each side of the split.
+use crate::grid::Grid;
+use crate::wire::{hex, number};
+
+fn regions(checks: &mut [u8], offset: usize) -> (&mut [u8], &mut [u8]) {
+    checks.split_at_mut(offset)
+}
+
+pub fn accumulate(g: &Grid) -> Vec<u8> {
+    let mut sums = vec![0u8; (g.rows + g.cols) * g.width];
+    let (rows, cols) = regions(&mut sums, g.rows * g.width);
+    for i in 0..g.cells() {
+        let block = g.block(i);
+        let row = (i / g.cols) * g.width;
+        let col = (i % g.cols) * g.width;
+        for j in 0..g.width {
+            rows[row + j] ^= block[j];
+            cols[col + j] ^= block[j];
+        }
+    }
+    sums
+}
+
+pub fn label(out: &mut Vec<u8>, rows: usize, line: usize) {
+    if line < rows {
+        out.push(82);
+        number(out, line);
+    } else {
+        out.push(67);
+        number(out, line - rows);
+    }
+}
+
+pub fn print(g: &Grid, out: &mut Vec<u8>) {
+    for line in 0..g.rows + g.cols {
+        label(out, g.rows, line);
+        let start = line * g.width;
+        hex(out, &g.checks[start..start + g.width]);
+        out.push(10);
+    }
+}

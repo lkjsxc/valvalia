@@ -1,0 +1,40 @@
+//! Consume a worker's reply only after the whole phase joins. Every request
+//! carries its logical worker as well as its archive and step.
+use crate::protocol::Request;
+use crate::schedule::Order;
+use crate::worker::Slot;
+
+pub trait Message {
+    fn request(&self) -> Request;
+    fn sender(&self) -> usize;
+}
+
+pub trait Phase {
+    type Output: Message;
+    fn receive(&self, slot: &mut Slot) -> Self::Output;
+    fn second(&self) -> bool;
+}
+
+pub struct Gather {}
+pub struct Scatter {}
+
+pub fn current(reply: &dyn Message, id: Request, expected: usize) -> bool {
+    reply.request().matches(id) && reply.sender() == expected
+}
+
+pub fn drain<P: Phase>(
+    slots: &mut [Slot],
+    order: &Order,
+    id: Request,
+    phase: P,
+) -> Vec<P::Output> {
+    let mut messages = Vec::new();
+    for worker in order.deliveries(id.step, phase.second()) {
+        let physical = order.physical(worker);
+        assert!(slots[physical].index == worker);
+        let reply = phase.receive(&mut slots[physical]);
+        assert!(reply.sender() == worker);
+        messages.push(reply);
+    }
+    messages
+}

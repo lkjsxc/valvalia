@@ -1,0 +1,130 @@
+//! A count of replies alone cannot distinguish a duplicate line from a
+//! missing line. There are at most 64 lines, so each fits in one bit.
+use crate::join;
+use crate::protocol::{Layout, Reply, Request};
+use crate::worker::Slot;
+
+pub fn bit(line: usize) -> u64 {
+    1u64 << line
+}
+
+fn all(count: usize) -> u64 {
+    if count == 64 { u64::MAX } else { (1u64 << count) - 1 }
+}
+
+pub struct Inventory {
+    // A permanent assignment, independent of slot and delivery permutations.
+    pub assignments: Vec<u64>,
+    pub required: u64,
+    pub complete: u64,
+}
+
+pub fn create(slots: &[Slot], layout: Layout) -> Inventory {
+    let mut assignments = vec![0u64; layout.workers];
+    let mut union = 0u64;
+    for slot in slots {
+        let mut owned = 0u64;
+        for line in &slot.lines {
+            assert!(line.id < layout.lines());
+            assert!(layout.owner(line.id) == slot.index);
+            let mask = bit(line.id);
+            assert!(union & mask == 0);
+            owned |= mask;
+            union |= mask;
+        }
+        assignments[slot.index] = owned;
+    }
+    let required = all(layout.lines());
+    assert!(union == required);
+    Inventory { assignments, required, complete: 0 }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Invalid {
+    Stale,
+    Duplicate,
+    Missing,
+    Source,
+    Position,
+    Value,
+}
+
+impl Invalid {
+    pub fn name(&self) -> &'static [u8] {
+        match self {
+            Invalid::Stale => b"stale",
+            Invalid::Duplicate => b"duplicate",
+            Invalid::Missing => b"missing",
+            Invalid::Source => b"source",
+            Invalid::Position => b"position",
+            Invalid::Value => b"value",
+        }
+    }
+}
+
+struct Round {
+    received: u64,
+    examined: u64,
+    complete: u64,
+}
+
+fn claim(seen: &mut u64, line: usize, owned: u64, layout: Layout) -> Result<(), Invalid> {
+    if line >= layout.lines() { return Err(Invalid::Source); }
+    let mask = bit(line);
+    if mask & owned == 0 { return Err(Invalid::Source); }
+    if mask & *seen != 0 { return Err(Invalid::Duplicate); }
+    *seen |= mask;
+    Ok(())
+}
+
+// Check the reply's metadata first, without touching any grid or line.
+// A line may report an error only when complete and offer only when open.
+fn verify(report: &Reply, owned: u64, layout: Layout) -> Result<(), Invalid> {
+    if report.examined != owned { return Err(Invalid::Missing); }
+    if report.complete & owned != report.complete { return Err(Invalid::Source); }
+    let mut seen = 0u64;
+    for line in &report.report.errors {
+        claim(&mut seen, *line, report.complete, layout)?;
+    }
+    for p in &report.report.proposals {
+        claim(&mut seen, p.line, owned ^ report.complete, layout)?;
+        if !layout.contains(p.line, p.pos) { return Err(Invalid::Position); }
+    }
+    Ok(())
+}
+
+impl Inventory {
+    pub fn check(
+        &self,
+        id: Request,
+        layout: Layout,
+        replies: &[Reply],
+        slots: &[Slot],
+        order: &crate::schedule::Order,
+    ) -> Result<u64, Invalid> {
+        let mut round = Round { received: 0, examined: 0, complete: 0 };
+        for reply in replies {
+            let worker = reply.worker;
+            if worker >= layout.workers { return Err(Invalid::Source); }
+            if !join::current(reply, id, worker) { return Err(Invalid::Stale); }
+            if round.received & bit(worker) != 0 {
+                return Err(Invalid::Duplicate);
+            }
+            let owned = self.assignments[worker];
+            verify(reply, owned, layout)?;
+            let slot = &slots[order.physical(worker)];
+            crate::response::matches(slot, reply, layout)?;
+            round.received |= bit(worker);
+            round.examined |= owned;
+            round.complete |= reply.complete;
+        }
+        if round.received != all(layout.workers) || round.examined != self.required {
+            return Err(Invalid::Missing);
+        }
+        Ok(round.complete)
+    }
+
+    pub fn closed(&self) -> bool {
+        self.complete == self.required
+    }
+}

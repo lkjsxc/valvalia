@@ -1,0 +1,10 @@
+linear struct Offer { bytes: Box<usize> }
+impl Offer {
+    fn new() -> Self { Self { bytes: Box::new(42) } }
+    fn consume(self) -> usize { let bytes = self.bytes; *bytes }
+}
+pub fn probe() -> usize {
+    let proposal = Offer::new();
+    let installed = proposal.consume();
+    installed
+}

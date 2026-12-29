@@ -1,0 +1,39 @@
+// Only the owner can supply a block. Validate without changing the session.
+use crate::grid::Grid;
+use crate::offers::Proposal;
+use crate::parse::position;
+use crate::wire::{fault, Fault, Fields};
+
+pub enum Refusal {
+    Syntax(Fault),
+    Known,
+    Padding,
+}
+
+impl From<Fault> for Refusal {
+    fn from(f: Fault) -> Self { Refusal::Syntax(f) }
+}
+
+impl Refusal {
+    pub fn located(self) -> Fault {
+        match self {
+            Refusal::Syntax(f) => f,
+            Refusal::Known => fault(1, b"known"),
+            Refusal::Padding => fault(1, b"padding"),
+        }
+    }
+}
+
+pub fn supplied(p: &Fields, grid: &Grid) -> Result<Proposal, Refusal> {
+    p.count(4)?;
+    let pos = position(p, grid)?;
+    if grid.known[pos] { return Err(Refusal::Known); }
+    let mut bytes = [0u8; 16];
+    p.decode(3, &mut bytes[..grid.width])?;
+    if !grid.valid(pos, &bytes[..grid.width]) {
+        return Err(Refusal::Padding);
+    }
+    // A supplied block is not a line offer and has no line owner.
+    let line = grid.rows + grid.cols;
+    Ok(Proposal { line, pos, bytes })
+}

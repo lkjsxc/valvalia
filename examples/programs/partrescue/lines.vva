@@ -1,0 +1,87 @@
+//! Row IDs precede column IDs. Every cell belongs to exactly two lines.
+use crate::grid::Grid;
+
+pub type Block = [u8; 16];
+
+#[derive(Clone, Copy)]
+pub struct Line {
+    pub id: usize,
+    pub missing: usize,
+    unknown: u32,
+    first: usize,
+    stride: usize,
+    pub residual: Block,
+}
+
+pub fn zero(bytes: &[u8]) -> bool {
+    for byte in bytes {
+        if *byte != 0 { return false; }
+    }
+    true
+}
+
+impl Line {
+    fn known(&mut self, bytes: &[u8]) {
+        for j in 0..bytes.len() {
+            self.residual[j] ^= bytes[j];
+        }
+    }
+
+    fn mask(&self, pos: usize) -> u32 {
+        let local = (pos - self.first) / self.stride;
+        1u32 << local
+    }
+
+    pub fn only(&self) -> usize {
+        assert!(self.missing == 1);
+        self.first + self.stride * self.unknown.trailing_zeros() as usize
+    }
+
+    pub fn accepts(&self, pos: usize) -> bool {
+        self.unknown & self.mask(pos) != 0
+    }
+
+    pub fn accept(&mut self, pos: usize, data: &[u8]) {
+        let mask = self.mask(pos);
+        assert!(self.unknown & mask != 0);
+        self.missing -= 1;
+        self.unknown ^= mask;
+        self.known(data);
+    }
+
+    fn observe(&mut self, grid: &Grid, pos: usize) {
+        if grid.known[pos] {
+            self.known(grid.block(pos));
+        } else {
+            self.missing += 1;
+            let mask = self.mask(pos);
+            self.unknown |= mask;
+        }
+    }
+
+    pub fn scan(grid: &Grid, id: usize) -> Self {
+        let mut line = Line {
+            id,
+            missing: 0,
+            unknown: 0,
+            first: if id < grid.rows { id * grid.cols } else { id - grid.rows },
+            stride: if id < grid.rows { 1 } else { grid.cols },
+            residual: [0u8; 16],
+        };
+        let start = id * grid.width;
+        for j in 0..grid.width {
+            line.residual[j] = grid.checks[start + j];
+        }
+        if id < grid.rows {
+            for col in 0..grid.cols {
+                line.observe(grid, id * grid.cols + col);
+            }
+        } else {
+            let col = id - grid.rows;
+            for row in 0..grid.rows {
+                line.observe(grid, row * grid.cols + col);
+            }
+        }
+        line
+    }
+}
