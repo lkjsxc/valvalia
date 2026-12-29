@@ -125,6 +125,13 @@ def cases(stage):
         yield request(15, b"a + b", b"x + y", 1, body), f"error {reason} report {pos}\n"
     row = b"match 0 1 0 1 0 1 0 1 1 a=x\n"
     yield request(15, b"a", b"x", 1, row*2), f"error order report {len(row)}\n"
+    if stage < 6:
+        return
+    for a, b, n in [*MUTATION, (b"a+1", b"1+x", 3), EXAMPLES[4], EXAMPLES[7]]:
+        for mode in (6, 16):
+            yield request(mode, a, b, n), evidence(a, b, n)
+    a, b = b"let aa=010+x+x;", b"v+x=010+y+x=010"
+    yield request(26, a, b, 3), oracle.buckets(list(tokens(a)), list(tokens(b)), 3)
 
 
 def run(command, data=b"", timeout=2400):
@@ -165,7 +172,7 @@ def mutation(engine):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 6))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 7))
     parser.add_argument("--exhaustive", action="store_true")
     parser.add_argument("--mutation", action="store_true")
     args = parser.parse_args()

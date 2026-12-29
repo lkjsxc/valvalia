@@ -1,4 +1,5 @@
 mod wire;
+mod index;
 mod report;
 mod search;
 mod names;
@@ -36,6 +37,14 @@ fn execute(raw: &[u8]) -> Result<String, Fault> {
     }
     if r.mode == 15 {
         return report::verify(&left, &right, r.minimum, r.extra);
+    }
+    if r.mode == 6 || r.mode == 16 {
+        let idx = index::build(&right, r.minimum, 0, r.mode == 16);
+        let answer = index::indexed(&left, &right, &idx)?;
+        return report::render(&left, &right, &answer.hits);
+    }
+    if r.mode == 26 {
+        return index::inspect(&left, &right, r.minimum);
     }
     Err(fault("mode", "request", 0))
 }

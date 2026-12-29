@@ -1,0 +1,126 @@
+use crate::lex::Token;
+use crate::search::{self, Answer};
+use crate::wire::{self, Fault};
+
+// The sum is a necessary condition only. Even the order of tokens in
+// the window is lost. The candidate verifier always sees both texts.
+pub fn code(t: &Token<'_>, collide: bool) -> u8 {
+    if collide {
+        return 0;
+    }
+    if t.kind == "name" {
+        return 197;
+    }
+    let mut value = if t.kind == "keyword" {
+        1u8
+    } else if t.kind == "number" {
+        2u8
+    } else {
+        3u8
+    };
+    for byte in t.text.as_bytes() {
+        value = value.wrapping_mul(31).wrapping_add(*byte);
+    }
+    value
+}
+
+pub fn windows(tokens: &[Token<'_>], minimum: usize, collide: bool) -> Vec<u8> {
+    let mut sums = Vec::new();
+    if minimum > tokens.len() {
+        return sums;
+    }
+    let mut sum = 0u8;
+    for i in 0..minimum {
+        sum = sum.wrapping_add(code(&tokens[i], collide));
+    }
+    sums.push(sum);
+    for end in minimum..tokens.len() {
+        let outgoing = code(&tokens[end - minimum], collide);
+        let incoming = code(&tokens[end], collide);
+        sum = sum.wrapping_sub(outgoing).wrapping_add(incoming);
+        sums.push(sum);
+    }
+    sums
+}
+
+// Each link is another right token offset. The number of right windows
+// doubles as a sentinel, including when the right input is empty.
+pub struct Index {
+    head: [usize; 256],
+    next: Vec<usize>,
+    pub minimum: usize,
+    pub revision: usize,
+    pub collide: bool,
+}
+
+impl Index {
+    pub fn first(&self, sum: u8) -> usize {
+        self.head[sum as usize]
+    }
+
+    pub fn after(&self, start: usize) -> usize {
+        self.next[start]
+    }
+
+    pub fn end(&self) -> usize {
+        self.next.len()
+    }
+}
+
+pub fn build(right: &[Token<'_>], minimum: usize, revision: usize, collide: bool) -> Index {
+    let sums = windows(right, minimum, collide);
+    let size = sums.len();
+    let mut head = [size; 256];
+    let mut next = vec![size; size];
+    // Prepending in reverse order keeps candidates in source order.
+    let mut j = size;
+    while j > 0 {
+        j -= 1;
+        let bucket = sums[j] as usize;
+        next[j] = head[bucket];
+        head[bucket] = j;
+    }
+    Index { head, next, minimum, revision, collide }
+}
+
+pub fn indexed<'a>(
+    left: &[Token<'a>],
+    right: &[Token<'a>],
+    index: &Index,
+) -> Result<Answer, Fault> {
+    let sums = windows(left, index.minimum, index.collide);
+    let mut counts = search::zero();
+    let mut hits = Vec::new();
+    for i in 0..sums.len() {
+        counts.step(wire::WORK)?;
+        let mut j = index.first(sums[i]);
+        while j != index.end() {
+            let candidate = search::table(left, right, i, j, index.minimum,
+                &mut counts, wire::WORK)?;
+            if let Some(hit) = candidate {
+                hits.push(hit);
+            }
+            j = index.after(j);
+        }
+    }
+    Ok(Answer { counts, hits })
+}
+
+pub fn inspect(left: &[Token<'_>], right: &[Token<'_>], minimum: usize) -> Result<String, Fault> {
+    let index = build(right, minimum, 0, false);
+    let sums = windows(left, minimum, false);
+    let mut out = String::new();
+    for i in 0..sums.len() {
+        out.push_str(&format!("window {} {}", i, sums[i]));
+        let mut j = index.first(sums[i]);
+        while j != index.end() {
+            out.push_str(&format!(" {}", j));
+            if out.len() > wire::OUTPUT {
+                return Err(wire::fault("output", "report", wire::OUTPUT));
+            }
+            j = index.after(j);
+        }
+        out.push('\n');
+    }
+    wire::bounded(out)
+}

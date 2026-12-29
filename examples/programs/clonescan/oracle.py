@@ -45,3 +45,22 @@ def evidence(a, b, hits):
         pairs = dict.fromkeys(f"{u[1]}={v[1]}" for u, v in zip(a[i:x], b[j:y]) if u[0] == "name")
         lines.append(" ".join(map(str, [*fields, *pairs])))
     return "".join(line + "\n" for line in lines) + f"complete {len(hits)}\n"
+
+
+def code(t):
+    if t[0] == "name":
+        return 197
+    n = {"keyword": 1, "number": 2, "punct": 3}[t[0]]
+    for c in t[1].encode():
+        n = (n * 31 + c) % 256
+    return n
+
+
+def windows(tokens, n):
+    return [sum(map(code, tokens[i:i+n])) % 256 for i in range(len(tokens)-n+1)]
+
+
+def buckets(a, b, n):
+    right = windows(b, n)
+    return "".join(f"window {i} {v}" + "".join(f" {j}" for j, w in enumerate(right) if v == w)
+                   + "\n" for i, v in enumerate(windows(a, n)))
