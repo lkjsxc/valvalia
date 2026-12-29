@@ -1,0 +1,15 @@
+pub fn main(mut clock: Clock, mut out: Stdout) {
+    let mut states = vec![256usize; 32];
+    let mut total = 0usize;
+    let start = clock.nanoseconds().unwrap();
+    for i in 0..128 {
+        states[i % 32] = if i % 64 < 32 { 257 } else { 256 };
+        let mut running = 0usize;
+        for &state in &states {
+            if state == 256 { running += 1; }
+        }
+        total += running;
+    }
+    let elapsed = clock.nanoseconds().unwrap() - start;
+    out.write(format!("{} {}\n", total, elapsed).as_bytes());
+}

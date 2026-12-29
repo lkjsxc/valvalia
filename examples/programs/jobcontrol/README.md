@@ -9,8 +9,8 @@ its library and put rustc (edition 2021) on PATH.
 ```sh
 p=examples/programs/jobcontrol
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter --grant input --grant out < "$p/fixtures/01.log"
-python3 -B "$p/check.py" interpreter --through 10
-python3 -B "$p/check.py" native --through 10
+python3 -B "$p/check.py" interpreter --through 11
+python3 -B "$p/check.py" native --through 11
 rustc --edition=2021 "$p/model.rs" -o target/job-model
 target/job-model < "$p/fixtures/01.log"
 ```
@@ -81,3 +81,29 @@ divergence. The tty pair identifies the last transfer, even for an unrelated
 wait. With no owner the interrupt explanation ends at release. References
 still resolve after a wait or job number reuse. Python checks every prefix
 through the reported divergence. Rust keeps complete state images.
+
+## Measuring replay
+
+The check grants only clock and out to speed.vva. It compares four decoded
+workloads against speed.rs and an independent Python calculation. The long
+case has 32 members, repeated stops use eight, the 16 short jobs have one
+to three, and the skewed case has 16 IDs all divisible by four. Reports
+address resolved offsets. Both kernels project a seven-byte reply per report
+(u16 event, prior, next in little-endian order and one refusal byte). This
+counts logical bytes, excluding the typed envelope and allocation overhead.
+Visits count target, full-scan, rightmost divergence and query reads.
+The scan retains all reports. The incremental path retains only changes.
+
+Every sixteenth report and the last one query running, live, last aggregate
+change, release, divergence and rightmost status. The clock covers replay and
+query collection, excluding compilation, parsing, scheduling and formatting.
+Short single-run times are sensitive to allocator and scheduling noise. The
+normal log emits every prefix and checks counts in that same display pass.
+
+```sh
+for f in speed scan; do
+  "$VALVALIA_COMPILER" run "$p/$f.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter --grant clock --grant out
+done
+rustc --edition=2021 -O "$p/speed.rs" -o target/job-speed
+target/job-speed
+```

@@ -8,6 +8,7 @@ import tempfile
 from itertools import zip_longest, product
 
 from oracle import expected
+import timings
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -98,6 +99,12 @@ def check(engine, n, work, exhaustive):
         audit = [V, "run", HERE / "audit.vva", *FLAGS, "--engine", engine, "--grant", "out"]
         compare("all eight cuts", run(audit), expected([cuts]) * 8)
         print("16 exact proposal refusals with fresh retries, 8 batch partitions")
+    if n >= 11:
+        fast = work / "speed"
+        run(["rustc", "-O", "--edition=2021", HERE / "speed.rs", "-o", fast])
+        timer = [V, "run", HERE / "speed.vva", *FLAGS, "--engine", engine,
+                 "--grant", "out", "--grant", "clock"]
+        timings.check(run(timer), run([fast]), engine)
     print(f"PASS {engine} through {n}, Rust + Python, {len(logs)} logs, "
           f"{sum(map(len, logs))} events, {len(answer)} bytes")
 
