@@ -1,0 +1,47 @@
+mod input;
+
+fn request(line: &[u8], out: &mut String) -> Result<(), input::Fault> {
+    let mut fields = input::Fields::new(line);
+    let mode = fields.read(1, 1, "mode")?;
+    let shape = input::header(&mut fields)?;
+    let pair = input::images(&mut fields, shape)?;
+    if mode == 1 {
+        input::describe(&pair, out);
+    }
+    Ok(())
+}
+
+fn answer(line: &[u8], out: &mut Stdout) {
+    let mut result = String::new();
+    if line.len() > input::LINE_LIMIT {
+        result.push_str("error 0 bytes\n");
+    } else if let Err(fault) = request(line, &mut result) {
+        result = format!("error {} {}\n", fault.at, fault.kind);
+    }
+    result.push_str(".\n");
+    out.write(result.as_bytes());
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let mut buffer = [0u8; 4096];
+    let mut line = Vec::new();
+    loop {
+        let Ok(used) = input.read(&mut buffer) else {
+            out.write(b"error 0 read\n.\n");
+            return;
+        };
+        if used == 0 { break; }
+        for i in 0..used {
+            let c = buffer[i];
+            if c == b'\n' {
+                answer(&line, &mut out);
+                line.clear();
+            } else if line.len() <= input::LINE_LIMIT {
+                line.push(c);
+            }
+        }
+    }
+    if !line.is_empty() {
+        answer(&line, &mut out);
+    }
+}

@@ -1,0 +1,77 @@
+"""Compare a complete batch with independently written expected bytes."""
+import argparse
+import os
+from pathlib import Path
+import subprocess
+
+HERE = Path(__file__).resolve().parent
+WORK = HERE.parents[2] / "target" / "stereodepth"
+V = Path(os.environ["VALVALIA_COMPILER"]).resolve()
+FLAGS = ["--no-store", "--library-dir", V.parent / "library"]
+
+
+def run(argv, data=b"", timeout=180):
+    proc = subprocess.run(argv, input=data, capture_output=True, timeout=timeout)
+    if proc.returncode:
+        raise RuntimeError(f"{argv} exit {proc.returncode}\n{proc.stderr.decode()[:1600]}")
+    return proc.stdout
+
+
+def cases(stage):
+    f = HERE / "fixtures"
+    yield (f / "pair.txt").read_text().strip(), (f / "pair.out").read_text()[:-2]
+    yield " 1 0  1 1 0 0 123 255 0 ", "pair 0 1 1 0 0 123\nL [255]\nR [0]\n"
+    for line, fault in [
+        ("", "1 missing"), ("14", "1 mode"), ("1 x", "2 number"),
+        ("1 1000000000", "2 number"), ("1 2 0", "3 width"),
+        ("1 2 257", "3 width"), ("1 2 1 0", "4 height"),
+        ("1 2 100 100", "4 pixels"), ("1 2 2 1 2", "5 shift"),
+        ("1 2 64 64 8", "5 cells"), ("1 2 33 2 32", "5 shift"),
+        ("1 2 2 2 1 1", "6 radius"), ("1 2 17 17 0 8", "6 radius"),
+        ("1 2 1 1 0 0 0", "7 margin"), ("1 2 1 1 0 0 1 -1", "8 number"),
+        ("1 2 1 1 0 0 1 0 256", "9 sample"), ("1 2 1 1 0 0 1 0", "9 missing"),
+        ("1 2 1 1 0 0 1 0 0 0", "10 extra"), (" " * 65537, "0 bytes")
+    ]:
+        yield line, f"error {fault}\n"
+
+
+def compare(label, result, expected):
+    (WORK / label).write_bytes(result)
+    if result != expected:
+        rows = result.split(b".\n")
+        wanted = expected.split(b".\n")
+        i = next(i for i in range(max(len(rows), len(wanted))) if rows[i:i+1] != wanted[i:i+1])
+        raise ValueError(f"{label} case {i}, got {str(rows[i:i+1])[:500]}, expected {str(wanted[i:i+1])[:500]}")
+
+
+def check(engine, stage):
+    WORK.mkdir(parents=True, exist_ok=True)
+    batch = list(cases(stage))
+    total = len(batch)
+    done = 0
+    try:
+        if not total:
+            raise ValueError("no cases")
+        data = "".join(line + "\n" for line, _ in batch).encode()
+        expected = "".join(reply + ".\n" for _, reply in batch).encode()
+        (WORK / "input").write_bytes(data)
+        (WORK / "expected").write_bytes(expected)
+        rust = WORK / "reference"
+        run(["rustc", "--edition=2021", "-O", HERE / "model.rs", "-o", rust])
+        command = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine,
+                   "--grant", "input", "--grant", "out"]
+        compare("rust", run([rust], data), expected)
+        compare(engine, run(command, data), expected)
+        done = total
+    except Exception as e:
+        print(f"failed {engine} through={stage} expected={total} completed={done} results={done} reason={e}")
+        raise
+    print(f"complete {engine} through={stage} expected={total} completed={done} results={done} Rust and Python agree, missing=0")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("engine", choices=("interpreter", "native"))
+    parser.add_argument("--through", type=int, choices=range(1, 14), required=True)
+    args = parser.parse_args()
+    check(args.engine, args.through)
