@@ -1,0 +1,139 @@
+//! A child publishes before the joiner is made runnable. The single
+//! consumer moves its result out of the mailbox, leaving the slot empty.
+use crate::executor::{Context, Erase, Pool, Task};
+use crate::select::Sleep;
+use crate::wake::Waker;
+use std::rc::Rc;
+
+pub struct Mailbox<T> {
+    value: Option<T>,
+    waiter: Option<Rc<Waker>>,
+}
+
+impl<T> Mailbox<T> {
+    pub fn new() -> Mailbox<T> {
+        Mailbox {
+            value: None,
+            waiter: None,
+        }
+    }
+
+    pub fn publish(&mut self, value: T) -> Option<Rc<Waker>> {
+        assert!(self.value.is_none());
+        self.value = Some(value);
+        self.waiter.take()
+    }
+
+    pub fn poll(&mut self, target: Rc<Waker>) -> Option<T> {
+        if self.value.is_none() {
+            self.waiter = Some(target);
+        }
+        self.value.take()
+    }
+
+    pub fn withdraw(&mut self, id: usize) {
+        if let Some(target) = &self.waiter {
+            if target.id == id {
+                self.forget();
+            }
+        }
+    }
+
+    pub fn waiting(&self) -> bool {
+        self.waiter.is_some()
+    }
+
+    pub fn forget(&mut self) {
+        self.waiter = None;
+    }
+}
+
+pub struct ChildError {
+    pub divisor: usize,
+}
+
+pub type Reply = Result<usize, ChildError>;
+
+struct Child {
+    start: Sleep,
+    divisor: usize,
+    cell: usize,
+}
+
+impl Task<Context> for Child {
+    type Output = Reply;
+
+    fn poll(&mut self, cx: &mut Context) -> Option<Reply> {
+        self.start.poll(cx)?;
+        cx.event("divide", self.divisor);
+        if self.divisor == 0 {
+            return Some(Err(ChildError {
+                divisor: self.divisor,
+            }));
+        }
+        Some(Ok(42 / self.divisor))
+    }
+}
+
+struct Publish {
+    child: Child,
+}
+
+impl Task<Context> for Publish {
+    type Output = usize;
+
+    fn poll(&mut self, cx: &mut Context) -> Option<usize> {
+        let value = self.child.poll(cx)?;
+        let status = if value.is_ok() { 1 } else { 0 };
+        if let Some(target) = cx.mail[self.child.cell].publish(value) {
+            cx.wake(&target);
+        }
+        Some(status)
+    }
+}
+
+pub struct Join {
+    cell: usize,
+}
+
+impl Join {
+    pub fn start(cx: &mut Context, divisor: usize) -> Join {
+        Join::at(cx, divisor, 0)
+    }
+
+    pub fn at(cx: &mut Context, divisor: usize, start: usize) -> Join {
+        let cell = cx.mail.len();
+        cx.mail.push(Mailbox::new());
+        let child = Child {
+            divisor,
+            cell,
+            start: Sleep::until(start),
+        };
+        let id = cx.launch(Box::new(Erase {
+            inner: Publish { child },
+        }));
+        cx.event("spawn", id);
+        Join { cell }
+    }
+
+    pub fn cancel(&mut self, cx: &mut Context) {
+        cx.mail[self.cell].forget();
+    }
+}
+
+impl Task<Context> for Join {
+    type Output = Reply;
+
+    fn poll(&mut self, cx: &mut Context) -> Option<Reply> {
+        let target = cx.handle(cx.current);
+        cx.mail[self.cell].poll(target)
+    }
+}
+
+pub fn demo() -> String {
+    let mut pool = Pool::new();
+    crate::parent::submit(&mut pool, 6);
+    crate::parent::submit(&mut pool, 0);
+    pool.run();
+    pool.cx.log
+}

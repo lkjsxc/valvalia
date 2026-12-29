@@ -1,0 +1,9 @@
+fn send(queue: &mut Vec<String>, message: String) {
+    queue.push(message);
+}
+fn main() {
+    let mut queue = Vec::new();
+    let message = String::from("request");
+    send(&mut queue, message);
+    assert_eq!(queue[0].len(), 7);
+}

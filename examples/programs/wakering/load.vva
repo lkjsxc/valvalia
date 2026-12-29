@@ -1,0 +1,217 @@
+//! Two periodic workloads. Every timer is rearmed one tick after it
+//! fires. Every link carries exactly one word per turn around the ring.
+use crate::channel::{Delivery, SendState};
+use crate::executor::{Context, Erase, Pool, Task};
+
+struct Repeater {
+    fired: usize,
+    count: usize,
+    sum: usize,
+}
+
+impl Task<Context> for Repeater {
+    type Output = usize;
+
+    fn poll(&mut self, cx: &mut Context) -> Option<usize> {
+        if cx.clock.now > 0 {
+            self.fired += 1;
+            self.sum += cx.current + cx.clock.now;
+        }
+        if self.fired == self.count {
+            return Some(self.sum);
+        }
+        let waker = cx.handle(cx.current);
+        cx.clock.arm(cx.clock.now + 1, waker);
+        None
+    }
+}
+
+struct Relay {
+    peer: usize,
+    sent: bool,
+    remaining: usize,
+    word: usize,
+    sum: usize,
+}
+
+impl Task<Context> for Relay {
+    type Output = usize;
+
+    fn poll(&mut self, cx: &mut Context) -> Option<usize> {
+        if !self.sent {
+            match cx.send(self.peer, self.word) {
+                SendState::Pending => return None,
+                SendState::Sent => self.sent = true,
+                SendState::Closed => return Some(0),
+            }
+        }
+        match cx.receive(cx.current) {
+            Delivery::Message(word) => {
+                self.sum += word;
+                self.word = word + 1;
+                self.sent = false;
+                self.remaining -= 1;
+                if self.remaining == 0 {
+                    return Some(self.sum);
+                }
+                cx.again();
+            }
+            Delivery::Pending => {}
+            Delivery::Closed => return Some(0),
+        }
+        None
+    }
+}
+
+pub fn ordinary(timers: bool, width: usize, turns: usize) -> usize {
+    let mut pool = Pool::new();
+    pool.cx.trace = false;
+    pool.report = false;
+    for id in 0..width {
+        if timers {
+            let inner = Repeater {
+                fired: 0,
+                count: turns,
+                sum: 0,
+            };
+            pool.spawn(Box::new(Erase { inner }));
+        } else {
+            pool.cx.channel(1);
+            let inner = Relay {
+                peer: (id + 1) % width,
+                sent: false,
+                remaining: turns,
+                word: id + 1,
+                sum: 0,
+            };
+            pool.spawn(Box::new(Erase { inner }));
+        }
+    }
+    pool.run();
+    pool.total()
+}
+
+// Periodic work with a common start and period has a cheaper stable
+// ordering: the queue for tick t+1 is in the order of the polls at t.
+// In this closed group there are no cancellations or external events.
+struct Periodic {
+    due: usize,
+    sum: usize,
+}
+
+struct Epoch {
+    now: usize,
+    id: usize,
+    last: usize,
+}
+
+impl Task<Epoch> for Periodic {
+    type Output = usize;
+
+    fn poll(&mut self, cx: &mut Epoch) -> Option<usize> {
+        assert_eq!(self.due, cx.now);
+        self.sum += cx.id + cx.now;
+        if cx.now == cx.last {
+            return Some(self.sum);
+        }
+        self.due += 1;
+        None
+    }
+}
+
+pub fn periodic(width: usize, turns: usize) -> usize {
+    let mut entries = Vec::with_capacity(width);
+    for _ in 0..width {
+        entries.push(Periodic { due: 1, sum: 0 });
+    }
+    let mut total = 0;
+    let mut epoch = Epoch {
+        now: 1,
+        id: 0,
+        last: turns,
+    };
+    while epoch.now <= turns {
+        epoch.id = 0;
+        while epoch.id < width {
+            if let Some(value) = entries[epoch.id].poll(&mut epoch) {
+                total += value;
+            }
+            epoch.id += 1;
+        }
+        epoch.now += 1;
+    }
+    total
+}
+
+// A single producer and single consumer per bounded link. Separate send
+// and receive sweeps replace the waiter lists. The next sweep can only
+// start when every link is empty again.
+struct Link {
+    word: Option<usize>,
+}
+
+impl Link {
+    fn put(&mut self, word: usize) {
+        assert!(self.word.is_none());
+        self.word = Some(word);
+    }
+
+    fn get(&mut self) -> usize {
+        self.word.take().unwrap()
+    }
+}
+
+struct Station {
+    value: usize,
+    sum: usize,
+}
+
+impl Task<Link> for Station {
+    type Output = usize;
+
+    fn poll(&mut self, incoming: &mut Link) -> Option<usize> {
+        let word = incoming.get();
+        self.sum += word;
+        self.value = word + 1;
+        Some(self.sum)
+    }
+}
+
+pub fn ring(width: usize, turns: usize) -> usize {
+    let mut stations = Vec::with_capacity(width);
+    let mut links = Vec::with_capacity(width);
+    for id in 0..width {
+        stations.push(Station {
+            value: id + 1,
+            sum: 0,
+        });
+        links.push(Link { word: None });
+    }
+    for _ in 0..turns {
+        for id in 0..width {
+            links[(id + 1) % width].put(stations[id].value);
+        }
+        for id in 0..width {
+            stations[id].poll(&mut links[id]);
+        }
+    }
+    let mut total = 0;
+    for station in stations {
+        total += station.sum;
+    }
+    total
+}
+
+pub fn run(mode: &str, width: usize, turns: usize) -> String {
+    if width == 0 || width > 10000 || turns == 0 || turns > 100 {
+        return String::from("invalid load\n");
+    }
+    let answer = match mode {
+        "heap" => ordinary(true, width, turns),
+        "links" => ordinary(false, width, turns),
+        "periodic" => periodic(width, turns),
+        "ring" => ring(width, turns),
+        _ => return String::from("invalid load\n"),
+    };
+    format!("{} {} {}\n", mode, width * turns, answer)
+}

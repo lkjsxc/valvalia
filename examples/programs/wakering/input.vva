@@ -1,0 +1,100 @@
+//! All file access happens before the worker call. Keep the grant outside
+//! both arms and pass only shared views of the scenario text.
+const MAX_INPUT: usize = 4096;
+
+pub enum Problem {
+    Arguments,
+    File(usize, i64),
+    Large(usize),
+    Encoding(usize),
+}
+
+impl Problem {
+    pub fn report(&self) -> String {
+        match self {
+            Problem::Arguments => String::from("invalid arguments\n"),
+            Problem::File(index, code) => format!("input {} error {}\n", index, code),
+            Problem::Large(index) => format!("input {} too large\n", index),
+            Problem::Encoding(index) => format!("input {} invalid UTF-8\n", index),
+        }
+    }
+}
+
+pub enum Command<'a> {
+    Suite(usize),
+    Service(&'a str),
+    Pair(&'a str, &'a str, bool),
+    Load(&'a str, usize, usize),
+}
+
+fn word<'a>(argv: &'a [Vec<u8>], index: usize) -> Result<&'a str, Problem> {
+    if index >= argv.len() {
+        return Err(Problem::Arguments);
+    }
+    match std::str::from_utf8(&argv[index]) {
+        Ok(value) => Ok(value),
+        Err(_) => Err(Problem::Arguments),
+    }
+}
+
+fn number(text: &str) -> Result<usize, Problem> {
+    match text.parse::<usize>() {
+        Ok(value) => Ok(value),
+        Err(_) => Err(Problem::Arguments),
+    }
+}
+
+pub fn parse<'a>(argv: &'a [Vec<u8>]) -> Result<Command<'a>, Problem> {
+    let mode = word(argv, 0)?;
+    if mode == "service" && argv.len() == 2 {
+        return Ok(Command::Service(word(argv, 1)?));
+    }
+    if mode == "pair" && argv.len() == 4 {
+        let order = word(argv, 1)?;
+        if order != "forward" && order != "reverse" {
+            return Err(Problem::Arguments);
+        }
+        let first = word(argv, 2)?;
+        let second = word(argv, 3)?;
+        return Ok(Command::Pair(first, second, order == "reverse"));
+    }
+    if mode == "load" && argv.len() == 4 {
+        let kind = word(argv, 1)?;
+        let width = number(word(argv, 2)?)?;
+        let turns = number(word(argv, 3)?)?;
+        return Ok(Command::Load(kind, width, turns));
+    }
+    if argv.len() == 1 {
+        let stage = number(mode)?;
+        if stage >= 1 && stage <= 13 {
+            return Ok(Command::Suite(stage));
+        }
+    }
+    Err(Problem::Arguments)
+}
+
+pub fn read(files: &mut ReadDirectory, path: &str, index: usize) -> Result<String, Problem> {
+    let mut file = match files.open(path) {
+        Ok(file) => file,
+        Err(code) => return Err(Problem::File(index, code)),
+    };
+    let mut buffer = [0u8; 512];
+    let mut bytes = Vec::new();
+    loop {
+        let count = match file.read(&mut buffer) {
+            Ok(n) => n,
+            Err(code) => return Err(Problem::File(index, code)),
+        };
+        if count == 0 {
+            break;
+        }
+        if bytes.len() + count > MAX_INPUT {
+            return Err(Problem::Large(index));
+        }
+        bytes.extend_from_slice(&buffer[..count]);
+    }
+    match String::from_utf8(bytes) {
+        Ok(text) => Ok(text),
+        Err(_) => Err(Problem::Encoding(index)),
+    }
+}

@@ -1,0 +1,10 @@
+clients 500
+queue 32
+batch 50
+spacing 120
+burst 4
+refill 3
+cost 1
+timeout 90
+attempts 3
+backoff 7

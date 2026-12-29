@@ -1,0 +1,164 @@
+//! Stable min heap. A ticket points back to the heap slot so losing an
+//! interest never requires a linear search or a tombstone in the heap.
+use crate::executor::{Context, Erase, Pool, Task};
+use crate::wake::Waker;
+use std::rc::Rc;
+
+struct Entry {
+    when: usize,
+    ticket: usize,
+    target: Rc<Waker>,
+}
+
+impl Entry {
+    fn before(&self, other: &Entry) -> bool {
+        self.when < other.when || (self.when == other.when && self.ticket < other.ticket)
+    }
+}
+
+pub struct Clock {
+    pub now: usize,
+    heap: Vec<Entry>,
+    slots: Vec<Option<usize>>,
+}
+
+impl Clock {
+    pub fn new() -> Clock {
+        Clock {
+            now: 0,
+            heap: Vec::new(),
+            slots: Vec::new(),
+        }
+    }
+
+    pub fn arm(&mut self, when: usize, target: Rc<Waker>) -> usize {
+        assert!(when >= self.now);
+        let ticket = self.slots.len();
+        let index = self.heap.len();
+        self.slots.push(Some(index));
+        self.heap.push(Entry {
+            when,
+            ticket,
+            target,
+        });
+        self.rise(index);
+        ticket
+    }
+
+    fn exchange(&mut self, i: usize, j: usize) {
+        self.heap.swap(i, j);
+        self.slots[self.heap[i].ticket] = Some(i);
+        self.slots[self.heap[j].ticket] = Some(j);
+    }
+
+    fn rise(&mut self, mut i: usize) {
+        while i > 0 {
+            let parent = (i - 1) / 2;
+            if !self.heap[i].before(&self.heap[parent]) {
+                break;
+            }
+            self.exchange(i, parent);
+            i = parent;
+        }
+    }
+
+    fn sink(&mut self, mut i: usize) {
+        loop {
+            let mut next = i * 2 + 1;
+            if next >= self.heap.len() {
+                break;
+            }
+            let right = next + 1;
+            if right < self.heap.len() && self.heap[right].before(&self.heap[next]) {
+                next = right;
+            }
+            if !self.heap[next].before(&self.heap[i]) {
+                break;
+            }
+            self.exchange(i, next);
+            i = next;
+        }
+    }
+
+    fn remove(&mut self, i: usize) -> Entry {
+        let old = self.heap.swap_remove(i);
+        self.slots[old.ticket] = None;
+        if i < self.heap.len() {
+            self.slots[self.heap[i].ticket] = Some(i);
+            if i > 0 && self.heap[i].before(&self.heap[(i - 1) / 2]) {
+                self.rise(i);
+            } else {
+                self.sink(i);
+            }
+        }
+        old
+    }
+
+    pub fn cancel(&mut self, ticket: usize) {
+        if let Some(i) = self.slots[ticket] {
+            self.remove(i);
+        }
+    }
+
+    pub fn forget(&mut self, id: usize) {
+        let mut tickets = Vec::new();
+        for entry in &self.heap {
+            if entry.target.id == id {
+                tickets.push(entry.ticket);
+            }
+        }
+        for ticket in tickets {
+            self.cancel(ticket);
+        }
+    }
+
+    pub fn advance(&mut self) -> bool {
+        if self.heap.is_empty() {
+            return false;
+        }
+        self.now = self.heap[0].when;
+        true
+    }
+
+    pub fn due(&mut self) -> Option<Rc<Waker>> {
+        if self.heap.is_empty() || self.heap[0].when > self.now {
+            return None;
+        }
+        Some(self.remove(0).target)
+    }
+}
+
+struct Sleeper {
+    deadline: usize,
+    started: bool,
+}
+
+impl Task<Context> for Sleeper {
+    type Output = usize;
+
+    fn poll(&mut self, cx: &mut Context) -> Option<usize> {
+        if self.started {
+            cx.event("fire", cx.clock.now);
+            return Some(cx.clock.now);
+        }
+        self.started = true;
+        let target = cx.handle(cx.current);
+        cx.clock.arm(self.deadline, target);
+        None
+    }
+}
+
+pub fn demo() -> String {
+    let mut pool = Pool::new();
+    for id in 0..200usize {
+        let deadline = (id * 37 + 11) % 23;
+        pool.spawn(Box::new(Erase {
+            inner: Sleeper {
+                deadline,
+                started: false,
+            },
+        }));
+    }
+    pool.run();
+    pool.cx.log
+}

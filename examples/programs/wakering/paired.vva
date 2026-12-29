@@ -1,0 +1,20 @@
+//! Both arms share the immutable input table. The executor, clock,
+//! request IDs and output buffer are local to one invocation of worker.
+struct Batch<'a> {
+    first: &'a str,
+    second: &'a str,
+}
+
+fn worker(batch: &Batch, index: usize) -> String {
+    let text = if index == 0 { batch.first } else { batch.second };
+    crate::service::run(text)
+}
+
+pub fn pair(first: &str, second: &str, reverse: bool) -> (String, String) {
+    let batch = Batch { first, second };
+    if reverse {
+        let (b, a) = par { worker(&batch, 1), worker(&batch, 0) };
+        return (a, b);
+    }
+    par { worker(&batch, 0), worker(&batch, 1) }
+}

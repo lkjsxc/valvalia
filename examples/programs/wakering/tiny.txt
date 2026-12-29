@@ -1,0 +1,10 @@
+clients 8
+queue 2
+batch 4
+spacing 7
+burst 1
+refill 5
+cost 2
+timeout 7
+attempts 2
+backoff 3
