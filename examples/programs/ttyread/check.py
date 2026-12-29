@@ -28,6 +28,11 @@ def fixture(name):
 
 def cases(stage):
     yield fixture('decode')
+    if stage >= 10:
+        yield fixture("resume")
+        yield ("resume 0 line a cr start a a 1 advance retry", "error 11 suffix\n")
+        yield ("resume 1 line a cr start a a 5 advance retry 4 advance", "error 12 order\n")
+        yield ("resume 1 line a cr start a a 1 advance", "error 11 missing\n")
     if stage >= 9:
         yield fixture("cuts")
         for name, count in (("compare", 4), ("deadlines", 5), ("cuts", 9)):
@@ -123,7 +128,7 @@ def run(engine, stage, tmp):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', type=int, choices=range(1, 10), required=True)
+    parser.add_argument('--through', type=int, choices=range(1, 11), required=True)
     args = parser.parse_args()
     TARGET.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=TARGET) as tmp:

@@ -34,6 +34,7 @@ pub struct Script {
     pub first: usize,
     pub second: usize,
     pub cut: usize,
+    pub alternative: Vec<Event>,
     pub events: Vec<Event>,
 }
 

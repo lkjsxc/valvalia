@@ -12,9 +12,13 @@ pub struct History {
 
 impl History {
     pub fn serial(script: &Script, start: usize) -> History {
+        History::from_events(script, start, &script.events)
+    }
+
+    pub fn from_events(script: &Script, start: usize, events: &[crate::script::Event]) -> History {
         let mut terminal = Terminal::new(start, script.profiles[start].rules);
-        let mut steps = Vec::with_capacity(script.events.len());
-        for e in &script.events {
+        let mut steps = Vec::with_capacity(events.len());
+        for e in events {
             steps.push(terminal.step(*e));
         }
         History { start, steps, terminal }

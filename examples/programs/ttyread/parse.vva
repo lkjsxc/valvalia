@@ -75,12 +75,14 @@ impl<'a> Words<'a> {
         Ok(profiles)
     }
 
-    fn commands(&mut self, profiles: &[Profile]) -> Result<Vec<Event>, Fault> {
+    fn commands(&mut self, profiles: &[Profile], offset: usize, mut last: usize, stop: bool) -> Result<Vec<Event>, Fault> {
         let mut events = Vec::new();
-        let mut last = 0usize;
         while self.pos < self.fields.len() {
+            if stop && self.fields[self.pos] == "retry" {
+                break;
+            }
             let tick = self.number(MAX_TICK)?;
-            if events.len() == MAX_SIZE {
+            if events.len() + offset == MAX_SIZE {
                 return Err(self.fault("commands"));
             }
             if tick < last {
@@ -106,7 +108,7 @@ impl<'a> Words<'a> {
             } else {
                 return Err(self.fault("command"));
             };
-            let number = events.len() + 1;
+            let number = offset + events.len() + 1;
             events.push(Event { number, tick, action });
         }
         Ok(events)
@@ -123,16 +125,28 @@ pub fn decode(bytes: &[u8]) -> Result<Script, Fault> {
     let fields: Vec<&str> = text.split_ascii_whitespace().collect();
     let mut words = Words { fields, pos: 0 };
     let op = words.take()?;
-    if op != "decode" && op != "trace" && op != "explain" && op != "compare" && op != "batch" {
+    if op != "decode" && op != "trace" && op != "explain" && op != "compare" && op != "batch" && op != "resume" {
         return Err(words.fault("operation"));
     }
-    let cut = if op == "batch" { words.number(MAX_SIZE)? } else { 0 };
+    let cut = if op == "batch" || op == "resume" { words.number(MAX_SIZE)? } else { 0 };
     let profiles = words.catalog()?;
     let first = words.lookup(&profiles)?;
-    let second = if op == "compare" || op == "batch" { words.lookup(&profiles)? } else { first };
-    let events = words.commands(&profiles)?;
+    let second = if op == "compare" || op == "batch" || op == "resume" { words.lookup(&profiles)? } else { first };
+    let events = words.commands(&profiles, 0, 0, op == "resume")?;
     if cut > events.len() {
         return Err(Fault { token: 2, reason: "cut" });
     }
-    Ok(Script { op: String::from(op), profiles, first, second, cut, events })
+    let mut alternative = Vec::new();
+    if op == "resume" {
+        let marker = words.take()?;
+        if marker != "retry" {
+            return Err(words.fault("retry"));
+        }
+        let last = if cut == 0 { 0 } else { events[cut - 1].tick };
+        alternative = words.commands(&profiles, cut, last, false)?;
+        if alternative.len() + cut != events.len() {
+            return Err(words.fault("suffix"));
+        }
+    }
+    Ok(Script { op: String::from(op), profiles, first, second, cut, events, alternative })
 }

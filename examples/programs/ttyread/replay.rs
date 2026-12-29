@@ -1,4 +1,4 @@
-use crate::script::{Action, Script};
+use crate::script::{Action, Event, Script};
 use std::collections::VecDeque;
 use std::fmt::Write;
 
@@ -11,7 +11,12 @@ fn values(out: &mut String, bytes: impl IntoIterator<Item = Byte>) {
     out.push('\n');
 }
 
-fn simulate(script: &Script, start: usize, detailed: bool) -> (String, Vec<String>) {
+fn simulate(
+    script: &Script,
+    start: usize,
+    detailed: bool,
+    events: &[Event],
+) -> (String, Vec<String>) {
     let mut seen = Vec::new();
     let mut out = String::new();
     let mut current = Some(&script.profiles[start]);
@@ -22,7 +27,7 @@ fn simulate(script: &Script, start: usize, detailed: bool) -> (String, Vec<Strin
     let mut edit: VecDeque<Byte> = VecDeque::new();
     let mut waiting: Option<(usize, usize, usize)> = None;
     let mut timer = None;
-    for e in &script.events {
+    for e in events {
         let base = out.len();
         'event: {
             let t = e.tick;
@@ -205,20 +210,54 @@ fn wait(
     }
 }
 
-pub fn run(script: &Script) -> String {
-    if script.op == "compare" || script.op == "batch" {
-        let (a, left) = simulate(script, script.first, true);
-        let (b, right) = simulate(script, script.second, true);
-        let first = left
-            .iter()
-            .zip(right.iter())
-            .position(|(x, y)| x != y)
-            .map_or("none".to_owned(), |i| (i + 1).to_string());
-        format!(
-            "difference {first}\nprofile {}\n{a}profile {}\n{b}",
-            script.profiles[script.first].name, script.profiles[script.second].name
-        )
+fn pair(script: &Script, events: &[Event]) -> String {
+    let (a, left) = simulate(script, script.first, true, events);
+    let (b, right) = simulate(script, script.second, true, events);
+    let first = left
+        .iter()
+        .zip(right.iter())
+        .position(|(x, y)| x != y)
+        .map_or("none".to_owned(), |i| (i + 1).to_string());
+    format!(
+        "difference {first}\nprofile {}\n{a}profile {}\n{b}",
+        script.profiles[script.first].name, script.profiles[script.second].name
+    )
+}
+
+fn attempt(run: usize, replies: &[(usize, usize, usize)]) -> &'static str {
+    let mut got = [false; 2];
+    for &(version, batch, slot) in replies {
+        if version != run {
+            return "run";
+        }
+        if batch != 2 {
+            return "batch";
+        }
+        if std::mem::replace(&mut got[slot], true) {
+            return "duplicate";
+        }
+    }
+    if got.iter().all(|x| *x) {
+        "complete"
     } else {
-        simulate(script, script.first, false).0
+        "missing"
+    }
+}
+
+pub fn run(script: &Script) -> String {
+    match script.op.as_str() {
+        "compare" | "batch" => pair(script, &script.events),
+        "resume" => {
+            let mut replacement = script.events[..script.cut].to_vec();
+            replacement.extend_from_slice(&script.alternative);
+            let first = pair(script, &script.events);
+            let second = pair(script, &replacement);
+            let old = attempt(1, &[(1, 2, 0), (1, 1, 1)]);
+            let stale = attempt(2, &[(2, 2, 0), (1, 2, 1)]);
+            let missing = attempt(2, &[(2, 2, 0)]);
+            let twice = attempt(2, &[(2, 2, 0), (2, 2, 0)]);
+            format!("reject {old}\nrun 1\n{first}reject {stale}\nreject {missing}\nreject {twice}\nrun 2\n{second}")
+        }
+        _ => simulate(script, script.first, false, &script.events).0,
     }
 }

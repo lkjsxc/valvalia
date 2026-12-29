@@ -11,6 +11,7 @@ mod report;
 mod history;
 mod batch;
 mod session;
+mod resume;
 
 fn execute(input: &[u8]) -> String {
     match parse::decode(input) {
@@ -21,6 +22,8 @@ fn execute(input: &[u8]) -> String {
             history::compare(&script)
         } else if script.op.as_str() == "batch" {
             session::split(&script)
+        } else if script.op.as_str() == "resume" {
+            resume::run(&script)
         } else {
             report::replay(&script)
         },
