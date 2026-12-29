@@ -938,6 +938,46 @@ fn copy_slice_links(
     whole.effects = scoped::intersect_permissions(&whole.effects, &stored.effects);
 }
 
+// A call can tie a shared slice to integer storage as well as to its
+// backing sequence. An integer holds no element. Require the whole class
+// of the indexed reference and keep both bounds on every copy.
+fn local_slice_read(
+    state: &State, types: &[Type], function: &Function, place: &Place, found: &Found,
+) -> bool {
+    if !found.complete || found.addresses.len() != 1 || found.unmatched.is_empty() { return false; }
+    let path = &place.projections;
+    let Some(at) = path.iter().position(|p| *p == Projection::Deref) else { return false; };
+    if !matches!(path.get(at + 1usize), Some(Projection::Index(_)))
+        || !path[..at].iter().all(|p| matches!(p, Projection::Field(_)))
+        || !path[at + 2usize..].iter().all(|p| matches!(p, Projection::Field(_))) { return false; }
+    let descriptor = Place { local: place.local, projections: path[..at].to_vec() };
+    let Some(ty) = projected_type(types, function.locals[place.local].ty, &descriptor.projections) else { return false; };
+    let TypeKind::Ref { inner, mutable: false } = types[ty].kind else { return false; };
+    let TypeKind::Slice { inner: element, mutable: false } = types[inner].kind else { return false; };
+    if unnamed_views(types, element) { return false; }
+    let address = &found.addresses[0];
+    let Root::Local(owner) = address.root else { return false; };
+    if !matches!(types[function.locals[owner].ty].kind,
+        TypeKind::Vec { inner } | TypeKind::Array { inner, .. } if inner == element) { return false; }
+    if address.projections.first() != Some(&Projection::Each)
+        || &path[at + 2usize..] != &address.projections[1usize..] { return false; }
+    let slot = Place { local: owner, projections: address.projections.clone() };
+    let Some(stored) = state.loans.get(&slot) else { return false; };
+    if stored.mutable || stored.sources.is_empty() || state.absent_references.contains(&slot)
+        || stored.sources.iter().any(|s| s.origin.root == Root::Nothing) { return false; }
+    let Some(slice) = state.loans.get(&descriptor) else { return false; };
+    if slice.mutable || state.absent_references.contains(&descriptor) { return false; }
+    let mut backing = false;
+    for source in &slice.sources {
+        let Root::Local(local) = source.origin.root else { return false; };
+        if source.exact || source.cut != 0 || !source.partitions.is_empty()
+            || !source.origin.projections.is_empty() || !state.live.at(local) { return false; }
+        if local == owner { backing = true; }
+        else if !matches!(types[function.locals[local].ty].kind, TypeKind::Int { .. }) { return false; }
+    }
+    backing && slice.sources.len() == found.unmatched.len() + 1
+}
+
 pub(super) fn read(
     state: &State, types: &[Type], function: &Function, place: &Place, holder: &Place, line: usize,
 ) -> Result<Option<Loan>, Diagnostic> {
@@ -946,11 +986,12 @@ pub(super) fn read(
     // A bound without such a class can still lead to the view, through a
     // reference stored in it. Then the whole bound is kept below.
     let mut passed = passed_bounds(state, types, function, place, false, line)?;
+    let keep_slice = passed.is_empty() && local_slice_read(state, types, function, place, &found);
     let mut inexact = Vec::new();
     let only_sequences = passed.is_empty() && state.stores.is_empty();
     let mut sequence = false;
     for bound in &found.unmatched {
-        if passed.contains(bound) { continue; }
+        if keep_slice || passed.contains(bound) { continue; }
         if let Some(address) = selected_field(types, function, &found, bound) {
             inexact.push(address);
         } else if found.complete && scalar_sequence(types, function, bound) {
@@ -1026,7 +1067,9 @@ pub(super) fn read(
     if found.complete && found.unmatched.is_empty() && (result.is_some() || !plain) { return Ok(result); }
     // The classes above are not all this read can find. Keep the whole bound
     // and its links as well, with every store declared below it.
-    if !passed.is_empty() {
+    // A slice tied to an integer also keeps its backing owner and
+    // every integer bound, even after the slice descriptor is gone.
+    if keep_slice || !passed.is_empty() {
         let mut referent = place.clone();
         referent.projections.push(Projection::Deref);
         let resolved = resolve_copied_reference(state, types, function, &referent);

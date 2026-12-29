@@ -1,0 +1,12 @@
+// expect: value 4
+struct T<'a> { s: &'a str }
+struct V<'a> { v: &'a [T<'a>], x: &'a usize }
+fn view<'a>(v: &'a [T<'a>], x: &'a usize) -> V<'a> { V { v, x } }
+pub fn probe() -> usize {
+    let text = String::from("red");
+    let a = vec![T { s: text.as_str() }];
+    let b = 1usize;
+    let c = view(&a, &b);
+    let saved = c.v[0].s;
+    saved.len() + *c.x
+}

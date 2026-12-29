@@ -1052,6 +1052,17 @@ See the [iterator](../tests/conformance/container_views/bound_sequence.vva),
 [indexed copy](../tests/conformance/container_views/bound_sequence_field.vva)
 and [write to its source](../tests/conformance/container_views/bound_sequence_field_live.vva).
 
+A returned shared slice can have a local sequence and one or more local
+integers as bounds. The integers cannot hold its elements. For an
+[indexed read](../tests/conformance/container_views/slice_integer.vva),
+the checker requires one complete match in the backing array or vector,
+with a live shared loan at the same element and field path. All bounds
+must name whole live locals without cuts or partitions. The paths to
+the slice and within the element traverse only fields. The copy joins
+the stored loan with the whole slice bounds and their links. This
+[keeps the integer borrowed](../tests/conformance/container_views/reject_slice_integer.vva)
+even after the slice descriptor is gone.
+
 Direct calls can declare writes behind exclusive parameters. A vector setter
 with destination parameter zero and source parameter one uses
 
