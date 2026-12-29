@@ -1,0 +1,17 @@
+// Start at the actual counter boundary without sending a billion rows.
+pub fn main(input: Stdin, mut out: Stdout) {
+    let mut reader = crate::input::Reader::new(input);
+    let limit = crate::input::MAX_ROWS;
+    let Ok(Some(row)) = reader.row(1, limit - 1) else {
+        panic!("lost the last row");
+    };
+    assert!(row.len() == 1 && row[0] == b'#');
+    let Ok(None) = reader.row(1, limit) else {
+        panic!("lost the end marker at the boundary");
+    };
+    let Err(error) = reader.row(1, limit) else {
+        panic!("accepted an extra row");
+    };
+    assert!(error.column == 0 && error.reason == "limit");
+    out.write(format!("last {} end ok limit {} 0\n", limit - 1, limit).as_bytes());
+}

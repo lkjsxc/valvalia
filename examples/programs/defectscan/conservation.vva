@@ -1,0 +1,202 @@
+// Retain only the old keys, occupied columns and two scalar totals while
+// the owner consumes the summaries. No copied summary can reach output.
+use crate::geometry::{Key, Summary};
+use crate::resolve::Resolution;
+use crate::worker::Worker;
+
+pub struct Snapshot {
+    above: Vec<Option<usize>>,
+    keys: Vec<Key>,
+    area: usize,
+    sides: usize,
+}
+
+pub enum Error {
+    Shape,
+    Lost,
+    Split,
+    Key,
+    Disposition,
+    Area,
+    Sides,
+}
+
+fn valid(summary: &Summary, width: usize, bottom: usize) -> bool {
+    if summary.key.row >= bottom || summary.bottom != bottom {
+        return false;
+    }
+    if summary.left > summary.key.column || summary.key.column >= summary.right {
+        return false;
+    }
+    if summary.right > width || summary.area == 0 {
+        return false;
+    }
+    let w = summary.right - summary.left;
+    let h = bottom - summary.key.row;
+    if summary.area > w * h || summary.area < w.max(h) {
+        return false;
+    }
+    let sides = summary.perimeter;
+    sides % 2 == 0 && sides >= 2 * (w + h) && sides <= summary.area * 4
+}
+
+fn columns(workers: &[Worker], marks: &[u8], row: usize,
+           live: &[Summary]) -> Result<Vec<Option<usize>>, Error> {
+    let mut here = vec![None; marks.len()];
+    for worker in workers {
+        for item in &worker.installed {
+            let group = &live[item.label];
+            if item.span.left < group.left || item.span.right > group.right {
+                return Err(Error::Shape);
+            }
+            for x in item.span.left..item.span.right {
+                if here[x].is_some() {
+                    return Err(Error::Shape);
+                }
+                here[x] = Some(item.label);
+            }
+        }
+    }
+    for x in 0..marks.len() {
+        if here[x].is_some() != (marks[x] == b'#') {
+            return Err(Error::Lost);
+        }
+        if x > 0 && here[x - 1].is_some() && here[x].is_some() && here[x - 1] != here[x] {
+            return Err(Error::Split);
+        }
+    }
+    for group in live {
+        if !valid(group, marks.len(), row + 1) {
+            return Err(Error::Shape);
+        }
+    }
+    Ok(here)
+}
+
+// All descendants of a previous component must have one new name.
+// Several distinct old names may point to this same successor.
+fn link(next: &mut [Option<usize>], previous: Option<usize>,
+        name: usize) -> Result<(), Error> {
+    if let Some(old) = previous {
+        if let Some(other) = next[old] {
+            if name != other {
+                return Err(Error::Split);
+            }
+        } else {
+            next[old] = Some(name);
+        }
+    }
+    Ok(())
+}
+
+fn earlier(keys: &mut [Option<Key>], name: usize, key: Key) {
+    if let Some(prior) = keys[name] {
+        if prior.before(key) {
+            return;
+        }
+    }
+    keys[name] = Some(key);
+}
+
+impl Snapshot {
+    pub fn save(above: Vec<Option<usize>>, old: &[Summary], marks: &[u8]) -> Snapshot {
+        let mut keys = Vec::new();
+        let mut area = 0usize;
+        let mut sides = 0usize;
+        for value in old {
+            keys.push(value.key);
+            area += value.area;
+            sides += value.perimeter;
+        }
+        // Add a unit square for each new pixel. Charge each pair once
+        // by looking only left and up, including pairs across a cut.
+        for x in 0..marks.len() {
+            if marks[x] == b'#' {
+                area += 1;
+                sides += 4;
+                if x > 0 && marks[x - 1] == b'#' {
+                    sides -= 2;
+                }
+                if above[x].is_some() {
+                    sides -= 2;
+                }
+            }
+        }
+        Snapshot { above, keys, area, sides }
+    }
+
+    fn successors(&self, row: usize, rule: usize, here: &[Option<usize>],
+                  first: &mut [Option<Key>]) -> Result<Vec<Option<usize>>, Error> {
+        let mut next = vec![None; self.keys.len()];
+        for x in 0..here.len() {
+            if let Some(name) = here[x] {
+                earlier(first, name, Key { row, column: x });
+                link(&mut next, self.above[x], name)?;
+                if rule == 8 {
+                    if x > 0 {
+                        link(&mut next, self.above[x - 1], name)?;
+                    }
+                    if x + 1 < here.len() {
+                        link(&mut next, self.above[x + 1], name)?;
+                    }
+                }
+            }
+        }
+        Ok(next)
+    }
+
+    fn names(&self, row: usize, rule: usize, here: &[Option<usize>],
+             result: &Resolution) -> Result<(), Error> {
+        let mut first = vec![None; result.live.len()];
+        let next = self.successors(row, rule, here, &mut first)?;
+        let mut closed = 0usize;
+        // Before output sorting, the forest releases isolated roots
+        // in increasing old-number order. An isolated root never moved.
+        for old in 0..self.keys.len() {
+            if let Some(name) = next[old] {
+                earlier(&mut first, name, self.keys[old]);
+            } else {
+                if closed == result.closed.len() {
+                    return Err(Error::Disposition);
+                }
+                let value = &result.closed[closed];
+                if value.key != self.keys[old] || !valid(value, here.len(), row) {
+                    return Err(Error::Disposition);
+                }
+                closed += 1;
+            }
+        }
+        if closed != result.closed.len() {
+            return Err(Error::Disposition);
+        }
+        for id in 0..first.len() {
+            if first[id] != Some(result.live[id].key) {
+                return Err(Error::Key);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn check(&self, workers: &[Worker], marks: &[u8], row: usize,
+                 rule: usize, result: &Resolution) -> Result<(), Error> {
+        let here = columns(workers, marks, row, &result.live)?;
+        self.names(row, rule, &here, result)?;
+        let mut area = 0usize;
+        let mut sides = 0usize;
+        for value in &result.live {
+            area += value.area;
+            sides += value.perimeter;
+        }
+        for value in &result.closed {
+            area += value.area;
+            sides += value.perimeter;
+        }
+        if area != self.area {
+            return Err(Error::Area);
+        }
+        if sides != self.sides {
+            return Err(Error::Sides);
+        }
+        Ok(())
+    }
+}

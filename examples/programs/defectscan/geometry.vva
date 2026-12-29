@@ -1,0 +1,57 @@
+use crate::runs::Run;
+
+#[derive(Copy, Clone, PartialEq)]
+pub struct Key {
+    pub row: usize,
+    pub column: usize,
+}
+
+pub struct Summary {
+    pub key: Key,
+    pub area: usize,
+    pub perimeter: usize,
+    pub left: usize,
+    pub bottom: usize,
+    pub right: usize,
+}
+
+impl Key {
+    pub fn before(&self, other: Key) -> bool {
+        self.row < other.row || (self.row == other.row && self.column < other.column)
+    }
+}
+
+impl Summary {
+    pub fn new(row: usize, span: Run) -> Summary {
+        let area = span.length();
+        Summary {
+            key: Key { row, column: span.left },
+            area,
+            perimeter: area * 2 + 2,
+            left: span.left,
+            bottom: row + 1,
+            right: span.right,
+        }
+    }
+
+    pub fn include(&mut self, other: Summary) {
+        self.left = self.left.min(other.left);
+        self.right = self.right.max(other.right);
+        self.bottom = self.bottom.max(other.bottom);
+        self.area += other.area;
+        self.perimeter += other.perimeter;
+    }
+
+    pub fn write(&self, out: &mut crate::buffer::Buffer) {
+        out.prefix(b"group");
+        out.field(self.key.row);
+        out.field(self.key.column);
+        out.field(self.area);
+        out.field(self.key.row);
+        out.field(self.left);
+        out.field(self.bottom);
+        out.field(self.right);
+        out.field(self.perimeter);
+        out.newline();
+    }
+}

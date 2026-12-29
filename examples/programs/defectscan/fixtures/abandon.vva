@@ -1,0 +1,14 @@
+linear struct Summary { area: usize }
+impl Summary {
+    fn new(area: usize) -> Self { Self { area } }
+    fn end(self) -> usize { let Summary { area } = self; area }
+}
+fn read(bad: bool) -> Result<usize, usize> {
+    let group = Summary::new(4);
+    if bad {
+        group.end();
+        return Err(6);
+    }
+    Ok(group.end())
+}
+pub fn main() -> usize { read(true).err().unwrap() }

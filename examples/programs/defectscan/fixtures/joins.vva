@@ -1,0 +1,88 @@
+// Corrupt one field at a time in the real gather and install results.
+// One strip contributes both a corner and a vertical side. Crossing the
+// cut consumes one more side, and a corner connects the last old group.
+use crate::worker::Worker;
+use crate::schedule::{Schedule, Dispatch};
+use crate::strips::Strip;
+use crate::collection::Collection;
+use crate::resolve::Resolution;
+
+fn prepare(workers: &mut [Worker], order: &Schedule, row: usize, marks: &[u8]) -> Collection {
+    crate::round::gather(workers, row, marks, 8, order.mode);
+    let Ok(collected) = crate::collection::take(workers, order, row) else {
+        panic!("failed to collect");
+    };
+    collected
+}
+
+fn install(workers: &mut [Worker], order: &Schedule, row: usize,
+           batch: &Collection, result: &Resolution) {
+    let mut replies = result.assignments(&batch.ordered);
+    order.prepare_replies(&mut replies, row);
+    let status = crate::delivery::dispatch(workers, replies, &result.offsets, &result.labels, row);
+    assert!(status.is_ok());
+    crate::round::install(workers, order.mode);
+}
+
+fn rejected(workers: &[Worker], batch: &Collection, why: crate::inspect::Error) {
+    let status = crate::inspect::batches(workers, &batch.ordered, b".###..", 8, 3);
+    let Err(actual) = status else {
+        panic!("bad batch accepted");
+    };
+    assert!(actual == why);
+}
+
+pub fn main(mut out: Stdout, threads: Threads) {
+    let mut workers = Vec::new();
+    workers.push(Worker::new(Strip { id: 0, left: 0, right: 3 }));
+    workers.push(Worker::new(Strip { id: 1, left: 3, right: 6 }));
+    let order = Schedule::new(Dispatch::Shuffle, &mut workers);
+    let mut balance = crate::ownership::Balance::new();
+    let first = prepare(&mut workers, &order, 0, b"#.#.#.");
+    let prior = crate::resolve::groups(&first, Vec::new(), 0, 8, &mut balance);
+    install(&mut workers, &order, 0, &first, &prior);
+    assert!(crate::receipt::collect(&mut workers, 1, 0, &prior.offsets, &prior.labels).is_ok());
+    let mut next = prepare(&mut workers, &order, 1, b".###..");
+    assert!(next.arrival[0] == 1 && next.arrival[1] == 0);
+    next.ordered[0].contacts[0].shared = 1;
+    rejected(&workers, &next, crate::inspect::Error::Contact);
+    next.ordered[0].contacts[0].shared = 0;
+    next.ordered[0].spans[0].left = 0;
+    rejected(&workers, &next, crate::inspect::Error::Span);
+    next.ordered[0].spans[0].left = 1;
+    next.ordered[1].current.left = None;
+    rejected(&workers, &next, crate::inspect::Error::Edge);
+    next.ordered[1].current.left = Some(0);
+    let missing = next.ordered[0].contacts.pop().unwrap();
+    rejected(&workers, &next, crate::inspect::Error::Count);
+    next.ordered[0].contacts.push(missing);
+    let checked = crate::inspect::batches(&workers, &next.ordered, b".###..", 8, 3);
+    let Ok(above) = checked else {
+        panic!("good batch rejected");
+    };
+    let snapshot = crate::conservation::Snapshot::save(above, &prior.live, b".###..");
+    let mut result = crate::resolve::groups(&next, prior.live, 1, 8, &mut balance);
+    install(&mut workers, &order, 1, &next, &result);
+    let receipt = workers[0].completed.take().unwrap();
+    workers[0].completed = Some(crate::receipt::Receipt {
+        id: crate::messages::Request { row: 0, strip: 1 },
+        count: receipt.count,
+        edges: receipt.edges,
+    });
+    let status = crate::receipt::collect(&mut workers, 0, 1, &result.offsets, &result.labels);
+    let Err(reason) = status else {
+        panic!("bad receipt accepted");
+    };
+    assert!(reason == crate::receipt::Error::Stale);
+    workers[0].completed = Some(receipt);
+    assert!(crate::receipt::collect(&mut workers, 0, 1, &result.offsets, &result.labels).is_ok());
+    assert!(result.live.len() == 1 && result.live[0].perimeter == 18);
+    result.live[0].perimeter += 2;
+    let Err(crate::conservation::Error::Sides) = snapshot.check(&workers, b".###..", 1, 8, &result) else {
+        panic!("wrong perimeter missed");
+    };
+    result.live[0].perimeter -= 2;
+    assert!(snapshot.check(&workers, b".###..", 1, 8, &result).is_ok());
+    crate::retire::all(&mut workers, 2, 1);
+    out.write(b"4 bad batches, stale receipt, wrong sides rejected, restored row 6 18\n");
+}

@@ -1,0 +1,10 @@
+fn paint(strip: &mut [usize]) -> usize {
+    strip[0] += 1;
+    strip[0]
+}
+pub fn main() -> usize {
+    let mut runs = [1usize, 3];
+    let (l, r) = runs.split_at_mut(1);
+    let (a, b) = par { paint(l), paint(r) };
+    a + b
+}

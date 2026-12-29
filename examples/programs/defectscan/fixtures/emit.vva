@@ -1,0 +1,10 @@
+linear struct Summary { area: usize }
+impl Summary {
+    fn new(area: usize) -> Self { Self { area } }
+    fn emit(self) -> usize { let Summary { area } = self; area }
+}
+pub fn main() -> usize {
+    let group = Summary::new(6);
+    let result = group.emit();
+    result
+}

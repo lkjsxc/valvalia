@@ -1,0 +1,14 @@
+use crate::runs::Run;
+
+// None means disconnected. Some(0) is a corner with no side to remove.
+pub fn overlap(a: Run, b: Run, rule: usize) -> Option<usize> {
+    let start = a.left.max(b.left);
+    let stop = a.right.min(b.right);
+    if start < stop {
+        return Some(stop - start);
+    }
+    if rule == 8 && start == stop {
+        return Some(0);
+    }
+    None
+}

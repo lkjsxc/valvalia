@@ -1,0 +1,39 @@
+use crate::forest::Forest;
+use crate::messages::Batch;
+use crate::ownership::Balance;
+
+// The two spans share one vertical side. Removing that side is necessary
+// even if two earlier contacts already established the same root.
+fn horizontal(forest: &mut Forest, a: usize, b: usize, balance: &mut Balance) {
+    forest.connect(a, b, 1, balance);
+}
+
+fn corner(forest: &mut Forest, previous: Option<usize>, current: Option<usize>,
+          offset: usize, labels: &[usize], balance: &mut Balance) {
+    if let Some(group) = previous {
+        if let Some(local) = current {
+            forest.connect(group, labels[offset + local], 0, balance);
+        }
+    }
+}
+
+// Consume cut contacts only after every worker's vertical contacts. The
+// pair of diagonals belongs to the cut, never to either worker's sweep.
+pub fn join(forest: &mut Forest, batches: &[Batch], offsets: &[usize],
+            labels: &[usize], rule: usize, balance: &mut Balance) {
+    for i in 1..batches.len() {
+        let l = &batches[i - 1];
+        let r = &batches[i];
+        let lo = offsets[i - 1];
+        let hi = offsets[i];
+        if let Some(a) = l.current.right {
+            if let Some(b) = r.current.left {
+                horizontal(forest, labels[lo + a], labels[hi + b], balance);
+            }
+        }
+        if rule == 8 {
+            corner(forest, l.previous.right, r.current.left, hi, labels, balance);
+            corner(forest, r.previous.left, l.current.right, lo, labels, balance);
+        }
+    }
+}

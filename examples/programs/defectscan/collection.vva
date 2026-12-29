@@ -1,0 +1,72 @@
+use crate::worker::Worker;
+use crate::messages::Batch;
+use crate::schedule::Schedule;
+
+// Each message is taken from its slot after the first join. Keep an
+// explicit delivery history, and a separate logical order for resolving
+// cuts, numbering new runs and sending replies.
+pub struct Collection {
+    pub ordered: Vec<Batch>,
+    pub arrival: Vec<usize>,
+    pub previous: usize,
+}
+
+#[derive(PartialEq)]
+pub enum Failure {
+    Missing,
+    WrongStrip,
+    Duplicate,
+    Stale,
+    Length,
+}
+
+fn remove(worker: &mut Worker, row: usize) -> Result<Batch, Failure> {
+    let Some(batch) = worker.sent.take() else {
+        return Err(Failure::Missing);
+    };
+    if batch.id.row != row || worker.epoch != row {
+        return Err(Failure::Stale);
+    }
+    if batch.id.strip != worker.strip.id {
+        return Err(Failure::WrongStrip);
+    }
+    if batch.spans.len() != worker.staged.len() {
+        return Err(Failure::Length);
+    }
+    Ok(batch)
+}
+
+pub fn take(workers: &mut [Worker], schedule: &Schedule,
+            row: usize) -> Result<Collection, Failure> {
+    let count = workers.len();
+    let mut mailbox: Vec<Option<Batch>> = Vec::new();
+    for _ in 0..count {
+        mailbox.push(None);
+    }
+    let mut previous = 0usize;
+    let mut arrival = Vec::new();
+    let start = schedule.first(row);
+    for i in 0..count {
+        let slot = (start + i) % count;
+        let worker = &mut workers[slot];
+        let batch = remove(worker, row)?;
+        previous += worker.installed.len();
+        let strip = batch.id.strip;
+        if strip >= count {
+            return Err(Failure::WrongStrip);
+        }
+        if mailbox[strip].is_some() {
+            return Err(Failure::Duplicate);
+        }
+        arrival.push(strip);
+        mailbox[strip] = Some(batch);
+    }
+    let mut ordered = Vec::new();
+    for message in mailbox {
+        let Some(batch) = message else {
+            return Err(Failure::Missing);
+        };
+        ordered.push(batch);
+    }
+    Ok(Collection { ordered, arrival, previous })
+}

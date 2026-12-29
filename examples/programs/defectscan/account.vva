@@ -1,0 +1,98 @@
+use crate::messages::{Batch, Reply};
+
+// Logical message size in a fixed-width encoding, independent of vector
+// capacity or struct padding. Each optional edge uses one word (absent
+// can be encoded as usize::MAX, outside the run number domain).
+pub trait Payload {
+    fn words(&self) -> usize;
+}
+
+impl Payload for Batch {
+    fn words(&self) -> usize {
+        // Request, four edge labels, test count, two sequence lengths.
+        let header = 2 + 4 + 1 + 2;
+        header + self.spans.len() * 2 + self.contacts.len() * 3
+    }
+}
+
+impl Payload for Reply {
+    fn words(&self) -> usize {
+        // Request and length followed by (row, strip, local, group).
+        3 + self.assignments.len() * 4
+    }
+}
+
+fn bytes(message: &dyn Payload) -> usize {
+    message.words() * 8
+}
+
+pub struct Traffic {
+    pub gathered: usize,
+    pub installed: usize,
+    pub tests: usize,
+    pub contacts: usize,
+    pub peak_bytes: usize,
+    pub peak_live: usize,
+}
+
+impl Traffic {
+    pub fn new() -> Traffic {
+        Traffic {
+            gathered: 0,
+            installed: 0,
+            tests: 0,
+            contacts: 0,
+            peak_bytes: 0,
+            peak_live: 0,
+        }
+    }
+
+    // Both message sets still exist here. Borrowing them does not grant
+    // the collector permission to install or reorder an assignment.
+    pub fn record(&mut self, batches: &[Batch], replies: &[Reply], rule: usize,
+                  live: usize, mode: crate::schedule::Dispatch) {
+        assert!(!batches.is_empty() && batches.len() == replies.len());
+        let mut incoming = 0usize;
+        let mut outgoing = 0usize;
+        for batch in batches {
+            incoming += bytes(batch);
+            self.tests += batch.tests;
+            self.contacts += batch.contacts.len();
+        }
+        if mode != crate::schedule::Dispatch::Serial {
+            incoming += batches.len() * crate::receipt::WORDS * 8;
+        }
+        for reply in replies {
+            outgoing += bytes(reply);
+        }
+        let cuts = batches.len() - 1;
+        // A boundary test means checking an edge pair for simultaneous
+        // presence. The two corner pairs are checked only under rule 8.
+        self.tests += if rule == 4 { cuts } else { 3 * cuts };
+        for i in 1..batches.len() {
+            let left = &batches[i - 1];
+            let right = &batches[i];
+            if left.current.right.is_some() && right.current.left.is_some() {
+                self.contacts += 1;
+            }
+            if rule == 8 {
+                if left.previous.right.is_some() && right.current.left.is_some() {
+                    self.contacts += 1;
+                }
+                if right.previous.left.is_some() && left.current.right.is_some() {
+                    self.contacts += 1;
+                }
+            }
+        }
+        self.gathered += incoming;
+        self.installed += outgoing;
+        self.peak_bytes = self.peak_bytes.max(incoming + outgoing);
+        self.peak_live = self.peak_live.max(live);
+    }
+
+    pub fn write(&self, out: &mut Stdout) {
+        out.write(format!("cost {} {} {} {} {} {}\n", self.tests, self.contacts,
+                          self.gathered, self.installed, self.peak_bytes,
+                          self.peak_live).as_bytes());
+    }
+}

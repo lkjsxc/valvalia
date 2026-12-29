@@ -1,0 +1,101 @@
+mod input;
+mod runs;
+mod geometry;
+mod contact;
+mod forest;
+mod front;
+mod round;
+mod resolve;
+mod schedule;
+mod collection;
+mod delivery;
+mod retire;
+mod receipt;
+mod inspect;
+mod conservation;
+mod boundary;
+mod trace;
+mod strips;
+mod messages;
+mod edges;
+mod worker;
+mod output;
+mod account;
+mod buffer;
+mod storage;
+mod plan;
+mod ownership;
+mod session;
+
+use input::{Fault, Reader};
+use session::Session;
+
+fn report(out: &mut Stdout, row: usize, error: Fault) {
+    out.write(format!("error {} {} {}\n", row, error.column, error.reason).as_bytes());
+}
+
+fn run_lines(reader: &mut Reader, width: usize, out: &mut Stdout) -> bool {
+    let mut row = 0usize;
+    loop {
+        match reader.row(width, row) {
+            Ok(Some(marks)) => {
+                runs::describe(row, &marks, out);
+                row += 1;
+            }
+            Ok(None) => {
+                out.write(b"end\n");
+                return true;
+            }
+            Err(error) => {
+                report(out, row, error);
+                return false;
+            }
+        }
+    }
+}
+
+fn roll(reader: &mut Reader, out: &mut Stdout, plan: plan::Plan) -> bool {
+    if plan.rule == 0 {
+        return run_lines(reader, plan.width, out);
+    }
+    let (mut scan, schedule) = Session::start(&plan);
+    let mut pending = Vec::new();
+    let mut row = 0usize;
+    loop {
+        match reader.row(plan.width, row) {
+            Ok(Some(marks)) => {
+                let (next, live) = scan.step(row, &marks, out, &schedule, pending);
+                scan = next;
+                pending = live;
+                row += 1;
+            }
+            Ok(None) => {
+                scan.finish(pending, out);
+                return true;
+            }
+            Err(error) => {
+                scan.abort(pending, out);
+                report(out, row, error);
+                return false;
+            }
+        }
+    }
+}
+
+pub fn main(input: Stdin, mut out: Stdout, threads: Threads) {
+    let mut reader = Reader::new(input);
+    loop {
+        match plan::next(&mut reader) {
+            Ok(Some(plan)) => {
+                if !roll(&mut reader, &mut out, plan) {
+                    return;
+                }
+            }
+            Ok(None) => return,
+            Err(error) => {
+                report(&mut out, 0, error);
+                return;
+            }
+        }
+    }
+}

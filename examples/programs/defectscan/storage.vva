@@ -1,0 +1,42 @@
+// Logical high-water marks for occupied entries, excluding capacity slack.
+pub struct Peaks {
+    runs: usize,
+    links: usize,
+    summaries: usize,
+}
+
+impl Peaks {
+    pub fn new() -> Peaks {
+        Peaks { runs: 0, links: 0, summaries: 0 }
+    }
+
+    pub fn observe(&mut self, previous: usize, incoming: usize,
+                   old_groups: usize, fresh: usize, width: usize) {
+        assert!(old_groups <= previous);
+        assert!(fresh <= old_groups + incoming);
+        assert!(incoming <= width && previous <= width);
+        self.runs = self.runs.max(previous + incoming);
+        self.links = self.links.max(old_groups + incoming);
+        self.summaries = self.summaries.max(old_groups + incoming + fresh);
+    }
+
+    pub fn write(&self, out: &mut Stdout) {
+        out.write(format!("peaks {} {} {}\n",
+                          self.runs, self.links, self.summaries).as_bytes());
+    }
+}
+
+// Every retained id must be used. First appearance determines the next
+// number, so a hole or an old label cannot silently leak across rows.
+pub fn dense(labels: &[usize], count: usize) -> bool {
+    let mut next = 0usize;
+    for &label in labels {
+        if label > next {
+            return false;
+        }
+        if label == next {
+            next += 1;
+        }
+    }
+    next == count
+}

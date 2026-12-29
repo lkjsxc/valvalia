@@ -1,0 +1,84 @@
+use crate::edges::Edges;
+use crate::messages::Request;
+use crate::worker::Worker;
+
+// A second join produces one acknowledgement per destination, even
+// when there were zero assignments. No worker can start the next row
+// until the owner has taken its receipt.
+pub struct Receipt {
+    pub id: Request,
+    pub count: usize,
+    pub edges: Edges,
+}
+
+pub const WORDS: usize = 5;
+
+#[derive(PartialEq)]
+pub enum Error {
+    Missing,
+    Busy,
+    Stale,
+    Address,
+    Length,
+    Label,
+    Boundary,
+}
+
+fn check_edges(worker: &Worker, edges: Edges) -> bool {
+    let runs = &worker.installed;
+    let mut left = None;
+    let mut right = None;
+    if !runs.is_empty() {
+        let last = runs.len() - 1;
+        if runs[0].span.left == worker.strip.left {
+            left = Some(runs[0].label);
+        }
+        if runs[last].span.right == worker.strip.right {
+            right = Some(runs[last].label);
+        }
+    }
+    left == edges.left && right == edges.right
+}
+
+fn confirm(worker: &Worker, receipt: Receipt,
+           row: usize, expected: &[usize]) -> Result<(), Error> {
+    if receipt.id.row != row || worker.epoch != row + 1 {
+        return Err(Error::Stale);
+    }
+    if receipt.id.strip != worker.strip.id {
+        return Err(Error::Address);
+    }
+    if worker.inbox.is_some() || worker.sent.is_some() || !worker.staged.is_empty() {
+        return Err(Error::Busy);
+    }
+    if worker.installed.len() != expected.len() || receipt.count != expected.len() {
+        return Err(Error::Length);
+    }
+    for local in 0..expected.len() {
+        if worker.installed[local].label != expected[local] {
+            return Err(Error::Label);
+        }
+    }
+    if !check_edges(worker, receipt.edges) {
+        return Err(Error::Boundary);
+    }
+    Ok(())
+}
+
+// Dispatch already established that each logical address occurs once.
+// Walk the same circular order as the first join. The worker, its reply
+// and the expected labels must agree before publishing even one group.
+pub fn collect(workers: &mut [Worker], start: usize, row: usize,
+               offsets: &[usize], labels: &[usize]) -> Result<(), Error> {
+    let count = workers.len();
+    for i in 0..count {
+        let worker = &mut workers[(start + i) % count];
+        let Some(receipt) = worker.completed.take() else {
+            return Err(Error::Missing);
+        };
+        let strip = worker.strip.id;
+        let expected = &labels[offsets[strip]..offsets[strip + 1]];
+        confirm(worker, receipt, row, expected)?;
+    }
+    Ok(())
+}

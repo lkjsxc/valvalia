@@ -1,0 +1,75 @@
+use crate::worker::Worker;
+use crate::messages::Reply;
+
+// The execution choice changes physical slot order and arrival order.
+// None of the orders is allowed to influence public ids.
+#[derive(Copy, Clone, PartialEq)]
+pub enum Dispatch {
+    Serial,
+    Joined,
+    Reverse,
+    Shuffle,
+}
+
+pub fn parse(word: &[u8]) -> Option<Dispatch> {
+    if word == b"serial" {
+        return Some(Dispatch::Serial);
+    }
+    if word == b"joined" {
+        return Some(Dispatch::Joined);
+    }
+    if word == b"reverse" {
+        return Some(Dispatch::Reverse);
+    }
+    if word == b"shuffle" {
+        return Some(Dispatch::Shuffle);
+    }
+    None
+}
+
+// An owner-side permutation. It never enters a parallel call. The
+// captured slot count belongs to this roll and is fixed across rounds.
+pub struct Schedule {
+    pub mode: Dispatch,
+    start: Box<dyn Fn(usize) -> usize>,
+}
+
+impl Schedule {
+    pub fn new(mode: Dispatch, workers: &mut Vec<Worker>) -> Schedule {
+        let count = workers.len();
+        if mode == Dispatch::Reverse || mode == Dispatch::Shuffle {
+            workers.reverse();
+        }
+        let start: Box<dyn Fn(usize) -> usize> = Box::new(move |row| {
+            if count == 0 || mode != Dispatch::Shuffle {
+                0
+            } else {
+                (row + 1) % count
+            }
+        });
+        Schedule { mode, start }
+    }
+
+    pub fn first(&self, row: usize) -> usize {
+        (self.start)(row)
+    }
+
+    pub fn prepare_replies(&self, replies: &mut Vec<Reply>, row: usize) {
+        if self.mode == Dispatch::Reverse {
+            replies.reverse();
+        }
+        if self.mode == Dispatch::Shuffle {
+            let start = self.first(row);
+            // Bring the next destination to the front, then alternate
+            // the order of assignments inside each independent envelope.
+            if start != 0 {
+                replies.swap(0, start);
+            }
+            for reply in replies {
+                if (reply.id.strip + row) % 2 == 0 {
+                    reply.assignments.reverse();
+                }
+            }
+        }
+    }
+}

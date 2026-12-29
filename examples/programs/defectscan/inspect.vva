@@ -1,0 +1,178 @@
+// Cross-check the first join on traced and measured parallel scans.
+// The worker sweep uses interval endpoints. This inspection walks columns
+// and identifies consecutive hits on the same old run. Two old runs can
+// have the same group number, so keep their local indices until the end.
+use crate::edges::{Edges, Marked};
+use crate::messages::Batch;
+use crate::strips::Strip;
+use crate::worker::Worker;
+use crate::runs::Run;
+
+#[derive(PartialEq)]
+pub enum Error {
+    Layout,
+    Span,
+    Mark,
+    Label,
+    Edge,
+    Contact,
+    Count,
+}
+
+fn intervals(runs: &[Marked], strip: Strip, edges: Edges) -> Result<(), Error> {
+    let mut left = None;
+    let mut right = None;
+    let mut next = strip.left;
+    for item in runs {
+        let span = item.span;
+        if span.left < next || span.left >= span.right || span.right > strip.right {
+            return Err(Error::Span);
+        }
+        if span.left == strip.left {
+            left = Some(item.label);
+        }
+        if span.right == strip.right {
+            right = Some(item.label);
+        }
+        next = span.right + 1;
+    }
+    if left != edges.left || right != edges.right {
+        return Err(Error::Edge);
+    }
+    Ok(())
+}
+
+fn coverage(worker: &Worker, batch: &Batch, marks: &[u8]) -> Result<(), Error> {
+    intervals(&worker.staged, worker.strip, batch.current)?;
+    let mut x = worker.strip.left;
+    for local in 0..worker.staged.len() {
+        let item = &worker.staged[local];
+        if item.label != local {
+            return Err(Error::Label);
+        }
+        let sent = batch.spans[local];
+        if sent.left != item.span.left || sent.right != item.span.right {
+            return Err(Error::Span);
+        }
+        while x < sent.left {
+            if marks[x] != b'.' {
+                return Err(Error::Mark);
+            }
+            x += 1;
+        }
+        while x < sent.right {
+            if marks[x] != b'#' {
+                return Err(Error::Mark);
+            }
+            x += 1;
+        }
+    }
+    while x < worker.strip.right {
+        if marks[x] != b'.' {
+            return Err(Error::Mark);
+        }
+        x += 1;
+    }
+    Ok(())
+}
+
+fn window(span: Run, strip: Strip, rule: usize) -> (usize, usize) {
+    let mut start = span.left;
+    let mut stop = span.right;
+    if rule == 8 {
+        if start > strip.left {
+            start -= 1;
+        }
+        if stop < strip.right {
+            stop += 1;
+        }
+    }
+    (start, stop)
+}
+
+fn inspect_run(worker: &Worker, batch: &Batch, local: usize, rule: usize,
+               above: &[Option<usize>], mut contact: usize) -> Result<usize, Error> {
+    let span = batch.spans[local];
+    let (mut x, stop) = window(span, worker.strip, rule);
+    while x < stop {
+        let Some(previous) = above[x] else {
+            x += 1;
+            continue;
+        };
+        let mut sides = 0usize;
+        while x < stop && above[x] == Some(previous) {
+            if span.left <= x && x < span.right {
+                sides += 1;
+            }
+            x += 1;
+        }
+        if contact >= batch.contacts.len() {
+            return Err(Error::Count);
+        }
+        let entry = &batch.contacts[contact];
+        let old = worker.installed[previous].label;
+        if entry.local != local || entry.previous != old || entry.shared != sides {
+            return Err(Error::Contact);
+        }
+        contact += 1;
+    }
+    Ok(contact)
+}
+
+fn inspect_strip(worker: &Worker, batch: &Batch, above: &mut [Option<usize>],
+                 marks: &[u8], rule: usize, live: usize) -> Result<(), Error> {
+    coverage(worker, batch, marks)?;
+    intervals(&worker.installed, worker.strip, batch.previous)?;
+    for local in 0..worker.installed.len() {
+        let item = &worker.installed[local];
+        if item.label >= live {
+            return Err(Error::Label);
+        }
+        for x in item.span.left..item.span.right {
+            above[x] = Some(local);
+        }
+    }
+    let mut count = 0usize;
+    for local in 0..batch.spans.len() {
+        count = inspect_run(worker, batch, local, rule, above, count)?;
+    }
+    if count != batch.contacts.len() || count != batch.tests {
+        return Err(Error::Count);
+    }
+    // Convert old strip-local indices into owner labels. Later checks
+    // need to follow a scratch even if it leaves this strip entirely.
+    for x in worker.strip.left..worker.strip.right {
+        if let Some(local) = above[x] {
+            above[x] = Some(worker.installed[local].label);
+        }
+    }
+    Ok(())
+}
+
+// Collection has already checked the address and span count of each
+// message. Reconstruct the layout in logical order for coverage checks.
+pub fn batches(workers: &[Worker], ordered: &[Batch], marks: &[u8],
+               rule: usize, live: usize) -> Result<Vec<Option<usize>>, Error> {
+    let mut above = vec![None; marks.len()];
+    let mut next = 0usize;
+    for strip in 0..ordered.len() {
+        let mut slot = 0usize;
+        while slot < workers.len() && workers[slot].strip.id != strip {
+            slot += 1;
+        }
+        if slot == workers.len() {
+            return Err(Error::Layout);
+        }
+        let worker = &workers[slot];
+        let right = worker.strip.right;
+        if worker.strip.left != next || right <= next || right > marks.len() {
+            return Err(Error::Layout);
+        }
+        inspect_strip(worker, &ordered[strip], &mut above, marks, rule, live)?;
+        next = right;
+    }
+    if next != marks.len() {
+        return Err(Error::Layout);
+    }
+    Ok(above)
+}

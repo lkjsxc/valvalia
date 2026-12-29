@@ -1,0 +1,91 @@
+use crate::storage::Peaks;
+use crate::ownership::Balance;
+use crate::geometry::Summary;
+use crate::worker::Worker;
+use crate::plan::Plan;
+use crate::schedule::Schedule;
+use crate::collection::Collection;
+use crate::resolve::Resolution;
+
+pub struct Front {
+    pub peaks: Peaks,
+    pub traffic: crate::account::Traffic,
+    measure: bool,
+    audit: bool,
+    pub balance: Balance,
+    pub workers: Vec<Worker>,
+    rule: usize,
+}
+
+impl Front {
+    pub fn new(plan: &Plan) -> Front {
+        let mut workers = Vec::new();
+        for &strip in &plan.layout.strips {
+            workers.push(Worker::new(strip));
+        }
+        Front {
+            peaks: Peaks::new(),
+            traffic: crate::account::Traffic::new(),
+            measure: plan.stats,
+            audit: plan.mode != crate::schedule::Dispatch::Serial && (plan.stats || plan.trace),
+            balance: Balance::new(),
+            workers,
+            rule: plan.rule,
+        }
+    }
+
+    fn prepare(&mut self, row: usize, marks: &[u8], schedule: &Schedule) -> Collection {
+        crate::round::gather(&mut self.workers, row, marks, self.rule, schedule.mode);
+        let result = crate::collection::take(&mut self.workers, schedule, row);
+        let Ok(messages) = result else {
+            panic!("invalid joined batch");
+        };
+        messages
+    }
+
+    fn deliver(&mut self, row: usize, messages: &Collection, resolved: &Resolution,
+               schedule: &Schedule) {
+        let mut replies = resolved.assignments(&messages.ordered);
+        schedule.prepare_replies(&mut replies, row);
+        if self.measure {
+            self.traffic.record(&messages.ordered, &replies, self.rule,
+                                resolved.live.len(), schedule.mode);
+        }
+        let status = crate::delivery::dispatch(&mut self.workers, replies,
+                                               &resolved.offsets, &resolved.labels, row);
+        assert!(status.is_ok());
+        crate::round::install(&mut self.workers, schedule.mode);
+        if schedule.mode != crate::schedule::Dispatch::Serial {
+            let order = schedule.first(row);
+            let status = crate::receipt::collect(&mut self.workers, order, row,
+                                                 &resolved.offsets, &resolved.labels);
+            assert!(status.is_ok());
+        }
+    }
+
+    pub fn advance(&mut self, row: usize, marks: &[u8],
+                   groups: Vec<Summary>, schedule: &Schedule) -> (Vec<Summary>, Vec<Summary>) {
+        let old = groups.len();
+        let messages = self.prepare(row, marks, schedule);
+        let snapshot = if self.audit {
+            let inspected = crate::inspect::batches(&self.workers, &messages.ordered,
+                                                    marks, self.rule, old);
+            let Ok(above) = inspected else {
+                panic!("inconsistent contact batch");
+            };
+            Some(crate::conservation::Snapshot::save(above, &groups, marks))
+        } else {
+            None
+        };
+        let result = crate::resolve::groups(&messages, groups, row, self.rule, &mut self.balance);
+        self.peaks.observe(messages.previous, result.labels.len(), old,
+                           result.live.len() + result.closed.len(), marks.len());
+        self.deliver(row, &messages, &result, schedule);
+        if let Some(snapshot) = snapshot {
+            let status = snapshot.check(&self.workers, marks, row, self.rule, &result);
+            assert!(status.is_ok());
+        }
+        self.balance.emitted += result.closed.len();
+        (result.live, result.closed)
+    }
+}
