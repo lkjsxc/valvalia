@@ -1,0 +1,66 @@
+mod board;
+
+pub fn number(s: &str) -> Result<usize, String> {
+    if s.is_empty() || s.len() > 4 || !s.bytes().all(|c| c.is_ascii_digit()) {
+        return Err("number".to_string());
+    }
+    Ok(s.parse::<usize>().unwrap())
+}
+
+fn request(line: &str) -> Result<String, String> {
+    if line.len() > 4096 {
+        return Err("length".to_string());
+    }
+    let words: Vec<&str> = line.split_ascii_whitespace().collect();
+    if words.len() < 3 {
+        return Err("syntax".to_string());
+    }
+    let board = board::read(words[1], words[2])?;
+    let mode = words[0];
+    if mode == "board" && words.len() == 3 {
+        return Ok(board.draw());
+    }
+    if mode == "cell" && words.len() == 6 {
+        let z = number(words[3])?;
+        let y = number(words[4])?;
+        let x = number(words[5])?;
+        let id = board.index(z, y, x)?;
+        return Ok(format!("{} {}", id, if board.walls[id] { "#" } else { "." }));
+    }
+    Err("syntax".to_string())
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let mut data = vec![0u8; 65537];
+    let mut used = 0usize;
+    loop {
+        if used == data.len() {
+            out.write(b"error input\n");
+            return;
+        }
+        let Ok(n) = input.read(&mut data[used..]) else {
+            out.write(b"error input\n");
+            return;
+        };
+        if n == 0 { break; }
+        used += n;
+    }
+    let Ok(text) = std::str::from_utf8(&data[..used]) else {
+        out.write(b"error encoding\n");
+        return;
+    };
+    let mut left = 1048576usize;
+    for line in text.lines() {
+        let reply = match request(line) {
+            Ok(s) => s,
+            Err(e) => format!("error {}", e),
+        };
+        if reply.len() >= left {
+            out.write(b"error output\n");
+            return;
+        }
+        left -= reply.len() + 1;
+        out.write(reply.as_bytes());
+        out.write(b"\n");
+    }
+}

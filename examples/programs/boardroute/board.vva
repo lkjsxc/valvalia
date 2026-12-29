@@ -1,0 +1,95 @@
+// Source rows may be short. Never extend a row until both layers have
+// contributed to the width.
+pub enum Tile { Empty, Wall }
+static EMPTY: Tile = Tile::Empty;
+
+fn tile(row: &[Tile], x: usize) -> &Tile {
+    row.get(x).unwrap_or(&EMPTY)
+}
+
+fn layer(text: &str) -> Result<Vec<Vec<Tile>>, String> {
+    let mut rows = Vec::new();
+    if text == "~" {
+        return Ok(rows);
+    }
+    for part in text.split('/') {
+        if rows.len() == 16 || part.len() > 16 {
+            return Err("size".to_string());
+        }
+        let mut row = Vec::new();
+        if part != "-" {
+            for c in part.bytes() {
+                match c {
+                    b'.' => row.push(Tile::Empty),
+                    b'#' => row.push(Tile::Wall),
+                    _ => return Err("tile".to_string()),
+                }
+            }
+        }
+        rows.push(row);
+    }
+    Ok(rows)
+}
+
+pub struct Board {
+    pub width: usize,
+    pub height: usize,
+    pub walls: Vec<bool>,
+}
+
+pub fn read(a: &str, b: &str) -> Result<Board, String> {
+    let layers = vec![layer(a)?, layer(b)?];
+    let height = layers[0].len();
+    if height == 0 || layers[1].len() != height {
+        return Err("height".to_string());
+    }
+    let mut width = 0;
+    for rows in &layers {
+        for row in rows {
+            width = width.max(row.len());
+        }
+    }
+    if width == 0 {
+        return Err("width".to_string());
+    }
+    if width * height > 64 {
+        return Err("size".to_string());
+    }
+    let mut walls = Vec::new();
+    for rows in &layers {
+        for row in rows {
+            for x in 0..width {
+                let blocked = match tile(row, x) {
+                    Tile::Empty => false,
+                    Tile::Wall => true,
+                };
+                walls.push(blocked);
+            }
+        }
+    }
+    Ok(Board { width, height, walls })
+}
+
+impl Board {
+    pub fn index(&self, layer: usize, y: usize, x: usize) -> Result<usize, String> {
+        if layer >= 2 || y >= self.height || x >= self.width {
+            return Err("outside".to_string());
+        }
+        Ok((layer * self.height + y) * self.width + x)
+    }
+
+    pub fn draw(&self) -> String {
+        let mut text = format!("{}x{}", self.width, self.height);
+        for layer in 0..2usize {
+            text.push(' ');
+            for y in 0..self.height {
+                if y != 0 { text.push('/'); }
+                for x in 0..self.width {
+                    let i = self.index(layer, y, x).unwrap();
+                    text.push(if self.walls[i] { '#' } else { '.' });
+                }
+            }
+        }
+        text
+    }
+}
