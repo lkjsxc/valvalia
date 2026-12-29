@@ -1,4 +1,5 @@
 """Cumulative, byte-for-byte checks. Run from the repository root."""
+import oracle
 import argparse
 import itertools
 import os
@@ -77,12 +78,14 @@ def rows(check):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 2), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 3), required=True)
     args = parser.parse_args()
     Path("target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir="target") as folder:
         check = Check(folder, args.engine)
         rows(check)
+        if args.through >= 2:
+            oracle.whole(check, oracle.SHAPES, 4)
         print(f"complete {args.engine} stages 1..{args.through} PASS {check.count} cases")
 
 

@@ -1,0 +1,48 @@
+"""Pixel reference independent of scanline runs and group merging."""
+SIDES = ((1, 0), (-1, 0), (0, 1), (0, -1))
+
+
+def components(rows, rule=4):
+    black = {(y, x) for y, row in enumerate(rows)
+             for x, value in enumerate(row) if value == "#"}
+    seen = set()
+    for key in sorted(black):
+        if key in seen:
+            continue
+        pending = [key]
+        points = {key}
+        perimeter = 0
+        while pending:
+            y, x = pending.pop()
+            perimeter += sum((y + dy, x + dx) not in black for dy, dx in SIDES)
+            for dy, dx in SIDES:
+                p = (y + dy, x + dx)
+                if p in black and p not in points:
+                    points.add(p)
+                    pending.append(p)
+        seen.update(points)
+        ys, xs = zip(*points)
+        yield (*key, len(points), min(ys), min(xs), max(ys) + 1, max(xs) + 1, perimeter), points
+
+
+def group(values):
+    return "group " + " ".join(map(str, values)) + "\n"
+
+
+SHAPES = [
+    ["###", "#.#", "###"],
+    ["##", "##"],
+    ["#.#.#", "#####", "..#.."],
+    ["....", "...."],
+    ["..#..", ".##.#", "....#"],
+]
+
+
+def whole(check, shapes, rule):
+    data, expected = [], []
+    for rows in shapes:
+        data.extend([f"{len(rows[0])} {rule}", *rows, "end"])
+        expected.extend(group(v) for v, _ in components(rows, rule))
+        expected.append("end\n")
+    check.expect("whole", ("\n".join(data) + "\n").encode(),
+                 "".join(expected).encode(), size=len(shapes))

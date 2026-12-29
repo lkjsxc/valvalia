@@ -1,5 +1,7 @@
 mod input;
 mod runs;
+mod geometry;
+mod whole;
 
 use input::{Fault, Reader};
 
@@ -7,15 +9,28 @@ fn report(out: &mut Stdout, row: usize, error: Fault) {
     out.write(format!("error {} {} {}\n", row, error.column, error.reason).as_bytes());
 }
 
-fn roll(reader: &mut Reader, out: &mut Stdout, width: usize) -> bool {
+fn roll(reader: &mut Reader, out: &mut Stdout, size: (usize, usize)) -> bool {
+    let (width, rule) = size;
+    let mut pixels = Vec::new();
     let mut row = 0usize;
     loop {
         match reader.row(width, row) {
             Ok(Some(marks)) => {
-                runs::describe(row, &marks, out);
+                if rule == 0 {
+                    runs::describe(row, &marks, out);
+                } else {
+                    if pixels.len() + width > 65536 {
+                        report(out, row, input::fault(0, "reference"));
+                        return false;
+                    }
+                    pixels.extend_from_slice(&marks);
+                }
                 row += 1;
             }
             Ok(None) => {
+                if rule != 0 {
+                    whole::groups(&pixels, width, out);
+                }
                 out.write(b"end\n");
                 return true;
             }
@@ -27,11 +42,14 @@ fn roll(reader: &mut Reader, out: &mut Stdout, width: usize) -> bool {
     }
 }
 
-fn next(reader: &mut Reader) -> Result<Option<usize>, Fault> {
+fn next(reader: &mut Reader) -> Result<Option<(usize, usize)>, Fault> {
     let Some(line) = reader.header()? else {
         return Ok(None);
     };
-    Ok(Some(input::width(&line)?))
+    if line.ends_with(b" 4") {
+        return Ok(Some((input::width(&line[..line.len() - 2])?, 4)));
+    }
+    Ok(Some((input::width(&line)?, 0)))
 }
 
 pub fn main(input: Stdin, mut out: Stdout) {

@@ -1,0 +1,49 @@
+// Small, complete reference for the initial geometry tests.
+use crate::geometry::Summary;
+use crate::runs::Run;
+
+fn pixel(position: usize, width: usize) -> Summary {
+    let left = position % width;
+    Summary::new(position / width, Run { left, right: left + 1 })
+}
+
+fn visit(index: usize, marks: &[u8], seen: &mut [bool],
+         stack: &mut Vec<usize>, component: &mut Summary) {
+    if marks[index] == b'#' {
+        component.perimeter -= 1;
+        if !seen[index] {
+            seen[index] = true;
+            stack.push(index);
+        }
+    }
+}
+
+pub fn groups(marks: &[u8], width: usize, out: &mut Stdout) {
+    let mut seen = vec![false; marks.len()];
+    for start in 0..marks.len() {
+        if seen[start] || marks[start] == b'.' {
+            continue;
+        }
+        let mut stack = vec![start];
+        let mut component = pixel(start, width);
+        seen[start] = true;
+        while let Some(i) = stack.pop() {
+            if i != start {
+                component.include(pixel(i, width));
+            }
+            if i % width > 0 {
+                visit(i - 1, marks, &mut seen, &mut stack, &mut component);
+            }
+            if i % width + 1 < width {
+                visit(i + 1, marks, &mut seen, &mut stack, &mut component);
+            }
+            if i >= width {
+                visit(i - width, marks, &mut seen, &mut stack, &mut component);
+            }
+            if i + width < marks.len() {
+                visit(i + width, marks, &mut seen, &mut stack, &mut component);
+            }
+        }
+        component.write(out);
+    }
+}
