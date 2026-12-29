@@ -1,0 +1,11 @@
+struct Binding { action: String }
+fn choose<'a>(map: &'a [Binding], batch: &[String]) -> &'a str {
+    if batch[0] == "g" { map[0].action.as_str() } else { "" }
+}
+fn main() -> usize {
+    let map = vec![Binding { action: "go".to_string() }];
+    let batch = vec!["g".to_string()];
+    let action = choose(&map, &batch);
+    drop(batch);
+    action.len()
+}

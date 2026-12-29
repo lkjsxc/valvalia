@@ -12,8 +12,8 @@ p=examples/programs/shortcutcheck
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store \
   --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native \
   --grant source="$p/fixtures" --grant out
-python3 -B "$p/check.py" interpreter --through 11
-python3 -B "$p/check.py" native --through 11
+python3 -B "$p/check.py" interpreter --through 12
+python3 -B "$p/check.py" native --through 12
 ```
 
 ## Scripts
@@ -197,3 +197,21 @@ In separate runs, projecting pending IDs once per scan and accumulating
 comparisons locally brought the native median from 39.6 to 19.7 µs.
 Interpreter medians were 892 and 957 ms, with variation also visible on
 the unchanged tree path (75 and 103 ms). Ordinary replay uses the tree.
+
+## Ownership checks
+
+[Six runnable fixtures](fixtures/ownership) each have a single edit in
+[ownership.py](ownership.py) that must be rejected. The check matches the
+diagnostic at the expected source location. The Rust comparison uses the
+same expressions with a wrapper that prints the value of the entry.
+The last pair tests valvalia's obligation to consume the worker answer.
+Its passing twin uses `--grant threads=1` and exercises both branches.
+
+| Fixture | Passing form | Rejected change | valvalia | Rust |
+|---|---|---|---|---|
+| local | Return a name from the caller's map | Return a name from a local map | E_BORROW | E0515 |
+| replace | Copy a binding before replacing the map | Retain a view across replacement | E_BORROW | E0506 |
+| batch | Keep the action borrowed from the map | Read a key borrowed from a dropped batch | E_BORROW | E0505 |
+| moved | Use the actions in the reply | Use the original vector after moving it | E_MOVE | E0382 |
+| slots | Lend a different buffer to each slot | Lend the same buffer twice | E_BORROW | E0499 |
+| join | Join once on either path | Return on mismatch with a live answer | E_OBLIGATION | — |
