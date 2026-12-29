@@ -1998,6 +1998,47 @@ impl<H: Host> Interpreter<'_, H> {
         }
         Ok(true)
     }
+    // The read has access to the source. A valid bit pattern proves that
+    // the common type is Copy and validates both the scratch and local stores.
+    fn copy_bits(&mut self, ty: usize, bits: u64, target: Location) -> Result<bool, RunError> {
+        {
+            let cell = &self.cells[target.index];
+            if !cell.allocated || cell.ty != ty || cell.value.is_some() {
+                return Ok(false);
+            }
+        }
+        if !self.valid_bits(ty, bits)? { return Ok(false); }
+        // Preserve slot reuse, occupant overflow, free order and peak cells.
+        let scratch = self.allocate_typed(ty, None, false)?;
+        self.release_empty(scratch);
+        self.cells[target.index].value = Some(Value::Bits(bits));
+        self.cells[target.index].empty = Empty::Never;
+        Ok(true)
+    }
+    fn copy_local_bits(&mut self, frame: &Frame, local: usize, dst: usize) -> Result<bool, RunError> {
+        let location = self.local_cell(frame, local)?;
+        let bits = {
+            let source = self.cell(location)?;
+            if !self.unloaned_root(location, source) { return Ok(false); }
+            match &source.value {
+                Some(Value::Bits(bits)) => *bits,
+                _ => return Ok(false),
+            }
+        };
+        let target = self.local_cell(frame, dst)?;
+        let ty = self.program.functions[frame.function].locals[local].ty;
+        if self.program.functions[frame.function].locals[dst].ty != ty { return Ok(false); }
+        self.copy_bits(ty, bits, target)
+    }
+    fn copy_resolved_bits(&mut self, source: &Access, target: Location) -> Result<bool, RunError> {
+        if source.cell == Location::nowhere() { return Ok(false); }
+        let bits = match &self.cells[source.cell.index].value {
+            Some(Value::Bits(bits)) => *bits,
+            _ => return Ok(false),
+        };
+        self.access(source, false, true)?;
+        self.copy_bits(source.ty, bits, target)
+    }
     fn copy_value(&mut self, access: &Access) -> Result<Value, RunError> {
         self.access(access, false, true)?;
         if !self.is_copy(access.ty)? {
@@ -3360,19 +3401,22 @@ impl<H: Host> Interpreter<'_, H> {
                     self.put_local(&frame, dst, reference)?;
                 }
                 Op::Read { dst, ref place, moving } => {
-                    let source = self.resolve(&frame, place)?;
-                    if source.ty != self.local(&frame, dst)?.ty {
-                        return Err(self.invalid("read type differs"));
+                    if moving || !place.projections.is_empty() || !self.copy_local_bits(&frame, place.local, dst)? {
+                        let source = self.resolve(&frame, place)?;
+                        let target = self.local_cell(&frame, dst)?;
+                        if source.ty != self.program.functions[frame.function].locals[dst].ty {
+                            return Err(self.invalid("read type differs"));
+                        }
+                        if moving {
+                            self.keep_lent_owner(&source)?;
+                            let value = self.take_whole(&source)?;
+                            self.mark_hollow(source.cell);
+                            self.put(target, value)?;
+                        } else if !self.copy_resolved_bits(&source, target)? {
+                            let value = self.copy_value(&source)?;
+                            self.put(target, value)?;
+                        }
                     }
-                    let value = if moving {
-                        self.keep_lent_owner(&source)?;
-                        let value = self.take_whole(&source)?;
-                        self.mark_hollow(source.cell);
-                        value
-                    } else {
-                        self.copy_value(&source)?
-                    };
-                    self.put_local(&frame, dst, value)?;
                 }
                 Op::Borrow {
                     dst,
