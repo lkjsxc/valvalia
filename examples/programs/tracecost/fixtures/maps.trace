@@ -1,0 +1,13 @@
+maps
+run bounds
+thread 0 worker
+map + 20 30 b + 10 20 a
+sample 0 1 6 9 10 19 20 29 30
+map - 10 + 17 25 c
+map - 20 - 11
+map + 30 30 empty
+map + 0 40 cover
+map + 15 16 inside
+sample 0 1 2 10 21
+map - 10 + 10 20 d
+sample 0 1 1 10

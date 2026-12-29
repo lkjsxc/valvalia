@@ -1,0 +1,8 @@
+read
+run capture
+thread 8 io
+thread 1 main
+map + 100 110 parse + 200 220 poll
+sample 1 7 3 104 210 4294967295
+map - 100 + 100 110 draw
+sample 8 4294967295 1 104

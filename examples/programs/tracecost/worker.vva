@@ -1,0 +1,69 @@
+use std::collections::VecDeque;
+use crate::plan::Batch;
+use crate::frames::{Record, resolve, adjacent};
+use crate::store::Store;
+
+pub struct Release {
+    pub batch: usize,
+    pub version: usize,
+    pub worker: usize,
+}
+
+pub struct Reply {
+    pub release: Release,
+    pub records: Vec<Record>,
+}
+
+pub struct Reader {
+    pub id: usize,
+    pending: VecDeque<Batch>,
+    replies: Vec<Reply>,
+}
+
+impl Reader {
+    pub fn new(id: usize) -> Self {
+        Self { id, pending: VecDeque::new(), replies: Vec::new() }
+    }
+
+    pub fn enqueue(&mut self, batch: Batch) {
+        assert_eq!(batch.worker, self.id);
+        self.pending.push_back(batch);
+    }
+
+    fn consume(&mut self, batch: Batch, store: &Store) {
+        let table = store.borrow(batch.version, self.id);
+        let mut records = Vec::with_capacity(batch.samples.len());
+        for (i, sample) in batch.samples.iter().enumerate() {
+            let record = if i == 0 {
+                resolve(table, sample)
+            } else {
+                adjacent(table, sample, &batch.samples[i - 1], &records[i - 1])
+            };
+            records.push(record);
+        }
+        let release = Release {
+            batch: batch.id,
+            version: batch.version,
+            worker: self.id,
+        };
+        self.replies.push(Reply { release, records });
+    }
+
+    pub fn drain(&mut self, limit: usize, store: &Store) {
+        let count = limit.min(self.pending.len());
+        for _ in 0..count {
+            let batch = self.pending.pop_front().unwrap();
+            self.consume(batch, store);
+        }
+    }
+
+    pub fn cancel(&mut self, id: usize) -> Option<Release> {
+        let index = self.pending.iter().position(|batch| batch.id == id)?;
+        let batch = self.pending.remove(index).unwrap();
+        Some(Release { batch: id, worker: self.id, version: batch.version })
+    }
+
+    pub fn collect(&mut self) -> Vec<Reply> {
+        std::mem::take(&mut self.replies)
+    }
+}

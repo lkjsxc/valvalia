@@ -1,0 +1,10 @@
+frames
+run reuse
+thread 1 cpu
+sample 1 1 2 104 105
+map + 0 2 root + 100 110 parse
+sample 1 7 4 1 104 110 111
+map - 100
+sample 1 9 2 0 104
+map + 100 110 draw
+sample 1 3 2 0 104

@@ -1,0 +1,57 @@
+use crate::fields::scan;
+use crate::trace::{Event, Problem, Run, Sample};
+use crate::frames::{Record, resolve};
+use crate::maps::empty;
+use crate::fold;
+
+struct Selection {
+    accepts: Box<dyn Fn(&Sample) -> bool>,
+}
+
+fn selection(mode: &str) -> Result<Selection, Problem> {
+    let mut row = scan(0, mode);
+    row.take()?;
+    let field = row.take()?;
+    let thread = if field == "*" {
+        None
+    } else {
+        if !field.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(row.fail("thread").into());
+        }
+        let Ok(id) = field.parse::<u32>() else {
+            return Err(row.fail("thread").into());
+        };
+        Some(id)
+    };
+    let start = row.number()? as usize;
+    let stop = row.number()? as usize;
+    if stop < start { return Err(row.fail("window").into()); }
+    row.end()?;
+    Ok(Selection {
+        accepts: Box::new(move |s| {
+            start <= s.seq && s.seq < stop &&
+                (thread.is_none() || thread == Some(s.thread))
+        }),
+    })
+}
+
+// Even excluded samples see a checked map history. Selection never renumbers them.
+fn selected(run: &Run, filter: &Selection) -> Result<Vec<Record>, Problem> {
+    let mut table = empty();
+    let mut records = Vec::new();
+    for event in &run.events {
+        match event {
+            Event::Map(change) => table = table.publish(change)?,
+            Event::Hit(s) => {
+                if (filter.accepts)(s) { records.push(resolve(&table, s)); }
+            }
+        }
+    }
+    Ok(records)
+}
+
+pub fn report(mode: &str, run: &Run) -> Result<String, Problem> {
+    let filter = selection(mode)?;
+    let records = selected(run, &filter)?;
+    Ok(fold::describe(&fold::fold(&records)))
+}

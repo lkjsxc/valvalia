@@ -1,0 +1,53 @@
+mod cost;
+mod claims;
+mod replay;
+mod store;
+mod worker;
+mod plan;
+mod select;
+mod change;
+mod hot;
+mod fold;
+mod frames;
+mod maps;
+mod lookup;
+mod fields;
+mod trace;
+
+use trace::Problem;
+
+fn request(text: &str) -> Result<String, Problem> {
+    let (mode, body) = text.split_once('\n').unwrap_or((text, ""));
+    if mode == "diff" { return change::compare(body); }
+    match mode {
+        "replay" | "track" | "shared" | "private" | "parallel" | "reverse" => {
+            return replay::run(body, mode);
+        }
+        _ => {}
+    }
+    let run = trace::read(body)?;
+    if mode.starts_with("select ") { return select::report(mode, &run); }
+    match mode {
+        "read" => Ok(trace::describe(&run)),
+        "maps" => Ok(maps::audit(&run)),
+        "frames" => Ok(frames::describe(&frames::immediate(&run)?)),
+        "hot" => Ok(hot::summarize(&frames::immediate(&run)?)),
+        "folded" => Ok(fold::describe(&fold::fold(&frames::immediate(&run)?))),
+        _ => Err(Problem::Invalid(0, "mode".to_string())),
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let bytes = input.read_to_end().unwrap();
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        out.write(b"error 0 0 utf8\n");
+        return;
+    };
+    for part in text.split("\n%%\n") {
+        match request(part) {
+            Ok(report) => out.write(report.as_bytes()),
+            Err(e) => out.write(trace::explain(e).as_bytes()),
+        }
+        out.write(b"%%\n");
+    }
+}

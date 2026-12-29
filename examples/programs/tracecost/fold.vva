@@ -1,0 +1,26 @@
+use crate::frames::Record;
+use std::collections::BTreeMap;
+
+pub type Paths = BTreeMap<String, u64>;
+
+/// A borrowed projection of the paths keeps recursive frames in order.
+pub fn paths<'a>(rows: &'a [Record]) -> Vec<Vec<&'a str>> {
+    rows.iter().map(|r| r.names.iter().map(|s| s.as_str()).collect()).collect()
+}
+
+pub fn fold(rows: &[Record]) -> Paths {
+    let mut counts = Paths::new();
+    for (i, names) in paths(rows).iter().enumerate() {
+        let path = names.join(";");
+        *counts.entry(path).or_insert(0) += rows[i].weight as u64;
+    }
+    counts
+}
+
+pub fn describe(counts: &Paths) -> String {
+    let mut out = String::new();
+    for (path, weight) in counts {
+        out.push_str(&format!("{path} {weight}\n"));
+    }
+    out
+}

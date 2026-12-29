@@ -1,0 +1,16 @@
+/// The borrowed result cannot outlive the table.
+pub trait Lookup<K> {
+    type Value;
+    fn lookup(&self, key: K) -> Option<&Self::Value>;
+}
+
+pub trait Names {
+    fn name(&self, pc: u32) -> Option<&str>;
+}
+
+pub fn printable(source: &dyn Names, pc: u32) -> String {
+    match source.name(pc) {
+        Some(s) => s.to_string(),
+        None => format!("@{pc}"),
+    }
+}

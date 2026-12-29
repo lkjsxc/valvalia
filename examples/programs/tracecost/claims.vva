@@ -1,0 +1,81 @@
+// The owner alone issues claims. Readers return ordinary, owned notices.
+use crate::worker::Release;
+use std::collections::BTreeMap;
+
+pub linear struct Claim {
+    key: Release,
+}
+
+impl Claim {
+    pub fn issue(key: Release) -> Claim {
+        Claim { key }
+    }
+
+    fn id(&self) -> usize {
+        self.key.batch
+    }
+
+    fn complete(self, receipt: &Release) {
+        let Claim { key } = self;
+        assert_eq!(key.worker, receipt.worker);
+        assert_eq!(key.version, receipt.version);
+        assert_eq!(key.batch, receipt.batch);
+    }
+
+    fn abort(self) {
+        let Claim { key } = self;
+        drop(key);
+    }
+}
+
+pub fn settle(claims: Vec<Claim>, receipt: &Release) -> Vec<Claim> {
+    let mut remaining = Vec::new();
+    let mut found = false;
+    for claim in claims {
+        if claim.id() == receipt.batch {
+            assert!(!found);
+            claim.complete(receipt);
+            found = true;
+        } else {
+            remaining.push(claim);
+        }
+    }
+    assert!(found);
+    remaining
+}
+
+// A flush can complete every batch at once. Take the pending vector by
+// value only once, even when the two readers delivered interleaved IDs.
+pub fn settle_round(claims: Vec<Claim>, notices: &[Release]) -> Vec<Claim> {
+    if notices.is_empty() { return claims; }
+    if notices.len() == 1 { return settle(claims, &notices[0]); }
+    let mut received = BTreeMap::new();
+    for (i, notice) in notices.iter().enumerate() {
+        assert!(received.insert(notice.batch, i).is_none());
+    }
+    let mut remaining = Vec::new();
+    for claim in claims {
+        let id = claim.id();
+        if let Some(index) = received.remove(&id) {
+            claim.complete(&notices[index]);
+        } else {
+            remaining.push(claim);
+        }
+    }
+    assert!(received.is_empty());
+    remaining
+}
+
+// An error aborts the whole request. Pending queues and maps leave scope together.
+pub fn abort(claims: Vec<Claim>) {
+    for claim in claims {
+        claim.abort();
+    }
+}
+
+pub fn finish(mut claims: Vec<Claim>) {
+    assert!(claims.is_empty());
+    while let Some(unexpected) = claims.pop() {
+        unexpected.abort();
+    }
+}
