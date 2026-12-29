@@ -1,0 +1,119 @@
+//! Search in name order, then scan order. Since every saving is positive,
+//! a take and a skip tying on value cannot have an empty winning skip.
+//! The earlier name therefore wins. The first tying take wins too.
+use crate::basket::Basket;
+use crate::offers::{Hit, Offers};
+use crate::candidates::RuleMatches;
+use crate::memo::{Memo, Table};
+
+#[derive(Clone, Copy)]
+pub struct Pick {
+    pub id: usize,
+    pub hit: Hit,
+    pub amount: usize,
+}
+
+#[derive(Clone)]
+pub struct Plan {
+    pub saved: usize,
+    pub picks: Vec<Pick>,
+}
+
+pub fn none() -> Plan {
+    Plan {
+        saved: 0,
+        picks: Vec::new(),
+    }
+}
+
+impl Hit {
+    pub fn bits(&self) -> usize {
+        (1usize << self.first) | (1usize << self.last)
+    }
+}
+
+// A cached plan is a chain of decisions, one per remaining rule. A
+// decision stores its score and just the first move. Its successor key
+// follows by removing that rule and the consumed scans, if any.
+#[derive(Clone, Copy)]
+pub struct Decision {
+    pub saved: usize,
+    pub take: Option<Pick>,
+}
+
+fn branch(
+    candidates: &[RuleMatches],
+    ids: &[usize],
+    remaining: usize,
+    free: usize,
+    table: &mut Table,
+) -> usize {
+    if ids.is_empty() || free == 0 {
+        return 0;
+    }
+    if let Some(found) = table.lookup(remaining, free) {
+        return found.saved;
+    }
+    let id = ids[0];
+    let next = remaining ^ (1usize << id);
+    let rest = &ids[1..];
+    let mut saved = branch(candidates, rest, next, free, table);
+    let rule = &candidates[id];
+    let mut take = None;
+    for candidate in &rule.candidates {
+        let bits = candidate.bits;
+        if free & bits == bits {
+            let sub = branch(candidates, rest, next, free ^ bits, table);
+            let total = sub + rule.amount;
+            if total > saved || (total == saved && take.is_none()) {
+                saved = total;
+                take = Some(Pick {
+                    id,
+                    hit: candidate.hit,
+                    amount: rule.amount,
+                });
+            }
+        }
+    }
+    table.store(remaining, free, Decision { saved, take });
+    saved
+}
+
+fn materialize(
+    table: &Table,
+    ids: &[usize],
+    mut remaining: usize,
+    mut free: usize,
+    saved: usize,
+) -> Plan {
+    let mut plan = none();
+    for id in ids {
+        if free == 0 || plan.saved == saved {
+            break;
+        }
+        let choice = table.decision(remaining, free);
+        assert_eq!(plan.saved + choice.saved, saved);
+        if let Some(pick) = choice.take {
+            assert_eq!(pick.id, *id);
+            plan.picks.push(pick);
+            plan.saved += pick.amount;
+            free ^= pick.hit.bits();
+        }
+        remaining ^= 1usize << *id;
+    }
+    assert_eq!(plan.saved, saved);
+    plan
+}
+
+pub fn best(
+    basket: &Basket,
+    offers: &Offers,
+    stock: &[crate::ledger::Count],
+    memo: &mut Memo,
+) -> Plan {
+    memo.index.extend(basket, offers);
+    let (ids, remaining) = memo.index.available(stock);
+    let free = (1usize << basket.active.len()) - 1;
+    let saved = branch(&memo.index.by_rule, &ids, remaining, free, &mut memo.table);
+    materialize(&memo.table, &ids, remaining, free, saved)
+}

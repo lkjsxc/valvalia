@@ -1,0 +1,171 @@
+//! Parse and resolve fields before the owner changes state. Borrowed names
+//! point directly into the script, never into a temporary row of fields.
+use crate::basket::{Catalogue, Product};
+use crate::batch::{Batch, Id};
+use crate::input::{at, Fault, Read, Row};
+use crate::ledger::Ledger;
+use crate::offers::Offers;
+use crate::rule::Rule;
+
+pub enum Edit {
+    Scan(usize),
+    Void(usize),
+}
+
+pub enum Report {
+    Basket(usize),
+    Matches(usize),
+    Receipt(usize),
+    Stock,
+    Coupons,
+    Stats,
+}
+
+pub enum Delivery {
+    Waiting(usize),
+    Tagged(usize, Id),
+    Withdraw(usize),
+    Finish,
+}
+
+pub enum Command<'a> {
+    Product(Product<'a>),
+    Discount(Rule<'a>, usize),
+    Edit(usize, Edit),
+    Report(Report),
+    Price(usize),
+    Hold(usize),
+    Sell(usize),
+    Cancel(usize),
+    Start(Vec<usize>),
+    Batch(Vec<usize>),
+    Message(Delivery),
+    Fresh(bool),
+}
+
+fn idle_only(batch: &Batch, name: &str) -> Result<(), Fault> {
+    if batch.active() {
+        match name {
+            "scan" | "void" | "list" | "eligible" | "stock" | "coupons" |
+            "deliver" | "answer" | "finish" | "withdraw" => {}
+            _ => return Err(at(1, "busy")),
+        }
+    }
+    Ok(())
+}
+
+fn lane(row: &Row) -> Result<usize, Fault> {
+    row.count(2)?;
+    Ok(row.number(2, 1, 4)?)
+}
+
+fn ticket(row: &Row) -> Result<usize, Fault> {
+    row.count(2)?;
+    Ok(row.number(2, 1, 65536)?)
+}
+
+fn message(row: &Row) -> Result<Delivery, Fault> {
+    match row.words[0] {
+        "deliver" => Ok(Delivery::Waiting(lane(row)?)),
+        "withdraw" => Ok(Delivery::Withdraw(lane(row)?)),
+        "answer" => {
+            row.count(6)?;
+            let destination = row.number(2, 1, 4)?;
+            let id = Id::read(row)?;
+            Ok(Delivery::Tagged(destination, id))
+        }
+        _ => {
+            row.count(1)?;
+            Ok(Delivery::Finish)
+        }
+    }
+}
+
+fn report(row: &Row) -> Result<Report, Fault> {
+    match row.words[0] {
+        "list" => Ok(Report::Basket(lane(row)?)),
+        "eligible" => Ok(Report::Matches(lane(row)?)),
+        "receipt" => Ok(Report::Receipt(ticket(row)?)),
+        "coupons" => {
+            row.count(1)?;
+            Ok(Report::Coupons)
+        }
+        "stats" => {
+            row.count(1)?;
+            Ok(Report::Stats)
+        }
+        _ => {
+            row.count(1)?;
+            Ok(Report::Stock)
+        }
+    }
+}
+
+fn discount<'a>(
+    row: &Row<'a>,
+    cat: &Catalogue,
+    offers: &Offers,
+) -> Result<Command<'a>, Fault> {
+    let n = if row.words[0] == "pair" { 6 } else { 5 };
+    let stock = if row.words.len() == n {
+        row.number(n, 0, 1000000)?
+    } else {
+        row.count(n - 1)?;
+        1
+    };
+    let rule = offers.read(cat, row)?;
+    Ok(Command::Discount(rule, stock))
+}
+
+fn edit<'a>(
+    row: &Row<'a>,
+    cat: &Catalogue,
+    ledger: &Ledger,
+    batch: &Batch,
+) -> Result<Command<'a>, Fault> {
+    row.count(3)?;
+    let lane = row.number(2, 1, 4)?;
+    ledger.unlocked(lane)?;
+    if !batch.can_edit(lane) {
+        return Err(at(2, "pending"));
+    }
+    let op = if row.words[0] == "scan" {
+        Edit::Scan(cat.lookup(row, 3)?)
+    } else {
+        Edit::Void(row.number(3, 1, 65536)?)
+    };
+    Ok(Command::Edit(lane, op))
+}
+
+pub fn parse<'a>(
+    row: &Row<'a>,
+    cat: &Catalogue,
+    offers: &Offers,
+    ledger: &Ledger,
+    batch: &Batch,
+) -> Result<Command<'a>, Fault> {
+    let name = row.words[0];
+    idle_only(batch, name)?;
+    match name {
+        "product" => Ok(Command::Product(Product::read(row)?)),
+        "single" | "pair" => discount(row, cat, offers),
+        "scan" | "void" => edit(row, cat, ledger, batch),
+        "begin" => Ok(Command::Start(crate::batch::order(row, ledger)?)),
+        "batch" => Ok(Command::Batch(crate::batch::order(row, ledger)?)),
+        "deliver" | "answer" | "withdraw" | "finish" => {
+            Ok(Command::Message(message(row)?))
+        }
+        "stats" | "stock" | "coupons" | "receipt" | "list" | "eligible" => {
+            Ok(Command::Report(report(row)?))
+        }
+        "fresh" | "cached" => {
+            row.count(1)?;
+            Ok(Command::Fresh(name == "fresh"))
+        }
+        "sell" => Ok(Command::Sell(ticket(row)?)),
+        "cancel" => Ok(Command::Cancel(ticket(row)?)),
+        "price" => Ok(Command::Price(lane(row)?)),
+        "hold" => Ok(Command::Hold(lane(row)?)),
+        _ => Err(at(1, "command")),
+    }
+}

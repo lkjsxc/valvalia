@@ -1,0 +1,8 @@
+product milk 100
+single A milk 5
+scan 1 milk
+hold 1
+cancel 1
+hold 1
+sell 2
+receipt 2
