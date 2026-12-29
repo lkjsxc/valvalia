@@ -78,11 +78,14 @@ def rows(check):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 12), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 13), required=True)
     args = parser.parse_args()
     Path("target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir="target") as folder:
         check = Check(folder, args.engine)
+        if args.through >= 12:
+            import mistakes
+            mistakes.check_all(check, HERE, V, FLAGS, call, same)
         rows(check)
         if args.through >= 2:
             oracle.whole(check, oracle.SHAPES, 4)

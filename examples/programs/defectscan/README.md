@@ -7,7 +7,7 @@ with its library alongside. Put rustc and Python 3 on PATH.
 V=$VALVALIA_COMPILER
 "$V" run examples/programs/defectscan/main.vva --no-store --library-dir "${V%/*}/library" --engine native --grant input --grant out < examples/programs/defectscan/fixtures/bad.in
 for engine in interpreter native; do
-    python3 -B examples/programs/defectscan/check.py "$engine" --through 11
+    python3 -B examples/programs/defectscan/check.py "$engine" --through 12
 done
 ```
 
@@ -113,3 +113,25 @@ run. The ratio is interpreter time divided by native time.
 | checker | 4 | 12155.585 | 2.494 | 1.668 | 4873.9 |
 | scratches | 1 | 3796.483 | 0.808 | 0.850 | 4698.6 |
 | scratches | 4 | 4487.292 | 0.802 | 0.767 | 5595.1 |
+
+## Ownership controls
+
+[Six edits](mistakes.py) alter passing fixtures that return 6. Both engines
+must reject the altered source at the checked site, before producing output.
+The Rust comparison uses scoped threads for the paired call and ordinary
+non-Copy values in place of linear tokens.
+
+| Mistake | valvalia | Rust |
+|---|---|---|
+| Give both edge loans the same run | E_BORROW | E0499 |
+| Grow the vector under an edge loan | E_BORROW | E0499 |
+| Emit a group again after consuming it | E_MOVE | E0382 |
+| Leave a live summary on the error exit | E_OBLIGATION | Drop allowed |
+| Install a moved mapping a second time | E_MOVE | E0382 |
+| Lend the same strip to both workers | E_BORROW | E0499 |
+
+The compiler accepts two optional mutable loans as a tuple from
+`split_at_mut`. It refused a returned array of these loans and consecutive
+back then front yields from a custom mutable iterator. It also refused
+moving a pair of linear tokens whole on one branch and by fields on the
+other. Both branches in [the merge](ownership.vva) now transfer the fields.

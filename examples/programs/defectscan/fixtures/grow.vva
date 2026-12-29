@@ -1,0 +1,7 @@
+pub fn main() -> usize {
+    let mut runs = vec![1usize];
+    let edge = &mut runs[0];
+    *edge += 1;
+    runs.push(4);
+    runs[0] + runs[1]
+}
