@@ -1,3 +1,4 @@
+use crate::parity;
 use crate::wire::{fault, number, hex, Fault, Fields};
 
 pub struct Grid {
@@ -6,6 +7,7 @@ pub struct Grid {
     pub width: usize,
     pub length: usize,
     pub data: Vec<u8>,
+    pub checks: Vec<u8>,
 }
 
 pub fn allocate(cols: usize, width: usize, length: usize) -> Result<Grid, Fault> {
@@ -18,7 +20,7 @@ pub fn allocate(cols: usize, width: usize, length: usize) -> Result<Grid, Fault>
     }
     let rows = (length + stride - 1) / stride;
     let data = vec![0u8; rows * stride];
-    Ok(Grid { rows, cols, width, length, data })
+    Ok(Grid { rows, cols, width, length, data, checks: Vec::new() })
 }
 
 impl Grid {
@@ -43,6 +45,7 @@ impl Grid {
             hex(out, self.block(i));
             out.push(10);
         }
+        parity::print(self, out);
         out.extend_from_slice(b".\n");
     }
 }
@@ -59,5 +62,6 @@ pub fn pack(p: &Fields) -> Result<Grid, Fault> {
         if length == 0 { return Err(fault(1, b"size")); }
         p.decode(3, &mut g.data[..length])?;
     }
+    g.checks = parity::accumulate(&g);
     Ok(g)
 }

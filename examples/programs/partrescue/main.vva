@@ -1,5 +1,6 @@
 //! Part Rescue consumes only supplied bytes. All I/O belongs to this owner.
 mod wire;
+mod parity;
 mod grid;
 
 use wire::{fields, error, fault, Fault};

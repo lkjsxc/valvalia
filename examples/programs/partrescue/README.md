@@ -7,15 +7,16 @@ beside its library, run the sample or the cumulative checks.
 p=examples/programs/partrescue
 V=$VALVALIA_COMPILER
 "$V" run "$p/main.vva" --no-store --library-dir "${V%/*}/library" --engine native --grant input --grant out < "$p/fixtures/pack.txt"
-python3 -B "$p/check.py" interpreter --through 1
-python3 -B "$p/check.py" native --through 1
+python3 -B "$p/check.py" interpreter --through 2
+python3 -B "$p/check.py" native --through 2
 rustc --edition=2021 -O "$p/witness.rs" -o target/comparison
 target/comparison < "$p/fixtures/pack.txt"
 ```
 
 Send one LF-terminated `P columns width hex` per file. Use `-` for empty bytes.
 The reply starts with `G rows columns width length`, then `D row column hex`
-for each block in row order and a line with a dot. Coordinates start at zero.
+for each block in row order, then the bytewise XOR checks `R row hex` and
+`C column hex` in increasing order, then a line with a dot. Coordinates start at zero.
 Use 1–32 columns and width 1 or 16 bytes. At most 32 rows fit, so 16,384
 bytes is the largest file. The final row is zero-filled. Supply decimal numbers
 of one to five digits, ASCII spaces and hex in either case. Lines over 33,000

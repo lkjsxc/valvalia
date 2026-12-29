@@ -26,6 +26,12 @@ def compare(label, got, want):
         raise SystemExit(f"{label} line {i+1} got {a[i:i+3]!r}, expected {b[i:i+3]!r}")
 
 
+def parity(blocks, width):
+    # Count ones independently at each bit position.
+    return bytes(sum((sum(b[j] >> k & 1 for b in blocks) % 2) << k
+                     for k in range(8)) for j in range(width))
+
+
 def archive(data, cols, width):
     stride = cols * width
     rows = (len(data) + stride - 1) // stride
@@ -34,6 +40,10 @@ def archive(data, cols, width):
     text = [f"G {rows} {cols} {width} {len(data)}"]
     for i, block in enumerate(blocks):
         text.append(f"D {i//cols} {i%cols} {block.hex()}")
+    for r in range(rows):
+        text.append(f"R {r} {parity(blocks[r*cols:(r+1)*cols], width).hex()}")
+    for c in range(cols):
+        text.append(f"C {c} {parity(blocks[c::cols], width).hex()}")
     return "\n".join(text) + "\n.\n"
 
 
@@ -43,6 +53,8 @@ def packs(n):
         for length in range(3*width-1, 3*width+2):
             data = bytes(range(length))
             cases.append(f"P 3 {width} {data.hex()}")
+    if n >= 2:
+        cases += ["P 3 1 000000123412", "P 1 1 8000ff", "P 2 16 " + "aa"*64]
     for case in cases:
         _, c, w, s = case.split()
         data = bytes.fromhex(s) if s != "-" else b""
@@ -81,7 +93,7 @@ def check(engine, stage, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 2))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 3))
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:

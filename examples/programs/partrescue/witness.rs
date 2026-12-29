@@ -25,6 +25,18 @@ fn pack(cols: usize, width: usize, mut data: Vec<u8>) {
     }
     file.truncate(len);
     assert_eq!(file, data[..len]);
+    for (kind, count) in [('R',rows),('C',cols)] {
+        for line in 0..count {
+            let blocks = data.chunks_exact(width).enumerate().filter(|(i,_)| {
+                if kind == 'R' { i / cols == line } else { i % cols == line }
+            });
+            let mut sum = vec![0; width];
+            for (_, block) in blocks {
+                for (byte, add) in sum.iter_mut().zip(block) { *byte ^= add; }
+            }
+            println!("{kind} {line} {}",hex(&sum));
+        }
+    }
     println!(".");
 }
 
