@@ -1,4 +1,5 @@
 mod wire;
+mod lex;
 
 use wire::{Fault, fault};
 
@@ -9,6 +10,14 @@ fn execute(raw: &[u8]) -> Result<String, Fault> {
     }
     if r.mode == 1 {
         return Ok(format!("files {} {} {}\n", r.left.len(), r.right.len(), r.minimum));
+    }
+    let left = lex::scan(r.left, "left")?;
+    let right = lex::scan(r.right, "right")?;
+    if r.mode == 2 {
+        let mut text = String::new();
+        lex::describe(&left, "left", &mut text);
+        lex::describe(&right, "right", &mut text);
+        return wire::bounded(text);
     }
     Err(fault("mode", "request", 0))
 }

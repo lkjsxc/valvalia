@@ -2,6 +2,7 @@
 import argparse
 from pathlib import Path
 import os
+import re
 import struct
 import subprocess
 
@@ -23,6 +24,24 @@ def request(mode, a=b"", b=b"", minimum=1, extra=b""):
     return bytes([mode]) + word(minimum) + frame(a) + frame(b) + extra
 
 
+def tokens(source):
+    pattern = rb"//[^\r\n]*|[ \r\t\n]+|[a-zA-Z_]\w*|\d+|[()+*=,;{}-]|."
+    for m in re.finditer(pattern, source):
+        v = m[0]
+        if v.isspace() or v.startswith(b"//"):
+            continue
+        if v in (b"let", b"if", b"return"):
+            kind = "keyword"
+        elif v.isdigit():
+            kind = "number"
+        elif v[:1].isalpha() or v.startswith(b"_"):
+            kind = "name"
+        else:
+            assert v in b"()+-*=,;{}"
+            kind = "punct"
+        yield (kind, v.decode(), m.start(), m.end())
+
+
 def cases(stage):
     yield request(1), "files 0 0 1\n"
     yield request(1, b"abc\n", b"123", 11), "files 4 3 11\n"
@@ -36,6 +55,18 @@ def cases(stage):
     yield b"\1", "error short request 1\n"
     yield request(1, extra=b"?"), "error trailing request 13\n"
     yield request(255), "error mode request 0\n"
+    if stage < 2:
+        return
+    a = b"\tlet _9=01;//$\x00\r\nif(if0){return _9+40-1*X,2;}//eof"
+    b = b"//\r22letA\t//%\nx"
+    yield request(2, a, b), "".join(
+        f"{side} {i} {j} {k} {s}\n" for side, data in [("left", a), ("right", b)]
+        for k, s, i, j in tokens(data))
+    for bad in [b"/", b"/ /", b"/\t/", b"/\n/"]:
+        yield request(2, b"xy" + bad), "error slash left 2\n"
+    yield request(2, b"", b"x\x00"), "error character right 1\n"
+    yield request(2, b"//!\n@"), "error character left 4\n"
+    yield request(2, b"+" * 1025), "error tokens left 1024\n"
 
 
 def run(command, data=b"", timeout=180):
@@ -58,7 +89,7 @@ def command(engine, source=HERE / "main.vva"):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 2))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 3))
     args = parser.parse_args()
     WORK.mkdir(exist_ok=True, parents=True)
     rows = list(cases(args.through))
