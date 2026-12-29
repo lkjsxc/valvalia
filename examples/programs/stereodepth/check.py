@@ -51,6 +51,14 @@ def cases(stage):
     if stage >= 5:
         for p in oracle.scenes():
             yield p.request(5), p.winners(p.graph())
+    if stage >= 6:
+        for p in oracle.scenes():
+            yield p.request(6), p.mutual(p.graph())
+        tiny = list(oracle.tiny())
+        if len(tiny) != 1458:
+            raise ValueError("tiny census")
+        for p in tiny:
+            yield p.request(6), p.mutual(p.graph())
 
 
 def compare(label, result, expected):
@@ -60,6 +68,36 @@ def compare(label, result, expected):
         wanted = expected.split(b".\n")
         i = next(i for i in range(max(len(rows), len(wanted))) if rows[i:i+1] != wanted[i:i+1])
         raise ValueError(f"{label} case {i}, got {str(rows[i:i+1])[:500]}, expected {str(wanted[i:i+1])[:500]}")
+
+
+def mutation(command, engine):
+    # Use the same fixture and byte oracle. Remove the collision assertion in
+    # the scratch copy so a duplicated target is visible instead of trapping.
+    import shutil
+    from tempfile import TemporaryDirectory
+    fixture = HERE / "fixtures"
+    data = (fixture / "reverse.txt").read_bytes()
+    expected = (fixture / "reverse.out").read_bytes()
+    pair = list(oracle.scenes())[-2:]
+    if data != "".join(p.request(6)+"\n" for p in pair).encode():
+        raise ValueError("reverse input drift")
+    if expected != "".join(p.mutual(p.graph())+".\n" for p in pair).encode():
+        raise ValueError("reverse oracle drift")
+    compare("correct", run(command, data), expected)
+    with TemporaryDirectory(dir=WORK) as d:
+        for src in HERE.glob("*.vva"):
+            shutil.copy(src, d)
+        path = Path(d) / "mutual.vva"
+        src = path.read_text()
+        start = src.index("            assert!(x >= d);")
+        end = src.index("\n        }", start)
+        src = src[:start] + "            Answer::Shift(d)" + src[end:]
+        path.write_text(src.replace("assert!(!used[x - d]);", ""))
+        wrong = run([*command[:2], Path(d) / "main.vva", *command[3:]], data)
+    observed = b"row 0 0 1 0\ncounts 0 0 0 0 3\nhist [2, 1]\n.\n" + expected.split(b".\n", 1)[1]
+    if wrong == expected or wrong != observed:
+        raise ValueError(f"wrong control did not fail as intended {wrong!r}")
+    print(f"{engine} reverse expected=2 completed=2 original passed, forward-only rejected: D -> 1 at (1,0), identical control unchanged", flush=True)
 
 
 def check(engine, stage):
@@ -80,6 +118,8 @@ def check(engine, stage):
                    "--grant", "input", "--grant", "out"]
         compare("rust", run([rust], data), expected)
         compare(engine, run(command, data), expected)
+        if stage >= 6:
+            mutation(command, engine)
         done = total
     except Exception as e:
         print(f"failed {engine} through={stage} expected={total} completed={done} results={done} reason={e}")

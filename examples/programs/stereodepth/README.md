@@ -5,8 +5,8 @@ Run from the repository root with a valvalia compiler and its adjacent library.
 ```sh
 P=examples/programs/stereodepth
 "$VALVALIA_COMPILER" run "$P/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter --grant input --grant out < "$P/fixtures/pair.txt"
-python3 -B "$P/check.py" interpreter --through 5
-python3 -B "$P/check.py" native --through 5
+python3 -B "$P/check.py" interpreter --through 6
+python3 -B "$P/check.py" native --through 6
 ```
 
 One line per request, unsigned decimals separated by spaces. Start with
@@ -31,3 +31,39 @@ Mode 5 takes the two arrays directly after the margin. Each line gives
 `L|R x y first second choice`. A single candidate passes. With two,
 the cost gap must reach the margin. B means border, A means ambiguous.
 A decimal choice includes zero.
+
+Mode 6 reports left rows. R means an ambiguous reverse match and D a
+disagreement. Counts are B A R D accepted, followed by the histogram at
+shifts 0 through D. See `fixtures/reverse.txt`. An accepted right point
+can name only one left point. The program verifies that uniqueness per row.
+
+## Limits and checks
+
+Requests use ASCII digits and spaces, terminated by LF or end of input.
+The reader retains at most 65,537 bytes of a request and rejects anything
+longer than 65,536 bytes. Each value must fit 0 to 999,999,999. Width and
+height are each 1 to 256, with at most 4,096 pixels per image. D is 0 to
+31, strictly less than the width. Pixels times (D + 1) must fit 32,768.
+The radius is 0 to 7. A complete odd square must fit, so each sum is at
+most 225 × 255 = 57,375. The margin is positive. Samples are bytes. These
+bounds apply before allocating image or score storage. Each request has
+at most one query, which examines at most 32 shifts.
+
+The Python harness writes requests, expected output and the actual replies
+under `target/stereodepth`. It enumerates eligible pairs once and indexes
+each by both endpoints. The Rust witness searches each direction separately
+in a scoped call. Run the witness on its own with
+
+```sh
+mkdir -p target/stereodepth
+rustc --edition=2021 -O "$P/model.rs" -o target/stereodepth/reference
+target/stereodepth/reference < "$P/fixtures/reverse.txt"
+```
+
+At left x=1 in the first reverse fixture the best score is 1 at right x=0.
+That target returns to x=0 at cost 0. The second fixture matches itself.
+The check also changes a scratch copy to accept every confident left match,
+omitting the uniqueness assertion so the bad value reaches stdout. It
+requires the first D to become 1, the corresponding totals to change and
+the second reply to stay byte-identical. A crash or unrelated difference
+fails the check.

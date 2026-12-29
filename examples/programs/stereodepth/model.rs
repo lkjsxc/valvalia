@@ -127,10 +127,37 @@ impl Pair {
     }
 }
 
+impl Pair {
+    fn mutual(&self, scores: &Tables, out: &mut String) {
+        let mut histogram = vec![0; self.d+1];
+        let mut counts = [0; 5];
+        for y in 0..self.h {
+            write!(out, "row {y}").unwrap();
+            for i in y*self.w..(y+1)*self.w {
+                let choice = choose(&scores[0][i], self.margin).and_then(|d| {
+                    match choose(&scores[1][i-d], self.margin) {
+                        Ok(back) if d == back => Ok(d),
+                        Ok(_) => Err('D'),
+                        Err(_) => Err('R'),
+                    }
+                });
+                match choice {
+                    Ok(d) => { histogram[d] += 1; counts[4] += 1; }
+                    Err(c) => counts["BARD".find(c).unwrap()] += 1,
+                }
+                write!(out, " {}", decision(choice)).unwrap();
+            }
+            out.push('\n');
+        }
+        writeln!(out, "counts {} {} {} {} {}\nhist {histogram:?}",
+            counts[0],counts[1],counts[2],counts[3],counts[4]).unwrap();
+    }
+}
+
 fn solve(line: &str) -> Reply<String> {
     if line.len() > 65536 { return Err((0, "bytes")); }
     let mut fields = Fields { values: line.split(' ').filter(|x| !x.is_empty()).collect(), pos: 0 };
-    let mode = fields.get(1, 5, "mode")?;
+    let mode = fields.get(1, 6, "mode")?;
     let id = fields.get(0, 999999999, "id")?;
     let w = fields.get(1, 256, "width")?;
     let h = fields.get(1, 256, "height")?;
@@ -169,6 +196,7 @@ fn solve(line: &str) -> Reply<String> {
     }
     if mode == 4 { p.inspect(side, x, y, &mut out); }
     if mode == 5 { p.winners(&p.scan(), &mut out); }
+    if mode == 6 { p.mutual(&p.scan(), &mut out); }
     Ok(out)
 }
 

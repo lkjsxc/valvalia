@@ -1,0 +1,122 @@
+use crate::confidence::{choose, Decision, Winners};
+use crate::input::Shape;
+use crate::rank::Top;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Answer {
+    Border,
+    Ambiguous,
+    Reverse,
+    Disagree,
+    Shift(usize),
+}
+
+pub fn resolve(left: Top, right: &[Top], x: usize, margin: usize) -> Answer {
+    match choose(left, margin) {
+        Decision::Border => Answer::Border,
+        Decision::Ambiguous => Answer::Ambiguous,
+        Decision::Found(d) => {
+            assert!(x >= d);
+            let target = x - d;
+            match choose(right[target], margin) {
+                Decision::Found(back) => {
+                    if target + back == x { Answer::Shift(d) } else { Answer::Disagree }
+                }
+                // A complete forward score guarantees a complete target window.
+                Decision::Border => panic!("missing reverse square"),
+                Decision::Ambiguous => Answer::Reverse,
+            }
+        }
+    }
+}
+
+pub struct Totals {
+    pub border: usize,
+    pub ambiguous: usize,
+    pub reverse: usize,
+    pub disagreement: usize,
+    pub matched: usize,
+    pub bins: Vec<usize>,
+}
+
+pub fn start(s: Shape) -> Totals {
+    Totals {
+        border: 0,
+        ambiguous: 0,
+        reverse: 0,
+        disagreement: 0,
+        matched: 0,
+        bins: vec![0usize; s.d + 1],
+    }
+}
+
+impl Totals {
+    pub fn record(&mut self, answer: Answer) {
+        match answer {
+            Answer::Border => self.border += 1,
+            Answer::Ambiguous => self.ambiguous += 1,
+            Answer::Reverse => self.reverse += 1,
+            Answer::Disagree => self.disagreement += 1,
+            Answer::Shift(d) => {
+                self.matched += 1;
+                self.bins[d] += 1;
+            }
+        }
+    }
+
+    pub fn count(&self) -> usize {
+        self.border + self.ambiguous + self.reverse + self.disagreement + self.matched
+    }
+
+    pub fn write(&self, out: &mut String) {
+        out.push_str(&format!("counts {} {} {} {} {}\n",
+            self.border, self.ambiguous, self.reverse, self.disagreement, self.matched));
+        out.push_str(&format!("hist {:?}\n", self.bins));
+    }
+}
+
+pub fn write(answer: Answer, out: &mut String) {
+    match answer {
+        Answer::Border => out.push('B'),
+        Answer::Ambiguous => out.push('A'),
+        Answer::Reverse => out.push('R'),
+        Answer::Disagree => out.push('D'),
+        Answer::Shift(d) => out.push_str(&d.to_string()),
+    }
+}
+
+pub fn row(s: Shape, left: &[Top], right: &[Top]) -> Vec<Answer> {
+    let mut answers = Vec::with_capacity(s.w);
+    let mut used = vec![false; s.w];
+    for x in 0..s.w {
+        let answer = resolve(left[x], right, x, s.margin);
+        if let Answer::Shift(d) = answer {
+            assert!(!used[x - d]);
+            used[x - d] = true;
+        }
+        answers.push(answer);
+    }
+    answers
+}
+
+pub fn line(answers: &[Answer], totals: &mut Totals, out: &mut String) {
+    for answer in answers {
+        totals.record(*answer);
+        out.push(' ');
+        write(*answer, out);
+    }
+    out.push('\n');
+}
+
+pub fn table(s: Shape, scores: &Winners, out: &mut String) {
+    let mut totals = start(s);
+    for y in 0..s.h {
+        let begin = s.w * y;
+        let end = begin + s.w;
+        let answers = row(s, &scores.left[begin..end], &scores.right[begin..end]);
+        out.push_str(&format!("row {}", y));
+        line(&answers, &mut totals, out);
+    }
+    assert_eq!(totals.count(), s.area());
+    totals.write(out);
+}

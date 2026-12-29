@@ -46,6 +46,29 @@ class Scene:
         return "".join(f"{s} {i%self.w} {i//self.w} {top(edges)} {self.choose(edges)}\n"
                        for s, side in zip("LR", graph) for i, edges in enumerate(side))
 
+    def answers(self, graph):
+        forward, reverse = [[self.choose(edges) for edges in side] for side in graph]
+        used = set()
+        for i, d in enumerate(forward):
+            if isinstance(d, int):
+                j = i - d
+                if not isinstance(reverse[j], int):
+                    forward[i] = "R"
+                elif j + reverse[j] != i:
+                    forward[i] = "D"
+                else:
+                    assert j not in used
+                    used.add(j)
+        return forward
+
+    def mutual(self, graph):
+        values = self.answers(graph)
+        hist = [values.count(d) for d in range(self.d+1)]
+        counts = [values.count(letter) for letter in "BARD"] + [sum(hist)]
+        rows = [f"row {i//self.w} " + " ".join(map(str, values[i:i+self.w]))
+                for i in range(0, len(values), self.w)]
+        return "\n".join(rows) + "\ncounts " + " ".join(map(str, counts)) + f"\nhist {hist}\n"
+
     def query(self, mode, side, x, y):
         edges = self.graph()[side][y*self.w+x]
         if mode == 3:
@@ -88,3 +111,10 @@ def scenes():
     yield Scene(4, 1, 3, 0, 1, [9]*4, [9]*4)
     yield Scene(3, 1, 1, 0, 1, [1, 2, 7], [1, 9, 7])
     yield Scene(3, 1, 1, 0, 1, [1, 2, 7], [1, 2, 7])
+
+
+def tiny():
+    from itertools import product
+    for row in product(range(3), repeat=6):
+        for d in (1, 2):
+            yield Scene(3, 1, d, 0, 1, list(row[:3]), list(row[3:]))
