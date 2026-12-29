@@ -5,8 +5,8 @@ Run from the repository root with a valvalia compiler and its adjacent library.
 ```sh
 P=examples/programs/stereodepth
 "$VALVALIA_COMPILER" run "$P/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter --grant input --grant out < "$P/fixtures/pair.txt"
-python3 -B "$P/check.py" interpreter --through 9
-python3 -B "$P/check.py" native --through 9
+python3 -B "$P/check.py" interpreter --through 10
+python3 -B "$P/check.py" native --through 10
 ```
 
 One line per request, unsigned decimals separated by spaces. Start with
@@ -97,3 +97,20 @@ candidate can be tied with the winner in the *same* range, so one local
 winner could incorrectly turn ambiguity into acceptance. The owner checks
 the merged rankings against the complete diagnostic costs. Output matches
 mode 8 independent of the partition.
+
+Mode 10 inserts `fault batch` after the slot count. Batch numbers start
+at zero. Use 0 for no fault. Faults 1 through 12 respectively repeat a
+range, change the pair ID, omit a result row, exchange two rows, replay
+a round, change the input interval, erase a left or right ranking (7 or 8),
+corrupt history, change a cost, drop a slot, or misstate operation counts.
+The schedule must support the chosen test. For example, exchanging rows
+requires a batch that produces at least two interior rows.
+
+Each reply identifies the pair, round, input and shift intervals and slot.
+The owner checks all slots, exact row positions, values including absent
+places, and both rankings. It reconstructs a column at a time from accepted
+history and the chunk to check every cost and proposed ring. This extra
+validation costs time and is separate from the running sum kernel. Rejection
+prints `retry round reason acceptedRows oldestRetainedRow` and the still
+accepted counters. A single retry uses the same input and a fresh round.
+No row or ring update from the rejected attempt is released.

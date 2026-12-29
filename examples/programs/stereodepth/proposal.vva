@@ -6,21 +6,23 @@ use crate::rolling::Band;
 use crate::stream;
 
 pub struct Reply {
+    pub tag: crate::protocol::Tag,
     pub slot: usize,
     pub next: Band,
     pub rows: Vec<Row>,
 }
 
-pub fn propose(state: &State, chunk: &Chunk, slot: usize) -> Reply {
+pub fn propose(state: &State, chunk: &Chunk, slot: usize, round: usize) -> Reply {
     let mut next = state.bands[slot].clone();
     let rows = stream::feed(&mut next, chunk);
-    Reply { slot, next, rows }
+    let tag = crate::protocol::tag(chunk, round, next.lo, next.hi);
+    Reply { tag, slot, next, rows }
 }
 
-pub fn serial(state: &State, chunk: &Chunk) -> Vec<Reply> {
+pub fn serial(state: &State, chunk: &Chunk, round: usize) -> Vec<Reply> {
     let mut replies = Vec::with_capacity(state.bands.len());
     for slot in 0..state.bands.len() {
-        replies.push(propose(state, chunk, slot));
+        replies.push(propose(state, chunk, slot, round));
     }
     replies
 }

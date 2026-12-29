@@ -17,7 +17,12 @@ fn chunk(fields: &mut Fields, p: &mut Pair, n: usize) -> Reply<()> {
     Ok(())
 }
 
-pub fn read(fields: &mut Fields, p: &mut Pair) -> Reply<String> {
+pub fn read(fields: &mut Fields, p: &mut Pair, mode: usize) -> Reply<String> {
+    let slots = if mode >= 9 { fields.get(1,4,"slots")? } else { 1 };
+    let (fault, which) = if mode == 10 {
+        (fields.get(0,12,"fault")?,fields.get(0,2*p.h,"batch")?)
+    } else { (0,0) };
+    let site = fields.pos;
     let n = fields.get(0, 2*p.h+1, "chunks")?;
     let mut ranges = vec![];
     let mut rows = 0;
@@ -27,12 +32,30 @@ pub fn read(fields: &mut Fields, p: &mut Pair) -> Reply<String> {
         if rows > p.h { return Err((fields.pos,"rows")); }
         ranges.push((size,rows));
     }
+    if fault != 0 {
+        let &(size,end) = ranges.get(which).ok_or((site,"scenario"))?;
+        let legal = (end-size..end).filter(|&y| y >= 2*p.r).count();
+        if fault==1 && slots<2 || fault==4 && legal<2 ||
+            [3,7,8,10].contains(&fault) && legal==0 {
+            return Err((site,"scenario"));
+        }
+    }
+    let mut counts = [0;5];
+    let mut bins = vec![0;p.d+1];
     let mut out = String::new();
     let mut released = 0;
-    for (size, end) in ranges {
+    for (batch, (size, end)) in ranges.into_iter().enumerate() {
         if let Err((i,msg)) = chunk(fields,p,size) {
             writeln!(out,"incomplete {i} {msg}").unwrap();
             return Ok(out);
+        }
+        if batch == which && fault != 0 {
+            let kind = ["","range","pair","missing","crossed","round","rows","left",
+                        "right","history","cost","slot","totals"][fault];
+            let previous = end-size;
+            writeln!(out,"retry {} {kind} {previous} {}",batch+1,previous.saturating_sub(2*p.r+1)).unwrap();
+            writeln!(out,"counts {} {} {} {} {}\nhist {bins:?}",
+                counts[0],counts[1],counts[2],counts[3],counts[4]).unwrap();
         }
         while released < end && (released < p.r || released+p.r < end) {
             write!(out,"early {end} {released}").unwrap();
@@ -44,6 +67,10 @@ pub fn read(fields: &mut Fields, p: &mut Pair) -> Reply<String> {
                         Err(_) => Err('R'),
                     }
                 });
+                match d {
+                    Ok(n) => { counts[4] += 1; bins[n] += 1; }
+                    Err(c) => counts["BARD".find(c).unwrap()] += 1,
+                }
                 write!(out," {}",decision(d)).unwrap();
             }
             out.push('\n');

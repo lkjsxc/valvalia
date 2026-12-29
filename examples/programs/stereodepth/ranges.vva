@@ -1,31 +1,60 @@
-use crate::chunks::{self, Schedule};
+use crate::chunks::{self, Chunk, Schedule};
 use crate::input::{Fields, Fault, Shape};
 use crate::merge;
-use crate::partition;
+use crate::partition::{self, State};
 use crate::proposal;
-use crate::release;
+use crate::release::{self, Ledger};
+use crate::retry::{self, Injection};
+use crate::verify;
+
+fn dispatch(
+    state: &mut State, book: &mut Ledger, chunk: &Chunk, round: usize,
+    fault: usize, out: &mut String,
+) -> bool {
+    let mut replies = proposal::serial(state, chunk, round);
+    retry::damage(&mut replies, fault, chunk.shape);
+    if let Err(e) = verify::batch(state, chunk, &replies, round) {
+        retry::describe(book, round, e, out);
+        return false;
+    }
+    let rows = merge::combine(chunk.shape, &replies);
+    proposal::install(state, replies);
+    book.commit(chunk.end, rows, out);
+    true
+}
 
 fn consume(
-    f: &mut Fields, s: Shape, schedule: Schedule, slots: usize, out: &mut String,
+    f: &mut Fields, s: Shape, schedule: Schedule, slots: usize,
+    injection: Injection, out: &mut String,
 ) -> Result<(), Fault> {
     let mut book = release::new(s);
     let mut state = partition::initial(s, slots);
-    for size in schedule.lengths {
-        let chunk = chunks::read(f, s, book.accepted, size)?;
-        let replies = proposal::serial(&state, &chunk);
-        let rows = merge::combine(s, &replies);
-        proposal::install(&mut state, replies);
-        book.commit(chunk.end, rows, out);
+    let mut round = 0usize;
+    for i in 0..schedule.lengths.len() {
+        let chunk = chunks::read(f, s, book.accepted, schedule.lengths[i])?;
+        let fault = if injection.batch == i { injection.kind } else { 0 };
+        round += 1;
+        let accepted = dispatch(&mut state, &mut book, &chunk, round, fault, out);
+        if !accepted {
+            // One fresh round on exactly the same owned rows and accepted bands.
+            round += 1;
+            if !dispatch(&mut state, &mut book, &chunk, round, 0, out) {
+                return Err(Fault { at: f.field, kind: "retry" });
+            }
+        }
     }
     chunks::finish(f, s, book.accepted)?;
     book.finish(out);
     Ok(())
 }
 
-pub fn request(f: &mut Fields, s: Shape, out: &mut String) -> Result<(), Fault> {
+pub fn request(f: &mut Fields, s: Shape, mode: usize, out: &mut String) -> Result<(), Fault> {
     let slots = f.read(1, partition::MAX_SLOTS, "slots")?;
+    let injection = if mode == 10 { retry::read(f, s)? } else { retry::none() };
+    let at = f.field;
     let schedule = chunks::schedule(f, s)?;
-    if let Err(e) = consume(f, s, schedule, slots, out) {
+    retry::check(injection, &schedule, s, slots, at)?;
+    if let Err(e) = consume(f, s, schedule, slots, injection, out) {
         out.push_str(&format!("incomplete {} {}\n", e.at, e.kind));
     }
     Ok(())

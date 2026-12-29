@@ -68,6 +68,8 @@ def cases(stage):
         yield from oracle.streams()
     if stage >= 9:
         yield from oracle.split_cases()
+    if stage >= 10:
+        yield from oracle.retries()
 
 
 def compare(label, result, expected):

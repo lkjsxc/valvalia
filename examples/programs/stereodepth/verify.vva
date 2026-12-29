@@ -1,0 +1,196 @@
+// Validate the returned history and every published cost against the old
+// state and the received samples. Do not trust the proposal's own counters.
+use crate::chunks::Chunk;
+use crate::costs::{self, Row};
+use crate::input::Shape;
+use crate::partition::{self, Interval, State};
+use crate::proposal::Reply;
+use crate::protocol::{self, Refusal};
+use crate::rank::{self, Hit};
+use crate::rolling::Band;
+use crate::square::difference;
+use crate::strip::{self, Strip};
+
+fn centers(s: Shape, end: usize) -> usize {
+    if end < s.side() { 0 } else { end + 1 - s.side() }
+}
+
+fn dimensions(s: Shape, range: Interval, row: &Row, y: usize) -> Result<(), Refusal> {
+    if row.y != y {
+        return Err(Refusal::Crossed);
+    }
+    if row.lo != range.lo || row.hi != range.hi {
+        return Err(Refusal::Range);
+    }
+    if row.values.len() != s.w * range.length() {
+        return Err(Refusal::Costs);
+    }
+    if row.left.len() != s.w {
+        return Err(Refusal::Left);
+    }
+    if row.right.len() != s.w {
+        return Err(Refusal::Right);
+    }
+    Ok(())
+}
+
+fn compatible(s: Shape, x: usize, d: usize) -> bool {
+    x >= d + s.r && x < s.w - s.r
+}
+
+// Rebuild from the dense audit matrix, checking the absent entries too.
+// The owner still merges the two-candidate replies, never this reconstruction.
+fn candidates(s: Shape, row: &Row) -> Result<(), Refusal> {
+    for x in 0..s.w {
+        let mut left = rank::empty();
+        let mut right = rank::empty();
+        for d in row.lo..row.hi {
+            let cost = row.read(x, d, false);
+            if compatible(s, x, d) {
+                if cost > s.limit() { return Err(Refusal::Costs); }
+                left.add(Hit { d, cost });
+            } else if cost != costs::ABSENT {
+                return Err(Refusal::Costs);
+            }
+            let reverse = row.read(x, d, true);
+            if compatible(s, x + d, d) {
+                if reverse > s.limit() { return Err(Refusal::Costs); }
+                right.add(Hit { d, cost: reverse });
+            } else if reverse != costs::ABSENT {
+                return Err(Refusal::Costs);
+            }
+        }
+        if left != row.left[x] { return Err(Refusal::Left); }
+        if right != row.right[x] { return Err(Refusal::Right); }
+    }
+    Ok(())
+}
+
+fn horizontal(chunk: &Chunk, y: usize, d: usize, k: usize) -> usize {
+    let left = chunk.left(y);
+    let right = chunk.right(y);
+    let mut sum = 0usize;
+    for j in k..k + chunk.shape.side() {
+        sum += difference(left[d + j], right[j]);
+    }
+    sum
+}
+
+// Independently rebuild one column at a time. The scratch space is a single
+// window's worth of scalars, regardless of the number of shifts in the slot.
+fn column(
+    chunk: &Chunk, rows: &[Row], old: &Strip, next: &Strip, k: usize,
+) -> Result<(), Refusal> {
+    let s = chunk.shape;
+    let size = s.side();
+    let n = old.vertical.len();
+    let mut ring = Vec::with_capacity(size);
+    for j in 0..size {
+        ring.push(old.history[j * n + k]);
+    }
+    let mut i = 0usize;
+    for y in chunk.first..chunk.end {
+        ring[y % size] = horizontal(chunk, y, old.d, k);
+        if y + 1 >= size {
+            let mut expected = 0usize;
+            for value in &ring {
+                expected += *value;
+            }
+            let cost = rows[i].read(s.r + k + old.d, old.d, false);
+            if cost != expected {
+                return Err(Refusal::Costs);
+            }
+            i += 1;
+        }
+    }
+    let mut total = 0usize;
+    for j in 0..size {
+        if next.history[j * n + k] != ring[j] {
+            return Err(Refusal::History);
+        }
+        total += ring[j];
+    }
+    if total != next.vertical[k] { return Err(Refusal::History); }
+    Ok(())
+}
+
+fn storage(chunk: &Chunk, reply: &Reply, old: &Band) -> Result<(), Refusal> {
+    let s = chunk.shape;
+    let next = &reply.next;
+    if next.lo != old.lo || next.hi != old.hi || next.strips.len() != old.strips.len() {
+        return Err(Refusal::Range);
+    }
+    if next.next != chunk.end || old.next != chunk.first {
+        return Err(Refusal::Rows);
+    }
+    let mut expected = old.work;
+    let count = chunk.end - chunk.first;
+    let evictions = chunk.end.saturating_sub(s.side()) - chunk.first.saturating_sub(s.side());
+    for index in 0..old.strips.len() {
+        let after = &next.strips[index];
+        let before = &old.strips[index];
+        let d = old.lo + index;
+        let n = strip::columns(s, d);
+        if after.d != d || after.rows != chunk.end || after.vertical.len() != n ||
+            after.history.len() != n * s.side() {
+            return Err(Refusal::History);
+        }
+        if n > 0 {
+            expected.differences += count * (s.w - d);
+            expected.additions += count * (s.w - d + n);
+            expected.removals += count * (n - 1) + evictions * n;
+        }
+        for k in 0..n {
+            column(chunk, &reply.rows, before, after, k)?;
+        }
+    }
+    if next.work != expected { return Err(Refusal::Totals); }
+    Ok(())
+}
+
+fn one(chunk: &Chunk, old: &Band, reply: &Reply, round: usize) -> Result<(), Refusal> {
+    let s = chunk.shape;
+    let expected = protocol::tag(chunk, round, old.lo, old.hi);
+    protocol::identity(reply.tag, expected)?;
+    let first = centers(s, chunk.first);
+    let count = centers(s, chunk.end) - first;
+    if reply.rows.len() != count {
+        return Err(Refusal::MissingRow);
+    }
+    for i in 0..count {
+        dimensions(s, expected.shifts, &reply.rows[i], s.r + first + i)?;
+    }
+    storage(chunk, reply, old)?;
+    for row in &reply.rows {
+        candidates(s, row)?;
+    }
+    Ok(())
+}
+
+pub fn batch(
+    state: &State, chunk: &Chunk, replies: &[Reply], round: usize,
+) -> Result<(), Refusal> {
+    let slots = state.bands.len();
+    if replies.len() != slots { return Err(Refusal::MissingSlot); }
+    let mut seen = vec![false; slots];
+    let mut covered = vec![false; chunk.shape.d + 1];
+    for reply in replies {
+        if reply.slot >= slots || seen[reply.slot] {
+            return Err(Refusal::Range);
+        }
+        seen[reply.slot] = true;
+        let interval = partition::interval(chunk.shape, slots, reply.slot);
+        if reply.tag.shifts != interval {
+            return Err(Refusal::Range);
+        }
+        for d in interval.lo..interval.hi {
+            if covered[d] { return Err(Refusal::Range); }
+            covered[d] = true;
+        }
+        one(chunk, &state.bands[reply.slot], reply, round)?;
+    }
+    for present in covered {
+        if !present { return Err(Refusal::Range); }
+    }
+    Ok(())
+}

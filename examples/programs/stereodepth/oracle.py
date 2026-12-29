@@ -191,3 +191,34 @@ def split_cases():
             yield stream(p, sizes, 9, [slots])
     yield "9 0 2 2 0 0 1 0", "error 8 slots\n"
     yield "9 0 2 2 0 0 1 5", "error 8 slots\n"
+
+
+def retry_case(p, sizes, slots, kind, batch, mode=10, reverse=0):
+    config = [slots, kind, batch]
+    if mode == 13:
+        config.append(reverse)
+    events = {}
+    if kind:
+        name = ["", "range", "pair", "missing", "crossed", "round", "rows", "left",
+                "right", "history", "cost", "slot", "totals"][kind]
+        known = sum(sizes[:batch])
+        oldest = max(0, known-2*p.r-1)
+        answers = p.answers(p.graph())
+        released = [v for i, v in enumerate(answers)
+                    if i//p.w < known and (i//p.w < p.r or i//p.w+p.r < known)]
+        hist = [released.count(d) for d in range(p.d+1)]
+        counts = [released.count(c) for c in "BARD"] + [sum(hist)]
+        events[batch] = (f"retry {batch+1} {name} {known} {oldest}\ncounts "
+                         + " ".join(map(str, counts)) + f"\nhist {hist}\n")
+    return stream(p, sizes, mode, config, events=events)
+
+
+def retries():
+    for kind in range(13):
+        yield retry_case(textured(5, 6, 3, 1), [4, 2], 2, kind, 1)
+    yield retry_case(textured(4, 5, 2, 1), [0, 2, 3], 4, 9, 0)
+    yield retry_case(textured(4, 5, 2, 1), [0, 2, 3], 1, 2, 2)
+    yield "10 0 3 1 1 0 1 2 13", "error 9 fault\n"
+    yield "10 0 3 1 1 0 1 2 1 3", "error 10 batch\n"
+    yield "10 0 3 1 1 0 1 1 1 0 1 1", "error 10 scenario\n"
+    yield "10 0 3 1 1 0 1 2 4 0 1 1", "error 10 scenario\n"
