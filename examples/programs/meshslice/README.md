@@ -96,3 +96,21 @@ alone, including newlines), visits to active faces, maximum sum of live
 prefix lengths after a step (including retired states), and rounds including
 the last end. The final complete or incomplete marker counts layers written.
 These counts exclude allocation overhead, scratch, index and input storage.
+
+## Measuring the two algorithms
+
+The full and incremental modes print every routed layer and give the number
+of height tests, active triangle visits, layers and payload bytes. Full
+counts a triangle range test once per layer. Incremental counts one
+non-horizontal check per triangle during setup plus every comparison of an
+entry or exit height with k, even the first future event on each list.
+Sorting and interpolation work are excluded from the test count and
+included in the elapsed time.
+
+Stage 11 builds 16 disjoint boxes at varying heights and requests 32 layers.
+Expect 6144 full tests or 509 incremental tests, 248 active visits and 4110
+bytes of identical layer text. The harness times each whole invocation with
+a monotonic host clock. valvalia starts with freshly emitted IR, so the
+timings include loading, checking and any native emission. Rust starts with
+an optimized executable. These are one-shot application timings, sensitive
+to scheduling and startup cost. They cannot isolate kernel speed.

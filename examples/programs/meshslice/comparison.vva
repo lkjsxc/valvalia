@@ -1,0 +1,76 @@
+// Comparable complete layer workloads. Both methods hand the same cutter
+// active face IDs and run the entire geometry and output pipeline.
+use crate::edges::Topology;
+use crate::model::{Mesh, Request, Issue};
+use crate::section::{self, Section};
+use crate::{layer, sweep, edges};
+
+pub struct Totals {
+    pub tests: usize,
+    pub visits: usize,
+    pub layers: usize,
+    pub payload: usize,
+}
+
+impl Totals {
+    fn new() -> Totals {
+        Totals { tests: 0, visits: 0, layers: 0, payload: 0 }
+    }
+
+    fn publish(&mut self, layer: &Section, k: i64, out: &mut Stdout) -> Result<(), Issue> {
+        let data = layer::render(layer, k, layer::Detail::Route)?;
+        out.write(data.as_bytes());
+        self.layers += 1;
+        self.visits += layer.segments.len();
+        self.payload += data.len();
+        Ok(())
+    }
+
+    fn report(&self, out: &mut Stdout) {
+        let text = format!("tests {} visits {} layers {} bytes {}\n",
+            self.tests, self.visits, self.layers, self.payload);
+        out.write(text.as_bytes());
+    }
+}
+
+fn full(
+    mesh: &Mesh, table: &Topology, request: &Request, out: &mut Stdout,
+) -> Result<Totals, Issue> {
+    let mut totals = Totals::new();
+    for i in 0..request.count {
+        let k = request.first + i as i64;
+        let layer = section::scan(mesh, table, k)?;
+        totals.tests += mesh.faces.len();
+        totals.publish(&layer, k, out)?;
+    }
+    Ok(totals)
+}
+
+fn incremental(
+    mesh: &Mesh, table: &Topology, request: &Request, out: &mut Stdout,
+) -> Result<Totals, Issue> {
+    let calendar = sweep::calendar(mesh);
+    let mut cursor = calendar.begin();
+    let mut totals = Totals::new();
+    for i in 0..request.count {
+        let k = request.first + i as i64;
+        let layer = cursor.next(mesh, table, &calendar, k)?;
+        totals.publish(&layer, k, out)?;
+    }
+    // One non-horizontal test per face, then all event-height tests,
+    // including each first event that cannot yet be consumed.
+    totals.tests = mesh.faces.len() + cursor.tests;
+    Ok(totals)
+}
+
+pub fn run(mesh: &Mesh, request: &Request, out: &mut Stdout) -> Result<(), Issue> {
+    let table = edges::index(mesh);
+    edges::closed(&table)?;
+    let totals = if request.mode == "full" {
+        full(mesh, &table, request, out)?
+    } else {
+        incremental(mesh, &table, request, out)?
+    };
+    totals.report(out);
+    Ok(())
+}

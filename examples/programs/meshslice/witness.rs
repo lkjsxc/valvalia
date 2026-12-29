@@ -81,6 +81,9 @@ fn request(block: &str) -> Result<String, Error> {
         return Err((0, "layers"));
     }
     let (p, f) = parse(source)?;
+    if matches!(*mode, "full" | "incremental") {
+        return Ok(workload(&p, &f, k..k + count, *mode == "incremental"));
+    }
     if *mode == "route" {
         return Ok((k..k + count).map(|z| route(&p, &f, z)).collect());
     }
@@ -244,4 +247,70 @@ fn route(p: &[P], faces: &[(usize, Tri)], k: i64) -> String {
         }
     }
     text
+}
+
+fn workload(p: &[P], f: &[(usize, Tri)], heights: std::ops::Range<i64>, sweep: bool) -> String {
+    let mut tests = 0;
+    let mut visits = 0;
+    let count = heights.end - heights.start;
+    let spans = f
+        .iter()
+        .map(|(_, tri)| {
+            let z = tri.map(|v| p[v][2]);
+            (*z.iter().min().unwrap(), *z.iter().max().unwrap())
+        })
+        .collect::<Vec<_>>();
+    let mut starts = Vec::new();
+    let mut stops = Vec::new();
+    if sweep {
+        for (id, &(a, b)) in spans.iter().enumerate() {
+            tests += 1;
+            if a != b {
+                starts.push((a, id));
+                stops.push((b, id));
+            }
+        }
+        starts.sort_unstable_by(|a, b| b.cmp(a));
+        stops.sort_unstable_by(|a, b| b.cmp(a));
+    }
+    let mut active = std::collections::BTreeSet::new();
+    let mut result = String::new();
+    for k in heights {
+        if sweep {
+            while let Some(&(a, id)) = starts.last() {
+                tests += 1;
+                if a > k {
+                    break;
+                }
+                active.insert(id);
+                starts.pop();
+            }
+            while let Some(&(b, id)) = stops.last() {
+                tests += 1;
+                if b > k {
+                    break;
+                }
+                active.remove(&id);
+                stops.pop();
+            }
+        } else {
+            active.clear();
+            for (i, &(a, b)) in spans.iter().enumerate() {
+                tests += 1;
+                if (a..b).contains(&k) {
+                    active.insert(i);
+                }
+            }
+        }
+        visits += active.len();
+        let selected = active.iter().map(|i| f[*i]).collect::<Vec<_>>();
+        result += &route(p, &selected, k);
+    }
+    let bytes = result.len();
+    writeln!(
+        result,
+        "tests {tests} visits {visits} layers {count} bytes {bytes}"
+    )
+    .unwrap();
+    result
 }

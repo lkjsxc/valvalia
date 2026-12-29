@@ -20,6 +20,8 @@ SMALL = "v 0 0 0\nv 1 0 0\nv 0 1 0\n"
 def models():
     yield "model 0 1\n" + (HERE / "fixtures/triangle.obj").read_text(), (
         "model 3 1\nv -64 0 1\nv 64 0 2\nv 0 2 -1\nf 6 3 2 1\n")
+    yield "model 0 1\nv\u20030 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3#π", (
+        "model 3 1\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 4 1 2 3\n")
     for obj, error in [
         ("# empty", "0 no-faces"), ("\nvn 0 0 0", "2 record"),
         ("v 0 0", "1 arity"), ("v 0.0 2 4", "1 integer"),
@@ -58,7 +60,7 @@ def compare(argv, cases):
 
 def check(engine, through, tmp):
     rust = tmp / "witness"
-    run(["rustc", "--edition=2021", HERE / "witness.rs", "-o", rust])
+    run(["rustc", "--edition=2021", "-O", HERE / "witness.rs", "-o", rust])
     cases = list(models())
     if through >= 3:
         cases.extend(oracle.sections())
@@ -84,13 +86,18 @@ def check(engine, through, tmp):
     if through >= 6:
         import mutant
         mutant.challenge(tmp, run, program, MAIN)
-    return len(cases)
+    if through >= 11:
+        import speed
+        ir = tmp / "main.vvair"
+        run([V, "ir", MAIN, *FLAGS, "-o", ir])
+        speed.compare(run, [ir if arg == MAIN else arg for arg in program], rust, engine)
+    return len(cases) + (2 if through >= 11 else 0)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 11))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 12))
     args = parser.parse_args()
     started = monotonic()
     Path("target").mkdir(exist_ok=True)

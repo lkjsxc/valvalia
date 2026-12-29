@@ -1,3 +1,5 @@
+mod record;
+mod comparison;
 mod stream;
 mod delivery;
 mod pending;
@@ -67,6 +69,7 @@ fn dispatch(block: &str, out: &mut Stdout) -> Result<(), Issue> {
             }
         }
         "steps" | "serial" | "bands" | "interleave" => stream::run(&mesh, &request, out)?,
+        "full" | "incremental" => comparison::run(&mesh, &request, out)?,
         "closed" => {
             edges::closed(&edges::index(&mesh))?;
             out.write(b"closed\n");
