@@ -6,10 +6,17 @@ mod history;
 mod receipts;
 mod ledger;
 mod integrity;
+mod batch;
+mod merge;
+mod depth;
 
 fn replay(f: &feed::Feed, out: &mut String) {
     if f.mode == 1 {
         feed::dump(f, out);
+        return;
+    }
+    if f.mode >= 8 {
+        merge::replay(f, out);
         return;
     }
     let mut books = Vec::new();

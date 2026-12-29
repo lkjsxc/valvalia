@@ -68,22 +68,6 @@ impl Book {
     }
 
     pub fn show(&self, out: &mut String) {
-        for side in [b'B', b'S'] {
-            let levels = self.levels(side);
-            let best = if levels.is_empty() { 0usize } else { levels[0].price };
-            out.push_str(&format!("book {} {} {}", self.sym as char, side as char, best));
-            for level in levels {
-                let mut total = 0usize;
-                for &i in &level.queue {
-                    total += self.orders[i].left;
-                }
-                out.push_str(&format!(" {}={}", level.price, total));
-                for &i in &level.queue {
-                    let order = self.orders[i];
-                    out.push_str(&format!("/{}:{}@{}", order.id as char, order.left, order.priority));
-                }
-            }
-            out.push('\n');
-        }
+        crate::depth::snapshot(self).show(out);
     }
 }

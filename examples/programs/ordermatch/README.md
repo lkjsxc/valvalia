@@ -14,7 +14,7 @@ mkdir -p target
 rustc --edition=2021 "$D/model.rs" -o target/order-model
 target/order-model < "$D/fixtures/why.txt"
 for e in interpreter native; do
-  python3 -B "$D/check.py" "$e" --through 7 || exit 1
+  python3 -B "$D/check.py" "$e" --through 8 || exit 1
 done
 ```
 
@@ -105,3 +105,13 @@ scans balances for the best two eligible orders and checks every execution
 and both remainders. The queue check covers strict level and priority order,
 membership, live status and absence of crossed prices. Other symbols did
 not change, so their previous checks still hold.
+
+Mode 8 partitions symbols by declaration index modulo slot count and
+processes numbered rounds serially. A slot holds the complete books of its
+assigned symbols between rounds. Empty slots return an empty reply. Every
+command produces a step, including refusals and no-trade commands. The
+owner advances one cursor per slot in feed order, replaces the changed
+symbol's depth and prints the whole exchange. Thus a round containing
+fills on X, Y, X cannot print both X fills before Y. The delivery flag
+reverses the reply vector without reversing commands in any one reply.
+The expected transcript is identical to mode 7.

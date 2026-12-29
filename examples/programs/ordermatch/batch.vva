@@ -1,0 +1,141 @@
+use crate::book::Book;
+use crate::feed::{Feed, Command};
+use crate::trade::Outcome;
+use crate::depth::{Depth, snapshot};
+use crate::{ledger, amend};
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct Stamp {
+    pub run: usize,
+    pub round: usize,
+    pub epoch: usize,
+    pub slot: usize,
+}
+
+#[derive(Clone)]
+pub struct Batch {
+    pub stamp: Stamp,
+    pub commands: Vec<Command>,
+}
+
+#[derive(Clone)]
+pub struct Slot {
+    pub index: usize,
+    pub books: Vec<Book>,
+}
+
+#[derive(Clone)]
+pub struct Step {
+    pub result: Outcome,
+    pub checked: bool,
+    pub depth: Depth,
+}
+
+#[derive(Clone)]
+pub struct Reply {
+    pub stamp: Stamp,
+    pub proposed: Slot,
+    pub steps: Vec<Step>,
+}
+
+pub struct Exchange {
+    pub symbols: Vec<u8>,
+    pub owners: Vec<usize>,
+    pub slots: Vec<Slot>,
+    pub run: usize,
+    pub round: usize,
+    pub epoch: usize,
+    pub received: usize,
+    pub issued: usize,
+}
+
+impl Slot {
+    pub fn find(&self, sym: u8) -> usize {
+        self.books.iter().position(|b| b.sym == sym).unwrap()
+    }
+
+    pub fn advance(&mut self, c: Command) -> Step {
+        let index = self.find(c.sym);
+        let book = &mut self.books[index];
+        let result = amend::apply(book, c);
+        Step { result, depth: snapshot(book), checked: ledger::verify(book) }
+    }
+}
+
+impl Exchange {
+    pub fn new(f: &Feed) -> Exchange {
+        let mut slots = Vec::new();
+        for index in 0..f.slots {
+            slots.push(Slot { index, books: Vec::new() });
+        }
+        let mut owners = Vec::new();
+        for (i, &sym) in f.symbols.iter().enumerate() {
+            let index = i % f.slots;
+            owners.push(index);
+            slots[index].books.push(Book::empty(sym));
+        }
+        Exchange {
+            symbols: f.symbols.clone(),
+            owners,
+            slots,
+            run: 1,
+            round: 1,
+            epoch: 1,
+            received: 0,
+            issued: 0,
+        }
+    }
+
+    pub fn owner(&self, sym: u8) -> usize {
+        let i = self.symbols.iter().position(|s| *s == sym).unwrap();
+        self.owners[i]
+    }
+
+    pub fn book(&self, sym: u8) -> &Book {
+        let slot = &self.slots[self.owner(sym)];
+        &slot.books[slot.find(sym)]
+    }
+
+    pub fn stamp(&self, slot: usize) -> Stamp {
+        Stamp { run: self.run, round: self.round, epoch: self.epoch, slot }
+    }
+
+    pub fn route(&self, commands: &[Command]) -> Vec<Batch> {
+        let mut batches = Vec::new();
+        for index in 0..self.slots.len() {
+            batches.push(Batch { stamp: self.stamp(index), commands: Vec::new() });
+        }
+        for &c in commands {
+            let index = self.owner(c.sym);
+            batches[index].commands.push(c);
+        }
+        batches
+    }
+}
+
+pub fn work(current: &Slot, batch: Batch) -> Reply {
+    let mut proposed = current.clone();
+    let mut steps = Vec::new();
+    for c in batch.commands {
+        let step = proposed.advance(c);
+        steps.push(step);
+    }
+    Reply { stamp: batch.stamp, proposed, steps }
+}
+
+pub fn serial(exchange: &Exchange, batches: Vec<Batch>) -> Vec<Reply> {
+    let mut replies = Vec::new();
+    for batch in batches {
+        let slot = batch.stamp.slot;
+        replies.push(work(&exchange.slots[slot], batch));
+    }
+    replies
+}
+
+pub fn complete(exchange: &Exchange, f: &Feed, out: &mut String) {
+    for &sym in &exchange.symbols {
+        let book = exchange.book(sym);
+        crate::history::report(book, &f.request, out);
+        ledger::report(book, out);
+    }
+}

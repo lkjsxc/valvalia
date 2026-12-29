@@ -40,6 +40,17 @@ def exhaustive():
 
 
 def cases(stage):
+    if stage >= 8:
+        for line in fixture("batches"):
+            expected = answer(line)
+            yield line, expected
+            yield "7" + line[1:], expected
+            header, body = line.split(" ", 1)
+            for slots in (1, 2, 3, 4):
+                fields = body.split(" ", 4)
+                fields[1] = str(slots)
+                fields[3] = str(1 - int(fields[3]))
+                yield header + " " + " ".join(fields), expected
     if stage >= 7:
         for line in fixture("accounts"):
             yield line, answer(line)
