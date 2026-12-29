@@ -1,0 +1,163 @@
+// Visit sets of the same size together. Different sets can share an initial
+// key but disagree on its value, so keep the best candidate across the level.
+use crate::domain::{Domain, Message, MAX_KEYS, MAX_WORK, MISSING, blank, canonical, number};
+use crate::schema::Schema;
+use crate::validate;
+use crate::reduce::Plan;
+
+pub struct Work {
+    pub sets: usize,
+    pub combinations: usize,
+    pub sent: bool,
+    limit: usize,
+}
+
+impl Work {
+    pub fn new(limit: usize) -> Work {
+        Work { sets: 0, combinations: 0, sent: false, limit }
+    }
+
+    fn charge(&mut self, presence: bool) -> Result<(), String> {
+        if self.sets + self.combinations >= self.limit {
+            return Err(String::from("error budget"));
+        }
+        if presence {
+            self.sets += 1;
+        } else {
+            self.combinations += 1;
+        }
+        Ok(())
+    }
+}
+
+pub fn budget(word: &str) -> Result<usize, String> {
+    match number(word, MAX_WORK) {
+        Some(n) => Ok(n),
+        None => Err(String::from("error limit")),
+    }
+}
+
+fn earlier(a: &Message, b: &Message) -> bool {
+    // Equal cardinality. At the first difference a missing field loses
+    // because the other message has a smaller next key.
+    for i in 0..MAX_KEYS {
+        if a[i] != b[i] {
+            if a[i] == MISSING { return false; }
+            if b[i] == MISSING { return true; }
+            return a[i] < b[i];
+        }
+    }
+    false
+}
+
+fn size(mut mask: usize) -> usize {
+    let mut count = 0usize;
+    while mask != 0 {
+        mask &= mask - 1;
+        count += 1;
+    }
+    count
+}
+
+struct Assignments {
+    keys: Vec<usize>,
+    message: Message,
+    positions: Message,
+}
+
+impl Assignments {
+    fn new(d: &Domain, plan: &Plan, mask: usize) -> Assignments {
+        let mut keys = Vec::new();
+        let mut message = blank();
+        for i in 0..d.keys.len() {
+            if mask & (1usize << i) != 0 {
+                keys.push(i);
+                message[i] = plan.values[i][0];
+            }
+        }
+        Assignments { keys, message, positions: blank() }
+    }
+
+    // The rightmost present key changes fastest.
+    fn advance(&mut self, plan: &Plan) -> bool {
+        let mut j = self.keys.len();
+        while j > 0 {
+            j -= 1;
+            let key = self.keys[j];
+            self.positions[key] += 1;
+            if self.positions[key] < plan.values[key].len() {
+                self.message[key] = plan.values[key][self.positions[key]];
+                return true;
+            }
+            self.positions[key] = 0;
+            self.message[key] = plan.values[key][0];
+        }
+        false
+    }
+}
+
+pub fn accepts(d: &Domain, schema: &Schema, data: &Message) -> bool {
+    for i in 0..d.keys.len() {
+        let field = schema.fields[i];
+        if field.required && !crate::mode::supplied(data, i) {
+            return false;
+        }
+        if data[i] != MISSING {
+            if field.listed() {
+                if !field.accepts(data[i]) { return false; }
+            } else if !schema.open {
+                return false;
+            }
+        }
+    }
+    for rule in &schema.rules {
+        if rule.fails(data[rule.left] != MISSING, data[rule.right] != MISSING) {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn least(d: &Domain, sender: &Schema, receiver: &Schema, compare: bool,
+             reduced: bool, work: &mut Work) -> Result<Option<Message>, String> {
+    let plan = Plan::prepare(d, sender, receiver, reduced);
+    let mut best = blank();
+    let mut found = false;
+    for count in 0..d.keys.len() + 1 {
+        for mask in 0..(1usize << d.keys.len()) {
+            if size(mask) != count { continue; }
+            work.charge(true)?;
+            if !plan.visits(mask) { continue; }
+            let mut choices = Assignments::new(d, &plan, mask);
+            loop {
+                work.charge(false)?;
+                if accepts(d, sender, &choices.message) {
+                    work.sent = true;
+                    if compare && accepts(d, receiver, &choices.message) {
+                        if !choices.advance(&plan) { break; }
+                        continue;
+                    }
+                    if !found || earlier(&choices.message, &best) {
+                        best = choices.message;
+                    }
+                    found = true;
+                    break;
+                }
+                if !choices.advance(&plan) { break; }
+            }
+        }
+        if found { return Ok(Some(best)); }
+    }
+    Ok(None)
+}
+
+pub fn feasible(d: &Domain, schema: &Schema, limit: usize) -> Result<String, String> {
+    let mut work = Work::new(limit);
+    if let Some(msg) = least(d, schema, schema, false, false, &mut work)? {
+        if !validate::check(d, schema, &msg).accepted() {
+            return Err(String::from("error recheck"));
+        }
+        return Ok(canonical(d, &msg));
+    }
+    Ok(String::from("empty"))
+}

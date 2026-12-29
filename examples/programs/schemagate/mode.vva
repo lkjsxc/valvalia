@@ -1,0 +1,78 @@
+use crate::domain::{Message, MISSING};
+
+pub trait Mode {
+    type Field<T>;
+    fn read(&mut self, key: usize, data: &Message) -> Result<Self::Field<usize>, usize>;
+}
+
+pub struct Required;
+pub struct Optional;
+
+pub fn supplied(data: &Message, key: usize) -> bool {
+    data[key] != MISSING
+}
+
+fn lookup(data: &Message, key: usize) -> Option<usize> {
+    if !supplied(data, key) { None } else { Some(data[key]) }
+}
+
+impl Mode for Required {
+    type Field<T> = T;
+
+    fn read(&mut self, key: usize, data: &Message) -> Result<usize, usize> {
+        lookup(data, key).ok_or(key)
+    }
+}
+
+impl Mode for Optional {
+    type Field<T> = Option<T>;
+
+    fn read(&mut self, key: usize, data: &Message) -> Result<Option<usize>, usize> {
+        Ok(lookup(data, key))
+    }
+}
+
+pub struct Record<M> {
+    inner: M,
+    pub reads: usize,
+    pub errors: usize,
+}
+
+impl<M> Record<M> {
+    pub fn new(inner: M) -> Record<M> {
+        Record { inner, reads: 0, errors: 0 }
+    }
+
+    pub fn failed(&self, key: usize) -> bool {
+        self.errors & (1usize << key) != 0
+    }
+}
+
+fn recorded<T>(reads: &mut usize, errors: &mut usize, key: usize,
+               result: Result<T, usize>) -> Result<T, usize> {
+    *reads |= 1usize << key;
+    if result.is_err() {
+        *errors |= 1usize << key;
+    }
+    result
+}
+
+// Specialize the two families because the generic projection in the
+// associated type declaration is refused on the pinned compiler.
+impl Mode for Record<Required> {
+    type Field<T> = T;
+
+    fn read(&mut self, key: usize, data: &Message) -> Result<usize, usize> {
+        let result = self.inner.read(key, data);
+        recorded(&mut self.reads, &mut self.errors, key, result)
+    }
+}
+
+impl Mode for Record<Optional> {
+    type Field<T> = Option<T>;
+
+    fn read(&mut self, key: usize, data: &Message) -> Result<Option<usize>, usize> {
+        let result = self.inner.read(key, data);
+        recorded(&mut self.reads, &mut self.errors, key, result)
+    }
+}

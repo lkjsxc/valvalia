@@ -1,0 +1,52 @@
+// Time fresh reports in the guest, including validation and rendering.
+// Compilation, parsing, result checking and I/O are outside the interval.
+mod domain;
+mod schema;
+mod versions;
+mod mode;
+mod rules;
+mod validate;
+mod search;
+mod compare;
+mod reduce;
+mod rolling;
+mod metrics;
+
+use crate::domain::Domain;
+use crate::versions::Release;
+use crate::metrics::{measure, Measurement};
+
+fn sample(d: &Domain, release: &Release, reduced: bool, clock: &mut Clock)
+    -> Result<(usize, Measurement), String> {
+    let start = clock.nanoseconds().unwrap();
+    let result = measure(d, release, reduced, 100000)?;
+    let stop = clock.nanoseconds().unwrap();
+    Ok(((stop - start) as usize, result))
+}
+
+fn compare_times(d: &Domain, release: &Release, clock: &mut Clock, out: &mut Stdout)
+    -> Result<(), String> {
+    let (slow, full) = sample(d, release, false, clock)?;
+    let (fast, reduced) = sample(d, release, true, clock)?;
+    if full.report != reduced.report {
+        return Err(String::from("error reports"));
+    }
+    out.write(format!("{} {}\n", slow, full.line()).as_bytes());
+    out.write(format!("{} {}\n", fast, reduced.line()).as_bytes());
+    Ok(())
+}
+
+fn run(clock: &mut Clock, out: &mut Stdout) -> Result<(), String> {
+    let d = Domain::parse("2", "a,b")?;
+    for line in include_str!("fixtures/speed.txt").lines() {
+        let release = Release::parse(&d, line)?;
+        compare_times(&d, &release, clock, out)?;
+    }
+    Ok(())
+}
+
+pub fn main(mut clock: Clock, mut out: Stdout) {
+    if let Err(e) = run(&mut clock, &mut out) {
+        out.write(e.as_bytes());
+    }
+}

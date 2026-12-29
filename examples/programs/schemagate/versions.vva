@@ -1,0 +1,71 @@
+use crate::domain::{Domain, ident};
+use crate::schema::Schema;
+
+// Schema indices within each operation. These are independent inputs.
+pub const OLD_REQUEST: usize = 0;
+pub const OLD_RESPONSE: usize = 1;
+pub const NEW_REQUEST: usize = 2;
+pub const NEW_RESPONSE: usize = 3;
+
+pub struct Operation {
+    pub name: String,
+    pub sides: Vec<Schema>,
+}
+
+pub struct Release {
+    pub ops: Vec<Operation>,
+}
+
+impl Operation {
+    fn parse(d: &Domain, text: &str) -> Result<Operation, String> {
+        let parts: Vec<&str> = text.split(';').collect();
+        if parts.len() != 5 || !ident(parts[0]) {
+            return Err(String::from("error operation"));
+        }
+        let mut sides = Vec::new();
+        for i in 1..5 {
+            let schema = Schema::parse(d, parts[i])?;
+            sides.push(schema);
+        }
+        Ok(Operation { name: parts[0].to_string(), sides })
+    }
+}
+
+impl Release {
+    fn add(&mut self, value: Operation) -> Result<(), String> {
+        if self.ops.len() >= 8 {
+            return Err(String::from("error operations"));
+        }
+        let mut i = 0usize;
+        while i < self.ops.len() && self.ops[i].name < value.name {
+            i += 1;
+        }
+        if i < self.ops.len() && self.ops[i].name == value.name {
+            return Err(String::from("error repeat"));
+        }
+        self.ops.insert(i, value);
+        Ok(())
+    }
+
+    pub fn parse(d: &Domain, text: &str) -> Result<Release, String> {
+        let mut release = Release { ops: Vec::new() };
+        for item in text.split('|') {
+            let operation = Operation::parse(d, item)?;
+            release.add(operation)?;
+        }
+        Ok(release)
+    }
+
+    pub fn describe(&self, d: &Domain) -> String {
+        let mut out = String::new();
+        for op in &self.ops {
+            if !out.is_empty() { out.push('|'); }
+            out.push_str(op.name.as_str());
+            for schema in &op.sides {
+                out.push(';');
+                schema.describe(d, &mut out);
+            }
+        }
+        out
+    }
+}

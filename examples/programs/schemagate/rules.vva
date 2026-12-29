@@ -1,0 +1,81 @@
+use crate::domain::{Domain, Message, MISSING, MAX_KEYS};
+use crate::schema::Field;
+
+#[derive(Clone, Copy)]
+pub struct Rule {
+    pub left: usize,
+    pub right: usize,
+    pub tag: &'static str,
+}
+
+impl Rule {
+    pub fn fails(&self, a: bool, b: bool) -> bool {
+        a && (b == (self.tag == "exclude"))
+    }
+
+    pub fn same(&self, other: &Rule) -> bool {
+        if self.tag != other.tag { return false; }
+        if self.left == other.left && self.right == other.right {
+            return true;
+        }
+        self.tag == "exclude" && self.left == other.right && self.right == other.left
+    }
+
+    pub fn describe(&self, d: &Domain, label: &str) -> String {
+        format!("{}({},{})", label, d.keys[self.left], d.keys[self.right])
+    }
+}
+
+fn endpoint(d: &Domain, fields: &[Field; MAX_KEYS], name: &str) -> Result<usize, String> {
+    if let Some(i) = d.index(name) {
+        if fields[i].listed() {
+            return Ok(i);
+        }
+    }
+    Err(String::from("error endpoint"))
+}
+
+pub fn add(d: &Domain, fields: &[Field; MAX_KEYS], rules: &mut Vec<Rule>,
+           word: &str) -> Result<(), String> {
+    let Some((a, b)) = word[1..].split_once(',') else {
+        return Err(String::from("error rule"));
+    };
+    let left = endpoint(d, fields, a)?;
+    let right = endpoint(d, fields, b)?;
+    if left == right { return Err(String::from("error self")); }
+    let tag = if word.starts_with('>') { "need" } else { "exclude" };
+    let rule = Rule { left, right, tag };
+    for prior in &*rules {
+        if prior.same(&rule) {
+            return Err(String::from("error repeat"));
+        }
+    }
+    rules.push(rule);
+    Ok(())
+}
+
+fn names(rows: Vec<&Rule>) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r.tag);
+    }
+    out
+}
+
+pub fn append(d: &Domain, rules: &[Rule], data: &Message, errors: &mut Vec<String>) {
+    let mut rows = Vec::new();
+    let mut ids = Vec::new();
+    for i in 0..rules.len() {
+        let rule = &rules[i];
+        if rule.fails(data[rule.left] != MISSING, data[rule.right] != MISSING) {
+            rows.push(rule);
+            ids.push(i);
+        }
+    }
+    // Only the static names and original indices survive this call.
+    let labels = names(rows);
+    for i in 0..labels.len() {
+        let description = rules[ids[i]].describe(d, labels[i]);
+        errors.push(description);
+    }
+}

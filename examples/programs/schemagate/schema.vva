@@ -1,0 +1,130 @@
+use crate::rules::{Rule, add};
+use crate::domain::{Domain, MAX_KEYS, NULL, TRUE, FALSE, INTEGER, number};
+
+#[derive(Clone, Copy)]
+pub struct Field {
+    pub required: bool,
+    pub allowed: usize,
+}
+
+pub struct Schema {
+    pub open: bool,
+    pub rules: Vec<Rule>,
+    pub fields: [Field; MAX_KEYS],
+}
+
+fn kinds() -> [&'static str; 3] {
+    ["null", "bool", "int"]
+}
+
+pub fn bit(rank: usize) -> usize {
+    1usize << rank
+}
+
+fn interval(lo: usize, hi: usize) -> usize {
+    bit(hi + 1) - bit(lo)
+}
+
+fn member(d: &Domain, part: &str) -> Result<usize, String> {
+    let names = kinds();
+    if part == names[0] { return Ok(bit(NULL)); }
+    if part == names[1] { return Ok(interval(FALSE, TRUE)); }
+    if part == names[2] { return Ok(interval(INTEGER, d.last())); }
+    if part == "true" { return Ok(bit(TRUE)); }
+    if part == "false" { return Ok(bit(FALSE)); }
+    if let Some((a, b)) = part.split_once("..") {
+        if let Some(low) = number(a, d.max) {
+            if let Some(high) = number(b, d.max) {
+                if low <= high {
+                    return Ok(interval(INTEGER + low, INTEGER + high));
+                }
+            }
+        }
+        return Err(String::from("error range"));
+    }
+    match number(part, d.max) {
+        Some(i) => Ok(bit(INTEGER + i)),
+        None => Err(String::from("error kind")),
+    }
+}
+
+fn union(d: &Domain, rhs: &str) -> Result<usize, String> {
+    let mut mask = 0usize;
+    for part in rhs.split('/') {
+        let next = member(d, part)?;
+        mask |= next;
+    }
+    if mask == 0 { return Err(String::from("error kind")); }
+    Ok(mask)
+}
+
+impl Field {
+    pub fn listed(&self) -> bool {
+        self.allowed != 0
+    }
+
+    pub fn accepts(&self, rank: usize) -> bool {
+        self.allowed & bit(rank) != 0
+    }
+}
+
+impl Schema {
+    fn declare(&mut self, d: &Domain, word: &str) -> Result<(), String> {
+        let Some((name, rhs)) = word.split_once('=') else {
+            return Err(String::from("error field"));
+        };
+        let required = name.ends_with('!');
+        if !required && !name.ends_with('?') {
+            return Err(String::from("error field"));
+        }
+        let Some(i) = d.index(&name[..name.len() - 1]) else {
+            return Err(String::from("error key"));
+        };
+        if self.fields[i].listed() {
+            return Err(String::from("error repeat"));
+        }
+        let allowed = union(d, rhs)?;
+        self.fields[i] = Field { required, allowed };
+        Ok(())
+    }
+
+    pub fn parse(d: &Domain, text: &str) -> Result<Schema, String> {
+        let mut words = text.split(' ');
+        let open = match words.next() {
+            Some("+") => true,
+            Some("-") => false,
+            _ => return Err(String::from("error flag")),
+        };
+        let unset = Field { required: false, allowed: 0 };
+        let mut result = Schema { open, rules: Vec::new(), fields: [unset; MAX_KEYS] };
+        let mut pending = Vec::new();
+        for word in words {
+            if word.starts_with('>') || word.starts_with('~') {
+                pending.push(word);
+            } else {
+                result.declare(d, word)?;
+            }
+        }
+        for word in pending {
+            add(d, &result.fields, &mut result.rules, word)?;
+        }
+        Ok(result)
+    }
+
+    pub fn describe(&self, d: &Domain, out: &mut String) {
+        out.push(if self.open { '+' } else { '-' });
+        for i in 0..d.keys.len() {
+            let field = self.fields[i];
+            if field.listed() {
+                out.push(' ');
+                out.push_str(d.keys[i].as_str());
+                out.push(if field.required { '!' } else { '?' });
+                out.push_str(&field.allowed.to_string());
+            }
+        }
+        for rule in &self.rules {
+            out.push(' ');
+            out.push_str(&rule.describe(d, rule.tag));
+        }
+    }
+}

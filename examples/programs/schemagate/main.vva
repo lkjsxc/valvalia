@@ -1,0 +1,135 @@
+mod audit;
+mod slots;
+mod receive;
+mod scoped;
+mod batch;
+mod edits;
+mod history;
+mod reduce;
+mod rolling;
+mod compare;
+mod search;
+mod rules;
+mod mode;
+mod validate;
+mod schema;
+mod versions;
+mod domain;
+mod wire;
+
+use domain::Domain;
+
+fn request(data: &[u8]) -> Result<String, String> {
+    let mut cut = 0usize;
+    while cut < data.len() && data[cut] != b'|' { cut += 1; }
+    if cut == data.len() { return Err(String::from("error header")); }
+    let Ok(header) = std::str::from_utf8(&data[..cut]) else {
+        return Err(String::from("error header"));
+    };
+    let args: Vec<&str> = header.split(' ').collect();
+    if args.len() < 3 { return Err(String::from("error header")); }
+    let space = Domain::parse(args[1], args[2])?;
+    let tail = &data[cut + 1..];
+    if args[0] == "wire" && args.len() == 3 {
+        let msg = wire::parse(&space, tail)?;
+        return Ok(domain::canonical(&space, &msg));
+    }
+    let Ok(text) = std::str::from_utf8(tail) else {
+        return Err(String::from("error text"));
+    };
+    let text = text.trim_end_matches('\n');
+    if args[0] == "versions" && args.len() == 3 {
+        let release = versions::Release::parse(&space, text)?;
+        return Ok(release.describe(&space));
+    }
+    if args[0] == "read" && args.len() == 3 {
+        let Some((spec, json)) = text.split_once('|') else {
+            return Err(String::from("error body"));
+        };
+        let schema = schema::Schema::parse(&space, spec)?;
+        let msg = wire::parse(&space, json.as_bytes())?;
+        let result = validate::check(&space, &schema, &msg);
+        return Ok(result.audit(&space, &msg));
+    }
+    if args[0] == "least" && args.len() == 4 {
+        let limit = search::budget(args[3])?;
+        let spec = schema::Schema::parse(&space, text)?;
+        return search::feasible(&space, &spec, limit);
+    }
+    if args[0] == "compare" && args.len() == 4 {
+        return compare::pair(&space, text, search::budget(args[3])?, false);
+    }
+    if args[0] == "roll" && args.len() == 4 {
+        let release = versions::Release::parse(&space, text)?;
+        return rolling::report(&space, &release, search::budget(args[3])?);
+    }
+    if args[0] == "reduced" && args.len() == 4 {
+        return compare::pair(&space, text, search::budget(args[3])?, true);
+    }
+    if args[0] == "both" && args.len() == 4 {
+        let limit = search::budget(args[3])?;
+        let full = compare::pair(&space, text, limit, false)?;
+        let quick = compare::pair(&space, text, limit, true)?;
+        if full != quick { return Err(String::from("error disagreement")); }
+        return Ok(quick);
+    }
+    if args[0] == "edit" && args.len() == 4 {
+        return history::run(&space, text, search::budget(args[3])?);
+    }
+    if args[0] == "batch" && args.len() == 5 {
+        return history::challenge(&space, text, search::budget(args[3])?, args[4]);
+    }
+    if args[0] == "threads" && args.len() == 5 {
+        return scoped::run(&space, text, search::budget(args[3])?, args[4]);
+    }
+    Err(String::from("error command"))
+}
+
+fn respond(data: &[u8], out: &mut Stdout) {
+    if data.len() > 8192 {
+        out.write(b"error size\n");
+        return;
+    }
+    let answer = match request(data) {
+        Ok(text) => text,
+        Err(error) => error,
+    };
+    if answer.len() > 65535 {
+        out.write(b"error output\n");
+    } else {
+        out.write(answer.as_bytes());
+        out.write(b"\n");
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let mut chunk = [0u8; 4096];
+    let mut record = Vec::new();
+    let mut count = 0usize;
+    loop {
+        let Ok(n) = input.read(&mut chunk) else {
+            out.write(b"error input\n");
+            return;
+        };
+        if n == 0 {
+            if !record.is_empty() { respond(&record, &mut out); }
+            return;
+        }
+        for i in 0..n {
+            if count == 256 {
+                out.write(b"error count\n");
+                return;
+            }
+            if chunk[i] == 30 {
+                respond(&record, &mut out);
+                record.clear();
+                count += 1;
+            } else if record.len() == 8192 {
+                out.write(b"error size\n");
+                return;
+            } else {
+                record.push(chunk[i]);
+            }
+        }
+    }
+}

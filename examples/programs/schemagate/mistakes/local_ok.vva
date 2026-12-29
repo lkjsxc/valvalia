@@ -1,0 +1,8 @@
+// expect: value 42
+fn keys(shared: &'static [u8]) -> &'static [u8] {
+    let local = [42u8];
+    shared
+}
+fn main() -> usize {
+    keys(b"*")[0] as usize
+}

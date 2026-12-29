@@ -1,0 +1,9 @@
+// expect: value 7
+struct Rule { tag: &'static str }
+fn reason(key: &str) -> Rule {
+    Rule { tag: "missing" }
+}
+fn main() -> usize {
+    let key = String::from("request");
+    reason(&key).tag.len()
+}
