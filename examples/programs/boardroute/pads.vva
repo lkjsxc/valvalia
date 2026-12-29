@@ -1,0 +1,68 @@
+use crate::board::Board;
+use crate::number;
+
+pub struct Pad {
+    pub cell: usize,
+}
+
+pub struct Net {
+    pub name: String,
+    pub source: Pad,
+    pub destination: Pad,
+}
+
+pub struct Plan {
+    pub nets: Vec<Net>,
+    // Zero means free, otherwise priority plus one.
+    pub owner: Vec<usize>,
+}
+
+fn select(destination: bool) -> impl Fn(&Net) -> &Pad {
+    move |n| if destination { &n.destination } else { &n.source }
+}
+
+fn reserve(board: &Board, owner: &mut Vec<usize>, who: usize, id: usize)
+    -> Result<Pad, String>
+{
+    if id >= owner.len() { return Err("outside".to_string()); }
+    if board.walls[id] { return Err("blocked".to_string()); }
+    if owner[id] != 0 { return Err("shared".to_string()); }
+    owner[id] = who;
+    Ok(Pad { cell: id })
+}
+
+pub fn read(board: &Board, text: &str) -> Result<Plan, String> {
+    let mut owner = vec![0usize; board.walls.len()];
+    let mut nets: Vec<Net> = Vec::new();
+    for entry in text.split(',') {
+        if nets.len() == 8 { return Err("nets".to_string()); }
+        let fields: Vec<&str> = entry.split(':').collect();
+        if fields.len() != 3 { return Err("net".to_string()); }
+        let name = fields[0];
+        if name.is_empty() || name.len() > 8 || !name.bytes().all(|c| c.is_ascii_alphanumeric()) {
+            return Err("name".to_string());
+        }
+        for other in &nets {
+            if other.name == name { return Err("duplicate".to_string()); }
+        }
+        let who = nets.len() + 1;
+        let source = reserve(board, &mut owner, who, number(fields[1])?)?;
+        let destination = reserve(board, &mut owner, who, number(fields[2])?)?;
+        nets.push(Net { name: name.to_string(), source, destination });
+    }
+    Ok(Plan { nets, owner })
+}
+
+pub fn describe(plan: &Plan) -> String {
+    let start = select(false);
+    let end = select(true);
+    let mut text = String::new();
+    let first = start(&plan.nets[0]);
+    for net in &plan.nets {
+        let a = start(net);
+        let b = end(net);
+        if a.cell != first.cell { text.push(' '); }
+        text.push_str(&format!("{}:{}>{}", net.name, a.cell, b.cell));
+    }
+    text
+}

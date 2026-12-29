@@ -55,6 +55,36 @@ fn run(line:&str) -> Answer<String> {
         let i=(z*b.h+y)*b.w+x;
         return Ok(format!("{} {}",i,if b.walls[i] {"#"}else{"."}))
     }
+    if f.len()>=4 && !matches!(f[0],"board"|"cell") {
+        let mut nets=vec![];
+        let mut owner=vec![0usize;b.walls.len()];
+        for (i,entry) in f[3].split(',').enumerate(){
+            if i==8 {return Err("nets")}
+            let v:Vec<_>=entry.split(':').collect();
+            if v.len()!=3 {return Err("net")}
+            let name=v[0];
+            if name.is_empty() || name.len()>8 || !name.bytes().all(|c|c.is_ascii_alphanumeric()){return Err("name")}
+            if nets.iter().any(|n:&Net|n.name==name) {return Err("duplicate")}
+            let mut reserve=|s| {
+                let x=num(s)?;
+                if x>=owner.len(){return Err("outside")}
+                if b.walls[x]{return Err("blocked")}
+                if owner[x]!=0{return Err("shared")}
+                owner[x]=i+1;
+                Ok(x)
+            };
+            nets.push(Net{name:name.into(),a:reserve(v[1])?,d:reserve(v[2])?});
+        }
+        if f[0]=="pads" && f.len()==4 {
+            return Ok(nets.iter().map(|n|format!("{}:{}>{}",n.name,n.a,n.d)).collect::<Vec<_>>().join(" "))
+        }
+        return command(&b,&nets,&owner,f[0],&f[4..])
+    }
+    Err("syntax")
+}
+struct Net {name:String,a:usize,d:usize}
+#[allow(unused_variables)]
+fn command(b:&Board,nets:&[Net],owner:&[usize],mode:&str,args:&[&str])->Answer<String>{
     Err("syntax")
 }
 fn main() {

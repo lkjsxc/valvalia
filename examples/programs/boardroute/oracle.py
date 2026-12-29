@@ -46,6 +46,32 @@ def solve(line):
         require(z < 2 and y < b.h and x < b.w, "outside")
         i = z*b.w*b.h + y*b.w + x
         return f"{i} {b.cells[i]}"
+    if len(f) >= 4 and f[0] not in ("cell", "board"):
+        b.nets = []
+        b.pads = {}
+        for i, entry in enumerate(f[3].split(",")):
+            require(i < 8, "nets")
+            fields = entry.split(":")
+            require(len(fields) == 3, "net")
+            name = fields[0]
+            require(name.isalnum() and name.isascii() and len(name) <= 8, "name")
+            require(all(n[0] != name for n in b.nets), "duplicate")
+            pads = []
+            for s in fields[1:]:
+                x = number(s)
+                require(x < len(b.cells), "outside")
+                require(b.cells[x] == ".", "blocked")
+                require(x not in b.pads, "shared")
+                b.pads[x] = name
+                pads.append(x)
+            b.nets.append((name, *pads))
+        if f[0] == "pads" and len(f) == 4:
+            return " ".join(f"{n}:{a}>{d}" for n, a, d in b.nets)
+        return command(b, f[0], f[4:])
+    raise ValueError("syntax")
+
+
+def command(b, mode, args):
     raise ValueError("syntax")
 
 

@@ -1,3 +1,4 @@
+mod pads;
 mod board;
 
 pub fn number(s: &str) -> Result<usize, String> {
@@ -27,6 +28,19 @@ fn request(line: &str) -> Result<String, String> {
         let id = board.index(z, y, x)?;
         return Ok(format!("{} {}", id, if board.walls[id] { "#" } else { "." }));
     }
+    if words.len() >= 4 && mode != "board" && mode != "cell" {
+        let plan = pads::read(&board, words[3])?;
+        if mode == "pads" && words.len() == 4 {
+            return Ok(pads::describe(&plan));
+        }
+        return command(&board, &plan, mode, &words[4..]);
+    }
+    Err("syntax".to_string())
+}
+
+fn command(board: &board::Board, plan: &pads::Plan, mode: &str, args: &[&str])
+    -> Result<String, String>
+{
     Err("syntax".to_string())
 }
 
