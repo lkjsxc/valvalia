@@ -1,3 +1,5 @@
+mod merge;
+mod queue;
 mod script;
 mod timeline;
 mod single;

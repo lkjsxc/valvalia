@@ -44,6 +44,14 @@ def cases(stage):
         for k in (1, 3, 100):
             yield f"K={k}", script(steps, limit=k), replay(steps, k)
 
+    if stage >= 7:
+        for i, steps in enumerate(schedules()):
+            yield f"heap {i}", script(steps, "heap"), replay(steps)
+        steps = [(b"1 I a\n1 I b\n5 E c\n", b"2 W d\n3 W e\n"),
+                 (None, None), ("-", "-"), ("-", "-")]
+        for mode in ("sort", "heap"):
+            yield mode, script(steps, mode, 2), replay(steps, 2)
+
 
 def pipe_test(binary):
     import select
@@ -91,7 +99,7 @@ def compare(command, tests):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 7), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 8), required=True)
     args = parser.parse_args()
     TARGET.mkdir(exist_ok=True, parents=True)
     tests = list(cases(args.through))

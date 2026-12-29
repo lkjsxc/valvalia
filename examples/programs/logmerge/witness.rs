@@ -84,7 +84,7 @@ fn main() {
         }
         let parts: Vec<_> = line.split_whitespace().collect();
         let n: usize = parts[1].parse().unwrap();
-        if parts[0] == "sort" {
+        if matches!(parts[0], "sort" | "heap") {
             timeline(&mut input, &parts, n);
             continue;
         }

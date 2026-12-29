@@ -1,0 +1,49 @@
+use std::collections::BinaryHeap;
+use crate::record::{Row, MAX_TIME, TOTAL};
+use crate::queue::Queue;
+
+// Complement each component to turn a max heap into a min heap.
+// A job appears at most once, so the third field never breaks a tie
+// in the heap. It still identifies the exact row being moved.
+type Key = (usize, usize, usize);
+
+fn key(row: &Row) -> Key {
+    (MAX_TIME - row.tick, 4 - row.job, TOTAL - row.id)
+}
+
+pub fn select(offers: &mut [Vec<Row>], limit: usize) -> Vec<Row> {
+    let mut heads = BinaryHeap::new();
+    for batch in offers.iter() {
+        if let Some(row) = batch.last() {
+            heads.push(key(row));
+        }
+    }
+    let mut winners = Vec::new();
+    while winners.len() < limit && !heads.is_empty() {
+        let top = *heads.peek().unwrap();
+        let job = 4 - top.1;
+        let batch = &mut offers[job];
+        let row = batch.pop().unwrap();
+        assert!(key(&row) == top);
+        winners.push(row);
+        if let Some(next) = batch.last() {
+            let mut head = heads.peek_mut().unwrap();
+            *head = key(next);
+        } else {
+            heads.pop();
+        }
+    }
+    winners
+}
+
+pub fn take(queues: &mut [Queue], low: usize, limit: usize) -> Vec<Row> {
+    let mut offers = Vec::new();
+    for job in 0..queues.len() {
+        offers.push(queues[job].offer(low, limit));
+    }
+    let winners = select(&mut offers, limit);
+    for job in 0..queues.len() {
+        queues[job].restore(offers.remove(0));
+    }
+    winners
+}

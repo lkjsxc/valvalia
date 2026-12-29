@@ -2,6 +2,8 @@ use crate::parser::{Fault, Parser};
 use crate::record::{MAX_TIME, Row};
 use crate::script::{self, Action, Config};
 use crate::wire;
+use crate::queue::Queue;
+use crate::merge;
 
 fn apply(parser: &mut Parser, action: Action, rows: &mut Vec<Row>) -> Result<(), Fault> {
     match action {
@@ -32,8 +34,10 @@ fn publish(rows: &mut Vec<Row>, low: usize, limit: usize, out: &mut Stdout) -> u
 
 pub fn play(config: Config, input: &mut Stdin, out: &mut Stdout) {
     let mut parsers = Vec::new();
+    let mut queues = Vec::new();
     let mut waiting = Vec::new();
     for job in 0..config.jobs {
+        queues.push(Queue::new());
         parsers.push(Parser::new(job));
     }
     let mut failed = false;
@@ -53,18 +57,37 @@ pub fn play(config: Config, input: &mut Stdin, out: &mut Stdout) {
         };
         for job in 0..config.jobs {
             let action = actions.remove(0);
-            if let Err(e) = apply(&mut parsers[job], action, &mut waiting) {
+            let mut rows = Vec::new();
+            if let Err(e) = apply(&mut parsers[job], action, &mut rows) {
                 wire::fault(job, e.offset, e.reason, out);
                 failed = true;
                 break;
             }
+            if config.heap {
+                if !rows.is_empty() {
+                    queues[job].rows.append(&mut rows);
+                    queues[job].order();
+                }
+            } else {
+                waiting.append(&mut rows);
+            }
         }
         if failed { continue; }
-        let count = publish(&mut waiting, cutoff(&parsers), config.limit, out);
+        let low = cutoff(&parsers);
+        let count = if config.heap {
+            let winners = merge::take(&mut queues, low, config.limit);
+            for row in &winners { wire::emit(row, out); }
+            winners.len()
+        } else {
+            publish(&mut waiting, low, config.limit, out)
+        };
         out.write(format!("step {i} {count}\n").as_bytes());
     }
     if failed { return; }
     if cutoff(&parsers) <= MAX_TIME { out.write(b"script end\n"); return; }
+    for q in &queues {
+        if !q.rows.is_empty() { out.write(b"script drain\n"); return; }
+    }
     if !waiting.is_empty() { out.write(b"script drain\n"); return; }
     out.write(b"done\n");
 }

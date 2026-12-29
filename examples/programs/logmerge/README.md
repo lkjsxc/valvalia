@@ -6,8 +6,8 @@ beside its library. The comparison needs Python 3 and Rust 2021.
 ~~~sh
 P=examples/programs/logmerge
 "$VALVALIA_COMPILER" run "$P/main.vva" --no-store --library-dir "$(dirname "$VALVALIA_COMPILER")/library" --engine native --grant input --grant out < "$P/fixtures/raw.in"
-python3 -B "$P/check.py" interpreter --through 6
-python3 -B "$P/check.py" native --through 6
+python3 -B "$P/check.py" interpreter --through 7
+python3 -B "$P/check.py" native --through 7
 ~~~
 
 A session starts with `raw N` and LF followed by N lines (0 to 16384).
@@ -34,3 +34,8 @@ and a step line giving its zero-based index and count. An ended job has
 no mark. All jobs must end. Run fixtures/pipe.in as a two-job example.
 K caps the rows printed per step (1 to 65536, default 65536).
 Supply idle steps to drain any remaining backlog after end.
+Use heap in place of sort for per-job ordered queues. A row past
+position K in any job has K predecessors in the global order too.
+Consequently the first K eligible rows per queue suffice. The heap
+contains one key per nonempty batch. Replacing a head ends the guard
+borrow and restores order before the next choice.
