@@ -12,12 +12,13 @@ pub struct Parser {
     next: usize,
     carry: Vec<u8>,
     open: Option<Row>,
+    pub mark: usize,
     pub ended: bool,
 }
 
 impl Parser {
     pub fn new(job: usize) -> Self {
-        Self { job, offset: 0, next: 0, carry: Vec::new(), open: None, ended: false }
+        Self { job, offset: 0, next: 0, carry: Vec::new(), open: None, mark: 0, ended: false }
     }
 
     fn bad(&self, reason: &'static str) -> Fault {
@@ -42,10 +43,21 @@ impl Parser {
             return Ok(());
         }
         self.close(rows);
+        if line[0] == b'@' {
+            let bytes: &[u8] = line.as_ref();
+            if !bytes.starts_with(b"@ ") { return Err(self.bad("mark")); }
+            let Some(mark) = record::number(&bytes[2..bytes.len()-1], record::MAX_TIME) else {
+                return Err(self.bad("mark"));
+            };
+            if mark < self.mark { return Err(self.bad("decrease")); }
+            self.mark = mark;
+            return Ok(());
+        }
         let tick = match record::header(line.as_ref()) {
             Ok(t) => t,
             Err(reason) => return Err(self.bad(reason)),
         };
+        if tick < self.mark { return Err(self.bad("late")); }
         self.open = Some(Row { tick, job: self.job, id: self.next, bytes: line.into_owned() });
         self.next += 1;
         Ok(())

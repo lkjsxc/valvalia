@@ -28,6 +28,11 @@ def cases(stage):
         yield single("blank", [b"1 I ok\n\n"])
         yield single("bad trace", [b"1 I ok\n \t\n"])
 
+    if stage >= 4:
+        yield single("at mark", [b"@ 7\n9 I hi\n@ 7\n", b"7 E late\n@ 10\n"])
+        for bad in (b"@ 6\n", b"6 E late\n", b" x\n", b"@ -1\n"):
+            yield single("after mark", [b"9 I hi\n@ 7\n", bad])
+
 
 def run(command, data=b"", limit=40):
     p = sp.run(command, input=data, stdout=sp.PIPE, timeout=limit)
@@ -51,7 +56,7 @@ def compare(command, tests):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 4), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 5), required=True)
     args = parser.parse_args()
     TARGET.mkdir(exist_ok=True, parents=True)
     tests = list(cases(args.through))

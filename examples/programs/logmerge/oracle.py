@@ -11,6 +11,7 @@ def parse(job, data, ended):
     rows = []
     offset = 0
     mark = 0
+    opened = False
     for line in data.split(b"\n")[:-1]:
         def reject(reason):
             raise Bad(job, offset, reason)
@@ -21,12 +22,21 @@ def parse(job, data, ended):
         if not line:
             reject("blank")
         if line.startswith(b" "):
-            if not rows:
+            if not opened:
                 reject("orphan")
             if not all(32 <= b <= 126 for b in line):
                 reject("text")
             t, j, i, text = rows[-1]
             rows[-1] = (t, j, i, text + line + b"\n")
+            offset += len(line)+1
+            continue
+        if line.startswith(b"@"):
+            if not line.startswith(b"@ ") or not line[2:].isdigit() or int(line[2:]) > 4294967295:
+                reject("mark")
+            if int(line[2:]) < mark:
+                reject("decrease")
+            mark = int(line[2:])
+            opened = False
             offset += len(line)+1
             continue
         fields = line.split(b" ", 2)
@@ -38,6 +48,9 @@ def parse(job, data, ended):
             reject("level")
         if not all(32 <= b <= 126 for b in fields[2]):
             reject("text")
+        if int(fields[0]) < mark:
+            reject("late")
+        opened = True
         rows.append((int(fields[0]), job, len(rows), line+b"\n"))
         offset += len(line)+1
     if len(data) > 65536:
@@ -46,7 +59,7 @@ def parse(job, data, ended):
         raise Bad(job, offset, "long")
     if ended and offset != len(data):
         raise Bad(job, offset, "fragment")
-    return mark, rows if ended else rows[:-1]
+    return mark, rows[:-1] if opened and not ended else rows
 
 
 def encode(row):

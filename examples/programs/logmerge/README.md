@@ -6,8 +6,8 @@ beside its library. The comparison needs Python 3 and Rust 2021.
 ~~~sh
 P=examples/programs/logmerge
 "$VALVALIA_COMPILER" run "$P/main.vva" --no-store --library-dir "$(dirname "$VALVALIA_COMPILER")/library" --engine native --grant input --grant out < "$P/fixtures/raw.in"
-python3 -B "$P/check.py" interpreter --through 3
-python3 -B "$P/check.py" native --through 3
+python3 -B "$P/check.py" interpreter --through 4
+python3 -B "$P/check.py" native --through 4
 ~~~
 
 A session starts with `raw N` and LF followed by N lines (0 to 16384).
@@ -23,3 +23,5 @@ contiguous hexadecimal pairs (possibly none) for a chunk, and ! for end.
 A trailing partial line is an error at end. Each command ends with LF.
 In log mode a space starts a continuation. A header closes the previous
 entry and end closes the last. Blank lines and orphan continuations fail.
+A line @ t closes an entry and promises future ticks >= t. Marks
+start at zero and never decrease. Header times may arrive out of order.

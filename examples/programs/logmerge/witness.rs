@@ -107,6 +107,7 @@ struct Parser {
     pending: Vec<u8>,
     next: usize,
     ended: bool,
+    mark: u32,
     open: Option<Row>,
 }
 
@@ -165,7 +166,20 @@ impl Parser {
                     continue;
                 }
                 rows.extend(self.open.take());
+                if bytes[0] == b'@' {
+                    let mark = decimal(bytes[..len - 1].strip_prefix(b"@ ").ok_or("mark")?)
+                        .map_err(|_| "mark")?;
+                    if mark < self.mark {
+                        return Err("decrease");
+                    }
+                    self.mark = mark;
+                    self.offset += len;
+                    continue;
+                }
                 let tick = header(&bytes)?;
+                if tick < self.mark {
+                    return Err("late");
+                }
                 self.open = Some(Row {
                     tick,
                     job,
