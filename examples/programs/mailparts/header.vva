@@ -1,0 +1,90 @@
+use crate::problem::{at, Fault};
+
+pub const LINE: usize = 998;
+pub const MAX_PARTS: usize = 64;
+pub const MAX_DEPTH: usize = 8;
+pub const MAX_DECODED: usize = 8192;
+
+pub struct Header {
+    pub body: usize,
+    pub media: String,
+    pub transfer: String,
+}
+
+fn field_end(mail: &[u8], start: usize) -> Result<usize, Fault> {
+    let mut cursor = start;
+    while cursor < mail.len() {
+        let byte = mail[cursor];
+        if byte == 13 && cursor + 1 < mail.len() && mail[cursor + 1] == 10 {
+            return Ok(cursor);
+        }
+        if cursor - start == LINE {
+            return Err(at("line", cursor));
+        }
+        if byte < 32 || byte > 126 {
+            return Err(at("ascii", cursor));
+        }
+        cursor += 1;
+    }
+    Err(at("headers", cursor))
+}
+
+fn field(line: &str, start: usize) -> Result<(String, String), Fault> {
+    if line.starts_with(' ') {
+        return Err(at("fold", start));
+    }
+    let Some((key, value)) = line.split_once(':') else {
+        return Err(at("field", start));
+    };
+    if key.is_empty() {
+        return Err(at("field", start));
+    }
+    for b in key.bytes() {
+        if !b.is_ascii_alphanumeric() && b != b'-' {
+            return Err(at("field", start));
+        }
+    }
+    Ok((key.to_ascii_lowercase(), value.trim().to_owned()))
+}
+
+pub fn parse(mail: &[u8], start: usize) -> Result<Header, Fault> {
+    let mut pos = start;
+    let mut seen_type = false;
+    let mut seen_encoding = false;
+    let mut head = Header {
+        body: 0,
+        media: String::from("text/plain"),
+        transfer: String::from("7bit"),
+    };
+    loop {
+        let end = field_end(mail, pos)?;
+        if end == pos {
+            head.body = end + 2;
+            return Ok(head);
+        }
+        let line = std::str::from_utf8(&mail[pos..end]).unwrap();
+        let (key, value) = field(line, pos)?;
+        if key == "content-type" {
+            if seen_type {
+                return Err(at("duplicate", pos));
+            }
+            seen_type = true;
+            let media = value.to_ascii_lowercase();
+            if media != "text/plain" && media != "application/octet-stream" {
+                return Err(at("type", pos));
+            }
+            head.media = media;
+        } else if key == "content-transfer-encoding" {
+            if seen_encoding {
+                return Err(at("duplicate", pos));
+            }
+            seen_encoding = true;
+            if value.to_ascii_lowercase() != "7bit" {
+                return Err(at("encoding", pos));
+            }
+        } else if key == "content-disposition" {
+            return Err(at("disposition", pos));
+        }
+        pos = end + 2;
+    }
+}

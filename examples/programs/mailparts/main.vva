@@ -1,0 +1,55 @@
+mod header;
+mod wire;
+mod problem;
+
+use problem::Fault;
+
+fn process(mail: &[u8], command: &str) -> Result<String, Fault> {
+    if mail.len() > wire::MAX_MESSAGE {
+        return Err(problem::at("message-size", wire::MAX_MESSAGE));
+    }
+    let head = header::parse(mail, 0)?;
+    if command == "headers" {
+        return Ok(format!("headers 0..{} {} {}\n", head.body, head.media, head.transfer));
+    }
+    Err(problem::at("command", 0))
+}
+
+fn reply(mail: &[u8], command: &str) -> String {
+    match process(mail, command) {
+        Ok(text) => text,
+        Err(fault) => fault.describe(),
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, mut args: Arguments) {
+    let options = args.args();
+    let command = if options.is_empty() {
+        "headers"
+    } else {
+        std::str::from_utf8(&options[0]).unwrap_or("")
+    };
+    let cap = if command == "batch" { wire::MAX_BATCH } else { wire::MAX_MESSAGE };
+    let bytes = match wire::read(&mut input, cap) {
+        Err(error) => {
+            out.write(error.describe().as_bytes());
+            return;
+        }
+        Ok(data) => data,
+    };
+    if command != "batch" {
+        out.write(reply(&bytes, command).as_bytes());
+        return;
+    }
+    let mut offset = 0;
+    while offset < bytes.len() {
+        let Some(frame) = wire::frame(&bytes, offset) else {
+            out.write(b"error framing 0\n");
+            return;
+        };
+        let response = reply(&bytes[frame.start..frame.end], frame.command);
+        out.write(response.as_bytes());
+        out.write(b".\n");
+        offset = frame.end;
+    }
+}

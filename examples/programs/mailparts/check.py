@@ -1,0 +1,78 @@
+"""Build independent expected replies before sending any mail."""
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+V = Path(os.environ["VALVALIA_COMPILER"])
+FLAGS = ["--no-store", "--library-dir", V.parent / "library"]
+GRANTS = ["--grant", "args", "--grant", "input", "--grant", "out"]
+CT = b"Content-Type: "
+TE = b"Content-Transfer-Encoding: "
+CD = b"Content-Disposition: "
+NL = b"\r\n"
+
+
+def cases(stage):
+    for h, media in [(b"", "text/plain"), (b"Date: test\r\n", "text/plain"),
+                     (b"cOnTent-TyPE: APPLICATION/OCTET-STREAM \r\n" +
+                      TE + b"7BIT" + NL, "application/octet-stream"),
+                     (b"X:" + b"x"*996 + NL, "text/plain")]:
+        yield "headers", h + NL + b"body", f"headers 0..{len(h)+2} {media} 7bit\n"
+    for raw, code, at in [
+        (b"", "headers", 0), (b"X: y\r\n", "headers", 6),
+        (b"X: y\n", "ascii", 4), (b"X: \xff", "ascii", 3),
+        (b"X: x\r\n folded\r\n\r\n", "fold", 6),
+        (b"bad name:\r\n", "field", 0), (b":\r\n", "field", 0),
+        (CT + b"text/html" + NL*2, "type", 0),
+        (TE + b"binary" + NL*2, "encoding", 0),
+        (b"X:" + b"x"*997 + NL*2, "line", 998),
+        (b"x"*65537, "message-size", 65536),
+    ]:
+        yield "headers", raw, f"error {code} {at}\n"
+    for h in (CT + b"text/plain" + NL, TE + b"7bit" + NL):
+        yield "headers", h + h.lower() + NL, f"error duplicate {len(h)}\n"
+
+
+def frame(cmd, mail):
+    return f"{len(mail)} {cmd}\n".encode() + mail
+
+
+def verify(argv, tests):
+    data = b"".join(frame(cmd, msg) for cmd, msg, _ in tests)
+    want = b"".join(answer.encode() + b".\n" for _, _, answer in tests)
+    assert len(data) <= 1048576
+    got = subprocess.run([*argv, "batch"], input=data, stdout=subprocess.PIPE,
+                         check=True, timeout=40).stdout
+    if got != want:
+        parts = got.split(b"\n.\n")
+        for i, (cmd, mail, answer) in enumerate(tests):
+            actual = parts[i] + b"\n" if i < len(parts) else None
+            if actual != answer.encode():
+                raise AssertionError((argv[0], i, cmd, mail[:180], answer[:180],
+                                      actual and actual[:180]))
+        raise AssertionError(("trailing output", got[-80:]))
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("engine", choices=["interpreter", "native"])
+    parser.add_argument("--through", type=int, required=True)
+    opt = parser.parse_args()
+    tests = list(cases(opt.through))
+    (ROOT / "target").mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=ROOT / "target") as work:
+        rust = Path(work) / "witness"
+        subprocess.run(["rustc", "--edition=2021", "-O", HERE / "witness.rs",
+                        "-o", rust], check=True, timeout=20)
+        verify([rust], tests)
+        argv = [V, "run", HERE / "main.vva", *FLAGS, "--engine", opt.engine, *GRANTS, "--"]
+        verify(argv, tests)
+    print("PASS", opt.engine, opt.through, len(tests), "cases and Rust")
+
+
+if __name__ == "__main__":
+    main()

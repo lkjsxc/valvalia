@@ -1,0 +1,15 @@
+// All source locations use byte offsets from the start of this message.
+pub struct Fault {
+    pub code: String,
+    pub offset: usize,
+}
+
+pub fn at(code: &str, offset: usize) -> Fault {
+    Fault { code: code.to_owned(), offset }
+}
+
+impl Fault {
+    pub fn describe(&self) -> String {
+        format!("error {} {}\n", self.code, self.offset)
+    }
+}
