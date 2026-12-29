@@ -1,4 +1,4 @@
-use crate::model::{Script, Row, Map, Key, empty, intern};
+use crate::model::{Script, Map, Key, empty, intern};
 
 pub const MAX_TIME: usize = 1000000000;
 pub const MAX_ROWS: usize = 256;
@@ -65,27 +65,6 @@ fn header<'a>(maps: &mut Vec<Map<'a>>, fields: &[&'a str], line: usize) -> Resul
     Ok(())
 }
 
-fn binding<'a>(map: &mut Map<'a>, words: &mut Vec<&'a str>, fields: &[&'a str],
-               line: usize) -> Result<(), Fault> {
-    if fields.len() < 3 {
-        return Err(fault(line, fields.len() + 1, "fields"));
-    }
-    name(fields[1], line, 2)?;
-    if map.rows.len() == MAX_ROWS {
-        return Err(fault(line, 1, "rows"));
-    }
-    let mut keys = Vec::new();
-    for i in 2..fields.len() {
-        if keys.len() == MAX_WIDTH {
-            return Err(fault(line, i + 1, "width"));
-        }
-        name(fields[i], line, i + 1)?;
-        keys.push(intern(words, fields[i]));
-    }
-    map.rows.push(Row { action: fields[1], keys, line });
-    Ok(())
-}
-
 pub fn read<'a>(text: &'a str) -> Result<Script<'a>, Fault> {
     let mut script = empty();
     let mut line = 0usize;
@@ -107,7 +86,7 @@ pub fn read<'a>(text: &'a str) -> Result<Script<'a>, Fault> {
         let cmd = fields[0];
         if cmd == "show" && line == 1 {
             exact(line, fields.len(), 2)?;
-            if fields[1] != "parse" {
+            if fields[1] != "pairs" && fields[1] != "parse" {
                 return Err(fault(line, 2, "mode"));
             }
             script.mode = fields[1];
@@ -115,7 +94,7 @@ pub fn read<'a>(text: &'a str) -> Result<Script<'a>, Fault> {
             header(&mut script.maps, &fields, line)?;
         } else if cmd == "bind" && !playing && !script.maps.is_empty() {
             let i = script.maps.len() - 1;
-            binding(&mut script.maps[i], &mut script.words, &fields, line)?;
+            crate::bindings::insert(&mut script.maps[i], &mut script.words, &fields, line)?;
         } else if (cmd == "key" || cmd == "end") && !script.maps.is_empty() {
             playing = true;
             exact(line, fields.len(), if cmd == "key" { 3 } else { 2 })?;

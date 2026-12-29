@@ -34,6 +34,16 @@ def cases(stage):
     ]:
         yield text, f"error {error}\n"
 
+    if stage >= 2:
+        yield ("show pairs\nmap m 1\nbind big z z | g x z\nbind short z | g\n"
+               "bind mid g x\nmap n 1\nbind same g\nend 2"), (
+            "pair m 4 short g | 5 mid g x\npair m 4 short g | 3 big g x z\n"
+            "pair m 5 mid g x | 3 big g x z\npair m 4 short z | 3 big z z\n")
+        for aliases, why in [("x | x", "2 5 duplicate"), ("x |", "2 5 empty"),
+                             ("| x", "2 3 empty"), ("g | | x", "2 5 empty"),
+                             ("x y | z\nbind bar x y", "3 3 duplicate")]:
+            yield f"map m 5\nbind foo {aliases}\nend 0", f"error {why}\n"
+
 
 def run(cmd, timeout=45):
     result = subprocess.run(cmd, stdout=subprocess.PIPE, timeout=timeout, check=True)
@@ -67,7 +77,7 @@ def check(engine, stage, root):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 2), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 3), required=True)
     args = parser.parse_args()
     Path("target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir="target") as work:

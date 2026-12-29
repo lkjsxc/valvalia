@@ -1,4 +1,5 @@
 mod model;
+mod bindings;
 mod parse;
 
 const INPUT: usize = 1048576;
@@ -23,7 +24,12 @@ fn load(root: &mut ReadDirectory) -> Option<String> {
 
 fn evaluate(text: &str) -> String {
     match parse::read(text) {
-        Ok(script) => model::describe(&script),
+        Ok(script) => {
+            if script.mode == "pairs" {
+                return bindings::pairs(&script);
+            }
+            model::describe(&script)
+        }
         Err(e) => format!("error {} {} {}\n", e.line, e.field, e.kind),
     }
 }

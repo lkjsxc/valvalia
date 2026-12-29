@@ -42,7 +42,7 @@ fn evaluate(text: &str) -> Checked<String> {
             "show" if i == 0 => {
                 fields(2)?;
                 mode = words[1];
-                if mode != "parse" { return Err((n, 2, "mode")); }
+                if mode != "pairs" && mode != "parse" { return Err((n, 2, "mode")); }
             }
             "map" if keys.is_empty() => {
                 fields(3)?;
@@ -57,12 +57,20 @@ fn evaluate(text: &str) -> Checked<String> {
                 if words.len() < 3 { fields(3)?; }
                 name(words[1], n, 2)?;
                 let map = maps.last_mut().unwrap();
-                if map.rows.len() == 256 { return Err((n, 1, "rows")); }
-                for (j, word) in words.iter().enumerate().skip(2) {
-                    if j == 18 { return Err((n, j+1, "width")); }
-                    name(word, n, j+1)?;
+                let mut start = 3;
+                for alias in words[2..].split(|w| *w == "|") {
+                    if alias.is_empty() { return Err((n, start, "empty")); }
+                    if map.rows.len() == 256 { return Err((n, 1, "rows")); }
+                    for (j, word) in alias.iter().enumerate() {
+                        if j == 16 { return Err((n, start+j, "width")); }
+                        name(word, n, start+j)?;
+                    }
+                    if map.rows.iter().any(|row| row.1 == alias) {
+                        return Err((n, start, "duplicate"));
+                    }
+                    map.rows.push((words[1], alias.to_vec(), n));
+                    start += alias.len() + 1;
                 }
-                map.rows.push((words[1], words[2..].to_vec(), n));
             }
             cmd @ ("key" | "end") if !maps.is_empty() => {
                 fields(if cmd == "key" { 3 } else { 2 })?;
@@ -80,7 +88,21 @@ fn evaluate(text: &str) -> Checked<String> {
         }
     }
     if !ended { return Err((text.lines().count() + 1, 1, "missing-end")); }
-    assert_eq!(mode, "parse");
+    if mode == "pairs" {
+        let mut out = String::new();
+        for mut map in maps {
+            map.rows.sort_by_key(|row| row.1.clone());
+            for (a, x, i) in &map.rows {
+                for (b, y, j) in &map.rows {
+                    if x.len() < y.len() && y.starts_with(x) {
+                        out += &format!("pair {} {i} {a} {} | {j} {b} {}\n",
+                                        map.name, x.join(" "), y.join(" "));
+                    }
+                }
+            }
+        }
+        return Ok(out);
+    }
     let mut out = String::new();
     for map in maps {
         out += &format!("map {} {} {}\n", map.name, map.wait, map.rows.len());
