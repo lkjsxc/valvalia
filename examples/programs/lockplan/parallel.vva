@@ -1,0 +1,11 @@
+use crate::model::Range;
+use crate::search::Index;
+use crate::worker::Slot;
+
+// This is the complete parallel boundary. No project text, actions,
+// capabilities or mutable cache are captured by a visitor.
+pub fn advance(slots: &mut [Slot], list: &Index, table: &[Vec<Range>]) {
+    std::slice::par_for_each(slots, |_, slot| {
+        slot.advance(list, table);
+    });
+}

@@ -1,0 +1,23 @@
+full
+release a 1 b 1 2
+release a 2 b 1 2
+release b 1 c 1 1
+release b 2 c 2 2
+release c 1 d 1 1
+release c 2 d 2 2
+release d 1 e 1 1
+release d 2 e 2 2
+release e 1 f 1 1
+release e 2 f 2 2
+release f 1 g 1 1
+release f 2 g 2 2
+release g 1 h 1 1
+release g 2 h 2 2
+release h 1 a 1 2
+release h 2 a 1 1
+project clean a 1 2
+project stable a 1 2
+old a 1 b 1 c 1 d 1 e 1 f 1 g 1 h 1
+project pin a 2 2 b 1 1
+project conflict a 2 2 b 2 2
+.

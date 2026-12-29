@@ -1,0 +1,21 @@
+project self
+valid
+project missing
+invalid missing b
+project conflict
+invalid range b
+project extra
+invalid extra d
+project unavailable
+invalid unavailable b
+project cycle
+valid
+project empty
+valid
+.
+error 3 9 duplicate-lock
+.
+error 3 9 duplicate-project
+.
+error 1 1 no-project
+.

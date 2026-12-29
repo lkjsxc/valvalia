@@ -1,0 +1,86 @@
+use crate::model::{Catalogue, Range};
+use crate::worker::{Reply, Request};
+
+// A populated empty manifest is distinct from a miss. Its bit is set
+// even if no dependencies were copied into the table.
+pub struct Cache {
+    pub table: Vec<Vec<Range>>,
+    loaded: Vec<bool>,
+    groups: Vec<Vec<Request>>,
+    pub metrics: crate::metrics::Metrics,
+}
+
+impl Cache {
+    pub fn new(size: usize) -> Self {
+        let mut table = Vec::new();
+        let mut loaded = Vec::new();
+        let mut groups = Vec::new();
+        for _ in 0..size {
+            table.push(Vec::new());
+            loaded.push(false);
+            groups.push(Vec::new());
+        }
+        Cache {
+            table,
+            loaded,
+            groups,
+            metrics: crate::metrics::Metrics::new(),
+        }
+    }
+
+    pub fn enqueue(&mut self, request: Request) {
+        let i = request.index;
+        self.groups[i].push(request);
+    }
+
+    fn load(&mut self, book: &Catalogue, index: usize) {
+        self.table[index] = book.releases[index].needs.clone();
+        self.loaded[index] = true;
+        self.metrics.manifest(&self.table[index]);
+    }
+
+    // Group in release order, then keep the owner's explicit order for
+    // the waiting projects within a key. A retry still gets a fresh ticket.
+    pub fn serve(
+        &mut self,
+        book: &Catalogue,
+        shared: bool,
+        verbose: bool,
+        out: &mut String,
+    ) -> Vec<Reply> {
+        let mut replies = Vec::new();
+        for index in 0..self.groups.len() {
+            let count = self.groups[index].len();
+            if count == 0 {
+                continue;
+            }
+            if shared {
+                let action = if self.loaded[index] {
+                    "hit"
+                } else {
+                    self.load(book, index);
+                    "read"
+                };
+                if verbose {
+                    let key = book.releases[index].key;
+                    out.push_str(&format!(
+                        "{} {} {} {}\n",
+                        action,
+                        book.name(key.id),
+                        key.version,
+                        count
+                    ));
+                }
+            }
+            for i in 0..count {
+                if !shared {
+                    self.load(book, index);
+                }
+                let ticket = self.groups[index][i].ticket;
+                replies.push(Reply { ticket, index });
+            }
+            self.groups[index].clear();
+        }
+        replies
+    }
+}

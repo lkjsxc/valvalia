@@ -1,0 +1,9 @@
+fn package<'a>(book: &'a [String]) -> &'a str {
+    let local = vec!["codec".to_string()];
+    assert_eq!(local.len(), 1);
+    book[0].as_str()
+}
+fn main() {
+    let catalogue = vec!["app".to_string()];
+    assert_eq!(package(&catalogue), "app");
+}

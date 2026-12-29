@@ -1,0 +1,100 @@
+// Columns are offsets in the original line, including leading whitespace.
+pub struct Error {
+    pub line: usize,
+    pub column: usize,
+    pub reason: String,
+}
+
+pub fn error(line: usize, column: usize, reason: &str) -> Error {
+    Error {
+        line,
+        column,
+        reason: reason.to_string(),
+    }
+}
+
+pub struct Fields<'a> {
+    pub text: &'a str,
+    pub line: usize,
+    pub start: usize,
+    pub end: usize,
+}
+
+fn space(byte: u8) -> bool {
+    byte == b' ' || byte == b'\t' || byte == b'\r'
+}
+
+impl<'a> Fields<'a> {
+    pub fn new(line: usize, text: &'a str) -> Self {
+        Fields {
+            text,
+            line,
+            start: 0,
+            end: 0,
+        }
+    }
+
+    pub fn bad(&self, reason: &str) -> Error {
+        error(self.line, self.start + 1, reason)
+    }
+
+    pub fn more(&mut self) -> bool {
+        let bytes = self.text.as_bytes();
+        while self.end < bytes.len() && space(bytes[self.end]) {
+            self.end += 1;
+        }
+        self.end < bytes.len()
+    }
+
+    pub fn word(&mut self) -> Result<&'a str, Error> {
+        let present = self.more();
+        self.start = self.end;
+        if !present {
+            return Err(self.bad("missing"));
+        }
+        let bytes = self.text.as_bytes();
+        while self.end < bytes.len() && !space(bytes[self.end]) {
+            self.end += 1;
+        }
+        Ok(&self.text[self.start..self.end])
+    }
+
+    pub fn finish(&mut self) -> Result<(), Error> {
+        if self.more() {
+            self.start = self.end;
+            return Err(self.bad("extra"));
+        }
+        Ok(())
+    }
+
+    pub fn name(&mut self) -> Result<&'a str, Error> {
+        let word = self.word()?;
+        if word.len() > 24 {
+            return Err(self.bad("name-limit"));
+        }
+        for &b in word.as_bytes() {
+            if !b.is_ascii_alphanumeric() && b != b'-' && b != b'_' {
+                return Err(self.bad("name"));
+            }
+        }
+        Ok(word)
+    }
+
+    pub fn number(&mut self) -> Result<usize, Error> {
+        let word = self.word()?;
+        let mut value = 0usize;
+        for &b in word.as_bytes() {
+            if !b.is_ascii_digit() {
+                return Err(self.bad("number"));
+            }
+            value = 10 * value + (b - b'0') as usize;
+            if value > crate::model::VERSION {
+                return Err(self.bad("version-limit"));
+            }
+        }
+        if value == 0 {
+            return Err(self.bad("number"));
+        }
+        Ok(value)
+    }
+}

@@ -1,0 +1,11 @@
+fn pair(a: &mut Vec<usize>, b: &mut Vec<usize>) {
+    a.push(1);
+    b.push(2);
+}
+fn main() {
+    let mut left = Vec::new();
+    let mut right = Vec::new();
+    right.push(0usize);
+    pair(&mut left, &mut right);
+    assert_eq!(left.len(), 1);
+}

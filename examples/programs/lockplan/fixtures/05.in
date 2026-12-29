@@ -1,0 +1,13 @@
+solve
+release z 2 x 1 1
+release x 1 t 2 2
+release b 1 t 1 3
+release a 1 t 2 4 t 1 3 t 2 2
+release t 2 a 1 1 b 1 1
+project tied z 2 2 b 1 1 a 1 2
+why t
+project absent b 1 1
+why z
+project root z 2 2 z 1 2
+why z
+.

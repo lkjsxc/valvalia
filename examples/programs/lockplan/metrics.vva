@@ -1,0 +1,49 @@
+// Logical transport size, independent of allocator capacity and compiler
+// layout. Each integer in a manifest, request or reply is an eight-byte word.
+// The common version index and each final answer are outside this count.
+use crate::model::Range;
+use crate::search::Answer;
+
+pub struct Metrics {
+    trials: usize,
+    backtracks: usize,
+    requests: usize,
+    pub reads: usize,
+    bytes: usize,
+}
+
+impl Metrics {
+    pub fn new() -> Self {
+        Metrics {
+            trials: 0,
+            backtracks: 0,
+            requests: 0,
+            reads: 0,
+            bytes: 0,
+        }
+    }
+
+    pub fn manifest(&mut self, needs: &[Range]) {
+        self.reads += 1;
+        // ID, version and edge count followed by ID, low, high triples.
+        self.bytes += 24 + 24 * needs.len();
+    }
+
+    pub fn exchange(&mut self) {
+        // (project, sequence, package ID, version) in both directions.
+        // The table position is derived from the release key locally.
+        self.requests += 1;
+        self.bytes += 64;
+    }
+
+    pub fn finish(&mut self, answers: &[Answer], out: &mut String) {
+        for answer in answers {
+            self.trials += answer.trials;
+            self.backtracks += answer.backtracks;
+        }
+        out.push_str(&format!(
+            "trials {} backtracks {} requests {} reads {} bytes {}\n",
+            self.trials, self.backtracks, self.requests, self.reads, self.bytes
+        ));
+    }
+}

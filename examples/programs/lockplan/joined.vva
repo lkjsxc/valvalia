@@ -1,0 +1,86 @@
+// Run stateful producers once. Only inspect their messages after the join.
+// The owner can then change the immutable input for the following pass.
+use crate::model::Range;
+use crate::scan::{Error, Fields};
+use crate::search::Index;
+use crate::worker::{Packet, Reply, Slot};
+
+pub trait Outbox {
+    type Output;
+    fn drain(&mut self) -> Self::Output;
+}
+
+fn collect<T: Outbox>(slots: &mut [T]) -> Vec<T::Output> {
+    let mut output = Vec::new();
+    for slot in slots {
+        output.push(slot.drain());
+    }
+    output
+}
+
+pub struct Order {
+    parallel: bool,
+    reverse_slots: bool,
+    reverse_replies: bool,
+}
+
+fn direction(fields: &mut Fields) -> Result<bool, Error> {
+    match fields.word()? {
+        "forward" => Ok(false),
+        "reverse" => Ok(true),
+        _ => Err(fields.bad("order")),
+    }
+}
+
+impl Order {
+    pub fn serial() -> Self {
+        Order {
+            parallel: false,
+            reverse_slots: false,
+            reverse_replies: false,
+        }
+    }
+
+    pub fn parse(fields: &mut Fields) -> Result<Self, Error> {
+        let parallel = match fields.word()? {
+            "serial" => false,
+            "parallel" => true,
+            _ => return Err(fields.bad("executor")),
+        };
+        let reverse_slots = direction(fields)?;
+        let reverse_replies = direction(fields)?;
+        fields.finish()?;
+        Ok(Order {
+            parallel,
+            reverse_slots,
+            reverse_replies,
+        })
+    }
+
+    pub fn pass(&self, slots: &mut [Slot], list: &Index, table: &[Vec<Range>]) -> Vec<Packet> {
+        // A project ID travels with its state and outstanding messages.
+        // Deliberately vary the mapping to leaf positions in the split.
+        if self.reverse_slots {
+            slots.reverse();
+        }
+        if self.parallel {
+            crate::parallel::advance(slots, list, table);
+        } else {
+            for slot in slots.iter_mut() {
+                slot.advance(list, table);
+            }
+        }
+        let mut packets = collect(slots);
+        if self.reverse_slots {
+            slots.reverse();
+            packets.reverse();
+        }
+        packets
+    }
+
+    pub fn deliveries(&self, replies: &mut [Reply]) {
+        if self.reverse_replies {
+            replies.reverse();
+        }
+    }
+}

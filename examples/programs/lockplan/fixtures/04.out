@@ -1,0 +1,35 @@
+project upgrade
+lock app 2 codec 1 io 1
+changes 1 added 0
+delta app 1 2
+project forced
+lock app 2 codec 2 io 2
+changes 3 added 0
+delta app 1 2
+delta codec 1 2
+delta io 1 2
+project unchanged
+lock app 2 codec 1 io 1
+changes 0 added 0
+project tie
+lock app 2 codec 2 io 2
+changes 1 added 3
+delta app 0 2
+delta codec 0 2
+delta io 0 2
+delta removed 9 0
+project removed
+lock
+changes 3 added 0
+delta app 1 0
+delta codec 1 0
+delta io 1 0
+.
+project fewer
+lock x 1
+changes 0 added 1
+delta x 0 1
+.
+project partial
+limit search
+.

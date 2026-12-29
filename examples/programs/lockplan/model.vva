@@ -1,0 +1,125 @@
+// IDs survive sorting. Only the order vector defines the tie break.
+pub const NAMES: usize = 12;
+pub const RELEASES: usize = 24;
+pub const EDGES: usize = 96;
+pub const VERSION: usize = 9999;
+
+#[derive(Clone, Copy)]
+pub struct Key {
+    pub id: usize,
+    pub version: usize,
+}
+
+#[derive(Clone, Copy)]
+pub struct Range {
+    pub id: usize,
+    pub low: usize,
+    pub high: usize,
+}
+
+pub struct Release {
+    pub key: Key,
+    pub needs: Vec<Range>,
+}
+
+pub struct Catalogue {
+    pub names: Vec<String>,
+    pub order: Vec<usize>,
+    pub releases: Vec<Release>,
+    pub edges: usize,
+}
+
+impl Catalogue {
+    pub fn new() -> Self {
+        Catalogue {
+            names: Vec::new(),
+            order: Vec::new(),
+            releases: Vec::new(),
+            edges: 0,
+        }
+    }
+
+    pub fn name(&self, id: usize) -> &str {
+        self.names[id].as_str()
+    }
+
+    // The same ASCII order governs lock output and per-project usage.
+    pub fn selected<'a>(&'a self, lock: &'a Lock) -> impl Iterator<Item = usize> + 'a {
+        self.order.iter().copied().filter(move |id| lock[*id] != 0)
+    }
+
+    pub fn intern(&mut self, text: &str) -> Option<usize> {
+        let mut pos = 0usize;
+        for &id in &self.order {
+            if text == self.name(id) {
+                return Some(id);
+            }
+            if text < self.name(id) {
+                break;
+            }
+            pos += 1;
+        }
+        let id = self.names.len();
+        if id == NAMES {
+            return None;
+        }
+        self.names.push(text.to_string());
+        self.order.insert(pos, id);
+        Some(id)
+    }
+
+    pub fn index(&self, key: Key) -> Option<usize> {
+        for i in 0..self.releases.len() {
+            let other = self.releases[i].key;
+            if other.id == key.id && other.version == key.version {
+                return Some(i);
+            }
+        }
+        None
+    }
+
+    pub fn insert(&mut self, release: Release) {
+        let key = release.key;
+        let mut pos = 0usize;
+        for other in &self.releases {
+            let a = self.name(key.id);
+            let b = self.name(other.key.id);
+            if a < b || (a == b && key.version < other.key.version) {
+                break;
+            }
+            pos += 1;
+        }
+        self.releases.insert(pos, release);
+    }
+
+    pub fn listing(&self) -> String {
+        let mut out = String::new();
+        for item in &self.releases {
+            let k = item.key;
+            out.push_str(&format!("release {} {}", self.name(k.id), k.version));
+            for r in &item.needs {
+                out.push_str(&format!(" {} {} {}", self.name(r.id), r.low, r.high));
+            }
+            out.push('\n');
+        }
+        out
+    }
+}
+
+pub const PROJECTS: usize = 32;
+
+// No release can have version zero. An old version need not exist today.
+pub type Lock = [usize; NAMES];
+
+pub struct Project {
+    pub name: String,
+    pub roots: Vec<Range>,
+    pub old: Lock,
+    pub why: String,
+}
+
+impl Range {
+    pub fn allows(&self, version: usize) -> bool {
+        self.low <= version && version <= self.high
+    }
+}

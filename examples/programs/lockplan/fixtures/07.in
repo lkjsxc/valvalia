@@ -1,0 +1,7 @@
+ask
+release a 1
+release a 2 gone 1 2
+project fallback a 1 2
+old a 2
+project empty
+.

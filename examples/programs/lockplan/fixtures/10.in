@@ -1,0 +1,18 @@
+test
+audit
+release app 1 codec 1 2
+release app 2 codec 1 2
+release codec 1 io 1 1
+release codec 2 io 2 2
+release io 1
+release io 2
+project upgrade app 2 2
+old app 1 codec 1 io 1
+why io
+inject 5 repeat
+project dropped app 2 2
+inject 1 cancel
+inject 1 hold
+project empty
+project impossible gone 1 1
+.

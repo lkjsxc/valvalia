@@ -1,0 +1,26 @@
+test
+order parallel forward forward
+audit
+release app 1 lib 1 2
+release lib 1
+release lib 2
+project one app 1 1 lib 1 1
+why lib
+inject 1 cross
+inject 1 hold
+inject 2 repeat
+project two app 1 1 lib 2 2
+why app
+project stop app 1 1
+inject 1 cancel
+project empty
+.
+test
+order parallel forward forward
+audit
+release app 1 lib 1 1
+release lib 1
+project app app 1 1
+why lib
+project direct lib 1 1
+.
