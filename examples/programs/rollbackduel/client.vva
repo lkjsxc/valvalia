@@ -20,6 +20,7 @@ pub struct Frame {
 
 pub struct Client {
     pub side: Player,
+    pub work: crate::accounting::Work,
     history: Vec<Input>,
     pub frames: Vec<Frame>,
     state: State,
@@ -32,6 +33,7 @@ pub struct Client {
 pub fn new_client(side: Player, reference: bool, width: usize) -> Client {
     Client {
         side,
+        work: crate::accounting::zero(),
         history: Vec::with_capacity(width),
         frames: Vec::with_capacity(width),
         state: initial(),
@@ -97,6 +99,7 @@ impl Client {
             }
         }
         if first != 0 {
+            self.work.corrections += 1;
             self.simulate(first - self.base_tick - 1);
         }
         first
@@ -105,19 +108,35 @@ impl Client {
     // A frame contains the action used, including a repeated guess. Thus
     // its predecessor supplies exactly the prediction seed for a suffix.
     fn simulate(&mut self, first: usize) {
-        let start = if self.reference { 0 } else { first };
         let mut last = self.base_moves.get(self.side.other());
-        if start > 0 {
-            last = self.frames[start - 1].moves.get(self.side.other());
-        }
-        if start == 0 {
-            self.state = self.base_state;
-        } else if start < self.frames.len() {
-            self.state = self.frames[start].before;
-        }
         let base = self.base_tick;
         let side = self.side;
-        for i in start..self.history.len() {
+        if self.reference {
+            self.work.replay(0, self.history.len());
+            // Reconstruct from the initial state every time, without
+            // rewriting frames whose inputs could not have changed.
+            let mut state = initial();
+            for i in 0..first {
+                let input = self.history[i];
+                if let Some(action) = input.remote {
+                    last = action;
+                }
+                let moves = Pair::from_view(side, input.own, last);
+                state = step(state, moves).state;
+            }
+            self.state = state;
+        } else {
+            self.work.replay(first, self.history.len());
+            if first == 0 {
+                self.state = self.base_state;
+            } else {
+                last = self.frames[first - 1].moves.get(side.other());
+                if first < self.frames.len() {
+                    self.state = self.frames[first].before;
+                }
+            }
+        }
+        for i in first..self.history.len() {
             let frame = {
                 let (state, history) = self.fields();
                 let input = history[i];

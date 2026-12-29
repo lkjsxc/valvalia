@@ -4,8 +4,8 @@ From the repository root, set `VALVALIA_COMPILER` to the absolute path of a
 valvalia binary with its accompanying `library` directory. Put rustc on PATH.
 
 ```sh
-python3 -B examples/programs/rollbackduel/check.py interpreter --through 10
-python3 -B examples/programs/rollbackduel/check.py native --through 10
+python3 -B examples/programs/rollbackduel/check.py interpreter --through 11
+python3 -B examples/programs/rollbackduel/check.py native --through 11
 ```
 
 The arena table prints the resulting A and B cells for every initial
@@ -80,3 +80,31 @@ deliveries in tick and player order, then `open` leaves the match playable.
 The owner clears the workers and replays the original confirmed prefix
 from the initial state against each published point and the final state.
 After explicit shutdown use a match header to begin another game.
+
+## Measuring replay
+
+`bench MODE SCHEDULE` runs 96 ticks at W=8. MODE is `history` or `saved`.
+In `immediate`, both alternate hit and idle with delivery every tick.
+`burst` delivers eight ticks of idle together. `wrong` alternates windows
+of hit/guard and idle/hit. Both guesses are wrong on the first tick of
+every window. The benchmark uses the same workers, validates the joined
+windows and checks each confirmed state against the original. It omits
+per-tick printing and ticket reconciliation.
+
+The `speed` row gives simulated client ticks, combined peak pre-tick states,
+client corrections, reply bytes, request pairs, then official A and B
+scores. Byte counts use the actual [fixed projection](snapshot.vva) of
+each owned reply. A 13-byte header holds a little-endian u64 ID, u8 side,
+u16 correction start and u16 length. Each 18-byte row has a u16 tick,
+six bytes for each of two states (two u8 cells and two u16 scores), two
+action bytes, one known flag and the two-bit event mask in one byte.
+This measures snapshot data volume. In-memory object and allocator sizes
+are implementation dependent.
+
+Use `--timings` for the six measurements alone, or `--functional` for the
+remaining checks. The driver times process launch through stdout collection
+with a monotonic host clock. Interpreter times include loading and checking
+fresh IR. Native and Rust times exclude compilation. The Rust witness
+creates two scoped workers for each request and retains their owned
+histories. Its benchmark uses adjacent positions since none of the
+schedules contains movement. Timings are observations on a shared machine.

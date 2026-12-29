@@ -114,3 +114,13 @@ impl Workers {
         assert!(self.slots.is_empty());
     }
 }
+
+impl Workers {
+    pub fn work(&self) -> crate::accounting::Work {
+        let mut total = crate::accounting::zero();
+        for slot in &self.slots {
+            total.combine(slot.client.work);
+        }
+        total
+    }
+}

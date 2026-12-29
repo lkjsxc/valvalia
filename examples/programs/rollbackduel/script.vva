@@ -17,6 +17,7 @@ pub fn fault(field: usize, reason: &'static str) -> Fault {
 
 pub enum Command {
     Table,
+    Speed(bool, crate::speed::Schedule),
     Close(bool),
     Exact,
     Delayed(bool, usize),
@@ -50,6 +51,21 @@ pub fn parse(line: &str) -> Result<Command, Fault> {
         "finish" | "abort" => {
             count(&words, 1)?;
             Ok(Command::Close(words[0] == "finish"))
+        }
+        "bench" => {
+            count(&words, 3)?;
+            let reference = match words[1] {
+                "history" => true,
+                "saved" => false,
+                _ => return Err(fault(2, "mode")),
+            };
+            let schedule = match words[2] {
+                "immediate" => crate::speed::Schedule::Immediate,
+                "burst" => crate::speed::Schedule::Burst,
+                "wrong" => crate::speed::Schedule::Wrong,
+                _ => return Err(fault(3, "schedule")),
+            };
+            Ok(Command::Speed(reference, schedule))
         }
         "arena" => {
             count(&words, 1)?;

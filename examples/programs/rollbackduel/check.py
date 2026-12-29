@@ -284,8 +284,8 @@ def mutation(cmd, work):
     change("        base_tick: 0,", "        arrival: Action::Idle,\n        base_tick: 0,")
     change("self.history[i].remote = Some(fact.action);",
            "self.arrival = fact.action; self.history[i].remote = Some(fact.action);")
-    change("let base = self.base_tick;",
-           "if first == self.frames.len() { last = self.arrival; } let base = self.base_tick;")
+    change("for i in first..self.history.len() {",
+           "if first == self.frames.len() { last = self.arrival; } for i in first..self.history.len() {")
     file.write_text(original)
     wrong_cmd = [work / "main.vva" if arg == HERE / "main.vva" else arg for arg in cmd]
     got = run(wrong_cmd, data)
@@ -307,6 +307,19 @@ def check(args, work):
     run(["rustc", "--edition=2021", "-O", HERE / "witness.rs", "-o", rust])
     cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", args.engine,
            "--grant", "out", "--grant", "input"]
+    if args.timings or (args.through >= 11 and not args.functional and not args.mutation):
+        import timings
+        ir = work / "duel.vvair"
+        run([V, "ir", HERE / "main.vva", *FLAGS, "-o", ir])
+        if args.engine == "native":
+            bench = [work / "duel"]
+            run([V, "build", ir, *FLAGS, "-o", *bench, "--grant", "input", "--grant", "out"])
+        else:
+            bench = [ir if arg == HERE / "main.vva" else arg for arg in cmd]
+        timings.measure(run, compare, bench, rust, args.engine)
+        if args.timings:
+            print("complete 6/6 timings with Rust")
+            return
     if args.mutation:
         mutation(cmd, work)
         return
@@ -355,9 +368,11 @@ def check(args, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 11), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 12), required=True)
     parser.add_argument("--mutation", action="store_true")
     parser.add_argument("--half", type=int, choices=(1, 2))
+    parser.add_argument("--timings", action="store_true")
+    parser.add_argument("--functional", action="store_true")
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as temp:

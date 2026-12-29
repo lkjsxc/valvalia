@@ -1,3 +1,6 @@
+mod speed;
+mod accounting;
+mod snapshot;
 mod recovery;
 mod worker;
 mod message;
@@ -28,6 +31,7 @@ fn new_game() -> Game {
 fn apply(game: &mut Game, cmd: Command, out: &mut Stdout) -> Result<(), Fault> {
     match cmd {
         Command::Close(_) => return Err(fault(1, "mode")),
+        Command::Speed(reference, schedule) => speed::measure(reference, schedule).report(out),
         Command::Table => arena::table(out),
         Command::Exact => *game = new_game(),
         Command::Delayed(reference, width) => {

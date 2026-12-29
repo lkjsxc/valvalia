@@ -1,0 +1,27 @@
+//! Work counters belong to the timelines. The high water mark counts
+//! distinct saved pre-tick states, including those kept by the reference.
+#[derive(Clone, Copy)]
+pub struct Work {
+    pub simulated: usize,
+    pub peak: usize,
+    pub corrections: usize,
+}
+
+pub fn zero() -> Work {
+    Work { simulated: 0, peak: 0, corrections: 0 }
+}
+
+impl Work {
+    pub fn replay(&mut self, start: usize, len: usize) {
+        self.simulated += len - start;
+        if len > self.peak {
+            self.peak = len;
+        }
+    }
+
+    pub fn combine(&mut self, other: Work) {
+        self.simulated += other.simulated;
+        self.peak += other.peak;
+        self.corrections += other.corrections;
+    }
+}
