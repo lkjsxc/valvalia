@@ -1043,6 +1043,16 @@ Store selectors participate in the checked interface even on a unit result.
 Every external write, including a nested call, must preserve the entry name,
 clear the reference or use a permitted source. The body conservatively reads
 the entry name and all permitted sources even before the first write.
+A view read below a replaced reference comes from what the body has put in that
+slot, on any path to the read. An exact source is the new referent, so the read
+names the same path below it. A bound shows some part of its storage: the read
+names the path below every part that can be the new referent, and nothing if it
+has none. A slice or an array lies wherever one of its elements does. Where the
+parts have no finite list, the read names the whole source. Around a loop, a name
+behind a second reference is widened to the declared source that covers it. A
+result or a further store must declare these names
+([accepted](../tests/conformance/own_stores/replaced_read.vvair),
+[refused](../tests/conformance/own_stores/replaced_read_put_rows_forged.vvair)).
 The caller resolves all inputs against one pre-call state, then joins them
 into every possible destination. This also applies to a single exact field.
 A stored view of an exclusive argument keeps the ended exclusive loan, as a
