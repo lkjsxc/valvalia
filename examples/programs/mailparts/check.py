@@ -67,6 +67,8 @@ def cases(stage):
         yield from stage9()
     if stage >= 10:
         yield from stage10()
+    if stage >= 11:
+        yield from stage11()
 
 
 def cases_end():
@@ -306,6 +308,25 @@ def stage10():
         yield "list|2|1", mail, listing
 
 
+def stage11():
+    # Complete-prefix path and the streaming path must agree on every
+    # cut around the first exceptional or padded token.
+    for mode, data, answer in [
+        (b"base64", b"QUJD"*5+b"AA==", (b"ABC"*5+b"\0").hex()+"\n"),
+        (b"quoted-printable", b"=41"*7+b"=\r\nQ", (b"A"*7+b"Q").hex()+"\n"),
+        (b"7bit", b"abcdefghijklmno\r\nZ", b"abcdefghijklmno\r\nZ".hex()+"\n"),
+    ]:
+        for cut in (15, 16, 17, len(data)):
+            yield f"1@{cut}", encoded(mode)+data, answer
+    for mode, body, why, p in [
+        (b"base64", b"QUJD"*5+b"AB==", "bits", 21),
+        (b"quoted-printable", b"=41"*6+b"=Z1", "hex", 19),
+        (b"7bit", b"a"*20+b"\0", "7bit", 20),
+    ]:
+        h = encoded(mode)
+        yield "list", h+body, f"error {why} {len(h)+p}\n"
+
+
 def frame(cmd, mail):
     return f"{len(mail)} {cmd}\n".encode() + mail
 
@@ -330,6 +351,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
     parser.add_argument("--through", type=int, required=True)
+    parser.add_argument("--only", choices=["corpus", "speed"])
     opt = parser.parse_args()
     tests = list(cases(opt.through))
     (ROOT / "target").mkdir(exist_ok=True)
@@ -337,10 +359,19 @@ def main():
         rust = Path(work) / "witness"
         subprocess.run(["rustc", "--edition=2021", "-O", HERE / "witness.rs",
                         "-o", rust], check=True, timeout=20)
-        verify([rust], tests)
-        argv = [V, "run", HERE / "main.vva", *FLAGS, "--engine", opt.engine, *GRANTS, "--"]
-        verify(argv, tests)
-    print("PASS", opt.engine, opt.through, len(tests), "cases and Rust")
+        if opt.only in (None, "corpus"):
+            verify([rust], tests)
+            argv = [V, "run", HERE / "main.vva", *FLAGS, "--engine", opt.engine, *GRANTS, "--"]
+            verify(argv, tests)
+            print("CORPUS", len(tests), "cases and Rust", flush=True)
+        if opt.through >= 11 and opt.only in (None, "speed"):
+            import speed
+            sample = speed.workloads(frame, mixed, encoded, NL)
+            speed.measure([rust, "timing"], "rust", *sample)
+            timing = [V, "run", HERE/"main.vva", *FLAGS, "--engine", opt.engine,
+                      "--entry", "timing", "--grant", "input", "--grant", "out", "--grant", "clock"]
+            speed.measure(timing, opt.engine, *sample)
+    print("PASS", opt.engine, opt.through, opt.only or "all")
 
 
 if __name__ == "__main__":

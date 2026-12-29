@@ -2,6 +2,8 @@ mod header;
 mod delimiter;
 mod tree;
 mod mailbox;
+mod measure;
+mod metrics;
 mod delivery;
 mod worker;
 mod pool;
@@ -12,6 +14,7 @@ mod render;
 mod output;
 mod base64;
 mod decode;
+mod bulk;
 mod quoted;
 mod token;
 mod problem;
@@ -79,5 +82,12 @@ pub fn main(mut input: Stdin, mut out: Stdout, mut args: Arguments) {
         out.write(response.as_bytes());
         out.write(b".\n");
         offset = frame.end;
+    }
+}
+
+// This separate entry alone receives time authority.
+pub fn timing(mut input: Stdin, mut out: Stdout, mut clock: Clock) {
+    if let Err(fault) = measure::run(&mut input, &mut out, &mut clock) {
+        out.write(fault.describe().as_bytes());
     }
 }

@@ -24,7 +24,7 @@ pub fn empty() -> Quartet {
     }
 }
 
-fn value(b: u8) -> Option<u32> {
+pub fn value(b: u8) -> Option<u32> {
     if b >= b'A' && b <= b'Z' {
         return Some((b - b'A') as u32);
     }
@@ -44,6 +44,10 @@ fn value(b: u8) -> Option<u32> {
 }
 
 impl Quartet {
+    pub fn clear(&self) -> bool {
+        self.count == 0 && !self.sealed
+    }
+
     fn pad(&mut self, pos: usize, out: &mut Vec<u8>) -> Result<(), Fault> {
         if self.count < 2 {
             return Err(at("padding", pos));

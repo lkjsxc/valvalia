@@ -88,7 +88,42 @@ impl Decoder {
         }
     }
 
+    fn clean(&self) -> bool {
+        self.cr.is_none() && self.escape.clear() && self.quartet.clear()
+    }
+
     pub fn feed(&mut self, mail: &[u8], start: usize, end: usize, out: &mut Vec<u8>) -> Result<(), Fault> {
+        let mut pos = start;
+        if end - start >= 16 {
+            // Finish a token continued from the previous dispatch. Bound
+            // this lookahead even for a padded group or a long run of CRLF.
+            while pos < start + 4 && !self.clean() {
+                self.slow(mail, pos, pos + 1, out)?;
+                pos += 1;
+            }
+            if self.clean() {
+                let mut span = crate::bulk::Span {
+                    pos,
+                    column: self.column,
+                    room: MAX_DECODED - self.produced,
+                };
+                match self.encoding {
+                    Encoding::Seven => span.seven(mail, end, out),
+                    Encoding::Quoted => span.quoted(mail, end, out),
+                    Encoding::Base64 => span.base64(mail, end, out),
+                }
+                self.produced = MAX_DECODED - span.room;
+                self.column = span.column;
+                pos = span.pos;
+            }
+        }
+        if pos < end {
+            self.slow(mail, pos, end, out)?;
+        }
+        Ok(())
+    }
+
+    fn slow(&mut self, mail: &[u8], start: usize, end: usize, out: &mut Vec<u8>) -> Result<(), Fault> {
         if matches!(self.encoding, Encoding::Quoted) {
             let result = read_tokens(mail, start, end, Printable, self, out);
             if let Err(bad) = result {

@@ -22,7 +22,7 @@ pub fn empty() -> Escape {
     Escape { start: None, high: None }
 }
 
-fn digit(b: u8) -> Option<u8> {
+pub fn digit(b: u8) -> Option<u8> {
     if b >= b'0' && b <= b'9' {
         return Some(b - b'0');
     }
@@ -36,6 +36,10 @@ fn digit(b: u8) -> Option<u8> {
 }
 
 impl Escape {
+    pub fn clear(&self) -> bool {
+        self.start.is_none()
+    }
+
     pub fn accept(&mut self, b: u8, pos: usize, out: &mut Vec<u8>) -> Result<(), Fault> {
         if self.start.is_none() {
             if b == b'=' {

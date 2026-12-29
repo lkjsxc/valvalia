@@ -9,13 +9,14 @@ use crate::delivery::{self, Counts};
 use crate::mailbox::Reply;
 
 pub struct Session {
+    pub metrics: crate::metrics::Metrics,
     sequence: usize,
     delayed: Option<Reply>,
     slots: Vec<Slot>,
 }
 
 pub fn session() -> Session {
-    Session { sequence: 0, delayed: None, slots: Vec::new() }
+    Session { metrics: crate::metrics::zero(), sequence: 0, delayed: None, slots: Vec::new() }
 }
 
 // Search errors after the last join. Traversing the receipts in their
@@ -45,6 +46,7 @@ impl Session {
     pub fn decode(&mut self, mail: &[u8], nodes: &[Node], ids: &[usize], plan: Plan)
         -> Result<Checked, Fault> {
         self.sequence += 1;
+        self.metrics = crate::metrics::zero();
         self.resize(plan.width);
         let mut stats = delivery::counts();
         let result = self.execute(mail, nodes, ids, &plan, &mut stats);
@@ -89,9 +91,11 @@ impl Session {
             }
             plan.prepare(&mut self.slots, pass)?;
             pass += 1;
+            self.metrics.issue(&self.slots);
             for slot in &mut self.slots {
                 slot.run(mail);
             }
+            self.metrics.joined(&self.slots);
             // Cancellation after the second join exercises both previously
             // accepted data and new, still private replies.
             if plan.policy.cancel && pass == 2 {

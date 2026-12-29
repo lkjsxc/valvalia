@@ -7,7 +7,7 @@ Run from the repository root with the prebuilt compiler and its adjacent library
 V=$VALVALIA_COMPILER
 printf 'Subject: Example\r\n\r\nOne' | "$V" run examples/programs/mailparts/main.vva --no-store --library-dir "${V%/*}/library" --engine native --grant args --grant input --grant out -- headers
 for e in interpreter native; do
-    python3 -B examples/programs/mailparts/check.py "$e" --through 10
+    python3 -B examples/programs/mailparts/check.py "$e" --through 11
 done
 ```
 
@@ -105,3 +105,38 @@ saves the first batch and replay offers it before a new one with matching
 path and chunk. The old message number must be refused. Use cancel to abort
 after join two, before delivery. Release every assigned slot on all exits.
 A failed or cancelled request publishes no accumulated output.
+
+## Reproduce the timings
+
+From stage 11 the check also runs the timing entry with input, out and clock.
+Read lines beginning with TIME as engine, shape, byte budget, encoded input,
+decoded output, passes, data batches, empty batches, finishes, peak logical
+output bytes, digest and elapsed nanoseconds. A budget of 65536 reads whole
+bodies. The 18 cases put 18 equal 256-byte blocks in 18 leaves, one leaf
+or four leaves holding 1, 2, 14 and 1 blocks. They contain no padding or
+soft breaks. 64-byte cuts can still split hex escapes.
+
+Each interval covers one slot decoding all leaves, including dispatch,
+validation, returned batches and receipts. Count the last finish as a pass.
+The peak excludes capacity, duplicate storage during a copy, rendering
+and the separate untimed reference. It equals the full decoded length
+because publication waits for the last leaf. Rust uses the whole-body
+decoder on complete token prefixes in each block and checks against an
+unchunked reference. It times its own loop without the valvalia slot protocol.
+Compare the work of each implementation on identical bodies. A single
+interval is sensitive to host load and does not establish a throughput bound.
+
+A large run may be split into independent checks. Run each with the
+same engine and stage using `--only corpus` and `--only speed`.
+This starts a fresh process for each check. The corpus always keeps
+its batch intact, including the two messages in the replay test.
+The speed run uses the timing entry and a separate batch.
+
+For a reduced iterator measurement, run this for each engine. Expect
+1,512 tokens and elapsed nanoseconds.
+
+```sh
+"$V" run examples/programs/mailparts/fixtures/token-cost.vva --no-store --library-dir "${V%/*}/library" --engine native --grant clock --grant out
+```
+
+[Observed timings](timings.md) include the original byte loop and the complete-token path.

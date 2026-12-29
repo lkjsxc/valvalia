@@ -1,3 +1,4 @@
+mod timing;
 use std::io::{self, Read};
 type Answer<T> = Result<T, String>;
 
@@ -443,8 +444,14 @@ fn run(raw: &[u8], cmd: &str) -> Answer<String> {
                 schedule(&parts, width, script)?
             }
         }
-        if spec.split('|').nth(3).unwrap_or("").split(',').any(|x|x=="cancel") {
-            return fail("cancelled",2);
+        if spec
+            .split('|')
+            .nth(3)
+            .unwrap_or("")
+            .split(',')
+            .any(|x| x == "cancel")
+        {
+            return fail("cancelled", 2);
         }
         workers(raw, &parts, width)
     };
@@ -474,6 +481,9 @@ fn main() {
     io::stdin().read_to_end(&mut input).unwrap();
     let mut raw = &input[..];
     let cmd = std::env::args().nth(1).unwrap_or_else(|| "list".into());
+    if cmd == "timing" {
+        return timing::run(raw);
+    }
     if cmd != "batch" {
         print!("{}", run(raw, &cmd).unwrap_or_else(|e| e));
         return;
