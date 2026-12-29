@@ -1,0 +1,81 @@
+// Independent comparison, including the malformed requests in the fixture set.
+use std::fmt::Write;
+use std::io::{self, BufRead};
+
+struct Input {
+    h: [usize; 13],
+    grids: Vec<Vec<u8>>,
+}
+
+type Problem = (usize, &'static str);
+
+fn parse(line: &[u8]) -> Result<Input, Problem> {
+    let mut words = line.split(|b| *b == b' ').filter(|s| !s.is_empty());
+    let mut take = |i, min, max| {
+        let mut num = 0usize;
+        for &b in words.next().ok_or((i, "short"))? {
+            if !b.is_ascii_digit() { return Err((i, "digit")); }
+            num = num * 10 + usize::from(b - b'0');
+            if num > max { return Err((i, "range")); }
+        }
+        if num < min { return Err((i, "range")); }
+        Ok(num)
+    };
+    let mut h = [0; 13];
+    for (i, (lo, mut hi)) in [
+        (1,1), (1,64), (1,64), (0,8), (1,64), (0,255), (1,64),
+        (0,0), (0,0), (1,4), (0,1), (0,0), (0,0)
+    ].into_iter().enumerate() {
+        match i {
+            7 => hi = h[1] - 1,
+            8 => hi = h[2] - 1,
+            12 => hi = h[6],
+            _ => (),
+        }
+        h[i] = take(i, lo, hi)?;
+        if i == 3 && h[1].min(h[2]) <= 2*h[3] { return Err((3,"interior")); }
+    }
+    let [_, w, y, r, _, _, n, ..] = h;
+    if (n-1)*(2*r+1).pow(2)*(w-2*r)*(y-2*r) > 2_000_000 {
+        return Err((6,"work"));
+    }
+    let mut grids = Vec::new();
+    for g in 0..n+3 {
+        let mut grid = Vec::new();
+        for i in 0..w*y {
+            grid.push(take(13+g*w*y+i, 0, 255)? as u8);
+        }
+        grids.push(grid);
+    }
+    if words.next().is_some() { return Err((13+(n+3)*w*y,"extra")); }
+    Ok(Input { h, grids })
+}
+
+fn answer(input: Input) -> String {
+    let Input { h, grids } = input;
+    let [_, w, y, r, win, t, n, ..] = h;
+    let mut out = format!("grid {w} {y} {r} {win} {t} {n}\n");
+    for (i, a) in grids.iter().enumerate() {
+        if i < 3 {
+            writeln!(out, "dark {i} {a:?}").unwrap();
+        } else {
+            writeln!(out, "raw {} {a:?}", i-3).unwrap();
+        }
+    }
+    out
+}
+
+fn main() {
+    for row in io::stdin().lock().split(b'\n') {
+        let line = row.unwrap();
+        if line.len() > 1_200_000 {
+            println!("error line long");
+        } else {
+            match parse(&line) {
+                Ok(input) => print!("{}", answer(input)),
+                Err((at, why)) => println!("error {at} {why}"),
+            }
+        }
+        println!(".");
+    }
+}

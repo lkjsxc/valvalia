@@ -1,0 +1,115 @@
+"""Batch independent synthetic observations and compare the complete text."""
+import argparse
+from dataclasses import dataclass, replace
+from itertools import product
+import os
+from pathlib import Path
+import subprocess
+
+HERE = Path(__file__).resolve().parent
+WORK = Path("target/starstack").resolve()
+V = Path(os.environ["VALVALIA_COMPILER"])
+FLAGS = ["--no-store", "--library-dir", V.parent / "library"]
+GRANTS = ["--grant", "input", "--grant", "out"]
+
+
+@dataclass
+class Sky:
+    w: int
+    h: int
+    frames: list
+    darks: list = None
+    radius: int = 0
+    window: int = 2
+    tolerance: int = 255
+    x: int = 0
+    y: int = 0
+    slots: int = 1
+    reverse: int = 0
+    fault: int = 0
+    pause: int = 0
+
+    def __post_init__(self):
+        if self.darks is None:
+            self.darks = [[0] * (self.w * self.h) for _ in range(3)]
+        assert len(self.darks) == 3
+        assert all(len(g) == self.w*self.h for g in self.darks+self.frames)
+
+    def header(self):
+        return [self.w, self.h, self.radius, self.window, self.tolerance, len(self.frames)]
+
+    def encode(self, mode):
+        words = [mode, *self.header(), self.x, self.y, self.slots, self.reverse,
+                 self.fault, self.pause]
+        for g in self.darks+self.frames:
+            words.extend(g)
+        return " ".join(map(str, words))
+
+
+def oracle(s, mode):
+    lines = ["grid " + " ".join(map(str, s.header()))]
+    lines += [f"dark {i} {g}" for i, g in enumerate(s.darks)]
+    lines += [f"raw {i} {g}" for i, g in enumerate(s.frames)]
+    return "\n".join(lines)
+
+
+def invalid():
+    base = Sky(1, 1, [[255]]).encode(1).split()
+    for i, value, why in [(1,0,"range"), (2,65,"range"), (3,1,"interior"),
+                          (3,-1,"digit"), (4,0,"range"), (4,65,"range"),
+                          (5,256,"range"), (6,0,"range"), (6,65,"range"),
+                          (7,1,"range"), (8,1,"range"), (9,5,"range"),
+                          (13,256,"range"), (16,"x","digit")]:
+        fields = base.copy()
+        fields[i] = str(value)
+        yield " ".join(fields), f"error {i} {why}"
+    yield "1 64 64 8 1 0 64 0 0 1 0 0 0", "error 6 work"
+    yield " ".join(base[:-1]), "error 16 short"
+    yield " ".join(base+["1"]), "error 17 extra"
+    yield "", "error 0 short"
+
+
+def cases(through):
+    s = Sky(3, 1, [[0,20,255],[3,21,100]], [[0,1,2],[1,2,3],[2,3,4]],
+            tolerance=8, x=1)
+    row = (HERE/"fixtures/row.txt").read_text().strip()
+    assert row == s.encode(1)
+    yield row, oracle(s, 1)
+    yield from invalid()
+    yield s.encode(1).replace(" ", "  "), oracle(s, 1)
+
+
+def run(cmd, data=b"", timeout=120):
+    p = subprocess.run(cmd, input=data, stdout=subprocess.PIPE, timeout=timeout, check=True)
+    return p.stdout
+
+
+def compare(name, output, pairs):
+    blocks = output.decode().split(".\n")
+    if blocks.pop() != "" or len(blocks) != len(pairs):
+        raise AssertionError((name, "framing", len(blocks), len(pairs)))
+    for i, (got, (req, want)) in enumerate(zip(blocks, pairs)):
+        if got != want + "\n":
+            from difflib import unified_diff
+            delta = unified_diff(want.splitlines(), got.splitlines(), n=1)
+            raise AssertionError(f"{name} request {i} {req[:140]}\n" + "\n".join(delta)[:1200])
+
+
+def check(engine, through):
+    WORK.mkdir(parents=True, exist_ok=True)
+    pairs = list(cases(through))
+    data = "".join(line+"\n" for line, _ in pairs).encode()
+    rust = WORK/"reference"
+    run(["rustc", "--edition=2021", HERE/"reference.rs", "-o", rust])
+    compare("Rust", run([rust], data), pairs)
+    cmd = [V, "run", HERE/"main.vva", *FLAGS, "--engine", engine, *GRANTS]
+    compare(engine, run(cmd, data), pairs)
+    print(f"{engine} through {through} complete {len(pairs)}/{len(pairs)} requests vs Python and Rust")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("engine", choices=["interpreter", "native"])
+    parser.add_argument("--through", type=int, required=True)
+    args = parser.parse_args()
+    check(args.engine, args.through)
