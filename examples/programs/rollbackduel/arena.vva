@@ -1,0 +1,56 @@
+//! One simultaneous step. Position is ordered, even when both moves are cancelled.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    Idle,
+    Left,
+    Right,
+    Hit,
+    Guard,
+}
+
+pub const ACTIONS: [Action; 5] = [
+    Action::Idle, Action::Left, Action::Right, Action::Hit, Action::Guard,
+];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Pair {
+    pub a: Action,
+    pub b: Action,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Position {
+    pub a: usize,
+    pub b: usize,
+}
+
+pub fn start() -> Position {
+    Position { a: 2, b: 3 }
+}
+
+fn destination(cell: usize, action: Action) -> usize {
+    match action {
+        Action::Left if cell > 0 => cell - 1,
+        Action::Right if cell < 6 => cell + 1,
+        _ => cell,
+    }
+}
+
+pub fn advance(old: Position, moves: Pair) -> Position {
+    let a = destination(old.a, moves.a);
+    let b = destination(old.b, moves.b);
+    if a < b { Position { a, b } } else { old }
+}
+
+pub fn table(out: &mut Stdout) {
+    for a in 0..6 {
+        for b in a + 1..7 {
+            for x in ACTIONS {
+                for y in ACTIONS {
+                    let p = advance(Position { a, b }, Pair { a: x, b: y });
+                    out.write(format!("{} {}\n", p.a, p.b).as_bytes());
+                }
+            }
+        }
+    }
+}
