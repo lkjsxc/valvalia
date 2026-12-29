@@ -29,11 +29,7 @@ fn process(text: &str, out: &mut String) {
             out.push_str(&format!("{} error records\n", line));
             break;
         }
-        let reply = if row.len() == 0 {
-            Err("syntax")
-        } else {
-            state.execute(&sheet, &row, line)
-        };
+        let reply = state.execute(&sheet, &row, line);
         let answer = match reply {
             Ok(value) => value,
             Err(message) => format!("error {}", message),
@@ -41,6 +37,7 @@ fn process(text: &str, out: &mut String) {
         out.push_str(&format!("{} {}\n", line, answer));
         if out.len() > 4000000 { return; }
     }
+    if state.pending() { out.push_str("error uncommitted\n"); }
     out.push_str(".\n");
 }
 

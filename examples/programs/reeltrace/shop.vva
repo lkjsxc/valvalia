@@ -4,10 +4,14 @@ use crate::stock::Inventory;
 pub struct Shop {
     stock: Inventory,
     revision: usize,
+    proposal: Option<Inventory>,
+    failed: usize,
+    staged: usize,
 }
 
 fn change(stock: &mut Inventory, sheet: &Sheet, row: &[&str], line: usize)
     -> Result<(), &'static str> {
+    if row.len() == 0 { return Err("syntax"); }
     if row[0] == "new" && row.len() == 3 {
         return stock.create(sheet.id(row[1])?, number(row[2])?);
     }
@@ -30,10 +34,58 @@ fn change(stock: &mut Inventory, sheet: &Sheet, row: &[&str], line: usize)
 }
 
 impl Shop {
-    pub fn new() -> Self { Self { stock: Inventory::empty(), revision: 0 } }
+    pub fn new() -> Self {
+        Self {
+            stock: Inventory::empty(),
+            revision: 0,
+            proposal: None,
+            failed: 0,
+            staged: 0,
+        }
+    }
+
+    pub fn pending(&self) -> bool { self.proposal.is_some() }
+
+    fn start(&mut self) -> String {
+        self.failed = 0;
+        self.staged = 0;
+        self.proposal = Some(self.stock.clone());
+        format!("begin {}", self.revision)
+    }
+
+    fn commit(&mut self) -> Result<String, &'static str> {
+        let Some(next) = self.proposal.take() else { return Err("batch") };
+        if self.failed != 0 {
+            return Ok(format!("rollback {} {}", self.failed, self.revision));
+        }
+        if self.staged == 0 { return Err("empty"); }
+        self.stock = next;
+        self.revision += 1;
+        Ok(format!("ok {}", self.revision))
+    }
+
+    fn stage(&mut self, sheet: &Sheet, row: &[&str], line: usize)
+        -> Result<String, &'static str> {
+        if self.failed != 0 { return Ok(String::from("skip")); }
+        let proposal = self.proposal.as_mut().unwrap();
+        match change(proposal, sheet, row, line) {
+            Ok(()) => {
+                self.staged += 1;
+                Ok(String::from("staged"))
+            }
+            Err(why) => {
+                self.failed = line;
+                Err(why)
+            }
+        }
+    }
 
     pub fn execute(&mut self, sheet: &Sheet, row: &[&str], line: usize)
         -> Result<String, &'static str> {
+        if row.len() == 1 && row[0] == "commit" { return self.commit(); }
+        if self.pending() { return self.stage(sheet, row, line); }
+        if row.len() == 0 { return Err("syntax"); }
+        if row.len() == 1 && row[0] == "begin" { return Ok(self.start()); }
         if row[0] == "?master" && row.len() == 2 {
             let m = self.stock.master(sheet.id(row[1])?)?;
             return Ok(format!("master {} {}", sheet.name(m.name), m.length));

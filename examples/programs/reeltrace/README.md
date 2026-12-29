@@ -9,7 +9,7 @@ p=examples/programs/reeltrace
 mkdir -p target/reeltrace
 rustc --edition 2024 -O "$p/witness.rs" -o target/reeltrace/witness
 for engine in interpreter native rust; do
-    python3 -B "$p/check.py" "$engine" --through 8
+    python3 -B "$p/check.py" "$engine" --through 9
 done
 ```
 
@@ -46,3 +46,8 @@ the exact wrong interval on the forward query with all other bytes unchanged.
 `?audit` checks both indexes against a full scan, each master partition
 and inverse lookups. It reports the run and label counts. Normal queries
 seek into the sorted source intervals or a destination's offsets.
+
+Between `begin` and `commit` submit changes only. The first failure
+discards the group, later lines are skipped until commit and rollback
+identifies the failed record and unchanged revision. An uncommitted draft
+dies at the end of its log.

@@ -54,7 +54,7 @@ fn interval(a: &str, b: &str, n: usize) -> Result<(usize,usize), &'static str> {
     Ok((x,y))
 }
 
-#[derive(Default)]
+#[derive(Clone,Default)]
 struct Shop {
     masters: BTreeMap<String, usize>,
     rolls: BTreeMap<String, Reel>,
@@ -318,8 +318,43 @@ impl Shop {
     }
 }
 
+#[derive(Default)]
+struct Session {
+    shop: Shop,
+    draft: Option<Shop>,
+    failed: usize,
+}
+
+impl Session {
+    fn execute(&mut self, row: &[&str], i: usize) -> Reply {
+        if row == ["commit"] {
+            let mut draft = self.draft.take().ok_or("batch")?;
+            let r = self.shop.revision;
+            if self.failed != 0 { return Ok(format!("rollback {} {r}", self.failed)); }
+            if draft.revision == r { return Err("empty"); }
+            draft.revision = r+1;
+            self.shop = draft;
+            return Ok(format!("ok {}", r+1));
+        }
+        if let Some(draft) = self.draft.as_mut() {
+            if self.failed != 0 { return Ok("skip".into()); }
+            if row.first().is_some_and(|w| w.starts_with('?')) { self.failed=i; return Err("syntax"); }
+            return match draft.execute(row, i) {
+                Ok(_) => Ok("staged".into()),
+                Err(e) => { self.failed = i; Err(e) }
+            }
+        }
+        if row == ["begin"] {
+            self.draft = Some(self.shop.clone());
+            self.failed = 0;
+            return Ok(format!("begin {}", self.shop.revision));
+        }
+        self.shop.execute(row,i)
+    }
+}
+
 fn serve(lines: impl Iterator<Item = impl AsRef<str>>, out: &mut String) {
-    let mut shop = Shop::default();
+    let mut shop = Session::default();
     let (mut queries, mut commands) = (0, 0);
     for (i, line) in lines.enumerate() {
         let row: Vec<_> = line.as_ref().split_ascii_whitespace().collect();
@@ -333,6 +368,7 @@ fn serve(lines: impl Iterator<Item = impl AsRef<str>>, out: &mut String) {
         out.push_str(&format!("{n} {answer}\n"));
         if out.len() > 4000000 { return; }
     }
+    if shop.draft.is_some() { out.push_str("error uncommitted\n"); }
     out.push_str(".\n");
 }
 

@@ -1,4 +1,5 @@
 """Independent tiny shop, with one signed token per printed label."""
+from copy import deepcopy
 from pathlib import Path
 
 FIXTURES = Path(__file__).with_name('fixtures')
@@ -216,10 +217,47 @@ class Shop:
         return f'ok {self.revision}'
 
 
+class Session:
+    def __init__(self):
+        self.shop = Shop()
+        self.draft = None
+        self.failed = 0
+
+    def execute(self, i, words):
+        if words == ['commit']:
+            if self.draft is None:
+                raise ValueError('batch')
+            draft, self.draft = self.draft, None
+            revision = self.shop.revision
+            if self.failed:
+                return f'rollback {self.failed} {revision}'
+            if draft.revision == revision:
+                raise ValueError('empty')
+            draft.revision = revision + 1
+            self.shop = draft
+            return f'ok {draft.revision}'
+        if self.draft is not None:
+            if self.failed:
+                return 'skip'
+            try:
+                if words and words[0].startswith('?'):
+                    raise ValueError('syntax')
+                self.draft.execute(i, words)
+                return 'staged'
+            except ValueError:
+                self.failed = i
+                raise
+        if words == ['begin']:
+            self.draft = deepcopy(self.shop)
+            self.failed = 0
+            return f'begin {self.shop.revision}'
+        return self.shop.execute(i, words)
+
+
 def expected(log):
     if log == fixture('huge'):
         return (FIXTURES / 'huge.out').read_text()
-    shop = Shop()
+    shop = Session()
     rows = log.splitlines()
     if rows and rows[0] == '+':
         rows.pop(0)
@@ -238,6 +276,8 @@ def expected(log):
         except ValueError as error:
             answer = f'error {error}'
         results.append(f'{line} {answer}')
+    if shop.draft is not None:
+        results.append('error uncommitted')
     return '\n'.join(results) + '\n.\n'
 
 
@@ -268,6 +308,9 @@ def logs(stage):
         for stem in ['splice','recall','packing']:
             yield ''.join(row + '\n?audit\n' for row in fixture(stem).splitlines()
                           if not row.startswith('?'))
+    if stage >= 9:
+        yield fixture('batch')
+        yield 'commit\nbegin\ncommit\nbegin\nnew A 1\n'
 
 
 def tiny():

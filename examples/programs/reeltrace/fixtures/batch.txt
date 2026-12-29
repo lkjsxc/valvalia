@@ -1,0 +1,25 @@
+new A 8
+new B 2
+begin
+cut A 4 L R
+splice R B S
+pack S Q
+cut L 4 U V
+new Foo 8
+commit
+?audit
+?size box Q
+?ends A
+?ends B
+begin
+cut A 4 L R
+splice R B S
+pack S Q
+cut L 3 U V
+new Foo 8
+commit
+?audit
+?find A 0 8
+?size box Q
+?master Foo
+.
