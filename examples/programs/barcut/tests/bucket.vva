@@ -1,0 +1,26 @@
+// Reduced cache-bucket comparison. Both compute the same projection.
+// The old loop copies and destructures the array on every visit.
+fn by_value(key: [usize; 8]) -> usize {
+    let mut hash = 0usize;
+    for x in key { hash = (31 * hash + x) % 257; }
+    hash
+}
+fn indexed(key: [usize; 8]) -> usize {
+    let mut hash = 0usize;
+    let mut i = 0usize;
+    while i < 8 {
+        hash = (31 * hash + key[i]) % 257;
+        i += 1;
+    }
+    hash
+}
+pub fn main(mut clock: Clock, mut out: Stdout) {
+    let a = clock.nanoseconds().unwrap();
+    let mut sum = 0usize;
+    for i in 0..1000 { sum += by_value([i; 8]); }
+    let b = clock.nanoseconds().unwrap();
+    let mut control = 0usize;
+    for i in 0..1000 { control += indexed([i; 8]); }
+    let c = clock.nanoseconds().unwrap();
+    out.write(format!("{} {} {} {}\n", sum, control, b - a, c - b).as_bytes());
+}

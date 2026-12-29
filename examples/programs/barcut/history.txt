@@ -1,0 +1,10 @@
+audit-stops 1 1 1 11 2 A 5 B 5 1 1 list P A 1 0 5 K 1 5 6 R 1 6 11 T 1 6 11 total 11 1 1 | due B 5 | list P B 1 6 11 R 1 11 11 total 5 0 0
+audit-stops 1 1 1 11 2 A 5 B 5 1 1 list P A 1 0 5 K 1 5 6 R 1 6 11 T 1 6 11 total 11 1 1 | due B 5 | list P B 1 0 5 R 1 5 5 total 5 0 0
+audit-stops 1 1 1 11 2 A 5 B 5 1 1 list P A 1 0 5 K 1 5 6 R 1 6 11 T 1 6 11 total 11 1 1 | due B 4 | list P B 1 6 11 R 1 11 11 total 5 0 0
+audit-stops 1 1 1 11 2 A 5 B 5 1 1 list P A 1 0 5 K 1 5 6 R 1 6 11 T 1 6 11 total 11 1 1 | due B 5 | list P B 1 6 11 R 1 11 11 total 5 1 1
+audit-stops 1 1 1 11 2 A 5 B 5 1 1 list P A 1 0 5 K 1 5 6 R 1 6 11 T 1 6 11 total 11 1 1 | due B 5 | list P B 1 6 11 R 1 11 11 total 11 0 0
+audit-stops 1 1 1 11 2 A 5 B 5 1 1 list P A 1 0 5 K 1 5 6 R 1 6 11 U 1 total 11 1 1 | due B 5 | list P B 1 6 11 R 1 11 11 total 5 0 0
+audit-stops 1 1 1 11 2 A 5 B 5 1 1 list P A 1 0 5 K 1 5 6 R 1 6 11 T 1 6 11 total 11 1 1 | due B 5 | list P B 1 6 11 R 1 11 11 total 5 0 0 U 1
+audit-stops 1 2 1 11 2 8 3 A 5 B 8 C 5 2 1 1 list P A 1 0 5 K 1 5 6 R 1 6 11 T 1 6 11 U 2 total 11 1 1 | due B 8 C 5 | list P B 2 0 8 R 2 8 8 U 1 total 8 0 0 | due C 5 | list P C 1 6 11 R 1 11 11 total 5 0 0
+audit-stops 1 2 1 11 2 14 1 A 5 2 0 1 list U 1 U 2 total 0 0 0 | due A 5 | list P A 1 0 5 K 1 5 6 R 1 6 11 T 1 6 11 U 2 total 11 1 1 | due | list U 1 U 2 total 0 0 0
+audit-stops 1 2 1 11 2 14 1 A 5 2 0 1 list U 1 U 2 total 0 0 0 | due A 5 | list P A 1 0 5 K 1 5 6 R 1 6 11 T 1 6 11 U 2 total 11 1 1 | due | list U 2 U 1 total 0 0 0

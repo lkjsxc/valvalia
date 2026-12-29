@@ -1,0 +1,127 @@
+// A serial comparison on the same first-choice partition used by Slot.
+// A restart recomputes exactly the prefix of visits requested so far.
+// Both retained and restarted passes disable the table to isolate stacks.
+use crate::frontier::Branch;
+use crate::input::{error, Fault, Words};
+use crate::memo::Table;
+use crate::model::{Job, MAX_NODES};
+use crate::search::{blank, Plan};
+
+#[derive(Clone, Copy)]
+pub enum Policy {
+    Plain,
+    Saved,
+    Keep,
+    Restart,
+}
+
+#[derive(Clone, Copy)]
+pub struct Spec {
+    policy: Policy,
+    quantum: usize,
+}
+
+pub fn spec(words: &mut Words) -> Result<Spec, Fault> {
+    let policy = match words.word()? {
+        "plain" => Policy::Plain,
+        "saved" => Policy::Saved,
+        "keep" => Policy::Keep,
+        "restart" => Policy::Restart,
+        _ => return Err(error(words.pos, "policy")),
+    };
+    let quantum = words.number(1, MAX_NODES)?;
+    words.finish()?;
+    Ok(Spec { policy, quantum })
+}
+
+pub struct Counts {
+    visits: usize,
+    reused: usize,
+    completed: usize,
+    messages: usize,
+    bytes: usize,
+    best: Plan,
+}
+
+impl Counts {
+    fn new(job: &Job) -> Self {
+        Self {
+            visits: 0,
+            reused: 0,
+            completed: 0,
+            messages: 0,
+            bytes: 0,
+            best: blank(job.parts.is_empty()),
+        }
+    }
+
+    fn receive(&mut self, job: &Job, branch: &Branch) {
+        self.messages += 1;
+        if branch.done {
+            self.completed += 1;
+        }
+        if branch.best.possible {
+            // Count the actual printable plan payload, excluding the
+            // envelope, newline and any worker storage retained locally.
+            let payload = branch.best.show(job.parts.len());
+            self.bytes += payload.len();
+            self.best.consider(branch.best);
+        }
+    }
+
+    pub fn report(&self, job: &Job) -> String {
+        let final_answer = if job.parts.is_empty() || self.completed == job.bars.len() {
+            self.best.show(job.parts.len())
+        } else {
+            "limit".to_string()
+        };
+        format!("visits {} closed {} reused {} replies {} bytes {} {}",
+                self.visits, self.completed, self.reused, self.messages, self.bytes, final_answer)
+    }
+}
+
+fn process(job: &Job, first: usize, spec: Spec, table: &mut Table, totals: &mut Counts) {
+    let mut branch = Branch::new(first);
+    let mut cumulative = 0usize;
+    while !branch.done && totals.visits < MAX_NODES {
+        cumulative += spec.quantum;
+        let requested = match spec.policy {
+            Policy::Plain | Policy::Saved => MAX_NODES,
+            Policy::Keep => spec.quantum,
+            Policy::Restart => {
+                branch = Branch::new(first);
+                cumulative
+            }
+        };
+        let available = MAX_NODES - totals.visits;
+        let budget = if available < requested { available } else { requested };
+        totals.visits += branch.advance(job, table, budget, 0);
+        totals.receive(job, &branch);
+    }
+}
+
+pub fn run(job: &Job, spec: Spec) -> Counts {
+    let mut totals = Counts::new(job);
+    if !job.parts.is_empty() {
+        let saved = matches!(spec.policy, Policy::Saved);
+        let mut table = Table::new(saved, job.bars.len());
+        for first in 0..job.bars.len() {
+            process(job, first, spec, &mut table, &mut totals);
+        }
+        totals.reused = table.hits;
+    }
+    totals
+}
+
+pub fn timed(line: &str, clock: &mut Clock) -> Result<String, Fault> {
+    let mut words = Words::read(line);
+    if words.word()? != "bench" {
+        return Err(error(1, "command"));
+    }
+    let job = words.job()?;
+    let settings = spec(&mut words)?;
+    let begin = clock.nanoseconds().unwrap();
+    let totals = run(&job, settings);
+    let end = clock.nanoseconds().unwrap();
+    Ok(format!("{} ns {}", totals.report(&job), end - begin))
+}

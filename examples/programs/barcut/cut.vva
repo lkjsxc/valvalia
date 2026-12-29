@@ -1,0 +1,71 @@
+use crate::model::{Bar, Job, Part};
+
+#[derive(Clone, Copy)]
+pub struct Span {
+    pub id: usize,
+    pub low: usize,
+    pub high: usize,
+}
+
+impl Span {
+    pub fn width(&self) -> usize {
+        self.high - self.low
+    }
+
+    pub fn append(&self, text: &mut String, kind: &str) {
+        text.push_str(&format!(" {} {} {} {}", kind, self.id, self.low, self.high));
+    }
+}
+
+// A remaining interval can be empty even if the last operation used a saw.
+pub struct Step {
+    pub piece: Span,
+    pub kerf: Option<Span>,
+    pub rest: Span,
+}
+
+impl Step {
+    pub fn describe(&self, text: &mut String, part: &Part) {
+        text.push_str(&format!(" P {}", part.name));
+        let p = self.piece;
+        text.push_str(&format!(" {} {} {}", p.id, p.low, p.high));
+        if let Some(k) = self.kerf {
+            k.append(text, "K");
+        }
+        self.rest.append(text, "R");
+    }
+}
+
+pub fn take(bar: Bar, size: usize, saw: usize) -> Option<Step> {
+    let id = bar.id;
+    let low = bar.start;
+    let high = low + size;
+    let piece = Span { id, low, high };
+    if high == bar.end {
+        let rest = Span { id, low: high, high };
+        return Some(Step { piece, kerf: None, rest });
+    }
+    if high + saw > bar.end {
+        return None;
+    }
+    let kerf = Some(Span { id, low: high, high: high + saw });
+    let rest = Span { id, low: high + saw, high: bar.end };
+    Some(Step { piece, kerf, rest })
+}
+
+pub fn one(job: &Job) -> String {
+    if job.bars.len() != 1 {
+        return "need-one-bar".to_string();
+    }
+    let mut text = "list".to_string();
+    let mut bar = job.bars[0];
+    for i in 0..job.parts.len() {
+        let part = &job.parts[i];
+        let Some(step) = take(bar, part.size, job.saw) else {
+            return format!("impossible {}", i + 1);
+        };
+        step.describe(&mut text, part);
+        bar.start = step.rest.low;
+    }
+    text
+}

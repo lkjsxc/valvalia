@@ -1,0 +1,21 @@
+list P A 1 0 5 K 1 5 6 R 1 6 11 P B 1 6 11 R 1 11 11 U 2 total 11 1 1
+pending 1 2
+refuse score
+refuse origin
+list P a 2 0 1 K 2 1 2 R 2 2 3 P b 1 0 2 R 1 2 2 P c 3 0 4 R 3 4 4 T 2 2 3 total 9 1 1
+list P a 2 0 1 K 2 1 2 R 2 2 3 P b 1 0 2 R 1 2 2 P c 3 0 4 R 3 4 4 T 2 2 3 total 9 1 1
+none
+closed 0 pruned 0 pending 1 2 3 4 bar 1 active replies 2 visits 2 reused 0 pruned 0 candidate best 11 1 1 1 bar 2 active replies 2 visits 2 reused 0 pruned 0 candidate best 23 2 2 1 bar 3 waiting replies 0 visits 0 reused 0 pruned 0 bar 4 waiting replies 0 visits 0 reused 0 pruned 0
+closed 2 pruned 1 pending 3 bar 1 closed replies 1 visits 4 reused 0 pruned 0 candidate best 11 1 1 1 bar 2 closed replies 1 visits 1 reused 0 pruned 1 bar 3 waiting replies 0 visits 0 reused 0 pruned 0
+closed 0 pruned 0 pending 1 2 bar 1 waiting replies 1 visits 0 reused 0 pruned 0 bar 2 waiting replies 1 visits 0 reused 0 pruned 0
+list P A 1 0 5 K 1 5 6 R 1 6 11 T 1 6 11 U 2 total 11 1 1 | due B 8 C 5 | list P B 2 0 8 R 2 8 8 P C 1 6 11 R 1 11 11 total 13 0 0
+list P A 1 0 5 K 1 5 6 R 1 6 11 T 1 6 11 U 2 total 11 1 1 | due B 8 C 5 | refuse revision
+list P A 1 0 5 K 1 5 6 R 1 6 11 T 1 6 11 U 2 total 11 1 1 | due B 8 C 5 | pending 1 2
+list P A 3 0 7 R 3 7 7 U 9 total 7 0 0
+list U 1 U 2 total 0 0 0
+none
+list P A 1 0 7 R 1 7 7 total 7 0 0
+list P A 1 0 5 K 1 5 6 R 1 6 11 T 1 6 11 U 2 total 11 1 1 | due B 8 C 5 | list P B 2 0 8 R 2 8 8 U 1 total 8 0 0 | due C 5 | list P C 1 6 11 R 1 11 11 total 5 0 0
+list P A 1 0 5 K 1 5 6 R 1 6 11 T 1 6 11 U 2 total 11 1 1 | due B 8 C 5 | list P B 2 0 8 R 2 8 8 U 1 total 8 0 0 | due C 5 | refuse revision
+list U 1 U 2 total 0 0 0 | due A 5 | list P A 1 0 5 K 1 5 6 R 1 6 11 T 1 6 11 U 2 total 11 1 1 | due | list U 1 U 2 total 0 0 0
+error 24 range

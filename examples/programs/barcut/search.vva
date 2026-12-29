@@ -1,0 +1,160 @@
+use crate::memo::Table;
+use crate::model::{Job, MAX_BARS, MAX_PARTS};
+
+// All states use the rack's numeric order. The same index in two
+// different states always denotes the same original bar.
+#[derive(Clone, Copy)]
+pub struct State {
+    pub depth: usize,
+    pub left: [usize; MAX_BARS],
+}
+
+pub fn initial(job: &Job) -> State {
+    let mut left = [0usize; MAX_BARS];
+    for i in 0..job.bars.len() {
+        left[i] = job.bars[i].length();
+    }
+    State { depth: 0, left }
+}
+
+#[derive(Clone, Copy)]
+pub struct Edge {
+    pub next: State,
+    pub id: usize,
+    pub cost: usize,
+    pub cuts: usize,
+}
+
+// Deliberately independent of the replay arithmetic. Score only the first
+// edge using a bar, even if that edge takes its entire length.
+pub fn extend(job: &Job, state: State, i: usize) -> Option<Edge> {
+    let left = state.left[i];
+    let size = job.parts[state.depth].size;
+    let cuts = if left == size {
+        0usize
+    } else if left >= size + job.saw {
+        1usize
+    } else {
+        return None;
+    };
+    let bar = job.bars[i];
+    let cost = if left == bar.length() { left } else { 0usize };
+    let mut next = state;
+    next.depth += 1;
+    next.left[i] -= size + cuts * job.saw;
+    Some(Edge { next, id: bar.id, cost, cuts })
+}
+
+#[derive(Clone, Copy)]
+pub struct Plan {
+    pub possible: bool,
+    pub cost: usize,
+    pub cuts: usize,
+    pub ids: [usize; MAX_PARTS],
+}
+
+pub fn blank(possible: bool) -> Plan {
+    Plan { possible, cost: 0, cuts: 0, ids: [0usize; MAX_PARTS] }
+}
+
+impl Plan {
+    pub fn with_edge(&self, edge: Edge) -> Self {
+        let mut plan = *self;
+        plan.cost += edge.cost;
+        plan.cuts += edge.cuts;
+        plan.ids[edge.next.depth - 1] = edge.id;
+        plan
+    }
+
+    pub fn better(&self, old: &Plan) -> bool {
+        if !self.possible {
+            return false;
+        }
+        if !old.possible {
+            return true;
+        }
+        if self.cost != old.cost {
+            return self.cost < old.cost;
+        }
+        if self.cuts != old.cuts {
+            return self.cuts < old.cuts;
+        }
+        for i in 0..MAX_PARTS {
+            if self.ids[i] != old.ids[i] {
+                return self.ids[i] < old.ids[i];
+            }
+        }
+        false
+    }
+
+    pub fn consider(&mut self, candidate: Plan) {
+        if candidate.better(self) {
+            *self = candidate;
+        }
+    }
+
+    pub fn show(&self, n: usize) -> String {
+        if !self.possible {
+            return "none".to_string();
+        }
+        let mut s = format!("best {} {}", self.cost, self.cuts);
+        for i in 0..n {
+            s.push_str(&format!(" {}", self.ids[i]));
+        }
+        s
+    }
+}
+
+// None means incomplete. A completed impossible subtree has its own
+// answer and participates normally in the minimum.
+fn visit(job: &Job, state: State, fuel: &mut usize, table: &mut Table) -> Option<Plan> {
+    if *fuel == 0 {
+        return None;
+    }
+    *fuel -= 1;
+    if let Some(answer) = table.find(state) {
+        return Some(answer);
+    }
+    if state.depth == job.parts.len() {
+        let answer = blank(true);
+        table.save(state, answer);
+        return Some(answer);
+    }
+    let mut answer = blank(false);
+    for i in 0..job.bars.len() {
+        if let Some(edge) = extend(job, state, i) {
+            let child = visit(job, edge.next, fuel, table)?;
+            answer.consider(child.with_edge(edge));
+        }
+    }
+    table.save(state, answer);
+    Some(answer)
+}
+
+pub fn plain(job: &Job, limit: usize) -> String {
+    let mut fuel = limit;
+    let mut table = Table::new(false, job.bars.len());
+    match visit(job, initial(job), &mut fuel, &mut table) {
+        Some(plan) => plan.show(job.parts.len()),
+        None => "limit".to_string(),
+    }
+}
+
+pub fn solve(job: &Job, limit: usize) -> Option<Plan> {
+    let mut fuel = limit;
+    let mut table = Table::new(true, job.bars.len());
+    visit(job, initial(job), &mut fuel, &mut table)
+}
+
+pub fn saved(job: &Job, limit: usize, stats: bool) -> String {
+    let mut fuel = limit;
+    let mut table = Table::new(true, job.bars.len());
+    let mut text = match visit(job, initial(job), &mut fuel, &mut table) {
+        Some(plan) => plan.show(job.parts.len()),
+        None => "limit".to_string(),
+    };
+    if stats {
+        text.push_str(&format!(" visits {} reused {}", limit - fuel, table.hits));
+    }
+    text
+}

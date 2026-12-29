@@ -1,0 +1,10 @@
+// expect: value 7
+linear struct Segment { length: usize }
+impl Segment {
+    fn new(length: usize) -> Self { Self { length } }
+    fn cut(self) -> usize { let Segment { length } = self; length }
+}
+pub fn probe() -> usize {
+    let first = Segment::new(3);
+    first.cut() + Segment::new(4).cut()
+}

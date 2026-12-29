@@ -1,0 +1,119 @@
+use crate::clamp;
+use crate::delivery::read;
+use crate::finish::{evaluate, status, Dispatch, Schedule};
+use crate::input::{error, Fault, Words};
+use crate::model::{Job, MAX_PARTS};
+use crate::parallel::Scoped;
+use crate::protocol::Owner;
+use crate::serial::{settings, Sequential};
+use crate::slots::Batch;
+use crate::stop;
+
+struct Shift {
+    schedule: Schedule,
+    count: usize,
+}
+
+fn instructions(
+    job: &Job,
+    mode: &str,
+    number: usize,
+    words: &mut Words,
+) -> Result<Vec<Shift>, Fault> {
+    let mut shifts = Vec::new();
+    let mut due = job.parts.len();
+    loop {
+        let revision = shifts.len();
+        let schedule = Schedule {
+            number,
+            revision,
+            settings: settings(words)?,
+            rule: read(words)?,
+        };
+        if mode != "resume" || (revision > 0 && !words.more()) {
+            shifts.push(Shift { schedule, count: due });
+            break;
+        }
+        if revision == MAX_PARTS {
+            return Err(error(words.pos + 1, "stops"));
+        }
+        let count = words.number(0, due)?;
+        shifts.push(Shift { schedule, count });
+        due -= count;
+    }
+    words.finish()?;
+    Ok(shifts)
+}
+
+// A pause can show the pending bar numbers. It must never publish a
+// provisional cutting list, even if an entire candidate has arrived.
+fn unresolved(job: &Job, owner: &Owner) -> Option<String> {
+    if !owner.complete(job) {
+        return Some(owner.summary.pending(job));
+    }
+    if !owner.summary.best.possible {
+        return Some("none".to_string());
+    }
+    None
+}
+
+// All search state for a revision is local to evaluate. The stock
+// transfer carries no saved answers, pruning bound or pending replies.
+fn run<D: Dispatch<Reply = Batch>>(
+    driver: &D,
+    original: &Job,
+    mode: &str,
+    shifts: &[Shift],
+    log: &mut String,
+) -> Result<String, String> {
+    let mut current: Option<Job> = None;
+    for i in 0..shifts.len() {
+        let job = match current.as_ref() {
+            Some(next) => next,
+            None => original,
+        };
+        let owner = evaluate(driver, job, shifts[i].schedule)?;
+        if mode == "finish" {
+            return Ok(status(job, &owner));
+        }
+        if mode == "ledger" {
+            return Ok(format!("{}{}", status(job, &owner), owner.register.report(job)));
+        }
+        if let Some(reason) = unresolved(job, &owner) {
+            return Ok(reason);
+        }
+        if i + 1 == shifts.len() {
+            return clamp::settle(job, owner.summary.best);
+        }
+        let revision = stop::change(job, owner.summary.best, shifts[i].count)?;
+        log.push_str(&revision.report);
+        log.push_str(" | ");
+        log.push_str(&stop::outstanding(&revision.next));
+        log.push_str(" | ");
+        current = Some(revision.next);
+    }
+    Err("schedule".to_string())
+}
+
+pub fn execute(
+    job: &Job,
+    mode: &str,
+    number: usize,
+    words: &mut Words,
+    threaded: bool,
+) -> Result<String, Fault> {
+    let shifts = instructions(job, mode, number, words)?;
+    // A refusal on a new revision must preserve everything already
+    // returned to the rack and the corresponding unfilled order.
+    let mut log = String::new();
+    let result = if threaded {
+        run(&Scoped, job, mode, &shifts, &mut log)
+    } else {
+        run(&Sequential, job, mode, &shifts, &mut log)
+    };
+    match result {
+        Ok(text) => log.push_str(&text),
+        Err(reason) => log.push_str(&format!("refuse {}", reason)),
+    }
+    Ok(log)
+}

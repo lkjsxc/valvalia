@@ -1,0 +1,6 @@
+// expect: value 7
+pub fn probe() -> usize {
+    let (handle, local) = std::task::spawn(|| 4usize, || 3usize);
+    let worker = handle.join();
+    worker + local
+}

@@ -1,0 +1,112 @@
+use crate::model::{Bar, Job, Part, MAX_BARS, MAX_PARTS};
+
+pub struct Fault {
+    at: usize,
+    reason: String,
+}
+
+impl Fault {
+    pub fn show(&self) -> String {
+        format!("error {} {}", self.at, self.reason)
+    }
+}
+
+pub fn error(at: usize, reason: &str) -> Fault {
+    Fault { at, reason: reason.to_string() }
+}
+
+pub fn decimal(s: &str) -> Option<usize> {
+    if s.is_empty() || s.len() > 6 {
+        return None;
+    }
+    let mut n = 0usize;
+    for b in s.bytes() {
+        if b < b'0' || b > b'9' {
+            return None;
+        }
+        n = n * 10 + (b - b'0') as usize;
+    }
+    Some(n)
+}
+
+fn legal(name: &str) -> bool {
+    if name.is_empty() || name.len() > 24 {
+        return false;
+    }
+    for b in name.bytes() {
+        if !b.is_ascii_alphanumeric() && b != b'_' && b != b'-' {
+            return false;
+        }
+    }
+    true
+}
+
+pub struct Words<'a> {
+    tokens: Vec<&'a str>,
+    pub pos: usize,
+}
+
+impl<'a> Words<'a> {
+    pub fn read(line: &'a str) -> Self {
+        let mut tokens = Vec::new();
+        for s in line.split_ascii_whitespace() {
+            tokens.push(s);
+        }
+        Self { tokens, pos: 0 }
+    }
+
+    pub fn more(&self) -> bool {
+        self.pos < self.tokens.len()
+    }
+
+    pub fn word(&mut self) -> Result<&'a str, Fault> {
+        if !self.more() {
+            return Err(error(self.pos + 1, "missing"));
+        }
+        self.pos += 1;
+        Ok(self.tokens[self.pos - 1])
+    }
+
+    pub fn number(&mut self, low: usize, high: usize) -> Result<usize, Fault> {
+        let token = self.word()?;
+        match decimal(token) {
+            Some(n) if low <= n && n <= high => Ok(n),
+            _ => Err(error(self.pos, "range")),
+        }
+    }
+
+    pub fn finish(&self) -> Result<(), Fault> {
+        if self.more() {
+            return Err(error(self.pos + 1, "extra"));
+        }
+        Ok(())
+    }
+
+    pub fn job(&mut self) -> Result<Job, Fault> {
+        let saw = self.number(1, 999999)?;
+        let n = self.number(0, MAX_BARS)?;
+        let mut job = Job { saw, bars: Vec::new(), parts: Vec::new() };
+        for _ in 0..n {
+            let id = self.number(1, 999999)?;
+            if job.position(id).is_some() {
+                return Err(error(self.pos, "bar"));
+            }
+            let end = self.number(1, 999999)?;
+            job.bars.push(Bar { id, start: 0, end });
+        }
+        job.bars.sort_by_key(|bar| bar.id);
+        let m = self.number(0, MAX_PARTS)?;
+        for _ in 0..m {
+            let name = self.word()?;
+            if !legal(name) {
+                return Err(error(self.pos, "name"));
+            }
+            if job.named(name) {
+                return Err(error(self.pos, "piece"));
+            }
+            let size = self.number(1, 999999)?;
+            job.parts.push(Part { name: name.to_string(), size });
+        }
+        Ok(job)
+    }
+}

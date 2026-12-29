@@ -1,0 +1,11 @@
+replay 1 3 8 11 3 11 5 12 3 A 5 B 5 C 5 8 3 8
+replay 1 2 1 11 2 12 2 A 5 B 5 1 1
+replay 1 2 1 11 2 12 2 A 5 B 5 2 2
+replay 1 2 2 10 1 10 2 L 4 R 4 1 2
+replay 1 2 2 10 1 10 0
+replay 1 1 2 5 1 Z 3
+replay 1 1 2 5 1 Z 3 2 2
+replay 1 1 2 5 1 Z 3 3
+replay 1 1 2 5 1 Z 3 x
+replay 1 1 2 5 2 Z 5 X 1 2 2 x
+replay 2 1 2 5 2 Z 4 X 1 2 0

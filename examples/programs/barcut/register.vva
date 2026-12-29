@@ -1,0 +1,138 @@
+use crate::model::{Job, MAX_BARS};
+use crate::search::{blank, Plan};
+use crate::slots::Batch;
+
+// A branch can appear in multiple passes. Retain the last accepted
+// candidate even while the slot is exploring other descendants. This
+// state belongs to the owner and can be audited without the DFS stack.
+#[derive(Clone, Copy)]
+struct Row {
+    replies: usize,
+    visits: usize,
+    reused: usize,
+    skipped: usize,
+    best: Plan,
+    closed: bool,
+}
+
+impl Row {
+    fn empty() -> Self {
+        Self {
+            replies: 0,
+            visits: 0,
+            reused: 0,
+            skipped: 0,
+            best: blank(false),
+            closed: false,
+        }
+    }
+
+    fn status(&self) -> &'static str {
+        if self.closed {
+            "closed"
+        } else if self.visits > 0 {
+            "active"
+        } else {
+            "waiting"
+        }
+    }
+
+    fn receive(&mut self, batch: &Batch) {
+        self.replies += 1;
+        self.visits += batch.visits;
+        self.reused += batch.hits;
+        self.skipped += batch.pruned;
+        self.best = batch.candidate;
+        self.closed = batch.complete;
+    }
+}
+
+// Before a proposed cost may become anyone's upper bound, group its
+// pieces by source. The previous reply for that branch is also a
+// feasibility witness if it has exactly this candidate.
+fn check_candidate(job: &Job, plan: Plan) -> Result<(), String> {
+    if !plan.possible {
+        if plan.cost != 0 || plan.cuts != 0 {
+            return Err("score".to_string());
+        }
+        return Ok(());
+    }
+    let mut used = [0usize; MAX_BARS];
+    let mut count = [0usize; MAX_BARS];
+    for k in 0..job.parts.len() {
+        let Some(i) = job.position(plan.ids[k]) else {
+            return Err("source".to_string());
+        };
+        used[i] += job.parts[k].size;
+        count[i] += 1;
+    }
+    let mut cost = 0usize;
+    let mut cuts = 0usize;
+    for i in 0..job.bars.len() {
+        if count[i] > 0 {
+            let available = job.bars[i].length();
+            let between = (count[i] - 1) * job.saw;
+            let occupied = used[i] + between;
+            if occupied == available {
+                cuts += count[i] - 1;
+            } else if occupied + job.saw <= available {
+                cuts += count[i];
+            } else {
+                return Err("capacity".to_string());
+            }
+            cost += available;
+        }
+    }
+    if cost != plan.cost || cuts != plan.cuts {
+        return Err("score".to_string());
+    }
+    Ok(())
+}
+
+pub struct Register {
+    rows: [Row; MAX_BARS],
+}
+
+impl Register {
+    pub fn new() -> Self {
+        Self { rows: [Row::empty(); MAX_BARS] }
+    }
+
+    pub fn verify(&self, job: &Job, batch: &Batch) -> Result<(), String> {
+        let row = self.rows[batch.branch];
+        if row.closed {
+            return Err("closed".to_string());
+        }
+        if row.best.better(&batch.candidate) {
+            return Err("regression".to_string());
+        }
+        if batch.visits == 0 {
+            if batch.complete || batch.candidate.better(&row.best) {
+                return Err("progress".to_string());
+            }
+        }
+        if row.replies == 0 || batch.candidate.better(&row.best) {
+            check_candidate(job, batch.candidate)?;
+        }
+        Ok(())
+    }
+
+    pub fn accept(&mut self, batch: &Batch) {
+        self.rows[batch.branch].receive(batch);
+    }
+
+    pub fn report(&self, job: &Job) -> String {
+        let mut text = String::new();
+        if !job.parts.is_empty() {
+            for i in 0..job.bars.len() {
+                let row = self.rows[i];
+                text.push_str(&format!(" bar {} {} replies {} visits {} reused {} pruned {}",
+                    job.bars[i].id, row.status(), row.replies, row.visits, row.reused, row.skipped));
+                if row.best.possible {
+                    text.push_str(&format!(" candidate {}", row.best.show(job.parts.len())));
+                }
+            }
+        }
+        text
+    }
+}

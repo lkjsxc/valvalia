@@ -1,0 +1,8 @@
+list P A 1 0 5 K 1 5 6 R 1 6 11 P B 1 6 11 R 1 11 11 U 2 total 11 1 1
+list P A 1 0 5 K 1 5 6 R 1 6 11 P B 2 0 8 R 2 8 8 P C 1 6 11 R 1 11 11 total 19 1 1
+list P A 1 0 5 K 1 5 6 R 1 6 11 P B 2 0 7 K 2 7 8 R 2 8 9 P C 1 6 10 K 1 10 11 R 1 11 11 T 2 8 9 total 20 3 3
+list P A 1 0 5 K 1 5 6 R 1 6 9 P B 2 0 5 K 2 5 6 R 2 6 9 T 1 6 9 T 2 6 9 total 18 2 2
+list U 1 U 2 total 0 0 0
+none
+limit
+list P a 1 0 6 K 1 6 7 R 1 7 13 P b 2 0 5 K 2 5 6 R 2 6 11 P c 3 0 4 K 3 4 5 R 3 5 9 P d 1 7 13 R 1 13 13 P e 2 6 11 R 2 11 11 P f 3 5 9 R 3 9 9 total 33 3 3

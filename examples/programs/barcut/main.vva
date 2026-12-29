@@ -1,0 +1,113 @@
+mod cut;
+mod replay;
+mod search;
+mod memo;
+mod clamp;
+mod audit;
+mod history;
+mod stop;
+mod serial;
+mod register;
+mod workshop;
+mod waves;
+mod parallel;
+mod speed;
+mod frontier;
+mod slots;
+mod finish;
+mod delivery;
+mod protocol;
+mod input;
+mod model;
+
+use input::{error, Fault, Words};
+
+fn answer(line: &str, number: usize, threaded: bool) -> Result<String, Fault> {
+    let mut words = Words::read(line);
+    let mode = words.word()?;
+    let job = words.job()?;
+    match mode {
+        "stock" => {
+            words.finish()?;
+            Ok(job.summary())
+        }
+        "one" => {
+            words.finish()?;
+            Ok(cut::one(&job))
+        }
+        "replay" => Ok(replay::proposed(&job, &mut words)),
+        "plain" => {
+            let limit = words.number(0, model::MAX_NODES)?;
+            words.finish()?;
+            Ok(search::plain(&job, limit))
+        }
+        "saved" | "stats" => {
+            let limit = words.number(0, model::MAX_NODES)?;
+            words.finish()?;
+            Ok(search::saved(&job, limit, mode == "stats"))
+        }
+        "plan" => {
+            let limit = words.number(0, model::MAX_NODES)?;
+            words.finish()?;
+            Ok(clamp::plan(&job, limit))
+        }
+        "audit" => Ok(audit::verdict(&job, job.parts.len(), &mut words)),
+        "audit-stops" => history::verdict(&job, &mut words),
+        "stop" => {
+            let limit = words.number(0, model::MAX_NODES)?;
+            let count = words.number(0, job.parts.len())?;
+            words.finish()?;
+            Ok(stop::run(&job, limit, count))
+        }
+        "serial" => {
+            let settings = serial::settings(&mut words)?;
+            words.finish()?;
+            Ok(serial::run(&job, number, settings))
+        }
+        "finish" | "work" | "ledger" | "resume" => {
+            workshop::execute(&job, mode, number, &mut words, threaded)
+        }
+        "waves" => waves::execute(&job, number, &mut words, threaded),
+        "bench" => {
+            let spec = speed::spec(&mut words)?;
+            Ok(speed::run(&job, spec).report(&job))
+        }
+        _ => Err(error(1, "command")),
+    }
+}
+
+fn process(mut input: Stdin, mut out: Stdout, threaded: bool) {
+    let bytes = input.read_to_end().unwrap();
+    let Ok(batch) = String::from_utf8(bytes) else {
+        out.write(b"error 0 utf8\n");
+        return;
+    };
+    for (index, line) in batch.lines().enumerate() {
+        let reply = match answer(line, index + 1, threaded) {
+            Ok(text) => text,
+            Err(fault) => fault.show(),
+        };
+        out.write(reply.as_bytes());
+        out.write(b"\n");
+    }
+}
+
+pub fn measure(mut input: Stdin, mut out: Stdout, mut clock: Clock) {
+    let text = String::from_utf8(input.read_to_end().unwrap()).unwrap();
+    for line in text.lines() {
+        let result = match speed::timed(line, &mut clock) {
+            Ok(answer) => answer,
+            Err(fault) => fault.show(),
+        };
+        out.write(result.as_bytes());
+        out.write(b"\n");
+    }
+}
+
+pub fn main(input: Stdin, out: Stdout) {
+    process(input, out, false);
+}
+
+pub fn threaded(input: Stdin, out: Stdout, threads: Threads) {
+    process(input, out, true);
+}

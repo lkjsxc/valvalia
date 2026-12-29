@@ -1,0 +1,158 @@
+// A branch fixes the first bar. Frames contain feasible *prefixes*.
+// Cached and returned answers are relative to the state after entry.
+// Keeping those two scores separate avoids charging a bar twice.
+use crate::memo::Table;
+use crate::model::Job;
+use crate::search::{blank, extend, initial, Edge, Plan};
+
+struct Frame {
+    incoming: Edge,
+    prefix: Plan,
+    next: usize,
+    suffix: Plan,
+    exact: bool,
+}
+
+impl Frame {
+    fn start(incoming: Edge, prefix: Plan) -> Self {
+        Self { incoming, prefix, next: 0, suffix: blank(false), exact: true }
+    }
+
+    // Advance before suspending. A later call will never take the
+    // same edge again even if the child ran out of budget on entry.
+    fn child(&mut self, job: &Job) -> Option<Edge> {
+        while self.next < job.bars.len() {
+            let index = self.next;
+            self.next += 1;
+            if let Some(edge) = extend(job, self.incoming.next, index) {
+                return Some(edge);
+            }
+        }
+        None
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Choice {
+    edge: Edge,
+    prefix: Plan,
+}
+
+pub struct Branch {
+    pub first: usize,
+    stack: Vec<Frame>,
+    ready: Option<Choice>,
+    pub visits: usize,
+    pub pruned: usize,
+    pub best: Plan,
+    pub done: bool,
+}
+
+fn concatenate(first: Plan, last: Plan, at: usize, count: usize) -> Plan {
+    let mut whole = first;
+    whole.cost += last.cost;
+    whole.cuts += last.cuts;
+    for i in at..count {
+        whole.ids[i] = last.ids[i];
+    }
+    whole
+}
+
+impl Branch {
+    pub fn new(first: usize) -> Self {
+        Self {
+            first,
+            stack: Vec::new(),
+            ready: None,
+            visits: 0,
+            pruned: 0,
+            best: blank(false),
+            done: false,
+        }
+    }
+
+    // A leaf or a proved suffix supplies a complete candidate immediately,
+    // even while another child of this branch is still on the stack.
+    fn found(&mut self, job: &Job, choice: Choice, suffix: Plan) {
+        if suffix.possible {
+            let candidate = concatenate(choice.prefix, suffix,
+                                        choice.edge.next.depth, job.parts.len());
+            self.best.consider(candidate);
+        }
+        self.return_child(choice.edge, suffix);
+    }
+
+    fn return_child(&mut self, edge: Edge, answer: Plan) {
+        if !self.stack.is_empty() {
+            let parent = self.stack.len() - 1;
+            self.stack[parent].suffix.consider(answer.with_edge(edge));
+        }
+    }
+
+    fn enter(&mut self, job: &Job, table: &mut Table, choice: Choice, bound: usize) {
+        // Future charges are nonnegative. Equality must survive both
+        // secondary tie breaks. An incomplete minimum cannot be cached,
+        // even when the remaining explored children all proved impossible.
+        if bound != 0 && choice.prefix.cost > bound {
+            self.pruned += 1;
+            for frame in self.stack.iter_mut() {
+                frame.exact = false;
+            }
+            return;
+        }
+        let state = choice.edge.next;
+        if let Some(hit) = table.find(state) {
+            self.found(job, choice, hit);
+        } else if state.depth == job.parts.len() {
+            let end = blank(true);
+            table.save(state, end);
+            self.found(job, choice, end);
+        } else {
+            self.stack.push(Frame::start(choice.edge, choice.prefix));
+        }
+    }
+
+    // Complete all exhausted frames without charging a visit for unwind.
+    // The next *unvisited* child is kept separate from the stack.
+    fn prepare(&mut self, job: &Job, table: &mut Table) {
+        while !self.stack.is_empty() {
+            let top = self.stack.len() - 1;
+            if let Some(edge) = self.stack[top].child(job) {
+                let prefix = self.stack[top].prefix.with_edge(edge);
+                self.ready = Some(Choice { edge, prefix });
+                return;
+            }
+            let closed = self.stack.pop().unwrap();
+            if closed.exact {
+                table.save(closed.incoming.next, closed.suffix);
+            }
+            self.return_child(closed.incoming, closed.suffix);
+        }
+        self.done = true;
+    }
+
+    fn visit(&mut self, job: &Job, table: &mut Table, bound: usize) {
+        self.visits += 1;
+        if self.visits == 1 {
+            // Count the first choice even if the first piece cannot fit.
+            let Some(edge) = extend(job, initial(job), self.first) else {
+                self.done = true;
+                return;
+            };
+            let prefix = blank(true).with_edge(edge);
+            self.enter(job, table, Choice { edge, prefix }, bound);
+        } else {
+            let choice = self.ready.take().unwrap();
+            self.enter(job, table, choice, bound);
+        }
+        self.prepare(job, table);
+    }
+
+    pub fn advance(&mut self, job: &Job, table: &mut Table, budget: usize, bound: usize) -> usize {
+        let start = self.visits;
+        while !self.done && self.visits - start < budget {
+            self.visit(job, table, bound);
+        }
+        self.visits - start
+    }
+}

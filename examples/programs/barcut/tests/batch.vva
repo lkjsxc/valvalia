@@ -1,0 +1,8 @@
+// expect: value 7
+struct Batch { plan: Vec<usize> }
+fn deliver(batch: Batch) -> usize { batch.plan[0] }
+pub fn probe() -> usize {
+    let batch = Batch { plan: vec![7usize] };
+    let received = deliver(batch);
+    received
+}

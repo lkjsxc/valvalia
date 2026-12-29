@@ -1,0 +1,18 @@
+// expect: value 7
+linear struct Segment { length: usize }
+impl Segment {
+    fn new(length: usize) -> Self { Self { length } }
+    fn split(self) -> (usize, Segment) {
+        let Segment { length } = self;
+        (3, Segment::new(length - 3))
+    }
+    fn save(self) -> usize { let Segment { length } = self; length }
+}
+fn finish(stop: bool) -> usize {
+    let (piece, tail) = Segment::new(7).split();
+    if stop {
+        return piece + tail.save();
+    }
+    piece + tail.save()
+}
+pub fn probe() -> usize { finish(true) }

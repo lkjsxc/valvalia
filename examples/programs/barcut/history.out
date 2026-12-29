@@ -1,0 +1,10 @@
+accepted rack 11 pieces 10 cuts 1 loss 1
+reject 32 piece-start
+reject 26 due-size
+reject 40 cuts
+reject 39 stock
+reject 15 T
+reject 42 end
+accepted rack 19 pieces 18 cuts 1 loss 1
+accepted rack 11 pieces 5 cuts 1 loss 1 T 1 6 11 U 2
+reject 44 unopened

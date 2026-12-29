@@ -1,0 +1,18 @@
+stock 1 2 23 2
+empty 0
+empty 0
+error 6 bar
+error 7 piece
+error 2 range
+error 3 range
+error 4 range
+error 4 range
+error 5 range
+error 6 range
+error 5 name
+error 6 missing
+error 5 extra
+stock 999999 1 999999 1
+error 2 range
+error 6 range
+stock 1 0 0 1

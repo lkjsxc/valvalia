@@ -1,0 +1,11 @@
+list P A 8 0 5 K 8 5 6 R 8 6 11 P B 3 0 5 K 3 5 6 R 3 6 11 P C 8 6 11 R 8 11 11 T 3 6 11 U 5 total 22 2 2
+list P A 1 0 5 K 1 5 6 R 1 6 11 P B 1 6 11 R 1 11 11 U 2 total 11 1 1
+list P A 2 0 5 K 2 5 6 R 2 6 12 P B 2 6 11 K 2 11 12 R 2 12 12 U 1 total 12 2 2
+list P L 1 0 4 K 1 4 5 R 1 5 10 P R 2 0 4 K 2 4 5 R 2 5 10 T 1 5 10 T 2 5 10 total 20 2 2
+list U 1 U 2 total 0 0 0
+missing 1
+extra 2
+unknown 1
+unknown 1
+impossible 2
+impossible 1
