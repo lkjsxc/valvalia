@@ -1,6 +1,6 @@
 use crate::parser::Fault;
 use crate::record::MAX_TIME;
-use crate::script::{self, Config};
+use crate::script::{self, Action, Config};
 use crate::wire;
 use crate::reference::Reference;
 use crate::owner::Owner;
@@ -23,20 +23,31 @@ pub fn play(config: Config, input: &mut Stdin, out: &mut Stdout) {
     let mut owner = Owner::new(&config);
     let mut reference = Reference::new(config.jobs);
     let mut failed = false;
-    for i in 0..config.steps {
-        let Some(line) = wire::read(input) else {
-            out.write(b"script short\n");
-            return;
-        };
-        if failed { continue; }
-        let actions = match script::step(&line, config.jobs) {
+    let mut i = 0usize;
+    loop {
+        let mut actions = Vec::new();
+        if i >= config.steps {
+            if failed { return; }
+            let low = if config.heap { owner.low } else { reference.low };
+            if low <= MAX_TIME { out.write(b"script end\n"); return; }
+            if owner.pending == 0 && reference.waiting.is_empty() { break; }
+            for job in 0..config.jobs { actions.push(Action::Idle); }
+        } else {
+            let Some(line) = wire::read(input) else {
+                out.write(b"script short\n");
+                return;
+            };
+        if failed { i += 1; continue; }
+        actions = match script::step(&line, config.jobs) {
             Ok(a) => a,
             Err(why) => {
                 out.write(format!("script {why}\n").as_bytes());
                 failed = true;
+                i += 1;
                 continue;
             }
         };
+        }
         let result = if config.heap {
             owner.run(i, actions, config.limit)
         } else {
@@ -53,14 +64,9 @@ pub fn play(config: Config, input: &mut Stdin, out: &mut Stdout) {
                 failed = true;
             }
         }
+        i += 1;
     }
-    if failed { return; }
-    let low = if config.heap { owner.low } else { reference.low };
-    if low <= MAX_TIME { out.write(b"script end\n"); return; }
-    if owner.pending > 0 || !reference.waiting.is_empty() {
-        out.write(b"script drain\n");
-        return;
-    }
+    if config.stats { owner.peaks.emit(out); }
     owner.finish();
     out.write(b"done\n");
 }

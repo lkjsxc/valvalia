@@ -6,8 +6,8 @@ beside its library. The comparison needs Python 3 and Rust 2021.
 ~~~sh
 P=examples/programs/logmerge
 "$VALVALIA_COMPILER" run "$P/main.vva" --no-store --library-dir "$(dirname "$VALVALIA_COMPILER")/library" --engine native --grant input --grant out < "$P/fixtures/raw.in"
-python3 -B "$P/check.py" interpreter --through 9
-python3 -B "$P/check.py" native --through 9
+python3 -B "$P/check.py" interpreter --through 10
+python3 -B "$P/check.py" native --through 10
 ~~~
 
 A session starts with `raw N` and LF followed by N lines (0 to 16384).
@@ -33,7 +33,7 @@ entries strictly below the lowest live mark in (tick, job, ID) order
 and a step line giving its zero-based index and count. An ended job has
 no mark. All jobs must end. Run fixtures/pipe.in as a two-job example.
 K caps the rows printed per step (1 to 65536, default 65536).
-Supply idle steps to drain any remaining backlog after end.
+After all declared steps and all ends, extra idle steps drain the backlog.
 Use heap in place of sort for per-job ordered queues. A row past
 position K in any job has K predecessors in the global order too.
 Consequently the first K eligible rows per queue suffice. The heap
@@ -54,3 +54,11 @@ reason such as hex, arity or end separately from log offsets.
 Add --mutation to a stage 9 or later check to test the strict boundary
 in a scratch copy. At mark 7, a later job 0 row at 7 must precede
 job 1's already waiting row at 7.
+
+Use stats N J K to print peaks before done. The five fields count bytes
+in incomplete lines, open entries and closed queues at progress joins,
+then batch payload at offer joins and decoded input in a step. These
+logical peaks exclude allocation slack, metadata and hex expansion.
+The offer bound is J times K entries. A silent job at zero can block
+every publication while other jobs fill their queues up to the input
+limits. With one stalled job the twelve-row fixture retains all twelve.

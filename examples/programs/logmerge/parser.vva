@@ -21,6 +21,14 @@ impl Parser {
         Self { job, offset: 0, next: 0, carry: Vec::new(), open: None, mark: 0, ended: false }
     }
 
+    pub fn retained(&self) -> (usize, usize) {
+        let open = match &self.open {
+            Some(row) => row.bytes.len(),
+            None => 0,
+        };
+        (self.carry.len(), open)
+    }
+
     fn bad(&self, reason: &'static str) -> Fault {
         Fault { offset: self.offset, reason }
     }

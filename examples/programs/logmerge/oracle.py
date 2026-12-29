@@ -97,13 +97,17 @@ def script(steps, mode="sort", limit=65536):
     return out
 
 
-def replay(steps, limit=65536, trace=False):
+def replay(steps, limit=65536, trace=False, stats=False):
     jobs = len(steps[0])
     streams = [b""] * jobs
     ended = [False] * jobs
     seen = set()
     output = bytearray()
-    for i, actions in enumerate(steps):
+    published = []
+    peaks = [0]*5
+    pending = list(steps)
+    for i, actions in enumerate(pending):
+        partial = opened = 0
         closed = []
         low = 1 << 32
         try:
@@ -116,12 +120,24 @@ def replay(steps, limit=65536, trace=False):
                     else:
                         streams[j] += a
                 mark, rows = parse(j, streams[j], ended[j])
+                if stats:
+                    stop = streams[j].rfind(b"\n")+1
+                    partial += len(streams[j])-stop
+                    full = parse(j, streams[j][:stop], True)[1]
+                    opened += sum(len(r[3]) for r in full[len(rows):])
                 if not ended[j]:
                     low = min(low, mark)
                 closed.extend(row for row in rows if row[1:3] not in seen)
         except Bad as exc:
             return output + exc.data
         eligible = sorted(r for r in closed if r[0] < low)[:limit]
+        if stats:
+            waiting = sum(len(r[3]) for r in closed)
+            sent = sum(len(a) for a in actions if isinstance(a, bytes))
+            offered = sum(sum(len(r[3]) for r in sorted(
+                r for r in closed if r[1] == j and r[0] < low)[:limit]) for j in range(jobs))
+            peaks = list(map(max, peaks, [partial, opened, waiting, offered, sent]))
+        published.extend(eligible)
         for row in eligible:
             assert row[1:3] not in seen
             seen.add(row[1:3])
@@ -132,7 +148,15 @@ def replay(steps, limit=65536, trace=False):
                        if r[1] == job and r[1:3] not in seen]
                 output += (" ".join(["queue", str(job), *ids])+"\n").encode()
         output += f"step {i} {len(eligible)}\n".encode()
-    return output + (b"done\n" if all(ended) else b"script end\n")
+        if i+1 == len(pending) and all(ended) and len(eligible) < len(closed):
+            pending.append((IDLE,)*jobs)
+    if not all(ended):
+        return output + b"script end\n"
+    offline = sorted(r for j, stream in enumerate(streams) for r in parse(j, stream, True)[1])
+    assert published == offline
+    if stats:
+        output += ("peaks " + " ".join(map(str, peaks)) + "\n").encode()
+    return output + b"done\n"
 
 
 def schedules():

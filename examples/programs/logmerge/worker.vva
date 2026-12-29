@@ -90,6 +90,10 @@ impl Worker {
         reply.answer
     }
 
+    pub fn retained(&self) -> (usize, usize) {
+        self.parser.retained()
+    }
+
     pub fn idle(&self) -> bool {
         self.reply.is_none() && self.request.is_none()
     }

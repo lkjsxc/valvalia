@@ -4,11 +4,14 @@ use crate::record::{MAX_TIME, Row};
 use crate::script::{Action, Config};
 use crate::worker::Worker;
 use crate::merge;
+use crate::memory::Peaks;
 use crate::timeline::Error;
 
 pub struct Owner {
     slots: Vec<Worker>,
     audit: Audit,
+    stats: bool,
+    pub peaks: Peaks,
     pub low: usize,
     pub pending: usize,
 }
@@ -22,6 +25,8 @@ impl Owner {
         Self {
             slots,
             audit: Audit::new(config.jobs, config.trace),
+            stats: config.stats,
+            peaks: Peaks::new(),
             low: 0,
             pending: 0,
         }
@@ -98,8 +103,11 @@ impl Owner {
     }
 
     pub fn run(&mut self, step: usize, actions: Vec<Action>, limit: usize) -> Result<Vec<Row>, Error> {
+        if self.stats { self.peaks.inputs(&actions); }
         self.progress(step, actions)?;
+        if self.stats { self.peaks.progress(&self.slots); }
         let mut offers = self.collect(step, limit);
+        if self.stats { self.peaks.messages(&offers, limit); }
         let winners = merge::select(&mut offers, limit);
         self.audit.printed(&winners);
         self.settle(step, offers);
@@ -116,6 +124,7 @@ impl Owner {
         assert!(self.pending == 0);
         for worker in &self.slots {
             assert!(worker.idle());
+            assert!(worker.retained() == (0, 0));
             assert!(worker.queue.rows.is_empty());
         }
         self.audit.finish();

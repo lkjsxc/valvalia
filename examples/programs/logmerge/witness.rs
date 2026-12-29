@@ -84,7 +84,7 @@ fn main() {
         }
         let parts: Vec<_> = line.split_whitespace().collect();
         let n: usize = parts[1].parse().unwrap();
-        if matches!(parts[0], "sort" | "heap" | "trace") {
+        if matches!(parts[0], "sort" | "heap" | "trace" | "stats") {
             timeline(&mut input, &parts, n);
             continue;
         }
@@ -232,9 +232,15 @@ fn timeline(input: &mut impl BufRead, parts: &[&str], n: usize) {
     let mut states: Vec<_> = (0..jobs).map(|_| Parser::default()).collect();
     let mut waiting = vec![];
     let mut failed = false;
-    for i in 0..n {
+    let mut peaks = [0usize; 5];
+    for i in 0.. {
         let mut line = vec![];
-        if input.read_until(10, &mut line).unwrap() == 0 {
+        if i >= n {
+            if failed || waiting.is_empty() || states.iter().any(|p| !p.ended) {
+                break;
+            }
+            line = (vec!["-"; jobs].join(" ") + "\n").into_bytes();
+        } else if input.read_until(10, &mut line).unwrap() == 0 {
             println!("script short");
             return;
         }
@@ -271,6 +277,7 @@ fn timeline(input: &mut impl BufRead, parts: &[&str], n: usize) {
         if failed {
             continue;
         }
+        peaks[4] = peaks[4].max(actions.iter().flatten().flatten().map(Vec::len).sum());
         let replies = std::thread::scope(|scope| {
             let threads: Vec<_> = states
                 .iter_mut()
@@ -311,6 +318,28 @@ fn timeline(input: &mut impl BufRead, parts: &[&str], n: usize) {
             .min()
             .unwrap_or(u64::MAX);
         waiting.sort_by_key(|r| (r.tick, r.job, r.id));
+        if parts[0] == "stats" {
+            peaks[0] = peaks[0].max(states.iter().map(|s| s.pending.len()).sum());
+            peaks[1] = peaks[1].max(
+                states
+                    .iter()
+                    .filter_map(|s| s.open.as_ref())
+                    .map(|r| r.bytes.len())
+                    .sum(),
+            );
+            peaks[2] = peaks[2].max(waiting.iter().map(|r| r.bytes.len()).sum());
+            let offered = (0..jobs)
+                .map(|j| {
+                    waiting
+                        .iter()
+                        .filter(|r| r.job == j && u64::from(r.tick) < low)
+                        .take(limit)
+                        .map(|r| r.bytes.len())
+                        .sum::<usize>()
+                })
+                .sum();
+            peaks[3] = peaks[3].max(offered);
+        }
         let count = waiting
             .iter()
             .take(limit)
@@ -332,11 +361,12 @@ fn timeline(input: &mut impl BufRead, parts: &[&str], n: usize) {
     }
     if !failed {
         if states.iter().all(|s| s.ended) {
-            if waiting.is_empty() {
-                println!("done")
-            } else {
-                println!("script drain")
+            assert!(waiting.is_empty());
+            if parts[0] == "stats" {
+                let [a, b, c, d, e] = peaks;
+                println!("peaks {a} {b} {c} {d} {e}");
             }
+            println!("done")
         } else {
             println!("script end")
         }

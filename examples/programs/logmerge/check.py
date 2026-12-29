@@ -69,6 +69,18 @@ def cases(stage):
         yield "garbage", b"trace 1 2 2\n! bad\n", b"script command\n"
         yield "strict", script(STRICT, "heap", 2), replay(STRICT, 2)
 
+    if stage >= 10:
+        logs = [b"17 E last\n  at build\n", b"1 I start\n0 W late\n@ 8\n8 I end\n"]
+        for cut in (0, 3, 9, 14):
+            a, b = logs
+            steps = [(a[:cut], "-"), (a[cut:], b[:cut]), (None, b[cut:]), ("-", None)]
+            for k in (1, 2, 8):
+                for mode in ("sort", "heap", "trace", "stats"):
+                    yield f"finish {cut} {k} {mode}", script(steps, mode, k), replay(
+                        steps, k, mode == "trace", mode == "stats")
+        steps = [(f"{i} I x\n@ {i+1}\n".encode(), "-") for i in range(12)] + [(None, None)]
+        yield "silent", script(steps, "stats", 1), replay(steps, 1, stats=True)
+
 
 STRICT = [(b"@ 7\n", b"7 E b\n@ 7\n"), (b"7 E a\n@ 8\n", b"@ 8\n"), (None, None)]
 
@@ -152,7 +164,7 @@ def compare(command, tests):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 10), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 11), required=True)
     parser.add_argument("--mutation", action="store_true")
     args = parser.parse_args()
     TARGET.mkdir(exist_ok=True, parents=True)
