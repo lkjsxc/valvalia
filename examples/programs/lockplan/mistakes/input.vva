@@ -1,0 +1,10 @@
+fn read(input: &mut Stdin) -> usize {
+    let mut buf = [0u8; 1];
+    input.read(&mut buf).unwrap()
+}
+fn other() -> usize { 1 }
+fn main(mut input: Stdin) {
+    let count = read(&mut input);
+    let (one, two) = par { other(), other() };
+    assert_eq!(count + one + two, 3);
+}

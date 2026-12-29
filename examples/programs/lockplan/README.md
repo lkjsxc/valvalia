@@ -125,3 +125,25 @@ processes per mode and engine. Each process runs three batches in the
 interpreter or 600 in native code and Rust, to amortize process startup.
 The interpreter reads freshly emitted IR. Compilation is outside the
 interval. The reported ratios compare milliseconds per batch.
+
+## Compiler checks
+
+[The six source pairs](mistakes.py) start with small working programs in
+[mistakes](mistakes/). Each program runs before a single replacement.
+The harness checks the compiler's first diagnostic, location and reason,
+and Rust's first error code for the five shared cases.
+
+| Edit | Expected valvalia result | Rust |
+| --- | --- | --- |
+| Keep the short-lived project field | E_BORROW | E0515 |
+| Return a name in a local catalogue | E_BORROW | E0515 |
+| Push onto a path with an active reader | E_BORROW | E0502 |
+| Reuse the moved request | E_MOVE | E0382 |
+| Pass one mutable stack as both workers' stacks | E_BORROW | E0499 |
+| Move a stdin read into a parallel arm | E_AUTHORITY | valvalia grant only |
+
+[The scoring control](mutant.py) copies product sources under `target`
+and changes the objective to count only changed roots. The supplied app
+upgrade must then pick codec 2 and io 2 on the false tie, while a second
+root forcing codec 2 makes both programs agree. Both locks are reachable.
+A compiler failure or an unrelated difference fails this test.

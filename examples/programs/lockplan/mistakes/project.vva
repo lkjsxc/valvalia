@@ -1,0 +1,10 @@
+struct Row<'a, 'b> { project: &'a str, package: &'b str }
+fn retained<'a>(name: &'a str) -> &'a str {
+    let text = "client".to_string();
+    let row = Row { project: &text, package: name };
+    row.package
+}
+fn main() {
+    let name = "lib".to_string();
+    assert_eq!(retained(&name), "lib");
+}

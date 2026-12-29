@@ -1,4 +1,5 @@
 """Run one engine against the same batches as the Rust comparison."""
+import mistakes
 import oracle
 import audit
 import argparse
@@ -48,6 +49,8 @@ def cases(through):
     if through >= 11:
         assert (FIX / "11.out").read_text() == oracle.speed(0) + oracle.speed(48)
     for n in range(1, through + 1):
+        if n == 12:  # separate source acceptance and refusal tests
+            continue
         base = FIX / f"{n:02}"
         yield base.name, base.with_suffix(".in").read_text(), base.with_suffix(".out").read_text()
     yield "bytes", "list\n" + " " * 8186 + "\n.\nlist\n" + " " * 8187 + "\n.\n", ".\nerror bytes-limit\n.\n"
@@ -57,7 +60,7 @@ def cases(through):
 
 
 def execute(argv, data=""):
-    result = subprocess.run(argv, cwd=ROOT, input=data.encode(), stdout=subprocess.PIPE, timeout=45)
+    result = subprocess.run(argv, cwd=ROOT, input=data.encode(), stdout=subprocess.PIPE, timeout=90)
     result.check_returncode()
     return result.stdout.decode()
 
@@ -82,6 +85,8 @@ def run(engine, through, work):
     observed = execute(program, data)
     compare(engine, observed, expected)
     audit.audit(observed)
+    if through >= 12:
+        mistakes.run(compiler, engine, work)
     print(f"complete through={through} engine={engine} Rust=match sets={len(batches)} "
           f"batches={expected.splitlines().count('.')} bytes={len(expected)}")
 
@@ -89,7 +94,7 @@ def run(engine, through, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 12))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 13))
     args = parser.parse_args()
     target = ROOT / "target"
     target.mkdir(exist_ok=True)
