@@ -1,5 +1,6 @@
 """Oracle and differential runner. Run from the repository root."""
 import argparse
+from oracle import answer
 import os
 from pathlib import Path
 import subprocess
@@ -27,6 +28,9 @@ def fixture(name):
 
 
 def cases(stage):
+    if stage >= 2:
+        for line in fixture("queues"):
+            yield line, answer(line)
     for line in fixture("feed"):
         yield line, decoded(line)
     header = "1 X 1 8 0 0"

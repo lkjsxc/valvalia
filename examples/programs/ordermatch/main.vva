@@ -1,7 +1,21 @@
 mod feed;
+mod book;
 
 fn replay(f: &feed::Feed, out: &mut String) {
-    feed::dump(f, out);
+    if f.mode == 1 {
+        feed::dump(f, out);
+        return;
+    }
+    let mut books = Vec::new();
+    for &s in &f.symbols {
+        books.push(book::Book::empty(s));
+    }
+    for &c in &f.commands {
+        let i = f.symbols.iter().position(|s| *s == c.sym).unwrap();
+        books[i].submit(c);
+        out.push_str(&format!("step {} ok\n", c.n));
+        for b in &books { b.show(out); }
+    }
 }
 
 fn process(bytes: &[u8]) -> String {

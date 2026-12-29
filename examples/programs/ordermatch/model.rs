@@ -74,7 +74,10 @@ fn parse(line: &str) -> Result<Feed, Error> {
     Ok(Feed { mode, symbols, slots, span, reverse, fault, commands })
 }
 
+mod scan;
+
 fn replay(f: Feed) -> String {
+    if f.mode != 1 { return scan::simulate(f); }
     let mut out = String::new();
     for s in f.symbols { writeln!(out, "symbol {s}").unwrap(); }
     for c in f.commands {
