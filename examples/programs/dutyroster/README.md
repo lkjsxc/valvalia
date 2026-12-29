@@ -7,8 +7,8 @@ mkdir -p target
 export VALVALIA_COMPILER=/path/to/valvalia
 p=examples/programs/dutyroster
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$p/fixtures/01.in"
-python3 -B "$p/check.py" interpreter --through 10
-python3 -B "$p/check.py" native --through 10
+python3 -B "$p/check.py" interpreter --through 11
+python3 -B "$p/check.py" native --through 11
 ```
 
 One command per line. Input fits 262144 bytes, lines fit 256 bytes of printable ASCII with spaces or tabs. A syntax error shows the one-based row and byte column of the field. Times are signed UTC minutes from midnight on day zero, with exclusive ends. Use `shift DAY HH:MM OFFSET DURATION` to translate a local start. Days run from 0 to 36524, offsets from -720 to +720 minutes east of UTC and durations from 1 to 10080 elapsed minutes.
@@ -21,7 +21,7 @@ Declare zones before the first series. Use `series ID TEAM PERSON ZONE DAY HH:MM
 
 `cancel ID ORD`, `restore ID ORD` and `move ID ORD DAY HH:MM earlier|later` replace one exception. A move keeps the original zone and duration. It can revive a skipped start but cannot target a missing minute.
 
-`verify` cross-checks the per-team start indexes against fresh expansion immediately, after each edit and for each query until reset. The ordered map uses a signed UTC minute times 6,400,000 plus the key. Its range starts 10079 minutes before LO, then exact end times eliminate false positives.
+`verify` cross-checks the per-team start indexes against fresh expansion immediately, after each edit and for each query until reset. The ordered map uses a signed UTC minute times 6,400,000 plus the key. The lower bound is LO minus the longest elapsed duration ever inserted for the team plus one. This can look back at most 10079 minutes. Exact end times eliminate false positives.
 
 Between `batch LO HI` and `end`, give 1–128 edits on distinct keys. The first invalid edit (one-based) wins, then the first uncovered interval. Overlap is allowed. A rejected batch leaves all duties unchanged.
 
@@ -32,3 +32,26 @@ Between `batch LO HI` and `end`, give 1–128 edits on distinct keys. The first 
 `abort` after `hold` forces discard even when the proposal covers the interval. `close` and EOF discard unfinished work and check that every worker is idle. With tracing they print the final inventory. Use `reset` after an explicit close to start again.
 
 In [the weekly handover](fixtures/10.in) one zone moves back an hour. The second local 01:00 starts at UTC 10200, leaving the interval 10140–10200 uncovered. A single move to local 00:00 on day 7 restores the handover.
+
+## Cost comparison
+
+`measure fresh` and `measure index` reset counters and select a query method for both `show` and proposals. `counts` prints starts expanded, candidate intervals examined, staged patches and logical message bytes since the last selection. Both paths maintain the live index. Counts exclude registration, direct edits, verification scans and allocations. They include the full inventory exchange on discard. There is no wire transport. [The cost model](metrics.vva) counts 8 bytes per integer and 1 per tag or flag, reserves all optional payload fields, and counts each task only for the receiving team. The request itself is shared during a pass.
+
+The [workload](speed.py) uses four teams, eight series per team, 14 starts each, 24 one-day queries, eight single moves, four restorations and four rejected batches. The timed interval covers a complete process with input and output. For the interpreter this includes loading and checking freshly emitted IR. Native and Rust use prebuilt binaries. The Rust witness compiles the same parser and owner with [scoped threads](passes.rs) and [complete trial schedules](worker.rs). Python computes the expected output independently.
+
+```sh
+rustc --edition=2021 -O -Adead_code "$p/compare.rs" -o target/duty-rust
+target/duty-rust < "$p/fixtures/discard.in"
+python3 -B "$p/speed.py" interpreter
+python3 -B "$p/speed.py" native
+```
+
+On one shared Linux host, the serial valvalia passes gave the following single-launch observations. Times include startup and are especially noisy for millisecond runs. The [19-line reduction](fixtures/reduced.vva) isolates the original long range and returns 192 on each engine.
+
+| Query path | Expanded | Examined | Interpreter | Native | Scoped Rust |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Fresh | 12544 | 12544 | 20.021 s | 2.001 ms | 2.889 ms |
+| Index with seven-day bound | 0 | 5013 | 9.923 s | 2.262 ms | 2.363 ms |
+| Index with team bound | 0 | 896 | 7.930 s | 1.135 ms | 2.435 ms |
+
+Every run staged eight patches and counted 198784 payload bytes. The tighter bound preserves maximum-duration cases and raises the lookback when a formerly skipped duty enters the index.

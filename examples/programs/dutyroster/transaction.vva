@@ -1,3 +1,4 @@
+use crate::passes;
 use crate::batch::Batch;
 use crate::clock::Zone;
 use crate::inventory::{self, Inventory};
@@ -15,7 +16,7 @@ pub fn propose(id: usize, batch: Batch, series: &[Series], zones: &[Zone],
                workers: &mut [Worker], verify: bool, trace: bool, out: &mut String) -> Transaction {
     let before = if verify { Some(round::read(workers, id)) } else { None };
     let request = protocol::route(id, batch, series);
-    round::prepare(workers, &request, series, zones);
+    passes::prepare(workers, &request, series, zones);
     let verdict = round::inspect(workers, &request, trace, out);
     Transaction { verdict, before }
 }

@@ -1,0 +1,19 @@
+use std::collections::BTreeMap;
+pub fn main() -> usize {
+    let mut starts = BTreeMap::new();
+    for day in 0usize..14 {
+        for shift in 0usize..8 {
+            let start = day * 1440 + shift * 45;
+            starts.insert(start, start + 45);
+        }
+    }
+    let mut hits = 0;
+    for _ in 0usize..24 {
+        let lo = 10usize * 1440;
+        let hi = lo + 1440;
+        for (_, end) in starts.range((lo - 10079)..hi) {
+            if *end > lo { hits += 1; }
+        }
+    }
+    hits
+}

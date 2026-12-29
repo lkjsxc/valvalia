@@ -1,0 +1,10 @@
+span 0 60 1.0=Ari
+span 60 120 2.0=Bea
+totals 0 120 0
+counts 28 28 0 0
+span 0 60 1.0=Ari
+span 60 120 2.0=Bea
+totals 0 120 0
+counts 0 2 0 0
+reject gap 60 120
+counts 0 4 1 3396

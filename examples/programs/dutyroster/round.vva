@@ -1,8 +1,8 @@
 use crate::inventory::Inventory;
-use crate::clock::Zone;
+use crate::passes;
 use crate::coverage;
 use crate::protocol::{self, Proposal, Request};
-use crate::series::{self, Duty, Series};
+use crate::series::{self, Duty};
 use crate::worker::Worker;
 
 pub struct Verdict {
@@ -28,11 +28,6 @@ fn trace(reply: &Proposal, out: &mut String) {
     out.push('\n');
 }
 
-pub fn prepare(workers: &mut [Worker], request: &Request, series: &[Series], zones: &[Zone]) {
-    for worker in workers {
-        worker.propose(request, series, zones);
-    }
-}
 
 // Move each reply out exactly once. Deliberately deliver in descending
 // team number, so that the order cannot stand in for edit order.
@@ -81,9 +76,7 @@ pub fn inspect(workers: &mut [Worker], request: &Request, verbose: bool, out: &m
 
 pub fn broadcast(workers: &mut [Worker], decision: protocol::Decision, stale: bool,
                  trace: bool, out: &mut String) {
-    for worker in workers.iter_mut() {
-        worker.decide(decision);
-    }
+    passes::decide(workers, decision);
     let mut acknowledgements = Vec::new();
     for worker in workers.iter_mut() {
         let ack = worker.acknowledgement.take().unwrap();
@@ -103,9 +96,7 @@ pub fn broadcast(workers: &mut [Worker], decision: protocol::Decision, stale: bo
 }
 
 pub fn read(workers: &mut [Worker], id: usize) -> Vec<Inventory> {
-    for worker in workers.iter_mut() {
-        worker.read(id);
-    }
+    passes::read(workers, id);
     let mut replies = Vec::new();
     for worker in workers.iter_mut() {
         let inv = worker.report.take().unwrap();

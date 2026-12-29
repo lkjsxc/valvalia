@@ -1,3 +1,4 @@
+use crate::metrics::Counters;
 use crate::inventory;
 use crate::transaction::{self, Transaction};
 use crate::batch::{Batch, Reason};
@@ -22,12 +23,13 @@ pub struct Book {
     batch: Option<Batch>,
     pending: Option<Transaction>,
     closed: bool,
+    scan_mode: bool,
 }
 
 impl Book {
     pub fn new() -> Book {
         Book { zones: Vec::new(), series: Vec::new(), teams: Vec::new(), workers: Vec::new(),
-            serial: 0, trace: false, verify: false, batch: None, pending: None, closed: false }
+            serial: 0, trace: false, verify: false, batch: None, pending: None, closed: false, scan_mode: false }
     }
 
     pub fn command(&mut self, line: &str, row: usize) -> String {
@@ -167,7 +169,11 @@ impl Book {
                 series::add(&mut self.series, &mut self.teams, &self.zones, f)?;
                 let i = self.series.len() - 1;
                 let s = &self.series[i];
-                if s.team == self.workers.len() { self.workers.push(Worker::new(s.team)); }
+                if s.team == self.workers.len() {
+                    let mut worker = Worker::new(s.team);
+                    worker.counts = Counters::new(self.scan_mode);
+                    self.workers.push(worker);
+                }
                 self.workers[s.team].live.register(i, s, &self.zones);
                 Ok(String::new())
             }
@@ -206,9 +212,34 @@ impl Book {
                 self.verify_all();
                 Ok(String::new())
             }
+            "measure" => {
+                f.expect(2)?;
+                self.scan_mode = match f.word(1) {
+                    "fresh" => true,
+                    "index" => false,
+                    _ => return Err(f.fault(1, "mode")),
+                };
+                for worker in &mut self.workers {
+                    worker.counts = Counters::new(self.scan_mode);
+                }
+                Ok(String::new())
+            }
+            "counts" => {
+                f.expect(1)?;
+                let mut total = Counters::new(self.scan_mode);
+                for worker in &self.workers { total.include(&worker.counts); }
+                Ok(total.summary())
+            }
             "show" => {
                 let window = coverage::window(f)?;
-                let duties = self.indexed(window);
+                let mut duties = Vec::new();
+                for worker in &mut self.workers {
+                    worker.query(window, &self.series, &self.zones, &mut duties);
+                }
+                if self.verify {
+                    let mut other = if self.scan_mode { self.indexed(window) } else { self.fresh(window) };
+                    index::compare(&mut duties, &mut other);
+                }
                 Ok(coverage::show(window, &duties, &self.series))
             }
             "list" => {

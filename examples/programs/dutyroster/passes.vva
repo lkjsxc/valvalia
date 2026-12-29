@@ -1,0 +1,22 @@
+use crate::clock::Zone;
+use crate::protocol::{Decision, Request};
+use crate::series::Series;
+use crate::worker::Worker;
+
+pub fn prepare(workers: &mut [Worker], request: &Request, series: &[Series], zones: &[Zone]) {
+    for worker in workers {
+        worker.propose(request, series, zones);
+    }
+}
+
+pub fn decide(workers: &mut [Worker], decision: Decision) {
+    for worker in workers {
+        worker.decide(decision);
+    }
+}
+
+pub fn read(workers: &mut [Worker], id: usize) {
+    for worker in workers {
+        worker.read(id);
+    }
+}

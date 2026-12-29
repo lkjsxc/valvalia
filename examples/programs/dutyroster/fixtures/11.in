@@ -1,0 +1,14 @@
+zone Flat 0
+series 1 A Ari Flat 0 00:00 60 earlier daily 14
+series 2 B Bea Flat 0 01:00 60 earlier daily 14
+measure fresh
+show 0 120
+counts
+measure index
+show 0 120
+counts
+batch 0 120
+cancel 2 0
+end
+counts
+reset
