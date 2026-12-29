@@ -42,3 +42,9 @@ from the symbol table and survive the temporary search index.
 strictly to its next or previous event, crossing all other events on the
 way. `over` requires the resulting depth to be at most the starting depth,
 `out` strictly less. Both directions land after the qualifying event.
+
+`break FUNCTION LINE [LOCAL VALUE]` installs or replaces a breakpoint.
+`clear FUNCTION LINE` removes it. `continue +` and `continue -` seek the
+nearest selected-thread hit strictly beyond the cursor. Conditions use
+the acting frame after enter or set and just before return. Missing locals
+fail equality even for zero.

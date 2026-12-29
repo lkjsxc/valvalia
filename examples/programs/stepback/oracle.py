@@ -8,6 +8,7 @@ def val(x):
 
 class Snapshot:
     def __init__(self, trace):
+        self.names = trace.splitlines()[0].split()[1:]
         self.states = [[[] for _ in range(8)]]
         self.actors = [None]
         self.events = [None]
@@ -69,7 +70,16 @@ class Snapshot:
                 return j
         return None
 
+    def matches(self, k, t, rules):
+        thread, line, *_ = self.events[k]
+        _, name, values = self.actors[k]
+        if thread != t or (name, line) not in rules:
+            return False
+        cond = rules[name, line]
+        return not cond or values.get(cond[0]) == int(cond[1])
+
     def execute(self, commands):
+        rules = {}
         t = 0
         k = 0
         text = ""
@@ -101,6 +111,28 @@ class Snapshot:
                 else:
                     k = target
                     text += self.position(k)
+            elif op in ("break", "clear"):
+                name, line, *cond = args
+                key = name, int(line)
+                if name not in self.names or not 0 < int(line) <= 999999 or (cond and cond[0] not in self.names):
+                    text += "bad breakpoint\n"
+                elif op == "break":
+                    rules[key] = cond
+                    text += "set\n"
+                elif key in rules:
+                    del rules[key]
+                    text += "cleared\n"
+                else:
+                    text += "miss\n"
+            elif op == "continue":
+                ahead = args[0] == "+"
+                hits = [i for i in range(1, len(self.states)) if (i>k if ahead else i<k)
+                        and self.matches(i, t, rules)]
+                if hits:
+                    k = min(hits) if ahead else max(hits)
+                    text += self.position(k)
+                else:
+                    text += "miss\n"
             elif op == "where":
                 text += self.position(k)
             elif op in ("names", "tree"):

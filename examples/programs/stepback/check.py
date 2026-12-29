@@ -97,6 +97,17 @@ def cases(n):
                        "out -", "thread 1", "step +", "out +", "where", "thread 8"])
 
 
+    if n >= 7:
+        yield session("conditions", RECUR, ["break f 1 x 0", "continue +", "break f 3 x 9",
+                      "continue +", "show 0", "break f 2 x 4", "continue -", "continue -",
+                      "clear f 2", "clear f 2", "break f 3 x 4", "continue +", "break f 1",
+                      "continue +", "continue -", "break h 1", "break f 1 absent 0"])
+        for trace in [MIXED, *short_traces()]:
+            yield session("breaks", trace, ["break f 1", "break f 2 x 0", "break g 1",
+                          "continue +", "continue +", "thread 1", "continue +", "continue -",
+                          "thread 0", "continue -", "where"])
+
+
 def run(cmd, data=b"", timeout=45):
     return subprocess.run(cmd, input=data, stdout=subprocess.PIPE, check=True, timeout=timeout).stdout
 
@@ -138,7 +149,7 @@ def check(engine, n, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 7))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 8))
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT/"target") as name:

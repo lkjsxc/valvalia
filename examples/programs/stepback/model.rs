@@ -160,13 +160,31 @@ fn land(events: &[Event], stop: &mut usize, goal: Option<usize>, out: &mut Strin
     }
 }
 
+type Rules<'a> = std::collections::BTreeMap<(&'a str,usize),Option<(&'a str,i64)>>;
+
+fn edit<'a>(rules: &mut Rules<'a>, w: &[&'a str], names: &[&str]) -> Option<&'static str> {
+    let name = *w.get(1)?;
+    let line = number(w.get(2)?)?;
+    if !names.contains(&name) || !(1..=999999).contains(&line) { return None; }
+    let key = (name,line);
+    match w {
+        ["clear",_,_] => return Some(if rules.remove(&key).is_some() {"cleared"} else {"miss"}),
+        ["break",_,_] => rules.insert(key,None),
+        ["break",_,_,local,value] if names.contains(local) =>
+            rules.insert(key,Some((*local,value.parse().ok()?))),
+        _ => return None,
+    };
+    Some("set")
+}
+
 fn session(lines: &[&str]) -> Result<String,String> {
     let cut = lines.iter().position(|s| *s == "script")
         .ok_or_else(|| format!("error {} 1 script",lines.len()+1))?;
-    let (_names, events) = parse(&lines[..cut])?;
+    let (names, events) = parse(&lines[..cut])?;
     let mut stacks: Stacks = Default::default();
     let mut changes = String::new();
     for &e in &events { changes.push_str(&apply(&mut stacks, e)?); }
+    let mut rules = Rules::new();
     let mut selected = 0;
     let mut stop = 0usize;
     let mut out = String::new();
@@ -179,6 +197,23 @@ fn session(lines: &[&str]) -> Result<String,String> {
                 else if words[0] == "next" && stop < events.len() { stop += 1; }
                 else {out.push_str("miss\n"); continue;}
                 out.push_str(&position(&events,stop));
+            }
+            ["break" | "clear", ..] => {
+                writeln!(out,"{}",edit(&mut rules,&words,&names).unwrap_or("bad breakpoint")).unwrap();
+            }
+            ["continue", dir @ ("+" | "-")] => {
+                let goal = positions(stop,events.len(),dir).into_iter().find(|&k| {
+                    let e = events[k-1];
+                    if e.t != selected {return false;}
+                    let state = replay(&events,if e.op=="return" {k-1} else {k});
+                    let f = state[e.t].last().unwrap();
+                    match rules.get(&(f.name,e.line)) {
+                        None => false,
+                        Some(None) => true,
+                        Some(Some((var,v))) => f.vars.get(var)==Some(v),
+                    }
+                });
+                land(&events,&mut stop,goal,&mut out);
             }
             ["thread",n] => match number(n).filter(|t| *t < 8) {
                 Some(t) => {selected = t; writeln!(out,"selected {t}").unwrap();}
