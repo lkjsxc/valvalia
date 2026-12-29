@@ -75,19 +75,45 @@ fn raw(lines: Vec<Vec<u8>>) {
     println!("done");
 }
 
+fn bounded(word: &str, min: usize, max: usize) -> Option<usize> {
+    let value = decimal(word.as_bytes()).ok()? as usize;
+    (min..=max).contains(&value).then_some(value)
+}
+
+fn session(line: &[u8]) -> Option<(Vec<&str>, usize)> {
+    let fields: Vec<_> = std::str::from_utf8(line.strip_suffix(b"\n")?)
+        .ok()?
+        .split(' ')
+        .collect();
+    let count = bounded(fields.get(1)?, 0, 16384)?;
+    match fields[0] {
+        "log" | "raw" if fields.len() == 2 => {}
+        "sort" | "heap" | "sort-trace" | "trace" | "team" | "team-trace" | "stats"
+        | "heap-work" | "sort-work"
+            if (3..=4).contains(&fields.len()) =>
+        {
+            bounded(fields[2], 1, 4)?;
+            if let Some(limit) = fields.get(3) {
+                bounded(limit, 1, 65536)?;
+            }
+        }
+        _ => return None,
+    }
+    Some((fields, count))
+}
+
 fn main() {
     let mut input = io::stdin().lock();
     loop {
-        let mut line = String::new();
-        if input.read_line(&mut line).unwrap() == 0 {
+        let mut line = Vec::new();
+        if input.read_until(b'\n', &mut line).unwrap() == 0 {
             break;
         }
-        let parts: Vec<_> = line.split_whitespace().collect();
-        let n: usize = parts[1].parse().unwrap();
-        if matches!(
-            parts[0],
-            "sort" | "heap" | "trace" | "stats" | "heap-work" | "sort-work"
-        ) {
+        let Some((parts, n)) = session(&line) else {
+            println!("script header");
+            return;
+        };
+        if parts.len() > 2 {
             timeline(&mut input, &parts, n);
             continue;
         }
@@ -205,6 +231,17 @@ fn single(lines: Vec<Vec<u8>>) {
     let mut parser = Parser::default();
     let mut rows = vec![];
     for bytes in lines {
+        if bytes == b"-\n" {
+            continue;
+        }
+        if bytes.ends_with(b"\n") && bytes.contains(&b' ') {
+            println!("script arity");
+            return;
+        }
+        if !bytes.ends_with(b"\n") || !(bytes == b"!\n" || bytes.starts_with(b"+")) {
+            println!("script command");
+            return;
+        }
         let part = if bytes == b"!\n" {
             None
         } else {
@@ -247,10 +284,17 @@ fn timeline(input: &mut impl BufRead, parts: &[&str], n: usize) {
             }
             line = (vec!["-"; jobs].join(" ") + "\n").into_bytes();
         } else if input.read_until(10, &mut line).unwrap() == 0 {
-            println!("script short");
+            if !failed {
+                println!("script short");
+            }
             return;
         }
         if failed {
+            continue;
+        }
+        if !line.ends_with(b"\n") {
+            println!("script command");
+            failed = true;
             continue;
         }
         let fields: Vec<_> = line[..line.len() - 1].split(|b| *b == 32).collect();
@@ -374,7 +418,7 @@ fn timeline(input: &mut impl BufRead, parts: &[&str], n: usize) {
             cost.live -= row.bytes.len();
             emit(&row)
         }
-        if parts[0] == "trace" {
+        if matches!(parts[0], "trace" | "team-trace" | "sort-trace") {
             for job in 0..jobs {
                 print!("queue {job}");
                 for r in waiting.iter().filter(|r| r.job == job) {

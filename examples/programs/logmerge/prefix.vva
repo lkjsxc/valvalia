@@ -1,0 +1,152 @@
+// A second check of the owner's decisions, enabled by trace. It records
+// the key and payload length of each candidate before dispatch, without
+// retaining references into queues that are about to move.
+use crate::dispatch::Fleet;
+use crate::record::Row;
+
+#[derive(Clone, Copy)]
+struct Candidate {
+    tick: usize,
+    job: usize,
+    id: usize,
+    size: usize,
+}
+
+impl Candidate {
+    fn of(row: &Row) -> Self {
+        Self {
+            tick: row.tick,
+            job: row.job,
+            id: row.id,
+            size: row.bytes.len(),
+        }
+    }
+
+    fn matches(&self, row: &Row) -> bool {
+        self.tick == row.tick && self.job == row.job &&
+            self.id == row.id && self.size == row.bytes.len()
+    }
+
+    fn before(&self, other: &Candidate) -> bool {
+        (self.tick, self.job, self.id) < (other.tick, other.job, other.id)
+    }
+}
+
+struct Expected {
+    // Original queue length and prefix in publication order.
+    total: usize,
+    prefix: Vec<Candidate>,
+    taken: usize,
+}
+
+impl Expected {
+    fn capture(rows: &[Row], low: usize, limit: usize) -> Self {
+        let mut prefix = Vec::new();
+        for row in rows.iter().rev() {
+            if row.tick >= low || prefix.len() == limit { break; }
+            prefix.push(Candidate::of(row));
+        }
+        Self { total: rows.len(), prefix, taken: 0 }
+    }
+
+    fn next(&self) -> Option<Candidate> {
+        if self.taken == self.prefix.len() { return None; }
+        Some(self.prefix[self.taken])
+    }
+
+    fn suffix(&self, rows: &[Row]) {
+        assert!(rows.len() == self.prefix.len() - self.taken);
+        for i in 0..rows.len() {
+            let expected = &self.prefix[self.taken + i];
+            assert!(expected.matches(&rows[rows.len() - 1 - i]));
+        }
+    }
+
+    fn restored(&self, rows: &[Row]) {
+        assert!(self.total == self.taken + rows.len());
+        let remaining = self.prefix.len() - self.taken;
+        self.suffix(&rows[rows.len() - remaining..]);
+    }
+}
+
+pub struct Prefix {
+    enabled: bool,
+    expected: Vec<Expected>,
+    last: Option<Candidate>,
+    frontier: usize,
+    needed: usize,
+}
+
+impl Prefix {
+    pub fn new(enabled: bool) -> Self {
+        Self {
+            enabled,
+            expected: Vec::new(),
+            last: None,
+            frontier: 0,
+            needed: 0,
+        }
+    }
+
+    pub fn capture(&mut self, fleet: &Fleet, low: usize, limit: usize) {
+        if !self.enabled { return; }
+        assert!(low >= self.frontier);
+        self.frontier = low;
+        self.expected.clear();
+        self.needed = 0;
+        for job in 0..fleet.len() {
+            let rows = &fleet.worker(job).queue.rows;
+            let batch = Expected::capture(rows, low, limit);
+            self.needed += batch.prefix.len();
+            self.expected.push(batch);
+        }
+        if self.needed > limit { self.needed = limit; }
+    }
+
+    pub fn check_offers(&self, offers: &[Vec<Row>]) {
+        if !self.enabled { return; }
+        assert!(offers.len() == self.expected.len());
+        for job in 0..offers.len() {
+            self.expected[job].suffix(&offers[job]);
+        }
+    }
+
+    // At most four heads. A linear scan is independent of BinaryHeap,
+    // its complemented order and the mutable guard's drop behavior.
+    fn least(&self) -> Candidate {
+        let mut best: Option<Candidate> = None;
+        for batch in &self.expected {
+            if let Some(row) = batch.next() {
+                let replace = match best {
+                    Some(current) => row.before(&current),
+                    None => true,
+                };
+                if replace { best = Some(row); }
+            }
+        }
+        best.unwrap()
+    }
+
+    pub fn selected(&mut self, winners: &[Row], unused: &[Vec<Row>]) {
+        if !self.enabled { return; }
+        assert!(self.needed == winners.len());
+        for row in winners {
+            let candidate = self.least();
+            assert!(candidate.matches(row));
+            if let Some(last) = self.last {
+                assert!(last.before(&candidate));
+            }
+            self.last = Some(candidate);
+            self.expected[candidate.job].taken += 1;
+        }
+        self.check_offers(unused);
+    }
+
+    pub fn restored(&self, fleet: &Fleet) {
+        if !self.enabled { return; }
+        for job in 0..fleet.len() {
+            let rows = &fleet.worker(job).queue.rows;
+            self.expected[job].restored(rows);
+        }
+    }
+}

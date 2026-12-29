@@ -10,7 +10,6 @@ impl Queue {
         Self { rows: Vec::new() }
     }
 
-
     pub fn offer(&mut self, low: usize, limit: usize) -> Vec<Row> {
         let mut batch = Vec::new();
         while batch.len() < limit && !self.rows.is_empty() {

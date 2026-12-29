@@ -81,6 +81,14 @@ def cases(stage):
         steps = [(f"{i} I x\n@ {i+1}\n".encode(), "-") for i in range(12)] + [(None, None)]
         yield "silent", script(steps, "stats", 1), replay(steps, 1, stats=True)
 
+    if stage >= 13:
+        line = b"0 W " + b"x"*4091 + b"\n"
+        yield single("max line", [line[:-1], line[-1:]])
+        yield single("long line", [line[:-1], b"x\n"])
+        yield "total overflow", b"raw 17\n" + line*16 + b"1 E x\n", b"error 0 65536 total\n"
+        yield single("missing level", [b"7\n"])
+        yield "zero limit", b"team 0 2 0\n", b"script header\n"
+
 
 STRICT = [(b"@ 7\n", b"7 E b\n@ 7\n"), (b"7 E a\n@ 8\n", b"@ 8\n"), (None, None)]
 
@@ -118,10 +126,12 @@ def mutation(engine):
     print("strict control and exact early b rejection 2/2 complete")
 
 
-def pipe_test(binary):
+def pipe_test(binary, joined=False):
     import select
     fixture = HERE / "fixtures"
     header, first, rest = (fixture / "pipe.in").read_bytes().splitlines(keepends=True)
+    if joined:
+        header = header.replace(b"sort ", b"team ")
     answer = (fixture / "pipe.out").read_bytes()
     prefix = b"".join(answer.splitlines(keepends=True)[:2])
     proc = sp.Popen([binary], stdin=sp.PIPE, stdout=sp.PIPE, bufsize=0)
@@ -149,7 +159,7 @@ def run(command, data=b"", limit=40):
 
 
 def compare(command, tests):
-    got = run(command, b"".join(x for _, x, _ in tests))
+    got = run(command, b"".join(x for _, x, _ in tests), limit=160)
     pos = 0
     for name, _, answer in tests:
         section = got[pos:pos+len(answer)]
@@ -164,7 +174,7 @@ def compare(command, tests):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 13), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 14), required=True)
     parser.add_argument("--mutation", action="store_true")
     args = parser.parse_args()
     TARGET.mkdir(exist_ok=True, parents=True)
@@ -183,6 +193,11 @@ def main():
         run([V, "build", ir, *FLAGS, *GRANTS, "-o", binary])
         pipe_test(binary)
         command = [binary]
+    if args.through >= 13:
+        import teams
+        joined = list(teams.joined_cases(tests))
+        compare([rust], joined)
+        teams.check(args.engine, V, ir, FLAGS, GRANTS, joined, compare, run, TARGET, pipe_test)
     if args.through >= 12:
         import safety
         safety.check(args.engine, V, FLAGS, HERE, TARGET, run)

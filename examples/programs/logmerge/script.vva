@@ -1,34 +1,86 @@
-// The envelope lets a caller run multiple independent sessions on one pipe.
+use crate::decode::{Decode, Fields, ScriptError};
+use crate::hex::Encoded;
 use crate::record::number;
-use crate::wire;
+
+const MAX_STEPS: usize = 16384;
+const MAX_JOBS: usize = 4;
+const MAX_LIMIT: usize = 65536;
+
+pub enum Session {
+    Raw(usize),
+    Single(usize),
+    Timeline(Config),
+}
+
+#[derive(Clone, Copy)]
+pub enum Algorithm {
+    Sort,
+    Heap,
+    Joined,
+}
+
+#[derive(Clone, Copy)]
+pub enum Report {
+    Quiet,
+    Trace,
+    Stats,
+    Work,
+}
 
 pub struct Config {
     pub steps: usize,
     pub jobs: usize,
-    pub heap: bool,
-    pub work: bool,
-    pub stats: bool,
-    pub trace: bool,
+    pub algorithm: Algorithm,
+    pub report: Report,
     pub limit: usize,
 }
 
-pub fn config(line: &[u8]) -> Option<Config> {
-    if !line.ends_with(b"\n") { return None; }
-    let mut parts = line[..line.len() - 1].split(|c| *c == b' ');
-    let mode = parts.next()?;
-    let trace = mode == b"trace";
-    let stats = mode == b"stats";
-    let work = mode == b"heap-work" || mode == b"sort-work";
-    let heap = mode == b"heap-work" || stats || trace || mode == b"heap";
-    if !heap && !work && mode != b"sort" { return None; }
-    let steps = number(parts.next()?, 16384)?;
-    let jobs = number(parts.next()?, 4)?;
-    let limit = match parts.next() {
-        Some(text) => number(text, 65536)?,
-        None => 65536,
+impl Config {
+    pub fn trace(&self) -> bool {
+        matches!(self.report, Report::Trace)
+    }
+
+    pub fn stats(&self) -> bool {
+        matches!(self.report, Report::Stats)
+    }
+
+    pub fn joined(&self) -> bool {
+        matches!(self.algorithm, Algorithm::Joined)
+    }
+}
+
+fn mode(word: &[u8]) -> Option<(Algorithm, Report)> {
+    if word == b"sort" { return Some((Algorithm::Sort, Report::Quiet)); }
+    if word == b"heap" { return Some((Algorithm::Heap, Report::Quiet)); }
+    if word == b"team" { return Some((Algorithm::Joined, Report::Quiet)); }
+    if word == b"sort-trace" { return Some((Algorithm::Sort, Report::Trace)); }
+    if word == b"trace" { return Some((Algorithm::Heap, Report::Trace)); }
+    if word == b"team-trace" { return Some((Algorithm::Joined, Report::Trace)); }
+    if word == b"stats" { return Some((Algorithm::Heap, Report::Stats)); }
+    if word == b"sort-work" { return Some((Algorithm::Sort, Report::Work)); }
+    if word == b"heap-work" { return Some((Algorithm::Heap, Report::Work)); }
+    None
+}
+
+pub fn session(line: &[u8]) -> Option<Session> {
+    let fields = Fields::from_line(line, 4)?;
+    let words = &fields.words;
+    if words.len() < 2 { return None; }
+    let steps = number(words[1], MAX_STEPS)?;
+    if words.len() == 2 {
+        if words[0] == b"raw" { return Some(Session::Raw(steps)); }
+        if words[0] == b"log" { return Some(Session::Single(steps)); }
+        return None;
+    }
+    let (algorithm, report) = mode(words[0])?;
+    let jobs = number(words[2], MAX_JOBS)?;
+    let limit = if words.len() == 4 {
+        number(words[3], MAX_LIMIT)?
+    } else {
+        MAX_LIMIT
     };
-    if limit == 0 || jobs == 0 || parts.next().is_some() { return None; }
-    Some(Config { steps, jobs, limit, heap, trace, stats, work })
+    if limit == 0 || jobs == 0 { return None; }
+    Some(Session::Timeline(Config { steps, jobs, limit, algorithm, report }))
 }
 
 pub enum Action {
@@ -37,22 +89,30 @@ pub enum Action {
     Feed(Vec<u8>),
 }
 
-pub fn step(line: &[u8], jobs: usize) -> Result<Vec<Action>, &'static str> {
-    if !line.ends_with(b"\n") { return Err("command"); }
+pub fn command(part: &[u8]) -> Result<Action, ScriptError> {
+    if part == b"-" { return Ok(Action::Idle); }
+    if part == b"!" { return Ok(Action::End); }
+    if !part.starts_with(b"+") { return Err(ScriptError::Command); }
+    let chunk = Encoded { digits: &part[1..] };
+    let bytes = chunk.decode()?;
+    Ok(Action::Feed(bytes))
+}
+
+pub fn step(line: &[u8], jobs: usize) -> Result<Vec<Action>, ScriptError> {
+    if !line.ends_with(b"\n") { return Err(ScriptError::Command); }
+    let fields = Fields::from_line(line, jobs).ok_or(ScriptError::Arity)?;
+    if fields.words.len() != jobs { return Err(ScriptError::Arity); }
     let mut actions = Vec::new();
-    for part in line[..line.len() - 1].split(|c| *c == b' ') {
-        if actions.len() == jobs { return Err("arity"); }
-        if part == b"-" {
-            actions.push(Action::Idle);
-        } else if part == b"!" {
-            actions.push(Action::End);
-        } else if part.starts_with(b"+") {
-            let bytes = wire::unhex(&part[1..]).ok_or("hex")?;
-            actions.push(Action::Feed(bytes));
-        } else {
-            return Err("command");
-        }
+    for word in &fields.words {
+        actions.push(command(*word)?);
     }
-    if actions.len() != jobs { return Err("arity"); }
     Ok(actions)
+}
+
+pub fn idle(jobs: usize) -> Vec<Action> {
+    let mut actions = Vec::new();
+    for job in 0..jobs {
+        actions.push(Action::Idle);
+    }
+    actions
 }

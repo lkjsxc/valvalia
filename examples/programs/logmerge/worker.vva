@@ -33,10 +33,10 @@ impl Worker {
         }
     }
 
-    pub fn send(&mut self, step: usize, phase: usize, command: Command) {
+    pub fn send(&mut self, tag: Tag, command: Command) {
         assert!(self.request.is_none());
         assert!(self.reply.is_none());
-        let tag = Tag { step, job: self.job, phase };
+        assert!(tag.job == self.job);
         assert!(self.expected == tag.sequence());
         self.request = Some(Request { tag, command });
     }
@@ -85,15 +85,22 @@ impl Worker {
         self.expected += 1;
     }
 
-    pub fn receive(&mut self, job: usize, step: usize, phase: usize) -> Answer {
+    pub fn receive(&mut self) -> Reply {
         let reply = self.reply.take().unwrap();
-        reply.tag.verify(job, step, phase);
         assert!(self.expected == reply.tag.sequence() + 1);
-        reply.answer
+        reply
+    }
+
+    pub fn position(&self) -> (usize, usize) {
+        self.parser.position()
     }
 
     pub fn retained(&self) -> (usize, usize) {
         self.parser.retained()
+    }
+
+    pub fn finished(&self) -> bool {
+        self.parser.ended
     }
 
     pub fn idle(&self) -> bool {

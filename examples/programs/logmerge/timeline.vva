@@ -1,9 +1,10 @@
-use crate::parser::Fault;
-use crate::record::MAX_TIME;
-use crate::script::{self, Action, Config};
-use crate::wire;
-use crate::reference::Reference;
+use crate::decode::ScriptError;
 use crate::owner::Owner;
+use crate::parser::Fault;
+use crate::record::{MAX_TIME, Row};
+use crate::reference::Reference;
+use crate::script::{self, Action, Algorithm, Config, Report};
+use crate::wire;
 
 pub struct Error {
     pub job: usize,
@@ -19,58 +20,89 @@ impl Error {
     }
 }
 
+// A session owns exactly one implementation. Erased calls stay at the
+// owner. The visits that can run in parallel are statically dispatched.
+pub trait Timeline {
+    fn advance(&mut self, step: usize, actions: Vec<Action>, limit: usize) -> Result<Vec<Row>, Error>;
+    fn cutoff(&self) -> usize;
+    fn pending(&self) -> usize;
+    #[authority(stdout_write)]
+    fn trace(&self, out: &mut Stdout);
+    #[authority(stdout_write)]
+    fn finish(&self, report: Report, out: &mut Stdout);
+}
+
+fn start(config: &Config) -> Box<dyn Timeline> {
+    match config.algorithm {
+        Algorithm::Sort => Box::new(Reference::new(config.jobs)),
+        Algorithm::Heap | Algorithm::Joined => Box::new(Owner::new(config)),
+    }
+}
+
+fn publish(
+    timeline: &mut dyn Timeline,
+    config: &Config,
+    step: usize,
+    actions: Vec<Action>,
+    out: &mut Stdout,
+) -> Result<usize, Error> {
+    let rows = timeline.advance(step, actions, config.limit)?;
+    for row in &rows {
+        wire::emit(row, out);
+    }
+    if config.trace() {
+        timeline.trace(out);
+    }
+    let count = rows.len();
+    out.write(format!("step {step} {count}\n").as_bytes());
+    Ok(count)
+}
+
+fn drain(timeline: &mut dyn Timeline, config: &Config, out: &mut Stdout) {
+    // All streams are closed. Every remaining row is eligible, so each
+    // iteration must consume a nonempty prefix and strictly reduce pending.
+    let mut step = config.steps;
+    let mut remaining = timeline.pending();
+    while remaining > 0 {
+        let actions = script::idle(config.jobs);
+        let result = publish(timeline, config, step, actions, out);
+        let Ok(count) = result else { panic!("idle drain failed"); };
+        assert!(count > 0 && count <= config.limit);
+        assert!(count <= remaining);
+        remaining -= count;
+        assert!(remaining == timeline.pending());
+        step += 1;
+    }
+}
+
 pub fn play(config: Config, input: &mut Stdin, out: &mut Stdout) {
-    let mut owner = Owner::new(&config);
-    let mut reference = Reference::new(config.jobs);
+    let mut timeline = start(&config);
     let mut failed = false;
-    let mut i = 0usize;
-    loop {
-        let mut actions = Vec::new();
-        if i >= config.steps {
-            if failed { return; }
-            let low = if config.heap { owner.low } else { reference.low };
-            if low <= MAX_TIME { out.write(b"script end\n"); return; }
-            if owner.pending == 0 && reference.waiting.is_empty() { break; }
-            for job in 0..config.jobs { actions.push(Action::Idle); }
-        } else {
-            let Some(line) = wire::read(input) else {
-                out.write(b"script short\n");
-                return;
-            };
-            if failed { i += 1; continue; }
-            actions = match script::step(&line, config.jobs) {
-                Ok(a) => a,
-                Err(why) => {
-                    out.write(format!("script {why}\n").as_bytes());
-                    failed = true;
-                    i += 1;
-                    continue;
-                }
-            };
-        }
-        let result = if config.heap {
-            owner.run(i, actions, config.limit)
-        } else {
-            reference.run(actions, config.limit)
+    for step in 0..config.steps {
+        let Some(line) = wire::read(input) else {
+            if !failed { ScriptError::Short.emit(out); }
+            return;
         };
-        match result {
-            Ok(rows) => {
-                for row in &rows { wire::emit(row, out); }
-                if config.trace { owner.trace(out); }
-                out.write(format!("step {i} {}\n", rows.len()).as_bytes());
-            }
+        if failed { continue; }
+        let actions = match script::step(&line, config.jobs) {
+            Ok(a) => a,
             Err(e) => {
-                wire::fault(e.job, e.fault.offset, e.fault.reason, out);
+                e.emit(out);
                 failed = true;
+                continue;
             }
+        };
+        if let Err(e) = publish(&mut *timeline, &config, step, actions, out) {
+            wire::fault(e.job, e.fault.offset, e.fault.reason.text(), out);
+            failed = true;
         }
-        i += 1;
     }
-    if config.stats { owner.peaks.emit(out); }
-    if config.work {
-        if config.heap { owner.cost.emit(out); }
-        else { reference.cost.emit(out); }
+    if failed { return; }
+    if timeline.cutoff() <= MAX_TIME {
+        ScriptError::End.emit(out);
+        return;
     }
-    owner.finish();
+    drain(&mut *timeline, &config, out);
+    timeline.finish(config.report, out);
     out.write(b"done\n");
 }

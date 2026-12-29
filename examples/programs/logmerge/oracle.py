@@ -14,10 +14,10 @@ def parse(job, data, ended):
     for line in data.split(b"\n")[:-1]:
         def reject(reason):
             raise Bad(job, offset, reason)
+        if offset + min(len(line), 4096) >= 65536:
+            reject("total")
         if len(line) >= 4096:
             reject("long")
-        if offset + len(line) >= 65536:
-            reject("total")
         if not line:
             reject("blank")
         if line.startswith(b" "):
@@ -52,7 +52,7 @@ def parse(job, data, ended):
         opened = True
         rows.append((int(fields[0]), job, len(rows), line+b"\n"))
         offset += len(line)+1
-    if len(data) > 65536:
+    if min(len(data), offset + 4097) > 65536:
         raise Bad(job, offset, "total")
     if len(data)-offset > 4096:
         raise Bad(job, offset, "long")

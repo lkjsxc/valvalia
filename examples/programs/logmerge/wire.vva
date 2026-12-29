@@ -1,5 +1,8 @@
 use crate::record::Row;
 
+// Four maximum chunks as hex, plus four commands, separators and LF.
+const MAX_FRAME: usize = 4 * (2 * crate::record::TOTAL + 2);
+
 pub fn read(input: &mut Stdin) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     let mut byte = [0u8; 1];
@@ -8,45 +11,20 @@ pub fn read(input: &mut Stdin) -> Option<Vec<u8>> {
             if bytes.is_empty() { return None; }
             return Some(bytes);
         }
-        bytes.push(byte[0]);
-        if byte[0] == b'\n' || bytes.len() > 131080 { return Some(bytes); }
+        // Consume the rest of an overlong physical frame without growing
+        // the buffer or interpreting its suffix as a separate command.
+        if bytes.len() < MAX_FRAME { bytes.push(byte[0]); }
+        if byte[0] == b'\n' { return Some(bytes); }
     }
-}
-
-fn digit(n: u8) -> u8 {
-    if n < 10 { b'0' + n } else { b'a' + n - 10 }
 }
 
 pub fn emit(row: &Row, out: &mut Stdout) {
     let mut bytes = format!("{} {} {} ", row.tick, row.job, row.id).into_bytes();
-    for &c in &row.bytes {
-        bytes.push(digit(c >> 4));
-        bytes.push(digit(c & 15));
-    }
+    crate::hex::append(&row.bytes, &mut bytes);
     bytes.push(b'\n');
     out.write(&bytes);
 }
 
 pub fn fault(job: usize, offset: usize, reason: &str, out: &mut Stdout) {
     out.write(format!("error {job} {offset} {reason}\n").as_bytes());
-}
-
-fn nibble(c: u8) -> Option<u8> {
-    if c >= b'0' && c <= b'9' { return Some(c - b'0'); }
-    if c >= b'a' && c <= b'f' { return Some(c - b'a' + 10); }
-    if c >= b'A' && c <= b'F' { return Some(c - b'A' + 10); }
-    None
-}
-
-pub fn unhex(text: &[u8]) -> Option<Vec<u8>> {
-    if text.len() % 2 != 0 { return None; }
-    let mut bytes = Vec::new();
-    let mut i = 0usize;
-    while i < text.len() {
-        let high = nibble(text[i])?;
-        let low = nibble(text[i + 1])?;
-        bytes.push((high << 4) | low);
-        i += 2;
-    }
-    Some(bytes)
 }

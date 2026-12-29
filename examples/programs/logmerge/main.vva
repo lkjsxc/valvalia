@@ -1,3 +1,8 @@
+mod progress;
+mod decode;
+mod hex;
+mod prefix;
+mod dispatch;
 mod ordering;
 mod cost;
 mod memory;
@@ -14,7 +19,7 @@ mod single;
 mod parser;
 mod record;
 mod wire;
-use record::Row;
+use record::{Reason, Row};
 
 fn raw(n: usize, input: &mut Stdin, out: &mut Stdout) {
     let mut offset = 0usize;
@@ -22,17 +27,17 @@ fn raw(n: usize, input: &mut Stdin, out: &mut Stdout) {
     let mut rows = Vec::new();
     for id in 0..n {
         let Some(bytes) = wire::read(input) else {
-            out.write(b"script short\n");
+            if !failed { decode::ScriptError::Short.emit(out); }
             return;
         };
         if failed { continue; }
         let len = bytes.len();
-        let result = if offset + len > record::TOTAL { Err("total") }
+        let result = if offset + len > record::TOTAL { Err(Reason::Total) }
                      else { record::header(&bytes) };
         match result {
             Ok(tick) => rows.push(Row { tick, job: 0, id, bytes }),
             Err(reason) => {
-                wire::fault(0, offset, reason, out);
+                wire::fault(0, offset, reason.text(), out);
                 failed = true;
             }
         }
@@ -44,22 +49,16 @@ fn raw(n: usize, input: &mut Stdin, out: &mut Stdout) {
     }
 }
 
-pub fn main(mut input: Stdin, mut out: Stdout) {
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
     while let Some(line) = wire::read(&mut input) {
-        if let Some(config) = script::config(&line) {
-            timeline::play(config, &mut input, &mut out);
-            continue;
+        match script::session(&line) {
+            Some(script::Session::Raw(n)) => raw(n, &mut input, &mut out),
+            Some(script::Session::Single(n)) => single::play(n, &mut input, &mut out),
+            Some(script::Session::Timeline(config)) => timeline::play(config, &mut input, &mut out),
+            None => {
+                decode::ScriptError::Header.emit(&mut out);
+                return;
+            }
         }
-        let chunks = line.starts_with(b"log ");
-        if (!chunks && !line.starts_with(b"raw ")) || line.len() < 6 || line[line.len()-1] != b'\n' {
-            out.write(b"script header\n");
-            return;
-        }
-        let Some(n) = record::number(&line[4..line.len()-1], 16384) else {
-            out.write(b"script header\n");
-            return;
-        };
-        if chunks { single::play(n, &mut input, &mut out); }
-        else { raw(n, &mut input, &mut out); }
     }
 }
