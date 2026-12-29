@@ -1,0 +1,101 @@
+use crate::raster::Raster;
+
+// At most SIDE * 510 can be reached.
+pub const BLOCKED: usize = usize::MAX;
+
+#[derive(Clone, Copy)]
+pub struct Entry {
+    pub total: usize,
+    pub parent: usize,
+    pub selected: bool,
+}
+
+pub fn absent() -> Entry {
+    Entry { total: BLOCKED, parent: BLOCKED, selected: false }
+}
+
+impl Entry {
+    pub fn consider(&mut self, column: usize, cost: usize) {
+        if cost < self.total || (cost == self.total && cost != BLOCKED && column < self.parent) {
+            self.parent = column;
+            self.total = cost;
+        }
+    }
+}
+
+pub struct Table {
+    pub width: usize,
+    pub entries: Vec<Entry>,
+}
+
+pub struct Path {
+    pub cost: usize,
+    pub columns: Vec<usize>,
+}
+
+impl Path {
+    pub fn describe(&self) -> String {
+        let mut text = format!("path {}", self.cost);
+        for &x in &self.columns {
+            text.push_str(&format!(" {}", x));
+        }
+        text.push('\n');
+        text
+    }
+}
+
+pub fn solve(image: &Raster) -> Table {
+    let width = image.width;
+    let mut entries: Vec<Entry> = Vec::with_capacity(image.pixels.len());
+    for y in 0..image.height {
+        for x in 0..width {
+            let p = image.at(x, y);
+            if p.mask != 0 {
+                entries.push(absent());
+                continue;
+            }
+            let mut best = absent();
+            if y == 0 {
+                best.total = p.cost;
+            } else {
+                let base = (y - 1) * width;
+                for previous in x.saturating_sub(1)..(x + 2).min(width) {
+                    best.consider(previous, entries[base + previous].total);
+                }
+                if best.total != BLOCKED {
+                    best.total += p.cost;
+                }
+            }
+            entries.push(best);
+        }
+    }
+    Table { width, entries }
+}
+
+impl Table {
+    // Marking lets a caller inspect the path in the completed table. The
+    // returned columns own no row views, so the raster is free to move.
+    pub fn trace(&mut self) -> Option<Path> {
+        let mut columns = Vec::with_capacity(self.entries.len() / self.width);
+        let mut rows = self.entries.rchunks_mut(self.width);
+        let bottom = rows.next()?;
+        let mut end = absent();
+        for (x, cell) in bottom.iter().enumerate() {
+            end.consider(x, cell.total);
+        }
+        if end.total == BLOCKED {
+            return None;
+        }
+        let mut x = end.parent;
+        bottom[x].selected = true;
+        columns.push(x);
+        x = bottom[x].parent;
+        for row in rows {
+            row[x].selected = true;
+            columns.push(x);
+            x = row[x].parent;
+        }
+        columns.reverse();
+        Some(Path { cost: end.total, columns })
+    }
+}

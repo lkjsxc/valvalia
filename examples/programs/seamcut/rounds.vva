@@ -1,0 +1,140 @@
+use crate::audit::Detail;
+use crate::traffic::Traffic;
+use crate::boundary::{self, COUNT, Exchange, Inbox, Mailbox, Request};
+use crate::history::History;
+use crate::path::Path;
+use crate::raster::Raster;
+use crate::scan::Fault;
+use crate::strip::Strip;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Method {
+    Whole,
+    Serial,
+    Parallel,
+    Reverse,
+}
+
+pub struct Report {
+    pub path: Option<Path>,
+    pub text: String,
+    pub sent: usize,
+    pub forwarded: usize,
+    pub retained: usize,
+    pub pending: usize,
+}
+
+struct Team {
+    workers: Vec<Strip>,
+    traffic: Option<Traffic>,
+    cut: usize,
+    width: usize,
+    height: usize,
+}
+
+impl Team {
+    fn new(image: &Raster, cut: usize, method: Method, detail: Detail) -> Self {
+        let mut workers = Vec::with_capacity(COUNT);
+        // Assign once per picture. Keep slots, buffers and strip IDs
+        // stable over the whole sequence of row joins.
+        let spatial = |slot: usize| {
+            if method == Method::Reverse { COUNT - 1 - slot } else { slot }
+        };
+        for slot in 0..COUNT {
+            let span = boundary::span(image.width, spatial(slot));
+            workers.push(Strip::new(span, image.height, cut));
+        }
+        let traffic = if detail == Detail::Traffic {
+            Some(Traffic::new(image.width))
+        } else {
+            None
+        };
+        Self { workers, traffic, cut, width: image.width, height: image.height }
+    }
+
+    // No request on row zero has predecessors. Later requests are
+    // produced only from a complete, validated exchange.
+    fn deliver(&mut self, row: usize, previous: Option<&Exchange>) -> Result<usize, Fault> {
+        let mut forwarded = 0;
+        for worker in self.workers.iter_mut() {
+            if worker.span.width() == 0 { continue; }
+            let id = worker.span.id;
+            let inbox = match previous {
+                None => Inbox::empty(),
+                Some(owner) => owner.neighbors(id),
+            };
+            forwarded += inbox.count();
+            if let Some(log) = &mut self.traffic {
+                log.count(id, &inbox);
+            }
+            worker.assign(Request { cut: self.cut, row, strip: id, inbox })?;
+        }
+        Ok(forwarded)
+    }
+
+    fn advance(&mut self, image: &Raster, method: Method) {
+        if method == Method::Serial {
+            for worker in self.workers.iter_mut() {
+                worker.advance(image);
+            }
+        } else {
+            std::slice::par_for_each(&mut self.workers, |_, worker| {
+                worker.advance(image);
+            });
+        }
+    }
+
+    fn collect(&mut self, row: usize) -> Result<Exchange, Fault> {
+        let mut owner = Exchange::new(self.width, self.cut, row);
+        // Consume replies in slot order. Exchange indexes by spatial
+        // strip, so the order of arrival cannot affect the next row.
+        for worker in self.workers.iter_mut() {
+            if let Some(reply) = worker.take() {
+                let batch = reply?;
+                if batch.strip != worker.span.id {
+                    return Err(Fault::new("sender", worker.span.id));
+                }
+                owner.accept(batch)?;
+            }
+        }
+        Ok(owner)
+    }
+
+    fn finish(&self, sent: usize, forwarded: usize, detail: Detail) -> Result<Report, Fault> {
+        let mut retained = 0;
+        let mut pending = 0;
+        for worker in &self.workers {
+            retained += worker.retained();
+            pending += worker.pending();
+        }
+        if pending != 0 {
+            return Err(Fault::new("pending", pending));
+        }
+        let table = History::open(&self.workers, self.width, self.height)?;
+        let path = table.trace()?;
+        let text = if let Some(log) = &self.traffic {
+            log.describe(&table, &path, self.height)?
+        } else if detail == Detail::Tables {
+            table.describe()
+        } else {
+            String::new()
+        };
+        Ok(Report { path, text, sent, forwarded, retained, pending })
+    }
+}
+
+pub fn solve(image: &Raster, cut: usize, method: Method, detail: Detail) -> Result<Report, Fault> {
+    let mut team = Team::new(image, cut, method, detail);
+    let mut sent = 0;
+    let mut forwarded = team.deliver(0, None)?;
+    for row in 0..image.height {
+        team.advance(image, method);
+        let owner = team.collect(row)?;
+        sent += owner.complete()?;
+        if row + 1 < image.height {
+            forwarded += team.deliver(row + 1, Some(&owner))?;
+        }
+    }
+    // Neither the table nor the input escapes in the owner's path.
+    team.finish(sent, forwarded, detail)
+}

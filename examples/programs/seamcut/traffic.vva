@@ -1,0 +1,106 @@
+// Count messages at the receiving end, including unusable values. At
+// shutdown compare them to the actual parent decisions and chosen seam.
+use crate::boundary::{self, Edge, Inbox, COUNT};
+use crate::history::History;
+use crate::path::{Path, BLOCKED};
+use crate::scan::Fault;
+
+struct Direction {
+    from: usize,
+    to: usize,
+    forwarded: usize,
+    reachable: usize,
+}
+
+impl Direction {
+    fn new(from: usize, to: usize) -> Self {
+        Self { from, to, forwarded: 0, reachable: 0 }
+    }
+
+    fn receive(&mut self, edge: Edge) {
+        self.forwarded += 1;
+        if edge.total != BLOCKED {
+            self.reachable += 1;
+        }
+    }
+
+    fn describe(
+        &self,
+        table: &History<'_>,
+        path: &Option<Path>,
+        height: usize,
+    ) -> Result<String, Fault> {
+        let mut reachable = 0;
+        let mut parents = 0;
+        let mut chosen = 0;
+        // A message about row y-1 was available when the receiving
+        // strip chose a parent in row y. There is no send to row h.
+        for y in 1..height {
+            if table.cell(self.from, y - 1).total != BLOCKED {
+                reachable += 1;
+            }
+            if table.cell(self.to, y).parent == self.from {
+                parents += 1;
+            }
+            if let Some(seam) = path {
+                if seam.columns[y - 1] == self.from && seam.columns[y] == self.to {
+                    chosen += 1;
+                }
+            }
+        }
+        if self.forwarded != height - 1 || reachable != self.reachable
+            || parents > reachable || chosen > parents {
+            return Err(Fault::new("traffic", self.to));
+        }
+        Ok(format!(
+            "link {} {} {} {} {} {}\n",
+            self.from, self.to, self.forwarded, self.reachable, parents, chosen
+        ))
+    }
+}
+
+struct Link {
+    east: Direction,
+    west: Direction,
+}
+
+pub struct Traffic {
+    links: Vec<Link>,
+}
+
+impl Traffic {
+    pub fn new(width: usize) -> Self {
+        let mut links = Vec::new();
+        for id in 1..width.min(COUNT) {
+            let x = boundary::span(width, id).start;
+            links.push(Link {
+                east: Direction::new(x - 1, x),
+                west: Direction::new(x, x - 1),
+            });
+        }
+        Self { links }
+    }
+
+    pub fn count(&mut self, receiver: usize, inbox: &Inbox) {
+        if let Some(edge) = inbox.left {
+            self.links[receiver - 1].east.receive(edge);
+        }
+        if let Some(edge) = inbox.right {
+            self.links[receiver].west.receive(edge);
+        }
+    }
+
+    pub fn describe(
+        &self,
+        table: &History<'_>,
+        path: &Option<Path>,
+        height: usize,
+    ) -> Result<String, Fault> {
+        let mut text = String::new();
+        for link in &self.links {
+            text.push_str(&link.east.describe(table, path, height)?);
+            text.push_str(&link.west.describe(table, path, height)?);
+        }
+        Ok(text)
+    }
+}

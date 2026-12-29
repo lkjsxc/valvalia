@@ -1,0 +1,108 @@
+use crate::axis::Axis;
+use crate::raster::Raster;
+use crate::rounds::Method;
+use crate::scan::Fault;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Detail {
+    Archive,
+    Work,
+    Tables,
+    Traffic,
+}
+
+pub struct Audit {
+    pub detail: Detail,
+    pub local: bool,
+    pub method: Method,
+    pub costs: usize,
+    pub entries: usize,
+    pub edges: usize,
+    output: String,
+}
+
+impl Audit {
+    pub fn new() -> Self {
+        Self {
+            detail: Detail::Archive,
+            local: false,
+            method: Method::Whole,
+            costs: 0,
+            entries: 0,
+            edges: 0,
+            output: String::new(),
+        }
+    }
+
+    pub fn select<'a>(&mut self, command: &'a str) -> Result<&'a str, Fault> {
+        if let Some(plan) = command.strip_prefix("resize ") {
+            return Ok(plan);
+        }
+        if let Some(text) = command.strip_prefix("measure ") {
+            self.detail = Detail::Work;
+            self.method = Method::Serial;
+            if let Some(plan) = text.strip_prefix("local ") {
+                self.local = true;
+                return Ok(plan);
+            }
+            return text.strip_prefix("full ").ok_or(Fault::new("command", 0));
+        }
+        let mode = if let Some(text) = command.strip_prefix("audit ") {
+            self.detail = Detail::Tables;
+            if let Some(plan) = text.strip_prefix("full ") {
+                return Ok(plan);
+            }
+            if let Some(plan) = text.strip_prefix("local ") {
+                self.local = true;
+                return Ok(plan);
+            }
+            text
+        } else if let Some(text) = command.strip_prefix("traffic ") {
+            self.detail = Detail::Traffic;
+            text
+        } else {
+            command
+        };
+        self.local = true;
+        let (name, plan) = mode.split_once(' ').ok_or(Fault::new("command", 0))?;
+        self.method = match name {
+            "parallel" => Method::Parallel,
+            "reverse" => Method::Reverse,
+            "strips" => Method::Serial,
+            _ => return Err(Fault::new("command", 0)),
+        };
+        Ok(plan)
+    }
+
+    pub fn after(&mut self, image: &Raster, axis: Axis, changed: usize) {
+        self.costs += changed;
+        if self.detail == Detail::Tables {
+            self.output.push_str(&format!(
+                "grid {} {} {} {}\n", axis.name(), image.width, image.height, changed
+            ));
+            self.output.push_str(&image.grid());
+        }
+    }
+
+    pub fn table(&mut self, report: &crate::rounds::Report, index: usize, axis: Axis) {
+        self.edges += report.sent;
+        if self.detail == Detail::Traffic {
+            self.output.push_str(&format!("attempt {} {}\n", index, axis.name()));
+        } else if self.detail != Detail::Tables {
+            return;
+        }
+        self.output.push_str(&format!(
+            "edges {} {} rows {} pending {}\n",
+            report.sent, report.forwarded, report.retained, report.pending
+        ));
+        self.output.push_str(&report.text);
+    }
+
+    pub fn finish(&self, archive: String) -> String {
+        if self.detail == Detail::Archive {
+            archive
+        } else {
+            format!("{}work {} {} {}\n{}", self.output, self.costs, self.entries, self.edges, archive)
+        }
+    }
+}

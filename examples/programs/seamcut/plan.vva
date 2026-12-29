@@ -1,0 +1,44 @@
+use crate::axis::Axis;
+use crate::scan::Fault;
+
+pub struct Target {
+    pub axis: Axis,
+    pub size: usize,
+}
+
+pub struct BadTarget {
+    index: usize,
+}
+
+impl From<BadTarget> for Fault {
+    fn from(error: BadTarget) -> Fault {
+        Fault::new("target", error.index)
+    }
+}
+
+fn target(token: &str, index: usize) -> Result<Target, BadTarget> {
+    let (axis, token) = if let Some(h) = token.strip_prefix('h') {
+        (Axis::Horizontal, h)
+    } else {
+        (Axis::Vertical, token)
+    };
+    if !token.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(BadTarget { index });
+    }
+    let size = token.parse::<usize>().map_err(|_| BadTarget { index })?;
+    if size == 0 {
+        return Err(BadTarget { index });
+    }
+    Ok(Target { axis, size })
+}
+
+pub fn read(text: &str) -> Result<Vec<Target>, Fault> {
+    let mut targets = Vec::new();
+    for (index, token) in text.split_whitespace().enumerate() {
+        targets.push(target(token, index)?);
+    }
+    if targets.is_empty() {
+        return Err(Fault::new("target", 0));
+    }
+    Ok(targets)
+}

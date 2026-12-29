@@ -1,0 +1,83 @@
+use crate::axis::Axis;
+use crate::path::Path;
+use crate::pgm;
+use crate::raster::{Pixel, Raster};
+
+pub struct Removal {
+    pub column: usize,
+    pub pixel: Pixel,
+}
+
+pub struct Cut {
+    pub axis: Axis,
+    pub width: usize,
+    pub height: usize,
+    pub cost: usize,
+    pub removed: Vec<Removal>,
+}
+
+impl Cut {
+    // The only data needed from the old image after compaction.
+    pub fn capture(image: &Raster, path: &Path, axis: Axis) -> Self {
+        let mut removed = Vec::with_capacity(image.height);
+        for (row, &column) in path.columns.iter().enumerate() {
+            let pixel = image.at(column, row);
+            removed.push(Removal { column, pixel });
+        }
+        Self {
+            axis,
+            width: image.width,
+            height: image.height,
+            cost: path.cost,
+            removed,
+        }
+    }
+
+    fn write(&self, text: &mut String) {
+        text.push_str(&format!(
+            "# cut {} {} {} {} {}\n",
+            self.width, self.height, self.cost, self.removed.len(), self.axis.name()
+        ));
+        for item in &self.removed {
+            let p = item.pixel;
+            text.push_str(&format!(
+                "# drop {} {} {} {}\n",
+                item.column, p.x, p.y, p.value
+            ));
+        }
+    }
+}
+
+pub struct Journal {
+    pub original_width: usize,
+    pub original_height: usize,
+    pub cuts: Vec<Cut>,
+}
+
+impl Journal {
+    pub fn new(image: &Raster) -> Self {
+        Self {
+            original_width: image.width,
+            original_height: image.height,
+            cuts: Vec::new(),
+        }
+    }
+
+    // Keep the raster directly readable by a PGM reader. Only Seam Cut needs
+    // the comments. Every protected pixel survives, so drops have mask zero.
+    pub fn save(&self, image: &Raster, blocked: bool) -> String {
+        let mut text = pgm::write(&image.export());
+        let status = if blocked { "impossible" } else { "ok" };
+        text.push_str(&format!(
+            "# seamcut 1 {} {} {} {}\n",
+            self.original_width, self.original_height, self.cuts.len(), status
+        ));
+        for cut in &self.cuts {
+            cut.write(&mut text);
+        }
+        for p in &image.pixels {
+            text.push_str(&format!("# keep {} {} {}\n", p.x, p.y, p.mask));
+        }
+        text
+    }
+}
