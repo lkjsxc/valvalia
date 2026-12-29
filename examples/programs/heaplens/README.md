@@ -7,8 +7,8 @@ and Python 3 on PATH for comparisons.
 ```sh
 p=examples/programs/heaplens
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$p/fixtures/document.heap"
-python3 -B "$p/check.py" interpreter --through 9
-python3 -B "$p/check.py" native --through 9
+python3 -B "$p/check.py" interpreter --through 10
+python3 -B "$p/check.py" native --through 10
 ```
 
 Use one record per line with whitespace between words. Blank lines are ignored.
@@ -67,3 +67,9 @@ them in partition order.
 omitting B rejects the old replies and a future step before applying either.
 It finishes on the reused index, then reruns all roots and compares with a
 fresh team. Query versions belong to one team within one snapshot.
+
+`?limit N [NAME ...]` allows 0 to 4097 joined steps. A complete result
+includes reasons, classes, fields and losses. Until a whole round produces
+no new IDs the only reply is `unfinished STEPS`. This also applies to a
+zero budget with no active roots. `?fault duplicate` and `?fault missing`
+exercise rejection of an extra or missing receipt before any marks change.

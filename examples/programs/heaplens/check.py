@@ -155,6 +155,22 @@ def cases(n):
         yield fixture("weak") + "\n?switch doc absent", "error unknown-root\n"
 
 
+    if n >= 10:
+        for name in ["weak", "late", "diamond"]:
+            text = fixture(name)
+            g = Graph(text)
+            queries = "?fault missing?fault duplicate"
+            expected = "error missing\nerror duplicate\n"
+            for omit in subsets(g.roots):
+                steps, _, _ = g.costs(g.answer(omit))
+                for limit in [steps - 1, steps]:
+                    queries += f"?limit {limit} " + " ".join(sorted(omit))
+                    expected += g.limited(omit, limit)
+            yield text + "\n" + queries, expected
+        yield fixture("weak") + "?limit 4098?limit nope?fault x", (
+            "error limit\nerror limit\nerror query\n")
+
+
 def compare(label, actual, expected):
     if actual != expected:
         diff = difflib.unified_diff(expected.splitlines(True), actual.splitlines(True),
@@ -210,7 +226,7 @@ def check(engine, n):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", type=int, choices=range(1, 10), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 11), required=True)
     parser.add_argument("--mutant", action="store_true")
     args = parser.parse_args()
     try:

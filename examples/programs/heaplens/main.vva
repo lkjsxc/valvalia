@@ -11,6 +11,8 @@ mod messages;
 mod workers;
 mod session;
 mod restart;
+mod barrier;
+mod completion;
 
 fn read(input: &mut Stdin) -> Result<String, &'static str> {
     let mut bytes = Vec::new();
@@ -42,6 +44,9 @@ fn query(h: &dump::Heap, command: &str) -> String {
     let words: Vec<&str> = lines[0].split_whitespace().collect();
     if words.len() == 2 && (words[0] == "why" || words[0] == "replay") {
         return proof::query(h, &words, &lines[1..]);
+    }
+    if words[0] == "limit" || words[0] == "fault" {
+        return completion::query(h, &words);
     }
     if words.len() == 3 && words[0] == "switch" {
         return restart::switch(h, &words);

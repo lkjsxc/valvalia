@@ -37,22 +37,7 @@ fn apply(s: &mut Session, replies: Vec<Batch>) {
 }
 
 pub fn receive(s: &mut Session, mut replies: Vec<Batch>, reverse: bool) -> Result<(), &'static str> {
-    for reply in &replies {
-        if reply.query != s.round.query {
-            return Err("query");
-        }
-        if reply.step != s.round.depth {
-            return Err("step");
-        }
-        for p in &reply.proposals {
-            if p.query != s.round.query {
-                return Err("query");
-            }
-            if p.depth != s.round.depth {
-                return Err("depth");
-            }
-        }
-    }
+    crate::barrier::validate(&s.round, &replies)?;
     record(s, &replies);
     if reverse {
         replies.reverse();

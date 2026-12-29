@@ -164,3 +164,11 @@ class Graph:
                 log += f" {w}={len(delivered)}/{fired}"
             log += "\n"
         return log + self.trace(omit)
+
+    def limited(self, omit, limit):
+        d = self.answer(omit)
+        steps, _, _ = self.costs(d)
+        if limit < steps:
+            return f"unfinished {limit}\n"
+        return (f"complete {steps}\n" + self.trace(omit) + self.live(d)
+                + self.fields(d, omit) + self.omitted(omit))

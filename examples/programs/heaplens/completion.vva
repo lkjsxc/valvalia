@@ -1,0 +1,87 @@
+use crate::barrier;
+use crate::dump::{self, Heap};
+use crate::mark::{self, Answer};
+use crate::removal;
+use crate::session::{self, Session};
+use crate::workers::{self, Team};
+
+// Only a closed run releases an Answer to the loss and live reports.
+pub enum Outcome {
+    Unfinished(usize),
+    Closed(Answer),
+}
+
+pub struct Request {
+    pub limit: usize,
+    pub missing: bool,
+    pub duplicate: bool,
+    pub omitted: Vec<bool>,
+}
+
+pub fn request(h: &Heap, words: &[&str]) -> Result<Request, &'static str> {
+    if words.len() < 2 {
+        return Err("query");
+    }
+    let missing = words[0] == "fault" && words[1] == "missing";
+    let duplicate = words[0] == "fault" && words[1] == "duplicate";
+    let limit = if missing || duplicate {
+        1
+    } else if words[0] == "limit" {
+        match dump::number(words[1], 0, 0, dump::MAX_ID + 1) {
+            Ok(n) => n,
+            Err(_) => return Err("limit"),
+        }
+    } else {
+        return Err("query");
+    };
+    let omitted = removal::mask(h, &words[2..])?;
+    Ok(Request { limit, missing, duplicate, omitted })
+}
+
+fn advance(s: &mut Session, team: &mut Team, req: &Request) -> Result<(), &'static str> {
+    workers::serial(team, &s.round);
+    let mut replies = workers::collect(team);
+    if req.missing || req.duplicate {
+        barrier::disrupt(&mut replies, req.duplicate);
+    }
+    session::receive(s, replies, false)
+}
+
+pub fn solve(h: &Heap, team: &mut Team, req: &Request) -> Result<Outcome, &'static str> {
+    let mut s = session::start(h, team, &req.omitted);
+    while s.answer.rounds < req.limit {
+        advance(&mut s, team, req)?;
+        if s.round.frontier.is_empty() {
+            s.answer.visits = workers::visits(team);
+            return Ok(Outcome::Closed(s.answer));
+        }
+    }
+    Ok(Outcome::Unfinished(s.answer.rounds))
+}
+
+pub fn report(h: &Heap, result: Outcome) -> String {
+    match result {
+        Outcome::Unfinished(steps) => format!("unfinished {steps}\n"),
+        Outcome::Closed(a) => {
+            let mut out = format!("complete {}\n", a.rounds);
+            out.push_str(&crate::indexed::trace(h, &a));
+            out.push_str(&crate::report::live(h, &a));
+            out.push_str(&crate::fields::report(h, &a));
+            let before = mark::scan(h);
+            out.push_str(&removal::lost(&removal::difference(h, &before, &a)));
+            out
+        }
+    }
+}
+
+pub fn query(h: &Heap, words: &[&str]) -> String {
+    let req = match request(h, words) {
+        Ok(req) => req,
+        Err(code) => return format!("error {code}\n"),
+    };
+    let mut team = workers::prepare(h);
+    match solve(h, &mut team, &req) {
+        Ok(result) => report(h, result),
+        Err(code) => format!("error {code}\n"),
+    }
+}
