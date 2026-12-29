@@ -1,0 +1,73 @@
+//! A report is only usable once all its records are complete.
+use crate::text::{bad, label, number, Fault, LINE, COUNT, ROWS, WIDTH};
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct Data {
+    pub line: usize,
+    pub hits: usize,
+}
+
+#[derive(PartialEq)]
+pub struct Record {
+    pub path: String,
+    pub rows: Vec<Data>,
+}
+
+impl Record {
+    pub fn write(&self, out: &mut String) {
+        out.push_str(&format!("file {}\n", self.path));
+        for d in &self.rows {
+            out.push_str(&format!("{} {}\n", d.line, d.hits));
+        }
+    }
+
+    fn add(&mut self, s: &str, at: usize) -> Result<(), Fault> {
+        let (key, value) = s.split_once(',').ok_or(bad(at, "data"))?;
+        let line = number(key, at, LINE)?;
+        if line == 0 {
+            return Err(bad(at, "zero"));
+        }
+        let hits = number(value, at, COUNT)?;
+        if self.rows.len() == ROWS {
+            return Err(bad(at, "rows"));
+        }
+        if self.rows.iter().any(|d| d.line == line) {
+            return Err(bad(at, "duplicate"));
+        }
+        self.rows.push(Data { line, hits });
+        Ok(())
+    }
+}
+
+pub fn parse(input: &str) -> Result<Record, Fault> {
+    let mut current = Record { path: String::new(), rows: Vec::new() };
+    let mut done = false;
+    let mut at = 0usize;
+    for line in input.lines() {
+        at += 1;
+        if line.len() > WIDTH {
+            return Err(bad(at, "length"));
+        }
+        if done {
+            return Err(bad(at, "extra"));
+        }
+        if current.path.is_empty() {
+            let path = line.strip_prefix("SF:").ok_or(bad(at, "source"))?;
+            if !label(path) {
+                return Err(bad(at, "path"));
+            }
+            current.path = path.to_string();
+        } else if let Some(data) = line.strip_prefix("DA:") {
+            current.add(data, at)?;
+        } else if line == "end_of_record" {
+            done = true;
+        } else {
+            return Err(bad(at, "field"));
+        }
+    }
+    if !done {
+        return Err(bad(at + 1, "end"));
+    }
+    current.rows.sort_by_key(|d| d.line);
+    Ok(current)
+}

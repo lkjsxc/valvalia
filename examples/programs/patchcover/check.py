@@ -1,0 +1,95 @@
+"""Generate complete expected output before invoking either reader."""
+import argparse
+import difflib
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+
+
+def run(argv, **kw):
+    proc = subprocess.run(argv, cwd=ROOT, capture_output=True, timeout=45, **kw)
+    if proc.returncode:
+        raise SystemExit(f"{argv[0]} exited {proc.returncode}\n{proc.stderr.decode()}")
+    return proc.stdout
+
+
+def compare(path, got):
+    path.with_suffix(".actual").write_bytes(got)
+    expected = path.read_bytes()
+    if expected != got:
+        diff = difflib.unified_diff(expected.decode().splitlines(True), got.decode().splitlines(True),
+                                    fromfile=str(path), tofile="actual")
+        raise SystemExit("".join(diff)[:3000])
+
+
+class Suite:
+    def __init__(self, root):
+        self.root = root
+        self.commands = []
+        self.expected = []
+        self.rust = []
+        self.rust_expected = []
+
+    def put(self, text):
+        name = f"in{len(list(self.root.iterdir()))}"
+        (self.root / name).write_bytes(text.encode() if isinstance(text, str) else text)
+        return name
+
+    def case(self, command, output):
+        self.commands.append(command + "\n")
+        self.expected.append(output + ".\n")
+
+    def info(self, text, output):
+        name = self.put(text)
+        self.case("lcov " + name, output)
+        self.rust.append(self.root / name)
+        self.rust_expected.append(output + ".\n")
+
+    def verify(self, engine):
+        rust = self.root / "witness"
+        run(["rustc", "--edition=2021", HERE / "witness.rs", "-o", rust])
+        expected = self.root / "rust.expected"
+        expected.write_text("".join(self.rust_expected))
+        compare(expected, run([rust, *self.rust]))
+        commands = "".join(self.commands).encode()
+        (self.root / "commands").write_bytes(commands)
+        expected = self.root / "product.expected"
+        expected.write_text("".join(self.expected))
+        v = Path(os.environ["VALVALIA_COMPILER"])
+        argv = [v, "run", HERE / "main.vva", "--no-store", "--library-dir",
+                v.parent / "library", "--engine", engine, "--grant", "input",
+                "--grant", f"files={self.root}", "--grant", "out"]
+        compare(expected, run(argv, input=commands))
+
+
+def cases(t, n):
+    t.info((HERE / "fixtures/one.info").read_text(), "file src/help.vva\n1 9\n12 0\n")
+    for body, error in [
+        ("DA:3,0\n", "3 end"),
+        ("DA:3,1\nDA:03,2\n", "3 duplicate"),
+        ("DA:1,4294967296\n", "2 overflow"),
+        ("DA:1000001,0\n", "2 overflow"),
+        ("DA:0,2\n", "2 zero"),
+        ("DA:2,-1\n", "2 number"),
+        ("DA:2," + "1" * 1024, "2 length"),
+        ("FN:3,ignored\n", "2 field"),
+    ]:
+        t.info("SF:x\n" + body, "error " + error + "\n")
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser()
+    p.add_argument("engine", choices=("interpreter", "native"))
+    p.add_argument("--through", type=int, choices=range(1, 2), required=True)
+    args = p.parse_args()
+    (ROOT / "target").mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
+        suite = Suite(Path(tmp))
+        cases(suite, args.through)
+        suite.verify(args.engine)
+        print(f"{args.engine} stages 1..{args.through} complete, "
+              f"{len(suite.commands)} requests, {len(suite.rust)} Rust comparisons")
