@@ -1,0 +1,71 @@
+use crate::align::Shift;
+use crate::frames::Plan;
+
+// Preserve audit facts by value. No sample borrows an input image.
+#[derive(Clone, Copy)]
+pub struct Reading {
+    pub sensor: usize,
+    pub raw: u8,
+    pub dark: u8,
+    pub value: u8,
+}
+
+pub struct Source<'a> {
+    pub raw: &'a [u8],
+    pub dark: &'a [u8],
+    pub signal: &'a [u8],
+}
+
+pub fn locate(p: Plan, pixel: usize, shift: Shift) -> Option<usize> {
+    let x = (pixel % p.width) as i32 + shift.dx;
+    let y = (pixel / p.width) as i32 + shift.dy;
+    if x < 0 || y < 0 || x >= p.width as i32 || y >= p.height as i32 {
+        return None;
+    }
+    Some(y as usize * p.width + x as usize)
+}
+
+impl<'a> Source<'a> {
+    pub fn read(&self, p: Plan, pixel: usize, shift: Shift) -> Option<Reading> {
+        let sensor = locate(p, pixel, shift)?;
+        Some(Reading {
+            sensor,
+            raw: self.raw[sensor],
+            dark: self.dark[sensor],
+            value: self.signal[sensor],
+        })
+    }
+}
+
+pub struct Layer {
+    pub frame: usize,
+    pub shift: Shift,
+    pub samples: Vec<Option<Reading>>,
+}
+
+pub fn align(p: Plan, frame: usize, source: &Source, shift: Shift,
+             first_row: usize, end_row: usize) -> Layer {
+    let start = first_row * p.width;
+    let stop = end_row * p.width;
+    let mut samples = Vec::with_capacity(stop - start);
+    for pixel in start..stop {
+        samples.push(source.read(p, pixel, shift));
+    }
+    Layer { frame, shift, samples }
+}
+
+impl Layer {
+    pub fn report(&self, p: Plan, text: &mut String) {
+        for i in 0..self.samples.len() {
+            let x = i % p.width;
+            let y = i / p.width;
+            match self.samples[i] {
+                None => text.push_str(&format!("source {} {} {} -\n", self.frame, x, y)),
+                Some(s) => {
+                    text.push_str(&format!("source {} {} {} {} {} {}\n",
+                        self.frame, x, y, s.sensor % p.width, s.sensor / p.width, s.value));
+                }
+            }
+        }
+    }
+}

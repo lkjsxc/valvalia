@@ -23,7 +23,7 @@ fn parse(line: &[u8]) -> Result<Input, Problem> {
     };
     let mut h = [0; 13];
     for (i, (lo, mut hi)) in [
-        (1,3), (1,64), (1,64), (0,8), (1,64), (0,255), (1,64),
+        (1,4), (1,64), (1,64), (0,8), (1,64), (0,255), (1,64),
         (0,0), (0,0), (1,4), (0,1), (0,0), (0,0)
     ].into_iter().enumerate() {
         match i {
@@ -110,12 +110,32 @@ fn search(h: &[usize; 13], first: &[u8], next: &[u8]) -> Winner {
 }
 
 fn stack(h: [usize; 13], _raw: &[Vec<u8>], _dark: &[u8], signal: &[Vec<u8>]) -> String {
+    let w = h[1];
     let mut out = String::new();
     for (n, image) in signal.iter().enumerate() {
         let (score, _, dy, dx) = if n == 0 { (0,0,0,0) } else {
             std::thread::scope(|scope| scope.spawn(|| search(&h, &signal[0], image)).join().unwrap())
         };
         writeln!(out, "shift {n} {dx} {dy} {score}").unwrap();
+        if h[0] < 4 { continue; }
+        let aligned: Vec<_> = (0..image.len()).map(|k| {
+            let x = (k%w) as i32 + dx;
+            let y = (k/w) as i32 + dy;
+            if (0..w as i32).contains(&x) && (0..h[2] as i32).contains(&y) {
+                let j = y as usize*w + x as usize;
+                Some((j, image[j]))
+            } else {
+                None
+            }
+        }).collect();
+        for (k, v) in aligned.iter().enumerate() {
+            write!(out, "source {n} {} {} ", k%w, k/w).unwrap();
+            if let Some((j, b)) = v {
+                writeln!(out, "{} {} {b}", j%w, j/w).unwrap();
+            } else {
+                writeln!(out, "-").unwrap();
+            }
+        }
     }
     out
 }

@@ -1,6 +1,7 @@
 mod frames;
 mod calibrate;
 mod align;
+mod coverage;
 
 fn process(session: frames::Session, text: &mut String) {
     if session.plan.mode == 1 {
@@ -23,6 +24,11 @@ fn process(session: frames::Session, text: &mut String) {
             align::search(p, &first, &signal)
         };
         winner.report(frame, text);
+        if p.mode >= 4 {
+            let source = coverage::Source { raw: &session.images[frame], dark: &dark, signal: &signal };
+            let layer = coverage::align(p, frame, &source, winner, 0, p.height);
+            layer.report(p, text);
+        }
     }
 }
 

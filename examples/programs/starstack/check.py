@@ -80,6 +80,13 @@ def observe(s, mode, dark, signal):
     for i, frame in enumerate(signal):
         score, _, dy, dx = min(candidates(s, signal[0], frame)) if i else (0,0,0,0)
         lines.append(f"shift {i} {dx} {dy} {score}")
+        if mode == 3:
+            continue
+        mapped = {(k%s.w-dx, k//s.w-dy): k for k in range(len(frame))}
+        for y,x in product(range(s.h), range(s.w)):
+            j = mapped.get((x,y))
+            value = "-" if j is None else f"{j%s.w} {j//s.w} {frame[j]}"
+            lines.append(f"source {i} {x} {y} {value}")
     return "\n".join(lines)
 
 
@@ -115,6 +122,17 @@ def cases(through):
     if through >= 3:
         for sky in shifts():
             yield sky.encode(3), oracle(sky, 3)
+
+    if through >= 4:
+        for sky in borders():
+            yield sky.encode(4), oracle(sky, 4)
+
+
+def borders():
+    yield from shifts()
+    yield Sky(3, 3, [[10]*9, [10]*9], radius=1)
+    for pos in (5, 4):
+        yield Sky(3, 3, [[10]*9, point(pos, value=10)], radius=1, x=2, y=1)
 
 
 def point(i, size=9, value=120):
