@@ -146,13 +146,16 @@ def run(engine, stage, tmp):
         for (case, _), reply in zip(fixtures, result.decode().split("%%\n")):
             if "\nrun stalled\n" in case:
                 print(case.splitlines()[0], next(x for x in reply.splitlines() if x.startswith("cost ")))
+    if stage >= 12:
+        import safety
+        safety.check(tmp, V, OPTIONS, engine)
     print(f"complete through {stage} | {engine} and Rust | {len(fixtures)}/{len(fixtures)} requests")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 12), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 13), required=True)
     args = parser.parse_args()
     Path("target").mkdir(exist_ok=True)
     with TemporaryDirectory(dir="target") as directory:

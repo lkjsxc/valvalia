@@ -30,8 +30,8 @@ V=$VALVALIA_COMPILER
 T=examples/programs/tracecost
 "$V" run "$T/main.vva" --no-store --library-dir "${V%/*}/library" \
   --engine native --grant input --grant out < "$T/fixtures/read.trace"
-python3 -B "$T/check.py" interpreter --through 11
-python3 -B "$T/check.py" native --through 11
+python3 -B "$T/check.py" interpreter --through 12
+python3 -B "$T/check.py" native --through 12
 ~~~
 
 `maps` audits edits. Version 0 is empty. Edits run left to right, using
@@ -124,3 +124,13 @@ memory including the report, with optimization enabled. This comparison
 includes the cost of creating scoped threads in Rust. The timed valvalia
 schedule executes serially. The interpreter may need a long run. The
 driver sets a one-hour timeout per strategy.
+
+## Ownership checks
+
+At stage 12 the driver runs a program containing six safe operations, then
+changes one operation at a time and checks each refusal. The mistakes use
+a name after its map is dropped, retain a slice across vector growth, exit a
+cancellation with an outstanding claim, deliver one batch twice, change a
+borrowed range name and drain one queue in both arms of a `par`. Rust checks
+the same five shared operations using scoped threads for the last pair.
+The linear claim is specific to valvalia.
