@@ -1,0 +1,10 @@
+// expect: value 47
+// witness: {}
+pub fn probe() -> usize {
+    let text = String::from("red");
+    let mut pairs = vec![(text.as_str(), 1usize), ("blue", 7)];
+    for (name, count) in &mut pairs {
+        if *name == "red" { *count += name.len(); }
+    }
+    pairs[0].1 * 10 + pairs[1].1
+}

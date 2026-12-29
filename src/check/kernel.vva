@@ -1538,6 +1538,42 @@ fn overlaps_bound(a: &SourceBound, b: &[SourceBound]) -> bool {
 fn overlaps_sources(a: &[SourceBound], b: &[SourceBound]) -> bool {
     a.iter().any(|a| overlaps_bound(a, b))
 }
+// A class names the reference slot in every element. Even if the chosen
+// element is the very one being read, its other fields cannot hold this
+// slot. Follow only inline fields and sequence steps, never a pointer or
+// a recursive class. This describes storage, not the loan stored in it.
+fn other_element_field(slot: &[Projection], held: &SourceBound) -> bool {
+    let path = &held.origin.projections;
+    if !held.exact || held.cut != 0 || path.iter().any(|step| !matches!(step,
+        Projection::Field(_) | Projection::VariantField(_, _) | Projection::Index(_))) { return false; }
+    let mut element = false;
+    for i in 0..slot.len().min(path.len()) {
+        match (&slot[i], &path[i]) {
+            (Projection::Each, Projection::Index(_) | Projection::Field(_)) => element = true,
+            (Projection::Field(a), Projection::Field(b)) => if a != b { return element; },
+            (Projection::VariantField(t, a), Projection::VariantField(u, b)) if t == u =>
+                if a != b { return element; },
+            _ => return false,
+        }
+    }
+    false
+}
+// For a local this test concerns the holder itself. For a parameter it
+// concerns the entry referent of the shared reference stored in the class.
+// Its cut already separates that referent from its enclosing storage.
+fn separate_class_read(read: &SourceBound, loan: &Loan) -> bool {
+    if !read.exact { return false; }
+    let path = &read.origin.projections;
+    let slot = match read.origin.root {
+        Root::Local(_) if read.cut == 0 => path.as_slice(),
+        Root::Parameter(_) if read.cut == path.len() && path.last() == Some(&Projection::Deref) =>
+            &path[..path.len() - 1],
+        _ => return false,
+    };
+    slot.contains(&Projection::Each) && slot.iter().all(|step| matches!(step,
+        Projection::Field(_) | Projection::VariantField(_, _) | Projection::Each))
+        && loan.sources.iter().all(|held| !overlaps(&read.origin, &held.origin) || other_element_field(slot, held))
+}
 // The name of a place alone. Without the types this walk names no cut: its
 // sources serve identity and raw overlap (tags, obligations, regions, effect
 // rows), which treat a referent as part of the storage that holds its
@@ -2793,6 +2829,7 @@ fn conflicts(
 ) -> bool {
     sources.iter().any(|source| (write || loan.mutable) && overlaps_loan(parents, source, loan)
         && !separate_variant_access(types, function, source, loan, write)
+        && (write || !separate_class_read(source, loan))
         || retired_conflicts(loan, parents, source, source, write))
 }
 // `storage` is what the access touches for `source`: the source itself, or
@@ -2800,6 +2837,7 @@ fn conflicts(
 // excuse both.
 fn conflicts_at(loan: &Loan, parents: &[Parent], source: &SourceBound, storage: &SourceBound, write: bool) -> bool {
     (write || loan.mutable) && overlaps_bound(storage, &loan.sources)
+        && (write || !separate_class_read(storage, loan))
         || retired_conflicts(loan, parents, source, storage, write)
 }
 fn retired_conflicts(loan: &Loan, parents: &[Parent], source: &SourceBound, storage: &SourceBound, write: bool) -> bool {

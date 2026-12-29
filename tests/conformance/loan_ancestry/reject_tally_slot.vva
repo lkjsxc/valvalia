@@ -1,0 +1,11 @@
+// expect: reject E_BORROW 7
+// witness: {"rustAccept":false,"rustCode":"E0502"}
+pub fn probe() -> usize {
+    let mut pairs = vec![("red", 1usize)];
+    for (name, count) in &mut pairs {
+        let edit = &mut *name;
+        if *name == "red" { *count += 3; }
+        *edit = "blue";
+    }
+    pairs[0].1
+}

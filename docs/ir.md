@@ -1017,6 +1017,16 @@ Whole-owner moves rebase the holder, and whole-owner destruction ends the
 record after cleanup. Classes may be empty. A class result selector allows
 only a bounded or static origin.
 
+When checking a shared read, `each` can stand for the very element an
+exclusive loan names. The [local reference slot](../tests/conformance/loan_ancestry/tally_view.vva)
+or a [parameter's entry referent](../tests/conformance/loan_ancestry/tally_field.vva)
+can still be read if the paths separate at two fields of one record or
+one variant below that element. Both paths must be exact and use only
+inline fields and sequence steps up to the slot and the lent storage.
+The stored loan, its possible sources and retained ancestors are checked
+as usual. A loan of the [same slot](../tests/conformance/loan_ancestry/reject_tally_slot.vva)
+still excludes the read.
+
 A call can select both a shared record parameter and the referent of one
 of its shared fields. A complete search for a copied view can account for
 a bound with no matching class if it is exactly the inexact entry referent

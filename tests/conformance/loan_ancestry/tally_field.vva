@@ -1,0 +1,15 @@
+// expect: value 8
+// witness: {}
+struct Guide<'a> { rows: Vec<(&'a str, Vec<usize>)> }
+impl<'a> Guide<'a> {
+    fn add(&mut self, key: &str, page: usize) {
+        for (name, pages) in &mut self.rows {
+            if *name == key { pages.push(page); return; }
+        }
+    }
+}
+pub fn probe() -> usize {
+    let mut guide = Guide { rows: vec![("a", vec![1]), ("b", vec![2])] };
+    guide.add("b", 5);
+    guide.rows[0].1.len() + guide.rows[1].1.len() + guide.rows[1].1[1]
+}
