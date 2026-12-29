@@ -3,6 +3,8 @@ mod packet;
 mod encoder;
 mod decoder;
 mod clip;
+mod worker;
+mod delivery;
 mod stream;
 mod store;
 mod pending;
@@ -71,11 +73,11 @@ fn execute(line: &str, rec: &mut Recorder, out: &mut Stdout) -> Result<(), Fault
                     fields.done()?;
                     rec.streaming = true;
                 }
-                "step" => {
+                "step" | "race" => {
                     let mask = fields.number(15)?;
+                    let cancel = if command == "race" { fields.positive(4095)? } else { 0 };
                     fields.done()?;
-                    if !rec.streaming { return Err(parse::fault(1, "mode")); }
-                    rec.step(mask, out);
+                    delivery::step(rec, mask, cancel, out)?;
                 }
                 "cancel" => {
                     let name = fields.positive(4095)?;

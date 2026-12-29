@@ -1,14 +1,12 @@
 //! A sending cursor and its owner-side decoder are private to one slot.
 use crate::clip::Clip;
 use crate::decoder::Decoder;
-use crate::encoder::Encoder;
-use crate::packet::{Encode, Packet};
+use crate::packet::Packet;
 use crate::store::Store;
 
 pub struct Stream {
     pub ready: bool,
     pub next: usize,
-    encoder: Encoder,
     decoder: Decoder,
 }
 
@@ -17,7 +15,6 @@ impl Stream {
         Stream {
             ready: false,
             next: 0,
-            encoder: Encoder::new(),
             decoder: Decoder::new(0, 0, 0),
         }
     }
@@ -26,14 +23,8 @@ impl Stream {
         Stream {
             ready: true,
             next: clip.first,
-            encoder: Encoder::new(),
             decoder: Decoder::new(clip.name, clip.first, size),
         }
-    }
-
-    pub fn send(&mut self, clip: &Clip, store: &Store) -> Packet {
-        let raw = store.raw(self.next);
-        self.encoder.encode(clip.name, self.next, raw)
     }
 
     pub fn check(&self, packet: &Packet) -> Result<(), crate::parse::Fault> {

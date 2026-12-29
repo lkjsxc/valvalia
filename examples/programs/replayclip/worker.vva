@@ -1,0 +1,120 @@
+//! One owned mailbox per logical slot. The worker holds no stream
+//! capability and keeps no pointer into the borrowed store after a step.
+use crate::clip::Clip;
+use crate::encoder::Encoder;
+use crate::packet::{Encode, Packet};
+use crate::store::Store;
+use crate::stream::Stream;
+
+#[derive(Clone, Copy)]
+pub struct Request {
+    pub step: usize,
+    pub slot: usize,
+    pub generation: usize,
+    pub name: usize,
+    pub frame: usize,
+}
+
+#[derive(Clone, Copy)]
+pub enum Action {
+    Wait,
+    Send,
+    Complete,
+}
+
+#[derive(Clone, Copy)]
+pub struct Command {
+    pub request: Request,
+    pub action: Action,
+}
+
+pub enum Message {
+    Waiting,
+    Data(Packet),
+    Finished,
+}
+
+pub struct Reply {
+    pub request: Request,
+    pub message: Message,
+}
+
+pub struct Worker {
+    encoder: Encoder,
+    incoming: Option<Command>,
+    outgoing: Option<Reply>,
+}
+
+impl Worker {
+    pub fn new() -> Self {
+        Worker {
+            encoder: Encoder::new(),
+            incoming: None,
+            outgoing: None,
+        }
+    }
+
+    pub fn assign(&mut self, cmd: Command) {
+        assert!(self.incoming.is_none() && self.outgoing.is_none());
+        self.incoming = Some(cmd);
+    }
+
+    pub fn run(&mut self, store: &Store) {
+        let command = self.incoming.take().unwrap();
+        let request = command.request;
+        let message = match command.action {
+            Action::Wait => Message::Waiting,
+            Action::Complete => Message::Finished,
+            Action::Send => {
+                let frame = store.raw(request.frame);
+                let packet = self.encoder.encode(request.name, request.frame, frame);
+                Message::Data(packet)
+            }
+        };
+        self.outgoing = Some(Reply { request, message });
+    }
+
+    pub fn collect(&mut self) -> Reply {
+        self.outgoing.take().unwrap()
+    }
+
+    pub fn reset(&mut self) {
+        // The owner has already moved any reply out at the join.
+        assert!(self.incoming.is_none() && self.outgoing.is_none());
+        self.encoder = Encoder::new();
+    }
+}
+
+pub fn command(
+    step: usize,
+    slot: usize,
+    generation: usize,
+    clip: &Clip,
+    stream: &Stream,
+    allowed: bool,
+) -> Command {
+    let request = Request {
+        step, slot, generation,
+        name: clip.name,
+        frame: stream.next,
+    };
+    let action = if !stream.ready || !allowed {
+        Action::Wait
+    } else if stream.next <= clip.last {
+        Action::Send
+    } else {
+        Action::Complete
+    };
+    Command { request, action }
+}
+
+pub fn join(workers: &mut [Worker], store: &Store) -> Vec<Reply> {
+    for worker in workers.iter_mut() {
+        worker.run(store);
+    }
+    let mut replies = Vec::with_capacity(workers.len());
+    for worker in workers.iter_mut() {
+        replies.push(worker.collect());
+    }
+    replies
+}

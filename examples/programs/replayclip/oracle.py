@@ -47,12 +47,29 @@ def simulate(script):
             held.update(range(req.first + req.cursor, min(req.at + req.future, len(frames))))
         rows.append("held" + "".join(f" {i}" for i in sorted(held)))
 
-    def step(mask):
-        for slot, req in sorted(active.items()):
+    def cancel(name):
+        req = next(r for r in active.values() if r.name == name)
+        if req in pending:
+            pending.remove(req)
+        del active[req.slot]
+        rows.append(f"cancelled {req.name} {req.cursor}")
+
+    def step(mask, remove=0):
+        nonlocal steps
+        steps += 1
+        if trace:
+            rows.append(f"joined {steps} 4")
+        batch = sorted(active.items())
+        if remove:
+            cancel(remove)
+        for slot, req in batch:
             if not req.ready or not mask & (1 << slot):
                 continue
             selected = frames[req.first:req.at+req.future]
-            if req.cursor == len(selected):
+            if req.name == remove:
+                if req.cursor < len(selected):
+                    rows.append(f"discard {steps} {slot} {remove} {w*h}")
+            elif req.cursor == len(selected):
                 rows.append(f"finish {req.name} {req.cursor}")
                 del active[slot]
             else:
@@ -75,6 +92,7 @@ def simulate(script):
             active = {}
             generation = [0] * 4
             streaming = False
+            steps = 0
         elif cmd == "save":
             name, past, *future = args
             assert 0 < past <= window and frames and name not in seen
@@ -86,18 +104,14 @@ def simulate(script):
             pending.append(save)
             complete()
         elif cmd == "cancel":
-            req = next(r for r in active.values() if r.name == args[0])
-            if req in pending:
-                pending.remove(req)
-            del active[req.slot]
-            rows.append(f"cancelled {req.name} {req.cursor}")
+            cancel(*args)
         elif cmd == "trace":
             trace = True
         elif cmd == "held":
             remaining()
         elif cmd == "stream":
             streaming = True
-        elif cmd == "step":
+        elif cmd in ("step", "race"):
             step(*args)
         elif cmd == "end":
             complete(True)

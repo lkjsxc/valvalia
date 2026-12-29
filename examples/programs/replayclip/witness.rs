@@ -60,6 +60,7 @@ struct Capture {
     pending: Vec<Request>,
     trace: bool,
     streaming: bool,
+    steps: usize,
     generation: [usize;4],
     audit: Option<(usize,usize,Vec<u8>)>,
     next: usize,
@@ -107,8 +108,29 @@ impl Capture {
         println!();
     }
 
-    fn step(&mut self, mask: usize) {
+    fn cancel(&mut self, name: usize) -> Answer<()> {
+        let i = self.pending.iter().position(|r| r.name == name).ok_or((1,"missing"))?;
+        let r = self.pending.remove(i);
+        println!("cancelled {name} {}", r.sent);
+        Ok(())
+    }
+
+    fn step(&mut self, mask: usize, cancel: usize) {
+        self.steps += 1;
+        if self.trace { println!("joined {} 4",self.steps); }
+        let mut discard = None;
+        if cancel > 0 {
+            let req = self.pending.iter().find(|r| r.name == cancel).unwrap();
+            if req.ready && mask & (1 << req.slot) != 0 && !req.frames.is_empty() {
+                discard = Some(req.slot);
+            }
+            self.cancel(cancel).unwrap();
+        }
         for slot in 0..4 {
+            if Some(slot) == discard {
+                println!("discard {} {slot} {cancel} {}",self.steps,self.w*self.h);
+                continue;
+            }
             if mask & (1 << slot) == 0 { continue; }
             let Some(i) = self.pending.iter().position(|r| r.slot == slot && r.ready) else { continue };
             let r = &mut self.pending[i];
@@ -143,7 +165,7 @@ impl Capture {
         if self.w == 0 { return Err((1, "closed")); }
         match cmd {
             "end" => { f.done()?; self.finish(true);
-                while !self.pending.is_empty() { self.step(15); }
+                while !self.pending.is_empty() { self.step(15,0); }
                 self.w = 0; }
             "live" | "flat" => {
                 f.done()?;
@@ -153,11 +175,15 @@ impl Capture {
                 for (id, raw) in a.iter().chain(b) { println!("frame {id} {}", hex(raw)); }
             }
             "stream" => { f.done()?; self.streaming = true; }
-            "step" => {
+            "step" | "race" => {
                 let mask = f.num(0,15)?;
+                let cancel = if cmd == "race" { f.num(1,4095)? } else { 0 };
                 f.done()?;
                 if !self.streaming { return Err((1,"mode")); }
-                self.step(mask);
+                if cancel > 0 && self.pending.iter().all(|r| r.name != cancel) {
+                    return Err((1, "missing"));
+                }
+                self.step(mask, cancel);
             }
             "trace" => { f.done()?; self.trace = true; }
             "audit" => {
@@ -169,9 +195,7 @@ impl Capture {
             "cancel" => {
                 let name = f.num(1,4095)?;
                 f.done()?;
-                let i = self.pending.iter().position(|r| r.name == name).ok_or((1,"missing"))?;
-                let r = self.pending.remove(i);
-                println!("cancelled {name} {}", r.sent);
+                self.cancel(name)?;
             }
             "packet" | "inject" => {
                 let origin = if cmd == "inject" {

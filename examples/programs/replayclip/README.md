@@ -6,8 +6,8 @@ with its library beside it. Rust and Python 3 are required for the comparison.
 ```sh
 P=examples/programs/replayclip
 "$VALVALIA_COMPILER" run "$P/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$P/fixtures/01-capture.in"
-python3 -B "$P/check.py" interpreter --through 8
-python3 -B "$P/check.py" native --through 8
+python3 -B "$P/check.py" interpreter --through 9
+python3 -B "$P/check.py" native --through 9
 rustc --edition=2021 -O "$P/witness.rs" -o target/replay-rust
 target/replay-rust < "$P/fixtures/01-capture.in"
 ```
@@ -63,3 +63,8 @@ all rows for that name on `cancelled NAME SENT`. Slot generations advance
 on each accepted save. `inject SLOT GENERATION NAME ID raw|xor HEX` checks
 a delayed or duplicate packet against the current cursor. Even a matching
 unsolicited packet lacks a request and is rejected without consuming a row.
+
+`race MASK NAME` runs a step, joins four workers, then cancels NAME before
+ordered delivery. `discard STEP SLOT NAME BYTES` accounts for an undelivered
+packet. In streaming mode trace also prints `joined STEP 4`. Request IDs
+start at one. A wait keeps encoder state and releases nothing.
