@@ -1,3 +1,5 @@
+mod retry;
+mod validate;
 mod batch;
 mod owner;
 mod trace;
@@ -26,6 +28,7 @@ fn dispatch(line: &str, c: &capture::Capture) -> String {
         _ if command.starts_with("proof/") => evidence::describe(command, c),
         "ticks" | "jump" => trace::describe(c, command == "jump"),
         _ if command.starts_with("cut/") => owner::serial(command, c),
+        _ if command.starts_with("retry/") => retry::describe(command, c),
         "runs" => capture::describe(c),
         "levels" => levels::describe(c),
         _ => String::from("error 0 1 command\n"),

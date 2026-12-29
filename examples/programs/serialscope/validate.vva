@@ -1,0 +1,136 @@
+// Keep the accepted decoder intact while checking both proposals. A tag
+// identifies the requested work. Contents are checked against tick stepping
+// over a fresh slice of the saved capture, even when the producer jumped.
+use crate::batch::{prepare, wire, Reply, Tag};
+use crate::capture::Capture;
+use crate::decoder::{Decoder, Events};
+use crate::frames::{ResultKind, Trial};
+use crate::owner::Owner;
+use crate::preset::Preset;
+
+#[derive(Clone, Copy)]
+pub enum Refusal {
+    Ended,
+    Capture,
+    Side,
+    Preset,
+    Round,
+    Offset,
+    Range,
+    Payload,
+}
+
+impl Refusal {
+    pub fn name(&self) -> &'static str {
+        match *self {
+            Self::Ended => "ended",
+            Self::Capture => "capture",
+            Self::Side => "wire",
+            Self::Preset => "preset",
+            Self::Round => "round",
+            Self::Offset => "offset",
+            Self::Range => "range",
+            Self::Payload => "payload",
+        }
+    }
+}
+
+fn same_preset(a: Preset, b: Preset) -> bool {
+    a.width() == b.width() && a.odd() == b.odd()
+}
+
+pub fn request(c: &Capture, owner: &Owner, side: usize, tag: Tag) -> Result<(), Refusal> {
+    let accepted = owner.state(side);
+    if accepted.ended { return Err(Refusal::Ended); }
+    if tag.capture != owner.capture { return Err(Refusal::Capture); }
+    if tag.side != side { return Err(Refusal::Side); }
+    if !same_preset(tag.preset, c.preset) { return Err(Refusal::Preset); }
+    if tag.round != owner.round { return Err(Refusal::Round); }
+    if tag.first != accepted.tick { return Err(Refusal::Offset); }
+    let limit = wire(c, side).end;
+    if tag.end < tag.first || tag.end > limit || (tag.finish && tag.end != limit) {
+        return Err(Refusal::Range);
+    }
+    Ok(())
+}
+
+fn identity(want: Tag, got: Tag) -> Result<(), Refusal> {
+    if want.capture != got.capture { return Err(Refusal::Capture); }
+    if want.side != got.side { return Err(Refusal::Side); }
+    if !same_preset(want.preset, got.preset) { return Err(Refusal::Preset); }
+    if want.round != got.round { return Err(Refusal::Round); }
+    if want.first != got.first { return Err(Refusal::Offset); }
+    if want.end != got.end || want.finish != got.finish { return Err(Refusal::Range); }
+    Ok(())
+}
+
+fn same_state(x: &Decoder, y: &Decoder) -> bool {
+    // Visited ticks are a cost of the strategy, not decoder state.
+    x.tick == y.tick && x.changes == y.changes
+        && x.signal.high == y.signal.high && x.signal.source == y.signal.source
+        && x.ended == y.ended && x.active == y.active && x.trials == y.trials
+        && x.start == y.start && x.parity_error == y.parity_error
+        && x.data.known == y.data.known && x.data.value == y.data.value
+        && x.window.count == y.window.count && x.window.mask == y.window.mask
+        && x.window.bit == y.window.bit && x.window.next == y.window.next
+}
+
+fn same_kind(a: ResultKind, b: ResultKind) -> bool {
+    match a {
+        ResultKind::Complete => matches!(b, ResultKind::Complete),
+        ResultKind::Incomplete => matches!(b, ResultKind::Incomplete),
+        ResultKind::FalseStart => matches!(b, ResultKind::FalseStart),
+    }
+}
+
+fn same_trial(x: &Trial, y: &Trial) -> bool {
+    same_kind(x.kind, y.kind) && x.number == y.number
+        && x.start == y.start && x.tick == y.tick && x.byte == y.byte
+        && x.parity_error == y.parity_error && x.stop_error == y.stop_error
+        && x.known == y.known && x.next_bit == y.next_bit
+        && x.samples == y.samples && x.mask == y.mask
+}
+
+fn same_events(a: &Events, b: &Events) -> bool {
+    if a.votes.len() != b.votes.len() || a.readings.len() != b.readings.len()
+        || a.decided.len() != b.decided.len() {
+        return false;
+    }
+    for i in 0..a.votes.len() {
+        let x = a.votes[i];
+        let y = b.votes[i];
+        if x.trial != y.trial || x.bit != y.bit || x.center != y.center
+            || x.mask != y.mask || x.high != y.high {
+            return false;
+        }
+    }
+    for i in 0..a.readings.len() {
+        let x = a.readings[i];
+        let y = b.readings[i];
+        if x.trial != y.trial || x.start != y.start || x.tick != y.tick
+            || x.data.value != y.data.value || x.data.known != y.data.known {
+            return false;
+        }
+    }
+    for i in 0..a.decided.len() {
+        if !same_trial(&a.decided[i], &b.decided[i]) {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn proposal(c: &Capture, saved: Decoder, tag: Tag, answer: &Reply) -> Result<(), Refusal> {
+    identity(tag, answer.tag)?;
+    let original = prepare(c, saved, tag);
+    let mut state = saved;
+    let mut expected = Events::empty();
+    state.advance(c, &original.part, &mut expected, c.preset, false);
+    if tag.finish {
+        state.finish(&mut expected);
+    }
+    if !same_state(&state, &answer.next) || !same_events(&expected, &answer.events) {
+        return Err(Refusal::Payload);
+    }
+    Ok(())
+}

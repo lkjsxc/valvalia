@@ -14,8 +14,8 @@ s=examples/programs/serialscope
 "$VALVALIA_COMPILER" run "$s/main.vva" --no-store \
   --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter \
   --grant input --grant out < "$s/fixtures/center.txt"
-python3 -B "$s/check.py" interpreter --through 9
-python3 -B "$s/check.py" native --through 9
+python3 -B "$s/check.py" interpreter --through 10
+python3 -B "$s/check.py" native --through 10
 python3 -B "$s/mutant.py" interpreter
 python3 -B "$s/mutant.py" native
 rustc --edition=2021 -O "$s/model.rs" -o target/serial-model
@@ -91,3 +91,11 @@ with the unflipped second row unchanged.
   count and end flag. A live state adds start, bit, known bits, value,
   partial count and mask. Run IDs survive cuts. The final trace should
   match `jump` except for visit counts.
+* `retry/SEND/RETURN` exercises the acceptance protocol. After the cuts,
+  drain send, drain return, submit an empty batch and then submit two
+  empty ends. Reject a duplicate after each nonterminal round and data
+  after end. Before draining return, test wrong offset, capture, wire,
+  preset, range and payload. Each refusal lists the still-expected round,
+  accepted ticks and trial counts per wire, paired and pending counts.
+  Validate the two proposals against tick stepping on the saved input
+  before accepting either. The final trace includes each pair once.

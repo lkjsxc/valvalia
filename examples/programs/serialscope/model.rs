@@ -95,6 +95,7 @@ fn analyze(cmd: &str, c: &Capture) -> String {
         _ if cmd.starts_with("proof/") => proof(cmd, c),
         "ticks" | "jump" => trace(c, cmd == "jump"),
         _ if cmd.starts_with("cut/") => cut(cmd, c),
+        _ if cmd.starts_with("retry/") => repeat(cmd, c),
         "runs" => describe(c),
         "levels" => levels(c),
         _ => "error 0 1 command\n".into(),
@@ -431,4 +432,72 @@ fn cut(cmd: &str, c: &Capture) -> String {
     trace_wire(&mut out,c,1,&rx,false);
     out.push_str(&echoes(&full(&tx),&full(&rx),c.delay));
     out
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Ticket {
+    capture: usize,
+    wire: usize,
+    odd: bool,
+    width: usize,
+    round: usize,
+    start: usize,
+    end: usize,
+    finish: bool,
+}
+
+fn refusal(want: Ticket, got: Ticket, matching: bool) -> &'static str {
+    if want.round > 5 { "ended" }
+    else if got.capture != want.capture { "capture" }
+    else if got.wire != want.wire { "wire" }
+    else if got.width != want.width || got.odd != want.odd { "preset" }
+    else if got.round != want.round { "round" }
+    else if got.start != want.start { "offset" }
+    else if got.end != want.end || got.finish != want.finish { "range" }
+    else if !matching { "payload" }
+    else { "valid" }
+}
+
+fn refused(out: &mut String, c: &Capture, reason: &str, n: usize, left: usize, right: usize) {
+    let (_,a,ta) = snapshot(c,1,left,n==6);
+    let (_,b,tb) = snapshot(c,2,right,n==6);
+    writeln!(out,"refuse {reason} {n} {left} {ta} {right} {tb} {} {}",a.min(b),a.abs_diff(b)).unwrap();
+}
+
+fn retry(c: &Capture, a: usize, b: usize) -> String {
+    let mut out = String::new();
+    let [x,y] = c.wires.each_ref().map(|w|w.last().map_or(0,|r|r.end));
+    if a>x || b>y {return "error 0 1 cut\n".into()}
+    let mut prior = (0,0);
+    for (i,now) in [(a,b),(x,b),(x,y),(x,y),(x,y)].into_iter().enumerate() {
+        let n = i+1;
+        let tag = Ticket {capture:1,wire:2,odd:c.odd,width:c.width,round:n,start:prior.1,end:now.1,finish:n==5};
+        if n==3 {
+            for got in [
+                Ticket{start:tag.start+1,..tag},
+                Ticket{capture:2,..tag},
+                Ticket{wire:1,..tag},
+                Ticket{odd:!tag.odd,..tag},
+                Ticket{end:tag.end+1,..tag},
+                tag,
+            ] {
+                refused(&mut out,c,refusal(tag,got,got!=tag),n,prior.0,prior.1);
+            }
+        }
+        assert_eq!(refusal(tag,tag,true),"valid");
+        prior = now;
+        let next = Ticket{round:n+1,start:now.1,..tag};
+        refused(&mut out,c,refusal(next,tag,true),n+1,now.0,now.1);
+    }
+    let [tx,rx] = c.wires.each_ref().map(|w|scan(c,w));
+    trace_wire(&mut out,c,0,&tx,false);
+    trace_wire(&mut out,c,1,&rx,false);
+    out.push_str(&echoes(&full(&tx),&full(&rx),c.delay));
+    out
+}
+
+fn repeat(cmd: &str, c: &Capture) -> String {
+    let args: Vec<_> = cmd.split('/').skip(1).map(str::parse::<usize>).collect();
+    let [Ok(a),Ok(b)] = args[..] else {return "error 0 1 cut\n".into()};
+    retry(c,a,b)
 }

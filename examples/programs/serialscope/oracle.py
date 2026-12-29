@@ -356,3 +356,29 @@ def cuts():
     for c,a,b in cut_cases():
         yield c.line(f"cut/{a}/{b}"), "@1\n" + "".join(cut_rows(c,a,b))
     yield Case([],[]).line("cut/0/1"), "@1\nerror 0 1 cut\n"
+
+
+def retry_rows(c,a,b):
+    x,y = Sweep(c.tx).end,Sweep(c.rx).end
+    for n,(u,v) in enumerate([(a,b),(x,b),(x,y),(x,y),(x,y)],2):
+        _,left,ta = snapshot(c.tx,c.preset,1,u,n==6)
+        _,right,tb = snapshot(c.rx,c.preset,2,v,n==6)
+        why = ["ended" if n==6 else "round"]
+        if n == 3:
+            why += ["offset","capture","wire","preset","range","payload"]
+        for reason in why:
+            yield f"refuse {reason} {n} {u} {ta} {v} {tb} {min(left,right)} {abs(left-right)}\n"
+    yield from trace_rows(c)
+
+
+def retry_cases():
+    yield Case(frame(35), [(2,900)] + frame(37, bad=True, low=True)),7,9
+    yield Case(frame(58)+frame(60),frame(58)+frame(61)),44,44
+    yield Case(frame(0,"O8",True), [(2,100)], "O8"), 4, 2
+    yield Case([],[]),0,0
+    yield Case([(1,100),(4,900)] + frame(45),frame(45)+[(2,0)]),5,0
+
+
+def retries():
+    for c,a,b in retry_cases():
+        yield c.line(f"retry/{a}/{b}"), "@1\n" + "".join(retry_rows(c,a,b))

@@ -1,0 +1,151 @@
+use crate::batch::{decode, prepare, Batch, Reply, Tag};
+use crate::capture::Capture;
+use crate::owner::{cuts, Owner};
+use crate::validate::{proposal, request, Refusal};
+
+#[derive(Clone, Copy)]
+pub struct Plan {
+    pub tx: Tag,
+    pub rx: Tag,
+}
+
+pub struct Replies {
+    pub tx: Reply,
+    pub rx: Reply,
+}
+
+pub fn plan(c: &Capture, owner: &Owner, a: usize, b: usize) -> Plan {
+    // One complete send can wait while the other wire has only two
+    // samples. A zero-size non-final round precedes the final markers.
+    let x = if owner.round == 1 { a } else { c.tx.end };
+    let y = if owner.round <= 2 { b } else { c.rx.end };
+    let finish = owner.round == 5;
+    Plan {
+        tx: owner.request(c, 1, x, finish),
+        rx: owner.request(c, 2, y, finish),
+    }
+}
+
+pub fn issue(c: &Capture, owner: &Owner, p: Plan) -> Result<(Batch, Batch), Refusal> {
+    request(c, owner, 1, p.tx)?;
+    request(c, owner, 2, p.rx)?;
+    let a = prepare(c, owner.tx.state, p.tx);
+    let b = prepare(c, owner.rx.state, p.rx);
+    Ok((a,b))
+}
+
+pub fn check(c: &Capture, owner: &Owner, p: Plan, answers: &Replies, reverse: bool)
+    -> Result<(), Refusal> {
+    request(c, owner, 1, p.tx)?;
+    request(c, owner, 2, p.rx)?;
+    if reverse {
+        proposal(c, owner.rx.state, p.rx, &answers.rx)?;
+        proposal(c, owner.tx.state, p.tx, &answers.tx)?;
+    } else {
+        proposal(c, owner.tx.state, p.tx, &answers.tx)?;
+        proposal(c, owner.rx.state, p.rx, &answers.rx)?;
+    }
+    Ok(())
+}
+
+pub fn accept(owner: &mut Owner, answers: Replies) {
+    owner.apply(answers.tx);
+    owner.apply(answers.rx);
+    owner.round += 1;
+}
+
+pub fn serial(c: &Capture, a: Batch, b: Batch) -> Replies {
+    Replies { tx: decode(c, a), rx: decode(c, b) }
+}
+
+pub fn reject(out: &mut String, owner: &Owner, result: Result<(), Refusal>) {
+    match result {
+        Err(reason) => {
+            let a = owner.tx.state;
+            let b = owner.rx.state;
+            out.push_str(&format!("refuse {} {} {} {} {} {} {} {}\n",
+                reason.name(), owner.round, a.tick, a.trials, b.tick, b.trials,
+                owner.ledger.pairs.len(), owner.ledger.pending()));
+        }
+        Ok(()) => out.push_str("unexpected acceptance\n"),
+    }
+}
+
+// Replay both prefixes with the earlier setting. This is a genuine
+// decoding of the saved levels under a different parity convention.
+fn previous(c: &Capture, tag: Tag) -> Reply {
+    let mut prefix = tag;
+    prefix.first = 0;
+    prefix.end = tag.first;
+    prefix.preset = tag.preset.opposite();
+    let initial = crate::decoder::Decoder::new(prefix.preset.width());
+    let prior = decode(c, prepare(c, initial, prefix));
+    let mut old = tag;
+    old.preset = prefix.preset;
+    decode(c, prepare(c, prior.next, old))
+}
+
+pub fn challenge(out: &mut String, c: &Capture, owner: &Owner, p: Plan,
+                 answers: &mut Replies, reverse: bool) {
+    let mut bad = p.rx;
+    bad.first += 1;
+    reject(out, owner, request(c, owner, 2, bad));
+
+    let saved = answers.rx.tag;
+    answers.rx.tag.capture += 1;
+    reject(out, owner, check(c, owner, p, answers, reverse));
+    answers.rx.tag = saved;
+    answers.rx.tag.side = 1;
+    reject(out, owner, check(c, owner, p, answers, reverse));
+    answers.rx.tag = saved;
+    let stale = Replies { tx: previous(c, p.tx), rx: previous(c, p.rx) };
+    reject(out, owner, check(c, owner, p, &stale, reverse));
+    answers.rx.tag.end += 1;
+    reject(out, owner, check(c, owner, p, answers, reverse));
+    answers.rx.tag = saved;
+
+    // Preserve every tag but change a sample, or the saved signal for
+    // a quiet reply. A matching round alone must never authorize it.
+    if answers.rx.events.votes.is_empty() {
+        let was = answers.rx.next.signal.high;
+        answers.rx.next.signal.high = !was;
+        reject(out, owner, check(c, owner, p, answers, reverse));
+        answers.rx.next.signal.high = was;
+    } else {
+        let was = answers.rx.events.votes[0].mask;
+        answers.rx.events.votes[0].mask = was ^ 1;
+        reject(out, owner, check(c, owner, p, answers, reverse));
+        answers.rx.events.votes[0].mask = was;
+    }
+}
+
+pub fn replay(out: &mut String, c: &Capture, owner: &Owner, old: Plan) {
+    if owner.round == 6 {
+        let mut data = owner.request(c, 1, c.tx.end, false);
+        data.end += 1;
+        reject(out, owner, request(c, owner, 1, data));
+    } else {
+        reject(out, owner, request(c, owner, 1, old.tx));
+    }
+}
+
+pub fn describe(command: &str, c: &Capture) -> String {
+    let Some((a,b)) = cuts(command, c) else {
+        return String::from("error 0 1 cut\n");
+    };
+    let mut out = String::new();
+    let mut owner = Owner::new(c, 1);
+    while owner.round <= 5 {
+        let p = plan(c, &owner, a, b);
+        let (x,y) = issue(c, &owner, p).unwrap();
+        let mut answers = serial(c, x, y);
+        if owner.round == 3 {
+            challenge(&mut out, c, &owner, p, &mut answers, false);
+        }
+        check(c, &owner, p, &answers, false).unwrap();
+        accept(&mut owner, answers);
+        replay(&mut out, c, &owner, p);
+    }
+    out.push_str(&owner.result());
+    out
+}
