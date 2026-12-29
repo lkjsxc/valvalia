@@ -1,0 +1,9 @@
+// expect: value 42
+// witness: {}
+enum Slot { Old = 70 }
+mod inner {
+    #[repr(u8)]
+    pub enum Slot { New = Self::Next as u8 + 10, Old = 31, Next }
+}
+
+pub fn probe() -> usize { inner::Slot::New as usize }

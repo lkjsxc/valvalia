@@ -172,7 +172,13 @@ impl Dimension {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Purpose { Dimension, Constant, Length }
+pub(super) enum Purpose { Dimension, Constant, Discriminant(usize), Length }
+
+impl Purpose {
+    fn initializer(self) -> bool {
+        matches!(self, Purpose::Constant | Purpose::Discriminant(_))
+    }
+}
 
 pub(super) fn dimension(source: &a::Program, names: &crate::resolve::Resolver<'_>, call: &Call,
     scope: a::ModuleId, span: a::Span, select: bool) -> Result<(Dimension, Option<usize>)> {
@@ -354,7 +360,7 @@ impl Compiler<'_> {
 
     pub(super) fn prepare_constant(&self, index: usize, args: &[usize], span: a::Span, purpose: Purpose)
         -> Result<(crate::check::CheckedProgram, usize)> {
-        let constant = purpose == Purpose::Constant;
+        let constant = purpose.initializer();
         if self.evaluating.contains(&index) {
             return Err(err(span, "E_CONST_EVAL", "cycle in constant dimension dependencies"));
         }
@@ -366,6 +372,17 @@ impl Compiler<'_> {
         let declaration = &self.source.functions[index];
         for (i, parameter) in declaration.generics.iter().enumerate() {
             sub.insert(parameter.name.clone(), c.constant(args[i]));
+        }
+        // The source enum index survives the clone. Its concrete type id
+        // belongs to this arena and only the discriminant entry binds Self.
+        if let Purpose::Discriminant(owner) = purpose {
+            if self.source.enums[owner].generics.is_empty() {
+                let Some(id) = self.source.declarations.iter().position(|d| d.item == a::Item::Enum(owner)) else {
+                    return Err(err(span, "E_TYPE", "missing enum declaration for discriminant"));
+                };
+                let ty = c.nominal_type(id, Vec::new(), span)?;
+                sub.insert("Self".to_string(), ty);
+            }
         }
         let entry = c.instantiate(index, sub)?;
         let f = &c.functions[entry];
@@ -408,7 +425,7 @@ impl Compiler<'_> {
 
     fn interpret(&self, index: usize, args: &[usize], span: a::Span, purpose: Purpose) -> Result<Vec<crate::interpreter::Scalar>> {
         let (checked, entry) = self.prepare_constant(index, args, span, purpose)?;
-        let constant = purpose == Purpose::Constant;
+        let constant = purpose.initializer();
         let declaration = &self.source.functions[index];
         let mut words = Vec::new();
         for value in &args[declaration.generics.len()..] { words.push(*value as u64); }
@@ -860,7 +877,7 @@ impl Compiler<'_> {
         compiler.evaluating = self.evaluating.clone();
         compiler.discriminants = self.discriminants.clone();
         compiler.discriminants.push(frame.clone());
-        let mut parts = compiler.interpret(index, &[0usize; 0], node.span, Purpose::Constant)?;
+        let mut parts = compiler.interpret(index, &[0usize; 0], node.span, Purpose::Discriminant(frame.owner))?;
         match parts.pop() {
             Some(crate::interpreter::Scalar::WideInt { low, high, .. }) => Ok((high, low)),
             Some(crate::interpreter::Scalar::Int { value, bits, signed }) => {

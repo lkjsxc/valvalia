@@ -164,7 +164,10 @@ declared one, with `repr` as its type or isize, then converted like any other in
 ([case](../tests/conformance/enum_casts/written_numbers.vva)). The [three values of
 Ordering](../tests/conformance/enum_casts/ordering.vva) are `-1i8` for `Less`, `0i8` for
 `Equal` and `1i8` for `Greater`. A discriminant may cast a
-[sibling variant](../tests/conformance/enum_casts/sibling.vva), including through a
+[sibling variant](../tests/conformance/enum_casts/sibling.vva) by the enum's name or,
+in a nongeneric enum, through [`Self`](../tests/conformance/enum_casts/self_variant.vva).
+A [free constant](../tests/conformance/enum_casts/reject_free_self.vva) keeps its own
+scope. The number can also come through a
 [named constant](../tests/conformance/enum_casts/constant.vva).
 valvalia also accepts `const X: S = S::B;` with
 `enum S { A = 3, B, C = X as isize + 10 }`. Here `C` is 14. Rust 1.101 reports

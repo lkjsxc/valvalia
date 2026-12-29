@@ -54,7 +54,7 @@ impl Compiler<'_> {
                 inferred: definition_types::Types::default(), live: super::Facts::new(0),
                 definite_live: super::Facts::new(0), written: super::Facts::new(0), loops: Vec::new(), label: None, lent_call: None, reachable: true,
             };
-            let (_, ty) = builder.associated_constant(index)?;
+            let (_, ty) = builder.constant_initializer(index)?;
             drop(builder);
             scratch.result = ty;
             self.check_sized_function(&scratch, constant.span)?;
@@ -260,7 +260,7 @@ impl Builder<'_, '_> {
         -> Result<Option<(usize, usize)>> {
         match self.parameter_constant_source(path, span)? {
             None => Ok(None),
-            Some(ParameterConstant::Defined(index)) => Ok(Some(self.associated_constant(index)?)),
+            Some(ParameterConstant::Defined(index)) => Ok(Some(self.constant_initializer(index)?)),
             Some(ParameterConstant::Bound(receiver, identity, name, ty)) =>
                 Ok(Some(self.read_constant_contract(receiver, &identity, &name, ty, false, span))),
         }
@@ -311,7 +311,9 @@ impl Builder<'_, '_> {
         Ok(Some(ParameterConstant::Defined(selected)))
     }
 
-    pub(super) fn associated_constant(&mut self, index: usize) -> Result<(usize, usize)> {
+    // Free constants have no Self, even when read from an enum discriminant
+    // or an implementation. An associated constant binds its own receiver.
+    pub(super) fn constant_initializer(&mut self, index: usize) -> Result<(usize, usize)> {
         let constant = self.compiler.source.constants[index].clone();
         let mut substitution = BTreeMap::new();
         if let Some(owner) = constant.owner {
@@ -340,7 +342,7 @@ impl Builder<'_, '_> {
         self.guard_aliases = previous_guards;
         let result = result?;
         if result.1 != ty {
-            return Err(err(constant.span, "E_TYPE", "associated constant initializer type differs from its declaration"));
+            return Err(err(constant.span, "E_TYPE", "constant initializer type differs from its declaration"));
         }
         Ok(result)
     }

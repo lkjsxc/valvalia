@@ -1,0 +1,7 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false,"rustCode":"E0433"}
+const N: isize = Self::Old as isize;
+enum Slot { Old = 3, Next = N + 1 }
+
+pub fn probe() -> usize { Slot::Next as usize }
+// exact: $SOURCE:3:18: E_TYPE Self has no concrete constructor type

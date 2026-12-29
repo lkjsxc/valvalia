@@ -1,0 +1,6 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false,"rustCode":"E0109"}
+enum Slot { A = 3, B = Self::A::<u8> as isize + 1 }
+
+pub fn probe() -> usize { Slot::B as usize }
+// exact: $SOURCE:3:24: E_TYPE a variant of Self takes no generic arguments

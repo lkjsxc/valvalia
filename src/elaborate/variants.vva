@@ -95,6 +95,11 @@ impl Builder<'_, '_> {
             }
             return Ok(None);
         };
+        // Self already names the complete type. Check only a selected
+        // variant here, since an associated function may have arguments.
+        if path.declaration.is_none() && (!path.args.is_empty() || !path.bindings.is_empty()) {
+            return Err(err(span, "E_TYPE", "a variant of Self takes no generic arguments"));
+        }
         self.constrain_constructor_target(&mut target, span)?;
         let definition = self.compiler.source.enums[index].clone();
         let variant = &definition.variants[tag];
