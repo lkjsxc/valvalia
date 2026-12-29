@@ -20,7 +20,8 @@ def snapshot(units, symbols):
 
 def answer(line):
     header, *records = line.split("|")
-    mode, symbols, slots, span, reverse, fault = header.split()
+    mode, symbols, slots, span, reverse, fault, *request = header.split()
+    log, last, cancelled = {}, {}, set()
     out = ""
     units = []
     seen = set()
@@ -40,12 +41,22 @@ def answer(line):
         seen.add(key)
         if old:
             units = [u for u in units if (u[0], u[-1]) != key]
+        before = len(old)
+        prior = old[0][3] if old else 0
         if op == "C":
+            cancelled.add(key)
+            log[key] += f"action {n} C 0 {before} 0 {prior} {prior} cancel\n"
             out += snapshot(units, symbols)
             continue
         side = args.pop(0) if op == "N" else old[0][1]
         price, qty = map(int, args)
-        if old and price == old[0][2] and qty <= len(old):
+        keep = bool(old and price == old[0][2] and qty <= len(old))
+        t = prior if keep else int(n)
+        effect = "keep" if keep else ("reset" if old else "enter")
+        log.setdefault(key, "")
+        log[key] += f"action {n} {op} {price} {before} {qty} {prior} {t} {effect}\n"
+        last[key] = side, price, t
+        if keep:
             units.extend(old[:qty])
             out += snapshot(units, symbols)
             continue
@@ -57,6 +68,7 @@ def answer(line):
         seq = 0
         while eligible and incoming:
             _, resting, p, t, _, j = eligible[0]
+            runner = next((u[-1] for u in eligible if u[-1] != j), "-")
             taken = 0
             while eligible and eligible[0][-1] == j and incoming:
                 units.remove(eligible.pop(0))
@@ -67,6 +79,24 @@ def answer(line):
             b = (i, len(incoming))
             (buy, bl), (sell, sl) = (a, b) if resting == "B" else (b, a)
             out += f"trade {n}.{seq} {s} {buy} {sell} {resting} {p} {taken} {bl} {sl}\n"
+            for party in buy, sell:
+                log[s, party] += f"fill {n}.{seq} {buy} {sell} {p} {taken} {j} {t} {runner}\n"
         units.extend(incoming)
         out += snapshot(units, symbols)
+    if int(mode) >= 5:
+        for s in symbols:
+            for key, (side, price, t) in last.items():
+                if s != key[0] or request and "".join(key) != request[0]:
+                    continue
+                out += f"why {s} {key[1]} {side}\n" + log[key]
+                left = sum((u[0], u[-1]) == key for u in units)
+                better = earlier = 0
+                state = "cancelled" if key in cancelled else "filled"
+                if left:
+                    state = "live"
+                    for sym, d, p, priority, _, _ in units:
+                        if (sym, d) == (s, side):
+                            better += (p > price if side == "B" else p < price)
+                            earlier += (p == price and priority < t)
+                out += f"end {state} {price} {left} {t} {better} {earlier}\n"
     return out

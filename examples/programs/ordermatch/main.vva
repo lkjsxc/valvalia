@@ -2,6 +2,7 @@ mod feed;
 mod book;
 mod trade;
 mod amend;
+mod history;
 
 fn replay(f: &feed::Feed, out: &mut String) {
     if f.mode == 1 {
@@ -17,6 +18,9 @@ fn replay(f: &feed::Feed, out: &mut String) {
         let result = amend::apply(&mut books[i], c);
         result.show(out);
         for b in &books { b.show(out); }
+    }
+    if f.mode >= 5 {
+        for b in &books { history::report(b, &f.request, out); }
     }
 }
 

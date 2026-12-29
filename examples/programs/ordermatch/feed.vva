@@ -17,6 +17,7 @@ pub struct Feed {
     pub span: usize,
     pub reverse: bool,
     pub fault: usize,
+    pub request: Vec<u8>,
     pub commands: Vec<Command>,
 }
 
@@ -78,7 +79,7 @@ fn command(fields: &[&str], n: usize, symbols: &[u8]) -> Result<Command, Error> 
 }
 
 fn header(fields: &[&str]) -> Result<Feed, Error> {
-    if fields.len() != 6 { return Err(Error { n: 0, why: "syntax" }); }
+    if fields.len() != 6 && fields.len() != 7 { return Err(Error { n: 0, why: "syntax" }); }
     let mode = number(fields[0], 0, 1, 13)?;
     let mut symbols = Vec::new();
     for &s in fields[1].as_bytes() {
@@ -91,7 +92,15 @@ fn header(fields: &[&str]) -> Result<Feed, Error> {
     let span = number(fields[3], 0, 1, 128)?;
     let reverse = number(fields[4], 0, 0, 1)? != 0;
     let fault = number(fields[5], 0, 0, 16)?;
-    Ok(Feed { mode, symbols, slots, span, reverse, fault, commands: Vec::new() })
+    let mut request = Vec::new();
+    if fields.len() == 7 {
+        let pair = fields[6].as_bytes();
+        if pair.len() != 2 || !symbols.contains(&pair[0]) || pair[1] < b'A' || pair[1] > b'Z' {
+            return Err(Error { n: 0, why: "query" });
+        }
+        request.extend_from_slice(pair);
+    }
+    Ok(Feed { mode, symbols, slots, span, reverse, fault, request, commands: Vec::new() })
 }
 
 pub fn parse(line: &str) -> Result<Feed, Error> {

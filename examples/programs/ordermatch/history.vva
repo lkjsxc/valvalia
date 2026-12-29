@@ -1,0 +1,89 @@
+use crate::book::{Book, Order, better};
+use crate::trade::{Outcome, Trade};
+
+// Store accepted actions in the symbol's book, so a move also moves the
+// evidence needed for a later explanation. A refusal contributes nothing.
+#[derive(Clone)]
+pub struct Entry {
+    pub result: Outcome,
+    pub before: usize,
+    pub prior: usize,
+    pub priority: usize,
+}
+
+pub fn record(book: &mut Book, result: &Outcome, before: usize, prior: usize) {
+    if result.status != 0 { return; }
+    let i = book.orders.iter().position(|o| o.id == result.command.id).unwrap();
+    let priority = book.orders[i].priority;
+    book.history.push(Entry {
+        result: result.clone(), before, prior, priority,
+    });
+}
+
+fn action(entry: &Entry, out: &mut String) {
+    let c = entry.result.command;
+    let effect = if c.op == b'N' { "enter" }
+        else if c.op == b'C' { "cancel" }
+        else if entry.priority == entry.prior { "keep" }
+        else { "reset" };
+    out.push_str(&format!("action {} {} {} {} {} {} {} {}\n",
+        c.n, c.op as char, c.price, entry.before, c.qty,
+        entry.prior, entry.priority, effect));
+}
+
+fn fill(t: Trade, out: &mut String) {
+    let winner = if t.resting == b'B' { t.buyer } else { t.seller };
+    out.push_str(&format!("fill {}.{} {} {} {} {} {} {} {}\n",
+        t.n, t.seq, t.buyer as char, t.seller as char, t.price, t.qty,
+        winner as char, t.priority, t.next as char));
+}
+
+pub fn ahead(book: &Book, target: Order) -> (usize, usize) {
+    let mut superior = 0usize;
+    let mut earlier = 0usize;
+    if target.left != 0 {
+        for level in book.levels(target.side) {
+            if better(target.side, target.price, level.price) { break; }
+            for &i in &level.queue {
+                let other = book.orders[i];
+                if other.id == target.id { return (superior, earlier); }
+                if other.price == target.price {
+                    earlier += other.left;
+                } else {
+                    superior += other.left;
+                }
+            }
+        }
+    }
+    (superior, earlier)
+}
+
+pub fn explain(book: &Book, order: Order, out: &mut String) {
+    out.push_str(&format!("why {} {} {}\n",
+        book.sym as char, order.id as char, order.side as char));
+    let mut state = if order.left == 0 { "filled" } else { "live" };
+    for entry in &book.history {
+        let c = entry.result.command;
+        if c.id == order.id {
+            action(entry, out);
+            if c.op == b'C' { state = "cancelled"; }
+        }
+        for &t in &entry.result.trades {
+            if t.buyer == order.id || t.seller == order.id {
+                fill(t, out);
+            }
+        }
+    }
+    let (superior, earlier) = ahead(book, order);
+    out.push_str(&format!("end {} {} {} {} {} {}\n", state, order.price,
+        order.left, order.priority, superior, earlier));
+}
+
+pub fn report(book: &Book, request: &[u8], out: &mut String) {
+    if !request.is_empty() && request[0] != book.sym { return; }
+    for &order in &book.orders {
+        if request.is_empty() || request[1] == order.id {
+            explain(book, order, out);
+        }
+    }
+}

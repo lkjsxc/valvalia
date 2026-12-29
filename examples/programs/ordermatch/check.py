@@ -3,6 +3,7 @@ import argparse
 from oracle import answer
 from mutation import mutation
 import os
+from itertools import product
 from pathlib import Path
 import subprocess
 
@@ -28,7 +29,22 @@ def fixture(name):
     return (HERE / "fixtures" / (name + ".txt")).read_text().splitlines()
 
 
+def exhaustive():
+    variants = list(product("BS", (1, 2), (1, 2)))
+    for orders in product(variants, repeat=3):
+        line = "5 X 1 4 0 0"
+        for n, (side, p, q) in enumerate(orders, 1):
+            line += f"|{n} N X {'ABC'[n-1]} {side} {p} {q}"
+        for suffix in ("", "|4 C X A", f"|4 U X A {orders[0][1]} 2"):
+            yield line + suffix
+
+
 def cases(stage):
+    if stage >= 5:
+        histories = list(exhaustive())
+        assert len(set(histories)) == 1536
+        for line in histories + fixture("why"):
+            yield line, answer(line)
     if stage >= 4:
         for line in fixture("change"):
             yield line, answer(line)
@@ -61,7 +77,7 @@ def cases(stage):
     yield full + "|129 C X A", "error 129 count\n"
 
 
-def run(argv, data=b"", timeout=40):
+def run(argv, data=b"", timeout=600):
     return subprocess.run(argv, input=data, stdout=subprocess.PIPE, check=True,
                           timeout=timeout).stdout
 

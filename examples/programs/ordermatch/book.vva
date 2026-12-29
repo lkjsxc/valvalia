@@ -20,6 +20,7 @@ pub struct Level {
 #[derive(Clone)]
 pub struct Book {
     pub sym: u8,
+    pub history: Vec<crate::history::Entry>,
     pub orders: Vec<Order>,
     pub bids: Vec<Level>,
     pub asks: Vec<Level>,
@@ -42,7 +43,7 @@ fn enqueue(levels: &mut Vec<Level>, order: Order, index: usize) {
 
 impl Book {
     pub fn empty(sym: u8) -> Book {
-        Book { sym, orders: Vec::new(), bids: Vec::new(), asks: Vec::new() }
+        Book { sym, history: Vec::new(), orders: Vec::new(), bids: Vec::new(), asks: Vec::new() }
     }
 
     pub fn rest(&mut self, index: usize) {

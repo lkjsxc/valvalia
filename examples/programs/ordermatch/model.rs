@@ -19,6 +19,7 @@ struct Feed {
     span: usize,
     reverse: bool,
     fault: usize,
+    request: String,
     commands: Vec<Command>,
 }
 
@@ -27,7 +28,7 @@ type Error = (usize, &'static str);
 fn parse(line: &str) -> Result<Feed, Error> {
     let mut records = line.split('|');
     let h: Vec<_> = records.next().unwrap().split_whitespace().collect();
-    if h.len() != 6 { return Err((0, "syntax")); }
+    if !(6..=7).contains(&h.len()) { return Err((0, "syntax")); }
     let value = |s: &str, n, lo, hi| {
         s.parse::<usize>().ok().filter(|v| (lo..=hi).contains(v) &&
             s.bytes().all(|c| c.is_ascii_digit())).ok_or((n, "range"))
@@ -71,7 +72,11 @@ fn parse(line: &str) -> Result<Feed, Error> {
         };
         commands.push(Command { n, op, sym, id, side, price, qty });
     }
-    Ok(Feed { mode, symbols, slots, span, reverse, fault, commands })
+    let request = h.get(6).unwrap_or(&"").to_string();
+    if !request.is_empty() && (request.len() != 2 ||
+        !symbols.contains(&request.chars().next().unwrap()) ||
+        !request.as_bytes()[1].is_ascii_uppercase()) { return Err((0, "query")); }
+    Ok(Feed { mode, symbols, slots, span, reverse, fault, request, commands })
 }
 
 mod scan;

@@ -1,0 +1,81 @@
+# Order Match
+
+An offline exchange replay with integer ticks and units. Symbols are independent.
+The only external data comes from standard input. From the repository root,
+with `VALVALIA_COMPILER` pointing at a compiler beside its matching `library`
+and Rust and Python 3 on PATH, run
+
+```sh
+V=$VALVALIA_COMPILER
+D=examples/programs/ordermatch
+"$V" run "$D/main.vva" --no-store --library-dir "${V%/*}/library" \
+  --engine interpreter --grant input --grant out < "$D/fixtures/why.txt"
+mkdir -p target
+rustc --edition=2021 "$D/model.rs" -o target/order-model
+target/order-model < "$D/fixtures/why.txt"
+for e in interpreter native; do
+  python3 -B "$D/check.py" "$e" --through 5 || exit 1
+done
+```
+
+## Feed
+
+Each line starts a fresh replay. Separate records with a vertical bar and
+fields with spaces. A final newline is optional.
+
+```text
+5 XY 1 4 0 0 XA|1 N X A B 10 1|2 N X B B 10 1|3 U X A 10 2|4 N X C S 10 1
+```
+
+The header contains mode, declared symbols in report order, slot count (1–4),
+commands per round (1–128), reverse delivery flag (0 or 1), fault selector
+(0 for ordinary input) and an optional symbol and ID together. With no query
+the final explanations cover every accepted ID in declaration then entry order.
+A query with no matching order gives no explanation.
+
+* `n N X A B 10 1` submits a buy on X with ID A, limit 10 and size 1.
+  Use S for a sell. The limit is 1–10000 and the size is 1–1000.
+* `n C X A` cancels the entire remainder.
+* `n U X A 12 3` sets price 12 and **remaining** size 3. Any price change or
+  increase loses priority and may execute at once. A reduction or equal size
+  at the same price keeps priority.
+
+Use 1–4 distinct upper-case ASCII letters for symbols and one upper-case
+letter per ID. Each ID may be submitted once per symbol. Number commands
+consecutively from one. Reject malformed lines before replay with
+`error position reason`, where zero denotes the header or line and other
+positions count commands. A duplicate, absent or closed ID instead gets a
+refused step with unchanged queues. Input uses printable ASCII and LF.
+Limits are 4096 bytes per line, 128 commands and 2048 lines. Submitted
+quantity including every replacement is bounded by 128000 per replay.
+The live total cannot exceed 104000 (26 IDs per symbol). The batch stops
+before a reply would take output over 16 MiB, with a final error line.
+A dot on its own ends each complete reply.
+
+## Transcript
+
+Mode 1 prints decoded symbols and commands. Modes 2–4 print steps,
+trades and all books after each command. Mode 5 adds the order histories.
+Every replay mode uses the same matching rule. A buy takes the cheapest
+eligible ask, a sell the highest eligible bid. Earlier priority wins a tie.
+A partial resting fill keeps its place. The resting limit sets the trade price.
+
+* `trade` gives command.fill, symbol, buyer, seller, resting side, price,
+  size, buyer remainder and seller remainder.
+* `book` gives symbol, side, best price (zero for empty) and levels from
+  best to worst as `price=total/ID:remaining@priority/…`.
+* `why` identifies the symbol, order and side. Each `action` gives command,
+  operation, requested price, previous remainder, requested size, old and new
+  priorities and the effect. A cancellation requests zero. Each `fill` gives
+  command.fill, buyer, seller, price, size, winner, winner's priority and
+  next eligible resting ID immediately before the fill, or `-`.
+* `end` gives state, price, remainder, priority, quantity ahead at better
+  prices and quantity ahead at the same price. Closed orders have zero ahead.
+
+In the example, B wins the last sale. A's priority moved from 1 to 3.
+The test driver also replaces the increase rule in a scratch copy under
+`target/ordermatch`. It requires exactly the wrong trade and book, and an
+unchanged result when A keeps size one. Rust scans a flat live list. Python
+matches individual units and groups consecutive fills for the same parties.
+The small exhaustive set uses the eight side, price and quantity combinations
+on each of three IDs and three possible endings, giving 1536 histories.

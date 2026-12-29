@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::BTreeMap;
 
 #[derive(Clone)]
 struct Order {
@@ -13,6 +14,9 @@ struct Order {
 struct Book {
     live: Vec<Order>,
     seen: Vec<char>,
+    last: BTreeMap<char, Order>,
+    log: BTreeMap<char, String>,
+    cancelled: Vec<char>,
 }
 
 impl Book {
@@ -28,43 +32,71 @@ impl Book {
             out.push('\n');
         }
     }
-}
 
-pub fn simulate(f: Feed) -> String {
-    let mut books = vec![Book::default(); f.symbols.len()];
-    let mut out = String::new();
-    for c in f.commands {
-        let ix = f.symbols.iter().position(|s| *s == c.sym).unwrap();
-        let b = &mut books[ix];
-        let pos = b.live.iter().position(|o| o.id == c.id);
+    fn why(&self, s: char, request: &str, out: &mut String) {
+        for &i in &self.seen {
+            if !request.is_empty() && format!("{s}{i}") != request { continue; }
+            let o = &self.last[&i];
+            writeln!(out, "why {s} {i} {}", o.side).unwrap();
+            out.push_str(&self.log[&i]);
+            let mut better = 0;
+            let mut earlier = 0;
+            let state = if self.cancelled.contains(&i) { "cancelled" }
+                else if o.left == 0 { "filled" } else { "live" };
+            if o.left > 0 {
+                for other in self.live.iter().filter(|x| x.side == o.side) {
+                    if other.price == o.price {
+                        if other.priority < o.priority { earlier += other.left; }
+                    } else if (other.price > o.price) == (o.side == 'B') {
+                        better += other.left;
+                    }
+                }
+            }
+            writeln!(out, "end {state} {} {} {} {better} {earlier}", o.price, o.left, o.priority).unwrap();
+        }
+    }
+
+    fn apply(&mut self, c: Command, out: &mut String) {
+        let pos = self.live.iter().position(|o| o.id == c.id);
         let status = match c.op {
-            'N' if b.seen.contains(&c.id) => "duplicate",
+            'N' if self.seen.contains(&c.id) => "duplicate",
             'N' => "ok",
             _ if pos.is_some() => "ok",
-            _ if b.seen.contains(&c.id) => "closed",
+            _ if self.seen.contains(&c.id) => "closed",
             _ => "absent",
         };
         writeln!(out, "step {} {status}", c.n).unwrap();
-        if status != "ok" || c.op == 'C' {
-            if status == "ok" { b.live.remove(pos.unwrap()); }
-            for (b, &s) in books.iter().zip(&f.symbols) { b.show(s, &mut out); }
-            continue;
-        }
+        if status != "ok" { return; }
         let mut incoming = Order { id:c.id, side:c.side, price:c.price, left:c.qty, priority:c.n };
-        if let Some(pos) = pos {
-            let old = b.live.remove(pos);
+        let (before, prior, effect) = if let Some(pos) = pos {
+            let old = self.live.remove(pos);
             incoming.side = old.side;
-            if old.price == c.price && old.left >= c.qty { incoming.priority = old.priority; }
-        } else { b.seen.push(c.id); }
+            if c.op == 'C' {
+                self.cancelled.push(c.id);
+                incoming.price = old.price;
+                incoming.priority = old.priority;
+                (old.left, old.priority, "cancel")
+            } else if old.price == c.price && old.left >= c.qty {
+                incoming.priority = old.priority;
+                (old.left, old.priority, "keep")
+            } else { (old.left, old.priority, "reset") }
+        } else {
+            self.seen.push(c.id);
+            (0, 0, "enter")
+        };
+        writeln!(self.log.entry(c.id).or_default(), "action {} {} {} {before} {} {prior} {} {effect}",
+            c.n, c.op, c.price, c.qty, incoming.priority).unwrap();
         let mut seq = 0;
         while incoming.left > 0 {
-            let best = b.live.iter().enumerate().filter(|(_,o)| {
+            let eligible = self.live.iter().enumerate().filter(|(_,o)| {
                 o.side != incoming.side && if o.side == 'B' {
                     o.price >= incoming.price
                 } else { o.price <= incoming.price }
-            }).min_by_key(|(_,o)| (if o.side == 'B' {10000-o.price} else {o.price}, o.priority));
-            let Some((pos, _)) = best else { break };
-            let maker = &mut b.live[pos];
+            });
+            let rank = |(_,o): &(usize,&Order)| (if o.side == 'B' {10000-o.price} else {o.price}, o.priority);
+            let Some((pos, _)) = eligible.clone().min_by_key(rank) else { break };
+            let next = eligible.filter(|(i,_)| *i != pos).min_by_key(rank).map_or('-', |(_,o)| o.id);
+            let maker = &mut self.live[pos];
             let q = maker.left.min(incoming.left);
             maker.left -= q;
             incoming.left -= q;
@@ -72,10 +104,28 @@ pub fn simulate(f: Feed) -> String {
             seq += 1;
             writeln!(out, "trade {}.{seq} {} {} {} {} {} {q} {} {}", c.n, c.sym,
                 buy.id, sell.id, maker.side, maker.price, buy.left, sell.left).unwrap();
-            if maker.left == 0 { b.live.remove(pos); }
+            for id in [buy.id, sell.id] {
+                writeln!(self.log.get_mut(&id).unwrap(), "fill {}.{seq} {} {} {} {q} {} {} {next}",
+                    c.n, buy.id, sell.id, maker.price, maker.id, maker.priority).unwrap();
+            }
+            self.last.insert(maker.id, maker.clone());
+            if maker.left == 0 { self.live.remove(pos); }
         }
-        if incoming.left > 0 { b.live.push(incoming); }
+        self.last.insert(c.id, incoming.clone());
+        if incoming.left > 0 { self.live.push(incoming); }
+    }
+}
+
+pub fn simulate(f: Feed) -> String {
+    let mut books = vec![Book::default(); f.symbols.len()];
+    let mut out = String::new();
+    for c in f.commands {
+        let ix = f.symbols.iter().position(|s| *s == c.sym).unwrap();
+        books[ix].apply(c, &mut out);
         for (b, &s) in books.iter().zip(&f.symbols) { b.show(s, &mut out); }
+    }
+    if f.mode >= 5 {
+        for (b, &s) in books.iter().zip(&f.symbols) { b.why(s, &f.request, &mut out); }
     }
     out
 }
