@@ -137,12 +137,15 @@ impl Book {
 pub fn simulate(f: Feed) -> String {
     let mut books = vec![Book::default(); f.symbols.len()];
     let mut out = String::new();
-    if f.mode >= 9 && f.fault >= 4 {
+    if f.mode >= 9 && f.fault >= 4 && f.fault != 11 {
         let reason = ["run","trade-count","coverage","seller","batch","symbol","trade-order",
             "assignment","slots","depth","terms","state","command"][f.fault - 4];
         writeln!(out, "reject 1 {reason}").unwrap();
     }
     for c in f.commands {
+        if f.fault == 11 && f.moves.iter().any(|m| m.0 + 1 == c.n) {
+            writeln!(out, "reject {} assignment", 1+(c.n-1)/f.span).unwrap();
+        }
         let ix = f.symbols.iter().position(|s| *s == c.sym).unwrap();
         books[ix].apply(c, f.mode, f.fault, &mut out);
         for (b, &s) in books.iter().zip(&f.symbols) { b.show(s, &mut out); }

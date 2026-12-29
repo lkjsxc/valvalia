@@ -82,7 +82,11 @@ pub fn replay(f: &Feed, out: &mut String) {
     while start < f.commands.len() {
         let end = (start + f.span).min(f.commands.len());
         let commands = &f.commands[start..end];
-        let fault = if start == 0 && f.mode >= 9 { f.fault } else { 0usize };
+        if !crate::migration::boundary(&mut exchange, f, commands, out) {
+            out.push_str("migration failed\n");
+            return;
+        }
+        let fault = if start == 0 && f.mode >= 9 && f.fault != 11 { f.fault } else { 0usize };
         if !attempt(&mut exchange, commands, f, fault, out) { return; }
         start = end;
     }

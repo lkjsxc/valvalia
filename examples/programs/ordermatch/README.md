@@ -14,7 +14,7 @@ mkdir -p target
 rustc --edition=2021 "$D/model.rs" -o target/order-model
 target/order-model < "$D/fixtures/why.txt"
 for e in interpreter native; do
-  python3 -B "$D/check.py" "$e" --through 9 || exit 1
+  python3 -B "$D/check.py" "$e" --through 10 || exit 1
 done
 ```
 
@@ -150,3 +150,19 @@ from the same committed books. An unsuitable workload gives
 The two external witnesses supply expected fault labels for the applicable
 test feeds and independently compute the clean retry transcript. Only
 valvalia mutates and validates these reply objects.
+
+## Moving symbols
+
+From mode 10, insert `M X 1` after a full round and before the next command
+to move X to slot 1 (slots start at zero). This record takes no command
+number. Each of up to 128 moves must change the owner. An entire book moves
+by value, including its order table, queues and history. Successive moves
+at one boundary are allowed. The owner checks that exactly one slot holds
+each symbol and that the routing table agrees.
+
+Fault 11 saves actual replies for the coming round before each boundary
+with moves. Those replies first pass verification. After all moves the
+same replies must give `reject round assignment`, even when X has already
+returned to the same slot. The owner retries with the new assignment.
+[Examples](fixtures/moves.txt) also run without the injected reply,
+without any moves and against the direct serial engine.

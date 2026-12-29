@@ -20,6 +20,7 @@ struct Feed {
     reverse: bool,
     fault: usize,
     request: String,
+    moves: Vec<(usize,char,usize)>,
     commands: Vec<Command>,
 }
 
@@ -46,10 +47,26 @@ fn parse(line: &str) -> Result<Feed, Error> {
     let reverse = value(h[4], 0, 0, 1)? == 1;
     let fault = value(h[5], 0, 0, 16)?;
     let mut commands = Vec::new();
-    for (i, record) in records.enumerate() {
-        let n = i + 1;
+    let mut moves = Vec::new();
+    let mut owners: Vec<_> = (0..symbols.len()).map(|i| i%slots).collect();
+    for record in records {
+        let n = commands.len() + 1;
         if n > 128 { return Err((n, "count")); }
         let fields: Vec<_> = record.split_whitespace().collect();
+        if fields.first() == Some(&"M") {
+            let after = n-1;
+            if mode < 10 || fields.len() != 3 || after == 0 || after%span != 0 || moves.len() >= 128 {
+                return Err((n,"boundary"));
+            }
+            let sym = fields[1].chars().next().unwrap();
+            let i = symbols.iter().position(|&s| s == sym && fields[1].len() == 1).ok_or((n,"symbol"))?;
+            let to = value(fields[2], n, 0, slots-1).map_err(|_| (n,"destination"))?;
+            if fields[2].len()!=1 { return Err((n,"destination")); }
+            if owners[i] == to { return Err((n,"unchanged")); }
+            owners[i] = to;
+            moves.push((after, sym, to));
+            continue;
+        }
         if fields.len() < 4 { return Err((n, "syntax")); }
         if value(fields[0], n, 1, 128)? != n { return Err((n, "sequence")); }
         let letter = |s: &str| {
@@ -72,11 +89,14 @@ fn parse(line: &str) -> Result<Feed, Error> {
         };
         commands.push(Command { n, op, sym, id, side, price, qty });
     }
+    if moves.last().is_some_and(|m| m.0 == commands.len()) {
+        return Err((commands.len()+1,"boundary"));
+    }
     let request = h.get(6).unwrap_or(&"").to_string();
     if !request.is_empty() && (request.len() != 2 ||
         !symbols.contains(&request.chars().next().unwrap()) ||
         !request.as_bytes()[1].is_ascii_uppercase()) { return Err((0, "query")); }
-    Ok(Feed { mode, symbols, slots, span, reverse, fault, request, commands })
+    Ok(Feed { mode, symbols, slots, span, reverse, fault, request, moves, commands })
 }
 
 mod scan;

@@ -18,6 +18,7 @@ pub struct Feed {
     pub reverse: bool,
     pub fault: usize,
     pub request: Vec<u8>,
+    pub moves: Vec<crate::migration::Move>,
     pub commands: Vec<Command>,
 }
 
@@ -100,7 +101,7 @@ fn header(fields: &[&str]) -> Result<Feed, Error> {
         }
         request.extend_from_slice(pair);
     }
-    Ok(Feed { mode, symbols, slots, span, reverse, fault, request, commands: Vec::new() })
+    Ok(Feed { mode, symbols, slots, span, reverse, fault, request, moves: Vec::new(), commands: Vec::new() })
 }
 
 pub fn parse(line: &str) -> Result<Feed, Error> {
@@ -112,8 +113,16 @@ pub fn parse(line: &str) -> Result<Feed, Error> {
         let n = feed.commands.len() + 1;
         if n > 128 { return Err(Error { n, why: "count" }); }
         let parts: Vec<&str> = record.split_whitespace().collect();
+        if !parts.is_empty() && parts[0] == "M" {
+            let movement = crate::migration::parse(&feed, &parts)?;
+            feed.moves.push(movement);
+            continue;
+        }
         let c = command(&parts, n, &feed.symbols)?;
         feed.commands.push(c);
+    }
+    if feed.moves.iter().any(|m| m.after == feed.commands.len()) {
+        return Err(Error { n: feed.commands.len() + 1, why: "boundary" });
     }
     Ok(feed)
 }

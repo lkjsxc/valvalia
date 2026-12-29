@@ -24,15 +24,22 @@ def answer(line):
     accounts = {}
     log, last, cancelled = {}, {}, set()
     out = ""
-    if int(mode) >= 9 and int(fault) >= 4:
+    if int(mode) >= 9 and int(fault) >= 4 and int(fault) != 11:
         causes = {4: "run", 5: "trade-count", 6: "coverage", 7: "seller",
                   8: "batch", 9: "symbol", 10: "trade-order", 12: "slots",
                   13: "depth", 14: "terms", 15: "state", 16: "command"}
         out += f"reject 1 {causes[int(fault)]}\n"
     units = []
     seen = set()
+    moved = False
     for record in records:
+        if record.startswith("M "):
+            moved = True
+            continue
         n, op, s, i, *args = record.split()
+        if moved and fault == "11":
+            out += f"reject {1 + (int(n)-1)//int(span)} assignment\n"
+        moved = False
         key = s, i
         old = [u for u in units if (u[0], u[-1]) == key]
         status = "ok"

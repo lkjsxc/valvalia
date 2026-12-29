@@ -40,6 +40,17 @@ def exhaustive():
 
 
 def cases(stage):
+    if stage >= 10:
+        for line in fixture("moves"):
+            clean = line.replace(" 11|", " 0|", 1)
+            fixed = "|".join(r for r in clean.split("|") if not r.startswith("M "))
+            expected = answer(fixed)
+            yield line, answer(line)
+            yield clean, expected
+            yield fixed, expected
+            yield "7 " + fixed.split(" ", 1)[1], expected
+        for span, dest, why in [(2,1,"boundary"),(1,0,"unchanged"),(1,2,"destination")]:
+            yield f"10 X 2 {span} 0 0|1 N X A S 4 1|M X {dest}|2 C X A", f"error 2 {why}\n"
     if stage >= 9:
         clean, = fixture("accept")
         for selector in [0, *range(4, 11), *range(12, 17)]:
