@@ -96,11 +96,19 @@ def edit_cases(stage):
         yield [], ["+", "z", "!", 2, 1, "!", 1, 0, "!", 1, 1, "!", 0, 2, "?"]
         yield [("a", "同", 0, 0)]*2, ["+", "a", "!", 2, 1, "+", "a"]
 
+    if stage >= 8:
+        yield KAMI, ["~", "+", "かみを", "~", "!", 2, 1, "~", "!", 1, 1,
+                     "!", 1, 3, "!", 1, 3, "~", "-", 3, "~"]
+        yield [("a", "A", 0, 1)], ["+", "aaa", "!", 1, 1, "+", "aa", "!", 1, 3,
+                                  "~", "-", 2, "~", "!", 1, 7, "~"]
+        yield [], ["!", 1, 0, "~", "~", "+", "😀", "!", 1, 3, "~", "~"]
+
 
 def session(book, ops, t=COSTS):
     s = out = ""
     rev = 0
     counts = [0]*len(book)
+    history = []
     commands = iter(ops)
     for op in commands:
         if op == "+":
@@ -121,6 +129,7 @@ def session(book, ops, t=COSTS):
             elif not 1 <= rank <= len(paths):
                 out += "reject rank\n"
             else:
+                history.append((s, counts[:]))
                 _, _, ids, edges = paths[rank-1]
                 out += "commit\t" + "".join(e[3] for e in edges) + "\nlearn"
                 for j, word in enumerate(book):
@@ -129,6 +138,15 @@ def session(book, ops, t=COSTS):
                         out += "\t" + word[1]
                 out += "\n"
                 s = ""
+                rev += 1
+        elif op == "~":
+            if s:
+                out += "reject busy\n"
+            elif not history:
+                out += "reject history\n"
+            else:
+                s, counts = history.pop()
+                out += "undo\n"
                 rev += 1
         else:
             assert op == "?"
@@ -252,7 +270,7 @@ def check(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", type=int, choices=range(1, 8), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 9), required=True)
     options = parser.parse_args()
     try:
         check(options)

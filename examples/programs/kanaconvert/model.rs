@@ -333,6 +333,7 @@ fn main() {
 fn script(b: &Book, r: &mut Reader<'_>, out: &mut String, mode: &str) -> Answer<()> {
     let mut revision = 0;
     let mut reading = String::new();
+    let mut history = Vec::new();
     let mut counts = vec![0; b.entries.len()];
     let mut steps = 0;
     let mut work = 0;
@@ -379,6 +380,7 @@ fn script(b: &Book, r: &mut Reader<'_>, out: &mut String, mode: &str) -> Answer<
                 } else if !(1..=best.len()).contains(&rank) {
                     out.push_str("reject rank\n")
                 } else {
+                    history.push((reading.clone(), counts.clone()));
                     let path = &best[rank - 1];
                     writeln!(out, "commit\t{}", path.text()).unwrap();
                     out.push_str("learn");
@@ -395,6 +397,19 @@ fn script(b: &Book, r: &mut Reader<'_>, out: &mut String, mode: &str) -> Answer<
                     out.push('\n');
                     reading.clear();
                     revision += 1;
+                }
+            }
+            "~" => {
+                if !reading.is_empty() {
+                    out.push_str("reject busy\n")
+                } else if let Some((s, old)) = history.pop() {
+                    reading = s;
+                    counts = old;
+                    work += reading.chars().count();
+                    revision += 1;
+                    out.push_str("undo\n");
+                } else {
+                    out.push_str("reject history\n")
                 }
             }
             "?" => (),

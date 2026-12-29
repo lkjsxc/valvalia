@@ -18,7 +18,7 @@ v="$VALVALIA_COMPILER"
 rustc --edition=2021 -O "$p/model.rs" -o target/kana-model
 target/kana-model < "$p/fixtures/kami.tsv"
 for engine in interpreter native; do
-    python3 -B "$p/check.py" "$engine" --through 7
+    python3 -B "$p/check.py" "$engine" --through 8
     python3 -B "$p/wrong.py" "$engine"
 done
 ```
@@ -71,6 +71,11 @@ spelling per changed ID in file order and the reading clears. `uses`
 shows every count after each step. Each occurrence of an ID reduces its
 future price by one down to zero. Literal choices never learn. Repeated
 IDs keep gaining uses even at zero cost.
+
+Use `~` while the reading is empty to undo the most recent confirmation.
+The history stores the actual counts and reading. The editor restores both,
+recomputes the paths and advances the revision. A nonempty reading gives
+`reject busy`, and an empty history gives `reject history`.
 
 The compiler on the tested revision rejects a loop over mutable entry
 records that keeps borrowed row spellings across iterations. The separate

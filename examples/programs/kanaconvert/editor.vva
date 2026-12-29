@@ -5,7 +5,13 @@ use crate::lattice::{self, Table};
 use crate::tape::{self, Tape};
 use crate::wire::{fault, Fault, Fields};
 
+struct Confirmation {
+    reading: Tape,
+    counts: Vec<usize>,
+}
+
 pub struct Editor {
+    history: Vec<Confirmation>,
     pub tape: Tape,
     pub table: Table,
     pub counts: Vec<usize>,
@@ -16,6 +22,7 @@ pub struct Editor {
 
 pub fn new(book: &Catalog) -> Editor {
     Editor {
+        history: Vec::new(),
         tape: tape::empty(),
         table: lattice::new(),
         counts: vec![0usize; book.words.len()],
@@ -86,11 +93,32 @@ impl Editor {
         let path = &answers[rank - 1];
         let text = path.text(book, &self.tape);
         let delta = learning::occurrences(path, self.counts.len());
+        // Prices lose information once the count reaches the base.
+        // Save the actual counters and move the reading into history.
+        let reading = std::mem::replace(&mut self.tape, tape::empty());
+        let counts = self.counts.clone();
+        self.history.push(Confirmation { reading, counts });
         let names = learning::apply(book, &mut self.counts, &delta);
         learning::report(text, &names, out);
         self.table.truncate(0);
-        self.tape.truncate(0);
         self.revision += 1;
+    }
+
+    fn undo(&mut self, book: &Catalog, fresh: bool, out: &mut String) -> Result<(), Fault> {
+        if self.tape.len() != 0 {
+            out.push_str("reject busy\n");
+            return Ok(());
+        }
+        let Some(saved) = self.history.pop() else {
+            out.push_str("reject history\n");
+            return Ok(());
+        };
+        self.tape = saved.reading;
+        self.counts = saved.counts;
+        self.update(book, fresh)?;
+        self.revision += 1;
+        out.push_str("undo\n");
+        Ok(())
     }
 
     fn display(&self, book: &Catalog, out: &mut String) {
@@ -169,6 +197,8 @@ pub fn script(book: &Catalog, fields: &mut Fields<'_>, fresh: bool, out: &mut St
             let rank = fields.number(1000000)?;
             let revision = fields.number(1000000)?;
             edit.confirm(book, rank, revision, out);
+        } else if op == "~" {
+            edit.undo(book, fresh, out)?;
         } else if op != "?" {
             return Err(fault("command", fields.pos));
         }
