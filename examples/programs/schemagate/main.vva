@@ -1,3 +1,4 @@
+mod search;
 mod rules;
 mod mode;
 mod validate;
@@ -38,6 +39,11 @@ fn request(data: &[u8]) -> Result<String, String> {
         let msg = wire::parse(&space, json.as_bytes())?;
         let result = validate::check(&space, &schema, &msg);
         return Ok(result.audit(&space, &msg));
+    }
+    if args[0] == "least" && args.len() == 4 {
+        let limit = search::budget(args[3])?;
+        let spec = schema::Schema::parse(&space, text)?;
+        return search::feasible(&space, &spec, limit);
     }
     Err(String::from("error command"))
 }

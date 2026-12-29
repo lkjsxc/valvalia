@@ -163,6 +163,9 @@ fn request(src: &[u8]) -> Result<String, &'static str> {
         let s=schema(&d,spec)?;
         return Ok(wire(&d,json.as_bytes()).map(|m|audit(&d,&s,&m)).unwrap_or_else(|at|format!("error wire {at}")));
     }
+    if args[0]=="least" && args.len()==4 {
+        return Ok(least(&d,&schema(&d,text)?,limit(args[3])?)?.as_ref().map(dump).unwrap_or("empty".into()));
+    }
     Err("command")
 }
 fn main() {
@@ -301,4 +304,42 @@ fn audit(d:&Domain,s:&Schema,m:&Map)->String{
     }
     let errors=reasons(s,m);
     text+&if errors.is_empty(){"ok".to_owned()}else{errors.join(",")}
+}
+
+fn limit(s:&str)->Result<usize,Fail>{number(s,100000).ok_or("limit")}
+
+fn keysets<'a>(keys:&'a [String],n:usize,set:&mut Vec<&'a str>,out:&mut Vec<Vec<&'a str>>){
+    if n==0{out.push(set.clone());return}
+    for i in 0..keys.len(){
+        set.push(&keys[i]);
+        keysets(&keys[i+1..],n-1,set,out);
+        set.pop();
+    }
+}
+fn assignments(d:&Domain,s:&Schema,keys:&[&str],row:&mut Map,left:&mut usize)->Result<Option<Map>,Fail>{
+    if let Some((k,rest))=keys.split_first(){
+        for v in 1..=4+d.max{
+            row.insert(k.to_string(),v);
+            if let Some(answer)=assignments(d,s,rest,row,left)?{return Ok(Some(answer))}
+        }
+        row.remove(*k);
+        return Ok(None)
+    }
+    *left=left.checked_sub(1).ok_or("budget")?;
+    Ok(reasons(s,row).is_empty().then(||row.clone()))
+}
+fn least(d:&Domain,s:&Schema,mut left:usize)->Result<Option<Map>,Fail>{
+    for size in 0..=d.keys.len(){
+        let mut sets=vec![];
+        keysets(&d.keys,size,&mut vec![],&mut sets);
+        let mut best=None;
+        for keys in sets{
+            left=left.checked_sub(1).ok_or("budget")?;
+            if let Some(m)=assignments(d,s,&keys,&mut Map::new(),&mut left)?{
+                if best.as_ref().is_none_or(|old| &m<old){best=Some(m)}
+            }
+        }
+        if best.is_some(){return Ok(best)}
+    }
+    Ok(None)
 }

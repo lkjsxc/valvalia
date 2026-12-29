@@ -1,4 +1,5 @@
 """Cumulative checks. Each request and its full expected response are paired here."""
+import oracle
 import argparse
 import json
 import os
@@ -73,6 +74,14 @@ def cases(n):
             yield prefix + word + "|{}", "error " + why
         yield "read 0 a,b|+ >a,b a!=null|{}", "error endpoint"
         yield "versions 0 a,b|f;+ >b,a a!=0 b?=null;-;-;-", "f;+ a!16 b?2 need(b,a);-;-;-"
+    if n >= 5:
+        for spec in ["-", "+", "- a!=bool/null", "+ b!=int a?=null",
+                     "- a!=null b?=0 >a,b ~a,b", "- a!=true b?=null >a,b >b,a",
+                     "- a?=true b?=null c!=0 ~a,c", "- c!=1..2 a!=false b?=bool"]:
+            yield f"least 2 c,a,b 1000|{spec}", oracle.least(("abc", 2), spec)
+        yield "least 0 a 6|- a!=0", "error budget"
+        yield "least 0 a 7|- a!=0", '{"a":0}'
+        yield "least 0 a 100001|-", "error limit"
     yield "wire 0 a|{}" + " "*(8192-11), "{}"
     yield 'wire 2 _Z,q_1|{"q_1":2,"_Z":null}', '{"_Z":null,"q_1":2}'
     yield "wire 0 a|{}" + " "*8192, "error size"
@@ -107,7 +116,7 @@ def check(engine, n, tmp, items):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 5), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 6), required=True)
     a = parser.parse_args()
     items = list(cases(a.through))
     count = len(items)

@@ -8,8 +8,12 @@ pub trait Mode {
 pub struct Required;
 pub struct Optional;
 
+pub fn supplied(data: &Message, key: usize) -> bool {
+    data[key] != MISSING
+}
+
 fn lookup(data: &Message, key: usize) -> Option<usize> {
-    if data[key] == MISSING { None } else { Some(data[key]) }
+    if !supplied(data, key) { None } else { Some(data[key]) }
 }
 
 impl Mode for Required {
