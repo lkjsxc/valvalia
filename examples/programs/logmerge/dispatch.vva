@@ -1,0 +1,133 @@
+// The owner is the sole sender and receiver. Each worker owns its state,
+// an incoming request and an outgoing reply. Only the vector of workers
+// crosses a join. Job numbers stay stable even if physical slots differ.
+use std::slice::par_for_each;
+use crate::protocol::{Answer, Command, Tag};
+use crate::worker::Worker;
+
+struct Round {
+    sequence: usize,
+    sent: usize,
+    received: usize,
+    joined: bool,
+}
+
+impl Round {
+    fn new() -> Self {
+        Self { sequence: 0, sent: 0, received: 0, joined: false }
+    }
+
+    fn issue(&mut self, tag: Tag) {
+        assert!(!self.joined);
+        assert!(self.sequence == tag.sequence());
+        let bit = 1usize << tag.job;
+        assert!(self.sent & bit == 0);
+        self.sent |= bit;
+    }
+
+    fn before_join(&self, jobs: usize) {
+        assert!(!self.joined);
+        assert!(self.received == 0);
+        assert!(self.sent == (1usize << jobs) - 1);
+    }
+
+    fn accept(&mut self, tag: Tag) {
+        assert!(self.joined);
+        assert!(self.sequence == tag.sequence());
+        let bit = 1usize << tag.job;
+        assert!(self.sent & bit != 0);
+        assert!(self.received & bit == 0);
+        self.received |= bit;
+        if self.received == self.sent {
+            self.sequence += 1;
+            self.received = 0;
+            self.sent = 0;
+            self.joined = false;
+        }
+    }
+
+    fn settled(&self) -> bool {
+        self.sent == 0 && self.received == 0 && !self.joined
+    }
+}
+
+pub struct Fleet {
+    slots: Vec<Worker>,
+    joined: bool,
+    round: Round,
+}
+
+fn visit(index: usize, worker: &mut Worker) {
+    worker.run();
+}
+
+impl Fleet {
+    pub fn new(jobs: usize, joined: bool) -> Self {
+        let mut slots = Vec::new();
+        for index in 0..jobs {
+            let job = if joined { jobs - index - 1 } else { index };
+            slots.push(Worker::new(job));
+        }
+        Self { slots, joined, round: Round::new() }
+    }
+
+    pub fn len(&self) -> usize {
+        self.slots.len()
+    }
+
+    fn index(&self, job: usize) -> usize {
+        assert!(job < self.len());
+        if self.joined { self.len() - job - 1 } else { job }
+    }
+
+    pub fn send(&mut self, job: usize, step: usize, phase: usize, work: Command) {
+        let index = self.index(job);
+        let tag = Tag { step, job, phase };
+        self.round.issue(tag);
+        self.slots[index].send(tag, work);
+    }
+
+    pub fn run(&mut self) {
+        self.round.before_join(self.len());
+        if self.joined {
+            par_for_each(&mut self.slots, visit);
+        } else {
+            for i in 0..self.len() {
+                visit(i, &mut self.slots[i]);
+            }
+        }
+        self.round.joined = true;
+    }
+
+    pub fn receive(&mut self, job: usize, step: usize, phase: usize) -> Answer {
+        let index = self.index(job);
+        let reply = self.slots[index].receive();
+        // Validate the job, step and command before exposing the payload.
+        reply.tag.verify(job, step, phase);
+        self.round.accept(reply.tag);
+        reply.answer
+    }
+
+    pub fn worker(&self, job: usize) -> &Worker {
+        let index = self.index(job);
+        &self.slots[index]
+    }
+
+    pub fn states(&self) -> &[Worker] {
+        assert!(self.round.settled());
+        &self.slots
+    }
+
+    pub fn finish(&self) {
+        assert!(self.round.settled());
+        assert!(self.round.sequence % 3 == 0);
+        for job in 0..self.len() {
+            let worker = self.worker(job);
+            assert!(worker.job == job);
+            assert!(worker.idle());
+            assert!(worker.retained() == (0, 0));
+            assert!(worker.queue.rows.is_empty());
+            assert!(worker.finished());
+        }
+    }
+}

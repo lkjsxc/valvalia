@@ -1,0 +1,41 @@
+use std::rc::Rc;
+use crate::cost::{Cost, Head};
+use std::cell::Cell;
+use std::collections::BinaryHeap;
+use crate::record::{Row, MAX_TIME, TOTAL};
+
+// Complement each component to turn a max heap into a min heap.
+// A job appears at most once, so the third field never breaks a tie
+// in the heap. It still identifies the exact row being moved.
+type Key = (usize, usize, usize);
+
+fn key(row: &Row) -> Key {
+    (MAX_TIME - row.tick, 4 - row.job, TOTAL - row.id)
+}
+
+pub fn select(offers: &mut [Vec<Row>], limit: usize, cost: &mut Cost) -> Vec<Row> {
+    let calls = Rc::new(Cell::new(0usize));
+    let mut heads = BinaryHeap::new();
+    for batch in offers.iter() {
+        if let Some(row) = batch.last() {
+            heads.push(Head { key: key(row), calls: calls.clone() });
+        }
+    }
+    let mut winners = Vec::new();
+    while winners.len() < limit && !heads.is_empty() {
+        let top = heads.peek().unwrap().key;
+        let job = 4 - top.1;
+        let batch = &mut offers[job];
+        let row = batch.pop().unwrap();
+        assert!(key(&row) == top);
+        winners.push(row);
+        if let Some(next) = batch.last() {
+            let mut head = heads.peek_mut().unwrap();
+            *head = Head { key: key(next), calls: calls.clone() };
+        } else {
+            heads.pop();
+        }
+    }
+    cost.comparisons += calls.get();
+    winners
+}

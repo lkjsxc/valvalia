@@ -1,0 +1,64 @@
+mod progress;
+mod decode;
+mod hex;
+mod prefix;
+mod dispatch;
+mod ordering;
+mod cost;
+mod memory;
+mod protocol;
+mod worker;
+mod audit;
+mod owner;
+mod reference;
+mod merge;
+mod queue;
+mod script;
+mod timeline;
+mod single;
+mod parser;
+mod record;
+mod wire;
+use record::{Reason, Row};
+
+fn raw(n: usize, input: &mut Stdin, out: &mut Stdout) {
+    let mut offset = 0usize;
+    let mut failed = false;
+    let mut rows = Vec::new();
+    for id in 0..n {
+        let Some(bytes) = wire::read(input) else {
+            if !failed { decode::ScriptError::Short.emit(out); }
+            return;
+        };
+        if failed { continue; }
+        let len = bytes.len();
+        let result = if offset + len > record::TOTAL { Err(Reason::Total) }
+                     else { record::header(&bytes) };
+        match result {
+            Ok(tick) => rows.push(Row { tick, job: 0, id, bytes }),
+            Err(reason) => {
+                wire::fault(0, offset, reason.text(), out);
+                failed = true;
+            }
+        }
+        offset += len;
+    }
+    if !failed {
+        for row in &rows { wire::emit(row, out); }
+        out.write(b"done\n");
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    while let Some(line) = wire::read(&mut input) {
+        match script::session(&line) {
+            Some(script::Session::Raw(n)) => raw(n, &mut input, &mut out),
+            Some(script::Session::Single(n)) => single::play(n, &mut input, &mut out),
+            Some(script::Session::Timeline(config)) => timeline::play(config, &mut input, &mut out),
+            None => {
+                decode::ScriptError::Header.emit(&mut out);
+                return;
+            }
+        }
+    }
+}

@@ -1,0 +1,23 @@
+// Sorted backlog, one result per turn. Count redundant comparisons.
+struct Row {
+    key: usize,
+    payload: Vec<u8>,
+}
+
+pub fn main() -> usize {
+    let mut waiting = Vec::new();
+    for key in 0..80usize {
+        waiting.push(Row { key, payload: vec![1u8, 2, 3] });
+    }
+    let mut comparisons = 0usize;
+    for expected in 0..80usize {
+        waiting.sort_by(|a, b| {
+            comparisons += 1;
+            a.key.cmp(&b.key)
+        });
+        let next = waiting.remove(0);
+        assert!(next.key == expected);
+        assert!(next.payload.len() == 3);
+    }
+    comparisons
+}

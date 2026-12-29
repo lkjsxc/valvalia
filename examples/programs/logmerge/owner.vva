@@ -1,0 +1,148 @@
+use crate::audit::{self, Audit};
+use crate::protocol::{Answer, Command, Window, READ, OFFER, RETURN};
+use crate::record::{MAX_TIME, Row};
+use crate::script::{Action, Config};
+use crate::dispatch::Fleet;
+use crate::merge;
+use crate::memory::Peaks;
+use crate::timeline::Error;
+
+pub struct Owner {
+    fleet: Fleet,
+    audit: Audit,
+    prefix: crate::prefix::Prefix,
+    streams: crate::progress::Streams,
+    stats: bool,
+    cost: crate::cost::Cost,
+    peaks: Peaks,
+    low: usize,
+    pending: usize,
+}
+
+impl Owner {
+    pub fn new(config: &Config) -> Self {
+        Self {
+            fleet: Fleet::new(config.jobs, config.joined()),
+            audit: Audit::new(config.jobs, config.trace()),
+            prefix: crate::prefix::Prefix::new(config.trace()),
+            streams: crate::progress::Streams::new(config.jobs, config.trace()),
+            stats: config.stats(),
+            cost: crate::cost::Cost::new(),
+            peaks: Peaks::new(),
+            low: 0,
+            pending: 0,
+        }
+    }
+
+    fn progress(&mut self, step: usize, mut actions: Vec<Action>) -> Result<(), Error> {
+        self.streams.requests(&actions);
+        for job in 0..self.fleet.len() {
+            let action = actions.remove(0);
+            self.fleet.send(job, step, READ, Command::Advance(action));
+        }
+        self.fleet.run();
+        let mut low = MAX_TIME + 1;
+        let mut failure: Option<Error> = None;
+        // Deliver in descending job order. The diagnostic order is independent
+        // of delivery, and the owner always collects every progress reply.
+        for index in 0..self.fleet.len() {
+            let job = self.fleet.len() - index - 1;
+            let reply = self.fleet.receive(job, step, READ);
+            let Answer::Advanced(report) = reply else { panic!("expected progress"); };
+            self.streams.observe(self.fleet.worker(job), &report);
+            if let Some(fault) = report.failure {
+                let error = Error { job, fault };
+                if error.precedes(&failure) {
+                    failure = Some(error);
+                }
+            }
+            if !report.ended && report.mark < low {
+                low = report.mark;
+            }
+            self.cost.add(report.bytes);
+            self.cost.comparisons += report.comparisons;
+            self.cost.copies += report.copies;
+            self.audit.register(job, report.added);
+            self.audit.check(self.fleet.worker(job));
+        }
+        if let Some(e) = failure { return Err(e); }
+        self.low = low;
+        Ok(())
+    }
+
+    fn collect(&mut self, step: usize, limit: usize) -> Vec<Vec<Row>> {
+        for job in 0..self.fleet.len() {
+            let window = Window { low: self.low, limit };
+            self.fleet.send(job, step, OFFER, Command::Offer(window));
+        }
+        self.fleet.run();
+        let mut batches = Vec::new();
+        for job in 0..self.fleet.len() {
+            let reply = self.fleet.receive(job, step, OFFER);
+            let Answer::Offered(rows) = reply else { panic!("expected batch"); };
+            assert!(rows.len() <= limit);
+            self.audit.offered(job, &rows, self.low);
+            self.cost.offered += rows.len();
+            batches.push(rows);
+        }
+        batches
+    }
+
+    fn settle(&mut self, step: usize, mut batches: Vec<Vec<Row>>) {
+        for job in 0..self.fleet.len() {
+            let suffix = batches.remove(0);
+            self.cost.returned += suffix.len();
+            self.audit.returned(job, &suffix);
+            self.fleet.send(job, step, RETURN, Command::Restore(suffix));
+        }
+        self.fleet.run();
+        self.pending = 0;
+        for job in 0..self.fleet.len() {
+            let reply = self.fleet.receive(job, step, RETURN);
+            let Answer::Restored(count) = reply else { panic!("expected receipt"); };
+            self.pending += count;
+            self.audit.check(self.fleet.worker(job));
+        }
+    }
+}
+
+impl crate::timeline::Timeline for Owner {
+    fn advance(&mut self, step: usize, actions: Vec<Action>, limit: usize) -> Result<Vec<Row>, Error> {
+        if self.stats { self.peaks.inputs(&actions); }
+        self.progress(step, actions)?;
+        if self.stats { self.peaks.progress(self.fleet.states()); }
+        self.prefix.capture(&self.fleet, self.low, limit);
+        let mut offers = self.collect(step, limit);
+        if self.stats { self.peaks.messages(&offers, limit); }
+        self.prefix.check_offers(&offers);
+        let winners = merge::select(&mut offers, limit, &mut self.cost);
+        self.prefix.selected(&winners, &offers);
+        self.cost.remove(&winners);
+        self.audit.printed(&winners);
+        self.settle(step, offers);
+        self.prefix.restored(&self.fleet);
+        Ok(winners)
+    }
+
+    fn trace(&self, out: &mut Stdout) {
+        for job in 0..self.fleet.len() {
+            audit::trace(self.fleet.worker(job), out);
+        }
+    }
+
+    fn cutoff(&self) -> usize { self.low }
+
+    fn pending(&self) -> usize { self.pending }
+
+    fn finish(&self, report: crate::script::Report, out: &mut Stdout) {
+        assert!(self.pending == 0);
+        self.fleet.finish();
+        self.audit.finish();
+        self.streams.finish();
+        match report {
+            crate::script::Report::Work => self.cost.emit(out),
+            crate::script::Report::Stats => self.peaks.emit(out),
+            _ => {}
+        }
+    }
+}

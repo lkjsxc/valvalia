@@ -1,0 +1,129 @@
+// Trace sessions check ownership by job and serial number.
+use crate::record::Row;
+use crate::worker::Worker;
+
+const QUEUED: u8 = 1;
+const FLIGHT: u8 = 2;
+const PRINTED: u8 = 3;
+
+struct Ledger {
+    locations: Vec<u8>,
+    waiting: usize,
+    flying: usize,
+    printed: usize,
+}
+
+impl Ledger {
+    fn new() -> Self {
+        Self { locations: Vec::new(), waiting: 0, flying: 0, printed: 0 }
+    }
+
+    fn balance(&self) {
+        assert!(self.waiting + self.flying + self.printed == self.locations.len());
+    }
+
+    fn offer(&mut self, id: usize) {
+        assert!(self.locations[id] == QUEUED);
+        self.locations[id] = FLIGHT;
+        self.waiting -= 1;
+        self.flying += 1;
+    }
+
+    fn settle(&mut self, id: usize, printed: bool) {
+        assert!(self.locations[id] == FLIGHT);
+        self.flying -= 1;
+        if printed {
+            self.printed += 1;
+            self.locations[id] = PRINTED;
+        } else {
+            self.waiting += 1;
+            self.locations[id] = QUEUED;
+        }
+    }
+
+    fn inspect(&self, worker: &Worker) {
+        self.balance();
+        assert!(self.flying == 0);
+        let rows = &worker.queue.rows;
+        assert!(rows.len() == self.waiting);
+        let mut seen = vec![false; self.locations.len()];
+        for i in 0..rows.len() {
+            let row = &rows[i];
+            assert!(row.job == worker.job);
+            assert!(self.locations[row.id] == QUEUED);
+            assert!(!seen[row.id]);
+            seen[row.id] = true;
+            if i > 0 {
+                let prev = &rows[i - 1];
+                assert!((prev.tick, prev.id) > (row.tick, row.id));
+            }
+        }
+    }
+}
+
+pub struct Audit {
+    jobs: Vec<Ledger>,
+}
+
+impl Audit {
+    pub fn new(jobs: usize, enabled: bool) -> Self {
+        let mut ledgers = Vec::new();
+        if enabled {
+            for i in 0..jobs { ledgers.push(Ledger::new()); }
+        }
+        Self { jobs: ledgers }
+    }
+
+    pub fn register(&mut self, job: usize, added: usize) {
+        if self.jobs.is_empty() { return; }
+        let ledger = &mut self.jobs[job];
+        for i in 0..added { ledger.locations.push(QUEUED); }
+        ledger.waiting += added;
+        ledger.balance();
+    }
+
+    pub fn offered(&mut self, job: usize, rows: &[Row], low: usize) {
+        if self.jobs.is_empty() { return; }
+        let ledger = &mut self.jobs[job];
+        for row in rows {
+            assert!(row.job == job && row.tick < low);
+            ledger.offer(row.id);
+        }
+        ledger.balance();
+    }
+
+    pub fn printed(&mut self, rows: &[Row]) {
+        if self.jobs.is_empty() { return; }
+        for row in rows {
+            self.jobs[row.job].settle(row.id, true);
+        }
+    }
+
+    pub fn returned(&mut self, job: usize, rows: &[Row]) {
+        if self.jobs.is_empty() { return; }
+        for row in rows {
+            assert!(row.job == job);
+            self.jobs[job].settle(row.id, false);
+        }
+    }
+
+    pub fn check(&self, worker: &Worker) {
+        if self.jobs.is_empty() { return; }
+        self.jobs[worker.job].inspect(worker);
+    }
+
+    pub fn finish(&self) {
+        for ledger in &self.jobs {
+            ledger.balance();
+            assert!(ledger.printed == ledger.locations.len());
+        }
+    }
+}
+
+pub fn trace(worker: &Worker, out: &mut Stdout) {
+    out.write(format!("queue {}", worker.job).as_bytes());
+    for row in worker.queue.rows.iter().rev() {
+        out.write(format!(" {}", row.id).as_bytes());
+    }
+    out.write(b"\n");
+}

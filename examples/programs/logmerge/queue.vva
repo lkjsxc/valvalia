@@ -1,0 +1,30 @@
+use crate::record::Row;
+
+// Largest first. The next eligible row can leave by pop.
+pub struct Queue {
+    pub rows: Vec<Row>,
+}
+
+impl Queue {
+    pub fn new() -> Self {
+        Self { rows: Vec::new() }
+    }
+
+    pub fn offer(&mut self, low: usize, limit: usize) -> Vec<Row> {
+        let mut batch = Vec::new();
+        while batch.len() < limit && !self.rows.is_empty() {
+            let row = self.rows.last().unwrap();
+            if row.tick < low {
+                batch.push(self.rows.pop().unwrap());
+            } else {
+                break;
+            }
+        }
+        batch.reverse();
+        batch
+    }
+
+    pub fn restore(&mut self, mut suffix: Vec<Row>) {
+        self.rows.append(&mut suffix);
+    }
+}

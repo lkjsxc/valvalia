@@ -1,0 +1,74 @@
+// Count live log payload, independently of spare Vec capacity, metadata,
+// allocator traffic and the textual hex encoding of the transport.
+use crate::record::Row;
+use crate::worker::Worker;
+use crate::script::Action;
+
+pub fn payload(rows: &[Row]) -> usize {
+    let mut total = 0usize;
+    for row in rows {
+        total += row.bytes.len();
+    }
+    total
+}
+
+pub struct Peaks {
+    partial: usize,
+    open: usize,
+    waiting: usize,
+    messages: usize,
+    input: usize,
+}
+
+impl Peaks {
+    pub fn new() -> Self {
+        Self { partial: 0, open: 0, waiting: 0, messages: 0, input: 0 }
+    }
+
+    pub fn inputs(&mut self, actions: &[Action]) {
+        let mut bytes = 0usize;
+        for action in actions {
+            if let Action::Feed(data) = action {
+                bytes += data.len();
+            }
+        }
+        if bytes > self.input { self.input = bytes; }
+    }
+
+    // Sample the join, before sending requests that move rows to the owner.
+    pub fn progress(&mut self, workers: &[Worker]) {
+        let mut partial = 0usize;
+        let mut open = 0usize;
+        let mut waiting = 0usize;
+        for worker in workers {
+            let (fragment, record) = worker.retained();
+            partial += fragment;
+            open += record;
+            waiting += payload(&worker.queue.rows);
+        }
+        if partial > self.partial { self.partial = partial; }
+        if open > self.open { self.open = open; }
+        if waiting > self.waiting { self.waiting = waiting; }
+    }
+
+    // The later return can only move a subset of this offered payload.
+    pub fn messages(&mut self, offers: &[Vec<Row>], limit: usize) {
+        let mut bytes = 0usize;
+        let mut rows = 0usize;
+        for batch in offers {
+            rows += batch.len();
+            bytes += payload(batch);
+        }
+        assert!(rows <= offers.len() * limit);
+        if bytes > self.messages { self.messages = bytes; }
+    }
+
+    pub fn emit(&self, out: &mut Stdout) {
+        let partial = self.partial;
+        let open = self.open;
+        let waiting = self.waiting;
+        let messages = self.messages;
+        let input = self.input;
+        out.write(format!("peaks {partial} {open} {waiting} {messages} {input}\n").as_bytes());
+    }
+}

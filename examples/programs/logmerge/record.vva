@@ -1,0 +1,83 @@
+// A row retains the header spelling and all line ends.
+pub struct Row {
+    pub tick: usize,
+    pub job: usize,
+    pub id: usize,
+    pub bytes: Vec<u8>,
+}
+
+pub const LINE: usize = 4096;
+pub const TOTAL: usize = 65536;
+pub const MAX_TIME: usize = 4294967295;
+
+pub fn number(text: &[u8], limit: usize) -> Option<usize> {
+    if text.is_empty() { return None; }
+    let mut value = 0usize;
+    for &byte in text {
+        if byte < b'0' || byte > b'9' { return None; }
+        let digit = (byte - b'0') as usize;
+        if value > limit / 10 || (value == limit / 10 && digit > limit % 10) {
+            return None;
+        }
+        value = value * 10 + digit;
+    }
+    Some(value)
+}
+
+pub fn printable(text: &[u8]) -> bool {
+    for &c in text {
+        if c < 32 || c > 126 { return false; }
+    }
+    true
+}
+
+pub fn header(line: &[u8]) -> Result<usize, Reason> {
+    if line.len() > LINE { return Err(Reason::Long); }
+    if line.is_empty() || line[line.len() - 1] != b'\n' { return Err(Reason::Fragment); }
+    let mut i = 0usize;
+    while i + 1 < line.len() && line[i] != b' ' { i += 1; }
+    let tick = number(&line[..i], MAX_TIME).ok_or(Reason::Time)?;
+    if i + 4 >= line.len() || line[i + 2] != b' ' { return Err(Reason::Fields); }
+    let level = line[i + 1];
+    if level != b'I' && level != b'W' && level != b'E' { return Err(Reason::Level); }
+    if !printable(&line[i + 3..line.len() - 1]) { return Err(Reason::Text); }
+    Ok(tick)
+}
+
+// Worker messages own this value. Only the owner converts it to text.
+#[derive(Clone, Copy)]
+pub enum Reason {
+    Long,
+    Fragment,
+    Time,
+    Fields,
+    Level,
+    Text,
+    Blank,
+    Orphan,
+    Mark,
+    Decrease,
+    Late,
+    Ended,
+    Total,
+}
+
+impl Reason {
+    pub fn text(&self) -> &'static str {
+        match self {
+            Self::Long => "long",
+            Self::Fragment => "fragment",
+            Self::Time => "time",
+            Self::Fields => "fields",
+            Self::Level => "level",
+            Self::Text => "text",
+            Self::Blank => "blank",
+            Self::Orphan => "orphan",
+            Self::Mark => "mark",
+            Self::Decrease => "decrease",
+            Self::Late => "late",
+            Self::Ended => "ended",
+            Self::Total => "total",
+        }
+    }
+}

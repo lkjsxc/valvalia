@@ -1,0 +1,123 @@
+// Trace-mode checks on the parser side of the join. Track decoded input
+// independently of line cutting so an omitted partial or a repeated chunk
+// cannot be hidden by an otherwise plausible sequence of offers.
+use crate::protocol::Progress;
+use crate::record::{LINE, TOTAL};
+use crate::script::Action;
+use crate::worker::Worker;
+
+struct Stream {
+    sent: usize,
+    complete: usize,
+    floor: usize,
+    closed: usize,
+    ended: bool,
+    expected_end: bool,
+    after_end: bool,
+}
+
+impl Stream {
+    fn new() -> Self {
+        Self {
+            sent: 0,
+            complete: 0,
+            floor: 0,
+            closed: 0,
+            ended: false,
+            expected_end: false,
+            after_end: false,
+        }
+    }
+
+    fn request(&mut self, action: &Action) {
+        match action {
+            Action::Feed(bytes) => {
+                self.after_end = self.ended;
+                self.sent += bytes.len();
+            }
+            Action::End => {
+                self.after_end = self.ended;
+                self.expected_end = true;
+            }
+            Action::Idle => {}
+        }
+    }
+
+    fn failed(&self, offset: usize) {
+        // A new error can point into an earlier chunk's partial line.
+        assert!(offset >= self.complete);
+        assert!(offset <= self.sent);
+        if self.ended {
+            assert!(self.after_end);
+            assert!(offset == self.sent || offset == self.complete);
+        }
+    }
+
+    fn observed(&mut self, worker: &Worker, progress: &Progress) {
+        if let Some(fault) = &progress.failure {
+            self.failed(fault.offset);
+            return;
+        }
+        assert!(!self.after_end);
+        assert!(progress.ended == self.expected_end);
+        assert!(progress.mark >= self.floor);
+        assert!(self.sent <= TOTAL);
+        if self.ended {
+            assert!(progress.added == 0);
+            assert!(progress.mark == self.floor);
+        }
+        let (partial, open) = worker.retained();
+        let (consumed, numbered) = worker.position();
+        assert!(partial <= LINE);
+        assert!(self.complete <= consumed);
+        assert!(consumed + partial == self.sent);
+        assert!(open <= consumed);
+        self.complete = consumed;
+        self.closed += progress.added;
+        let outstanding = if open == 0 { 0 } else { 1 };
+        assert!(numbered == self.closed + outstanding);
+        self.floor = progress.mark;
+        self.ended = progress.ended;
+        if self.ended {
+            assert!(partial == 0 && open == 0);
+        }
+    }
+
+    fn finish(&self) {
+        assert!(self.ended);
+        assert!(self.complete == self.sent);
+    }
+}
+
+pub struct Streams {
+    streams: Vec<Stream>,
+}
+
+impl Streams {
+    pub fn new(jobs: usize, enabled: bool) -> Self {
+        let mut streams = Vec::new();
+        if enabled {
+            for job in 0..jobs {
+                streams.push(Stream::new());
+            }
+        }
+        Self { streams }
+    }
+
+    pub fn requests(&mut self, actions: &[Action]) {
+        for job in 0..self.streams.len() {
+            self.streams[job].request(&actions[job]);
+        }
+    }
+
+    pub fn observe(&mut self, worker: &Worker, progress: &Progress) {
+        if self.streams.is_empty() { return; }
+        self.streams[worker.job].observed(worker, progress);
+    }
+
+    pub fn finish(&self) {
+        for stream in &self.streams {
+            stream.finish();
+        }
+    }
+}

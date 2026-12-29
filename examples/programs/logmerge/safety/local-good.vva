@@ -1,0 +1,8 @@
+fn join(part: &[u8]) -> Vec<u8> {
+    let mut line = part.to_vec();
+    line.push(b'\n');
+    line
+}
+fn main() -> i32 {
+    join(b"a")[0] as i32
+}
