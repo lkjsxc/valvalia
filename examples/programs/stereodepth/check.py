@@ -64,6 +64,8 @@ def cases(stage):
                   oracle.textured(7, 8, 6, 1), oracle.textured(4, 4, 3, 0),
                   oracle.Scene(5, 6, 3, 1, 1, [0]*30, [255]*30)]:
             yield p.request(7), p.report(p.graph())
+    if stage >= 8:
+        yield from oracle.streams()
 
 
 def compare(label, result, expected):

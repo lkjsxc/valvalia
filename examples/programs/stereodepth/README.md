@@ -5,8 +5,8 @@ Run from the repository root with a valvalia compiler and its adjacent library.
 ```sh
 P=examples/programs/stereodepth
 "$VALVALIA_COMPILER" run "$P/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter --grant input --grant out < "$P/fixtures/pair.txt"
-python3 -B "$P/check.py" interpreter --through 7
-python3 -B "$P/check.py" native --through 7
+python3 -B "$P/check.py" interpreter --through 8
+python3 -B "$P/check.py" native --through 8
 ```
 
 One line per request, unsigned decimals separated by spaces. Start with
@@ -74,3 +74,17 @@ For each shift the ring holds one horizontal row per square row, plus a
 vertical sum per possible column. The oldest row leaves before its slot
 is reused. A pair of complete squares has the same SAD from either end.
 Every legal cost is checked by a fresh sum in each direction.
+
+Mode 8 inserts `chunkCount lengths...` after the margin. At most 2h+1
+chunks may describe up to h row pairs in total, including empty chunks.
+A chunk supplies all its rows before the next one begins. An `early n y`
+line gives the answers for y once n input rows have arrived. Top borders
+are available with their input row. Bottom borders wait for finish.
+`complete` introduces independent incremental totals and the mode 7 report.
+A late input error ends with `incomplete field reason` instead. These are
+logical delivery boundaries within a single line and its buffered reply.
+No sample rows are synthesized. For example,
+
+```text
+8 42 3 1 1 0 1 2 0 1 1 2 7 1 9 7
+```

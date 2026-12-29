@@ -1,0 +1,37 @@
+use crate::chunks::{self, Chunk, Schedule};
+use crate::costs::Row;
+use crate::input::{Fault, Fields, Shape};
+use crate::release;
+use crate::rolling::{self, Band};
+
+pub fn feed(band: &mut Band, chunk: &Chunk) -> Vec<Row> {
+    assert_eq!(band.next, chunk.first);
+    let mut rows = Vec::new();
+    for y in chunk.first..chunk.end {
+        if let Some(row) = band.advance(chunk.shape, chunk.left(y), chunk.right(y)) {
+            rows.push(row);
+        }
+    }
+    rows
+}
+
+fn consume(f: &mut Fields, s: Shape, schedule: Schedule, out: &mut String) -> Result<(), Fault> {
+    let mut book = release::new(s);
+    let mut band = rolling::begin(s, 0, s.d + 1);
+    for size in schedule.lengths {
+        let chunk = chunks::read(f, s, book.accepted, size)?;
+        let rows = feed(&mut band, &chunk);
+        book.commit(chunk.end, rows, out);
+    }
+    chunks::finish(f, s, book.accepted)?;
+    book.finish(out);
+    Ok(())
+}
+
+pub fn request(f: &mut Fields, s: Shape, out: &mut String) -> Result<(), Fault> {
+    let schedule = chunks::schedule(f, s)?;
+    if let Err(e) = consume(f, s, schedule, out) {
+        out.push_str(&format!("incomplete {} {}\n", e.at, e.kind));
+    }
+    Ok(())
+}

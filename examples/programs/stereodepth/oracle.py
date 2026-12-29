@@ -127,3 +127,47 @@ def tiny():
     for row in product(range(3), repeat=6):
         for d in (1, 2):
             yield Scene(3, 1, d, 0, 1, list(row[:3]), list(row[3:]))
+
+
+def stream(p, sizes, mode=8, config=(), suffix="", cut=0, events=None):
+    graph = p.graph()
+    answers = p.answers(graph)
+    request = p.request(mode, *config, len(sizes), *sizes)
+    header = 8 + len(config) + len(sizes)
+    fields = request.split()[:header+sum(sizes)*2*p.w-cut]
+    request = " ".join(fields) + suffix
+    reply = ""
+    count = 0
+    released = 0
+    for batch, n in enumerate(sizes):
+        count += n
+        if header+count*2*p.w > len(fields):
+            return request, reply + f"incomplete {len(fields)+1} missing\n"
+        if events:
+            reply += events.get(batch, "")
+        while released < count:
+            if released >= p.r and released+p.r >= count:
+                break
+            row = answers[released*p.w:(released+1)*p.w]
+            reply += f"early {count} {released} " + " ".join(map(str, row)) + "\n"
+            released += 1
+    if suffix or count != p.h:
+        reason = "extra" if suffix else "rows"
+        return request, reply + f"incomplete {len(fields)+1} {reason}\n"
+    summary = p.mutual(graph).split("counts ")[1]
+    return request, reply + "complete\ncounts " + summary + p.report(graph)
+
+
+def streams():
+    for p in [textured(5, 4, 3, 1), textured(6, 6, 4, 2), textured(3, 2, 1, 0)]:
+        for i in range(p.h+1):
+            yield stream(p, [i, 0, p.h-i])
+        yield stream(p, [1]*p.h)
+    p = textured(4, 5, 2, 1)
+    yield stream(p, [2, 2])
+    yield stream(p, [4, 1], cut=1)
+    yield stream(p, [0, 4, 1], suffix=" 0")
+    yield stream(p, [])
+    yield "8 0 2 2 0 0 1 6", "error 8 chunks\n"
+    yield "8 0 2 2 0 0 1 1 3", "error 9 chunk\n"
+    yield "8 0 2 2 0 0 1 2 1 2", "error 10 rows\n"

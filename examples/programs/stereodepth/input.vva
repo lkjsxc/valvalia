@@ -116,7 +116,7 @@ pub struct Pair {
     pub right: Vec<u8>,
 }
 
-fn read_row(fields: &mut Fields, w: usize, image: &mut Vec<u8>) -> Result<(), Fault> {
+pub fn read_row(fields: &mut Fields, w: usize, image: &mut Vec<u8>) -> Result<(), Fault> {
     for _ in 0..w {
         let v = fields.read(0, 255, "sample")?;
         image.push(v as u8);

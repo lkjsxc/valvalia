@@ -1,0 +1,69 @@
+// Keep early answers separate from a fully consumed and checked request.
+use crate::costs::{self, Row};
+use crate::input::Shape;
+use crate::mutual::{self, Totals};
+use crate::rolling;
+
+pub struct Ledger {
+    pub shape: Shape,
+    pub rows: Vec<Row>,
+    pub totals: Totals,
+    pub accepted: usize,
+}
+
+pub fn new(s: Shape) -> Ledger {
+    Ledger {
+        shape: s,
+        rows: Vec::with_capacity(s.h),
+        totals: mutual::start(s),
+        accepted: 0,
+    }
+}
+
+// Number of final row positions determined by a prefix of row pairs.
+// Defer bottom borders to finish, even when all input has arrived.
+pub fn ready(s: Shape, known: usize) -> usize {
+    if known < s.r { return known; }
+    if known < s.side() { return s.r; }
+    known - s.r
+}
+
+impl Ledger {
+    fn release(&mut self, row: Row, out: &mut String) {
+        assert_eq!(row.y, self.rows.len());
+        let answers = mutual::row(self.shape, &row.left, &row.right);
+        out.push_str(&format!("early {} {}", self.accepted, row.y));
+        mutual::line(&answers, &mut self.totals, out);
+        self.rows.push(row);
+    }
+
+    pub fn commit(&mut self, end: usize, interior: Vec<Row>, out: &mut String) {
+        let s = self.shape;
+        assert!(end >= self.accepted && end <= s.h);
+        self.accepted = end;
+        while self.rows.len() < s.r && self.rows.len() < end {
+            let y = self.rows.len();
+            self.release(rolling::border(s, y), out);
+        }
+        for row in interior {
+            self.release(row, out);
+        }
+        assert_eq!(self.rows.len(), ready(s, end));
+        assert_eq!(self.totals.count(), self.rows.len() * s.w);
+    }
+
+    pub fn finish(&mut self, out: &mut String) {
+        let s = self.shape;
+        assert_eq!(self.accepted, s.h);
+        for y in s.h - s.r..s.h {
+            self.rows.push(rolling::border(s, y));
+            for _ in 0..s.w {
+                self.totals.record(mutual::Answer::Border);
+            }
+        }
+        assert_eq!(self.totals.count(), s.area());
+        out.push_str("complete\n");
+        self.totals.write(out);
+        costs::report(&self.rows, s, out);
+    }
+}

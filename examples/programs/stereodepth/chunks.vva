@@ -1,0 +1,59 @@
+// The descriptor precedes the row data. Never commit a partially decoded chunk.
+use crate::input::{self, Fault, Fields, Shape};
+
+pub struct Schedule {
+    pub lengths: Vec<usize>,
+}
+
+pub fn schedule(f: &mut Fields, s: Shape) -> Result<Schedule, Fault> {
+    let n = f.read(0, 2 * s.h + 1, "chunks")?;
+    let mut lengths = Vec::with_capacity(n);
+    let mut total = 0usize;
+    for _ in 0..n {
+        let size = f.read(0, s.h, "chunk")?;
+        total += size;
+        if total > s.h {
+            return Err(Fault { at: f.field, kind: "rows" });
+        }
+        lengths.push(size);
+    }
+    Ok(Schedule { lengths })
+}
+
+pub struct Chunk {
+    pub shape: Shape,
+    pub first: usize,
+    pub end: usize,
+    left: Vec<u8>,
+    right: Vec<u8>,
+}
+
+impl Chunk {
+    pub fn left(&self, y: usize) -> &[u8] {
+        let base = (y - self.first) * self.shape.w;
+        &self.left[base..base + self.shape.w]
+    }
+
+    pub fn right(&self, y: usize) -> &[u8] {
+        let base = (y - self.first) * self.shape.w;
+        &self.right[base..base + self.shape.w]
+    }
+}
+
+pub fn read(f: &mut Fields, s: Shape, first: usize, count: usize) -> Result<Chunk, Fault> {
+    let mut left = Vec::with_capacity(s.w * count);
+    let mut right = Vec::with_capacity(s.w * count);
+    for _ in 0..count {
+        input::read_row(f, s.w, &mut left)?;
+        input::read_row(f, s.w, &mut right)?;
+    }
+    Ok(Chunk { shape: s, first, end: first + count, left, right })
+}
+
+pub fn finish(f: &mut Fields, s: Shape, rows: usize) -> Result<(), Fault> {
+    f.end()?;
+    if rows != s.h {
+        return Err(Fault { at: f.field + 1, kind: "rows" });
+    }
+    Ok(())
+}
