@@ -48,6 +48,9 @@ def cases(stage):
             for side in range(2):
                 for x in range(p.w):
                     yield p.query(4, side, x, p.h//2)
+    if stage >= 5:
+        for p in oracle.scenes():
+            yield p.request(5), p.winners(p.graph())
 
 
 def compare(label, result, expected):

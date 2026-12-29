@@ -5,8 +5,8 @@ Run from the repository root with a valvalia compiler and its adjacent library.
 ```sh
 P=examples/programs/stereodepth
 "$VALVALIA_COMPILER" run "$P/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter --grant input --grant out < "$P/fixtures/pair.txt"
-python3 -B "$P/check.py" interpreter --through 4
-python3 -B "$P/check.py" native --through 4
+python3 -B "$P/check.py" interpreter --through 5
+python3 -B "$P/check.py" native --through 5
 ```
 
 One line per request, unsigned decimals separated by spaces. Start with
@@ -26,3 +26,8 @@ Mode 4 inspects one point. Each line is `shift SAD targetX targetY
 firstSource firstTarget lastSource lastTarget` in row-major order.
 The final two places are `shift@cost` ordered by cost then shift, with
 `-` for a missing candidate. Equal costs occupy separate places.
+
+Mode 5 takes the two arrays directly after the margin. Each line gives
+`L|R x y first second choice`. A single candidate passes. With two,
+the cost gap must reach the margin. B means border, A means ambiguous.
+A decimal choice includes zero.

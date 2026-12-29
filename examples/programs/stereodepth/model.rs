@@ -82,10 +82,55 @@ impl Pair {
     }
 }
 
+fn choose(scores: &Scores, margin: usize) -> Result<usize, char> {
+    let mut ranked = scores.clone();
+    ranked.sort();
+    match ranked.as_slice() {
+        [] => Err('B'),
+        [a, b, ..] if a.0 + margin > b.0 => Err('A'),
+        [a, ..] => Ok(a.1),
+    }
+}
+
+fn decision(result: Result<usize,char>) -> String {
+    match result { Ok(d) => d.to_string(), Err(c) => c.to_string() }
+}
+
+type Tables = [Vec<Scores>; 2];
+
+impl Pair {
+    fn direction(&self, side: usize) -> Vec<Scores> {
+        let mut values = vec![];
+        for y in 0..self.h {
+            for x in 0..self.w {
+                values.push(self.scores(side, x, y));
+            }
+        }
+        values
+    }
+
+    fn scan(&self) -> Tables {
+        std::thread::scope(|scope| {
+            let left = scope.spawn(|| self.direction(0));
+            let right = self.direction(1);
+            [left.join().unwrap(), right]
+        })
+    }
+
+    fn winners(&self, scores: &Tables, out: &mut String) {
+        for (name, cells) in ["L","R"].iter().zip(scores) {
+            for (i, entries) in cells.iter().enumerate() {
+                writeln!(out, "{name} {} {} {} {}", i%self.w, i/self.w, top(entries),
+                    decision(choose(entries,self.margin))).unwrap();
+            }
+        }
+    }
+}
+
 fn solve(line: &str) -> Reply<String> {
     if line.len() > 65536 { return Err((0, "bytes")); }
     let mut fields = Fields { values: line.split(' ').filter(|x| !x.is_empty()).collect(), pos: 0 };
-    let mode = fields.get(1, 4, "mode")?;
+    let mode = fields.get(1, 5, "mode")?;
     let id = fields.get(0, 999999999, "id")?;
     let w = fields.get(1, 256, "width")?;
     let h = fields.get(1, 256, "height")?;
@@ -123,6 +168,7 @@ fn solve(line: &str) -> Reply<String> {
         }
     }
     if mode == 4 { p.inspect(side, x, y, &mut out); }
+    if mode == 5 { p.winners(&p.scan(), &mut out); }
     Ok(out)
 }
 

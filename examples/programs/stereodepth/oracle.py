@@ -34,6 +34,18 @@ class Scene:
                         endpoints[1][j].append((a-b, a, cost, pairs[0][::-1]+pairs[-1][::-1]))
         return [[sorted(cell) for cell in side] for side in endpoints]
 
+    def choose(self, edges):
+        order = sorted((cost, d) for d, _, cost, _ in edges)
+        if not order:
+            return "B"
+        if len(order) > 1 and order[1][0]-order[0][0] < self.margin:
+            return "A"
+        return order[0][1]
+
+    def winners(self, graph):
+        return "".join(f"{s} {i%self.w} {i//self.w} {top(edges)} {self.choose(edges)}\n"
+                       for s, side in zip("LR", graph) for i, edges in enumerate(side))
+
     def query(self, mode, side, x, y):
         edges = self.graph()[side][y*self.w+x]
         if mode == 3:
@@ -65,3 +77,14 @@ def points(mode):
             for y in range(p.h):
                 for x in range(p.w):
                     yield p.query(mode, side, x, y)
+
+
+def scenes():
+    yield textured()
+    yield textured(6, 6, 3, 2)
+    yield textured(3, 3, 0, 1)
+    for margin in (1, 3, 4):
+        yield Scene(3, 1, 2, 0, margin, [0, 3, 6], [0, 3, 6])
+    yield Scene(4, 1, 3, 0, 1, [9]*4, [9]*4)
+    yield Scene(3, 1, 1, 0, 1, [1, 2, 7], [1, 9, 7])
+    yield Scene(3, 1, 1, 0, 1, [1, 2, 7], [1, 2, 7])

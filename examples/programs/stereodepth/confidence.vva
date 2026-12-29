@@ -1,0 +1,64 @@
+use crate::geometry::Point;
+use crate::input::{Pair, Shape};
+use crate::rank::Top;
+use crate::square;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Decision {
+    Border,
+    Ambiguous,
+    Found(usize),
+}
+
+pub fn choose(top: Top, margin: usize) -> Decision {
+    let Some(first) = top.first else {
+        return Decision::Border;
+    };
+    if let Some(second) = top.second {
+        if second.cost - first.cost < margin {
+            return Decision::Ambiguous;
+        }
+    }
+    Decision::Found(first.d)
+}
+
+pub struct Winners {
+    pub left: Vec<Top>,
+    pub right: Vec<Top>,
+}
+
+fn scan(pair: &Pair, back: bool) -> Vec<Top> {
+    let mut winners = Vec::with_capacity(pair.shape.area());
+    for y in 0..pair.shape.h {
+        for x in 0..pair.shape.w {
+            winners.push(square::best(pair, Point { back, x, y }));
+        }
+    }
+    winners
+}
+
+pub fn direct(pair: &Pair) -> Winners {
+    Winners { left: scan(pair, false), right: scan(pair, true) }
+}
+
+pub fn describe(top: Top, margin: usize, out: &mut String) {
+    top.write(out);
+    match choose(top, margin) {
+        Decision::Border => out.push_str(" B"),
+        Decision::Ambiguous => out.push_str(" A"),
+        Decision::Found(shift) => out.push_str(&format!(" {}", shift)),
+    }
+}
+
+fn report(side: &str, entries: &[Top], s: Shape, out: &mut String) {
+    for i in 0..entries.len() {
+        out.push_str(&format!("{} {} {} ", side, i % s.w, i / s.w));
+        describe(entries[i], s.margin, out);
+        out.push('\n');
+    }
+}
+
+pub fn table(winners: &Winners, s: Shape, out: &mut String) {
+    report("L", &winners.left, s, out);
+    report("R", &winners.right, s, out);
+}
