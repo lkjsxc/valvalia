@@ -1,6 +1,7 @@
 mod format;
 mod bits;
 mod canon;
+mod catalog;
 mod input;
 mod grid;
 
@@ -26,6 +27,11 @@ fn execute(fields: &mut Fields) -> Result<String, Fault> {
     }
     if verb == "flip" {
         return Ok(canon::show(&movie));
+    }
+    let tiles = canon::all(&movie);
+    let book = catalog::build(movie.shape, &tiles)?;
+    if verb == "share" {
+        return Ok(catalog::describe(&book));
     }
     Err(fail("verb", 0))
 }

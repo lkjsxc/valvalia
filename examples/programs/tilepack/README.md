@@ -4,8 +4,8 @@ From the repository root set VALVALIA_COMPILER to the valvalia executable
 with its sibling library directory. Each stage checks all earlier stages too.
 
 ```sh
-python3 -B examples/programs/tilepack/check.py interpreter --through 3
-python3 -B examples/programs/tilepack/check.py native --through 3
+python3 -B examples/programs/tilepack/check.py interpreter --through 4
+python3 -B examples/programs/tilepack/check.py native --through 4
 "$VALVALIA_COMPILER" run examples/programs/tilepack/main.vva --no-store \
   --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native \
   --grant input --grant out < examples/programs/tilepack/fixtures/grid.txt

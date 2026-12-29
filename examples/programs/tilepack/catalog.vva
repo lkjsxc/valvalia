@@ -1,0 +1,108 @@
+use crate::bits::hex;
+use crate::canon::Tile;
+use crate::grid::Shape;
+use crate::input::Fault;
+
+#[derive(Clone, Copy)]
+pub struct Cell {
+    pub id: usize,
+    pub flip: usize,
+}
+
+#[derive(Clone)]
+pub struct Frame {
+    pub cells: Vec<Cell>,
+    pub need: Vec<usize>,
+}
+
+pub struct Book {
+    pub shape: Shape,
+    pub dict: Vec<Vec<u8>>,
+    pub frames: Vec<Frame>,
+}
+
+fn dictionary(tiles: &[Tile]) -> Vec<Vec<u8>> {
+    let mut all = Vec::new();
+    for tile in tiles {
+        all.push(tile.bytes.clone());
+    }
+    all.sort();
+    let mut unique: Vec<Vec<u8>> = Vec::new();
+    for value in all {
+        if unique.is_empty() || unique[unique.len() - 1] != value {
+            unique.push(value);
+        }
+    }
+    unique
+}
+
+pub fn lookup(dict: &[Vec<u8>], bytes: &Vec<u8>) -> Option<usize> {
+    let mut lo = 0usize;
+    let mut hi = dict.len();
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if dict[mid] < *bytes {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    if lo < dict.len() && dict[lo] == *bytes {
+        return Some(lo);
+    }
+    None
+}
+
+pub fn frame(tiles: &[Tile], dict: &[Vec<u8>]) -> Frame {
+    let mut cells = Vec::new();
+    let mut ids = Vec::new();
+    for tile in tiles {
+        let id = lookup(dict, &tile.bytes).unwrap();
+        cells.push(Cell { id, flip: tile.flip });
+        ids.push(id);
+    }
+    ids.sort();
+    let mut need = Vec::new();
+    for id in ids {
+        if need.is_empty() || need[need.len() - 1] != id {
+            need.push(id);
+        }
+    }
+    Frame { cells, need }
+}
+
+pub fn build(s: Shape, tiles: &[Tile]) -> Result<Book, Fault> {
+    let dict = dictionary(tiles);
+    let mut frames = Vec::new();
+    for t in 0..s.frames {
+        let start = t * s.cells();
+        let f = frame(&tiles[start..start + s.cells()], &dict);
+        if f.need.len() > s.slots {
+            return Err(Fault {
+                code: format!("capacity {} {}", t, f.need.len()),
+                at: s.slots,
+            });
+        }
+        frames.push(f);
+    }
+    Ok(Book { shape: s, dict, frames })
+}
+
+pub fn describe(book: &Book) -> String {
+    let mut out = String::from("dict");
+    for bytes in &book.dict {
+        out.push(' ');
+        out.push_str(&hex(bytes));
+    }
+    for f in &book.frames {
+        out.push_str(" need");
+        for id in &f.need {
+            out.push_str(&format!(" {}", id));
+        }
+        out.push_str(" cells");
+        for c in &f.cells {
+            out.push_str(&format!(" {} {}", c.id, c.flip));
+        }
+    }
+    out
+}

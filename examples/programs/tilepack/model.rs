@@ -96,6 +96,18 @@ fn solve(line: &str) -> Answer<String> {
         }
         return Ok(out);
     }
+    let book = index(&frames,s,k)?;
+    if op == "share" {
+        let mut out = String::from("dict");
+        for word in &book.dict { out += &format!(" {}",hex(word)); }
+        for (ids,need) in book.frames.iter().zip(&book.needs) {
+            out += " need";
+            for id in need { out += &format!(" {id}"); }
+            out += " cells";
+            for (id,f) in ids { out += &format!(" {id} {f}"); }
+        }
+        return Ok(out);
+    }
     Err("verb 0".into())
 }
 
@@ -134,4 +146,35 @@ fn reflect(p: &[u8], s: usize, f: usize) -> Pixels {
 
 fn canonical(p: &[u8], s: usize) -> (Vec<u8>,usize) {
     (0..4).map(|f| (encode(&reflect(p,s,f),s),f)).min().unwrap()
+}
+
+struct Book {
+    dict: Vec<Vec<u8>>,
+    frames: Vec<Vec<(usize,usize)>>,
+    needs: Vec<Vec<usize>>,
+}
+
+fn index(frames: &[Vec<Pixels>], s: usize, k: usize) -> Answer<Book> {
+    use std::collections::BTreeSet;
+    let mut words = BTreeSet::new();
+    for tile in frames.iter().flatten() {
+        words.insert(canonical(tile,s).0);
+    }
+    let dict: Vec<_> = words.into_iter().collect();
+    let mut ids = vec![];
+    let mut needs = vec![];
+    for (t, frame) in frames.iter().enumerate() {
+        let mut row = vec![];
+        let mut seen = BTreeSet::new();
+        for tile in frame {
+            let (key,f) = canonical(tile,s);
+            let id = dict.binary_search(&key).unwrap();
+            row.push((id,f));
+            seen.insert(id);
+        }
+        if seen.len()>k { return Err(format!("capacity {t} {} {k}",seen.len())); }
+        needs.push(seen.into_iter().collect());
+        ids.push(row);
+    }
+    Ok(Book { dict, frames: ids, needs })
 }

@@ -36,6 +36,36 @@ def canonical(p, s):
     return min((pack(data, s), f) for f, data in enumerate(variants))
 
 
+def solid(*words):
+    return [[c*4 for c in word] for word in words]
+
+
+def request(op, frames, k=2, w=2, s=2):
+    h = len(frames[0])//w
+    rows = ["".join(tile[i:i+s] for tile in f[j:j+w])
+            for f in frames for j in range(0, w*h, w) for i in range(0, s*s, s)]
+    return f"{op} {s} {w} {h} {k} {len(frames)} " + " ".join(rows)
+
+
+def catalog(frames, s=2):
+    keys = [[canonical(tile,s) for tile in frame] for frame in frames]
+    words = sorted({v for frame in keys for v, _ in frame})
+    return words, [[(words.index(v),f) for v,f in frame] for frame in keys]
+
+
+def describe(frames):
+    words, cells = catalog(frames)
+    out = ["dict", *(v.hex() for v in words)]
+    for frame in cells:
+        out += ["need", *sorted({i for i,_ in frame}), "cells"]
+        for cell in frame:
+            out.extend(cell)
+    return " ".join(map(str,out))
+
+
+MIRRORS = [["3000","0300","0003","0030"],["0000","1111","0030","3000"]]
+
+
 def cases(n):
     yield (HERE / "fixtures/grid.txt").read_text().strip(), "tiles 0011 3202 2233 1000"
     yield "grid 2 1 1 1 2 00 11 22 33", "tiles 0011 2233"
@@ -67,6 +97,12 @@ def cases(n):
             s = 2 if len(p)==4 else 8
             v, f = canonical(p,s)
             yield single("flip",s,p), f"flips {v.hex()} {f} {p}"
+
+    if n >= 4:
+        for frames in (MIRRORS, solid("2102","0033","0103")):
+            yield request("share",frames,3), describe(frames)
+        yield request("share", solid("0011","0120","3210")), "err capacity 1 3 2"
+        yield request("share", solid("01"),1), "err capacity 0 2 1"
 
 
 def run(argv, data=b""):
@@ -103,7 +139,7 @@ def check(engine, n, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 4), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 5), required=True)
     args = parser.parse_args()
     target = HERE.parents[2] / "target"
     target.mkdir(exist_ok=True)
