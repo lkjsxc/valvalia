@@ -1,0 +1,6 @@
+symbols f x y g
+0 1 enter f
+0 2 set x 4
+0 1 enter f
+0 2 set x 9
+0 3 return

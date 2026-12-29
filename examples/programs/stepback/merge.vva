@@ -1,0 +1,44 @@
+use crate::batch::Reply;
+use crate::stack::{self, Stack, Transition};
+use crate::timeline::Timeline;
+use crate::trace::Recording;
+
+pub struct Prefix {
+    pub states: Vec<Stack>,
+    rows: Vec<Option<Transition>>,
+}
+
+// Only called after verification. Scatter by global position, then
+// drain contiguous positions. No inter-slot arrival order is assumed.
+pub fn arrange(replies: Vec<Reply>, start: usize, size: usize) -> Prefix {
+    let width = replies.len();
+    let mut states = stack::empty();
+    let mut rows = Vec::with_capacity(size);
+    for _ in 0..size {
+        rows.push(None);
+    }
+    for reply in replies {
+        let mut thread = 0usize;
+        for state in reply.stacks {
+            if thread % width == reply.slot {
+                states[thread] = state;
+            }
+            thread += 1;
+        }
+        for row in reply.rows {
+            let offset = row.change.event.pos - start;
+            rows[offset] = Some(row);
+        }
+    }
+    Prefix { states, rows }
+}
+
+pub fn install(prefix: Prefix, log: &mut Recording, history: &mut Timeline) -> Vec<Stack> {
+    for item in prefix.rows {
+        let row = item.unwrap();
+        log.events.push(row.change.event);
+        history.changes.push(row.change);
+        history.exits.push(row.popped);
+    }
+    prefix.states
+}

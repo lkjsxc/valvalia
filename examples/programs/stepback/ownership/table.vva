@@ -1,0 +1,7 @@
+fn leaking<'a>(input: &'a str) -> &'a str {
+    let table = vec![input.to_string()];
+    table[0].as_str()
+}
+pub fn main() {
+    assert!(leaking("start") == "start");
+}

@@ -1,0 +1,9 @@
+use std::collections::VecDeque;
+struct Frame<'a> { name: &'a str }
+pub fn main() {
+    let mut names = vec!["start".to_string()];
+    let mut q = VecDeque::new();
+    q.push_back(Frame { name: names[0].as_str() });
+    names[0] = "new".to_string();
+    assert!(q.pop_front().unwrap().name == "start");
+}

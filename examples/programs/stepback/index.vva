@@ -1,0 +1,136 @@
+use crate::stack::{Stack, Change, empty};
+use crate::snapshot;
+use crate::timeline::Timeline;
+use crate::route::Direction;
+use crate::trace::Action;
+use crate::watch::Key;
+
+const BUDGET: usize = 4194304;
+
+// The outer address is an enter ID. Store one series for each local
+// that was actually written, including a separate list for value changes.
+struct Series {
+    name: usize,
+    sets: Vec<usize>,
+    changed: Vec<usize>,
+}
+
+fn record(group: &mut Vec<Series>, c: Change) {
+    let name = c.event.symbol;
+    let mut i = 0usize;
+    while i < group.len() && group[i].name != name {
+        i += 1;
+    }
+    if i == group.len() {
+        group.push(Series { name, sets: Vec::new(), changed: Vec::new() });
+    }
+    group[i].sets.push(c.event.pos);
+    if c.old != c.new {
+        group[i].changed.push(c.event.pos);
+    }
+}
+
+pub struct Index {
+    pub spacing: usize,
+    pub bytes: usize,
+    checkpoints: Vec<Vec<i64>>,
+    writes: Vec<Vec<Series>>,
+}
+
+pub fn build(history: &Timeline, spacing: usize) -> Option<Index> {
+    if spacing == 0 {
+        return None;
+    }
+    let mut checkpoints = Vec::new();
+    let mut states = empty();
+    let mut writes: Vec<Vec<Series>> = Vec::new();
+    let mut bytes = 0usize;
+    writes.push(Vec::new());
+    for c in &history.changes {
+        let event = c.event;
+        writes.push(Vec::new());
+        if event.action == Action::Set {
+            record(&mut writes[c.id], *c);
+        }
+        states[event.thread].apply(event).unwrap();
+        if event.pos % spacing == 0 {
+            let words = snapshot::save(&states);
+            bytes += words.len() * 8;
+            if bytes > BUDGET {
+                return None;
+            }
+            checkpoints.push(words);
+        }
+    }
+    Some(Index { spacing, bytes, checkpoints, writes })
+}
+
+// Return an insertion point and the number of position records examined.
+fn lower_bound(list: &[usize], target: usize) -> (usize, usize) {
+    let mut lo = 0usize;
+    let mut hi = list.len();
+    let mut compared = 0usize;
+    while lo < hi {
+        let middle = lo + (hi - lo) / 2;
+        compared += 1;
+        if list[middle] < target {
+            lo = middle + 1;
+        } else {
+            hi = middle;
+        }
+    }
+    (lo, compared)
+}
+
+impl Index {
+    pub fn restore(&self, goal: usize) -> (usize, Vec<Stack>) {
+        let ordinal = goal / self.spacing;
+        if ordinal == 0 {
+            return (0, empty());
+        }
+        let stacks = snapshot::load(&self.checkpoints[ordinal - 1]);
+        (ordinal * self.spacing, stacks)
+    }
+
+    fn series(&self, id: usize, name: usize) -> Option<&Series> {
+        for group in &self.writes[id] {
+            if group.name == name {
+                return Some(group);
+            }
+        }
+        None
+    }
+
+    pub fn binding(&self, history: &Timeline, c: Change, key: usize) -> Option<i64> {
+        let series = self.series(c.id, key)?;
+        let (i, _) = lower_bound(&series.sets, c.event.pos + 1);
+        if i == 0 {
+            return None;
+        }
+        history.changes[series.sets[i - 1] - 1].new
+    }
+
+    pub fn search(&self, history: &Timeline, key: Key, stop: usize,
+                  way: Direction, inclusive: bool) -> (Option<Change>, usize) {
+        let Some(group) = self.series(key.frame, key.name) else {
+            return (None, 0);
+        };
+        let list = &group.changed;
+        let threshold = if inclusive || way == Direction::Forward { stop + 1 } else { stop };
+        let (i, comparisons) = lower_bound(list, threshold);
+        let ordinal;
+        if way == Direction::Backward {
+            if i == 0 {
+                return (None, comparisons);
+            }
+            ordinal = i - 1;
+        } else {
+            if i == list.len() {
+                return (None, comparisons);
+            }
+            ordinal = i;
+        }
+        let c = history.changes[list[ordinal] - 1];
+        (Some(c), comparisons + 1)
+    }
+}

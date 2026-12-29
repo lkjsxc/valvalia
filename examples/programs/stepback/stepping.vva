@@ -1,0 +1,66 @@
+use crate::cursor::Cursor;
+use crate::decode::natural;
+use crate::route::{self, Direction};
+use crate::timeline::Timeline;
+use crate::trace::{Recording, THREADS};
+
+enum Mode {
+    Into,
+    Over,
+    Out,
+}
+
+fn mode(word: &str) -> Option<Mode> {
+    match word {
+        "step" => Some(Mode::Into),
+        "over" => Some(Mode::Over),
+        "out" => Some(Mode::Out),
+        _ => None,
+    }
+}
+
+fn destination(cur: &Cursor, history: &Timeline, style: Mode, way: Direction) -> Option<usize> {
+    let depth = cur.stacks[cur.selected].depth;
+    let mut candidates = route::from(cur.stop, history.changes.len(), way);
+    while let Some(k) = candidates.next() {
+        let c = history.changes[k - 1];
+        if c.event.thread == cur.selected {
+            let fits = match style {
+                Mode::Into => true,
+                Mode::Over => c.depth <= depth,
+                Mode::Out => c.depth < depth,
+            };
+            if fits {
+                return Some(k);
+            }
+        }
+    }
+    None
+}
+
+pub fn command(cur: &mut Cursor, words: &[&str], log: &Recording,
+               history: &Timeline, out: &mut String) -> bool {
+    if words.len() != 2 {
+        return false;
+    }
+    if words[0] == "thread" {
+        if let Some(n) = natural(words[1]) {
+            if n < THREADS {
+                cur.selected = n;
+                out.push_str(&format!("selected {}\n", n));
+                return true;
+            }
+        }
+        out.push_str("bad thread\n");
+        return true;
+    }
+    let Some(style) = mode(words[0]) else {
+        return false;
+    };
+    let Some(way) = route::direction(words[1]) else {
+        return false;
+    };
+    let target = destination(cur, history, style, way);
+    cur.land(target, log, history, out);
+    true
+}

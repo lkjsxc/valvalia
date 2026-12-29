@@ -1,0 +1,146 @@
+use crate::cursor::Cursor;
+use crate::decode::natural;
+use crate::route::{self, Direction};
+use crate::stack::Change;
+use crate::timeline::Timeline;
+use crate::trace::{Recording, lookup, Action};
+
+// Only one condition per source location. Store the predicate outside
+// playback state so undo and seek never restore old breakpoint settings.
+struct Rule {
+    function: usize,
+    line: usize,
+    local: Option<usize>,
+    test: Box<dyn Fn(Option<i64>) -> bool>,
+}
+
+pub struct Rules {
+    entries: Vec<Rule>,
+}
+
+pub fn empty() -> Rules {
+    Rules { entries: Vec::new() }
+}
+
+fn location(words: &[&str], names: &[String]) -> Option<(usize, usize)> {
+    let function = lookup(names, words[1])?;
+    let line = natural(words[2])?;
+    if line == 0 || line > 999999 {
+        return None;
+    }
+    Some((function, line))
+}
+
+fn rule(words: &[&str], names: &[String], function: usize, line: usize) -> Option<Rule> {
+    if words.len() == 3 {
+        return Some(Rule {
+            function, line, local: None, test: Box::new(|_| true),
+        });
+    }
+    if words.len() == 5 {
+        let key = lookup(names, words[3])?;
+        let value = words[4].parse::<i64>().ok()?;
+        let test: Box<dyn Fn(Option<i64>) -> bool> =
+            Box::new(move |v| v == Some(value));
+        return Some(Rule { function, line, local: Some(key), test });
+    }
+    None
+}
+
+// A return has no write. Looking through the acting frame's own
+// writes up to the event includes a set and excludes every callee.
+fn binding(history: &Timeline, actor: Change, key: usize) -> Option<i64> {
+    let mut p = actor.event.pos;
+    while p > actor.id {
+        let c = history.changes[p - 1];
+        if c.id == actor.id && c.event.action == Action::Set && c.event.symbol == key {
+            return c.new;
+        }
+        p = c.previous;
+    }
+    None
+}
+
+impl Rules {
+    fn find(&self, function: usize, line: usize) -> Option<usize> {
+        for i in 0..self.entries.len() {
+            let entry = &self.entries[i];
+            if entry.function == function && entry.line == line {
+                return Some(i);
+            }
+        }
+        None
+    }
+
+    fn edit(&mut self, words: &[&str], names: &[String]) -> Option<&'static str> {
+        if words.len() < 3 {
+            return None;
+        }
+        let (function, line) = location(words, names)?;
+        let previous = self.find(function, line);
+        if words[0] == "clear" {
+            if words.len() != 3 {
+                return None;
+            }
+            if let Some(i) = previous {
+                self.entries.remove(i);
+                return Some("cleared\n");
+            }
+            return Some("miss\n");
+        }
+        let replacement = rule(words, names, function, line)?;
+        if let Some(i) = previous {
+            self.entries[i] = replacement;
+        } else {
+            self.entries.push(replacement);
+        }
+        Some("set\n")
+    }
+
+    fn hits(&self, cur: &Cursor, history: &Timeline, c: Change) -> bool {
+        let Some(index) = self.find(c.function, c.event.line) else {
+            return false;
+        };
+        let entry = &self.entries[index];
+        let mut state = None;
+        if let Some(key) = entry.local {
+            if let Some(index) = cur.index.as_ref() {
+                state = index.binding(history, c, key);
+            } else {
+                state = binding(history, c, key);
+            }
+        }
+        (entry.test)(state)
+    }
+
+    fn search(&self, history: &Timeline, cur: &Cursor, way: Direction) -> Option<usize> {
+        let mut path = route::from(cur.stop, history.changes.len(), way);
+        while let Some(k) = path.next() {
+            let c = history.changes[k - 1];
+            if c.event.thread == cur.selected && self.hits(cur, history, c) {
+                return Some(k);
+            }
+        }
+        None
+    }
+
+    pub fn command(&mut self, cur: &mut Cursor, words: &[&str], log: &Recording,
+                   history: &Timeline, out: &mut String) -> bool {
+        if words.is_empty() {
+            return false;
+        }
+        if words[0] == "break" || words[0] == "clear" {
+            let result = self.edit(words, &log.names);
+            out.push_str(result.unwrap_or("bad breakpoint\n"));
+            return true;
+        }
+        if words.len() == 2 && words[0] == "continue" {
+            if let Some(way) = route::direction(words[1]) {
+                let target = self.search(history, cur, way);
+                cur.land(target, log, history, out);
+                return true;
+            }
+        }
+        false
+    }
+}

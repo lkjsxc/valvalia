@@ -1,0 +1,120 @@
+mod audit;
+mod merge;
+mod dispatch;
+mod batch;
+mod journal;
+mod ingest;
+mod snapshot;
+mod index;
+mod watch;
+mod breaks;
+mod route;
+mod stepping;
+mod forest;
+mod reverse;
+mod cursor;
+mod trace;
+mod stack;
+mod timeline;
+mod decode;
+
+use trace::{Recording, OUTPUT, QUERIES};
+use decode::{Fault, fault};
+
+fn command(rules: &mut breaks::Rules, cur: &mut cursor::Cursor, log: &Recording,
+           history: &timeline::Timeline, line: &str, output: &mut String) {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    if words.len() == 1 && words[0] == "rows" {
+        for e in &log.events {
+            output.push_str(&e.decode_text(&log.names));
+            output.push('\n');
+        }
+    } else if words.len() == 1 && words[0] == "changes" {
+        for change in &history.changes {
+            output.push_str(&change.describe());
+        }
+    } else {
+        if forest::command(&words, log, output)
+            || rules.command(cur, &words, log, history, output)
+            || watch::command(cur, &words, log, history, output)
+            || stepping::command(cur, &words, log, history, output)
+            || cur.navigate(&words, log, history, output) {
+            return;
+        } else {
+            output.push_str("bad command\n");
+        }
+    }
+}
+
+fn session(lines: &[&str]) -> Result<String, Fault> {
+    let mut cut = 0usize;
+    while cut < lines.len() && lines[cut] != "script" {
+        cut += 1;
+    }
+    if cut == lines.len() {
+        return Err(fault(cut + 1, 1, "script"));
+    }
+    let view = ingest::open(&lines[..cut])?;
+    let log = view.log;
+    let changes = view.history;
+    if lines.len() - cut - 1 > QUERIES {
+        return Err(fault(cut + QUERIES + 2, 1, "queries"));
+    }
+    let mut rules = breaks::empty();
+    let mut cur = cursor::start();
+    let mut output = view.reports;
+    for i in cut + 1..lines.len() {
+        command(&mut rules, &mut cur, &log, &changes, lines[i], &mut output);
+        if output.len() > OUTPUT {
+            return Err(fault(i + 1, 1, "output"));
+        }
+    }
+    Ok(output)
+}
+
+fn respond(lines: &[&str], out: &mut Stdout) {
+    match session(lines) {
+        Ok(text) => out.write(text.as_bytes()),
+        Err(e) => out.write(format!("error {} {} {}\n", e.row, e.field, e.reason).as_bytes()),
+    }
+    out.write(b".\n");
+}
+
+fn read_input(input: &mut Stdin) -> Option<String> {
+    let mut bytes = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        let n = input.read(&mut buf).ok()?;
+        if n == 0 {
+            break;
+        }
+        if bytes.len() + n > 4194304 {
+            return None;
+        }
+        bytes.extend_from_slice(&buf[..n]);
+    }
+    String::from_utf8(bytes).ok()
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let Some(text) = read_input(&mut input) else {
+        out.write(b"error 0 0 input\n");
+        return;
+    };
+    let mut lines = Vec::new();
+    for line in text.lines() {
+        if line == "%%" {
+            respond(&lines, &mut out);
+            lines.clear();
+        } else {
+            if line.len() > 8192 || lines.len() >= 12500 {
+                out.write(b"error 0 0 input\n");
+                return;
+            }
+            lines.push(line);
+        }
+    }
+    if !lines.is_empty() {
+        respond(&lines, &mut out);
+    }
+}
