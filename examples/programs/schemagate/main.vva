@@ -1,3 +1,4 @@
+mod reduce;
 mod rolling;
 mod compare;
 mod search;
@@ -29,6 +30,7 @@ fn request(data: &[u8]) -> Result<String, String> {
     let Ok(text) = std::str::from_utf8(tail) else {
         return Err(String::from("error text"));
     };
+    let text = text.trim_end_matches('\n');
     if args[0] == "versions" && args.len() == 3 {
         let release = versions::Release::parse(&space, text)?;
         return Ok(release.describe(&space));
@@ -48,11 +50,21 @@ fn request(data: &[u8]) -> Result<String, String> {
         return search::feasible(&space, &spec, limit);
     }
     if args[0] == "compare" && args.len() == 4 {
-        return compare::pair(&space, text, search::budget(args[3])?);
+        return compare::pair(&space, text, search::budget(args[3])?, false);
     }
     if args[0] == "roll" && args.len() == 4 {
         let release = versions::Release::parse(&space, text)?;
         return rolling::report(&space, &release, search::budget(args[3])?);
+    }
+    if args[0] == "reduced" && args.len() == 4 {
+        return compare::pair(&space, text, search::budget(args[3])?, true);
+    }
+    if args[0] == "both" && args.len() == 4 {
+        let limit = search::budget(args[3])?;
+        let full = compare::pair(&space, text, limit, false)?;
+        let quick = compare::pair(&space, text, limit, true)?;
+        if full != quick { return Err(String::from("error disagreement")); }
+        return Ok(quick);
     }
     Err(String::from("error command"))
 }

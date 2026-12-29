@@ -5,8 +5,8 @@ Run from the repository root with `VALVALIA_COMPILER` pointing to the valvalia e
 ```sh
 V=$VALVALIA_COMPILER
 "$V" run examples/programs/schemagate/main.vva --no-store --library-dir "${V%/*}/library" --engine native --grant input --grant out < examples/programs/schemagate/fixtures/wire.txt
-python3 -B examples/programs/schemagate/check.py interpreter --through 7
-python3 -B examples/programs/schemagate/check.py native --through 7
+python3 -B examples/programs/schemagate/check.py interpreter --through 8
+python3 -B examples/programs/schemagate/check.py native --through 8
 ```
 
 Send up to 256 records on stdin separated by byte 30. EOF also closes a nonempty final record. Each answer occupies one line on stdout. The first byte beyond 8192 in a record or beyond 256 terminated records ends the session with an error. Answers over 65535 bytes yield an output error.
@@ -24,3 +24,5 @@ Send up to 256 records on stdin separated by byte 30. EOF also closes a nonempty
 `compare 0 id 100|- id!=null/0|- id!=0` checks inclusion from left to right. A break includes the smallest witness and every receiver error, recomputed with the recording reader. `included empty` means the sender has no messages.
 
 `roll 0 id 100|get;- id!=null/0;-;- id!=0;-` checks the old client (old requests to new, new responses to old), then the new client in reverse. Each direction has its own budget. Add `--mutation` to either check command to require the same oracle to detect the loss of the sole null witness in a scratch build.
+
+Replace `compare` by `reduced` to use the search behind `roll`, or by `both` to check agreement. The full search uses every value. Both visit presence sets by size, count each visited set, try assignments in pair order within a set and compare its first hit against hits from every other set of that size. Only then can the level end. The reduced search skips assignments for sets that violate the sender's required keys, closed flag, implications or exclusions. For each present key it retains the earliest representative of each pair of field acceptance bits. Replacing a value by that representative preserves both validations because all other rules see only presence. It can only decrease the message, so a least witness survives. Budgets can therefore run out on different inputs in the two modes.

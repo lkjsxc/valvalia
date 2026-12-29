@@ -1,0 +1,108 @@
+// Normalize the sender's constraints independently of any assignment.
+// A row in the implication graph includes the source itself.
+use crate::domain::{Domain, MAX_KEYS};
+use crate::schema::{Schema, bit};
+
+pub struct Presence {
+    required: usize,
+    permitted: usize,
+    implies: [usize; MAX_KEYS],
+    excludes: [usize; MAX_KEYS],
+}
+
+impl Presence {
+    pub fn compile(d: &Domain, sender: &Schema) -> Presence {
+        let mut required = 0usize;
+        let mut permitted = 0usize;
+        let mut implies = [0usize; MAX_KEYS];
+        let mut excludes = [0usize; MAX_KEYS];
+        for i in 0..d.keys.len() {
+            let field = sender.fields[i];
+            if field.required {
+                required |= bit(i);
+            }
+            if sender.open || field.listed() {
+                permitted |= bit(i);
+            }
+            implies[i] = bit(i);
+        }
+
+        for rule in &sender.rules {
+            if rule.tag == "need" {
+                implies[rule.left] |= bit(rule.right);
+            } else {
+                excludes[rule.left] |= bit(rule.right);
+                excludes[rule.right] |= bit(rule.left);
+            }
+        }
+
+        // Close the implication relation. A cycle is one all-or-none group.
+        for pivot in 0..d.keys.len() {
+            for i in 0..d.keys.len() {
+                if implies[i] & bit(pivot) != 0 {
+                    let row = implies[pivot];
+                    implies[i] |= row;
+                }
+            }
+        }
+        for i in 0..d.keys.len() {
+            if required & bit(i) != 0 {
+                required |= implies[i];
+            }
+        }
+        Presence { required, permitted, implies, excludes }
+    }
+
+    pub fn possible(&self, mask: usize) -> bool {
+        if mask & self.required != self.required { return false; }
+        if mask & self.permitted != mask { return false; }
+        for i in 0..MAX_KEYS {
+            if mask & bit(i) == 0 { continue; }
+            if mask & self.excludes[i] != 0 { return false; }
+            if mask & self.implies[i] != self.implies[i] { return false; }
+        }
+        true
+    }
+}
+
+fn present_allowed(schema: &Schema, key: usize, rank: usize) -> bool {
+    let field = schema.fields[key];
+    if !field.listed() { return schema.open; }
+    field.accepts(rank)
+}
+
+pub struct Plan {
+    presence: Presence,
+    pub values: Vec<Vec<usize>>,
+    pub reduced: bool,
+}
+
+impl Plan {
+    pub fn prepare(d: &Domain, sender: &Schema, receiver: &Schema, reduced: bool) -> Plan {
+        let presence = Presence::compile(d, sender);
+        let mut values = Vec::new();
+        for i in 0..d.keys.len() {
+            let mut choices = Vec::new();
+            let mut seen = [false; 4];
+            for rank in 1..d.last() + 1 {
+                if !reduced {
+                    choices.push(rank);
+                    continue;
+                }
+                let from = present_allowed(sender, i, rank);
+                let to = present_allowed(receiver, i, rank);
+                let group = (from as usize) * 2 + (to as usize);
+                if !seen[group] {
+                    choices.push(rank);
+                    seen[group] = true;
+                }
+            }
+            values.push(choices);
+        }
+        Plan { presence, values, reduced }
+    }
+
+    pub fn visits(&self, mask: usize) -> bool {
+        !self.reduced || self.presence.possible(mask)
+    }
+}

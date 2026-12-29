@@ -156,7 +156,7 @@ fn request(src: &[u8]) -> Result<String, &'static str> {
             .map(|m| dump(&m))
             .unwrap_or_else(|at| format!("error wire {at}")));
     }
-    let text=std::str::from_utf8(tail).map_err(|_|"text")?;
+    let text=std::str::from_utf8(tail).map_err(|_|"text")?.trim_end_matches('\n');
     if args[0]=="versions" && args.len()==3 { return release(&d,text).map(describe); }
     if args[0]=="read" && args.len()==3 {
         let (spec,json)=text.split_once('|').ok_or("body")?;
@@ -166,7 +166,7 @@ fn request(src: &[u8]) -> Result<String, &'static str> {
     if args[0]=="least" && args.len()==4 {
         return Ok(least(&d,&schema(&d,text)?,None,&mut false,limit(args[3])?)?.as_ref().map(dump).unwrap_or("empty".into()));
     }
-    if args[0]=="compare" && args.len()==4 {
+    if matches!(args[0],"compare"|"both"|"reduced") && args.len()==4 {
         let (a,b)=text.split_once('|').ok_or("body")?;
         return direction(&d,&schema(&d,a)?,&schema(&d,b)?,limit(args[3])?);
     }

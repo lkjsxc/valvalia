@@ -3,6 +3,7 @@
 use crate::domain::{Domain, Message, MAX_KEYS, MAX_WORK, MISSING, blank, canonical, number};
 use crate::schema::Schema;
 use crate::validate;
+use crate::reduce::Plan;
 
 pub struct Work {
     pub sets: usize,
@@ -61,33 +62,35 @@ fn size(mut mask: usize) -> usize {
 struct Assignments {
     keys: Vec<usize>,
     message: Message,
-    last: usize,
+    positions: Message,
 }
 
 impl Assignments {
-    fn new(d: &Domain, mask: usize) -> Assignments {
+    fn new(d: &Domain, plan: &Plan, mask: usize) -> Assignments {
         let mut keys = Vec::new();
         let mut message = blank();
         for i in 0..d.keys.len() {
             if mask & (1usize << i) != 0 {
                 keys.push(i);
-                message[i] = 1;
+                message[i] = plan.values[i][0];
             }
         }
-        Assignments { keys, message, last: d.last() }
+        Assignments { keys, message, positions: blank() }
     }
 
     // The rightmost present key changes fastest.
-    fn advance(&mut self) -> bool {
+    fn advance(&mut self, plan: &Plan) -> bool {
         let mut j = self.keys.len();
         while j > 0 {
             j -= 1;
             let key = self.keys[j];
-            if self.message[key] < self.last {
-                self.message[key] += 1;
+            self.positions[key] += 1;
+            if self.positions[key] < plan.values[key].len() {
+                self.message[key] = plan.values[key][self.positions[key]];
                 return true;
             }
-            self.message[key] = 1;
+            self.positions[key] = 0;
+            self.message[key] = plan.values[key][0];
         }
         false
     }
@@ -116,20 +119,22 @@ pub fn accepts(d: &Domain, schema: &Schema, data: &Message) -> bool {
 }
 
 pub fn least(d: &Domain, sender: &Schema, receiver: &Schema, compare: bool,
-             work: &mut Work) -> Result<Option<Message>, String> {
+             reduced: bool, work: &mut Work) -> Result<Option<Message>, String> {
+    let plan = Plan::prepare(d, sender, receiver, reduced);
     let mut best = blank();
     let mut found = false;
     for count in 0..d.keys.len() + 1 {
         for mask in 0..(1usize << d.keys.len()) {
             if size(mask) != count { continue; }
             work.charge(true)?;
-            let mut choices = Assignments::new(d, mask);
+            if !plan.visits(mask) { continue; }
+            let mut choices = Assignments::new(d, &plan, mask);
             loop {
                 work.charge(false)?;
                 if accepts(d, sender, &choices.message) {
                     work.sent = true;
                     if compare && accepts(d, receiver, &choices.message) {
-                        if !choices.advance() { break; }
+                        if !choices.advance(&plan) { break; }
                         continue;
                     }
                     if !found || earlier(&choices.message, &best) {
@@ -138,7 +143,7 @@ pub fn least(d: &Domain, sender: &Schema, receiver: &Schema, compare: bool,
                     found = true;
                     break;
                 }
-                if !choices.advance() { break; }
+                if !choices.advance(&plan) { break; }
             }
         }
         if found { return Ok(Some(best)); }
@@ -148,7 +153,7 @@ pub fn least(d: &Domain, sender: &Schema, receiver: &Schema, compare: bool,
 
 pub fn feasible(d: &Domain, schema: &Schema, limit: usize) -> Result<String, String> {
     let mut work = Work::new(limit);
-    if let Some(msg) = least(d, schema, schema, false, &mut work)? {
+    if let Some(msg) = least(d, schema, schema, false, false, &mut work)? {
         if !validate::check(d, schema, &msg).accepted() {
             return Err(String::from("error recheck"));
         }

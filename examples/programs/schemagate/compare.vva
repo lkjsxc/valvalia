@@ -14,10 +14,10 @@ pub struct ResultRow {
     pub work: Work,
 }
 
-pub fn direction(d: &Domain, from: &Schema, to: &Schema, limit: usize)
+pub fn direction(d: &Domain, from: &Schema, to: &Schema, limit: usize, reduced: bool)
     -> Result<ResultRow, String> {
     let mut work = Work::new(limit);
-    let witness = least(d, from, to, true, &mut work)?;
+    let witness = least(d, from, to, true, reduced, &mut work)?;
     let answer = if let Some(msg) = witness {
         Answer::Break(msg)
     } else if work.sent {
@@ -46,12 +46,12 @@ impl Answer {
     }
 }
 
-pub fn pair(d: &Domain, text: &str, limit: usize) -> Result<String, String> {
+pub fn pair(d: &Domain, text: &str, limit: usize, reduced: bool) -> Result<String, String> {
     let Some((a, b)) = text.split_once('|') else {
         return Err(String::from("error body"));
     };
     let from = Schema::parse(d, a)?;
     let to = Schema::parse(d, b)?;
-    let row = direction(d, &from, &to, limit)?;
+    let row = direction(d, &from, &to, limit, reduced)?;
     row.answer.render(d, &from, &to)
 }

@@ -37,7 +37,7 @@ pub fn report(d: &Domain, release: &Release, limit: usize) -> Result<String, Str
     for op in &release.ops {
         for index in 0..4 {
             let r = route(index);
-            let result = direction(d, &op.sides[r.sender], &op.sides[r.receiver], limit)?;
+            let result = direction(d, &op.sides[r.sender], &op.sides[r.receiver], limit, true)?;
             append(&mut out, d, op, r, &result.answer)?;
         }
     }

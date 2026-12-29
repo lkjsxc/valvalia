@@ -128,6 +128,18 @@ def cases(n):
         ]:
             yield "roll 0 a,b 100|" + ops, oracle.report(("ab", 0), oracle.operations(ops))
         yield "roll 0 a 1|get;-;-;-;-", "error budget"
+    if n >= 8:
+        catalogue = ["-", "+", "- a!=null", "+ a?=bool b!=0",
+                     "- a?=null b?=bool >a,b", "- a!=0 b!=0 ~a,b"]
+        for a in catalogue:
+            for b in catalogue:
+                yield f"both 0 a,b 100|{a}|{b}", oracle.direction(("ab", 0), a, b)
+        for keys in ["abc", "abcd", "abcde", "abcdef"]:
+            for a, b in [("+ a!=int", "- a!=2"), ("+ a?=null", "+ a!=0")]:
+                yield ("both 2 " + ",".join(keys) + " 10000|" + a + "|" + b,
+                       oracle.direction((keys, 2), a, b))
+        yield "reduced 0 a 2|- a!=0|-", "error budget"
+        yield "both 2 a,b 100|+ a!=null/int b?=true|+ a!=0..2", 'break {"a":null} value(a)'
     yield "wire 0 a|{}" + " "*(8192-11), "{}"
     yield 'wire 2 _Z,q_1|{"q_1":2,"_Z":null}', '{"_Z":null,"q_1":2}'
     yield "wire 0 a|{}" + " "*8192, "error size"
@@ -163,7 +175,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--mutation", action="store_true")
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 8), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 9), required=True)
     a = parser.parse_args()
     items = list(cases(a.through))
     count = len(items)
