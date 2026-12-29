@@ -7,8 +7,8 @@ and Python 3 on PATH for comparisons.
 ```sh
 p=examples/programs/heaplens
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$p/fixtures/document.heap"
-python3 -B "$p/check.py" interpreter --through 10
-python3 -B "$p/check.py" native --through 10
+python3 -B "$p/check.py" interpreter --through 11
+python3 -B "$p/check.py" native --through 11
 ```
 
 Use one record per line with whitespace between words. Blank lines are ignored.
@@ -73,3 +73,15 @@ includes reasons, classes, fields and losses. Until a whole round produces
 no new IDs the only reply is `unfinished STEPS`. This also applies to a
 zero budget with no active roots. `?fault duplicate` and `?fault missing`
 exercise rejection of an extra or missing receipt before any marks change.
+
+`?scan [NAME ...]` and `?wait [NAME ...]` each return rounds, visits, live
+object count, bytes, sum of depths and sum of chosen non-root rule IDs.
+From stage 11 the harness times a 128-object chain and 126 shared-key
+entries with two roots. Each process answers four queries (omit none, doc,
+cache, both). Python times wall seconds through stdout collection. Native
+and Rust run prebuilt executables. Interpreter time includes loading and
+checking freshly emitted IR. Expect process startup and load noise.
+
+Compile the Rust reader and measurement comparison independently with
+`rustc --edition=2021 -O examples/programs/heaplens/reference.rs -o target/heap-rust`.
+It reads the same dumps with either no queries or scan and wait queries.

@@ -90,3 +90,11 @@ pub fn audit(h: &Heap, names: &[&str]) -> String {
     out.push_str(&trace(h, &indexed));
     out
 }
+
+impl crate::measure::Method for crate::measure::Waiting {
+    type Output = Answer;
+
+    fn analyze(&self, h: &Heap, omitted: &[bool]) -> Answer {
+        solve(h, omitted)
+    }
+}

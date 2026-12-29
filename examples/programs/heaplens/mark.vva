@@ -58,3 +58,11 @@ pub fn excluding(h: &Heap, omitted: &[bool]) -> Answer {
         }
     }
 }
+
+impl crate::measure::Method for crate::measure::Scan {
+    type Output = Answer;
+
+    fn analyze(&self, h: &Heap, omitted: &[bool]) -> Answer {
+        excluding(h, omitted)
+    }
+}

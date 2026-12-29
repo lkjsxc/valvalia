@@ -68,10 +68,11 @@ fn name(s: &str, line: usize) -> Result<&str, Error> {
 }
 
 fn object<'a>(h: &mut Heap<'a>, row: &[&'a str], line: usize,
-              present: &mut [bool]) -> Result<(), Error> {
+              present: &mut Vec<bool>) -> Result<(), Error> {
     let id = object_id(row[1], line)?;
     let size = number(row[2], line, 0, MAX_BYTES)?;
     let class = name(row[3], line)?;
+    while present.len() <= id { present.push(false); }
     if present[id] {
         return Err(Error { line, kind: "duplicate-object" });
     }
@@ -101,7 +102,7 @@ fn root<'a>(h: &mut Heap<'a>, row: &[&'a str], line: usize) -> Result<(), Error>
 }
 
 fn edge<'a>(h: &mut Heap<'a>, row: &[&'a str], line: usize,
-            used: &mut [bool]) -> Result<(), Error> {
+            used: &mut Vec<bool>) -> Result<(), Error> {
     let id = number(row[1], line, 1, MAX_RULES)?;
     let source = object_id(row[2], line)?;
     let weak = row[0] == "weak";
@@ -109,6 +110,7 @@ fn edge<'a>(h: &mut Heap<'a>, row: &[&'a str], line: usize,
     let key = if pair { object_id(row[3], line)? } else { 0 };
     let field = if pair { "" } else { name(row[3], line)? };
     let target = object_id(row[4], line)?;
+    while used.len() <= id { used.push(false); }
     if used[id] {
         return Err(Error { line, kind: "duplicate-rule" });
     }
@@ -117,16 +119,20 @@ fn edge<'a>(h: &mut Heap<'a>, row: &[&'a str], line: usize,
     Ok(())
 }
 
+fn known(present: &[bool], id: usize) -> bool {
+    id < present.len() && present[id]
+}
+
 fn resolve(h: &Heap, present: &[bool]) -> Result<(), Error> {
     let mut first = 0usize;
     for root in &h.roots {
-        if !present[root.id] {
+        if !known(present, root.id) {
             first = root.line;
             break;
         }
     }
     for rule in &h.rules {
-        if !present[rule.source] || !present[rule.target] || (rule.key != 0 && !present[rule.key]) {
+        if !known(present, rule.source) || !known(present, rule.target) || (rule.key != 0 && !known(present, rule.key)) {
             if first == 0 || rule.line < first {
                 first = rule.line;
             }
@@ -150,8 +156,8 @@ pub fn parse(text: &str) -> Result<Heap<'_>, Error> {
         total: 0,
         width: 1,
     };
-    let mut present = vec![false; MAX_ID + 1];
-    let mut used = vec![false; MAX_RULES + 1];
+    let mut present = Vec::new();
+    let mut used = Vec::new();
     for (offset, raw) in text.lines().enumerate() {
         let line = offset + 1;
         let row: Vec<&str> = raw.split_whitespace().collect();

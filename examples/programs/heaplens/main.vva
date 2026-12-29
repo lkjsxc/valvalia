@@ -13,6 +13,7 @@ mod session;
 mod restart;
 mod barrier;
 mod completion;
+mod measure;
 
 fn read(input: &mut Stdin) -> Result<String, &'static str> {
     let mut bytes = Vec::new();
@@ -44,6 +45,9 @@ fn query(h: &dump::Heap, command: &str) -> String {
     let words: Vec<&str> = lines[0].split_whitespace().collect();
     if words.len() == 2 && (words[0] == "why" || words[0] == "replay") {
         return proof::query(h, &words, &lines[1..]);
+    }
+    if words[0] == "scan" || words[0] == "wait" {
+        return measure::query(h, &words);
     }
     if words[0] == "limit" || words[0] == "fault" {
         return completion::query(h, &words);
@@ -87,13 +91,30 @@ fn snapshot(text: &str) -> String {
     if any { output } else { dump::records(&heap) }
 }
 
+// The delimiter is ASCII, so all cuts are UTF-8 boundaries.
+fn serve(text: &str, out: &mut Stdout) {
+    let bytes = text.as_bytes();
+    let mut start = 0usize;
+    let mut at = 0usize;
+    while at + 5 <= bytes.len() {
+        if bytes[at] == 10 && bytes[at + 1] == 45 && bytes[at + 2] == 45
+            && bytes[at + 3] == 45 && bytes[at + 4] == 10 {
+            out.write(snapshot(&text[start..at]).as_bytes());
+            out.write(b".\n");
+            at += 5;
+            start = at;
+        } else {
+            at += 1;
+        }
+    }
+    out.write(snapshot(&text[start..]).as_bytes());
+    out.write(b".\n");
+}
+
 pub fn main(mut input: Stdin, mut out: Stdout) {
     match read(&mut input) {
         Ok(text) => {
-            for block in text.split("\n---\n") {
-                out.write(snapshot(block).as_bytes());
-                out.write(b".\n");
-            }
+            serve(&text, &mut out);
         }
         Err(kind) => out.write(format!("error 0 {kind}\n.\n").as_bytes()),
     }

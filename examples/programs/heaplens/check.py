@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 from oracle import Graph, subsets
+import speed
 import shutil
 import tempfile
 
@@ -218,15 +219,21 @@ def check(engine, n):
     dumps = list(records())
     compare("rust", run([RUST], "\n---\n".join(t for t, _ in dumps)),
             "".join(r + ".\n" for _, r in dumps))
-    command = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
+    ir = BUILD / "main.vvair"
+    run([V, "ir", HERE / "main.vva", *FLAGS, "-o", ir])
+    command = speed.command(engine, ir, GRANTS)
     compare(engine, run(command, data), expected)
+    if n >= 11:
+        speed.benchmark(command, engine)
+        speed.benchmark([RUST], "rust")
+        print("complete 8/8 timing rows")
     print(f"complete through {n} {engine} {len(batch)}/{len(batch)} snapshots Rust dumps {len(dumps)}")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", type=int, choices=range(1, 11), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 12), required=True)
     parser.add_argument("--mutant", action="store_true")
     args = parser.parse_args()
     try:

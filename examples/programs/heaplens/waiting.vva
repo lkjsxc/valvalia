@@ -107,13 +107,18 @@ struct Notice {
     position: usize,
 }
 
+// Only one notification per object per query can change state. Look up
+// the new IDs directly. Walking every subscriber for a one-ID batch
+// turned a chain back into a quadratic traversal.
 fn changes(rows: &mut BTreeMap<usize, Subscribers>, batch: &[usize]) -> Vec<Notice> {
     let mut notices = Vec::new();
-    for (id, row) in rows.iter_mut().filter(|p| batch.contains(p.0)) {
-        if !row.delivered {
-            row.delivered = true;
-            for position in &row.slots {
-                notices.push(Notice { id: *id, position: *position });
+    for id in batch {
+        if let Some(row) = rows.get_mut(id) {
+            if !row.delivered {
+                row.delivered = true;
+                for position in &row.slots {
+                    notices.push(Notice { id: *id, position: *position });
+                }
             }
         }
     }
