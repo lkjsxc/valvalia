@@ -1,0 +1,14 @@
+// expect: value 7
+linear struct Segment { length: Box<usize> }
+impl Segment {
+    fn new(n: usize) -> Self { Self { length: Box::new(n) } }
+    fn view(&self) -> &usize { &*self.length }
+    fn cut(self) -> usize { let n = self.length; *n }
+}
+pub fn probe() -> usize {
+    let segment = Segment::new(7);
+    let view = segment.view();
+    let before = *view;
+    let length = segment.cut();
+    length + before - 7
+}

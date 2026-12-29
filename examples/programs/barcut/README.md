@@ -134,3 +134,10 @@ done
 Only the `measure` entry needs `clock` in addition to input and output.
 It reads the same benchmark lines and appends nanoseconds. The standalone
 loop reduction uses the clock and output only.
+
+At stage 12 [the twin driver](twins.py) changes one use in each of
+six passing sources. It checks the diagnostic code and source line.
+Rust shares the illegal second cut, moved rack occupant, outstanding
+borrow, moved batch and second join. An early return that abandons a
+tail is legal in Rust. The Rust translations replace the linear marker
+and use a scoped thread for the join test.

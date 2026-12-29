@@ -14,7 +14,7 @@ ROOT = HERE.parents[2]
 V = Path(os.environ["VALVALIA_COMPILER"]).resolve()
 FLAGS = ["--no-store", "--library-dir", V.parent / "library"]
 GRANTS = ["--grant", "input", "--grant", "out"]
-STAGES = 11
+STAGES = 12
 
 
 def execute(cmd, data="", timeout=900):
@@ -121,10 +121,14 @@ def check(engine, stage, work, all_prefixes):
                 mark(query, result)
             if query.startswith("stop ") and " | " in result:
                 mark_stop(query, result)
+    count = len(cases)
     if stage >= 4:
         mutation(cmd, work)
-        return len(cases) + census(engine, work)
-    return len(cases)
+        count += census(engine, work)
+    if stage >= 12:
+        import twins
+        count += twins.check(work, execute, V, FLAGS, engine)
+    return count
 
 
 if __name__ == "__main__":
