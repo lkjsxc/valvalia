@@ -52,6 +52,7 @@ fn pack(cols: usize, width: usize, mut data: Vec<u8>) {
     println!(".");
 }
 
+#[derive(Clone)]
 struct Frame {
     rows: usize,
     cols: usize,
@@ -126,19 +127,51 @@ impl Frame {
         }
     }
 
-    fn resolve(&mut self, trace: bool) {
+    fn publish(&self) {
+        let mut unknown = String::new();
+        for (i, cell) in self.cells.iter().enumerate() {
+            if cell.is_none() {
+                unknown += &format!(" {} {}", i / self.cols, i % self.cols);
+            }
+        }
+        if unknown.is_empty() {
+            let data: Vec<u8> = self.cells.iter().flatten().flatten().copied().collect();
+            println!("file {}", hex(&data[..self.length]));
+        } else {
+            println!("missing{unknown}");
+        }
+    }
+
+    fn lines(&self, workers: usize) -> Vec<Vec<Line>> {
+        let mut slots = vec![vec![]; workers];
+        for id in 0..self.checks.len() {
+            let (missing, value) = self.scan(id);
+            slots[id % workers].push(Line { id, missing, value });
+        }
+        slots
+    }
+
+    fn solve(&mut self, workers: usize, fresh: bool, trace: bool) -> Result<Work, String> {
+        let mut known = self.cells.iter().flatten().count();
+        let mut work = Work {
+            xored: 2 * known * self.width,
+            ..Work::default()
+        };
+        let mut slots = self.lines(workers);
         for round in 1..=self.cells.len() + 1 {
+            work.rounds = round;
             if trace {
                 println!("round {round}");
             }
-            let mut errors = vec![];
+            let mut messages = inspect(&slots);
+            messages.sort_by_key(|m| m.0);
+            let mut error = None;
             let mut groups = std::collections::BTreeMap::<usize, Vec<Vec<u8>>>::new();
-            for id in 0..self.checks.len() {
-                let (missing, value) = self.scan(id);
-                if missing.is_empty() && value.iter().any(|&b| b != 0) {
-                    errors.push(id);
-                }
-                if let [pos] = missing.as_slice() {
+            work.traffic += 56 * workers;
+            for (id, proposal) in messages {
+                if let Some((pos, value)) = proposal {
+                    work.offers += 1;
+                    work.traffic += 32;
                     if trace {
                         println!(
                             "offer {} {} {} {}",
@@ -148,68 +181,160 @@ impl Frame {
                             hex(&value)
                         );
                     }
-                    groups.entry(*pos).or_default().push(value);
+                    groups.entry(pos).or_default().push(value);
+                } else if error.is_none() {
+                    error = Some(format!("bad {}", self.label(id)));
                 }
             }
-            if let Some(&bad) = errors.first() {
-                println!("bad {}", self.label(bad));
-                return;
+            if let Some(e) = error {
+                return Err(e);
             }
             if groups.is_empty() {
-                let mut unknown = String::new();
-                for (i, cell) in self.cells.iter().enumerate() {
-                    if cell.is_none() {
-                        unknown += &format!(" {} {}", i / self.cols, i % self.cols);
-                    }
-                }
-                if unknown.is_empty() {
-                    let mut data: Vec<u8> =
-                        self.cells.iter().flatten().flatten().copied().collect();
-                    data.truncate(self.length);
-                    println!("file {}", hex(&data));
-                } else {
-                    println!("missing{unknown}");
-                }
-                return;
+                return Ok(work);
             }
             for (&i, values) in &groups {
                 if values.iter().any(|v| v != &values[0]) {
-                    println!("conflict {} {}", i / self.cols, i % self.cols);
-                    return;
+                    return Err(format!("conflict {} {}", i / self.cols, i % self.cols));
                 }
                 if values[0]
                     .iter()
                     .skip(self.length.saturating_sub(i * self.width))
                     .any(|&b| b != 0)
                 {
-                    println!("padding {} {}", i / self.cols, i % self.cols);
-                    return;
+                    return Err(format!("padding {} {}", i / self.cols, i % self.cols));
                 }
             }
-            for (i, mut values) in groups {
-                let value = values.pop().unwrap();
+            known += groups.len();
+            work.puts += groups.len();
+            for (&i, values) in &groups {
                 if trace {
-                    println!("put {} {} {}", i / self.cols, i % self.cols, hex(&value));
+                    println!(
+                        "put {} {} {}",
+                        i / self.cols,
+                        i % self.cols,
+                        hex(&values[0])
+                    );
                 }
-                self.cells[i] = Some(value);
+                self.cells[i] = Some(values[0].clone());
+            }
+            if fresh {
+                slots = self.lines(workers);
+                work.xored += 2 * known * self.width;
+            } else {
+                work.traffic += workers * 56 + groups.len() * 96;
+                work.xored += 2 * groups.len() * self.width;
+                let mut deliveries = vec![vec![]; workers];
+                for (&i, values) in &groups {
+                    for line in [i / self.cols, self.rows + i % self.cols] {
+                        deliveries[line % workers].push((line, i, values[0].clone()));
+                    }
+                }
+                std::thread::scope(|scope| {
+                    for (slot, updates) in slots.iter_mut().zip(deliveries) {
+                        let update = move || {
+                            for (id, i, bytes) in updates {
+                                let line = &mut slot[id / workers];
+                                let k = line.missing.iter().position(|&x| x == i).unwrap();
+                                line.missing.swap_remove(k);
+                                for (b, add) in line.value.iter_mut().zip(bytes) {
+                                    *b ^= add;
+                                }
+                            }
+                        };
+                        if workers == 1 {
+                            update();
+                        } else {
+                            scope.spawn(update);
+                        }
+                    }
+                });
             }
         }
-        unreachable!();
+        unreachable!()
     }
 }
 
+#[derive(Default)]
+struct Work {
+    xored: usize,
+    offers: usize,
+    puts: usize,
+    rounds: usize,
+    traffic: usize,
+}
+
+#[derive(Clone)]
+struct Line {
+    id: usize,
+    missing: Vec<usize>,
+    value: Vec<u8>,
+}
+
+type Note = (usize, Option<(usize, Vec<u8>)>);
+
+fn inspect(slots: &[Vec<Line>]) -> Vec<Note> {
+    let visit = |lines: &[Line]| -> Vec<Note> {
+        lines
+            .iter()
+            .filter_map(|line| match line.missing.as_slice() {
+                [] if line.value.iter().any(|&b| b != 0) => Some((line.id, None)),
+                [i] => Some((line.id, Some((*i, line.value.clone())))),
+                _ => None,
+            })
+            .collect()
+    };
+    if slots.len() == 1 {
+        return visit(&slots[0]);
+    }
+    std::thread::scope(|s| {
+        let jobs: Vec<_> = slots
+            .iter()
+            .map(|lines| s.spawn(move || visit(lines)))
+            .collect();
+        jobs.into_iter()
+            .flat_map(|job| job.join().unwrap())
+            .collect()
+    })
+}
+
 fn main() {
+    let option = std::env::args().nth(1).unwrap_or_default();
+    let timed = option == "timed";
     let mut lines = io::stdin().lock().lines().map(Result::unwrap);
     while let Some(line) = lines.next() {
         let words: Vec<_> = line.split_whitespace().collect();
         if words[0] == "P" {
             pack(num(words[1]), num(words[2]), decode(words[3]));
+            continue;
+        }
+        let mut frame = Frame::new(&words);
+        for record in lines.by_ref().take_while(|l| l != ".") {
+            frame.read(&record);
+        }
+        let workers = words.get(6).map_or(1, |s| num(s));
+        let paths = if timed {
+            vec![true, false]
         } else {
-            let mut frame = Frame::new(&words);
-            for record in lines.by_ref().take_while(|l| l != ".") {
-                frame.read(&record);
+            vec![option != "keep"]
+        };
+        for fresh in paths {
+            let mut trial = frame.clone();
+            let start = std::time::Instant::now();
+            let result = trial.solve(workers, fresh, words.get(5) == Some(&"trace"));
+            let elapsed = start.elapsed().as_nanos();
+            match result {
+                Err(e) => println!("{e}"),
+                Ok(w) => {
+                    if timed {
+                        println!("{} {elapsed}", if fresh { "fresh" } else { "keep" });
+                        println!(
+                            "work {} {} {} {} {}",
+                            w.xored, w.offers, w.puts, w.rounds, w.traffic
+                        );
+                    }
+                    trial.publish();
+                }
             }
-            frame.resolve(words.get(5) == Some(&"trace"));
         }
     }
 }

@@ -1,0 +1,40 @@
+//! A separate entry supplies a monotonic clock. Keep input decoding,
+//! archive copying and output formatting outside the timed interval.
+use crate::grid::Grid;
+use crate::parse::{Archive, Mode};
+use crate::recover;
+use crate::wire::number;
+
+fn snapshot(g: &Grid) -> Grid {
+    Grid {
+        rows: g.rows,
+        cols: g.cols,
+        width: g.width,
+        length: g.length,
+        data: g.data.clone(),
+        checks: g.checks.clone(),
+        known: g.known.clone(),
+    }
+}
+
+pub fn run(archive: &Archive, number_id: usize, clock: &mut Clock, out: &mut Vec<u8>) {
+    for mode in [Mode::Fresh, Mode::Keep] {
+        let trial = Archive {
+            grid: snapshot(&archive.grid),
+            workers: archive.workers,
+            mode,
+        };
+        let mut diagnostic = Vec::new();
+        let start = clock.nanoseconds().unwrap();
+        let mut session = recover::start(trial, number_id);
+        let state = session.solve(&mut diagnostic);
+        let elapsed = clock.nanoseconds().unwrap() - start;
+        if mode == Mode::Fresh { out.extend_from_slice(b"fresh"); }
+        else { out.extend_from_slice(b"keep"); }
+        number(out, elapsed);
+        out.push(10);
+        out.extend_from_slice(&diagnostic);
+        session.totals.show(out);
+        if state { session.finish(out); }
+    }
+}

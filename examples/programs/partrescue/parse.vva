@@ -12,6 +12,8 @@ pub enum Mode {
     Trace,
     Audit,
     Retry,
+    Fresh,
+    Keep,
 }
 
 pub struct Archive {

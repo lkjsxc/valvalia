@@ -1,5 +1,7 @@
 //! Part Rescue consumes only supplied bytes. All I/O belongs to this owner.
 mod wire;
+mod metrics;
+mod measurement;
 mod agreement;
 mod recover;
 mod resume;
@@ -49,6 +51,7 @@ fn request(saved: &mut Option<recover::Session>, line: &[u8], out: &mut Vec<u8>)
 }
 
 struct Frame {
+    clock: Option<Clock>,
     archive: usize,
     previous: Option<protocol::Update>,
     lines: Vec<Vec<u8>>,
@@ -68,7 +71,9 @@ impl Frame {
             let previous = self.previous.take();
             match parse::read(&self.lines) {
                 Ok(archive) => {
-                    if archive.mode == parse::Mode::List {
+                    if let Some(timer) = self.clock.as_mut() {
+                        measurement::run(&archive, self.archive, timer, reply);
+                    } else if archive.mode == parse::Mode::List {
                         archive.grid.print(reply);
                     } else {
                         let archive_mode = archive.mode;
@@ -95,8 +100,16 @@ impl Frame {
     }
 }
 
-pub fn main(mut input: Stdin, mut out: Stdout) {
-    let mut frame = Frame { archive: 0, previous: None, lines: Vec::new(), saved: None };
+pub fn main(input: Stdin, out: Stdout) {
+    drive(input, out, None);
+}
+
+pub fn timed(input: Stdin, out: Stdout, clock: Clock) {
+    drive(input, out, Some(clock));
+}
+
+fn drive(mut input: Stdin, mut out: Stdout, clock: Option<Clock>) {
+    let mut frame = Frame { clock, archive: 0, previous: None, lines: Vec::new(), saved: None };
     let mut chunk = [0u8; 4096];
     let mut line: Vec<u8> = Vec::new();
     let mut reply: Vec<u8> = Vec::new();

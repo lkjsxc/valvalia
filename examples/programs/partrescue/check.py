@@ -262,6 +262,10 @@ def check(engine, stage, work):
     if stage >= 6:
         data, want = stream(rounds())
         compare("Rust rescan", run([rust], data), want)
+    if stage >= 11:
+        scoped, expected = stream((frame.replace(" trace", " trace 4"), expected)
+                                  for frame, expected in rounds() if " trace" in frame)
+        compare("Rust scoped", run([rust, "keep"], scoped), expected)
     batch = list(cases(stage))
     data, want = stream(batch)
     cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine,
@@ -269,6 +273,9 @@ def check(engine, stage, work):
     compare(engine, run(cmd, data), want)
     if stage >= 6:
         mutant(engine, work, cmd)
+    if stage >= 11:
+        from speed import measure
+        measure(engine, run, compare, cmd, rust)
     print(f"PASS {engine} through {stage} complete {len(batch)}/{len(batch)} "
           f"cases and Rust packing, {len(want)} output bytes")
 
@@ -276,7 +283,7 @@ def check(engine, stage, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 11))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 12))
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:

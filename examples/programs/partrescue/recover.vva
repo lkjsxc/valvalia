@@ -1,5 +1,6 @@
 //! The owner inspects one snapshot at a time, including a final clean round.
 use crate::agreement;
+use crate::metrics::{self, Totals};
 use crate::grid::Grid;
 use crate::dispatch::{self, Workers};
 use crate::protocol::{Request, Update};
@@ -10,6 +11,7 @@ use crate::wire::hex;
 
 pub struct Session {
     pub grid: Grid,
+    pub totals: Totals,
     workers: Workers,
     id: Request,
     mode: Mode,
@@ -17,9 +19,11 @@ pub struct Session {
 }
 
 pub fn start(archive: Archive, number: usize) -> Session {
+    let totals = metrics::initial(&archive.grid, archive.workers);
     let workers = dispatch::create(&archive.grid, archive.workers);
     Session {
         grid: archive.grid,
+        totals,
         workers,
         id: Request { archive: number, step: 0 },
         mode: archive.mode,
@@ -31,6 +35,13 @@ impl Session {
     fn update(&mut self, writes: &[Proposal], out: &mut Vec<u8>) -> bool {
         if writes.len() == 0 { return true; }
         let layout = self.workers.layout;
+        let fresh = self.mode == Mode::Fresh;
+        self.totals.apply(writes.len(), fresh);
+        if fresh {
+            agreement::install(&mut self.grid, writes);
+            self.workers = dispatch::create(&self.grid, layout.workers);
+            return true;
+        }
         if self.mode == Mode::Retry {
             retry::exercise(self.id, layout, &self.grid, writes, &mut self.previous, out);
         }
@@ -55,7 +66,7 @@ impl Session {
         self.advance(out)
     }
 
-    fn finish(&self, out: &mut Vec<u8>) -> bool {
+    pub fn finish(&self, out: &mut Vec<u8>) -> bool {
         let mut stalled = false;
         for pos in 0..self.grid.cells() {
             if !self.grid.known[pos] {
@@ -78,10 +89,18 @@ impl Session {
 
     // True leaves the saved residuals available for a future supply.
     pub fn advance(&mut self, out: &mut Vec<u8>) -> bool {
+        if self.solve(out) { return self.finish(out); }
+        false
+    }
+
+    // Only a quiescent, consistent snapshot may be passed to finish.
+    pub fn solve(&mut self, out: &mut Vec<u8>) -> bool {
         loop {
             self.id.step += 1;
             let mut report = self.workers.inspect(self.id);
-            let trace = self.mode != Mode::Restore;
+            self.totals.inspect(&report);
+            let trace = self.mode != Mode::Restore && self.mode != Mode::Fresh &&
+                self.mode != Mode::Keep;
             if trace {
                 offers::show(out, &self.grid, self.id.step, &report);
             }
@@ -95,7 +114,7 @@ impl Session {
                 if !self.update(&writes, out) { return false; }
                 return false;
             }
-            if writes.len() == 0 { return self.finish(out); }
+            if writes.len() == 0 { return true; }
             if !self.update(&writes, out) { return false; }
         }
     }
