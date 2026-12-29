@@ -1,0 +1,6 @@
+// expect: value 10
+fn length(arm: String) -> usize { arm.len() }
+fn main() -> usize {
+    let arm = String::from("$file");
+    length(arm.clone()) + length(arm)
+}

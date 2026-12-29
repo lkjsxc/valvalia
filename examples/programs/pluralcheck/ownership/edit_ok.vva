@@ -1,0 +1,8 @@
+// expect: value 4
+fn main() -> usize {
+    let mut source = String::from("file");
+    let saved = source.as_str();
+    let size = saved.len();
+    source.push_str("s");
+    size
+}

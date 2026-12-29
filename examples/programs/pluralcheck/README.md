@@ -5,8 +5,8 @@ Run from the repository root with `VALVALIA_COMPILER` set to the compiler beside
 ```sh
 p=examples/programs/pluralcheck
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$p/fixtures/keys.txt"
-python3 -B "$p/check.py" interpreter --through 11
-python3 -B "$p/check.py" native --through 11
+python3 -B "$p/check.py" interpreter --through 12
+python3 -B "$p/check.py" native --through 12
 ```
 
 Send LF lines. A request starts with `keys M`, where M is the inclusive maximum count
@@ -111,3 +111,12 @@ scratch allocation are timed, excluding compilation, parsing, candidate
 generation and report formatting. The Rust witness uses the same interval
 and inputs. Timing is printed only after counters and evidence agree with
 Python. These are individual samples on a shared host.
+
+## Ownership controls
+
+The harness runs the twelve files in `ownership/` under `valvalia test` on
+the selected engine with one job. Each refused mistake has a working twin.
+Rust reads the same cases with a unit entry and an adapter using scoped
+threads for the two task cases. It checks the expected error class and
+executes every good twin. The adapter consumes its answer once, without
+modeling valvalia's obligation to retrieve every answer.
