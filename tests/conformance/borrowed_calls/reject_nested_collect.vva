@@ -1,0 +1,13 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0621"}
+// The collected items themselves point into the plan.
+fn nest<'a>(data: &'a [u8], plan: &[Vec<usize>]) -> Vec<Vec<&'a usize>> {
+    plan.iter().map(|row| {
+        row.iter().map(|i| i).collect::<Vec<&usize>>()
+    }).collect()
+}
+pub fn probe() -> usize {
+    let plan = vec![vec![1usize]];
+    let rows = nest(b"ab", &plan);
+    *rows[0][0] + 10
+}

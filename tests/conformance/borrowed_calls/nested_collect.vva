@@ -1,0 +1,16 @@
+// expect: value 213
+// witness: {}
+// The inner collection holds slices of data. The plan can end first.
+fn nest<'a>(data: &'a [u8], plan: &[Vec<usize>]) -> Vec<Vec<&'a [u8]>> {
+    plan.iter().map(|row| {
+        row.iter().map(|i| &data[*i..]).collect::<Vec<&[u8]>>()
+    }).collect()
+}
+pub fn probe() -> usize {
+    let data = vec![97u8, 98, 99];
+    let rows = {
+        let plan = vec![vec![1usize, 2], Vec::new(), vec![0usize]];
+        nest(&data, &plan)
+    };
+    rows[0][0].len() * 100 + rows[0][1].len() * 10 + rows[1].len() + rows[2][0].len()
+}

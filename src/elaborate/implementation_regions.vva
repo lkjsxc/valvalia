@@ -67,7 +67,7 @@ struct Regions {
     orders: BTreeMap<usize, BTreeSet<usize>>,
     /// The orders that a callable's own signature may add. They prove nothing.
     possible: BTreeMap<usize, BTreeSet<usize>>,
-    settled: BTreeSet<(Shape, TraitIdentity, Vec<usize>)>,
+    settled: BTreeSet<(Shape, TraitIdentity, Vec<usize>, Vec<Shape>)>,
     fuel: usize,
 }
 impl Regions {
@@ -498,25 +498,41 @@ impl Compiler<'_> {
         if self.source.types[bound].higher_ranked.is_some() { return None; }
         let a::Type::Path(path) = &self.source.types[bound].kind else { return None; };
         if self.is_callable_bound(bound) { return self.called(regions, scope, shape, actual?, path); }
-        if !path.args.is_empty() { return None; }
-        let identity = crate::generics::bound_identity(self.source, path);
-        match &identity {
-            TraitIdentity::Declared(index) => if !self.source.traits[*index].generics.is_empty() { return None; },
-            TraitIdentity::Builtin(_) => {}
+        // Keep the regions of each argument beside the concrete application.
+        // Two applications with the same type ids can still tie different views.
+        let mut arguments: Vec<Shape> = Vec::new();
+        let identity = match crate::generics::bound_identity(self.source, path) {
+            TraitIdentity::Declared(index) => {
+                let parameters = &self.source.traits[index].generics;
+                if path.args.len() != parameters.len() || parameters.iter().any(|p| p.constant || p.lifetime) { return None; }
+                if !path.args.is_empty() && (!path.bindings.is_empty()
+                    || crate::generics::trait_regions::argument(self.source, path).is_some()) { return None; }
+                let mut types = Vec::new();
+                for syntax in &path.args {
+                    types.push(self.written_actual(scope, *syntax)?);
+                    arguments.push(self.written_shape(regions, scope, *syntax)?);
+                }
+                TraitIdentity::application(index, types)
+            }
+            TraitIdentity::Builtin(name) => {
+                if !path.args.is_empty() { return None; }
+                TraitIdentity::Builtin(name)
+            }
             _ => return None,
-        }
+        };
         // Resolution keeps the lifetimes of a declared trait beside its path.
         let mut lent: Vec<usize> = Vec::new();
         if let Some(written) = self.source.trait_applications.get(&bound) {
             for name in written { lent.push(self.written_region(regions, scope, name.as_str())?); }
         }
         if path.bindings.is_empty() {
-            if all_regions(shape).is_empty() || !regions.settled.insert((shape.clone(), identity.clone(), lent.clone())) { return Some(()); }
+            if arguments.is_empty() && all_regions(shape).is_empty()
+                || !regions.settled.insert((shape.clone(), identity.clone(), lent.clone(), arguments.clone())) { return Some(()); }
             let actual = actual?;
             // The compiler's own implementations tie nothing.
             if matches!(identity, TraitIdentity::Builtin(_)) && crate::generics::select_implementation(self.source,
                 &self.implementations, &self.types, &self.applications, actual, &identity).is_none() { return Some(()); }
-            self.chosen(regions, shape, actual, &identity, &lent)?;
+            self.chosen(regions, shape, actual, &identity, &lent, &arguments)?;
             return Some(());
         }
         let index = identity.declaration()?;
@@ -708,7 +724,7 @@ impl Compiler<'_> {
     /// The implementation of a trait for one type, with its header applied. `lent`
     /// holds the trait's lifetime arguments where the bound that asks is known:
     /// `T: Read<'a>` with `impl<'x> Read<'x> for &'x str` makes 'a the region of T.
-    fn chosen(&self, regions: &mut Regions, shape: &Shape, actual: usize, identity: &TraitIdentity, lent: &[usize])
+    fn chosen(&self, regions: &mut Regions, shape: &Shape, actual: usize, identity: &TraitIdentity, lent: &[usize], arguments: &[Shape])
         -> Option<(usize, Scope)> {
         regions.spend()?;
         let witness = crate::generics::select_implementation(self.source, &self.implementations, &self.types,
@@ -716,6 +732,15 @@ impl Compiler<'_> {
         let implementation = &self.source.impls[witness.implementation];
         let mut scope = Scope { actual: witness.substitutions.clone(), ..Scope::default() };
         self.match_shape(regions, &mut scope, implementation.target, shape)?;
+        // In `impl<T> Build<T> for Vec<T>`, the argument and the element
+        // occupy the same region. An independent parameter gives no such tie.
+        if !arguments.is_empty() {
+            let a::Type::Path(path) = &self.source.types[implementation.trait_ty?].kind else { return None; };
+            if path.args.len() != arguments.len() { return None; }
+            for at in 0usize..arguments.len() {
+                self.match_shape(regions, &mut scope, path.args[at], &arguments[at])?;
+            }
+        }
         if let Some(own) = self.source.trait_applications.get(&implementation.trait_ty?) {
             for (name, region) in own.iter().zip(lent) { match_region(regions, &mut scope, name.as_str(), *region); }
         }
@@ -733,7 +758,8 @@ impl Compiler<'_> {
 
     fn member(&self, regions: &mut Regions, shape: &Shape, actual: usize, declared: usize, lent: &[usize], name: &str) -> Option<Shape> {
         if !self.source.traits[declared].generics.is_empty() { return None; }
-        let (implementation, scope) = self.chosen(regions, shape, actual, &TraitIdentity::Declared(declared), lent)?;
+        let arguments: Vec<Shape> = Vec::new();
+        let (implementation, scope) = self.chosen(regions, shape, actual, &TraitIdentity::Declared(declared), lent, &arguments)?;
         for item in &self.source.impls[implementation].associated {
             if item.name.as_str() != name { continue; }
             if !item.generics.is_empty() { return None; }
