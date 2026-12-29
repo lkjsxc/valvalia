@@ -3349,7 +3349,11 @@ The lifetimes in the signature are the contract of such a call:
 
 - A result of type `T` borrows only from arguments whose lifetime a `T` can
   hold: one that `T: Cell<'a>` names, one that outlives it, or one that another
-  bound of `T` mentions. The caller names `T` before the call, so an omitted
+  bound of `T` mentions. For example, in a [nested collection](../tests/conformance/borrowed_calls/nested_collect.vva)
+  the implementation of `FromIterator<T>` for `Vec<T>` ties the elements to the
+  items. A plan of indices can end first unless the items
+  [borrow the indices](../tests/conformance/borrowed_calls/reject_nested_collect.vva).
+  The caller names `T` before the call, so an omitted
   lifetime, as in `&self` or `at: &mut usize`, is never part of it. A body that
   reaches its result through a callback can be less precise. The inputs it
   reports then stay borrowed, too.

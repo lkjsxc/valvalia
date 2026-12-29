@@ -1817,16 +1817,20 @@ impl Compiler<'_> {
         produced
     }
 
-    /// The type parameters that a bound of another one names as its member, or as a
-    /// part of it.
-    fn bound_members(&self, source_index: usize) -> BTreeSet<String> {
+    /// Parameters named in a member equality, and parameters whose own
+    /// implementation can tie them to a trait argument.
+    fn bound_parameters(&self, source_index: usize) -> (BTreeSet<String>, BTreeSet<String>) {
         let mut pending: Vec<a::TypeId> = Vec::new();
         let mut names: BTreeSet<String> = BTreeSet::new();
+        let mut applied: BTreeSet<String> = BTreeSet::new();
         for parameter in self.scoped_parameters(source_index) {
             if parameter.lifetime || parameter.constant { continue; }
             names.insert(parameter.name.clone());
             for bound in &self.parameter_bounds(source_index, &parameter.name) {
                 let a::Type::Path(path) = &self.source.types[*bound].kind else { continue; };
+                if !path.args.is_empty() && crate::generics::bound_identity(self.source, path).declaration().is_some() {
+                    applied.insert(parameter.name.clone());
+                }
                 for binding in &path.bindings { pending.push(binding.value); }
             }
         }
@@ -1842,7 +1846,7 @@ impl Compiler<'_> {
                 _ => {}
             }
         }
-        found
+        (found, applied)
     }
 
     /// A produced type/associated family has no positional relationship to an
@@ -1895,7 +1899,7 @@ impl Compiler<'_> {
         }
         let mut produced = self.callable_produced_labels(source_index, source, substitutions);
         // `I: Give<Out = J>` gives J the regions of the member of I.
-        let fixed = self.bound_members(source_index);
+        let (fixed, applied) = self.bound_parameters(source_index);
         for leaf in &outputs {
             if let Label::Parameter(name, _) = &leaf.label {
                 if !leaf.mutable && fixed.contains(name) { produced.insert(leaf.label.clone()); }
@@ -1913,9 +1917,13 @@ impl Compiler<'_> {
         let families = self.families(source_index);
         let mut wanted: Vec<Label> = Vec::new();
         for leaf in &outputs {
-            // A parameter that a callable's result fixes, as in `F: FnMut(T) -> B`, is one as well.
+            // A bound such as B: FromIterator<T> can connect B to T even
+            // when no associated type or callable produces B directly.
             if !leaf.mutable && (matches!(leaf.label, Label::Associated(_, _))
-                || produced.contains(&leaf.label)) { wanted.push(leaf.label.clone()); }
+                || produced.contains(&leaf.label)
+                || matches!(&leaf.label, Label::Parameter(name, _) if applied.contains(name))) {
+                wanted.push(leaf.label.clone());
+            }
         }
         let members: Option<super::implementation_regions::MemberRegions> = if wanted.is_empty() { None } else { self.member_regions(source_index, source, &wanted, substitutions) };
         let mut behind: Vec<(Label, Candidate)> = Vec::new();
