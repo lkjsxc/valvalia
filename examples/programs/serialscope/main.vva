@@ -1,3 +1,4 @@
+mod speed;
 mod retry;
 mod validate;
 mod batch;
@@ -29,6 +30,7 @@ fn dispatch(line: &str, c: &capture::Capture) -> String {
         "ticks" | "jump" => trace::describe(c, command == "jump"),
         _ if command.starts_with("cut/") => owner::serial(command, c),
         _ if command.starts_with("retry/") => retry::describe(command, c),
+        "count-ticks" | "count-jump" => speed::describe(c, command == "count-jump"),
         "runs" => capture::describe(c),
         "levels" => levels::describe(c),
         _ => String::from("error 0 1 command\n"),
@@ -79,6 +81,34 @@ pub fn main(mut input: Stdin, mut out: Stdout) {
             return;
         }
         let result = analyze(line);
+        let header = format!("@{}\n", i + 1);
+        let size = result.len() + header.len();
+        if size > OUTPUT_BYTES - used {
+            out.write(b"error output\n");
+            return;
+        }
+        used += size;
+        out.write(header.as_bytes());
+        out.write(result.as_bytes());
+    }
+}
+
+// Clock access is confined to the measurement entry.
+pub fn measure(mut input: Stdin, mut out: Stdout, mut clock: Clock) {
+    let text = match load(&mut input) {
+        Ok(text) => text,
+        Err(message) => {
+            out.write(message.as_bytes());
+            return;
+        }
+    };
+    let mut used = 0usize;
+    for (i, line) in text.lines().enumerate() {
+        if i >= ROWS || line.len() > LINE_BYTES {
+            out.write(b"error measurement size\n");
+            return;
+        }
+        let result = speed::measure(line, &mut clock);
         let header = format!("@{}\n", i + 1);
         let size = result.len() + header.len();
         if size > OUTPUT_BYTES - used {

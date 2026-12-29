@@ -14,8 +14,8 @@ s=examples/programs/serialscope
 "$VALVALIA_COMPILER" run "$s/main.vva" --no-store \
   --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter \
   --grant input --grant out < "$s/fixtures/center.txt"
-python3 -B "$s/check.py" interpreter --through 10
-python3 -B "$s/check.py" native --through 10
+python3 -B "$s/check.py" interpreter --through 11
+python3 -B "$s/check.py" native --through 11
 python3 -B "$s/mutant.py" interpreter
 python3 -B "$s/mutant.py" native
 rustc --edition=2021 -O "$s/model.rs" -o target/serial-model
@@ -99,3 +99,30 @@ with the unflipped second row unchanged.
   accepted ticks and trial counts per wire, paired and pending counts.
   Validate the two proposals against tick stepping on the saved input
   before accepting either. The final trace includes each pair once.
+* `count-ticks` and `count-jump` prefix those traces with visits, original
+  run entries (including the first), completed votes, peak and final
+  unmatched counts, and complete return bytes. Peak samples send then
+  return. The final count includes missing and extra bytes.
+
+## Measurements
+
+Stage 11 generates a separate batch at `target/serialscope/measure.txt`.
+For either engine, run the following after the check.
+
+```sh
+"$VALVALIA_COMPILER" run "$s/main.vva" --no-store \
+  --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native \
+  --entry measure --grant input --grant out --grant clock \
+  < target/serialscope/measure.txt
+target/serial-model --measure < target/serialscope/measure.txt
+```
+
+The clock covers the two scans and frame pairing. It excludes compilation,
+input parsing, rendering and I/O. Counters and full traces must match the
+interval oracle before timings print. Five passes rotate the first case.
+The idle and held cases have 2048 ticks on each wire. The adjacent case
+has four bytes each way. Short glitches exercise rejected starts.
+Rust uses its tick scanner as the reference and schedules only samples
+and run boundaries for the jump timing. Optimizers can collapse pure
+loops, especially Rust's idle path. Visit counts describe the algorithm.
+These short observations include clock overhead and host scheduling noise.

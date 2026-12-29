@@ -81,6 +81,8 @@ def cases(stage):
         yield from oracle.cuts()
     if stage >= 10:
         yield from oracle.retries()
+    if stage >= 11:
+        yield from oracle.speeds()
 
 
 def check(engine, stage):
@@ -104,19 +106,25 @@ def check(engine, stage):
     want = number(expected).encode()
     (TMP / "input").write_bytes(raw)
     (TMP / "expected").write_bytes(want)
-    print(f"{engine} through {stage} expected={count}", flush=True)
+    timed = (42 if engine == "interpreter" else 82) if stage >= 11 else 0
+    total = count + timed
+    print(f"{engine} through {stage} expected={total}", flush=True)
     run(["rustc", "--edition=2021", HERE / "model.rs", "-O", "-o", TMP / "rust"])
     compare("Rust", run([TMP / "rust"], raw), want)
     command = [COMPILER, "run", HERE / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
     compare(engine, run(command, raw), want)
-    print(f"{engine} through {stage} expected={count} completed={count} results={count} "
+    if timed:
+        from timing import measurement
+        n = measurement(engine, run, compare, COMPILER, FLAGS, GRANTS, HERE, TMP)
+        assert n == timed
+    print(f"{engine} through {stage} expected={total} completed={total} results={total} "
           f"missing=0 Rust=match bytes={len(want)} complete")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 11))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 12))
     args = parser.parse_args()
     try:
         check(args.engine, args.through)

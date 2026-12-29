@@ -96,6 +96,7 @@ fn analyze(cmd: &str, c: &Capture) -> String {
         "ticks" | "jump" => trace(c, cmd == "jump"),
         _ if cmd.starts_with("cut/") => cut(cmd, c),
         _ if cmd.starts_with("retry/") => repeat(cmd, c),
+        "count-ticks" | "count-jump" => measured(c, cmd=="count-jump", false),
         "runs" => describe(c),
         "levels" => levels(c),
         _ => "error 0 1 command\n".into(),
@@ -103,10 +104,12 @@ fn analyze(cmd: &str, c: &Capture) -> String {
 }
 
 fn main() {
+    let timed = std::env::args().nth(1).as_deref() == Some("--measure");
     let mut text = String::new();
     std::io::stdin().read_to_string(&mut text).unwrap();
     for (i, line) in text.lines().enumerate() {
         let out = match parse(line) {
+            Ok((cmd, c)) if timed => measured(&c, cmd=="count-jump", true),
             Ok((cmd, c)) => analyze(cmd, &c),
             Err(e) => e,
         };
@@ -165,13 +168,17 @@ struct Vote {
 
 #[derive(Default)]
 struct Events {
+    visited: usize,
     votes: Vec<Vote>,
     decided: Vec<Trial>,
     readings: Vec<(usize, usize, usize, Option<usize>)>,
 }
 
 fn scan(c: &Capture, w: &[Run]) -> Events {
-    let ticks = expand(c, w);
+    strategy(c,w,false)
+}
+
+fn strategy(c: &Capture, w: &[Run], jump: bool) -> Events {
     let mut result = Events::default();
     let mut trial = 0;
     let mut start = None;
@@ -180,20 +187,34 @@ fn scan(c: &Capture, w: &[Run]) -> Events {
     let mut parity = false;
     let mut next = 0;
     let mut samples = 0;
-    for (i,t) in ticks.iter().enumerate() {
-        if t.fall && start.is_none() {
+    let mut level = true;
+    for r in w {
+        let was = level;
+        if r.level <= c.lo {level=false;}
+        if r.level >= c.hi {level=true;}
+        let mut i = r.start;
+        if was && !level && start.is_none() {
             start = Some(i);
             data = 0;
             parity = false;
             next = 0;
             trial += 1;
         }
-        let Some(s) = start else {continue};
-        let bit = (i-s) / c.width;
+        while i < r.end {
+        result.visited += 1;
+        let Some(s) = start else {
+            if jump {break;}
+            i += 1;
+            continue
+        };
+        let bit = next;
         let center = s + bit*c.width + c.width/2;
-        if i.abs_diff(center) > 1 {continue}
+        if i < center-1 {
+            i = if jump {center-1} else {i+1};
+            continue
+        }
         samples += 1;
-        mask |= (t.high as usize) << (i + 1 - center);
+        mask |= (level as usize) << (i + 1 - center);
         if i == center+1 {
             let high = matches!(mask, 3 | 5 | 6 | 7);
             result.votes.push(Vote { trial, bit, center, mask, high });
@@ -218,9 +239,15 @@ fn scan(c: &Capture, w: &[Run]) -> Events {
                 _ => (),
             }
         }
+        i += 1;
+        if jump {
+            if start.is_none() {break;}
+            i = s + next*c.width + c.width/2 - 1 + samples;
+        }
+        }
     }
     if let Some(s) = start {
-        result.decided.push(Trial::Short(trial, s, ticks.len(), next, data, samples, mask));
+        result.decided.push(Trial::Short(trial, s, w.last().unwrap().end, next, data, samples, mask));
     }
     result
 }
@@ -500,4 +527,27 @@ fn repeat(cmd: &str, c: &Capture) -> String {
     let args: Vec<_> = cmd.split('/').skip(1).map(str::parse::<usize>).collect();
     let [Ok(a),Ok(b)] = args[..] else {return "error 0 1 cut\n".into()};
     retry(c,a,b)
+}
+
+fn measured(c: &Capture, jump: bool, timed: bool) -> String {
+    let start = std::time::Instant::now();
+    let [a,b] = c.wires.each_ref().map(|w|strategy(c,w,jump));
+    let sent = full(&a);
+    let received = full(&b);
+    let pairs: Vec<_> = sent.iter().zip(&received).map(|(x,y)| {
+        let delay = y.start as i64 - x.start as i64;
+        (*x,*y,delay,x.data!=y.data,delay<0,delay>c.delay as i64)
+    }).collect();
+    std::hint::black_box(&pairs);
+    let elapsed = start.elapsed().as_nanos();
+    let mut out = String::new();
+    if timed {writeln!(out,"ns {elapsed}").unwrap();}
+    let pending = sent.len().abs_diff(received.len());
+    writeln!(out,"counts {} {} {} {} {} {}",a.visited+b.visited,
+             c.wires[0].len()+c.wires[1].len(),a.votes.len()+b.votes.len(),
+             sent.len().max(pending),pending,received.len()).unwrap();
+    trace_wire(&mut out,c,0,&a,jump);
+    trace_wire(&mut out,c,1,&b,jump);
+    out.push_str(&echoes(&sent,&received,c.delay));
+    out
 }

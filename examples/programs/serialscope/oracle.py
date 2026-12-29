@@ -382,3 +382,27 @@ def retry_cases():
 def retries():
     for c,a,b in retry_cases():
         yield c.line(f"retry/{a}/{b}"), "@1\n" + "".join(retry_rows(c,a,b))
+
+
+def workloads():
+    yield "idle", Case([(2048,900)], [(2048,900)])
+    frames = [r for byte in (85, 170, 0, 255) for r in frame(byte)]
+    yield "adjacent", Case(frames, [(2,900)] + frames)
+    yield "glitches", Case([(1,100),(3,900)]*12, [(2,900),(1,100),(3,900)]*8)
+    yield "held", Case([(2048,100)], [(2048,100)])
+
+
+def metrics(c, jump):
+    sweeps = Sweep(c.tx), Sweep(c.rx)
+    visits = sum(visited(w,c.preset,jump) for w in sweeps)
+    changes = len(c.tx)+len(c.rx)
+    votes = sum(len(v) for w in sweeps for _,v in trials(w,c.preset))
+    a,b = (len(full(r,c.preset)) for r in [c.tx,c.rx])
+    pending = abs(a-b)
+    return f"counts {visits} {changes} {votes} {max(a,pending)} {pending} {b}\n"
+
+
+def speeds():
+    for _,c in workloads():
+        for kind in ("ticks","jump"):
+            yield c.line("count-"+kind), "@1\n"+metrics(c, kind=="jump")+"".join(trace_rows(c))
