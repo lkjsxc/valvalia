@@ -135,3 +135,66 @@ def starts():
         yield c.line("data"), "@1\n" + "".join(
             row for side, runs in enumerate((c.tx, c.rx), 1)
             for row in data_rows(side, Sweep(runs), c.preset))
+
+@dataclass
+class Frame:
+    trial: int
+    start: int
+    tick: int
+    byte: int
+    parity: bool
+    stop: bool
+
+    def fields(self):
+        return f"{self.byte} {boolean(self.parity)} {boolean(self.stop)}"
+
+
+def decisions(sweep, preset):
+    for n, (s, votes) in enumerate(trials(sweep, preset), 1):
+        if votes and votes[0][3]:
+            yield f"false {{side}} {n} {s} {votes[0][1]+1}\n"
+        elif len(votes) == 11:
+            odd = sum(v[-1] for v in votes[1:10]) % 2
+            yield Frame(n, s, votes[10][1]+1, value(votes),
+                        odd != (preset[0] == "O"), not votes[10][3])
+        else:
+            k = len(votes)
+            w = int(preset[1])
+            a = s + k*w + w//2 - 1
+            count = max(0, sweep.end - a)
+            mask = sum(count_high(sweep, a+j, a+j+1) << j for j in range(count))
+            known = min(8, max(0, k-1))
+            yield f"short {{side}} {n} {s} {sweep.end} {k} {known} {value(votes)} {count} {mask}\n"
+
+
+def frame_rows(side, sweep, preset):
+    for d in decisions(sweep, preset):
+        if isinstance(d, Frame):
+            yield f"frame {side} {d.trial} {d.start} {d.tick} {d.fields()}\n"
+        else:
+            yield d.format(side=side)
+
+
+def frame_text(c):
+    return "".join(row for side, runs in enumerate((c.tx, c.rx), 1)
+                   for row in frame_rows(side, Sweep(runs), c.preset))
+
+
+def short_cases():
+    data = levels_at_ticks(frame(167))
+    for n in (1, 2, 3, 4, 7, 13, 19, 35, 38, 41, 42, 43):
+        yield Case(data[:n], [])
+    yield Case(frame(21, "O8", True, True), frame(21, "O8"), "O8")
+
+
+def matrix():
+    for byte in range(256):
+        for bad in (False, True):
+            for low in (False, True):
+                yield Case(frame(byte, bad=bad, low=low), [(3,900)] + frame(byte))
+
+
+def frames():
+    for group in (vote_cases(), start_cases(), short_cases(), matrix()):
+        for c in group:
+            yield c.line("frames"), "@1\n" + frame_text(c)

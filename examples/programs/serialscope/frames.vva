@@ -1,0 +1,79 @@
+use crate::capture::Capture;
+use crate::decoder::{scan, Decoder, Events};
+
+#[derive(Clone, Copy)]
+pub enum ResultKind {
+    FalseStart,
+    Complete,
+    Incomplete,
+}
+
+// A trial number counts starts. Only Complete takes a frame ordinal.
+#[derive(Clone, Copy)]
+pub struct Trial {
+    pub kind: ResultKind,
+    pub number: usize,
+    pub start: usize,
+    pub tick: usize,
+    pub byte: usize,
+    pub parity_error: bool,
+    pub stop_error: bool,
+    pub known: usize,
+    pub next_bit: usize,
+    pub samples: usize,
+    pub mask: usize,
+}
+
+impl Trial {
+    pub fn record(d: &Decoder, kind: ResultKind, stop_error: bool) -> Self {
+        Self {
+            kind,
+            number: d.trials,
+            start: d.start,
+            tick: d.tick,
+            byte: d.data.value,
+            parity_error: d.parity_error,
+            stop_error,
+            known: d.data.known,
+            next_bit: d.window.bit,
+            samples: d.window.count,
+            mask: d.window.mask,
+        }
+    }
+
+    pub fn complete(&self) -> bool {
+        matches!(self.kind, ResultKind::Complete)
+    }
+
+    pub fn write(&self, side: usize, out: &mut String) {
+        match self.kind {
+            ResultKind::FalseStart => {
+                out.push_str(&format!("false {} {} {} {}\n",
+                    side, self.number, self.start, self.tick));
+            }
+            ResultKind::Complete => {
+                out.push_str(&format!("frame {} {} {} {} {} {} {}\n",
+                    side, self.number, self.start, self.tick,
+                    self.byte, self.parity_error, self.stop_error));
+            }
+            ResultKind::Incomplete => {
+                out.push_str(&format!("short {} {} {} {} {} {} {} {} {}\n",
+                    side, self.number, self.start, self.tick, self.next_bit,
+                    self.known, self.byte, self.samples, self.mask));
+            }
+        }
+    }
+}
+
+pub fn write(out: &mut String, side: usize, events: &Events) {
+    for t in &events.decided {
+        t.write(side, out);
+    }
+}
+
+pub fn describe(c: &Capture) -> String {
+    let mut out = String::new();
+    write(&mut out, 1, &scan(c, &c.tx));
+    write(&mut out, 2, &scan(c, &c.rx));
+    out
+}

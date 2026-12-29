@@ -1,0 +1,71 @@
+# Serial Scope
+
+Read a saved two-wire capture on standard input. The examples use invented
+levels only. No device access, files, network, environment or argument grant
+is involved. The first line of [center.txt](fixtures/center.txt) has one
+wrong sample at tick 6. The byte is still zero. Its first data bit voted low
+at ticks 5, 6 and 7. Change the command to `votes` to see mask 2.
+
+From the repository root with a valvalia binary beside its matching library
+and Rust on PATH, run
+
+```sh
+s=examples/programs/serialscope
+"$VALVALIA_COMPILER" run "$s/main.vva" --no-store \
+  --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter \
+  --grant input --grant out < "$s/fixtures/center.txt"
+python3 -B "$s/check.py" interpreter --through 5
+python3 -B "$s/check.py" native --through 5
+python3 -B "$s/mutant.py" interpreter
+python3 -B "$s/mutant.py" native
+rustc --edition=2021 -O "$s/model.rs" -o target/serial-model
+target/serial-model < "$s/fixtures/center.txt"
+```
+
+## Format
+
+One capture per UTF-8 line. Separate tokens by ASCII whitespace. The two
+pipes are required. Either wire may be empty.
+
+```text
+COMMAND LOW HIGH DELAY [PRESET] | LENGTH LEVEL ... | LENGTH LEVEL ...
+```
+
+Use unsigned decimal integers up to 99999. Levels and thresholds are
+0 through 1023 with LOW < HIGH. The delay limit is 0 through 32768 ticks.
+Choose E4 (default), O4, E8 or O8 for even or odd parity at four or eight
+ticks per bit. The send wire is 1, return wire 2. Each starts at tick zero.
+Positive lengths give half-open intervals. Each wire has at most 128 runs
+and 32768 ticks. A falling edge consumes at least one low run and needs
+another high run to rearm, so there are at most 64 trials per wire,
+704 completed votes and 64 frames. Sample times fit within 32768 + 88.
+The file limit is 524288 bytes, 2048 rows, 8192 bytes per line and 16 MiB
+of result rows plus a terminal error if the output limit is reached.
+
+Output begins each capture with `@N`, numbered from 1. A parse error gives
+`error SECTION FIELD REASON` with header section 0, then wires 1 and 2.
+Fields start at 1. Field 0 denotes the whole section or line. Size, input
+and encoding errors end processing. Boolean values print as true or false.
+
+* `runs` gives low, high, allowed delay, width, odd, send end and return end.
+  Each run gives wire, one-based run number, first tick, end and level.
+* `levels` gives wire, run, tick, high and most recent forcing run. At or
+  below LOW sets low, at or above HIGH sets high. In between, retain both
+  bit and source. Initial high has source zero. Every fall is listed.
+* `votes` gives wire, one-based trial, bit, three tick numbers, mask and
+  majority high. The earliest sample is the low bit of the mask. The center
+  for bit k is start + k × width + width / 2. A vote needs all three ticks.
+* `data` reports false starts and bytes once all eight low-bit-first data
+  bits have arrived. Each row gives wire, trial, start and decision tick.
+  A data row adds the byte. Ignore falls through the last deciding tick.
+* `frames` gives the same prefix at the stop decision and adds byte, parity
+  error and stop error. A high vote rejects a start. Parity counts data
+  and bit 9. Bit 10 must be high. At end a short trial gives wire, trial,
+  start, exclusive end, next bit, data bits known, value, partial count
+  and mask. Missing high data bits contribute zero.
+
+The Python oracle sweeps threshold crossings and intersects each voting
+window with high intervals. Rust scans ticks. Both compare complete text
+with the analyzer. The center test changes one expression in a scratch
+copy and requires exactly byte 1 and a parity error for the first row,
+with the unflipped second row unchanged.

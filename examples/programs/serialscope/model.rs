@@ -89,6 +89,7 @@ fn analyze(cmd: &str, c: &Capture) -> String {
     match cmd {
         "votes" => votes(c),
         "data" => data(c),
+        "frames" => frames(c),
         "runs" => describe(c),
         "levels" => levels(c),
         _ => "error 0 1 command\n".into(),
@@ -159,6 +160,7 @@ struct Vote {
 #[derive(Default)]
 struct Events {
     votes: Vec<Vote>,
+    decided: Vec<Trial>,
     readings: Vec<(usize, usize, usize, Option<usize>)>,
 }
 
@@ -168,35 +170,51 @@ fn scan(c: &Capture, w: &[Run]) -> Events {
     let mut trial = 0;
     let mut start = None;
     let mut mask = 0;
-    let mut data = 0;
+    let mut data = 0usize;
+    let mut parity = false;
+    let mut next = 0;
+    let mut samples = 0;
     for (i,t) in ticks.iter().enumerate() {
         if t.fall && start.is_none() {
             start = Some(i);
             data = 0;
+            parity = false;
+            next = 0;
             trial += 1;
         }
         let Some(s) = start else {continue};
         let bit = (i-s) / c.width;
         let center = s + bit*c.width + c.width/2;
         if i.abs_diff(center) > 1 {continue}
+        samples += 1;
         mask |= (t.high as usize) << (i + 1 - center);
         if i == center+1 {
             let high = matches!(mask, 3 | 5 | 6 | 7);
             result.votes.push(Vote { trial, bit, center, mask, high });
             mask = 0;
+            next += 1;
+            samples = 0;
             match bit {
                 0 if high => {
                     result.readings.push((trial, s, i, None));
+                    result.decided.push(Trial::False(trial, s, i));
                     start = None;
                 }
                 1..=8 => {
                     data += (high as usize) << (bit-1);
                     if bit == 8 { result.readings.push((trial, s, i, Some(data))); }
                 }
-                10 => start = None,
+                9 => parity = (data.count_ones() % 2 == 1) ^ high ^ c.odd,
+                10 => {
+                    result.decided.push(Trial::Full(Frame { trial, start: s, tick: i, data, parity, stop: !high }));
+                    start = None;
+                }
                 _ => (),
             }
         }
+    }
+    if let Some(s) = start {
+        result.decided.push(Trial::Short(trial, s, ticks.len(), next, data, samples, mask));
     }
     result
 }
@@ -223,6 +241,40 @@ fn data(c: &Capture) -> String {
                 writeln!(out, "false {side} {trial} {s} {tick}").unwrap();
             }
         }
+    }
+    out
+}
+
+#[derive(Clone, Copy)]
+struct Frame {
+    trial: usize,
+    start: usize,
+    tick: usize,
+    data: usize,
+    parity: bool,
+    stop: bool,
+}
+
+enum Trial {
+    False(usize,usize,usize),
+    Full(Frame),
+    Short(usize,usize,usize,usize,usize,usize,usize),
+}
+
+fn write_trials(out: &mut String, side: usize, events: &Events) {
+    for t in &events.decided {
+        match t {
+            Trial::False(n,s,i) => writeln!(out,"false {side} {n} {s} {i}"),
+            Trial::Full(f) => writeln!(out,"frame {side} {} {} {} {} {} {}", f.trial, f.start, f.tick, f.data, f.parity, f.stop),
+            Trial::Short(n,s,i,k,d,count,mask) => writeln!(out,"short {side} {n} {s} {i} {k} {} {d} {count} {mask}", k.saturating_sub(1).min(8)),
+        }.unwrap();
+    }
+}
+
+fn frames(c: &Capture) -> String {
+    let mut out = String::new();
+    for (i, w) in c.wires.iter().enumerate() {
+        write_trials(&mut out, i+1, &scan(c,w));
     }
     out
 }

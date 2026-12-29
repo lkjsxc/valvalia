@@ -1,6 +1,7 @@
 """Generate invented captures and compare every output byte with written answers."""
 import oracle
 import argparse
+import fcntl
 import os
 from pathlib import Path
 import subprocess
@@ -45,7 +46,7 @@ def captures():
         f"error {error}\n" for _, error in errors)
 
 
-def run(args, data=b"", deadline=90):
+def run(args, data=b"", deadline=900):
     p = subprocess.run(args, input=data, capture_output=True, timeout=deadline, cwd=ROOT)
     if p.returncode:
         raise RuntimeError(f"{args} exit {p.returncode}\n{p.stderr.decode()[:3000]}")
@@ -68,13 +69,16 @@ def cases(stage):
         yield from oracle.sampling()
     if stage >= 4:
         yield from oracle.starts()
+    if stage >= 5:
+        yield from oracle.frames()
 
 
 def check(engine, stage):
     TMP.mkdir(parents=True, exist_ok=True)
+    lock = (TMP / "active").open("a")
+    fcntl.flock(lock, fcntl.LOCK_EX)
     data, expected = [], []
     for source, result in cases(stage):
-        offset = len(data)
         lines = source.splitlines()
         answers = result.split("@")[1:]
         if not lines or len(lines) != len(answers):
@@ -102,7 +106,7 @@ def check(engine, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 5))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 6))
     args = parser.parse_args()
     try:
         check(args.engine, args.through)

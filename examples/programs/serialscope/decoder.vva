@@ -1,3 +1,4 @@
+use crate::frames::{ResultKind, Trial};
 use crate::data::{Byte, Reading};
 use crate::capture::{Capture, Wire};
 use crate::levels::Signal;
@@ -7,6 +8,8 @@ use crate::sampling::{Vote, Window};
 pub struct Decoder {
     pub tick: usize,
     pub signal: Signal,
+    pub parity_error: bool,
+    pub ended: bool,
     pub active: bool,
     pub trials: usize,
     pub start: usize,
@@ -16,12 +19,13 @@ pub struct Decoder {
 
 pub struct Events {
     pub readings: Vec<Reading>,
+    pub decided: Vec<Trial>,
     pub votes: Vec<Vote>,
 }
 
 impl Events {
     pub fn empty() -> Self {
-        Self { readings: Vec::new(), votes: Vec::new() }
+        Self { decided: Vec::new(), readings: Vec::new(), votes: Vec::new() }
     }
 }
 
@@ -30,6 +34,8 @@ impl Decoder {
         Self {
             tick: 0,
             signal: Signal::idle(),
+            parity_error: false,
+            ended: false,
             active: false,
             trials: 0,
             start: 0,
@@ -42,11 +48,12 @@ impl Decoder {
         self.active = true;
         self.trials += 1;
         self.start = self.tick;
+        self.parity_error = false;
         self.data = Byte::empty();
         self.window = Window::at(self.tick, width);
     }
 
-    fn decide(&mut self, vote: Vote, events: &mut Events) {
+    fn decide(&mut self, vote: Vote, odd: bool, events: &mut Events) {
         events.votes.push(vote);
         let rejected = vote.bit == 0 && vote.high;
         if vote.bit >= 1 && vote.bit <= 8 {
@@ -60,9 +67,25 @@ impl Decoder {
                 data: self.data,
             });
         }
-        if rejected || vote.bit == 10 {
+        if vote.bit == 9 {
+            let ones = self.data.value.count_ones() + vote.high as u32;
+            self.parity_error = (ones % 2 == 1) != odd;
+        }
+        if rejected {
+            events.decided.push(Trial::record(self, ResultKind::FalseStart, false));
+            self.active = false;
+        } else if vote.bit == 10 {
+            events.decided.push(Trial::record(self, ResultKind::Complete, !vote.high));
             self.active = false;
         }
+    }
+
+    pub fn finish(&mut self, events: &mut Events) {
+        if self.active {
+            events.decided.push(Trial::record(self, ResultKind::Incomplete, false));
+            self.active = false;
+        }
+        self.ended = true;
     }
 
     pub fn advance(&mut self, c: &Capture, wire: &Wire, events: &mut Events) {
@@ -75,7 +98,7 @@ impl Decoder {
             while self.tick < run.end {
                 if self.active && self.tick == self.window.next {
                     if let Some(vote) = self.window.sample(self.trials, width, self.signal.high) {
-                        self.decide(vote, events);
+                        self.decide(vote, c.preset.odd(), events);
                     }
                 }
                 self.tick += 1;
@@ -88,6 +111,7 @@ pub fn scan(c: &Capture, wire: &Wire) -> Events {
     let mut decoder = Decoder::new(c.preset.width());
     let mut events = Events::empty();
     decoder.advance(c, wire, &mut events);
+    decoder.finish(&mut events);
     events
 }
 
