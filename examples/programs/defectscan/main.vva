@@ -4,8 +4,15 @@ mod geometry;
 mod contact;
 mod forest;
 mod front;
+mod round;
+mod resolve;
+mod schedule;
+mod collection;
 mod delivery;
 mod retire;
+mod receipt;
+mod inspect;
+mod conservation;
 mod boundary;
 mod trace;
 mod strips;
@@ -18,75 +25,28 @@ mod buffer;
 mod storage;
 mod plan;
 mod ownership;
-use ownership::Live;
+mod session;
 
 use input::{Fault, Reader};
-use front::Front;
-use output::Totals;
+use session::Session;
 
 fn report(out: &mut Stdout, row: usize, error: Fault) {
     out.write(format!("error {} {} {}\n", row, error.column, error.reason).as_bytes());
 }
 
-fn roll(reader: &mut Reader, out: &mut Stdout, size: plan::Plan) -> bool {
-    let width = size.width;
-    let rule = size.rule;
-    let mut state = Front::new(&size);
+fn run_lines(reader: &mut Reader, width: usize, out: &mut Stdout) -> bool {
     let mut row = 0usize;
-    let mut pending: Vec<Live> = Vec::new();
-    let mut totals = Totals::new();
     loop {
         match reader.row(width, row) {
             Ok(Some(marks)) => {
-                if rule == 0 {
-                    runs::describe(row, &marks, out);
-                } else {
-                    let mut groups = Vec::new();
-                    while let Some(item) = pending.pop() {
-                        groups.push(item.open());
-                    }
-                    let (mut live, closed) = state.advance(row, &marks, groups);
-                    if size.trace {
-                        trace::write(&state.workers, &live, row, out);
-                    }
-                    while let Some(summary) = live.pop() {
-                        pending.push(Live::hold(summary));
-                    }
-                    state.balance.reconcile(pending.len());
-                    totals.row(row, closed, out);
-                }
+                runs::describe(row, &marks, out);
                 row += 1;
             }
             Ok(None) => {
-                retire::all(&mut state.workers, row, pending.len());
-                let mut last = Vec::new();
-                while let Some(item) = pending.pop() {
-                    last.push(item.open());
-                }
-                state.balance.emitted += last.len();
-                state.balance.reconcile(0);
-                if rule == 0 {
-                    out.write(b"end\n");
-                } else {
-                    if size.stats {
-                        state.traffic.write(out);
-                        state.peaks.write(out);
-                        state.balance.write(out);
-                    }
-                    totals.end(last, out);
-                }
+                out.write(b"end\n");
                 return true;
             }
             Err(error) => {
-                retire::all(&mut state.workers, row, pending.len());
-                while let Some(item) = pending.pop() {
-                    item.abandon();
-                    state.balance.abandoned += 1;
-                }
-                state.balance.reconcile(0);
-                if size.stats {
-                    state.balance.write(out);
-                }
                 report(out, row, error);
                 return false;
             }
@@ -94,12 +54,40 @@ fn roll(reader: &mut Reader, out: &mut Stdout, size: plan::Plan) -> bool {
     }
 }
 
-pub fn main(input: Stdin, mut out: Stdout) {
+fn roll(reader: &mut Reader, out: &mut Stdout, plan: plan::Plan) -> bool {
+    if plan.rule == 0 {
+        return run_lines(reader, plan.width, out);
+    }
+    let (mut scan, schedule) = Session::start(&plan);
+    let mut pending = Vec::new();
+    let mut row = 0usize;
+    loop {
+        match reader.row(plan.width, row) {
+            Ok(Some(marks)) => {
+                let (next, live) = scan.step(row, &marks, out, &schedule, pending);
+                scan = next;
+                pending = live;
+                row += 1;
+            }
+            Ok(None) => {
+                scan.finish(pending, out);
+                return true;
+            }
+            Err(error) => {
+                scan.abort(pending, out);
+                report(out, row, error);
+                return false;
+            }
+        }
+    }
+}
+
+pub fn main(input: Stdin, mut out: Stdout, threads: Threads) {
     let mut reader = Reader::new(input);
     loop {
         match plan::next(&mut reader) {
-            Ok(Some(width)) => {
-                if !roll(&mut reader, &mut out, width) {
+            Ok(Some(plan)) => {
+                if !roll(&mut reader, &mut out, plan) {
                     return;
                 }
             }

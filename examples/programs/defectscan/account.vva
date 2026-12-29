@@ -49,7 +49,8 @@ impl Traffic {
 
     // Both message sets still exist here. Borrowing them does not grant
     // the collector permission to install or reorder an assignment.
-    pub fn record(&mut self, batches: &[Batch], replies: &[Reply], rule: usize, live: usize) {
+    pub fn record(&mut self, batches: &[Batch], replies: &[Reply], rule: usize,
+                  live: usize, mode: crate::schedule::Dispatch) {
         assert!(!batches.is_empty() && batches.len() == replies.len());
         let mut incoming = 0usize;
         let mut outgoing = 0usize;
@@ -57,6 +58,9 @@ impl Traffic {
             incoming += bytes(batch);
             self.tests += batch.tests;
             self.contacts += batch.contacts.len();
+        }
+        if mode != crate::schedule::Dispatch::Serial {
+            incoming += batches.len() * crate::receipt::WORDS * 8;
         }
         for reply in replies {
             outgoing += bytes(reply);

@@ -1,15 +1,17 @@
-use crate::storage::{Peaks, dense};
+use crate::storage::Peaks;
 use crate::ownership::Balance;
-use crate::forest::Forest;
 use crate::geometry::Summary;
-use crate::messages::Reply;
 use crate::worker::Worker;
 use crate::plan::Plan;
+use crate::schedule::Schedule;
+use crate::collection::Collection;
+use crate::resolve::Resolution;
 
 pub struct Front {
     pub peaks: Peaks,
     pub traffic: crate::account::Traffic,
     measure: bool,
+    audit: bool,
     pub balance: Balance,
     pub workers: Vec<Worker>,
     rule: usize,
@@ -18,72 +20,72 @@ pub struct Front {
 impl Front {
     pub fn new(plan: &Plan) -> Front {
         let mut workers = Vec::new();
-        if plan.rule != 0 {
-            for &strip in &plan.layout.strips {
-                workers.push(Worker::new(strip));
-            }
+        for &strip in &plan.layout.strips {
+            workers.push(Worker::new(strip));
         }
         Front {
             peaks: Peaks::new(),
             traffic: crate::account::Traffic::new(),
             measure: plan.stats,
+            audit: plan.mode != crate::schedule::Dispatch::Serial && (plan.stats || plan.trace),
             balance: Balance::new(),
             workers,
             rule: plan.rule,
         }
     }
 
-    pub fn advance(&mut self, row: usize, marks: &[u8],
-                   groups: Vec<Summary>) -> (Vec<Summary>, Vec<Summary>) {
-        let old = groups.len();
-        let mut forest = Forest::new(groups);
-        let mut previous = 0usize;
-        for worker in &mut self.workers {
-            previous += worker.installed.len();
-            worker.gather(row, marks, self.rule);
-        }
+    fn prepare(&mut self, row: usize, marks: &[u8], schedule: &Schedule) -> Collection {
+        crate::round::gather(&mut self.workers, row, marks, self.rule, schedule.mode);
+        let result = crate::collection::take(&mut self.workers, schedule, row);
+        let Ok(messages) = result else {
+            panic!("invalid joined batch");
+        };
+        messages
+    }
 
-        let mut batches = Vec::new();
-        for worker in &mut self.workers {
-            let batch = worker.sent.take().unwrap();
-            assert!(batch.id.matches(row, worker.strip.id));
-            batches.push(batch);
-        }
-
-        let mut labels = Vec::new();
-        let mut offsets = Vec::new();
-        for batch in &batches {
-            let start = labels.len();
-            offsets.push(start);
-            for &span in &batch.spans {
-                labels.push(forest.insert(row, span));
-                self.balance.runs += 1;
-            }
-            for touch in &batch.contacts {
-                let new_id = labels[start + touch.local];
-                forest.connect(touch.previous, new_id, touch.shared, &mut self.balance);
-            }
-        }
-        offsets.push(labels.len());
-        crate::boundary::join(&mut forest, &batches, &offsets, &labels, self.rule, &mut self.balance);
-        let (live, closed) = forest.finish(&mut labels);
-        self.peaks.observe(previous, labels.len(), old, live.len() + closed.len(), marks.len());
-        assert!(dense(&labels, live.len()));
-        let mut replies = Vec::new();
-        for i in 0..batches.len() {
-            let local = &labels[offsets[i]..offsets[i + 1]];
-            let reply = Reply::from_labels(batches[i].id, local);
-            replies.push(reply);
-        }
+    fn deliver(&mut self, row: usize, messages: &Collection, resolved: &Resolution,
+               schedule: &Schedule) {
+        let mut replies = resolved.assignments(&messages.ordered);
+        schedule.prepare_replies(&mut replies, row);
         if self.measure {
-            self.traffic.record(&batches, &replies, self.rule, live.len());
+            self.traffic.record(&messages.ordered, &replies, self.rule,
+                                resolved.live.len(), schedule.mode);
         }
-        let accepted = crate::delivery::dispatch(&mut self.workers, replies, &offsets, &labels, row);
-        assert!(accepted.is_ok());
-        for worker in &mut self.workers {
-            worker.install();
+        let status = crate::delivery::dispatch(&mut self.workers, replies,
+                                               &resolved.offsets, &resolved.labels, row);
+        assert!(status.is_ok());
+        crate::round::install(&mut self.workers, schedule.mode);
+        if schedule.mode != crate::schedule::Dispatch::Serial {
+            let order = schedule.first(row);
+            let status = crate::receipt::collect(&mut self.workers, order, row,
+                                                 &resolved.offsets, &resolved.labels);
+            assert!(status.is_ok());
         }
-        self.balance.emitted += closed.len();
-        (live, closed)
+    }
+
+    pub fn advance(&mut self, row: usize, marks: &[u8],
+                   groups: Vec<Summary>, schedule: &Schedule) -> (Vec<Summary>, Vec<Summary>) {
+        let old = groups.len();
+        let messages = self.prepare(row, marks, schedule);
+        let snapshot = if self.audit {
+            let inspected = crate::inspect::batches(&self.workers, &messages.ordered,
+                                                    marks, self.rule, old);
+            let Ok(above) = inspected else {
+                panic!("inconsistent contact batch");
+            };
+            Some(crate::conservation::Snapshot::save(above, &groups, marks))
+        } else {
+            None
+        };
+        let result = crate::resolve::groups(&messages, groups, row, self.rule, &mut self.balance);
+        self.peaks.observe(messages.previous, result.labels.len(), old,
+                           result.live.len() + result.closed.len(), marks.len());
+        self.deliver(row, &messages, &result, schedule);
+        if let Some(snapshot) = snapshot {
+            let status = snapshot.check(&self.workers, marks, row, self.rule, &result);
+            assert!(status.is_ok());
+        }
+        self.balance.emitted += result.closed.len();
+        (result.live, result.closed)
     }
 }

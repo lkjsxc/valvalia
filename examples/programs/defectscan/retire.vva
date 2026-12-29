@@ -5,7 +5,7 @@ use crate::edges::labels;
 // An invalid input line cannot have launched a new round.
 fn verify(worker: &Worker, row: usize, seen: &mut [bool]) -> usize {
     assert!(worker.epoch == row);
-    assert!(worker.staged.is_empty());
+    assert!(worker.staged.is_empty() && worker.completed.is_none());
     assert!(worker.inbox.is_none() && worker.sent.is_none());
     let mut used = 0usize;
     let mut left = worker.strip.left;

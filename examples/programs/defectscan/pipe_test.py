@@ -7,10 +7,10 @@ import time
 from oracle import replies
 
 
-def interactive(command, rows):
+def interactive(command, rows, suffix=""):
     proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
     try:
-        proc.stdin.write(f"{len(rows[0])} 4\n".encode())
+        proc.stdin.write(f"{len(rows[0])} 4{suffix}\n".encode())
         expected = replies(rows, 4)
         deadline = time.monotonic() + 8
         for line, reply in zip([*rows, "end"], expected, strict=True):

@@ -1,0 +1,9 @@
+pub fn main(input: Stdin, mut out: Stdout) {
+    let mut reader = crate::input::Reader::new(input);
+    let Ok(Some(plan)) = crate::plan::next(&mut reader) else {
+        return;
+    };
+    let (scan, schedule) = crate::session::Session::start(&plan);
+    scan.abort(Vec::new(), &mut out);
+    out.write(b"retired\n");
+}

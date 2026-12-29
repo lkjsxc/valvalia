@@ -2,6 +2,11 @@ use crate::ownership::Live;
 use crate::geometry::Summary;
 use crate::buffer::Buffer;
 
+pub trait Render {
+    type Item;
+    fn append(&self, value: &Self::Item, out: &mut Buffer);
+}
+
 pub struct Totals {
     count: usize,
     area: usize,
@@ -21,6 +26,10 @@ fn ordered(groups: &[Summary]) -> bool {
 impl Totals {
     pub fn new() -> Totals {
         Totals { count: 0, area: 0, perimeter: 0, buffer: Buffer::new() }
+    }
+
+    pub fn record<F: Render>(&mut self, format: &F, item: &F::Item) {
+        format.append(item, &mut self.buffer);
     }
 
     fn publish(&mut self, mut groups: Vec<Summary>) {

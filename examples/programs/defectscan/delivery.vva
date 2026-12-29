@@ -24,7 +24,7 @@ fn destination(id: Request, row: usize, strip: usize) -> Result<(), Rejection> {
 fn inspect(worker: &Worker, reply: &Reply, expected: &[usize]) -> Result<(), Rejection> {
     let strip = worker.strip.id;
     destination(reply.id, worker.epoch, strip)?;
-    if worker.sent.is_some() || worker.inbox.is_some() {
+    if worker.sent.is_some() || worker.inbox.is_some() || worker.completed.is_some() {
         return Err(Rejection::Busy);
     }
     if expected.len() != worker.staged.len() {

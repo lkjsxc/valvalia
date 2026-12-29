@@ -77,10 +77,15 @@ impl Reader {
                 return Err(fault(column, "eof"));
             };
             if column == 0 && b == b'e' {
+                let mut offset = 1usize;
                 for expected in [b'n', b'd', b'\n'] {
-                    if self.byte(0)? != Some(expected) {
+                    let Some(next) = self.byte(offset)? else {
+                        return Err(fault(offset, "eof"));
+                    };
+                    if next != expected {
                         return Err(fault(0, "byte"));
                     }
+                    offset += 1;
                 }
                 return Ok(None);
             }

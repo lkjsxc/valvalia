@@ -5,7 +5,7 @@ import re
 from oracle import components
 
 
-def counters(rows, cuts, rule=4):
+def counters(rows, cuts, rule=4, joined=False):
     bounds = [0, *cuts, len(rows[0])]
     strips = len(bounds) - 1
     totals = [v for v, _ in components(rows, rule)]
@@ -32,6 +32,8 @@ def counters(rows, cuts, rule=4):
                 contacts += rows[y-1][x-1] == row[x] == "#"
                 contacts += rows[y-1][x] == row[x-1] == "#"
         got = 8 * (9 * strips + 2 * n + 3 * local)
+        if joined:
+            got += 40 * strips
         sent = 8 * (3 * strips + 4 * n)
         incoming += got
         outgoing += sent

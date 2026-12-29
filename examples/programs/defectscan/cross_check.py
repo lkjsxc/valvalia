@@ -58,15 +58,19 @@ def exhaustive(check):
     print("checked 4096 mask/rule/layout combinations and 8 wider rolls")
 
 
-def protocol(check, here, call, same):
-    copy = check.root / "protocol"
+def fixture(check, here, name, stem, grants):
+    copy = check.root / name
     copy.mkdir()
     for path in here.glob("*.vva"):
         shutil.copy(path, copy)
     source = copy / "main.vva"
     modules = "".join(line for line in source.read_text().splitlines(True) if line.startswith("mod "))
-    source.write_text(modules + (here / "fixtures/protocol.vva").read_text())
-    cmd = check.compile(source, "delivery")
+    source.write_text(modules + (here / "fixtures" / (name + ".vva")).read_text())
+    return check.compile(source, stem, grants)
+
+
+def protocol(check, here, call, same):
+    cmd = fixture(check, here, "protocol", "delivery", ["--grant", "out"])
     same("protocol", call(cmd), b"7 rejected, 2 installed, 3 retired\n")
     check.count += 9
     idle = ["#.....", "#.....", "#.....", "#....#", ".....#"]

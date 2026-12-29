@@ -1,6 +1,6 @@
 use crate::runs::Run;
 
-#[derive(Copy, Clone)]
+#[derive(Copy, Clone, PartialEq)]
 pub struct Key {
     pub row: usize,
     pub column: usize,

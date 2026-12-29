@@ -3,6 +3,7 @@ use crate::edges::{self, Marked};
 use crate::strips::Strip;
 use crate::messages::{Batch, Touch, Request, Reply};
 use crate::runs::scan;
+use crate::receipt::Receipt;
 
 pub struct Worker {
     pub strip: Strip,
@@ -11,6 +12,7 @@ pub struct Worker {
     pub staged: Vec<Marked>,
     pub sent: Option<Batch>,
     pub inbox: Option<Reply>,
+    pub completed: Option<Receipt>,
 }
 
 // Ordered sweep. An old interval ending at the left endpoint is
@@ -45,13 +47,14 @@ impl Worker {
             staged: Vec::new(),
             sent: None,
             inbox: None,
+            completed: None,
         }
     }
 
     pub fn gather(&mut self, row: usize, marks: &[u8], rule: usize) {
         assert!(self.epoch == row);
         assert!(self.sent.is_none() && self.inbox.is_none());
-        assert!(self.staged.is_empty());
+        assert!(self.staged.is_empty() && self.completed.is_none());
         let mut spans = Vec::new();
         for span in scan(marks, self.strip.left, self.strip.right) {
             self.staged.push(Marked::local(span, spans.len()));
@@ -70,7 +73,7 @@ impl Worker {
         });
     }
 
-    pub fn install(&mut self) {
+    pub fn install(&mut self, acknowledge: bool) {
         let reply = self.inbox.take().unwrap();
         assert!(reply.id.matches(self.epoch, self.strip.id));
         assert!(self.staged.len() == reply.assignments.len());
@@ -79,6 +82,13 @@ impl Worker {
             self.staged[mapping.local].label = mapping.group;
         }
         self.installed = std::mem::take(&mut self.staged);
+        if acknowledge {
+            self.completed = Some(Receipt {
+                id: reply.id,
+                count: self.installed.len(),
+                edges: edges::labels(&self.installed),
+            });
+        }
         self.epoch += 1;
     }
 }

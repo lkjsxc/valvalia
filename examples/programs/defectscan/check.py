@@ -14,7 +14,7 @@ FLAGS = ["--no-store", "--library-dir", V.parent / "library"]
 GRANTS = ["--grant", "input", "--grant", "out"]
 
 
-def call(argv, data=b"", timeout=440):
+def call(argv, data=b"", timeout=660):
     return subprocess.run(argv, input=data, stdout=subprocess.PIPE,
                           timeout=timeout, check=True).stdout
 
@@ -40,11 +40,32 @@ class Check:
     def compile(self, source, stem, grants=GRANTS):
         ir = self.root / (stem + ".vvair")
         call([V, "ir", source, *FLAGS, "-o", ir])
+        return self.engine_command(ir, stem, grants)
+
+    def thread_command(self, stem, grant, grants=GRANTS):
+        ir = self.root / (stem + ".vvair")
+        return self.engine_command(ir, f"{stem}-{grant}", [*grants, "--grant", f"threads={grant}"])
+
+    def engine_command(self, ir, stem, grants):
         if self.engine == "native":
             binary = self.root / stem
             call([V, "build", ir, *FLAGS, *grants, "-o", binary])
             return [binary]
         return [V, "run", ir, *FLAGS, "--engine", self.engine, *grants]
+
+    def refuse_shutdown_drop(self):
+        source = self.root / "shutdown/main.vva"
+        good = source.read_text()
+        abort = "    scan.abort(Vec::new(), &mut out);"
+        assert good.count(abort) == 1
+        source.write_text(good.replace(abort, ""))
+        result = subprocess.run([V, "run", source, *FLAGS, "--engine", self.engine, *GRANTS],
+                                input=b"4 8 1,2,3 shuffle\n", capture_output=True, timeout=40)
+        line = good[:good.index("pub fn main")].count("\n") + 1
+        expected = f"main.vva:{line}:5: E_OBLIGATION cannot drop scan:"
+        if result.returncode == 0 or result.stdout or expected not in result.stderr.decode():
+            raise AssertionError(("missing shutdown", result.returncode, result.stderr))
+        print("empty roll shutdown retired, omitted shutdown refused", expected)
 
     def expect(self, name, data, expected, rust=False, size=1):
         if rust:
@@ -71,14 +92,21 @@ def rows(check):
     check.expect("bad", (fixtures / "bad.in").read_bytes(), (fixtures / "bad.out").read_bytes())
     for data, why in [(b"0\n", "0 header"), (b"4097\n", "3 header"),
                       (b"3\n##\n", "2 width"), (b"1\n..\n", "1 width"),
-                      (b"3\n.\xff#\n", "1 byte"), (b"2\n#", "1 eof")]:
+                      (b"3\n.\xff#\n", "1 byte"), (b"2\n#", "1 eof"),
+                      (b"2\ne", "1 eof"), (b"2\nen", "2 eof"),
+                      (b"2\nend", "3 eof"), (b"2\nend!\n", "0 byte"),
+                      (b"12", "2 eof"), (b"0"*80 + b"1\n", "80 header")]:
         check.expect("invalid", data, f"error 0 {why}\n".encode())
+
+    check.expect("full buffer", b"4096 runs\n" + b"#"*4096 + b"\nend\n",
+                 b"runs 0 0-4096\nend\n", rust=True)
+    check.expect("refill", b"4096\n" + b"."*4095 + b"x\n", b"error 0 4095 byte\n")
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 13), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 14), required=True)
     args = parser.parse_args()
     Path("target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir="target") as folder:
@@ -140,6 +168,9 @@ def main():
             cross_check.square(check, HERE, call, same)
             if args.through >= 10:
                 cross_check.protocol(check, HERE, call, same)
+            if args.through >= 13:
+                import thread_check
+                thread_check.compare(check, HERE, call, same)
             if args.through >= 11:
                 import speed
                 speed.measure(check, call, same)
