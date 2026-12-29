@@ -1,0 +1,61 @@
+use crate::fault::{Fault, fail, number};
+use crate::sheet::{Sheet, Track, MAX_OUTPUT};
+
+pub struct Change {
+    pub at: usize,
+    pub right: bool,
+    pub id: usize,
+}
+
+// Insert by input time. A pair of changes at the same instant commutes.
+pub fn add(sheet: &mut Sheet, row: &[&str], line: usize) -> Result<(), Fault> {
+    if row.len() != 5 { return Err(fail(line, "change")); }
+    let index = sheet.track_id(row[1]).ok_or(fail(line, "track"))?;
+    let at = number(row[2], line, "time", 0, 4095)? as usize;
+    let right = match row[3] {
+        "L" => false,
+        "R" => true,
+        _ => return Err(fail(line, "side")),
+    };
+    let id = sheet.filter_id(row[4]).ok_or(fail(line, "filter"))?;
+    let track = &mut sheet.tracks[index];
+    if at <= track.start || at >= track.start + track.samples.len() {
+        return Err(fail(line, "time"));
+    }
+    if track.changes.len() == 256 { return Err(fail(line, "changes")); }
+    let mut i = 0usize;
+    while i < track.changes.len() {
+        let old = &track.changes[i];
+        if old.at > at { break; }
+        if old.at == at && old.right == right {
+            return Err(fail(line, "conflict"));
+        }
+        i += 1;
+    }
+    track.changes.insert(i, Change { at, right, id });
+    Ok(())
+}
+
+pub fn end(sheet: &Sheet, track: &Track) -> usize {
+    let mut ids = [track.left, track.right];
+    let mut cursor = 0usize;
+    let mut stop = 0usize;
+    for at in track.start..track.start + track.samples.len() {
+        while cursor < track.changes.len() && track.changes[cursor].at == at {
+            let change = &track.changes[cursor];
+            if change.right { ids[1] = change.id; } else { ids[0] = change.id; }
+            cursor += 1;
+        }
+        let a = sheet.filters[ids[0]].taps.len();
+        let b = sheet.filters[ids[1]].taps.len();
+        stop = stop.max(at + a.max(b));
+    }
+    stop
+}
+
+pub fn validate(sheet: &Sheet) -> Result<(), Fault> {
+    for track in &sheet.tracks {
+        if end(sheet, track) > MAX_OUTPUT { return Err(fail(track.line, "length")); }
+    }
+    Ok(())
+}

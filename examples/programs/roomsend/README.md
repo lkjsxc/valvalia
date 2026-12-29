@@ -6,8 +6,8 @@ Run from the repository root with the compiler and its sibling library.
 ```sh
 p=examples/programs/roomsend
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter --grant input --grant out < "$p/fixtures/click.mix"
-python3 -B "$p/check.py" interpreter --through 4
-python3 -B "$p/check.py" native --through 4
+python3 -B "$p/check.py" interpreter --through 5
+python3 -B "$p/check.py" native --through 5
 rustc --edition=2021 -O "$p/reference.rs" -o target/room-ref
 target/room-ref < "$p/fixtures/click.mix"
 ```
@@ -40,3 +40,10 @@ per frame, padding the shorter side with zeros. The footer is
 
 `mix` aligns all tracks at their absolute starts, adds in wide integers and
 prints the same stereo format. Declaration order does not affect the mix.
+
+`change TRACK FRAME L|R FILTER` selects a declared filter before feeding that
+absolute input frame of a declared track. The first sample always uses the
+initial pair. Only later samples accept changes, at most one per channel
+and frame, 256 per track. Changes can appear out of order. The response of
+an earlier sample stays intact. Reproduce the deliberately erased echo with
+`python3 -B "$p/check.py" native --through 5 --mutant` or use interpreter.

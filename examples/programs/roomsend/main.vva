@@ -1,6 +1,7 @@
 //! Bounded, offline Room Send requests. Only the owner reads or writes.
 mod fault;
 mod sheet;
+mod schedule;
 mod parse;
 mod inspect;
 mod direct;

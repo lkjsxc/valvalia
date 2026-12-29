@@ -16,6 +16,7 @@ pub struct Track {
     pub right: usize,
     pub samples: Vec<i16>,
     pub line: usize,
+    pub changes: Vec<crate::schedule::Change>,
 }
 
 pub struct Sheet {

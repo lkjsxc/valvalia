@@ -9,6 +9,7 @@ struct Track {
     ids: [usize; 2],
     data: Vec<i16>,
     line: usize,
+    changes: Vec<(usize, usize, usize)>,
 }
 
 #[derive(Default)]
@@ -53,20 +54,37 @@ fn parse(src: &str) -> Answer<Sheet> {
                 if start + values.len() > 4096 {return Err((n, "length"))}
                 let data = values.iter().map(|v| v.parse().map_err(|_| (n,"sample")))
                     .collect::<Answer<Vec<i16>>>()?;
-                s.tracks.push(Track {name:key, start, ids, data, line:n});
+                s.tracks.push(Track {name:key, start, ids, data, line:n, changes: vec![]});
             }
             ["track", ..] => return Err((n,"initial")),
+            ["change", key, at, side, filter] => {
+                let t = s.tracks.iter_mut().find(|t| t.name == *key).ok_or((n,"track"))?;
+                let pos = at.parse::<usize>().ok().filter(|&x| x < 4096).ok_or((n,"time"))?;
+                let c = match *side {"L" => 0, "R" => 1, _ => return Err((n,"side"))};
+                let id = lookup(*filter, "filter")?;
+                if pos <= t.start || pos >= t.start+t.data.len() {return Err((n,"time"))}
+                if t.changes.len() == 256 {return Err((n,"changes"))}
+                if t.changes.iter().any(|&(p,k,_)| p == pos && c == k) {return Err((n,"conflict"))}
+                t.changes.push((pos,c,id));
+                t.changes.sort_by_key(|x| x.0);
+            }
+            ["change", ..] => return Err((n,"change")),
             _ => return Err((n,"record")),
         }
     }
     for t in &s.tracks {
-        for id in t.ids {
-            if !t.data.is_empty() && t.start + t.data.len() - 1 + s.filters[id].1.len() > 4096 {
+        for pos in t.start..t.start + t.data.len() {
+            if (0..2).any(|c| pos + s.filters[active(t,pos,c)].1.len() > 4096) {
                 return Err((t.line, "length"));
             }
         }
     }
     Ok(s)
+}
+
+fn active(t: &Track, at: usize, side: usize) -> usize {
+    t.changes.iter().rev().find(|&&(p,c,_)| p <= at && c == side)
+        .map_or(t.ids[side], |&(_,_,id)| id)
 }
 
 fn scale(x: i64) -> (i16, usize) {
@@ -79,7 +97,7 @@ fn channel(s: &Sheet, t: &Track, side: usize) -> Vec<i64> {
     let mut sums = vec![];
     for (i, &sample) in t.data.iter().enumerate() {
         let start = i + t.start;
-        let taps = &s.filters[t.ids[side]].1;
+        let taps = &s.filters[active(t,start,side)].1;
         sums.resize(sums.len().max(start + taps.len()), 0i64);
         for (j, &tap) in taps.iter().enumerate() {
             sums[start+j] += i64::from(sample) * i64::from(tap);
@@ -143,6 +161,9 @@ fn request(src: &str) -> Answer<String> {
     }
     for t in s.tracks {
         text += &format!("track {} {} {} {} {:?}\n", t.name, t.start, t.ids[0], t.ids[1], t.data);
+        for (at, c, id) in t.changes {
+            text += &format!("change {} {} {} {}\n", t.name, at, ["L","R"][c], id);
+        }
     }
     Ok(text + "end\n")
 }

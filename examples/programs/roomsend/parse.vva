@@ -57,21 +57,10 @@ fn track(sheet: &mut Sheet, row: &[&str], line: usize) -> Result<(), Fault> {
         let sample = number(row[i], line, "sample", -32768, 32767)?;
         samples.push(sample as i16);
     }
-    sheet.tracks.push(Track { name: id, start, left, right, samples, line });
+    sheet.tracks.push(Track { name: id, start, left, right, samples, line, changes: Vec::new() });
     Ok(())
 }
 
-fn validate(sheet: &Sheet) -> Result<(), Fault> {
-    for track in &sheet.tracks {
-        if !track.samples.is_empty() {
-            let left = sheet.filters[track.left].taps.len();
-            let right = sheet.filters[track.right].taps.len();
-            let end = track.start + track.samples.len() + left.max(right) - 1;
-            if end > MAX_OUTPUT { return Err(fail(track.line, "length")); }
-        }
-    }
-    Ok(())
-}
 
 pub fn read(source: &str) -> Result<Sheet, Fault> {
     let mut sheet = Sheet { filters: Vec::new(), tracks: Vec::new() };
@@ -84,9 +73,10 @@ pub fn read(source: &str) -> Result<Sheet, Fault> {
         match row[0] {
             "filter" => filter(&mut sheet, &row, line)?,
             "track" => track(&mut sheet, &row, line)?,
+            "change" => crate::schedule::add(&mut sheet, &row, line)?,
             _ => return Err(fail(line, "record")),
         }
     }
-    validate(&sheet)?;
+    crate::schedule::validate(&sheet)?;
     Ok(sheet)
 }

@@ -22,6 +22,8 @@ def sheet(filters, tracks):
     for tr in tracks:
         rows.append(f"track {tr.key} {tr.start} {tr.left} {tr.right} " +
                     " ".join(map(str, tr.data)))
+        for when, side, name in tr.changes:
+            rows.append(f"change {tr.key} {when} {'LR'[side]} {name}")
     return "\n".join(rows)
 
 

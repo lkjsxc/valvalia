@@ -11,6 +11,10 @@ pub fn describe(sheet: &Sheet) -> String {
         let left = track.left;
         let right = track.right;
         text.push_str(&format!("track {name} {start} {left} {right} {:?}\n", track.samples));
+        for change in &track.changes {
+            let side = if change.right { "R" } else { "L" };
+            text.push_str(&format!("change {} {} {} {}\n", track.name, change.at, side, change.id));
+        }
     }
     text.push_str("end\n");
     text

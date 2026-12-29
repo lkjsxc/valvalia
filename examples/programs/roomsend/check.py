@@ -1,6 +1,8 @@
 """Cumulative checks from the repository root. One compilation per request batch."""
 from oracle import Track, frames, stereo, gather, mono, sheet
 import argparse
+import shutil
+import itertools
 import difflib
 import os
 from pathlib import Path
@@ -87,6 +89,53 @@ def cases(stage):
         yield "stereo\n" + sheet(filters, tracks), "error 1 one-track\n"
 
 
+    if stage >= 5:
+        yield echo()
+        for a, b, at in itertools.product([-256, 0, 256], [-256, 0, 256], [1, 2]):
+            filters = {"a": [a, b], "b": [b, a], "c": [0]}
+            tracks = [Track("x", 0, "a", "c", [-32768, 7, 2], [(at, 1, "a"), (at, 0, "b")])]
+            yield "mix\n" + sheet(filters, tracks), stereo(frames(filters, tracks))
+        base = "mix\nfilter f 0 256\ntrack x 2 f f 1 0 2\n"
+        for change, why in [("x 2 L f", "time"), ("x 5 L f", "time"), ("y 3 L f", "track"),
+                            ("x 3 Z f", "side"), ("x 3 R a", "filter"), ("x", "change")]:
+            yield base + "change " + change, "error 4 " + why + "\n"
+        yield base + "change x 3 L f\nchange x 3 L f", "error 5 conflict\n"
+        yield ("inspect\n" + base[4:] + "change x 4 R f\nchange x 3 L f",
+               "rate 8000\nfilter f [0, 256]\ntrack x 2 0 0 [1, 0, 2]\n"
+               "change x 3 L 0\nchange x 4 R 0\nend\n")
+
+
+def echo():
+    filters = {"old": [0, 256], "dry": [256], "off": [0]}
+    tracks = [Track("clap", 0, "old", "dry", [100, 0], [(1, 0, "off")])]
+    return (HERE / "fixtures/echo.mix").read_text(), stereo(frames(filters, tracks))
+
+
+def mutant(engine, tmp, cmd):
+    folder = tmp / "cleared"
+    folder.mkdir()
+    for path in HERE.glob("*.vva"):
+        shutil.copy(path, folder)
+    path = folder / "direct.vva"
+    before = path.read_text()
+    site = "                select(&mut active, change.right, response);"
+    assert before.count(site) == 1
+    path.write_text(before.replace(site, site + """
+                let side = if change.right { 1usize } else { 0usize };
+                for k in at..sums.len() { sums[k][side] = 0; }"""))
+    data, expected = batch([echo()])
+    good = process(cmd, data)
+    equal(engine, good, expected)
+    bad = process([folder / "main.vva" if p == HERE / "main.vva" else p for p in cmd], data)
+    equal("mutated output", bad, b"0 25600 0 100\n0 0 0 0\nframes 2 clips 0 0\n")
+    try:
+        equal("cleared delays", bad, expected)
+    except AssertionError as e:
+        print(engine, "correct", good.decode(), "rejected mutant", e)
+    else:
+        raise AssertionError("mutant passed")
+
+
 def batch(rows):
     source = "\n---\n".join(x for x, _ in rows).encode()
     assert len(source) <= 131072
@@ -101,6 +150,9 @@ def verify(engine, stage, tmp):
     equal("Rust", process([rust], data), expected)
     cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine,
            "--grant", "input", "--grant", "out"]
+    if args.mutant:
+        mutant(engine, tmp, cmd)
+        return
     equal(engine, process(cmd, data), expected)
     print(f"{engine} + Rust through {stage} complete {len(rows)}/{len(rows)} requests "
           f"{len(expected)} bytes")
@@ -109,7 +161,8 @@ def verify(engine, stage, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 5), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 6), required=True)
+    parser.add_argument("--mutant", action="store_true")
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as scratch:
