@@ -1,0 +1,7 @@
+struct Scan { price: usize }
+pub fn main() {
+    let mut basket = vec![Scan { price: 100 }];
+    let unit = &basket[0];
+    basket.push(Scan { price: 25 });
+    assert_eq!(unit.price, 100);
+}

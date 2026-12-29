@@ -1,0 +1,7 @@
+fn spend(free: &mut usize) -> usize { *free -= 1; *free }
+pub fn main() {
+    let mut left = 2usize;
+    let mut right = 2usize;
+    let (a, b) = par { spend(&mut left), spend(&mut right) };
+    assert_eq!(a + b, 2);
+}

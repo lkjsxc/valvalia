@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 
 from oracle import expected
+from refusals import check_contracts
 from workload import workload
 
 HERE = Path(__file__).resolve().parent
@@ -69,6 +70,8 @@ def main():
         compare("rust", want, execute([rust], script))
         cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", args.engine, *GRANTS]
         compare(args.engine, want, execute(cmd, script))
+        if args.through >= 12:
+            check_contracts(V, FLAGS, args.engine, temp)
         print(f"PASS through {args.through} {args.engine} + rust, "
               f"{len(script.splitlines())} commands, {len(want.splitlines())} rows")
 

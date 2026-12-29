@@ -100,3 +100,23 @@ of every run. Sum of per-lane peaks can exceed the number of plans live at
 the same instant. The cumulative suite uses two batches per combination.
 [The reduced case](fixtures/11.txt) also adds an offer after populating the
 cache. Python branches on the oldest unassigned scan for six or more units.
+
+## What the checker can reject
+
+The [contract cases](contracts/) each have an `_ok` twin. The check pins
+the first error's location and code on compiler 5f793c0e2. rustc checks the
+same text where possible, with scoped thread equivalents for paired calls
+and an ordinary Rust struct for the ticket.
+
+| Mistake | valvalia | Rust |
+| --- | --- | --- |
+| Drop rules while the receipt still uses a name | E_BORROW | E0505 |
+| Edit under a live scan view | E_BORROW | E0502 |
+| Send the same plan twice | E_MOVE | E0382 |
+| Return with an unsettled ticket | E_OBLIGATION | allowed |
+| Lend one mutable balance to both workers | E_BORROW | E0499 |
+| Give a pricing arm stdout | E_AUTHORITY | allowed |
+
+The linear type requires discharge on every normal path. The program still
+checks ticket identity, reply freshness, reservations, balances and prices.
+The compiler cannot guarantee progress through a trap or exhausted host.

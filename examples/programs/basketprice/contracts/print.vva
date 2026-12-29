@@ -1,0 +1,6 @@
+fn price(n: usize) -> usize { n }
+fn quote(out: &mut Stdout) -> usize { out.write(b"price\n"); 60 }
+pub fn main(mut out: Stdout) {
+    let (a, b) = par { quote(&mut out), price(75) };
+    assert_eq!(a + b, 135);
+}

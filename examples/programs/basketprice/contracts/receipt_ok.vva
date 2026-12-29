@@ -1,0 +1,8 @@
+struct Rule { name: String }
+fn label(rules: &[Rule]) -> &str { rules[0].name.as_str() }
+pub fn main() {
+    let rules = vec![Rule { name: String::from("A") }];
+    let receipt = label(&rules);
+    assert_eq!(receipt, "A");
+    drop(rules);
+}
