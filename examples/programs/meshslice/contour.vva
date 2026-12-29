@@ -1,0 +1,111 @@
+use crate::exact::Point;
+use crate::model::Issue;
+use crate::section::Section;
+use crate::stitch;
+
+// A ring stores the closing point only once. The text renderer repeats it.
+pub struct Ring {
+    pub points: Vec<Point>,
+}
+
+fn compare(a: Point, b: Point) -> i64 {
+    let dx = a.x * b.d - b.x * a.d;
+    if dx != 0 {
+        return dx;
+    }
+    a.y * b.d - b.y * a.d
+}
+
+#[derive(Clone, Copy)]
+struct Walk {
+    start: usize,
+    backwards: bool,
+}
+
+impl Walk {
+    fn index(&self, distance: usize, size: usize) -> usize {
+        if self.backwards {
+            (self.start + size - distance) % size
+        } else {
+            (self.start + distance) % size
+        }
+    }
+}
+
+fn precedes(points: &[Point], ids: &[usize], a: Walk, b: Walk) -> bool {
+    for offset in 0..ids.len() {
+        let i = ids[a.index(offset, ids.len())];
+        let j = ids[b.index(offset, ids.len())];
+        let order = compare(points[i], points[j]);
+        if order != 0 {
+            return order < 0;
+        }
+    }
+    false
+}
+
+fn canonical(points: &[Point], ids: &[usize]) -> Ring {
+    let mut best = Walk {
+        start: 0,
+        backwards: false,
+    };
+    for i in 0..ids.len() {
+        if compare(points[ids[i]], points[ids[best.start]]) > 0 {
+            continue;
+        }
+        for backwards in [false, true] {
+            let candidate = Walk {
+                start: i,
+                backwards,
+            };
+            if precedes(points, ids, candidate, best) {
+                best = candidate;
+            }
+        }
+    }
+    let mut ordered = Vec::new();
+    for offset in 0..ids.len() {
+        ordered.push(points[ids[best.index(offset, ids.len())]]);
+    }
+    Ring { points: ordered }
+}
+
+fn before(a: &Ring, b: &Ring) -> bool {
+    let common = a.points.len().min(b.points.len());
+    for i in 0..common {
+        let order = compare(a.points[i], b.points[i]);
+        if order != 0 {
+            return order < 0;
+        }
+    }
+    a.points.len() < b.points.len()
+}
+
+pub fn contours(section: &Section) -> Result<Vec<Ring>, Issue> {
+    let loops = stitch::join(section.points.len(), &section.segments)?;
+    let mut rings = Vec::new();
+    for ids in &loops {
+        let ring = canonical(&section.points, ids);
+        let mut i = rings.len();
+        while i > 0 && before(&ring, &rings[i - 1]) {
+            i -= 1;
+        }
+        rings.insert(i, ring);
+    }
+    Ok(rings)
+}
+
+pub fn describe(rings: &[Ring], k: i64) -> String {
+    let mut text = format!("layer {}\n", k);
+    for ring in rings {
+        text.push_str("loop");
+        for p in &ring.points {
+            text.push(' ');
+            text.push_str(&p.text());
+        }
+        text.push(' ');
+        text.push_str(&ring.points[0].text());
+        text.push('\n');
+    }
+    text
+}

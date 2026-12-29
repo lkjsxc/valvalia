@@ -1,0 +1,238 @@
+// Inspect nested contours by containment, independently of their winding.
+// This diagnostic is meaningful for simple, disjoint shells. It does not
+// attempt to verify every pair of edges for self-intersection.
+use crate::contour::Ring;
+use crate::exact::{reduced, Point, Ratio};
+use crate::model::Issue;
+
+#[derive(Clone, Copy)]
+struct Bounds {
+    left: Ratio,
+    right: Ratio,
+    bottom: Ratio,
+    top: Ratio,
+}
+
+fn less(a: Ratio, b: Ratio) -> bool {
+    a.n * b.d < b.n * a.d
+}
+
+fn x(p: Point) -> Ratio {
+    Ratio { n: p.x, d: p.d }
+}
+
+fn y(p: Point) -> Ratio {
+    Ratio { n: p.y, d: p.d }
+}
+
+fn text(value: Ratio) -> String {
+    reduced(value.n, value.d).text()
+}
+
+fn bounds(ring: &Ring) -> Bounds {
+    let first = ring.points[0];
+    let mut area = Bounds {
+        left: x(first),
+        right: x(first),
+        bottom: y(first),
+        top: y(first),
+    };
+    for point in &ring.points {
+        let u = x(*point);
+        let v = y(*point);
+        if less(u, area.left) {
+            area.left = u;
+        }
+        if less(area.right, u) {
+            area.right = u;
+        }
+        if less(v, area.bottom) {
+            area.bottom = v;
+        }
+        if less(area.top, v) {
+            area.top = v;
+        }
+    }
+    area
+}
+
+impl Bounds {
+    fn excludes(&self, sample: Point) -> bool {
+        less(x(sample), self.left)
+            || less(self.right, x(sample))
+            || less(y(sample), self.bottom)
+            || less(self.top, y(sample))
+    }
+
+    fn describe(&self) -> String {
+        format!(
+            "{},{} {},{}",
+            text(self.left),
+            text(self.bottom),
+            text(self.right),
+            text(self.top)
+        )
+    }
+}
+
+fn side(a: Point, b: Point, p: Point) -> i64 {
+    let ab = a.x * b.y - a.y * b.x;
+    let bp = b.x * p.y - b.y * p.x;
+    let pa = p.x * a.y - p.y * a.x;
+    ab * p.d + bp * a.d + pa * b.d
+}
+
+fn between(a: Ratio, p: Ratio, b: Ratio) -> bool {
+    if less(a, b) {
+        !less(p, a) && !less(b, p)
+    } else {
+        !less(p, b) && !less(a, p)
+    }
+}
+
+enum Location {
+    Inside,
+    Outside,
+    Boundary,
+}
+
+fn locate(ring: &Ring, sample: Point, detect_contact: bool) -> Location {
+    let mut previous = ring.points[ring.points.len() - 1];
+    let mut odd = false;
+    for point in &ring.points {
+        let a = previous;
+        let b = *point;
+        previous = b;
+        let sign = side(a, b, sample);
+        if detect_contact
+            && sign == 0
+            && between(x(a), x(sample), x(b))
+            && between(y(a), y(sample), y(b))
+        {
+            return Location::Boundary;
+        }
+        let below_a = less(y(sample), y(a));
+        let below_b = less(y(sample), y(b));
+        if below_a != below_b && (sign > 0) == below_b {
+            odd = !odd;
+        }
+    }
+    if odd {
+        Location::Inside
+    } else {
+        Location::Outside
+    }
+}
+
+pub struct Nesting {
+    depth: Vec<usize>,
+    parent: Vec<usize>,
+    regions: Vec<Bounds>,
+}
+
+pub enum Ambiguity {
+    Contact(usize, usize),
+    NoParent(usize),
+}
+
+impl From<Ambiguity> for Issue {
+    fn from(problem: Ambiguity) -> Issue {
+        let cause = match problem {
+            Ambiguity::Contact(a, b) => format!("contact {} {}", a + 1, b + 1),
+            Ambiguity::NoParent(i) => format!("nesting {}", i + 1),
+        };
+        Issue { line: 0, cause }
+    }
+}
+
+pub fn classify(rings: &[Ring]) -> Result<Nesting, Ambiguity> {
+    let mut regions = Vec::new();
+    for ring in rings {
+        regions.push(bounds(ring));
+    }
+    let mut depth = vec![0usize; rings.len()];
+    let mut containers = Vec::new();
+    for i in 0..rings.len() {
+        let sample = rings[i].points[0];
+        let mut outer = Vec::new();
+        for j in 0..rings.len() {
+            if i == j || regions[j].excludes(sample) {
+                continue;
+            }
+            match locate(&rings[j], sample, true) {
+                Location::Inside => outer.push(j),
+                Location::Outside => {}
+                Location::Boundary => return Err(Ambiguity::Contact(i, j)),
+            }
+        }
+        depth[i] = outer.len();
+        containers.push(outer);
+    }
+    let mut parent = vec![0usize; rings.len()];
+    for i in 0..rings.len() {
+        if depth[i] == 0 {
+            continue;
+        }
+        for j in &containers[i] {
+            if depth[*j] + 1 == depth[i] {
+                parent[i] = *j + 1;
+                break;
+            }
+        }
+        if parent[i] == 0 {
+            return Err(Ambiguity::NoParent(i));
+        }
+    }
+    Ok(Nesting {
+        depth,
+        parent,
+        regions,
+    })
+}
+
+impl Nesting {
+    // At a horizontal edge use parity just above it, in accordance with
+    // the same half-open y rule as the fill cutter. Region 0 is outside.
+    pub fn owner(&self, rings: &[Ring], sample: Point) -> (usize, bool) {
+        let mut owner = 0usize;
+        let mut odd = false;
+        for i in 0..rings.len() {
+            if self.regions[i].excludes(sample) {
+                continue;
+            }
+            if let Location::Inside = locate(&rings[i], sample, false) {
+                odd = !odd;
+                if owner == 0 || self.depth[i] > self.depth[owner - 1] {
+                    owner = i + 1;
+                }
+            }
+        }
+        (owner, odd)
+    }
+
+    pub fn describe(&self, rings: &[Ring]) -> String {
+        let mut text = String::new();
+        for i in 0..rings.len() {
+            let kind = if self.depth[i] == 0 {
+                "outer"
+            } else if self.depth[i] % 2 == 1 {
+                "hole"
+            } else {
+                "island"
+            };
+            text.push_str(&format!(
+                "ring {} {} parent {} depth {} ",
+                i + 1,
+                kind,
+                self.parent[i],
+                self.depth[i]
+            ));
+            text.push_str(&format!(
+                "points {} bounds {}\n",
+                rings[i].points.len(),
+                self.regions[i].describe()
+            ));
+        }
+        text
+    }
+}

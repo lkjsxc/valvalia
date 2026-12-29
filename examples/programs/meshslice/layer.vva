@@ -1,0 +1,32 @@
+use crate::model::Issue;
+use crate::section::{self, Section};
+use crate::{contour, fill, route};
+
+#[derive(Clone, Copy)]
+pub enum Detail {
+    Segments,
+    Loops,
+    Spans,
+    Route,
+}
+
+// Render into owned storage. No partial contour or row escapes on failure.
+pub fn render(section: &Section, k: i64, detail: Detail) -> Result<String, Issue> {
+    if let Detail::Segments = detail {
+        return Ok(section::describe(section, k));
+    }
+    let rings = contour::contours(section)?;
+    let mut text = contour::describe(&rings, k);
+    match detail {
+        Detail::Segments | Detail::Loops => {}
+        Detail::Spans => {
+            let rows = fill::hatch(&rings)?;
+            text.push_str(&fill::describe(&rows));
+        }
+        Detail::Route => {
+            let rows = fill::hatch(&rings)?;
+            text.push_str(&route::plan(&rows)?);
+        }
+    }
+    Ok(text)
+}

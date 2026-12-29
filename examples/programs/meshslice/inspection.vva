@@ -1,0 +1,173 @@
+// Inspect a plane even on an invalid surface. The diagnostic describes
+// intersected edges. Only closed input can reach classification or fill.
+use crate::contour::{self, Ring};
+use crate::edges::{self, Topology};
+use crate::fill;
+use crate::model::{Issue, Mesh, Request};
+use crate::probe;
+use crate::section::Section;
+use crate::surface::{self, Catalog};
+use crate::{region, sweep};
+
+struct Summary {
+    empty: usize,
+    closed: usize,
+    broken: usize,
+    skipped: usize,
+    first_empty: Option<i64>,
+    first_broken: Option<i64>,
+}
+
+impl Summary {
+    fn new() -> Summary {
+        Summary {
+            empty: 0,
+            closed: 0,
+            broken: 0,
+            skipped: 0,
+            first_empty: None,
+            first_broken: None,
+        }
+    }
+
+    fn missing(&mut self, k: i64) {
+        self.empty += 1;
+        if self.first_empty.is_none() {
+            self.first_empty = Some(k);
+        }
+    }
+
+    fn damaged(&mut self, k: i64) {
+        self.broken += 1;
+        if self.first_broken.is_none() {
+            self.first_broken = Some(k);
+        }
+    }
+
+    fn report(&self) -> String {
+        let mut text = format!(
+            "layers closed {} empty {} broken {} skipped {}\n",
+            self.closed, self.empty, self.broken, self.skipped
+        );
+        if let Some(k) = self.first_empty {
+            text.push_str(&format!("first-empty {}\n", k));
+        }
+        if let Some(k) = self.first_broken {
+            text.push_str(&format!("first-broken {}\n", k));
+        }
+        text
+    }
+}
+
+fn contributions(index: &Catalog, layer: &Section) -> String {
+    let mut counts = vec![0usize; index.surfaces.len()];
+    for segment in &layer.segments {
+        counts[index.face_surface[segment.face]] += 1;
+    }
+    let mut text = String::new();
+    for i in 0..counts.len() {
+        if counts[i] != 0 {
+            text.push_str(&format!("surface {} segments {}\n", i + 1, counts[i]));
+        }
+    }
+    text
+}
+
+fn coverage(rings: &[Ring], row: Option<i64>) -> Result<String, Issue> {
+    let nesting = region::classify(rings)?;
+    let mut text = nesting.describe(rings);
+    let runs = fill::hatch(rings)?;
+    let mut rows = 0usize;
+    let mut split = 0usize;
+    let mut start = 0usize;
+    while start < runs.len() {
+        let mut finish = start + 1;
+        while finish < runs.len() && runs[finish].j == runs[start].j {
+            finish += 1;
+        }
+        rows += 1;
+        if finish > start + 1 {
+            split += 1;
+        }
+        start = finish;
+    }
+    text.push_str(&format!(
+        "rows {} split {} spans {}\n",
+        rows,
+        split,
+        runs.len()
+    ));
+    if let Some(j) = row {
+        text.push_str(&probe::describe(rings, &nesting, &runs, j)?);
+    }
+    Ok(text)
+}
+
+struct Inspector<'a> {
+    mesh: &'a Mesh,
+    table: &'a Topology,
+    catalog: Catalog<'a>,
+    valid: bool,
+    row: Option<i64>,
+    summary: Summary,
+}
+
+impl<'a> Inspector<'a> {
+    fn plane(&mut self, k: i64, layer: &Section) -> Result<String, Issue> {
+        let mut text = format!("layer {} ", k);
+        if layer.segments.is_empty() {
+            self.summary.missing(k);
+            text.push_str("empty\n");
+            return Ok(text);
+        }
+        let detail = contributions(&self.catalog, layer);
+        if !self.valid {
+            let defects = self.catalog.defects(self.mesh, self.table, k);
+            if defects.is_empty() {
+                self.summary.skipped += 1;
+                text.push_str("skipped\n");
+            } else {
+                self.summary.damaged(k);
+                text.push_str("broken\n");
+            }
+            text.push_str(&detail);
+            text.push_str(&defects);
+            return Ok(text);
+        }
+        let rings = contour::contours(layer)?;
+        let data = coverage(&rings, self.row)?;
+        self.summary.closed += 1;
+        text.push_str("closed\n");
+        text.push_str(&detail);
+        text.push_str(&data);
+        Ok(text)
+    }
+}
+
+pub fn run(mesh: &Mesh, request: &Request, out: &mut Stdout) -> Result<(), Issue> {
+    let table = edges::index(mesh);
+    let catalog = surface::catalog(mesh, &table);
+    out.write(catalog.summary(&table).as_bytes());
+    let valid = edges::closed(&table).is_ok();
+    if !valid {
+        out.write(b"invalid-surface\n");
+    }
+    let mut inspector = Inspector {
+        mesh,
+        table: &table,
+        catalog,
+        valid,
+        row: request.row,
+        summary: Summary::new(),
+    };
+    let plan = sweep::calendar(mesh);
+    let mut cursor = plan.begin();
+    for offset in 0..request.count {
+        let k = request.first + offset as i64;
+        let section = cursor.next(mesh, &table, &plan, k)?;
+        let text = inspector.plane(k, &section)?;
+        out.write(text.as_bytes());
+    }
+    out.write(inspector.summary.report().as_bytes());
+    Ok(())
+}

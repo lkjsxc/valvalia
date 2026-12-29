@@ -1,0 +1,6 @@
+pub fn main() -> usize {
+    let mut vertices = vec![4usize, 6, 9];
+    vertices.push(12);
+    let face = &vertices[..3];
+    face[1]
+}
