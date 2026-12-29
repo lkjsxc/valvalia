@@ -1,0 +1,73 @@
+"""One input stream and an exact, nonempty answer for each line."""
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+TARGET = ROOT / "target" / "fencecross"
+FIX = HERE / "fixtures"
+
+
+def written(name):
+    lines = (FIX / f"{name}.in").read_text().splitlines()
+    outputs = (FIX / f"{name}.out").read_text().splitlines()
+    assert lines and len(lines) == len(outputs)
+    yield from zip(lines, outputs, strict=True)
+
+
+def cases(through):
+    yield from written("route")
+
+def limits():
+    base = "parse 1 1 z a + 0 0 1 1"
+    yield base + "".join(f" p {i} 1 1" for i in range(513)) + " finish", "error 2059 samples"
+    yield base + " + 0 0 1 1" * 256 + " finish", "error 1286 rectangles"
+    names = [chr(97+i//26) + chr(97+i%26) for i in range(65)]
+    yield "parse 1 1" + "".join(f" z {n} + 1 1 2 2" for n in names) + " finish", "error 452 zones"
+    yield "parse 1 1" + "".join(f" b {i+1}" for i in range(17)), "error 36 bins"
+    yield "a" * 32769, "error 0 length"
+
+
+def command(engine):
+    if engine == "rust":
+        return [str(TARGET / "reference")]
+    compiler = Path(os.environ["VALVALIA_COMPILER"]).resolve()
+    return [str(compiler), "run", str(HERE / "main.vva"), "--no-store",
+            "--library-dir", str(compiler.parent / "library"), "--engine", engine,
+            "--grant", "input", "--grant", "out"]
+
+
+def verify(label, args, rows):
+    assert rows
+    src = "".join(line + "\n" for line, _ in rows).encode()
+    expected = "".join(ans + "\n" for _, ans in rows).encode()
+    result = subprocess.run(args, input=src, stdout=subprocess.PIPE, timeout=180)
+    actual = result.stdout.splitlines()
+    ok = sum(a.decode() == b for a, (_, b) in zip(actual, rows))
+    details = (f"{label} expected={len(rows)} completed={len(actual)} matched={ok} "
+               f"missing={max(0,len(rows)-len(actual))}")
+    if result.returncode or result.stdout != expected:
+        for i, (line, answer) in enumerate(rows):
+            if i >= len(actual) or actual[i].decode() != answer:
+                print(f"row {i+1} {line[:500]}\nwant {answer[:1000]}\ngot {actual[i:i+1]!s:.1000}",
+                      file=sys.stderr)
+                break
+        raise SystemExit(f"{details} failed status={result.returncode}")
+    print(f"{details} complete", flush=True)
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("engine", choices=["interpreter", "native", "rust"])
+    p.add_argument("--through", required=True, type=int, choices=range(1, 2))
+    p.add_argument("--limits", action="store_true")
+    args = p.parse_args()
+    TARGET.mkdir(parents=True, exist_ok=True)
+    verify(f"{args.engine} stage={args.through}", command(args.engine), list(cases(args.through)) + (list(limits()) if args.limits else []))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,157 @@
+use crate::model::{Route, Zone, Rect, Point, Problem, error};
+use crate::model::{LIMIT, GRID, MAX_BINS, MAX_POINTS, MAX_RECTS, MAX_ZONES};
+
+struct Words<'a> {
+    tokens: Vec<&'a str>,
+    pos: usize,
+}
+
+struct NumberError {
+    at: usize,
+}
+
+impl From<NumberError> for Problem {
+    fn from(e: NumberError) -> Problem {
+        error(e.at, "integer")
+    }
+}
+
+fn decimal(word: &str, at: usize) -> Result<i64, NumberError> {
+    match word.parse::<i64>() {
+        Ok(n) => Ok(n),
+        Err(_) => Err(NumberError { at }),
+    }
+}
+
+impl<'a> Words<'a> {
+    fn here(&self) -> usize { self.pos + 1 }
+
+    fn peek(&self) -> &'a str {
+        if self.pos < self.tokens.len() { self.tokens[self.pos] } else { "" }
+    }
+
+    fn take(&mut self) -> Result<&'a str, Problem> {
+        if self.pos == self.tokens.len() {
+            return Err(error(self.here(), "missing"));
+        }
+        let i = self.pos;
+        self.pos += 1;
+        Ok(self.tokens[i])
+    }
+
+    fn number(&mut self, lo: i64, hi: i64) -> Result<i64, Problem> {
+        let at = self.here();
+        let n = decimal(self.take()?, at)?;
+        if n < lo || n > hi {
+            return Err(error(at, "range"));
+        }
+        Ok(n)
+    }
+
+    fn coord(&mut self) -> Result<i64, Problem> {
+        self.number(-GRID, GRID)
+    }
+
+    fn rectangle(&mut self) -> Result<Rect, Problem> {
+        let at = self.here();
+        let hole = self.take()? == "-";
+        let left = self.coord()?;
+        let bottom = self.coord()?;
+        let right = self.coord()?;
+        let top = self.coord()?;
+        if left >= right || bottom >= top {
+            return Err(error(at, "area"));
+        }
+        Ok(Rect { hole, left, bottom, right, top })
+    }
+
+    fn zone(&mut self, zones: &[Zone], total: &mut usize) -> Result<Zone, Problem> {
+        let at = self.here();
+        if zones.len() == MAX_ZONES { return Err(error(at, "zones")); }
+        self.take()?;
+        let name = self.take()?;
+        if name.len() > 16 || !name.bytes().all(|b| b >= b'a' && b <= b'z') {
+            return Err(error(at + 1, "name"));
+        }
+        for z in zones {
+            if z.name == name { return Err(error(at + 1, "duplicate")); }
+        }
+        let mut rects = Vec::new();
+        let mut included = false;
+        while self.peek() == "+" || self.peek() == "-" {
+            if *total == MAX_RECTS { return Err(error(self.here(), "rectangles")); }
+            let r = self.rectangle()?;
+            if !r.hole { included = true; }
+            rects.push(r);
+            *total += 1;
+        }
+        if !included { return Err(error(at, "include")); }
+        Ok(Zone { name: String::from(name), rects })
+    }
+
+    fn point(&mut self) -> Result<Point, Problem> {
+        let t = self.number(0, LIMIT)?;
+        let x = self.coord()?;
+        let y = self.coord()?;
+        Ok(Point { t, x, y })
+    }
+}
+
+// Scan each byte once. Slicing a long unconsumed suffix for every token
+// is particularly expensive when interpreting this program.
+fn split(line: &str) -> Vec<&str> {
+    let bytes = line.as_bytes();
+    let mut tokens = Vec::new();
+    let mut start = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == 32 || bytes[i] == 9 || bytes[i] == 13 || bytes[i] == 12 {
+            if start < i { tokens.push(&line[start..i]); }
+            start = i + 1;
+        }
+        i += 1;
+    }
+    if start < i { tokens.push(&line[start..i]); }
+    tokens
+}
+
+pub fn parse(line: &str) -> Result<Route, Problem> {
+    let tokens = split(line);
+    let mut words = Words { tokens, pos: 0 };
+    let mode = String::from(words.take()?);
+    if mode != "parse" { return Err(error(1, "mode")); }
+    let gap = words.number(1, LIMIT)?;
+    let dwell = words.number(1, LIMIT)?;
+    let mut bins: Vec<i64> = Vec::new();
+    while words.peek() == "b" {
+        if bins.len() == MAX_BINS { return Err(error(words.here(), "bins")); }
+        words.take()?;
+        let n = words.number(1, LIMIT)?;
+        if !bins.is_empty() && n <= bins[bins.len() - 1] {
+            return Err(error(words.pos, "order"));
+        }
+        bins.push(n);
+    }
+    let mut zones: Vec<Zone> = Vec::new();
+    let mut total = 0usize;
+    while words.peek() == "z" {
+        let zone = words.zone(&zones, &mut total)?;
+        zones.push(zone);
+    }
+    if zones.is_empty() { return Err(error(words.here(), "map")); }
+    let mut points: Vec<Point> = Vec::new();
+    while words.peek() == "p" {
+        if points.len() == MAX_POINTS { return Err(error(words.here(), "samples")); }
+        words.take()?;
+        let at = words.here();
+        let point = words.point()?;
+        if !points.is_empty() && point.t <= points[points.len() - 1].t {
+            return Err(error(at, "time"));
+        }
+        points.push(point);
+    }
+    if words.peek() != "finish" { return Err(error(words.here(), "finish")); }
+    words.take()?;
+    if words.peek() != "" { return Err(error(words.here(), "trailing")); }
+    Ok(Route { mode, gap, dwell, bins, zones, points })
+}

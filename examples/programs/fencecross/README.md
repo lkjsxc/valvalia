@@ -1,0 +1,32 @@
+# Fence Cross
+
+Run from the repository root. Set `VALVALIA_COMPILER` to the full path of a
+valvalia compiler with its matching `library` directory next to it.
+
+```sh
+"$VALVALIA_COMPILER" run examples/programs/fencecross/main.vva --engine native \
+  --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" \
+  --grant input --grant out <examples/programs/fencecross/fixtures/route.in
+
+p=examples/programs/fencecross
+mkdir -p target/fencecross
+rustc --edition=2021 -O "$p/reference.rs" -o target/fencecross/reference
+for engine in interpreter native rust; do
+    python3 -B "$p/check.py" "$engine" --through 1
+done
+```
+
+Each line is one independent route. Use spaces between fields.
+`parse GAP DWELL` reads positive limits in ticks. Then write zero or more
+`b TICKS` for increasing positive duration cutoffs. A map has one or more
+`z NAME` groups, each with one or more `+ LEFT BOTTOM RIGHT TOP` rectangles.
+Use `-` in place of `+` for exclusions. Give distinct names of 1–16 lowercase
+ASCII letters. Finally write any number of `p TIME X Y` reports in strictly
+increasing time order, then `finish`. The reply echoes normalized records,
+or `error FIELD REASON` for a one-based field number (zero for line errors).
+
+Coordinates are integers in −500 through 500. Tick values are integers in
+0 through 1,000,000. Each rectangle has positive area. A request can have
+16 cutoffs, 64 zones, 256 rectangles in total and 512 samples. The reader
+keeps up to 32,768 bytes per line plus one overflow byte. Use `--limits`
+with the checker to exercise the larger rejection cases.

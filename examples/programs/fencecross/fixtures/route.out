@@ -1,0 +1,21 @@
+route 6 3 b 1 b 3 z depot + 0 0 2 2 - 0 1 1 2 z ox + -4 -5 0 1 p 0 -1 1 p 6 3 1
+route 1 1 z gate + -500 -500 500 500
+error 2 range
+error 3 range
+error 12 duplicate
+error 4 include
+error 6 area
+error 6 area
+error 16 time
+error 12 range
+error 13 range
+error 12 range
+error 14 missing
+error 11 finish
+error 12 trailing
+error 4 map
+error 5 name
+error 7 order
+error 3 integer
+error 2 integer
+error 1 mode

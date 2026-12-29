@@ -1,0 +1,45 @@
+mod model;
+mod parse;
+
+fn analyze(line: &str) -> Result<String, model::Problem> {
+    let route = parse::parse(line)?;
+    Ok(model::records(&route))
+}
+
+fn respond(line: &[u8], out: &mut Stdout) {
+    if line.len() > 32768 {
+        out.write(b"error 0 length\n");
+        return;
+    }
+    let Ok(text) = std::str::from_utf8(line) else {
+        out.write(b"error 0 utf8\n");
+        return;
+    };
+    let result = match analyze(text) {
+        Ok(report) => report,
+        Err(e) => format!("error {} {}", e.at, e.code),
+    };
+    out.write(result.as_bytes());
+    out.write(b"\n");
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let mut chunk = [0u8; 4096];
+    let mut line = Vec::new();
+    loop {
+        let n = input.read(&mut chunk).unwrap();
+        if n == 0 { break; }
+        let mut i = 0usize;
+        while i < n {
+            let byte = chunk[i];
+            i += 1;
+            if byte == b'\n' {
+                respond(&line, &mut out);
+                line.clear();
+            } else if line.len() <= 32768 {
+                line.push(byte);
+            }
+        }
+    }
+    if !line.is_empty() { respond(&line, &mut out); }
+}
