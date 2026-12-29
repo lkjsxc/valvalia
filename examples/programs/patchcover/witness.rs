@@ -6,39 +6,115 @@ fn decimal(s: &str, max: u64, at: usize) -> Result<u64, Error> {
     if s.is_empty() || !s.bytes().all(|x| x.is_ascii_digit()) {
         return Err((at, "number"));
     }
-    s.parse::<u64>().ok().filter(|n| *n <= max).ok_or((at, "overflow"))
+    s.parse::<u64>()
+        .ok()
+        .filter(|n| *n <= max)
+        .ok_or((at, "overflow"))
 }
 
-fn parse(text: &str) -> Result<String, Error> {
-    let mut entries = text.lines().enumerate();
-    let path = entries.next().ok_or((1, "end"))?.1.strip_prefix("SF:").ok_or((1, "source"))?;
-    if path.is_empty() || path.len() > 192 || !path.bytes().all(|x| x.is_ascii_graphic()) {
-        return Err((1, "path"));
-    }
-    let mut out = format!("file {path}\n");
-    let mut rows = BTreeMap::new();
-    while let Some((i, row)) = entries.next() {
-        let at = i+1;
-        if row.len() > 1024 {return Err((at,"length"))}
-        if row == "end_of_record" {
-            if entries.next().is_some() {return Err((at+1,"extra"))}
-            for (k,v) in rows {out += &format!("{k} {v}\n");}
-            return Ok(out);
+#[derive(Default, PartialEq, Clone)]
+struct Record {
+    name: String,
+    path: String,
+    rows: BTreeMap<u64, u64>,
+}
+type Report = Vec<Record>;
+
+fn parse(text: &str, default: &str) -> Result<Report, Error> {
+    let lines: Vec<_> = text.lines().collect();
+    let mut report = Report::new();
+    let mut i = 0;
+    while i < lines.len() {
+        let mut name = default;
+        if let Some(t) = lines[i].strip_prefix("TN:") {
+            if !t.is_empty() {
+                name = t;
+            }
+            i += 1;
         }
-        let (k,v) = row.strip_prefix("DA:").ok_or((at,"field"))?.split_once(',').ok_or((at,"data"))?;
-        let key = decimal(k, 1_000_000, at)?;
-        if key == 0 {return Err((at,"zero"))}
-        let hits = decimal(v,u32::MAX as u64,at)?;
-        if rows.insert(key,hits).is_some() {return Err((at,"duplicate"))}
+        let at = i + 1;
+        let path = lines
+            .get(i)
+            .ok_or((at, "end"))?
+            .strip_prefix("SF:")
+            .ok_or((at, "source"))?;
+        if path.is_empty() || path.len() > 192 || !path.bytes().all(|x| x.is_ascii_graphic()) {
+            return Err((at, "path"));
+        }
+        i += 1;
+        let mut rows = BTreeMap::new();
+        let mut totals = BTreeMap::new();
+        loop {
+            let n = i + 1;
+            let line = *lines.get(i).ok_or((n, "end"))?;
+            i += 1;
+            if line.len() > 1024 {
+                return Err((n, "length"));
+            }
+            if line == "end_of_record" {
+                break;
+            }
+            let (kind, value) = line.split_once(':').ok_or((n, "field"))?;
+            match kind {
+                "LF" | "LH" => {
+                    if totals.insert(kind, (n, decimal(value, 4096, n)?)).is_some() {
+                        return Err((n, "total"));
+                    }
+                }
+                "DA" => {
+                    if !totals.is_empty() {
+                        return Err((n, "order"));
+                    }
+                    let (k, v) = value.split_once(',').ok_or((n, "data"))?;
+                    let key = decimal(k, 1_000_000, n)?;
+                    if key == 0 {
+                        return Err((n, "zero"));
+                    }
+                    if rows.insert(key, decimal(v, u32::MAX as u64, n)?).is_some() {
+                        return Err((n, "duplicate"));
+                    }
+                }
+                _ => return Err((n, "field")),
+            }
+        }
+        for (key, actual, error) in [
+            ("LF", rows.len(), "found"),
+            ("LH", rows.values().filter(|n| **n > 0).count(), "hit"),
+        ] {
+            if let Some(&(n, count)) = totals.get(key) {
+                if count != actual as u64 {
+                    return Err((n, error));
+                }
+            }
+        }
+        if report.iter().any(|r| r.name == name && r.path == path) {
+            return Err((at, "pair"));
+        }
+        report.push(Record {
+            name: name.into(),
+            path: path.into(),
+            rows,
+        });
     }
-    Err((text.lines().count()+1,"end"))
+    Ok(report)
+}
+
+fn show(report: &Report) -> String {
+    let mut out = String::new();
+    for r in report {
+        out += &format!("file {} {}\n", r.path, r.name);
+        for (k, v) in &r.rows {
+            out += &format!("{k} {v}\n");
+        }
+    }
+    out
 }
 
 fn main() {
     for path in env::args().skip(1) {
-        match parse(&fs::read_to_string(path).unwrap()) {
-            Ok(s) => print!("{s}"),
-            Err((n,e)) => println!("error {n} {e}"),
+        match parse(&fs::read_to_string(path).unwrap(), "job") {
+            Ok(r) => print!("{}", show(&r)),
+            Err((n, e)) => println!("error {n} {e}"),
         }
         println!(".");
     }

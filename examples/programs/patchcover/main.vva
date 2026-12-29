@@ -12,7 +12,8 @@ fn execute(files: &mut ReadDirectory, cmd: &str) -> Result<String, Fault> {
     match op {
         "lcov" => {
             let input = read(files, name)?;
-            lcov::parse(&input)?.write(&mut out);
+            let job = words.next().unwrap_or("job");
+            lcov::parse(&input, job)?.write(job, &mut out);
         }
         _ => return Err(bad(0, "command")),
     }

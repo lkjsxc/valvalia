@@ -10,12 +10,14 @@ pub struct Data {
 #[derive(PartialEq)]
 pub struct Record {
     pub path: String,
+    pub test: String,
+    pub at: usize,
     pub rows: Vec<Data>,
 }
 
 impl Record {
-    pub fn write(&self, out: &mut String) {
-        out.push_str(&format!("file {}\n", self.path));
+    pub fn write(&self, default: &str, out: &mut String) {
+        out.push_str(&format!("file {} {}\n", self.path, self.name(default)));
         for d in &self.rows {
             out.push_str(&format!("{} {}\n", d.line, d.hits));
         }
@@ -39,35 +41,143 @@ impl Record {
     }
 }
 
-pub fn parse(input: &str) -> Result<Record, Fault> {
-    let mut current = Record { path: String::new(), rows: Vec::new() };
-    let mut done = false;
-    let mut at = 0usize;
-    for line in input.lines() {
-        at += 1;
+impl Record {
+    pub fn name<'a>(&'a self, default: &'a str) -> &'a str {
+        if self.test.is_empty() { default } else { self.test.as_str() }
+    }
+
+    fn empty() -> Record {
+        Record { test: String::new(), path: String::new(), at: 0, rows: Vec::new() }
+    }
+}
+
+pub struct Decoder {
+    current: Record,
+    named: bool,
+    found: Option<(usize, usize)>,
+    hit: Option<(usize, usize)>,
+    pub at: usize,
+}
+
+impl Decoder {
+    pub fn new() -> Decoder {
+        Decoder { current: Record::empty(), named: false, found: None, hit: None, at: 0 }
+    }
+
+    pub fn finish(&self) -> Result<(), Fault> {
+        if self.named || !self.current.path.is_empty() {
+            return Err(bad(self.at + 1, "end"));
+        }
+        Ok(())
+    }
+
+    fn complete(&mut self) -> Result<Record, Fault> {
+        if let Some((at, n)) = self.found {
+            if self.current.rows.len() != n {
+                return Err(bad(at, "found"));
+            }
+        }
+        if let Some((at, n)) = self.hit {
+            if self.current.rows.iter().filter(|d| d.hits > 0).count() != n {
+                return Err(bad(at, "hit"));
+            }
+        }
+        self.named = false;
+        self.found = None;
+        self.hit = None;
+        let mut record = std::mem::replace(&mut self.current, Record::empty());
+        record.rows.sort_by_key(|d| d.line);
+        Ok(record)
+    }
+
+    fn header(&mut self, line: &str) -> Result<(), Fault> {
+        if let Some(test) = line.strip_prefix("TN:") {
+            if self.named || (!test.is_empty() && !label(test)) {
+                return Err(bad(self.at, "test"));
+            }
+            self.current.test = test.to_string();
+            self.named = true;
+        } else {
+            let path = line.strip_prefix("SF:").ok_or(bad(self.at, "source"))?;
+            if !label(path) {
+                return Err(bad(self.at, "path"));
+            }
+            self.current.path = path.to_string();
+            self.current.at = self.at;
+        }
+        Ok(())
+    }
+
+    pub fn accept(&mut self, line: &str) -> Result<Option<Record>, Fault> {
+        self.at += 1;
+        let at = self.at;
         if line.len() > WIDTH {
             return Err(bad(at, "length"));
         }
-        if done {
-            return Err(bad(at, "extra"));
-        }
-        if current.path.is_empty() {
-            let path = line.strip_prefix("SF:").ok_or(bad(at, "source"))?;
-            if !label(path) {
-                return Err(bad(at, "path"));
-            }
-            current.path = path.to_string();
+        if self.current.path.is_empty() {
+            self.header(line)?;
         } else if let Some(data) = line.strip_prefix("DA:") {
-            current.add(data, at)?;
+            if self.found.is_some() || self.hit.is_some() {
+                return Err(bad(at, "order"));
+            }
+            self.current.add(data, at)?;
+        } else if let Some(n) = line.strip_prefix("LF:") {
+            if self.found.is_some() {
+                return Err(bad(at, "total"));
+            }
+            self.found = Some((at, number(n, at, ROWS)?));
+        } else if let Some(n) = line.strip_prefix("LH:") {
+            if self.hit.is_some() {
+                return Err(bad(at, "total"));
+            }
+            self.hit = Some((at, number(n, at, ROWS)?));
         } else if line == "end_of_record" {
-            done = true;
+            return Ok(Some(self.complete()?));
         } else {
             return Err(bad(at, "field"));
         }
+        Ok(None)
     }
-    if !done {
-        return Err(bad(at + 1, "end"));
+}
+
+#[derive(PartialEq)]
+pub struct Report {
+    pub records: Vec<Record>,
+}
+
+impl Report {
+    pub fn new() -> Report {
+        Report { records: Vec::new() }
     }
-    current.rows.sort_by_key(|d| d.line);
-    Ok(current)
+
+    pub fn stage(&mut self, record: Record, default: &str) -> Result<(), Fault> {
+        if self.records.len() >= 256 {
+            return Err(bad(record.at, "records"));
+        }
+        for prior in &self.records {
+            if prior.path == record.path && prior.name(default) == record.name(default) {
+                return Err(bad(record.at, "pair"));
+            }
+        }
+        self.records.push(record);
+        Ok(())
+    }
+
+    pub fn write(&self, default: &str, out: &mut String) {
+        for record in &self.records {
+            record.write(default, out);
+        }
+    }
+}
+
+pub fn parse(input: &str, default: &str) -> Result<Report, Fault> {
+    let mut decoder = Decoder::new();
+    let mut report = Report::new();
+    for line in input.lines() {
+        if let Some(record) = decoder.accept(line)? {
+            report.stage(record, default)?;
+        }
+    }
+    decoder.finish()?;
+    Ok(report)
 }

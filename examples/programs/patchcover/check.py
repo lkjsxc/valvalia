@@ -67,7 +67,7 @@ class Suite:
 
 
 def cases(t, n):
-    t.info((HERE / "fixtures/one.info").read_text(), "file src/help.vva\n1 9\n12 0\n")
+    t.info((HERE / "fixtures/one.info").read_text(), "file src/help.vva job\n1 9\n12 0\n")
     for body, error in [
         ("DA:3,0\n", "3 end"),
         ("DA:3,1\nDA:03,2\n", "3 duplicate"),
@@ -79,12 +79,22 @@ def cases(t, n):
         ("FN:3,ignored\n", "2 field"),
     ]:
         t.info("SF:x\n" + body, "error " + error + "\n")
+    if n >= 2:
+        t.info("TN:\r\nSF:a/x\r\nDA:1,0\r\nLF:1\r\nLH:0\r\nend_of_record\r\n"
+               "TN:unit\nSF:a/x\nDA:4,2\nLH:1\nend_of_record\nSF:b/x\nLF:0\nend_of_record",
+               "file a/x job\n1 0\nfile a/x unit\n4 2\nfile b/x job\n")
+        for body, error in [
+            ("LF:0\n", "3 found"), ("LH:1\n", "3 hit"), ("LF:1\nLF:1\n", "4 total"),
+            ("LH:0\nDA:2,3\n", "4 order"),
+            ("end_of_record\nTN:job\nSF:x\n", "5 pair"),
+        ]:
+            t.info("SF:x\nDA:1,0\n" + body + "end_of_record\n", f"error {error}\n")
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=("interpreter", "native"))
-    p.add_argument("--through", type=int, choices=range(1, 2), required=True)
+    p.add_argument("--through", type=int, choices=range(1, 3), required=True)
     args = p.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
