@@ -1,0 +1,93 @@
+use crate::exact::{reduced, Ratio};
+use crate::fill::Run;
+use crate::model::{issue, Issue};
+
+#[derive(Clone, Copy)]
+struct Endpoint {
+    x: Ratio,
+    j: i64,
+}
+
+impl Endpoint {
+    fn text(&self) -> String {
+        let y = reduced(2 * self.j + 1, 2);
+        format!("{},{}", self.x.text(), y.text())
+    }
+}
+
+struct Trace {
+    previous: Option<Endpoint>,
+    text: String,
+    deposits: usize,
+    jumps: usize,
+}
+
+fn directed(run: Run, reverse: bool) -> (Endpoint, Endpoint) {
+    let left = Endpoint {
+        x: run.start,
+        j: run.j,
+    };
+    let right = Endpoint {
+        x: run.stop,
+        j: run.j,
+    };
+    if reverse {
+        (right, left)
+    } else {
+        (left, right)
+    }
+}
+
+impl Trace {
+    fn append(&mut self, run: Run, reverse: bool) {
+        let (start, end) = directed(run, reverse);
+        let from = start.text();
+        if let Some(previous) = self.previous {
+            self.text
+                .push_str(&format!("travel {} {}\n", previous.text(), from));
+            self.jumps += 1;
+        }
+        self.text
+            .push_str(&format!("fill {} {}\n", from, end.text()));
+        self.deposits += 1;
+        self.previous = Some(end);
+    }
+
+    fn visit(&mut self, row: &[Run], reverse: bool) {
+        if reverse {
+            for i in (0..row.len()).rev() {
+                self.append(row[i], true);
+            }
+        } else {
+            for run in row {
+                self.append(*run, false);
+            }
+        }
+    }
+}
+
+pub fn plan(runs: &[Run]) -> Result<String, Issue> {
+    let mut trace = Trace {
+        previous: None,
+        text: String::new(),
+        deposits: 0,
+        jumps: 0,
+    };
+    let mut first = 0usize;
+    while first < runs.len() {
+        let j = runs[first].j;
+        let mut end = first + 1;
+        while end < runs.len() && runs[end].j == j {
+            end += 1;
+        }
+        if end < runs.len() && runs[end].j < j {
+            return Err(issue(0, "row-order"));
+        }
+        trace.visit(&runs[first..end], j % 2 != 0);
+        first = end;
+    }
+    if trace.deposits != runs.len() || trace.jumps != runs.len().saturating_sub(1) {
+        return Err(issue(0, "route-count"));
+    }
+    Ok(trace.text)
+}

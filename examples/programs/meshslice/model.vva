@@ -1,0 +1,179 @@
+// The external numbering starts at 1. All internal indices start at 0.
+pub const LIMIT: i64 = 64;
+pub const MAX_VERTICES: usize = 512;
+pub const MAX_FACES: usize = 1024;
+pub const MAX_LAYERS: i64 = 64;
+
+#[derive(Clone, Copy)]
+pub struct Vertex {
+    pub x: i64,
+    pub y: i64,
+    pub z: i64,
+}
+
+#[derive(Clone, Copy)]
+pub struct Face {
+    pub v: [usize; 3],
+    pub line: usize,
+}
+
+pub struct Mesh {
+    pub vertices: Vec<Vertex>,
+    pub faces: Vec<Face>,
+}
+
+pub struct Issue {
+    pub line: usize,
+    pub cause: String,
+}
+
+pub fn issue(line: usize, cause: &str) -> Issue {
+    Issue {
+        line,
+        cause: cause.to_string(),
+    }
+}
+
+pub struct Request<'a> {
+    pub mode: &'a str,
+    pub budget: usize,
+    pub row: Option<i64>,
+    pub first: i64,
+    pub count: usize,
+}
+
+pub fn header(line: &str) -> Result<Request<'_>, Issue> {
+    let mut parts = line.split_whitespace();
+    let mode = parts.next().ok_or(issue(0, "header"))?;
+    let start = parts.next().ok_or(issue(0, "header"))?;
+    let size = parts.next().ok_or(issue(0, "header"))?;
+    let mut budget = MAX_FACES;
+    let mut row = None;
+    if let Some(word) = parts.next() {
+        match mode {
+            "serial" | "bands" | "interleave" | "parallel" | "reverse" => {
+                budget = word.parse::<usize>().map_err(|_| issue(0, "budget"))?;
+                if budget > MAX_FACES {
+                    return Err(issue(0, "budget"));
+                }
+            }
+            "inspect" => {
+                let j = word.parse::<i64>().map_err(|_| issue(0, "row"))?;
+                if j < -LIMIT || j >= LIMIT {
+                    return Err(issue(0, "row"));
+                }
+                row = Some(j);
+            }
+            _ => return Err(issue(0, "header")),
+        }
+    }
+    if parts.next().is_some() {
+        return Err(issue(0, "header"));
+    }
+    let first = start.parse::<i64>().map_err(|_| issue(0, "layers"))?;
+    let count = size.parse::<i64>().map_err(|_| issue(0, "layers"))?;
+    if first < -LIMIT || first >= LIMIT || count < 1 || count > MAX_LAYERS || first + count > LIMIT
+    {
+        return Err(issue(0, "layers"));
+    }
+    Ok(Request {
+        mode,
+        first,
+        budget,
+        row,
+        count: count as usize,
+    })
+}
+
+fn coordinate(word: &str, line: usize) -> Result<i64, Issue> {
+    let n = word.parse::<i64>().map_err(|_| issue(line, "integer"))?;
+    if n < -LIMIT || n > LIMIT {
+        return Err(issue(line, "coordinate"));
+    }
+    Ok(n)
+}
+
+fn index(word: &str, line: usize, seen: usize) -> Result<usize, Issue> {
+    let n = word.parse::<i64>().map_err(|_| issue(line, "integer"))?;
+    if n <= 0 || n as usize > seen {
+        return Err(issue(line, "reference"));
+    }
+    Ok(n as usize - 1)
+}
+
+fn flat(a: Vertex, b: Vertex, c: Vertex) -> bool {
+    let ux = b.x - a.x;
+    let uy = b.y - a.y;
+    let uz = b.z - a.z;
+    let vx = c.x - a.x;
+    let vy = c.y - a.y;
+    let vz = c.z - a.z;
+    uy * vz == uz * vy && uz * vx == ux * vz && ux * vy == uy * vx
+}
+
+fn triangle(words: &[&str], line: usize, points: &[Vertex]) -> Result<Face, Issue> {
+    let a = index(words[1], line, points.len())?;
+    let b = index(words[2], line, points.len())?;
+    let c = index(words[3], line, points.len())?;
+    if a == b || b == c || c == a {
+        return Err(issue(line, "repeated-index"));
+    }
+    if flat(points[a], points[b], points[c]) {
+        return Err(issue(line, "zero-area"));
+    }
+    Ok(Face { v: [a, b, c], line })
+}
+
+pub fn parse(text: &str) -> Result<Mesh, Issue> {
+    let mut vertices = Vec::new();
+    let mut faces = Vec::new();
+    for (i, raw) in text.lines().enumerate() {
+        let line = i + 1;
+        let words = crate::record::words(raw);
+        if words.is_empty() {
+            continue;
+        }
+        if words[0] != "v" && words[0] != "f" {
+            return Err(issue(line, "record"));
+        }
+        if words.len() != 4 {
+            return Err(issue(line, "arity"));
+        }
+        if words[0] == "v" {
+            if vertices.len() >= MAX_VERTICES {
+                return Err(issue(line, "vertex-limit"));
+            }
+            vertices.push(Vertex {
+                x: coordinate(words[1], line)?,
+                y: coordinate(words[2], line)?,
+                z: coordinate(words[3], line)?,
+            });
+        } else {
+            if faces.len() >= MAX_FACES {
+                return Err(issue(line, "face-limit"));
+            }
+            faces.push(triangle(&words, line, &vertices)?);
+        }
+    }
+    if faces.is_empty() {
+        return Err(issue(0, "no-faces"));
+    }
+    Ok(Mesh { vertices, faces })
+}
+
+pub fn describe(mesh: &Mesh) -> String {
+    let mut text = format!("model {} {}\n", mesh.vertices.len(), mesh.faces.len());
+    for p in &mesh.vertices {
+        text.push_str(&format!("v {} {} {}\n", p.x, p.y, p.z));
+    }
+    for f in &mesh.faces {
+        text.push_str(&format!(
+            "f {} {} {} {}\n",
+            f.line,
+            f.v[0] + 1,
+            f.v[1] + 1,
+            f.v[2] + 1
+        ));
+    }
+    text
+}

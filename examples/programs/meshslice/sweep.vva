@@ -1,0 +1,119 @@
+// One immutable calendar, one cursor and dense set per ascending sequence.
+use crate::active::{self, Active};
+use crate::edges::Topology;
+use crate::model::{issue, Issue, Mesh};
+use crate::section::{self, Section};
+
+#[derive(Clone, Copy)]
+struct Event {
+    height: i64,
+    face: usize,
+}
+
+pub struct Calendar {
+    enter: Vec<Event>,
+    leave: Vec<Event>,
+    faces: usize,
+}
+
+pub struct Sweep {
+    entering: usize,
+    leaving: usize,
+    previous: Option<i64>,
+    pub active: Active,
+    pub tests: usize,
+    pub visits: usize,
+    pub peak: usize,
+}
+
+pub fn calendar(mesh: &Mesh) -> Calendar {
+    let mut enter = Vec::new();
+    let mut leave = Vec::new();
+    for face in 0..mesh.faces.len() {
+        let (lo, hi) = section::bounds(mesh, face);
+        if lo < hi {
+            enter.push(Event { height: lo, face });
+            leave.push(Event { height: hi, face });
+        }
+    }
+    enter.sort_by_key(|event| event.height);
+    leave.sort_by_key(|event| event.height);
+    Calendar {
+        enter,
+        leave,
+        faces: mesh.faces.len(),
+    }
+}
+
+impl Calendar {
+    pub fn begin(&self) -> Sweep {
+        Sweep {
+            entering: 0,
+            leaving: 0,
+            previous: None,
+            active: active::empty(self.faces),
+            tests: 0,
+            visits: 0,
+            peak: 0,
+        }
+    }
+}
+
+impl Sweep {
+    pub fn advance(&mut self, plan: &Calendar, k: i64) -> Result<(), Issue> {
+        if let Some(last) = self.previous {
+            if k <= last {
+                return Err(issue(0, "sweep-order"));
+            }
+        }
+        // Process all starts before removals. A step can skip both events
+        // of one triangle, including when a band's first height is high.
+        while self.entering < plan.enter.len() {
+            let event = plan.enter[self.entering];
+            self.tests += 1;
+            if event.height > k {
+                break;
+            }
+            self.active.insert(event.face)?;
+            self.entering += 1;
+        }
+        while self.leaving < plan.leave.len() {
+            let event = plan.leave[self.leaving];
+            self.tests += 1;
+            if event.height > k {
+                break;
+            }
+            self.active.remove(event.face)?;
+            self.leaving += 1;
+        }
+        self.previous = Some(k);
+        self.peak = self.peak.max(self.active.used);
+        Ok(())
+    }
+
+    pub fn next(
+        &mut self,
+        mesh: &Mesh,
+        table: &Topology,
+        plan: &Calendar,
+        k: i64,
+    ) -> Result<Section, Issue> {
+        self.advance(plan, k)?;
+        self.visits += self.active.used;
+        self.active.section(mesh, table, k)
+    }
+}
+
+pub fn ids(layer: &Section) -> String {
+    let mut ids = Vec::new();
+    for s in &layer.segments {
+        ids.push(s.face + 1);
+    }
+    ids.sort();
+    let mut line = "active".to_string();
+    for id in ids {
+        line.push_str(&format!(" {}", id));
+    }
+    line.push('\n');
+    line
+}
