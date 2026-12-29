@@ -65,6 +65,20 @@ fn solve(line: &str) -> Answer<String> {
             }
         }
     }
+    if op == "pack" || op == "mix" {
+        let mut out = String::from("bytes");
+        for t in frames.iter().flatten() {
+            out += &format!(" {}", hex(&encode(t,s)));
+        }
+        if op == "mix" {
+            let side = 10-s;
+            let mut t = vec![];
+            for _ in 0..side { t.extend(r.row(side)?); }
+            out += &format!(" {}", hex(&encode(&t,side)));
+        }
+        if r.tokens.next().is_some() { return Err(format!("extra {}", r.at)); }
+        return Ok(out);
+    }
     if r.tokens.next().is_some() { return Err(format!("extra {}", r.at)); }
     if op == "grid" {
         let mut out = String::from("tiles");
@@ -83,4 +97,18 @@ fn main() {
         if line.len() > 524288 { println!("err bytes 524288"); break; }
         println!("{}", solve(&line).unwrap_or_else(|e| format!("err {e}")));
     }
+}
+
+fn encode(p: &[u8], s: usize) -> Vec<u8> {
+    let mut v = vec![0;2*s];
+    for (i,value) in p.iter().enumerate() {
+        for b in 0..2 {
+            if value & (1<<b) != 0 { v[b*s+i/s] |= 128 >> (i%s); }
+        }
+    }
+    v
+}
+
+fn hex(v: &[u8]) -> String {
+    v.iter().map(|x| format!("{x:02x}")).collect()
 }

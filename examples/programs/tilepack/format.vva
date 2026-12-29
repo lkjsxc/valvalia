@@ -1,0 +1,10 @@
+// Each concrete format fixes the number of rows in both planes.
+pub trait Format {
+    const SIDE: usize;
+    type Plane<T>;
+    fn side() -> usize;
+}
+
+pub trait Blank: Format {
+    fn plane() -> Self::Plane<u8>;
+}

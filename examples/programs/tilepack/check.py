@@ -11,6 +11,25 @@ FLAGS = ["--no-store", "--library-dir", COMPILER.parent / "library"]
 GRANTS = ["--grant", "input", "--grant", "out"]
 
 
+
+def pack(p, s):
+    return bytes(sum(((int(p[y*s+x]) >> b) & 1) << (7-x) for x in range(s))
+                 for b in range(2) for y in range(s))
+
+
+def single(verb, s, p):
+    return f"{verb} {s} 1 1 1 1 " + " ".join(p[i:i+s] for i in range(0, s*s, s))
+
+
+def patterns():
+    import itertools
+    for digits in itertools.product("0123", repeat=4):
+        yield 2, "".join(digits)
+    for i in range(64):
+        for bit in "12":
+            yield 8, "0"*i + bit + "0"*(63-i)
+
+
 def cases(n):
     yield (HERE / "fixtures/grid.txt").read_text().strip(), "tiles 0011 3202 2233 1000"
     yield "grid 2 1 1 1 2 00 11 22 33", "tiles 0011 2233"
@@ -25,6 +44,16 @@ def cases(n):
         ("2 32 1 64 256", "work 5"), ("2 64 1 1 256", "work 5"),
     ]:
         yield "grid " + body, "err " + error
+
+    if n >= 2:
+        for s, p in patterns():
+            yield single("pack", s, p), "bytes " + pack(p,s).hex()
+        for s in (2,8):
+            p = "1"*(s*s)
+            t = 10-s
+            q = "32"*(t*t//2)
+            yield single("mix",s,p) + " " + " ".join(q[i:i+t] for i in range(0,t*t,t)), (
+                "bytes " + pack(p,s).hex() + " " + pack(q,t).hex())
 
 
 def run(argv, data=b""):
@@ -61,7 +90,7 @@ def check(engine, n, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 2), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 3), required=True)
     args = parser.parse_args()
     target = HERE.parents[2] / "target"
     target.mkdir(exist_ok=True)

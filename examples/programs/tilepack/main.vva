@@ -1,3 +1,5 @@
+mod format;
+mod bits;
 mod input;
 mod grid;
 
@@ -6,6 +8,17 @@ use input::{Fields, Fault, fail};
 fn execute(fields: &mut Fields) -> Result<String, Fault> {
     let verb = fields.word()?;
     let movie = grid::read(fields)?;
+    if verb == "pack" || verb == "mix" {
+        let mut q = Vec::new();
+        bits::enqueue(&mut q, &movie);
+        if verb == "mix" {
+            let extra = 10 - movie.shape.side;
+            let pixels = fields.pixels(extra, extra)?;
+            q.push(Box::new(bits::pack(extra, &pixels)));
+        }
+        fields.finish()?;
+        return Ok(bits::dump(&q));
+    }
     fields.finish()?;
     if verb == "grid" {
         return Ok(grid::show(&movie));
