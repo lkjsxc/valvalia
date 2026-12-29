@@ -1,0 +1,10 @@
+fn record(left: &mut [usize], right: &mut [usize]) {
+    left[0] = 1;
+    right[0] = 3;
+}
+fn main() -> usize {
+    let mut cells = [0usize; 2];
+    let (west, east) = cells.split_at_mut(1);
+    record(west, east);
+    cells[0] + cells[1]
+}

@@ -7,8 +7,8 @@ valvalia executable with an adjacent library directory and Rust on PATH.
 export VALVALIA_COMPILER="$PWD/target/valvalia"
 P=examples/programs/basinfill
 "$VALVALIA_COMPILER" run "$P/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$P/fixtures/map.txt"
-python3 -B "$P/check.py" interpreter --through 11
-python3 -B "$P/check.py" native --through 11
+python3 -B "$P/check.py" interpreter --through 12
+python3 -B "$P/check.py" native --through 12
 rustc --edition=2021 -O "$P/witness.rs" -o target/basin-rust
 target/basin-rust < "$P/fixtures/map.txt"
 ```
@@ -37,7 +37,7 @@ already have put a cheaper frontier cell on the queue. A value of 256
 means unknown internally.
 
 `fill` adds depth rows, checked volume and the first deepest index. Run
-`--through 11` to also run a scratch diagonal-step mutation. The corner hole
+`--through 12` to also run a scratch diagonal-step mutation. The corner hole
 in [the control pair](fixtures/diagonal.txt) must have no effect on the
 center. A hole directly above it drains the center.
 
@@ -143,3 +143,26 @@ interpreter took 8,023.6 times native over the five timed operations
 combined. The reduced heap insertions took 1,000,044,229 ns interpreted
 and 54,453 ns native. That isolates a difference in one operation and
 does not attribute the entire application ratio to heap insertion.
+
+## Compiler controls
+
+[Six pairs](fixtures/mistakes) each have an executable `_ok` twin.
+[The checker](mistakes.py) requires the first diagnostic at the recorded
+site in both languages and compares each twin's value. It adapts only
+the return convention and Rust scoped-thread entry.
+
+| Mistake | valvalia | Rust | Corrected value |
+|---|---|---|---:|
+| Three directions | E_TYPE 3:5 | E0308 3:10 | 4 |
+| Row of a local grid | E_BORROW 1:1 | E0515 3:5 | 7 |
+| Clear under live row | E_BORROW 4:5 | E0502 4:5 | 7 |
+| Overlapping outputs | E_BORROW 8:18 | E0499 8:18 | 4 |
+| Reused moved batch | E_MOVE 5:12 | E0382 5:12 | 4 |
+| Write to shared border | E_BORROW 2:5 | E0594 2:5 | 4 |
+
+On the same compiler, [a named lifetime with length clauses](fixtures/direct259.vva)
+worked and serves both wide and narrow rows. The documented associated
+constant initializer list excludes [arrays](fixtures/direct236.vva).
+[Returning an array](fixtures/twin236.vva) worked. The compiler also
+refused [a captured inferred area](fixtures/direct53.vva) with E_TYPE
+at 6:19. [Typing the local](fixtures/twin53.vva) worked.

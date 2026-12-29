@@ -1,0 +1,14 @@
+fn worker(border: &[usize], proposal: &mut [usize]) {
+    border[0] = 1;
+    proposal[1] = border[0];
+}
+fn compute(shared: &[usize]) -> usize {
+    let mut answer = [0usize; 2];
+    worker(shared, &mut answer);
+    answer[0] + answer[1]
+}
+fn main() -> usize {
+    let shared = [3usize; 2];
+    let (job, other) = std::task::spawn(|| compute(&shared), || 0usize);
+    job.join() + other
+}

@@ -1,0 +1,8 @@
+fn row<'a>(source: &'a [u8]) -> &'a [u8] {
+    let local = vec![7u8, 8];
+    &local[..1]
+}
+fn main() -> usize {
+    let grid = vec![7u8, 8];
+    row(&grid)[0] as usize
+}
