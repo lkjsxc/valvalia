@@ -64,7 +64,7 @@ fn trace(map: &Map, keys: &[(usize, &str)], end: usize, closed: bool) -> String 
     out
 }
 
-fn compare(left: &str, right: &str, n: usize) -> String {
+fn compare(left: &str, right: &str, n: usize, previous: usize) -> String {
     fn expanded(trace: &str) -> Vec<(Vec<&str>, usize)> {
         let mut result = vec![];
         for line in trace.lines() {
@@ -82,7 +82,7 @@ fn compare(left: &str, right: &str, n: usize) -> String {
     let b = expanded(right);
     let mut changes = String::new();
     let first = (0..n).find(|&i| a[i].0 != b[i].0);
-    for i in 0..n {
+    for i in previous..n {
         if a[i].1 != b[i].1 {
             changes += &format!("timing {} {} {}\n", i+1, a[i].1, b[i].1);
         }
@@ -95,6 +95,7 @@ type Pass = (&'static str, usize, usize);
 fn batches(maps: &[Map], keys: &[(usize, &str)], passes: &[Pass]) -> String {
     let mut out = String::new();
     let mut logs = [String::new(), String::new()];
+    let mut previous = 0;
     for (step, &(kind, seen, now)) in passes.iter().enumerate() {
         out += &format!("pass {} {kind} {now}\n", step+1);
         let fresh = std::thread::scope(|scope| {
@@ -102,17 +103,23 @@ fn batches(maps: &[Map], keys: &[(usize, &str)], passes: &[Pass]) -> String {
             let right = trace(&maps[1], &keys[..seen], now, kind == "end");
             [left.join().unwrap(), right]
         });
+        let mut common = seen;
         for (i, map) in maps.iter().enumerate() {
             let next = fresh[i].lines().last().map_or(1, |s|
                 s.split_whitespace().nth(4).unwrap().parse::<usize>().unwrap() + 1);
+            common = common.min(next-1);
             let expiry = if next <= seen { (keys[seen-1].0 + map.wait).to_string() }
                          else { "-".into() };
             out += &format!("{} next {next} seen {seen} expiry {expiry}\n", map.name);
             out += fresh[i].strip_prefix(&logs[i]).unwrap();
         }
         logs = fresh;
+        out += &format!("settled {common}\n");
+        out += &compare(&logs[0], &logs[1], common, previous);
+        previous = common;
     }
-    out + &compare(&logs[0], &logs[1], keys.len())
+    assert_eq!(previous, keys.len());
+    out
 }
 
 fn evaluate(text: &str) -> Checked<String> {
@@ -217,7 +224,7 @@ fn evaluate(text: &str) -> Checked<String> {
             let old = scope.spawn(|| trace(&maps[0], &keys, clock, true));
             let b = trace(&maps[1], &keys, clock, true);
             let a = old.join().unwrap();
-            let diff = if mode == "trace" { String::new() } else { compare(&a, &b, keys.len()) };
+            let diff = if mode == "trace" { String::new() } else { compare(&a, &b, keys.len(), 0) };
             a + &b + &diff
         }));
     }

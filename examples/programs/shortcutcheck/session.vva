@@ -1,5 +1,6 @@
 use crate::batch::{Worker, Reply, Return, open, pack, process};
-use crate::compare::{compare, covered, report};
+use crate::compare::{covered, report};
+use crate::progress::{start, last};
 use crate::decision::{Decision, write};
 use crate::model::{Map, Script};
 use crate::schedule::{Pass, label};
@@ -28,6 +29,7 @@ pub fn play(script: &Script) -> String {
     let mut right = open(&script.maps[1]);
     let mut before = Vec::new();
     let mut after = Vec::new();
+    let mut progress = start();
     let mut out = String::new();
     for i in 0..script.plan.len() {
         let pass = script.plan[i];
@@ -35,13 +37,20 @@ pub fn play(script: &Script) -> String {
         out.push_str(&format!("pass {} {} {}\n", i + 1, label(pass.kind), pass.at));
         publish(script, &script.maps[0], &a.reply, &mut before, &mut out);
         publish(script, &script.maps[1], &b.reply, &mut after, &mut out);
+        if last(&before) + 1 != a.reply.next || last(&after) + 1 != b.reply.next {
+            return "error frontier\n".to_string();
+        }
+        let Some(delta) = progress.compare(script, &before, &after) else {
+            return "error progress\n".to_string();
+        };
+        out.push_str(&format!("settled {}\n", progress.settled));
+        report(&delta, &mut out);
         left = a.worker;
         right = b.worker;
     }
     let n = script.keys.len();
-    if !covered(&before, n) || !covered(&after, n) {
+    if progress.settled != n || !covered(&before, n) || !covered(&after, n) {
         return "error coverage\n".to_string();
     }
-    report(&compare(script, &before, &after, n), &mut out);
     out
 }

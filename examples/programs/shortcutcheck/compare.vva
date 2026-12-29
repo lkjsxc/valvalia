@@ -1,4 +1,4 @@
-use crate::decision::{Decision, describe, write};
+use crate::decision::{Decision, write};
 use crate::model::Script;
 use crate::replay::run;
 
@@ -24,37 +24,6 @@ pub struct Timing {
 pub struct Differences {
     pub first: Option<usize>,
     pub timing: Vec<Timing>,
-}
-
-// Walk each range once. Each input key inherits the whole range which
-// claimed it, even when both ranges have the very same action name.
-pub fn compare(script: &Script, left: &[Decision], right: &[Decision],
-               count: usize) -> Differences {
-    let mut i = 0usize;
-    let mut j = 0usize;
-    let mut first = None;
-    let mut timing = Vec::new();
-    for key in 1..=count {
-        if left[i].last < key {
-            i += 1;
-        }
-        if right[j].last < key {
-            j += 1;
-        }
-        let a = &left[i];
-        let b = &right[j];
-        if first.is_none() {
-            let (ak, an) = describe(script, &script.maps[0], a);
-            let (bk, bn) = describe(script, &script.maps[1], b);
-            if ak != bk || an != bn || a.first != b.first || a.last != b.last {
-                first = Some(key);
-            }
-        }
-        if a.time != b.time {
-            timing.push(Timing { key, before: a.time, after: b.time });
-        }
-    }
-    Differences { first, timing }
 }
 
 pub fn report(diff: &Differences, out: &mut String) {
@@ -83,7 +52,10 @@ pub fn complete(script: &Script) -> String {
         }
         write(script, &script.maps[1], &right, &mut out);
         if script.mode != "trace" {
-            let differences = compare(script, &left, &right, count);
+            let mut progress = crate::progress::start();
+            let Some(differences) = progress.compare(script, &left, &right) else {
+                return "error progress\n".to_string();
+            };
             report(&differences, &mut out);
         }
     }

@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import shutil
-from oracle import answers, paired, exhaustive, OLD, batched, splits
+from oracle import answers, paired, exhaustive, OLD, batched, splits, NEW, FAILED
 
 HERE = Path(__file__).resolve().parent
 V = Path(os.environ["VALVALIA_COMPILER"])
@@ -112,6 +112,25 @@ def cases(stage):
         yield header + "key 1 a\n" * 65 + "end 2", "error 69 1 batch\n"
         yield header + "pass\n" * 128 + "end 2", "error 132 1 passes\n"
 
+    if stage >= 9:
+        yield (HERE / "fixtures/advance").read_text(), (HERE / "fixtures/advance.out").read_text()
+        # A time advance can release a whole series of keys on the slow
+        # side. Waiting on both maps forbids reporting any of them early.
+        slow = ("slow", 30, {tuple("abcde"): "all", ("a",): "one"})
+        fast = ("fast", 1, {(letter,): letter for letter in "abcde"})
+        events = [(0, "a"), "pass", (1, "b"), "pass", (2, "c"),
+                  (3, "d"), "pass", "pass", 32, 33, 34]
+        yield batched(events, 35, (slow, fast))
+        yield batched(events, 35, (fast, slow))
+        # A full range on one side straddles the comparison boundary.
+        yield batched([(0, "g"), (1, "x"), "pass", 2, 3], 4, (OLD, NEW))
+        yield batched(["pass", 0, "pass", 2, "pass"], 2)
+        yield batched([(0, "a"), (2, "b"), "pass", 6, 7, "pass", 9], 10, FAILED)
+        yield batched([(0, "g"), 2, (2, "g"), "pass", 4], 4)
+        yield batched([(0, "x"), 1, (1, "g"), 2, "pass", 3], 5)
+        yield batched([(0, "g"), "pass", 1, (1, "x"), 2, 3], 3)
+        yield "show batches\nmap a 1\nmap b 2\nadvance 3\nkey 2 x\nend 4", "error 5 2 order\n"
+
 
 def run(cmd, timeout=360):
     result = subprocess.run(cmd, stdout=subprocess.PIPE, timeout=timeout, check=True)
@@ -166,7 +185,7 @@ def check(engine, stage, root):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 9), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 10), required=True)
     args = parser.parse_args()
     Path("target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir="target") as work:

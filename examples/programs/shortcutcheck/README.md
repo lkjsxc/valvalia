@@ -12,8 +12,8 @@ p=examples/programs/shortcutcheck
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store \
   --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native \
   --grant source="$p/fixtures" --grant out
-python3 -B "$p/check.py" interpreter --through 8
-python3 -B "$p/check.py" native --through 8
+python3 -B "$p/check.py" interpreter --through 9
+python3 -B "$p/check.py" native --through 9
 ```
 
 ## Scripts
@@ -110,3 +110,15 @@ decisions that follow are new for that pass. A slot retains its tree,
 current node, best binding index, pending numbered keys and deadline.
 The packet owns its keys and is consumed at each call. No row or
 spelling is borrowed from a packet.
+
+After each pass, `settled N` covers the prefix both maps have decided.
+`first` refers to that whole prefix and `timing` lists only newly settled
+changes. Either map can have a decision that crosses the boundary. Its full
+range is retained for the next comparison. No earlier key is reconsidered
+once both sides have decided it.
+
+In [this script](fixtures/advance) the new binding fires at 0. The old
+binding has a longer alternative and waits through an empty pass. Advancing
+to 5 reveals [the timing change](fixtures/advance.out) without another key.
+For every pass Python and Rust replay the entire input so far independently.
+Both omit the final flush until the explicit end.

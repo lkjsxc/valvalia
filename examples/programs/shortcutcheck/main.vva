@@ -3,6 +3,7 @@ mod schedule;
 mod batch;
 mod session;
 mod compare;
+mod progress;
 mod clock;
 mod decision;
 mod replay;

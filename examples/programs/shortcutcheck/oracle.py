@@ -65,7 +65,7 @@ def answers(bindings, wait, keys, end, closed=True):
     return result
 
 
-def differences(left, right, count):
+def differences(left, right, count, previous=0):
     def expand(trace):
         positions = {}
         for r in trace:
@@ -81,7 +81,7 @@ def differences(left, right, count):
     for i in range(1, count + 1):
         if first == "none" and a[i][:4] != b[i][:4]:
             first = str(i)
-        if a[i][4] != b[i][4]:
+        if i > previous and a[i][4] != b[i][4]:
             timing += f"timing {i} {a[i][4]} {b[i][4]}\n"
     return f"first {first}\n" + timing
 
@@ -148,6 +148,7 @@ def batched(events, end, maps=(OLD, NEW)):
             passes.append(("end", sent, end))
 
     text = ""
+    through = 0
     logs = [[], []]
     for step, (kind, n, at) in enumerate(passes, 1):
         text += f"pass {step} {kind} {at}\n"
@@ -160,7 +161,12 @@ def batched(events, end, maps=(OLD, NEW)):
             text += f"{label} next {next_key} seen {n} expiry {expiry}\n"
             text += "".join(r.render(label) for r in rows[cut:])
             logs[i] = rows
-    return body, text + differences(*logs, len(keys))
+        common = min(log[-1].last if log else 0 for log in logs)
+        assert through <= common <= n
+        text += f"settled {common}\n" + differences(*logs, common, through)
+        through = common
+    assert through == len(keys)
+    return body, text
 
 
 FAILED = (

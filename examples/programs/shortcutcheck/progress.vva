@@ -1,0 +1,83 @@
+// Each side can have a different number of decisions. A key is safe to
+// compare once BOTH sides have assigned it a complete result. At that
+// point we can discard the packet that produced the decision but must
+// remember the full range, even if the other side has not reached its end.
+use crate::compare::{Differences, Timing};
+use crate::decision::{Decision, describe};
+use crate::model::Script;
+
+pub struct Progress {
+    pub settled: usize,
+    left: usize,
+    right: usize,
+    first: Option<usize>,
+}
+
+pub fn start() -> Progress {
+    Progress {
+        settled: 0,
+        left: 0,
+        right: 0,
+        first: None,
+    }
+}
+
+pub fn last(rows: &[Decision]) -> usize {
+    if rows.is_empty() {
+        0
+    } else {
+        rows[rows.len() - 1].last
+    }
+}
+
+fn claim(rows: &[Decision], index: usize, key: usize) -> Option<usize> {
+    if index >= rows.len() {
+        return None;
+    }
+    // The cursor remains on the last visited row. Each new key
+    // can cross at most one boundary in a contiguous prefix.
+    let i = if rows[index].last < key { index + 1 } else { index };
+    if i >= rows.len() || key < rows[i].first || key > rows[i].last {
+        return None;
+    }
+    Some(i)
+}
+
+fn same(script: &Script, a: &Decision, b: &Decision) -> bool {
+    if a.first != b.first || a.last != b.last {
+        return false;
+    }
+    let (ak, an) = describe(script, &script.maps[0], a);
+    let (bk, bn) = describe(script, &script.maps[1], b);
+    ak == bk && an == bn
+}
+
+impl Progress {
+    // Both logs are append-only. Each call returns only newly settled
+    // timing changes, alongside the first changed key ever observed.
+    pub fn compare(&mut self, script: &Script, left: &[Decision], right: &[Decision])
+                   -> Option<Differences> {
+        let through = last(left).min(last(right));
+        if through < self.settled {
+            return None;
+        }
+        let mut timing = Vec::new();
+        while self.settled < through {
+            let key = self.settled + 1;
+            let i = claim(left, self.left, key)?;
+            let j = claim(right, self.right, key)?;
+            let a = &left[i];
+            let b = &right[j];
+            if self.first.is_none() && !same(script, a, b) {
+                self.first = Some(key);
+            }
+            if a.time != b.time {
+                timing.push(Timing { key, before: a.time, after: b.time });
+            }
+            self.left = i;
+            self.right = j;
+            self.settled = key;
+        }
+        Some(Differences { first: self.first, timing })
+    }
+}
