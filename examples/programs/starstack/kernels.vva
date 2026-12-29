@@ -1,0 +1,101 @@
+use crate::align::{self, Shift};
+use crate::calibrate;
+use crate::combine::{self, Summary};
+use crate::coverage::{self, Layer, Source};
+use crate::frames::{Plan, Session};
+use crate::rolling;
+
+// Calibration and materializing aligned inputs are deliberately outside
+// the measured kernels. Both combiners see exactly these same layers.
+pub struct Prepared {
+    pub plan: Plan,
+    dark: Vec<u8>,
+    raw: Vec<Vec<u8>>,
+    signal: Vec<Vec<u8>>,
+}
+
+pub fn prepare(session: Session) -> Prepared {
+    let fixed: [Vec<u8>; 3] = session.darks.try_into().unwrap();
+    let dark = calibrate::background(fixed);
+    let mut signal = Vec::with_capacity(session.plan.count);
+    for image in &session.images {
+        signal.push(calibrate::correct(image, &dark));
+    }
+    Prepared { plan: session.plan, dark, raw: session.images, signal }
+}
+
+impl Prepared {
+    pub fn winners(&self) -> Vec<Shift> {
+        let mut shifts = Vec::with_capacity(self.plan.count);
+        shifts.push(align::origin());
+        for i in 1..self.plan.count {
+            shifts.push(align::search(self.plan, &self.signal[0], &self.signal[i]));
+        }
+        shifts
+    }
+
+    pub fn align(&self, shifts: &[Shift]) -> Vec<Layer> {
+        let mut layers = Vec::with_capacity(self.plan.count);
+        for i in 0..self.plan.count {
+            let source = Source {
+                raw: &self.raw[i],
+                dark: &self.dark,
+                signal: &self.signal[i],
+            };
+            layers.push(coverage::align(self.plan, i, &source, shifts[i], 0, self.plan.height));
+        }
+        layers
+    }
+}
+
+// The two kernels return every intermediate pixel to the harness. A final
+// image or a checksum alone can hide an eviction error at an earlier step.
+pub fn sort(p: Plan, layers: &[Layer]) -> Vec<Summary> {
+    let mut answers = Vec::with_capacity(p.count * p.area());
+    for i in 0..p.count {
+        let start = (i + 1).saturating_sub(p.window);
+        let window = &layers[start..i + 1];
+        for index in 0..p.area() {
+            answers.push(combine::sorted(window, index, p.tolerance));
+        }
+    }
+    answers
+}
+
+pub fn roll(p: Plan, layers: &[Layer]) -> Vec<Summary> {
+    let mut counts = rolling::table(p.area());
+    let mut answers = Vec::with_capacity(p.count * p.area());
+    for i in 0..p.count {
+        for index in 0..p.area() {
+            let histogram = &mut counts[index];
+            if i >= p.window {
+                histogram.remove(layers[i - p.window].samples[index]);
+            }
+            histogram.add(layers[i].samples[index]);
+            answers.push(histogram.summary(p.tolerance));
+        }
+    }
+    answers
+}
+
+pub fn compare(left: &[Summary], right: &[Summary]) {
+    assert!(left.len() == right.len());
+    for i in 0..left.len() {
+        let a = left[i];
+        let b = right[i];
+        assert!(a.center == b.center);
+        assert!(a.present == b.present);
+        assert!(a.kept == b.kept);
+        assert!(a.sum == b.sum);
+    }
+}
+
+pub fn report(p: Plan, shifts: &[Shift], pixels: &[Summary], text: &mut String) {
+    for frame in 0..shifts.len() {
+        shifts[frame].report(frame, text);
+        for index in 0..p.area() {
+            let s = pixels[frame * p.area() + index];
+            text.push_str(&format!("sample {} {} {} {}\n", s.center, s.present, s.kept, s.sum));
+        }
+    }
+}

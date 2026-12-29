@@ -258,6 +258,7 @@ def windows():
     yield Sky(3, 3, [point(4), point(0), point(8)], radius=1, window=1)
     yield Sky(1, 1, [[6],[9],[0],[8],[200]], window=8, tolerance=2)
     yield Sky(1, 1, [[v] for v in (63,64,127,128,191,192,255,255,0)], window=3)
+    yield Sky(1, 1, [[v] for v in reversed(range(64))], window=64, tolerance=8)
 
 
 def exhaustive():
@@ -343,15 +344,84 @@ def mutation(engine):
     print(f"{engine} mutant complete 2/2 at (2,1) shift 1,0 gives 10 1 1 -> 5 2 2, shift 0,0 both 5 2 2")
 
 
-def check(engine, through):
+def workload():
+    for w in (2,12):
+        base = drift()
+        moving = (base.frames[:2] + base.frames[3:])*3
+        speck = [[0]*25 for _ in range(12)]
+        speck[7][6] = 255
+        yield "blank", Sky(5,5,[[0]*25]*12, radius=1, window=w, tolerance=5)
+        yield "drift", replace(base, frames=moving, window=w)
+        yield "noise", Sky(5,5,speck, radius=1, window=w, tolerance=5)
+
+
+def kernel_answer(s):
+    from statistics import median
+    dark = list(map(median, zip(*s.darks)))
+    signal = [[max(0,v-b) for v,b in zip(g,dark)] for g in s.frames]
+    lines = []
+    layers = []
+    peak = evidence = terms = 0
+    area = s.w*s.h
+    for i, frame in enumerate(signal):
+        scores = candidates(s,signal[0],frame)
+        if i:
+            terms += len(scores)*(s.w-2*s.radius)*(s.h-2*s.radius)
+        score,_,dy,dx = min(scores)
+        lines.append(f"shift {i} {dx} {dy} {score}")
+        layers.append({(k%s.w-dx,k//s.w-dy): v for k,v in enumerate(frame)})
+        active = layers[-s.window:]
+        resident = 0
+        for y,x in product(range(s.h),range(s.w)):
+            values = [a[x,y] for a in active if (x,y) in a]
+            resident += len(values)
+            mid = next(b for b in range(256)
+                       if 2*sum(v <= b for v in values) >= len(values))
+            kept = [v for v in values if abs(v-mid) <= s.tolerance]
+            lines.append(f"sample {mid} {len(values)} {len(kept)} {sum(kept)}")
+        peak = max(peak, resident)
+        evidence = max(evidence, len(active)*(24+area) + 11*resident)
+    return [f"work {terms} {peak} {296*area} {evidence}", *lines]
+
+
+def measure(engine, rust):
+    import socket
+    skies = list(workload())
+    data = "".join(s.encode(6)+"\n" for _,s in skies).encode()
+    expected = [kernel_answer(s) for _,s in skies]
+    cmds = [("Rust", [rust, "--bench"]),
+            (engine, [V,"run",HERE/"measure.vva", *FLAGS, "--engine", engine,
+                      *GRANTS, "--grant", "clock"])]
+    results = []
+    for name, cmd in cmds:
+        blocks = run(cmd, data).decode().split(".\n")
+        assert blocks.pop() == "" and len(blocks) == len(skies)
+        for (scene,s), want, block in zip(skies, expected, blocks):
+            *body, times = block.splitlines()
+            assert body == want, (name, scene, s.window, body[:4], want[:4])
+            unit, *ns = times.split()
+            assert unit == "ns" and len(ns) == 3 and min(map(int, ns)) > 0
+            results.append(" ".join([name, scene, str(s.window), *want[0].split()[1:], *ns]))
+    print("host", socket.gethostname())
+    print("engine scene W terms resident hist_B audit_B align_ns sort_ns roll_ns")
+    print("\n".join(results))
+    print(f"timing complete {len(results)}/{2*len(skies)} matched kernel runs")
+
+
+def check(engine, through, only_time=False):
     WORK.mkdir(parents=True, exist_ok=True)
     pairs = list(cases(through))
     data = "".join(line+"\n" for line, _ in pairs).encode()
     rust = WORK/"reference"
-    run(["rustc", "--edition=2021", HERE/"reference.rs", "-o", rust])
+    run(["rustc", "--edition=2021", "-O", HERE/"reference.rs", "-o", rust])
+    if only_time:
+        measure(engine, rust)
+        return
     compare("Rust", run([rust], data), pairs)
     cmd = [V, "run", HERE/"main.vva", *FLAGS, "--engine", engine, *GRANTS]
     compare(engine, run(cmd, data), pairs)
+    if through >= 11:
+        measure(engine, rust)
     print(f"{engine} through {through} complete {len(pairs)}/{len(pairs)} requests vs Python and Rust")
 
 
@@ -360,9 +430,10 @@ if __name__ == "__main__":
     parser.add_argument("engine", choices=["interpreter", "native"])
     parser.add_argument("--through", type=int, required=True)
     parser.add_argument("--mutant", action="store_true")
+    parser.add_argument("--timing", action="store_true")
     args = parser.parse_args()
     if args.mutant:
         WORK.mkdir(parents=True, exist_ok=True)
         mutation(args.engine)
     else:
-        check(args.engine, args.through)
+        check(args.engine, args.through, args.timing)

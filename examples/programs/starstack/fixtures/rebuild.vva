@@ -1,0 +1,21 @@
+// Tiny sort kernel from the twelve-frame comparison before specialization.
+pub fn main(mut clock: Clock, mut out: Stdout) {
+    let begin = clock.nanoseconds().unwrap();
+    let mut total = 0usize;
+    for i in 1usize..13 {
+        for pixel in 0usize..25 {
+            let mut values = Vec::with_capacity(i);
+            for frame in 0..i {
+                let speck = frame == 7 && pixel == 6;
+                values.push(if speck { 255u8 } else { 7u8 });
+            }
+            values.sort_unstable();
+            let m = values[(i - 1) / 2];
+            for value in values {
+                if value.abs_diff(m) <= 5 { total += value as usize; }
+            }
+        }
+    }
+    let ns = clock.nanoseconds().unwrap() - begin;
+    out.write(format!("{} {}\n", total, ns).as_bytes());
+}

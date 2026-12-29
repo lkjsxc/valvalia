@@ -1,0 +1,84 @@
+//! Serial kernel timing entry. Only the owner reads the monotonic clock.
+mod frames;
+mod calibrate;
+mod align;
+mod coverage;
+mod combine;
+mod rolling;
+mod audit;
+mod metrics;
+mod kernels;
+
+struct Times {
+    alignment: usize,
+    sorting: usize,
+    rolling: usize,
+}
+
+fn now(clock: &mut Clock) -> usize {
+    clock.nanoseconds().unwrap()
+}
+
+fn measure(session: frames::Session, clock: &mut Clock, text: &mut String) -> Times {
+    let prepared = kernels::prepare(session);
+    let p = prepared.plan;
+    let begin = now(clock);
+    let shifts = prepared.winners();
+    let alignment = now(clock) - begin;
+    let layers = prepared.align(&shifts);
+    let footprint = metrics::count(p, &shifts, &layers);
+
+    let sort_start = now(clock);
+    let sorted = kernels::sort(p, &layers);
+    let sorting = now(clock) - sort_start;
+
+    let roll_start = now(clock);
+    let rolling = kernels::roll(p, &layers);
+    let elapsed = now(clock) - roll_start;
+
+    kernels::compare(&sorted, &rolling);
+    footprint.report(text);
+    kernels::report(p, &shifts, &sorted, text);
+    Times { alignment, sorting, rolling: elapsed }
+}
+
+fn request(line: &[u8], clock: &mut Clock, out: &mut Stdout) {
+    if line.len() > frames::MAX_LINE {
+        out.write(b"error line long\n.\n");
+        return;
+    }
+    let mut text = String::new();
+    match frames::read(line) {
+        Ok(session) => {
+            let times = measure(session, clock, &mut text);
+            text.push_str(&format!("ns {} {} {}\n",
+                times.alignment, times.sorting, times.rolling));
+        }
+        Err(error) => {
+            text.push_str(&format!("error {} {}\n", error.at, error.reason));
+        }
+    }
+    out.write(text.as_bytes());
+    out.write(b".\n");
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, mut clock: Clock) {
+    let mut chunk = [0u8; 4096];
+    let mut line = Vec::new();
+    loop {
+        let Ok(count) = input.read(&mut chunk) else {
+            out.write(b"error line read\n.\n");
+            return;
+        };
+        if count == 0 { break; }
+        for i in 0..count {
+            if chunk[i] == b'\n' {
+                request(&line, &mut clock, &mut out);
+                line.clear();
+            } else if line.len() <= frames::MAX_LINE {
+                line.push(chunk[i]);
+            }
+        }
+    }
+    if !line.is_empty() { request(&line, &mut clock, &mut out); }
+}

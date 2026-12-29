@@ -1,4 +1,5 @@
 // Independent comparison, including the malformed requests in the fixture set.
+mod benchmark;
 use std::fmt::Write;
 use std::io::{self, BufRead};
 
@@ -82,6 +83,10 @@ fn observe(h: [usize; 13], grids: Vec<Vec<u8>>) -> String {
     let signal: Vec<Vec<u8>> = grids[3..].iter().map(|g|
         g.iter().zip(&dark).map(|(v,b)| v.saturating_sub(*b)).collect()
     ).collect();
+    if std::env::args().nth(1).as_deref() == Some("--bench") {
+        return std::thread::scope(|scope|
+            scope.spawn(|| benchmark::time(h, &signal)).join().unwrap());
+    }
     if h[0] >= 3 {
         return stack(h, &grids[3..], &dark, &signal);
     }

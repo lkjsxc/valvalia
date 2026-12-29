@@ -7,9 +7,9 @@ adjacent library. The comparison uses Python 3 and rustc.
 ```sh
 V="$VALVALIA_COMPILER"
 "$V" run examples/programs/starstack/main.vva --no-store --library-dir "${V%/*}/library" --engine native --grant input --grant out < examples/programs/starstack/fixtures/row.txt
-python3 -B examples/programs/starstack/check.py interpreter --through 10
-python3 -B examples/programs/starstack/check.py native --through 10
-rustc --edition=2021 examples/programs/starstack/reference.rs -o target/star-reference
+python3 -B examples/programs/starstack/check.py interpreter --through 11
+python3 -B examples/programs/starstack/check.py native --through 11
+rustc -O --edition=2021 examples/programs/starstack/reference.rs -o target/star-reference
 target/star-reference < examples/programs/starstack/fixtures/row.txt
 ```
 
@@ -138,3 +138,26 @@ checks. The owner checks score bounds and provenance, trusting its own
 worker arithmetic. Python and Rust compute the numerical answer
 independently and expect the indicated retry message. They run no
 valvalia worker protocol.
+
+## Kernel measurements
+
+[Timings and counters](timings.md) compare sorting every window with updating
+the histograms. This separate entry takes three grants, adding `clock` to
+the two streams. Both combiners consume the same prealigned inputs. Never
+use the timing entry to estimate the whole pipeline's memory. It materializes
+all layers and all answers for comparison. The ordinary stack retains only
+the active layers and the next set of proposals.
+
+```sh
+python3 -B examples/programs/starstack/check.py interpreter --through 11 --timing
+python3 -B examples/programs/starstack/check.py native --through 11 --timing
+"$V" run examples/programs/starstack/measure.vva --no-store --library-dir "${V%/*}/library" --engine native --grant input --grant out --grant clock < examples/programs/starstack/fixtures/star.txt
+target/star-reference --bench < examples/programs/starstack/fixtures/star.txt
+```
+
+Each `work` line gives score terms, peak resident covered samples, logical
+histogram bytes and peak logical inspection bytes. Each frame's shift is
+followed by row-major `sample middle present kept sum` lines. The final
+`ns` line records elapsed nanoseconds for alignment, sorting and rolling.
+Run these commands with valid frame data. The Python driver checks every
+shift, every sample summary and the counters before printing timings.

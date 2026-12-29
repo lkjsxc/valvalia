@@ -54,18 +54,25 @@ impl Summary {
 
 // Rebuild from the active layers, ignoring absent samples even for a median of zero.
 pub fn sorted(history: &[Layer], index: usize, tolerance: usize) -> Summary {
-    let mut values = Vec::with_capacity(history.len());
+    // Insertion sort directly into bounded scratch. Equal values need no
+    // shifts, a common case in dark parts of an observation.
+    let mut values = [0u8; 64];
+    let mut result = empty();
     for layer in history {
         if let Some(sample) = layer.samples[index] {
-            values.push(sample.value);
+            let mut pos = result.present;
+            while pos > 0 && values[pos - 1] > sample.value {
+                values[pos] = values[pos - 1];
+                pos -= 1;
+            }
+            values[pos] = sample.value;
+            result.present += 1;
         }
     }
-    let mut result = empty();
-    if values.is_empty() { return result; }
-    values.sort_unstable();
-    result.present = values.len();
-    result.center = values[(values.len() - 1) / 2] as usize;
-    for value in values {
+    if result.present == 0 { return result; }
+    result.center = values[(result.present - 1) / 2] as usize;
+    for i in 0..result.present {
+        let value = values[i];
         if result.accepts(value, tolerance) {
             result.include(value as usize, 1);
         }
