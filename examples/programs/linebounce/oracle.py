@@ -9,10 +9,13 @@ class Trace:
     cores: int = 2
     offsets: tuple = (0, 1)
     names: tuple = ("x", "y")
+    plan: tuple = ()
 
     def source(self):
         fields = [f"{k}={v}" for k, v in zip(self.names, self.offsets, strict=True)]
         ops = [f"{c}{op}{self.names[f]}" for c, op, f in self.events]
+        if self.plan:
+            ops.insert(0, "@" + ",".join(map(str, self.plan)))
         return " ".join([str(self.width), str(self.cores), *fields, "|", *ops])
 
     def answer(self, number):

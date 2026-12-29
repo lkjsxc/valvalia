@@ -1,0 +1,57 @@
+//! Replay with delivery faults enabled. Rejection has to leave the
+//! input cursor, both output logs and all proposed line edits untouched.
+use crate::commit::{accept, ready_to_close, Fault};
+use crate::groups::Session;
+use crate::trace::Trace;
+use crate::worker::Proposal;
+
+fn refused(state: &mut Session, t: &Trace, end: usize, replies: Vec<Proposal>, reason: Fault) {
+    let before = state.slots.clone();
+    let cursor = state.cursor;
+    let batch = state.batch;
+    let result = accept(state, t, end, replies);
+    assert!(result == Err(reason));
+    assert!(state.slots == before);
+    assert!(state.cursor == cursor && state.batch == batch);
+    for log in &state.logs {
+        assert!(log.results.len() == cursor);
+    }
+}
+
+pub fn exercise(state: &mut Session, t: &Trace, end: usize, replies: &[Proposal]) {
+    let mut stale = replies.to_vec();
+    stale[0].stamp.trace += 1;
+    refused(state, t, end, stale, Fault::Trace);
+
+    let mut old = replies.to_vec();
+    old[0].stamp.batch += 1;
+    refused(state, t, end, old, Fault::Batch);
+
+    let mut missing_slot = replies.to_vec();
+    missing_slot.pop();
+    refused(state, t, end, missing_slot, Fault::Slot);
+
+    if state.cursor < end {
+        let mut slot = 0usize;
+        while replies[slot].messages.is_empty() {
+            slot += 1;
+        }
+        let mut missing = replies.to_vec();
+        missing[slot].messages.pop();
+        refused(state, t, end, missing, Fault::Missing);
+        assert!(ready_to_close(state, t.events.len()) == Err(Fault::Missing));
+
+        let mut duplicate = replies.to_vec();
+        let extra = replies[slot].messages[0].clone();
+        duplicate[slot].messages.push(extra);
+        refused(state, t, end, duplicate, Fault::Duplicate);
+
+        let mut late = replies.to_vec();
+        late[slot].messages[0].outcome.number = end;
+        refused(state, t, end, late, Fault::Range);
+
+        let mut foreign = replies.to_vec();
+        foreign[slot].messages[0].outcome.line += 1;
+        refused(state, t, end, foreign, Fault::Line);
+    }
+}

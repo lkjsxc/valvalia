@@ -13,6 +13,7 @@ pub struct Event {
 }
 
 pub struct Trace {
+    pub plan: crate::route::Plan,
     pub width: usize,
     pub cores: usize,
     pub fields: Vec<Field>,
@@ -151,11 +152,15 @@ pub fn parse(line: &str) -> Result<Trace, Problem> {
         return Err(Problem { column: end, reason: "cores" });
     }
     let cores = words[1].positive(8, "cores")?;
-    let mut trace = Trace { width, cores, fields: Vec::new(), events: Vec::new() };
+    let mut trace = Trace { plan: crate::route::Plan::standard(), width, cores, fields: Vec::new(), events: Vec::new() };
     let mut in_events = false;
+    let mut configured = false;
     for i in 2..words.len() {
         let word = words[i];
-        if in_events {
+        if in_events && !configured && trace.events.is_empty() && word.text.starts_with('@') {
+            trace.plan = plan(word)?;
+            configured = true;
+        } else if in_events {
             let event = access(word, &trace)?;
             trace.events.push(event);
         } else if word.text == "|" {
@@ -182,4 +187,25 @@ impl Trace {
             field
         }
     }
+}
+
+fn plan(token: Token) -> Result<crate::route::Plan, Problem> {
+    let mut args = Vec::new();
+    for raw in token.text[1..].split(',') {
+        let Some(n) = decimal(raw, 1024) else {
+            return Err(token.error("plan"));
+        };
+        args.push(n);
+    }
+    if args.len() != 5 || args[0] == 0 || args[0] > 4 || args[1] == 0
+        || args[2] >= args[0] || args[3] > 1 || args[4] > 1 {
+        return Err(token.error("plan"));
+    }
+    Ok(crate::route::Plan {
+        slots: args[0],
+        batch: args[1],
+        shift: args[2],
+        reverse: args[3] != 0,
+        probe: args[4] != 0,
+    })
 }

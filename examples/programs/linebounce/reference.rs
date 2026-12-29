@@ -56,8 +56,23 @@ fn parse(s: &str) -> Result<Trace<'_>, Fault> {
         fields.push((name, offset));
     }
     let mut events = vec![];
+    let mut configured = false;
     for w in words {
         let c = column(w);
+        if !configured && events.is_empty() && w.starts_with('@') {
+            let params = w[1..]
+                .split(',')
+                .map(|n| num(n, 1024))
+                .collect::<Option<Vec<_>>>()
+                .ok_or((c, "plan"))?;
+            if !matches!(params.as_slice(), [1..=4, 1..=1024, _, 0..=1, 0..=1])
+                || params[2] >= params[0]
+            {
+                return Err((c, "plan"));
+            }
+            configured = true;
+            continue;
+        }
         if events.len() == 1024 {
             return Err((c, "events"));
         }

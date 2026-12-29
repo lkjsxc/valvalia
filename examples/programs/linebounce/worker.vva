@@ -4,7 +4,7 @@ use crate::model::{Line, Outcome};
 use crate::history::Retirement;
 use crate::route::{Item, Request, Stamp};
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Slot {
     pub id: usize,
     pub tables: Vec<Vec<Line>>,
@@ -31,12 +31,14 @@ impl Slot {
     }
 }
 
+#[derive(Clone)]
 pub struct Message {
     pub layout: usize,
     pub outcome: Outcome,
     pub retired: Vec<Retirement>,
 }
 
+#[derive(Clone)]
 pub struct Proposal {
     pub stamp: Stamp,
     pub next: Slot,

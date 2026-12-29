@@ -8,11 +8,12 @@ pub struct Plan {
     pub batch: usize,
     pub shift: usize,
     pub reverse: bool,
+    pub probe: bool,
 }
 
 impl Plan {
     pub fn standard() -> Self {
-        Self { slots: 2, batch: 2, shift: 0, reverse: true }
+        Self { slots: 2, batch: 2, shift: 0, reverse: true, probe: false }
     }
 
     pub fn destination(&self, layout: usize, line: usize) -> usize {

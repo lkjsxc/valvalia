@@ -7,14 +7,14 @@ pub struct Touch {
     pub field: usize,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Resident {
     pub dirty: bool,
     pub lost: Option<usize>,
     pub touches: Vec<Touch>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Line {
     pub id: usize,
     pub copies: Vec<Resident>,

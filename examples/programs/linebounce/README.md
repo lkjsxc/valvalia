@@ -7,8 +7,8 @@ Feed synthetic traces on stdin. From the repository root, set
 p=examples/programs/linebounce
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" \
     --engine interpreter --grant input --grant out < "$p/fixtures/basic.in"
-python3 -B "$p/check.py" interpreter --through 8
-python3 -B "$p/check.py" native --through 8
+python3 -B "$p/check.py" interpreter --through 9
+python3 -B "$p/check.py" native --through 9
 rustc --edition=2021 "$p/reference.rs" -o target/linebounce-rust
 target/linebounce-rust < "$p/fixtures/basic.in"
 ```
@@ -71,3 +71,13 @@ layout is compared with a serial pass including all touches and final
 retirements. The Rust witness keeps a separate map per core and runs the
 two layouts in one thread scope. The Python oracle works back from each
 event to the last foreign write.
+
+An optional token immediately after the bar selects replay settings.
+`@2,2,0,1,0` gives the defaults. Its five decimal values are slot count
+(1–4), events per batch (1–1024), rotation (0 through slots minus one),
+reversed delivery (0 or 1), and fault checks (0 or 1). The destination is
+(line + layout + rotation) modulo slots. The last flag exercises wrong
+trace, batch, slot coverage, missing, duplicate, late and misrouted replies.
+The owner keeps its previous snapshot on refusal and accepts the complete
+batch once. Rust checks the settings and supplies the same serial answer
+within each layout. It does not inject delivery faults.

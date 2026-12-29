@@ -33,6 +33,8 @@ def suite(stage):
         ("1  1  x=+1 |", 7, "offset"), ("1 1 x=0 | Rx", 11, "core"),
         ("1 1 x=0 |" + " 0Rx" * 1025, 4107, "events"),
     ]
+    if stage >= 9:
+        more.extend([("2 2 x=0 | @0,2,0,0,0", 11, "plan"), ("2 2 x=0 | @2,1,2,0,0", 11, "plan")])
     for line, column, error in more:
         number += 1
         data += line + "\n"
@@ -79,6 +81,11 @@ def cases(stage):
     if stage >= 8:
         yield Trace(((0,"W",0),(1,"R",1),(2,"W",2),(0,"R",1),
                      (2,"W",0),(1,"W",1)), cores=3, offsets=(50,51,90), names=("a","b","c"))
+
+
+    if stage >= 9:
+        for plan in [(2,1,1,1,1), (4,2,0,0,1)]:
+            yield Trace(((0,"W",0),(1,"R",1),(2,"W",1),(0,"R",1)), cores=3, plan=plan)
 
 
 def controls():
@@ -142,7 +149,7 @@ def check(engine, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 9), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 10), required=True)
     parser.add_argument("--mutation", action="store_true")
     args = parser.parse_args()
     if args.mutation:

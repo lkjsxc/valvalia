@@ -12,7 +12,7 @@ pub fn render(t: &Trace, number: usize) -> String {
         let op = if event.write { "W" } else { "R" };
         text.push_str(&format!("access {} {} {} {}\n", i, event.core, op, event.field));
     }
-    let logs = crate::groups::both(t, number, crate::route::Plan::standard());
+    let logs = crate::groups::both(t, number, t.plan);
     let given = &logs[0];
     let padded = &logs[1];
     layout(&mut text, t, 0, given);

@@ -36,7 +36,7 @@ fn dispatch(slots: &[Slot], requests: Vec<Request>) -> Vec<Proposal> {
 }
 
 impl Session {
-    fn merge(&mut self, proposals: Vec<Proposal>, end: usize) {
+    pub(super) fn merge(&mut self, proposals: Vec<Proposal>, end: usize) {
         let mut items = Vec::new();
         for proposal in proposals {
             let id = proposal.stamp.slot;
@@ -67,7 +67,11 @@ impl Session {
         if self.plan.reverse {
             replies.reverse();
         }
-        self.merge(replies, end);
+        if self.plan.probe {
+            crate::retry::exercise(self, t, end, &replies);
+        }
+        let accepted = crate::commit::accept(self, t, end, replies);
+        assert!(accepted.is_ok());
     }
 
     pub fn advance(&mut self, t: &Trace, until: usize) {
@@ -94,6 +98,7 @@ pub fn both(t: &Trace, trace: usize, plan: Plan) -> Vec<Replay> {
     let mut session = begin(t, trace, plan);
     session.round(t, 0);
     session.advance(t, t.events.len());
+    assert!(crate::commit::ready_to_close(&session, t.events.len()).is_ok());
     let logs = session.finish();
     for layout in 0..2 {
         let reference = crate::replay::serial(t, layout);
