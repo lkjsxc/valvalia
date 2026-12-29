@@ -4,6 +4,8 @@ mod trade;
 mod amend;
 mod history;
 mod receipts;
+mod ledger;
+mod integrity;
 
 fn replay(f: &feed::Feed, out: &mut String) {
     if f.mode == 1 {
@@ -17,12 +19,19 @@ fn replay(f: &feed::Feed, out: &mut String) {
     for &c in &f.commands {
         let i = f.symbols.iter().position(|s| *s == c.sym).unwrap();
         let result = amend::apply(&mut books[i], c);
+        if f.mode >= 7 && !ledger::verify(&books[i]) {
+            out.push_str(&format!("invalid book {}\n", c.n));
+            return;
+        }
         result.show(out);
         if f.mode >= 6 { receipts::publish(&result, f.fault, out); }
         for b in &books { b.show(out); }
     }
     if f.mode >= 5 {
-        for b in &books { history::report(b, &f.request, out); }
+        for b in &books {
+            history::report(b, &f.request, out);
+            if f.mode >= 7 { ledger::report(b, out); }
+        }
     }
 }
 

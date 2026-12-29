@@ -21,6 +21,7 @@ def snapshot(units, symbols):
 def answer(line):
     header, *records = line.split("|")
     mode, symbols, slots, span, reverse, fault, *request = header.split()
+    accounts = {}
     log, last, cancelled = {}, {}, set()
     out = ""
     units = []
@@ -44,12 +45,17 @@ def answer(line):
         before = len(old)
         prior = old[0][3] if old else 0
         if op == "C":
+            accounts[key][4] += before
             cancelled.add(key)
             log[key] += f"action {n} C 0 {before} 0 {prior} {prior} cancel\n"
             out += snapshot(units, symbols)
             continue
         side = args.pop(0) if op == "N" else old[0][1]
         price, qty = map(int, args)
+        if not old:
+            accounts[key] = [qty, 0, 0, 0, 0]
+        else:
+            accounts[key][1 if qty > before else 2] += abs(qty-before)
         keep = bool(old and price == old[0][2] and qty <= len(old))
         t = prior if keep else int(n)
         effect = "keep" if keep else ("reset" if old else "enter")
@@ -81,6 +87,7 @@ def answer(line):
             (buy, bl), (sell, sl) = (a, b) if resting == "B" else (b, a)
             out += f"trade {n}.{seq} {s} {buy} {sell} {resting} {p} {taken} {bl} {sl}\n"
             for role, party in zip("BS", [buy, sell]):
+                accounts[s, party][3] += taken
                 slips += f"receipt {n}.{seq} {s} {role} {party} {p} {taken}\n"
                 log[s, party] += f"fill {n}.{seq} {buy} {sell} {p} {taken} {j} {t} {runner}\n"
         if int(mode) >= 6 and slips:
@@ -103,4 +110,11 @@ def answer(line):
                             better += (p > price if side == "B" else p < price)
                             earlier += (p == price and priority < t)
                 out += f"end {state} {price} {left} {t} {better} {earlier}\n"
+            if int(mode) >= 7:
+                for key, (start, up, down, filled, removed) in accounts.items():
+                    if key[0] != s:
+                        continue
+                    left = sum((u[0], u[-1]) == key for u in units)
+                    assert start + up == down + removed + filled + left
+                    out += f"account {s} {key[1]} {start} {up} {down} {filled} {removed} {left}\n"
     return out

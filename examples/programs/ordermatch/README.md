@@ -14,7 +14,7 @@ mkdir -p target
 rustc --edition=2021 "$D/model.rs" -o target/order-model
 target/order-model < "$D/fixtures/why.txt"
 for e in interpreter native; do
-  python3 -B "$D/check.py" "$e" --through 6 || exit 1
+  python3 -B "$D/check.py" "$e" --through 7 || exit 1
 done
 ```
 
@@ -94,3 +94,14 @@ unpack and pack from a concrete function works. So do
 [destructuring in the generic](ownership/forward_ok.vva) and
 [a local temporary](ownership/swap_ok.vva). The linear swap limit is
 [documented](../../../docs/language.md#ownership-storage-and-views).
+
+Mode 7 prints one `account` per accepted ID, independently of the explanation
+filter. Fields after symbol and ID are submitted, increases, decreases, filled,
+cancelled and remaining. A change adjusts the settled balance by the difference
+between the request and the remainder immediately before that change.
+Submitted plus increases equals decreases plus fills plus cancellations plus
+remainder. After each command, a second pass through that symbol's history
+scans balances for the best two eligible orders and checks every execution
+and both remainders. The queue check covers strict level and priority order,
+membership, live status and absence of crossed prices. Other symbols did
+not change, so their previous checks still hold.

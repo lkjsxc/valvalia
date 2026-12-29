@@ -17,6 +17,7 @@ struct Book {
     last: BTreeMap<char, Order>,
     log: BTreeMap<char, String>,
     cancelled: Vec<char>,
+    accounts: BTreeMap<char, [usize; 5]>,
 }
 
 impl Book {
@@ -84,6 +85,13 @@ impl Book {
             self.seen.push(c.id);
             (0, 0, "enter")
         };
+        let account = self.accounts.entry(c.id).or_default();
+        match c.op {
+            'N' => account[0] = c.qty,
+            'C' => account[4] += before,
+            _ if c.qty > before => account[1] += c.qty - before,
+            _ => account[2] += before - c.qty,
+        }
         writeln!(self.log.entry(c.id).or_default(), "action {} {} {} {before} {} {prior} {} {effect}",
             c.n, c.op, c.price, c.qty, incoming.priority).unwrap();
         let mut slips = String::new();
@@ -110,6 +118,7 @@ impl Book {
                     order.id,maker.price).unwrap();
             }
             for id in [buy.id, sell.id] {
+                self.accounts.get_mut(&id).unwrap()[3] += q;
                 writeln!(self.log.get_mut(&id).unwrap(), "fill {}.{seq} {} {} {} {q} {} {} {next}",
                     c.n, buy.id, sell.id, maker.price, maker.id, maker.priority).unwrap();
             }
@@ -134,7 +143,17 @@ pub fn simulate(f: Feed) -> String {
         for (b, &s) in books.iter().zip(&f.symbols) { b.show(s, &mut out); }
     }
     if f.mode >= 5 {
-        for (b, &s) in books.iter().zip(&f.symbols) { b.why(s, &f.request, &mut out); }
+        for (b, &s) in books.iter().zip(&f.symbols) {
+            b.why(s, &f.request, &mut out);
+            if f.mode >= 7 {
+                for &i in &b.seen {
+                    let [start,up,down,filled,gone] = b.accounts[&i];
+                    let left = b.last[&i].left;
+                    assert_eq!(start+up, down+filled+gone+left);
+                    writeln!(out,"account {s} {i} {start} {up} {down} {filled} {gone} {left}").unwrap();
+                }
+            }
+        }
     }
     out
 }
