@@ -57,7 +57,7 @@ def rows(check):
     data = []
     expected = []
     for width in range(1, 9):
-        data.append(f"{width}\n")
+        data.append(f"{width} runs\n")
         for y, digits in enumerate(itertools.product(".#", repeat=width)):
             line = "".join(digits)
             data.append(line + "\n")
@@ -78,7 +78,7 @@ def rows(check):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 4), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 5), required=True)
     args = parser.parse_args()
     Path("target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir="target") as folder:
@@ -89,6 +89,9 @@ def main():
         if args.through >= 3:
             for rule in [4, 8]:
                 oracle.whole(check, oracle.CORNERS, rule)
+        if args.through >= 4:
+            for rule in [4, 8]:
+                oracle.whole(check, oracle.BRIDGES, rule)
         print(f"complete {args.engine} stages 1..{args.through} PASS {check.count} cases")
 
 

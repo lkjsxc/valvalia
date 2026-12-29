@@ -1,0 +1,87 @@
+// Each index starts as a group from the previous frontier or a fresh run.
+// Parent links are private to one transition. Keys never depend on these ids.
+use crate::geometry::Summary;
+use crate::runs::Run;
+
+pub struct Forest {
+    parent: Vec<usize>,
+    size: Vec<usize>,
+    values: Vec<Summary>,
+}
+
+impl Forest {
+    pub fn new(values: Vec<Summary>) -> Forest {
+        let mut parent = Vec::new();
+        for i in 0..values.len() {
+            parent.push(i);
+        }
+        let size = vec![1usize; values.len()];
+        Forest { parent, size, values }
+    }
+
+    pub fn insert(&mut self, row: usize, run: Run) -> usize {
+        let index = self.values.len();
+        self.parent.push(index);
+        self.size.push(1);
+        self.values.push(Summary::new(row, run));
+        index
+    }
+
+    fn root(&mut self, id: usize) -> usize {
+        let mut node = id;
+        loop {
+            let up = self.parent[node];
+            if node == up {
+                return node;
+            }
+            let grandparent = self.parent[up];
+            self.parent[node] = grandparent;
+            node = grandparent;
+        }
+    }
+
+    pub fn connect(&mut self, first: usize, second: usize, shared: usize) {
+        let a = self.root(first);
+        let b = self.root(second);
+        let (keep, lose) = if self.size[a] >= self.size[b] {
+            (a, b)
+        } else {
+            (b, a)
+        };
+        if keep != lose {
+            let mut summary = self.values[keep];
+            let other = self.values[lose];
+            if other.key.before(summary.key) {
+                summary.key = other.key;
+            }
+            summary.include(other);
+            self.values[keep] = summary;
+            let more = self.size[lose];
+            self.size[keep] += more;
+            self.parent[lose] = keep;
+        }
+        // Shared sides belong to the pixels, even in an existing group.
+        self.values[keep].perimeter -= 2 * shared;
+    }
+
+    pub fn finish(mut self, labels: &mut [usize]) -> (Vec<Summary>, Vec<Summary>) {
+        let missing = self.values.len();
+        let mut active = Vec::new();
+        let mut closed = Vec::new();
+        let mut new_id = vec![missing; missing];
+        for label in labels {
+            let root = self.root(*label);
+            if new_id[root] == missing {
+                new_id[root] = active.len();
+                active.push(self.values[root]);
+            }
+            *label = new_id[root];
+        }
+        for id in 0..missing {
+            if self.parent[id] == id && new_id[id] == missing {
+                closed.push(self.values[id]);
+            }
+        }
+        (active, closed)
+    }
+}

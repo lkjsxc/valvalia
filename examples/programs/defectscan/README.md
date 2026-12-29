@@ -7,14 +7,14 @@ with its library alongside. Put rustc and Python 3 on PATH.
 V=$VALVALIA_COMPILER
 "$V" run examples/programs/defectscan/main.vva --no-store --library-dir "${V%/*}/library" --engine native --grant input --grant out < examples/programs/defectscan/fixtures/bad.in
 for engine in interpreter native; do
-    python3 -B examples/programs/defectscan/check.py "$engine" --through 3
+    python3 -B examples/programs/defectscan/check.py "$engine" --through 4
 done
 ```
 
 Send decimal width 1..4096 and up to a billion rows of dots and hashes.
 Terminate each line with LF. Send `end` after the last row of each roll.
-A runs reply gives the zero-based row and half-open column intervals.
-Append ` 4` or ` 8` to a width for the small whole-roll reference (up to 65536 pixels).
+Append ` runs` to the width for runs alone. A runs reply gives the zero-based row and half-open column intervals.
+Append ` 4` (default) or ` 8` for streaming components.
 Eight neighbours connect corners without sharing sides.
 Groups list key row and column, pixel area, top, left, exclusive bottom and right, and exposed unit sides.
 Errors terminate the stream with the zero-based row, column and reason.

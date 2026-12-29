@@ -16,7 +16,7 @@ fn runs(y: usize, line: &[u8]) {
 fn main() {
     let mut lines = io::stdin().lock().lines().map(Result::unwrap);
     while let Some(header) = lines.next() {
-        let width: usize = header.parse().unwrap();
+        let width: usize = header.split_whitespace().next().unwrap().parse().unwrap();
         for (row, line) in lines.by_ref().enumerate() {
             if line == "end" {
                 println!("end");

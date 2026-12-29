@@ -1,0 +1,51 @@
+use crate::contact::overlap;
+use crate::forest::Forest;
+use crate::geometry::Summary;
+use crate::runs::{Run, scan};
+
+pub struct Front {
+    groups: Vec<Summary>,
+    runs: Vec<Run>,
+    labels: Vec<usize>,
+    rule: usize,
+}
+
+impl Front {
+    pub fn new(rule: usize) -> Front {
+        Front { groups: Vec::new(), runs: Vec::new(), labels: Vec::new(), rule }
+    }
+
+    pub fn advance(&mut self, row: usize, marks: &[u8]) -> Vec<Summary> {
+        let groups = std::mem::take(&mut self.groups);
+        let mut forest = Forest::new(groups);
+        let mut runs = Vec::new();
+        let mut labels = Vec::new();
+        // Both lists are ordered. Once a run ends strictly to the left,
+        // no later current run needs to look at that old run.
+        let mut start = 0usize;
+        for current in scan(marks, 0, marks.len()) {
+            let id = forest.insert(row, current);
+            while start < self.runs.len() && self.runs[start].right < current.left {
+                start += 1;
+            }
+            let mut previous = start;
+            while previous < self.runs.len() && self.runs[previous].left <= current.right {
+                if let Some(n) = overlap(self.runs[previous], current, self.rule) {
+                    forest.connect(self.labels[previous], id, n);
+                }
+                previous += 1;
+            }
+            runs.push(current);
+            labels.push(id);
+        }
+        let (live, closed) = forest.finish(&mut labels);
+        self.groups = live;
+        self.runs = runs;
+        self.labels = labels;
+        closed
+    }
+
+    pub fn flush(self) -> Vec<Summary> {
+        self.groups
+    }
+}

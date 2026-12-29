@@ -47,11 +47,19 @@ CORNERS = [
 ]
 
 
+BRIDGES = [
+    ["#...#", "#####", "#...#", "#####", "....."],
+    ["..#..#", "#.#..#", "###..#", "......"],
+    ["#...#", "#.#.#", ".#.#.", "#...#"],
+]
+
+
 def whole(check, shapes, rule):
     data, expected = [], []
     for rows in shapes:
         data.extend([f"{len(rows[0])} {rule}", *rows, "end"])
-        expected.extend(group(v) for v, _ in components(rows, rule))
+        ordered = sorted((v for v, _ in components(rows, rule)), key=lambda v: (v[5], v[:2]))
+        expected.extend(group(v) for v in ordered)
         expected.append("end\n")
     check.expect("whole", ("\n".join(data) + "\n").encode(),
                  "".join(expected).encode(), size=len(shapes))

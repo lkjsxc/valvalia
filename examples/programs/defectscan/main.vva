@@ -1,18 +1,28 @@
 mod input;
 mod runs;
 mod geometry;
-mod whole;
 mod contact;
+mod forest;
+mod front;
 
 use input::{Fault, Reader};
+use front::Front;
+use geometry::Summary;
 
 fn report(out: &mut Stdout, row: usize, error: Fault) {
     out.write(format!("error {} {} {}\n", row, error.column, error.reason).as_bytes());
 }
 
+fn publish(mut closed: Vec<Summary>, out: &mut Stdout) {
+    closed.sort_by_key(|s| (s.key.row, s.key.column));
+    for group in closed {
+        group.write(out);
+    }
+}
+
 fn roll(reader: &mut Reader, out: &mut Stdout, size: (usize, usize)) -> bool {
     let (width, rule) = size;
-    let mut pixels = Vec::new();
+    let mut state = Front::new(rule);
     let mut row = 0usize;
     loop {
         match reader.row(width, row) {
@@ -20,18 +30,12 @@ fn roll(reader: &mut Reader, out: &mut Stdout, size: (usize, usize)) -> bool {
                 if rule == 0 {
                     runs::describe(row, &marks, out);
                 } else {
-                    if pixels.len() + width > 65536 {
-                        report(out, row, input::fault(0, "reference"));
-                        return false;
-                    }
-                    pixels.extend_from_slice(&marks);
+                    publish(state.advance(row, &marks), out);
                 }
                 row += 1;
             }
             Ok(None) => {
-                if rule != 0 {
-                    whole::groups(&pixels, width, rule, out);
-                }
+                publish(state.flush(), out);
                 out.write(b"end\n");
                 return true;
             }
@@ -53,7 +57,10 @@ fn next(reader: &mut Reader) -> Result<Option<(usize, usize)>, Fault> {
     if line.ends_with(b" 4") {
         return Ok(Some((input::width(&line[..line.len() - 2])?, 4)));
     }
-    Ok(Some((input::width(&line)?, 0)))
+    if line.ends_with(b" runs") {
+        return Ok(Some((input::width(&line[..line.len() - 5])?, 0)));
+    }
+    Ok(Some((input::width(&line)?, 4)))
 }
 
 pub fn main(input: Stdin, mut out: Stdout) {

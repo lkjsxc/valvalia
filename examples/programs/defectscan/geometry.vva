@@ -16,6 +16,12 @@ pub struct Summary {
     pub right: usize,
 }
 
+impl Key {
+    pub fn before(&self, other: Key) -> bool {
+        self.row < other.row || (self.row == other.row && self.column < other.column)
+    }
+}
+
 impl Summary {
     pub fn new(row: usize, span: Run) -> Summary {
         let area = span.length();
