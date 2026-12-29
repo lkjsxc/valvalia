@@ -14,8 +14,8 @@ s=examples/programs/serialscope
 "$VALVALIA_COMPILER" run "$s/main.vva" --no-store \
   --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter \
   --grant input --grant out < "$s/fixtures/center.txt"
-python3 -B "$s/check.py" interpreter --through 6
-python3 -B "$s/check.py" native --through 6
+python3 -B "$s/check.py" interpreter --through 7
+python3 -B "$s/check.py" native --through 7
 python3 -B "$s/mutant.py" interpreter
 python3 -B "$s/mutant.py" native
 rustc --edition=2021 -O "$s/model.rs" -o target/serial-model
@@ -74,3 +74,8 @@ with the unflipped second row unchanged.
   delay (return minus send), changed, early and late. Equality with the
   delay limit passes. Missing and extra rows name ordinal and surviving
   frame fields after both wires end.
+* `proof/WIRE/TRIAL/BIT` locates the covering run and last forcing run for
+  each sample, then checks both wires with the opposite parity. It gives
+  the first changed parity flag per wire, or none. For example, try
+  `proof/1/1/1 300 700 3 | 5 100 1 500 1 900 33 100 4 900 |`.
+  Tick 5 holds low from run 1, tick 6 is high and tick 7 is low.

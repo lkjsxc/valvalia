@@ -28,3 +28,12 @@ impl Preset {
         matches!(*self, Self::Odd(_))
     }
 }
+
+impl Preset {
+    pub fn opposite(&self) -> Self {
+        match *self {
+            Self::Even(n) => Self::Odd(n),
+            Self::Odd(n) => Self::Even(n),
+        }
+    }
+}

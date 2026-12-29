@@ -9,6 +9,7 @@ struct Run {
     level: usize,
 }
 
+#[derive(Clone)]
 struct Capture {
     lo: usize,
     hi: usize,
@@ -91,6 +92,7 @@ fn analyze(cmd: &str, c: &Capture) -> String {
         "data" => data(c),
         "frames" => frames(c),
         "echo" => echo(c),
+        _ if cmd.starts_with("proof/") => proof(cmd, c),
         "runs" => describe(c),
         "levels" => levels(c),
         _ => "error 0 1 command\n".into(),
@@ -312,4 +314,50 @@ fn echoes(sent: &[Frame], returned: &[Frame], limit: usize) -> String {
 fn echo(c: &Capture) -> String {
     let [sent, returned] = c.wires.each_ref().map(|w| full(&scan(c, w)));
     echoes(&sent, &returned, c.delay)
+}
+
+fn proof(cmd: &str, c: &Capture) -> String {
+    let mut out = String::new();
+    let args: Vec<_> = cmd.split('/').skip(1).map(str::parse::<usize>).collect();
+    let [Ok(side @ 1..=2), Ok(trial @ 1..), Ok(bit @ 0..=10)] = args[..] else {
+        return "error 0 1 command\n".into();
+    };
+    let w = &c.wires[side-1];
+    if let Some(v) = scan(c,w).votes.into_iter().find(|v| v.trial == trial && v.bit == bit) {
+        let m = v.center;
+        writeln!(out,"vote {side} {trial} {bit} {} {m} {} {} {}",m-1,m+1,v.mask,v.high).unwrap();
+        let ticks = expand(c,w);
+        for i in m-1..=m+1 {
+            let t = ticks[i];
+            let r = w[t.run-1];
+            write!(out,"sample {i} {} {} {} {} {}",t.run,r.start,r.end,r.level,t.high).unwrap();
+            if t.source == 0 {
+                out.push_str(" initial\n");
+            } else {
+                let f = w[t.source-1];
+                writeln!(out," force {} {} {} {}",t.source,f.start,f.end,f.level).unwrap();
+            }
+        }
+        let n = v.mask.count_ones();
+        writeln!(out,"majority {} low {n} high",3-n).unwrap();
+    } else {
+        out.push_str("no vote\n");
+    }
+    let other = Capture { odd: !c.odd, ..c.clone() };
+    for (i,w) in c.wires.iter().enumerate() {
+        let a = full(&scan(c,w));
+        let b = full(&scan(&other,w));
+        assert_eq!(a.len(), b.len());
+        for (x,y) in a.iter().zip(&b) {
+            assert_eq!((x.start,x.tick,x.data,x.stop),(y.start,y.tick,y.data,y.stop));
+            assert_ne!(x.parity,y.parity);
+        }
+        if let Some(f) = a.first() {
+            writeln!(out,"first {} {} parity {} {}",i+1,f.trial,f.parity,!f.parity).unwrap();
+        } else {
+            writeln!(out,"first {} none",i+1).unwrap();
+        }
+    }
+    out.push_str("same data and boundaries\n");
+    out
 }

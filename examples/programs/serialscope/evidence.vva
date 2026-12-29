@@ -1,0 +1,141 @@
+use crate::capture::{Capture, Run, Wire};
+use crate::decoder::{scan, scan_with, Events};
+use crate::levels::Signal;
+use crate::sampling::Vote;
+
+struct Query {
+    side: usize,
+    trial: usize,
+    bit: usize,
+}
+
+fn query(command: &str) -> Option<Query> {
+    let mut fields = command.split('/');
+    if fields.next()? != "proof" {
+        return None;
+    }
+    let side: usize = fields.next()?.parse().ok()?;
+    let trial: usize = fields.next()?.parse().ok()?;
+    let bit: usize = fields.next()?.parse().ok()?;
+    if side < 1 || side > 2 || trial == 0 || bit > 10 || fields.next().is_some() {
+        return None;
+    }
+    Some(Query { side, trial, bit })
+}
+
+struct Sample<'a> {
+    tick: usize,
+    covering: &'a Run,
+    forcing: Option<&'a Run>,
+    high: bool,
+}
+
+impl<'a> Sample<'a> {
+    fn write(&self, out: &mut String) {
+        let r = self.covering;
+        out.push_str(&format!("sample {} {} {} {} {} {}",
+            self.tick, r.id, r.first, r.end, r.level, self.high));
+        if let Some(f) = self.forcing {
+            out.push_str(&format!(" force {} {} {} {}\n", f.id, f.first, f.end, f.level));
+        } else {
+            out.push_str(" initial\n");
+        }
+    }
+}
+
+// Reconstruct the provenance independently of when the vote was delivered.
+fn lookup<'a>(c: &Capture, wire: &'a Wire, tick: usize) -> Option<Sample<'a>> {
+    let mut signal = Signal::idle();
+    for r in &wire.runs {
+        signal.enter(&c.limits, r);
+        if tick < r.end {
+            let forcing = if signal.source == 0 {
+                None
+            } else {
+                Some(&wire.runs[signal.source - 1])
+            };
+            return Some(Sample { tick, covering: r, forcing, high: signal.high });
+        }
+    }
+    None
+}
+
+fn explain(out: &mut String, c: &Capture, wire: &Wire, side: usize, vote: &Vote) {
+    vote.write(out, side);
+    let mut count = 0usize;
+    for tick in vote.center - 1..=vote.center + 1 {
+        let sample = lookup(c, wire, tick).unwrap();
+        sample.write(out);
+        if sample.high {
+            count += 1;
+        }
+    }
+    out.push_str(&format!("majority {} low {} high\n", 3 - count, count));
+}
+
+fn compare(out: &mut String, side: usize, a: &Events, b: &Events) -> bool {
+    if a.decided.len() != b.decided.len() || a.votes.len() != b.votes.len() {
+        return false;
+    }
+    for i in 0..a.votes.len() {
+        let x = a.votes[i];
+        let y = b.votes[i];
+        if x.trial != y.trial || x.bit != y.bit || x.center != y.center
+            || x.mask != y.mask || x.high != y.high {
+            return false;
+        }
+    }
+    let mut changed = false;
+    for i in 0..a.decided.len() {
+        let x = a.decided[i];
+        let y = b.decided[i];
+        if x.start != y.start || x.tick != y.tick || x.byte != y.byte
+            || x.complete() != y.complete() || x.stop_error != y.stop_error {
+            return false;
+        }
+        if x.complete() {
+            if x.parity_error == y.parity_error {
+                return false;
+            }
+            if !changed {
+                out.push_str(&format!("first {} {} parity {} {}\n",
+                    side, x.number, x.parity_error, y.parity_error));
+                changed = true;
+            }
+        }
+    }
+    if !changed {
+        out.push_str(&format!("first {} none\n", side));
+    }
+    true
+}
+
+pub fn describe(command: &str, c: &Capture) -> String {
+    let Some(q) = query(command) else {
+        return String::from("error 0 1 command\n");
+    };
+    let mut out = String::new();
+    let wire = if q.side == 1 { &c.tx } else { &c.rx };
+    let events = scan(c, wire);
+    let mut found = false;
+    for vote in &events.votes {
+        if vote.trial == q.trial && vote.bit == q.bit {
+            explain(&mut out, c, wire, q.side, vote);
+            found = true;
+        }
+    }
+    if !found {
+        out.push_str("no vote\n");
+    }
+    let opposite = c.preset.opposite();
+    for side in 1..=2 {
+        let w = if side == 1 { &c.tx } else { &c.rx };
+        let before = scan(c, w);
+        let after = scan_with(c, w, opposite);
+        if !compare(&mut out, side, &before, &after) {
+            return String::from("parity replay diverged\n");
+        }
+    }
+    out.push_str("same data and boundaries\n");
+    out
+}

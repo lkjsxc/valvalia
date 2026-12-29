@@ -232,3 +232,41 @@ def echo_cases():
 def echoes():
     for c in echo_cases():
         yield c.line("echo"), "@1\n" + "".join(echo_rows(c))
+
+
+def proof(c, side, n, k):
+    sweep = Sweep([c.tx, c.rx][side-1])
+    prefix = f"vote {side} {n} {k} "
+    row = next((r for r in vote_rows(side, sweep, c.preset) if r.startswith(prefix)), None)
+    if row:
+        yield row
+        times = list(map(int, row.split()[4:7]))
+        for t in times:
+            a, b, v, i, bit, source = next(x for x in sweep.spans if x[0] <= t < x[1])
+            text = f"sample {t} {i} {a} {b} {v} {boolean(bit)}"
+            if source:
+                f, g, value = sweep.spans[source-1][:3]
+                yield f"{text} force {source} {f} {g} {value}\n"
+            else:
+                yield f"{text} initial\n"
+        high = count_high(sweep, times[0], times[2]+1)
+        yield f"majority {3-high} low {high} high\n"
+    else:
+        yield "no vote\n"
+    for j,runs in enumerate([c.tx, c.rx], 1):
+        frames = full(runs, c.preset)
+        if frames:
+            f = frames[0]
+            yield f"first {j} {f.trial} parity {boolean(f.parity)} {boolean(not f.parity)}\n"
+        else:
+            yield f"first {j} none\n"
+    yield "same data and boundaries\n"
+
+
+def proofs():
+    a = [(5,100), (1,500), (1,900), (33,100), (4,900)]
+    c = Case(a, [(1,100), (3,900)] + frame(64,bad=True))
+    for side, n, k in [(1,1,1), (2,2,9), (2,1,0), (1,8,2)]:
+        yield c.line(f"proof/{side}/{n}/{k}"), "@1\n" + "".join(proof(c,side,n,k))
+    c = Case(frame(35,"O8") + frame(3,"O8"), [], "O8")
+    yield c.line("proof/1/2/10"), "@1\n" + "".join(proof(c,1,2,10))

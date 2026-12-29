@@ -1,3 +1,4 @@
+use crate::preset::Preset;
 use crate::frames::{ResultKind, Trial};
 use crate::data::{Byte, Reading};
 use crate::capture::{Capture, Wire};
@@ -88,8 +89,8 @@ impl Decoder {
         self.ended = true;
     }
 
-    pub fn advance(&mut self, c: &Capture, wire: &Wire, events: &mut Events) {
-        let width = c.preset.width();
+    pub fn advance(&mut self, c: &Capture, wire: &Wire, events: &mut Events, preset: Preset) {
+        let width = preset.width();
         for run in &wire.runs {
             let falling = self.signal.enter(&c.limits, run);
             if falling && !self.active {
@@ -98,7 +99,7 @@ impl Decoder {
             while self.tick < run.end {
                 if self.active && self.tick == self.window.next {
                     if let Some(vote) = self.window.sample(self.trials, width, self.signal.high) {
-                        self.decide(vote, c.preset.odd(), events);
+                        self.decide(vote, preset.odd(), events);
                     }
                 }
                 self.tick += 1;
@@ -108,9 +109,13 @@ impl Decoder {
 }
 
 pub fn scan(c: &Capture, wire: &Wire) -> Events {
-    let mut decoder = Decoder::new(c.preset.width());
+    scan_with(c, wire, c.preset)
+}
+
+pub fn scan_with(c: &Capture, wire: &Wire, preset: Preset) -> Events {
+    let mut decoder = Decoder::new(preset.width());
     let mut events = Events::empty();
-    decoder.advance(c, wire, &mut events);
+    decoder.advance(c, wire, &mut events, preset);
     decoder.finish(&mut events);
     events
 }
