@@ -1,0 +1,7 @@
+// expect: reject E_OWNER_ORIGIN
+sealed struct Frame { data: i64 }
+impl Frame {
+    #[supplies(result.data, data)]
+    fn make(data: i64) -> Self { Self { data } }
+}
+pub fn probe() -> i64 { 42 }

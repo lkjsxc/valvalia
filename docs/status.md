@@ -3,10 +3,12 @@
 ## Compiler
 
 - [Returned owners](language.md#returning-a-particular-owner) can declare
-  which input supplied each linear result or one sealed payload. The
-  [transport controls](../tools/transport-test.sh) exercise changed routes,
-  reminting and wrong-slot transfers, including unit admission. Conditional
-  result variants and cleanup order remain open.
+  which input supplied each linear result or one sealed payload. A
+  [constructor](../tests/conformance/transport/owner_take.vva) can also
+  promise which input filled each slot. The [transport controls](../tools/transport-test.sh)
+  cover swapped inputs with identical output, changed routes, reminting,
+  wrong-slot transfers and stale imports. Conditional result variants and
+  cleanup order remain open.
 
 - [Scoped tasks](language.md#scoped-tasks) run two closures under the paired-call
   rule. The worker's result must be joined once. Both closures can read the

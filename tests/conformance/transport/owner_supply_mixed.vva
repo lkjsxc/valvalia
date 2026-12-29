@@ -1,0 +1,9 @@
+// expect: reject E_CONTRACT
+struct Piece { id: i64 }
+sealed struct Frame { data: Piece, tail: Piece }
+impl Frame {
+    #[supplies(result.data, data)]
+    #[returns_owner(result.tail, tail)]
+    fn make(data: Piece, tail: Piece) -> Self { Self { data, tail } }
+}
+pub fn probe() -> i64 { 42 }

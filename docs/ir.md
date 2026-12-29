@@ -2018,8 +2018,16 @@ to each `struct consume` atom. Require a bijection between these output
 and input atoms with identical types. Alternatively, a single sealed
 move-only struct result without linear contents can select one such
 input place inside a sole sealed move-only receiver which also has no
-linear contents. View parameters and results are excluded. An enum step can select a receiver payload
-in this latter case.
+linear contents. An enum step can select a receiver payload.
+View parameters and results are excluded.
+
+A nonempty result path on a sealed move-only struct without linear
+contents declares a constructor map. Each non-Copy input must occur
+once, whole, at a distinct nonempty result path with the same type.
+Copy inputs cannot appear. For example,
+`owner-leaf 0 field 1 variant 1 0 field 0 from 1` guarantees that
+field 1 holds variant 1 and its first payload field contains input 1
+in field 0. Every named variant must be present on normal return.
 
 On every normal return the owner at each result place must be the one
 moved from the declared place at entry. After ordinary move and cleanup
@@ -2028,8 +2036,9 @@ single return through fresh local definitions. Ordinary checking rejects
 fallthrough. A body with no `return`, such as an empty loop in a projected
 declaration, has no normal exit to prove. Import admission still requires
 the provider's checked signature. A moving read prepends its source
-projection, an assignment forwards its operand, and a product
-constructor selects the corresponding operand. Constructing the atom
+projection, an assignment forwards its operand, and a constructor
+selects the corresponding field operand. A variant constructor must
+also match the requested tag. Constructing the atom
 itself fails. At a direct call, substitute the argument at the specified
 input index of the callee's proved map. Reject missing maps and cycles.
 

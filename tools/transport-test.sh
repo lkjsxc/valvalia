@@ -65,7 +65,12 @@ for name in columns take ticket; do
     "$compiler" ir "$source" --no-store -o "$ir" || fail "$name IR export"
     case $name in
         columns) row='owner-leaf 0 field 0 field 0 from 0 field 0 field 1'; count=12 ;;
-        take) row='owner-leaf 0 from 0 field 1 variant 1 0'; count=1 ;;
+        take)
+            row='owner-leaf 0 from 0 field 1 variant 1 0'; count=4
+            grep -Fxq 'owner-leaf 0 field 0 field 0 from 0' "$ir" || fail 'key supply'
+            grep -Fxq 'owner-leaf 0 field 1 variant 1 0 field 0 from 1' "$ir" || fail 'data supply'
+            grep -Fxq 'owner-leaf 0 field 2 variant 1 0 field 0 from 2' "$ir" || fail 'tail supply'
+            ;;
         ticket) row='owner-leaf 0 field 1 from 0'; count=1 ;;
     esac
     grep -Fxq "$row" "$ir" && [[ $(grep -c '^owner-leaf ' "$ir") == "$count" ]] || fail "$name owner map"
@@ -73,6 +78,8 @@ for name in columns take ticket; do
 done
 grep -Fq 'result.0.0 requires input 0.0.1, found input 0.2.1' "$out/owner_coordinated.vva.preflight" || fail 'wrong columns path'
 grep -Fq 'requires input 0.1.variant(1).0, found input 0.2.variant(1).0' "$out/owner_tail.vva.preflight" || fail 'wrong cleanup path'
+grep -Fq 'result.1.variant(1).0.0 requires input 1, found input 2' "$out/owner_supply_swap.vva.preflight" || fail 'wrong constructor input'
+grep -Fq 'result.1.variant(1).0 requires input 1, found no proven move' "$out/raw_owner_supply_tag.vvair.preflight" || fail 'wrong constructor tag'
 # Recheck transformed IR as well as the default public CLI routes.
 for mode in off on; do
     "$compiler" test tests/conformance/transport --library-dir "$PWD/library" \
@@ -81,8 +88,10 @@ for mode in off on; do
 done
 mkdir -p "$out/core"
 sh tools/harness-closure.sh tests/fixtures/transport_core.vva "$out/core"
+cp tests/conformance/transport/raw_owner_supply.vvair "$out/core/"
 "$compiler" build main.vva --source-dir "$out/core" --library-dir "$PWD/library" --grant out --no-store -o "$out/core-test" > "$out/core-build.log" 2>&1 || { cat "$out/core-build.log" >&2; fail 'real checker fixture build'; }
 "$out/core-test" > "$out/core.log" 2>&1 || { cat "$out/core.log" >&2; fail 'real checker fixture'; }
+grep -Fxq 'constructor controls passed' "$out/core.log" || fail 'constructor checker fixture oracle'
 grep -Fxq 'owner origin controls passed' "$out/core.log" || fail 'owner checker fixture oracle'
 grep -Fxq 'transport checker and unit controls passed' "$out/core.log" || fail 'real checker fixture oracle'
 bash tools/transport-units-test.sh "$compiler" "$out/units"

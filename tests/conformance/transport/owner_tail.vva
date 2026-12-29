@@ -16,6 +16,9 @@ impl Drop for Frame {
 
 impl Frame {
     #[authority(stdout_write)]
+    #[supplies(result.key.log, k)]
+    #[supplies(result.data.Full.0.log, d)]
+    #[supplies(result.tail.Full.0.log, t)]
     pub fn make(k: Stdout, d: Stdout, t: Stdout) -> Self {
         Frame { key: Piece { log: k, id: b'2' },
                 data: Slot::Full(Piece { log: d, id: b'3' }),

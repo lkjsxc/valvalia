@@ -46,6 +46,9 @@ pub(super) fn signature(types: &[Type], f: &Function, linear: &Facts, leaves: &[
     let mut inputs: BTreeSet<Place> = BTreeSet::new();
     let mut outputs: BTreeSet<Vec<Projection>> = BTreeSet::new();
     let product = linear.at(f.result);
+    // A path inside a sealed affine result promises construction of the
+    // selected slot. The whole-result case still takes one sealed receiver.
+    let supplies = !product && !leaves[0].projections.is_empty();
     let mut remaining = if product { leaves.len() } else { 0usize };
     for param in &f.locals[..f.params] {
         if is_view(types, param.ty) || !count(types, linear, param.ty, &mut remaining) { return Err(invalid()); }
@@ -54,16 +57,24 @@ pub(super) fn signature(types: &[Type], f: &Function, linear: &Facts, leaves: &[
     if product {
         remaining = leaves.len();
         if !count(types, linear, f.result, &mut remaining) || remaining != 0 { return Err(invalid()); }
-    } else if f.params != 1 || leaves.len() != 1 || !leaves[0].projections.is_empty()
-        || !matches!(types[f.locals[0].ty].kind, TypeKind::Struct { sealed: true, copy: false, .. })
-        || !matches!(types[f.result].kind, TypeKind::Struct { sealed: true, copy: false, .. }) {
-        return Err(invalid());
+    } else {
+        if !matches!(types[f.result].kind, TypeKind::Struct { sealed: true, copy: false, .. }) { return Err(invalid()); }
+        if supplies {
+            let owners = f.locals[..f.params].iter().filter(|param| !is_copy(types, param.ty)).count();
+            if owners != leaves.len() { return Err(invalid()); }
+        } else if f.params != 1 || leaves.len() != 1
+            || !matches!(types[f.locals[0].ty].kind, TypeKind::Struct { sealed: true, copy: false, .. }) {
+            return Err(invalid());
+        }
     }
     for leaf in leaves {
         let input = &leaf.input;
         if input.local >= f.params || !fields(&input.projections) || !fields(&leaf.projections)
             || !inputs.insert(input.clone()) || !outputs.insert(leaf.projections.clone()) { return Err(invalid()); }
         let Some(ty) = projected_type(types, f.result, &leaf.projections) else { return Err(invalid()); };
+        if supplies && (leaf.projections.is_empty() || !input.projections.is_empty() || is_copy(types, ty)) {
+            return Err(invalid());
+        }
         if (product && !must_consume(types, ty))
             || projected_type(types, f.locals[input.local].ty, &input.projections) != Some(ty) { return Err(invalid()); }
     }
@@ -112,9 +123,13 @@ fn origin(program: &Program, f: &Function, defs: &[usize], mut at: usize, mut va
                 source.projections.extend_from_slice(&value.projections);
                 value = source;
             }
-            Op::Struct { fields, .. } => {
+            Op::Struct { fields, .. } | Op::Variant { fields, .. } => {
                 if value.projections.is_empty() { return None; }
-                let Projection::Field(field) = value.projections[0usize].clone() else { return None; };
+                let field = match (&f.body[at].op, value.projections[0usize].clone()) {
+                    (Op::Struct { .. }, Projection::Field(index)) => index,
+                    (Op::Variant { variant, .. }, Projection::VariantField(tag, index)) if *variant == tag => index,
+                    _ => return None,
+                };
                 value.local = *fields.get(field)?;
                 let rest = value.projections[1usize..].to_vec();
                 value.projections = rest;

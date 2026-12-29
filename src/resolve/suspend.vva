@@ -368,7 +368,7 @@ impl Expansion<'_> {
         contracted.extend_from_slice(&self.p.traits[operations.declaration].methods);
         for part in contracted {
             for attribute in &self.p.functions[part].attrs {
-                if matches!(attribute.name.as_str(), "requires" | "ensures" | "authority" | "returns_owner") {
+                if attribute.name == "authority" || crate::syntax::specification_attribute(&attribute.name) {
                     return Err(problem(attribute.span, "a contract cannot be suspended yet"));
                 }
             }

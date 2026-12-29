@@ -1,0 +1,9 @@
+// expect: reject E_OWNER_ORIGIN
+struct Piece { id: i64 }
+enum Slot { Full(Piece), Spare(Piece) }
+sealed struct Frame { data: Slot }
+impl Frame {
+    #[supplies(result.data.Full.0, piece)]
+    fn make(piece: Piece) -> Self { Self { data: Slot::Spare(piece) } }
+}
+pub fn probe() -> i64 { 42 }

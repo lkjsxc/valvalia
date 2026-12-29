@@ -6,9 +6,10 @@ impl Compiler<'_> {
     pub(super) fn owner_map(&self, source: &a::Function, locals: &[ir::Local], result: usize) -> Result<ir::ReturnSource> {
         let scope = self.names.scope(&source.module);
         let mut leaves = Vec::new();
+        let linear = self.contains_owner_or_view(result, true);
         for attr in &source.attrs {
-            if attr.name != "returns_owner" { continue; }
-            let invalid = || err(attr.span, "E_CONTRACT", "expected returns_owner(result path, parameter path)");
+            if !crate::syntax::owner_attribute(&attr.name) { continue; }
+            let invalid = || err(attr.span, "E_CONTRACT", "expected an owner map from a result path to a parameter path");
             let Some(comma) = attr.args.iter().position(|arg| arg == ",") else { return Err(invalid()); };
             if comma == 0 || attr.args[0] != "result" || comma + 1usize >= attr.args.len() { return Err(invalid()); }
             let name = identifier_name(&attr.args[comma + 1usize]);
@@ -17,6 +18,9 @@ impl Compiler<'_> {
             };
             let projections = self.owner_path(scope, attr.span, result, &attr.args[1..comma])?;
             let input = self.owner_path(scope, attr.span, locals[local].ty, &attr.args[comma + 2usize..])?;
+            if (attr.name == "supplies") != (!linear && !projections.is_empty()) {
+                return Err(err(attr.span, "E_CONTRACT", "use supplies for fields of a nonlinear record and returns_owner for linear owners or a whole payload"));
+            }
             leaves.push(ir::OwnerLeaf { projections, input: ir::Place { local, projections: input } });
         }
         Ok(ir::ReturnSource::Owners(leaves))

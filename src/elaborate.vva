@@ -1496,7 +1496,7 @@ impl Compiler<'_> {
         let previous = self.with_static_fields(source_index, source, locals, result, previous);
         let (previous, infer) = self.with_member_views(source_index, source, locals, result, previous, infer);
         let (contract, wider) = self.store_contract(source_index, source, locals, result, previous, substitutions);
-        if let Some(attr) = source.attrs.iter().find(|attr| attr.name == "returns_owner") {
+        if let Some(attr) = source.attrs.iter().find(|attr| crate::syntax::owner_attribute(&attr.name)) {
             if contract.is_some() || !wider.is_empty() {
                 return Err(err(attr.span, "E_CONTRACT", "owner maps cannot carry a view contract"));
             }

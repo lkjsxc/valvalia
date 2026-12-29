@@ -1978,6 +1978,23 @@ caller receives the original payload of the `Full` variant of `self.data`.
 The slot may be empty and the method may trap. This says nothing about
 construction of the receiver or the order of cleanup.
 
+A constructor of a sealed move-only record without linear contents can
+promise where it put each move-only argument. For example, the
+[Frame constructor](../tests/conformance/transport/owner_take.vva) declares
+
+```rust
+#[supplies(result.key.log, k)]
+#[supplies(result.data.Full.0.log, d)]
+#[supplies(result.tail.Full.0.log, t)]
+```
+
+On normal return both slots hold `Full`. The first payload field of
+`data` contains a Piece whose log came from `d`. Swapping the handles
+`d` and `t` breaks the promise even when both write to the same stream.
+Name every move-only argument once, as a whole, at a distinct nonempty
+result path of the same type. Omit Copy arguments. This describes the
+frame at construction. Later operations can change it.
+
 The [checked map](ir.md#returned-owners) travels with the direct function
 signature. Views, indirect calls, general branches and conditional result
 variants are outside this rule.

@@ -1,0 +1,46 @@
+// expect: reject E_OWNER_ORIGIN
+pub sealed struct Frame { key: Piece, data: Slot, tail: Slot }
+pub sealed(Frame) struct Piece { log: Stdout, id: u8 }
+enum Slot { Empty, Full(Piece) }
+
+impl Drop for Piece {
+    fn drop(&mut self) { self.log.write(&[self.id]); }
+}
+
+impl Drop for Frame {
+    fn drop(&mut self) {
+        let digit = self.key.id - 1u8;
+        self.key.log.write(&[digit]);
+    }
+}
+
+impl Frame {
+    #[authority(stdout_write)]
+    #[supplies(result.key.log, k)]
+    #[supplies(result.data.Full.0.log, d)]
+    #[supplies(result.tail.Full.0.log, t)]
+    pub fn make(k: Stdout, d: Stdout, t: Stdout) -> Self {
+        Frame { key: Piece { log: k, id: b'2' },
+                data: Slot::Full(Piece { log: t, id: b'3' }),
+                tail: Slot::Full(Piece { log: d, id: b'4' }) }
+    }
+
+    #[authority(stdout_write)]
+    #[returns_owner(result, self.data.Full.0)]
+    pub fn take(mut self) -> Piece {
+        match std::mem::replace(&mut self.data, Slot::Empty) {
+            Slot::Full(item) => return item,
+            Slot::Empty => panic!("empty slot"),
+        }
+    }
+}
+
+pub fn main(mut world: World) {
+    let mut out = world.stdout();
+    drop(Frame::make(world.stdout(), world.stdout(), world.stdout()));
+    out.write(b"|\n");
+    let item = Frame::make(world.stdout(), world.stdout(), world.stdout()).take();
+    out.write(b"|");
+    drop(item);
+    out.write(b"\n");
+}

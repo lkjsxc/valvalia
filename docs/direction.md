@@ -24,7 +24,9 @@ trusted semantics against an explicit model and real programs.
 
 Keep [owner origins](ir.md#returned-owners) explicit in direct signatures.
 Check moves independently and bind the map into link identity. Equal
-payloads alone cannot establish that the same owner came back.
+payloads alone cannot establish that the same owner came back. A sealed
+constructor can promise a particular variant and input at a field.
+Keep that promise separate from what a consuming method returns.
 
 Total scalar predicates and captured lengths belong in checked function interfaces;
 both engines enforce preconditions and normal-return postconditions.

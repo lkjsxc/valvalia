@@ -152,7 +152,27 @@ endfn
     assert!(receipt.authenticate(&producer, &key, "pack", "old", old.interface().dependencies(), &changed).is_none());
     let _ = out.write(b"owner origin controls passed\n");
 }
+fn supplies(out: &mut Stdout) {
+    let valid = ir_text::read(include_str!("raw_owner_supply.vvair")).unwrap();
+    let none: Vec<Import> = Vec::new();
+    let old = units::check_unit("frame", "full", valid.clone(), &none).unwrap();
+    let mut swapped = valid.clone();
+    swapped.functions[0].body[2].op = ir::Op::Struct { dst: 4, fields: vec![3usize, 2] };
+    refused(swapped.clone(), "E_OWNER_ORIGIN", out);
+    if let Some(ir::ReturnSource::Owners(map)) = &mut swapped.functions[0].return_source {
+        map[0].input.local = 1;
+        map[1].input.local = 0;
+    }
+    let new = units::check_unit("frame", "swapped", swapped, &none).unwrap();
+    assert!(old.interface().identity() != new.interface().identity());
+    let header = old.interface().program().clone();
+    units::check_unit("unused", "same", header.clone(), &[imports(old.interface())]).unwrap();
+    let errors = units::check_unit("unused", "stale", header, &[imports(new.interface())]).err().unwrap();
+    assert_eq!(errors[0].code, "E_UNIT");
+    let _ = out.write(b"constructor controls passed\n");
+}
 pub fn main(mut out: Stdout) {
+    supplies(&mut out);
     owners(&mut out);
     let valid = provider();
     let admitted = check::check_all(valid.clone()).unwrap();

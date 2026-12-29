@@ -82,8 +82,11 @@ struct Token {
 pub(crate) fn identifier_name(spelling: &str) -> &str {
     if spelling.starts_with("r#") { &spelling[2usize..] } else { spelling }
 }
-fn specification_attribute(name: &str) -> bool {
-    name == "requires" || name == "ensures" || name == "returns_owner"
+pub(crate) fn owner_attribute(name: &str) -> bool {
+    name == "returns_owner" || name == "supplies"
+}
+pub(crate) fn specification_attribute(name: &str) -> bool {
+    name == "requires" || name == "ensures" || owner_attribute(name)
 }
 fn seal_code(name: &str) -> &'static str {
     if name == "sealed" { "E_SEAL" } else { "E_OBLIGATION" }
@@ -1902,7 +1905,7 @@ impl Parser {
                 return Err(Diagnostic::new(input.attribute.span, "E_CONTRACT",
                     "macro-generated specification contracts require hygienic signature binding and are not supported"));
             }
-            if name == "returns_owner" {
+            if owner_attribute(name) {
                 for token in &self.tokens[start..end] {
                     let admitted = match token.kind {
                         TokenKind::Ident => token.text == "self" || identifier_spelling(&token.text),
@@ -4120,7 +4123,7 @@ impl Parser {
             self.no_specification(&attrs)?;
             self.no_authority(&attrs)?;
         }
-        if let Some(attribute) = attrs.iter().find(|attribute| attribute.name == "returns_owner") {
+        if let Some(attribute) = attrs.iter().find(|attribute| owner_attribute(&attribute.name)) {
             return Err(Diagnostic::new(attribute.span, "E_CONTRACT", "owner maps require a free function or inherent method"));
         }
         if let Some(attribute) = attrs.iter().find(|attribute| specification_attribute(&attribute.name)) {
@@ -4242,7 +4245,7 @@ impl Parser {
         if !method { self.no_authority(&attrs)?; }
         if method || self.declaration_probe && self.declaration_probe_function() {
             if trait_impl {
-                if let Some(attribute) = attrs.iter().find(|attribute| attribute.name == "returns_owner") {
+                if let Some(attribute) = attrs.iter().find(|attribute| owner_attribute(&attribute.name)) {
                     return Err(Diagnostic::new(attribute.span, "E_CONTRACT", "owner maps require a free function or inherent method"));
                 }
             }

@@ -105,7 +105,7 @@ impl Compiler<'_> {
                 let promise = self.trait_authority_source(*method)
                     .and_then(|method: usize| -> Option<ir::AuthorityCeiling> { source_bound(&self.source.functions[method]) });
                 if defining_derive || unit_methods.contains(method) || source_bound(function).is_some() || promise.is_some() || super::spec_contracts::authored(function)
-                    || function.attrs.iter().any(|attr| attr.name == "returns_owner")
+                    || function.attrs.iter().any(|attr| crate::syntax::owner_attribute(&attr.name))
                     || self.trait_authority_source(*method).is_some_and(|method| super::spec_contracts::authored(&self.source.functions[method])) { selected.push(*method); }
             }
             let mut inherited: Vec<usize> = Vec::new();

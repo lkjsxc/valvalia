@@ -1228,7 +1228,7 @@ mod functions {
         let source = parse_unit(catalog, target, inputs)?; let function = function(&source)?;
         // Moving only the body into a caller would erase entry snapshots and guards.
         for attribute in &function.attrs {
-            if matches!(attribute.name.as_str(), "requires" | "ensures" | "returns_owner") {
+            if crate::syntax::specification_attribute(&attribute.name) {
                 let (start, end) = absolute(&source, attribute.span);
                 return Err(fail(&target.identity, "CONTRACT",
                     &format!("inlining specification contracts needs explicit boundary preservation at {}:{start}..{end}", semantic::quote(&target.file))));

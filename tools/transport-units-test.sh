@@ -94,7 +94,7 @@ owner_build() {
     "$compiler" build-units units.vva --source-dir "$work/owner" --library-dir "$PWD/library" \
         --store "$work/owner-store" --store-key "$work/key" --grant k --grant d --grant t --grant out \
         -o "$work/owner-image" > "$work/$1.stats" 2> "$work/$1.err" || status=$?
-    if [[ $1 == owner-lie ]]; then
+    if [[ $1 == owner-lie || $1 == supply-lie ]]; then
         [[ $status == 1 ]] && grep -Fq E_OWNER_ORIGIN "$work/$1.err" || fail 'owner lie was not refused'
         cmp "$work/owner-image" "$work/owner-before" || fail 'owner lie replaced the prior image'
         return
@@ -107,6 +107,13 @@ owner_build() {
 }
 owner_build owner-cold 'checked=2 reused=0' '124|3'
 owner_build owner-warm 'checked=0 reused=2 emitted=0' '124|3'
+cp "$work/owner-image" "$work/owner-before"
+# Two handles write to the same sink. Swapping only the constructor inputs
+# keeps the trace but violates the numeric map, even before the client runs.
+sed -i 's/data: Slot::Full(Piece { log: d,/data: Slot::Full(Piece { log: t,/; s/tail: Slot::Full(Piece { log: t,/tail: Slot::Full(Piece { log: d,/' "$work/owner/provider.vva"
+owner_build supply-lie
+sed -i 's/data.Full.0.log, d/data.Full.0.log, t/; s/tail.Full.0.log, t/tail.Full.0.log, d/' "$work/owner/provider.vva"
+owner_build supply-rebound 'checked=2 reused=0' '124|3'
 cp "$work/owner-image" "$work/owner-before"
 sed -i 's/replace(\&mut self.data/replace(\&mut self.tail/' "$work/owner/provider.vva"
 owner_build owner-lie
