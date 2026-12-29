@@ -1,3 +1,5 @@
+mod records;
+mod restore;
 mod journal;
 mod plan;
 mod edit;
@@ -15,6 +17,9 @@ fn request(command: &str, data: &[u8]) -> Result<String, Fault> {
     let mut source = Reader::new(data);
     let photo = pgm::read(&mut source)?;
     let mut image = raster::Raster::new(&photo);
+    if let Some(text) = command.strip_prefix("resume ") {
+        return restore::resume(image, source.remainder(), text);
+    }
     let op = if let Some(name) = command.strip_suffix('+') {
         mask::attach(&mut image, &mut source)?;
         name

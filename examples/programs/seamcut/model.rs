@@ -89,6 +89,9 @@ fn process(packet: &[u8]) -> Answer<String> {
     };
     let a = reader.image()?;
     let mut s = state(&a);
+    if let Some(next) = cmd.strip_prefix("resume ") {
+        return resume(s, &reader.bytes[reader.at..], next);
+    }
     let cmd = if let Some(name) = cmd.strip_suffix('+') {
         let m = reader.image()?;
         if m.len() != a.len() || m[0].len() != a[0].len() {
@@ -113,7 +116,7 @@ fn process(packet: &[u8]) -> Answer<String> {
         return Err(("extra", reader.start));
     }
     if let Some(plan) = cmd.strip_prefix("resize ") {
-        return edit(s, plan);
+        return edit(s, plan, Vec::new(), a[0].len(), a.len());
     }
     let seam = trace(&solve(&energy(&s)));
     match cmd {
@@ -288,9 +291,7 @@ fn save(s: &State, w: usize, h: usize, log: &[Cut], blocked: bool) -> String {
     }
     text
 }
-fn edit(mut s: State, cmd: &str) -> Answer<String> {
-    let mut log = Vec::new();
-    let (w, h) = (s[0].len(), s.len());
+fn edit(mut s: State, cmd: &str, mut log: Vec<Cut>, w: usize, h: usize) -> Answer<String> {
     for (i, token) in cmd.split_whitespace().enumerate() {
         let n = token.parse::<usize>().map_err(|_| ("target", i))?;
         if n == 0 || n > s[0].len() {
@@ -311,4 +312,117 @@ fn edit(mut s: State, cmd: &str) -> Answer<String> {
         }
     }
     Ok(save(&s, w, h, &log, false))
+}
+
+fn resume(mut s: State, data: &[u8], text: &str) -> Answer<String> {
+    let mut lines = std::str::from_utf8(data)
+        .map_err(|_| ("record", 0))?
+        .trim()
+        .lines()
+        .enumerate();
+    let mut record = |name: &str, len: usize, number: usize| -> Answer<Vec<&str>> {
+        let (_, line) = lines.next().ok_or(("record", number))?;
+        let fields: Vec<_> = line.split_whitespace().collect();
+        if fields.len() != len + 2 || fields[..2] != ["#", name] {
+            return Err(("record", number));
+        }
+        Ok(fields[2..].to_vec())
+    };
+    let fields = record("seamcut", 5, 1)?;
+    if fields[0] != "1" || !matches!(fields[4], "ok" | "impossible") {
+        return Err(("header", 1));
+    }
+    let num = |v: &str, n: usize| v.parse::<usize>().map_err(|_| ("record", n));
+    let (w, h, count) = (num(fields[1], 1)?, num(fields[2], 1)?, num(fields[3], 1)?);
+    if !(1..=4096).contains(&w) || !(1..=4096).contains(&h) || w * h > 262144 || count > w + h - 2 {
+        return Err(("dimensions", 1));
+    }
+    let mut width = w;
+    let height = h;
+    let mut log = Vec::new();
+    let mut line = 1;
+    for _ in 0..count {
+        line += 1;
+        let f = record("cut", 4, line)?;
+        let (cw, ch, cost, len) = (
+            num(f[0], line)?,
+            num(f[1], line)?,
+            num(f[2], line)?,
+            num(f[3], line)?,
+        );
+        if cw != width || ch != height || cw <= 1 {
+            return Err(("dimensions", line));
+        }
+        if cost > 510 * ch {
+            return Err(("sum", line));
+        }
+        if len != ch {
+            return Err(("length", line));
+        }
+        let mut drops: Vec<(usize, Pixel)> = vec![];
+        for _ in 0..len {
+            line += 1;
+            let f = record("drop", 4, line)?;
+            let col = num(f[0], line)?;
+            if col >= cw {
+                return Err(("column", line));
+            }
+            if drops.last().is_some_and(|d| d.0.abs_diff(col) > 1) {
+                return Err(("jump", line));
+            }
+            drops.push((
+                col,
+                Pixel {
+                    x: num(f[1], line)?,
+                    y: num(f[2], line)?,
+                    value: f[3].parse().map_err(|_| ("value", line))?,
+                    mask: 0,
+                },
+            ));
+        }
+        log.push(Cut {
+            w: cw,
+            h: ch,
+            cost,
+            drops,
+        });
+        width -= 1;
+    }
+    if s.len() != height || s[0].len() != width {
+        return Err(("dimensions", 1));
+    }
+    for p in s.iter_mut().flatten() {
+        line += 1;
+        let f = record("keep", 3, line)?;
+        p.x = num(f[0], line)?;
+        p.y = num(f[1], line)?;
+        p.mask = f[2].parse().map_err(|_| ("mask", line))?;
+        if !matches!(p.mask, 0 | 255) {
+            return Err(("mask", line));
+        }
+    }
+    if lines.next().is_some() {
+        return Err(("record", line + 1));
+    }
+    let (count, plan) = text.split_once(' ').unwrap_or((text, ""));
+    let n = count.parse::<usize>().map_err(|_| ("undo", 0))?;
+    if n > log.len() {
+        return Err(("undo", 0));
+    }
+    let mut selected = s.clone();
+    for (i, c) in log.iter().rev().enumerate() {
+        for (r, &(x, p)) in s.iter_mut().zip(&c.drops) {
+            r.insert(x, p)
+        }
+        if i + 1 == n {
+            selected = s.clone()
+        }
+    }
+    for (i, p) in s.iter().flatten().enumerate() {
+        if (p.x, p.y) != (i % w, i / w) {
+            return Err(("origin", i));
+        }
+    }
+    log.truncate(log.len() - n);
+    edit(selected, plan, log, w, h)
 }

@@ -48,6 +48,10 @@ def cases(stage):
         yield from repeated()
 
 
+    if stage >= 7:
+        yield from recovery()
+
+
 def scenes():
     yield [[255]]
     yield [[0, 13, 155, 254, 255]]
@@ -182,3 +186,55 @@ def repeated():
     yield 'partial', 'resize 1+\n'+pgm(a)+pgm(b), edit(a, b, '1')
     for bad, i in [('0', 0), ('6', 0), ('3 4', 1), ('2x', 0)]:
         yield 'bad-'+bad, 'resize '+bad+'\n'+pgm(a), f'error target {i}\n'
+
+
+def replay(archive, count):
+    picture, header, *body = archive.split('# ')
+    _, w, h, _, *samples = picture.split()
+    w, h = int(w), int(h)
+    _, _, ow, oh, n, _ = header.split()
+    records = iter(body)
+    log = []
+    for _ in range(int(n)):
+        _, width, height, cost, length = next(records).split()
+        drops = []
+        for _ in range(int(length)):
+            col, x, y, value = map(int, next(records).split()[1:])
+            drops.append((col, (x, y, value, 0)))
+        log.append((int(width), int(height), int(cost), drops))
+    pixels = []
+    for sample in samples:
+        x, y, mask = map(int, next(records).split()[1:])
+        pixels.append((x, y, int(sample), mask))
+    s = [pixels[i:i+w] for i in range(0, w*h, w)]
+    for _ in range(count):
+        _, _, _, drops = log.pop()
+        for row, (col, pixel) in zip(s, drops):
+            row.insert(col, pixel)
+    return save(s, (int(ow), int(oh)), log)
+
+
+def recovery():
+    a, m = subject()
+    archive = edit(a, m, '2')
+    for n in range(4):
+        result = replay(archive, n)
+        if n == 3:
+            assert result == save(state(a, m), (5, 4), [])
+        yield f'undo-{n}', f'resume {n}\n'+archive, result
+    yield 'recut', 'resume 1 2\n'+archive, archive
+    yield 'resume', 'resume 0 2\n'+edit(a, m, '3'), archive
+    yield 'undo-past', 'resume 4\n'+archive, 'error undo 0\n'
+    for i, (line, field_no, value, reason) in enumerate([
+            (1, 2, '2', 'header 1'), (2, 2, '9', 'dimensions 2'),
+            (2, 5, '8', 'length 2'), (2, 4, '9999', 'sum 2'),
+            (3, 2, '5', 'column 3'), (4, 2, '4', 'jump 4'),
+            (3, 3, '7', 'origin 0'), (3, 5, '256', 'value 3'),
+            (17, 4, '123', 'mask 17')]):
+        j = archive.index('#')
+        lines = archive[j:].splitlines()
+        fields = lines[line-1].split()
+        fields[field_no] = value
+        lines[line-1] = ' '.join(fields)
+        yield f'corrupt-{i}', 'resume 0\n'+archive[:j]+'\n'.join(lines), f'error {reason}\n'
+    yield 'truncated', 'resume 0\n'+archive[:archive.rindex('#')], 'error record 24\n'

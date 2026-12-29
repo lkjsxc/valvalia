@@ -85,3 +85,9 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 }
+
+impl<'a> Reader<'a> {
+    pub fn remainder(&self) -> &'a [u8] {
+        &self.data[self.pos..]
+    }
+}

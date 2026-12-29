@@ -1,0 +1,59 @@
+use crate::scan::Fault;
+
+// Each record occupies one comment line. Only its current fields need to
+// stay in memory alongside the original bytes and the decoded journal.
+pub struct Records<'a> {
+    text: &'a str,
+    pub line: usize,
+}
+
+pub struct Fields<'a> {
+    words: Vec<&'a str>,
+    line: usize,
+}
+
+impl<'a> Fields<'a> {
+    pub fn word(&self, index: usize) -> &'a str {
+        self.words[index + 2]
+    }
+
+    pub fn number(&self, index: usize) -> Result<usize, Fault> {
+        let word = self.word(index);
+        if !word.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(Fault::new("record", self.line));
+        }
+        word.parse::<usize>().map_err(|_| Fault::new("record", self.line))
+    }
+}
+
+impl<'a> Records<'a> {
+    pub fn new(data: &'a [u8]) -> Result<Self, Fault> {
+        let text = std::str::from_utf8(data).map_err(|_| Fault::new("record", 0))?;
+        Ok(Self { text: text.trim(), line: 0 })
+    }
+
+    pub fn read(&mut self, name: &str, arity: usize) -> Result<Fields<'a>, Fault> {
+        let (line, rest) = self.text.split_once('\n').unwrap_or((self.text, ""));
+        self.text = rest;
+        self.line += 1;
+        let mut words = Vec::new();
+        for word in line.split_whitespace() {
+            if words.len() == arity + 2 {
+                return Err(Fault::new("record", self.line));
+            }
+            words.push(word);
+        }
+        if words.len() != arity + 2 || words[0] != "#" || words[1] != name {
+            return Err(Fault::new("record", self.line));
+        }
+        Ok(Fields { words, line: self.line })
+    }
+
+    pub fn finish(&self) -> Result<(), Fault> {
+        if self.text.is_empty() {
+            Ok(())
+        } else {
+            Err(Fault::new("record", self.line + 1))
+        }
+    }
+}
