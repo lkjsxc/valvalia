@@ -1,0 +1,64 @@
+// All numeric inputs have six or fewer digits. Even a full rack fits
+// comfortably in a 32-bit word. Positions in a plan use sorted bar order.
+pub const MAX_BARS: usize = 8;
+pub const MAX_PARTS: usize = 16;
+pub const MAX_NODES: usize = 100000;
+
+#[derive(Clone, Copy)]
+pub struct Bar {
+    pub id: usize,
+    pub start: usize,
+    pub end: usize,
+}
+
+impl Bar {
+    pub fn length(&self) -> usize {
+        self.end - self.start
+    }
+}
+
+pub struct Part {
+    pub name: String,
+    pub size: usize,
+}
+
+pub struct Job {
+    pub saw: usize,
+    pub bars: Vec<Bar>,
+    pub parts: Vec<Part>,
+}
+
+impl Job {
+    pub fn position(&self, id: usize) -> Option<usize> {
+        for i in 0..self.bars.len() {
+            if self.bars[i].id == id {
+                return Some(i);
+            }
+        }
+        None
+    }
+
+    pub fn named(&self, name: &str) -> bool {
+        for part in &self.parts {
+            if part.name.as_str() == name {
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn stock(&self) -> usize {
+        let mut total = 0usize;
+        for bar in &self.bars {
+            total += bar.length();
+        }
+        total
+    }
+
+    pub fn summary(&self) -> String {
+        if self.parts.is_empty() {
+            return "empty 0".to_string();
+        }
+        format!("stock {} {} {} {}", self.saw, self.bars.len(), self.stock(), self.parts.len())
+    }
+}

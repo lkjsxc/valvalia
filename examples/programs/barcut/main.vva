@@ -1,0 +1,33 @@
+mod input;
+mod model;
+
+use input::{error, Fault, Words};
+
+fn answer(line: &str) -> Result<String, Fault> {
+    let mut words = Words::read(line);
+    let mode = words.word()?;
+    let job = words.job()?;
+    match mode {
+        "stock" => {
+            words.finish()?;
+            Ok(job.summary())
+        }
+        _ => Err(error(1, "command")),
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let bytes = input.read_to_end().unwrap();
+    let Ok(batch) = String::from_utf8(bytes) else {
+        out.write(b"error 0 utf8\n");
+        return;
+    };
+    for line in batch.lines() {
+        let reply = match answer(line) {
+            Ok(text) => text,
+            Err(fault) => fault.show(),
+        };
+        out.write(reply.as_bytes());
+        out.write(b"\n");
+    }
+}

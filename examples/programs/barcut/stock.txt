@@ -1,0 +1,18 @@
+stock 1 2 1 11 2 12 2 A 5 B 5
+stock 1 1 2 10 0
+stock 1 0 0
+stock 1 2 2 10 2 10 0
+stock 1 0 2 x 4 x 5
+stock 0 0 0
+stock 1 9
+stock 1 0 17
+stock 2 1 0 4 0
+stock 2 1 2 0 0
+stock 2 0 1 Ab-1 0
+stock 2 0 1 :bad 1
+stock 2 0 1 foo
+stock 2 0 0 extra
+stock 999999 1 999999 999999 1 max 999999
+stock 1000000 0 0
+stock 1 0 1 a +1
+stock 1 0 1 x 1
