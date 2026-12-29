@@ -95,7 +95,8 @@ impl Run {
         }
     }
 
-    pub fn advance(&mut self, route: &Route, points: &[Point]) {
+    pub fn advance(&mut self, route: &Route, index: &crate::index::Index, points: &[Point]) {
+        let mut selection = crate::index::storage(route.zones.len());
         for &b in points {
             if let Some(a) = self.last {
                 if b.t - a.t > route.gap {
@@ -103,8 +104,9 @@ impl Run {
                     self.gaps.push(Gap { from: a.t, to: b.t });
                 } else {
                     let segment = Segment { a, b };
+                    index.select(&segment, &mut selection);
                     for i in 0..self.tracks.len() {
-                        let parts = yard::pieces(&route.zones[i], &segment);
+                        let parts = yard::pieces(&route.zones[i], &segment, selection.for_zone(i));
                         self.tracks[i].follow(&segment, &parts, route.dwell);
                     }
                 }

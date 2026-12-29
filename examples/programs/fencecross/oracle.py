@@ -122,7 +122,7 @@ def trace(mode, yards, points, gap=6, dwell=3, bins=()):
                     events.append((a+dwell, name, 1))
     kinds = ["entry", "threshold", "exit"]
     out += [f"event {fmt(t)} {z} {kinds[k]}" for t, z, k in sorted(events)]
-    if mode == "scan":
+    if mode in ("scan", "index"):
         for name, rects in yards.items():
             lengths = [(b-a, a) for a,b in allowed(rects, points, gap)]
             total = sum((d for d,_ in lengths), F(0))
@@ -178,3 +178,14 @@ def questions():
     for i, d in enumerate([503, 509, 521, 523, 541, 547, 557, 563]):
         pts.extend([(9*i+8, -250, 1), (9*i+9, d-250, 1)])
     yield example("scan", BAY, pts)
+
+
+def index_cases():
+    rects = [("+", i, i, i+4, i+4) for i in range(-100, 100, 7)]
+    for zones, points in [
+        ({"depot": rects}, [(0, -130, -130), (6, 130, 130)]),
+        (MAP, [(0, 9, 2), (6, -1, 2), (8, 1, 1), (22, 1, 1), (24, 7, 1)]),
+        (BAY, [(0, 1, 1), (1, 2, 1), (2, 4, 1), (3, 5, 1)]),
+        (MAP, [(0, 0, -4), (3, 1, 3), (6, 7, 0), (9, 3, 1)])]:
+        for mode in ("scan", "index"):
+            yield example(mode, zones, points, bins=(1, 3))

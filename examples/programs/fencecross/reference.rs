@@ -51,7 +51,7 @@ fn parse(line: &str) -> Answer<Route> {
     if line.len() > 32768 { return Err("error 0 length".into()); }
     let mut r = Reader { fields: line.split_ascii_whitespace().peekable(), next: 1 };
     let mode = r.pop()?.to_owned();
-    if mode != "parse" && mode != "clip" && mode != "edges" && mode != "yards" && mode != "visits" && mode != "trace" && mode != "scan" { return Err("error 1 mode".into()); }
+    if mode != "parse" && mode != "clip" && mode != "edges" && mode != "yards" && mode != "visits" && mode != "trace" && mode != "scan" && mode != "index" { return Err("error 1 mode".into()); }
     let gap = r.int(1, 1000000)?;
     let dwell = r.int(1, 1000000)?;
     let mut bins = vec![];
@@ -142,7 +142,7 @@ fn run(line: &str) -> Answer<String> {
             }
             Ok(if out.is_empty() { "empty".into() } else { out.join("|") })
         }
-        "visits" | "trace" | "scan" => Ok(trace::trace(&r,&r.points)),
+        "visits" | "trace" | "scan" | "index" => Ok(trace::trace(&r,&r.points)),
         "parse" => Ok(records(&r)),
         _ => unreachable!(),
     }

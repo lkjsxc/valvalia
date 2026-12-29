@@ -43,7 +43,7 @@ pub fn trace(r: &Route, points: &[Point]) -> String {
     }
     for (i,yard) in r.yards.iter().enumerate() {
         let rows=visits(r,i,points);
-        if r.mode=="scan" {
+        if r.mode=="scan" || r.mode=="index" {
             let durations: Vec<_>=rows.iter().map(|v|duration(v.start,v.end)).collect();
             let mut counts=vec![0;r.bins.len()+1];
             for &d in &durations {counts[r.bins.partition_point(|b|tick(*b)<=d)]+=1;}

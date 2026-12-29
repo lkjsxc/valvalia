@@ -42,10 +42,13 @@ fn subtract(yard: &[Span], holes: &[Span]) -> Vec<Span> {
     pieces
 }
 
-pub fn pieces(zone: &Zone, seg: &Segment) -> Vec<Span> {
+pub fn pieces(zone: &Zone, seg: &Segment, selected: Option<&[usize]>) -> Vec<Span> {
     let mut yard = Vec::new();
     let mut holes = Vec::new();
-    for rect in &zone.rects {
+    let count = match selected { Some(ids) => ids.len(), None => zone.rects.len() };
+    for i in 0..count {
+        let j = match selected { Some(ids) => ids[i], None => i };
+        let rect = &zone.rects[j];
         if let Some(span) = rect.clip(seg) {
             if rect.hole { holes.push(span); } else { yard.push(span); }
         }
@@ -61,7 +64,7 @@ pub fn inspect(route: &Route) -> Result<String, Problem> {
         let seg = Segment { a: route.points[i - 1], b: route.points[i] };
         if seg.b.t - seg.a.t <= route.gap {
             for zone in &route.zones {
-                for span in pieces(zone, &seg) {
+                for span in pieces(zone, &seg, None) {
                     out.add(&format!("piece {} {} {}", zone.name, span.start.text(), span.end.text()));
                 }
             }

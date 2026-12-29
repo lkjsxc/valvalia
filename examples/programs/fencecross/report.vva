@@ -53,11 +53,12 @@ pub fn visits(out: &mut Report, route: &Route, run: &Run) {
 
 pub fn complete(route: &Route) -> Result<String, Problem> {
     let mut run = visits::empty(route.zones.len());
-    run.advance(route, &route.points);
+    let index = crate::index::build(route, route.mode == "index");
+    run.advance(route, &index, &route.points);
     run.finish();
     let mut out = report();
     visits(&mut out, route, &run);
     if route.mode != "visits" { crate::events::write(&mut out, route, &run); }
-    if route.mode == "scan" { crate::summary::write(&mut out, route, &run); }
+    if route.mode == "scan" || route.mode == "index" { crate::summary::write(&mut out, route, &run); }
     out.finish()
 }
