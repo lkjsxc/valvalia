@@ -1,0 +1,40 @@
+use crate::terminal::{Terminal, Reason, Step};
+use crate::translate::Byte;
+use crate::script::Script;
+
+fn reason(r: Reason) -> &'static str {
+    match r {
+        Reason::Immediate => "immediate",
+        Reason::Empty => "empty",
+    }
+}
+
+fn list(out: &mut String, bytes: &[Byte]) {
+    for b in bytes {
+        out.push_str(&format!(" {}@{}", b.value, b.origin));
+    }
+    out.push_str("\n");
+}
+
+fn show(out: &mut String, step: &Step) {
+    for c in &step.completed {
+        out.push_str(&format!("read {} {} {} {}", c.request, c.start, c.end, reason(c.reason)));
+        list(out, &c.bytes);
+    }
+}
+
+fn finish(out: &mut String, terminal: &Terminal) {
+    out.push_str("left");
+    list(out, terminal.queue.remaining());
+}
+
+pub fn replay(script: &Script) -> String {
+    let mut terminal = Terminal::new(script.profiles[script.first].rules);
+    let mut out = String::new();
+    for e in &script.events {
+        let step = terminal.step(*e);
+        show(&mut out, &step);
+    }
+    finish(&mut out, &terminal);
+    out
+}

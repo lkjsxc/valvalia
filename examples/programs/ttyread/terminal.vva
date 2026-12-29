@@ -1,0 +1,57 @@
+use crate::script::{Rules, Event, Action};
+use crate::buffer::Queue;
+use crate::translate::{Byte, translate};
+
+pub struct Terminal {
+    pub rules: Rules,
+    pub queue: Queue,
+}
+
+#[derive(Clone, Copy)]
+pub enum Reason {
+    Immediate,
+    Empty,
+}
+
+pub struct Completion {
+    pub request: usize,
+    pub start: usize,
+    pub end: usize,
+    pub reason: Reason,
+    pub bytes: Vec<Byte>,
+}
+
+pub struct Step {
+    pub command: usize,
+    pub completed: Vec<Completion>,
+}
+
+impl Terminal {
+    pub fn new(rules: Rules) -> Terminal {
+        Terminal { rules, queue: Queue::new() }
+    }
+
+    pub fn step(&mut self, event: Event) -> Step {
+        let command = event.number;
+        let mut completed = Vec::new();
+        match event.action {
+            Action::Read(size) => {
+                let bytes = self.queue.take(size);
+                let reason = if bytes.is_empty() { Reason::Empty } else { Reason::Immediate };
+                completed.push(Completion {
+                    request: command,
+                    start: event.tick,
+                    end: event.tick,
+                    reason,
+                    bytes,
+                });
+            }
+            Action::Byte(value) => {
+                let byte = translate(self.rules.cr, command, value);
+                self.queue.put(byte);
+            }
+            Action::Advance => {}
+        }
+        Step { command, completed }
+    }
+}

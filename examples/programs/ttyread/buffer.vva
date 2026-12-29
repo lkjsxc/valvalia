@@ -1,0 +1,35 @@
+use crate::translate::Byte;
+
+// A script is finite. Advance the head without shifting the remaining bytes.
+pub struct Queue {
+    data: Vec<Byte>,
+    head: usize,
+}
+
+impl Queue {
+    pub fn new() -> Queue {
+        Queue { data: Vec::new(), head: 0 }
+    }
+
+    pub fn put(&mut self, byte: Byte) {
+        self.data.push(byte);
+    }
+
+    pub fn available(&self) -> usize {
+        self.data.len() - self.head
+    }
+
+    pub fn remaining(&self) -> &[Byte] {
+        &self.data[self.head..]
+    }
+
+    pub fn take(&mut self, size: usize) -> Vec<Byte> {
+        let n = size.min(self.available());
+        let mut bytes = Vec::with_capacity(n);
+        for _ in 0..n {
+            bytes.push(self.data[self.head]);
+            self.head += 1;
+        }
+        bytes
+    }
+}

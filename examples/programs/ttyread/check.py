@@ -27,6 +27,10 @@ def fixture(name):
 
 def cases(stage):
     yield fixture('decode')
+    if stage >= 2:
+        yield fixture("immediate")
+        yield ("trace byte mapped cr 0 0 start mapped 0 byte 13 0 byte 10 0 read 4",
+               "read 3 0 0 immediate 10@1 10@2\nleft\n")
     yield ('decode line a keep start a', 'line a keep\nstart a\n')
     prefix = 'decode line a keep start a '
     for arg, loc, why in [
@@ -68,7 +72,7 @@ def run(engine, stage, tmp):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', type=int, choices=range(1, 2), required=True)
+    parser.add_argument('--through', type=int, choices=range(1, 3), required=True)
     args = parser.parse_args()
     TARGET.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=TARGET) as tmp:

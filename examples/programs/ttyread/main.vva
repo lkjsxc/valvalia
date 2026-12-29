@@ -1,10 +1,18 @@
 mod script;
 mod parse;
+mod translate;
+mod buffer;
+mod terminal;
+mod report;
 
 fn execute(input: &[u8]) -> String {
     match parse::decode(input) {
         Err(fault) => fault.message(),
-        Ok(script) => script::dump(&script),
+        Ok(script) => if script.op.as_str() == "decode" {
+            script::dump(&script)
+        } else {
+            report::replay(&script)
+        },
     }
 }
 
