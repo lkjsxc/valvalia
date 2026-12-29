@@ -81,3 +81,27 @@ class Graph:
             out.append(f"class {name} " + " ".join(map(str, counts)))
         out.append("total " + " ".join(str(sum(col)) for col in zip(*classes.values())))
         return "\n".join(out) + "\n"
+
+    def reasons(self, d, omit=()):
+        proof = {}
+        for name in sorted(self.roots):
+            if name not in omit:
+                proof.setdefault(self.roots[name], (f"root {name}", ()))
+        for rule, (args, field, dst) in sorted(self.rules.items()):
+            if all(k in d for k in args) and d[dst] == max(d[k] for k in args) + 1:
+                line = (f"edge {rule} {args[0]} {field}" if field
+                        else f"map {rule} {args[0]} {args[1]}")
+                proof.setdefault(dst, (line, args))
+        assert proof.keys() == d.keys()
+        return proof
+
+    def why(self, d, target):
+        if target not in d:
+            return f"no-proof {target}\n"
+        proof = self.reasons(d)
+        needed = {target}
+        for k in sorted(d, key=d.get, reverse=True):
+            if k in needed:
+                needed.update(proof[k][1])
+        return "".join(f"{d[k]} {k} {proof[k][0]}\n"
+                       for k in sorted(needed, key=lambda k: (d[k], k)))

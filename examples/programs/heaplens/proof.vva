@@ -1,0 +1,109 @@
+// Reasons point into immutable tables, so neither workers nor answers
+// need to own the class, field or root spelling.
+use crate::dump::{Heap, MAX_ID, number};
+use crate::mark::{Answer, DEAD};
+
+fn dependencies(h: &Heap, a: &Answer, target: usize) -> Vec<usize> {
+    let mut needed = vec![false; h.width];
+    let mut todo = vec![target];
+    let mut order = Vec::new();
+    while let Some(id) = todo.pop() {
+        if needed[id] {
+            continue;
+        }
+        needed[id] = true;
+        order.push(id);
+        if a.depth[id] > 0 {
+            let rule = &h.rules[a.reason[id]];
+            todo.push(rule.source);
+            if rule.key != 0 {
+                todo.push(rule.key);
+            }
+        }
+    }
+    order.sort_by_key(|id| a.depth[*id] * h.width + *id);
+    order
+}
+
+fn reason(h: &Heap, a: &Answer, id: usize) -> String {
+    let d = a.depth[id];
+    let slot = a.reason[id];
+    if d == 0 {
+        return format!("0 {id} root {}\n", h.roots[slot].name);
+    }
+    let r = &h.rules[slot];
+    if r.key == 0 {
+        format!("{d} {id} edge {} {} {}\n", r.id, r.source, r.field)
+    } else {
+        format!("{d} {id} map {} {} {}\n", r.id, r.source, r.key)
+    }
+}
+
+pub fn explain(h: &Heap, a: &Answer, target: usize) -> String {
+    if target >= h.width || a.depth[target] == DEAD {
+        return format!("no-proof {target}\n");
+    }
+    let mut text = String::new();
+    for id in dependencies(h, a, target) {
+        text.push_str(&reason(h, a, id));
+    }
+    text
+}
+
+// Consume one canonical line per necessary node. Ground all prerequisites
+// in already accepted lines before admitting a claim, including both
+// occurrences when the map and key are the same object.
+pub fn replay(h: &Heap, a: &Answer, target: usize, lines: &[&str]) -> bool {
+    if target >= h.width || a.depth[target] == DEAD {
+        return false;
+    }
+    let ids = dependencies(h, a, target);
+    if ids.len() != lines.len() {
+        return false;
+    }
+    let mut proven = vec![false; h.width];
+    for i in 0..ids.len() {
+        let id = ids[i];
+        if lines[i] != reason(h, a, id).trim_end() {
+            return false;
+        }
+        if a.depth[id] == 0 {
+            if h.roots[a.reason[id]].id != id {
+                return false;
+            }
+        } else {
+            let r = &h.rules[a.reason[id]];
+            if r.weak || r.target != id || !proven[r.source] {
+                return false;
+            }
+            let mut d = a.depth[r.source];
+            if r.key > 0 {
+                if !proven[r.key] {
+                    return false;
+                }
+                d = d.max(a.depth[r.key]);
+            }
+            if a.depth[id] != d + 1 {
+                return false;
+            }
+        }
+        proven[id] = true;
+    }
+    proven[target]
+}
+
+pub fn query(h: &Heap, words: &[&str], lines: &[&str]) -> String {
+    let target = match number(words[1], 0, 1, MAX_ID) {
+        Ok(id) => id,
+        Err(_) => return "error target\n".to_string(),
+    };
+    let a = crate::mark::scan(h);
+    if words[0] == "why" {
+        return explain(h, &a, target);
+    }
+    if replay(h, &a, target, lines) {
+        "verified\n".to_string()
+    } else {
+        "invalid\n".to_string()
+    }
+}

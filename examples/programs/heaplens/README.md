@@ -7,8 +7,8 @@ and Python 3 on PATH for comparisons.
 ```sh
 p=examples/programs/heaplens
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$p/fixtures/document.heap"
-python3 -B "$p/check.py" interpreter --through 3
-python3 -B "$p/check.py" native --through 3
+python3 -B "$p/check.py" interpreter --through 4
+python3 -B "$p/check.py" native --through 4
 ```
 
 Use one record per line with whitespace between words. Blank lines are ignored.
@@ -33,3 +33,10 @@ Queries are separated by question marks. Each uses the same immutable dump.
 `weak RULE FROM FIELD TO` records a non-marking reference. `map RULE MAP KEY VALUE`
 marks VALUE one round after both inputs are live. They may coincide. A cycle
 through VALUE cannot supply a missing input. All rule kinds share one ID space.
+
+`?why ID` prints one reason per necessary object in depth then ID order.
+At depth zero the alphabetically first root wins. Otherwise take the lowest
+rule ID at the first possible depth. Each line starts with depth and object
+ID, followed by `root NAME`, `edge RULE SOURCE FIELD` or `map RULE MAP KEY`.
+Use `?replay ID` followed by these lines to verify the canonical proof. A
+missing or unreachable object has no proof.

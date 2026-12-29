@@ -76,6 +76,20 @@ def cases(n):
         yield "weak 1 1 x 1\nmap 1 1 1 1", "error 2 duplicate-rule\n"
 
 
+    if n >= 4:
+        for name in ["weak", "late", "diamond"]:
+            text = fixture(name)
+            graph = Graph(text)
+            d = graph.answer()
+            for k in graph.objects:
+                proof = graph.why(d, k)
+                yield text + f"\n?why {k}\n?replay {k}\n" + proof, (
+                    proof + ("verified\n" if k in d else "invalid\n"))
+        text = fixture("weak")
+        yield text + "\n?replay 3\n0 1 root cache\n1 3 map 1 1 2", "invalid\n"
+        yield text + "\n?replay 3\n0 1 root cache\n2 2 edge 2 3 back\n1 3 map 1 1 2", "invalid\n"
+
+
 def compare(label, actual, expected):
     if actual != expected:
         diff = difflib.unified_diff(expected.splitlines(True), actual.splitlines(True),
@@ -100,7 +114,7 @@ def check(engine, n):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", type=int, choices=range(1, 4), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 5), required=True)
     args = parser.parse_args()
     try:
         check(args.engine, args.through)

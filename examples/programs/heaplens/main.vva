@@ -2,6 +2,7 @@
 mod dump;
 mod mark;
 mod report;
+mod proof;
 
 fn read(input: &mut Stdin) -> Result<String, &'static str> {
     let mut bytes = Vec::new();
@@ -25,6 +26,21 @@ fn read(input: &mut Stdin) -> Result<String, &'static str> {
     }
 }
 
+fn query(h: &dump::Heap, command: &str) -> String {
+    let lines: Vec<&str> = command.trim().lines().collect();
+    if lines.is_empty() {
+        return "error query\n".to_string();
+    }
+    let words: Vec<&str> = lines[0].split_whitespace().collect();
+    if words.len() == 2 && (words[0] == "why" || words[0] == "replay") {
+        return proof::query(h, &words, &lines[1..]);
+    }
+    if command.trim() == "live" {
+        return report::live(h, &mark::scan(h));
+    }
+    "error query\n".to_string()
+}
+
 fn snapshot(text: &str) -> String {
     let mut parts = text.split('?');
     let heap = match dump::parse(parts.next().unwrap()) {
@@ -35,11 +51,7 @@ fn snapshot(text: &str) -> String {
     let mut any = false;
     for command in parts {
         any = true;
-        if command.trim() == "live" {
-            output.push_str(&report::live(&heap, &mark::scan(&heap)));
-        } else {
-            output.push_str("error query\n");
-        }
+        output.push_str(&query(&heap, command));
     }
     if any { output } else { dump::records(&heap) }
 }

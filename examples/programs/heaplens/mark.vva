@@ -5,16 +5,22 @@ pub const DEAD: usize = 4097;
 
 pub struct Answer {
     pub depth: Vec<usize>,
+    pub reason: Vec<usize>,
     pub rounds: usize,
     pub visits: usize,
 }
 
 pub fn start(h: &Heap) -> Answer {
     let mut depth = vec![DEAD; h.width];
-    for root in &h.roots {
-        depth[root.id] = 0;
+    let mut reason = vec![0usize; h.width];
+    for i in 0..h.roots.len() {
+        let root = &h.roots[i];
+        if depth[root.id] == DEAD {
+            depth[root.id] = 0;
+            reason[root.id] = i;
+        }
     }
-    Answer { depth, rounds: 0, visits: 0 }
+    Answer { depth, reason, rounds: 0, visits: 0 }
 }
 
 // A round may publish into depth d, but reads only depths < d.
@@ -25,7 +31,8 @@ pub fn scan(h: &Heap) -> Answer {
     loop {
         a.rounds += 1;
         let mut changed = false;
-        for r in &h.rules {
+        for i in 0..h.rules.len() {
+            let r = &h.rules[i];
             a.visits += 1;
             if r.weak || a.depth[r.source] >= a.rounds {
                 continue;
@@ -35,6 +42,7 @@ pub fn scan(h: &Heap) -> Answer {
             }
             if a.depth[r.target] == DEAD {
                 a.depth[r.target] = a.rounds;
+                a.reason[r.target] = i;
                 changed = true;
             }
         }
