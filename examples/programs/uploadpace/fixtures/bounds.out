@@ -1,0 +1,20 @@
+valid 1 1 0 0
+valid 128 2 2 65536
+error range 2
+error range 2
+error range 3
+error range 3
+error range 4
+error number 5
+error range 9
+error missing 8
+error range 9
+error range 14
+error name 12
+error range 13
+error range 13
+error trace 18
+error range 11
+error duplicate 17
+error event 10
+error mode 1

@@ -1,0 +1,28 @@
+mod model;
+mod read;
+
+use read::Fault;
+
+fn request(line: &str) -> Result<String, Fault> {
+    let (mode, plan) = read::parse(line)?;
+    match mode.as_str() {
+        "inspect" => Ok(plan.describe()),
+        _ => Err(Fault { kind: "mode", at: 1 }),
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let bytes = input.read_to_end().unwrap();
+    let Ok(batch) = String::from_utf8(bytes) else {
+        out.write(b"error utf8 0\n.\n");
+        return;
+    };
+    for line in batch.lines() {
+        let reply = match request(line) {
+            Ok(text) => text,
+            Err(e) => format!("error {} {}\n", e.kind, e.at),
+        };
+        out.write(reply.as_bytes());
+        out.write(b".\n");
+    }
+}

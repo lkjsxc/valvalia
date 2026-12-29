@@ -1,0 +1,53 @@
+// Byte amounts fit even when a rate is added at full capacity.
+pub const MAX_CREDIT: usize = 1000000;
+pub const MAX_BYTES: usize = 65536;
+pub const MAX_EVENTS: usize = 64;
+pub const MAX_CLIENTS: usize = 16;
+pub const MAX_TICKS: usize = 128;
+
+#[derive(Clone, Copy)]
+pub struct Limit {
+    pub capacity: usize,
+    pub rate: usize,
+}
+
+pub struct Upload {
+    pub name: String,
+    pub client: usize,
+    pub length: usize,
+}
+
+pub enum Action {
+    Start(usize),
+}
+
+pub struct Event {
+    pub tick: usize,
+    pub at: usize,
+    pub action: Action,
+}
+
+pub struct Plan {
+    pub ticks: usize,
+    pub link: Limit,
+    pub clients: Vec<Limit>,
+    pub uploads: Vec<Upload>,
+    pub events: Vec<Event>,
+    pub bytes: usize,
+}
+
+impl Plan {
+    pub fn find(&self, name: &str) -> Option<usize> {
+        for i in 0..self.uploads.len() {
+            if self.uploads[i].name.as_str() == name {
+                return Some(i);
+            }
+        }
+        None
+    }
+
+    pub fn describe(&self) -> String {
+        format!("valid {} {} {} {}\n", self.ticks, self.clients.len(),
+                self.events.len(), self.bytes)
+    }
+}
