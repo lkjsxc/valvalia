@@ -1,0 +1,120 @@
+// Describe a whole frame before changing any track. The same owned
+// decisions drive the transcript, replay and delivery to worker slots.
+use crate::candidates::{describe, distance};
+use crate::input::{Frame, Spot};
+use crate::motion::{forecast, fraction};
+use crate::table::{pick, Plan, Row};
+
+#[derive(Clone, Copy)]
+pub enum Change {
+    Birth,
+    Match,
+    Miss,
+    Close,
+}
+
+#[derive(Clone, Copy)]
+pub struct Action {
+    pub frame: usize,
+    pub id: usize,
+    pub change: Change,
+    pub index: usize,
+    pub tag: i64,
+    pub cost: i64,
+}
+
+pub struct Batch {
+    pub frame: usize,
+    pub actions: Vec<Action>,
+}
+
+pub fn equal(a: Action, b: Action) -> bool {
+    a.frame == b.frame && a.id == b.id && a.index == b.index &&
+        a.tag == b.tag && a.cost == b.cost && kind(a.change) == kind(b.change)
+}
+
+fn kind(change: Change) -> usize {
+    match change {
+        Change::Birth => 1,
+        Change::Match => 2,
+        Change::Miss => 3,
+        Change::Close => 4,
+    }
+}
+
+pub fn claim(id: usize, frame: usize, index: usize, spot: Spot, change: Change, cost: i64) -> Action {
+    Action { frame, id, change, index, tag: spot.tag, cost }
+}
+
+pub fn decision(row: &Row, index: usize, frame: &Frame) -> Action {
+    if index == 6 {
+        let change = if row.missed { Change::Close } else { Change::Miss };
+        return Action { frame: frame.number, id: row.id, change, index, tag: 0, cost: 0 };
+    }
+    let spot = frame.spots[index];
+    let cost = distance(row.predicted, spot);
+    claim(row.id, frame.number, index, spot, Change::Match, cost)
+}
+
+pub fn describe_plan(rows: &[Row], plan: Plan, frame: &Frame, next: usize) -> Batch {
+    let mut actions = Vec::new();
+    for row in rows {
+        actions.push(decision(row, pick(plan, row.rank), frame));
+    }
+    let mut id = next;
+    for i in 0..frame.spots.len() {
+        if plan.used & (1usize << i) == 0 {
+            actions.push(claim(id, frame.number, i, frame.spots[i], Change::Birth, 0));
+            id += 1;
+        }
+    }
+    Batch { frame: frame.number, actions }
+}
+
+pub fn detail(batch: &Batch, rows: &[Row], text: &mut String) {
+    text.push_str(&format!("frame {}\n", batch.frame));
+    for row in rows {
+        text.push_str(&forecast(row.predicted, batch.frame, row.id));
+        describe(row.id, &row.pairs, text);
+    }
+    for a in &batch.actions {
+        match a.change {
+            Change::Match => {
+                text.push_str(&format!("match {} {} {}\n", a.id, a.tag, fraction(a.cost, 4)));
+            }
+            Change::Birth => {
+                text.push_str(&format!("birth {} {}\n", a.id, a.tag));
+            }
+            Change::Miss => {
+                text.push_str(&format!("miss {}\n", a.id));
+            }
+            Change::Close => {
+                text.push_str(&format!("miss {}\nclose {}\n", a.id, a.id));
+            }
+        }
+    }
+}
+
+pub fn totals(batch: &Batch, text: &mut String) {
+    let mut births = 0usize;
+    let mut hits = 0usize;
+    let mut misses = 0usize;
+    let mut closed = 0usize;
+    let mut cost = 0i64;
+    for action in &batch.actions {
+        match action.change {
+            Change::Birth => births += 1,
+            Change::Match => {
+                hits += 1;
+                cost += action.cost;
+            }
+            Change::Miss => misses += 1,
+            Change::Close => {
+                misses += 1;
+                closed += 1;
+            }
+        }
+    }
+    text.push_str(&format!("total {} {} {} {} {} {}\n",
+        batch.frame, hits, births, misses, closed, fraction(cost, 4)));
+}

@@ -117,7 +117,7 @@ def assignments():
         yield encode("assign 2", rows), assignment(rows, 2)
 
 
-def follow(rows, radius):
+def follow(rows, radius, mode="paths"):
     paths = {}
     gaps = {}
     out = []
@@ -127,16 +127,35 @@ def follow(rows, radius):
         predictions = [position(paths[i], n) for i in active]
         options = [distances(p, row, radius) for p in predictions]
         picks = winner(options)
+        verbose = mode == "audit"
+        if verbose:
+            out.append(f"frame {n}\n")
+            for i, (x, y), opts in zip(active, predictions, options):
+                out.append(f"predict {n} {i} {fmt(x)} {fmt(y)}\n" + allowed(i, opts))
+        retired = 0
         for i, choice in zip(active, picks):
             if choice:
                 k, c = choice
+                if verbose:
+                    out.append(f"match {i} {k} {fmt(c)}\n")
                 paths[i].append((n, k, *points.pop(k), c))
             else:
                 gaps[i].append(n)
+                if verbose:
+                    out.append(f"miss {i}\n")
+                if paths[i][-1][0] + 2 == n:
+                    retired += 1
+                    if verbose:
+                        out.append(f"close {i}\n")
         for k, pt in sorted(points.items()):
             i = len(paths) + 1
             paths[i] = [(n, k, *pt, 0)]
             gaps[i] = []
+            if verbose:
+                out.append(f"birth {i} {k}\n")
+        if mode in ("audit", "compact"):
+            hits, cost, _ = score(picks)
+            out.append(f"total {n} {-hits} {len(points)} {len(active)+hits} {retired} {fmt(cost)}\n")
     for i, h in paths.items():
         last = h[-1][0]
         state = "closed" if last + 2 < len(rows) else "live"
@@ -157,6 +176,9 @@ def movies():
     yield 1, [[(1, 0, 0)], [], [(3, 1, 0)], [(4, 2, 0)], [], [], [(2, 0, 0)]]
     yield 0, [[(2, 0, 1)], [], [], [(2, 0, 1)], []]
     yield 2, [[], [], []]
+    yield 2, [[(9, -2, 0), (1, 2, 0)], [(7, -1, 0), (3, 1, 0)],
+              [(5, 0, 0), (2, 0, 0)], [(9, 1, 0), (1, -1, 0)]]
+    yield 1, [[(i, 0, 0) for i in range(4)], [(9, 0, 0)], [], [(4, 1, 0)]]
     yield 2, [[(0, -1, 1)], [], [(8, 0, 0)], [(3, 1, 0)], [], [(3, 3, 0)]]
     yield 0, [[(0, i, i)] for i in range(32)]
     yield 2, [[(9, 0, 0), (1, 3, 3)], [(2, 0, 1)], [(8, 3, 2), (7, 0, 2)]]
@@ -165,4 +187,4 @@ def movies():
 
 def histories(mode):
     for r, rows in movies():
-        yield encode(f"{mode} {r}", rows), follow(rows, r)
+        yield encode(f"{mode} {r}", rows), follow(rows, r, mode)

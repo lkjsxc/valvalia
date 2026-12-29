@@ -79,7 +79,7 @@ pub fn read(line: &str) -> Result<Movie, Problem> {
     let header = rows.next().unwrap();
     let words: Vec<&str> = header.split_whitespace().collect();
     let mut radius = 0i64;
-    if words.len() == 2 && matches!(words[0], "edges" | "assign" | "paths" | "walk") {
+    if words.len() == 2 && matches!(words[0], "edges" | "assign" | "paths" | "walk" | "audit" | "compact") {
         radius = integer(&words, 0, 1)?;
         if radius < 0 || radius > 100000 {
             return Err(bad(0, 2, "radius"));

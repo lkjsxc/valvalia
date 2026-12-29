@@ -61,3 +61,10 @@ using an owned plan. It lends history and totals together under a returned
 track, builds a child edit locally, then updates the parent's totals.
 On the pinned compiler a mutable map item cannot escape its iteration
 and returning the child through a method is refused.
+
+`audit R` prints predictions, permitted pairs, decisions and totals
+for every frame before listing paths. `compact R` keeps totals and
+paths. A total gives frame, matches, births, misses (including closing
+misses), closures and squared cost. Both modes replay decisions from
+the original detections, checking increasing track IDs, complete spot
+coverage, age, cost, birth order and the full resulting paths.

@@ -3,6 +3,7 @@ use crate::input::{bad, Movie, Problem};
 use crate::motion::{fraction, Prediction};
 
 pub struct Row {
+    pub missed: bool,
     pub id: usize,
     pub rank: usize,
     pub predicted: Prediction,
@@ -115,7 +116,7 @@ pub fn two_frames(movie: &Movie) -> Result<String, Problem> {
         let s = initial[rank];
         let predicted = Prediction { x: 2 * s.x, y: 2 * s.y };
         let pairs = allowed(predicted, spots, movie.radius);
-        rows.push(Row { id: rank + 1, rank, predicted, pairs });
+        rows.push(Row { missed: false, id: rank + 1, rank, predicted, pairs });
     }
     let plan = choose(&rows, spots.len());
     let mut text = String::new();

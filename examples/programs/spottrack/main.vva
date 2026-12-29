@@ -1,3 +1,5 @@
+mod audit;
+mod replay;
 mod edit;
 mod tracks;
 mod table;
@@ -8,7 +10,7 @@ mod input;
 use crate::input::{Movie, Problem};
 
 fn dispatch(movie: &Movie) -> Result<String, Problem> {
-    if movie.mode == "paths" || movie.mode == "walk" { return tracks::follow(movie); }
+    if movie.mode == "paths" || matches!(movie.mode.as_str(), "walk" | "audit" | "compact") { return tracks::follow(movie); }
     if movie.mode == "assign" { return table::two_frames(movie); }
     if movie.mode == "edges" { return candidates::inspect(movie); }
     if movie.mode == "predict" { return motion::trace(movie); }

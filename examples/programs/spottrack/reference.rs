@@ -42,7 +42,7 @@ fn request(line: &str) -> Report {
     let mut rows = line.split('|');
     let header: Vec<_> = rows.next().unwrap().split_whitespace().collect();
     let mut radius = 0i64;
-    if header.len() == 2 && matches!(header[0], "edges" | "assign" | "paths" | "walk") {
+    if header.len() == 2 && matches!(header[0], "edges" | "assign" | "paths" | "walk" | "audit" | "compact") {
         radius = header[1].parse().map_err(|_| (0, 2, "integer"))?;
         if !(0..=100000).contains(&radius) { return Err((0, 2, "radius")); }
     } else if header != ["frames"] && header != ["predict"] {
@@ -56,7 +56,7 @@ fn request(line: &str) -> Report {
     if header == ["predict"] { return trace(&frames); }
     if header[0] == "edges" { return edges(&frames, radius); }
     if header[0] == "assign" { return assign(&frames, radius); }
-    if header[0] == "paths" || header[0] == "walk" { return follow(&frames, radius); }
+    if header.len() == 2 { return follow(&frames, radius, header[0]); }
     let mut id = 0;
     for (n, frame) in frames.iter().enumerate() {
         writeln!(text, "frame {n} {}", frame.len()).unwrap();
@@ -207,7 +207,7 @@ struct Track {
     missed: usize,
 }
 
-fn follow(frames: &[Frame], r: i64) -> Report {
+fn follow(frames: &[Frame], r: i64, mode: &str) -> Report {
     let mut tracks: Vec<Track> = Vec::new();
     let mut text = String::new();
     for (n, frame) in frames.iter().enumerate() {
@@ -215,9 +215,26 @@ fn follow(frames: &[Frame], r: i64) -> Report {
         let predictions: Vec<_> = active.iter().map(|(_,t)| forecast(&t.path, n)).collect();
         let result = search(&predictions, frame, r);
         let mut left = frame.clone();
-        for ((_, t), choice) in active.drain(..).zip(result.choices) {
+        let full = mode == "audit";
+        let mut retired = 0;
+        let missed = active.len() - result.hits;
+        if full {
+            writeln!(text, "frame {n}").unwrap();
+            for ((i, _), &p) in active.iter().zip(&predictions) {
+                writeln!(text, "predict {n} {} {} {}", i+1, frac(p.0,2), frac(p.1,2)).unwrap();
+                let mut pairs: Vec<_> = frame.iter().map(|(&k,&pt)| (cost(p,pt), k)).collect();
+                pairs.sort();
+                for (c,k) in pairs {
+                    if c <= 4*r*r {
+                        writeln!(text, "allow {} {k} {}", i+1, frac(c,4)).unwrap();
+                    }
+                }
+            }
+        }
+        for ((i, t), choice) in active.drain(..).zip(result.choices) {
             match choice {
                 Some((tag,c)) => {
+                    if full { writeln!(text, "match {} {tag} {}", i+1, frac(c,4)).unwrap(); }
                     let point = left.remove(&tag).unwrap();
                     t.path.push((n,tag,point,c));
                     t.missed = 0;
@@ -225,11 +242,21 @@ fn follow(frames: &[Frame], r: i64) -> Report {
                 None => {
                     t.missed += 1;
                     t.gaps.push(n);
+                    if full { writeln!(text, "miss {}", i+1).unwrap(); }
+                    if t.missed == 2 {
+                        retired += 1;
+                        if full { writeln!(text, "close {}", i+1).unwrap(); }
+                    }
                 }
             }
         }
+        let born = left.len();
         for (k,p) in left {
+            if full { writeln!(text, "birth {} {k}", tracks.len()+1).unwrap(); }
             tracks.push(Track { path: vec![(n,k,p,0)], ..Track::default() });
+        }
+        if full || mode == "compact" {
+            writeln!(text, "total {n} {} {born} {missed} {retired} {}", result.hits, frac(result.cost,4)).unwrap();
         }
     }
     for (i,t) in tracks.iter().enumerate() {

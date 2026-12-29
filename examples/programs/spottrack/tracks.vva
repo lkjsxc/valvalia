@@ -33,7 +33,7 @@ pub fn live(track: &Track) -> bool {
 pub fn row(track: &Track, rank: usize, frame: &Frame, radius: i64) -> Row {
     let predicted = predict(&track.history, frame.number);
     let pairs = allowed(predicted, &frame.spots, radius);
-    Row { id: track.id, rank, predicted, pairs }
+    Row { missed: track.totals.missed == 1, id: track.id, rank, predicted, pairs }
 }
 
 pub fn observe(track: &mut Track, n: usize, point: Spot, cost: i64) {
@@ -101,9 +101,19 @@ pub fn births(tracks: &mut BTreeMap<usize, Track>, plan: Plan, frame: &Frame) {
 
 pub fn follow(movie: &Movie) -> Result<String, Problem> {
     let mut tracks = BTreeMap::new();
+    let mut text = String::new();
+    let mut log = Vec::new();
     for frame in &movie.frames {
         let rows = prepare(&tracks, frame, movie.radius);
         let plan = choose(&rows, frame.spots.len());
+        if movie.mode == "audit" || movie.mode == "compact" {
+            let batch = crate::audit::describe_plan(&rows, plan, frame, tracks.len() + 1);
+            if movie.mode == "audit" {
+                crate::audit::detail(&batch, &rows, &mut text);
+            }
+            crate::audit::totals(&batch, &mut text);
+            log.push(batch);
+        }
         if movie.mode == "walk" {
             crate::edit::walk(&mut tracks, &rows, plan, frame);
         } else {
@@ -114,9 +124,16 @@ pub fn follow(movie: &Movie) -> Result<String, Problem> {
         }
         births(&mut tracks, plan, frame);
     }
-    let mut text = String::new();
+    let mut paths = String::new();
     for track in tracks.values() {
-        print_path(track, &mut text);
+        print_path(track, &mut paths);
     }
+    if !log.is_empty() {
+        let replay = crate::replay::check(movie, &log)?;
+        let mut shadow = String::new();
+        for track in &replay { print_path(track, &mut shadow); }
+        if shadow != paths { return Err(crate::input::bad(0, 1, "replay")); }
+    }
+    text.push_str(&paths);
     Ok(text)
 }
