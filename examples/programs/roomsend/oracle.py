@@ -1,0 +1,51 @@
+"""Gather one tap from each eligible input, working backwards in output time."""
+from dataclasses import dataclass, field
+
+
+@dataclass
+class Track:
+    key: str
+    start: int
+    left: str
+    right: str
+    data: list
+    changes: list = field(default_factory=list)
+
+    def active(self, channel, t):
+        initial = (self.left, self.right)[channel]
+        return max(((when, name) for when, side, name in self.changes
+                    if side == channel and when <= t), default=(-1, initial))[1]
+
+
+def sheet(filters, tracks):
+    rows = ["filter " + k + " " + " ".join(map(str, v)) for k, v in filters.items()]
+    for tr in tracks:
+        rows.append(f"track {tr.key} {tr.start} {tr.left} {tr.right} " +
+                    " ".join(map(str, tr.data)))
+    return "\n".join(rows)
+
+
+def gather(filters, tracks, channel):
+    end = max((t + len(filters[tr.active(channel, t)]) for tr in tracks
+               for t in range(tr.start, tr.start + len(tr.data))), default=0)
+    values = []
+    for pos in range(end):
+        total = 0
+        for tr in tracks:
+            for t in range(min(pos, tr.start + len(tr.data) - 1), max(tr.start, pos - 63) - 1, -1):
+                response = filters[tr.active(channel, t)]
+                delay = pos - t
+                if delay < len(response):
+                    total += tr.data[t - tr.start] * response[delay]
+        values.append(total)
+    return values
+
+
+def level(total):
+    raw = (abs(total) // 256) * (-1 if total < 0 else 1)
+    return max(-32768, min(32767, raw)), not -32768 <= raw <= 32767
+
+
+def mono(totals):
+    clipped = sum(level(x)[1] for x in totals)
+    return "".join(f"{x} {level(x)[0]}\n" for x in totals) + f"frames {len(totals)} clips {clipped}\n"

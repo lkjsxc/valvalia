@@ -69,10 +69,41 @@ fn parse(src: &str) -> Answer<Sheet> {
     Ok(s)
 }
 
+fn scale(x: i64) -> (i16, usize) {
+    let n = x / 256;
+    let pcm = n.clamp(-32768, 32767);
+    (pcm as i16, usize::from(pcm != n))
+}
+
+fn channel(s: &Sheet, t: &Track, side: usize) -> Vec<i64> {
+    let mut sums = vec![];
+    for (i, &sample) in t.data.iter().enumerate() {
+        let start = i + t.start;
+        let taps = &s.filters[t.ids[side]].1;
+        sums.resize(sums.len().max(start + taps.len()), 0i64);
+        for (j, &tap) in taps.iter().enumerate() {
+            sums[start+j] += i64::from(sample) * i64::from(tap);
+        }
+    }
+    sums
+}
+
 fn request(src: &str) -> Answer<String> {
     if src.len() > 65536 {return Err((0, "sheet-size"))}
     let s = parse(src)?;
     let cmd = src.lines().next().unwrap_or("");
+    if matches!(cmd, "mono L" | "mono R") {
+        if s.tracks.len() != 1 {return Err((1,"one-track"))}
+        let sums = channel(&s, &s.tracks[0], usize::from(cmd == "mono R"));
+        let mut clips = 0;
+        let mut text = String::new();
+        for &wide in &sums {
+            let (pcm, clip) = scale(wide);
+            clips += clip;
+            text += &format!("{wide} {pcm}\n");
+        }
+        return Ok(text + &format!("frames {} clips {clips}\n", sums.len()));
+    }
     if cmd != "inspect" {return Err((1,"command"))}
     let mut text = String::from("rate 8000\n");
     for (key, taps) in s.filters {

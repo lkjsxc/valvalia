@@ -3,6 +3,8 @@ mod fault;
 mod sheet;
 mod parse;
 mod inspect;
+mod direct;
+mod level;
 
 use crate::fault::{Fault, fail};
 use crate::sheet::Sheet;
@@ -10,6 +12,8 @@ use crate::sheet::Sheet;
 fn execute(command: &str, sheet: &Sheet) -> Result<String, Fault> {
     match command {
         "inspect" => Ok(inspect::describe(sheet)),
+        "mono L" => direct::mono(sheet, false),
+        "mono R" => direct::mono(sheet, true),
         _ => Err(fail(1, "command")),
     }
 }

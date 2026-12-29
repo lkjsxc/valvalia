@@ -1,0 +1,30 @@
+// Even the most negative sample, inverted, contributes at most 2^23.
+// Per channel at most 64 inputs on each of eight tracks reach one instant.
+// Thus every partial sum has magnitude <= 2^32, including before cancellation.
+pub struct Level {
+    pub pcm: i16,
+    pub clipped: bool,
+}
+
+pub fn finish(wide: i64) -> Level {
+    let scaled = wide / 256;
+    if scaled > 32767 {
+        Level { pcm: 32767, clipped: true }
+    } else if scaled < -32768 {
+        Level { pcm: -32768, clipped: true }
+    } else {
+        Level { pcm: scaled as i16, clipped: false }
+    }
+}
+
+pub fn mono_text(samples: &[i64]) -> String {
+    let mut text = String::new();
+    let mut clips = 0usize;
+    for &wide in samples {
+        let level = finish(wide);
+        if level.clipped { clips += 1; }
+        text.push_str(&format!("{} {}\n", wide, level.pcm));
+    }
+    text.push_str(&format!("frames {} clips {}\n", samples.len(), clips));
+    text
+}
