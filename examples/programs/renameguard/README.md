@@ -9,7 +9,7 @@ p=examples/programs/renameguard
 mkdir -p target
 rustc --edition 2021 -O "$p/reference.rs" -o target/rename-rust
 for engine in interpreter native rust; do
-    python3 -B "$p/check.py" "$engine" --through 10
+    python3 -B "$p/check.py" "$engine" --through 11
 done
 ```
 
@@ -87,3 +87,18 @@ this command. Replacement covers the statement's physical lines including
 its last comment, excluding the last LF. The fragment must parse as one
 statement. Fragment errors are relative to its first byte. The complete
 result must also parse. Failure leaves any pending preview usable.
+
+## Measuring resolution
+
+`python3 -B "$p/check.py" native --through 11 --part speed` runs the
+measurement entry. Substitute `interpreter` or `rust` for the other routes.
+Use `--part cases` to run just the cumulative editing fixtures. The default
+runs all applicable checks. The measurement entry takes an extra `clock`
+grant. It first compares the full names output on both versions in each
+pair. Four timed revisions alternate between the two parsed trees. Cold
+rebuilds all summaries. Reuse validates the previous revision's summaries
+and rebuilds invalid entries. Both paths resolve module names, materialize
+all function results and count visits, hits, shifted positions and bytes.
+The driver checks all counts, then reports elapsed nanoseconds for the
+four revisions. Compilation, parsing and transcript printing are outside
+the interval. This is a small shared-host sample, with no speed threshold.

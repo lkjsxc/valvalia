@@ -120,18 +120,22 @@ pub struct Cache {
     pub stats: Stats,
 }
 
-pub fn refresh(tree: &Tree, text: &str, old: &[Function]) -> Cache {
+pub fn refresh(tree: &Tree, text: &str, old: Vec<Function>) -> Cache {
+    let mut candidates = old.into_iter();
     let mut functions = Vec::new();
     let mut reused = Vec::new();
     let mut stats = Stats::zero();
     for stmt in &tree.statements {
         if stmt.function == 0 { continue; }
-        let n = functions.len();
-        let hit = n < old.len() && old[n].valid(tree, text, *stmt);
+        let previous = candidates.next();
+        let hit = match &previous {
+            Some(item) => item.valid(tree, text, *stmt),
+            None => false,
+        };
         let function = if hit {
             stats.hits += 1;
             let byte = tree.tokens[stmt.start].start;
-            let mut saved = old[n].clone();
+            let mut saved = previous.unwrap();
             if saved.start != stmt.start || saved.byte != byte {
                 stats.rebased += stmt.end - stmt.start;
                 saved.rebase(stmt.start, byte);

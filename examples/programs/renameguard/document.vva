@@ -26,9 +26,11 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
-    pub fn build(text: String, previous: &[crate::cache::Function]) -> Result<Self, String> {
+    pub fn build(text: String, previous: &mut Vec<crate::cache::Function>) -> Result<Self, String> {
         let tree = syntax::parse(&text)?;
-        let cache = crate::cache::refresh(&tree, &text, previous);
+        // Parsing is the last fallible step. Now transfer the old summaries.
+        let old = std::mem::take(previous);
+        let cache = crate::cache::refresh(&tree, &text, old);
         let addresses = crate::cache::assemble(&tree, &text, &cache.functions);
         let index = crate::index::rebuild(&tree, &text, &cache.reused);
         Ok(Snapshot { text, tree, addresses, cache, index })
@@ -58,7 +60,7 @@ pub struct Session {
 
 impl Session {
     pub fn open(text: String) -> Result<Self, String> {
-        let current = Snapshot::build(text, &[])?;
+        let current = Snapshot::build(text, &mut Vec::new())?;
         Ok(Session {
             tag: Tag { document: 1, revision: 0, request: 0 },
             current,
@@ -104,7 +106,7 @@ impl Session {
         }
         let text = edits::splice(&self.current.text, &candidate.draft.edits)?;
         if text != candidate.draft.text { return Err("error source\n".to_string()); }
-        let next = Snapshot::build(text, &self.current.cache.functions)?;
+        let next = Snapshot::build(text, &mut self.current.cache.functions)?;
         Ok(self.install(next, true))
     }
 
@@ -112,7 +114,7 @@ impl Session {
         let Some(previous) = self.history.last() else {
             return Err("error history\n".to_string());
         };
-        let next = Snapshot::build(previous.clone(), &self.current.cache.functions)?;
+        let next = Snapshot::build(previous.clone(), &mut self.current.cache.functions)?;
         self.history.pop();
         Ok(self.install(next, false))
     }
@@ -143,7 +145,7 @@ impl Session {
             "state" => self.state(),
             _ if line.starts_with("replace ") => {
                 let text = crate::replace::prepare(&self.current, &line[8..])?;
-                let next = Snapshot::build(text, &self.current.cache.functions)?;
+                let next = Snapshot::build(text, &mut self.current.cache.functions)?;
                 self.install(next, true)
             }
             "undo" => return self.undo(),

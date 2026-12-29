@@ -127,6 +127,8 @@ def cases(stage):
                                 "replace 4 j=1\nstate\napply 1 0 1\naudit\nexport"), None
 
 
+
+
 def compare(got, want, label):
     if got != want:
         diff = difflib.unified_diff(want.splitlines(True), got.splitlines(True),
@@ -169,8 +171,15 @@ def check(engine, stage, items):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native", "rust"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 11))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 12))
+    parser.add_argument("--part", choices=["all", "cases", "speed"], default="all")
     args = parser.parse_args()
+    if args.part in ("all", "speed") and args.through >= 11:
+        from speed import speed
+        speed(args.engine)
+    if args.part == "speed":
+        assert args.through >= 11
+        sys.exit(0)
     items = list(cases(args.through))
     prefix = f"{args.engine} through={args.through} expected={len(items)}"
     try:
