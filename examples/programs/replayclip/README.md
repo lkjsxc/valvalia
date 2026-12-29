@@ -6,8 +6,8 @@ with its library beside it. Rust and Python 3 are required for the comparison.
 ```sh
 P=examples/programs/replayclip
 "$VALVALIA_COMPILER" run "$P/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$P/fixtures/01-capture.in"
-python3 -B "$P/check.py" interpreter --through 10
-python3 -B "$P/check.py" native --through 10
+python3 -B "$P/check.py" interpreter --through 11
+python3 -B "$P/check.py" native --through 11
 rustc --edition=2021 -O "$P/witness.rs" -o target/replay-rust
 target/replay-rust < "$P/fixtures/01-capture.in"
 ```
@@ -82,3 +82,33 @@ After `stream` and before the first frame, `stats` requests three final rows.
 
 These count logical payload at ownership boundaries. They exclude allocation
 slack, transient expressions, text, bookkeeping and the independent audit reader.
+
+### Storage experiment
+
+Before the first frame in stream mode, `layout shared` selects the default
+frame store. `layout copy` keeps a private pixel queue per save. For that
+layout, the store keeps metadata for outstanding IDs but releases evicted
+original pixels. Rust uses private queues for the ordinary witness and an
+explicit shared layout uses Arc handles. Its counters model the selected
+valvalia layout. Python retains every accepted frame and slices the capture
+at each trigger. It independently derives deltas, counts, remaining ID sets
+and raw exports, including every three-step permission schedule for two slots.
+
+```sh
+python3 -B "$P/benchmark.py" interpreter
+python3 -B "$P/benchmark.py" native
+python3 -B "$P/benchmark.py" rust
+python3 -B "$P/benchmark.py" interpreter --hex
+python3 -B "$P/benchmark.py" native --hex
+```
+
+Each script has 64 frames of 16 × 12 pixels, W=8, four saves of eight past
+and four future frames, and eight steps withholding slot zero after frame
+59. The overlap run triggers all four after frame 7. The disjoint run uses
+7, 23, 39 and 55. The recorder drains at end. The benchmark times whole
+processes with checked output, three samples per case. It runs fresh IR in
+the interpreter and prebuilt executables for native and Rust. Build time
+is excluded. Interpreter time includes loading and checking the IR.
+`--hex` compares two output loops on 96 rows of 192 bytes.
+
+[Measured timings and payload counts](measurements.md) cover both layouts.

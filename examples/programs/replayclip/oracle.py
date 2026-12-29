@@ -47,6 +47,13 @@ def simulate(script):
             held.update(range(req.first + req.cursor, min(req.at + req.future, len(frames))))
         return held
 
+    def storage():
+        if not copy:
+            return len(retained())
+        saved = sum(min(req.at + req.future, len(frames)) - req.first - req.cursor
+                    for req in active.values())
+        return min(window, len(frames)) + saved
+
     def remaining():
         held = retained()
         rows.append("held" + "".join(f" {i}" for i in sorted(held)))
@@ -101,7 +108,7 @@ def simulate(script):
 
     for line_no, line in enumerate(script.decode().splitlines(), 1):
         cmd, *fields = line.split()
-        args = list(map(int, fields))
+        args = list(map(int, fields)) if cmd != "layout" else fields
         if cmd == "video":
             w, h, fps, window = args
             frames = []
@@ -112,7 +119,8 @@ def simulate(script):
             generation = [0] * 4
             streaming = False
             steps = 0
-            stats = draining = False
+            stats = draining = copy = False
+            copied = 0
             peak_store = peak_history = peak_packets = 0
             accepted = discarded = completed = cancelled = 0
             size = w*h
@@ -125,6 +133,9 @@ def simulate(script):
             save = Save(name, len(frames), past, *future, slot=slot)
             active[slot] = save
             pending.append(save)
+            if copy:
+                copied += len(frames) - save.first
+            peak_store = max(peak_store, storage())
             complete()
         elif cmd == "cancel":
             cancel(*args)
@@ -132,6 +143,8 @@ def simulate(script):
             trace = True
         elif cmd == "held":
             remaining()
+        elif cmd == "layout":
+            copy = args == ["copy"]
         elif cmd == "stats":
             stats = True
         elif cmd == "stream":
@@ -146,13 +159,14 @@ def simulate(script):
                 step(15)
             if stats:
                 rows.append(f"peak {peak_store*size} {peak_history*size} {peak_packets*size}")
-                rows.append(f"traffic 0 {(accepted + discarded)*size*2}")
+                rows.append(f"traffic {copied*size} {(accepted + discarded)*size*2}")
                 rows.append(f"shutdown {steps} {steps-before} {accepted} {discarded} {completed} {cancelled}")
         else:
             raw = bytes.fromhex(line)
             assert len(raw) == w*h
             frames.append(raw)
-            peak_store = max(peak_store, len(retained()))
+            copied += len(pending) if copy else 0
+            peak_store = max(peak_store, storage())
             complete()
     return "".join(row + "\n" for row in rows).encode()
 

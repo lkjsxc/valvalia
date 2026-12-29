@@ -35,11 +35,11 @@ impl Stream {
         self.decoder.check(packet)
     }
 
-    pub fn deliver(&mut self, packet: Packet, store: &mut Store, out: &mut Stdout) {
+    pub fn deliver(&mut self, slot: usize, packet: Packet, store: &mut Store, out: &mut Stdout) {
         packet.write(out);
         self.decoder.accept(packet).unwrap();
         self.decoder.write(true, out);
-        store.release(self.next);
+        store.release(slot, self.next);
         self.next += 1;
     }
 }

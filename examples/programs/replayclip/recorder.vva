@@ -57,11 +57,17 @@ impl Recorder {
             return Err(fault(1, "limit"));
         }
         let id = self.store.next;
+        if self.store.copy { self.pending.copy_future(&mut self.store, &raw); }
         self.store.push(raw, self.pending.len());
-        self.totals.observe_store(self.store.len() * self.width * self.height);
+        self.observe_store();
         self.pending.advance(id, &mut self.slots);
         self.finish(false, out);
         Ok(())
+    }
+
+    fn observe_store(&mut self) {
+        self.totals.copied = self.store.private.bytes_copied;
+        self.totals.observe_store(self.store.retained() * self.width * self.height);
     }
 
     pub fn save(&mut self, name: usize, past: usize, future: usize, out: &mut Stdout) -> Result<(), Fault> {
@@ -73,7 +79,8 @@ impl Recorder {
 
         let first = self.store.next - past.min(self.store.available());
         let last = self.store.next - 1;
-        self.store.retain(first, last);
+        self.store.retain(slot, first, last);
+        self.observe_store();
         self.generation[slot] += 1;
         self.slots[slot] = Clip { name, first, last, truncated: false };
         self.used.push(name);
@@ -93,7 +100,7 @@ impl Recorder {
                 first
             };
             let stop = self.slots[slot].last + 1;
-            for id in start..stop { self.store.release(id); }
+            for id in start..stop { self.store.release(slot, id); }
             self.slots[slot] = Clip::idle();
             self.streams[slot] = Stream::idle();
             self.workers[slot].reset();
@@ -141,7 +148,7 @@ impl Recorder {
             self.slots[slot].export(self, out);
             let start = self.slots[slot].first;
             let stop = self.slots[slot].last + 1;
-            for id in start..stop { self.store.release(id); }
+            for id in start..stop { self.store.release(slot, id); }
             self.slots[slot] = Clip::idle();
         }
     }

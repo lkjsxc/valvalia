@@ -62,6 +62,7 @@ pub fn joined(rec: &mut Recorder, replies: &[Reply]) {
 pub fn shutdown(rec: &Recorder, before: usize, out: &mut Stdout) {
     assert!(rec.store.available() == 0);
     assert!(rec.store.len() == 0);
+    assert!(rec.store.private.count == 0);
     assert!(history_bytes(rec) == 0);
     for slot in 0..4 {
         assert!(rec.slots[slot].name == 0);

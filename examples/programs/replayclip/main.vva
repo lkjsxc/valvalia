@@ -3,6 +3,8 @@ mod packet;
 mod encoder;
 mod decoder;
 mod clip;
+mod input;
+mod copies;
 mod account;
 mod worker;
 mod delivery;
@@ -16,20 +18,8 @@ mod recorder;
 use parse::{Fault, Fields};
 use recorder::Recorder;
 
-const LIMIT: usize = 131072;
 
-fn script(input: &mut Stdin) -> Result<Vec<u8>, i64> {
-    let mut bytes = Vec::new();
-    let mut chunk = [0u8; 4096];
-    while bytes.len() <= LIMIT {
-        let n = input.read(&mut chunk)?;
-        if n == 0 { break; }
-        bytes.extend_from_slice(&chunk[..n]);
-    }
-    Ok(bytes)
-}
-
-fn read_packet(fields: &mut Fields, size: usize) -> Result<packet::Packet, Fault> {
+fn read_packet(fields: &mut Fields, size: usize, alphabet: &pixels::Alphabet) -> Result<packet::Packet, Fault> {
     let name = fields.positive(4095)?;
     let id = fields.number(4095)?;
     let kind = fields.column();
@@ -41,16 +31,13 @@ fn read_packet(fields: &mut Fields, size: usize) -> Result<packet::Packet, Fault
     let offset = fields.column() - 1;
     let word = fields.word();
     fields.done()?;
-    let bytes = match pixels::decode(word.as_bytes(), size) {
-        Ok(data) => data,
-        Err(e) => return Err(parse::fault(offset + e.col, e.why)),
-    };
+    let bytes = alphabet.decode(word.as_bytes(), size, offset)?;
     Ok(packet::Packet { name, id, delta, bytes })
 }
 
-fn execute(line: &str, rec: &mut Recorder, out: &mut Stdout) -> Result<(), Fault> {
+fn execute(line: &str, alphabet: &pixels::Alphabet, rec: &mut Recorder, out: &mut Stdout) -> Result<(), Fault> {
     let mut fields = Fields::new(line);
-    let command = fields.word();
+    let command = fields.command();
     match command {
         "video" => {
             if rec.open { return Err(parse::fault(1, "open")); }
@@ -69,6 +56,17 @@ fn execute(line: &str, rec: &mut Recorder, out: &mut Stdout) -> Result<(), Fault
                     rec.finish(true, out);
                     rec.drain(out);
                     rec.open = false;
+                }
+                "layout" => {
+                    let col = fields.column();
+                    let copy = match fields.word() {
+                        "copy" => true,
+                        "shared" => false,
+                        _ => return Err(parse::fault(col, "layout")),
+                    };
+                    fields.done()?;
+                    if !rec.streaming || rec.store.next != 0 { return Err(parse::fault(1, "mode")); }
+                    rec.store.copy = copy;
                 }
                 "stats" => {
                     fields.done()?;
@@ -93,7 +91,7 @@ fn execute(line: &str, rec: &mut Recorder, out: &mut Stdout) -> Result<(), Fault
                 "inject" => {
                     let slot = fields.number(3)?;
                     let generation = fields.positive(4095)?;
-                    let packet = read_packet(&mut fields, rec.width * rec.height)?;
+                    let packet = read_packet(&mut fields, rec.width * rec.height, alphabet)?;
                     rec.validate(slot, generation, &packet)?;
                     // An unsolicited packet lacks a live worker request.
                     return Err(parse::fault(1, "unsolicited"));
@@ -109,7 +107,7 @@ fn execute(line: &str, rec: &mut Recorder, out: &mut Stdout) -> Result<(), Fault
                     rec.audit = decoder::Decoder::new(name, first, rec.width * rec.height);
                 }
                 "packet" => {
-                    let packet = read_packet(&mut fields, rec.width * rec.height)?;
+                    let packet = read_packet(&mut fields, rec.width * rec.height, alphabet)?;
                     rec.audit.accept(packet)?;
                     rec.audit.write(true, out);
                 }
@@ -135,7 +133,7 @@ fn execute(line: &str, rec: &mut Recorder, out: &mut Stdout) -> Result<(), Fault
                     rec.store.show(id, out);
                 }
                 _ => {
-                    let raw = pixels::decode(line.as_bytes(), rec.width * rec.height)?;
+                    let raw = alphabet.decode(line.as_bytes(), rec.width * rec.height, 0)?;
                     rec.capture(raw, out)?;
                 }
             }
@@ -145,31 +143,27 @@ fn execute(line: &str, rec: &mut Recorder, out: &mut Stdout) -> Result<(), Fault
 }
 
 pub fn main(mut input: Stdin, mut out: Stdout) {
-    let bytes = match script(&mut input) {
+    let bytes = match input::read(&mut input) {
         Ok(data) => data,
         Err(_) => { out.write(b"error 0 0 read\n"); return; }
     };
-    if bytes.len() > LIMIT {
+    if bytes.len() > input::LIMIT {
         out.write(b"error 0 131073 size\n");
         return;
     }
     let mut rec = Recorder::new(0, 0, 0, 0);
-    let mut row = 0usize;
-    let mut consumed = 0usize;
-    for bytes_line in bytes.split(|b| *b == b'\n') {
-        if consumed >= bytes.len() { break; }
-        consumed += bytes_line.len() + 1;
-        row += 1;
-        if let Some(column) = bytes_line.iter().position(|b| *b > 127) {
-            out.write(format!("error {} {} ascii\n", row, column + 1).as_bytes());
-            continue;
-        }
-        let line = std::str::from_utf8(bytes_line).unwrap();
-        if let Err(problem) = execute(line, &mut rec, &mut out) {
-            out.write(format!("error {} {} {}\n", row, problem.col, problem.why).as_bytes());
+    let alphabet = pixels::Alphabet::new();
+    let mut lines = input::Lines::new(&bytes);
+    while let Some(result) = lines.next() {
+        let action = match result {
+            Ok(line) => execute(line, &alphabet, &mut rec, &mut out),
+            Err(problem) => Err(problem),
+        };
+        if let Err(problem) = action {
+            out.write(format!("error {} {} {}\n", lines.row, problem.col, problem.why).as_bytes());
         }
     }
     if rec.open {
-        out.write(format!("error {} 1 end\n", row + 1).as_bytes());
+        out.write(format!("error {} 1 end\n", lines.row + 1).as_bytes());
     }
 }

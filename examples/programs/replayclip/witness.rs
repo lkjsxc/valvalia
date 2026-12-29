@@ -2,6 +2,8 @@
 use std::io::{self, Read};
 use std::fmt::Write;
 use std::collections::VecDeque;
+use std::sync::Arc;
+type Frame = (usize, Arc<Vec<u8>>);
 
 type Problem = (usize, &'static str);
 type Answer<T> = Result<T, Problem>;
@@ -50,13 +52,14 @@ struct Request {
     prev: Vec<u8>,
     sent: usize,
     ready: bool,
-    frames: VecDeque<(usize, Vec<u8>)>,
+    frames: VecDeque<Frame>,
 }
 
 #[derive(Default)]
 struct Stats {
     enabled: bool,
     stored: usize,
+    copies: usize,
     history: usize,
     peak_history: usize,
     peak_packets: usize,
@@ -74,7 +77,7 @@ impl Stats {
         assert_eq!(self.history, 0);
         if self.enabled {
             println!("peak {} {} {}",self.stored*size,self.peak_history*size,self.peak_packets*size);
-            println!("traffic 0 {}", (self.sent + self.discarded)*size*2);
+            println!("traffic {} {}", self.copies*size, (self.sent + self.discarded)*size*2);
             println!("shutdown {steps} {drain} {} {} {} {}",self.sent,self.discarded,self.completed,self.cancelled);
         }
     }
@@ -87,15 +90,26 @@ struct Capture {
     pending: Vec<Request>,
     trace: bool,
     streaming: bool,
+    shared: bool,
+    copy_stats: bool,
     steps: usize,
     stats: Stats,
     generation: [usize;4],
     audit: Option<(usize,usize,Vec<u8>)>,
     next: usize,
-    frames: VecDeque<(usize, Vec<u8>)>,
+    frames: VecDeque<Frame>,
 }
 
 impl Capture {
+    fn observe(&mut self) {
+        if self.stats.enabled {
+            let stored = if self.copy_stats {
+                self.frames.len() + self.pending.iter().map(|r| r.frames.len()).sum::<usize>()
+            } else { self.ids().len() };
+            self.stats.stored = self.stats.stored.max(stored);
+        }
+    }
+
     fn finish(&mut self, end: bool) {
         let (ready, rest) = self.pending.drain(..).partition::<Vec<_>,_>(|r| !r.ready && (end || r.left == 0));
         self.pending = rest;
@@ -113,7 +127,8 @@ impl Capture {
             println!("clip {} {first} {last} {} {} {} {} {}",
                      r.name, self.w, self.h, self.fps, r.frames.len(), (r.left != 0) as u8);
             let mut prev: Vec<u8> = Vec::new();
-            for (id, raw) in r.frames {
+            for (id, frame) in r.frames {
+                let raw = Arc::unwrap_or_clone(frame);
                 if self.trace {
                     let (tag, data) = if prev.is_empty() { ("raw", raw.clone()) }
                         else { ("xor", raw.iter().zip(&prev).map(|(a,b)| a ^ b).collect()) };
@@ -179,7 +194,8 @@ impl Capture {
             if mask & (1 << slot) == 0 { continue; }
             let Some(i) = self.pending.iter().position(|r| r.slot == slot && r.ready) else { continue };
             let r = &mut self.pending[i];
-            if let Some((id, raw)) = r.frames.pop_front() {
+            if let Some((id, frame)) = r.frames.pop_front() {
+                let raw = Arc::unwrap_or_clone(frame);
                 let (tag, bytes) = if r.prev.is_empty() { ("raw", raw.clone()) }
                     else { ("xor", raw.iter().zip(&r.prev).map(|(a,b)| a ^ b).collect()) };
                 println!("packet {} {id} {tag} {}", r.name, hex(&bytes));
@@ -225,6 +241,16 @@ impl Capture {
                     (&self.frames.make_contiguous()[..], &[][..])
                 } else { self.frames.as_slices() };
                 for (id, raw) in a.iter().chain(b) { println!("frame {id} {}", hex(raw)); }
+            }
+            "layout" => {
+                let col = f.column;
+                let shared = match f.word() {
+                    "copy" => false, "shared" => true, _ => return Err((col,"layout"))
+                };
+                f.done()?;
+                if !self.streaming || self.next != 0 { return Err((1,"mode")); }
+                self.shared = shared;
+                self.copy_stats = !shared;
             }
             "stats" => {
                 f.done()?;
@@ -301,10 +327,14 @@ impl Capture {
                 if self.pending.len() == 4 { return Err((1,"full")); }
                 self.used.insert(name);
                 let take = past.min(self.frames.len());
-                let frames: VecDeque<_> = self.frames.iter().skip(self.frames.len()-take).cloned().collect();
+                let frames: VecDeque<_> = self.frames.iter().skip(self.frames.len()-take)
+                    .map(|(id, raw)| (*id, if self.shared { raw.clone() } else { Arc::new((**raw).clone()) }))
+                    .collect();
+                if self.copy_stats { self.stats.copies += take; }
                 let slot = (0..4).find(|s| self.pending.iter().all(|r| r.slot != *s)).unwrap();
                 self.generation[slot] += 1;
                 self.pending.push(Request { name, left, frames, slot, prev: vec![], sent: 0, ready: false });
+                self.observe();
                 self.finish(false);
             }
             "held" => {
@@ -327,13 +357,15 @@ impl Capture {
                     .map(|i| u8::from_str_radix(&line[i..i+2], 16).unwrap()).collect();
                 if self.next == 4096 { return Err((1,"limit")); }
                 if self.frames.len() == self.window { self.frames.pop_front(); }
+                let raw = Arc::new(raw);
                 for r in &mut self.pending {
                     if r.ready { continue; }
-                    r.frames.push_back((self.next, raw.clone()));
+                    r.frames.push_back((self.next, if self.shared { raw.clone() } else { Arc::new((*raw).clone()) }));
+                    if self.copy_stats { self.stats.copies += 1; }
                     r.left -= 1;
                 }
                 self.frames.push_back((self.next, raw));
-                self.stats.stored = self.stats.stored.max(self.ids().len());
+                self.observe();
                 self.finish(false);
                 self.next += 1;
             }

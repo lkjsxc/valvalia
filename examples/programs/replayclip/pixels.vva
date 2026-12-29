@@ -1,32 +1,64 @@
+//! Decode using one alphabet per script, including uppercase input.
+//! Keep offsets relative to the source line even inside packet commands.
 use crate::parse::{Fault, fault};
 
-fn nibble(b: u8, col: usize) -> Result<u8, Fault> {
-    if b >= b'0' && b <= b'9' { return Ok(b - b'0'); }
-    if b >= b'a' && b <= b'f' { return Ok(b - b'a' + 10); }
-    if b >= b'A' && b <= b'F' { return Ok(b - b'A' + 10); }
-    Err(fault(col, "digit"))
+pub struct BadHex {
+    column: usize,
+    digit: bool,
 }
 
-pub fn decode(line: &[u8], count: usize) -> Result<Vec<u8>, Fault> {
-    let expected = 2 * count;
-    if line.len() != expected {
-        return Err(fault(line.len().min(expected) + 1, "length"));
+impl From<BadHex> for Fault {
+    fn from(error: BadHex) -> Fault {
+        if error.digit { fault(error.column, "digit") }
+        else { fault(error.column, "length") }
     }
-    let mut frame = Vec::with_capacity(count);
-    for i in 0..count {
-        let high = nibble(line[i * 2], 2 * i + 1)?;
-        let low = nibble(line[i * 2 + 1], 2 * i + 2)?;
-        frame.push(high * 16 + low);
+}
+
+pub struct Alphabet {
+    values: [u8; 256],
+}
+
+impl Alphabet {
+    pub fn new() -> Self {
+        let mut values = [255u8; 256];
+        for i in 0..10 {
+            values[b'0' as usize + i] = i as u8;
+        }
+        for i in 0..6 {
+            values[b'a' as usize + i] = (10 + i) as u8;
+            values[b'A' as usize + i] = (10 + i) as u8;
+        }
+        Alphabet { values }
     }
-    Ok(frame)
+
+    pub fn decode(&self, line: &[u8], count: usize, offset: usize) -> Result<Vec<u8>, BadHex> {
+        let expected = 2 * count;
+        if line.len() != expected {
+            let column = offset + line.len().min(expected) + 1;
+            return Err(BadHex { column, digit: false });
+        }
+        let mut frame = Vec::with_capacity(count);
+        let mut at = 0usize;
+        while at < expected {
+            let high = self.values[line[at] as usize];
+            let low = self.values[line[at + 1] as usize];
+            if high > 15 || low > 15 {
+                let bad = if high > 15 { at } else { at + 1 };
+                return Err(BadHex { column: offset + bad + 1, digit: true });
+            }
+            frame.push(high * 16 + low);
+            at += 2;
+        }
+        Ok(frame)
+    }
 }
 
 pub fn hex(bytes: &[u8]) -> String {
     let digits = b"0123456789abcdef";
-    let mut text = String::new();
+    let mut text = Vec::with_capacity(bytes.len() * 2);
     for value in bytes {
-        text.push(digits[(*value / 16) as usize] as char);
-        text.push(digits[(*value % 16) as usize] as char);
+        text.push(digits[(*value / 16) as usize]);
+        text.push(digits[(*value % 16) as usize]);
     }
-    text
+    String::from_utf8(text).unwrap()
 }

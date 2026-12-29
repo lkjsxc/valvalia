@@ -13,6 +13,8 @@ pub struct Store {
     frames: Vec<Frame>,
     window: usize,
     pub next: usize,
+    pub copy: bool,
+    pub private: crate::copies::Copies,
 }
 
 impl Store {
@@ -22,17 +24,29 @@ impl Store {
             frames: Vec::new(),
             window,
             next: 0,
+            copy: false,
+            private: crate::copies::Copies::new(),
         }
     }
 
     pub fn close(&mut self) {
         while let Some(id) = self.live.pop_front() {
-            self.release(id);
+            self.evict(id);
         }
     }
 
     pub fn len(&self) -> usize {
         self.frames.len()
+    }
+
+    pub fn retained(&self) -> usize {
+        if self.copy { self.live.len() + self.private.count }
+        else { self.frames.len() }
+    }
+
+    pub fn source(&self, slot: usize, id: usize) -> &[u8] {
+        if self.copy { self.private.raw(slot, id) }
+        else { self.raw(id) }
     }
 
     pub fn available(&self) -> usize {
@@ -46,7 +60,7 @@ impl Store {
     pub fn push(&mut self, raw: Vec<u8>, waiting: usize) {
         if self.live.len() == self.window {
             let old = self.live.pop_front().unwrap();
-            self.release(old);
+            self.evict(old);
         }
         let id = self.next;
         self.next += 1;
@@ -73,15 +87,31 @@ impl Store {
         &self.frames[self.index(id)].raw
     }
 
-    pub fn retain(&mut self, first: usize, last: usize) {
+    pub fn retain(&mut self, slot: usize, first: usize, last: usize) {
         for id in first..last + 1 {
             let at = self.index(id);
             assert!(self.frames[at].users < 5);
             self.frames[at].users += 1;
+            if self.copy {
+                self.private.push(slot, id, &self.frames[at].raw);
+            }
         }
     }
 
-    pub fn release(&mut self, id: usize) {
+    fn evict(&mut self, id: usize) {
+        if self.copy {
+            let at = self.index(id);
+            self.frames[at].raw = Vec::new();
+        }
+        self.release_claim(id);
+    }
+
+    pub fn release(&mut self, slot: usize, id: usize) {
+        if self.copy { self.private.release(slot, id); }
+        self.release_claim(id);
+    }
+
+    fn release_claim(&mut self, id: usize) {
         let at = self.index(id);
         if self.frames[at].users == 1 {
             self.frames.remove(at);

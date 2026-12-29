@@ -1,5 +1,6 @@
 """Check complete scripts against expected output on one engine and in Rust."""
 import oracle
+import benchmark
 import argparse
 import difflib
 import os
@@ -18,7 +19,7 @@ GRANTS = ["--grant", "input", "--grant", "out"]
 
 
 def run(command, data=b""):
-    result = subprocess.run(command, input=data, capture_output=True, timeout=45)
+    result = subprocess.run(command, input=data, capture_output=True, timeout=180)
     if result.returncode:
         raise RuntimeError(f"{command}: {result.returncode}\n{result.stderr.decode(errors='replace')}")
     return result.stdout
@@ -86,6 +87,13 @@ def cases(stage):
         yield "drain", script, oracle.simulate(script)
 
 
+    if stage >= 11:
+        for shape in ("overlap", "disjoint"):
+            for layout in ("shared", "copy"):
+                script = benchmark.workload(layout, shape)
+                yield f"{shape}-{layout}", script, oracle.simulate(script)
+
+
 def mutation(engine, work, command):
     script = (HERE / "fixtures/07-base.in").read_bytes()
     expected = oracle.simulate(script)
@@ -145,7 +153,7 @@ def check(engine, stage, work, mutate):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 11), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 12), required=True)
     parser.add_argument("--mutation", action="store_true")
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)

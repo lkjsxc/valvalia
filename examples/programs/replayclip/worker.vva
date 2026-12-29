@@ -75,7 +75,7 @@ impl Worker {
             Action::Wait => Message::Waiting,
             Action::Complete => Message::Finished,
             Action::Send => {
-                let frame = store.raw(request.frame);
+                let frame = store.source(request.slot, request.frame);
                 let packet = self.encoder.encode(request.name, request.frame, frame);
                 Message::Data(packet)
             }

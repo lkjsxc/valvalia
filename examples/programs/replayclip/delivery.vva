@@ -34,7 +34,7 @@ fn deliver(rec: &mut Recorder, slot: usize, reply: Reply, out: &mut Stdout) {
         Message::Data(packet) => {
             rec.validate(slot, request.generation, &packet).unwrap();
             rec.totals.accepted += 1;
-            rec.streams[slot].deliver(packet, &mut rec.store, out);
+            rec.streams[slot].deliver(slot, packet, &mut rec.store, out);
         }
         Message::Finished => {
             assert!(rec.streams[slot].ready);

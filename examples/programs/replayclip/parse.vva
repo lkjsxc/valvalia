@@ -18,6 +18,15 @@ impl<'a> Fields<'a> {
         Fields { text, at: 0 }
     }
 
+    pub fn command(&mut self) -> &'a str {
+        // A long hex frame cannot be a command. Inspect only a prefix
+        // before handing it to the decoder. All verbs fit in eight bytes.
+        if self.text.len() > 8 && !self.text.as_bytes()[..9].contains(&b' ') {
+            return "";
+        }
+        self.word()
+    }
+
     pub fn word(&mut self) -> &'a str {
         let start = self.at;
         if start > self.text.len() { return ""; }
