@@ -107,3 +107,24 @@ pub fn shift(f: &Fields) -> Result<String, Fault> {
     let end = start + f.duration(4)?;
     Ok(format!("shift {start} {end}\n"))
 }
+
+impl<'a> Fields<'a> {
+    pub fn name(&self, i: usize) -> Result<String, Fault> {
+        let word = self.word(i);
+        if word.len() > 24 { return Err(self.fault(i, "name")); }
+        for b in word.as_bytes() {
+            if !b.is_ascii_alphanumeric() && *b != b'_' && *b != b'-' {
+                return Err(self.fault(i, "name"));
+            }
+        }
+        Ok(String::from(word))
+    }
+
+    pub fn later(&self, i: usize) -> Result<bool, Fault> {
+        match self.word(i) {
+            "earlier" => Ok(false),
+            "later" => Ok(true),
+            _ => Err(self.fault(i, "choice")),
+        }
+    }
+}

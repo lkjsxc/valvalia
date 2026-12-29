@@ -1,0 +1,82 @@
+use crate::parse::{Fields, Fault};
+
+pub const FIRST: i64 = -720;
+pub const LAST: i64 = 52606800;
+pub const MAX_ZONES: usize = 32;
+const MAX_CHANGES: usize = 128;
+
+pub struct Change {
+    pub at: i64,
+    pub offset: i64,
+}
+
+pub struct Zone {
+    pub name: String,
+    initial: i64,
+    changes: Vec<Change>,
+}
+
+pub fn find(zones: &[Zone], f: &Fields, at: usize) -> Result<usize, Fault> {
+    for (index, zone) in zones.iter().enumerate() {
+        if zone.name == f.word(at) { return Ok(index); }
+    }
+    Err(f.fault(at, "unknown-zone"))
+}
+
+pub fn declare(zones: &mut Vec<Zone>, f: &Fields) -> Result<String, Fault> {
+    f.expect(3)?;
+    let name = f.name(1)?;
+    if zones.len() == MAX_ZONES { return Err(f.fault(1, "zone-limit")); }
+    if find(zones, f, 1).is_ok() { return Err(f.fault(1, "duplicate-zone")); }
+    let initial = f.offset(2)?;
+    zones.push(Zone { name, initial, changes: Vec::new() });
+    Ok(String::new())
+}
+
+pub fn change(zones: &mut [Zone], f: &Fields) -> Result<String, Fault> {
+    f.expect(4)?;
+    let id = find(zones, f, 1)?;
+    let at = f.number(2, FIRST, LAST, "utc")?;
+    let offset = f.offset(3)?;
+    let changes = &mut zones[id].changes;
+    if changes.len() == MAX_CHANGES { return Err(f.fault(2, "change-limit")); }
+    if let Some(prev) = changes.last() {
+        if at - prev.at <= 2880 { return Err(f.fault(2, "spacing")); }
+    }
+    changes.push(Change { at, offset });
+    Ok(String::new())
+}
+
+impl Zone {
+    // Each constant-offset UTC segment supplies at most one inverse.
+    // Segments appear chronologically, including both sides of a fold.
+    pub fn resolve(&self, local: i64, later: bool) -> Option<i64> {
+        let mut offset = self.initial;
+        let mut from = FIRST;
+        let mut answer = None;
+        for event in &self.changes {
+            let candidate = local - offset;
+            if candidate >= from && candidate < event.at {
+                if !later { return Some(candidate); }
+                answer = Some(candidate);
+            }
+            from = event.at;
+            offset = event.offset;
+        }
+        let candidate = local - offset;
+        if candidate >= from { return Some(candidate); }
+        answer
+    }
+}
+
+pub fn probe(zones: &[Zone], f: &Fields) -> Result<String, Fault> {
+    f.expect(6)?;
+    let id = find(zones, f, 1)?;
+    let local = f.local(2)?;
+    let duration = f.duration(4)?;
+    let later = f.later(5)?;
+    match zones[id].resolve(local, later) {
+        Some(start) => Ok(format!("at {} {}\n", start, start + duration)),
+        None => Ok(String::from("skip\n")),
+    }
+}

@@ -1,0 +1,15 @@
+zone East 0
+change East 120 +60
+at East 0 01:30 120 earlier
+at East 0 02:00 30 later
+at East 0 03:00 1 earlier
+change East 3000 -60
+change East 3001 -60
+change East 140 0
+change East 6000 -721
+zone West 0
+change West 120 -60
+at West 0 01:00 30 earlier
+at West 0 01:00 30 later
+at West 0 02:00 1 later
+reset

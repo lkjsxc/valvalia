@@ -7,8 +7,10 @@ mkdir -p target
 export VALVALIA_COMPILER=/path/to/valvalia
 p=examples/programs/dutyroster
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$p/fixtures/01.in"
-python3 -B "$p/check.py" interpreter --through 1
-python3 -B "$p/check.py" native --through 1
+python3 -B "$p/check.py" interpreter --through 2
+python3 -B "$p/check.py" native --through 2
 ```
 
 One command per line. Input fits 262144 bytes, lines fit 256 bytes of printable ASCII with spaces or tabs. A syntax error shows the one-based row and byte column of the field. Times are signed UTC minutes from midnight on day zero, with exclusive ends. Use `shift DAY HH:MM OFFSET DURATION` to translate a local start. Days run from 0 to 36524, offsets from -720 to +720 minutes east of UTC and durations from 1 to 10080 elapsed minutes.
+
+Define `zone NAME OFFSET` then `change NAME UTC NEW_OFFSET` in increasing UTC order with over 2880 minutes between changes. Supply up to 32 zones and 128 changes per zone. Use 1–24 ASCII letters, digits, underscores or hyphens for names. `at NAME DAY HH:MM DURATION earlier|later` chooses the first or last matching UTC minute, or prints `skip` in a gap. Use `reset` to start a new roster.

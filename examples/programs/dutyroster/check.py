@@ -1,5 +1,6 @@
 """Compare complete request streams with the reference and the Rust build."""
 import argparse
+import oracle
 from difflib import unified_diff
 import os
 from pathlib import Path
@@ -30,13 +31,17 @@ def compare(label, actual, expected):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 2))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 3))
     args = parser.parse_args()
     compiler = Path(os.environ["VALVALIA_COMPILER"]).resolve()
     flags = ["--no-store", "--library-dir", compiler.parent / "library"]
     stages = [f"{n:02}" for n in range(1, args.through + 1)]
     data = b"".join((INPUTS / (s + ".in")).read_bytes() for s in stages)
     expected = b"".join((INPUTS / (s + ".out")).read_bytes() for s in stages)
+    if args.through >= 2:
+        more, answers = oracle.clock_matrix()
+        data += more
+        expected += answers
     with TemporaryDirectory(dir=ROOT / "target") as tmp:
         rust = Path(tmp) / "rust"
         execute(["rustc", "--edition=2021", "-O", HERE / "compare.rs", "-o", rust])
