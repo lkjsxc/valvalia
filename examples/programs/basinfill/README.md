@@ -7,8 +7,8 @@ valvalia executable with an adjacent library directory and Rust on PATH.
 export VALVALIA_COMPILER="$PWD/target/valvalia"
 P=examples/programs/basinfill
 "$VALVALIA_COMPILER" run "$P/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$P/fixtures/map.txt"
-python3 -B "$P/check.py" interpreter --through 3
-python3 -B "$P/check.py" native --through 3
+python3 -B "$P/check.py" interpreter --through 4
+python3 -B "$P/check.py" native --through 4
 rustc --edition=2021 -O "$P/witness.rs" -o target/basin-rust
 target/basin-rust < "$P/fixtures/map.txt"
 ```
@@ -35,3 +35,8 @@ its ground height. Removing the smallest tentative cost is safe because
 extending a path never decreases its maximum. A cheaper escape would
 already have put a cheaper frontier cell on the queue. A value of 256
 means unknown internally.
+
+`fill` adds depth rows, checked volume and the first deepest index. Run
+`--through 4` to also run a scratch diagonal-step mutation. The corner hole
+in [the control pair](fixtures/diagonal.txt) must have no effect on the
+center. A hole directly above it drains the center.

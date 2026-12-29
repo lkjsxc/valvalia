@@ -39,3 +39,11 @@ def threshold(grid, extra=()):
 
 def matrix(label, values, width):
     return "".join(f"{label} {values[i:i+width]}\n" for i in range(0, len(values), width))
+
+
+def fill(grid, area, extra=()):
+    levels = threshold(grid, extra)
+    depths = [a-b for a, b in zip(levels, sum(grid, []))]
+    return (matrix("spill", levels, len(grid[0])) +
+            matrix("depth", depths, len(grid[0])) +
+            f"volume {sum(depths)*area} deepest {depths.index(max(depths))}\n")

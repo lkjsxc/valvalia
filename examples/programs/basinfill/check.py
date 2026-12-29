@@ -1,4 +1,5 @@
 """Independent answers and bounded, sequential runs from the repository root."""
+import mutant
 import oracle
 import argparse
 import os
@@ -11,7 +12,7 @@ V = Path(os.environ["VALVALIA_COMPILER"]).resolve()
 FLAGS = ["--no-store", "--library-dir", V.parent / "library"]
 GRANTS = ["--grant", "input", "--grant", "out"]
 FIX = HERE / "fixtures"
-LATEST = 3
+LATEST = 4
 
 
 def call(argv, data=b"", limit=120):
@@ -61,7 +62,16 @@ def examples(stage):
             yield request("spill", grid), oracle.matrix("spill", oracle.threshold(grid), len(grid[0])), False
 
 
+    if stage >= 4:
+        yield from mutant.cases((FIX / "diagonal.txt").read_text(), oracle)
+        for grid in terrain_cases():
+            for area in (1, 4):
+                yield request("fill", grid, area), oracle.fill(grid, area), False
+
+
 def terrain_cases():
+    yield [[6]*4 for _ in range(5)]
+    yield [[6]*5, [6, 0, 0, 0, 6], [6, 0, 9, 0, 6], [6, 1, 0, 1, 6], [6]*5]
     yield [[255]]
     yield [[255]*3, [255, 0, 255], [255]*3]
     yield [[9, 9, 8, 9, 9], [7, 0, 3, 1, 5], [8, 9, 9, 9, 9]]
@@ -79,6 +89,10 @@ def check(engine, stage, tmp):
     data, expected = batch(cases)
     cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
     same(engine, call(cmd, data), expected)
+    if stage == 4:
+        small, correct = batch(list(mutant.cases((FIX / "diagonal.txt").read_text(), oracle)))
+        cmd[2] = mutant.patch(HERE, tmp)
+        mutant.compare(call(cmd, small), correct)
     rust = tmp / "witness"
     call(["rustc", "--edition=2021", "-O", HERE / "witness.rs", "-o", rust])
     valid = [case for case in cases if case[2]]
