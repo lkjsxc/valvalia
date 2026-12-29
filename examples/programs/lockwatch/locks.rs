@@ -93,5 +93,40 @@ impl Model {
             }
             out.push('\n');
         }
+        for e in self.edges() {
+            writeln!(out, "edge {}", e.evidence()).unwrap();
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Edge<'a> {
+    pub label: &'a str,
+    pub src: Request,
+    pub dst: Request,
+    pub holder: bool,
+}
+
+impl Edge<'_> {
+    pub fn evidence(&self) -> String {
+        let state = if self.holder { "holder" } else { "waiter" };
+        format!("{} {} {state} {}", self.label, ticket(&self.src), ticket(&self.dst))
+    }
+}
+
+impl Model {
+    pub fn edges(&self) -> Vec<Edge<'_>> {
+        let mut result = vec![];
+        for row in self.rows.values() {
+            let first = row.prefix();
+            for (i, r) in row.q.iter().enumerate().skip(first) {
+                for (j, earlier) in row.q[..i].iter().enumerate() {
+                    if r.mode == 'W' || earlier.mode == 'W' {
+                        result.push(Edge { label: &row.label, src: *r, dst: *earlier, holder: j < first });
+                    }
+                }
+            }
+        }
+        result
     }
 }

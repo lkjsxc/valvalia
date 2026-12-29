@@ -68,8 +68,23 @@ class Model:
                 row.append(("+" if r in prefix else "-") + text)
             state.append(" ".join(row) + "\n")
         self.prior = now
-        return log + state
+        return log + state + [f"edge {evidence(self.labels, e)}\n" for e in edges(self.requests)]
 
 
 def ticket(r):
     return f"{r[0]}{r[1]}@{r[2]}"
+
+
+def edges(rows):
+    for key, queue in sorted(rows.items()):
+        holds = granted(queue)
+        for r in queue[len(holds):]:
+            for earlier in queue[:queue.index(r)]:
+                if "W" in (earlier[1], r[1]):
+                    yield key, r, earlier, earlier in holds
+
+
+def evidence(labels, edge):
+    key, r, blocker, holds = edge
+    state = "holder" if holds else "waiter"
+    return f"{labels[key]} {ticket(r)} {state} {ticket(blocker)}"

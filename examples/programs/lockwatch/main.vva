@@ -1,6 +1,9 @@
 mod trace;
 mod locks;
 mod report;
+mod edges;
+mod labels;
+use std::collections::BTreeMap;
 
 const INPUT: usize = 262144;
 const OUTPUT: usize = 8388608;
@@ -34,6 +37,7 @@ fn run(block: &str, log: &mut String) {
         log.push_str("error header\n");
         return;
     }
+    let mut names: BTreeMap<String, &str> = BTreeMap::new();
     let mut table = locks::Table::new();
     let mut starts = Vec::new();
     for (i, line) in lines.enumerate() {
@@ -44,7 +48,13 @@ fn run(block: &str, log: &mut String) {
         }
         let result = match trace::decode(line, at) {
             Ok(c) if header == "replay" => match table.apply(&c) {
-                Ok(s) => s,
+                Ok(s) => {
+                    if c.op == trace::Op::Request {
+                        let name = c.name;
+                        names.entry(name.to_ascii_lowercase()).or_insert_with(|| name);
+                    }
+                    s
+                }
                 Err(e) => format!("error {}", e),
             },
             Ok(c) => trace::record(&c, &mut starts),
@@ -53,6 +63,9 @@ fn run(block: &str, log: &mut String) {
         log.push_str(&format!("{} {}\n", at, result));
         if header == "replay" {
             report::queues(&table, at, log);
+            let labels = labels::collect(&names);
+            let graph = edges::rebuild(&table);
+            edges::describe(&graph, &labels, log);
         }
         if log.len() > OUTPUT {
             break;

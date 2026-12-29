@@ -9,8 +9,8 @@ P=examples/programs/lockwatch
 mkdir -p target
 rustc --edition=2021 "$P/model.rs" -o target/watch
 target/watch < "$P/fixtures/trace.txt"
-python3 -B "$P/check.py" interpreter --through 3
-python3 -B "$P/check.py" native --through 3
+python3 -B "$P/check.py" interpreter --through 4
+python3 -B "$P/check.py" native --through 4
 ~~~
 
 Separate runs by a line containing two hyphens. Start with the header
@@ -44,3 +44,9 @@ A ticket such as 8R@23 identifies the ID, mode and request line.
 After each replay command the grant lines list newly admitted requests by
 folded key then arrival. Each nonempty queue follows in that order, with
 + for holders and - for waiters. Never skip the first incompatible request.
+
+Each edge names the original resource, waiting ticket, blocker status and
+blocking ticket. A read can depend on a queued writer even when it conflicts
+with no holder. With at most 24 waiters and 15 predecessors per request the
+graph has at most 360 edges. Labels are borrowed from the trace by folded key
+for the duration of each explanation.
