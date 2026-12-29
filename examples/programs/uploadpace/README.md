@@ -60,14 +60,20 @@ works. The client-first order is refused at the method with E_CONTRACT.
 Two unrepaired excesses must trap with R0009. The application keeps link
 and clients separate.
 
+The `offer` mode prints the same ledger using two serial slots, with even
+clients in the first. Each slot owns its clients throughout the run. A
+quote lists consecutive upload ranges up to that client's balance.
+Quoting spends nothing. The owner moves a cursor over each quote, charges
+the link and records a new circular position before settling the clients.
+
 From the repository root, with the compiler path exported, its library beside
 it and Rust on PATH, run
 
 ```sh
 p=examples/programs/uploadpace
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$p/fixtures/bounds.txt"
-python3 -B "$p/check.py" interpreter --through 6
-python3 -B "$p/check.py" native --through 6
+python3 -B "$p/check.py" interpreter --through 7
+python3 -B "$p/check.py" native --through 7
 ```
 
 In the first case of [pointer.txt](fixtures/pointer.txt) each meter has one

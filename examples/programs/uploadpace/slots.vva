@@ -1,0 +1,109 @@
+use crate::model::Plan;
+use crate::offer::Member;
+use crate::read::Fault;
+
+#[derive(Clone, Copy)]
+pub struct Place {
+    pub slot: usize,
+    pub index: usize,
+}
+
+// The placement is fixed for the lifetime of the plan, including empty slots.
+pub struct Layout {
+    pub places: Vec<Place>,
+    pub sizes: Vec<usize>,
+}
+
+impl Layout {
+    pub fn striped(clients: usize, count: usize) -> Layout {
+        assert!(count >= 1 && count <= 4);
+        let mut places = Vec::new();
+        let mut sizes = vec![0usize; count];
+        for id in 0..clients {
+            let slot = id % count;
+            places.push(Place { slot, index: sizes[slot] });
+            sizes[slot] += 1;
+        }
+        Layout { places, sizes }
+    }
+
+    pub fn assign(&self, plan: &Plan) -> Vec<Slot> {
+        let mut slots = Vec::new();
+        for id in 0..self.sizes.len() {
+            slots.push(Slot { id, members: Vec::new(), tick: 0 });
+        }
+        for id in 0..self.places.len() {
+            let place = self.places[id];
+            let slot = &mut slots[place.slot];
+            assert!(slot.members.len() == place.index);
+            slot.members.push(Member::new(plan, id));
+        }
+        slots
+    }
+
+    pub fn member<'a>(&self, slots: &'a [Slot], id: usize) -> &'a Member {
+        let place = self.places[id];
+        &slots[place.slot].members[place.index]
+    }
+}
+
+pub struct Slot {
+    pub id: usize,
+    pub members: Vec<Member>,
+    pub tick: usize,
+}
+
+impl Slot {
+    pub fn prepare(&mut self, plan: &Plan, tick: usize) -> Result<(), Fault> {
+        assert!(self.tick == tick);
+        let mut first = 0usize;
+        for member in &mut self.members {
+            if let Err(err) = member.prepare(plan, tick) {
+                if first == 0 || err.at < first {
+                    first = err.at;
+                }
+            }
+        }
+        if first != 0 {
+            return Err(Fault { kind: "closed", at: first });
+        }
+        Ok(())
+    }
+
+    pub fn verify(&self, plan: &Plan, layout: &Layout, id: usize, tick: usize) -> bool {
+        if self.id != id || self.tick != tick || self.members.len() != layout.sizes[id] {
+            return false;
+        }
+        for i in 0..self.members.len() {
+            let member = &self.members[i];
+            if member.id >= layout.places.len() {
+                return false;
+            }
+            let p = layout.places[member.id];
+            if p.slot != id || p.index != i || !member.verify(plan) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+pub fn prepare(slots: &mut [Slot], plan: &Plan, layout: &Layout, tick: usize)
+    -> Result<(), Fault> {
+    let mut first = 0usize;
+    for i in 0..slots.len() {
+        let slot = &mut slots[i];
+        match slot.prepare(plan, tick) {
+            Ok(()) => assert!(slot.verify(plan, layout, i, tick)),
+            Err(err) => {
+                if first == 0 || err.at < first {
+                    first = err.at;
+                }
+            }
+        }
+    }
+    if first != 0 {
+        return Err(Fault { kind: "closed", at: first });
+    }
+    Ok(())
+}

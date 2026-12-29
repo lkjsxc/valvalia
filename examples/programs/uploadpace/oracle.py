@@ -78,7 +78,7 @@ def answer(row):
             else:
                 runs.append([tick, name, offset, 1])
         output.extend(f"send {t} {name} {start} {count}\n" for t, name, start, count in runs)
-        if mode == "ledger":
+        if mode != "send":
             for i in [n, *range(n)]:
                 rate = limits[i][1]
                 output.append(f"meter {tick} {i} {opening[i]} {rate} {cuts[i]} "
@@ -88,7 +88,7 @@ def answer(row):
                         left = len(uploads[name])
                         output.append(f"queue {tick} {i} {name} {original[name]-left} {left}\n")
             output.append(f"next {tick} {pointer}\n")
-    if mode == "ledger":
+    if mode != "send":
         sent = removed = waiting = 0
         for name, size in original.items():
             left = len(uploads[name])

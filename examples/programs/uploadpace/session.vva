@@ -1,0 +1,33 @@
+use crate::arbitrate::{Book, refill_link};
+use crate::audit::Audit;
+use crate::model::Plan;
+use crate::read::Fault;
+use crate::serial::Owner;
+use crate::slots::{self, Layout, Slot};
+
+pub fn record(report: &mut Audit, plan: &Plan, tick: usize, owner: &Owner,
+              layout: &Layout, slots: &[Slot], book: &Book) {
+    report.begin(plan, tick, &book.trace, owner.link.account());
+    for i in 0..plan.clients.len() {
+        let member = layout.member(slots, i);
+        report.client(plan, tick, i, &member.state);
+    }
+    report.close(plan, tick, owner.next);
+}
+
+pub fn run(plan: &Plan) -> Result<String, Fault> {
+    let layout = Layout::striped(plan.clients.len(), 2);
+    let mut slots = layout.assign(plan);
+    let mut owner = Owner::new(plan);
+    let mut report = Audit::new(plan);
+    for tick in 0..plan.ticks {
+        slots::prepare(&mut slots, plan, &layout, tick)?;
+        refill_link(&mut owner, plan, tick);
+        let mut book = Book::new(plan.clients.len());
+        book.decide(&mut owner, &slots, &layout, tick);
+        book.apply(&mut slots);
+        record(&mut report, plan, tick, &owner, &layout, &slots, &book);
+    }
+    report.finish(plan);
+    Ok(report.text)
+}
