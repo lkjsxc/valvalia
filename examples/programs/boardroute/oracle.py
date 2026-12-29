@@ -99,6 +99,8 @@ def command(b, mode, args):
         return history(b, args, mode)
     if mode == "reuse":
         return history(b, args, mode)
+    if mode == "propose" and not args:
+        return speculate(b)
     raise ValueError("syntax")
 
 
@@ -238,3 +240,19 @@ def history(b, batches, mode):
             text += f"!{e}:"
         text += f"{revision}:{b.cells}:{serial(b)[0]}"
     return text
+
+
+def speculate(b):
+    result, paths = serial(b)
+    redo = 0
+    copper = {}
+    claims = []
+    for i, (name, _, _) in enumerate(b.nets):
+        p = shortest(b, i, {})
+        conflicts = "".join(f"!{x}={copper[x]}" for x in p if x in copper)
+        if not p and i:
+            conflicts = "!refresh"
+        redo += bool(conflicts)
+        claims.append(name + "=" + show(b, p) + conflicts)
+        copper.update(dict.fromkeys(paths[i], name))
+    return " ".join(claims) + f" redo={redo} " + result

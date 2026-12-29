@@ -119,6 +119,7 @@ fn command(b:&Board,nets:&[Net],owner:&[usize],mode:&str,args:&[&str])->Answer<S
     if mode=="route" && args.is_empty(){return Ok(b.serial(nets,owner).0)}
     if mode=="edit" {return history(b,nets,owner,args,mode)}
     if mode=="reuse" {return history(b,nets,owner,args,mode)}
+    if mode=="propose" && args.is_empty(){return Ok(speculate(b,nets,owner))}
     Err("syntax")
 }
 fn main() {
@@ -268,4 +269,27 @@ fn history(b:&Board,nets:&[Net],pads:&[usize],args:&[&str],_mode:&str)->Answer<S
         text.push_str(&snapshot(&b,revision,&b.serial(nets,pads).0));
     }
     Ok(text)
+}
+
+fn speculate(b:&Board,nets:&[Net],pads:&[usize])->String {
+    let (actual,paths)=b.serial(nets,pads);
+    let mut claims=vec![];
+    let mut owners=vec![None;pads.len()];
+    let mut redo=0;
+    for (i,n) in nets.iter().enumerate() {
+        let p=b.shortest(n,pads,i+1).0;
+        let mut s=format!("{}={}",n.name,b.show(&p));
+        let mut stale=p.is_empty()&&i>0;
+        if stale {s.push_str("!refresh")}
+        for x in p {
+            if let Some(name)=owners[x]{
+                stale=true;
+                s.push_str(&format!("!{x}={name}"));
+            }
+        }
+        redo+=stale as usize;
+        for &x in &paths[i]{owners[x]=Some(&n.name)}
+        claims.push(s)
+    }
+    format!("{} redo={redo} {actual}",claims.join(" "))
 }
