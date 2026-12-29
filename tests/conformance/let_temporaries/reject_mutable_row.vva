@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0716"}
+const TABLE: [[usize; 2]; 3] = [[1, 7], [2, 13], [3, 31]];
+pub fn probe() -> usize {
+    let a = TABLE[1].last_mut().unwrap();
+    *a += 1;
+    *a
+}

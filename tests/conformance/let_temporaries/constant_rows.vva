@@ -1,0 +1,16 @@
+// expect: value 44
+// witness: {}
+const TABLE: [[usize; 2]; 3] = [[1, 7], [2, 13], [3, 31]];
+
+fn next(i: &mut usize) -> usize {
+    *i += 1;
+    *i
+}
+
+pub fn probe() -> usize {
+    let a = TABLE[1].last().unwrap();
+    let mut i = 1usize;
+    let b = (TABLE, 0usize).0[next(&mut i)].last().unwrap();
+    if i != 2 { return 0; }
+    *a + *b
+}

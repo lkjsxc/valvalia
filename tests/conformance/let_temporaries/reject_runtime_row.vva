@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0716"}
+fn row(n: usize) -> usize {
+    let a = [[1usize, n], [2, 13]][1].last().unwrap();
+    *a
+}
+pub fn probe() -> usize { row(7) }

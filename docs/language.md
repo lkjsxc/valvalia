@@ -1343,10 +1343,12 @@ new binding still refers to it, as in `let v: Vec<&dyn Fn(i32) -> i32> = vec![&|
 Constants are literals, tuples and arrays of them, named constants of a `Copy`
 type, function names and closures without captures. A shared borrow made by
 a method or projection can also keep a constant array or plain record, including
-one holding string literals. This covers `let item = DATA.iter().find(test)?;`
-when `DATA` is a constant array. An exclusive borrow or a runtime element does
-not qualify ([cases](../tests/conformance/let_temporaries/constant_receivers.vva)).
-Rust gives these constants static storage.
+one holding string literals. This covers [searching a constant array](../tests/conformance/let_temporaries/constant_receivers.vva)
+with `let item = DATA.iter().find(test)?;` and [borrowing a row](../tests/conformance/let_temporaries/constant_rows.vva)
+with `let item = TABLE[i].last().unwrap();`. The index can be computed at run
+time. An [exclusive borrow](../tests/conformance/let_temporaries/reject_mutable_row.vva)
+or an [element computed at run time](../tests/conformance/let_temporaries/reject_runtime_row.vva)
+prevents this extension. Rust gives these constants static storage.
 
 Where a reference can leave its statement (the tail of a block, an arm, `return`,
 `break`, an assignment, a `let` initializer, a stored argument or a `&'static T`
