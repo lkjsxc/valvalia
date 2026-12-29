@@ -3,6 +3,7 @@ import argparse
 import os
 from pathlib import Path
 import subprocess
+from oracle import shared
 
 HERE = Path(__file__).resolve().parent
 WORK = Path("target/pluralcheck")
@@ -53,13 +54,23 @@ def compare(label, got, expected, requests):
 
 
 def check(engine, stage):
-    requests, outputs = zip(*cases(stage))
+    twins = list(shared(stage))
+    examples = list(cases(stage))
+    examples.extend((frame(cmd, a, b), expected) for cmd, a, b, expected in twins)
+    requests, outputs = zip(*examples)
     data = "".join(requests).encode()
     expected = "".join(s + ".\n" for s in outputs).encode()
     (WORK / "input").write_bytes(data)
     (WORK / "expected").write_bytes(expected)
     cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine,
            "--grant", "input", "--grant", "out"]
+    if twins:
+        model = WORK / "model"
+        run(["rustc", "--edition=2021", "-O", HERE / "model.rs", "-o", model])
+        lines = [f"{cmd}\t{a}\t{b}\n" for cmd, a, b, _ in twins]
+        answers = "".join(expected + ".\n" for _, _, _, expected in twins).encode()
+        compare("rust", run([model], "".join(lines).encode()), answers, lines)
+        print(f"Rust matched {len(twins)} replies")
     compare(engine, run(cmd, data), expected, requests)
     print(f"PASS {engine} through {stage}, complete {len(outputs)}/{len(requests)} replies")
 
@@ -67,6 +78,6 @@ def check(engine, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 2))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 3))
     args = parser.parse_args()
     check(args.engine, args.through)

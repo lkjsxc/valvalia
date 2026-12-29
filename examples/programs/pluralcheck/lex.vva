@@ -1,0 +1,102 @@
+use crate::catalog::{Book, Fault, Message, fault};
+
+pub struct Name<'a> {
+    pub text: &'a str,
+}
+
+impl<'a> From<&'a str> for Name<'a> {
+    fn from(text: &'a str) -> Self {
+        Name { text }
+    }
+}
+
+#[derive(Copy, Clone)]
+pub struct Token {
+    pub kind: u8,
+    pub start: usize,
+    pub end: usize,
+}
+
+impl Token {
+    pub fn name<'a>(&self, text: &'a str) -> Name<'a> {
+        Name::from(&text[self.start + 1..self.end])
+    }
+}
+
+pub struct Syntax {
+    pub offset: usize,
+    pub cause: String,
+}
+
+pub fn bad(offset: usize, cause: &str) -> Syntax {
+    Syntax { offset, cause: cause.to_string() }
+}
+
+impl Syntax {
+    pub fn locate(&self, id: &str, row: &Message) -> Fault {
+        fault(id, row.line, row.key.len() + 2 + self.offset, &self.cause)
+    }
+}
+
+fn reserved(b: u8) -> bool {
+    b == b'$' || b == b'[' || b == b']' || b == b'|'
+}
+
+// Preserve the entire lexeme for each structural byte. Choice conditions
+// are raw text here. Only the parser knows where a condition is expected.
+pub fn tokens(text: &str) -> Result<Vec<Token>, Syntax> {
+    let bytes = text.as_bytes();
+    let mut result = Vec::new();
+    let mut pos = 0usize;
+    while pos < bytes.len() {
+        let start = pos;
+        let mut kind = bytes[pos];
+        pos += 1;
+        if kind == b'$' {
+            if pos < bytes.len() && bytes[pos] == b'$' {
+                pos += 1;
+            } else {
+                while pos < bytes.len() && bytes[pos].is_ascii_alphabetic() {
+                    pos += 1;
+                }
+                if pos == start + 1 { return Err(bad(start, "dollar")); }
+                kind = b'N';
+            }
+        } else if !reserved(kind) {
+            while pos < bytes.len() && !reserved(bytes[pos]) {
+                pos += 1;
+            }
+            kind = b'T';
+        }
+        result.push(Token { kind, start, end: pos });
+    }
+    Ok(result)
+}
+
+fn label(kind: u8) -> &'static str {
+    match kind {
+        b'N' => "name",
+        b'T' => "text",
+        b'$' => "dollar",
+        b'[' => "open",
+        b']' => "close",
+        _ => "bar",
+    }
+}
+
+pub fn list(book: &Book, out: &mut String) -> Result<(), Fault> {
+    for row in &book.rows {
+        let text = row.text.as_str();
+        let items = tokens(text).map_err(|e| e.locate(&book.id, row))?;
+        for token in &items {
+            out.push_str(&format!("{} {} {} {}..{}", book.id, row.key, label(token.kind),
+                                  token.start, token.end));
+            if token.kind == b'N' {
+                out.push_str(" ");
+                out.push_str(token.name(text).text);
+            }
+            out.push_str("\n");
+        }
+    }
+    Ok(())
+}

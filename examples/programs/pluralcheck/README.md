@@ -5,8 +5,8 @@ Run from the repository root with `VALVALIA_COMPILER` set to the compiler beside
 ```sh
 p=examples/programs/pluralcheck
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$p/fixtures/keys.txt"
-python3 -B "$p/check.py" interpreter --through 1
-python3 -B "$p/check.py" native --through 1
+python3 -B "$p/check.py" interpreter --through 2
+python3 -B "$p/check.py" native --through 2
 ```
 
 Send LF lines. A request starts with `keys M`, where M is the inclusive maximum count
@@ -21,3 +21,9 @@ Allow 1 to 8 translations, 64 keys per catalog, 512 template bytes per key and
 32768 bytes per request excluding its final LF and terminator. A batch has at
 most 2048 requests and 1 MiB of input. Reply limits are 256 KiB per request
 and 8 MiB per batch. A batch framing or capacity error ends processing.
+
+`tokens M` lists spans relative to the template (zero-based, end excluded).
+A name starts with a dollar and takes all following ASCII letters. Two dollars
+encode one literal dollar. A single dollar elsewhere is an error. Brackets and
+vertical bars are structural tokens. The harness also compiles `model.rs` with
+Rust 2021. Its input lines contain a command and two templates separated by tabs.
