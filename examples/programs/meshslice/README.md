@@ -27,3 +27,11 @@ with the first incident line and the vertex pair. Use closed to stop at the
 first such problem (duplicates first). Either winding is allowed. All slicing
 assumes closed shells without self-intersection, contact or mutual intersection.
 Edge incidence alone cannot establish these geometric conditions.
+
+The segments mode prints each k (meaning z = k + 1/2) and the number of
+intersected mesh edges, then each cut face number (one-based) and its two x,y
+points in side order. Signed fractions are reduced with positive denominators.
+Each edge is interpolated once per layer. Its homogeneous denominator D is
+twice the z span and at most 256. X and Y are weighted sums with nonnegative
+weights adding to D, hence at most 16384 in absolute value. A triangle's
+integer cross product components have magnitude at most 32768. All use i64.

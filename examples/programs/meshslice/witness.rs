@@ -81,6 +81,9 @@ fn request(block: &str) -> Result<String, Error> {
         return Err((0, "layers"));
     }
     let (p, f) = parse(source)?;
+    if *mode == "segments" {
+        return Ok(sections(&p, &f, k..k + count));
+    }
     if *mode != "model" {
         return Err((0, "mode"));
     }
@@ -103,4 +106,53 @@ fn main() {
         }
         println!(".");
     }
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Q(i64, i64);
+impl Q {
+    fn new(a: i64, b: i64) -> Self {
+        let (mut x, mut y) = (a.abs(), b.abs());
+        while y != 0 {
+            (x, y) = (y, x % y)
+        }
+        Q(a / b.signum() / x, b.abs() / x)
+    }
+}
+impl std::fmt::Display for Q {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)?;
+        if self.1 != 1 {
+            write!(f, "/{}", self.1)?
+        }
+        Ok(())
+    }
+}
+type Point = (Q, Q);
+fn cut(points: &[P], tri: Tri, k: i64) -> Option<[Point; 2]> {
+    let mut ends = Vec::new();
+    for i in 0..3 {
+        let (a, b) = (points[tri[i]], points[tri[(i + 1) % 3]]);
+        let (za, zb) = (2 * a[2] - 2 * k - 1, 2 * b[2] - 2 * k - 1);
+        if za.signum() != zb.signum() {
+            let axis = |j: usize| Q::new(a[j] * zb - b[j] * za, zb - za);
+            ends.push((axis(0), axis(1)));
+        }
+    }
+    ends.try_into().ok()
+}
+fn sections(p: &[P], f: &[(usize, Tri)], heights: std::ops::Range<i64>) -> String {
+    let mut out = String::new();
+    for k in heights {
+        let mut hits = std::collections::HashSet::new();
+        let mut rows = String::new();
+        for (i, (_, face)) in f.iter().enumerate() {
+            if let Some([a, b]) = cut(p, *face, k) {
+                hits.extend([a, b]);
+                writeln!(rows, "segment {} {},{} {},{}", i + 1, a.0, a.1, b.0, b.1).unwrap();
+            }
+        }
+        writeln!(out, "layer {k} {}", hits.len()).unwrap();
+        out += &rows;
+    }
+    out
 }

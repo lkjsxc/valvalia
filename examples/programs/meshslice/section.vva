@@ -1,0 +1,90 @@
+use crate::model::{Mesh, Issue, issue};
+use crate::edges::Topology;
+use crate::exact::{Point, cut};
+
+#[derive(Clone, Copy)]
+pub struct Segment {
+    pub a: usize,
+    pub b: usize,
+    pub face: usize,
+}
+
+pub struct Section {
+    pub points: Vec<Point>,
+    pub segments: Vec<Segment>,
+}
+
+pub struct Cutter {
+    pub section: Section,
+    // Slots contain one plus the point number. Zero means no crossing seen.
+    slots: Vec<usize>,
+    k: i64,
+}
+
+pub fn start(k: i64, edges: usize) -> Cutter {
+    Cutter {
+        section: Section { points: Vec::new(), segments: Vec::new() },
+        slots: vec![0usize; edges],
+        k,
+    }
+}
+
+impl Cutter {
+    fn crossing(&mut self, mesh: &Mesh, table: &Topology, id: usize) -> Option<usize> {
+        let slot = self.slots[id];
+        if slot != 0 {
+            return Some(slot - 1);
+        }
+        let edge = &table.edges[id];
+        let p = cut(mesh.vertices[edge.a], mesh.vertices[edge.b], self.k)?;
+        let index = self.section.points.len();
+        self.section.points.push(p);
+        self.slots[id] = index + 1;
+        Some(index)
+    }
+
+    pub fn add(&mut self, mesh: &Mesh, table: &Topology, face: usize) -> Result<(), Issue> {
+        let mut hits = [0usize; 3];
+        let mut used = 0usize;
+        for id in table.sides[face] {
+            if let Some(point) = self.crossing(mesh, table, id) {
+                hits[used] = point;
+                used += 1;
+            }
+        }
+        if used != 2 {
+            return Err(issue(mesh.faces[face].line, "crossing-count"));
+        }
+        self.section.segments.push(Segment { a: hits[0], b: hits[1], face });
+        Ok(())
+    }
+}
+
+pub fn bounds(mesh: &Mesh, id: usize) -> (i64, i64) {
+    let v = mesh.faces[id].v;
+    let a = mesh.vertices[v[0]].z;
+    let b = mesh.vertices[v[1]].z;
+    let c = mesh.vertices[v[2]].z;
+    (a.min(b).min(c), a.max(b).max(c))
+}
+
+pub fn scan(mesh: &Mesh, table: &Topology, k: i64) -> Result<Section, Issue> {
+    let mut cutter = start(k, table.edges.len());
+    for id in 0..mesh.faces.len() {
+        let (lo, hi) = bounds(mesh, id);
+        if lo <= k && k < hi {
+            cutter.add(mesh, table, id)?;
+        }
+    }
+    Ok(cutter.section)
+}
+
+pub fn describe(section: &Section, k: i64) -> String {
+    let mut text = format!("layer {} {}\n", k, section.points.len());
+    for s in &section.segments {
+        let p = section.points[s.a].text();
+        let q = section.points[s.b].text();
+        text.push_str(&format!("segment {} {} {}\n", s.face+1, p, q));
+    }
+    text
+}

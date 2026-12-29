@@ -1,6 +1,7 @@
 """Cumulative checks from the repository root, one engine per invocation."""
 import argparse
 import shapes
+import oracle
 import os
 from pathlib import Path
 import subprocess
@@ -58,6 +59,8 @@ def check(engine, through, tmp):
     rust = tmp / "witness"
     run(["rustc", "--edition=2021", HERE / "witness.rs", "-o", rust])
     cases = list(models())
+    if through >= 3:
+        cases.extend(oracle.sections())
     compare([rust], cases)
     if through >= 2:
         cases.extend(shapes.faults())
@@ -69,7 +72,7 @@ def check(engine, through, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 3))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 4))
     args = parser.parse_args()
     started = monotonic()
     Path("target").mkdir(exist_ok=True)

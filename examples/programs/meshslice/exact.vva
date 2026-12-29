@@ -1,0 +1,62 @@
+// Internal XY points use one common denominator to keep determinants small.
+use crate::model::Vertex;
+
+#[derive(Clone, Copy)]
+pub struct Point {
+    pub x: i64,
+    pub y: i64,
+    pub d: i64,
+}
+
+#[derive(Clone, Copy)]
+pub struct Ratio {
+    pub n: i64,
+    pub d: i64,
+}
+
+fn gcd(mut a: i64, mut b: i64) -> i64 {
+    while b != 0 {
+        let remainder = a % b;
+        a = b;
+        b = remainder;
+    }
+    a
+}
+
+pub fn reduced(n: i64, d: i64) -> Ratio {
+    let divisor = gcd(n.abs(), d);
+    Ratio { n: n / divisor, d: d / divisor }
+}
+
+impl Ratio {
+    pub fn text(&self) -> String {
+        if self.d == 1 {
+            self.n.to_string()
+        } else {
+            format!("{}/{}", self.n, self.d)
+        }
+    }
+}
+
+impl Point {
+    pub fn text(&self) -> String {
+        let a = reduced(self.x, self.d);
+        let b = reduced(self.y, self.d);
+        format!("{},{}", a.text(), b.text())
+    }
+}
+
+// z=k+1/2 splits an edge strictly. Weights sum to 2 times its z span.
+pub fn cut(a: Vertex, b: Vertex, k: i64) -> Option<Point> {
+    let (lo, hi) = if a.z < b.z { (a, b) } else { (b, a) };
+    if lo.z > k || hi.z <= k {
+        return None;
+    }
+    let upper = 2 * (k - lo.z) + 1;
+    let lower = 2 * (hi.z - k) - 1;
+    Some(Point {
+        x: lo.x * lower + hi.x * upper,
+        y: lo.y * lower + hi.y * upper,
+        d: lower + upper,
+    })
+}
