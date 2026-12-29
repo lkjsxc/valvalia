@@ -1,0 +1,33 @@
+//! A clip covers an inclusive interval of accepted frame numbers.
+use crate::recorder::Recorder;
+use crate::pixels;
+
+pub struct Clip {
+    pub name: usize,
+    pub first: usize,
+    pub last: usize,
+    pub truncated: bool,
+}
+
+impl Clip {
+    pub fn count(&self) -> usize {
+        self.last - self.first + 1
+    }
+
+    pub fn header(&self, rec: &Recorder, out: &mut Stdout) {
+        let flag = if self.truncated { 1 } else { 0 };
+        let text = format!("clip {} {} {} {} {} {} {} {}\n",
+            self.name, self.first, self.last,
+            rec.width, rec.height, rec.fps, self.count(), flag);
+        out.write(text.as_bytes());
+    }
+
+    pub fn export(&self, rec: &Recorder, out: &mut Stdout) {
+        self.header(rec, out);
+        for id in self.first..self.last + 1 {
+            let raw = rec.raw(id);
+            out.write(pixels::hex(raw).as_bytes());
+            out.write(b"\n");
+        }
+    }
+}

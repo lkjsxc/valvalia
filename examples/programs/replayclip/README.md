@@ -6,8 +6,8 @@ with its library beside it. Rust and Python 3 are required for the comparison.
 ```sh
 P=examples/programs/replayclip
 "$VALVALIA_COMPILER" run "$P/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$P/fixtures/01-capture.in"
-python3 -B "$P/check.py" interpreter --through 2
-python3 -B "$P/check.py" native --through 2
+python3 -B "$P/check.py" interpreter --through 3
+python3 -B "$P/check.py" native --through 3
 rustc --edition=2021 -O "$P/witness.rs" -o target/replay-rust
 target/replay-rust < "$P/fixtures/01-capture.in"
 ```
@@ -24,3 +24,9 @@ Only the latest WINDOW frames are queryable. Both `live` and `flat` print
 that window oldest first. The former walks the deque across any wrap.
 The latter passes a contiguous snapshot of IDs to one slice reader.
 The Rust witness uses as_slices and make_contiguous directly.
+
+`save NAME P` takes the last P accepted frames, or as many as are available.
+At least one is required. Names are decimal integers 1–4095, fresh per capture.
+P ranges from 1 to WINDOW. Output starts with
+`clip NAME FIRST LAST WIDTH HEIGHT FPS COUNT TRUNCATED` followed by COUNT
+hex rows, one complete gray8 frame each. FIRST and LAST are inclusive.

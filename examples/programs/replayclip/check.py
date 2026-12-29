@@ -1,4 +1,5 @@
 """Check complete scripts against expected output on one engine and in Rust."""
+import oracle
 import argparse
 import difflib
 import os
@@ -34,6 +35,11 @@ def cases(stage):
             yield path.stem, path.read_bytes(), path.with_suffix(".out").read_bytes()
 
 
+    if stage >= 3:
+        script = b"video 1 1 24 2\n00\n10\n20\nsave 4 2\nsave 5 1\nend\n"
+        yield "sample", script, oracle.simulate(script)
+
+
 def check(engine, stage, work):
     batch = list(cases(stage))
     data = b"".join(script for _, script, _ in batch)
@@ -52,6 +58,8 @@ def check(engine, stage, work):
     command = [V, "run", HERE / "main.vva", *OPTIONS, "--engine", engine, *GRANTS]
     got = run(command, data)
     compare(engine, expected, got)
+    if stage >= 3:
+        assert oracle.unpack(got, work) >= 5
     print(f"PASS {engine} through {stage} + Rust, {len(batch)}/{len(batch)} scripts, "
           f"{len(got.splitlines())} lines complete")
 
@@ -59,7 +67,7 @@ def check(engine, stage, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 3), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 4), required=True)
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with TemporaryDirectory(dir=ROOT / "target") as directory:

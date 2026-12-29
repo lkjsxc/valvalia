@@ -1,5 +1,6 @@
 use crate::parse::{fault, Fault};
 use crate::pixels;
+use crate::clip::Clip;
 use std::collections::VecDeque;
 
 pub struct Frame {
@@ -11,8 +12,9 @@ pub struct Recorder {
     pub open: bool,
     pub width: usize,
     pub height: usize,
-    fps: usize,
-    window: usize,
+    pub fps: usize,
+    pub window: usize,
+    used: Vec<usize>,
     next: usize,
     live: VecDeque<usize>,
     frames: Vec<Frame>,
@@ -23,6 +25,7 @@ impl Recorder {
         Recorder {
             open: width != 0,
             width, height, fps, window,
+            used: Vec::new(),
             next: 0,
             live: VecDeque::with_capacity(window),
             frames: Vec::new(),
@@ -40,6 +43,20 @@ impl Recorder {
         self.frames.push(Frame { id: self.next, raw });
         self.live.push_back(self.next);
         self.next += 1;
+        Ok(())
+    }
+
+    pub fn save(&mut self, name: usize, past: usize, out: &mut Stdout) -> Result<(), Fault> {
+        if self.next == 0 { return Err(fault(1, "empty")); }
+        if self.used.contains(&name) { return Err(fault(6, "name")); }
+        let clip = Clip {
+            name,
+            first: self.next - past.min(self.live.len()),
+            last: self.next - 1,
+            truncated: false,
+        };
+        self.used.push(name);
+        clip.export(self, out);
         Ok(())
     }
 

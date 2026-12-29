@@ -1,4 +1,5 @@
 //! One script can contain several independent captures.
+mod clip;
 mod parse;
 mod pixels;
 mod recorder;
@@ -42,6 +43,12 @@ fn execute(line: &str, rec: &mut Recorder, out: &mut Stdout) -> Result<(), Fault
                 "live" | "flat" => {
                     fields.done()?;
                     rec.rewind(command == "flat", out);
+                }
+                "save" => {
+                    let name = fields.positive(4095)?;
+                    let past = fields.positive(rec.window)?;
+                    fields.done()?;
+                    rec.save(name, past, out)?;
                 }
                 "get" => {
                     let id = fields.number(4095)?;

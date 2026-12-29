@@ -46,6 +46,7 @@ fn hex(bytes: &[u8]) -> String {
 #[derive(Default)]
 struct Capture {
     w: usize, h: usize, fps: usize, window: usize,
+    used: std::collections::HashSet<usize>,
     next: usize,
     frames: VecDeque<(usize, Vec<u8>)>,
 }
@@ -73,6 +74,18 @@ impl Capture {
                     (&self.frames.make_contiguous()[..], &[][..])
                 } else { self.frames.as_slices() };
                 for (id, raw) in a.iter().chain(b) { println!("frame {id} {}", hex(raw)); }
+            }
+            "save" => {
+                let name = f.num(1,4095)?;
+                let past = f.num(1,self.window)?;
+                f.done()?;
+                if self.next == 0 { return Err((1,"empty")); }
+                if !self.used.insert(name) { return Err((6,"name")); }
+                let take = past.min(self.frames.len());
+                let frames: VecDeque<_> = self.frames.iter().skip(self.frames.len()-take).cloned().collect();
+                println!("clip {name} {} {} {} {} {} {take} 0",
+                    self.next-take, self.next-1, self.w, self.h, self.fps);
+                for (_, raw) in frames { println!("{}", hex(&raw)); }
             }
             "get" => {
                 let id = f.num(0,4095)?;
