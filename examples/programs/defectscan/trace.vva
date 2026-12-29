@@ -1,0 +1,70 @@
+use crate::geometry::{Key, Summary};
+use crate::worker::Worker;
+use crate::output::{Render, Totals};
+use crate::buffer::Buffer;
+use crate::edges::Marked;
+
+// Audit the labels actually installed in the workers. Keys are prefix
+// answers and may move to an earlier pixel when a future bridge arrives.
+pub struct Record {
+    pub row: usize,
+    pub strip: usize,
+    pub local: usize,
+    pub left: usize,
+    pub right: usize,
+    pub key: Key,
+}
+
+pub struct Keys {}
+
+impl Render for Keys {
+    type Item = Record;
+
+    fn append(&self, value: &Record, out: &mut Buffer) {
+        out.prefix(b"key");
+        out.field(value.row);
+        out.field(value.strip);
+        out.field(value.local);
+        out.field(value.left);
+        out.field(value.right);
+        out.field(value.key.row);
+        out.field(value.key.column);
+        out.newline();
+    }
+}
+
+// The returned slices are views into the workers after installation.
+// Moving or clearing a run while tracing would invalidate the view.
+fn runs<'a>(workers: &'a [Worker], row: usize) -> Vec<&'a [Marked]> {
+    let mut result: Vec<&[Marked]> = Vec::new();
+    for strip in 0..workers.len() {
+        for worker in workers {
+            if worker.strip.id == strip {
+                assert!(worker.epoch == row + 1);
+                result.push(&worker.installed[..]);
+            }
+        }
+    }
+    assert!(result.len() == workers.len());
+    result
+}
+
+pub fn append(workers: &[Worker], live: &[Summary], row: usize, output: &mut Totals) {
+    let printer = Keys {};
+    let ordered = runs(workers, row);
+    for strip in 0..ordered.len() {
+        let installed = ordered[strip];
+        for local in 0..installed.len() {
+            let item = &installed[local];
+            let record = Record {
+                row,
+                strip,
+                local,
+                left: item.span.left,
+                right: item.span.right,
+                key: live[item.label].key,
+            };
+            output.record(&printer, &record);
+        }
+    }
+}

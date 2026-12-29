@@ -1,0 +1,96 @@
+use crate::front::Front;
+use crate::ownership::Live;
+use crate::output::Totals;
+use crate::plan::Plan;
+use crate::schedule::Schedule;
+
+struct State {
+    front: Front,
+    totals: Totals,
+    trace: bool,
+    stats: bool,
+    row: usize,
+}
+
+// An empty row may leave no live summaries. The owner still owes a
+// shutdown of the strip records. Keep that obligation separate from
+// the obligations in the vector, including on an immediate end.
+pub linear struct Session {
+    state: State,
+}
+
+// A stored closure determines arrival order. Keep it beside the token,
+// outside both the linear payload and the parallel callbacks.
+impl Session {
+    pub fn start(plan: &Plan) -> (Session, Schedule) {
+        let mut front = Front::new(plan);
+        let schedule = Schedule::new(plan.mode, &mut front.workers);
+        let state = State {
+            front,
+            totals: Totals::new(),
+            trace: plan.trace,
+            stats: plan.stats,
+            row: 0,
+        };
+        (Session { state }, schedule)
+    }
+
+    // Return both obligations by value. A protected loan of the owner
+    // cannot pass through the helper returning two writable edge views.
+    pub fn step(self, row: usize, marks: &[u8], out: &mut Stdout,
+                schedule: &Schedule, mut pending: Vec<Live>) -> (Session, Vec<Live>) {
+        let Session { mut state } = self;
+        assert!(state.row == row);
+        // The stack puts the lowest group number at the top. Move each
+        // summary back into its indexed slot without copying it.
+        let mut groups = Vec::new();
+        while let Some(item) = pending.pop() {
+            groups.push(item.open());
+        }
+        let (mut live, closed) = state.front.advance(row, marks, groups, schedule);
+        if state.trace {
+            crate::trace::append(&state.front.workers, &live, row, &mut state.totals);
+        }
+        while let Some(summary) = live.pop() {
+            pending.push(Live::hold(summary));
+        }
+        state.front.balance.reconcile(pending.len());
+        state.totals.row(row, closed, out);
+        state.row += 1;
+        (Session { state }, pending)
+    }
+
+    fn stop(self, count: usize) -> State {
+        let Session { mut state } = self;
+        crate::retire::all(&mut state.front.workers, state.row, count);
+        state
+    }
+
+    pub fn finish(self, mut pending: Vec<Live>, out: &mut Stdout) {
+        let mut state = self.stop(pending.len());
+        let mut last = Vec::new();
+        while let Some(item) = pending.pop() {
+            last.push(item.open());
+        }
+        state.front.balance.emitted += last.len();
+        state.front.balance.reconcile(0);
+        if state.stats {
+            state.front.traffic.write(out);
+            state.front.peaks.write(out);
+            state.front.balance.write(out);
+        }
+        state.totals.end(last, out);
+    }
+
+    pub fn abort(self, mut pending: Vec<Live>, out: &mut Stdout) {
+        let mut state = self.stop(pending.len());
+        while let Some(item) = pending.pop() {
+            item.abandon();
+            state.front.balance.abandoned += 1;
+        }
+        state.front.balance.reconcile(0);
+        if state.stats {
+            state.front.balance.write(out);
+        }
+    }
+}

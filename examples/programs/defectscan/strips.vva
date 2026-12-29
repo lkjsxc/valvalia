@@ -1,0 +1,27 @@
+// The strip number is a logical address, independent of the worker slot.
+#[derive(Clone, Copy)]
+pub struct Strip {
+    pub id: usize,
+    pub left: usize,
+    pub right: usize,
+}
+
+pub struct Layout {
+    pub strips: Vec<Strip>,
+}
+
+impl Layout {
+    pub fn new() -> Layout {
+        Layout { strips: Vec::new() }
+    }
+
+    pub fn extend(&mut self, stop: usize) -> bool {
+        let id = self.strips.len();
+        let start = if id == 0 { 0 } else { self.strips[id - 1].right };
+        if start >= stop || id >= 4 {
+            return false;
+        }
+        self.strips.push(Strip { id, left: start, right: stop });
+        true
+    }
+}

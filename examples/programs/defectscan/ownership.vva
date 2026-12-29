@@ -1,0 +1,68 @@
+use crate::geometry::Summary;
+
+// A live group remains an obligation while the owner waits for input.
+// Indexed random access during resolution uses ordinary records.
+pub linear struct Live {
+    value: Summary,
+}
+
+type Pair = (Live, Live);
+
+fn order(pair: Pair, reversed: bool) -> Pair {
+    if reversed {
+        (pair.1, pair.0)
+    } else {
+        (pair.0, pair.1)
+    }
+}
+
+impl Live {
+    pub fn hold(value: Summary) -> Live {
+        Live { value }
+    }
+
+    pub fn open(self) -> Summary {
+        let Live { value } = self;
+        value
+    }
+
+    pub fn abandon(self) {
+        let value = self.open();
+        assert!(value.area > 0);
+    }
+
+    pub fn emit(self, out: &mut crate::buffer::Buffer) {
+        let value = self.open();
+        value.write(out);
+    }
+}
+
+pub fn unite(a: Live, b: Live, reversed: bool) -> Live {
+    let (first, second) = order((a, b), reversed);
+    let mut summary = first.open();
+    summary.include(second.open());
+    Live::hold(summary)
+}
+
+pub struct Balance {
+    pub runs: usize,
+    pub merges: usize,
+    pub emitted: usize,
+    pub abandoned: usize,
+}
+
+impl Balance {
+    pub fn new() -> Balance {
+        Balance { runs: 0, merges: 0, emitted: 0, abandoned: 0 }
+    }
+
+    pub fn reconcile(&self, pending: usize) {
+        assert!(self.runs >= self.merges);
+        assert!(self.runs - self.merges == self.emitted + pending + self.abandoned);
+    }
+
+    pub fn write(&self, out: &mut Stdout) {
+        out.write(format!("balance {} {} {} {}\n", self.runs, self.merges,
+                          self.emitted, self.abandoned).as_bytes());
+    }
+}

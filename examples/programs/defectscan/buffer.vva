@@ -1,0 +1,47 @@
+// Build a complete reply in one reusable buffer. Its size depends on
+// width and the number of digits in bounded counters, never roll length.
+pub struct Buffer {
+    bytes: Vec<u8>,
+}
+
+impl Buffer {
+    pub fn new() -> Buffer {
+        Buffer { bytes: Vec::new() }
+    }
+
+    pub fn prefix(&mut self, name: &[u8]) {
+        self.bytes.extend_from_slice(name);
+    }
+
+    pub fn field(&mut self, value: usize) {
+        self.bytes.push(b' ');
+        if value < 10 {
+            self.bytes.push(b'0' + value as u8);
+            return;
+        }
+        if value < 100 {
+            self.bytes.push(b'0' + (value / 10) as u8);
+            self.bytes.push(b'0' + (value % 10) as u8);
+            return;
+        }
+        // 20 decimal digits cover the entire 64-bit word.
+        let mut digits = [0u8; 20];
+        let mut start = digits.len();
+        let mut n = value;
+        while n > 0 {
+            start -= 1;
+            digits[start] = b'0' + (n % 10) as u8;
+            n /= 10;
+        }
+        self.bytes.extend_from_slice(&digits[start..]);
+    }
+
+    pub fn newline(&mut self) {
+        self.bytes.push(b'\n');
+    }
+
+    pub fn send(&mut self, out: &mut Stdout) {
+        out.write(&self.bytes);
+        self.bytes.clear();
+    }
+}

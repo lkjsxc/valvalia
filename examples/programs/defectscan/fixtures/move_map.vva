@@ -1,0 +1,7 @@
+struct Mapping { labels: Vec<usize> }
+fn install(message: Mapping) -> usize { message.labels[0] }
+pub fn main() -> usize {
+    let m = Mapping { labels: vec![3usize] };
+    let group = install(m);
+    group + group
+}

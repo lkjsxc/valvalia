@@ -1,0 +1,94 @@
+use crate::contact::overlap;
+use crate::edges::{self, Marked};
+use crate::strips::Strip;
+use crate::messages::{Batch, Touch, Request, Reply};
+use crate::runs::scan;
+use crate::receipt::Receipt;
+
+pub struct Worker {
+    pub strip: Strip,
+    pub epoch: usize,
+    pub installed: Vec<Marked>,
+    pub staged: Vec<Marked>,
+    pub sent: Option<Batch>,
+    pub inbox: Option<Reply>,
+    pub completed: Option<Receipt>,
+}
+
+// Ordered sweep. An old interval ending at the left endpoint is
+// eligible for a corner under rule 8. Skip those comparisons under rule 4.
+fn contacts(old: &[Marked], new: &[Marked], rule: usize) -> (Vec<Touch>, usize) {
+    let mut tests = 0usize;
+    let mut touches = Vec::new();
+    let mut start = 0usize;
+    let side_only = if rule == 4 { 1usize } else { 0usize };
+    for item in new {
+        while start < old.len() && old[start].span.right < item.span.left + side_only {
+            start += 1;
+        }
+        let mut i = start;
+        while i < old.len() && old[i].span.left + side_only <= item.span.right {
+            tests += 1;
+            if let Some(shared) = overlap(old[i].span, item.span, rule) {
+                touches.push(Touch { previous: old[i].label, local: item.label, shared });
+            }
+            i += 1;
+        }
+    }
+    (touches, tests)
+}
+
+impl Worker {
+    pub fn new(strip: Strip) -> Worker {
+        Worker {
+            strip,
+            epoch: 0,
+            installed: Vec::new(),
+            staged: Vec::new(),
+            sent: None,
+            inbox: None,
+            completed: None,
+        }
+    }
+
+    pub fn gather(&mut self, row: usize, marks: &[u8], rule: usize) {
+        assert!(self.epoch == row);
+        assert!(self.sent.is_none() && self.inbox.is_none());
+        assert!(self.staged.is_empty() && self.completed.is_none());
+        let mut spans = Vec::new();
+        for span in scan(marks, self.strip.left, self.strip.right) {
+            self.staged.push(Marked::local(span, spans.len()));
+            spans.push(span);
+        }
+        edges::mark(&mut self.staged, self.strip);
+        let (touches, tests) = contacts(&self.installed, &self.staged, rule);
+        let id = Request { row, strip: self.strip.id };
+        self.sent = Some(Batch {
+            id,
+            spans,
+            contacts: touches,
+            previous: edges::labels(&self.installed),
+            current: edges::labels(&self.staged),
+            tests,
+        });
+    }
+
+    pub fn install(&mut self, acknowledge: bool) {
+        let reply = self.inbox.take().unwrap();
+        assert!(reply.id.matches(self.epoch, self.strip.id));
+        assert!(self.staged.len() == reply.assignments.len());
+        for mapping in reply.assignments {
+            assert!(mapping.id.matches(self.epoch, self.strip.id));
+            self.staged[mapping.local].label = mapping.group;
+        }
+        self.installed = std::mem::take(&mut self.staged);
+        if acknowledge {
+            self.completed = Some(Receipt {
+                id: reply.id,
+                count: self.installed.len(),
+                edges: edges::labels(&self.installed),
+            });
+        }
+        self.epoch += 1;
+    }
+}

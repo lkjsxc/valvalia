@@ -1,0 +1,30 @@
+use crate::schedule::Dispatch;
+use crate::worker::Worker;
+use std::slice::par_for_each;
+
+// Every callback receives a disjoint Worker. No callback captures the
+// coordinator, an output capability, a summary or another strip.
+pub fn gather(workers: &mut [Worker], row: usize, marks: &[u8],
+              rule: usize, mode: Dispatch) {
+    if mode == Dispatch::Serial {
+        for worker in workers {
+            worker.gather(row, marks, rule);
+        }
+    } else {
+        par_for_each(workers, |_, worker| {
+            worker.gather(row, marks, rule);
+        });
+    }
+}
+
+pub fn install(workers: &mut [Worker], mode: Dispatch) {
+    if mode == Dispatch::Serial {
+        for worker in workers {
+            worker.install(false);
+        }
+    } else {
+        par_for_each(workers, |_, worker| {
+            worker.install(true);
+        });
+    }
+}

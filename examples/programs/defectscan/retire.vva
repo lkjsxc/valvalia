@@ -1,0 +1,48 @@
+use crate::worker::Worker;
+use crate::edges::labels;
+
+// Check the installed state at a row boundary, including the abort path.
+// An invalid input line cannot have launched a new round.
+fn verify(worker: &Worker, row: usize, seen: &mut [bool]) -> usize {
+    assert!(worker.epoch == row);
+    assert!(worker.staged.is_empty() && worker.completed.is_none());
+    assert!(worker.inbox.is_none() && worker.sent.is_none());
+    let mut used = 0usize;
+    let mut left = worker.strip.left;
+    for run in &worker.installed {
+        assert!(run.span.left >= left);
+        assert!(run.span.right > run.span.left);
+        assert!(run.span.right <= worker.strip.right);
+        left = run.span.right + 1;
+        assert!(run.label < seen.len());
+        if !seen[run.label] {
+            used += 1;
+            seen[run.label] = true;
+        }
+    }
+    let edges = labels(&worker.installed);
+    if let Some(id) = edges.left {
+        assert!(worker.installed[0].label == id);
+        assert!(worker.installed[0].span.left == worker.strip.left);
+    }
+    if let Some(id) = edges.right {
+        let last = worker.installed.len() - 1;
+        assert!(worker.installed[last].label == id);
+        assert!(worker.installed[last].span.right == worker.strip.right);
+    }
+    used
+}
+
+pub fn all(workers: &mut [Worker], row: usize, live: usize) {
+    let mut seen = vec![false; live];
+    let mut retired = 0usize;
+    for worker in &*workers {
+        retired += verify(worker, row, &mut seen);
+    }
+    assert!(retired == live);
+    for worker in workers {
+        worker.installed.clear();
+        let edges = labels(&worker.installed);
+        assert!(edges.left.is_none() && edges.right.is_none());
+    }
+}

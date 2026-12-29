@@ -1,0 +1,66 @@
+use crate::collection::Collection;
+use crate::forest::Forest;
+use crate::geometry::Summary;
+use crate::messages::{Reply, Batch};
+use crate::ownership::Balance;
+use crate::storage::dense;
+
+pub struct Resolution {
+    pub live: Vec<Summary>,
+    pub closed: Vec<Summary>,
+    pub labels: Vec<usize>,
+    pub offsets: Vec<usize>,
+}
+
+impl Resolution {
+    pub fn assignments(&self, batches: &[Batch]) -> Vec<Reply> {
+        let mut result = Vec::new();
+        for i in 0..batches.len() {
+            let start = self.offsets[i];
+            let stop = self.offsets[i + 1];
+            let local = &self.labels[start..stop];
+            let reply = Reply::from_labels(batches[i].id, local);
+            result.push(reply);
+        }
+        result
+    }
+}
+
+fn allocate(forest: &mut Forest, messages: &[Batch], row: usize) -> (Vec<usize>, Vec<usize>) {
+    let mut labels = Vec::new();
+    let mut offsets = Vec::new();
+    for batch in messages {
+        offsets.push(labels.len());
+        for &span in &batch.spans {
+            labels.push(forest.insert(row, span));
+        }
+    }
+    offsets.push(labels.len());
+    (labels, offsets)
+}
+
+// Resolve in delivery order. The numerical root chosen by a tie in the
+// union forest can depend on this order. The public key cannot.
+fn vertical(forest: &mut Forest, collection: &Collection, offsets: &[usize],
+            labels: &[usize], balance: &mut Balance) {
+    for &strip in &collection.arrival {
+        let batch = &collection.ordered[strip];
+        let start = offsets[strip];
+        for touch in &batch.contacts {
+            let new_id = labels[start + touch.local];
+            forest.connect(touch.previous, new_id, touch.shared, balance);
+        }
+    }
+}
+
+pub fn groups(collection: &Collection, initial: Vec<Summary>, row: usize,
+              rule: usize, balance: &mut Balance) -> Resolution {
+    let mut forest = Forest::new(initial);
+    let (mut labels, offsets) = allocate(&mut forest, &collection.ordered, row);
+    balance.runs += labels.len();
+    vertical(&mut forest, collection, &offsets, &labels, balance);
+    crate::boundary::join(&mut forest, &collection.ordered, &offsets, &labels, rule, balance);
+    let (live, closed) = forest.finish(&mut labels);
+    assert!(dense(&labels, live.len()));
+    Resolution { live, closed, labels, offsets }
+}

@@ -1,0 +1,10 @@
+fn mark(a: &mut usize, b: &mut usize) -> usize {
+    *a += 1;
+    *b += 2;
+    *a + *b
+}
+pub fn main() -> usize {
+    let mut runs = [1usize, 2];
+    let (left, right) = runs.split_at_mut(1);
+    mark(&mut left[0], &mut right[0])
+}
