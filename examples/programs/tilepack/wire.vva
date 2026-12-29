@@ -68,7 +68,7 @@ fn tile(fields: &mut Fields, side: usize) -> Result<Vec<u8>, Fault> {
     Ok(bytes)
 }
 
-fn step(fields: &mut Fields, s: Shape, count: usize, loaded: &mut Vec<bool>) -> Result<Step, Fault> {
+pub fn step(fields: &mut Fields, s: Shape, count: usize, loaded: &mut Vec<bool>) -> Result<Step, Fault> {
     tag(fields, "F")?;
     let n = fields.bound(0, s.slots)?;
     let mut written = vec![false; s.slots];
@@ -98,7 +98,7 @@ fn step(fields: &mut Fields, s: Shape, count: usize, loaded: &mut Vec<bool>) -> 
     Ok(Step { writes, draws })
 }
 
-pub fn read(fields: &mut Fields) -> Result<FileData, Fault> {
+pub fn header(fields: &mut Fields) -> Result<(Shape, Vec<Vec<u8>>), Fault> {
     tag(fields, "TP1")?;
     let shape = grid::shape(fields)?;
     let count = fields.bound(1, shape.frames * shape.cells())?;
@@ -111,6 +111,12 @@ pub fn read(fields: &mut Fields) -> Result<FileData, Fault> {
         }
         dict.push(entry);
     }
+    Ok((shape, dict))
+}
+
+pub fn read(fields: &mut Fields) -> Result<FileData, Fault> {
+    let (shape, dict) = header(fields)?;
+    let count = dict.len();
     let mut steps = Vec::new();
     let mut loaded = vec![false; shape.slots];
     let mut loads = 0usize;

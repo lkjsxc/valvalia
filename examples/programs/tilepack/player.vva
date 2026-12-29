@@ -1,6 +1,7 @@
 use crate::grid::{digits, Shape};
 use crate::plan::Step;
-use crate::wire::FileData;
+use crate::wire::{self, FileData};
+use crate::input::{Fault, Fields};
 
 // At draw time each occupied slot remembers the write that supplied its bytes.
 #[derive(Clone, Copy)]
@@ -21,15 +22,17 @@ pub fn upload(slots: &mut Vec<Resident>, step: &Step, t: usize) {
 
 // Decode directly into display order. No calls into the encoder or canonicalizer.
 pub fn render(file: &FileData, slots: &[Resident], t: usize) -> Vec<u8> {
-    let s = file.shape;
-    let step = &file.steps[t];
+    draw(file.shape, &file.dict, &file.steps[t], slots, t)
+}
+
+fn draw(s: Shape, dict: &[Vec<u8>], step: &Step, slots: &[Resident], t: usize) -> Vec<u8> {
     let mut screen = Vec::new();
     for y in 0..s.height() {
         for col in 0..s.cols {
             let cell = step.draws[y / s.side * s.cols + col];
             let owner = slots[cell.slot];
             assert!(owner.since <= t);
-            let word = &file.dict[owner.id];
+            let word = &dict[owner.id];
             let mut line = y % s.side;
             if cell.flip >= 2 {
                 line = s.side - 1 - line;
@@ -59,4 +62,25 @@ pub fn play(file: &FileData) -> String {
         digits(&mut out, &data);
     }
     out
+}
+
+// The ordinary player decodes a frame at a time. Its only persistent
+// playback state is the dictionary and the two arrays keyed by slot.
+// Retain the response until the final token check to avoid partial output.
+pub fn stream(fields: &mut Fields) -> Result<String, Fault> {
+    let (shape, dict) = wire::header(fields)?;
+    let mut slots = empty(shape);
+    let mut loaded = vec![false; shape.slots];
+    let mut loads = 0usize;
+    let mut screens = String::new();
+    for t in 0..shape.frames {
+        let step = wire::step(fields, shape, dict.len(), &mut loaded)?;
+        loads += step.writes.len();
+        upload(&mut slots, &step, t);
+        let pixels = draw(shape, &dict, &step, &slots, t);
+        screens.push(' ');
+        digits(&mut screens, &pixels);
+    }
+    fields.finish()?;
+    Ok(format!("pixels {}{}", loads, screens))
 }

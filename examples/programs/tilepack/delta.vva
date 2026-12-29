@@ -1,0 +1,46 @@
+// Compare slot histories in dictionary-independent coordinates.
+use crate::bits::hex;
+use crate::plan::{Step, Upload};
+
+pub struct Change {
+    pub frame: usize,
+    pub index: usize,
+    pub old: String,
+    pub new: String,
+}
+
+fn describe(words: &[Vec<u8>], writes: &[Upload], i: usize) -> String {
+    if i >= writes.len() {
+        return String::from("-");
+    }
+    let u = writes[i];
+    format!("{} {}", u.slot, hex(&words[u.id]))
+}
+
+pub fn first(left: &[Vec<u8>], a: &[Step], right: &[Vec<u8>], b: &[Step]) -> Option<Change> {
+    for t in 0..a.len() {
+        let before = &a[t].writes;
+        let after = &b[t].writes;
+        let count = before.len().max(after.len());
+        for i in 0..count {
+            if i < before.len() && i < after.len() {
+                let prior = before[i];
+                let next = after[i];
+                if prior.slot == next.slot && left[prior.id] == right[next.id] {
+                    continue;
+                }
+            }
+            let old = describe(left, before, i);
+            let new = describe(right, after, i);
+            return Some(Change { frame: t, index: i, old, new });
+        }
+    }
+    None
+}
+
+pub fn report(change: &Option<Change>) -> String {
+    if let Some(c) = change {
+        return format!("first {} write {} old {} new {}", c.frame, c.index, c.old, c.new);
+    }
+    String::from("same")
+}

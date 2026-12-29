@@ -1,0 +1,94 @@
+// Testable delivery boundary. Changes introduced here occur after both
+// producers returned, before either proposal can change the accepted state.
+use crate::batch::Owner;
+use crate::dispatch;
+use crate::grid::Shape;
+use crate::input::{fail, Fault};
+use crate::rows::{Reply, Saved};
+
+pub fn valid(name: &str) -> bool {
+    name == "ok" || name == "old" || name == "document" ||
+    name == "request" || name == "frame" || name == "partition" ||
+    name == "duplicate" || name == "missing" || name == "state" ||
+    name == "content" || name == "position" || name == "retained"
+}
+
+fn corrupt(name: &str, reply: &mut Reply) -> Result<(), Fault> {
+    if name == "document" {
+        reply.tag.document += 1;
+    } else if name == "request" {
+        reply.tag.request -= 1;
+    } else if name == "frame" {
+        reply.tag.frame += 1;
+    } else if name == "partition" {
+        reply.tag.end += 1;
+    } else if name == "duplicate" {
+        reply.tag.slot = 1;
+    } else if name == "state" {
+        reply.saved.pixels.push(0);
+    } else if name == "retained" {
+        if reply.saved.tiles.is_empty() || !reply.changes.is_empty() {
+            return Err(fail("fixture", reply.tag.frame));
+        }
+        reply.saved.tiles[0].flip ^= 1;
+    } else {
+        let n = reply.changes.len();
+        if n == 0 {
+            return Err(fail("fixture", reply.tag.frame));
+        }
+        if name == "missing" {
+            reply.changes.pop();
+        } else if name == "content" {
+            reply.changes[0].flip ^= 1;
+        } else if name == "position" {
+            reply.changes[0].row += 1;
+        }
+    }
+    Ok(())
+}
+
+fn equal(a: &Saved, b: &Saved) -> bool {
+    if a.pixels != b.pixels || a.tiles.len() != b.tiles.len() {
+        return false;
+    }
+    for i in 0..a.tiles.len() {
+        if a.tiles[i].bytes != b.tiles[i].bytes || a.tiles[i].flip != b.tiles[i].flip {
+            return false;
+        }
+    }
+    true
+}
+
+pub struct Trial {
+    pub scoped: bool,
+    pub reverse: bool,
+    pub fault: String,
+    pub when: usize,
+}
+
+// A rejected reply must leave the saved rows, canonical choices, frame
+// number and published changes alone. Only the request counter advances.
+pub fn attempt(state: &mut Owner, s: Shape, pixels: &[u8], trial: &Trial,
+               stale: Option<Reply>, log: &mut String) -> Result<String, Fault> {
+    let before = state.next;
+    let prior = state.request;
+    let revision = state.revision;
+    let top = state.top.clone();
+    let bottom = state.bottom.clone();
+    let size = log.len();
+    let (mut a, b) = dispatch::issue(state, s, pixels, trial.scoped);
+    if let Some(old) = stale {
+        a = old;
+    } else {
+        corrupt(&trial.fault, &mut a)?;
+    }
+    let result = dispatch::deliver(state, s, pixels, a, b, trial.reverse, log);
+    let Err(e) = result else {
+        return Err(fail("accepted", before));
+    };
+    if state.request != prior + 1 || state.revision != revision || state.next != before ||
+       !equal(&state.top, &top) || !equal(&state.bottom, &bottom) || log.len() != size {
+        return Err(fail("rollback", before));
+    }
+    Ok(format!(" reject {} {} request {}", e.code, e.at, state.request))
+}

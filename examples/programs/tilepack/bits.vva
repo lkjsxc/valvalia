@@ -32,7 +32,7 @@ impl Blank for Large {
     }
 }
 
-fn encode<const N: usize>(pixels: &[u8], mut low: [u8; N], mut high: [u8; N]) -> Vec<u8> {
+fn encode<const N: usize>(pixels: &[u8], mut low: [u8; N], mut high: [u8; N]) -> [u8; N * 2] {
     for y in 0..N {
         for x in 0..N {
             let p = pixels[y * N + x];
@@ -40,17 +40,44 @@ fn encode<const N: usize>(pixels: &[u8], mut low: [u8; N], mut high: [u8; N]) ->
             high[y] |= (p >> 1) << (7 - x);
         }
     }
-    let mut bytes = low.to_vec();
-    bytes.extend_from_slice(&high);
+    let mut bytes = [0u8; N * 2];
+    for i in 0..N {
+        bytes[i] = low[i];
+        bytes[N + i] = high[i];
+    }
     bytes
+}
+
+fn small(pixels: &[u8]) -> [u8; 4] {
+    encode(pixels, Small::plane(), Small::plane())
+}
+
+fn large(pixels: &[u8]) -> [u8; 16] {
+    encode(pixels, Large::plane(), Large::plane())
 }
 
 pub fn pack(side: usize, pixels: &[u8]) -> Vec<u8> {
     if side == Small::side() {
-        return encode(pixels, Small::plane(), Small::plane());
+        return small(pixels).to_vec();
     }
     assert!(side == Large::side());
-    encode(pixels, Large::plane(), Large::plane())
+    large(pixels).to_vec()
+}
+
+// Box<[u8]> is unavailable. Keep both upload sizes precise, with one
+// allocation per queued word, and expose a borrowed slice when draining.
+pub enum Queued {
+    Four(Box<[u8; 4]>),
+    Sixteen(Box<[u8; 16]>),
+}
+
+pub fn queue(q: &mut Vec<Queued>, side: usize, pixels: &[u8]) {
+    if side == Small::side() {
+        q.push(Queued::Four(Box::new(small(pixels))));
+    } else {
+        assert!(side == Large::side());
+        q.push(Queued::Sixteen(Box::new(large(pixels))));
+    }
 }
 
 pub fn hex(bytes: &[u8]) -> String {
@@ -63,21 +90,24 @@ pub fn hex(bytes: &[u8]) -> String {
     out
 }
 
-pub fn enqueue(q: &mut Vec<Box<Vec<u8>>>, movie: &Movie) {
+pub fn enqueue(q: &mut Vec<Queued>, movie: &Movie) {
     let s = movie.shape;
     for grid in &movie.grids {
         for i in 0..s.cells() {
             let pixels = s.tile(grid, i);
-            q.push(Box::new(pack(s.side, &pixels)));
+            queue(q, s.side, &pixels);
         }
     }
 }
 
-pub fn dump(q: &[Box<Vec<u8>>]) -> String {
+pub fn dump(q: &[Queued]) -> String {
     let mut out = String::from("bytes");
     for item in q {
         out.push(' ');
-        out.push_str(&hex(&**item));
+        match item {
+            Queued::Four(bytes) => out.push_str(&hex(&**bytes)),
+            Queued::Sixteen(bytes) => out.push_str(&hex(&**bytes)),
+        }
     }
     out
 }

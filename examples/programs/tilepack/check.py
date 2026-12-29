@@ -1,5 +1,6 @@
 """Cumulative exact-output checks. All subprocesses have finite deadlines."""
 import argparse
+from contextlib import contextmanager
 import oracle
 import os
 from pathlib import Path
@@ -11,6 +12,22 @@ COMPILER = Path(os.environ["VALVALIA_COMPILER"]).resolve()
 FLAGS = ["--no-store", "--library-dir", COMPILER.parent / "library"]
 GRANTS = ["--grant", "input", "--grant", "out"]
 
+
+@contextmanager
+def results(scope, expected):
+    """Count independent comparison groups, including any completed before failure."""
+    done = []
+    try:
+        if not __debug__:
+            raise RuntimeError("Enable Python assertions")
+        yield done
+        if not done or len(done) != expected:
+            raise RuntimeError("Missing comparison group")
+    except BaseException as error:
+        print(f"{scope} failed reason={type(error).__name__} expected={expected} "
+              f"completed={len(done)} groups={','.join(done)}")
+        raise
+    print(f"{scope} complete expected={expected} completed={len(done)} groups={','.join(done)}")
 
 
 def pack(p, s):
@@ -311,6 +328,33 @@ def cases(n):
         yield request("batch",solid("01"),1)+" 1","err capacity 0 2 1"
         yield request("batch",solid("01"))+" 2","err range 8"
 
+    if n >= 13:
+        # Exercise the packed reflection comparison on every small word
+        # and every single-bit impulse of each large plane.
+        for side in (2, 8):
+            row = [p for size, p in patterns() if size == side]
+            expected = ["flips"]
+            for p in row:
+                v, f = canonical(p, side)
+                expected.append(f"{v.hex()} {f} {p}")
+            yield request("flip", [row], 1, 16, side), " ".join(expected)
+        large = [["0" * 64, "1" * 64], ["2" * 64, "2" * 64]]
+        yield edit_case(large, [(1, 7, 3, ["12", "31"])], 2, 2, 8)
+        frames = solid("01","22","00")
+        q,a = edit_case(frames,[(2,0,0,["1111","1111"])])
+        yield q.replace("edit","history"),a.replace("first 1","first 1 write 0 old 1 0000c0c0 new 0 0000c0c0")
+        yield request("why",frames)+" 1", (
+            "at 1 writes 1 load 0000c0c0 into 1 slot 0 00000000 next 2 slot 1 c0c00000 never")
+        yield request("why",solid("01","22","11"))+" 1", (
+            "at 1 writes 1 load 0000c0c0 into 0 slot 0 00000000 never slot 1 c0c00000 next 2")
+        yield "audit "+file_text(frames),"audit loads 3 minimum 3 extra 0 same"
+        yield "audit "+file_text(frames,ahead=False), (
+            "audit loads 4 minimum 3 extra 1 first 1 write 0 old 0 0000c0c0 new 1 0000c0c0")
+        yield "audit TP1 2 1 1 1 2 1 00000000 F 1 0 0 D 0 0 F 1 0 0 D 0 0", (
+            "audit loads 2 minimum 1 extra 1 first 1 write 0 old 0 00000000 new -")
+        yield "audit TP1 2 1 1 2 1 1 00000000 F 1 1 0 D 1 0", (
+            "audit loads 1 minimum 1 extra 0 first 0 write 0 old 1 00000000 new 0 00000000")
+
 
 def run(argv, data=b""):
     result = subprocess.run(argv, input=data, stdout=subprocess.PIPE, timeout=240)
@@ -338,28 +382,42 @@ def compare(label, cmd, records, tmp):
     print(f"{label} exact bytes OK")
 
 
-def check(engine, n, tmp):
+def check(engine, n, tmp, done):
     records = list(cases(n))
     rust = tmp / "model"
     run(["rustc", "--edition=2021", "-O", HERE/"model.rs", "-o", rust])
     compare("Rust", [rust], records, tmp)
-    cmd = [COMPILER, "run", HERE/"main.vva", *FLAGS, "--engine", engine, *GRANTS]
+    done.append("Rust")
+    source = HERE/"main.vva"
+    if n>=13:
+        import threaded
+        import sys
+        source = threaded.emit(sys.modules[__name__],tmp)
+    cmd = [COMPILER, "run", source, *FLAGS, "--engine", engine, *GRANTS]
     compare(f"{engine} through={n}", cmd, records, tmp)
+    done.append("records")
     if n >= 11:
         import sys
         import speed
         speed.measure(sys.modules[__name__],engine,rust)
+        done.append("timing")
     if n >= 12:
         import mistakes
         mistakes.check(sys.modules[__name__],engine,tmp)
+        done.append("compiler")
+    if n>=13:
+        threaded.check(sys.modules[__name__],engine,rust,tmp,source)
+        done.append("workers")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 13), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 14), required=True)
     args = parser.parse_args()
     target = HERE.parents[2] / "target"
     target.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=target) as td:
-        check(args.engine, args.through, Path(td))
+    groups = 2 + max(0, args.through - 10)
+    with results(f"{args.engine} through={args.through}", groups) as done:
+        with tempfile.TemporaryDirectory(dir=target) as td:
+            check(args.engine, args.through, Path(td), done)

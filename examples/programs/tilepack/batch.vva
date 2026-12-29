@@ -81,11 +81,7 @@ pub fn gather(movie: &Movie, cut: usize, log: &mut String) -> Result<(Vec<Tile>,
     let mut out = Vec::new();
     let mut packed = 0usize;
     for screen in &movie.grids {
-        state.request += 1;
-        let top = rows::request(s, state.tag(0, s), &state.top, screen);
-        let bottom = rows::request(s, state.tag(1, s), &state.bottom, screen);
-        let a = rows::propose(top);
-        let b = rows::propose(bottom);
+        let (a, b) = crate::dispatch::issue(&mut state, s, screen, false);
         packed += state.accept(s, screen, a, b, log)?;
         state.collect(&mut out);
     }

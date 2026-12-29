@@ -1,6 +1,12 @@
+mod jobs;
+mod delivery;
+mod audit;
+mod explain;
+mod delta;
 mod rows;
 mod validate;
 mod batch;
+mod dispatch;
 mod format;
 mod bits;
 mod canon;
@@ -20,22 +26,34 @@ use input::{Fields, Fault, fail};
 
 fn execute(fields: &mut Fields) -> Result<String, Fault> {
     let verb = fields.word()?;
+    if verb == "audit" {
+        return audit::audit(fields);
+    }
     if verb == "seek" {
         return seek::explain(fields);
     }
     if verb == "play" {
-        let file = wire::read(fields)?;
-        return Ok(player::play(&file));
+        return player::stream(fields);
     }
     if verb == "tiny" {
         return tiny::answer(fields);
     }
     let movie = grid::read(fields)?;
+    if verb == "serial" || verb == "scoped" {
+        return jobs::run(movie, fields, verb == "scoped");
+    }
+    if verb == "why" {
+        let time = fields.number()?;
+        fields.finish()?;
+        let tiles = canon::all(&movie);
+        let book = catalog::build(movie.shape, &tiles)?;
+        return explain::explanation(&book, time);
+    }
     if verb == "batch" {
         return batch::run(&movie, fields);
     }
-    if verb == "edit" {
-        return editor::edit(movie, fields);
+    if verb == "edit" || verb == "history" {
+        return editor::edit(movie, fields, verb == "history");
     }
     if verb == "pack" || verb == "mix" {
         let mut q = Vec::new();
@@ -43,7 +61,7 @@ fn execute(fields: &mut Fields) -> Result<String, Fault> {
         if verb == "mix" {
             let extra = 10 - movie.shape.side;
             let pixels = fields.pixels(extra, extra)?;
-            q.push(Box::new(bits::pack(extra, &pixels)));
+            bits::queue(&mut q, extra, &pixels);
         }
         fields.finish()?;
         return Ok(bits::dump(&q));
@@ -89,7 +107,7 @@ fn respond(bytes: &[u8], out: &mut Stdout) {
     out.write(b"\n");
 }
 
-fn main(mut input: Stdin, mut out: Stdout) {
+fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
     let mut chunk = [0u8; 4096];
     let mut line = Vec::new();
     loop {

@@ -1,5 +1,6 @@
 use crate::canon::{self, Tile};
 use crate::catalog::{self, Book};
+use crate::delta::{self, Change};
 use crate::future::{self, Uses};
 use crate::grid::Movie;
 use crate::input::{Fault, Fields};
@@ -25,26 +26,6 @@ pub fn open(movie: Movie) -> Result<Session, Fault> {
     let uses = future::index(&book);
     let saved = seek::save(movie.shape, &plan.steps, 2);
     Ok(Session { movie, tiles, book, plan, uses, saved })
-}
-
-// Frame count is the sentinel for identical upload streams.
-pub fn difference(session: &Session, book: &Book, plan: &Plan) -> usize {
-    for t in 0..book.shape.frames {
-        let a = &session.plan.steps[t].writes;
-        let b = &plan.steps[t].writes;
-        if a.len() != b.len() {
-            return t;
-        }
-        for j in 0..a.len() {
-            if a[j].slot != b[j].slot {
-                return t;
-            }
-            if session.book.dict[a[j].id] != book.dict[b[j].id] {
-                return t;
-            }
-        }
-    }
-    book.shape.frames
 }
 
 fn refresh(session: &Session, book: &Book, plan: &Plan, first: usize) -> Vec<Snapshot> {
@@ -73,7 +54,7 @@ fn refresh(session: &Session, book: &Book, plan: &Plan, first: usize) -> Vec<Sna
     kept
 }
 
-pub fn commit(session: &mut Session, rect: &Rect) -> Result<usize, Fault> {
+pub fn commit(session: &mut Session, rect: &Rect) -> Result<Option<Change>, Fault> {
     let shape = session.movie.shape;
     let pixels = patch::apply(&session.movie, rect);
     let (tiles, _) = patch::update(shape, &session.tiles, rect, &pixels);
@@ -82,7 +63,11 @@ pub fn commit(session: &mut Session, rect: &Rect) -> Result<usize, Fault> {
     let mut uses = future::revise(&session.book, &session.uses, &book, rect.frame);
     let stop = plan::stable_prefix(&session.plan, shape.slots, rect.frame);
     let plan = plan::resume(&session.book, &session.plan, &book, &mut uses, stop);
-    let first = difference(session, &book, &plan);
+    let change = delta::first(&session.book.dict, &session.plan.steps, &book.dict, &plan.steps);
+    let first = match &change {
+        Some(c) => c.frame,
+        None => shape.frames,
+    };
     let saved = refresh(session, &book, &plan, first);
     session.movie.grids[rect.frame] = pixels;
     session.tiles = tiles;
@@ -90,7 +75,7 @@ pub fn commit(session: &mut Session, rect: &Rect) -> Result<usize, Fault> {
     session.uses = uses;
     session.plan = plan;
     session.saved = saved;
-    Ok(first)
+    Ok(change)
 }
 
 pub fn verify(session: &Session) -> bool {
@@ -110,13 +95,25 @@ pub fn verify(session: &Session) -> bool {
     true
 }
 
-pub fn edit(movie: Movie, fields: &mut Fields) -> Result<String, Fault> {
+pub fn edit(movie: Movie, fields: &mut Fields, history: bool) -> Result<String, Fault> {
     let rects = patch::edits(fields, movie.shape)?;
     let mut session = open(movie)?;
     let mut out = String::from("edit");
     for rect in &rects {
         match commit(&mut session, rect) {
-            Ok(t) => out.push_str(&format!(" first {} loads {}", t, session.plan.loads)),
+            Ok(change) => {
+                if history {
+                    out.push(' ');
+                    out.push_str(&delta::report(&change));
+                } else {
+                    let t = match change {
+                        Some(c) => c.frame,
+                        None => session.book.shape.frames,
+                    };
+                    out.push_str(&format!(" first {}", t));
+                }
+                out.push_str(&format!(" loads {}", session.plan.loads));
+            }
             Err(e) => out.push_str(&format!(" reject {} {}", e.code, e.at)),
         }
         assert!(verify(&session));

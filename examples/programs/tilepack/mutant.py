@@ -1,5 +1,5 @@
 """Freeze the stale prefix in a scratch source tree. Keep the fixture and oracle fixed."""
-from check import COMPILER, FLAGS, GRANTS, HERE, run, edit_case, solid
+from check import COMPILER, FLAGS, GRANTS, HERE, run, edit_case, solid, results
 from oracle import decode
 import shutil
 import sys
@@ -15,7 +15,7 @@ def inspect(row, expected):
     return loads, row == expected
 
 
-def test(engine):
+def test(engine, done):
     query, expected = edit_case(solid("01","22","00"), [(2,0,0,["1111","1111"])])
     data = (HERE/"fixtures/edit.txt").read_text()
     assert data == query+"\n"
@@ -35,8 +35,10 @@ def test(engine):
             actual = run(cmd,data.encode()).decode().strip()
             result = inspect(actual,expected)
             assert result==want,actual
+            done.append("original" if root == HERE else "stale")
             print(engine,"pixels exact, loads",result[0],"oracle accepts",result[1],actual)
 
 
 if __name__ == "__main__":
-    test(sys.argv[1])
+    with results(f"{sys.argv[1]} mutation", 2) as done:
+        test(sys.argv[1], done)

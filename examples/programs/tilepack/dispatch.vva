@@ -1,0 +1,43 @@
+use crate::batch::Owner;
+use crate::grid::Shape;
+use crate::input::{fail, Fault};
+use crate::rows::{self, Request, Reply};
+
+// Both calls have finished when spawn returns. Only the owner makes a
+// delivery decision. There is one normal path through join.
+fn pair(top: Request, bottom: Request) -> (Reply, Reply) {
+    let (worker, local) = std::task::spawn(
+        move || rows::propose(top),
+        move || rows::propose(bottom),
+    );
+    (worker.join(), local)
+}
+
+pub fn issue(state: &mut Owner, s: Shape, screen: &[u8], scoped: bool) -> (Reply, Reply) {
+    state.request += 1;
+    let top = rows::request(s, state.tag(0, s), &state.top, screen);
+    let bottom = rows::request(s, state.tag(1, s), &state.bottom, screen);
+    if scoped {
+        return pair(top, bottom);
+    }
+    (rows::propose(top), rows::propose(bottom))
+}
+
+pub fn receive(state: &mut Owner, s: Shape, screen: &[u8],
+               first: Reply, second: Reply, log: &mut String) -> Result<usize, Fault> {
+    if first.tag.slot == second.tag.slot {
+        return Err(fail("duplicate", first.tag.slot));
+    }
+    if first.tag.slot == 1 {
+        return state.accept(s, screen, second, first, log);
+    }
+    state.accept(s, screen, first, second, log)
+}
+
+pub fn deliver(state: &mut Owner, s: Shape, screen: &[u8], top: Reply,
+               bottom: Reply, reverse: bool, log: &mut String) -> Result<usize, Fault> {
+    if reverse {
+        return receive(state, s, screen, bottom, top, log);
+    }
+    receive(state, s, screen, top, bottom, log)
+}
