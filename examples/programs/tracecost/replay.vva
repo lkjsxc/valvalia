@@ -13,6 +13,8 @@ pub struct Replay {
     log: String,
     track: bool,
     measure: bool,
+    parallel: bool,
+    reverse: bool,
 }
 
 impl Replay {
@@ -26,13 +28,26 @@ impl Replay {
             records: Vec::new(),
             log: String::new(),
             track: mode != "replay",
-            measure: mode == "shared" || mode == "private",
+            measure: mode != "replay" && mode != "track",
+            parallel: mode == "parallel" || mode == "reverse",
+            reverse: mode == "reverse",
         }
     }
 
     fn round(&mut self, limits: Limits) -> Vec<Release> {
-        for reader in &mut self.readers {
-            reader.drain(limits.for_worker(reader.id), &self.store);
+        // The store is immutable until both readers return. Physical order
+        // affects dispatch only. Limits and replies follow logical IDs.
+        if self.parallel {
+            if self.reverse { self.readers.swap(0, 1); }
+            let store = &self.store;
+            std::slice::par_for_each(&mut self.readers, |_, reader| {
+                reader.drain(limits.for_worker(reader.id), store);
+            });
+            if self.reverse { self.readers.swap(0, 1); }
+        } else {
+            for reader in &mut self.readers {
+                reader.drain(limits.for_worker(reader.id), &self.store);
+            }
         }
         let mut returned = Vec::new();
         for reader in &mut self.readers {

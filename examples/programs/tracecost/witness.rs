@@ -188,6 +188,7 @@ fn analyze(mode: &str, events: Vec<Event>) -> Answer<String> {
                         table = next;
                         version += 1;
                     }
+                    Err(msg) if mode != "maps" => return Err(format!("error {line} 1 {msg}\n")),
                     Err(msg) => writeln!(out, "error {line} 1 {msg}").unwrap(),
                 }
                 if mode != "maps" { continue; }

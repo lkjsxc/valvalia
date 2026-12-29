@@ -88,6 +88,17 @@ def cases(stage):
             expected = ("run n\nthread 1 t\nsample 0 1 1 4294967295\n"
                         if word.startswith("0") else "error 3 5 number\n")
             yield case, expected
+    if stage >= 13:
+        # Abort with pending claims and a partially edited draft. Only
+        # the audit mode may keep running after a failed publication.
+        header = "run abort\nthread 1 main\nmap + 1 10 parse\n"
+        sample = "sample 1 7 1 4\n"
+        bad = "map - 1 + 1 8 draw + 6 10 overlap"
+        yield "hot\n" + header + sample + bad, "error 5 1 overlap\n"
+        for mode in ("shared", "private"):
+            yield mode + "\n" + header + "enqueue 0 1\n" + sample + bad, "error 6 1 overlap\n"
+        data = (FIX / "rounds.trace").read_text()
+        yield data, oracle.replay(data)
     prefix = "read\nrun test\nthread 9 io\n"
     for line, reason in [
         ("sample 9 4294967296 1 2", "3 overflow"),
@@ -149,13 +160,17 @@ def run(engine, stage, tmp):
     if stage >= 12:
         import safety
         safety.check(tmp, V, OPTIONS, engine)
+    if stage >= 13:
+        import parallel
+        parallel.check(tmp, V, OPTIONS, GRANTS, engine, execute, compare,
+                       zip((case for case, _ in fixtures), result.decode().split("%%\n")))
     print(f"complete through {stage} | {engine} and Rust | {len(fixtures)}/{len(fixtures)} requests")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 13), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 14), required=True)
     args = parser.parse_args()
     Path("target").mkdir(exist_ok=True)
     with TemporaryDirectory(dir="target") as directory:

@@ -1,8 +1,15 @@
 # Trace Cost
 
-Read a synthetic CPU trace on stdin. The first line selects a report. Separate
+Compare two synthetic CPU profiles by call path. For example, the
+[two-run trace](fixtures/diff.trace) moves `parse` from address 10 to 50.
+The report still matches `root;parse` by name and shows `5 10 +5`.
+The missing path `root;old` shows `9 0 -9`. No host symbols are consulted.
+
+Read the trace on stdin. The first line selects a report. Separate
 requests with a line containing only `%%`. Each response ends with `%%`.
-A parse error replaces the entire report with `error LINE FIELD REASON`.
+A parse error replaces the report with `error LINE FIELD REASON`.
+Use LF line endings. A non-UTF-8 input stream gives one `error 0 0 utf8`
+without a terminator.
 Lines start at 1 after the report selector. Fields start at 1 and count the
 verb. Line 0 refers to the selector or an invalid UTF-8 stream.
 
@@ -22,16 +29,17 @@ numbers fit unsigned 32 bits. Maximum 65,536 samples per run. A `map` carries
 one or more `+ START END NAME` or `- START` edits.
 
 Run from the repository root with `VALVALIA_COMPILER` set to the compiler
-beside its library. Only stdin and stdout are granted. Checks require Python
-3 and a Rust compiler with edition 2024 support.
+beside its library. The serial example grants stdin and stdout. Checks require
+Python 3 and a Rust compiler with edition 2024 support. For the native
+thread sample use Linux with `/proc` mounted.
 
 ~~~sh
 V=$VALVALIA_COMPILER
 T=examples/programs/tracecost
 "$V" run "$T/main.vva" --no-store --library-dir "${V%/*}/library" \
-  --engine native --grant input --grant out < "$T/fixtures/read.trace"
-python3 -B "$T/check.py" interpreter --through 12
-python3 -B "$T/check.py" native --through 12
+  --engine native --grant input --grant out < "$T/fixtures/diff.trace"
+python3 -B "$T/check.py" interpreter --through 13
+python3 -B "$T/check.py" native --through 13
 ~~~
 
 `maps` audits edits. Version 0 is empty. Edits run left to right, using
@@ -134,3 +142,40 @@ cancellation with an outstanding claim, deliver one batch twice, change a
 borrowed range name and drain one queue in both arms of a `par`. Rust checks
 the same five shared operations using scoped threads for the last pair.
 The linear claim is specific to valvalia.
+
+## Joined readers
+
+`parallel` and `reverse` produce the `shared` report with the same two reader
+records across rounds. The second dispatches them in reverse order.
+A reader owns its pending queue and puts resolved records and release notices
+in its own replies. During `par_for_each` both readers can borrow the retained
+tables. After the join the owner collects replies by reader ID, settles the
+claims and releases unneeded tables. Only the owner performs I/O.
+
+~~~sh
+sed '1s/shared/parallel/' "$T/fixtures/rounds.trace" |
+  "$V" run "$T/main.vva" --no-store --library-dir "${V%/*}/library" \
+    --engine native --grant input --grant out --grant threads=2
+~~~
+
+The thread grant sets a maximum. Omitting it permits serial execution.
+Stage 13 checks the two calls in freshly emitted valvalia IR and compares
+both dispatch orders at widths 1 and 2 to the serial reports. On Linux the
+native check also samples the child process's thread count across 32 runs.
+Scheduling may hide a short-lived sibling from the sampler.
+
+In [the reuse check](fixtures/wrong.trace) two weights at address 104
+resolve to `parse` 7 and `draw` 3. A scratch copy resolves both in the latest
+map. The check requires exactly `draw` 10 and the unchanged total from that
+copy. Compiler failure or a trap fails the test.
+
+The caller must outlive all reads of a version. Readers cannot independently
+release a shared table on this library. A future `Pool` could own the vector
+of readers and return ordered replies from `Replay::round`. Map versions and
+their claims would still belong to the application.
+
+The program reads a whole stream and builds each report in memory. Scheduled
+input also holds decoded commands, queued batches, completed records and
+one slot per publication until the request ends. Use synthetic inputs that
+fit the engine's heap. The sample limit bounds the weight sums and does not
+guarantee space for arbitrary map histories or reports.

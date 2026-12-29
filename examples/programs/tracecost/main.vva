@@ -19,8 +19,11 @@ use trace::Problem;
 fn request(text: &str) -> Result<String, Problem> {
     let (mode, body) = text.split_once('\n').unwrap_or((text, ""));
     if mode == "diff" { return change::compare(body); }
-    if mode == "replay" || mode == "track" || mode == "shared" || mode == "private" {
-        return replay::run(body, mode);
+    match mode {
+        "replay" | "track" | "shared" | "private" | "parallel" | "reverse" => {
+            return replay::run(body, mode);
+        }
+        _ => {}
     }
     let run = trace::read(body)?;
     if mode.starts_with("select ") { return select::report(mode, &run); }
@@ -34,7 +37,7 @@ fn request(text: &str) -> Result<String, Problem> {
     }
 }
 
-pub fn main(mut input: Stdin, mut out: Stdout) {
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
     let bytes = input.read_to_end().unwrap();
     let Ok(text) = std::str::from_utf8(&bytes) else {
         out.write(b"error 0 0 utf8\n");
