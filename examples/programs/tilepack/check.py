@@ -345,12 +345,16 @@ def check(engine, n, tmp):
     compare("Rust", [rust], records, tmp)
     cmd = [COMPILER, "run", HERE/"main.vva", *FLAGS, "--engine", engine, *GRANTS]
     compare(f"{engine} through={n}", cmd, records, tmp)
+    if n >= 11:
+        import sys
+        import speed
+        speed.measure(sys.modules[__name__],engine,rust)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 11), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 12), required=True)
     args = parser.parse_args()
     target = HERE.parents[2] / "target"
     target.mkdir(exist_ok=True)

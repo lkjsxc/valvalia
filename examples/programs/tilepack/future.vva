@@ -59,3 +59,19 @@ pub fn revise(old: &Book, prior: &Uses, next: &Book, frame: usize) -> Uses {
     }
     Uses { by_id, cursor: vec![0usize; next.dict.len()], visits: 0 }
 }
+
+pub fn scan(book: &Book, id: usize, t: usize, stats: &mut Uses) -> usize {
+    for when in t + 1..book.frames.len() {
+        for &entry in &book.frames[when].need {
+            stats.visits += 1;
+            if entry == id {
+                return when;
+            }
+        }
+    }
+    usize::MAX
+}
+
+pub fn counters() -> Uses {
+    Uses { by_id: Vec::new(), cursor: Vec::new(), visits: 0 }
+}

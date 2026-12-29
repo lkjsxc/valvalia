@@ -79,6 +79,7 @@ fn solve(line: &str) -> Answer<String> {
             }
         }
     }
+    if op=="full" || op=="changed" {return timed(&frames,s,w,h,k,op=="changed");}
     if op=="batch" {
         r.small(h)?;
         if r.tokens.next().is_some() {return Err(format!("extra {}",r.at));}
@@ -402,4 +403,82 @@ fn log_changes(frames: &[Vec<Pixels>], w:usize, s:usize) -> String {
         out += &format!(" frame {t} {}{}",changes.len(),changes.concat());
     }
     out
+}
+
+// Timing only. The ordinary witness above always scans later frames.
+fn timed(frames: &[Vec<Pixels>], s: usize, w: usize, h: usize, k: usize, indexed: bool) -> Answer<String> {
+    let begin = std::time::Instant::now();
+    let mut keys: Vec<Vec<(Pixels,usize)>> = vec![];
+    let mut packed = 0;
+    let mut words = std::collections::BTreeSet::new();
+    for (t,row) in frames.iter().enumerate() {
+        let mut encoded = vec![];
+        for (i,p) in row.iter().enumerate() {
+            let key = if indexed && t>0 && p==&frames[t-1][i] {
+                keys[t-1][i].clone()
+            } else {
+                packed+=1;
+                canonical(p,s)
+            };
+            words.insert(key.0.clone());
+            encoded.push(key);
+        }
+        keys.push(encoded);
+    }
+    let dict: Vec<_> = words.into_iter().collect();
+    let mut cells = vec![];
+    let mut needs = vec![];
+    for row in keys {
+        let line: Vec<_> = row.into_iter().map(|(p,f)| (dict.binary_search(&p).unwrap(),f)).collect();
+        let mut ids: Vec<_> = line.iter().map(|x|x.0).collect();
+        ids.sort();
+        ids.dedup();
+        if ids.len()>k {return Err(format!("capacity {} {} {k}",needs.len(),ids.len()));}
+        cells.push(line);
+        needs.push(ids);
+    }
+    let book = Book {dict,frames:cells,needs};
+    let mut uses = vec![std::collections::VecDeque::new();book.dict.len()];
+    if indexed {
+        for (t,ids) in book.needs.iter().enumerate() {
+            for &i in ids {uses[i].push_back(t);}
+        }
+    }
+    let mut slots = vec![None;k];
+    let mut visits = 0;
+    let mut steps = vec![];
+    for (t,ids) in book.needs.iter().enumerate() {
+        let mut writes = vec![];
+        for &id in ids {
+            if slots.contains(&Some(id)) {continue;}
+            let j = slots.iter().position(Option::is_none).unwrap_or_else(|| {
+                (0..k).rev().filter(|&j| !ids.contains(&slots[j].unwrap())).max_by_key(|&j| {
+                    if t+1==frames.len() {return usize::MAX;}
+                    let v = slots[j].unwrap();
+                    if indexed {
+                        while uses[v].front().is_some_and(|&u|u<=t) {
+                            visits+=1;
+                            uses[v].pop_front();
+                        }
+                        visits+=usize::from(!uses[v].is_empty());
+                        return uses[v].front().copied().unwrap_or(usize::MAX);
+                    }
+                    for u in t+1..frames.len() {
+                        for &future in &book.needs[u] {
+                            visits+=1;
+                            if future==v {return u;}
+                        }
+                    }
+                    usize::MAX
+                }).unwrap()
+            });
+            writes.push((j,id));
+            slots[j]=Some(id);
+        }
+        let draw = book.frames[t].iter().map(|&(i,f)| (slots.iter().position(|x|*x==Some(i)).unwrap(),f)).collect();
+        steps.push((writes,draw));
+    }
+    let text = write_file(s,w,h,k,&book,&steps);
+    let elapsed = begin.elapsed().as_nanos();
+    Ok(format!("{elapsed} {packed} {visits} {} {} {text}",loads(&steps),text.len()))
 }

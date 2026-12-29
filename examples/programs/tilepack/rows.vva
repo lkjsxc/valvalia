@@ -57,7 +57,7 @@ pub fn request(s: Shape, tag: Tag, saved: &Saved, screen: &[u8]) -> Request {
     Request { tag, shape: s, old: saved.clone(), pixels }
 }
 
-fn differs(old: &[u8], incoming: &[u8], s: Shape, index: usize) -> bool {
+pub fn differs(old: &[u8], incoming: &[u8], s: Shape, index: usize) -> bool {
     if old.is_empty() {
         return true;
     }

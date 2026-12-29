@@ -39,16 +39,46 @@ pub fn decode(bytes: &[u8], side: usize, flip: usize) -> Vec<u8> {
     reflect(&data, side, flip)
 }
 
-pub fn choose(pixels: &[u8], side: usize) -> Tile {
-    let mut best = Tile { bytes: pack(side, pixels), flip: 0 };
-    for flip in 1..4 {
-        let candidate = reflect(pixels, side, flip);
-        let bytes = pack(side, &candidate);
-        if bytes < best.bytes {
-            best = Tile { bytes, flip };
+// Compare reflected bytes in place. Often the first byte decides, and
+// neither a transformed pixel vector nor a second pair of planes is needed.
+fn reflected_byte(word: &[u8], side: usize, i: usize, flip: usize) -> u8 {
+    let mut j = i;
+    if flip >= 2 {
+        j = i ^ (side - 1);
+    }
+    if flip & 1 == 0 {
+        return word[j];
+    }
+    word[j].reverse_bits() << (8 - side)
+}
+
+fn earlier(word: &[u8], side: usize, trial: usize, best: usize) -> bool {
+    for i in 0..word.len() {
+        let a = reflected_byte(word, side, i, trial);
+        let b = reflected_byte(word, side, i, best);
+        if a != b {
+            return a < b;
         }
     }
-    best
+    false
+}
+
+pub fn choose(pixels: &[u8], side: usize) -> Tile {
+    let mut bytes = pack(side, pixels);
+    let mut flip = 0usize;
+    for candidate in 1..4 {
+        if earlier(&bytes, side, candidate, flip) {
+            flip = candidate;
+        }
+    }
+    if flip != 0 {
+        let mut best = Vec::new();
+        for i in 0..bytes.len() {
+            best.push(reflected_byte(&bytes, side, i, flip));
+        }
+        bytes = best;
+    }
+    Tile { bytes, flip }
 }
 
 pub fn all(movie: &Movie) -> Vec<Tile> {

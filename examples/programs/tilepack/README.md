@@ -4,8 +4,8 @@ From the repository root set VALVALIA_COMPILER to the valvalia executable
 with its sibling library directory. Each stage checks all earlier stages too.
 
 ```sh
-python3 -B examples/programs/tilepack/check.py interpreter --through 10
-python3 -B examples/programs/tilepack/check.py native --through 10
+python3 -B examples/programs/tilepack/check.py interpreter --through 11
+python3 -B examples/programs/tilepack/check.py native --through 11
 "$VALVALIA_COMPILER" run examples/programs/tilepack/main.vva --no-store \
   --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native \
   --grant input --grant out < examples/programs/tilepack/fixtures/grid.txt
@@ -48,3 +48,23 @@ with the same oracle and fixture.
 python3 -B examples/programs/tilepack/mutant.py interpreter
 python3 -B examples/programs/tilepack/mutant.py native
 ```
+
+## Costs
+
+The timing entry reads the same movie after either `full` or `changed`.
+It takes an additional `--grant clock`. One monotonic interval starts after
+reading pixels and stops after building the complete TP1 string. It includes
+dictionary construction, planning and serialization. It excludes compilation,
+input, output and oracle work. The Rust comparison uses Instant in the
+equivalent interval. Every measured response must match the independent
+file, pixel and counter checks before times are printed.
+
+The repeated run ends with a new screen. The scrolling strip advances two
+cells each time. The late workload uses the movie after changing its last
+screen. Both strategies start from those pixels. The changed path compares
+each tile against the preceding frame. Packed counts logical tiles, visits
+counts demand IDs inspected by forward queries or use-list entries inspected
+by cursors, including expired ones. Constructing the lists takes one insertion
+per distinct frame demand in addition to those queries. Loads count writes
+and bytes count ASCII without the newline. The final frame needs no future
+query. Measurements are short single observations on a shared machine.

@@ -61,7 +61,7 @@ impl Cache {
         pinned
     }
 
-    fn select(&self, pinned: &[bool], uses: &mut Uses, t: usize, ahead: bool) -> usize {
+    fn select(&self, pinned: &[bool], uses: &mut Uses, t: usize, ahead: bool, book: &Book) -> usize {
         for slot in 0..self.absent {
             if self.resident[slot] == self.empty {
                 return slot;
@@ -71,10 +71,15 @@ impl Cache {
         let mut latest = 0usize;
         for slot in 0..self.absent {
             if !pinned[slot] {
-                if !ahead {
+                if !ahead || t + 1 == book.frames.len() {
                     return slot;
                 }
-                let when = uses.next(self.resident[slot], t);
+                let id = self.resident[slot];
+                let when = if uses.by_id.is_empty() {
+                    future::scan(book, id, t, uses)
+                } else {
+                    uses.next(id, t)
+                };
                 if when > latest {
                     choice = slot;
                     latest = when;
@@ -84,13 +89,14 @@ impl Cache {
         choice
     }
 
-    fn draw(&mut self, frame: &Frame, uses: &mut Uses, t: usize, ahead: bool) -> Step {
+    fn draw(&mut self, book: &Book, uses: &mut Uses, t: usize, ahead: bool) -> Step {
+        let frame = &book.frames[t];
         let mut writes = Vec::new();
         let mut draws = Vec::new();
         let mut pinned = self.pins(frame);
         for &id in &frame.need {
             if self.location[id] == self.absent {
-                let slot = self.select(&pinned, uses, t, ahead);
+                let slot = self.select(&pinned, uses, t, ahead, book);
                 self.overwrite(slot, id);
                 pinned[slot] = true;
                 writes.push(Upload { slot, id });
@@ -105,20 +111,21 @@ impl Cache {
 }
 
 pub fn lowest(book: &Book) -> Plan {
-    schedule(book, false)
+    let mut uses = future::counters();
+    schedule(book, false, &mut uses)
 }
 
 pub fn optimal(book: &Book) -> Plan {
-    schedule(book, true)
+    let mut uses = future::index(book);
+    schedule(book, true, &mut uses)
 }
 
-fn schedule(book: &Book, ahead: bool) -> Plan {
-    let mut uses = future::index(book);
+pub fn schedule(book: &Book, ahead: bool, uses: &mut Uses) -> Plan {
     let mut cache = Cache::new(book.dict.len(), book.shape.slots);
     let mut steps = Vec::new();
     let mut loads = 0usize;
     for t in 0..book.frames.len() {
-        let step = cache.draw(&book.frames[t], &mut uses, t, ahead);
+        let step = cache.draw(book, uses, t, ahead);
         loads += step.writes.len();
         steps.push(step);
     }
@@ -169,7 +176,7 @@ pub fn resume(old: &Book, previous: &Plan, book: &Book, uses: &mut Uses, stop: u
         steps.push(step);
     }
     for t in stop..book.shape.frames {
-        let step = cache.draw(&book.frames[t], uses, t, true);
+        let step = cache.draw(book, uses, t, true);
         loads += step.writes.len();
         steps.push(step);
     }

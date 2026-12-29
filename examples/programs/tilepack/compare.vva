@@ -1,0 +1,50 @@
+// Two serial packing strategies. This path has no untrusted worker replies.
+// Both share interning and slot selection, so the cost of the future query
+// and the number of packed tiles can vary independently of output layout.
+use crate::canon::{self, Tile};
+use crate::grid::Movie;
+use crate::input::Fault;
+use crate::{catalog, future, plan, wire};
+
+pub struct Sample {
+    pub packed: usize,
+    pub visits: usize,
+    pub loads: usize,
+    pub text: String,
+}
+
+fn changed(movie: &Movie) -> (Vec<Tile>, usize) {
+    let s = movie.shape;
+    let mut packed = 0usize;
+    let mut tiles: Vec<Tile> = Vec::new();
+    for t in 0..s.frames {
+        for i in 0..s.cells() {
+            if t == 0 || crate::rows::differs(&movie.grids[t - 1], &movie.grids[t], s, i) {
+                let p = s.tile(&movie.grids[t], i);
+                tiles.push(canon::choose(&p, s.side));
+                packed += 1;
+            } else {
+                let previous = tiles[(t - 1) * s.cells() + i].clone();
+                tiles.push(previous);
+            }
+        }
+    }
+    (tiles, packed)
+}
+
+pub fn sample(movie: &Movie, indexed: bool) -> Result<Sample, Fault> {
+    let (tiles, packed) = if indexed {
+        changed(movie)
+    } else {
+        (canon::all(movie), movie.shape.frames * movie.shape.cells())
+    };
+    let book = catalog::build(movie.shape, &tiles)?;
+    let mut uses = if indexed {
+        future::index(&book)
+    } else {
+        future::counters()
+    };
+    let plan = plan::schedule(&book, true, &mut uses);
+    let text = wire::write(&book, &plan);
+    Ok(Sample { packed, visits: uses.visits, loads: plan.loads, text })
+}
