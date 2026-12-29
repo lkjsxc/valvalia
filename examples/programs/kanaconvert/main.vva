@@ -1,5 +1,7 @@
 mod wire;
 mod catalog;
+mod tape;
+mod matches;
 
 use crate::wire::{Fault, fault};
 
@@ -15,6 +17,10 @@ fn request(data: &[u8], out: &mut String) -> Result<(), Fault> {
     let book = catalog::read(&mut fields)?;
     if mode == "D" {
         catalog::describe(&book, out);
+    } else if mode == "M" {
+        let text = fields.take()?;
+        let tape = tape::read(text, fields.pos)?;
+        matches::list(&book, &tape, out);
     } else {
         return Err(fault("mode", 1));
     }

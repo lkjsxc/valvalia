@@ -50,6 +50,72 @@ impl<'a> Reader<'a> {
         Ok(s.into())
     }
 }
+#[derive(Clone, Debug)]
+struct Edge {
+    id: usize,
+    lo: usize,
+    hi: usize,
+    first: usize,
+    last: usize,
+    key: String,
+    value: String,
+    class: usize,
+    price: usize,
+}
+impl Edge {
+    fn show(&self, fee: usize, out: &mut String) {
+        writeln!(
+            out,
+            "word {} {} {} {} {} {} {} {}\t{}\t{}",
+            self.id,
+            self.lo,
+            self.hi,
+            self.first,
+            self.last,
+            self.class,
+            self.price,
+            fee,
+            self.key,
+            self.value
+        )
+        .unwrap();
+    }
+}
+fn search(book: &Book, text: &str, counts: &[usize]) -> Vec<Vec<Edge>> {
+    let mut rows = vec![];
+    for (lo, (first, ch)) in text.char_indices().enumerate() {
+        let mut row = vec![];
+        for (id, w) in book.entries.iter().enumerate() {
+            if text[first..].starts_with(&w.key) {
+                row.push(Edge {
+                    id,
+                    lo,
+                    hi: lo + w.key.chars().count(),
+                    first,
+                    last: first + w.key.len(),
+                    key: w.key.clone(),
+                    value: w.value.clone(),
+                    class: w.class,
+                    price: w.base.saturating_sub(counts[id]),
+                });
+            }
+        }
+        row.push(Edge {
+            id: book.entries.len() + lo,
+            lo,
+            hi: lo + 1,
+            first,
+            last: first + ch.len_utf8(),
+            key: ch.into(),
+            value: ch.into(),
+            class: 0,
+            price: 9,
+        });
+        rows.push(row);
+    }
+    rows
+}
+
 fn request(raw: &[u8]) -> Answer<String> {
     if raw.len() > 32768 {
         return Err("line 0".into());
@@ -82,6 +148,19 @@ fn request(raw: &[u8]) -> Answer<String> {
             for (i, w) in book.entries.iter().enumerate() {
                 writeln!(out, "id {i} {} {}\t{}\t{}", w.class, w.base, w.key, w.value).unwrap();
             }
+        }
+        "M" => {
+            let s = r.take()?;
+            if s.chars().count() > 256 {
+                return Err(format!("length {}", r.n));
+            }
+            for edge in search(&book, s, &vec![0; book.entries.len()])
+                .into_iter()
+                .flatten()
+            {
+                edge.show(0, &mut out);
+            }
+            out.push_str("end\n");
         }
         _ => return Err("mode 1".into()),
     }

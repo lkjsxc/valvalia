@@ -1,0 +1,36 @@
+use crate::wire::{Fault, fault};
+
+// offsets includes a sentinel, so every scalar range has a byte range.
+pub struct Tape {
+    pub units: Vec<char>,
+    pub offsets: Vec<usize>,
+}
+
+pub fn empty() -> Tape {
+    Tape { units: Vec::new(), offsets: vec![0usize] }
+}
+
+pub fn read(text: &str, field: usize) -> Result<Tape, Fault> {
+    let mut tape = empty();
+    tape.append(text, field)?;
+    Ok(tape)
+}
+
+impl Tape {
+    pub fn len(&self) -> usize {
+        self.units.len()
+    }
+
+    pub fn append(&mut self, text: &str, field: usize) -> Result<(), Fault> {
+        if self.len() + text.chars().count() > 256 {
+            return Err(fault("length", field));
+        }
+        let mut next = self.offsets[self.len()];
+        for scalar in text.chars() {
+            next += scalar.len_utf8();
+            self.units.push(scalar);
+            self.offsets.push(next);
+        }
+        Ok(())
+    }
+}

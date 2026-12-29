@@ -26,6 +26,20 @@ def dump(words, costs=COSTS):
     return answer
 
 
+def choices(book, s, i, counts=()):
+    for j, (key, value, c, b) in enumerate(book):
+        if s.startswith(key, i):
+            yield j, i, key, value, c, max(0, b - (counts[j] if counts else 0))
+    yield len(book) + i, i, s[i], s[i], 0, 9
+
+
+def describe(edge, s, fee=0):
+    j, i, k, v, c, b = edge
+    first = len(s[:i].encode())
+    return (f"word {j} {i} {i+len(k)} {first} {first+len(k.encode())} "
+            f"{c} {b} {fee}\t{k}\t{v}\n")
+
+
 def fixtures(stage):
     yield (HERE / "fixtures/kami.tsv").read_bytes().rstrip(b"\n"), dump(KAMI)
     yield line("D"), dump([])
@@ -44,6 +58,14 @@ def fixtures(stage):
     yield b"D\t0\t0", "error missing 4\n"
     yield b"D\t\xed\xa0\x80", "error utf8 0\n"
     yield b"D" * 32769, "error line 0\n"
+
+    if stage >= 2:
+        for words, s in [(KAMI, "かみを🍣"), (twins, "がか\u3099"), ([], "🦊?"),
+                         (KAMI, ""), (KAMI, "かみか")]:
+            yield line("M", words, COSTS, s), "".join(
+                describe(e, s) for i in range(len(s)) for e in choices(words, s, i)
+            ) + "end\n"
+        yield line("M", [], ZERO, "a"*257), "error length 7\n"
 
 
 def run(cmd, data=b"", timeout=50):
@@ -87,7 +109,7 @@ def check(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", type=int, choices=range(1, 2), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 3), required=True)
     options = parser.parse_args()
     try:
         check(options)

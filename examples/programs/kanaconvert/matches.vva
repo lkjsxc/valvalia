@@ -1,0 +1,82 @@
+use crate::catalog::{Catalog, Entry};
+use crate::tape::Tape;
+
+#[derive(Copy, Clone)]
+pub struct Choice {
+    pub id: usize,
+    pub start: usize,
+    pub end: usize,
+    pub class: usize,
+    pub price: usize,
+}
+
+pub fn field<'a, F: for<'b> Fn(&'b Entry) -> &'b String>(
+    entry: &'a Entry, select: F
+) -> &'a String {
+    select(entry)
+}
+
+pub fn literal(size: usize, start: usize) -> Choice {
+    Choice { id: size + start, start, end: start + 1, class: 0, price: 9 }
+}
+
+pub fn word(book: &Catalog, id: usize, start: usize, uses: usize) -> Choice {
+    let entry = &book.words[id];
+    let price = entry.base.saturating_sub(uses);
+    Choice { id, start, end: start + entry.units.len(), class: entry.class, price }
+}
+
+pub fn fits(input: &[char], start: usize, key: &[char]) -> bool {
+    if start + key.len() > input.len() {
+        return false;
+    }
+    for i in 0..key.len() {
+        if input[start + i] != key[i] {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn at(book: &Catalog, tape: &Tape, start: usize) -> Vec<Choice> {
+    let mut found = Vec::new();
+    for (id, entry) in book.words.iter().enumerate() {
+        if fits(&tape.units, start, &entry.units) {
+            found.push(word(book, id, start, 0));
+        }
+    }
+    found.push(literal(book.words.len(), start));
+    found
+}
+
+pub fn emit(book: &Catalog, tape: &Tape, edge: Choice, out: &mut String) {
+    if edge.id < book.words.len() {
+        let entry = &book.words[edge.id];
+        out.push_str(field(entry, |e: &Entry| &e.spelling));
+    } else {
+        out.push(tape.units[edge.start]);
+    }
+}
+
+pub fn describe(book: &Catalog, tape: &Tape, edge: Choice, fee: usize, out: &mut String) {
+    out.push_str(&format!("word {} {} {} {} {} {} {} {}\t",
+        edge.id, edge.start, edge.end, tape.offsets[edge.start], tape.offsets[edge.end],
+        edge.class, edge.price, fee));
+    if edge.id < book.words.len() {
+        out.push_str(field(&book.words[edge.id], |e: &Entry| &e.reading));
+    } else {
+        out.push(tape.units[edge.start]);
+    }
+    out.push('\t');
+    emit(book, tape, edge, out);
+    out.push('\n');
+}
+
+pub fn list(book: &Catalog, tape: &Tape, out: &mut String) {
+    for start in 0..tape.len() {
+        for edge in at(book, tape, start) {
+            describe(book, tape, edge, 0, out);
+        }
+    }
+    out.push_str("end\n");
+}
