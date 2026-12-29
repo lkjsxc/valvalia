@@ -39,6 +39,22 @@ def parse(line):
             num(3) if size > 3 else 0, num(4, 255, 0) if size > 4 else 0)
 
 
+class Job:
+    def __init__(self, serial, ids):
+        self.serial = serial
+        self.history = {pid: [] for pid in ids}
+
+    def state(self, pid):
+        past = self.history[pid]
+        if not past:
+            return "R"
+        at, op, status = past[-1]
+        return {"stop": "S", "continue": "R", "exit": str(status)}[op]
+
+    def snapshot(self):
+        return "".join(f" {pid}:{self.state(pid)}" for pid in self.history)
+
+
 class Model:
     def __init__(self):
         self.jobs = {}
@@ -57,13 +73,29 @@ class Model:
             if self.serial == 64:
                 return "serial"
             self.serial += 1
-            self.jobs[j] = self.serial
+            self.jobs[j] = Job(self.serial, x)
             return f"launch {j}@{self.serial} {s} {p} {x}"
+        if op in ("stop", "continue", "exit"):
+            if j not in self.jobs:
+                return "unknown"
+            job = self.jobs[j]
+            if job.serial != s:
+                return "stale"
+            if p not in job.history:
+                return "member"
+            allowed = {"R": ["stop", "exit"], "S": ["continue", "exit"]}
+            if op not in allowed.get(job.state(p), []):
+                return "transition"
+            job.history[p].append((at, op, x))
+            return f"report {OPS.index(op)+1} {j}@{s} {p}"
         return f"op {OPS.index(op)+1} {j}@{s} {p} {x}"
 
     def replay(self, lines):
         for at, line in enumerate(lines, 1):
-            yield f"{at} {self.apply(at, line)}"
+            result = self.apply(at, line)
+            snapshot = "".join(f" | {j}@{job.serial}{job.snapshot()}"
+                               for j, job in self.jobs.items())
+            yield f"{at} {result}{snapshot}"
         yield "."
 
 

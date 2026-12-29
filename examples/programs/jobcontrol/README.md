@@ -9,8 +9,8 @@ its library and put rustc (edition 2021) on PATH.
 ```sh
 p=examples/programs/jobcontrol
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter --grant input --grant out < "$p/fixtures/01.log"
-python3 -B "$p/check.py" interpreter --through 1
-python3 -B "$p/check.py" native --through 1
+python3 -B "$p/check.py" interpreter --through 2
+python3 -B "$p/check.py" native --through 2
 rustc --edition=2021 "$p/model.rs" -o target/job-model
 target/job-model < "$p/fixtures/01.log"
 ```
@@ -27,5 +27,5 @@ field and reason. A refusal never uses up a serial.
 
 Bounded input is at most 1 MiB UTF-8, 16384 lines including separators,
 512 events per log and 256 bytes per command. Oversized input or a read
-failure stops the run. The decoder's event output fits within 256 bytes.
+failure stops the run. Member snapshots list R, S or final status in pipeline order. Each event fits within 1 KiB.
 The check writes expected bytes under target before comparing both readers.

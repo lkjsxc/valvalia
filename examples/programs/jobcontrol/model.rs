@@ -1,6 +1,11 @@
 use std::io::{self, Read};
 
-fn decode(line: &str, numbers: &mut Vec<u32>, serial: &mut u32) -> Result<String, String> {
+struct Job {
+    j: u32,
+    serial: u32,
+    pipeline: Vec<(u32, String)>,
+}
+fn decode(line: &str, jobs: &mut Vec<Job>, serial: &mut u32) -> Result<String, String> {
     if line.len() > 256 {
         return Err("1 length".into());
     }
@@ -48,17 +53,21 @@ fn decode(line: &str, numbers: &mut Vec<u32>, serial: &mut u32) -> Result<String
                 }
                 ids.push(p);
             }
-            if numbers.contains(&j) {
+            if jobs.iter().any(|job| job.j == j) {
                 return Ok("busy".into());
             }
-            if numbers.len() == 2 {
+            if jobs.len() == 2 {
                 return Ok("full".into());
             }
             if *serial == 64 {
                 return Ok("serial".into());
             }
             *serial += 1;
-            numbers.push(j);
+            jobs.push(Job {
+                j,
+                serial: *serial,
+                pipeline: ids.iter().map(|&id| (id, "R".into())).collect(),
+            });
             return Ok(format!("launch {j}@{serial} {} {} {ids:?}", w[2], w[3]));
         }
         Some("stop") => (2, 4),
@@ -77,6 +86,24 @@ fn decode(line: &str, numbers: &mut Vec<u32>, serial: &mut u32) -> Result<String
     let s = if len > 1 { n(2, 1, 64)? } else { 0 };
     let p = if len >= 4 { n(3, 1, 999)? } else { 0 };
     let x = if len == 5 { n(4, 0, 255)? } else { 0 };
+    if (2..=4).contains(&op) {
+        let Some(job) = jobs.iter_mut().find(|job| job.j == j) else {
+            return Ok("unknown".into());
+        };
+        if job.serial != s {
+            return Ok("stale".into());
+        }
+        let Some((_, state)) = job.pipeline.iter_mut().find(|(id, _)| *id == p) else {
+            return Ok("member".into());
+        };
+        *state = match (op, state.as_str()) {
+            (2, "R") => "S".into(),
+            (3, "S") => "R".into(),
+            (4, "R" | "S") => x.to_string(),
+            _ => return Ok("transition".into()),
+        };
+        return Ok(format!("report {op} {j}@{s} {p}"));
+    }
     Ok(format!("op {op} {j}@{s} {p} {x}"))
 }
 
@@ -85,11 +112,18 @@ fn main() {
     io::stdin().read_to_string(&mut text).unwrap();
     for log in text.split_terminator(".\n") {
         let mut serial = 0;
-        let mut numbers = Vec::new();
+        let mut jobs = Vec::new();
         for (i, line) in log.lines().enumerate() {
             let result =
-                decode(line, &mut numbers, &mut serial).unwrap_or_else(|e| format!("error {e}"));
-            println!("{} {result}", i + 1);
+                decode(line, &mut jobs, &mut serial).unwrap_or_else(|e| format!("error {e}"));
+            print!("{} {result}", i + 1);
+            for job in &jobs {
+                print!(" | {}@{}", job.j, job.serial);
+                for (id, state) in &job.pipeline {
+                    print!(" {id}:{state}");
+                }
+            }
+            println!();
         }
         println!(".");
     }

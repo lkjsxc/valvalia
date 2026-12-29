@@ -1,31 +1,40 @@
+mod members;
 mod log;
 use crate::log::Command;
 
 struct Shell {
-    numbers: Vec<usize>,
+    jobs: Vec<members::Job>,
     serial: usize,
 }
 
 fn execute(s: &mut Shell, c: Command) -> String {
     if c.op == log::LAUNCH {
-        if s.numbers.contains(&c.job) { return String::from("busy"); }
-        if s.numbers.len() == 2 { return String::from("full"); }
+        if members::find(&s.jobs, c.job).is_some() { return String::from("busy"); }
+        if s.jobs.len() == 2 { return String::from("full"); }
         if s.serial == 64 { return String::from("serial"); }
         s.serial += 1;
-        s.numbers.push(c.job);
+        s.jobs.push(members::start(&c, s.serial));
         let mode = if c.front { "fg" } else { "bg" };
         return format!("launch {}@{} {} {} {:?}", c.job, s.serial, c.name, mode, c.ids);
+    }
+    if c.op >= log::STOP && c.op <= log::EXIT {
+        let Some(i) = members::find(&s.jobs, c.job) else {
+            return String::from("unknown");
+        };
+        if s.jobs[i].serial != c.serial { return String::from("stale"); }
+        return members::report(&mut s.jobs[i], &c);
     }
     format!("op {} {}@{} {} {}", c.op, c.job, c.serial, c.id, c.status)
 }
 
 fn replay(lines: &[&str], out: &mut Stdout) {
-    let mut s = Shell { numbers: Vec::new(), serial: 0 };
+    let mut s = Shell { jobs: Vec::new(), serial: 0 };
     for i in 0..lines.len() {
-        let answer = match log::decode(i + 1, lines[i]) {
+        let mut answer = match log::decode(i + 1, lines[i]) {
             Ok(c) => execute(&mut s, c),
             Err(e) => format!("error {} {}", e.field, e.reason),
         };
+        members::describe(&s.jobs, &mut answer);
         out.write(format!("{} {}\n", i + 1, answer).as_bytes());
     }
     out.write(b".\n");

@@ -1,0 +1,84 @@
+use crate::log;
+
+// Exit values occupy 0..=255. Other codes can never reach wait as statuses.
+pub const RUN: usize = 256;
+pub const STOPPED: usize = 257;
+
+#[derive(Clone, Copy)]
+pub struct Member {
+    pub id: usize,
+    pub state: usize,
+}
+
+pub struct Job {
+    pub number: usize,
+    pub serial: usize,
+    pub pipeline: Vec<Member>,
+}
+
+pub fn start(c: &log::Command, serial: usize) -> Job {
+    let mut pipeline = Vec::new();
+    for &id in &c.ids {
+        pipeline.push(Member { id, state: RUN });
+    }
+    Job { number: c.job, serial, pipeline }
+}
+
+pub fn find(jobs: &[Job], number: usize) -> Option<usize> {
+    for i in 0..jobs.len() {
+        if jobs[i].number == number {
+            return Some(i);
+        }
+    }
+    None
+}
+
+pub fn index(job: &Job, id: usize) -> Option<usize> {
+    for i in 0..job.pipeline.len() {
+        if job.pipeline[i].id == id {
+            return Some(i);
+        }
+    }
+    None
+}
+
+pub fn transition(old: usize, op: usize, status: usize) -> Option<usize> {
+    if old == RUN && op == log::STOP {
+        return Some(STOPPED);
+    }
+    if old == STOPPED && op == log::CONT {
+        return Some(RUN);
+    }
+    if old >= RUN && op == log::EXIT {
+        return Some(status);
+    }
+    None
+}
+
+pub fn report(job: &mut Job, c: &log::Command) -> String {
+    let Some(i) = index(job, c.id) else {
+        return String::from("member");
+    };
+    let old = job.pipeline[i].state;
+    let Some(next) = transition(old, c.op, c.status) else {
+        return String::from("transition");
+    };
+    job.pipeline[i].state = next;
+    format!("report {} {}@{} {}", c.op, c.job, c.serial, c.id)
+}
+
+pub fn describe(jobs: &[Job], out: &mut String) {
+    for job in jobs {
+        out.push_str(&format!(" | {}@{}", job.number, job.serial));
+        for member in &job.pipeline {
+            out.push_str(&format!(" {}:", member.id));
+            if member.state == RUN {
+                out.push_str("R");
+            } else if member.state == STOPPED {
+                out.push_str("S");
+            } else {
+                out.push_str(&format!("{}", member.state));
+            }
+        }
+    }
+}
