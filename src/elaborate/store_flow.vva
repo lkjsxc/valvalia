@@ -488,6 +488,28 @@ impl Compiler<'_> {
                 }
             }
         }
+        // A call that stores B into C can read every source of B allowed
+        // on entry to the caller. If B is in another argument and can hold
+        // A from C's argument, the caller must also describe C from A.
+        if let Some(ir::ReturnSource::Leaves(entry)) = &function.return_source {
+            let mut indirect: Vec<ViewMove> = Vec::new();
+            for ((parameter, to), (other, from)) in &exchanges {
+                if parameter == other { continue; }
+                for leaf in entry {
+                    if leaf.store != Some(*other) || leaf.projections != *from { continue; }
+                    let ir::LeafOrigin::Inputs { inputs, .. } = &leaf.origin else { continue; };
+                    for input in inputs {
+                        if input.index != *parameter || input.projections == *to { continue; }
+                        let ty = function.locals[*parameter].ty;
+                        if !self.behind_exclusive(ty, &input.projections) { continue; }
+                        if flow.shared(*parameter, &input.projections) {
+                            indirect.push(((*parameter, to.clone()), (*parameter, input.projections.clone())));
+                        }
+                    }
+                }
+            }
+            for pair in indirect { exchanges.insert(pair); }
+        }
         self.exchange_contract(caller, source, exchanges)
     }
 
@@ -743,11 +765,7 @@ impl<'a> Flow<'a> {
         for (parameter, to) in self.leaves(target) {
             for (other, from) in &supplies {
                 if (*other == parameter && *from == to) || from.is_empty() { continue; }
-                let ty = self.function.locals[*other].ty;
-                let shared = crate::check::projected_type(self.types, ty, from).is_some_and(|leaf: usize| -> bool {
-                    matches!(self.types[leaf].kind, ir::TypeKind::Ref { mutable: false, .. })
-                });
-                if shared { exchanges.insert(((parameter, to.clone()), (*other, from.clone()))); }
+                if self.shared(*other, from) { exchanges.insert(((parameter, to.clone()), (*other, from.clone()))); }
             }
         }
     }
@@ -776,6 +794,12 @@ impl<'a> Flow<'a> {
             }
         }
         found
+    }
+
+    fn shared(&self, parameter: usize, path: &[ir::Projection]) -> bool {
+        crate::check::projected_type(self.types, self.function.locals[parameter].ty, path).is_some_and(|leaf: usize| -> bool {
+            matches!(self.types[leaf].kind, ir::TypeKind::Ref { mutable: false, .. })
+        })
     }
 
     fn leaves(&self, start: (usize, Vec<ir::Projection>)) -> Vec<(usize, Vec<ir::Projection>)> {

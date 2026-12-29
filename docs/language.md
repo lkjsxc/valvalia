@@ -1348,6 +1348,7 @@ field holds a view too, what it points into stays borrowed until the drop. This 
 each field can point into, not a type written for the local: after `let p: P = (guard, &n)` with
 `type P<'a> = (Guard<'a>, &'a u64)`, `n` may change once `p.1` is no longer used, where Rust
 refuses (E0506). The result of a call follows the lifetimes in the signature.
+In a record literal, valvalia tracks fields separately even when they share a lifetime. In `Pair { x: &short, y: &keep }` a copy of `y` may outlive `short` while `keep` remains borrowed. Rust refuses this.
 [Cases](../tests/conformance/temporary_scopes/).
 
 Two orders still differ from Rust's. When a jump leaves an unfinished tuple, array or call,
@@ -1462,6 +1463,9 @@ the same or a shorter declared lifetime, as in `self.now = &self.source[a..b]` o
 `self.names.push(name)`. The body shows which fields it exchanges. The caller then
 keeps the source borrowed for as long as the stored view lives, also after
 `source` itself is replaced ([cases](../tests/conformance/own_stores/)).
+A [forwarded call](../tests/conformance/own_stores/through_argument.vva) can read
+any view its caller may have stored in another argument. A view that reaches a
+field this way [keeps its source borrowed](../tests/conformance/own_stores/reject_through_argument.vva).
 If a body can copy a view from one field into a second and from there into a
 third, the third field keeps [both possible sources](../tests/conformance/own_stores/nested_exchange.vva).
 Each transfer still needs [compatible lifetimes](../tests/conformance/own_stores/reject_nested_exchange.vva).

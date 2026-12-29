@@ -1,0 +1,21 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0502"}
+// The text stays lent after it passes through a second argument.
+struct Pair<'a> { first: &'a str, last: &'a str }
+impl<'a> Pair<'a> {
+    fn take(&mut self, item: &&'a str) { self.last = *item; }
+    fn step(&mut self, item: &mut &'a str) {
+        *item = self.first;
+        self.take(&*item);
+    }
+}
+pub fn probe() -> usize {
+    let mut text = String::from("abc");
+    let mut p = Pair { first: &text, last: "" };
+    let mut item = "";
+    p.step(&mut item);
+    p.first = "";
+    item = "";
+    text.push_str("x");
+    p.last.len() + item.len()
+}

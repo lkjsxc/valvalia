@@ -1,0 +1,20 @@
+// expect: value 3
+// witness: {}
+// The queue item passed on by step can already carry either field's text.
+struct Fault { reason: &'static str }
+struct Pool { reply: Vec<Option<Fault>>, delayed: Vec<Option<Fault>> }
+struct Queue { items: Vec<Option<Fault>> }
+impl Pool {
+    fn deliver(&mut self, i: usize, _item: &mut Option<Fault>) {
+        self.delayed[i] = self.reply[i].take();
+    }
+    fn step(&mut self, q: &mut Queue) {
+        for i in 0..1 { self.deliver(i, &mut q.items[i]); }
+    }
+}
+pub fn probe() -> usize {
+    let mut pool = Pool { reply: vec![Some(Fault { reason: "abc" })], delayed: vec![None] };
+    let mut q = Queue { items: vec![None] };
+    pool.step(&mut q);
+    match &pool.delayed[0] { Some(f) => f.reason.len(), None => 0 }
+}
