@@ -1,0 +1,1 @@
+9 XYZ 3 6 1 0|1 N X A B 8 2|2 N X B B 7 2|3 N Y C S 10 1|4 N X D S 5 3|5 N Y A B 10 1|6 C Y Q|7 C X B|8 N X B B 9 9

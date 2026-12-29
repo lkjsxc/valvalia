@@ -1,5 +1,5 @@
 // One line is one complete exchange. Validate the whole feed before replay.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Command {
     pub n: usize,
     pub op: u8,

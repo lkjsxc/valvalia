@@ -3,7 +3,7 @@ use crate::trade::{Outcome, Trade};
 
 // Store accepted actions in the symbol's book, so a move also moves the
 // evidence needed for a later explanation. A refusal contributes nothing.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Entry {
     pub result: Outcome,
     pub before: usize,

@@ -1,15 +1,11 @@
 use crate::batch::{Exchange, Reply};
 use crate::feed::{Feed, Command};
-use crate::{batch, depth, receipts};
+use crate::{accept, batch, depth, fault, receipts};
 
 // A producer returns only its own symbols. Its second command can be
 // later than the first command of another producer.
-fn by_slot(replies: &[Reply], slot: usize) -> Option<usize> {
-    replies.iter().position(|r| r.stamp.slot == slot)
-}
-
 fn publish(exchange: &mut Exchange, replies: Vec<Reply>, commands: &[Command],
-           fault: usize, out: &mut String) -> bool {
+           fault: usize, out: &mut String) {
     let mut images = Vec::new();
     for &sym in &exchange.symbols {
         images.push(depth::snapshot(exchange.book(sym)));
@@ -17,14 +13,9 @@ fn publish(exchange: &mut Exchange, replies: Vec<Reply>, commands: &[Command],
     let mut cursor = vec![0usize; replies.len()];
     for &c in commands {
         let slot = exchange.owner(c.sym);
-        let Some(index) = by_slot(&replies, slot) else { return false; };
-        let reply = &replies[index];
-        if reply.stamp != exchange.stamp(slot) || cursor[index] >= reply.steps.len() {
-            return false;
-        }
-        let step = &reply.steps[cursor[index]];
+        let index = replies.iter().position(|r| r.stamp.slot == slot).unwrap();
+        let step = &replies[index].steps[cursor[index]];
         cursor[index] += 1;
-        if !step.checked || step.result.command.n != c.n || step.depth.sym != c.sym { return false; }
         step.result.show(out);
         exchange.issued += receipts::publish(&step.result, fault, out);
         exchange.received += 1;
@@ -36,6 +27,52 @@ fn publish(exchange: &mut Exchange, replies: Vec<Reply>, commands: &[Command],
         exchange.slots[reply.stamp.slot] = reply.proposed;
     }
     exchange.round += 1;
+}
+
+fn dispatch(exchange: &Exchange, commands: &[Command], reverse: bool) -> Vec<Reply> {
+    let batches = exchange.route(commands);
+    let mut replies = batch::serial(exchange, batches);
+    if reverse { replies.reverse(); }
+    replies
+}
+
+fn attempt(exchange: &mut Exchange, commands: &[Command], f: &Feed,
+           selector: usize, out: &mut String) -> bool {
+    let mut replies = dispatch(exchange, commands, f.reverse);
+    if selector >= 4 {
+        let issued = exchange.issued;
+        let old = exchange.slots.clone();
+        if !fault::inject(exchange, &mut replies, selector) {
+            out.push_str("fault not applicable\n");
+            return false;
+        }
+        match accept::verify(exchange, &replies, commands) {
+            Ok(_) => {
+                out.push_str("accepted corruption\n");
+                return false;
+            }
+            Err(reason) => {
+                out.push_str(&format!("reject {} {}\n", exchange.round, reason.name));
+            }
+        }
+        if issued != exchange.issued || exchange.slots != old { return false; }
+        replies = dispatch(exchange, commands, f.reverse);
+    }
+    let trades = match accept::verify(exchange, &replies, commands) {
+        Ok(count) => count,
+        Err(reason) => {
+            out.push_str(&format!("invalid {} {}\n", exchange.round, reason.name));
+            return false;
+        }
+    };
+    let before = exchange.issued;
+    publish(exchange, replies, commands, f.fault, out);
+    if f.fault == 0 || f.fault >= 4 {
+        if exchange.issued != before + trades * 2 {
+            out.push_str("receipt count\n");
+            return false;
+        }
+    }
     true
 }
 
@@ -45,13 +82,8 @@ pub fn replay(f: &Feed, out: &mut String) {
     while start < f.commands.len() {
         let end = (start + f.span).min(f.commands.len());
         let commands = &f.commands[start..end];
-        let batches = exchange.route(commands);
-        let mut replies = batch::serial(&exchange, batches);
-        if f.reverse { replies.reverse(); }
-        if !publish(&mut exchange, replies, commands, f.fault, out) {
-            out.push_str("invalid batch\n");
-            return;
-        }
+        let fault = if start == 0 && f.mode >= 9 { f.fault } else { 0usize };
+        if !attempt(&mut exchange, commands, f, fault, out) { return; }
         start = end;
     }
     batch::complete(&exchange, f, out);

@@ -8,6 +8,8 @@ mod ledger;
 mod integrity;
 mod batch;
 mod merge;
+mod accept;
+mod fault;
 mod depth;
 
 fn replay(f: &feed::Feed, out: &mut String) {

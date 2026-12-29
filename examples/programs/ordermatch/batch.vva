@@ -18,7 +18,7 @@ pub struct Batch {
     pub commands: Vec<Command>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Slot {
     pub index: usize,
     pub books: Vec<Book>,

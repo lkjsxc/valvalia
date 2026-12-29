@@ -1,0 +1,85 @@
+// Reconstruct the proposed round privately. No output or linear tokens
+// are produced here. The input exchange remains reusable on every failure.
+use crate::batch::{Exchange, Reply, Step, Slot};
+use crate::feed::Command;
+use crate::trade::Outcome;
+
+pub struct Reason {
+    pub name: &'static str,
+}
+
+fn require(holds: bool, name: &'static str) -> Result<(), Reason> {
+    if !holds { return Err(Reason { name }); }
+    Ok(())
+}
+
+fn identities(exchange: &Exchange, replies: &[Reply]) -> Result<Vec<usize>, Reason> {
+    let n = exchange.slots.len();
+    require(replies.len() == n, "slots")?;
+    let mut indices = vec![n; n];
+    for (i, reply) in replies.iter().enumerate() {
+        let key = reply.stamp;
+        require(key.run == exchange.run, "run")?;
+        require(key.round == exchange.round, "batch")?;
+        require(key.epoch == exchange.epoch, "assignment")?;
+        require(key.slot < n, "slot")?;
+        require(key.slot == reply.proposed.index, "slot")?;
+        require(indices[key.slot] == n, "repeated-slot")?;
+        indices[key.slot] = i;
+    }
+    Ok(indices)
+}
+
+fn executions(got: &Outcome, expected: &Outcome) -> Result<(), Reason> {
+    require(got.trades.len() == expected.trades.len(), "trade-count")?;
+    for (i, &t) in got.trades.iter().enumerate() {
+        let reference = expected.trades[i];
+        require(t.sym == got.command.sym, "symbol")?;
+        require(t.n == got.command.n && t.seq == i + 1, "trade-order")?;
+        require(t.seller == reference.seller, "seller")?;
+        require(t.buyer == reference.buyer, "buyer")?;
+        require(t == reference, "terms")?;
+    }
+    Ok(())
+}
+
+fn outcome(slot: &mut Slot, step: &Step, c: Command) -> Result<(), Reason> {
+    let got = &step.result;
+    require(got.command.sym == c.sym && step.depth.sym == c.sym, "symbol")?;
+    require(got.command == c, "command")?;
+    require(step.checked, "worker-book")?;
+    let expected = slot.advance(c);
+    require(expected.checked, "owner-book")?;
+    require(got.status == expected.result.status, "status")?;
+    executions(got, &expected.result)?;
+    require(step.depth == expected.depth, "depth")?;
+    Ok(())
+}
+
+pub fn verify(exchange: &Exchange, replies: &[Reply],
+              commands: &[Command]) -> Result<usize, Reason> {
+    let indices = identities(exchange, replies)?;
+    let mut reference = exchange.slots.clone();
+    let mut cursors = vec![0usize; replies.len()];
+    let mut trades = 0usize;
+    for (offset, &c) in commands.iter().enumerate() {
+        require(c.n == exchange.received + offset + 1, "feed")?;
+        let slot = exchange.owner(c.sym);
+        let r = &replies[indices[slot]];
+        let i = cursors[slot];
+        require(i < r.steps.len(), "coverage")?;
+        let step = &r.steps[i];
+        require(step.result.command.n == c.n, "coverage")?;
+        outcome(&mut reference[slot], step, c)?;
+        cursors[slot] += 1;
+        trades += step.result.trades.len();
+    }
+    for (slot, &index) in indices.iter().enumerate() {
+        let r = &replies[index];
+        require(cursors[slot] == r.steps.len(), "coverage")?;
+        // This includes closed IDs, accepted history, priorities, individual
+        // remainders and the complete queue representation.
+        require(r.proposed == reference[slot], "state")?;
+    }
+    Ok(trades)
+}

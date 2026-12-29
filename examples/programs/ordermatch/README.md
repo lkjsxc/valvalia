@@ -14,7 +14,7 @@ mkdir -p target
 rustc --edition=2021 "$D/model.rs" -o target/order-model
 target/order-model < "$D/fixtures/why.txt"
 for e in interpreter native; do
-  python3 -B "$D/check.py" "$e" --through 8 || exit 1
+  python3 -B "$D/check.py" "$e" --through 9 || exit 1
 done
 ```
 
@@ -115,3 +115,38 @@ symbol's depth and prints the whole exchange. Thus a round containing
 fills on X, Y, X cannot print both X fills before Y. The delivery flag
 reverses the reply vector without reversing commands in any one reply.
 The expected transcript is identical to mode 7.
+
+## Acceptance and retry
+
+In every batched mode proposals are private. The owner checks run, round,
+assignment epoch, one reply per slot, command coverage and order, refusal
+status, every trade, each depth image and the final proposed books. An
+owner-side replay on private copies uses the same matching code, plus the
+account scan. It catches transmission changes but cannot expose every
+systematic matching bug. The external models provide separate comparisons.
+Only a validated set can publish steps, issue receipts or advance the round.
+
+Mode 9 enables test faults in the first nonempty round. Use
+[the acceptance feed](fixtures/accept.txt) and replace the zero selector.
+Each applicable fault produces `reject round reason` followed by a retry
+from the same committed books. An unsuitable workload gives
+`fault not applicable` and stops that replay.
+
+| Selector | Injected change | Expected reason |
+| --- | --- | --- |
+| 4 | Restart and deliver the previous run's replies | run |
+| 5 | Duplicate a trade | trade-count |
+| 6 | Remove a step without a trade | coverage |
+| 7 | Alter seller ID | seller |
+| 8 | Wrong round | batch |
+| 9 | Wrong symbol in a depth image | symbol |
+| 10 | Reverse two trades | trade-order |
+| 12 | Drop a whole reply | slots |
+| 13 | Alter bid total | depth |
+| 14 | Increase trade quantity | terms |
+| 15 | Remove accepted history | state |
+| 16 | Alter command price | command |
+
+The two external witnesses supply expected fault labels for the applicable
+test feeds and independently compute the clean retry transcript. Only
+valvalia mutates and validates these reply objects.

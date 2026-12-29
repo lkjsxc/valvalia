@@ -1,6 +1,6 @@
 use crate::feed::Command;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Order {
     pub id: u8,
     pub side: u8,
@@ -11,13 +11,13 @@ pub struct Order {
 
 // Levels refer to stable positions in orders, including when a closed
 // order is still needed as evidence against reuse of its ID.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Level {
     pub price: usize,
     pub queue: Vec<usize>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Book {
     pub sym: u8,
     pub history: Vec<crate::history::Entry>,

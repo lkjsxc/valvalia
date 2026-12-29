@@ -17,7 +17,7 @@ pub struct Trade {
     pub next: u8,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Outcome {
     pub command: Command,
     pub status: u8,

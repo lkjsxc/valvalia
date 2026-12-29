@@ -40,6 +40,11 @@ def exhaustive():
 
 
 def cases(stage):
+    if stage >= 9:
+        clean, = fixture("accept")
+        for selector in [0, *range(4, 11), *range(12, 17)]:
+            line = clean.replace(" 0|", f" {selector}|", 1)
+            yield line, answer(line)
     if stage >= 8:
         for line in fixture("batches"):
             expected = answer(line)

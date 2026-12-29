@@ -24,6 +24,11 @@ def answer(line):
     accounts = {}
     log, last, cancelled = {}, {}, set()
     out = ""
+    if int(mode) >= 9 and int(fault) >= 4:
+        causes = {4: "run", 5: "trade-count", 6: "coverage", 7: "seller",
+                  8: "batch", 9: "symbol", 10: "trade-order", 12: "slots",
+                  13: "depth", 14: "terms", 15: "state", 16: "command"}
+        out += f"reject 1 {causes[int(fault)]}\n"
     units = []
     seen = set()
     for record in records:
