@@ -1,0 +1,30 @@
+use crate::model::Show;
+use crate::playback::{Board, Claim};
+use crate::playback;
+
+fn winner(board: &Board, show: &Show, ch: usize) -> Claim {
+    board.claims[ch]
+}
+
+pub fn frame(board: &Board, show: &Show, tick: usize, out: &mut String) {
+    for ch in 0..show.channels {
+        let best = winner(board, show, ch);
+        let mut track = "-";
+        let mut name = "-";
+        if best.active {
+            let cue = &show.cues[best.cue];
+            track = show.tracks[cue.track].name;
+            name = cue.name;
+        }
+        out.push_str(&format!("F {} {} {} {} {} {} - 0\n",
+            tick, ch + 1, best.level, best.level, track, name));
+    }
+}
+
+pub fn play(show: &Show, out: &mut String) {
+    let mut board = playback::start(show);
+    for t in 0..show.last + 1 {
+        playback::step(&mut board, show, t);
+        frame(&board, show, t, out);
+    }
+}

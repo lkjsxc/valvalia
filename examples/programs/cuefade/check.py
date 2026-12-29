@@ -1,4 +1,5 @@
 """Compare complete responses in one batch per engine."""
+from oracle import expected
 import argparse
 import os
 from pathlib import Path
@@ -25,7 +26,7 @@ def cases(stage):
         ("", "1 1 missing"), ("decode 17 0", "1 2 channels"),
         ("decode 1 4096", "1 3 last"), ("decode 16 512", "1 3 frames"),
         ("decode 1 0\ntrack a 2\ntrack a 1", "3 2 duplicate"),
-        (head + " 1 50", "3 6 duplicate"), (head+"77"+"7", "3 5 level"),
+        (head + " 1 50", "3 6 duplicate"), (head+"777", "3 5 level"),
         (head[:-1]+"-1", "3 5 level"), (head[:-3]+"2 1", "3 4 channel"),
         (head+"\ncue no up 1 0", "4 2 track"), (head+"\ncue a up 1 3", "4 3 duplicate"),
         (head+"\ngo 0 bad", "4 3 cue"), (head+"\ngo 0 up 1000001", "4 4 duration"),
@@ -35,6 +36,13 @@ def cases(stage):
         (head+"".join(f"\ncue a x{i} 1 0" for i in range(128)), "131 1 cues"),
     ]:
         yield bad, f"error {at}\n"
+
+    if stage >= 2:
+        start = "play 2 2\ntrack key snap\ncue key A 1 7 2 11\ncue key B 2 0"
+        for events in ("", "\ngo 1 A\ngo 2 B", "\ngo 0 B\ngo 0 A 0"):
+            yield start + events, expected(start + events)
+        yield ("decode 1 1\ntrack key length\ncue key A 1 0\ngo 0 A",
+               "show 1 1\ntrack key 3\ncue key A 1 0\ngo 0 A 3\n")
 
 
 def run(cmd, data=b""):
@@ -65,7 +73,7 @@ def check(engine, stage, pairs):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=("interpreter", "native"))
-    p.add_argument("--through", type=int, required=True, choices=range(1, 2))
+    p.add_argument("--through", type=int, required=True, choices=range(1, 3))
     args = p.parse_args()
     tests = list(cases(args.through))
     try:

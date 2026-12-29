@@ -1,0 +1,58 @@
+"""A timeline of segments per (track, channel), independent of playback state."""
+from fractions import Fraction
+
+
+def read(source):
+    header, *rows = [line.split() for line in source.splitlines()]
+    mode, width, end = header[:3]
+    tracks, cues, actions = {}, {}, []
+    for kind, *a in rows:
+        if kind == "track":
+            name, key = a
+            tracks[name] = len(name) if key == "length" else 0 if key == "snap" else int(key)
+        elif kind == "cue":
+            cues[a[1]] = a[0], dict(zip(map(int, a[2::2]), map(int, a[3::2])))
+        else:
+            actions.append((int(a[0]), kind, *a[1:]))
+    return mode, int(width), int(end), tracks, cues, actions
+
+
+def level(segment, t):
+    if not segment:
+        return 0
+    s, start, target, duration, first, name = segment
+    if t >= s + duration:
+        return target
+    return int(start + Fraction(t - s, duration) * (target - start))
+
+
+def timeline(tracks, cues, actions):
+    by_key = {}
+    for t, op, *fields in actions:
+        if op == "go":
+            name = fields[0]
+            desk, levels = cues[name]
+            d = int(fields[1]) if len(fields) > 1 else tracks[desk]
+            for ch, value in levels.items():
+                line = by_key.setdefault((desk, ch), [])
+                old = line[-1][1] if line else None
+                line.append((t, (t, level(old, t), value, d, old[4] if old else name, name)))
+    return by_key
+
+
+def at(line, t):
+    return next((s for start, s in reversed(line) if start <= t), None)
+
+
+def expected(source):
+    mode, width, end, tracks, cues, actions = read(source)
+    lines = timeline(tracks, cues, actions)
+    out = []
+    for t in range(end + 1):
+        for ch in range(1, width + 1):
+            active = [(desk, seg) for desk in tracks if (seg := at(lines.get((desk, ch), []), t))]
+            desk, seg = max(active, key=lambda pair: level(pair[1], t), default=("-", None))
+            value = level(seg, t)
+            name = seg[-1] if seg else "-"
+            out.append(f"F {t} {ch} {value} {value} {desk} {name} - 0\n")
+    return "".join(out)

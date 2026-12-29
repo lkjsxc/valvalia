@@ -6,7 +6,7 @@ const MAX_FADE: usize = 1000000;
 fn header<'a>(row: &Row<'a>) -> Result<Show<'a>, Error> {
     row.exact(3)?;
     let mode = row.fields[0];
-    if mode != "decode" { return Err(row.fail(0, "mode")); }
+    if mode != "play" && mode != "decode" { return Err(row.fail(0, "mode")); }
     let channels = row.number(1, 1, 16, "channels")?;
     let last = row.number(2, 0, 4095, "last")?;
     if (last + 1) * channels > 8192 { return Err(row.fail(2, "frames")); }
@@ -23,7 +23,13 @@ fn track<'a>(show: &Show, row: &Row<'a>) -> Result<Track<'a>, Error> {
     if show.tracks.len() == 8 { return Err(row.fail(0, "tracks")); }
     let name = row.name(1)?;
     if show.track_id(name).is_some() { return Err(row.fail(1, "duplicate")); }
-    let default = row.number(2, 0, MAX_FADE, "duration")?;
+    let key = row.fields[2];
+    let ticks = if key == "length" || key == "snap" {
+        0usize
+    } else {
+        row.number(2, 0, MAX_FADE, "duration")?
+    };
+    let default = crate::policy::resolve(name, key, ticks);
     Ok(Track { name, default })
 }
 

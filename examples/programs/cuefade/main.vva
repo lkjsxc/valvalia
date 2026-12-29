@@ -2,10 +2,17 @@ mod model;
 mod field;
 mod parse;
 mod dump;
+mod policy;
+mod playback;
+mod output;
 
 fn request(text: &str, out: &mut String) -> Result<(), field::Error> {
     let show = parse::read(text)?;
-    dump::decoded(&show, out);
+    if show.mode == "decode" {
+        dump::decoded(&show, out);
+    } else {
+        output::play(&show, out);
+    }
     Ok(())
 }
 

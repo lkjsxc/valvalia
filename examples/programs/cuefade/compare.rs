@@ -49,7 +49,7 @@ fn read(s: &str) -> Answer<Sheet<'_>> {
         if line == 1 {
             exact(3)?;
             sheet.mode = a[0];
-            if !matches!(a[0], "decode") { return Err(err(1, "mode")); }
+            if !matches!(a[0], "play" | "decode") { return Err(err(1, "mode")); }
             sheet.width = num(1, 1, 16, "channels")?;
             sheet.end = num(2, 0, 4095, "last")?;
             if sheet.width * (sheet.end + 1) > 8192 { return Err(err(3, "frames")); }
@@ -59,7 +59,10 @@ fn read(s: &str) -> Answer<Sheet<'_>> {
             if sheet.desks.len() == 8 { return Err(err(1, "tracks")); }
             let name = label(1)?;
             if sheet.desks.iter().any(|d| d.0 == name) { return Err(err(2, "duplicate")); }
-            sheet.desks.push((name, num(2, 0, 1_000_000, "duration")?));
+            let d = match a[2] {
+                "snap" => 0, "length" => name.len(), _ => num(2, 0, 1_000_000, "duration")?,
+            };
+            sheet.desks.push((name, d));
         } else if a[0] == "cue" {
             if !sheet.log.is_empty() { return Err(err(1, "section")); }
             if sheet.cues.len() == 128 { return Err(err(1, "cues")); }
@@ -120,9 +123,54 @@ fn main() {
     io::stdin().read_to_string(&mut batch).unwrap();
     for part in batch.split('%') {
         let result = match read(part.trim()) {
+            Ok(sheet) if sheet.mode != "decode" => simulate(&sheet),
             Ok(sheet) => render(&sheet),
             Err(e) => e,
         };
         println!("{result}.");
     }
+}
+
+#[derive(Copy, Clone)]
+struct Point {
+    cue: usize,
+    level: usize,
+}
+type Table = Vec<Vec<Option<Point>>>;
+
+fn expand(s: &Sheet, desk: usize) -> Table {
+    let mut table = vec![vec![None; s.width]; s.end+1];
+    for &(t, op) in &s.log {
+        match op {
+            Step::Go(id, d) if s.cues[id].owner == desk => {
+                for &(ch, target) in &s.cues[id].levels {
+                    for row in &mut table[t..] {
+                        let value = if d == 0 { target } else { 0 };
+                        row[ch] = Some(Point { cue: id, level: value });
+                    }
+                }
+            }
+            _ => (),
+        }
+    }
+    table
+}
+
+fn simulate(s: &Sheet) -> String {
+    let tables: Vec<_> = (0..s.desks.len()).map(|i| expand(s, i)).collect();
+    let mut output = String::new();
+    for t in 0..=s.end {
+        for ch in 0..s.width {
+            let best = tables.iter().rev().filter_map(|table| table[t][ch]).max_by_key(|p| p.level);
+            let (v, desk, name) = match best {
+                None => (0, "-", "-"),
+                Some(p) => {
+                    let c = &s.cues[p.cue];
+                    (p.level, s.desks[c.owner].0, c.name)
+                }
+            };
+            writeln!(output, "F {t} {} {v} {v} {desk} {name} - 0", ch+1).unwrap();
+        }
+    }
+    output
 }

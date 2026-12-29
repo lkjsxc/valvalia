@@ -1,0 +1,44 @@
+use crate::model::{Action, Event, Show};
+
+#[derive(Clone, Copy)]
+pub struct Claim {
+    pub active: bool,
+    pub cue: usize,
+    pub level: usize,
+}
+
+pub fn idle() -> Claim {
+    Claim { active: false, cue: 0, level: 0 }
+}
+
+pub struct Board {
+    pub claims: Vec<Claim>,
+    pub cursor: usize,
+}
+
+pub fn start(show: &Show) -> Board {
+    let size = show.tracks.len() * show.channels;
+    Board { claims: vec![idle(); size], cursor: 0 }
+}
+
+fn apply(board: &mut Board, show: &Show, event: Event) {
+    match event.action {
+        Action::Go(id, duration) => {
+            let cue = &show.cues[id];
+            for entry in &cue.targets {
+                let i = cue.track * show.channels + entry.channel;
+                let level = if duration == 0 { entry.level } else { board.claims[i].level };
+                board.claims[i] = Claim { active: true, cue: id, level };
+            }
+        }
+    }
+}
+
+pub fn step(board: &mut Board, show: &Show, tick: usize) {
+    while board.cursor < show.events.len() {
+        let event = show.events[board.cursor];
+        if event.tick != tick { break; }
+        apply(board, show, event);
+        board.cursor += 1;
+    }
+}
