@@ -20,3 +20,8 @@ prints normalized events with one-based positions. Separate sessions with
 and whitespace-separated field. Input is UTF-8 up to 4 MiB, 8192 bytes per
 line, 12500 lines per session, 128 ASCII identifiers up to 32 bytes,
 4096 events and 512 commands. Replies are limited to 1 MiB per session.
+
+`changes` prints each acting frame's enter ID and the affected local's old
+and new value. A dash means absent. Each thread starts empty and can keep
+64 live frames with a total of 128 live variables. An empty stack cannot
+take a set or return. Ending with a live frame is valid.

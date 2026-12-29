@@ -1,4 +1,5 @@
 """Compare complete transcripts, one compiler invocation for a suite of sessions."""
+from oracle import session
 import argparse
 import os
 from pathlib import Path
@@ -14,6 +15,20 @@ HEAD = "symbols f x y g\n"
 RECUR = (FIX / "recursive.trace").read_text()
 
 
+MIXED = HEAD + """0 1 enter f
+0 2 set y 0
+1 1 enter g
+0 3 set x -1
+0 1 enter f
+1 3 set x 17
+0 3 set x 20
+0 4 return
+1 3 set x 17
+0 3 set x 0
+0 4 return
+"""
+
+
 def cases(n):
     yield "rows", RECUR + "script\n" + (FIX / "rows.script").read_text(), (FIX / "rows.out").read_text()
     yield "integer", HEAD + "7 1 enter g\n7 2 set x -9223372036854775808\nscript\nrows\n", (
@@ -27,6 +42,16 @@ def cases(n):
     ]:
         yield loc, source + "\nscript\nrows\n", f"error {loc}\n"
     yield "queries", HEAD + "script\n" + "rows\n"*513, "error 515 1 queries\n"
+
+
+    if n >= 2:
+        for trace in (RECUR, MIXED):
+            yield session("calls", trace, ["changes"])
+        for op in ["return", "set x 0"]:
+            yield "empty", HEAD + f"2 1 {op}\nscript\n", "error 2 1 empty\n"
+        yield "depth", HEAD + "0 1 enter f\n"*65+"script\n", "error 66 1 depth\n"
+        group = "0 1 enter f\n0 2 set x 0\n0 3 set y 4\n0 4 set g 3\n"
+        yield "live", HEAD + group*43+"script\n", "error 173 1 live\n"
 
 
 def run(cmd, data=b"", timeout=45):
@@ -70,7 +95,7 @@ def check(engine, n, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 2))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 3))
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT/"target") as name:

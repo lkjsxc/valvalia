@@ -60,14 +60,55 @@ fn rows(events: &[Event], out: &mut String) {
     }
 }
 
+#[derive(Clone)]
+struct Frame<'a> {
+    id: usize,
+    #[allow(dead_code)]
+    name: &'a str,
+    vars: std::collections::BTreeMap<&'a str, i64>,
+}
+
+type Stacks<'a> = [Vec<Frame<'a>>;8];
+
+fn val(x: Option<i64>) -> String {
+    x.map_or_else(|| "-".into(), |n| n.to_string())
+}
+
+fn apply<'a>(stacks: &mut Stacks<'a>, e: Event<'a>) -> Result<String,String> {
+    let s = &mut stacks[e.t];
+    let fail = |reason: &str| format!("error {} 1 {reason}", e.id+1);
+    if e.op == "enter" {
+        if s.len() >= 64 { return Err(fail("depth")) }
+        s.push(Frame { id: e.id, name: e.name, vars: Default::default() });
+    }
+    let top = s.last().ok_or_else(|| fail("empty"))?;
+    let id = top.id;
+    let mut before = None;
+    let mut after = None;
+    if e.op == "set" {
+        if !top.vars.contains_key(e.name) && s.iter().map(|f| f.vars.len()).sum::<usize>() == 128 {
+            return Err(fail("live"))
+        }
+        before = s.last_mut().unwrap().vars.insert(e.name,e.value);
+        after = Some(e.value);
+    } else if e.op == "return" {
+        s.pop();
+    }
+    Ok(format!("event {} frame {id} {} -> {}\n",e.id,val(before),val(after)))
+}
+
 fn session(lines: &[&str]) -> Result<String,String> {
     let cut = lines.iter().position(|s| *s == "script")
         .ok_or_else(|| format!("error {} 1 script",lines.len()+1))?;
     let (_names, events) = parse(&lines[..cut])?;
+    let mut stacks: Stacks = Default::default();
+    let mut changes = String::new();
+    for &e in &events { changes.push_str(&apply(&mut stacks, e)?); }
     let mut out = String::new();
     for (i, line) in lines.iter().enumerate().skip(cut+1) {
         if i-cut > 512 { return Err(format!("error {} 1 queries",i+1)) }
         match *line {
+            "changes" => out.push_str(&changes),
             "rows" => rows(&events, &mut out),
             _ => out.push_str("bad command\n"),
         }
