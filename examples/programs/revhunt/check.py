@@ -105,6 +105,21 @@ def cases(stage):
         yield Search("R T:R").case("round 4 2;audit")
 
 
+    if stage >= 10:
+        graph = "R A:R B:R C:R D:R T:A,B,C,D"
+        for script in [
+            "round 2 2;hold 2 2;pass D;plan 2;deliver ok;audit;round 2 2;state;audit",
+            "hold 2 2;hold 1 1;skip C;deliver ok;deliver ok;hold 2 2;deliver ok;audit",
+            "issue 2;hold 2 2;reply 1 1 A pass;deliver ok;pending;reply 1 2 B fail;state",
+            "hold 3 1;restart;deliver ok;audit;round 3 1",
+            "round 2 2;hold 2 2;pass Z;deliver ok;audit;hold 2 2;deliver bad;deliver ok",
+        ]:
+            yield Search(graph).case(script)
+        for fault in ("slot", "version", "missing", "count", "group", "size"):
+            yield Search(graph).case(f"round 2 2;audit;pass D;hold 2 2;deliver {fault};audit;"
+                                     "round 2 2;audit;state")
+
+
 def run(cmd, data=b"", timeout=300):
     result = subprocess.run(cmd, cwd=ROOT, input=data, stdout=subprocess.PIPE,
                             timeout=timeout, check=True)

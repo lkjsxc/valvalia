@@ -13,8 +13,8 @@ From the repository root with VALVALIA_COMPILER pointing at the binary beside li
 ```sh
 p=examples/programs/revhunt
 echo 'R A:R B:R T:B,A | graph' | "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter --grant input --grant out
-python3 -B "$p/check.py" interpreter --through 9
-python3 -B "$p/check.py" native --through 9
+python3 -B "$p/check.py" interpreter --through 10
+python3 -B "$p/check.py" native --through 10
 ```
 
 The check also builds the independent witness with rustc and saves input and
@@ -61,3 +61,10 @@ after closure. The owner retains groups between compatible rounds and checks
 the proposals against a fresh scan before committing. Each slot reports its
 index, useful choices examined and two best group-size vectors when present.
 The audit command dumps all retained group masks, with bit i for cause i.
+
+hold S B computes one batch without installing it. Use deliver ok to check
+the delayed result. It is stale after a restart or any accepted answer,
+even when the same choices would still win. The first matching reply for a
+pending test remains valid after its partner reports. The script can exercise
+rejection with deliver missing, slot, version, count, group or size. These
+alter the last proposal only. Retry with round to use the last accepted state.

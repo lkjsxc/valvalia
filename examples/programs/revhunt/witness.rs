@@ -65,6 +65,7 @@ fn request(line: &str) -> String {
         Ok(g) => g, Err((i, why)) => return format!("error {i} {why}"),
     };
     let mut out = String::new();
+    let mut held = None;
     let mut saved = "saved 0.0".to_owned();
     let mut desk = Desk::default();
     let mut e = Evidence::start(&g, 1);
@@ -75,6 +76,29 @@ fn request(line: &str) -> String {
             ["graph"] => g.graph(),
             ["causes"] => g.explain(&e.live),
             ["rank"] => e.ranked(&g),
+            ["hold",w,b] => match layout(w,b) {
+                None => "reject layout".into(),
+                Some(_) if held.is_some() => "reject occupied".into(),
+                Some(config) => {
+                    held=Some((e.run,e.log.len(),config));
+                    format!("held {}.{}",e.run,e.log.len())
+                }
+            },
+            ["deliver",fault] => match *fault {
+                "slot"|"version"|"missing"|"count"|"size"|"group"|"ok" => match held.take() {
+                    None => "reject empty".into(),
+                    Some((r,v,_)) if (r,v)!=(e.run,e.log.len()) => "reject stale".into(),
+                    Some((_,_,(width,budget))) => match *fault {
+                        "slot"|"version"|"missing" => "reject identity".into(),
+                        "ok" => {
+                            let (text,slots)=summary(&g,&e,&desk,width,budget);
+                            saved=slots; text
+                        }
+                        _ => "reject contents".into(),
+                    }
+                },
+                _ => "reject fault".into(),
+            },
             ["audit"] => saved.clone(),
             ["round",w,b] => if let Some((width,budget))=layout(w,b) {
                 let (text,slots)=summary(&g,&e,&desk,width,budget);

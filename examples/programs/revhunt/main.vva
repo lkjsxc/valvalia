@@ -1,3 +1,4 @@
+mod delivery;
 mod layout;
 mod leaders;
 mod worker;
@@ -27,6 +28,7 @@ fn request(line: &str) -> String {
     let sets = ancestry::build(&h);
     let mut e = evidence::start(&sets, 1);
     let mut d = tickets::new();
+    let mut inbox = delivery::empty();
     let mut saved = worker::empty();
     let mut count = 0usize;
     for command in script.split(';') {
@@ -39,7 +41,19 @@ fn request(line: &str) -> String {
         }
         let cmd = command.trim();
         let fields: Vec<&str> = cmd.split_ascii_whitespace().collect();
-        if fields.len() == 3 && fields[0] == "round" {
+        if fields.len() == 3 && fields[0] == "hold" {
+            if let Some(config) = layout::parse(fields[1], fields[2]) {
+                delivery::hold(&mut inbox, &e, &sets, &saved, config, &mut out);
+            } else {
+                out.push_str("reject layout");
+            }
+        } else if fields.len() == 2 && fields[0] == "deliver" {
+            if let Some(fault) = delivery::parse(fields[1]) {
+                delivery::deliver(&mut inbox, &h, &sets, &e, &d, &mut saved, fault, &mut out);
+            } else {
+                out.push_str("reject fault");
+            }
+        } else if fields.len() == 3 && fields[0] == "round" {
             if let Some(config) = layout::parse(fields[1], fields[2]) {
                 rounds::run(&h, &sets, &e, &d, &mut saved, config, &mut out);
             } else {

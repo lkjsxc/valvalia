@@ -30,6 +30,7 @@ class Search:
                     failed.update(children[i])
             assert self.tip in failed and 0 not in failed
             self.worlds[cause] = failed
+        self.held = None
         self.reset(1)
 
     def reset(self, run):
@@ -70,6 +71,30 @@ class Search:
         return "causes " + " ".join(paths)
 
     def execute(self, cmd):
+        if cmd.startswith("hold "):
+            _, width, budget = cmd.split()
+            if width not in ("1", "2", "3", "4") or budget not in ("1", "2"):
+                return "reject layout"
+            if self.held:
+                return "reject occupied"
+            self.held = (self.run, len(self.log), int(width), int(budget))
+            return f"held {self.run}.{len(self.log)}"
+        if cmd.startswith("deliver "):
+            fault = cmd.split()[1]
+            if fault not in ("ok", "slot", "version", "missing", "count", "group", "size"):
+                return "reject fault"
+            if self.held is None:
+                return "reject empty"
+            run, v, width, budget = self.held
+            self.held = None
+            if run != self.run or v != len(self.log):
+                return "reject stale"
+            if fault in ("slot", "version", "missing"):
+                return "reject identity"
+            if fault != "ok":
+                return "reject contents"
+            result, self.saved = self.summary(width, budget)
+            return result
         if cmd == "audit":
             return self.saved
         if cmd.startswith("round "):
