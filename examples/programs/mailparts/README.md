@@ -7,7 +7,7 @@ Run from the repository root with the prebuilt compiler and its adjacent library
 V=$VALVALIA_COMPILER
 printf 'Subject: Example\r\n\r\nOne' | "$V" run examples/programs/mailparts/main.vva --no-store --library-dir "${V%/*}/library" --engine native --grant args --grant input --grant out -- headers
 for e in interpreter native; do
-    python3 -B examples/programs/mailparts/check.py "$e" --through 11
+    python3 -B examples/programs/mailparts/check.py "$e" --through 12
 done
 ```
 
@@ -140,3 +140,20 @@ For a reduced iterator measurement, run this for each engine. Expect
 ```
 
 [Observed timings](timings.md) include the original byte loop and the complete-token path.
+
+## Compiler checks
+
+Use --only mistakes for six small pairs. The harness runs each working
+[fixture](fixtures/mistakes/) and changes one expression in a scratch copy.
+It requires a refusal at the recorded site and checks the working output.
+Rust checks the first five pairs with the same data, using scoped threads
+in place of a paired call. Rust has no matching stdout capability rule.
+
+| Broken expression | valvalia | Rust |
+|---|---|---|
+| Return a view of the local copy | E_BORROW | E0515 |
+| Give away the live boundary owner | E_BORROW | E0505 |
+| Edit input while decoding | E_BORROW | E0502 |
+| Use a sent batch | E_MOVE | E0382 |
+| Share an exclusive decoder across arms | E_BORROW | E0499 |
+| Pass stdout to a worker | E_AUTHORITY | outside comparison |

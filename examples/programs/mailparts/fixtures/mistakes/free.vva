@@ -1,0 +1,7 @@
+fn release(mail: Vec<u8>) {}
+pub fn main() -> usize {
+    let mail = vec![45u8, 45, 98];
+    let boundary = &mail[2..];
+    release(mail.clone());
+    boundary.len()
+}

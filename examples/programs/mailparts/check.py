@@ -71,10 +71,6 @@ def cases(stage):
         yield from stage11()
 
 
-def cases_end():
-    pass
-
-
 def stage2():
     for name, body in [("x", b""), ("../data\\test", b"Hi\r\n"), (" ", b"\t"), ("-", b"a")]:
         h = CT + b"application/octet-stream" + NL + named(name) + NL
@@ -350,16 +346,20 @@ def verify(argv, tests):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True)
-    parser.add_argument("--only", choices=["corpus", "speed"])
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 13))
+    parser.add_argument("--only", choices=["corpus", "speed", "mistakes"])
     opt = parser.parse_args()
-    tests = list(cases(opt.through))
+    first = {"speed": 11, "mistakes": 12}
+    if opt.through < first.get(opt.only, 1):
+        parser.error("requested check is beyond --through")
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as work:
         rust = Path(work) / "witness"
-        subprocess.run(["rustc", "--edition=2021", "-O", HERE / "witness.rs",
-                        "-o", rust], check=True, timeout=20)
+        if opt.only != "mistakes":
+            subprocess.run(["rustc", "--edition=2021", "-O", HERE / "witness.rs",
+                            "-o", rust], check=True, timeout=20)
         if opt.only in (None, "corpus"):
+            tests = list(cases(opt.through))
             verify([rust], tests)
             argv = [V, "run", HERE / "main.vva", *FLAGS, "--engine", opt.engine, *GRANTS, "--"]
             verify(argv, tests)
@@ -371,6 +371,9 @@ def main():
             timing = [V, "run", HERE/"main.vva", *FLAGS, "--engine", opt.engine,
                       "--entry", "timing", "--grant", "input", "--grant", "out", "--grant", "clock"]
             speed.measure(timing, opt.engine, *sample)
+        if opt.through >= 12 and opt.only in (None, "mistakes"):
+            import mistakes
+            mistakes.check(V, FLAGS, opt.engine, Path(work))
     print("PASS", opt.engine, opt.through, opt.only or "all")
 
 

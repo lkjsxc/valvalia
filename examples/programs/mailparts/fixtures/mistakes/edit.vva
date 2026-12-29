@@ -1,0 +1,8 @@
+struct Decoder<'a> { input: &'a [u8] }
+pub fn main() -> usize {
+    let mut mail = vec![81u8, 65, 61, 61];
+    let mut scratch = mail.clone();
+    let decoder = Decoder { input: &mail[..] };
+    scratch[0] = 65;
+    decoder.input[0] as usize
+}

@@ -1,0 +1,6 @@
+fn send(batch: Vec<u8>) -> usize { batch.len() }
+pub fn main() -> usize {
+    let batch = vec![65u8, 66, 0];
+    let count = send(batch.clone());
+    count + batch.len()
+}
