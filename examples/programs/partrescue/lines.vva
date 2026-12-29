@@ -7,7 +7,9 @@ pub type Block = [u8; 16];
 pub struct Line {
     pub id: usize,
     pub missing: usize,
-    pub index_xor: usize,
+    unknown: u32,
+    first: usize,
+    stride: usize,
     pub residual: Block,
 }
 
@@ -25,9 +27,25 @@ impl Line {
         }
     }
 
+    fn mask(&self, pos: usize) -> u32 {
+        let local = (pos - self.first) / self.stride;
+        1u32 << local
+    }
+
+    pub fn only(&self) -> usize {
+        assert!(self.missing == 1);
+        self.first + self.stride * self.unknown.trailing_zeros() as usize
+    }
+
+    pub fn accepts(&self, pos: usize) -> bool {
+        self.unknown & self.mask(pos) != 0
+    }
+
     pub fn accept(&mut self, pos: usize, data: &[u8]) {
+        let mask = self.mask(pos);
+        assert!(self.unknown & mask != 0);
         self.missing -= 1;
-        self.index_xor ^= pos;
+        self.unknown ^= mask;
         self.known(data);
     }
 
@@ -36,8 +54,8 @@ impl Line {
             self.known(grid.block(pos));
         } else {
             self.missing += 1;
-            // With a single unknown this aggregate is its exact flat index.
-            self.index_xor ^= pos;
+            let mask = self.mask(pos);
+            self.unknown |= mask;
         }
     }
 
@@ -45,7 +63,9 @@ impl Line {
         let mut line = Line {
             id,
             missing: 0,
-            index_xor: 0,
+            unknown: 0,
+            first: if id < grid.rows { id * grid.cols } else { id - grid.rows },
+            stride: if id < grid.rows { 1 } else { grid.cols },
             residual: [0u8; 16],
         };
         let start = id * grid.width;

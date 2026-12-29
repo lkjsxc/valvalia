@@ -1,5 +1,6 @@
 //! The owner inspects one snapshot at a time, including a final clean round.
 use crate::agreement;
+use crate::injection::Damage;
 use crate::metrics::{self, Totals};
 use crate::grid::Grid;
 use crate::dispatch::{self, Workers};
@@ -20,7 +21,7 @@ pub struct Session {
 
 pub fn start(archive: Archive, number: usize) -> Session {
     let totals = metrics::initial(&archive.grid, archive.workers);
-    let workers = dispatch::create(&archive.grid, archive.workers);
+    let workers = dispatch::create(&archive.grid, archive.workers, archive.policy);
     Session {
         grid: archive.grid,
         totals,
@@ -39,7 +40,7 @@ impl Session {
         self.totals.apply(writes.len(), fresh);
         if fresh {
             agreement::install(&mut self.grid, writes);
-            self.workers = dispatch::create(&self.grid, layout.workers);
+            self.workers = dispatch::create(&self.grid, layout.workers, self.workers.order.policy);
             return true;
         }
         if self.mode == Mode::Retry {
@@ -76,7 +77,7 @@ impl Session {
             }
         }
         if !stalled {
-            if self.workers.complete != self.workers.layout.lines() {
+            if !self.workers.inventory.closed() {
                 out.extend_from_slice(b"incomplete\n");
                 return false;
             }
@@ -84,6 +85,9 @@ impl Session {
             hex(out, &self.grid.data[..self.grid.length]);
         }
         out.push(10);
+        if stalled && self.mode == Mode::Ask {
+            crate::plan::request(out, &self.grid);
+        }
         stalled
     }
 
@@ -97,15 +101,20 @@ impl Session {
     pub fn solve(&mut self, out: &mut Vec<u8>) -> bool {
         loop {
             self.id.step += 1;
-            let mut report = self.workers.inspect(self.id);
+            let damage = match self.mode {
+                Mode::Damaged(d) => d,
+                _ => Damage::None,
+            };
+            let mut report = self.workers.inspect(self.id, damage);
             self.totals.inspect(&report);
             let trace = self.mode != Mode::Restore && self.mode != Mode::Fresh &&
-                self.mode != Mode::Keep;
-            if trace {
+                self.mode != Mode::Keep && self.mode != Mode::Ask;
+            if trace && report.invalid.is_none() {
                 offers::show(out, &self.grid, self.id.step, &report);
             }
-            let audit = self.mode == Mode::Audit;
-            let preview = self.mode == Mode::Scan;
+            let audit = self.mode == Mode::Audit || self.mode == Mode::Stop ||
+                damage != Damage::None;
+            let preview = self.mode == Mode::Scan || self.mode == Mode::Stop;
             let Some(writes) = agreement::plan(&self.grid, &mut report, out, audit, preview) else {
                 return false;
             };

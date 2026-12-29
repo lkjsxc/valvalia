@@ -1,0 +1,68 @@
+//! The sender owns the original file. Read only its supplied input stream.
+//! A request for a listed corner uses the same geometry as a full pack.
+use crate::grid::{self, Grid};
+use crate::wire::{decimal, error, fault, Fault};
+use crate::parity;
+
+use crate::selection::{self, Selection};
+
+struct Request {
+    cols: usize,
+    width: usize,
+    selection: Selection,
+}
+
+fn parse(args: &[Vec<u8>]) -> Result<Request, Fault> {
+    if args.len() < 2 {
+        return Err(fault(1, b"arguments"));
+    }
+    let cols = decimal(&args[0], 1)?;
+    let width = decimal(&args[1], 1)?;
+    let selection = selection::parse(&args[2..])?;
+    Ok(Request { cols, width, selection })
+}
+
+// Read one byte past capacity to distinguish a full grid from an
+// oversized input without buffering the remainder of a pipe.
+fn read(input: &mut Stdin, request: &Request) -> Result<Grid, Fault> {
+    let limit = grid::capacity(request.cols, request.width)?;
+    let mut bytes = vec![0u8; limit + 1];
+    let mut length = 0usize;
+    while length <= limit {
+        let result = input.read(&mut bytes[length..]);
+        match result {
+            Ok(0) => break,
+            Ok(amount) => length += amount,
+            Err(_) => return Err(fault(1, b"read")),
+        }
+    }
+    let mut g = grid::allocate(request.cols, request.width, length)?;
+    for i in 0..length {
+        g.data[i] = bytes[i];
+    }
+    Ok(g)
+}
+
+fn send(
+    args: &[Vec<u8>],
+    input: &mut Stdin,
+    out: &mut Vec<u8>,
+) -> Result<(), Fault> {
+    let request = parse(args)?;
+    let mut grid = read(input, &request)?;
+    if request.selection.entire() {
+        grid.checks = parity::accumulate(&grid);
+        grid.print(out);
+        Ok(())
+    } else {
+        request.selection.supply(&grid, out)
+    }
+}
+
+pub fn run(args: &[Vec<u8>], input: &mut Stdin, out: &mut Stdout) {
+    let mut reply = Vec::new();
+    if let Err(e) = send(args, input, &mut reply) {
+        error(&mut reply, e);
+    }
+    out.write(&reply);
+}

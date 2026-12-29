@@ -1,0 +1,74 @@
+//! Decode bounded lines across arbitrary read boundaries. A complete archive
+//! is private to the decoder until its dot, even across multiple reads.
+use crate::wire::{fault, Fault};
+
+const COMMAND_BYTES: usize = 33000;
+const RECORD_BYTES: usize = 96;
+// Header, one record for each block, one for each line.
+const ARCHIVE_LINES: usize = 1 + 32 * 32 + 2 * 32;
+
+pub enum Unit {
+    Command(Vec<u8>),
+    Archive(Vec<Vec<u8>>),
+    End,
+}
+
+pub struct Reader {
+    source: Stdin,
+    buffer: [u8; 4096],
+    at: usize,
+    end: usize,
+}
+
+pub fn open(source: Stdin) -> Reader {
+    Reader { source, buffer: [0u8; 4096], at: 0, end: 0 }
+}
+
+impl Reader {
+    // EOF without a newline is valid only between commands.
+    fn line(&mut self, record: usize) -> Result<Option<Vec<u8>>, Fault> {
+        let mut bytes: Vec<u8> = Vec::new();
+        let mut limit = if record == 1 { COMMAND_BYTES } else { RECORD_BYTES };
+        loop {
+            if self.at == self.end {
+                self.end = match self.source.read(&mut self.buffer) {
+                    Ok(amount) => amount,
+                    Err(_) => return Err(fault(record, b"read")),
+                };
+                if self.end == 0 {
+                    if record != 1 || bytes.len() != 0 {
+                        return Err(fault(record, b"truncated"));
+                    }
+                    return Ok(None);
+                }
+                self.at = 0;
+            }
+            while self.at < self.end {
+                let byte = self.buffer[self.at];
+                self.at += 1;
+                if byte == 10 { return Ok(Some(bytes)); }
+                if bytes.len() == 0 && byte == 71 { limit = RECORD_BYTES; }
+                if bytes.len() == limit { return Err(fault(record, b"limit")); }
+                bytes.push(byte);
+            }
+        }
+    }
+
+    pub fn next(&mut self) -> Result<Unit, Fault> {
+        let Some(first) = self.line(1)? else { return Ok(Unit::End); };
+        if first.len() == 0 || first[0] != 71 {
+            return Ok(Unit::Command(first));
+        }
+        let mut records = Vec::new();
+        records.push(first);
+        loop {
+            let record = records.len() + 1;
+            let Some(bytes) = self.line(record)? else {
+                return Err(fault(record, b"truncated"));
+            };
+            if bytes.as_slice() == b"." { return Ok(Unit::Archive(records)); }
+            if records.len() == ARCHIVE_LINES { return Err(fault(record, b"limit")); }
+            records.push(bytes);
+        }
+    }
+}

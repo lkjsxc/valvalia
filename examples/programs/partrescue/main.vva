@@ -1,5 +1,14 @@
 //! Part Rescue consumes only supplied bytes. All I/O belongs to this owner.
+mod input;
+mod response;
+mod injection;
 mod wire;
+mod sender;
+mod selection;
+mod plan;
+mod join;
+mod inventory;
+mod schedule;
 mod metrics;
 mod measurement;
 mod agreement;
@@ -50,93 +59,69 @@ fn request(saved: &mut Option<recover::Session>, line: &[u8], out: &mut Vec<u8>)
     Err(fault(1, b"command"))
 }
 
-struct Frame {
+struct Owner {
     clock: Option<Clock>,
     archive: usize,
     previous: Option<protocol::Update>,
-    lines: Vec<Vec<u8>>,
     saved: Option<recover::Session>,
 }
 
-impl Frame {
-    fn accept(&mut self, line: Vec<u8>, reply: &mut Vec<u8>) -> bool {
-        let active = self.lines.len() != 0;
-        if !active && (line.len() == 0 || line[0] != 71) {
-            if let Err(e) = request(&mut self.saved, &line, reply) { error(reply, e); }
-            return true;
+impl Owner {
+    fn receive(&mut self, lines: &[Vec<u8>], out: &mut Vec<u8>) -> Result<(), Fault> {
+        self.saved = None;
+        self.archive += 1;
+        let previous = self.previous.take();
+        let archive = parse::read(lines)?;
+        if let Some(timer) = self.clock.as_mut() {
+            measurement::run(&archive, self.archive, timer, out);
+            return Ok(());
         }
-        if active && line.as_slice() == b"." {
-            self.saved = None;
-            self.archive += 1;
-            let previous = self.previous.take();
-            match parse::read(&self.lines) {
-                Ok(archive) => {
-                    if let Some(timer) = self.clock.as_mut() {
-                        measurement::run(&archive, self.archive, timer, reply);
-                    } else if archive.mode == parse::Mode::List {
-                        archive.grid.print(reply);
-                    } else {
-                        let archive_mode = archive.mode;
-                        let mut session = recover::start(archive, self.archive);
-                        if archive_mode == parse::Mode::Retry { session.previous = previous; }
-                        if session.advance(reply) {
-                            self.saved = Some(session);
-                        } else if archive_mode == parse::Mode::Retry {
-                            self.previous = session.previous;
-                        }
-                    }
-                }
-                Err(e) => error(reply, e),
-            }
-            self.lines.clear();
-        } else {
-            if self.lines.len() == 1089 || line.len() > 96 {
-                error(reply, fault(self.lines.len() + 1, b"limit"));
-                return false;
-            }
-            self.lines.push(line);
+        if archive.mode == parse::Mode::List {
+            archive.grid.print(out);
+            return Ok(());
         }
-        true
+        let retry = archive.mode == parse::Mode::Retry;
+        let mut session = recover::start(archive, self.archive);
+        if retry { session.previous = previous; }
+        if session.advance(out) {
+            self.saved = Some(session);
+        } else if retry {
+            self.previous = session.previous;
+        }
+        Ok(())
     }
 }
 
-pub fn main(input: Stdin, out: Stdout) {
+pub fn send(mut args: Arguments, mut input: Stdin, mut out: Stdout) {
+    let words = args.args();
+    sender::run(&words, &mut input, &mut out);
+}
+
+pub fn main(input: Stdin, out: Stdout, threads: Threads) {
     drive(input, out, None);
 }
 
-pub fn timed(input: Stdin, out: Stdout, clock: Clock) {
+pub fn timed(input: Stdin, out: Stdout, clock: Clock, threads: Threads) {
     drive(input, out, Some(clock));
 }
 
-fn drive(mut input: Stdin, mut out: Stdout, clock: Option<Clock>) {
-    let mut frame = Frame { clock, archive: 0, previous: None, lines: Vec::new(), saved: None };
-    let mut chunk = [0u8; 4096];
-    let mut line: Vec<u8> = Vec::new();
+fn drive(input: Stdin, mut out: Stdout, clock: Option<Clock>) {
+    let mut reader = input::open(input);
+    let mut owner = Owner { clock, archive: 0, previous: None, saved: None };
     let mut reply: Vec<u8> = Vec::new();
     loop {
-        let size = input.read(&mut chunk).unwrap();
-        if size == 0 { break; }
-        for i in 0..size {
-            let byte = chunk[i];
-            if byte == 10 {
-                let complete = std::mem::take(&mut line);
-                let more = frame.accept(complete, &mut reply);
-                if reply.len() != 0 {
-                    out.write(&reply);
-                    reply.clear();
-                }
-                if !more { return; }
-            } else {
-                if line.len() == 33000 {
-                    out.write(b"error 1 limit\n");
-                    return;
-                }
-                line.push(byte);
+        let result = match reader.next() {
+            Ok(input::Unit::Command(line)) => request(&mut owner.saved, &line, &mut reply),
+            Ok(input::Unit::Archive(lines)) => owner.receive(&lines, &mut reply),
+            Ok(input::Unit::End) => return,
+            Err(e) => {
+                error(&mut reply, e);
+                out.write(&reply);
+                return;
             }
-        }
-    }
-    if line.len() != 0 || frame.lines.len() != 0 {
-        error(&mut reply, fault(frame.lines.len() + 1, b"truncated"));
+        };
+        if let Err(e) = result { error(&mut reply, e); }
         out.write(&reply);
+        reply.clear();
     }
 }

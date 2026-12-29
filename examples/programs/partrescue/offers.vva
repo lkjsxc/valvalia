@@ -14,10 +14,11 @@ pub struct Proposal {
 pub struct Report {
     pub proposals: Vec<Proposal>,
     pub errors: Vec<usize>,
+    pub invalid: Option<crate::inventory::Invalid>,
 }
 
 pub fn empty() -> Report {
-    Report { proposals: Vec::new(), errors: Vec::new() }
+    Report { proposals: Vec::new(), errors: Vec::new(), invalid: None }
 }
 
 pub fn gather(lines: &[Line]) -> Report {
@@ -30,7 +31,7 @@ pub fn gather(lines: &[Line]) -> Report {
         } else if line.missing == 1 {
             report.proposals.push(Proposal {
                 line: line.id,
-                pos: line.index_xor,
+                pos: line.only(),
                 bytes: line.residual,
             });
         }
@@ -57,6 +58,12 @@ pub fn show(out: &mut Vec<u8>, g: &Grid, round: usize, report: &Report) {
 }
 
 pub fn failed_line(out: &mut Vec<u8>, g: &Grid, report: &Report) -> bool {
+    if let Some(why) = report.invalid {
+        out.extend_from_slice(b"reply ");
+        out.extend_from_slice(why.name());
+        out.push(10);
+        return true;
+    }
     if report.errors.len() == 0 { return false; }
     out.extend_from_slice(b"bad ");
     label(out, g.rows, report.errors[0]);

@@ -1,4 +1,8 @@
 //! One proposal join followed by one update join per accepted batch.
+use crate::injection::{self, Damage};
+use crate::join::{self, Gather, Scatter};
+use crate::schedule::{self, Order, Policy};
+use crate::inventory::{self, Inventory};
 use crate::grid::Grid;
 use crate::delivery::Checked;
 use crate::offers::{self, Proposal, Report};
@@ -7,27 +11,30 @@ use crate::worker::{self, Slot};
 
 pub struct Workers {
     pub layout: Layout,
+    pub order: Order,
     slots: Vec<Slot>,
-    pub complete: usize,
+    pub inventory: Inventory,
 }
 
-pub fn create(grid: &Grid, count: usize) -> Workers {
+pub fn create(grid: &Grid, count: usize, policy: Policy) -> Workers {
+    let order = schedule::arrange(policy, count);
     let layout = protocol::layout(grid, count);
     let mut slots = Vec::new();
     for index in 0..count {
         slots.push(worker::assigned(grid, layout, index));
     }
-    Workers { layout, slots, complete: 0 }
+    if policy == Policy::Reverse || policy == Policy::Rotate {
+        slots.reverse();
+    }
+    let inventory = inventory::create(&slots, layout);
+    Workers { layout, order, slots, inventory }
 }
 
-fn merge(report: &mut Report, reply: Reply, layout: Layout) {
+fn merge(report: &mut Report, reply: Reply) {
     for line in reply.report.errors {
-        assert!(layout.owner(line) == reply.worker);
         report.errors.push(line);
     }
     for p in reply.report.proposals {
-        assert!(layout.owner(p.line) == reply.worker);
-        assert!(layout.contains(p.line, p.pos));
         report.proposals.push(p);
     }
 }
@@ -49,34 +56,45 @@ pub fn route(id: Request, layout: Layout, writes: &[Proposal]) -> Vec<Parcel> {
 
 impl Workers {
     fn gather(&mut self, id: Request) {
-        for slot in &mut self.slots {
-            slot.inspect(id);
+        if self.order.parallel() {
+            std::slice::par_for_each(&mut self.slots, |_, slot| {
+                slot.inspect(id);
+            });
+        } else {
+            for slot in &mut self.slots {
+                slot.inspect(id);
+            }
         }
     }
 
     fn scatter(&mut self, id: Request) {
         let layout = self.layout;
-        for slot in &mut self.slots {
-            slot.deliver(layout, id);
+        if self.order.parallel() {
+            std::slice::par_for_each(&mut self.slots, |_, slot| {
+                slot.deliver(layout, id);
+            });
+        } else {
+            for slot in &mut self.slots {
+                slot.deliver(layout, id);
+            }
         }
     }
 
-    pub fn inspect(&mut self, id: Request) -> Report {
+    pub fn inspect(&mut self, id: Request, damage: Damage) -> Report {
         self.gather(id);
         let mut report = offers::empty();
-        let mut examined = 0usize;
-        self.complete = 0;
+        self.inventory.complete = 0;
         // Move replies out only after every slot has finished.
-        for slot in &mut self.slots {
-            let reply = slot.reply.take().unwrap();
-            assert!(reply.id.matches(id));
-            assert!(reply.worker == slot.index);
-            assert!(reply.examined == slot.lines.len());
-            examined += reply.examined;
-            self.complete += reply.complete;
-            merge(&mut report, reply, self.layout);
+        let mut replies = join::drain(&mut self.slots, &self.order, id, Gather {});
+        injection::change(&mut replies, self.layout, damage);
+        match self.inventory.check(id, self.layout, &replies, &self.slots, &self.order) {
+            Ok(complete) => self.inventory.complete = complete,
+            Err(why) => report.invalid = Some(why),
         }
-        assert!(examined == self.layout.lines());
+        // Even a rejected batch goes to the owner for linear disposal.
+        for reply in replies {
+            merge(&mut report, reply);
+        }
         report.proposals.sort_by_key(|p| p.line);
         report.errors.sort();
         report
@@ -84,16 +102,23 @@ impl Workers {
 
     pub fn apply(&mut self, id: Request, checked: Checked, count: usize) {
         let parcels = checked.take();
-        for parcel in parcels {
-            let worker = parcel.worker;
-            self.slots[worker].parcel = Some(parcel);
+        let mut expected = vec![0usize; self.layout.workers];
+        for mut parcel in parcels {
+            expected[parcel.worker] = parcel.updates.len();
+            let physical = self.order.physical(parcel.worker);
+            if self.order.policy == Policy::Rotate { parcel.updates.reverse(); }
+            for update in &parcel.updates {
+                let index = self.layout.local(update.line);
+                assert!(self.slots[physical].lines[index].accepts(update.pos));
+            }
+            self.slots[physical].parcel = Some(parcel);
         }
         self.scatter(id);
         let mut delivered = 0usize;
-        for slot in &mut self.slots {
-            let receipt = slot.receipt.take().unwrap();
+        let receipts = join::drain(&mut self.slots, &self.order, id, Scatter {});
+        for receipt in receipts {
             assert!(receipt.id.matches(id));
-            assert!(receipt.worker == slot.index);
+            assert!(expected[receipt.worker] == receipt.applied);
             delivered += receipt.applied;
         }
         assert!(delivered == count * 2);

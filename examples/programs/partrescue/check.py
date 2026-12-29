@@ -14,8 +14,8 @@ FLAGS = ["--no-store", "--library-dir", V.parent / "library"]
 
 
 def run(command, data="", timeout=45):
-    p = subprocess.run(command, input=data.encode(), capture_output=True,
-                       timeout=timeout, cwd=ROOT)
+    p = subprocess.run(command, input=data.encode() if isinstance(data, str) else data, capture_output=True,
+                       timeout=timeout, cwd=ROOT / "target")
     if p.returncode or p.stderr:
         raise SystemExit(f"{command} exited {p.returncode}\n{p.stderr.decode()[:3000]}")
     return p.stdout.decode()
@@ -189,12 +189,12 @@ def serial():
               archive(bytes(range(70)), 3, 16, [0, 1, 3]), *disagreements()]
     for count in range(1, 5):
         for frame in frames:
-            yield request(frame, f"audit {count}"), Model(frame).restore(audit=True)
+            yield request(frame, f"audit {count} serial"), Model(frame).restore(audit=True)
         stalled = archive(b"ABCD", 2, 1, range(4))
         m = Model(stalled)
         m.restore(audit=True)
         m.cells[1, 1] = b"D"
-        yield request(stalled, f"audit {count}") + "U 1 1 44\n", m.restore(audit=True)
+        yield request(stalled, f"audit {count} serial") + "U 1 1 44\n", m.restore(audit=True)
     for invalid in [0, 5]:
         yield request(frames[0], f"audit {invalid}"), "error 1 workers\n"
 
@@ -254,9 +254,7 @@ def stream(items):
     return ("".join(group) for group in zip(*items))
 
 
-def check(engine, stage, work):
-    rust = work / "comparison"
-    run(["rustc", "--edition=2021", "-O", HERE / "witness.rs", "-o", rust])
+def ordinary(engine, stage, work, rust, cmd):
     data, want = stream(packs(stage))
     compare("Rust", run([rust], data), want)
     if stage >= 6:
@@ -268,26 +266,84 @@ def check(engine, stage, work):
         compare("Rust scoped", run([rust, "keep"], scoped), expected)
     batch = list(cases(stage))
     data, want = stream(batch)
-    cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine,
-           "--grant", "input", "--grant", "out"]
     compare(engine, run(cmd, data), want)
     if stage >= 6:
         mutant(engine, work, cmd)
-    if stage >= 11:
+    print(f"PASS {engine} complete {len(batch)}/{len(batch)} cases and Rust packing, "
+          f"{len(want)} output bytes")
+
+
+SECTIONS = {"ordinary": 1, "speed": 11, "mistakes": 12, "sender": 13,
+            "boundaries": 13, "matrix": 13, "exhaustive": 13}
+
+
+def check(args, work):
+    engine, stage = args.engine, args.through
+    expected = [s for s in SECTIONS if SECTIONS[s] <= stage]
+    selected = [args.section] if args.section else expected
+    if any(s not in expected for s in selected):
+        raise SystemExit("section unavailable at this stage")
+    if args.section != "exhaustive" and (args.start, args.stop) != (0, 64):
+        raise SystemExit("ranges require --section exhaustive")
+    if not 0 <= args.start < args.stop <= 64:
+        raise SystemExit("invalid range")
+    if args.threads and args.section != "matrix":
+        raise SystemExit("thread selection requires --section matrix")
+
+    main = HERE / "main.vva"
+    cmd = [V, "run", main, *FLAGS, "--engine", engine,
+           "--grant", "input", "--grant", "out"]
+    if stage >= 13:
+        cmd += ["--grant", "threads=1"]
+    if "ordinary" in selected or "speed" in selected:
+        rust = work / "comparison"
+        run(["rustc", "--edition=2021", "-O", HERE / "witness.rs", "-o", rust])
+    if "ordinary" in selected:
+        ordinary(engine, stage, work, rust, cmd)
+    if "speed" in selected:
         from speed import measure
         measure(engine, run, compare, cmd, rust)
-    if stage >= 12:
+    if "mistakes" in selected:
         import mistakes
         mistakes.check(engine, V, FLAGS, work, run)
-    print(f"PASS {engine} through {stage} complete {len(batch)}/{len(batch)} "
-          f"cases and Rust packing, {len(want)} output bytes")
+    if stage >= 13:
+        import parallel
+    if "sender" in selected:
+        ir = work / "send.vvair"
+        run([V, "ir", main, *FLAGS, "--entry", "send", "-o", ir])
+        parallel.sender(run, compare, [V, "run", ir, *FLAGS, "--engine", engine, "--entry", "send",
+                                       "--grant", "input", "--grant", "out", "--grant", "args"])
+    if set(selected) & {"boundaries", "matrix", "exhaustive"}:
+        ir = work / "rescue.vvair"
+        run([V, "ir", main, *FLAGS, "-o", ir])
+        parallel.paired(ir)
+        runner = [V, "run", ir, *FLAGS, "--engine", engine]
+    if "boundaries" in selected:
+        parallel.boundaries(run, compare, [*runner, *parallel.grants(4)])
+    if "matrix" in selected:
+        for n in ([args.threads] if args.threads else [1, 2, 4]):
+            parallel.matrix(run, compare, runner, disagreements, n)
+            if engine == "native":
+                parallel.observe(run, compare, [V, "build", ir, *FLAGS], work, n)
+    if "exhaustive" in selected:
+        from exhaustive import population
+        data, want, unique, several = population(args.start, args.stop)
+        compare("binary grids", run([*runner, *parallel.grants(4)], data, timeout=1200), want)
+        print(f"PASS binary grids originals [{args.start},{args.stop}) "
+              f"unique={unique} stalled={several} cases={unique+several}")
+    print(f"PASS {engine} through {stage} complete {len(selected)}/{len(selected)} "
+          f"requested sections {','.join(selected)}")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 13))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 14))
+    parser.add_argument("--section", choices=SECTIONS)
+    parser.add_argument("--threads", type=int, choices=(1, 2, 4))
+    parser.add_argument("--start", type=int, default=0)
+    parser.add_argument("--stop", type=int, default=64)
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
-        check(args.engine, args.through, Path(tmp))
+        check(args, Path(tmp))

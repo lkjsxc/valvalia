@@ -11,12 +11,17 @@ pub struct Grid {
     pub known: Vec<bool>,
 }
 
-pub fn allocate(cols: usize, width: usize, length: usize) -> Result<Grid, Fault> {
+pub fn capacity(cols: usize, width: usize) -> Result<usize, Fault> {
     if cols == 0 || cols > 32 || (width != 1 && width != 16) {
         return Err(fault(1, b"dimensions"));
     }
+    Ok(cols * width * 32)
+}
+
+pub fn allocate(cols: usize, width: usize, length: usize) -> Result<Grid, Fault> {
+    let limit = capacity(cols, width)?;
     let stride = cols * width;
-    if length > stride * 32 {
+    if length > limit {
         return Err(fault(1, b"length"));
     }
     let rows = (length + stride - 1) / stride;

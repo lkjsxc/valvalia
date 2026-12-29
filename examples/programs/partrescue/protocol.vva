@@ -63,8 +63,8 @@ pub struct Reply {
     pub id: Request,
     pub worker: usize,
     pub report: Report,
-    pub examined: usize,
-    pub complete: usize,
+    pub examined: u64,
+    pub complete: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -90,4 +90,16 @@ pub struct Receipt {
     pub id: Request,
     pub worker: usize,
     pub applied: usize,
+}
+
+use crate::join::Message;
+
+impl Message for Reply {
+    fn request(&self) -> Request { self.id }
+    fn sender(&self) -> usize { self.worker }
+}
+
+impl Message for Receipt {
+    fn request(&self) -> Request { self.id }
+    fn sender(&self) -> usize { self.worker }
 }
