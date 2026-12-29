@@ -62,3 +62,15 @@ or before the goal. Zero is implicit. Checkpoints use eight-byte words,
 two per thread, three per frame, two per binding. More than 4 MiB of
 payload rejects the request, retaining the previous index. `replay`
 discards it and returns to scans and seeks from zero (the default).
+
+## Numbered deliveries
+
+For incremental validation use a `record ID` line after the symbols, then
+`batch ID NUMBER` before each group of events. Numbers start at one.
+Each reply gives the accepted batch number and cumulative event count,
+or the rejected number, proposed event position and reason. A bad stamp,
+decode failure or stack error leaves all threads and the expected number
+unchanged. Fix and retry in the same input. Empty groups advance only the
+batch number. A malformed header aborts the session. See
+[the retry example](fixtures/retry.trace). Validation is by batch within a
+bounded input. There is no disk state between runs.

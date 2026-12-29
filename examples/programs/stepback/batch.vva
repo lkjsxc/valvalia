@@ -1,0 +1,102 @@
+// A job owns all input rows, local stacks and result records. Nothing in
+// a request or response borrows a line of the input or the symbol table.
+use crate::trace::{Action, Event};
+use crate::stack::{Stack, Transition};
+use crate::snapshot;
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct Stamp {
+    pub recording: usize,
+    pub number: usize,
+    pub start: usize,
+    pub generation: usize,
+}
+
+pub struct Request {
+    pub stamp: Stamp,
+    pub slot: usize,
+    pub stacks: Vec<Stack>,
+    pub events: Vec<Event>,
+}
+
+// Errors travel as owned data, just like successes. Positions refer to
+// the proposed global timeline even if the owner rejects this batch.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Reason {
+    Empty,
+    Depth,
+    Live,
+    Event,
+    Limit,
+    Identity,
+    Sequence,
+    Reply,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct Failure {
+    pub pos: usize,
+    pub reason: Reason,
+}
+
+pub fn failure(pos: usize, reason: Reason) -> Failure {
+    Failure { pos, reason }
+}
+
+impl Failure {
+    pub fn text(&self) -> &'static str {
+        match self.reason {
+            Reason::Empty => "empty",
+            Reason::Depth => "depth",
+            Reason::Live => "live",
+            Reason::Event => "event",
+            Reason::Limit => "limit",
+            Reason::Identity => "recording",
+            Reason::Sequence => "sequence",
+            Reason::Reply => "reply",
+        }
+    }
+}
+
+pub struct Reply {
+    pub stamp: Stamp,
+    pub slot: usize,
+    pub stacks: Vec<Stack>,
+    pub rows: Vec<Transition>,
+    pub error: Option<Failure>,
+}
+
+pub fn prepare(stamp: Stamp, slot: usize, states: &[Stack], events: Vec<Event>) -> Request {
+    let copy = snapshot::save(states);
+    Request { stamp, slot, stacks: snapshot::load(&copy), events }
+}
+
+pub fn process(request: Request) -> Reply {
+    let mut stacks = request.stacks;
+    let mut rows = Vec::new();
+    let mut error = None;
+    for event in request.events {
+        let t = event.thread;
+        match stacks[t].apply(event) {
+            Ok(step) => rows.push(step),
+            Err(_) => {
+                let reason = if stacks[t].depth == 0 {
+                    Reason::Empty
+                } else if event.action == Action::Enter {
+                    Reason::Depth
+                } else {
+                    Reason::Live
+                };
+                error = Some(failure(event.pos, reason));
+                break;
+            }
+        }
+    }
+    Reply {
+        stamp: request.stamp,
+        slot: request.slot,
+        stacks,
+        rows,
+        error,
+    }
+}

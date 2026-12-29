@@ -1,0 +1,99 @@
+use crate::batch::{self, Failure, Reason, Stamp, Reply, failure};
+use crate::stack::{Stack, empty};
+use crate::timeline::Timeline;
+use crate::trace::{Recording, Event, EVENTS};
+
+pub struct RecordingView {
+    pub log: Recording,
+    pub history: Timeline,
+    pub reports: String,
+}
+
+pub struct Journal {
+    pub view: RecordingView,
+    pub states: Vec<Stack>,
+    pub next: Stamp,
+}
+
+pub fn new(names: Vec<String>, id: usize) -> Journal {
+    let log = Recording { names, events: Vec::new() };
+    let history = Timeline { changes: Vec::new(), exits: Vec::new() };
+    let view = RecordingView { log, history, reports: String::new() };
+    let next = Stamp { recording: id, number: 1, start: 1, generation: 1 };
+    Journal { view, states: empty(), next }
+}
+
+impl Journal {
+    pub fn header(&self, id: usize, number: usize, count: usize) -> Result<(), Failure> {
+        let start = self.next.start;
+        if id != self.next.recording {
+            return Err(failure(start, Reason::Identity));
+        }
+        if number != self.next.number {
+            return Err(failure(start, Reason::Sequence));
+        }
+        if self.view.log.events.len() + count > EVENTS {
+            return Err(failure(start, Reason::Limit));
+        }
+        Ok(())
+    }
+
+    // Check all metadata and the entire ordered reply before moving even
+    // one record into the public prefix.
+    fn check(&self, events: &[Event], reply: &Reply) -> Result<(), Failure> {
+        let bad = failure(self.next.start, Reason::Reply);
+        if reply.stamp != self.next || reply.slot != 0 {
+            return Err(bad);
+        }
+        if let Some(err) = reply.error {
+            return Err(err);
+        }
+        if reply.rows.len() != events.len() || reply.stacks.len() != self.states.len() {
+            return Err(bad);
+        }
+        let mut last = Vec::new();
+        for state in &self.states {
+            last.push(state.last);
+        }
+        for i in 0..events.len() {
+            let event = events[i];
+            let change = reply.rows[i].change;
+            if change.event != event || change.previous != last[event.thread] {
+                return Err(failure(event.pos, Reason::Reply));
+            }
+            last[event.thread] = event.pos;
+        }
+        for t in 0..last.len() {
+            if reply.stacks[t].last != last[t] {
+                return Err(bad);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn propose(&self, events: &[Event]) -> Reply {
+        let request = batch::prepare(self.next, 0, &self.states, events.to_vec());
+        batch::process(request)
+    }
+
+    pub fn publish(&mut self, events: &[Event], reply: Reply) -> Result<(), Failure> {
+        self.check(events, &reply)?;
+        for row in reply.rows {
+            self.view.log.events.push(row.change.event);
+            self.view.history.changes.push(row.change);
+            self.view.history.exits.push(row.popped);
+        }
+        self.states = reply.stacks;
+        self.next.start += events.len();
+        self.next.number += 1;
+        Ok(())
+    }
+
+    pub fn report(&mut self, number: usize, outcome: Result<(), Failure>) {
+        let line = match outcome {
+            Ok(()) => format!("accepted {} {}\n", number, self.view.log.events.len()),
+            Err(e) => format!("rejected {} {} {}\n", number, e.pos, e.text()),
+        };
+        self.view.reports.push_str(&line);
+    }
+}

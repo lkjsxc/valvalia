@@ -1,3 +1,4 @@
+mod ingest;
 // Independent comparison. Keep the original words instead of interning names.
 use std::fmt::Write;
 use std::io::Read;
@@ -191,17 +192,16 @@ fn watch_hit(events: &[Event], k: usize, key: (usize,usize,&str)) -> Option<Stri
 fn session(lines: &[&str]) -> Result<String,String> {
     let cut = lines.iter().position(|s| *s == "script")
         .ok_or_else(|| format!("error {} 1 script",lines.len()+1))?;
-    let (names, events) = parse(&lines[..cut])?;
+    let (names, events, mut out) = ingest::read(&lines[..cut])?;
     let mut stacks: Stacks = Default::default();
     let mut changes = String::new();
     for &e in &events { changes.push_str(&apply(&mut stacks, e)?); }
     let mut watch: Option<(usize, usize, &str)> = None;
+    if lines.len() - cut - 1 > 512 { return Err(format!("error {} 1 queries", cut+514)) }
     let mut rules = Rules::new();
     let mut selected = 0;
     let mut stop = 0usize;
-    let mut out = String::new();
     for (i, line) in lines.iter().enumerate().skip(cut+1) {
-        if i-cut > 512 { return Err(format!("error {} 1 queries",i+1)) }
         let words: Vec<_> = line.split_whitespace().collect();
         match words.as_slice() {
             ["back"] | ["next"] => {

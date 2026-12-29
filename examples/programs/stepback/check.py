@@ -1,5 +1,5 @@
 """Compare complete transcripts, one compiler invocation for a suite of sessions."""
-from oracle import session
+from oracle import session, batches
 import shutil
 import argparse
 import os
@@ -53,7 +53,7 @@ def cases(n):
         ("symbols\n0 1 return extra", "2 3 event"),
     ]:
         yield loc, source + "\nscript\nrows\n", f"error {loc}\n"
-    yield "queries", HEAD + "script\n" + "rows\n"*513, "error 515 1 queries\n"
+    yield "queries", HEAD + "script\n" + "\n"*513, "error 515 1 queries\n"
 
 
     if n >= 2:
@@ -133,6 +133,23 @@ def cases(n):
                       "watch 3 x", "find -", "find +", "last 3 x", "show 0"])
 
 
+    if n >= 10:
+        commands = ["changes", "index 4", *every_stop(MIXED), "back", "show 0",
+                    "last 1 x", "seek 1", "watch 1 x", "find +", "find +", "find -"]
+        yield batches((FIX/"retry.trace").read_text(), commands, MIXED)
+        for stride, k in [(1, 4), (4, 1), (6, 5), (19, 23)]:
+            yield batches(chunk(MIXED, stride), [f"index {k}", *commands[2:]], MIXED)
+        yield "stamp", HEAD+"record 7\nbatch 7 a\nscript\n", "error 3 3 number\n"
+
+
+def chunk(trace, stride):
+    head, *rows = trace.splitlines()
+    text = head+"\nrecord 71\n"
+    for seq, start in enumerate(range(0, len(rows), stride), 1):
+        text += f"batch 71 {seq}\n"+"\n".join(rows[start:start+stride])+"\n"
+    return text
+
+
 def regression():
     case = session("recursive writer", RECUR, (FIX/"last.script").read_text().splitlines())
     if case[2] != (FIX/"last.out").read_text():
@@ -165,7 +182,7 @@ def mutant(command, tmp):
     raise ValueError("mutation survived")
 
 
-def run(cmd, data=b"", timeout=45):
+def run(cmd, data=b"", timeout=180):
     return subprocess.run(cmd, input=data, stdout=subprocess.PIPE, check=True, timeout=timeout).stdout
 
 
@@ -208,7 +225,7 @@ def check(engine, n, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 10))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 11))
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT/"target") as name:

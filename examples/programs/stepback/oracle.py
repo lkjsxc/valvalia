@@ -184,3 +184,44 @@ class Snapshot:
 
 def session(label, trace, commands):
     return label, trace + "script\n" + "".join(c+"\n" for c in commands), Snapshot(trace).execute(commands)
+
+
+def batches(raw, commands, uninterrupted):
+    # Fold one numbered delivery at a time. The expected final source is
+    # supplied separately to prevent the generator accepting its own cuts.
+    head, config, *lines = raw.splitlines()
+    identity = config.split()[1]
+    accepted, report, seq = [], "", 1
+    while lines:
+        _, tag, n = lines.pop(0).split()
+        n = int(n)
+        group = []
+        while lines and not lines[0].startswith("batch "):
+            group.append(lines.pop(0))
+        offset = len(accepted)+1
+        error = None
+        if tag != identity:
+            error = "recording"
+        elif n != seq:
+            error = "sequence"
+        else:
+            for i, line in enumerate(group):
+                parts = line.split()
+                if len(parts) > 3 and parts[3] not in head.split()[1:]:
+                    error, offset = "event", offset+i
+                    break
+                try:
+                    Snapshot("\n".join([head]+accepted+group[:i+1]))
+                except IndexError:
+                    error, offset = "empty", offset+i
+                    break
+        if error:
+            report += f"rejected {n} {offset} {error}\n"
+        else:
+            accepted.extend(group)
+            seq += 1
+            report += f"accepted {n} {len(accepted)}\n"
+    if [head]+accepted != uninterrupted.splitlines():
+        raise ValueError("batch oracle changed trace")
+    return ("batch", raw+"script\n"+"\n".join(commands)+"\n",
+            report + Snapshot(uninterrupted).execute(commands))
