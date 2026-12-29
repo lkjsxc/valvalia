@@ -1,0 +1,8 @@
+struct Track { total: usize }
+fn update(t: &mut Track) -> usize { t.total += 1; t.total }
+fn main() -> usize {
+    let mut a = Track { total: 2 };
+    let mut b = Track { total: 3 };
+    let (x, y) = par { update(&mut a), update(&mut a) };
+    x + y
+}

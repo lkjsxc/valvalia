@@ -1,0 +1,160 @@
+// Fault injection uses the ordinary receive and commit paths. Every
+// failed delivery must leave the same state available for a good retry.
+use crate::audit::Batch;
+use crate::delivery::{commit, reason, send, Packet};
+use crate::input::{bad, Frame, Movie, Problem};
+use crate::partition::{Routing, Slot};
+use crate::proposal::{collect, Reply};
+use crate::table::{Plan, Row};
+use crate::tracks::print_path;
+
+fn snapshot(slots: &[Slot], next: usize) -> String {
+    let mut text = format!("next {}\n", next);
+    for slot in slots {
+        text.push_str(&format!("slot {} {}\n", slot.number, slot.next));
+        for track in &slot.tracks {
+            print_path(track, &mut text);
+            text.push_str(&format!("age {}\n", track.totals.missed));
+        }
+    }
+    text
+}
+
+fn reject_proposal(
+    replies: &[Reply],
+    rows: &[Row],
+    frame: &Frame,
+    route: Routing,
+    expected: &str,
+) -> Result<(), Problem> {
+    match crate::merge::accept(replies, rows, frame, route, 2) {
+        Err(fault) => {
+            if fault.reason == expected {
+                return Ok(());
+            }
+            Err(fault)
+        }
+        Ok(_) => Err(bad(frame.number + 1, 1, "accepted_reply")),
+    }
+}
+
+pub fn repeat(
+    movie: &Movie,
+    slots: &[Slot],
+    ids: &[usize],
+    frame: &Frame,
+    rows: &[Row],
+    old: &[Reply],
+) -> Result<Plan, Problem> {
+    let route = movie.route;
+    // Stop before merging the first pass. A second request for exactly
+    // the same frame still supersedes the first pass.
+    let mut fresh = collect(slots, ids, frame, movie.radius, 2);
+    reject_proposal(old, rows, frame, route, "stale")?;
+    if route.count > 1 {
+        let source = fresh[1].source;
+        fresh[1].source = fresh[0].source;
+        reject_proposal(&fresh, rows, frame, route, "source")?;
+        fresh[1].source = source;
+    }
+    if route.reverse {
+        fresh.reverse();
+    }
+    crate::merge::accept(&fresh, rows, frame, route, 2)
+}
+
+fn reject(
+    slots: &mut [Slot],
+    packets: &[Packet],
+    batch: &Batch,
+    route: Routing,
+    frame: &Frame,
+    next: &mut usize,
+    expected: &str,
+) -> Result<(), Problem> {
+    let before = snapshot(slots, *next);
+    match commit(slots, packets, batch, route, frame, next) {
+        Ok(()) => return Err(bad(frame.number + 1, 1, "accepted_commit")),
+        Err(fault) => {
+            let received = reason(fault);
+            if received != expected {
+                return Err(bad(frame.number + 1, 1, &received));
+            }
+        }
+    }
+    if before != snapshot(slots, *next) {
+        return Err(bad(frame.number + 1, 1, "partial"));
+    }
+    Ok(())
+}
+
+fn double_claim(
+    slots: &mut [Slot],
+    batch: &Batch,
+    route: Routing,
+    frame: &Frame,
+    next: &mut usize,
+) -> Result<(), Problem> {
+    // Preserve the second action's ID and give it a real (index, tag)
+    // already claimed by a different ID, possibly in another slot.
+    let mut packets = send(batch, route);
+    let mut first = None;
+    for i in 0..packets.len() {
+        for j in 0..packets[i].edits.len() {
+            let a = packets[i].edits[j];
+            if a.index == 6 {
+                continue;
+            }
+            if let Some(index) = first {
+                packets[i].edits[j].index = index;
+                packets[i].edits[j].tag = frame.spots[index].tag;
+                return reject(slots, &packets, batch, route, frame, next, "duplicate");
+            }
+            first = Some(a.index);
+        }
+    }
+    Err(bad(frame.number + 1, 1, "too_few_actions"))
+}
+
+pub fn exercise(
+    slots: &mut [Slot],
+    batch: &Batch,
+    route: Routing,
+    frame: &Frame,
+    next: &mut usize,
+) -> Result<(), Problem> {
+    let mut packets = send(batch, route);
+    let last = route.count - 1;
+    packets[last].frame += 1;
+    reject(slots, &packets, batch, route, frame, next, "stale")?;
+    packets[last].frame -= 1;
+    if frame.spots.len() >= 2 {
+        double_claim(slots, batch, route, frame, next)?;
+    }
+    if !batch.actions.is_empty() {
+        let a = batch.actions[0];
+        let i = route.owner(a.id);
+        packets[i].edits[0].id = 0;
+        reject(slots, &packets, batch, route, frame, next, "track")?;
+        packets[i].edits[0] = a;
+        packets[i].edits[0].cost += 1;
+        reject(slots, &packets, batch, route, frame, next, "cost")?;
+        packets[i].edits[0] = a;
+        if a.index != 6 {
+            packets[i].edits[0].tag = a.tag ^ 1;
+            reject(slots, &packets, batch, route, frame, next, "tag")?;
+        }
+    }
+    Ok(())
+}
+
+pub fn duplicate(
+    slots: &mut [Slot],
+    packets: &[Packet],
+    batch: &Batch,
+    route: Routing,
+    frame: &Frame,
+    next: &mut usize,
+) -> Result<(), Problem> {
+    reject(slots, packets, batch, route, frame, next, "stale")
+}

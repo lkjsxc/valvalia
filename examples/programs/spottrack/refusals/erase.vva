@@ -1,0 +1,9 @@
+use std::collections::BTreeMap;
+fn main() -> usize {
+    let mut tracks = BTreeMap::new();
+    tracks.insert(1usize, vec![2usize]);
+    let edit = tracks.get_mut(&1usize).unwrap();
+    tracks.remove(&1usize);
+    edit.push(5);
+    edit[0] + edit[1]
+}

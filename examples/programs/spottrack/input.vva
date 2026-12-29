@@ -1,0 +1,147 @@
+pub struct Problem {
+    pub row: usize,
+    pub word: usize,
+    pub reason: String,
+}
+
+pub fn bad(row: usize, word: usize, reason: &str) -> Problem {
+    Problem {
+        row,
+        word,
+        reason: reason.to_string(),
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Spot {
+    pub tag: i64,
+    pub x: i64,
+    pub y: i64,
+}
+
+pub struct Frame {
+    pub number: usize,
+    pub spots: Vec<Spot>,
+}
+
+pub struct Movie {
+    pub route: crate::partition::Routing,
+    pub radius: i64,
+    pub mode: String,
+    pub frames: Vec<Frame>,
+}
+
+fn integer(words: &[&str], row: usize, index: usize) -> Result<i64, Problem> {
+    match words[index].parse::<i64>() {
+        Ok(value) => Ok(value),
+        Err(_) => Err(bad(row, index + 1, "integer")),
+    }
+}
+
+fn coordinate(words: &[&str], row: usize, index: usize) -> Result<i64, Problem> {
+    let n = integer(words, row, index)?;
+    if n < -10000 || n > 10000 {
+        return Err(bad(row, index + 1, "coordinate"));
+    }
+    Ok(n)
+}
+
+fn parse_frame(text: &str, number: usize) -> Result<Frame, Problem> {
+    let row = number + 1;
+    if number >= 32 {
+        return Err(bad(row, 1, "limit"));
+    }
+    let words: Vec<&str> = text.split_whitespace().collect();
+    if words.is_empty() || integer(&words, row, 0)? != number as i64 {
+        return Err(bad(row, 1, "sequence"));
+    }
+    if (words.len() - 1) % 3 != 0 {
+        return Err(bad(row, words.len() + 1, "triple"));
+    }
+    if words.len() > 19 {
+        return Err(bad(row, 20, "spots"));
+    }
+    let mut spots: Vec<Spot> = Vec::new();
+    let mut i = 1usize;
+    while i < words.len() {
+        let tag = integer(&words, row, i)?;
+        for old in &spots {
+            if old.tag == tag {
+                return Err(bad(row, i + 1, "duplicate"));
+            }
+        }
+        let x = coordinate(&words, row, i + 1)?;
+        let y = coordinate(&words, row, i + 2)?;
+        spots.push(Spot { tag, x, y });
+        i += 3;
+    }
+    spots.sort_by_key(|s| s.tag);
+    Ok(Frame { number, spots })
+}
+
+pub fn read(line: &str) -> Result<Movie, Problem> {
+    let mut rows = line.split('|');
+    let header = rows.next().unwrap();
+    let words: Vec<&str> = header.split_whitespace().collect();
+    let mut radius = 0i64;
+    let mut route = crate::partition::Routing {
+        count: 1,
+        blocks: false,
+        reverse: false,
+    };
+    let grouped = words.len() == 5
+        && matches!(
+            words[0],
+            "slots"
+                | "commit"
+                | "retry"
+                | "parallel"
+                | "shutdown"
+                | "offers"
+                | "journal"
+                | "verify"
+        );
+    if grouped {
+        let count = integer(&words, 0, 2)?;
+        if count < 1 || count > 4 {
+            return Err(bad(0, 3, "slots"));
+        }
+        if !matches!(words[3], "blocks" | "alternate") {
+            return Err(bad(0, 4, "layout"));
+        }
+        if !matches!(words[4], "forward" | "reverse") {
+            return Err(bad(0, 5, "order"));
+        }
+        route.count = count as usize;
+        route.blocks = words[3] == "blocks";
+        route.reverse = words[4] == "reverse";
+    }
+    if grouped
+        || words.len() == 2
+            && matches!(
+                words[0],
+                "edges" | "assign" | "paths" | "walk" | "audit" | "compact"
+            )
+    {
+        radius = integer(&words, 0, 1)?;
+        if radius < 0 || radius > 100000 {
+            return Err(bad(0, 2, "radius"));
+        }
+    } else if words.len() != 1 || (words[0] != "frames" && words[0] != "predict") {
+        return Err(bad(0, 1, "header"));
+    }
+    let mut frames = Vec::new();
+    for text in rows {
+        let frame = parse_frame(text, frames.len())?;
+        frames.push(frame);
+    }
+    if frames.is_empty() {
+        return Err(bad(1, 1, "sequence"));
+    }
+    Ok(Movie {
+        route,
+        radius,
+        mode: words[0].to_string(),
+        frames,
+    })
+}

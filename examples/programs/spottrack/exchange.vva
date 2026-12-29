@@ -1,0 +1,119 @@
+// Check an exact-set answer independently of the subset table.
+// Treat each miss as a separate token and the remaining tokens as the
+// assigned tags. Every reassignment of these tokens is a permutation,
+// hence a disjoint union of cycles. A cycle can improve cost or, when
+// cost is unchanged, move the first differing choice earlier in ID order.
+use crate::audit::Action;
+use crate::input::{bad, Frame, Problem};
+use crate::partition::Routing;
+use crate::proposal::Reply;
+use crate::table::Row;
+
+#[derive(Clone, Copy)]
+struct Delta {
+    cost: i64,
+    order: i64,
+}
+
+impl Delta {
+    fn beats(&self, other: Delta) -> bool {
+        self.cost < other.cost || self.cost == other.cost && self.order < other.order
+    }
+}
+
+struct Move {
+    from: usize,
+    to: usize,
+    effect: Delta,
+}
+
+fn allowed_cost(row: &Row, index: usize) -> Option<i64> {
+    if index == 6 {
+        return Some(0);
+    }
+    for pair in &row.pairs {
+        if pair.index == index {
+            return Some(pair.cost);
+        }
+    }
+    None
+}
+
+// Use local ID order, independent of the global packed key. Base 8
+// dominates the sum of all later differences, even across 12 IDs.
+fn moves(actions: &[Action], rows: &[Row], ranks: &[usize]) -> Vec<Move> {
+    let mut edges = Vec::new();
+    for to in 0..actions.len() {
+        let previous = actions[to];
+        let place = 1i64 << (3 * (actions.len() - 1 - to));
+        for from in 0..actions.len() {
+            let offered = actions[from];
+            if offered.index == previous.index {
+                continue;
+            }
+            if let Some(cost) = allowed_cost(&rows[ranks[to]], offered.index) {
+                let difference = offered.index as i64 - previous.index as i64;
+                let effect = Delta {
+                    cost: cost - previous.cost,
+                    order: difference * place,
+                };
+                edges.push(Move { from, to, effect });
+            }
+        }
+    }
+    edges
+}
+
+// All vertices are sources. Without a negative cycle a best walk
+// can be simple, so a strict improvement on the nth sweep is a fault.
+// At most 12 * 12 * 12 relaxations, each component below 2^36.
+fn improves(edges: &[Move], n: usize) -> bool {
+    let zero = Delta { cost: 0, order: 0 };
+    let mut distance = vec![zero; n];
+    for sweep in 0..n {
+        let mut changed = false;
+        for edge in edges {
+            let prefix = distance[edge.from];
+            let next = Delta {
+                cost: prefix.cost + edge.effect.cost,
+                order: prefix.order + edge.effect.order,
+            };
+            if next.beats(distance[edge.to]) {
+                distance[edge.to] = next;
+                changed = true;
+            }
+        }
+        if !changed {
+            return false;
+        }
+    }
+    n > 0
+}
+
+// Call only after merge::accept has checked every ID, tag and cost,
+// the exact set, source identity and completeness of the mask list.
+pub fn verify(
+    replies: &[Reply],
+    rows: &[Row],
+    frame: &Frame,
+    route: Routing,
+) -> Result<(), Problem> {
+    for reply in replies {
+        let mut ranks = Vec::new();
+        for i in 0..rows.len() {
+            if route.owner(rows[i].id) == reply.source {
+                ranks.push(i);
+            }
+        }
+        for alt in &reply.offers {
+            let count = alt.actions.len();
+            if count > 1 && alt.plan.used != 0 {
+                let edges = moves(&alt.actions, rows, &ranks);
+                if improves(&edges, count) {
+                    return Err(bad(frame.number + 1, reply.source + 1, "exchange"));
+                }
+            }
+        }
+    }
+    Ok(())
+}

@@ -1,0 +1,121 @@
+// Read the histories handed back at shutdown in track order. Validate
+// the time line of each path and account for every original detection
+// across paths, without depending on the worker partition or journal.
+use crate::candidates::distance;
+use crate::input::{bad, Frame, Movie, Problem};
+use crate::motion::{predict, Sighting};
+use crate::tracks::Track;
+
+struct Coverage {
+    used: usize,
+    births: usize,
+}
+
+fn find(frame: &Frame, sight: Sighting) -> Option<usize> {
+    let p = sight.point;
+    for i in 0..frame.spots.len() {
+        let original = frame.spots[i];
+        if original.tag == p.tag && original.x == p.x && original.y == p.y {
+            return Some(i);
+        }
+    }
+    None
+}
+
+impl Coverage {
+    fn account(&mut self, frame: &Frame, sight: Sighting, birth: bool) -> Result<(), Problem> {
+        let Some(i) = find(frame, sight) else {
+            return Err(bad(frame.number + 1, 1, "unknown_spot"));
+        };
+        let bit = 1usize << i;
+        if self.used & bit != 0 {
+            return Err(bad(frame.number + 1, 1, "duplicate_spot"));
+        }
+        if birth {
+            // Sorted IDs must correspond to sorted unused tags within
+            // a frame, even when shutdown delivery was reversed.
+            if bit <= self.births {
+                return Err(bad(frame.number + 1, 1, "birth_order"));
+            }
+            self.births |= bit;
+        }
+        self.used |= bit;
+        Ok(())
+    }
+}
+
+fn charge(track: &Track, i: usize, radius: i64) -> Result<i64, Problem> {
+    let sight = track.history[i];
+    let cost = if i == 0 {
+        0
+    } else {
+        let prediction = predict(&track.history[..i], sight.frame);
+        distance(prediction, sight.point)
+    };
+    if cost != sight.cost || cost > 4 * radius * radius {
+        return Err(bad(sight.frame + 1, 1, "path_cost"));
+    }
+    Ok(cost)
+}
+
+// A track starts with a real sighting. Exactly one record per frame
+// follows until the end of the movie or its second consecutive gap.
+fn path(movie: &Movie, track: &Track, coverage: &mut [Coverage]) -> Result<(), Problem> {
+    let first = track.history[0].frame;
+    let mut sight = 0usize;
+    let mut gap = 0usize;
+    let mut cost = 0i64;
+    let mut missed = 0usize;
+    for n in first..movie.frames.len() {
+        if missed == 2 {
+            break;
+        }
+        let observed = sight < track.history.len() && track.history[sight].frame == n;
+        let absent = gap < track.gaps.len() && track.gaps[gap] == n;
+        if observed == absent {
+            return Err(bad(n + 1, 1, "path_frame"));
+        }
+        if observed {
+            let item = track.history[sight];
+            coverage[n].account(&movie.frames[n], item, sight == 0)?;
+            cost += charge(track, sight, movie.radius)?;
+            sight += 1;
+            missed = 0;
+        } else {
+            missed += 1;
+            gap += 1;
+        }
+    }
+    if sight != track.history.len() || gap != track.gaps.len() {
+        return Err(bad(first + 1, 1, "path_tail"));
+    }
+    if cost != track.totals.cost || missed != track.totals.missed {
+        return Err(bad(first + 1, 1, "path_totals"));
+    }
+    Ok(())
+}
+
+// Called only after shutdown has checked nonempty histories and
+// ordered the returned paths. No assumption about the number of exits.
+pub fn verify(movie: &Movie, paths: &[Track]) -> Result<(), Problem> {
+    let mut coverage = Vec::new();
+    for frame in &movie.frames {
+        coverage.push(Coverage { used: 0, births: 0 });
+    }
+    let mut previous = 0usize;
+    for track in paths {
+        let first = track.history[0].frame;
+        if first < previous || first >= movie.frames.len() {
+            return Err(bad(0, 1, "birth_frame"));
+        }
+        previous = first;
+        path(movie, track, &mut coverage)?;
+    }
+    for frame in &movie.frames {
+        let all = (1usize << frame.spots.len()) - 1;
+        if all != coverage[frame.number].used {
+            return Err(bad(frame.number + 1, 1, "unaccounted"));
+        }
+    }
+    Ok(())
+}

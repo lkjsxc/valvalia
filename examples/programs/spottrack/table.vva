@@ -1,0 +1,174 @@
+use crate::candidates::{allowed, Pair};
+use crate::input::{bad, Movie, Problem};
+use crate::motion::{fraction, Prediction};
+
+pub struct Row {
+    pub missed: bool,
+    pub id: usize,
+    pub rank: usize,
+    pub predicted: Prediction,
+    pub pairs: Vec<Pair>,
+}
+
+// Six spots in each of the preceding two frames bound the number of
+// live tracks. Each gets three bits in the global order key. Zero is
+// reserved for a row outside this table, 1..6 follow sorted tag order,
+// and 7 sorts a miss last, even when the largest tag is i64::MAX.
+#[derive(Clone, Copy)]
+pub struct Plan {
+    pub valid: bool,
+    pub used: usize,
+    pub count: usize,
+    pub cost: i64,
+    pub order: usize,
+}
+
+pub fn empty() -> Plan {
+    Plan {
+        valid: true,
+        used: 0,
+        count: 0,
+        cost: 0,
+        order: 0,
+    }
+}
+
+pub fn vacant(size: usize) -> Vec<Plan> {
+    let mut blank = empty();
+    blank.valid = false;
+    vec![blank; size]
+}
+
+fn shift(rank: usize) -> usize {
+    3 * (11 - rank)
+}
+
+pub fn pick(plan: Plan, rank: usize) -> usize {
+    ((plan.order >> shift(rank)) & 7) - 1
+}
+
+pub fn miss(mut plan: Plan, rank: usize) -> Plan {
+    plan.order |= 7usize << shift(rank);
+    plan
+}
+
+pub fn take(mut plan: Plan, rank: usize, pair: Pair) -> Plan {
+    plan.used |= 1usize << pair.index;
+    plan.order |= (pair.index + 1) << shift(rank);
+    plan.count += 1;
+    plan.cost += pair.cost;
+    plan
+}
+
+pub fn better(p: Plan, current: Plan) -> bool {
+    if !p.valid {
+        return false;
+    }
+    if !current.valid {
+        return true;
+    }
+    if p.count != current.count {
+        return p.count > current.count;
+    }
+    if p.cost != current.cost {
+        return p.cost < current.cost;
+    }
+    p.order < current.order
+}
+
+pub fn offer(table: &mut [Plan], p: Plan) {
+    if better(p, table[p.used]) {
+        table[p.used] = p;
+    }
+}
+
+// A suffix sees only the set in use. For that set, a cheaper prefix
+// or an equally cheap, earlier prefix dominates every other prefix.
+pub fn solve(rows: &[Row], width: usize) -> Vec<Plan> {
+    let size = 1usize << width;
+    let mut states = vacant(size);
+    states[0] = empty();
+    for row in rows {
+        // Adding any unused bit strictly increases the mask. Visit it
+        // first, so no transition can take a second edge on this row.
+        let mut mask = size;
+        while mask > 0 {
+            mask -= 1;
+            let p = states[mask];
+            if p.valid {
+                states[mask] = miss(p, row.rank);
+                for edge in &row.pairs {
+                    if mask & (1usize << edge.index) == 0 {
+                        offer(&mut states, take(p, row.rank, *edge));
+                    }
+                }
+            }
+        }
+    }
+    states
+}
+
+pub fn best(table: &[Plan]) -> Plan {
+    let mut winner = table[0];
+    for p in table {
+        if better(*p, winner) {
+            winner = *p;
+        }
+    }
+    winner
+}
+
+pub fn choose(rows: &[Row], width: usize) -> Plan {
+    best(&solve(rows, width))
+}
+
+pub fn two_frames(movie: &Movie) -> Result<String, Problem> {
+    if movie.frames.len() != 2 {
+        return Err(bad(0, 1, "two"));
+    }
+    let initial = &movie.frames[0].spots;
+    let spots = &movie.frames[1].spots;
+    let mut rows = Vec::new();
+    for rank in 0..initial.len() {
+        let s = initial[rank];
+        let predicted = Prediction {
+            x: 2 * s.x,
+            y: 2 * s.y,
+        };
+        let pairs = allowed(predicted, spots, movie.radius);
+        rows.push(Row {
+            missed: false,
+            id: rank + 1,
+            rank,
+            predicted,
+            pairs,
+        });
+    }
+    let plan = choose(&rows, spots.len());
+    let mut text = String::new();
+    for row in &rows {
+        let index = pick(plan, row.rank);
+        if index == 6 {
+            text.push_str(&format!("miss {}\n", row.id));
+        } else {
+            for edge in &row.pairs {
+                if edge.index == index {
+                    text.push_str(&format!(
+                        "match {} {} {}\n",
+                        row.id,
+                        edge.tag,
+                        fraction(edge.cost, 4)
+                    ));
+                }
+            }
+        }
+    }
+    let mut id = rows.len();
+    for i in 0..spots.len() {
+        if plan.used & (1usize << i) == 0 {
+            id += 1;
+            text.push_str(&format!("birth {} {}\n", id, spots[i].tag));
+        }
+    }
+    Ok(text)
+}

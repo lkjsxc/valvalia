@@ -1,0 +1,192 @@
+// An owner can save just the decisions, independent of worker count
+// and delivery order. Include every frame, even when nothing moved.
+use crate::audit::{Action, Batch, Change};
+use crate::input::{bad, Movie, Problem};
+use crate::motion::fraction;
+
+pub enum Fault {
+    Frame,
+    Change,
+    Id,
+    Tag,
+    Cost,
+    Extra,
+}
+
+pub struct Mismatch {
+    row: usize,
+    word: usize,
+    field: Fault,
+}
+
+impl From<Mismatch> for Problem {
+    fn from(error: Mismatch) -> Problem {
+        let reason = match error.field {
+            Fault::Frame => "log_frame",
+            Fault::Change => "log_change",
+            Fault::Id => "log_id",
+            Fault::Tag => "log_tag",
+            Fault::Cost => "log_cost",
+            Fault::Extra => "log_extra",
+        };
+        bad(error.row, error.word, reason)
+    }
+}
+
+// Borrow the submitted fields for one frame. No part of a journal
+// is used for addressing a live track or indexing the detections.
+struct Cursor<'a> {
+    words: Vec<&'a str>,
+    next: usize,
+    row: usize,
+}
+
+impl Cursor<'_> {
+    fn mismatch(&self, field: Fault) -> Mismatch {
+        Mismatch {
+            row: self.row,
+            word: self.next + 1,
+            field,
+        }
+    }
+
+    fn require(&mut self, field: Fault, expected: &str) -> Result<(), Mismatch> {
+        if self.next >= self.words.len() || self.words[self.next] != expected {
+            return Err(self.mismatch(field));
+        }
+        self.next += 1;
+        Ok(())
+    }
+
+    fn event(&mut self, a: Action) -> Result<(), Mismatch> {
+        self.require(Fault::Change, opcode(a.change))?;
+        self.require(Fault::Id, &a.id.to_string())?;
+        if matches!(a.change, Change::Birth | Change::Match) {
+            self.require(Fault::Tag, &a.tag.to_string())?;
+        }
+        if matches!(a.change, Change::Match) {
+            self.require(Fault::Cost, &fraction(a.cost, 4))?;
+        }
+        Ok(())
+    }
+}
+
+fn opcode(change: Change) -> &'static str {
+    match change {
+        Change::Birth => "b",
+        Change::Match => "t",
+        Change::Miss => "m",
+        Change::Close => "x",
+    }
+}
+
+fn check(text: &str, batch: &Batch) -> Result<(), Mismatch> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let mut cursor = Cursor {
+        words,
+        next: 0,
+        row: batch.frame + 1,
+    };
+    cursor.require(Fault::Frame, &batch.frame.to_string())?;
+    for action in &batch.actions {
+        cursor.event(*action)?;
+    }
+    if cursor.next != cursor.words.len() {
+        return Err(cursor.mismatch(Fault::Extra));
+    }
+    Ok(())
+}
+
+fn header(movie: &Movie) -> String {
+    let layout = if movie.route.blocks {
+        "blocks"
+    } else {
+        "alternate"
+    };
+    let order = if movie.route.reverse {
+        "reverse"
+    } else {
+        "forward"
+    };
+    let mut text = format!(
+        "verify {} {} {} {}",
+        movie.radius, movie.route.count, layout, order
+    );
+    for frame in &movie.frames {
+        text.push_str(&format!("|{}", frame.number));
+        for spot in &frame.spots {
+            text.push_str(&format!(" {} {} {}", spot.tag, spot.x, spot.y));
+        }
+    }
+    text.push_str("@");
+    text
+}
+
+fn append(text: &mut String, batch: &Batch) {
+    if batch.frame > 0 {
+        text.push_str("|");
+    }
+    text.push_str(&batch.frame.to_string());
+    for a in &batch.actions {
+        text.push_str(&format!(" {} {}", opcode(a.change), a.id));
+        if matches!(a.change, Change::Birth | Change::Match) {
+            text.push_str(&format!(" {}", a.tag));
+        }
+        if matches!(a.change, Change::Match) {
+            text.push_str(&format!(" {}", fraction(a.cost, 4)));
+        }
+    }
+}
+
+pub enum Journal<'a> {
+    Off,
+    Write(String),
+    Read(Vec<&'a str>),
+}
+
+pub fn begin<'a>(movie: &Movie, supplied: Option<&'a str>) -> Result<Journal<'a>, Problem> {
+    if movie.mode == "verify" {
+        let Some(log) = supplied else {
+            return Err(bad(0, 1, "log_missing"));
+        };
+        let mut rows = Vec::new();
+        for row in log.split('|') {
+            if rows.len() == movie.frames.len() {
+                return Err(bad(rows.len() + 1, 1, "log_long"));
+            }
+            rows.push(row);
+        }
+        if rows.len() < movie.frames.len() {
+            return Err(bad(rows.len() + 1, 1, "log_short"));
+        }
+        return Ok(Journal::Read(rows));
+    }
+    if movie.mode == "journal" {
+        return Ok(Journal::Write(header(movie)));
+    }
+    Ok(Journal::Off)
+}
+
+impl Journal<'_> {
+    // One comparison on the owner after proposals have been checked
+    // and merged. No writes to workers until this frame has agreed.
+    pub fn accept(&mut self, batch: &Batch) -> Result<(), Problem> {
+        match self {
+            Journal::Off => {}
+            Journal::Write(text) => append(text, batch),
+            Journal::Read(rows) => check(rows[batch.frame], batch)?,
+        }
+        Ok(())
+    }
+
+    pub fn report(self, report: String) -> String {
+        match self {
+            Journal::Write(mut record) => {
+                record.push_str("\n");
+                record.push_str(&report);
+                record
+            }
+            _ => report,
+        }
+    }
+}

@@ -1,0 +1,171 @@
+use crate::audit::{decision, equal};
+use crate::input::{bad, Frame, Problem};
+use crate::partition::Routing;
+use crate::proposal::{Alternative, Reply};
+use crate::table::{best, empty, miss, offer, take, vacant, Plan, Row};
+
+// Rebuild the order key in global ID order. A slot with alternating
+// IDs has holes in its key that only its peers can fill.
+fn reconstruct(
+    alt: &Alternative,
+    rows: &[Row],
+    frame: &Frame,
+    route: Routing,
+    source: usize,
+) -> Option<Plan> {
+    let mut plan = empty();
+    let mut at = 0usize;
+    for row in rows {
+        if route.owner(row.id) != source {
+            continue;
+        }
+        if at >= alt.actions.len() {
+            return None;
+        }
+        let action = alt.actions[at];
+        if action.id != row.id || action.frame != frame.number {
+            return None;
+        }
+        let index = action.index;
+        if index != 6 && index >= frame.spots.len() {
+            return None;
+        }
+        if !equal(action, decision(row, index, frame)) {
+            return None;
+        }
+        if index == 6 {
+            plan = miss(plan, row.rank);
+        } else {
+            let bit = 1usize << index;
+            if plan.used & bit != 0 {
+                return None;
+            }
+            let mut found = false;
+            for pair in &row.pairs {
+                if pair.index == index {
+                    plan = take(plan, row.rank, *pair);
+                    found = true;
+                    break;
+                }
+            }
+            if !found {
+                return None;
+            }
+        }
+        at += 1;
+    }
+    let sent = alt.plan;
+    if at != alt.actions.len()
+        || !sent.valid
+        || plan.used != sent.used
+        || plan.order != sent.order
+        || plan.count != sent.count
+        || plan.cost != sent.cost
+    {
+        return None;
+    }
+    Some(plan)
+}
+
+fn combine(prefix: Plan, local: Plan) -> Plan {
+    Plan {
+        valid: true,
+        used: prefix.used | local.used,
+        order: prefix.order | local.order,
+        count: prefix.count + local.count,
+        cost: prefix.cost + local.cost,
+    }
+}
+
+// The owner can check coverage without rebuilding costs. Traverse masks
+// backwards: adding a bit always increases a mask, so each row contributes
+// at most one tag to each reachable set.
+fn coverage(rows: &[Row], route: Routing, source: usize, masks: &[bool]) -> bool {
+    let mut reachable = vec![false; masks.len()];
+    reachable[0] = true;
+    for r in rows {
+        if route.owner(r.id) != source {
+            continue;
+        }
+        let mut end = masks.len();
+        while end > 0 {
+            end -= 1;
+            if reachable[end] {
+                for edge in &r.pairs {
+                    let next = end | (1usize << edge.index);
+                    reachable[next] = true;
+                }
+            }
+        }
+    }
+    for i in 0..masks.len() {
+        if reachable[i] != masks[i] {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn accept(
+    replies: &[Reply],
+    rows: &[Row],
+    frame: &Frame,
+    route: Routing,
+    pass: usize,
+) -> Result<Plan, Problem> {
+    let n = frame.number + 1;
+    if replies.len() != route.count {
+        return Err(bad(n, 1, "reply_count"));
+    }
+    let size = 1usize << frame.spots.len();
+    let mut merged = vacant(size);
+    merged[0] = empty();
+    let mut sources = 0usize;
+    for reply in replies {
+        if reply.frame != frame.number || reply.pass != pass || reply.source >= route.count {
+            return Err(bad(n, 1, "stale"));
+        }
+        let bit = 1usize << reply.source;
+        if sources & bit != 0 {
+            return Err(bad(n, 1, "source"));
+        }
+        sources |= bit;
+        let mut next = vacant(size);
+        let mut masks = vec![false; size];
+        for alt in &reply.offers {
+            let Some(plan) = reconstruct(alt, rows, frame, route, reply.source) else {
+                return Err(bad(n, 1, "alternative"));
+            };
+            if masks[plan.used] {
+                return Err(bad(n, 1, "mask"));
+            }
+            masks[plan.used] = true;
+            // The first prefix is known. Later prefixes must use
+            // a submask of the complement of this exact local set.
+            if sources == bit {
+                next[plan.used] = plan;
+            } else {
+                let free = (size - 1) ^ plan.used;
+                let mut mask = free;
+                loop {
+                    let prefix = merged[mask];
+                    if prefix.valid {
+                        offer(&mut next, combine(prefix, plan));
+                    }
+                    if mask == 0 {
+                        break;
+                    }
+                    mask = (mask - 1) & free;
+                }
+            }
+        }
+        if !masks[0] {
+            return Err(bad(n, 1, "empty"));
+        }
+        if !coverage(rows, route, reply.source, &masks) {
+            return Err(bad(n, 1, "coverage"));
+        }
+        merged = next;
+    }
+    Ok(best(&merged))
+}

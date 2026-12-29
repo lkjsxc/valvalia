@@ -1,0 +1,81 @@
+use crate::input::{bad, Movie, Problem, Spot};
+
+#[derive(Clone, Copy)]
+pub struct Sighting {
+    pub frame: usize,
+    pub point: Spot,
+    pub cost: i64,
+}
+
+// Positions are measured in half units, including when the speed is integral.
+#[derive(Clone, Copy)]
+pub struct Prediction {
+    pub x: i64,
+    pub y: i64,
+}
+
+pub fn predict(history: &[Sighting], now: usize) -> Prediction {
+    let last = history[history.len() - 1];
+    let mut x = 2 * last.point.x;
+    let mut y = 2 * last.point.y;
+    if history.len() > 1 {
+        let earlier = history[history.len() - 2];
+        let dt = (last.frame - earlier.frame) as i64;
+        let factor = 2 * (now - last.frame) as i64 / dt;
+        x += factor * (last.point.x - earlier.point.x);
+        y += factor * (last.point.y - earlier.point.y);
+    }
+    Prediction { x, y }
+}
+
+pub fn fraction(mut n: i64, mut d: i64) -> String {
+    while d > 1 && n % 2 == 0 {
+        n /= 2;
+        d /= 2;
+    }
+    format!("{}/{}", n, d)
+}
+
+pub fn forecast(p: Prediction, frame: usize, id: usize) -> String {
+    format!(
+        "predict {} {} {} {}\n",
+        frame,
+        id,
+        fraction(p.x, 2),
+        fraction(p.y, 2)
+    )
+}
+
+// Calibrate on a supplied path. An empty row advances time but never
+// contributes to the slope or to the recorded positions.
+pub fn calibrate(movie: &Movie, end: usize, text: &mut String) -> Result<Vec<Sighting>, Problem> {
+    let mut history: Vec<Sighting> = Vec::new();
+    for now in 0..end {
+        let frame = &movie.frames[now];
+        if frame.spots.len() > 1 {
+            return Err(bad(now + 1, 5, "single"));
+        }
+        if let Some(last) = history.last() {
+            if now - last.frame > 2 {
+                return Err(bad(now + 1, 1, "closed"));
+            }
+            if movie.mode == "predict" {
+                text.push_str(&forecast(predict(&history, now), now, 1));
+            }
+        }
+        if !frame.spots.is_empty() {
+            history.push(Sighting {
+                frame: now,
+                point: frame.spots[0],
+                cost: 0,
+            });
+        }
+    }
+    Ok(history)
+}
+
+pub fn trace(movie: &Movie) -> Result<String, Problem> {
+    let mut text = String::new();
+    let _path = calibrate(movie, movie.frames.len(), &mut text)?;
+    Ok(text)
+}

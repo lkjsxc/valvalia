@@ -1,0 +1,59 @@
+use crate::input::{bad, Movie, Problem, Spot};
+use crate::motion::{calibrate, forecast, fraction, predict, Prediction};
+
+#[derive(Clone, Copy)]
+pub struct Pair {
+    pub index: usize,
+    pub tag: i64,
+    pub cost: i64,
+}
+
+pub fn distance(p: Prediction, s: Spot) -> i64 {
+    let dx = p.x - 2 * s.x;
+    let dy = p.y - 2 * s.y;
+    dx * dx + dy * dy
+}
+
+pub fn allowed(p: Prediction, spots: &[Spot], radius: i64) -> Vec<Pair> {
+    let mut pairs = Vec::new();
+    for i in 0..spots.len() {
+        let cost = distance(p, spots[i]);
+        if cost <= 4 * radius * radius {
+            pairs.push(Pair {
+                index: i,
+                tag: spots[i].tag,
+                cost,
+            });
+        }
+    }
+    pairs.sort_by_key(|pair| pair.cost);
+    pairs
+}
+
+pub fn describe(id: usize, pairs: &[Pair], text: &mut String) {
+    for pair in pairs {
+        text.push_str(&format!(
+            "allow {} {} {}\n",
+            id,
+            pair.tag,
+            fraction(pair.cost, 4)
+        ));
+    }
+}
+
+pub fn inspect(movie: &Movie) -> Result<String, Problem> {
+    let now = movie.frames.len() - 1;
+    let mut text = String::new();
+    let history = calibrate(movie, now, &mut text)?;
+    let Some(last) = history.last() else {
+        return Err(bad(now + 1, 1, "history"));
+    };
+    if now - last.frame > 2 {
+        return Err(bad(now + 1, 1, "closed"));
+    }
+    let p = predict(&history, now);
+    text.push_str(&forecast(p, now, 1));
+    let pairs = allowed(p, &movie.frames[now].spots, movie.radius);
+    describe(1, &pairs, &mut text);
+    Ok(text)
+}

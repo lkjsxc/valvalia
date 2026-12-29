@@ -1,0 +1,29 @@
+mod audit;
+mod candidates;
+mod delivery;
+mod edit;
+mod input;
+mod measure;
+mod merge;
+mod motion;
+mod partition;
+mod proposal;
+mod replay;
+mod table;
+mod tracks;
+
+fn main(mut input: Stdin, mut out: Stdout, mut timer: Clock) {
+    let text = String::from_utf8(input.read_to_end().unwrap()).unwrap();
+    for line in text.lines() {
+        if let Ok(movie) = input::read(line) {
+            if let Ok(report) = measure::compare(&movie, &mut timer) {
+                out.write(report.as_bytes());
+            } else {
+                out.write(b"measurement failed\n");
+            }
+        } else {
+            out.write(b"invalid case\n");
+        }
+        out.write(b".\n");
+    }
+}
