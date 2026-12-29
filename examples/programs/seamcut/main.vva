@@ -1,3 +1,6 @@
+mod journal;
+mod plan;
+mod edit;
 mod mask;
 mod cut;
 mod path;
@@ -19,6 +22,11 @@ fn request(command: &str, data: &[u8]) -> Result<String, Fault> {
         command
     };
     source.finish()?;
+    if let Some(text) = op.strip_prefix("resize ") {
+        let mut editor = edit::Editor::new(image);
+        editor.resize(text)?;
+        return Ok(editor.save());
+    }
     if op == "copy" { return Ok(pgm::write(&photo)); }
     contrast::rebuild(&mut image);
     if op == "cost" { return Ok(image.grid()); }

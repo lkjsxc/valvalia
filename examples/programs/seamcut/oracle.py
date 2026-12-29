@@ -44,6 +44,10 @@ def cases(stage):
         yield from protection()
 
 
+    if stage >= 6:
+        yield from repeated()
+
+
 def scenes():
     yield [[255]]
     yield [[0, 13, 155, 254, 255]]
@@ -135,3 +139,46 @@ def protection():
         yield f'protect-{i}', 'cut+\n'+data, ('' if answer else 'impossible\n') + inspect(s)
     yield 'shape', 'cut+\n'+pgm(a)+pgm([[0]]), 'error shape 0\n'
     yield 'mask', 'cut+\n'+pgm(a)+pgm([[0]*3, [0, 0, 128], [0]*3]), 'error mask 5\n'
+
+
+def save(s, original, log, blocked=False):
+    w, h = original
+    status = 'impossible' if blocked else 'ok'
+    out = pgm(field(s)) + f'# seamcut 1 {w} {h} {len(log)} {status}\n'
+    for width, height, cost, drops in log:
+        out += f'# cut {width} {height} {cost} {len(drops)}\n'
+        out += ''.join(f'# drop {col} {x} {y} {v}\n' for col, (x, y, v, _) in drops)
+    return out + ''.join(f'# keep {x} {y} {m}\n' for row in s for x, y, _, m in row)
+
+
+def edit(a, mask, plan):
+    s = state(a, mask)
+    original = (len(a[0]), len(a))
+    log = []
+    for token in plan.split():
+        while len(s[0]) > int(token):
+            result = best(field(s), field(s, 3))
+            if not result:
+                return save(s, original, log, True)
+            cost, path = result
+            width, height = len(s[0]), len(s)
+            drops = list(zip(path, erase(s, path)))
+            log.append((width, height, cost, drops))
+    return save(s, original, log)
+
+
+def subject():
+    a = [[5, 5, 5, 5, 5], [5, 5, 255, 5, 5], [5, 5, 240, 5, 5], [5]*5]
+    m = [[0]*5, [0, 0, 255, 0, 0], [0, 0, 255, 0, 0], [0]*5]
+    return a, m
+
+
+def repeated():
+    a, m = subject()
+    data = pgm(a) + pgm(m)
+    for plan in ['2', '4 3 2', '5', '1']:
+        yield 'repeat-'+plan, 'resize '+plan+'+\n'+data, edit(a, m, plan)
+    b = [[255, 255, 0, 255, 255]]*4
+    yield 'partial', 'resize 1+\n'+pgm(a)+pgm(b), edit(a, b, '1')
+    for bad, i in [('0', 0), ('6', 0), ('3 4', 1), ('2x', 0)]:
+        yield 'bad-'+bad, 'resize '+bad+'\n'+pgm(a), f'error target {i}\n'

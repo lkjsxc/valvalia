@@ -1,0 +1,53 @@
+use crate::contrast;
+use crate::cut;
+use crate::journal::{Cut, Journal};
+use crate::path;
+use crate::plan;
+use crate::raster::Raster;
+use crate::scan::Fault;
+
+pub struct Editor {
+    pub image: Raster,
+    pub journal: Journal,
+    pub blocked: bool,
+}
+
+impl Editor {
+    pub fn new(image: Raster) -> Self {
+        let journal = Journal::new(&image);
+        Self { image, journal, blocked: false }
+    }
+
+    fn step(&mut self) -> bool {
+        let mut table = path::solve(&self.image);
+        let Some(seam) = table.trace() else {
+            return false;
+        };
+        let record = Cut::capture(&self.image, &seam);
+        cut::compact(&mut self.image, &seam);
+        self.journal.cuts.push(record);
+        contrast::rebuild(&mut self.image);
+        true
+    }
+
+    pub fn resize(&mut self, text: &str) -> Result<(), Fault> {
+        let targets = plan::read(text)?;
+        contrast::rebuild(&mut self.image);
+        for (index, target) in targets.iter().enumerate() {
+            if target.size > self.image.width {
+                return Err(Fault::new("target", index));
+            }
+            while self.image.width > target.size {
+                if !self.step() {
+                    self.blocked = true;
+                    return Ok(());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn save(&self) -> String {
+        self.journal.save(&self.image, self.blocked)
+    }
+}

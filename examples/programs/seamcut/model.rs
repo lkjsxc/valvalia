@@ -112,6 +112,9 @@ fn process(packet: &[u8]) -> Answer<String> {
     if !reader.token().is_empty() {
         return Err(("extra", reader.start));
     }
+    if let Some(plan) = cmd.strip_prefix("resize ") {
+        return edit(s, plan);
+    }
     let seam = trace(&solve(&energy(&s)));
     match cmd {
         "copy" => Ok(pgm(&a)),
@@ -262,4 +265,50 @@ fn energy(s: &State) -> Vec<Vec<usize>> {
         }
     }
     c
+}
+
+struct Cut {
+    w: usize,
+    h: usize,
+    cost: usize,
+    drops: Vec<(usize, Pixel)>,
+}
+fn save(s: &State, w: usize, h: usize, log: &[Cut], blocked: bool) -> String {
+    let mut text = pgm(&values(s));
+    let status = if blocked { "impossible" } else { "ok" };
+    text += &format!("# seamcut 1 {w} {h} {} {status}\n", log.len());
+    for c in log {
+        text += &format!("# cut {} {} {} {}\n", c.w, c.h, c.cost, c.drops.len());
+        for (col, p) in &c.drops {
+            text += &format!("# drop {col} {} {} {}\n", p.x, p.y, p.value)
+        }
+    }
+    for p in s.iter().flatten() {
+        text += &format!("# keep {} {} {}\n", p.x, p.y, p.mask)
+    }
+    text
+}
+fn edit(mut s: State, cmd: &str) -> Answer<String> {
+    let mut log = Vec::new();
+    let (w, h) = (s[0].len(), s.len());
+    for (i, token) in cmd.split_whitespace().enumerate() {
+        let n = token.parse::<usize>().map_err(|_| ("target", i))?;
+        if n == 0 || n > s[0].len() {
+            return Err(("target", i));
+        }
+        while s[0].len() > n {
+            let Some((cost, path)) = trace(&solve(&energy(&s))) else {
+                return Ok(save(&s, w, h, &log, true));
+            };
+            let drops = path.iter().zip(&s).map(|(&x, r)| (x, r[x])).collect();
+            log.push(Cut {
+                w: s[0].len(),
+                h: s.len(),
+                cost,
+                drops,
+            });
+            s = remove(&s, &path);
+        }
+    }
+    Ok(save(&s, w, h, &log, false))
 }
