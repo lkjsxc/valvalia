@@ -1,0 +1,106 @@
+use crate::term::{Kind, Term};
+use crate::logic::{free, Formula, Op, Quant};
+use crate::parse::formula;
+use crate::term::Table;
+
+fn arguments(args: &[Term], stack: &[String], out: &mut String) {
+    out.push('(');
+    for (i, t) in args.iter().enumerate() {
+        if i > 0 { out.push(','); }
+        write_term(t, stack, out);
+    }
+    out.push(')');
+}
+
+fn write_term(t: &Term, stack: &[String], out: &mut String) {
+    match t.kind {
+        Kind::Bound(i) => out.push_str(&stack[stack.len() - 1 - i]),
+        Kind::Free => out.push_str(&t.name),
+        Kind::App => {
+            out.push_str(&t.name);
+            arguments(&t.args, stack, out);
+        }
+    }
+}
+
+fn precedence(f: &Formula) -> usize {
+    match f {
+        Formula::Bind(_, _) => 0,
+        Formula::Binary(op, _, _) => match op {
+            Op::Imp => 1,
+            Op::Or => 2,
+            Op::And => 3,
+        },
+        Formula::Not(_) => 4,
+        _ => 5,
+    }
+}
+
+// A quantifier consumes all the input to its right in its current group.
+fn write(f: &Formula, min: usize, last: bool, stack: &mut Vec<String>, out: &mut String) {
+    let prec = precedence(f);
+    let wrap = if prec == 0 { !last } else { prec < min };
+    if wrap { out.push('('); }
+    match f {
+        Formula::Bottom => out.push_str("false"),
+        Formula::Atom(name, args) => {
+            out.push_str(name);
+            if !args.is_empty() { arguments(args, stack, out); }
+        }
+        Formula::Equal(a, b) => {
+            write_term(a, stack, out);
+            out.push_str(" = ");
+            write_term(b, stack, out);
+        }
+        Formula::Not(p) => {
+            out.push('!');
+            write(p, 4, last || wrap, stack, out);
+        }
+        Formula::Binary(op, p, q) => {
+            let right_assoc = *op == Op::Imp;
+            write(p, if right_assoc { prec + 1 } else { prec }, false, stack, out);
+            let token = match op {
+                Op::And => " & ",
+                Op::Or => " | ",
+                Op::Imp => " -> ",
+            };
+            out.push_str(token);
+            write(q, if right_assoc { prec } else { prec + 1 }, last || wrap, stack, out);
+        }
+        Formula::Bind(q, p) => {
+            let mut i = stack.len();
+            let mut name = format!("z{i}");
+            while free(f).any(|x| x == name.as_str()) || stack.contains(&name) {
+                i += 1;
+                name = format!("z{i}");
+            }
+            out.push_str(if *q == Quant::All { "forall " } else { "exists " });
+            out.push_str(&name);
+            out.push_str(". ");
+            stack.push(name);
+            write(p, 0, true, stack, out);
+            stack.pop();
+        }
+    }
+    if wrap { out.push(')'); }
+}
+
+pub fn show(f: &Formula) -> String {
+    let mut out = String::new();
+    write(f, 0, true, &mut Vec::new(), &mut out);
+    out
+}
+
+pub fn roundtrip(text: &str) -> String {
+    let mut table = Table::new();
+    match formula(text, &mut table) {
+        Err(e) => format!("column {} expected {}\n", e.column, e.expected),
+        Ok(f) => {
+            let canonical = show(&f);
+            match formula(&canonical, &mut table) {
+                Ok(g) if show(&g) == canonical => format!("{canonical}\n"),
+                _ => "unstable\n".to_string(),
+            }
+        }
+    }
+}

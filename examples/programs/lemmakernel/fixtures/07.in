@@ -1,0 +1,5 @@
+then A -> A & A
+auto A -> B -> B & (A & B)
+auto x = x
+auto A -> B
+then A -> A

@@ -1,0 +1,22 @@
+use crate::kernel::{fail, Failure, Kernel};
+
+fn step(k: &mut Kernel, text: &str) -> Result<usize, Failure> {
+    let (head, arg) = text.split_once(':').unwrap_or((text, ""));
+    let mut words = head.split_whitespace();
+    let rule = words.next().unwrap_or("");
+    let mut ids = Vec::new();
+    for s in words {
+        match s.parse::<usize>() {
+            Ok(id) => ids.push(id),
+            Err(_) => return fail("expected index"),
+        }
+    }
+    crate::derived::apply(k, rule, ids, arg.trim())
+}
+
+pub fn primitive(k: &mut Kernel, text: &str) -> String {
+    match step(k, text) {
+        Ok(i) => format!("{i} {}\n", k.get(i).text()),
+        Err(e) => format!("error {}\n", e.reason),
+    }
+}

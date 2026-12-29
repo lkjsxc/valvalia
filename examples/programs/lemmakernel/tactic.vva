@@ -1,0 +1,218 @@
+use crate::kernel::{fail, Failure, Kernel};
+use crate::logic::{Formula, Op};
+use crate::parse::formula;
+use crate::print::show;
+use crate::term::Table;
+
+#[derive(Clone)]
+struct Goal {
+    assumptions: Vec<String>,
+    target: Formula,
+}
+
+type Proof = Result<usize, Failure>;
+type Builder = Box<dyn FnOnce(&mut Kernel, Vec<usize>) -> Proof>;
+type Tactic = Box<dyn Fn(Goal) -> Result<Plan, Failure>>;
+
+struct Plan {
+    goals: Vec<Goal>,
+    rebuild: Builder,
+}
+
+fn unchanged(goal: Goal) -> Plan {
+    Plan {
+        goals: vec![goal],
+        rebuild: Box::new(|_k, ids| Ok(ids[0])),
+    }
+}
+
+fn intro(goal: Goal) -> Result<Plan, Failure> {
+    if let Formula::Binary(Op::Imp, a, b) = goal.target {
+        let premise = show(&a);
+        let mut context = goal.assumptions;
+        context.push(premise.clone());
+        let child = Goal { assumptions: context, target: *b };
+        Ok(Plan {
+            goals: vec![child],
+            rebuild: Box::new(move |k, ids| k.step("impi", ids, &premise)),
+        })
+    } else {
+        fail("intro expects implication")
+    }
+}
+
+fn split(goal: Goal) -> Result<Plan, Failure> {
+    if let Formula::Binary(Op::And, a, b) = goal.target {
+        let left = Goal { assumptions: goal.assumptions.clone(), target: *a };
+        let right = Goal { assumptions: goal.assumptions, target: *b };
+        Ok(Plan {
+            goals: vec![left, right],
+            rebuild: Box::new(|k, ids| k.step("andi", ids, "")),
+        })
+    } else {
+        fail("split expects conjunction")
+    }
+}
+
+fn close(goal: Goal) -> Result<Plan, Failure> {
+    let target = show(&goal.target);
+    if goal.assumptions.contains(&target) {
+        return Ok(Plan {
+            goals: Vec::new(),
+            rebuild: Box::new(move |k, _ids| k.step("assume", Vec::new(), &target)),
+        });
+    }
+    if let Formula::Equal(a, b) = goal.target {
+        if a.key == b.key {
+            return Ok(Plan {
+                goals: Vec::new(),
+                rebuild: Box::new(move |k, _ids| k.step("refl", Vec::new(), &a.key)),
+            });
+        }
+    }
+    fail(&format!("open goal {target}"))
+}
+
+fn or_else(first: Tactic, second: Tactic) -> Tactic {
+    Box::new(move |goal| {
+        match first(goal.clone()) {
+            Ok(p) => Ok(p),
+            Err(_) => second(goal),
+        }
+    })
+}
+
+// A composed plan partitions the pending proof vector in the same
+// left-to-right order in which the child goals were produced.
+struct Child {
+    width: usize,
+    build: Builder,
+}
+
+fn compose(parent: Builder, plans: Vec<Plan>) -> Plan {
+    let mut goals = Vec::new();
+    let mut children = Vec::new();
+    for plan in plans {
+        children.push(Child { width: plan.goals.len(), build: plan.rebuild });
+        for goal in plan.goals { goals.push(goal); }
+    }
+    Plan {
+        goals,
+        rebuild: Box::new(move |k, ids| {
+            let mut offset = 0;
+            let mut proofs = Vec::new();
+            for child in children {
+                let mut part = Vec::new();
+                for _ in 0..child.width {
+                    if offset >= ids.len() { return fail("missing subproof"); }
+                    part.push(ids[offset]);
+                    offset += 1;
+                }
+                proofs.push((child.build)(k, part)?);
+            }
+            if offset != ids.len() { return fail("unused subproof"); }
+            parent(k, proofs)
+        }),
+    }
+}
+
+fn then(first: Tactic, second: Tactic) -> Tactic {
+    Box::new(move |goal| {
+        let plan = first(goal)?;
+        let mut children = Vec::new();
+        for g in plan.goals { children.push(second(g)?); }
+        Ok(compose(plan.rebuild, children))
+    })
+}
+
+fn descend(tactic: &Tactic, goal: Goal, fuel: usize) -> Result<Plan, Failure> {
+    if fuel == 0 { return fail("repeat limit"); }
+    match tactic(goal.clone()) {
+        Err(_) => Ok(unchanged(goal)),
+        Ok(plan) => {
+            let mut children = Vec::new();
+            for g in plan.goals {
+                children.push(descend(tactic, g, fuel - 1)?);
+            }
+            Ok(compose(plan.rebuild, children))
+        }
+    }
+}
+
+fn repeat(tactic: Tactic) -> Tactic {
+    Box::new(move |goal| descend(&tactic, goal, 128))
+}
+
+fn context_views(goals: &[Goal]) -> Vec<Vec<&str>> {
+    let mut rows = Vec::new();
+    for g in goals {
+        let row: Vec<&str> = g.assumptions.iter().map(|s| s.as_str()).collect();
+        rows.push(row);
+    }
+    rows
+}
+
+fn describe(goals: &[Goal]) -> String {
+    let rows = context_views(goals);
+    let mut out = String::new();
+    for (i, g) in goals.iter().enumerate() {
+        out.push('[');
+        for (j, name) in rows[i].iter().enumerate() {
+            if j > 0 { out.push(','); }
+            out.push_str(name);
+        }
+        out.push_str(&format!(" |- {}]", show(&g.target)));
+    }
+    out
+}
+
+fn finish(plan: Plan, stack: &mut Vec<Goal>, k: &mut Kernel)
+    -> Result<Box<dyn FnOnce(&mut Kernel) -> Proof>, Failure>
+{
+    let mut proofs = Vec::new();
+    for g in plan.goals {
+        stack.push(g);
+        let next = close(stack.pop().unwrap())?;
+        proofs.push((next.rebuild)(k, Vec::new())?);
+    }
+    let rebuild = plan.rebuild;
+    Ok(Box::new(move |kernel| rebuild(kernel, proofs)))
+}
+
+pub fn prove(k: &mut Kernel, text: &str, sequence: bool) -> Result<(usize, String), Failure> {
+    let target = formula(text, &mut Table::new())?;
+    let goal = Goal { assumptions: Vec::new(), target };
+    let tactic = if sequence {
+        then(Box::new(intro), Box::new(split))
+    } else {
+        repeat(or_else(Box::new(intro), Box::new(split)))
+    };
+    let plan = tactic(goal.clone())?;
+    let trace = describe(&plan.goals);
+    let mut stack = Vec::new();
+    let build = finish(plan, &mut stack, k)?;
+    stack.push(goal);
+    let id = build(k)?;
+    let original = stack.pop().unwrap();
+    if !k.get(id).assumptions().is_empty() || !crate::kernel::same(&original.target, k.get(id).claim()) {
+        return fail("reconstruction differs");
+    }
+    Ok((id, trace))
+}
+
+pub fn demo(text: &str, sequence: bool) -> String {
+    let mut k = Kernel::new();
+    match prove(&mut k, text, sequence) {
+        Ok((i, trace)) => format!("{trace} => {}\n", k.get(i).text()),
+        Err(e) => format!("error {}\n", e.reason),
+    }
+}
+
+pub struct Interactive {}
+
+impl crate::script::Tactics for Interactive {
+    fn solve(k: &mut Kernel, text: &str, sequence: bool) -> Result<usize, Failure> {
+        let (id, _) = prove(k, text, sequence)?;
+        Ok(id)
+    }
+}

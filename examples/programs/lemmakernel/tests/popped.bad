@@ -1,0 +1,5 @@
+fn attempt(stack: &mut Vec<logic::Formula>) -> String {
+    let goal = &stack[0];
+    stack.pop();
+    print::show(goal)
+}

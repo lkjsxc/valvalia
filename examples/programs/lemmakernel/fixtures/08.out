@@ -1,0 +1,66 @@
+p P |- P
+id |- P -> P
+a A |- A
+b B |- B
+pair A, B |- A & B
+pair A & B |- A & B
+b A & B |- B
+a A & B |- A
+swapped A & B |- B & A
+result |- A & B -> B & A
+a A |- A
+l A |- A | B
+r A |- B | A
+d A | B |- A | B
+a A |- A
+b B |- B
+l A |- B | A
+r B |- B | A
+result A | B |- B | A
+a P(x) |- P(x)
+id |- P(x) -> P(x)
+gen |- forall z0. P(z0) -> P(z0)
+inst |- P(f(y)) -> P(f(y))
+a P(c()) |- P(c())
+e P(c()) |- exists z0. P(z0)
+e exists z0. P(z0) |- exists z0. P(z0)
+a P(w) |- P(w)
+b P(w) |- exists z0. P(z0)
+r exists z0. P(z0) |- exists z0. P(z0)
+n !A |- !A
+a A |- A
+clash !A, A |- false
+result !A, A |- B
+f A -> B |- A -> B
+a A |- A
+b A -> B, A |- B
+f A -> B |- A -> B
+n !B |- !B
+r !B, A -> B |- !A
+n !A |- !A
+nnn !A |- !!!A
+r !A |- !A
+e x = y |- x = y
+r x = y |- y = x
+e x = y |- x = y
+f y = z |- y = z
+r y = z, x = y |- x = z
+e x = y |- x = y
+f |- f(x) = f(x)
+r x = y |- f(x) = f(y)
+r |- f(g(x),y) = f(g(x),y)
+r |- A -> B -> B & A
+r |- P -> P & P
+a forall z0. exists z1. Q(z1) |- forall z0. exists z1. Q(z1)
+r forall z0. exists z1. Q(z1) |- exists z0. Q(z0)
+a forall z0. P(z0) |- forall z0. P(z0)
+r |- (forall z0. P(z0)) -> forall z0. P(z0)
+a A |- A
+f B -> C |- B -> C
+step 3 bad impe: antecedent differs
+step 1 r sym: unknown premise missing
+a A |- A
+step 2 a assume: duplicate name
+p P(x) |- P(x)
+step 2 e exi: witness differs
+step 1 bad assume: column 3 expected identifier

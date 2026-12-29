@@ -1,0 +1,63 @@
+use crate::kernel::Kernel;
+use crate::script::{read, Script};
+
+// Cross the thread boundary with immutable, checked source. Each worker
+// constructs its own proof objects and Rc table in its own allocator.
+pub struct Axioms {
+    lines: Vec<String>,
+}
+
+fn load(header: &str) -> Result<Axioms, String> {
+    let mut ax = Axioms { lines: Vec::new() };
+    let mut names: Vec<String> = Vec::new();
+    let mut k = Kernel::new();
+    for raw in header.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with("//") { continue; }
+        let op = read(line);
+        if op.rule != "assume" || !op.references.is_empty() {
+            return Err(format!("invalid axiom {}\n", op.label));
+        }
+        let label = op.label.to_string();
+        if names.contains(&label) { return Err(format!("duplicate axiom {label}\n")); }
+        if let Err(e) = k.step("assume", Vec::new(), op.arg) {
+            return Err(format!("axiom {label}: {}\n", e.reason));
+        }
+        names.push(label);
+        ax.lines.push(line.to_string());
+    }
+    Ok(ax)
+}
+
+pub fn check(axioms: &Axioms, source: &str) -> String {
+    let mut proof = Script::new();
+    for line in &axioms.lines { proof.line::<Worker>(line); }
+    let mut out = String::new();
+    for line in source.lines() {
+        out.push_str(&proof.line::<Worker>(line.trim()));
+    }
+    if out.is_empty() { return "error empty script\n".to_string(); }
+    out
+}
+
+pub fn run(text: &str) -> String {
+    let mut sections = text.split("\n---\n");
+    let header = sections.next().unwrap_or("");
+    let Some(first) = sections.next() else { return "missing first script\n".to_string(); };
+    let Some(second) = sections.next() else { return "missing second script\n".to_string(); };
+    if sections.next().is_some() { return "too many scripts\n".to_string(); }
+    let shared = match load(header) {
+        Ok(ax) => ax,
+        Err(e) => return e,
+    };
+    let (a, b) = crate::pair(&shared, first, second);
+    format!("{a}---\n{b}")
+}
+
+struct Worker {}
+
+impl crate::script::Tactics for Worker {
+    fn solve(_k: &mut Kernel, _text: &str, _sequence: bool) -> Result<usize, crate::kernel::Failure> {
+        crate::kernel::fail("tactics require a sequential session")
+    }
+}

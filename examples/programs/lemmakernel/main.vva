@@ -1,0 +1,75 @@
+mod record;
+mod replay;
+mod rewrite;
+mod script;
+mod tactic;
+mod derived;
+mod rule;
+mod kernel;
+mod session;
+mod parse;
+mod print;
+mod logic;
+mod term;
+
+fn run(input: &str) -> String {
+    let mut out = String::new();
+    let mut k = kernel::Kernel::new();
+    let mut current: Option<script::Script> = None;
+    let mut recording = false;
+    let mut replaying: Option<replay::Reader> = None;
+    for raw in input.lines() {
+        let line = raw.trim();
+        if let Some(reader) = &mut replaying {
+            if let Some(n) = raw.strip_prefix("finish ") {
+                out.push_str(&reader.finish(n));
+                replaying = None;
+            } else {
+                reader.accept(raw);
+            }
+            continue;
+        }
+        if let Some(proof) = &mut current {
+            if line == "end" {
+                out.push_str(&proof.finish());
+                if recording && proof.complete() {
+                    out.push_str(&record::encode(&proof.kernel));
+                }
+                current = None;
+            } else {
+                out.push_str(&proof.line::<tactic::Interactive>(line));
+            }
+            continue;
+        }
+        if line == "replay" {
+            replaying = Some(replay::Reader::new());
+            continue;
+        }
+        if line.starts_with("proof ") || line.starts_with("record ") {
+            recording = line.starts_with("record ");
+            current = Some(script::Script::new());
+            continue;
+        }
+        if line.is_empty() || line.starts_with("//") { continue; }
+        let answer = match line {
+            "terms" => term::sample(),
+            "subst" => logic::sample(),
+            _ if line.starts_with("auto ") => tactic::demo(&line[5..], false),
+            _ if line.starts_with("then ") => tactic::demo(&line[5..], true),
+            "reset" => { k = kernel::Kernel::new(); String::new() }
+            _ if line.starts_with("step ") => session::primitive(&mut k, &line[5..]),
+            _ if line.starts_with("parse ") => print::roundtrip(&line[6..]),
+            _ => String::from("unknown command\n"),
+        };
+        out.push_str(&answer);
+    }
+    if replaying.is_some() { out.push_str("invalid incomplete record\n"); }
+    if current.is_some() { out.push_str("error missing end\n"); }
+    out
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let bytes = input.read_to_end().unwrap();
+    let answer = run(std::str::from_utf8(&bytes).unwrap());
+    out.write(answer.as_bytes());
+}
