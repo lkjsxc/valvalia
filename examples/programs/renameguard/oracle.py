@@ -40,11 +40,42 @@ def scan(text):
 
 def session(text, script):
     answer = ""
-    tokens = scan(text)
+    document, revision, request = 1, 0, 0
+    pending = None
+    history = []
     for line in script.splitlines():
         if line.startswith("preview "):
-            report, _ = preview(text, line[8:])
-            answer += report
+            request += 1
+            tag = f"{document} {revision} {request}"
+            report, new = preview(text, line[8:])
+            pending = None if new is None else (tag, text, new)
+            answer += f"request {tag}\n" + report
+            continue
+        if line.startswith("apply "):
+            if pending is None or pending[:2] != (line[6:], text):
+                answer += "error stale\n"
+                continue
+            history.append(text)
+            text = pending[2]
+            pending = None
+            revision += 1
+            line = "state"
+        if line == "undo":
+            if not history:
+                answer += "error history\n"
+                continue
+            text = history.pop()
+            pending = None
+            revision += 1
+            line = "state"
+        if line == "reopen":
+            history.clear()
+            pending = None
+            document += 1
+            revision = 0
+            line = "state"
+        if line == "state":
+            answer += f"state {document} {revision}\n"
             continue
         if line.startswith("inspect "):
             names = resolve(text)
@@ -59,7 +90,7 @@ def session(text, script):
             answer += "".join(a.row() for a in resolve(text).values())
             continue
         if line == "tokens":
-            answer += "".join(t.row() for t in tokens)
+            answer += "".join(t.row() for t in scan(text))
         elif line == "export":
             answer += f"bytes {len(text)}\n{text}\n"
         elif line:

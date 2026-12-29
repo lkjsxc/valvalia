@@ -9,7 +9,7 @@ p=examples/programs/renameguard
 mkdir -p target
 rustc --edition 2021 -O "$p/reference.rs" -o target/rename-rust
 for engine in interpreter native rust; do
-    python3 -B "$p/check.py" "$engine" --through 7
+    python3 -B "$p/check.py" "$engine" --through 8
 done
 ```
 
@@ -59,3 +59,12 @@ unmodified program and repeat with `native`.
 More `OFFSET TARGET` pairs on the same line select distinct bindings in
 the original document. Substitutions are simultaneous. Two bindings can
 swap names even if either substitution alone would merge them.
+
+Every preview starts with `request DOCUMENT REVISION REQUEST`.
+`apply DOCUMENT REVISION REQUEST` requires the latest successful preview,
+the same source and exactly that label. Another preview cancels it, even
+on rejection. `undo` restores the previous bytes at a fresh revision.
+`reopen` keeps the current bytes in a new document and clears history.
+`state` shows the document and revision (initially 1 and 0). Requests
+start at one and keep increasing for the input pair. Only `export` writes
+the document bytes to stdout.

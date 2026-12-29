@@ -1,0 +1,139 @@
+//! The owner publishes a replacement snapshot only after every check.
+//! Request numbers are session-wide and advance even on rejected attempts.
+use crate::edits::{self, Draft};
+use crate::names::{self, Address};
+use crate::syntax::{self, Tree};
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct Tag {
+    pub document: usize,
+    pub revision: usize,
+    pub request: usize,
+}
+
+impl Tag {
+    pub fn label(&self) -> String {
+        format!("{} {} {}", self.document, self.revision, self.request)
+    }
+}
+
+pub struct Snapshot {
+    pub text: String,
+    pub tree: Tree,
+    pub addresses: Vec<Address>,
+}
+
+impl Snapshot {
+    pub fn open(text: String) -> Result<Self, String> {
+        let tree = syntax::parse(&text)?;
+        let addresses = names::cold(&tree, &text);
+        Ok(Snapshot { text, tree, addresses })
+    }
+
+    pub fn export(&self) -> String {
+        format!("bytes {}\n{}\n", self.text.len(), self.text)
+    }
+
+    fn inspect(&self, selector: &str) -> String {
+        crate::inspect::show(&self.tree, &self.text, &self.addresses, selector)
+    }
+}
+
+struct Pending {
+    tag: Tag,
+    source: String,
+    draft: Draft,
+}
+
+pub struct Session {
+    tag: Tag,
+    current: Snapshot,
+    history: Vec<String>,
+    pending: Option<Pending>,
+}
+
+impl Session {
+    pub fn open(text: String) -> Result<Self, String> {
+        let current = Snapshot::open(text)?;
+        Ok(Session {
+            tag: Tag { document: 1, revision: 0, request: 0 },
+            current,
+            history: Vec::new(),
+            pending: None,
+        })
+    }
+
+    fn state(&self) -> String {
+        format!("state {} {}\n", self.tag.document, self.tag.revision)
+    }
+
+    fn preview(&mut self, args: &str) -> String {
+        self.tag.request += 1;
+        self.pending = None;
+        let old = &self.current;
+        let mut response = format!("request {}\n", self.tag.label());
+        match edits::preview(&old.tree, &old.text, &old.addresses, args) {
+            Err(error) => response.push_str(&error),
+            Ok(draft) => {
+                response.push_str(&draft.report());
+                self.pending = Some(Pending { tag: self.tag, source: old.text.clone(), draft });
+            }
+        }
+        response
+    }
+
+    fn install(&mut self, next: Snapshot, save: bool) -> String {
+        if save { self.history.push(self.current.text.clone()); }
+        self.pending = None;
+        self.current = next;
+        self.tag.revision += 1;
+        self.state()
+    }
+
+    fn apply(&mut self, label: &str) -> Result<String, String> {
+        let Some(ref candidate) = self.pending else {
+            return Err("error stale\n".to_string());
+        };
+        if candidate.tag != self.tag || candidate.tag.label() != label ||
+                candidate.source != self.current.text {
+            return Err("error stale\n".to_string());
+        }
+        let text = edits::splice(&self.current.text, &candidate.draft.edits)?;
+        if text != candidate.draft.text { return Err("error source\n".to_string()); }
+        let next = Snapshot::open(text)?;
+        Ok(self.install(next, true))
+    }
+
+    fn undo(&mut self) -> Result<String, String> {
+        let Some(previous) = self.history.last() else {
+            return Err("error history\n".to_string());
+        };
+        let next = Snapshot::open(previous.clone())?;
+        self.history.pop();
+        Ok(self.install(next, false))
+    }
+
+    fn reopen(&mut self) -> String {
+        self.pending = None;
+        self.history.clear();
+        self.tag.document += 1;
+        self.tag.revision = 0;
+        self.state()
+    }
+
+    pub fn command(&mut self, line: &str) -> Result<String, String> {
+        let answer = match line {
+            "names" => names::all(&self.current.tree, &self.current.text, &self.current.addresses),
+            "tokens" => crate::source::listing(&self.current.tree.tokens, &self.current.text),
+            "export" => self.current.export(),
+            "state" => self.state(),
+            "undo" => return self.undo(),
+            "reopen" => self.reopen(),
+            _ if line.starts_with("preview ") => self.preview(&line[8..]),
+            _ if line.starts_with("inspect ") => self.current.inspect(&line[8..]),
+            _ if line.starts_with("apply ") => return self.apply(&line[6..]),
+            _ => "error command\n".to_string(),
+        };
+        Ok(answer)
+    }
+}

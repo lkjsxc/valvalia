@@ -53,16 +53,51 @@ fn lex(src:&str) -> Answer<Vec<Tok>> {
     }
     Ok(out)
 }
-fn session(text:String,script:&str)->Answer<String>{
+fn session(mut text:String,script:&str)->Answer<String>{
     if script.len()>16384 {return Err("error size\n".into())}
-    let tree=Tree::parse(lex(&text)?)?; let tokens=&tree.t;
+    let mut tree=Tree::parse(lex(&text)?)?;
+    let (mut doc,mut rev,mut req)=(1usize,0usize,0usize);
+    let mut history=Vec::new();
+    let mut pending:Option<(String,String,String)>=None;
     let mut out=String::new();
     for (n,cmd) in script.lines().filter(|s|!s.is_empty()).enumerate(){
         if n==128 {return Err("error commands\n".into())}
+        let tokens=&tree.t;
         match cmd {
-            _ if cmd.starts_with("preview ")=>match preview::preview(&tree,&text,&cmd[8..]){
-                Ok((s,_))=>out.push_str(&s),Err(s)=>out.push_str(&s),
+            _ if cmd.starts_with("preview ")=>{
+                req+=1;
+                pending=None;
+                let tag=format!("{doc} {rev} {req}");
+                writeln!(out,"request {tag}").unwrap();
+                match preview::preview(&tree,&text,&cmd[8..]){
+                    Ok((s,new))=>{out.push_str(&s);pending=Some((tag,text.clone(),new));},
+                    Err(s)=>out.push_str(&s),
+                }
             },
+            _ if cmd.starts_with("apply ")=>{
+                if pending.as_ref().is_some_and(|(tag,src,_)|tag==&cmd[6..]&&*src==text){
+                    history.push(text);
+                    text=pending.take().unwrap().2;
+                    tree=Tree::parse(lex(&text)?)?;
+                    rev+=1;
+                    writeln!(out,"state {doc} {rev}").unwrap();
+                }else{out.push_str("error stale\n");}
+            },
+            "undo"=>if let Some(before)=history.pop(){
+                text=before;
+                tree=Tree::parse(lex(&text)?)?;
+                pending=None;
+                rev+=1;
+                writeln!(out,"state {doc} {rev}").unwrap();
+            }else{out.push_str("error history\n");},
+            "reopen"=>{
+                pending=None;
+                history.clear();
+                doc+=1;
+                rev=0;
+                writeln!(out,"state {doc} {rev}").unwrap();
+            },
+            "state"=>writeln!(out,"state {doc} {rev}").unwrap(),
             _ if cmd.starts_with("inspect ")=>match tree.select(&cmd[8..]){
                 Some(i)=>{let id=tree.identity(i);writeln!(out,"selected {} {} {}",i+1,tokens[i].w,id).unwrap();
                     for (j,t) in tokens.iter().enumerate(){if t.name() && tree.identity(j)==id{out.push_str(&tree.row(j));}}},

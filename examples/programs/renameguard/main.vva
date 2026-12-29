@@ -1,3 +1,4 @@
+mod document;
 //! Each pair of read-only input files opens an independent document.
 mod conflict;
 mod edits;
@@ -23,26 +24,16 @@ fn read(files: &mut ReadDirectory, path: &[u8], limit: usize) -> Result<String, 
 }
 
 fn session(text: String, script: &str) -> Result<String, String> {
-    let tree = syntax::parse(&text)?;
-    let addresses = names::cold(&tree, &text);
+    let mut owner = document::Session::open(text)?;
     let mut out = String::new();
     let mut count = 0usize;
     for line in script.lines() {
         if line.is_empty() { continue; }
         count += 1;
         if count > limits::COMMANDS { return Err("error commands\n".to_string()); }
-        let answer = match line {
-            "names" => names::all(&tree, &text, &addresses),
-            _ if line.starts_with("preview ") => {
-                match edits::preview(&tree, &text, &addresses, &line[8..]) {
-                    Ok(draft) => draft.report(),
-                    Err(error) => error,
-                }
-            }
-            "tokens" => source::listing(&tree.tokens, &text),
-            "export" => format!("bytes {}\n{}\n", text.len(), text),
-            _ if line.starts_with("inspect ") => inspect::show(&tree, &text, &addresses, &line[8..]),
-            _ => "error command\n".to_string(),
+        let answer = match owner.command(line) {
+            Ok(report) => report,
+            Err(error) => error,
         };
         if out.len() + answer.len() > limits::OUTPUT { return Err("error output\n".to_string()); }
         out.push_str(&answer);

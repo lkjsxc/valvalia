@@ -97,6 +97,17 @@ def cases(stage):
             yield f"generated{n}", text, "".join(singles + swaps), None
 
 
+    if stage >= 8:
+        yield "history", "a = 1 # a\nb = a + 1", (
+            "undo\napply 1 0 1\npreview 0 b\npreview 0 longer\napply 1 0 1\n"
+            "apply 1 0 2\nexport\nnames\nundo\nexport\napply 1 0 2\n"
+            "preview 0 c\nreopen\napply 1 2 3\npreview 0 d\napply 1 0 4\n"
+            "apply 2 0 4\nexport\nundo\nstate\nexport"), None
+        yield "reject", "a=1\nb=a", (
+            "preview 0 c\npreview 0 b\napply 1 0 1\npreview 0 b 4 a\n"
+            "apply 1 0 3\nexport\nundo\nexport"), None
+
+
 def compare(got, want, label):
     if got != want:
         diff = difflib.unified_diff(want.splitlines(True), got.splitlines(True),
@@ -139,7 +150,7 @@ def check(engine, stage, items):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native", "rust"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 8))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 9))
     args = parser.parse_args()
     items = list(cases(args.through))
     prefix = f"{args.engine} through={args.through} expected={len(items)}"

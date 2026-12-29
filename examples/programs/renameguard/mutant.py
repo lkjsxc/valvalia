@@ -31,7 +31,7 @@ def witness(engine, mode):
             compare(result, want, engine)
         else:
             assert result != want
-            compare(result, "preview 2\nedit 7 16 17 x y\nedit 18 65 66 x y\nend\n", engine)
+            compare(result, "request 1 0 1\npreview 2\nedit 7 16 17 x y\nedit 18 65 66 x y\nend\n", engine)
         print("expected=1 completed=1 missing=0 complete")
 
 
