@@ -26,8 +26,12 @@ class Scene:
                 for b in range(self.r, self.w-self.r):
                     if 0 <= a-b <= self.d:
                         i, j = y*self.w+a, y*self.w+b
-                        endpoints[0][i].append((a-b, b))
-                        endpoints[1][j].append((a-b, a))
+                        offsets = [dy*self.w+dx for dy in range(-self.r, self.r+1)
+                                   for dx in range(-self.r, self.r+1)]
+                        pairs = [(self.left[i+k], self.right[j+k]) for k in offsets]
+                        cost = sum(abs(x-y) for x, y in pairs)
+                        endpoints[0][i].append((a-b, b, cost, pairs[0]+pairs[-1]))
+                        endpoints[1][j].append((a-b, a, cost, pairs[0][::-1]+pairs[-1][::-1]))
         return [[sorted(cell) for cell in side] for side in endpoints]
 
     def query(self, mode, side, x, y):
@@ -36,8 +40,17 @@ class Scene:
             n = len(edges)
             reply = "".join(f"{i} {n-i} {n-i}\n" for i in range(n+1))
             return self.request(mode, side, x, y), reply
-        result = "".join(f"{d} {other} {y}\n" for d, other in edges)
+        if mode == 4 and edges:
+            reply = "".join(f"{d} {c} {q} {y} {' '.join(map(str, ends))}\n"
+                            for d, q, c, ends in edges)
+            return self.request(mode, side, x, y), reply + top(edges) + "\n"
+        result = "".join(f"{d} {other} {y}\n" for d, other, *_ in edges)
         return self.request(mode, side, x, y), result or "border\n"
+
+
+def top(edges):
+    options = [f"{d}@{c}" for c, d in sorted((e[2], e[0]) for e in edges)]
+    return " ".join((options+["-", "-"])[:2])
 
 
 def textured(w=7, h=5, d=4, r=1, margin=1):

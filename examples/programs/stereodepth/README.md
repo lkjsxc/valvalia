@@ -5,8 +5,8 @@ Run from the repository root with a valvalia compiler and its adjacent library.
 ```sh
 P=examples/programs/stereodepth
 "$VALVALIA_COMPILER" run "$P/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter --grant input --grant out < "$P/fixtures/pair.txt"
-python3 -B "$P/check.py" interpreter --through 3
-python3 -B "$P/check.py" native --through 3
+python3 -B "$P/check.py" interpreter --through 4
+python3 -B "$P/check.py" native --through 4
 ```
 
 One line per request, unsigned decimals separated by spaces. Start with
@@ -21,3 +21,8 @@ row gives a legal shift and the opposite center, or `border` if none fit.
 
 Mode 3 takes the same point and prints each prefix length, remaining count
 and number actually visited in the tail, including an empty tail.
+
+Mode 4 inspects one point. Each line is `shift SAD targetX targetY
+firstSource firstTarget lastSource lastTarget` in row-major order.
+The final two places are `shift@cost` ordered by cost then shift, with
+`-` for a missing candidate. Equal costs occupy separate places.

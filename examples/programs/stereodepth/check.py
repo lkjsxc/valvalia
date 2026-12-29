@@ -42,6 +42,12 @@ def cases(stage):
         yield "2 1 2 1 1 0 5 0 0 1", "error 10 y\n"
     if stage >= 3:
         yield from oracle.points(3)
+    if stage >= 4:
+        for p in (oracle.textured(), oracle.textured(6, 5, 5, 2),
+                  oracle.Scene(4, 1, 3, 0, 1, [0]*4, [255]*4)):
+            for side in range(2):
+                for x in range(p.w):
+                    yield p.query(4, side, x, p.h//2)
 
 
 def compare(label, result, expected):

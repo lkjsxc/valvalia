@@ -44,10 +44,48 @@ impl Pair {
     }
 }
 
+type Scores = Vec<(usize,usize)>; // cost, shift in ascending shift order
+
+fn top(scores: &Scores) -> String {
+    let mut sorted = scores.clone();
+    sorted.sort();
+    let item = |i: usize| sorted.get(i).map_or("-".to_string(), |(c,d)| format!("{d}@{c}"));
+    format!("{} {}", item(0), item(1))
+}
+
+impl Pair {
+    fn samples(&self, side: usize, x: usize, y: usize) -> impl Iterator<Item=u8> + '_ {
+        (y-self.r..=y+self.r).flat_map(move |row| {
+            let center = row*self.w+x;
+            self.images[side][center-self.r..=center+self.r].iter().copied()
+        })
+    }
+
+    fn scores(&self, side: usize, x: usize, y: usize) -> Scores {
+        self.centers(side,x,y).into_iter().map(|(d,q)| {
+            let a = self.samples(side,x,y);
+            let b = self.samples(1-side,q,y);
+            (a.zip(b).map(|(i,j)| i.abs_diff(j) as usize).sum(), d)
+        }).collect()
+    }
+
+    fn inspect(&self, side: usize, x: usize, y: usize, out: &mut String) {
+        let scores = self.scores(side,x,y);
+        if scores.is_empty() { out.push_str("border\n"); return; }
+        for &(cost,d) in &scores {
+            let q = if side == 1 { x+d } else { x-d };
+            let a: Vec<_> = self.samples(side,x,y).collect();
+            let b: Vec<_> = self.samples(1-side,q,y).collect();
+            writeln!(out, "{d} {cost} {q} {y} {} {} {} {}", a[0],b[0],a.last().unwrap(),b.last().unwrap()).unwrap();
+        }
+        writeln!(out, "{}", top(&scores)).unwrap();
+    }
+}
+
 fn solve(line: &str) -> Reply<String> {
     if line.len() > 65536 { return Err((0, "bytes")); }
     let mut fields = Fields { values: line.split(' ').filter(|x| !x.is_empty()).collect(), pos: 0 };
-    let mode = fields.get(1, 3, "mode")?;
+    let mode = fields.get(1, 4, "mode")?;
     let id = fields.get(0, 999999999, "id")?;
     let w = fields.get(1, 256, "width")?;
     let h = fields.get(1, 256, "height")?;
@@ -56,7 +94,7 @@ fn solve(line: &str) -> Reply<String> {
     if w*h*(d+1) > 32768 { return Err((5, "cells")); }
     let r = fields.get(0, 7.min((w.min(h)-1)/2), "radius")?;
     let margin = fields.get(1, 999999999, "margin")?;
-    let (side, x, y) = if mode == 2 || mode == 3 {
+    let (side, x, y) = if mode >= 2 && mode <= 4 {
         (fields.get(0, 1, "direction")?, fields.get(0, w-1, "x")?, fields.get(0, h-1, "y")?)
     } else { (0, 0, 0) };
     let mut p = Pair { w, h, d, r, margin, images: [vec![], vec![]] };
@@ -84,6 +122,7 @@ fn solve(line: &str) -> Reply<String> {
             writeln!(out, "{n} {} {}", tail.len(), tail.count()).unwrap();
         }
     }
+    if mode == 4 { p.inspect(side, x, y, &mut out); }
     Ok(out)
 }
 
