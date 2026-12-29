@@ -7,8 +7,8 @@ and Python 3 on PATH for comparisons.
 ```sh
 p=examples/programs/heaplens
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$p/fixtures/document.heap"
-python3 -B "$p/check.py" interpreter --through 5
-python3 -B "$p/check.py" native --through 5
+python3 -B "$p/check.py" interpreter --through 6
+python3 -B "$p/check.py" native --through 6
 ```
 
 Use one record per line with whitespace between words. Blank lines are ignored.
@@ -47,3 +47,6 @@ then name. For the document fixture either root alone retains the buffer.
 Removing both frees 4128 bytes. In `fixtures/weak.heap`, removing doc frees 10
 of 11 bytes. Run the check command with `--mutant` to check the oracle against
 a temporary version that ignores the key.
+
+`?fields` groups the chosen reasons by field, with separate root and map
+groups. Each line gives count and bytes. The retained line sums all groups.

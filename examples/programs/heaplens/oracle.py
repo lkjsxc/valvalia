@@ -118,3 +118,15 @@ class Graph:
         scores = sorted((-self.loss([k])[1], k) for k in self.roots)
         return f"roots {len(scores)}\n" + "".join(
             f"rank {k} {-loss}\n" for loss, k in scores)
+
+    def fields(self, d, omit=()):
+        groups = {"root": [], "map": []}
+        for k, (line, inputs) in self.reasons(d, omit).items():
+            tag = ["root", "field " + line.split()[-1], "map"][len(inputs)]
+            groups.setdefault(tag, []).append(self.objects[k][0])
+        count = sum(len(s) for s in groups.values())
+        size = sum(map(sum, groups.values()))
+        assert (count, size) == (len(d), sum(self.objects[k][0] for k in d))
+        keys = ["root", "map"] + sorted(set(groups) - {"root", "map"})
+        return "".join(f"{key} {len(groups[key])} {sum(groups[key])}\n" for key in keys
+                       ) + f"retained {count} {size}\n"

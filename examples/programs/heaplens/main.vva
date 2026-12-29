@@ -4,6 +4,7 @@ mod mark;
 mod report;
 mod proof;
 mod removal;
+mod fields;
 
 fn read(input: &mut Stdin) -> Result<String, &'static str> {
     let mut bytes = Vec::new();
@@ -38,6 +39,9 @@ fn query(h: &dump::Heap, command: &str) -> String {
     }
     if words[0] == "omit" {
         return removal::omit(h, &words[1..]);
+    }
+    if command.trim() == "fields" {
+        return fields::report(h, &mark::scan(h));
     }
     if command.trim() == "rank" {
         return removal::rank(h);
