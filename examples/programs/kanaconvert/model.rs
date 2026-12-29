@@ -116,6 +116,65 @@ fn search(book: &Book, text: &str, counts: &[usize]) -> Vec<Vec<Edge>> {
     rows
 }
 
+#[derive(Clone, Default)]
+struct Route {
+    cost: usize,
+    edges: Vec<Edge>,
+}
+impl Route {
+    fn text(&self) -> String {
+        self.edges.iter().map(|e| e.value.as_str()).collect()
+    }
+    fn show(&self, b: &Book, out: &mut String) {
+        writeln!(
+            out,
+            "path {} {}\t{}",
+            self.cost,
+            self.edges.len(),
+            self.text()
+        )
+        .unwrap();
+        let mut prev = None;
+        for e in &self.edges {
+            e.show(prev.map_or(0, |p: usize| b.trans[p * 2 + e.class]), out);
+            prev = Some(e.class);
+        }
+    }
+}
+// Right to left. Context 2 denotes the uncharged left boundary.
+fn routes(b: &Book, rows: &[Vec<Edge>]) -> Vec<Route> {
+    let mut dp = vec![vec![vec![Route::default()]; 3]; rows.len() + 1];
+    for i in (0..rows.len()).rev() {
+        for prev in 0..3 {
+            let mut all = vec![];
+            for e in &rows[i] {
+                let fee = if prev == 2 {
+                    0
+                } else {
+                    b.trans[prev * 2 + e.class]
+                };
+                for tail in &dp[e.hi][e.class] {
+                    let mut edges = vec![e.clone()];
+                    edges.extend_from_slice(&tail.edges);
+                    all.push(Route {
+                        cost: e.price + fee + tail.cost,
+                        edges,
+                    });
+                }
+            }
+            all.sort_by_key(|p| {
+                (
+                    p.cost,
+                    p.edges.len(),
+                    p.edges.iter().map(|e| e.id).collect::<Vec<_>>(),
+                )
+            });
+            all.truncate(2);
+            dp[i][prev] = all;
+        }
+    }
+    dp[0].pop().unwrap()
+}
 fn request(raw: &[u8]) -> Answer<String> {
     if raw.len() > 32768 {
         return Err("line 0".into());
@@ -147,6 +206,28 @@ fn request(raw: &[u8]) -> Answer<String> {
             writeln!(out, "costs {a} {b} {c} {d}").unwrap();
             for (i, w) in book.entries.iter().enumerate() {
                 writeln!(out, "id {i} {} {}\t{}\t{}", w.class, w.base, w.key, w.value).unwrap();
+            }
+        }
+        "P" => {
+            let text = r.take()?;
+            if text.chars().count() > 256 {
+                return Err(format!("length {}", r.n));
+            }
+            let rows = search(&book, text, &vec![0; book.entries.len()]);
+            let mut paths = vec![0usize; rows.len() + 1];
+            paths[0] = 1;
+            let mut work = 0;
+            for (i, row) in rows.iter().enumerate() {
+                for e in row {
+                    work += paths[i];
+                    if work > 4096 {
+                        return Err("work 0".into());
+                    }
+                    paths[e.hi] += paths[i];
+                }
+            }
+            for p in routes(&book, &rows) {
+                p.show(&book, &mut out)
             }
         }
         "M" => {

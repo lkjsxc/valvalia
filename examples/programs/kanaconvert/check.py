@@ -40,6 +40,31 @@ def describe(edge, s, fee=0):
             f"{c} {b} {fee}\t{k}\t{v}\n")
 
 
+def exhaustive(book, s, t, counts=()):
+    complete = []
+
+    def visit(i, path):
+        if i == len(s):
+            total = sum(e[-1] for e in path)
+            total += sum(t[2*a[4]+b[4]] for a, b in zip(path, path[1:]))
+            complete.append((total, len(path), tuple(e[0] for e in path), path))
+            return
+        for e in choices(book, s, i, counts):
+            visit(i+len(e[2]), path+[e])
+
+    visit(0, [])
+    return sorted(complete)[:2]
+
+
+def show(paths, s, t):
+    out = ""
+    for total, n, ids, edges in paths:
+        out += f"path {total} {n}\t{''.join(e[3] for e in edges)}\n"
+        for i, e in enumerate(edges):
+            out += describe(e, s, t[2*edges[i-1][4]+e[4]] if i else 0)
+    return out
+
+
 def fixtures(stage):
     yield (HERE / "fixtures/kami.tsv").read_bytes().rstrip(b"\n"), dump(KAMI)
     yield line("D"), dump([])
@@ -66,6 +91,14 @@ def fixtures(stage):
                 describe(e, s) for i in range(len(s)) for e in choices(words, s, i)
             ) + "end\n"
         yield line("M", [], ZERO, "a"*257), "error length 7\n"
+
+    if stage >= 3:
+        for book, s, t in [(KAMI, "かみを", COSTS), (KAMI, "かみ", COSTS),
+                           (twins, "かか", ZERO), ([], "", ZERO),
+                           ([], "🐈β", (1000000,)*4),
+                           ([("a", "A", 0, 1), ("aa", "AA", 0, 2)], "aa", ZERO)]:
+            yield line("P", book, t, s), show(exhaustive(book, s, t), s, t)
+        yield line("P", twins, ZERO, "か"*9), "error work 0\n"
 
 
 def run(cmd, data=b"", timeout=50):
@@ -109,7 +142,7 @@ def check(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", type=int, choices=range(1, 3), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 4), required=True)
     options = parser.parse_args()
     try:
         check(options)
