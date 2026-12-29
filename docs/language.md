@@ -3671,9 +3671,10 @@ Implicit capture of stored views in opaque generic results and dynamic lending c
 Only borrowed_closure_escape remains pending. In addition to isolated processes
 and owned messages, [paired calls](#paired-calls) can share checked loans
 for the duration of a join. On Linux x86-64 the granted width is a ceiling
-including the caller. The native runtime uses at most 256 threads to bound
-allocator work. Profiling uses one thread. If a sibling cannot start, the
-caller executes both arms in order.
+including the caller. This ceiling limits running arms, and Linux can briefly
+count exiting siblings as extra tasks, which matters under a strict task limit.
+The native runtime uses at most 256 threads to bound allocator work. Profiling
+uses one thread. If a sibling cannot start, the caller executes both arms in order.
 
 ## Source library
 
@@ -4714,6 +4715,9 @@ as text or as a slice, through `Borrow<str>` or `Borrow<[T]>`. Text gives a
 `String`, rows give a `Vec<T>`. `join` puts text between pieces of text, also
 empty ones, and one element or a slice of elements between rows. Elements that
 can be borrowed as both [leave the call open](../tests/conformance/method_forms/reject_open_concat.vva).
+Both methods call `Borrow::borrow` once per input element, so a counter in
+`borrow` may record fewer calls than in Rust 1.101, which can borrow an
+element twice.
 The heap-view rules still govern the construction of any sequence containing
 references. The source trait takes its unsized separator parameter by reference.
 
