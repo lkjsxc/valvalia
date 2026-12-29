@@ -2744,6 +2744,27 @@ impl Builder<'_, '_> {
         }
         whole && part
     }
+    // For a shared field borrow through &&T, read the stored &T first.
+    // A call can bound the outer reference by a whole collection. The copy
+    // takes the collection's stored loans, so the result can outlive it.
+    // Split the finished place to evaluate its base and indices only once.
+    fn shared_field_place(&mut self, place: ir::Place, line: usize) -> Result<ir::Place> {
+        let mut end = place.projections.len();
+        while end > 0 && matches!(place.projections[end - 1], ir::Projection::Field(_)) { end -= 1; }
+        if end == place.projections.len() || end < 2 || !matches!(place.projections[end - 1], ir::Projection::Deref)
+            || !matches!(place.projections[end - 2], ir::Projection::Deref) {
+            return Ok(place);
+        }
+        let mut base = ir::Place { local: place.local, projections: place.projections[..end - 2].to_vec() };
+        let Some(ty) = place_type(&self.compiler.types, self.function, &base) else { return Ok(place); };
+        let ir::TypeKind::Ref { mutable: false, inner } = self.compiler.types[ty].kind else { return Ok(place); };
+        if !matches!(self.compiler.types[inner].kind, ir::TypeKind::Ref { mutable: false, .. }) {
+            return Ok(place);
+        }
+        base.projections.push(ir::Projection::Deref);
+        let (copied, _) = self.read(base, line)?;
+        Ok(ir::Place { local: copied, projections: place.projections[end - 1..].to_vec() })
+    }
     fn borrow(&mut self, place: ir::Place, mutable: bool, line: usize) -> Result<(usize, usize)> {
         if mutable {
             let span = self.active_span;
@@ -4019,6 +4040,7 @@ impl Builder<'_, '_> {
                         ir::Place::local(v.0)
                     }
                 };
+                let place = if mutable { place } else { self.shared_field_place(place, line)? };
                 self.borrow(place, mutable, line)
             }
             a::Expr::Unary { op, value } => {

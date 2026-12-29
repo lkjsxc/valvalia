@@ -1,0 +1,14 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0515"}
+struct C { score: i32 }
+fn best<'a>(c: &'a C) -> &'a i32 {
+    let mut row = Vec::new();
+    let local = C { score: 8 };
+    row.push(c);
+    row.push(&local);
+    let mut rows = Vec::new();
+    rows.push(row);
+    let b = rows.iter().flat_map(|v| v.iter()).min_by_key(|x| x.score).unwrap();
+    &b.score
+}
+pub fn probe() -> i32 { *best(&C { score: 7 }) }

@@ -1,0 +1,17 @@
+// expect: value 7
+// witness: {}
+struct C { score: i32 }
+fn best<'a>(c: &'a C, alt: &'a C) -> &'a i32 {
+    let mut row = Vec::new();
+    row.push(alt);
+    row.push(c);
+    let mut rows = Vec::new();
+    rows.push(row);
+    let b = rows.iter().flat_map(|v| v.iter()).min_by_key(|x| x.score).unwrap();
+    &b.score
+}
+pub fn probe() -> i32 {
+    let low = C { score: 7 };
+    let high = C { score: 9 };
+    *best(&low, &high)
+}
