@@ -1,0 +1,6 @@
+fn main() {
+    let mut rows = vec![3usize, 4, 5, 6];
+    let window = &rows[0..2];
+    rows[0] = 9;
+    assert_eq!(window[0] + window[1], 7);
+}

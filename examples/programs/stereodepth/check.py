@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 
+import loans
 import timings
 import oracle
 
@@ -146,6 +147,8 @@ def check(engine, stage):
             if value != wanted or ns <= 0:
                 raise ValueError("reduced kernel result")
             print(f"kernel expected=1 completed=1 value={value} ns={ns}")
+        if stage >= 12:
+            loans.check(run, HERE, WORK, V, FLAGS, engine)
         done = total
     except Exception as e:
         print(f"failed {engine} through={stage} expected={total} completed={done} results={done} reason={e}")

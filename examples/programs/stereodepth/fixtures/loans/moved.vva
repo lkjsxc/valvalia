@@ -1,0 +1,9 @@
+fn main() {
+    let strip = vec![3usize, 5];
+    let other = strip.clone();
+    let (worker, here) = std::task::spawn(
+        move || strip[0],
+        move || strip[1],
+    );
+    assert_eq!(worker.join() + here, 8);
+}

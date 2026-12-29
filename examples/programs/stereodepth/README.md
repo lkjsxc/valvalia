@@ -5,8 +5,8 @@ Run from the repository root with a valvalia compiler and its adjacent library.
 ```sh
 P=examples/programs/stereodepth
 "$VALVALIA_COMPILER" run "$P/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter --grant input --grant out < "$P/fixtures/pair.txt"
-python3 -B "$P/check.py" interpreter --through 11
-python3 -B "$P/check.py" native --through 11
+python3 -B "$P/check.py" interpreter --through 12
+python3 -B "$P/check.py" native --through 12
 ```
 
 One line per request, unsigned decimals separated by spaces. Start with
@@ -151,3 +151,19 @@ checking are outside. Rust builds incident lists and ranks after timing.
 The harness reports medians only after comparing every timed product with
 the warm-up and the warm-up with Python. Treat these tiny shared-host
 samples as observations, without a speed threshold.
+
+## Ownership controls
+
+Stage 12 runs `fixtures/loans` separately. It requires specific diagnostics
+at specific sites for returning a local row, writing through a live window,
+aliasing an accumulator, returning an iterator over a temporary, moving the
+same strip into two jobs, and joining twice. Each `_ok` twin must run and
+reach its assertion. Rust compiles the same files for the first four cases.
+The two job cases use Rust scoped handles in sibling `.rs` files.
+
+The other probes under `fixtures` exercise language limits. On the tested
+compiler the two branches returning named functions fail even with a result
+annotation. Two borrowed `dyn Fn` values work. The trait method returning
+`impl Iterator` is unsupported, so the search trait names its associated
+iterator type. The custom iterator's `count` override is rejected. Its
+inherent `remaining` is constant time. Each probe has a passing twin.
