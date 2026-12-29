@@ -42,6 +42,10 @@ def session(text, script):
     answer = ""
     tokens = scan(text)
     for line in script.splitlines():
+        if line.startswith("preview "):
+            report, _ = preview(text, line[8:])
+            answer += report
+            continue
         if line.startswith("inspect "):
             names = resolve(text)
             sel = select(names, line[8:])
@@ -132,3 +136,41 @@ def resolve(text):
 def select(names, offset):
     if offset.isdecimal():
         return next((a for a in names.values() if a.token.start <= int(offset) < a.token.end), None)
+
+
+def preview(text, args):
+    import keyword
+    import re
+    names = resolve(text)
+    plan = {}
+    words = args.split()
+    if not words or len(words) % 2:
+        return "error command\n", None
+    for offset, target in zip(words[::2], words[1::2]):
+        selected = select(names, offset)
+        if not selected:
+            return "error selector\n", None
+        if selected.identity.startswith("?"):
+            return "error external\n", None
+        if not re.fullmatch("[a-z][a-z0-9_]*", target) or keyword.iskeyword(target):
+            return "error target\n", None
+        if selected.identity in plan:
+            return "error repeated\n", None
+        plan[selected.identity] = target
+    changes = [(a.token, plan[a.identity]) for a in names.values()
+               if a.identity in plan and a.token.word != plan[a.identity]]
+    after = text
+    for t, new in reversed(changes):
+        after = after[:t.start] + new + after[t.end:]
+    if len(after) > 8192:
+        return "error size\n", None
+    try:
+        proposed = resolve(after)
+    except SyntaxError as e:
+        assert "duplicate argument" in e.msg
+        return f"error duplicate {e.lineno} {e.offset}\n", None
+    assert names.keys() == proposed.keys()
+    report = f"preview {len(changes)}\n"
+    for t, new in changes:
+        report += f"edit {t.number} {t.start} {t.end} {t.word} {new}\n"
+    return report, after

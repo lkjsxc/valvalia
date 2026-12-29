@@ -1,0 +1,34 @@
+use crate::{Answer,Tree,RESERVED,lex};
+use std::{fmt::Write,collections::BTreeMap};
+
+pub fn preview(tree:&Tree,text:&str,args:&str)->Answer<(String,String)> {
+    let mut plan=BTreeMap::new();
+    let mut input=args.split_whitespace();
+    while let Some(off)=input.next(){
+        let to=input.next().ok_or("error command\n")?;
+        let index=tree.select(off).ok_or("error selector\n")?;
+        let id=tree.address(index).0;
+        if id==0{return Err("error external\n".into())}
+        if !to.as_bytes()[0].is_ascii_lowercase()||!to.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||b==95)
+            ||matches!(to,"return"|"def")||RESERVED.split_whitespace().any(|k|k==to){
+            return Err("error target\n".into())
+        }
+        if plan.insert(id,to).is_some(){return Err("error repeated\n".into())}
+    }
+    if plan.is_empty(){return Err("error command\n".into())}
+    let mut edits=vec![];
+    let mut rows=String::new();
+    for (i,t) in tree.t.iter().enumerate().filter(|(_,t)|t.name()){
+        if let Some(&w)=plan.get(&tree.address(i).0){
+            if w!=t.w{
+                writeln!(rows,"edit {} {} {} {} {}",i+1,t.start,t.end,t.w,w).unwrap();
+                edits.push((t.start..t.end,w));
+            }
+        }
+    }
+    let mut new=text.to_owned();
+    for (range,to) in edits.iter().rev(){new.replace_range(range.clone(),to)}
+    let after=Tree::parse(lex(&new)?)?;
+    assert_eq!(tree.t.len(),after.t.len());
+    Ok((format!("preview {}\n{rows}",edits.len()),new))
+}

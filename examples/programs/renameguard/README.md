@@ -9,7 +9,7 @@ p=examples/programs/renameguard
 mkdir -p target
 rustc --edition 2021 -O "$p/reference.rs" -o target/rename-rust
 for engine in interpreter native rust; do
-    python3 -B "$p/check.py" "$engine" --through 4
+    python3 -B "$p/check.py" "$engine" --through 5
 done
 ```
 
@@ -44,3 +44,7 @@ These are static results. A read can still fail at run time.
 
 `inspect OFFSET` selects any byte of a name and shows all of its binding
 sites and reads in order. External reads group by spelling.
+
+`preview OFFSET TARGET` selects through any site or read. A successful
+preview lists only changed tokens with token number, old half-open byte
+range and exact old and new spellings. The proposed source is parsed again.

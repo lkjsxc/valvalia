@@ -64,6 +64,14 @@ def cases(stage):
             text.rindex("z"), text.index("missing")+3, len(text))), None
 
 
+    if stage >= 5:
+        src = "def fun(aa,b):  # aa\n    aa = aa + b\n    return aa + missing"
+        i = src.rindex("aa") + 1
+        yield "preview", src, (f"preview {i} longer_name\npreview 8 b\npreview 8 pass\n"
+                               f"preview {i} aB\npreview 2 name\npreview 8 aa\n"
+                               f"preview {src.index('missing')} v\nexport"), None
+
+
 def compare(got, want, label):
     if got != want:
         diff = difflib.unified_diff(want.splitlines(True), got.splitlines(True),
@@ -106,7 +114,7 @@ def check(engine, stage, items):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native", "rust"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 5))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 6))
     args = parser.parse_args()
     items = list(cases(args.through))
     prefix = f"{args.engine} through={args.through} expected={len(items)}"

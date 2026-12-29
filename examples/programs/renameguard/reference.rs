@@ -1,3 +1,4 @@
+mod preview;
 mod parser;
 use parser::Tree;
 // Independent comparison for the fixture driver. Run on trusted fixture paths.
@@ -59,6 +60,9 @@ fn session(text:String,script:&str)->Answer<String>{
     for (n,cmd) in script.lines().filter(|s|!s.is_empty()).enumerate(){
         if n==128 {return Err("error commands\n".into())}
         match cmd {
+            _ if cmd.starts_with("preview ")=>match preview::preview(&tree,&text,&cmd[8..]){
+                Ok((s,_))=>out.push_str(&s),Err(s)=>out.push_str(&s),
+            },
             _ if cmd.starts_with("inspect ")=>match tree.select(&cmd[8..]){
                 Some(i)=>{let id=tree.identity(i);writeln!(out,"selected {} {} {}",i+1,tokens[i].w,id).unwrap();
                     for (j,t) in tokens.iter().enumerate(){if t.name() && tree.identity(j)==id{out.push_str(&tree.row(j));}}},
