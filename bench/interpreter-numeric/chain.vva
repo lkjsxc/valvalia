@@ -1,0 +1,24 @@
+// Two scans of the 24-row chain's 23 fields at all 24 depths.
+struct Field { child: usize, parent: usize }
+pub fn main(mut clock: Clock, mut out: Stdout) {
+    let mut links = Vec::new();
+    let mut depth = Vec::new();
+    for i in 0usize..24 {
+        depth.push(i);
+        if i > 0 { links.push(Field { child: i, parent: i - 1 }); }
+    }
+    let mut proposals = 0;
+    let start = clock.nanoseconds().unwrap();
+    for _ in 0..2 {
+        for d in 0..24 {
+            for field in &links {
+                if depth[field.parent] == d && depth[field.child] > d {
+                    proposals += 1;
+                }
+            }
+        }
+    }
+    let elapsed = clock.nanoseconds().unwrap() - start;
+    assert_eq!(proposals, 46);
+    out.write(format!("{} proposals in {} ns\n", proposals, elapsed).as_bytes());
+}

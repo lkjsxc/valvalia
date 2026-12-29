@@ -25,6 +25,26 @@ and Patch Cover order.
 | Change | Baseline | Before | After | Decision |
 | --- | --- | --- | --- | --- |
 | Borrow instructions and retain the frame between work boundaries | `cfe8a5c94` | 75.577, 21.813, 10.143 | 66.026, 18.864, 9.644 | Keep. Matched all 15 outputs. Shared rebuild slowed within Patch Cover. |
+| Reuse the loan count on unborrowed interpreter roots | `4efe2cb22` | 59.067, 17.197, 8.844 | 47.145, 12.863, 6.471 | Keep. All 15 wall medians fell. |
+| Skip interpreter copy work lists for scalar leaves | `6c7865113` | 48.413, 11.505, 5.946 | 45.479, 10.683, 5.662 | Keep. All 15 wall medians fell. Disjoint update slowed within Patch Cover. |
+| Reuse frame checks on entry and exit | `26eb22762` | 46.609, 11.585, 5.844 | 43.691, 10.768, 5.715 | Keep. Three of 15 wall medians rose. |
+| Drop unborrowed scalar and reference locals in the active frame | `4f8114b99` | 53.945, 11.633, 6.737 | 49.489, 11.600, 6.011 | Keep. Rollback Duel was nearly flat. Matched 117 boundary probes. |
+| Gather only mutable tags for indexed reads | `8b9a6f403` | 47.167, 14.835, 7.073 | 44.523, 15.007, 6.975 | Keep. Held 256 slices fell from 24.321 to 1.832 s from source. Rollback Duel slowed slightly. |
+| Validate a scalar read once for both stores | `67d29d23b` | 56.373, 13.435, 7.310 | 53.031, 12.300, 6.003 | Keep. Four wall medians rose. Matched all 287 boundary observations. |
+| [All seven changes](../bench/interpreter-showcases.md#combined-result) | `cfe8a5c94` | 97.435, 20.434, 10.050 | 50.551, 11.309, 5.607 | Direct comparison. All 15 medians fell, 1.896× overall against a 5× goal. |
+
+Two earlier experiments stayed out of the series. Deferring construction
+of lookup errors improved the three-program total by 2.1% in one paired
+run, but the stored seed rejected the error conversion. Choosing the
+lowest conflicting tag without sorting helped in isolation. On the
+stalled Log Merge driver, it reduced the local cleanup gain from 1.216×
+to 1.157× when combined. Keep sorted conflict selection.
+
+In the scalar read trials, specializing only unborrowed roots slowed
+two of three standalone interpreter drivers. Specializing only resolved
+places improved those drivers by 0.5–4.5%. Combining both paths led to
+the full comparison above. The [numeric scans](../bench/interpreter-showcases.md#numeric-scans)
+show the change in lookup counts and the slower Delete Preview pilot.
 
 ## Llama loop placement
 

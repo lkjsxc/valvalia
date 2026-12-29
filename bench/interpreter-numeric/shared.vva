@@ -1,0 +1,22 @@
+struct Part { job: usize, count: usize }
+fn change(parts: &mut Vec<Part>, job: usize) -> usize {
+    let mut total = 0usize;
+    for p in &*parts {
+        if p.job != job { total += p.count; }
+    }
+    parts.retain(|p| p.job != job);
+    let mut remaining = 0usize;
+    for p in &*parts { remaining += p.count; }
+    assert!(total == remaining);
+    parts.push(Part { job, count: 1 });
+    total
+}
+pub fn main(mut clock: Clock, mut out: Stdout) {
+    let mut parts = Vec::new();
+    for job in 0..7 { parts.push(Part { job, count: 1 }); }
+    let mut sum = 0usize;
+    let start = clock.nanoseconds().unwrap();
+    for i in 0..1024 { sum += change(&mut parts, i % 7); }
+    let ns = clock.nanoseconds().unwrap() - start;
+    out.write(format!("{} {}\n", sum, ns).as_bytes());
+}

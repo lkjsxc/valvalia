@@ -1,0 +1,27 @@
+pub fn main(mut out: Stdout, mut timer: Clock) {
+    let mut rows = Vec::new();
+    for key in 0..40usize {
+        rows.push([40, 41, 42, 43, 44, key]);
+    }
+    let stream = [40usize, 41, 42, 43, 44, 45];
+    for _ in 0..3 {
+        let start = timer.nanoseconds().unwrap();
+        let mut count = 0usize;
+        let mut hits = 0usize;
+        for _ in 0..10 {
+            for i in 0..11 {
+                let first = if i < 6 { 0 } else { i - 5 };
+                let n = if i < 6 { i + 1 } else { 1 };
+                for row in &rows {
+                    for j in 0..n {
+                        count += 1;
+                        if row[j] != stream[first + j] { break; }
+                        hits += 1;
+                    }
+                }
+            }
+        }
+        let stop = timer.nanoseconds().unwrap();
+        out.write(format!("{} {} {}\n", count, hits, stop - start).as_bytes());
+    }
+}
