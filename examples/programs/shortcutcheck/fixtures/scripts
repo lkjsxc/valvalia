@@ -1,0 +1,7 @@
+show parse
+map old 10
+bind open a
+map new 12
+key 0 x
+key 0 a
+end 5

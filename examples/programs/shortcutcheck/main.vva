@@ -1,0 +1,47 @@
+mod model;
+mod parse;
+
+const INPUT: usize = 1048576;
+const OUTPUT: usize = 4194304;
+
+fn load(root: &mut ReadDirectory) -> Option<String> {
+    let mut file = root.open("scripts").ok()?;
+    let mut bytes = Vec::new();
+    let mut block = [0u8; 4096];
+    loop {
+        let n = file.read(&mut block).ok()?;
+        if n == 0 {
+            break;
+        }
+        if bytes.len() + n > INPUT {
+            return None;
+        }
+        bytes.extend_from_slice(&block[..n]);
+    }
+    String::from_utf8(bytes).ok()
+}
+
+fn evaluate(text: &str) -> String {
+    match parse::read(text) {
+        Ok(script) => model::describe(&script),
+        Err(e) => format!("error {} {} {}\n", e.line, e.field, e.kind),
+    }
+}
+
+pub fn main(mut source: ReadDirectory, mut out: Stdout) {
+    let Some(text) = load(&mut source) else {
+        out.write(b"error input\n");
+        return;
+    };
+    let mut result = String::new();
+    for script in text.split("\n.\n") {
+        let answer = evaluate(script);
+        if result.len() + answer.len() + 2 > OUTPUT {
+            out.write(b"error output\n");
+            return;
+        }
+        result.push_str(&answer);
+        result.push_str(".\n");
+    }
+    out.write(result.as_bytes());
+}

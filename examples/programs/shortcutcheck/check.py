@@ -1,0 +1,74 @@
+"""Run from the repository root with VALVALIA_COMPILER set."""
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+V = Path(os.environ["VALVALIA_COMPILER"])
+COMMON = ["--no-store", "--library-dir", V.parent / "library"]
+RUST = Path.home() / ".cargo/bin/rustc"
+
+
+def cases(stage):
+    yield (HERE / "fixtures/scripts").read_text(), (
+        "map old 10 1\nmap new 12 0\nkey 1 0 x\nkey 2 0 a\nend 5\n")
+    yield "show parse\nmap a 1\nend 0", "map a 1 0\nend 0\n"
+    for text, error in [
+        ("", "1 1 missing-end"), ("map a 0", "1 3 wait"),
+        ("map a -1", "1 3 time"), ("map a 1000000001", "1 3 time"),
+        ("map a 1\nkey 5 a\nkey 4 a", "3 2 order"),
+        ("map a 1\nkey 2 x\nend 1", "3 2 order"),
+        ("map a 1\nkey 4 x\nmap b 3", "3 1 command"),
+        ("map a 1\nmap a 2", "2 2 map-name"),
+        ("map a 1\nmap b 2\nmap c 3", "3 1 maps"),
+        ("map a 1\nend 1\nkey 2 x", "3 1 after-end"),
+        ("map a 1\nkey 2 ?", "2 3 name"),
+        ("map a 1\nend 1 x", "2 3 fields"),
+        ("map a 1\nkey 2", "2 3 fields"),
+        ("map " + "a"*25 + " 1", "1 2 name"),
+        ("map a 1\nbind cmd" + " k"*17, "2 19 width"),
+        ("map a 1\n" + "x"*1025, "2 1 line"),
+        ("map a 1\nkey 1000000000 z", "3 1 missing-end"),
+    ]:
+        yield text, f"error {error}\n"
+
+
+def run(cmd, timeout=45):
+    result = subprocess.run(cmd, stdout=subprocess.PIPE, timeout=timeout, check=True)
+    return result.stdout.decode()
+
+
+def compare(label, data, expected, got):
+    if got == expected:
+        return
+    parts = got.split(".\n")
+    for i, (script, answer) in enumerate(data):
+        if i >= len(parts) or parts[i] != answer:
+            raise AssertionError((label, i, script, answer, parts[i:i+1]))
+    raise AssertionError((label, "extra output", got[-100:]))
+
+
+def check(engine, stage, root):
+    data = list(cases(stage))
+    scripts = root / "scripts"
+    scripts.write_text("\n.\n".join(text.rstrip("\n") for text, _ in data))
+    expected = "".join(out + ".\n" for _, out in data)
+    rust = root / "witness"
+    run([RUST, "--edition=2024", HERE / "witness.rs", "-o", rust])
+    compare("Rust", data, expected, run([rust, scripts]))
+    cmd = [V, "run", HERE / "main.vva", *COMMON, "--engine", engine,
+           "--grant", f"source={root}", "--grant", "out"]
+    compare(engine, data, expected, run(cmd))
+    print(f"PASS through {stage} {engine} + Rust, {len(data)} scripts, {len(expected)} bytes")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("engine", choices=["interpreter", "native"])
+    parser.add_argument("--through", type=int, choices=range(1, 2), required=True)
+    args = parser.parse_args()
+    Path("target").mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir="target") as work:
+        check(args.engine, args.through, Path(work).resolve())
