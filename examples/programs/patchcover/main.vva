@@ -1,5 +1,6 @@
 //! Patch Cover. One request per line, one dot after each response.
 mod text;
+mod manifest;
 mod coverage;
 mod summary;
 mod patch;
@@ -18,10 +19,18 @@ fn execute(files: &mut ReadDirectory, cmd: &str) -> Result<String, Fault> {
             let diff = read(files, words.next().ok_or(bad(0, "command"))?)?;
             let info = read(files, words.next().ok_or(bad(0, "command"))?)?;
             let patch = patch::parse(&diff)?;
-            let report = lcov::parse(&info, "job")?;
+            let source = match words.next() {
+                Some(path) => read(files, path)?,
+                None => String::from("job job job"),
+            };
+            let names = manifest::parse(&source)?;
+            let job = names.find(words.next().unwrap_or("job"), 0)?;
+            let default = names.defaults[job];
+            let report = lcov::parse(&info, default)?;
             let mut index = coverage::Index::new(&patch);
-            index.include(&patch, &report)?;
-            summary::write(&patch, &index, &summary::Gate::new(percent), &mut out);
+            index.include(&patch, &report, 0)?;
+            let reports = vec![report];
+            summary::write(&patch, &index, &summary::Gate::new(percent), &reports, &[default], &mut out);
         }
         "patch" => patch::parse(&read(files, name)?)?.write(&mut out),
         "lcov" => {

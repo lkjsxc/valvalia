@@ -3,14 +3,22 @@ use crate::lcov::Report;
 use crate::patch::Patch;
 use crate::text::{bad, Fault, COUNT};
 
+#[derive(Clone, Copy)]
+pub struct Part {
+    pub job: usize,
+    pub record: usize,
+    pub count: usize,
+}
+
 pub struct Line {
+    pub parts: Vec<Part>,
     pub mentions: usize,
     pub hits: usize,
 }
 
 impl Line {
     fn new() -> Line {
-        Line { mentions: 0, hits: 0 }
+        Line { parts: Vec::new(), mentions: 0, hits: 0 }
     }
 
     pub fn state(&self) -> &'static str {
@@ -37,14 +45,15 @@ impl Index {
         Index { lines }
     }
 
-    pub fn include(&mut self, patch: &Patch, report: &Report) -> Result<(), Fault> {
-        for record in &report.records {
+    pub fn include(&mut self, patch: &Patch, report: &Report, job: usize) -> Result<(), Fault> {
+        for (r, record) in report.records.iter().enumerate() {
             for d in &record.rows {
                 if let Some(pos) = patch.lookup(&record.path, d.line) {
                     let line = &mut self.lines[pos];
                     if d.hits > COUNT - line.hits {
                         return Err(bad(record.at, "sum"));
                     }
+                    line.parts.push(Part { job, record: r, count: d.hits });
                     line.mentions += 1;
                     line.hits += d.hits;
                 }

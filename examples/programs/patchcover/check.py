@@ -111,12 +111,23 @@ def cases(t, n):
             table = [("", "a", rows), ("unit", "other", {1: 4})]
             t.case(f"cover {pct} {diff} {t.put(lcov(table))}",
                    summary(edits.read_patch(hand), {"job": table}, pct))
+    if n >= 5:
+        manifest = t.put((HERE / "fixtures/jobs").read_text())
+        table = [("", "a", {1: 1, 2: 0}), ("aaa", "a", {1: 2}), ("zzz", "a", {1: 1})]
+        report = t.put("TN:\n" + lcov(table))
+        t.case(f"cover 60 {diff} {report} {manifest} A",
+               summary(edits.read_patch(hand), {"A": table}, 60, {"A": "unit"}))
+        t.case(f"cover 0 {diff} {report} {manifest} C", "error 0 unknown-job\n")
+        bad = t.put("override X unit\n")
+        t.case(f"cover 0 {diff} {report} {bad} X", "error 1 unknown-job\n")
+        dup = t.put(lcov([("", "a", {}), ("unit", "a", {})]))
+        t.case(f"cover 0 {diff} {dup} {manifest} A", "error 6 pair\n")
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=("interpreter", "native"))
-    p.add_argument("--through", type=int, choices=range(1, 5), required=True)
+    p.add_argument("--through", type=int, choices=range(1, 6), required=True)
     args = p.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:

@@ -1,0 +1,60 @@
+//! Both sides of a binding borrow the manifest. A later override never
+//! creates a job, and job numbers remain stable in declaration order.
+use std::collections::BTreeMap;
+use crate::text::{bad, label, Fault};
+
+pub const JOBS: usize = 32;
+
+pub struct Names<'a> {
+    pub ids: Vec<&'a str>,
+    pub defaults: Vec<&'a str>,
+}
+
+fn replace<'a>(map: &mut BTreeMap<&'a str, &'a str>, id: &'a str, value: &'a str) -> bool {
+    if !map.contains_key(id) {
+        return false;
+    }
+    map.insert(id, value);
+    true
+}
+
+pub fn parse<'a>(input: &'a str) -> Result<Names<'a>, Fault> {
+    let mut map: BTreeMap<&str, &str> = BTreeMap::new();
+    let mut ids = Vec::new();
+    for (i, line) in input.lines().enumerate() {
+        let at = i + 1;
+        let mut words = line.split_whitespace();
+        let kind = words.next().ok_or(bad(at, "manifest"))?;
+        let id = words.next().ok_or(bad(at, "manifest"))?;
+        let name = words.next().ok_or(bad(at, "manifest"))?;
+        if !label(id) || !label(name) || words.next().is_some() {
+            return Err(bad(at, "manifest"));
+        }
+        match kind {
+            "job" => {
+                if ids.len() >= JOBS || map.contains_key(id) {
+                    return Err(bad(at, "job"));
+                }
+                ids.push(id);
+                map.insert(id, name);
+            }
+            "override" => {
+                if !replace(&mut map, id, name) {
+                    return Err(bad(at, "unknown-job"));
+                }
+            }
+            _ => return Err(bad(at, "manifest")),
+        }
+    }
+    let mut defaults = Vec::new();
+    for id in &ids {
+        defaults.push(*map.get(*id).unwrap());
+    }
+    Ok(Names { ids, defaults })
+}
+
+impl<'a> Names<'a> {
+    pub fn find(&self, id: &str, at: usize) -> Result<usize, Fault> {
+        self.ids.iter().position(|s| *s == id).ok_or(bad(at, "unknown-job"))
+    }
+}

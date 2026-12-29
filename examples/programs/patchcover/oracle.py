@@ -12,15 +12,21 @@ def lcov(table):
     return text
 
 
-def summary(added, jobs, percent):
+def summary(added, jobs, percent, defaults=None):
+    defaults = defaults or {}
     out = ""
     hit = known = 0
-    for path, line in sorted(set(added)):
-        counts = [rows[line] for records in jobs.values() for _, p, rows in records
-                  if p == path and line in rows]
+    misses = []
+    for index, (path, line) in enumerate(sorted(set(added)), 1):
+        counts = [(test or defaults.get(job, job), rows[line]) for job, records in jobs.items()
+                  for test, p, rows in records if p == path and line in rows]
+        names = sorted(set(name for name, count in counts if count))
         known += bool(counts)
-        hit += any(counts)
-        state = "hit" if any(counts) else "miss" if counts else "unknown"
-        out += f"{path} {line} {state}\n"
+        hit += bool(names)
+        state = "hit" if names else "miss" if counts else "unknown"
+        if state == "miss":
+            misses.append(index)
+        out += f"{path} {line} {state}" + "".join(" " + t for t in names) + "\n"
     verdict = "no-data" if known == 0 else "pass" if hit*100 >= percent*known else "fail"
-    return out + f"total {hit}/{known} {len(set(added))-known} {verdict}\n"
+    out += f"total {hit}/{known} {len(set(added))-known} {verdict}\n"
+    return out + f"misses {len(misses)}" + "".join(f" {i}" for i in misses) + "\n"

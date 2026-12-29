@@ -41,17 +41,53 @@ impl Total {
     }
 }
 
-pub fn write(patch: &Patch, idx: &Index, gate: &Gate, out: &mut String) {
+use crate::lcov::Report;
+
+fn ordered<'a>(names: impl IntoIterator<Item=&'a str>) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    for name in names {
+        out.push(name);
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+fn positive<'a>(line: &Line, reports: &'a [Report], defaults: &'a [&'a str]) -> Vec<&'a str> {
+    let mut names = Vec::new();
+    for part in &line.parts {
+        if part.count != 0 {
+            names.push(reports[part.job].records[part.record].name(defaults[part.job]));
+        }
+    }
+    ordered(names)
+}
+
+fn misses(lines: &[Line]) -> impl Iterator<Item=usize> + '_ {
+    lines.iter().enumerate().filter(|p| p.1.mentions > 0 && p.1.hits == 0).map(|p| p.0)
+}
+
+pub fn write(patch: &Patch, idx: &Index, gate: &Gate, reports: &[Report], defaults: &[&str], out: &mut String) {
     let mut total = Total::default();
     let mut pos = 0usize;
     for file in &patch.files {
         for n in &file.lines {
             let line = &idx.lines[pos];
             total.count(line);
-            out.push_str(&format!("{} {} {}\n", file.path, *n, line.state()));
+            out.push_str(&format!("{} {} {}", file.path, *n, line.state()));
+            let names = positive(line, reports, defaults);
+            for test in names {
+                out.push_str(&format!(" {}", test));
+            }
+            out.push('\n');
             pos += 1;
         }
     }
     let decision = gate.verdict(total.hit, total.known);
     out.push_str(&format!("total {}/{} {} {}\n", total.hit, total.known, total.unknown, decision));
+    out.push_str(&format!("misses {}", misses(&idx.lines).count()));
+    for i in misses(&idx.lines) {
+        out.push_str(&format!(" {}", i + 1));
+    }
+    out.push('\n');
 }
