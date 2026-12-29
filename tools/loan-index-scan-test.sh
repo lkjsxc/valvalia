@@ -126,7 +126,7 @@ my ($view) = $text =~ /^(fn loop_view\(.*?^\})/ms;
 die "missing loop_view\n" unless defined $view;
 my $prior = $view;
 $prior =~ s/fn loop_view/fn prior_view/;
-$prior =~ s/loop_bounds\(&mut old.sources, &none, known\)/loop_bounds(&mut old.sources, &none, &none)/ or die "missing old.mutable branch\n";
+$prior =~ s/loop_bounds\(types, function, &mut old.sources, &none, known\)/loop_bounds(types, function, &mut old.sources, &none, &none)/ or die "missing old.mutable branch\n";
 $view =~ s/fn loop_view/fn unpruned_view/;
 $view =~ s/if covered_retired\(&joined, &parent\) \{ continue; \}// or die "missing coverage check\n";
 $text .= "\n$prior\n$view\n";
