@@ -1,0 +1,118 @@
+//! The owner's record of which original moves it has released. The
+//! workers never borrow this record. A valid request advances it even
+//! when a second request will make the first pair of replies obsolete.
+use crate::arena::{Pair, Player};
+use crate::message::{Delivery, Joined, Reply};
+use crate::score::State;
+
+#[derive(Clone, Copy)]
+struct Sent {
+    a: bool,
+    b: bool,
+}
+
+impl Sent {
+    fn contains(self, source: Player) -> bool {
+        match source {
+            Player::A => self.a,
+            Player::B => self.b,
+        }
+    }
+
+    fn record(&mut self, source: Player) {
+        match source {
+            Player::A => self.a = true,
+            Player::B => self.b = true,
+        }
+    }
+
+    fn complete(self) -> bool {
+        self.a && self.b
+    }
+}
+
+pub struct Log {
+    released: Vec<Sent>,
+}
+
+pub fn empty() -> Log {
+    Log { released: Vec::new() }
+}
+
+impl Log {
+    pub fn append(&mut self) {
+        self.released.push(Sent { a: false, b: false });
+    }
+
+    pub fn record(&mut self, items: &[Delivery]) {
+        for item in items {
+            self.released[item.tick - 1].record(item.source);
+        }
+    }
+
+    pub fn prefix(&self, from: usize) -> usize {
+        let mut n = from;
+        while n < self.released.len() && self.released[n].complete() {
+            n += 1;
+        }
+        n
+    }
+
+    pub fn missing(&self, from: usize, out: &mut Stdout) {
+        for i in from..self.released.len() {
+            let sent = self.released[i];
+            for source in [Player::A, Player::B] {
+                if !sent.contains(source) {
+                    let mut line = crate::line::begin("missing");
+                    line.word(source.name());
+                    line.number(i + 1);
+                    line.end(out);
+                }
+            }
+        }
+    }
+
+    // Only the owner can check private reply facts against the original
+    // moves. Predictions are allowed to disagree with undelivered moves.
+    fn check_view(&self, reply: &Reply, original: &[Pair], through: usize, base: State) {
+        let viewer = reply.side;
+        let remote = viewer.other();
+        let mut previous = base;
+        assert!(reply.frames.len() == original.len() - through);
+        if reply.first != 0 {
+            assert!(reply.first > through && reply.first <= original.len());
+            assert!(self.released[reply.first - 1].contains(remote));
+        }
+        for i in 0..reply.frames.len() {
+            let frame = reply.frames[i];
+            let tick = through + i + 1;
+            assert!(frame.tick == tick);
+            assert!(frame.before == previous);
+            let pair = original[tick - 1];
+            assert!(frame.moves.get(viewer) == pair.get(viewer));
+            assert!(frame.known == self.released[tick - 1].contains(remote));
+            if frame.known {
+                assert!(frame.moves.get(remote) == pair.get(remote));
+            }
+            previous = frame.row.state;
+        }
+    }
+
+    // Validate the whole new prefix before the owner emits any effects.
+    // The check covers points as well as the resulting positions and
+    // totals. Matching final totals alone could hide a shifted point.
+    pub fn check(&self, pair: &Joined, original: &[Pair], through: usize, base: State) -> usize {
+        assert!(self.released.len() == original.len());
+        self.check_view(&pair.a, original, through, base);
+        self.check_view(&pair.b, original, through, base);
+        let end = self.prefix(through);
+        for i in 0..end - through {
+            let left = pair.a.frames[i];
+            let right = pair.b.frames[i];
+            assert!(left.known && right.known);
+            assert!(left.moves == right.moves);
+            assert!(left.row == right.row);
+        }
+        end
+    }
+}

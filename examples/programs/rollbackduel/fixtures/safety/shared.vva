@@ -1,0 +1,10 @@
+fn play(history: &mut Vec<usize>) -> usize {
+    history.push(1);
+    history.len()
+}
+pub fn probe() -> usize {
+    let mut a = vec![0usize];
+    let mut b: Vec<usize> = Vec::new();
+    let (x, y) = par { play(&mut a), play(&mut a) };
+    x + y
+}

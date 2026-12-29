@@ -1,0 +1,6 @@
+fn send(reply: Vec<usize>) -> usize { reply[0] }
+pub fn probe() -> usize {
+    let reply = vec![3usize];
+    let accepted = send(reply);
+    accepted + reply[0]
+}

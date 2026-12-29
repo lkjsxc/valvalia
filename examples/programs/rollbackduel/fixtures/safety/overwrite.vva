@@ -1,0 +1,6 @@
+pub fn probe() -> usize {
+    let mut saved = vec![3usize];
+    let view = &saved[0];
+    saved[0] = 7;
+    *view
+}

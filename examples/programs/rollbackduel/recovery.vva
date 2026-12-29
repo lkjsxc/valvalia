@@ -1,0 +1,40 @@
+//! Reconstruct the official feed from the owner's exact log. This path
+//! takes no checkpoints or worker replies as input.
+use crate::arena::{Pair, Player};
+use crate::feed::{Feed, Point};
+use crate::score::{initial, step, State};
+
+struct Playback {
+    state: State,
+    cursor: usize,
+}
+
+impl Playback {
+    fn expect(&mut self, tick: usize, player: Player, feed: &Feed) {
+        assert!(self.cursor < feed.published.len());
+        let point = Point { tick, player };
+        assert!(point == feed.published[self.cursor]);
+        self.cursor += 1;
+    }
+
+    fn play(&mut self, tick: usize, pair: Pair, feed: &Feed) {
+        let row = step(self.state, pair);
+        self.state = row.state;
+        if row.points.a {
+            self.expect(tick, Player::A, feed);
+        }
+        if row.points.b {
+            self.expect(tick, Player::B, feed);
+        }
+    }
+}
+
+pub fn verify(plays: &[Pair], feed: &Feed) {
+    assert!(feed.through <= plays.len());
+    let mut replay = Playback { state: initial(), cursor: 0 };
+    for i in 0..feed.through {
+        replay.play(i + 1, plays[i], feed);
+    }
+    assert!(replay.cursor == feed.published.len());
+    assert!(replay.state == feed.state);
+}

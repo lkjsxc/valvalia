@@ -1,0 +1,173 @@
+//! Tickets belong to the owner alone. Maintain one sorted queue across
+//! commands, separate from the copyable prediction snapshots.
+use crate::arena::Player;
+use crate::client::Frame;
+use crate::feed::{Point, Feed};
+
+struct Notice {
+    id: usize,
+    key: Point,
+}
+
+pub linear struct Ticket {
+    notice: Notice,
+}
+
+pub struct Counts {
+    issued: usize,
+    cancelled: usize,
+    published: usize,
+}
+
+pub fn zero() -> Counts {
+    Counts { issued: 0, cancelled: 0, published: 0 }
+}
+
+impl Ticket {
+    fn settle(self) -> Notice {
+        let Ticket { notice } = self;
+        notice
+    }
+}
+
+fn record(kind: &str, n: &Notice, out: &mut Stdout) {
+    let mut line = crate::line::begin(kind);
+    line.number(n.id);
+    line.number(n.key.tick);
+    line.word(n.key.player.name());
+    line.end(out);
+}
+
+fn cancel(ticket: Ticket, totals: &mut Counts, out: &mut Stdout) {
+    let notice = ticket.settle();
+    totals.cancelled += 1;
+    record("cancel", &notice, out);
+}
+
+fn drain(q: &mut Vec<Ticket>, totals: &mut Counts, out: &mut Stdout) {
+    while let Some(ticket) = q.pop() {
+        cancel(ticket, totals, out);
+    }
+}
+
+pub fn abort(mut q: Vec<Ticket>, totals: &mut Counts, out: &mut Stdout) {
+    drain(&mut q, totals, out);
+    // The caller needs to observe an empty pop on its own local.
+    while let Some(ticket) = q.pop() {
+        cancel(ticket, totals, out);
+    }
+    totals.report(0, out);
+}
+
+fn visible(point: Point, frames: &[Frame]) -> bool {
+    if frames.is_empty() || point.tick < frames[0].tick {
+        return false;
+    }
+    let index = point.tick - frames[0].tick;
+    if index >= frames.len() { return false; }
+    let points = frames[index].row.points;
+    match point.player {
+        Player::A => points.a,
+        Player::B => points.b,
+    }
+}
+
+fn take_or_issue(key: Point, kept: &mut Vec<Ticket>, totals: &mut Counts, out: &mut Stdout) -> Ticket {
+    if let Some(ticket) = kept.pop() {
+        if ticket.key() == key {
+            return ticket;
+        }
+        kept.push(ticket);
+    }
+    totals.issued += 1;
+    let notice = Notice { id: totals.issued, key };
+    record("issue", &notice, out);
+    Ticket::open(notice)
+}
+
+// Pop in reverse chronological order. Each of the resulting stacks now
+// has its oldest item at the top. Cancel first, then merge in new points.
+pub fn reconcile(mut old: Vec<Ticket>, frames: &[Frame], totals: &mut Counts,
+                 out: &mut Stdout) -> Vec<Ticket> {
+    let mut kept = Vec::new();
+    let mut gone = Vec::new();
+    while let Some(ticket) = old.pop() {
+        if visible(ticket.key(), frames) {
+            kept.push(ticket);
+        } else {
+            gone.push(ticket);
+        }
+    }
+    drain(&mut gone, totals, out);
+    while let Some(ticket) = gone.pop() {
+        cancel(ticket, totals, out);
+    }
+    let mut next = Vec::new();
+    for frame in frames {
+        let tick = frame.tick;
+        for player in [Player::A, Player::B] {
+            let key = Point { tick, player };
+            if visible(key, frames) {
+                next.push(take_or_issue(key, &mut kept, totals, out));
+            }
+        }
+    }
+    assert!(kept.is_empty());
+    while let Some(ticket) = kept.pop() {
+        cancel(ticket, totals, out);
+    }
+    next
+}
+
+impl Counts {
+    pub fn report(&self, pending: usize, out: &mut Stdout) {
+        assert!(self.issued == pending + self.cancelled + self.published);
+        let mut line = crate::line::begin("tickets");
+        line.number(self.issued);
+        line.number(pending);
+        line.number(self.cancelled);
+        line.number(self.published);
+        line.end(out);
+    }
+}
+
+pub fn confirm(q: Vec<Ticket>, feed: &Feed, totals: &mut Counts, out: &mut Stdout) -> Vec<Ticket> {
+    let mut pending = Vec::new();
+    for ticket in q {
+        if ticket.key().tick <= feed.through {
+            let n = ticket.settle();
+            assert!(feed.published[totals.published] == n.key);
+            totals.published += 1;
+            record("settled", &n, out);
+        } else {
+            ticket.pending(out);
+            pending.push(ticket);
+        }
+    }
+    assert!(totals.published == feed.published.len());
+    totals.report(pending.len(), out);
+    pending
+}
+
+impl Ticket {
+    fn open(notice: Notice) -> Self {
+        Self { notice }
+    }
+
+    fn key(&self) -> Point {
+        self.notice.key
+    }
+
+    fn pending(&self, out: &mut Stdout) {
+        record("pending", &self.notice, out);
+    }
+}
+
+// In exact mode and after explicit shutdown there can be no live ticket.
+pub fn empty_queue(mut q: Vec<Ticket>, out: &mut Stdout) {
+    assert!(q.is_empty());
+    let mut totals = zero();
+    while let Some(t) = q.pop() {
+        cancel(t, &mut totals, out);
+    }
+}

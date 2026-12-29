@@ -1,0 +1,54 @@
+//! A fixed byte projection for comparing the volume of owned replies.
+//! Neither the evaluator nor Rust has to use this layout in memory.
+use crate::arena::{Action, Player};
+use crate::score::State;
+use crate::client::Frame;
+use crate::message::Reply;
+
+fn code(action: Action) -> u8 {
+    match action {
+        Action::Idle => 0,
+        Action::Left => 1,
+        Action::Right => 2,
+        Action::Hit => 3,
+        Action::Guard => 4,
+    }
+}
+
+fn word(bytes: &mut Vec<u8>, n: usize) {
+    assert!(n <= 65535);
+    bytes.push((n & 255) as u8);
+    bytes.push((n >> 8) as u8);
+}
+
+fn state(bytes: &mut Vec<u8>, value: State) {
+    bytes.push(value.pos.a as u8);
+    bytes.push(value.pos.b as u8);
+    word(bytes, value.score.a);
+    word(bytes, value.score.b);
+}
+
+fn frame(bytes: &mut Vec<u8>, value: Frame) {
+    word(bytes, value.tick);
+    state(bytes, value.before);
+    bytes.push(code(value.moves.a));
+    bytes.push(code(value.moves.b));
+    bytes.push(if value.known { 1 } else { 0 });
+    state(bytes, value.row.state);
+    let mut mask = 0u8;
+    if value.row.points.a { mask += 1; }
+    if value.row.points.b { mask += 2; }
+    bytes.push(mask);
+}
+
+pub fn encode(reply: &Reply) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&reply.id.to_le_bytes());
+    bytes.push(if reply.side == Player::A { 0 } else { 1 });
+    word(&mut bytes, reply.first);
+    word(&mut bytes, reply.frames.len());
+    for item in &reply.frames {
+        frame(&mut bytes, *item);
+    }
+    bytes
+}

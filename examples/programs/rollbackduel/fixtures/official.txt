@@ -1,0 +1,11 @@
+saved
+play hit guard
+play hit hit
+play guard hit
+deliver A 3
+deliver B 3
+deliver A 2
+deliver B 2
+deliver A 1
+deliver B 1
+deliver A 1

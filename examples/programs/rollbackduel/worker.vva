@@ -1,0 +1,124 @@
+//! Only slot-local inputs enter the worker. A joined reply owns a snapshot
+//! and does not carry the client's storage back to the owner.
+use crate::arena::{Pair, Player};
+use crate::schedule::{Execution, Respond};
+use crate::client::{Client, new_client};
+use crate::message::{self, Delivery, Joined, Reply, Request};
+
+struct Slot {
+    client: Client,
+    inbox: Option<Request>,
+    answer: Option<Reply>,
+    version: usize,
+}
+
+fn empty(side: Player, reference: bool, width: usize) -> Slot {
+    Slot {
+        client: new_client(side, reference, width),
+        inbox: None,
+        answer: None,
+        version: 0,
+    }
+}
+
+impl Respond for Slot {
+    type Answer = Reply;
+
+    fn respond(&mut self) -> Reply {
+        let request = self.inbox.take().unwrap();
+        assert!(self.answer.is_none());
+        assert!(request.id == self.version + 1);
+        self.version = request.id;
+        let mut first = 0;
+        if let Some(action) = request.own {
+            assert!(request.remote.is_empty());
+            self.client.append(action);
+        } else {
+            first = self.client.correct(&request.remote);
+        }
+        let frames = self.client.snapshot(request.through);
+        Reply {
+            id: request.id,
+            side: self.client.side,
+            first,
+            frames,
+        }
+    }
+}
+
+fn execute(index: usize, slot: &mut Slot) {
+    assert!(index < 2);
+    let reply = slot.respond();
+    slot.answer = Some(reply);
+}
+
+pub struct Workers {
+    slots: Vec<Slot>,
+    execution: Execution,
+    pub newest: usize,
+}
+
+pub fn open(reference: bool, width: usize, execution: Execution) -> Workers {
+    let mut slots = Vec::new();
+    slots.push(empty(Player::A, reference, width));
+    slots.push(empty(Player::B, reference, width));
+    if execution == Execution::Reversed {
+        slots.swap(0, 1);
+    }
+    Workers { slots, execution, newest: 0 }
+}
+
+impl Workers {
+    pub fn dispatch(&mut self, through: usize, play: Option<Pair>,
+                    items: &[Delivery], plays: &[Pair]) -> Joined {
+        self.newest += 1;
+        for slot in &mut self.slots {
+            assert!(slot.inbox.is_none());
+            let side = slot.client.side;
+            slot.inbox = Some(message::request(side, self.newest, through, play, items, plays));
+        }
+        if self.execution == Execution::Serial {
+            for i in 0..self.slots.len() {
+                execute(i, &mut self.slots[i]);
+            }
+        } else {
+            std::slice::par_for_each(&mut self.slots, execute);
+        }
+        // This is the join. Only now may either reply leave its slot.
+        let first = self.slots[0].answer.take().unwrap();
+        let second = self.slots[1].answer.take().unwrap();
+        if first.side == Player::A {
+            Joined { a: first, b: second }
+        } else {
+            Joined { a: second, b: first }
+        }
+    }
+
+    pub fn retire(&mut self, through: usize) {
+        for slot in &mut self.slots {
+            slot.client.retire(through);
+        }
+    }
+}
+
+impl Workers {
+    pub fn shutdown(&mut self) {
+        assert!(self.slots.len() == 2);
+        for slot in &self.slots {
+            assert!(slot.version == self.newest);
+            assert!(slot.inbox.is_none() && slot.answer.is_none());
+        }
+        self.slots.clear();
+        assert!(self.slots.is_empty());
+    }
+}
+
+impl Workers {
+    pub fn work(&self) -> crate::accounting::Work {
+        let mut total = crate::accounting::zero();
+        for slot in &self.slots {
+            total.combine(slot.client.work);
+        }
+        total
+    }
+}

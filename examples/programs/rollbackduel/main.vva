@@ -1,0 +1,145 @@
+mod deliveries;
+mod window;
+mod schedule;
+mod speed;
+mod accounting;
+mod snapshot;
+mod recovery;
+mod worker;
+mod message;
+mod line;
+mod tickets;
+use tickets::Ticket;
+mod feed;
+mod client;
+mod owner;
+mod trace;
+mod arena;
+mod score;
+mod script;
+
+use script::{Command, Fault, MAX_BYTES, MAX_TICKS, fault};
+
+struct Game {
+    delayed: Option<owner::Match>,
+    closed: bool,
+    tick: usize,
+    state: score::State,
+}
+
+fn new_game() -> Game {
+    Game { delayed: None, closed: false, tick: 0, state: score::initial() }
+}
+
+fn apply(game: &mut Game, cmd: Command, out: &mut Stdout) -> Result<(), Fault> {
+    match cmd {
+        Command::Close(_) => return Err(fault(1, "mode")),
+        Command::Speed(reference, schedule) => speed::measure(reference, schedule).report(out),
+        Command::Table => arena::table(out),
+        Command::Exact => *game = new_game(),
+        Command::Delayed(reference, width, execution) => {
+            game.closed = false;
+            game.delayed = Some(owner::start(reference, width, execution));
+        }
+        Command::Deliver(items) => {
+            if let Some(delayed) = &mut game.delayed {
+                return delayed.deliver(&items, out);
+            }
+            return Err(fault(1, "mode"));
+        }
+        Command::Play(pair) => {
+            if let Some(delayed) = &mut game.delayed {
+                return delayed.play(pair, out);
+            }
+            if game.tick == MAX_TICKS {
+                return Err(fault(1, "tick-limit"));
+            }
+            let row = score::step(game.state, pair);
+            game.tick += 1;
+            game.state = row.state;
+            out.write(format!("tick {} {}\n", game.tick, row.text()).as_bytes());
+        }
+    }
+    Ok(())
+}
+
+// Bound the entire script before treating any prefix as playable.
+fn read_script(input: &mut Stdin) -> Result<Vec<u8>, &'static str> {
+    let mut bytes = Vec::new();
+    let mut block = [0u8; 4096];
+    loop {
+        let Ok(n) = input.read(&mut block) else { return Err("read") };
+        if n == 0 { return Ok(bytes); }
+        if n > MAX_BYTES - bytes.len() { return Err("input-limit"); }
+        bytes.extend_from_slice(&block[..n]);
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let bytes = match read_script(&mut input) {
+        Ok(bytes) => bytes,
+        Err(reason) => {
+            out.write(format!("error 0 0 {reason}\n").as_bytes());
+            return;
+        }
+    };
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        out.write(b"error 0 0 utf8\n");
+        return;
+    };
+    let mut game = new_game();
+    let mut q = Vec::new();
+    for (i, line) in text.lines().enumerate() {
+        q = command(&mut game, q, i + 1, line, &mut out);
+    }
+    close(&mut game, q, &mut out);
+}
+
+fn close(game: &mut Game, q: Vec<Ticket>, out: &mut Stdout) {
+    if let Some(delayed) = &mut game.delayed {
+        delayed.close(q, false, out);
+    } else {
+        tickets::empty_queue(q, out);
+    }
+}
+
+fn command(game: &mut Game, q: Vec<Ticket>, n: usize, line: &str, out: &mut Stdout) -> Vec<Ticket> {
+    let cmd = match script::parse(line) {
+        Ok(cmd) => cmd,
+        Err(e) => {
+            out.write(format!("error {n} {} {}\n", e.field, e.reason).as_bytes());
+            return q;
+        }
+    };
+    if matches!(&cmd, Command::Exact | Command::Delayed(_, _, _)) {
+        close(game, q, out);
+        assert!(apply(game, cmd, out).is_ok());
+        return Vec::new();
+    }
+    if game.closed {
+        out.write(format!("error {n} 1 closed\n").as_bytes());
+        return q;
+    }
+    if let Command::Close(finished) = &cmd {
+        if let Some(delayed) = &mut game.delayed {
+            if *finished && !delayed.ready(out) {
+                return q;
+            }
+            delayed.close(q, *finished, out);
+            game.closed = true;
+            game.delayed = None;
+            return Vec::new();
+        }
+    }
+    let update = matches!(&cmd, Command::Play(_) | Command::Deliver(_));
+    if let Err(e) = apply(game, cmd, out) {
+        out.write(format!("error {n} {} {}\n", e.field, e.reason).as_bytes());
+        return q;
+    }
+    if update {
+        if let Some(delayed) = &mut game.delayed {
+            return delayed.settle(q, out);
+        }
+    }
+    q
+}

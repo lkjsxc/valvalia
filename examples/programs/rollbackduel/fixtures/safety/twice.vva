@@ -1,0 +1,10 @@
+linear struct Ticket { number: usize }
+impl Ticket {
+    fn issue() -> Self { Self { number: 3 } }
+    fn publish(self) -> usize { let Ticket { number } = self; number }
+}
+pub fn probe() -> usize {
+    let ticket = Ticket::issue();
+    let score = ticket.publish();
+    score + ticket.publish()
+}

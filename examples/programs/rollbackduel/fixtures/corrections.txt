@@ -1,0 +1,17 @@
+saved
+deliver A 1
+play idle right
+play hit left
+play hit guard
+deliver B 1
+deliver B 1
+deliver A 0
+deliver B 4
+deliver A 1
+deliver A 3
+deliver B 2
+deliver B 3
+deliver A 2
+deliver B 2
+deliver X 1
+deliver A 99999999999999999999999
