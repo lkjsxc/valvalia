@@ -72,6 +72,23 @@ def solve(line):
 
 
 def command(b, mode, args):
+    if mode == "track":
+        require(len(args) == len(b.nets), "count")
+        used = set()
+        rendered = []
+        for (name, a, d), raw in zip(b.nets, args):
+            path = list(map(number, raw.split(",")))
+            require(len(path) <= len(b.cells), "length")
+            for i, x in enumerate(path):
+                require(x < len(b.cells), f"outside@{i}")
+                require(i or x == a, "source@0")
+                require(not i or x in neighbors(b, path[i-1]), f"move@{i}")
+                require(x not in used and b.cells[x] == "." and
+                        b.pads.get(x, name) == name, f"busy@{i}")
+                used.add(x)
+            require(path[-1] == d, f"destination@{len(path)}")
+            rendered.append(show(b, path))
+        return " ".join(rendered)
     raise ValueError("syntax")
 
 
@@ -80,3 +97,20 @@ def answer(line):
         return solve(line)
     except ValueError as e:
         return "error " + str(e)
+
+
+def neighbors(b, x):
+    z, offset = divmod(x, b.h*b.w)
+    y, col = divmod(offset, b.w)
+    for l, r, c in ((z,y-1,col), (z,y+1,col), (z,y,col-1), (z,y,col+1), (1-z,y,col)):
+        if 0 <= r < b.h and 0 <= c < b.w:
+            yield (l*b.h+r)*b.w+c
+
+
+def show(b, p):
+    if not p:
+        return "none"
+    tail = "".join(("v" if abs(x-y) == b.w*b.h else "-") + str(y)
+                   for x, y in zip(p, p[1:]))
+    via = tail.count("v")
+    return f"{len(p)-1+2*via}/{via}:{p[0]}{tail}"

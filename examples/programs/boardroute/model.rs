@@ -85,10 +85,56 @@ fn run(line:&str) -> Answer<String> {
 struct Net {name:String,a:usize,d:usize}
 #[allow(unused_variables)]
 fn command(b:&Board,nets:&[Net],owner:&[usize],mode:&str,args:&[&str])->Answer<String>{
+    if mode=="track" {
+        if args.len()!=nets.len(){return Err("count")}
+        let mut occupied=owner.to_vec();
+        let mut replies=vec![];
+        for (i,&s) in args.iter().enumerate() {
+            let cells=s.split(',').map(num).collect::<Answer<Vec<_>>>()?;
+            if cells.len()>owner.len(){return Err("length")}
+            let mut last=0;
+            for (j,&x) in cells.iter().enumerate() {
+                let why=if x>=owner.len() {"outside"}
+                    else if j==0&&x!=nets[i].a {"source"}
+                    else if j>0&&!b.edges(last).contains(&x) {"move"}
+                    else if b.walls[x]||!(occupied[x]==0||occupied[x]==i+1) {"busy"}
+                    else {""};
+                if !why.is_empty(){return Ok(format!("error {why}@{j}"))}
+                occupied[x]=usize::MAX;
+                last=x;
+            }
+            if last!=nets[i].d{return Ok(format!("error destination@{}",cells.len()))}
+            replies.push(b.show(&cells))
+        }
+        return Ok(replies.join(" "))
+    }
     Err("syntax")
 }
 fn main() {
     for line in io::stdin().lock().lines() {
         println!("{}",run(&line.unwrap()).unwrap_or_else(|e|format!("error {e}")));
+    }
+}
+
+impl Board {
+    fn edges(&self,x:usize)->Vec<usize> {
+        let size=self.w*self.h;
+        let mut v=vec![if x<size{x+size}else{x-size}];
+        if x%self.w!=0{v.push(x-1)}
+        if x%self.w!=self.w-1{v.push(x+1)}
+        if x%size>=self.w{v.push(x-self.w)}
+        if x%size<size-self.w{v.push(x+self.w)}
+        v.sort();
+        v
+    }
+    fn show(&self,p:&[usize])->String{
+        if p.is_empty(){return "none".into()}
+        let mut via=0;
+        let mut s=p[0].to_string();
+        for pair in p.windows(2) {
+            if pair[0].abs_diff(pair[1])==self.w*self.h{via+=1;s.push('v')}else{s.push('-')}
+            s.push_str(&pair[1].to_string())
+        }
+        format!("{}/{via}:{s}",p.len()-1+2*via)
     }
 }
