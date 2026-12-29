@@ -74,6 +74,11 @@ fn request(line: &str) -> String {
             ["graph"] => g.graph(),
             ["causes"] => g.explain(&e.live),
             ["rank"] => e.ranked(&g),
+            ["restart"] => {
+                desk = Desk::default();
+                e = Evidence::start(&g,e.run+1);
+                format!("restart {}",e.run)
+            }
             ["state"] => e.state(&g),
             ["play", b @ ("1"|"2"), order @ ("first"|"last"), tape] => play(&g,b.parse().unwrap(),*order=="last",tape),
             ["plan", b @ ("1"|"2")] => {

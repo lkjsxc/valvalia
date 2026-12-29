@@ -33,7 +33,13 @@ fn request(line: &str) -> String {
         }
         let cmd = command.trim();
         let fields: Vec<&str> = cmd.split_ascii_whitespace().collect();
-        if fields.len() == 4 && fields[0] == "play" && (fields[1] == "1" || fields[1] == "2")
+        if cmd == "restart" {
+            // Run IDs cannot wrap under the per-request command bound.
+            let run = e.run + 1;
+            d = tickets::new();
+            e = evidence::start(&sets, run);
+            out.push_str(&format!("restart {}", run));
+        } else if fields.len() == 4 && fields[0] == "play" && (fields[1] == "1" || fields[1] == "2")
             && (fields[2] == "first" || fields[2] == "last") {
             let budget = if fields[1] == "1" { 1usize } else { 2usize };
             replay::play(&h, &sets, budget, fields[2] == "last", fields[3], &mut out);

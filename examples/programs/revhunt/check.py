@@ -84,6 +84,16 @@ def cases(stage):
                              "reply 1 1 A pass;reply 1 1 A pass;pending;plan 2;issue 2")
 
 
+    if stage >= 8:
+        for graph in graphs():
+            yield Search(graph).case("issue 2;restart;state;pending;causes;plan 2;issue 2;"
+                                     "reply 1 1 A fail;pending;skip B;restart;state;plan 1")
+        yield Search("R A:R B:A T:B").case(
+            "issue 2;reply 1 2 B skip;restart;state;plan 2;issue 2;reply 1 1 A fail;"
+            "reply 2 1 B fail;pending;reply 2 1 A skip;reply 2 1 A pass;pending;"
+            "reply 2 2 B fail;state;plan 2;restart;causes;issue 2;reply 2 2 B skip;pending")
+
+
 def run(cmd, data=b"", timeout=300):
     result = subprocess.run(cmd, cwd=ROOT, input=data, stdout=subprocess.PIPE,
                             timeout=timeout, check=True)

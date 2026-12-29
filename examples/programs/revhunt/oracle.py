@@ -78,6 +78,11 @@ class Search:
         if cmd in ("plan 1", "plan 2"):
             prefix = self.pending() + " provisional " if self.open else ""
             return prefix + self.plan(int(cmd[-1]))
+        if cmd == "restart":
+            self.reset(self.run+1)
+            fresh = Search(self.text)
+            assert self.causes() == fresh.causes() and self.scores(2) == fresh.scores(2)
+            return f"restart {self.run}"
         if cmd == "pending":
             return self.pending()
         if cmd in ("issue 1", "issue 2"):
