@@ -103,3 +103,81 @@ def mark(query, result, offsets=None, only=None):
         assert all(row)
     assert next(trace) == "total" and read() == (taken, cuts, saw * cuts)
     assert list(trace) == []
+
+
+def layout(bars, saw, sizes, ids, offset, first):
+    low = offset.copy()
+    terms = ["list"]
+    cuts = 0
+    for k, (size, i) in enumerate(zip(sizes, ids, strict=True), first):
+        end = offset[i] + bars[i]
+        terms.extend(("P", f"p{k}", i, low[i], low[i] + size))
+        low[i] += size
+        if low[i] < end:
+            terms.extend(("K", i, low[i], low[i] + saw))
+            low[i] += saw
+            cuts += 1
+        terms.extend(("R", i, low[i], end))
+    left = {}
+    for i in sorted(bars):
+        end = offset[i] + bars[i]
+        if i not in ids:
+            terms.extend(("U", i))
+        elif low[i] < end:
+            terms.extend(("T", i, low[i], end))
+        if low[i] < end:
+            left[i] = end - low[i]
+    terms.extend(("total", sum(bars[i] for i in set(ids)), cuts, cuts * saw))
+    return " ".join(map(str, terms)), low, left
+
+
+def stops(bars, saw, sizes):
+    best = solve(bars, saw, sizes)
+    if best is None:
+        return
+    for k in range(len(sizes) + 1):
+        q = f"stop {spec(bars, saw, sizes)} 10000 {k}"
+        before, low, left = layout(bars, saw, sizes[:k], best[2][:k],
+                                   dict.fromkeys(bars, 0), 0)
+        suffix = solve(left, saw, sizes[k:])
+        due = "due" + "".join(f" p{i} {sizes[i]}" for i in range(k, len(sizes)))
+        after, _, _ = layout(left, saw, sizes[k:], suffix[2], low, k)
+        yield q, f"{before} | {due} | {after}"
+
+
+def prefixes(full):
+    sample = [({1: 11, 2: 8}, 1, (5, 8, 5)), ({7: 6, 8: 6}, 2, (3, 3, 1)),
+              ({3: 13, 6: 11, 8: 9}, 1, (6, 5, 4, 6, 5, 4)),
+              ({2: 5, 1: 5}, 1, (2, 2, 2)), ({3: 7}, 2, (5,)), ({1: 2}, 1, ())]
+    rows = [row for job in sample for row in stops(*job)]
+    if full:
+        extra = [row for job in jobs() for row in stops(*job)]
+        assert len(extra) == 2768
+        rows += extra
+    return rows
+
+
+def mark_stop(query, result):
+    before, due, after = result.split(" | ")
+    mark(query, before, only=int(query.split()[-1]))
+    fields = query.split()
+    saw, n = map(int, fields[1:3])
+    original = dict(zip(map(int, fields[3:3+2*n:2]), map(int, fields[4:3+2*n:2])))
+    tokens = iter(before.split()[1:])
+    remaining = {}
+    offsets = {}
+    for tag in tokens:
+        if tag == "total":
+            break
+        if tag == "U":
+            i = int(next(tokens))
+            offsets[i], remaining[i] = 0, original[i]
+            continue
+        if tag == "P":
+            next(tokens)
+        i, a, b = (int(next(tokens)) for _ in range(3))
+        if tag == "T":
+            offsets[i], remaining[i] = a, b - a
+    rest = due.split()[1:]
+    suffix = f"plan {spec(remaining, saw, ())[:-1]}{len(rest)//2} " + " ".join(rest)
+    mark(suffix, after, offsets)

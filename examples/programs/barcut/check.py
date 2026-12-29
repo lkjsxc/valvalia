@@ -7,17 +7,17 @@ import shutil
 import tempfile
 import time
 
-from oracle import matrix, mark
+from oracle import matrix, mark, prefixes, mark_stop
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 V = Path(os.environ["VALVALIA_COMPILER"]).resolve()
 FLAGS = ["--no-store", "--library-dir", V.parent / "library"]
 GRANTS = ["--grant", "input", "--grant", "out"]
-STAGES = 7
+STAGES = 8
 
 
-def execute(cmd, data="", timeout=180):
+def execute(cmd, data="", timeout=900):
     result = subprocess.run(cmd, input=data, capture_output=True, text=True,
                             cwd=ROOT, timeout=timeout)
     if result.returncode:
@@ -80,7 +80,7 @@ def mutation(cmd, work):
     raise AssertionError("exact-fit mutant survived")
 
 
-def check(engine, stage, work):
+def check(engine, stage, work, all_prefixes):
     cases = fixture("stock")
     rust = work / "witness"
     execute(["rustc", "--edition=2021", "-O", HERE / "witness.rs", "-o", rust])
@@ -98,6 +98,9 @@ def check(engine, stage, work):
         cases.extend(fixture("clamp"))
     if stage >= 7:
         cases.extend(fixture("audit"))
+    if stage >= 8:
+        cases.extend(fixture("stop"))
+        cases.extend(prefixes(all_prefixes))
     cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
     output = execute(cmd, batch(cases))
     compare(engine, output, cases)
@@ -105,6 +108,8 @@ def check(engine, stage, work):
         for (query, _), result in zip(cases, output.splitlines()):
             if result.startswith("list ") and query.split()[0] in ("plan", "replay"):
                 mark(query, result)
+            if query.startswith("stop ") and " | " in result:
+                mark_stop(query, result)
     if stage >= 4:
         mutation(cmd, work)
         return len(cases) + census(engine, work)
@@ -115,13 +120,14 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=["interpreter", "native"])
     p.add_argument("--through", type=int, choices=range(1, STAGES + 1), default=STAGES)
+    p.add_argument("--prefixes", action="store_true", help="all 2768 winning prefixes")
     args = p.parse_args()
     target = ROOT / "target"
     target.mkdir(exist_ok=True)
     start = time.monotonic()
     try:
         with tempfile.TemporaryDirectory(dir=target) as d:
-            count = check(args.engine, args.through, Path(d))
+            count = check(args.engine, args.through, Path(d), args.prefixes)
     except Exception as e:
         print(f"{args.engine} expected={args.through} stages completed=0 batches failed {e}")
         raise

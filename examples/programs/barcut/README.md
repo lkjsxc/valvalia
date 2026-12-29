@@ -80,3 +80,13 @@ ordinary fixtures and changed planner use the text entry.
 The reader advances a covered prefix per bar. Pieces, saw intervals and
 final tails must meet edge to edge in that order. Remainders are snapshots.
 The Python check colors each individual unit of the original stock instead.
+
+`stop` takes a search limit and the number of pieces already completed,
+including zero or all. The three fields separated by ` | ` are the prefix
+list, the unfilled names and lengths after `due`, and the list for a fresh
+search on just the remaining stock. Each search has its own node limit.
+The new job pays for the lengths available at the stop. Original coordinates
+survive. Do not add these two stock costs to price a single withdrawal.
+
+The stage 8 check stops at every prefix of the sample winners. Add
+`--prefixes` to include all 2,768 stops across the 850 feasible matrix jobs.

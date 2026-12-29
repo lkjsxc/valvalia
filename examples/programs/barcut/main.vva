@@ -4,6 +4,7 @@ mod search;
 mod memo;
 mod clamp;
 mod audit;
+mod stop;
 mod input;
 mod model;
 
@@ -39,6 +40,12 @@ fn answer(line: &str) -> Result<String, Fault> {
             Ok(clamp::plan(&job, limit))
         }
         "audit" => Ok(audit::verdict(&job, job.parts.len(), &mut words)),
+        "stop" => {
+            let limit = words.number(0, model::MAX_NODES)?;
+            let count = words.number(0, job.parts.len())?;
+            words.finish()?;
+            Ok(stop::run(&job, limit, count))
+        }
         _ => Err(error(1, "command")),
     }
 }
