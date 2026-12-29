@@ -55,10 +55,10 @@ pub fn align(p: Plan, frame: usize, source: &Source, shift: Shift,
 }
 
 impl Layer {
-    pub fn report(&self, p: Plan, text: &mut String) {
+    pub fn report_at(&self, p: Plan, start: usize, text: &mut String) {
         for i in 0..self.samples.len() {
-            let x = i % p.width;
-            let y = i / p.width;
+            let x = (start + i) % p.width;
+            let y = (start + i) / p.width;
             match self.samples[i] {
                 None => text.push_str(&format!("source {} {} {} -\n", self.frame, x, y)),
                 Some(s) => {

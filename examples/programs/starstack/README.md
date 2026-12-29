@@ -7,8 +7,8 @@ adjacent library. The comparison uses Python 3 and rustc.
 ```sh
 V="$VALVALIA_COMPILER"
 "$V" run examples/programs/starstack/main.vva --no-store --library-dir "${V%/*}/library" --engine native --grant input --grant out < examples/programs/starstack/fixtures/row.txt
-python3 -B examples/programs/starstack/check.py interpreter --through 8
-python3 -B examples/programs/starstack/check.py native --through 8
+python3 -B examples/programs/starstack/check.py interpreter --through 9
+python3 -B examples/programs/starstack/check.py native --through 9
 rustc --edition=2021 examples/programs/starstack/reference.rs -o target/star-reference
 target/star-reference < examples/programs/starstack/fixtures/row.txt
 ```
@@ -86,3 +86,21 @@ returns a winner. The owner checks coverage, identities, score bounds
 and the reported local minimum before replacing any partial scores.
 Reverse 1 presents replies to the owner in reverse order. The group
 number restores canonical order. Idle groups cannot win a tie with zero.
+
+## Stack rounds
+
+Mode 9 combines search rounds with disjoint output bands. It prints the
+winning shift, source table, pixel table and requested audit after each
+arrival. A slot owns rows from floor(slot × height / slots) up to the
+corresponding start of the next slot. If there are more slots than rows,
+an empty band still answers. A translated lookup can cross an output band
+boundary in the shared sensor image.
+
+The first corrected exposure remains the reference. The owner keeps the
+remaining raw inputs in reverse order, pops the next one and drops it with
+its corrected grid after alignment. Each band proposes one incoming layer
+and, once full, a copy of the exact outgoing layer. After checking all
+proposals the owner updates each queue and histogram. The window retains
+raw bytes and sensor locations for its own covered samples. It holds no
+loans into old input grids. The serialized request line remains in the
+input buffer through the reply.

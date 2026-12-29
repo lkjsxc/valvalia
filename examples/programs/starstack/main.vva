@@ -7,6 +7,7 @@ mod rolling;
 mod audit;
 mod ticket;
 mod groups;
+mod bands;
 
 fn process(run: usize, session: frames::Session, text: &mut String) {
     if session.plan.mode == 1 {
@@ -21,6 +22,33 @@ fn process(run: usize, session: frames::Session, text: &mut String) {
         return;
     }
     let first = calibrate::correct(&session.images[0], &dark);
+    if p.mode >= 9 {
+        let mut stack = bands::new(p, run);
+        let mut images = session.images;
+        images.reverse();
+        for frame in 0..p.count {
+            let winner = {
+                let raw = images.pop().unwrap();
+                let signal = calibrate::correct(&raw, &dark);
+                let shift = if frame == 0 {
+                    align::origin()
+                } else {
+                    let pair = groups::Pair { first: &first, next: &signal };
+                    let mut search = groups::start(p, run, frame);
+                    search.solve(&pair, text)
+                };
+                let winner = bands::Winner { run, frame, shift };
+                let source = coverage::Source { raw: &raw, dark: &dark, signal: &signal };
+                let changes = stack.serial(winner, &source);
+                assert!(stack.accept(winner, changes).is_ok());
+                winner
+            };
+            // The incoming raw and corrected grids have dropped.
+            winner.shift.report(frame, text);
+            stack.report(text);
+        }
+        return;
+    }
     let mut history = Vec::new();
     let rows = if p.mode >= 6 { p.height } else { 0 };
     let mut band = rolling::band(p, 0, rows);
@@ -40,7 +68,7 @@ fn process(run: usize, session: frames::Session, text: &mut String) {
             let source = coverage::Source { raw: &session.images[frame], dark: &dark, signal: &signal };
             let layer = coverage::align(p, frame, &source, winner, 0, p.height);
             if p.mode == 4 {
-                layer.report(p, text);
+                layer.report_at(p, 0, text);
             } else if p.mode == 5 {
                 combine::append(p, &mut history, layer, text);
             } else {

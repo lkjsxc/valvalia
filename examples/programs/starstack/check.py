@@ -94,6 +94,12 @@ def observe(s, mode, dark, signal):
         if mode == 3:
             continue
         shifts.append((dx,dy))
+        if mode == 4 or mode >= 9:
+            mapped = {(k%s.w-dx, k//s.w-dy): k for k in range(len(frame))}
+            for y,x in product(range(s.h), range(s.w)):
+                j = mapped.get((x,y))
+                value = "-" if j is None else f"{j%s.w} {j//s.w} {frame[j]}"
+                lines.append(f"source {i} {x} {y} {value}")
         if mode >= 5:
             for y,x in product(range(s.h), range(s.w)):
                 readings = {}
@@ -112,12 +118,7 @@ def observe(s, mode, dark, signal):
                             decision = "reject" if n in rejected else "keep"
                             reason = f"{j%s.w} {j//s.w} {s.frames[n][j]} {dark[j]} {v} {decision}"
                         lines.append(f"audit {i} {n} {reason}")
-            continue
-        mapped = {(k%s.w-dx, k//s.w-dy): k for k in range(len(frame))}
-        for y,x in product(range(s.h), range(s.w)):
-            j = mapped.get((x,y))
-            value = "-" if j is None else f"{j%s.w} {j//s.w} {frame[j]}"
-            lines.append(f"source {i} {x} {y} {value}")
+
     return "\n".join(lines)
 
 
@@ -188,6 +189,19 @@ def cases(through):
     if through >= 8:
         for sky in grouped():
             yield sky.encode(8), oracle(sky, 8)
+
+    if through >= 9:
+        for sky in band_cases():
+            yield sky.encode(9), oracle(sky, 9)
+
+
+def band_cases():
+    yield replace(drift(), slots=2, window=2, reverse=1)
+    # The last one-row band sees no sensor row for dy=1.
+    yield Sky(3,3,[point(4),point(7),point(1),point(8)], radius=1,
+              slots=3, window=1, x=1, y=2)
+    yield Sky(1,1,[[0],[1],[0]], slots=4, window=2)
+    yield Sky(3,3,[point(4),point(8),point(5)], slots=2, window=6, radius=1)
 
 
 def grouped():

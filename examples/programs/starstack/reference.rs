@@ -23,7 +23,7 @@ fn parse(line: &[u8]) -> Result<Input, Problem> {
     };
     let mut h = [0; 13];
     for (i, (lo, mut hi)) in [
-        (1,8), (1,64), (1,64), (0,8), (1,64), (0,255), (1,64),
+        (1,9), (1,64), (1,64), (0,8), (1,64), (0,255), (1,64),
         (0,0), (0,0), (1,4), (0,1), (0,0), (0,0)
     ].into_iter().enumerate() {
         match i {
@@ -144,6 +144,9 @@ fn stack(h: [usize; 13], raw: &[Vec<u8>], dark: &[u8], signal: &[Vec<u8>]) -> St
                 None
             }
         }).collect();
+        if h[0] == 4 || h[0] >= 9 {
+            sources(&mut out, n, w, &aligned);
+        }
         if h[0] >= 5 {
             history.push(aligned);
             let start = (n+1).saturating_sub(h[4]);
@@ -180,8 +183,12 @@ fn stack(h: [usize; 13], raw: &[Vec<u8>], dark: &[u8], signal: &[Vec<u8>]) -> St
                 writeln!(out, "{mean} {} {} {ids:?}", values.len(), kept.len()).unwrap();
                 audit(&mut out, &ids);
             }
-            continue;
         }
+    }
+    out
+}
+
+fn sources(out: &mut String, n: usize, w: usize, aligned: &[Option<(usize, u8)>]) {
         for (k, v) in aligned.iter().enumerate() {
             write!(out, "source {n} {} {} ", k%w, k/w).unwrap();
             if let Some((j, b)) = v {
@@ -190,8 +197,6 @@ fn stack(h: [usize; 13], raw: &[Vec<u8>], dark: &[u8], signal: &[Vec<u8>]) -> St
                 writeln!(out, "-").unwrap();
             }
         }
-    }
-    out
 }
 
 fn main() {
