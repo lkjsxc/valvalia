@@ -1,0 +1,126 @@
+//! Fault-check mode checks individual facts in a reply against the input
+//! prefix. No worker state is trusted. This slower path is outside timings.
+use crate::commit::Fault;
+use crate::model::{Resident, Touch};
+use crate::trace::Trace;
+use crate::worker::{Message, Proposal};
+
+struct Facts {
+    // Ascending original event numbers for the current residency only.
+    log: Vec<Touch>,
+    dirty: bool,
+    lost: Option<usize>,
+}
+
+// Reconstruct just one core on one line by scanning from the boundary
+// back to its acquisition. For an absent copy, keep scanning back to the
+// last self access to identify the *first* write which displaced it.
+fn before(t: &Trace, layout: usize, line: usize, core: usize, until: usize) -> Facts {
+    let mut log = Vec::new();
+    let mut dirty = false;
+    let mut shared = false;
+    let mut loss = None;
+    let mut cursor = until;
+    while cursor != 0 {
+        cursor -= 1;
+        let event = t.events[cursor];
+        if t.line(event.field, layout) != line {
+            continue;
+        }
+        if event.core == core {
+            if loss.is_some() {
+                return Facts { log, dirty: false, lost: loss };
+            }
+            if !shared && event.write {
+                dirty = true;
+            }
+            log.push(Touch::one(cursor, event.field));
+        } else {
+            shared = true;
+            if event.write {
+                if !log.is_empty() {
+                    break;
+                }
+                loss = Some(cursor);
+            }
+        }
+    }
+    log.reverse();
+    Facts { log, dirty, lost: None }
+}
+
+impl Facts {
+    fn describes(&self, copy: &Resident) -> bool {
+        self.dirty == copy.dirty && self.log == copy.touches && self.lost == copy.lost
+    }
+
+    fn verify_loss(&self, message: &Message, index: usize, core: usize,
+                   written: usize) -> Result<(), Fault> {
+        let losses = &message.outcome.victims;
+        if index >= losses.len() || losses[index].core != core {
+            return Err(Fault::Victims);
+        }
+        if message.retired[index].log != self.log {
+            return Err(Fault::History);
+        }
+        let loss = losses[index];
+        let mut same = None;
+        for touch in &self.log {
+            if touch.field == written {
+                same = Some(touch.event);
+            }
+        }
+        if same != loss.same || loss.shared != same.is_some()
+            || loss.last != self.log[self.log.len() - 1] {
+            return Err(Fault::Evidence);
+        }
+        Ok(())
+    }
+}
+
+fn outcome(t: &Trace, message: &Message) -> Result<(), Fault> {
+    let row = &message.outcome;
+    let access = t.events[row.number];
+    let mut source = None;
+    let mut count = 0usize;
+    for core in 0..t.cores {
+        let facts = before(t, message.layout, row.line, core, row.number);
+        if core == access.core {
+            if row.hit == facts.log.is_empty() || row.reload != facts.lost {
+                return Err(Fault::Fill);
+            }
+        } else {
+            if facts.dirty {
+                source = Some(core);
+            }
+            if access.write && !facts.log.is_empty() {
+                facts.verify_loss(message, count, core, access.field)?;
+                count += 1;
+            }
+        }
+    }
+    if row.source != source {
+        return Err(Fault::Transfer);
+    }
+    if row.victims.len() != count {
+        return Err(Fault::Victims);
+    }
+    Ok(())
+}
+
+pub fn inspect(t: &Trace, end: usize, reply: &Proposal) -> Result<(), Fault> {
+    for message in &reply.messages {
+        outcome(t, message)?;
+    }
+    for layout in 0..2 {
+        for line in &reply.next.tables[layout] {
+            for core in 0..t.cores {
+                let facts = before(t, layout, line.id, core, end);
+                if !facts.describes(&line.copies[core]) {
+                    return Err(Fault::History);
+                }
+            }
+        }
+    }
+    Ok(())
+}

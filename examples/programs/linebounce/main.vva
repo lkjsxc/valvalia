@@ -3,8 +3,11 @@ mod trace;
 mod study;
 mod model;
 mod groups;
+mod dispatch;
 mod pause;
 mod commit;
+mod snapshot;
+mod evidence;
 mod retry;
 mod route;
 mod worker;
@@ -24,7 +27,7 @@ fn process(line: &str, number: usize) -> String {
     }
 }
 
-pub fn main(mut input: Stdin, mut out: Stdout) {
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
     let mut block = [0u8; 4096];
     let mut line: Vec<u8> = Vec::new();
     let mut number = 1usize;
@@ -63,6 +66,6 @@ pub fn main(mut input: Stdin, mut out: Stdout) {
 }
 
 // Separate entry. No clock is granted to the trace command.
-pub fn measure(mut clock: Clock, mut out: Stdout) {
+pub fn measure(mut clock: Clock, mut out: Stdout, threads: Threads) {
     crate::study::measure(&mut clock, &mut out);
 }

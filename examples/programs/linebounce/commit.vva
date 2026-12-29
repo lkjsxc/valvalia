@@ -15,6 +15,11 @@ pub enum Fault {
     Order,
     Victims,
     Missing,
+    Table,
+    History,
+    Evidence,
+    Transfer,
+    Fill,
 }
 
 fn check_losses(t: &Trace, item: &Message) -> Result<(), Fault> {
@@ -91,6 +96,9 @@ fn validate(state: &Session, t: &Trace, end: usize, replies: &[Proposal]) -> Res
         if !included {
             return Err(Fault::Missing);
         }
+    }
+    for reply in replies {
+        crate::snapshot::inspect(state, t, end, reply)?;
     }
     Ok(())
 }

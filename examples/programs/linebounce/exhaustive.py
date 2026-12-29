@@ -2,7 +2,7 @@
 from itertools import product
 import sys
 
-from check import ROOT, V, WORK, FLAGS, GRANTS, compare, run
+from check import ROOT, V, WORK, FLAGS, grants, compare, run
 from oracle import Trace
 
 
@@ -22,7 +22,7 @@ def exhaustive(engine):
         expected = "".join(t.answer(i) for i, t in enumerate(group, 1)).encode()
         (WORK / f"short-{at}.out").write_bytes(expected)
         compare(f"Rust at {at}", run([rust], data), expected)
-        cmd = [V, "run", ir, *FLAGS, "--engine", engine, *GRANTS]
+        cmd = [V, "run", ir, *FLAGS, "--engine", engine, *grants(1)]
         compare(f"{engine} at {at}", run(cmd, data), expected)
         done += len(group)
         print(engine, done, flush=True)

@@ -10,7 +10,10 @@ ROOT = Path(__file__).resolve().parent
 WORK = ROOT.parents[2] / "target" / "linebounce"
 V = Path(os.environ["VALVALIA_COMPILER"]).resolve()
 FLAGS = ["--no-store", "--library-dir", V.parent / "library"]
-GRANTS = ["--grant", "input", "--grant", "out"]
+
+
+def grants(threads):
+    return ["--grant", "input", "--grant", "out", "--grant", f"threads={threads}"]
 
 
 def run(cmd, data=b""):
@@ -56,40 +59,26 @@ def cases(stage):
     if stage >= 3:
         yield Trace(((0,"W",0), (1,"W",1), (1,"W",0), (0,"R",1), (2,"R",0),
                      (1,"W",0), (0,"R",0)), cores=3)
-
-
     if stage >= 4:
         yield from controls()
         yield Trace(((0, "R", 0), (1, "R", 1), (2, "W", 0), (0, "R", 1),
                      (2, "W", 0)), cores=3)
-
-
     if stage >= 5:
         yield Trace(((1,"W",1),(0,"W",0),(1,"R",1),(0,"W",0)), offsets=(12,13))
         yield Trace(((1,"R",0),(1,"W",0),(0,"R",0)), offsets=(100,2))
-
-
     if stage >= 6:
         yield Trace(((0,"W",0), (0,"R",0), (1,"R",1), (0,"R",0), (0,"R",1),
                      (0,"R",1), (1,"W",0)))
-
-
     if stage >= 7:
         events = ((0,"W",0),(1,"R",1),(2,"W",0),(2,"W",1),(0,"W",1),(1,"R",1))
         for cut in range(len(events) + 1):
             yield Trace(events[:cut], cores=3)
-
-
     if stage >= 8:
         yield Trace(((0,"W",0),(1,"R",1),(2,"W",2),(0,"R",1),
                      (2,"W",0),(1,"W",1)), cores=3, offsets=(50,51,90), names=("a","b","c"))
-
-
     if stage >= 9:
         for plan in [(2,1,1,1,1), (4,2,0,0,1)]:
             yield Trace(((0,"W",0),(1,"R",1),(2,"W",1),(0,"R",1)), cores=3, plan=plan)
-
-
     if stage >= 10:
         events = ((0,"W",0),(1,"R",1),(1,"R",0),(2,"W",0),(0,"R",1))
         for cut in range(len(events) + 1):
@@ -97,11 +86,18 @@ def cases(stage):
             yield Trace(events[:cut], cores=3, cut=cut)
         yield Trace(((0,"W",0),))
         yield Trace(((0,"R",0),))
-
-
     if stage >= 11:
         from speed import workloads
         yield from workloads()
+    if stage >= 13:
+        events = ((0, "W", 0), (1, "R", 1), (2, "W", 2), (0, "R", 1),
+                  (2, "W", 0), (1, "W", 1), (1, "R", 2))
+        for slots in range(1, 5):
+            for reverse in range(2):
+                plan = (slots, 3 if reverse else 1, slots - 1 if reverse else 0,
+                        reverse, int(slots == 2 and reverse == 1))
+                yield Trace(events, cores=3, offsets=(8, 9, 12), names=("a", "b", "c"),
+                            plan=plan, cut=2 if reverse else None)
 
 
 def controls():
@@ -119,10 +115,11 @@ def compare(tag, got, expected):
         raise AssertionError(f"{tag} size {len(got)}, expected {len(expected)}")
 
 
-def mutation(engine):
+def mutation(engine, threads):
     import shutil
     scratch = WORK / "mutant"
-    scratch.mkdir(exist_ok=True)
+    scratch.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(ROOT / "fixtures", scratch / "fixtures", dirs_exist_ok=True)
     for path in ROOT.glob("*.vva"):
         shutil.copy(path, scratch)
     subject = scratch / "sharing.vva"
@@ -136,20 +133,28 @@ def mutation(engine):
     wrong = b"lost 0 2 0 1 0 0 true 0 1 1"
     assert expected.count(wrong) == 1
     for root in [ROOT, scratch]:
-        got = run([V, "run", root / "main.vva", *FLAGS, "--engine", engine, *GRANTS], data)
+        got = run([V, "run", root / "main.vva", *FLAGS, "--engine", engine, *grants(threads)], data)
         if root == ROOT:
             compare("control", got, expected)
         else:
             try:
                 compare("mutant", got, expected)
             except AssertionError as error:
-                compare("specific difference", got, expected.replace(wrong, wrong.replace(b"true", b"false")))
-                print("unchanged oracle rejected only class", error)
+                # The decision also feeds the three totals for the writer,
+                # the written word and the directed pair in layout 0.
+                changed = expected.replace(wrong, wrong.replace(b"true", b"false"))
+                for prefix in [b"core 0 1 0 1 0", b"word 0 0 0 2 0", b"pair 0 1 0 0"]:
+                    before = prefix + b" 1 0\n"
+                    assert before in changed
+                    changed = changed.replace(before, prefix + b" 0 1\n", 1)
+                compare("specific difference", got, changed)
+                print("unchanged oracle rejected", error)
+                print("Only this class and its three totals changed. Both controls agreed.")
             else:
                 raise AssertionError("last-word change survived")
 
 
-def check(engine, stage):
+def check(engine, stage, threads, replay_only):
     WORK.mkdir(parents=True, exist_ok=True)
     count, data, expected = suite(stage)
     (WORK / "cases.in").write_bytes(data)
@@ -157,24 +162,29 @@ def check(engine, stage):
     rust = WORK / "reference"
     run(["rustc", "--edition=2021", ROOT / "reference.rs", "-o", rust])
     compare("rust", run([rust], data), expected)
-    command = [V, "run", ROOT / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
+    command = [V, "run", ROOT / "main.vva", *FLAGS, "--engine", engine, *grants(threads)]
     compare(engine, run(command, data), expected)
-    if stage >= 12:
+    if stage >= 12 and not replay_only:
         from witness import check_rust
         check_rust(ROOT, WORK)
         verdict = run([V, "test", ROOT / "mistakes", "--jobs", "1", "--engine", engine, *FLAGS])
         assert b"12 cases, 12 route checks, 0 pending" in verdict, verdict
         print(verdict.decode().strip())
-    print(f"complete through {stage} {engine} + Rust {count}/{count} traces {len(expected)} bytes")
+    print(f"{'replay' if replay_only else 'complete'} through {stage} {engine} threads={threads}"
+          f" + Rust {count}/{count} traces {len(expected)} bytes")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 13), required=True)
-    parser.add_argument("--mutation", action="store_true")
+    parser.add_argument("--through", type=int, choices=range(1, 14), required=True)
+    parser.add_argument("--threads", type=int, choices=[1, 2, 4], default=1)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--mutation", action="store_true")
+    mode.add_argument("--replay-only", action="store_true",
+                      help="repeat all trace checks without repeating compiler controls")
     args = parser.parse_args()
     if args.mutation:
-        mutation(args.engine)
+        mutation(args.engine, args.threads)
     else:
-        check(args.engine, args.through)
+        check(args.engine, args.through, args.threads, args.replay_only)

@@ -23,6 +23,9 @@ pub fn render(t: &Trace, number: usize) -> String {
     for number in changes {
         text.push_str(&format!("changed {}\n", number));
     }
+    // Every loss, fill, retirement and run accounts for at least one
+    // distinct access within its category. See the output bound in README.
+    assert!(text.len() <= 2097152);
     text
 }
 

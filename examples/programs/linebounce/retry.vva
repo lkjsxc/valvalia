@@ -7,11 +7,13 @@ use crate::worker::Proposal;
 
 fn refused(state: &mut Session, t: &Trace, end: usize, replies: Vec<Proposal>, reason: Fault) {
     let before = state.slots.clone();
+    let previous = state.logs.clone();
     let cursor = state.cursor;
     let batch = state.batch;
     let result = accept(state, t, end, replies);
     assert!(result == Err(reason));
     assert!(state.slots == before);
+    assert!(state.logs == previous);
     assert!(state.cursor == cursor && state.batch == batch);
     for log in &state.logs {
         assert!(log.results.len() == cursor);
@@ -19,6 +21,7 @@ fn refused(state: &mut Session, t: &Trace, end: usize, replies: Vec<Proposal>, r
 }
 
 pub fn exercise(state: &mut Session, t: &Trace, end: usize, replies: &[Proposal]) {
+    tamper(state, t, end, replies);
     let mut stale = replies.to_vec();
     stale[0].stamp.trace += 1;
     refused(state, t, end, stale, Fault::Trace);
@@ -53,5 +56,77 @@ pub fn exercise(state: &mut Session, t: &Trace, end: usize, replies: &[Proposal]
         let mut foreign = replies.to_vec();
         foreign[slot].messages[0].outcome.line += 1;
         refused(state, t, end, foreign, Fault::Line);
+    }
+}
+
+// Exercise faults that preserve event coverage. A successful retry must
+// still see exactly the snapshot that produced the original proposals.
+fn tamper(state: &mut Session, t: &Trace, end: usize, replies: &[Proposal]) {
+    let mut wrong = replies.to_vec();
+    wrong[0].next.id += 1;
+    refused(state, t, end, wrong, Fault::Slot);
+
+    let mut shape = replies.to_vec();
+    shape[0].next.tables.pop();
+    refused(state, t, end, shape, Fault::Table);
+
+    let mut checked_order = false;
+    let mut checked_loss = false;
+    let mut checked_copy = false;
+    for slot in 0..replies.len() {
+        let reply = &replies[slot];
+        if !checked_order && reply.messages.len() > 1 {
+            let mut unordered = replies.to_vec();
+            unordered[slot].messages.reverse();
+            refused(state, t, end, unordered, Fault::Order);
+            checked_order = true;
+        }
+        if !checked_copy && !reply.messages.is_empty() {
+            let message = &reply.messages[0];
+            let mut hit = replies.to_vec();
+            hit[slot].messages[0].outcome.hit = !message.outcome.hit;
+            refused(state, t, end, hit, Fault::Fill);
+
+            let mut source = replies.to_vec();
+            source[slot].messages[0].outcome.source = Some(t.cores);
+            refused(state, t, end, source, Fault::Transfer);
+
+            let mut missing = replies.to_vec();
+            missing[slot].next.tables[message.layout].clear();
+            refused(state, t, end, missing, Fault::Table);
+
+            // The last event in this slot must still be resident. A write
+            // dispelling that copy would itself be a later message here.
+            let last = &reply.messages[reply.messages.len() - 1];
+            let core = t.events[last.outcome.number].core;
+            let mut corrupt = replies.to_vec();
+            for line in &mut corrupt[slot].next.tables[last.layout] {
+                if line.id == last.outcome.line {
+                    line.copies[core].touches[0].event = end;
+                }
+            }
+            refused(state, t, end, corrupt, Fault::History);
+            checked_copy = true;
+        }
+        if !checked_loss {
+            for i in 0..reply.messages.len() {
+                let message = &reply.messages[i];
+                if !message.retired.is_empty() {
+                    let mut missing = replies.to_vec();
+                    missing[slot].messages[i].retired.pop();
+                    refused(state, t, end, missing, Fault::Victims);
+
+                    let mut changed = replies.to_vec();
+                    changed[slot].messages[i].outcome.victims[0].same = Some(end);
+                    refused(state, t, end, changed, Fault::Evidence);
+
+                    let mut history = replies.to_vec();
+                    history[slot].messages[i].retired[0].log[0].field = t.fields.len();
+                    refused(state, t, end, history, Fault::History);
+                    checked_loss = true;
+                    break;
+                }
+            }
+        }
     }
 }

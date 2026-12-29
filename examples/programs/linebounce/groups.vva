@@ -1,4 +1,4 @@
-use crate::route::{Plan, Request};
+use crate::route::Plan;
 use crate::worker::{Proposal, Slot};
 use crate::trace::Trace;
 use crate::replay::Replay;
@@ -26,14 +26,6 @@ pub fn begin(t: &Trace, trace: usize, plan: Plan) -> Session {
         cursor: 0,
         batch: 0,
     }
-}
-
-fn dispatch(slots: &[Slot], requests: Vec<Request>) -> Vec<Proposal> {
-    let mut replies = Vec::new();
-    for request in requests {
-        replies.push(crate::worker::propose(slots, request));
-    }
-    replies
 }
 
 impl Session {
@@ -64,7 +56,10 @@ impl Session {
     pub fn round(&mut self, t: &Trace, end: usize) {
         let requests = crate::route::batches(t, self.plan, self.trace,
             self.batch, self.cursor, end);
-        let mut replies = dispatch(&self.slots, requests);
+        crate::dispatch::deliver(self, t, end, requests);
+    }
+
+    pub fn receive(&mut self, t: &Trace, end: usize, mut replies: Vec<Proposal>) {
         if self.plan.reverse {
             replies.reverse();
         }

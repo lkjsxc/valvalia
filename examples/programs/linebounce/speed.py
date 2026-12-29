@@ -2,7 +2,7 @@
 import platform
 import sys
 
-from check import ROOT, WORK, V, FLAGS, compare, run
+from check import ROOT, WORK, V, FLAGS, run
 from oracle import Trace
 
 
@@ -39,7 +39,7 @@ def measure(engine):
     for label, command in [
         ("rust", [rust, "--measure"]),
         (engine, [V, "run", ROOT / "main.vva", *FLAGS, "--entry", "measure",
-                  "--engine", engine, "--grant", "clock", "--grant", "out"]),
+                  "--engine", engine, "--grant", "clock", "--grant", "out", "--grant", "threads=1"]),
     ]:
         raw = run(command)
         rows = [list(map(int, x.split())) for x in raw.splitlines()]
