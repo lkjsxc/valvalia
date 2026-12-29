@@ -1,5 +1,7 @@
 """Cumulative Map Back checks. Run from the repository root."""
 import argparse
+import itertools
+import shutil
 from dataclasses import dataclass
 import difflib
 import os
@@ -63,6 +65,78 @@ def encode(lines):
     return text, "\n".join([f"absolute {len(absolute)}", *absolute])
 
 
+SOURCES = ("same.ts", "same.ts")
+NAMES = ("foo", "bar", "foo")
+A, B = (0, 1, 2), (1, 31, 65)
+
+
+def maps():
+    for choices in itertools.product((None, (), A, B), repeat=3):
+        yield [[(i, *m) for i, m in enumerate(choices) if m is not None]], [3]
+    yield [[(1, *A, 0), (2, *A), (4, *A, 0), (5, *A, 2)], [], [],
+           [(0, *B, 2), (1,), (2, *A, 1), (5, *B)]], [7, 0, 0, 6]
+
+
+def specimen(lines, lengths):
+    return bundle(encode(lines)[0], lengths, SOURCES, NAMES)
+
+
+def paint(lines, lengths):
+    # Repaint the entire suffix from each absolute marker. Keep marker identity.
+    cells = [[None] * n for n in lengths]
+    for row, markers in zip(cells, lines):
+        for marker in markers:
+            for j in range(marker[0], len(row)):
+                row[j] = marker
+    return cells
+
+
+def label(marker):
+    if not marker or len(marker) == 1:
+        return "unmapped"
+    _, source, line, column, *name = marker
+    suffix = f" {name[0]} {NAMES[name[0]]}" if name else ""
+    return f"{source} {SOURCES[source]} {line} {column}" + suffix
+
+
+def frame_answer(cells, path, line, col):
+    if path != "a.js":
+        return "unknown"
+    if line >= len(cells) or col >= len(cells[line]):
+        return "outside"
+    return label(cells[line][col])
+
+
+def report(build, results):
+    return "\n".join([f"trace {build}", *(f"{i} {v}" for i, v in enumerate(results))])
+
+
+def control():
+    sample = (HERE / "sample.in").read_text().strip()
+    return Case("F" + sample[1:], report("v1", ["0 a.ts 0 0", "unmapped"]))
+
+
+def mutation(engine):
+    scratch = WORK / "wrong"
+    scratch.mkdir(exist_ok=True)
+    for src in HERE.glob("*.vva"):
+        shutil.copy(src, scratch)
+    path = scratch / "forward.vva"
+    code = path.read_text()
+    condition = "s.column <= column"
+    assert code.count(condition) == 1
+    path.write_text(code.replace(condition, "s.origin.is_some() && " + condition))
+    test = control()
+    compare(program(engine), [test])
+    try:
+        compare(program(engine, scratch / "main.vva"), [test])
+    except SystemExit as e:
+        print(e)
+        assert str(e).splitlines()[-3:] == ["-1 unmapped", "+1 0 a.ts 0 0", " ."]
+        return
+    raise AssertionError("wrong version passed")
+
+
 def cases(stage):
     sample = (HERE / "sample.in").read_text().rstrip("\n")
     yield Case(sample, "build v1 a.js 1 1 1 6 2\nframe a.js 0 1\nframe a.js 0 3")
@@ -119,6 +193,17 @@ def cases(stage):
         text, desc = encode(rows)
         yield Case("D" + bundle(text, (4, 0, 0, 2), ("a", "b"), ("x", "y")), desc)
 
+    if stage >= 5:
+        yield control()
+        for lines, lengths in maps():
+            cells = paint(lines, lengths)
+            trace = [("a.js", i, j) for i, row in enumerate(cells) for j in range(len(row))]
+            trace += [("other", 0, 0), ("a.js", 0, lengths[0]), ("a.js", len(lines), 0)]
+            trace += trace[:2]
+            results = [frame_answer(cells, *f) for f in trace]
+            cmd = "F" + pack("v") + specimen(lines, lengths) + frames(*trace)
+            yield Case(cmd, report("v", results))
+
 
 def compare(cmd, tests, timeout=50):
     batch = "".join(t.line + "\n" for t in tests).encode()
@@ -146,9 +231,13 @@ def program(engine, main=HERE / "main.vva"):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 5))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 6))
+    parser.add_argument("--mutation", action="store_true")
     args = parser.parse_args()
     WORK.mkdir(exist_ok=True, parents=True)
+    if args.mutation:
+        mutation(args.engine)
+        return
     tests = list(cases(args.through))
     shared = [t for t in tests if t.rust]
     compare(rust(), shared)

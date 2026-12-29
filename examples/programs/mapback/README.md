@@ -7,8 +7,8 @@ its library beside it and rustc on PATH.
 "$VALVALIA_COMPILER" run examples/programs/mapback/main.vva --no-store \
   --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native \
   --grant input --grant out < examples/programs/mapback/sample.in
-python3 -B examples/programs/mapback/check.py interpreter --through 4
-python3 -B examples/programs/mapback/check.py native --through 4
+python3 -B examples/programs/mapback/check.py interpreter --through 5
+python3 -B examples/programs/mapback/check.py native --through 5
 ```
 
 Send one command per LF-delimited record. Each reply ends with a line containing
@@ -42,3 +42,10 @@ separate lines including empty ones. The segment limit is 8192 per bundle.
 column, then source index, original line, column and optional name index when
 present. A single field switches mapping off. Only the generated column resets
 at a new line. All table indexes start at zero.
+
+`F` takes the same fields as `I` and resolves the frames in submission order.
+Each row starts with its ordinal, followed by `unknown`, `outside`, `unmapped`
+or the exact source index, spelling, original line and column, optionally name
+index and spelling. A marker starts at its own column and stops just before the
+next marker on that line. Use `--mutation` with either check command to verify
+the unmapped-marker control in a temporary source copy.

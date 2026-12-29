@@ -1,0 +1,73 @@
+use crate::input::{Bundle, Frame, Reader};
+use crate::mapping::{self, Segment};
+use crate::error::Fault;
+
+pub struct Line {
+    pub length: usize,
+    pub rows: Vec<Segment>,
+}
+
+impl Line {
+    fn markers(&self) -> std::slice::Iter<'_, Segment> {
+        self.rows.iter()
+    }
+
+    // Keep the borrow tied to the line after the iterator has gone away.
+    // An unmapped marker wins just as a mapped marker would.
+    pub fn winner(&self, column: usize) -> Option<&Segment> {
+        self.markers().rev().find(|s| s.column <= column)
+    }
+}
+
+pub struct Map {
+    pub bundle: Bundle,
+    pub lines: Vec<Line>,
+}
+
+pub fn prepare(bundle: Bundle) -> Result<Map, Fault> {
+    let segments = mapping::decode(&bundle)?;
+    let mut lines = Vec::new();
+    for &length in &bundle.lengths {
+        lines.push(Line { length, rows: Vec::new() });
+    }
+    for s in segments {
+        lines[s.line].rows.push(s);
+    }
+    Ok(Map { bundle, lines })
+}
+
+pub fn label(b: &Bundle, s: &Segment) -> String {
+    let Some(p) = s.origin else {
+        return "unmapped".to_string();
+    };
+    let mut text = format!("{} {} {} {}", p.source, b.sources[p.source], p.line, p.column);
+    if let Some(i) = s.name {
+        text.push_str(&format!(" {} {}", i, b.names[i]));
+    }
+    text
+}
+
+pub fn resolve(map: &Map, f: &Frame) -> String {
+    if f.path != map.bundle.path {
+        return "unknown".to_string();
+    }
+    if f.line >= map.lines.len() || f.column >= map.lines[f.line].length {
+        return "outside".to_string();
+    }
+    match map.lines[f.line].winner(f.column) {
+        Some(s) => label(&map.bundle, s),
+        None => "unmapped".to_string(),
+    }
+}
+
+pub fn trace(r: &mut Reader<'_>) -> Result<String, Fault> {
+    let id = r.id()?;
+    let map = prepare(r.bundle()?)?;
+    let frames = r.frames()?;
+    r.end()?;
+    let mut out = format!("trace {}\n", id);
+    for i in 0..frames.len() {
+        out.push_str(&format!("{} {}\n", i, resolve(&map, &frames[i])));
+    }
+    Ok(out)
+}

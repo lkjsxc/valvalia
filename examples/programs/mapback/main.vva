@@ -1,3 +1,4 @@
+mod forward;
 mod mapping;
 mod segments;
 mod number;
@@ -17,6 +18,7 @@ fn request(data: &[u8]) -> Result<String, Fault> {
         b'N' => number::single(&mut reader),
         b'S' => segments::inspect(&mut reader),
         b'D' => mapping::inspect(&mut reader),
+        b'F' => forward::trace(&mut reader),
         _ => Err(fail("command", 0)),
     }
 }

@@ -42,6 +42,23 @@ fn request(data: &[u8]) -> Result<String, Fault> {
             }
             Ok(out)
         }
+        Some(b'F') => {
+            let id = r.id()?;
+            let b = r.bundle()?;
+            let rows = decode(&b)?;
+            let frames = r.frames()?;
+            r.end()?;
+            let mut text = format!("trace {id}\n");
+            let half = frames.len() / 2;
+            let (a, z) = std::thread::scope(|scope| {
+                let worker = scope.spawn(|| lookup(&b, &rows, &frames[..half], 0));
+                let here = lookup(&b, &rows, &frames[half..], half);
+                (worker.join().unwrap(), here)
+            });
+            text += &a;
+            text += &z;
+            Ok(text)
+        }
         _ => Err(fail("command", 0)),
     }
 }
@@ -124,4 +141,25 @@ fn decode(b: &input::Bundle) -> Result<Vec<Raw>, Fault> {
         last = Some(*line);
     }
     Ok(rows)
+}
+
+fn label(b: &input::Bundle, fields: &[i64]) -> String {
+    if fields.len() == 1 { return "unmapped".to_string(); }
+    let mut out = format!("{} {} {} {}", fields[1], b.sources[fields[1] as usize], fields[2], fields[3]);
+    if let Some(&name) = fields.get(4) { out += &format!(" {} {}", name, b.names[name as usize]); }
+    out
+}
+
+fn lookup(b: &input::Bundle, rows: &[Raw], frames: &[input::Frame], base: usize) -> String {
+    let mut out = String::new();
+    for (i, f) in frames.iter().enumerate() {
+        let result = if f.path != b.path { "unknown".to_string() }
+        else if f.line >= b.lengths.len() || f.column >= b.lengths[f.line] { "outside".to_string() }
+        else {
+            rows.iter().filter(|(line, _, v)| *line == f.line && v[0] as usize <= f.column)
+                .max_by_key(|(_, _, v)| v[0]).map_or_else(|| "unmapped".to_string(), |(_, _, v)| label(b, v))
+        };
+        out += &format!("{} {result}\n", base+i);
+    }
+    out
 }
