@@ -46,6 +46,10 @@ fn hex(bytes: &[u8]) -> String {
 struct Request {
     name: usize,
     left: usize,
+    slot: usize,
+    prev: Vec<u8>,
+    sent: usize,
+    ready: bool,
     frames: VecDeque<(usize, Vec<u8>)>,
 }
 
@@ -55,6 +59,8 @@ struct Capture {
     used: std::collections::HashSet<usize>,
     pending: Vec<Request>,
     trace: bool,
+    streaming: bool,
+    generation: [usize;4],
     audit: Option<(usize,usize,Vec<u8>)>,
     next: usize,
     frames: VecDeque<(usize, Vec<u8>)>,
@@ -62,11 +68,19 @@ struct Capture {
 
 impl Capture {
     fn finish(&mut self, end: bool) {
-        let (ready, rest) = self.pending.drain(..).partition::<Vec<_>,_>(|r| end || r.left == 0);
+        let (ready, rest) = self.pending.drain(..).partition::<Vec<_>,_>(|r| !r.ready && (end || r.left == 0));
         self.pending = rest;
-        for r in ready {
+        for mut r in ready {
             let first = r.frames.front().unwrap().0;
             let last = r.frames.back().unwrap().0;
+            if self.streaming {
+                println!("begin {} {first} {last} {} {} {} {} {} {} {}",
+                    r.name, self.w, self.h, self.fps, r.frames.len(), (r.left != 0) as u8,
+                    r.slot, self.generation[r.slot]);
+                r.ready = true;
+                self.pending.push(r);
+                continue;
+            }
             println!("clip {} {first} {last} {} {} {} {} {}",
                      r.name, self.w, self.h, self.fps, r.frames.len(), (r.left != 0) as u8);
             let mut prev: Vec<u8> = Vec::new();
@@ -80,6 +94,37 @@ impl Capture {
                 prev = raw;
             }
         }
+    }
+
+    fn held(&self) {
+        let mut held = std::collections::BTreeSet::new();
+        for (id, _) in &self.frames { held.insert(*id); }
+        for r in &self.pending {
+            for (id, _) in &r.frames { held.insert(*id); }
+        }
+        print!("held");
+        for id in held { print!(" {id}"); }
+        println!();
+    }
+
+    fn step(&mut self, mask: usize) {
+        for slot in 0..4 {
+            if mask & (1 << slot) == 0 { continue; }
+            let Some(i) = self.pending.iter().position(|r| r.slot == slot && r.ready) else { continue };
+            let r = &mut self.pending[i];
+            if let Some((id, raw)) = r.frames.pop_front() {
+                let (tag, bytes) = if r.prev.is_empty() { ("raw", raw.clone()) }
+                    else { ("xor", raw.iter().zip(&r.prev).map(|(a,b)| a ^ b).collect()) };
+                println!("packet {} {id} {tag} {}", r.name, hex(&bytes));
+                println!("row {} {id} {}", r.name, hex(&raw));
+                r.prev = raw;
+                r.sent += 1;
+            } else {
+                println!("finish {} {}", r.name, r.sent);
+                self.pending.remove(i);
+            }
+        }
+        self.held();
     }
 
     fn line(&mut self, line: &str) -> Answer<()> {
@@ -97,13 +142,22 @@ impl Capture {
         }
         if self.w == 0 { return Err((1, "closed")); }
         match cmd {
-            "end" => { f.done()?; self.finish(true); self.w = 0; }
+            "end" => { f.done()?; self.finish(true);
+                while !self.pending.is_empty() { self.step(15); }
+                self.w = 0; }
             "live" | "flat" => {
                 f.done()?;
                 let (a, b) = if cmd == "flat" {
                     (&self.frames.make_contiguous()[..], &[][..])
                 } else { self.frames.as_slices() };
                 for (id, raw) in a.iter().chain(b) { println!("frame {id} {}", hex(raw)); }
+            }
+            "stream" => { f.done()?; self.streaming = true; }
+            "step" => {
+                let mask = f.num(0,15)?;
+                f.done()?;
+                if !self.streaming { return Err((1,"mode")); }
+                self.step(mask);
             }
             "trace" => { f.done()?; self.trace = true; }
             "audit" => {
@@ -149,19 +203,14 @@ impl Capture {
                 self.used.insert(name);
                 let take = past.min(self.frames.len());
                 let frames: VecDeque<_> = self.frames.iter().skip(self.frames.len()-take).cloned().collect();
-                self.pending.push(Request { name, left, frames });
+                let slot = (0..4).find(|s| self.pending.iter().all(|r| r.slot != *s)).unwrap();
+                self.generation[slot] += 1;
+                self.pending.push(Request { name, left, frames, slot, prev: vec![], sent: 0, ready: false });
                 self.finish(false);
             }
             "held" => {
                 f.done()?;
-                let mut held = std::collections::BTreeSet::new();
-                for (id, _) in &self.frames { held.insert(*id); }
-                for r in &self.pending {
-                    for (id, _) in &r.frames { held.insert(*id); }
-                }
-                print!("held");
-                for id in held { print!(" {id}"); }
-                println!();
+                self.held();
             }
             "get" => {
                 let id = f.num(0,4095)?;
@@ -180,6 +229,7 @@ impl Capture {
                 if self.next == 4096 { return Err((1,"limit")); }
                 if self.frames.len() == self.window { self.frames.pop_front(); }
                 for r in &mut self.pending {
+                    if r.ready { continue; }
                     r.frames.push_back((self.next, raw.clone()));
                     r.left -= 1;
                 }

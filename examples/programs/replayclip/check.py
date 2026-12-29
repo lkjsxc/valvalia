@@ -4,6 +4,8 @@ import argparse
 import difflib
 import os
 import re
+import itertools
+import shutil
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
@@ -55,7 +57,49 @@ def cases(stage):
         yield "adjacent", script, oracle.simulate(script)
 
 
-def check(engine, stage, work):
+    if stage >= 7:
+        for masks in itertools.product(range(4), repeat=3):
+            script = b"video 1 1 24 2\nstream\n00\n01\nsave 1 2\nsave 2 2\n"
+            script += b"".join(b"step %d\n" % mask for mask in masks) + b"end\n"
+            yield str(masks), script, oracle.simulate(script)
+        script = b"video 1 1 60 2\nstream\n0a\n14\nsave 1 2\nsave 2 2 2\n"
+        script += b"".join(b"%02x\nstep 2\n" % i for i in range(30, 47))
+        script += b"step 1\nstep 0\nstep 1\nend\n"
+        yield "pause", script, oracle.simulate(script)
+
+
+def mutation(engine, work, command):
+    script = (HERE / "fixtures/07-base.in").read_bytes()
+    expected = oracle.simulate(script)
+    compare("base fixture", expected, (HERE / "fixtures/07-base.out").read_bytes())
+    compare("correct", expected, run(command, script))
+    scratch = work / "wrong"
+    scratch.mkdir()
+    for path in HERE.glob("*.vva"):
+        shutil.copy(path, scratch)
+    encoder = scratch / "encoder.vva"
+    text = encoder.read_text()
+    update = "self.previous = raw.to_vec();"
+    assert text.count(update) == 1
+    encoder.write_text(text.replace(update, "if !delta { " + update + " }"))
+    wrong = run([*command[:2], scratch / "main.vva", *command[3:]], script)
+    try:
+        compare("wrong", expected, wrong)
+    except AssertionError as diff:
+        print(diff)
+    else:
+        raise AssertionError("mutation escaped")
+    defect = expected.replace(b"packet 1 2 xor 0a", b"packet 1 2 xor 14")
+    defect = defect.replace(b"row 1 2 1e", b"row 1 2 00")
+    assert defect != expected
+    compare("specific defect", defect, wrong)
+    print(f"PASS {engine} encoder control 2/2 complete")
+
+
+def check(engine, stage, work, mutate):
+    command = [V, 'run', HERE / 'main.vva', *OPTIONS, '--engine', engine, *GRANTS]
+    if mutate:
+        return mutation(engine, work, command)
     batch = list(cases(stage))
     data = b"".join(script for _, script, _ in batch)
     pieces = []
@@ -70,11 +114,12 @@ def check(engine, stage, work):
     rust = work / "rust"
     run(["rustc", "--edition=2021", "-O", HERE / "witness.rs", "-o", rust])
     compare("rust", expected, run([rust], data))
-    command = [V, "run", HERE / "main.vva", *OPTIONS, "--engine", engine, *GRANTS]
     got = run(command, data)
     compare(engine, expected, got)
     if stage >= 3:
         assert oracle.unpack(got, work) >= 5
+    if stage >= 7:
+        assert oracle.unpack(oracle.reassemble(got), work) >= 131
     print(f"PASS {engine} through {stage} + Rust, {len(batch)}/{len(batch)} scripts, "
           f"{len(got.splitlines())} lines complete")
 
@@ -82,8 +127,9 @@ def check(engine, stage, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 7), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 8), required=True)
+    parser.add_argument("--mutation", action="store_true")
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with TemporaryDirectory(dir=ROOT / "target") as directory:
-        check(args.engine, args.through, Path(directory))
+        check(args.engine, args.through, Path(directory), args.mutation)

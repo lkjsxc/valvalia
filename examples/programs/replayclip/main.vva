@@ -3,6 +3,7 @@ mod packet;
 mod encoder;
 mod decoder;
 mod clip;
+mod stream;
 mod store;
 mod pending;
 mod parse;
@@ -63,7 +64,18 @@ fn execute(line: &str, rec: &mut Recorder, out: &mut Stdout) -> Result<(), Fault
                 "end" => {
                     fields.done()?;
                     rec.finish(true, out);
+                    rec.drain(out);
                     rec.open = false;
+                }
+                "stream" => {
+                    fields.done()?;
+                    rec.streaming = true;
+                }
+                "step" => {
+                    let mask = fields.number(15)?;
+                    fields.done()?;
+                    if !rec.streaming { return Err(parse::fault(1, "mode")); }
+                    rec.step(mask, out);
                 }
                 "trace" => {
                     fields.done()?;

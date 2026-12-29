@@ -6,8 +6,8 @@ with its library beside it. Rust and Python 3 are required for the comparison.
 ```sh
 P=examples/programs/replayclip
 "$VALVALIA_COMPILER" run "$P/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$P/fixtures/01-capture.in"
-python3 -B "$P/check.py" interpreter --through 6
-python3 -B "$P/check.py" native --through 6
+python3 -B "$P/check.py" interpreter --through 7
+python3 -B "$P/check.py" native --through 7
 rustc --edition=2021 -O "$P/witness.rs" -o target/replay-rust
 target/replay-rust < "$P/fixtures/01-capture.in"
 ```
@@ -45,3 +45,15 @@ frame payloads can be live, at most 288 × 4096 bytes. Eviction precedes inserti
 Each delta is the bytewise XOR with the previous raw frame of that clip.
 For a separate decoder, `audit NAME FIRST` resets the cursor and the same
 packet lines as input yield `row NAME ID HEX` or a located error.
+
+Use `stream` before saves for stepped delivery. `step MASK` accepts decimal
+0–15 with bit zero for slot zero. A ready slot with permission sends one
+packet or, on the first permission after its last row, a finish record.
+`begin` carries the same fields as clip plus zero-based slot and generation.
+Packets are followed by tagged decoded rows. Each step prints held IDs.
+`finish NAME COUNT` closes an export. End grants all slots until done.
+
+```sh
+python3 -B "$P/check.py" interpreter --through 7 --mutation
+python3 -B "$P/check.py" native --through 7 --mutation
+```

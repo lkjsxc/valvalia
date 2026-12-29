@@ -28,6 +28,14 @@ impl Clip {
         out.write(text.as_bytes());
     }
 
+    pub fn begin(&self, rec: &Recorder, slot: usize, generation: usize, out: &mut Stdout) {
+        let flag = if self.truncated { 1 } else { 0 };
+        let text = format!("begin {} {} {} {} {} {} {} {} {} {}\n",
+            self.name, self.first, self.last, rec.width, rec.height,
+            rec.fps, self.count(), flag, slot, generation);
+        out.write(text.as_bytes());
+    }
+
     pub fn export(&self, rec: &Recorder, out: &mut Stdout) {
         self.header(rec, out);
         let mut encoder = Encoder::new();

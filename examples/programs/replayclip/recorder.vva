@@ -1,5 +1,6 @@
 use crate::parse::{fault, Fault};
 use crate::clip::Clip;
+use crate::stream::{Stream, permitted};
 use crate::store::Store;
 use crate::pending::Pending;
 
@@ -13,6 +14,9 @@ pub struct Recorder {
     pub trace: bool,
     pub audit: crate::decoder::Decoder,
     slots: Vec<Clip>,
+    generation: [usize; 4],
+    pub streaming: bool,
+    streams: Vec<Stream>,
     pending: Pending,
     used: Vec<usize>,
 }
@@ -20,11 +24,17 @@ pub struct Recorder {
 impl Recorder {
     pub fn new(width: usize, height: usize, fps: usize, window: usize) -> Self {
         let mut slots = Vec::new();
-        for _ in 0..4 { slots.push(Clip::idle()); }
+        let mut streams = Vec::new();
+        for _ in 0..4 {
+            slots.push(Clip::idle());
+            streams.push(Stream::idle());
+        }
         Recorder {
             open: width != 0,
             width, height, fps, window,
-            slots,
+            slots, streams,
+            generation: [0; 4],
+            streaming: false,
             trace: false,
             audit: crate::decoder::Decoder::new(0, 0, 0),
             pending: Pending::new(),
@@ -54,6 +64,7 @@ impl Recorder {
         let first = self.store.next - past.min(self.store.available());
         let last = self.store.next - 1;
         self.store.retain(first, last);
+        self.generation[slot] += 1;
         self.slots[slot] = Clip { name, first, last, truncated: false };
         self.used.push(name);
         self.pending.insert(slot, future);
@@ -61,9 +72,37 @@ impl Recorder {
         Ok(())
     }
 
+    pub fn step(&mut self, mask: usize, out: &mut Stdout) {
+        for slot in 0..4 {
+            if !self.streams[slot].ready || !permitted(mask, slot) { continue; }
+            if self.streams[slot].next > self.slots[slot].last {
+                let name = self.slots[slot].name;
+                let count = self.slots[slot].count();
+                out.write(format!("finish {} {}\n", name, count).as_bytes());
+                self.streams[slot] = Stream::idle();
+                self.slots[slot] = Clip::idle();
+            } else {
+                let packet = self.streams[slot].send(&self.slots[slot], &self.store);
+                self.streams[slot].deliver(packet, &mut self.store, out);
+            }
+        }
+        self.store.list(out);
+    }
+
+    pub fn drain(&mut self, out: &mut Stdout) {
+        while self.streams.iter().any(|s| s.ready) {
+            self.step(15, out);
+        }
+    }
+
     pub fn finish(&mut self, end: bool, out: &mut Stdout) {
         let ready = self.pending.take_ready(end, &mut self.slots);
         for slot in ready {
+            if self.streaming {
+                self.slots[slot].begin(self, slot, self.generation[slot], out);
+                self.streams[slot] = Stream::start(&self.slots[slot], self.width * self.height);
+                continue;
+            }
             self.slots[slot].export(self, out);
             let start = self.slots[slot].first;
             let stop = self.slots[slot].last + 1;
