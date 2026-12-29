@@ -29,3 +29,8 @@ the expected transcript independently before running either executable.
 
 Successful edits increment the revision. `void 1 SERIAL` removes an active
 scan permanently. Lists include quantities and extended prices in code order.
+
+Add up to eight unique offers with `single NAME CODE OFF` or
+`pair NAME CODE CODE OFF`. OFF ranges from one cent to the combined price.
+`eligible 1` counts unordered product pairs and lists each matching set of
+distinct scans in declaration order. Only the Rust comparison owns rule names.

@@ -1,5 +1,6 @@
 """Expected checkout transcript, computed before executing either program."""
 from collections import Counter
+from itertools import combinations
 import re
 
 
@@ -43,12 +44,19 @@ class Model:
     def __init__(self, emit):
         self.emit = emit
         self.prices = {}
+        self.rules = {}
         self.baskets = {1: Basket()}
 
     def lookup(self, row, pos):
         code = row.word(pos)
         require(code in self.prices, pos, "unknown")
         return code
+
+    def matches(self, b, name):
+        codes, off = self.rules[name]
+        for picks in combinations(b.scans, len(codes)):
+            if sorted(b.scans[i] for i in picks) == codes:
+                yield picks
 
     def event(self, row):
         cmd = row.parts[0]
@@ -58,6 +66,23 @@ class Model:
             require(code not in self.prices, 2, "duplicate")
             require(len(self.prices) < 64, 2, "catalogue")
             self.prices[code] = price
+        elif cmd in ("single", "pair"):
+            n = 4 if cmd == "single" else 5
+            row.count(n)
+            name = row.word(2)
+            require(name not in self.rules, 2, "duplicate")
+            require(len(self.rules) < 8, 2, "offers")
+            codes = sorted(self.lookup(row, j) for j in range(3, n))
+            off = row.number(n, 1, sum(self.prices[x] for x in codes))
+            self.rules[name] = codes, off
+        elif cmd == "eligible":
+            row.count(2)
+            b = self.baskets[row.number(2, 1, 1)]
+            for pair, count in sorted(Counter(combinations(sorted(b.scans.values()), 2)).items()):
+                self.emit("pairs", *pair, count)
+            for name, (_, off) in self.rules.items():
+                for picks in self.matches(b, name):
+                    self.emit("match", name, *picks, off)
         elif cmd == "scan":
             row.count(3)
             b = self.baskets[row.number(2, 1, 1)]

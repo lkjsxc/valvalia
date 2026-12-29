@@ -1,0 +1,96 @@
+use std::collections::BTreeMap;
+use crate::basket::{Basket, Catalogue, Scan};
+use crate::input::{at, Fault, Row};
+use crate::rule::{pair, single, Rule};
+
+pub struct Offers<'a> {
+    pub rules: Vec<Rule<'a>>,
+}
+
+impl<'a> Offers<'a> {
+    pub fn add(&mut self, cat: &Catalogue, row: &Row<'a>) -> Result<(), Fault> {
+        let two = row.words[0] == "pair";
+        row.count(if two { 5 } else { 4 })?;
+        let name = row.word(2)?;
+        if self.rules.iter().any(|r| r.name() == name) {
+            return Err(at(2, "duplicate"));
+        }
+        if self.rules.len() == 8 {
+            return Err(at(2, "offers"));
+        }
+        let a = cat.lookup(row, 3)?;
+        let price = cat.items[a].cents;
+        let rule = if two {
+            let b = cat.lookup(row, 4)?;
+            let off = row.number(5, 1, price + cat.items[b].cents)?;
+            pair(name, a, b, off)
+        } else {
+            let off = row.number(4, 1, price)?;
+            single(name, a, off)
+        };
+        self.rules.push(rule);
+        Ok(())
+    }
+
+    pub fn eligible(&self, cat: &Catalogue, basket: &Basket, out: &mut String) {
+        let mut pairs = BTreeMap::new();
+        let units = &basket.active;
+        for i in 0..units.len() {
+            let left = cat.items[units[i].item].code;
+            for j in i + 1..units.len() {
+                let right = cat.items[units[j].item].code;
+                add_pair(&mut pairs, left, right);
+            }
+        }
+        for ((a, b), n) in pairs {
+            out.push_str(&format!("pairs {a} {b} {n}\n"));
+        }
+        for rule in &self.rules {
+            for hit in choices(rule, units) {
+                let name = rule.name();
+                let first = units[hit.first].serial;
+                let off = rule.saving();
+                if hit.first == hit.last {
+                    out.push_str(&format!("match {name} {first} {off}\n"));
+                } else {
+                    let last = units[hit.last].serial;
+                    out.push_str(&format!("match {name} {first} {last} {off}\n"));
+                }
+            }
+        }
+    }
+}
+
+fn add_pair<'a>(
+    pairs: &mut BTreeMap<(&'a str, &'a str), usize>,
+    left: &'a str,
+    right: &'a str,
+) {
+    let key = if left <= right { (left, right) } else { (right, left) };
+    // entry through this mutable parameter fails the provenance check on this pin.
+    let count = pairs.get(&key).copied().unwrap_or(0);
+    pairs.insert(key, count + 1);
+}
+
+/// Equal positions denote a single. Pairs always have strictly increasing positions.
+#[derive(Clone, Copy)]
+pub struct Hit {
+    pub first: usize,
+    pub last: usize,
+}
+
+pub fn choices(rule: &Rule, units: &[Scan]) -> Vec<Hit> {
+    let mut hits = Vec::new();
+    for i in 0..units.len() {
+        let item = units[i].item;
+        if rule.accepts(item, None) {
+            hits.push(Hit { first: i, last: i });
+        }
+        for j in i + 1..units.len() {
+            if rule.accepts(item, Some(units[j].item)) {
+                hits.push(Hit { first: i, last: j });
+            }
+        }
+    }
+    hits
+}

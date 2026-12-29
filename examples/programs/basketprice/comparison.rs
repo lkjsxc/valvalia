@@ -1,4 +1,6 @@
 // Rust witness for the shared source subset.
+#[path = "owned.rs"] mod rule;
+#[path = "offers.vva"] mod offers;
 #[path = "input.vva"] mod input;
 #[path = "basket.vva"] mod basket;
 #[path = "shop.vva"] mod shop;

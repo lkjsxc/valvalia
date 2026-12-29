@@ -1,13 +1,15 @@
+use crate::offers::Offers;
 use crate::basket::{empty, Basket, Catalogue};
 use crate::input::{at, fields, Fault, Row};
 
 struct Shop<'a> {
     cat: Catalogue<'a>,
+    offers: Offers<'a>,
     basket: Basket,
 }
 
 fn open<'a>() -> Shop<'a> {
-    Shop { cat: Catalogue { items: Vec::new() }, basket: empty() }
+    Shop { offers: Offers { rules: Vec::new() }, cat: Catalogue { items: Vec::new() }, basket: empty() }
 }
 
 impl<'a> Shop<'a> {
@@ -15,6 +17,13 @@ impl<'a> Shop<'a> {
         let command = row.words[0];
         match command {
             "product" => self.cat.add(row),
+            "single" | "pair" => self.offers.add(&self.cat, row),
+            "eligible" => {
+                row.count(2)?;
+                row.number(2, 1, 1)?;
+                self.offers.eligible(&self.cat, &self.basket, out);
+                Ok(())
+            }
             "scan" => {
                 row.count(3)?;
                 row.number(2, 1, 1)?;
