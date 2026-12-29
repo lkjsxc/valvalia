@@ -1,0 +1,8 @@
+fn taps<'a>(bank: &'a [i16]) -> &'a [i16] {
+    let temporary = [1i16, 2];
+    bank
+}
+fn main() -> i16 {
+    let bank = [7i16];
+    taps(&bank)[0]
+}

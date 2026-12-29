@@ -1,0 +1,10 @@
+fn write(side: &mut [i64], x: i64) -> i64 {
+    side[0] = x;
+    side[0]
+}
+fn main() -> i64 {
+    let mut mix = [0i64; 2];
+    let (left, right) = mix.split_at_mut(1);
+    let (a, b) = par { write(left, 3), write(left, 4) };
+    a + b
+}

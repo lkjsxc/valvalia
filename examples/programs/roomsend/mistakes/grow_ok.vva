@@ -1,0 +1,7 @@
+fn main() -> i16 {
+    let mut table = Vec::new();
+    table.push([7i16, 8]);
+    table.push([1i16, 2]);
+    let taps = &table[0][..];
+    taps[0]
+}

@@ -1,6 +1,7 @@
 """Cumulative checks from the repository root. One compilation per request batch."""
 from oracle import Track, decode, wav, frames, stereo, gather, mono, sheet
 import speed
+import mistakes
 import argparse
 import shutil
 import itertools
@@ -244,6 +245,8 @@ def verify_waves(rows, result):
 
 
 def verify(engine, stage, tmp):
+    if stage >= 12:
+        mistakes.verify(V, FLAGS, engine, tmp)
     rust = tmp / "reference"
     process(["rustc", "--edition=2021", HERE / "reference.rs", "-O", "-o", rust])
     rows = list(cases(stage))
@@ -271,7 +274,7 @@ def verify(engine, stage, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 12), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 13), required=True)
     parser.add_argument("--mutant", action="store_true")
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)

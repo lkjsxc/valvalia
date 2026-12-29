@@ -1,0 +1,7 @@
+fn send(samples: Vec<i64>) -> i64 { samples[0] }
+fn main() -> i64 {
+    let mut block = Vec::new();
+    block.push(7i64);
+    let x = send(block);
+    x + send(block)
+}

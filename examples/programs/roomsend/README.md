@@ -5,9 +5,10 @@ Run from the repository root with the compiler and its sibling library.
 
 ```sh
 p=examples/programs/roomsend
+mkdir -p target
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter --grant input --grant out < "$p/fixtures/click.mix"
-python3 -B "$p/check.py" interpreter --through 11
-python3 -B "$p/check.py" native --through 11
+python3 -B "$p/check.py" interpreter --through 12
+python3 -B "$p/check.py" native --through 12
 rustc --edition=2021 -O "$p/reference.rs" -o target/room-ref
 target/room-ref < "$p/fixtures/click.mix"
 ```
@@ -46,7 +47,7 @@ absolute input frame of a declared track. The first sample always uses the
 initial pair. Only later samples accept changes, at most one per channel
 and frame, 256 per track. Changes can appear out of order. The response of
 an earlier sample stays intact. Reproduce the deliberately erased echo with
-`python3 -B "$p/check.py" native --through 11 --mutant` or use interpreter.
+`python3 -B "$p/check.py" native --through 12 --mutant` or use interpreter.
 
 Every tap schedules a frame even for a zero gain or silent input. Each
 constant-response span contributes an exclusive end of last input position
@@ -110,3 +111,19 @@ wide sums. The workload has 131072 products and uses 1086 full or 512 ring
 accumulator slots. The harness prints process wall seconds for one
 interpreter run (including loading and checking fresh IR) and medians of
 five native and Rust launches. It excludes source compilation.
+
+## Ownership checks
+
+Under mistakes/, each `_ok.vva` twin must return 7. The other file must
+be rejected at the site and for the reason recorded in mistakes.py.
+The harness changes only the entry convention and replaces the parallel
+expression with two scoped Rust threads for the Rust comparison.
+
+| File | Refused operation | Passing twin |
+| --- | --- | --- |
+| local | Return local taps | Return a slice from the caller |
+| grow | Extend a table while its view is live | Grow it first |
+| expired | Read a view after its block dies | Borrow the longer-lived array |
+| slot | Lend one slot exclusively twice | Split the ring before lending |
+| publish | Consume one owned block twice | Transfer it once |
+| shared | Write the same slice from both arms | Write disjoint slices |
