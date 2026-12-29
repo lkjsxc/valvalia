@@ -1,0 +1,20 @@
+// expect: value 268
+// witness: {}
+// The first take sees None. Later takes carry the previous iteration's loan.
+struct Row<'a> { title: &'a str }
+pub fn probe() -> usize {
+    let mut row: Option<Row<'_>> = None;
+    let mut count = 0usize;
+    for word in ["aa", "bbb"] {
+        if let Some(old) = row.take() { count += old.title.len(); }
+        row = Some(Row { title: word });
+    }
+    let mut numbers = [11usize, 20, 30];
+    let mut pending: Option<&mut usize> = None;
+    for number in &mut numbers {
+        if let Some(old) = Option::take(&mut pending) { *old += 2; }
+        pending = Some(number);
+    }
+    if let Some(last) = pending { *last += 3; }
+    count * 100 + numbers[0] + numbers[1] + numbers[2]
+}

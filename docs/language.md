@@ -4245,6 +4245,12 @@ A generic function can [return a value taken from an option](../tests/conformanc
 even when the value is an exclusive reference. The owner [stays borrowed](../tests/conformance/taken/reject_taken_owner.vva)
 while that reference is live. Taking another value leaves an [unrelated holder](../tests/conformance/taken/taken_preserve.vva)
 available through its original reference.
+A loop can [take and refill a local option](../tests/conformance/taken/take_local_loop.vva)
+that starts empty and holds views directly or in record fields.
+When the views are [elements of a vector](../tests/conformance/taken/take_local_vec.vva),
+the call keeps the usual container loan rules.
+A view taken on the next iteration [still borrows its owner](../tests/conformance/taken/reject_take_local_loop.vva)
+until its last use.
 
 The compiler checks that the item and the field share nothing. The field must hold
 part of the view that it held before, and no local view may still reach that part.

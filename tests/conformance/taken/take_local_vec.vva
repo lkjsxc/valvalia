@@ -1,0 +1,17 @@
+// expect: value 2
+// witness: {}
+// Taking the vector still permits borrowing its first element for a method call.
+fn size<'a>(text: &'a str) -> usize {
+    let mut slot: Option<Vec<&'a str>> = None;
+    let mut total = 0usize;
+    for line in text.lines() {
+        if line.starts_with("#") {
+            if let Some(old) = slot.take() { total += old[0].len(); }
+            slot = Some(vec![line]);
+        } else if let Some(item) = &mut slot {
+            item.push(line);
+        }
+    }
+    total
+}
+pub fn probe() -> usize { size("#a\nx\n#bb\ny") }

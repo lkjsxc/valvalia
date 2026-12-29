@@ -3,9 +3,11 @@ use super::{Builder, Result, a, err, ir};
 use std::collections::BTreeMap;
 
 impl Builder<'_, '_> {
-    // Keep the replacement variant visible at the call site. The checker
-    // must be able to prove cleanup using this body alone, even after reuse.
-    fn linear_take_variant(&self, source: usize, dst: usize, args: &[usize]) -> Option<usize> {
+    // A linear owner needs the replacement tag for cleanup. A local option
+    // of views also needs the old tag when a loop first takes from None.
+    // Keep the callee's contract for indirect stores and for containers
+    // whose elements share a loan. Replacing them can prolong a borrow.
+    fn take_variant(&self, source: usize, dst: usize, args: &[usize]) -> Option<usize> {
         let method = &self.compiler.source.functions[source];
         if method.name != "take" || method.module != "$std::prelude" || args.len() != 1 { return None; }
         let result = self.function.locals[dst].ty;
@@ -14,15 +16,25 @@ impl Builder<'_, '_> {
             return None;
         }
         let owner = self.compiler.nominal_declaration(result)?;
-        if self.compiler.source.declarations[owner].name != "$std::prelude::Option"
-            || !self.compiler.contains_owner_or_view(result, true) { return None; }
+        if self.compiler.source.declarations[owner].name != "$std::prelude::Option" { return None; }
+        if !self.compiler.contains_owner_or_view(result, true) {
+            let ir::Op::Borrow { dst, place, mutable: true } = &self.function.body.last()?.op else { return None; };
+            if *dst != args[0] || !place.projections.is_empty() { return None; }
+            let views = crate::check::reference_paths(&self.compiler.types, result);
+            if views.is_empty() { return None; }
+            for (path, _) in views {
+                if path.iter().any(|step| !matches!(step, ir::Projection::Field(_) | ir::Projection::VariantField(..))) {
+                    return None;
+                }
+            }
+        }
         let ir::TypeKind::Enum { variants, .. } = &self.compiler.types[result].kind else { return None; };
         variants.iter().position(|variant| variant.name == "None" && variant.fields.is_empty())
     }
 
     pub(super) fn emit_source_call(&mut self, source: usize, call: ir::Op, line: usize) {
         if let ir::Op::Call { dst, args, .. } = &call {
-            if let Some(variant) = self.linear_take_variant(source, *dst, args) {
+            if let Some(variant) = self.take_variant(source, *dst, args) {
                 let ty = self.function.locals[*dst].ty;
                 let empty = self.temp(ty);
                 self.emit(ir::Op::Variant { dst: empty, variant, fields: Vec::new() }, line);
