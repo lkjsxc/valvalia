@@ -632,6 +632,38 @@ struct Cell {
     /// The payload of an rc block whose count is not zero.
     counted: bool,
 }
+// Loan mode is fixed until retirement. Keep the mutable tags first so a
+// read can skip every shared tag without looking it up. Both groups are
+// unordered here. The access check sorts the selected tags across slots.
+struct LoanTargets {
+    tags: Vec<usize>,
+    mutable: usize,
+}
+impl LoanTargets {
+    fn insert(&mut self, tag: usize, mutable: bool) {
+        if mutable {
+            let end = self.mutable;
+            self.mutable += 1;
+            if end < self.tags.len() {
+                let shared = std::mem::replace(&mut self.tags[end], tag);
+                self.tags.push(shared);
+                return;
+            }
+        }
+        self.tags.push(tag);
+    }
+    fn remove(&mut self, tag: usize) {
+        let mut index = self.tags.iter().position(|live| *live == tag).unwrap();
+        if index < self.mutable {
+            self.mutable -= 1;
+            // Fill the hole from the mutable prefix before the last shared
+            // tag (if any) moves into the vacated boundary slot.
+            self.tags[index] = self.tags[self.mutable];
+            index = self.mutable;
+        }
+        self.tags.swap_remove(index);
+    }
+}
 struct Loan {
     extent: Span,
     target: Location,
@@ -824,7 +856,7 @@ struct Interpreter<'a, H: Host> {
     // their target (see ancestor) visits the slot; loan_targets lists live tags
     // per target slot. access() uses them to skip loans that cannot overlap.
     loans_below: Vec<usize>,
-    loan_targets: Vec<Vec<usize>>,
+    loan_targets: Vec<LoanTargets>,
 }
 
 /// The modeled stack counts one unit per frame, per local and per initialized
@@ -1049,7 +1081,7 @@ impl<H: Host> Interpreter<'_, H> {
             None => {
                 let index = self.cells.len();
                 self.loans_below.push(0);
-                self.loan_targets.push(Vec::new());
+                self.loan_targets.push(LoanTargets { tags: Vec::new(), mutable: 0 });
                 self.cells.push(Cell {
                     allocated: true,
                     identity: 0,
@@ -1250,13 +1282,14 @@ impl<H: Host> Interpreter<'_, H> {
         // the first kind are the only candidates; checking them in ascending
         // tag order with the same test finds the same first conflict.
         let candidates = if self.loans_below[access.cell.index]
-            == self.loan_targets[access.cell.index].len()
+            == self.loan_targets[access.cell.index].tags.len()
         {
             let mut tags = Vec::new();
             let mut slot = access.cell;
             loop {
                 let targets = &self.loan_targets[slot.index];
-                if !targets.is_empty() { tags.extend_from_slice(targets); }
+                let count = if write { targets.tags.len() } else { targets.mutable };
+                if count != 0 { tags.extend_from_slice(&targets.tags[..count]); }
                 match self.cells.get(slot.index) {
                     Some(cell) if cell.allocated => match cell.parent {
                         Some(parent) => slot = parent,
@@ -1427,7 +1460,7 @@ impl<H: Host> Interpreter<'_, H> {
             },
         );
         if stored {
-            self.loan_targets[access.cell.index].push(tag);
+            self.loan_targets[access.cell.index].insert(tag, mutable);
             self.adjust_walk(Some(access.cell), 1, true);
         }
         Ok(Value::Reference(Reference {
@@ -1470,9 +1503,7 @@ impl<H: Host> Interpreter<'_, H> {
                 let loan = self.loans.remove(&tag).unwrap();
                 self.free_tags.push(tag);
                 if loan.target != Location::nowhere() {
-                    let targets = &mut self.loan_targets[loan.target.index];
-                    let position = targets.iter().position(|live| *live == tag).unwrap();
-                    targets.swap_remove(position);
+                    self.loan_targets[loan.target.index].remove(tag);
                     self.adjust_walk(Some(loan.target), 1, false);
                 }
                 for parent in loan.parents {

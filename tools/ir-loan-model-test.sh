@@ -95,6 +95,9 @@ source_mutant slot-whole slots E_MOVE 'take(last) * 10 + take(first)' \
 # stops an access to the whole boxed value and to the box's owner. An empty
 # range view (`whole[1..1]`, also nested inside `tail[1..1]`) keeps its own
 # zero-length extent and never widens to the whole sequence.
+# The split slices share an owner. A shared reborrow on the left precedes
+# a mutable one on the right. Retiring one must keep the other indexed,
+# even if the mutable tag was just recycled.
 interpreter_loans=tools/fixtures/interpreter-loans
 while read -r name line expected; do
     status=0
@@ -119,6 +122,10 @@ boxed-field-twin - value
 boxed-owner 21 access to location 3 conflicts with loan 0 on location 8
 boxed-owner-twin - value
 empty-range-extent - value
+mixed-reuse 39 access to location 12 conflicts with loan 4 on location 2
+mixed-reuse-twin - value
+mixed-write 37 access to location 11 conflicts with loan 3 on location 2
+mixed-write-twin - value
 CASES
 
 echo "ok ir-loan model: checker agrees on every probe, ablations and mutants refused; interpreter loan index and reparent refusals exact, empty extents kept"

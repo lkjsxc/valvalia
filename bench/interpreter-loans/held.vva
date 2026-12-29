@@ -1,0 +1,9 @@
+#[derive(Clone, Copy)]
+struct Token<'a> { text: &'a str, column: usize }
+pub fn main() -> usize {
+    let mut source = String::new();
+    for _ in 0..32 { source.push_str(" 0Rx"); }
+    let mut tokens = Vec::new();
+    for i in 0..32 { let at = 4 * i + 1; tokens.push(Token { text: &source.as_str()[at..at + 3], column: at }); }
+    tokens.len()
+}
