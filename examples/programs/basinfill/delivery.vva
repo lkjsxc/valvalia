@@ -1,0 +1,107 @@
+// Check the handoff in the *following* round. A validated send is good
+// only for the next local solve, including on a one-column destination
+// where two neighboring senders can improve the same cell.
+use crate::border::{Board, Batch, Offer};
+use crate::compass::{WEST, EAST};
+use crate::terrain::{Grid, Fault, fault};
+use crate::flood::UNKNOWN;
+
+fn target(board: &Board, offer: &Offer) -> Result<usize, Fault> {
+    if offer.edit != board.edit || offer.round + 1 != board.round {
+        return Err(fault(0, 0, "expired"));
+    }
+    let slot = offer.sender;
+    if slot >= board.strips.len() {
+        return Err(fault(0, 0, "sender"));
+    }
+    if offer.side == EAST && slot + 1 < board.strips.len() {
+        return Ok(slot + 1);
+    }
+    if offer.side == WEST && slot > 0 {
+        return Ok(slot - 1);
+    }
+    Err(fault(0, 0, "receiver"))
+}
+
+pub fn ready(g: &Grid, board: &Board) -> Result<(), Fault> {
+    if board.round == 0 {
+        if !board.incoming.is_empty() {
+            return Err(fault(0, 0, "first-mail"));
+        }
+        return Ok(());
+    }
+    // The owner stops at the first empty delivery. Advancing again would
+    // allow a quiet result to stand in for the start of a new edit.
+    if board.incoming.is_empty() || board.reset {
+        return Err(fault(0, 0, "past-end"));
+    }
+    for offer in &board.incoming {
+        let into = target(board, offer)?;
+        let sender = &board.strips[offer.sender];
+        let receiver = &board.strips[into];
+        if offer.src >= g.ground.len() || offer.dst >= g.ground.len() ||
+            !sender.owns(g, offer.src) || !receiver.owns(g, offer.dst) {
+            return Err(fault(0, 0, "address"));
+        }
+        if offer.cost != sender.at(g, offer.src) {
+            return Err(fault(0, 0, "outdated"));
+        }
+    }
+    Ok(())
+}
+
+// Show the offer as received, the price after stepping onto local
+// ground, and the actual answer after all local propagation. Preserve
+// the per-sender order of the input even if the owner checked replies
+// in the other order.
+fn receive(g: &Grid, board: &Board, batch: &Batch, out: &mut String)
+           -> Result<(usize, usize), Fault> {
+    let s = &batch.surface;
+    let mut seen = vec![false; s.levels.len()];
+    let mut messages = 0usize;
+    let mut direct = 0usize;
+    for offer in &board.incoming {
+        if target(board, offer)? != batch.sender { continue; }
+        let i = offer.dst;
+        let index = s.offset(g, i);
+        let old = board.strips[batch.sender].levels[index];
+        let price = offer.cost.max(g.ground[i] as usize);
+        let final_level = s.levels[index];
+        if final_level > price || final_level > old {
+            return Err(fault(g.row(i) + 2, g.column(i) + 1, "ignored"));
+        }
+        messages += 1;
+        if price < old && !seen[index] {
+            seen[index] = true;
+            direct += 1;
+        }
+        out.push_str(&format!("receive {} {} {} {} {} {} {} {} {}\n",
+            board.edit, board.round, batch.sender, offer.src, i,
+            offer.cost, price, old, final_level));
+    }
+    Ok((messages, direct))
+}
+
+pub fn show(g: &Grid, board: &Board, replies: &[Batch], out: &mut String)
+        -> Result<(), Fault> {
+    let mut count = 0usize;
+    for batch in replies {
+        let (messages, direct) = receive(g, board, batch, out)?;
+        count += messages;
+        let previous = &board.strips[batch.sender].levels;
+        let mut lowered = 0usize;
+        for k in 0..previous.len() {
+            let since = if board.reset { UNKNOWN } else { previous[k] };
+            if batch.surface.levels[k] < since { lowered += 1; }
+        }
+        if direct > lowered {
+            return Err(fault(0, 0, "improvements"));
+        }
+        out.push_str(&format!("work {} {} {} {} {} {} {}\n",
+            board.edit, board.round, batch.sender, messages, direct, lowered, batch.offers.len()));
+    }
+    if count != board.incoming.len() {
+        return Err(fault(0, 0, "undelivered"));
+    }
+    Ok(())
+}

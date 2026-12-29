@@ -1,0 +1,26 @@
+// Exercise a reset: each existing outlet must seed a heap removal.
+mod bench_queue {
+    pub fn visit(heap: &mut Vec<usize>, key: usize) {
+        let mut i = heap.len();
+        heap.push(key);
+        while i > 0 {
+            let p = (i - 1) / 2;
+            if heap[p] <= key { break; }
+            heap.swap(i, p);
+            i = p;
+        }
+    }
+}
+pub fn main(mut clock: Clock, mut out: Stdout) {
+    let mut sum = 0usize;
+    let start = clock.nanoseconds().unwrap();
+    for _ in 0..24 {
+        let mut heap = Vec::new();
+        for j in 0..64 {
+            bench_queue::visit(&mut heap, 64 - j);
+        }
+        sum += heap[0] + heap.len();
+    }
+    let dt = clock.nanoseconds().unwrap() - start;
+    out.write(format!("heap {} {}\n", sum, dt).as_bytes());
+}

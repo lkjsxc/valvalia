@@ -1,0 +1,134 @@
+use crate::terrain::{Grid, Plan, Command, Fault, fault};
+use crate::history::{self, ASK, OPEN};
+use crate::border::{self, Board};
+use crate::rounds::{self, Counts};
+use crate::flood::{self, Surface, Work};
+use crate::route;
+
+struct Experiment {
+    open: Vec<bool>,
+    current: Surface,
+    reset: Board,
+    retain: Board,
+}
+
+struct Sample {
+    nanos: usize,
+    removed: usize,
+    visited: usize,
+    messages: usize,
+    rounds: usize,
+}
+
+fn whole(work: &Work, nanos: usize) -> Sample {
+    Sample {
+        nanos,
+        removed: work.removed,
+        visited: work.visited,
+        messages: 0,
+        rounds: 0,
+    }
+}
+
+fn local(work: &Counts, nanos: usize) -> Sample {
+    Sample {
+        nanos,
+        removed: work.removed,
+        visited: work.visited,
+        messages: work.messages,
+        rounds: work.rounds,
+    }
+}
+
+fn emit(label: &str, sample: &Sample, out: &mut String) {
+    out.push_str(&format!("{} {} {} {} {} {}\n", label,
+        sample.removed, sample.visited, sample.messages, sample.rounds, sample.nanos));
+}
+
+fn begin(g: &Grid, slots: usize) -> Result<Experiment, Fault> {
+    let open = flood::outlets(g);
+    let current = flood::fresh(g, &open, &mut flood::zero());
+    let mut reset = border::start(g, slots);
+    let mut retain = border::start(g, slots);
+    let mut sink = String::new();
+    rounds::converge(g, &mut reset, false, &mut sink)?;
+    rounds::converge(g, &mut retain, false, &mut sink)?;
+    rounds::compare(g, &reset, &current)?;
+    rounds::compare(g, &retain, &current)?;
+    Ok(Experiment { open, current, reset, retain })
+}
+
+fn tiled(g: &Grid, board: &mut Board, cell: usize, reset: bool,
+         clock: &mut Clock) -> Result<Sample, Fault> {
+    border::restart(board, cell, true);
+    board.reset = reset;
+    let mut sink = String::new();
+    let start = clock.nanoseconds().unwrap();
+    let work = rounds::converge(g, board, false, &mut sink)?;
+    let elapsed = clock.nanoseconds().unwrap() - start;
+    Ok(local(&work, elapsed))
+}
+
+// Both strategies are needed for the next opening. Compare full arrays
+// after the timers stop and emit the verified result for an external check.
+fn opening(g: &Grid, trial: &mut Experiment, cmd: &Command, clock: &mut Clock,
+           out: &mut String) -> Result<(), Fault> {
+    if history::reject(g, &trial.open, cmd).is_some() {
+        return Err(fault(cmd.line, 1, "opening"));
+    }
+    trial.open[cmd.cell] = true;
+    let mut full_work = flood::zero();
+    let mut delta_work = flood::zero();
+
+    let before = clock.nanoseconds().unwrap();
+    let rebuilt = flood::fresh(g, &trial.open, &mut full_work);
+    let between = clock.nanoseconds().unwrap();
+    history::improve(g, &mut trial.current, cmd.cell, &mut delta_work);
+    let after = clock.nanoseconds().unwrap();
+
+    let fresh = whole(&full_work, between - before);
+    let lower = whole(&delta_work, after - between);
+    let reset = tiled(g, &mut trial.reset, cmd.cell, true, clock)?;
+    let retain = tiled(g, &mut trial.retain, cmd.cell, false, clock)?;
+    for i in 0..g.ground.len() {
+        if trial.current.levels[i] != rebuilt.levels[i] {
+            return Err(fault(cmd.line, 1, "delta"));
+        }
+    }
+    rounds::compare(g, &trial.reset, &rebuilt)?;
+    rounds::compare(g, &trial.retain, &rebuilt)?;
+
+    emit("fresh", &fresh, out);
+    emit("lower", &lower, out);
+    emit("reset", &reset, out);
+    emit("retain", &retain, out);
+    out.push_str(&format!("levels {:?}\n", rebuilt.levels));
+    Ok(())
+}
+
+fn query(g: &Grid, trial: &Experiment, cmd: &Command, clock: &mut Clock,
+         out: &mut String) -> Result<(), Fault> {
+    let before = clock.nanoseconds().unwrap();
+    let route = route::find(g, &trial.open, &trial.current, cmd.cell)?;
+    let elapsed = clock.nanoseconds().unwrap() - before;
+    out.push_str(&format!("query 0 0 0 0 {}\n", elapsed));
+    route::show("route", &cmd.name, &route, out);
+    Ok(())
+}
+
+pub fn history(plan: &Plan, clock: &mut Clock) -> Result<String, Fault> {
+    let g = &plan.grid;
+    let mut trial = begin(g, plan.slots)?;
+    let mut out = String::new();
+    for cmd in &plan.commands {
+        if cmd.action == ASK {
+            query(g, &trial, cmd, clock, &mut out)?;
+        } else if cmd.action == OPEN {
+            opening(g, &mut trial, cmd, clock, &mut out)?;
+        } else {
+            return Err(fault(cmd.line, 1, "opening"));
+        }
+        if out.len() > 2097152 { return Err(fault(0, 0, "output")); }
+    }
+    Ok(out)
+}

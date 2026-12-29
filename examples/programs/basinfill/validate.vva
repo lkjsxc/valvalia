@@ -1,0 +1,110 @@
+// No mutation of the live board is possible through the validation API.
+// Inspect the envelope before allowing an untrusted index into any array.
+use crate::terrain::{Grid, Fault, fault};
+use crate::border::{Board, Batch, Offer, cut};
+use crate::compass::{WEST, EAST};
+use crate::flood::UNKNOWN;
+
+fn identity(board: &Board, batch: &Batch, seen: &mut [bool]) -> Result<(), Fault> {
+    if batch.edit != board.edit { return Err(fault(0, 0, "edit")); }
+    if batch.round != board.round { return Err(fault(0, 0, "round")); }
+    if batch.sender >= seen.len() { return Err(fault(0, 0, "sender")); }
+    if seen[batch.sender] { return Err(fault(0, 0, "repeat")); }
+    seen[batch.sender] = true;
+    if !batch.settled { return Err(fault(0, 0, "unfinished")); }
+    Ok(())
+}
+
+fn shape(g: &Grid, board: &Board, batch: &Batch) -> Result<(), Fault> {
+    let count = board.strips.len();
+    let j = batch.sender;
+    let left = cut(g.width, count, j);
+    let right = cut(g.width, count, j + 1);
+    let s = &batch.surface;
+    if s.left != left || s.right != right || s.levels.len() != (right - left) * g.height {
+        return Err(fault(0, 0, "coverage"));
+    }
+    for y in 0..g.height {
+        for x in left..right {
+            let cell = g.index(y, x);
+            let value = s.at(g, cell);
+            let z = g.ground[cell] as usize;
+            if value < z || value >= UNKNOWN || (board.open[cell] && value != z) {
+                return Err(fault(0, 0, "level"));
+            }
+            if !board.reset && value > board.strips[j].at(g, cell) {
+                return Err(fault(0, 0, "increase"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn inspect(g: &Grid, batch: &Batch, offer: &Offer) -> Result<usize, Fault> {
+    if offer.edit != batch.edit { return Err(fault(0, 0, "stale")); }
+    if offer.round != batch.round { return Err(fault(0, 0, "late")); }
+    if offer.sender != batch.sender { return Err(fault(0, 0, "origin")); }
+    if offer.side != EAST && offer.side != WEST {
+        return Err(fault(0, 0, "direction"));
+    }
+    if offer.src >= g.ground.len() || offer.dst >= g.ground.len() {
+        return Err(fault(0, 0, "coordinate"));
+    }
+    let row = g.row(offer.src);
+    if row != g.row(offer.dst) {
+        return Err(fault(0, 0, "coordinate"));
+    }
+    let s = &batch.surface;
+    let x = g.column(offer.src);
+    let y = g.column(offer.dst);
+    let east = offer.side == EAST;
+    if east {
+        if x + 1 != s.right || y != s.right {
+            return Err(fault(0, 0, "east"));
+        }
+    } else if x != s.left || y + 1 != s.left {
+        return Err(fault(0, 0, "west"));
+    }
+    if offer.cost != s.at(g, offer.src) {
+        return Err(fault(0, 0, "cost"));
+    }
+    // A single column can have two distinct recipients on the same row.
+    Ok(2 * row + if east { 1usize } else { 0usize })
+}
+
+fn offers(g: &Grid, board: &Board, batch: &Batch) -> Result<(), Fault> {
+    let mut sent = vec![false; 2 * g.height];
+    for offer in &batch.offers {
+        let index = inspect(g, batch, offer)?;
+        if sent[index] { return Err(fault(0, 0, "duplicate")); }
+        sent[index] = true;
+    }
+    let s = &batch.surface;
+    let old = &board.strips[batch.sender];
+    for y in 0..g.height {
+        let a = g.index(y, s.left);
+        let b = g.index(y, s.right - 1);
+        let west = s.left > 0 && (board.reset || s.at(g, a) < old.at(g, a));
+        let east = s.right < g.width && (board.reset || s.at(g, b) < old.at(g, b));
+        if sent[2 * y] != west || sent[2 * y + 1] != east {
+            return Err(fault(0, 0, "missing"));
+        }
+    }
+    Ok(())
+}
+
+pub fn all(g: &Grid, board: &Board, replies: &[Batch]) -> Result<(), Fault> {
+    let mut seen = vec![false; board.strips.len()];
+    for reply in replies {
+        identity(board, reply, &mut seen)?;
+        shape(g, board, reply)?;
+        offers(g, board, reply)?;
+        if board.parallel {
+            crate::support::verify(g, board, reply)?;
+        }
+    }
+    for present in seen {
+        if !present { return Err(fault(0, 0, "incomplete")); }
+    }
+    Ok(())
+}

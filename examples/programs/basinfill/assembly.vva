@@ -1,0 +1,101 @@
+// Join vertical rectangles in row order only after a complete quiet
+// round. Compare the assembled field with the serial reference. Neither
+// query routes nor volume reports read the reference after this point.
+use crate::border::{self, Board};
+use crate::flood::{self, Surface};
+use crate::history::State;
+use crate::terrain::{Grid, Fault, fault};
+use crate::volume;
+
+// Collecting one strip at a time gives a different encounter order from
+// scanning rows. A tied deepest cell must still win by *global* index.
+struct Summary {
+    volume: usize,
+    maximum: usize,
+    deepest: usize,
+}
+
+fn empty() -> Summary {
+    Summary { volume: 0, maximum: 0, deepest: 0 }
+}
+
+fn add(summary: &mut Summary, cell: usize, depth: usize, units: usize) -> Result<(), Fault> {
+    let contribution = depth.checked_mul(units).ok_or(fault(0, 0, "product"))?;
+    summary.volume = summary.volume.checked_add(contribution).ok_or(fault(0, 0, "total"))?;
+    if depth > summary.maximum || (depth == summary.maximum && cell < summary.deepest) {
+        summary.maximum = depth;
+        summary.deepest = cell;
+    }
+    Ok(())
+}
+
+fn merge(total: &mut Summary, part: &Summary) -> Result<(), Fault> {
+    total.volume = total.volume.checked_add(part.volume).ok_or(fault(0, 0, "total"))?;
+    if part.maximum > total.maximum ||
+       (part.maximum == total.maximum && part.deepest < total.deepest) {
+        total.maximum = part.maximum;
+        total.deepest = part.deepest;
+    }
+    Ok(())
+}
+
+fn place(g: &Grid, strip: &Surface, whole: &mut Surface) -> Result<Summary, Fault> {
+    let mut local = empty();
+    local.deepest = strip.left;
+    let width = strip.right - strip.left;
+    for row in 0..g.height {
+        let row_offset = row * width;
+        let ground = border::segment(g, row, strip.left, strip.right);
+        for col in 0..width {
+            let cell = g.index(row, strip.left + col);
+            let level = strip.levels[row_offset + col];
+            if level >= flood::UNKNOWN || level < ground[col] as usize {
+                return Err(fault(row + 2, strip.left + col + 1, "level"));
+            }
+            whole.levels[cell] = level;
+            add(&mut local, cell, level - ground[col] as usize, g.area)?;
+        }
+    }
+    Ok(local)
+}
+
+pub fn collect(g: &Grid, board: &Board, reference: State, detail: bool,
+               out: &mut String) -> Result<State, Fault> {
+    if board.round == 0 || !board.incoming.is_empty() || !board.completed.is_empty() {
+        return Err(fault(0, 0, "pending"));
+    }
+    if board.edit != reference.revision {
+        return Err(fault(0, 0, "revision"));
+    }
+    let mut whole = flood::blank(g, 0, g.width);
+    let mut total = empty();
+    let mut next = 0usize;
+    for slot in 0..board.strips.len() {
+        let strip = &board.strips[slot];
+        if strip.left != next || strip.right <= next || strip.right > g.width {
+            return Err(fault(0, 0, "coverage"));
+        }
+        let part = place(g, strip, &mut whole)?;
+        if detail {
+            out.push_str(&format!("part {} {} {} {} {} {} {}\n", board.edit, slot,
+                strip.left, strip.right, part.volume, part.maximum, part.deepest));
+        }
+        merge(&mut total, &part)?;
+        next = strip.right;
+    }
+    if next != g.width {
+        return Err(fault(0, 0, "coverage"));
+    }
+    for i in 0..g.ground.len() {
+        if board.open[i] != reference.open[i] || whole.levels[i] != reference.surface.levels[i] {
+            return Err(fault(g.row(i) + 2, g.column(i) + 1, "border"));
+        }
+    }
+    let fill = volume::fill(g, &whole)?;
+    if fill.volume != total.volume || fill.deepest != total.deepest ||
+       fill.depth[fill.deepest] != total.maximum ||
+       fill.volume != reference.fill.volume || fill.deepest != reference.fill.deepest {
+        return Err(fault(0, 0, "summary"));
+    }
+    Ok(State { revision: board.edit, open: board.open.clone(), surface: whole, fill })
+}

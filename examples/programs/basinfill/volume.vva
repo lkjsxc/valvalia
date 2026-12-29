@@ -1,0 +1,60 @@
+use crate::terrain::{Grid, Fault, fault};
+use crate::flood::Surface;
+
+pub trait Scale {
+    const AREA: usize;
+}
+
+pub struct Unit {}
+pub struct Large {}
+
+impl Scale for Unit { const AREA: usize = 1; }
+impl Scale for Large { const AREA: usize = 4; }
+
+pub struct Fill {
+    pub depth: Vec<usize>,
+    pub volume: usize,
+    pub deepest: usize,
+}
+
+fn measure<T: Scale>(g: &Grid, s: &Surface) -> Result<Fill, Fault> {
+    let area: usize = <T as Scale>::AREA;
+    let contribution = |d: usize| -> Option<usize> { d.checked_mul(area) };
+    let mut depth = Vec::new();
+    let mut total = 0usize;
+    let mut deepest = 0usize;
+    let mut maximum = 0usize;
+    for i in 0..g.ground.len() {
+        let h = s.levels[i];
+        let ground = g.ground[i] as usize;
+        if h > 255 || h < ground {
+            return Err(fault(g.row(i) + 2, g.column(i) + 1, "spill"));
+        }
+        let d = h - ground;
+        if d > maximum {
+            maximum = d;
+            deepest = i;
+        }
+        depth.push(d);
+        let value = contribution(d).ok_or(fault(0, 0, "product"))?;
+        total = total.checked_add(value).ok_or(fault(0, 0, "total"))?;
+    }
+    Ok(Fill { depth, volume: total, deepest })
+}
+
+pub fn fill(g: &Grid, s: &Surface) -> Result<Fill, Fault> {
+    if g.area == 1 {
+        measure::<Unit>(g, s)
+    } else {
+        measure::<Large>(g, s)
+    }
+}
+
+pub fn describe(g: &Grid, f: &Fill, out: &mut String) {
+    for row in 0..g.height {
+        let start = g.index(row, 0);
+        let depths = &f.depth[start..start + g.width];
+        out.push_str(&format!("depth {:?}\n", depths));
+    }
+    out.push_str(&format!("volume {} deepest {}\n", f.volume, f.deepest));
+}

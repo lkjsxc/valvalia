@@ -1,0 +1,4 @@
+fn last(steps: [usize; 4]) -> usize { steps[3] }
+fn main() -> usize {
+    last([1, 2, 3])
+}
