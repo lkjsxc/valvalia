@@ -97,6 +97,8 @@ def command(b, mode, args):
         return serial(b)[0]
     if mode == "edit":
         return history(b, args, mode)
+    if mode == "reuse":
+        return history(b, args, mode)
     raise ValueError("syntax")
 
 

@@ -71,7 +71,7 @@ impl Published {
     }
 }
 
-pub fn history(board: &Board, plan: &Plan, batches: &[&str]) -> Result<String, String> {
+pub fn history(board: &Board, plan: &Plan, batches: &[&str], cached: bool) -> Result<String, String> {
     if batches.len() > 8 { return Err("batches".to_string()); }
     let mut state = initial(board, plan);
     let mut text = state.describe(plan);
@@ -79,7 +79,11 @@ pub fn history(board: &Board, plan: &Plan, batches: &[&str]) -> Result<String, S
         text.push(';');
         match prepare(&state.board, plan, batch) {
             Ok(next) => {
-                let result = routing::full(&next, plan);
+                let result = if cached {
+                    crate::reuse::revise(&state, &next, plan)
+                } else {
+                    routing::full(&next, plan)
+                };
                 assert!(result.replay(&next, plan));
                 state.publish(next, result);
             }

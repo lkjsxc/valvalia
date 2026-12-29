@@ -118,6 +118,7 @@ fn command(b:&Board,nets:&[Net],owner:&[usize],mode:&str,args:&[&str])->Answer<S
     }
     if mode=="route" && args.is_empty(){return Ok(b.serial(nets,owner).0)}
     if mode=="edit" {return history(b,nets,owner,args,mode)}
+    if mode=="reuse" {return history(b,nets,owner,args,mode)}
     Err("syntax")
 }
 fn main() {

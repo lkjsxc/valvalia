@@ -1,6 +1,7 @@
 """Run from the repository root. One input line and one complete reply per case."""
 import argparse
 import os
+import shutil
 from pathlib import Path
 import subprocess
 
@@ -44,10 +45,31 @@ def compare(label, data, got, expected):
         raise AssertionError(f"{label} extra output or missing newline")
 
 
+def wrong_version(engine):
+    # Keep the fixture, input path and oracle identical. Only change the guard.
+    copy = WORK / "wrong"
+    copy.mkdir(exist_ok=True)
+    for f in HERE.glob("*.vva"):
+        shutil.copyfile(f, copy / f.name)
+    src = copy / "reuse.vva"
+    guard = "if opened(old, next, now, i) { return false; }"
+    assert src.read_text().count(guard) == 1
+    src.write_text(src.read_text().replace(guard, ""))
+    line = (HERE / "fixtures/08.txt").read_text().splitlines()[0]
+    expected = lines([oracle.answer(line)])
+    fixed = b"A=2/0:0-1-2|111000000000"
+    detour = b"A=4/0:0-3-4-5-2|101111000000"
+    assert expected.count(fixed) == expected.count(detour) == 1
+    cmd = [V, "run", copy / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
+    got = run(cmd, lines([line]))
+    compare("mutant", lines([line]), got, expected.replace(fixed, detour))
+    print("shortcut correct", expected.decode().strip(), "mutant", got.decode().strip())
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 8))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 9))
     args = parser.parse_args()
     WORK.mkdir(exist_ok=True, parents=True)
     rows = list(cases(args.through))
@@ -55,7 +77,7 @@ def main():
     expected = lines(map(oracle.answer, rows))
     (WORK / "expected.txt").write_bytes(expected)
     (WORK / "input.txt").write_bytes(data)
-    total = len(rows) * 2
+    total = len(rows) * 2 + int(args.through >= 8)
     done = 0
     try:
         model = WORK / "model"
@@ -65,6 +87,9 @@ def main():
         cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", args.engine, *GRANTS]
         compare(args.engine, data, run(cmd, data), expected)
         done += len(rows)
+        if args.through >= 8:
+            wrong_version(args.engine)
+            done += 1
         if not total or done != total:
             raise AssertionError("incomplete")
     finally:
