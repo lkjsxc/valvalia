@@ -7,8 +7,8 @@ mkdir -p target
 export VALVALIA_COMPILER=/path/to/valvalia
 p=examples/programs/dutyroster
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$p/fixtures/01.in"
-python3 -B "$p/check.py" interpreter --through 11
-python3 -B "$p/check.py" native --through 11
+python3 -B "$p/check.py" interpreter --through 12
+python3 -B "$p/check.py" native --through 12
 ```
 
 One command per line. Input fits 262144 bytes, lines fit 256 bytes of printable ASCII with spaces or tabs. A syntax error shows the one-based row and byte column of the field. Times are signed UTC minutes from midnight on day zero, with exclusive ends. Use `shift DAY HH:MM OFFSET DURATION` to translate a local start. Days run from 0 to 36524, offsets from -720 to +720 minutes east of UTC and durations from 1 to 10080 elapsed minutes.
@@ -55,3 +55,5 @@ On one shared Linux host, the serial valvalia passes gave the following single-l
 | Index with team bound | 0 | 896 | 7.930 s | 1.135 ms | 2.435 ms |
 
 Every run staged eight patches and counted 198784 payload bytes. The tighter bound preserves maximum-duration cases and raises the lookback when a formerly skipped duty enters the index.
+
+[Six negative tests](mistakes.py) run a passing twin first, then require the first diagnostic at the intended site. They cover returning a view into a local table, growing a borrowed name table, erasing through a live range, reading a moved proposal, giving two arms the same mutable index and printing inside an arm. Rust checks the five shared rules with scoped threads for the two arms. The stdout restriction belongs to valvalia.

@@ -61,11 +61,11 @@ def discard_test(engine, cmd, tmp):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 12))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 13))
     args = parser.parse_args()
     compiler = Path(os.environ["VALVALIA_COMPILER"]).resolve()
     flags = ["--no-store", "--library-dir", compiler.parent / "library"]
-    stages = [f"{n:02}" for n in range(1, args.through + 1)]
+    stages = [f"{n:02}" for n in range(1, min(11, args.through) + 1)]
     data = b"".join((INPUTS / (s + ".in")).read_bytes() for s in stages)
     expected = b"".join((INPUTS / (s + ".out")).read_bytes() for s in stages)
     if args.through >= 2:
@@ -87,6 +87,9 @@ def main():
         compare(f"{args.engine} through {args.through}", execute(cmd, data), expected)
         if args.through >= 9:
             discard_test(args.engine, cmd, tmp)
+        if args.through >= 12:
+            import mistakes
+            mistakes.twins(args.engine, tmp, compiler, flags)
         if args.through >= 11:
             import speed
             speed.benchmark(args.engine, tmp, compiler, flags, rust)
