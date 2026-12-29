@@ -10,6 +10,7 @@ def granted(queue):
 
 class Model:
     def __init__(self):
+        self.prior = set()
         self.starts = []
         self.active = set()
         self.labels = {}
@@ -49,3 +50,26 @@ class Model:
         for key, q in self.requests.items():
             self.requests[key] = [r for r in q if r[0] != who]
         return f"{op} {who}"
+
+    def report(self):
+        log, state, now = [], [], set()
+        for key, q in sorted(self.requests.items()):
+            if not q:
+                continue
+            name = self.labels[key]
+            prefix = granted(q)
+            row = ["queue", name]
+            for r in q:
+                text = ticket(r)
+                if r in prefix:
+                    now.add(r)
+                    if r not in self.prior:
+                        log.append(f"grant {name} {text}\n")
+                row.append(("+" if r in prefix else "-") + text)
+            state.append(" ".join(row) + "\n")
+        self.prior = now
+        return log + state
+
+
+def ticket(r):
+    return f"{r[0]}{r[1]}@{r[2]}"

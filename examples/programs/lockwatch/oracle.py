@@ -58,4 +58,6 @@ def expected(block):
         except ValueError as e:
             result = f"error {e}"
         log.append(f"{at} {result}\n")
+        if lines[0] == "replay":
+            log.extend(model.report())
     return "".join(log) + "--\n"

@@ -1,5 +1,6 @@
 mod trace;
 mod locks;
+mod report;
 
 const INPUT: usize = 262144;
 const OUTPUT: usize = 8388608;
@@ -50,6 +51,9 @@ fn run(block: &str, log: &mut String) {
             Err(e) => format!("error {}", e.reason()),
         };
         log.push_str(&format!("{} {}\n", at, result));
+        if header == "replay" {
+            report::queues(&table, at, log);
+        }
         if log.len() > OUTPUT {
             break;
         }

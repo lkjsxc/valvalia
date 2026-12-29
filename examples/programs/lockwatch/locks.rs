@@ -67,3 +67,31 @@ impl Model {
         Ok(format!("{} {id}", c.verb))
     }
 }
+
+pub fn ticket(r: &Request) -> String {
+    format!("{}{}@{}", r.id, r.mode, r.at)
+}
+
+impl Model {
+    pub fn report(&self, prior: &mut Vec<usize>, out: &mut String) {
+        use std::fmt::Write;
+        let mut next = vec![];
+        for row in self.rows.values() {
+            for r in &row.q[..row.prefix()] {
+                if !prior.contains(&r.at) {
+                    writeln!(out, "grant {} {}", row.label, ticket(r)).unwrap();
+                }
+                next.push(r.at);
+            }
+        }
+        *prior = next;
+        for row in self.rows.values().filter(|row| !row.q.is_empty()) {
+            write!(out, "queue {}", row.label).unwrap();
+            for (i, r) in row.q.iter().enumerate() {
+                let status = if i < row.prefix() { '+' } else { '-' };
+                write!(out, " {status}{}", ticket(r)).unwrap();
+            }
+            out.push('\n');
+        }
+    }
+}

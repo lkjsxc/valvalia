@@ -9,8 +9,8 @@ P=examples/programs/lockwatch
 mkdir -p target
 rustc --edition=2021 "$P/model.rs" -o target/watch
 target/watch < "$P/fixtures/trace.txt"
-python3 -B "$P/check.py" interpreter --through 2
-python3 -B "$P/check.py" native --through 2
+python3 -B "$P/check.py" interpreter --through 3
+python3 -B "$P/check.py" native --through 3
 ~~~
 
 Separate runs by a line containing two hyphens. Start with the header
@@ -39,3 +39,8 @@ after retirement. A transaction can hold multiple resources and can have
 one outstanding wait. Finish requires a live transaction with no wait.
 Cancel also removes waits. A rejected command leaves all state unchanged.
 There are 32 distinct keys per run, 16 requests per key including holders.
+
+A ticket such as 8R@23 identifies the ID, mode and request line.
+After each replay command the grant lines list newly admitted requests by
+folded key then arrival. Each nonempty queue follows in that order, with
++ for holders and - for waiters. Never skip the first incompatible request.

@@ -5,6 +5,7 @@ pub struct Request {
     pub id: usize,
     pub write: bool,
     pub at: usize,
+    pub since: usize,
 }
 
 // The front interval [0, held) has already been granted.
@@ -27,12 +28,14 @@ impl Row {
         }
     }
 
-    pub fn admit(&mut self) {
+    pub fn admit(&mut self, at: usize) {
         while self.held < self.queue.len() {
             let next = self.queue[self.held];
             if self.held > 0 && (self.queue[0].write || next.write) {
                 break;
             }
+            let index = self.held;
+            self.queue[index].since = at;
             self.held += 1;
         }
     }
@@ -122,8 +125,8 @@ impl Table {
                 self.rows.insert(pos, Row::new(c.name));
             }
             let row = &mut self.rows[pos];
-            row.queue.push(Request { id: c.id, write: c.write, at: c.at });
-            row.admit();
+            row.queue.push(Request { id: c.id, write: c.write, at: c.at, since: 0 });
+            row.admit(c.at);
             let state = if row.held == row.queue.len() { "hold" } else { "wait" };
             return Ok(format!("{} {} {}", state, c.id, row.label));
         }
@@ -134,7 +137,7 @@ impl Table {
                 if i < row.held {
                     row.held -= 1;
                 }
-                row.admit();
+                row.admit(c.at);
             }
         }
         let action = if c.op == Op::Cancel { "cancel" } else { "finish" };

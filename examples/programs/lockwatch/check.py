@@ -29,6 +29,10 @@ def cases(n):
             f"\nrequest 5 {a}{b} W" for a in "ab" for b in "abcdefghijklmnopq")
 
 
+    if n >= 3:
+        yield fixture("fifo")
+
+
 def run(cmd, data=b"", timeout=90):
     return subprocess.run(cmd, input=data, stdout=subprocess.PIPE, check=True, timeout=timeout).stdout
 
@@ -61,7 +65,7 @@ def check(engine, n):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 3))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 4))
     args = parser.parse_args()
     try:
         check(args.engine, args.through)

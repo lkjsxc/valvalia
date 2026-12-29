@@ -58,6 +58,7 @@ fn run(block: &str, out: &mut String) {
         out.push_str("error header\n");
         return;
     }
+    let mut prior = vec![];
     let mut ids = Vec::new();
     for (at, line) in (1..).zip(lines) {
         if at > 96 {
@@ -69,6 +70,7 @@ fn run(block: &str, out: &mut String) {
             _ => model.apply(c, at),
         });
         writeln!(out, "{at} {}", r.unwrap_or_else(|e| format!("error {e}"))).unwrap();
+        if header == "replay" { model.report(&mut prior, out); }
         if out.len() > 8388608 { break; }
     }
 }
