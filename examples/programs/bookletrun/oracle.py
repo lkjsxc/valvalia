@@ -90,7 +90,23 @@ def model(args, log=None):
     events = []
     accepted = set()
     attempts = dict.fromkeys(book, 0)
-    source = iter(enumerate(log or [], 1))
+    cancel = bool(log and log[-1] == "cancel")
+    source = iter(enumerate(log[:-1] if cancel else log or [], 1))
+
+    def report(stopped=False):
+        fed = len(paper)
+        done = len(complete)
+        spoiled = sum(e.startswith("jam ") for e in events)
+        pending = fed - done - spoiled
+        if stopped and cancel:
+            lines.append("canceled\n")
+            spoiled += pending
+            pending = 0
+            for k in book:
+                if k not in complete:
+                    lines.append(f"unfinished {numbers(k)} {attempts[k]}\n")
+        lines.append(f"paper {fed} {pending} {done} {spoiled}\n")
+
 
     def ack(serial, key, side, pair):
         rest = f"{serial} {numbers(key)} {side} {numbers(pair)}\n"
@@ -111,7 +127,7 @@ def model(args, log=None):
                     break
                 lines.append(f"refuse {i} {reason}\n")
             else:
-                if serial:
+                if serial and not cancel:
                     lines.append("next " + rest)
                 return False
         lines.append(action + " " + rest)
@@ -128,6 +144,7 @@ def model(args, log=None):
             pair = book[key][:2]
             outcome = ack(serial, key, "F", pair)
             if not outcome:
+                report(True)
                 return "".join(lines), events
             paper[serial] = (key, pair)
             attempts[key] += 1
@@ -140,6 +157,7 @@ def model(args, log=None):
             pair = book[requested][2:]
             outcome = ack(serial, key, "B", pair)
             if not outcome:
+                report(True)
                 return "".join(lines), events
             if outcome == "ok":
                 complete[key] = front + pair
@@ -148,10 +166,12 @@ def model(args, log=None):
             for k in book:
                 if k not in complete:
                     lines.append(f"unfinished {numbers(k)} {attempts[k]}\n")
+            report()
             return "".join(lines), events
     if log is not None:
         ack(0, (), "F", ())
         lines.append("complete\n")
+    report()
     lines.append(read(complete, n, copies, section))
     return "".join(lines), events
 
@@ -212,3 +232,13 @@ def jams():
     log = generate(args, {2})
     pairs.append(replay(args, log[:5] + ["ok 6 2 B"] + log[5:]))
     return batch(pairs)
+
+
+def cancels():
+    cases = []
+    for args in [(7, 1, 1, 2, 1), (7, 8, 1, 2, 2), (7, 9, 2, 2, 3)]:
+        for failures in (set(), {0}, {args[-1]}):
+            log = generate(args, failures)
+            for i in range(len(log) + 1):
+                cases.append(replay(args, log[:i] + ["cancel"]))
+    return batch(cases)

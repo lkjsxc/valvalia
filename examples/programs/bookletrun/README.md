@@ -79,3 +79,13 @@ replay 6 8 1 2 2 ok 6 1 F ok 6 2 F jam 6 2 B ok 6 1 B
 
 The next front is serial 3 for depth 2. Repeating the back acknowledgement
 for serial 2 cannot complete that sheet.
+
+## Stopping and counting
+
+End a replay line with `cancel` to spoil all sheets currently waiting for
+backs and list unfinished keys. Cancellation after a terminal result has
+no further effect. With no cancel a short log pauses the job. The
+`paper` line reports fed, pending, complete and spoiled, in that order.
+Fed always equals the sum of the remaining columns. A completed job checks
+each key has a distinct filed serial and reads all copies. Completed sheets
+survive cancellation.

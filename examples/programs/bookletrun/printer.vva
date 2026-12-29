@@ -1,3 +1,4 @@
+use crate::account::Paper;
 use crate::fold::{self, Pair, Sheet};
 use crate::job::{self, Job};
 use crate::layout::Key;
@@ -44,10 +45,9 @@ pub struct Printer {
     pub book: Vec<Sheet>,
     pub output: Vec<Sheet>,
     pub attempts: Vec<usize>,
-    pub spoiled: usize,
+    pub paper: Paper,
+    pub canceled: bool,
     pub exhausted: bool,
-    pub finished: Vec<usize>,
-    pub fed: usize,
     pub text: String,
 }
 
@@ -64,10 +64,9 @@ impl Printer {
             book,
             output,
             attempts: vec![0usize; j.keys],
-            spoiled: 0,
+            paper: Paper::new(j),
+            canceled: false,
             exhausted: false,
-            finished: vec![0usize; j.keys],
-            fed: 0,
             text: job::header(j),
         }
     }
@@ -75,7 +74,7 @@ impl Printer {
     fn select(&self) -> Vec<usize> {
         let mut selected = Vec::new();
         for slot in 0..self.job.keys {
-            if self.finished[slot] == 0 {
+            if self.paper.finished[slot] == 0 {
                 selected.push(slot);
                 if selected.len() == self.job.tray {
                     break;
@@ -86,7 +85,7 @@ impl Printer {
     }
 
     fn spoil(&mut self, slot: usize) {
-        self.spoiled += 1;
+        self.paper.spoil();
         if self.attempts[slot] == job::ATTEMPTS {
             self.exhausted = true;
         }
@@ -94,7 +93,7 @@ impl Printer {
 
     fn unfinished(&mut self) {
         for i in 0..self.job.keys {
-            if self.finished[i] == 0 {
+            if self.paper.finished[i] == 0 {
                 let key = self.book[i].key;
                 self.text.push_str(&format!("unfinished {} {} {} {}\n",
                     key.copy, key.section, key.depth, self.attempts[i]));
@@ -106,14 +105,18 @@ impl Printer {
         let mut stack = Vec::new();
         for &slot in selected {
             let sheet = self.book[slot];
-            let serial = self.fed + 1;
+            let serial = self.paper.fed + 1;
             let front = Feed { slot, serial, back: false, pair: sheet.front };
             let outcome = log.accept(self.job, front, &mut self.text);
+            if matches!(outcome, Outcome::Cancel) {
+                self.canceled = true;
+                return false;
+            }
             if matches!(outcome, Outcome::Pause) {
                 front.write(sheet.key, &mut self.text, "next");
                 return false;
             }
-            self.fed = serial;
+            self.paper.issue(serial);
             self.attempts[slot] += 1;
             if matches!(outcome, Outcome::Jam) {
                 front.write(sheet.key, &mut self.text, "jam");
@@ -129,6 +132,10 @@ impl Printer {
             let pair = self.book[slot].back;
             let back = Feed { slot, serial, back: true, pair };
             match log.accept(self.job, back, &mut self.text) {
+                Outcome::Cancel => {
+                    self.canceled = true;
+                    return false;
+                },
                 Outcome::Pause => {
                     back.write(sheet.key, &mut self.text, "next");
                     return false;
@@ -140,7 +147,7 @@ impl Printer {
                 Outcome::Good => {
                     back.write(sheet.key, &mut self.text, "ok");
                     self.output[slot].back = back.pair;
-                    self.finished[slot] = serial;
+                    self.paper.file(slot, serial);
                 },
             }
         }
@@ -154,15 +161,26 @@ impl Printer {
                 break;
             }
             if !self.tray(&selected, &mut log) {
+                if self.canceled {
+                    while self.paper.pending > 0 {
+                        self.paper.spoil();
+                    }
+                    self.text.push_str("canceled\n");
+                    self.unfinished();
+                }
+                self.paper.report(&mut self.text);
                 return self.text;
             }
             if self.exhausted {
                 self.text.push_str("exhausted\n");
                 self.unfinished();
+                self.paper.report(&mut self.text);
                 return self.text;
             }
         }
+        self.paper.audit();
         log.finish(self.job, &mut self.text);
+        self.paper.report(&mut self.text);
         fold::read(self.job, &self.output, &mut self.text);
         self.text
     }

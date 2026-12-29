@@ -132,6 +132,7 @@ fn run_plan(out: &mut String, pages: usize, copies: usize, limit: usize, tray: u
             output[id - 1] = paper;
         }
     }
+    writeln!(out, "paper {serial} 0 {serial} 0").unwrap();
     for (i, copy) in output.chunks(pages.div_ceil(4)).enumerate() {
         write!(out, "read {}", i + 1).unwrap();
         for part in copy.chunks(limit) {

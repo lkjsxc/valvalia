@@ -8,6 +8,7 @@ pub enum Outcome {
     Good,
     Jam,
     Pause,
+    Cancel,
 }
 
 #[derive(Clone, Copy)]
@@ -19,6 +20,7 @@ pub struct Ack {
 }
 
 pub struct Log {
+    pub cancel: bool,
     pub automatic: bool,
     pub records: Vec<Ack>,
     pub position: usize,
@@ -30,9 +32,17 @@ pub fn parse(j: Job, words: &[&str]) -> Result<Log, Error> {
     let automatic = matches!(j.mode, Mode::Plan);
     let mut records = Vec::new();
     let mut i = 6usize;
+    let mut cancel = false;
     while i < words.len() {
         if records.len() >= MAX_EVENTS {
             return Err(job::error(i + 1, "events"));
+        }
+        if words[i] == "cancel" {
+            if i + 1 != words.len() {
+                return Err(job::error(i + 2, "extra"));
+            }
+            cancel = true;
+            break;
         }
         if words[i] != "ok" && words[i] != "jam" {
             return Err(job::error(i + 1, "event"));
@@ -50,7 +60,7 @@ pub fn parse(j: Job, words: &[&str]) -> Result<Log, Error> {
         records.push(Ack { job, serial, back, jam: words[i] == "jam" });
         i += 4;
     }
-    Ok(Log { automatic, records, position: 0, seen: vec![0usize] })
+    Ok(Log { cancel, automatic, records, position: 0, seen: vec![0usize] })
 }
 
 impl Log {
@@ -78,7 +88,7 @@ impl Log {
         if !self.automatic {
             loop {
                 if self.position == self.records.len() {
-                    return Outcome::Pause;
+                    return if self.cancel { Outcome::Cancel } else { Outcome::Pause };
                 }
                 let event = self.records[self.position];
                 self.position += 1;
