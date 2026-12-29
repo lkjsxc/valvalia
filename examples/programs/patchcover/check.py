@@ -169,12 +169,20 @@ def cases(t, n):
         t.case(f"blocks 100 retry.diff retry.jobs {plan}",
                replay([("f", 4), ("f", 5)],
                       [("A", 1, pair(1, 0)), ("A", 2, "6 end"), ("A", 3, table)], 100, {}))
+    if n >= 9:
+        plan = ("A 1 a.info | 4 0 late\nB 1 b.info | 1 0 cancel\n"
+                "A 2 a.info | 9 0 skip\nB 2 b.info | 40 0 repeat\n-\n"
+                "A 1 retry.info | 2 2 normal\nB 1 b.info | 64 0 normal\n")
+        events = [("A", 1, "0 cancel"), ("B", 1, "0 cancel"), ("A", 2, "0 sequence"),
+                  ("B", 2, "0 sequence"), ("A", 1, pair(0, 0)), ("B", 1, pair(0, 1))]
+        t.case(f"serial 100 retry.diff retry.jobs {t.put(plan)}",
+               replay([("f", 4), ("f", 5)], events, 100, {}) + "stale 1\n")
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=("interpreter", "native"))
-    p.add_argument("--through", type=int, choices=range(1, 9), required=True)
+    p.add_argument("--through", type=int, choices=range(1, 10), required=True)
     args = p.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:

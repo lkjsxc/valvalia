@@ -1,0 +1,112 @@
+//! Four persistent parser slots. Build fresh inputs, run one step, then
+//! reclaim the blocks and transfer all available owned messages.
+use crate::pending::Pending;
+use crate::retry::Owner;
+use crate::schedule::{Mode, Schedule, Source};
+use crate::text::{bad, Fault};
+use crate::worker::{self, Input, Message, Worker, WIDTH};
+
+struct Pool {
+    workers: Vec<Worker>,
+    delayed: Vec<Option<Message>>,
+    stale: usize,
+}
+
+impl Pool {
+    fn new() -> Pool {
+        let mut workers = Vec::new();
+        let mut delayed = Vec::new();
+        for _i in 0..WIDTH {
+            workers.push(Worker::idle());
+            delayed.push(None);
+        }
+        Pool { workers, delayed, stale: 0 }
+    }
+
+    fn start(&mut self, sources: &mut [Source], defaults: &[&str]) -> Vec<Pending> {
+        let mut queue = Vec::new();
+        for i in 0..sources.len() {
+            let source = &mut sources[i];
+            let mut item = Pending::new(source.ticket);
+            self.workers[i].begin(source.ticket);
+            if let Some(old) = self.delayed[i].take() {
+                if !item.receive(old, defaults[source.ticket.key.job]) {
+                    self.stale += 1;
+                }
+            }
+            if let Some(error) = source.error.take() {
+                item.reject(error);
+                self.workers[i].retire();
+            }
+            queue.push(item);
+        }
+        queue
+    }
+
+    fn deliver(&mut self, i: usize, source: &mut Source, item: &mut Pending, default: &str) {
+        let worker = &mut self.workers[i];
+        source.advance(worker.used);
+        let reply = worker.reply.take();
+        if source.mode == Mode::Cancel {
+            item.reject(bad(0, "cancel"));
+        } else if let Some(mut message) = reply {
+            if source.mode == Mode::Late {
+                self.delayed[i] = Some(message);
+                item.reject(bad(0, "cancel"));
+            } else {
+                if source.mode == Mode::Skip {
+                    message.sequence += 1;
+                }
+                if source.mode == Mode::Repeat && message.sequence != 0 {
+                    message.sequence -= 1;
+                }
+                if !item.receive(message, default) {
+                    self.stale += 1;
+                }
+            }
+        }
+        if item.done {
+            worker.retire();
+        }
+    }
+
+    fn run(&mut self, sources: &mut [Source], owner: &mut Owner, out: &mut String) {
+        let mut queue = self.start(sources, &owner.names.defaults);
+        while queue.iter().any(|item| !item.done) {
+            let mut inputs = Vec::new();
+            for i in 0..WIDTH {
+                if i < queue.len() && !queue[i].done {
+                    inputs.push(sources[i].input());
+                } else {
+                    inputs.push(Input::Idle);
+                }
+            }
+            worker::round(&mut self.workers, &inputs);
+            drop(inputs);
+            for i in 0..queue.len() {
+                if !queue[i].done {
+                    let default = owner.names.defaults[sources[i].ticket.key.job];
+                    self.deliver(i, &mut sources[i], &mut queue[i], default);
+                }
+            }
+        }
+        for item in &mut queue {
+            let key = item.ticket.key;
+            owner.publish(key, item.take(), out);
+        }
+    }
+}
+
+pub fn execute(files: &mut ReadDirectory, owner: &mut Owner, plan: &str, out: &mut String) -> Result<(), Fault> {
+    let mut schedule = Schedule::new(plan);
+    let mut pool = Pool::new();
+    loop {
+        let mut sources = schedule.wave(files, owner.names)?;
+        if sources.is_empty() {
+            break;
+        }
+        pool.run(&mut sources, owner, out);
+    }
+    out.push_str(&format!("stale {}\n", pool.stale));
+    Ok(())
+}

@@ -1,0 +1,101 @@
+//! The worker has one outgoing slot. Only the owner has access to files,
+//! the active book, the manifest and the publication queue.
+use crate::blocks::{Event, Parser, Progress};
+use crate::lcov::Record;
+use crate::retry::Attempt;
+use crate::text::Fault;
+
+pub const WIDTH: usize = 4;
+
+#[derive(Clone, Copy)]
+pub struct Ticket {
+    pub key: Attempt,
+    pub ordinal: usize,
+}
+
+impl Ticket {
+    pub fn same(&self, other: Ticket) -> bool {
+        self.ordinal == other.ordinal && self.key.job == other.key.job &&
+            self.key.version == other.key.version
+    }
+}
+
+pub enum Body {
+    Record(Record),
+    Failure(Fault),
+    Finish,
+}
+
+pub struct Message {
+    pub ticket: Ticket,
+    pub sequence: usize,
+    pub body: Body,
+}
+
+pub enum Input {
+    Idle,
+    Block(Vec<u8>),
+    Eof,
+}
+
+pub struct Worker {
+    parser: Parser,
+    ticket: Option<Ticket>,
+    next: usize,
+    pub used: usize,
+    pub reply: Option<Message>,
+}
+
+impl Worker {
+    pub fn idle() -> Worker {
+        Worker { parser: Parser::new(), ticket: None, next: 0, used: 0, reply: None }
+    }
+
+    pub fn begin(&mut self, ticket: Ticket) {
+        self.parser = Parser::new();
+        self.ticket = Some(ticket);
+        self.next = 0;
+        self.used = 0;
+    }
+
+    pub fn retire(&mut self) {
+        self.ticket = None;
+        self.parser = Parser::new();
+    }
+
+    fn send(&mut self, ticket: Ticket, body: Body) {
+        self.reply = Some(Message { ticket, sequence: self.next, body });
+        self.next += 1;
+    }
+
+    fn respond(&mut self, ticket: Ticket, result: Result<Progress, Fault>) {
+        match result {
+            Ok(progress) => {
+                self.used = progress.used;
+                match progress.event {
+                    Event::Wait => {}
+                    Event::Row(record) => self.send(ticket, Body::Record(record)),
+                    Event::End => self.send(ticket, Body::Finish),
+                }
+            }
+            Err(e) => self.send(ticket, Body::Failure(e)),
+        }
+    }
+
+    pub fn step(&mut self, input: &Input) {
+        self.used = 0;
+        let Some(ticket) = self.ticket else { return };
+        let result = match input {
+            Input::Idle => return,
+            Input::Block(bytes) => self.parser.feed(bytes),
+            Input::Eof => self.parser.eof(),
+        };
+        self.respond(ticket, result);
+    }
+}
+
+pub fn round(workers: &mut [Worker], inputs: &[Input]) {
+    for i in 0..workers.len() {
+        workers[i].step(&inputs[i]);
+    }
+}

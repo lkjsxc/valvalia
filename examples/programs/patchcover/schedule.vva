@@ -1,0 +1,106 @@
+//! One wave assigns at most four attempts. A line containing just a dash
+//! starts a new wave, making an idle or cancelled slot available again.
+use crate::manifest::Names;
+use crate::retry::request;
+use crate::text::{bad, number, read, Fault};
+use crate::worker::{Input, Ticket, WIDTH};
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Mode {
+    Normal,
+    Cancel,
+    Late,
+    Skip,
+    Repeat,
+}
+
+pub struct Source {
+    pub ticket: Ticket,
+    pub mode: Mode,
+    pub error: Option<Fault>,
+    data: String,
+    cursor: usize,
+    block: usize,
+    delay: usize,
+}
+
+fn mode(s: &str, at: usize) -> Result<Mode, Fault> {
+    match s {
+        "normal" => Ok(Mode::Normal),
+        "cancel" => Ok(Mode::Cancel),
+        "late" => Ok(Mode::Late),
+        "skip" => Ok(Mode::Skip),
+        "repeat" => Ok(Mode::Repeat),
+        _ => Err(bad(at, "mode")),
+    }
+}
+
+impl Source {
+    fn open(files: &mut ReadDirectory, line: &str, at: usize, names: &Names) -> Result<Source, Fault> {
+        let (head, options) = line.split_once("|").ok_or(bad(at, "schedule"))?;
+        let item = request(head, names, at)?;
+        let mut fields = options.split_whitespace();
+        let block = number(fields.next().ok_or(bad(at, "schedule"))?, at, 4096)?;
+        let delay = number(fields.next().ok_or(bad(at, "schedule"))?, at, 128)?;
+        let policy = mode(fields.next().ok_or(bad(at, "schedule"))?, at)?;
+        if block == 0 || fields.next().is_some() {
+            return Err(bad(at, "schedule"));
+        }
+        let mut error = None;
+        let data = match read(files, item.path) {
+            Ok(input) => input,
+            Err(e) => {
+                error = Some(e);
+                String::new()
+            }
+        };
+        let ticket = Ticket { key: item.key, ordinal: at };
+        Ok(Source { ticket, mode: policy, error, data, cursor: 0, block, delay })
+    }
+
+    pub fn input(&mut self) -> Input {
+        if self.delay > 0 {
+            self.delay -= 1;
+            return Input::Block(Vec::new());
+        }
+        if self.cursor == self.data.len() {
+            return Input::Eof;
+        }
+        let end = self.data.len().min(self.cursor + self.block);
+        Input::Block(self.data.as_bytes()[self.cursor..end].to_vec())
+    }
+
+    pub fn advance(&mut self, used: usize) {
+        self.cursor += used;
+    }
+}
+
+pub struct Schedule {
+    pub lines: Vec<String>,
+    at: usize,
+}
+
+impl Schedule {
+    pub fn new(plan: &str) -> Schedule {
+        Schedule { lines: plan.lines().map(|s| s.to_string()).collect(), at: 0 }
+    }
+
+    pub fn wave(&mut self, files: &mut ReadDirectory, names: &Names) -> Result<Vec<Source>, Fault> {
+        let mut items = Vec::new();
+        while self.at < self.lines.len() {
+            let line = self.lines[self.at].as_str();
+            self.at += 1;
+            if line == "-" {
+                if !items.is_empty() {
+                    break;
+                }
+            } else {
+                if items.len() == WIDTH {
+                    return Err(bad(self.at, "width"));
+                }
+                items.push(Source::open(files, line, self.at, names)?);
+            }
+        }
+        Ok(items)
+    }
+}
