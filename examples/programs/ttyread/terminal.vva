@@ -6,6 +6,7 @@ use crate::script::{Rules, Event, Action};
 use crate::buffer::Queue;
 use crate::translate::{Byte, translate};
 
+#[derive(Clone)]
 pub struct Terminal {
     pub current: Setting,
     pub previous: Option<Setting>,

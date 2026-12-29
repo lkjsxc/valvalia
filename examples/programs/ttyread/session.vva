@@ -1,0 +1,88 @@
+use crate::batch::{Round, Job, Reply, Delivery, Fault, prepare, execute};
+use crate::script::{Script, Event};
+use crate::history::{History, pair};
+use crate::terminal::Terminal;
+
+pub struct Session {
+    pub run: usize,
+    pub next_batch: usize,
+    pub left: History,
+    pub right: History,
+}
+
+pub fn initial(script: &Script, start: usize) -> History {
+    let terminal = Terminal::new(start, script.profiles[start].rules);
+    History { start, terminal, steps: Vec::new() }
+}
+
+fn publish(history: &mut History, reply: Reply) {
+    history.terminal = reply.next;
+    for step in reply.steps {
+        history.steps.push(step);
+    }
+}
+
+impl Session {
+    pub fn new(script: &Script) -> Session {
+        Session {
+            run: 1,
+            next_batch: 1,
+            left: initial(script, script.first),
+            right: initial(script, script.second),
+        }
+    }
+
+    pub fn round(&self, count: usize) -> Round {
+        Round {
+            run: self.run,
+            batch: self.next_batch,
+            position: self.left.steps.len(),
+            count,
+        }
+    }
+
+    pub fn jobs(&self, events: &[Event]) -> (Job, Job) {
+        let round = self.round(events.len());
+        let left = prepare(round, 0, &self.left.terminal, events);
+        let right = prepare(round, 1, &self.right.terminal, events);
+        (left, right)
+    }
+
+    pub fn accept(&mut self, count: usize, a: Reply, b: Reply) -> Result<(), Fault> {
+        let mut delivery = Delivery::new(self.round(count));
+        delivery.receive(a)?;
+        delivery.receive(b)?;
+        let (left, right) = delivery.finish()?;
+        publish(&mut self.left, left);
+        publish(&mut self.right, right);
+        self.next_batch += 1;
+        Ok(())
+    }
+
+    pub fn serial(&mut self, events: &[Event]) -> Result<(), Fault> {
+        let (a, b) = self.jobs(events);
+        let left = execute(a);
+        let right = execute(b);
+        self.accept(events.len(), left, right)
+    }
+
+    pub fn describe(&self, script: &Script) -> String {
+        pair(script, &self.left, &self.right)
+    }
+}
+
+pub fn split(script: &Script) -> String {
+    let mut session = Session::new(script);
+    let cut = script.cut;
+    if let Err(fault) = session.serial(&script.events[..cut]) {
+        return format!("reject {}\n", fault.name());
+    }
+    // An empty delivery advances the batch number but cannot supply time.
+    if let Err(fault) = session.serial(&script.events[cut..cut]) {
+        return format!("reject {}\n", fault.name());
+    }
+    if let Err(fault) = session.serial(&script.events[cut..]) {
+        return format!("reject {}\n", fault.name());
+    }
+    session.describe(script)
+}

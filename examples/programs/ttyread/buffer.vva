@@ -1,6 +1,7 @@
 use crate::translate::Byte;
 
 // A script is finite. Advance the head without shifting the remaining bytes.
+#[derive(Clone)]
 pub struct Queue {
     data: Vec<Byte>,
     head: usize,

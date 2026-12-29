@@ -33,6 +33,7 @@ pub struct Script {
     pub profiles: Vec<Profile>,
     pub first: usize,
     pub second: usize,
+    pub cut: usize,
     pub events: Vec<Event>,
 }
 

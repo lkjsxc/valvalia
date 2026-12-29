@@ -28,6 +28,13 @@ def fixture(name):
 
 def cases(stage):
     yield fixture('decode')
+    if stage >= 9:
+        yield fixture("cuts")
+        for name, count in (("compare", 4), ("deadlines", 5), ("cuts", 9)):
+            script, out = fixture(name)
+            for cut in range(count + 1):
+                yield script.replace("compare", f"batch {cut}", 1), out
+        yield ("batch 1 line l cr start l l", "error 2 cut\n")
     if stage >= 8:
         yield fixture("compare")
         yield fixture("deadlines")
@@ -116,7 +123,7 @@ def run(engine, stage, tmp):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', type=int, choices=range(1, 9), required=True)
+    parser.add_argument('--through', type=int, choices=range(1, 10), required=True)
     args = parser.parse_args()
     TARGET.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=TARGET) as tmp:

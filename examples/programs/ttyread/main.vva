@@ -9,6 +9,8 @@ mod terminal;
 mod settings;
 mod report;
 mod history;
+mod batch;
+mod session;
 
 fn execute(input: &[u8]) -> String {
     match parse::decode(input) {
@@ -17,6 +19,8 @@ fn execute(input: &[u8]) -> String {
             script::dump(&script)
         } else if script.op.as_str() == "compare" {
             history::compare(&script)
+        } else if script.op.as_str() == "batch" {
+            session::split(&script)
         } else {
             report::replay(&script)
         },

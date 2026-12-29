@@ -206,7 +206,7 @@ fn wait(
 }
 
 pub fn run(script: &Script) -> String {
-    if script.op == "compare" {
+    if script.op == "compare" || script.op == "batch" {
         let (a, left) = simulate(script, script.first, true);
         let (b, right) = simulate(script, script.second, true);
         let first = left

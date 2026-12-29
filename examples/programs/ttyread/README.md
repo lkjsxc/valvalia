@@ -5,8 +5,8 @@ Replay invented inputs passed as individual arguments. No terminal, command exec
 ```sh
 p=examples/programs/ttyread
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "$(dirname "$VALVALIA_COMPILER")/library" --engine interpreter --grant args --grant out -- "$(cat "$p/fixtures/decode.in")"
-python3 -B "$p/check.py" interpreter --through 8
-python3 -B "$p/check.py" native --through 8
+python3 -B "$p/check.py" interpreter --through 9
+python3 -B "$p/check.py" native --through 9
 rustc --edition=2021 "$p/witness.rs" -o target/ttyread-rust
 target/ttyread-rust "$(cat "$p/fixtures/decode.in")"
 ```
@@ -39,3 +39,5 @@ The check compiles the same decoder with Rust and runs a separate Rust event loo
 Select sets a profile by name. Back exchanges the current and previous settings. Either requires no pending read, queued data, records (even empty ones) or unfinished line, checked after expiry. Back also requires a previous profile. A refusal preserves both settings. Switch rows include command number and both names. The catalog stays at the owner. Each worker needs only the indices and scalar rules. Audit borrows the names while reporting, so it never clones catalog strings.
 
 Use compare with two names after start. It prints the first command number where read results (including origins, times and reasons), pending conditions or refusals differ. A difference confined to the queued or edited bytes is visible in the final audit but does not count until it affects a read or refusal. Both full histories follow, including the pending read after every command that leaves one waiting.
+
+Replace compare with batch CUT to run exactly CUT commands, then an empty round, then the rest. CUT counts commands, including refusals and equal-tick commands. It can be zero or the script length. Each slot gets its own saved state and events. The owner checks run, batch, slot, command range and reply length before advancing either history. A reply includes changes to byte dispositions and the pending condition even when no read completes. Every advance reaches both slots.

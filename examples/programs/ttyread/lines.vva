@@ -3,6 +3,7 @@ use crate::translate::Byte;
 use crate::buffer::Queue;
 
 // Store completed lengths separately. A zero length represents one readable record.
+#[derive(Clone)]
 pub struct Lines {
     pub edit: Vec<Byte>,
     lengths: Vec<usize>,

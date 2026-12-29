@@ -123,12 +123,16 @@ pub fn decode(bytes: &[u8]) -> Result<Script, Fault> {
     let fields: Vec<&str> = text.split_ascii_whitespace().collect();
     let mut words = Words { fields, pos: 0 };
     let op = words.take()?;
-    if op != "decode" && op != "trace" && op != "explain" && op != "compare" {
+    if op != "decode" && op != "trace" && op != "explain" && op != "compare" && op != "batch" {
         return Err(words.fault("operation"));
     }
+    let cut = if op == "batch" { words.number(MAX_SIZE)? } else { 0 };
     let profiles = words.catalog()?;
     let first = words.lookup(&profiles)?;
-    let second = if op == "compare" { words.lookup(&profiles)? } else { first };
+    let second = if op == "compare" || op == "batch" { words.lookup(&profiles)? } else { first };
     let events = words.commands(&profiles)?;
-    Ok(Script { op: String::from(op), profiles, first, second, events })
+    if cut > events.len() {
+        return Err(Fault { token: 2, reason: "cut" });
+    }
+    Ok(Script { op: String::from(op), profiles, first, second, cut, events })
 }

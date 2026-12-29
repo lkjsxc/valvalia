@@ -1,0 +1,26 @@
+difference 4
+profile edit
+read 4 1 1 line 65@1
+read 6 2 2 line 66@3 10@5
+switch 7 edit raw
+switch 8 raw edit
+after 9 wait 9 4 1 line
+left
+records
+edit
+wait 9 4 1 line
+byte 1 65 returned 4
+byte 2 4 control
+byte 3 66 returned 6
+byte 5 10 returned 6
+profile raw
+read 4 1 1 immediate 65@1 4@2
+read 6 2 2 immediate 66@3 10@5
+switch 7 raw raw
+switch 8 raw raw
+read 9 4 4 empty
+left
+byte 1 65 returned 4
+byte 2 4 returned 4
+byte 3 66 returned 6
+byte 5 10 returned 6

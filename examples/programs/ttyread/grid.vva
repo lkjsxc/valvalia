@@ -42,7 +42,7 @@ pub fn main(mut out: Stdout) {
             timeout: if line { 0 } else { 2 },
         };
         let profiles = vec![Profile { name: String::from("test"), rules }];
-        let mut s = Script { op: String::from("trace"), profiles, first: 0, second: 0, events: Vec::new() };
+        let mut s = Script { op: String::from("trace"), profiles, first: 0, second: 0, cut: 0, events: Vec::new() };
         for i in 0usize..625 {
             s.events = commands(i);
             let text = report::replay(&s);
