@@ -115,6 +115,25 @@ def cases(stage):
                "error 4 length\n")
 
 
+    if stage >= 7:
+        filters, tracks = wrap()
+        text = sheet(filters, tracks)
+        answer = stereo(frames(filters, tracks))
+        for cmd in ["mix", "ring 1", "ring 3", "ring 16", "ring 65"]:
+            yield cmd + "\n" + text, answer
+        for width in ["0", "257", "a"]:
+            yield "ring " + width, "error 1 block\n"
+
+
+def wrap():
+    filters = {"d": [256], "s": [-1, 128, 0], "a": [-256] + [0]*62 + [255]}
+    noise = [((i*17111 + 91) % 65536) - 32768 for i in range(74)]
+    tracks = [Track("n", 2, "a", "s", noise,
+                    [(3, 1, "a"), (4, 0, "d"), (6, 0, "s"), (64, 1, "d"), (70, 0, "a")]),
+              Track("p", 61, "s", "d", [32767, 0, 1, -32768])]
+    return filters, tracks
+
+
 def tails():
     bank = {"long": [0]*61 + [256, 0, 0], "s": [256], "z": [0]}
     yield bank, [Track("early", 2, "long", "z", [9, 0, 1], [(3, 0, "s")])]
@@ -180,7 +199,7 @@ def verify(engine, stage, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 7), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 8), required=True)
     parser.add_argument("--mutant", action="store_true")
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)

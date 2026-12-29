@@ -149,6 +149,10 @@ fn request(src: &str) -> Answer<String> {
         }
         return Ok(text + &format!("frames {} clips {clips}\n", sums.len()));
     }
+    if let Some(text) = cmd.strip_prefix("ring ") {
+        if !text.parse::<usize>().is_ok_and(|n| (1..=256).contains(&n)) {return Err((1,"block"))}
+        return Ok(stereo(&mix(&s)));
+    }
     if cmd == "mix" {return Ok(stereo(&mix(&s)))}
     if cmd == "stereo" {
         if s.tracks.len() != 1 {return Err((1,"one-track"))}

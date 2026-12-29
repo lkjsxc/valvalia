@@ -1,0 +1,84 @@
+// All track-owned state is numeric. No tap references are needed to
+// extract an echo after the input has ended.
+use crate::level::Frame;
+use crate::sheet::{Track, Filter, TAPS};
+
+pub struct History {
+    pub track: usize,
+    pub end: usize,
+    slots: [Frame; TAPS],
+    left: usize,
+    right: usize,
+    cursor: usize,
+    pub until: usize,
+    pub products: usize,
+}
+
+pub fn start(index: usize, track: &Track, end: usize) -> History {
+    History {
+        track: index,
+        end,
+        slots: [[0i64; 2]; TAPS],
+        left: track.left,
+        right: track.right,
+        cursor: 0,
+        until: 0,
+        products: 0,
+    }
+}
+
+impl History {
+    fn apply(&mut self, at: usize, channel: usize, sample: i16, taps: &[i16]) {
+        self.until = self.until.max(at + taps.len());
+        self.products += taps.len();
+        let x = sample as i64;
+        for delay in 0..taps.len() {
+            // All offsets are in 0..64. Only offset zero can address
+            // the current slot, even on the last frame before wrapping.
+            let slot = (at + delay) % TAPS;
+            self.slots[slot][channel] += x * (taps[delay] as i64);
+        }
+    }
+
+    fn change(&mut self, track: &Track, at: usize) {
+        while self.cursor < track.changes.len() {
+            let next = &track.changes[self.cursor];
+            if next.at != at { break; }
+            if next.right {
+                self.right = next.id;
+            } else {
+                self.left = next.id;
+            }
+            self.cursor += 1;
+        }
+    }
+
+    pub fn feed(&mut self, at: usize, track: &Track, filters: &[Filter]) {
+        if at < track.start || at >= track.start + track.samples.len() {
+            return;
+        }
+        self.change(track, at);
+        let x = track.samples[at - track.start];
+        self.apply(at, 0, x, &filters[self.left].taps);
+        self.apply(at, 1, x, &filters[self.right].taps);
+    }
+
+    pub fn take(&mut self, at: usize) -> Frame {
+        let slot = at % TAPS;
+        let value = self.slots[slot];
+        self.slots[slot] = [0i64; 2];
+        value
+    }
+
+    pub fn drained(&self, at: usize) -> bool {
+        if at < self.end || self.until != self.end {
+            return false;
+        }
+        for i in 0..TAPS {
+            if self.slots[i][0] != 0 || self.slots[i][1] != 0 {
+                return false;
+            }
+        }
+        true
+    }
+}

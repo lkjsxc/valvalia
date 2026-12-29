@@ -32,16 +32,38 @@ pub fn mono_text(samples: &[[i64; 1]]) -> String {
 
 pub type Frame = [i64; 2];
 
-pub fn stereo_text(samples: &[Frame]) -> String {
-    let mut text = String::new();
-    let mut clips: [usize; 2] = Default::default();
-    for frame in samples {
+// Serialize completed frames immediately. A block renderer never keeps
+// already consumed sums just to assemble a report.
+pub struct Output {
+    pub text: String,
+    pub frames: usize,
+    pub clips: [usize; 2],
+}
+
+pub fn open() -> Output {
+    Output { text: String::new(), frames: 0, clips: Default::default() }
+}
+
+impl Output {
+    pub fn push(&mut self, frame: Frame) {
         let left = finish(frame[0]);
         let right = finish(frame[1]);
-        if left.clipped { clips[0] += 1; }
-        if right.clipped { clips[1] += 1; }
-        text.push_str(&format!("{} {} {} {}\n", frame[0], frame[1], left.pcm, right.pcm));
+        if left.clipped { self.clips[0] += 1; }
+        if right.clipped { self.clips[1] += 1; }
+        self.text.push_str(&format!("{} {} {} {}\n", frame[0], frame[1], left.pcm, right.pcm));
+        self.frames += 1;
     }
-    text.push_str(&format!("frames {} clips {} {}\n", samples.len(), clips[0], clips[1]));
-    text
+
+    pub fn close(mut self) -> String {
+        self.text.push_str(&format!("frames {} clips {} {}\n", self.frames, self.clips[0], self.clips[1]));
+        self.text
+    }
+}
+
+pub fn stereo_text(samples: &[Frame]) -> String {
+    let mut output = open();
+    for frame in samples {
+        output.push(*frame);
+    }
+    output.close()
 }

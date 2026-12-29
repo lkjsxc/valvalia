@@ -6,11 +6,16 @@ mod parse;
 mod inspect;
 mod direct;
 mod level;
+mod history;
+mod blocks;
 
 use crate::fault::{Fault, fail};
 use crate::sheet::Sheet;
 
 fn execute(command: &str, sheet: &Sheet, plan: &schedule::Plan) -> Result<String, Fault> {
+    if let Some(size) = command.strip_prefix("ring ") {
+        return blocks::run(sheet, plan, blocks::width(size)?);
+    }
     match command {
         "inspect" => Ok(inspect::describe(sheet)),
         "stereo" => direct::stereo(sheet, plan.output),

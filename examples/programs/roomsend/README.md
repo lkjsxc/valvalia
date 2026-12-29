@@ -6,8 +6,8 @@ Run from the repository root with the compiler and its sibling library.
 ```sh
 p=examples/programs/roomsend
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter --grant input --grant out < "$p/fixtures/click.mix"
-python3 -B "$p/check.py" interpreter --through 6
-python3 -B "$p/check.py" native --through 6
+python3 -B "$p/check.py" interpreter --through 7
+python3 -B "$p/check.py" native --through 7
 rustc --edition=2021 -O "$p/reference.rs" -o target/room-ref
 target/room-ref < "$p/fixtures/click.mix"
 ```
@@ -46,9 +46,15 @@ absolute input frame of a declared track. The first sample always uses the
 initial pair. Only later samples accept changes, at most one per channel
 and frame, 256 per track. Changes can appear out of order. The response of
 an earlier sample stays intact. Reproduce the deliberately erased echo with
-`python3 -B "$p/check.py" native --through 6 --mutant` or use interpreter.
+`python3 -B "$p/check.py" native --through 7 --mutant` or use interpreter.
 
 Every tap schedules a frame even for a zero gain or silent input. Each
 constant-response span contributes an exclusive end of last input position
 plus tap count. The largest of these ends determines the output, including
 initial silence and gaps. Empty tracks contribute no span.
+
+`ring N` uses blocks of 1 to 256 frames. Each track has 64 stereo i64
+slots. At time t it adds delays 0 through 63, reads slot t modulo 64,
+then clears it. No later input can affect t. Block boundaries preserve all
+slots and the exclusive end. Shutdown checks every slot, the emitted count,
+the product count and each track's end against the span plan.
