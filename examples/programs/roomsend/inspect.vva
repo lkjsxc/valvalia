@@ -1,0 +1,17 @@
+use crate::sheet::Sheet;
+
+pub fn describe(sheet: &Sheet) -> String {
+    let mut text = String::from("rate 8000\n");
+    for filter in &sheet.filters {
+        text.push_str(&format!("filter {} {:?}\n", filter.name, filter.taps));
+    }
+    for track in &sheet.tracks {
+        let name = &track.name;
+        let start = track.start;
+        let left = track.left;
+        let right = track.right;
+        text.push_str(&format!("track {name} {start} {left} {right} {:?}\n", track.samples));
+    }
+    text.push_str("end\n");
+    text
+}

@@ -1,0 +1,53 @@
+//! Bounded, offline Room Send requests. Only the owner reads or writes.
+mod fault;
+mod sheet;
+mod parse;
+mod inspect;
+
+use crate::fault::{Fault, fail};
+use crate::sheet::Sheet;
+
+fn execute(command: &str, sheet: &Sheet) -> Result<String, Fault> {
+    match command {
+        "inspect" => Ok(inspect::describe(sheet)),
+        _ => Err(fail(1, "command")),
+    }
+}
+
+fn request(source: &str) -> Result<String, Fault> {
+    if source.len() > 65536 {
+        return Err(fail(0, "sheet-size"));
+    }
+    let mut lines = source.lines();
+    let command = lines.next().unwrap_or("");
+    let sheet = parse::read(source)?;
+    execute(command, &sheet)
+}
+
+fn read(input: &mut Stdin) -> Result<String, Fault> {
+    let mut data = Vec::new();
+    let mut page = [0u8; 4096];
+    loop {
+        let n = input.read(&mut page).map_err(|_| fail(0, "read"))?;
+        if n == 0 { break; }
+        if data.len() + n > 131072 {
+            return Err(fail(0, "batch-size"));
+        }
+        data.extend_from_slice(&page[..n]);
+    }
+    String::from_utf8(data).map_err(|_| fail(0, "utf8"))
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    match read(&mut input) {
+        Err(e) => out.write(e.message().as_bytes()),
+        Ok(text) => {
+            for part in text.split("\n---\n") {
+                match request(part) {
+                    Ok(value) => out.write(value.as_bytes()),
+                    Err(e) => out.write(e.message().as_bytes()),
+                }
+            }
+        }
+    }
+}

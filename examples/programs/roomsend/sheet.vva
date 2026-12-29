@@ -1,0 +1,40 @@
+pub const MAX_TRACKS: usize = 8;
+pub const MAX_FILTERS: usize = 32;
+pub const MAX_SAMPLES: usize = 1024;
+pub const MAX_OUTPUT: usize = 4096;
+pub const TAPS: usize = 64;
+
+pub struct Filter {
+    pub name: String,
+    pub taps: Vec<i16>,
+}
+
+pub struct Track {
+    pub name: String,
+    pub start: usize,
+    pub left: usize,
+    pub right: usize,
+    pub samples: Vec<i16>,
+    pub line: usize,
+}
+
+pub struct Sheet {
+    pub filters: Vec<Filter>,
+    pub tracks: Vec<Track>,
+}
+
+impl Sheet {
+    pub fn filter_id(&self, name: &str) -> Option<usize> {
+        for i in 0..self.filters.len() {
+            if self.filters[i].name.as_str() == name { return Some(i); }
+        }
+        None
+    }
+
+    pub fn track_id(&self, name: &str) -> Option<usize> {
+        for i in 0..self.tracks.len() {
+            if self.tracks[i].name.as_str() == name { return Some(i); }
+        }
+        None
+    }
+}

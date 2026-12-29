@@ -1,0 +1,98 @@
+// Independent, straight-line Rust witness. All positions refer to input frames.
+use std::io::{self, Read};
+type Error = (usize, &'static str);
+type Answer<T> = Result<T, Error>;
+
+struct Track {
+    name: String,
+    start: usize,
+    ids: [usize; 2],
+    data: Vec<i16>,
+    line: usize,
+}
+
+#[derive(Default)]
+struct Sheet {
+    filters: Vec<(String, Vec<i16>)>,
+    tracks: Vec<Track>,
+}
+
+fn name(s: &str, line: usize) -> Answer<String> {
+    if s.len() > 24 || !s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
+        return Err((line, "name"));
+    }
+    Ok(s.to_owned())
+}
+
+fn parse(src: &str) -> Answer<Sheet> {
+    let mut s = Sheet::default();
+    for (i, row) in src.lines().enumerate().skip(1) {
+        let n = i + 1;
+        let fields: Vec<_> = row.split_ascii_whitespace().collect();
+        let lookup = |x, why| s.filters.iter().position(|(key, _)| key == x).ok_or((n, why));
+        match &fields[..] {
+            [] => (),
+            ["filter", key, values @ ..] if (1..=64).contains(&values.len()) => {
+                if s.filters.len() >= 32 {return Err((n,"filters"))}
+                let key = name(key, n)?;
+                if s.filters.iter().any(|f| f.0 == key) {return Err((n,"duplicate-filter"))}
+                let taps = values.iter().map(|v| v.parse::<i16>().ok()
+                    .filter(|t| (-256..=256).contains(t)).ok_or((n,"tap")))
+                    .collect::<Answer<Vec<_>>>()?;
+                s.filters.push((key, taps));
+            }
+            ["filter", ..] => return Err((n,"taps")),
+            ["track", key, pos, l, r, values @ ..] => {
+                if s.tracks.len() >= 8 {return Err((n,"tracks"))}
+                if values.len() > 1024 {return Err((n,"samples"))}
+                let key = name(key, n)?;
+                if s.tracks.iter().any(|t| t.name == key) {return Err((n,"duplicate-track"))}
+                let start = pos.parse::<i32>().ok().filter(|p| (0..4096).contains(p))
+                    .ok_or((n, "start"))? as usize;
+                let ids = [lookup(*l, "left")?, lookup(*r, "right")?];
+                if start + values.len() > 4096 {return Err((n, "length"))}
+                let data = values.iter().map(|v| v.parse().map_err(|_| (n,"sample")))
+                    .collect::<Answer<Vec<i16>>>()?;
+                s.tracks.push(Track {name:key, start, ids, data, line:n});
+            }
+            ["track", ..] => return Err((n,"initial")),
+            _ => return Err((n,"record")),
+        }
+    }
+    for t in &s.tracks {
+        for id in t.ids {
+            if !t.data.is_empty() && t.start + t.data.len() - 1 + s.filters[id].1.len() > 4096 {
+                return Err((t.line, "length"));
+            }
+        }
+    }
+    Ok(s)
+}
+
+fn request(src: &str) -> Answer<String> {
+    if src.len() > 65536 {return Err((0, "sheet-size"))}
+    let s = parse(src)?;
+    let cmd = src.lines().next().unwrap_or("");
+    if cmd != "inspect" {return Err((1,"command"))}
+    let mut text = String::from("rate 8000\n");
+    for (key, taps) in s.filters {
+        text += &format!("filter {key} {taps:?}\n");
+    }
+    for t in s.tracks {
+        text += &format!("track {} {} {} {} {:?}\n", t.name, t.start, t.ids[0], t.ids[1], t.data);
+    }
+    Ok(text + "end\n")
+}
+
+fn main() {
+    let mut input = vec![];
+    io::stdin().take(131073).read_to_end(&mut input).unwrap();
+    if input.len() > 131072 {return println!("error 0 batch-size")}
+    let Ok(batch) = std::str::from_utf8(&input) else {return println!("error 0 utf8")};
+    for src in batch.split("\n---\n") {
+        match request(src) {
+            Ok(text) => print!("{text}"),
+            Err((line, why)) => println!("error {line} {why}"),
+        }
+    }
+}
