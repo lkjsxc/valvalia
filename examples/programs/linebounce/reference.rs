@@ -149,7 +149,12 @@ fn process(line: &[u8], id: usize) {
     }
 }
 
+mod speed;
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--measure") {
+        speed::measure();
+        return;
+    }
     let mut line = vec![];
     let mut id = 1;
     for (i, byte) in io::stdin().lock().bytes().enumerate() {

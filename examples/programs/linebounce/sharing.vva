@@ -10,7 +10,8 @@ pub struct Loss {
 }
 
 pub fn classify(core: usize, written: usize, touches: &[Touch]) -> Loss {
-    let last = touches[touches.len() - 1];
+    let tail = touches[touches.len() - 1];
+    let last = Touch::one(tail.event, tail.field);
     let mut same = None;
     let mut i = touches.len();
     while i != 0 {

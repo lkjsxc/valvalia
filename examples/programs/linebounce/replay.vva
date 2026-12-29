@@ -23,7 +23,7 @@ pub fn serial(t: &Trace, layout: usize) -> Replay {
         if k == lines.len() {
             lines.push(Line::cold(id, t.cores));
         }
-        let outcome = lines[k].step(i, event, &mut closed);
+        let outcome = lines[k].step(i, event, false, &mut closed);
         results.push(outcome);
     }
     close(lines, &mut closed);

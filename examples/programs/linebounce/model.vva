@@ -4,6 +4,8 @@ use crate::trace::Event;
 #[derive(Clone, Copy, PartialEq)]
 pub struct Touch {
     pub event: usize,
+    pub first: usize,
+    pub count: usize,
     pub field: usize,
 }
 
@@ -18,6 +20,27 @@ pub struct Resident {
 pub struct Line {
     pub id: usize,
     pub copies: Vec<Resident>,
+}
+
+impl Touch {
+    pub fn one(event: usize, field: usize) -> Self {
+        Self { first: event, event, field, count: 1 }
+    }
+}
+
+impl Resident {
+    fn record(&mut self, number: usize, field: usize, compact: bool) {
+        if compact {
+            if let Some(tail) = self.touches.last_mut() {
+                if tail.field == field {
+                    tail.event = number;
+                    tail.count += 1;
+                    return;
+                }
+            }
+        }
+        self.touches.push(Touch::one(number, field));
+    }
 }
 
 impl Line {
@@ -44,7 +67,7 @@ impl Line {
         assert!(dirty == 0 || dirty == 1 && live == 1);
     }
 
-    pub fn step(&mut self, number: usize, event: Event, closed: &mut Vec<crate::history::Retirement>) -> Outcome {
+    pub fn step(&mut self, number: usize, event: Event, compact: bool, closed: &mut Vec<crate::history::Retirement>) -> Outcome {
         let hit = !self.copies[event.core].touches.is_empty();
         let mut source = None;
         let mut victims = Vec::new();
@@ -68,7 +91,7 @@ impl Line {
         if event.write {
             local.dirty = true;
         }
-        local.touches.push(Touch { event: number, field: event.field });
+        local.record(number, event.field, compact);
         self.check();
         Outcome { number, line: self.id, hit, reload, source, victims }
     }

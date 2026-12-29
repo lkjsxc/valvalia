@@ -1,0 +1,4 @@
+2 2 x=0 y=1 | 0Rx 0Rx 0Rx 0Rx 0Rx 0Rx 0Rx 0Rx
+2 2 x=0 y=1 | 0Wx 1Wy 0Wx 1Wy 0Wx 1Wy 0Wx 1Wy
+2 4 x=0 y=1 | 0Rx 1Ry 2Rx 3Ry 0Rx 1Ry 2Rx 3Ry
+2 2 x=0 y=2 | 0Wx 1Wy 0Wx 1Wy 0Wx 1Wy 0Wx 1Wy

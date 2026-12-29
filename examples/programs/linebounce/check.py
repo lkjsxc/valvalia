@@ -99,6 +99,11 @@ def cases(stage):
         yield Trace(((0,"R",0),))
 
 
+    if stage >= 11:
+        from speed import workloads
+        yield from workloads()
+
+
 def controls():
     ops = ((0, "R", 0), (0, "R", 1), (1, "W", 0))
     yield Trace(ops)
@@ -160,7 +165,7 @@ def check(engine, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 11), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 12), required=True)
     parser.add_argument("--mutation", action="store_true")
     args = parser.parse_args()
     if args.mutation:

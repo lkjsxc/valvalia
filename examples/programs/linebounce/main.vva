@@ -1,5 +1,6 @@
 //! One synthetic trace per line. No ambient files, clocks or machine counters.
 mod trace;
+mod study;
 mod model;
 mod groups;
 mod pause;
@@ -59,4 +60,9 @@ pub fn main(mut input: Stdin, mut out: Stdout) {
             }
         }
     }
+}
+
+// Separate entry. No clock is granted to the trace command.
+pub fn measure(mut clock: Clock, mut out: Stdout) {
+    crate::study::measure(&mut clock, &mut out);
 }

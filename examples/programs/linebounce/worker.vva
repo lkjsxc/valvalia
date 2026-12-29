@@ -9,11 +9,12 @@ pub struct Slot {
     pub id: usize,
     pub tables: Vec<Vec<Line>>,
     pub cores: usize,
+    pub compact: bool,
 }
 
 impl Slot {
     pub fn new(id: usize, cores: usize) -> Self {
-        Self { id, tables: vec![Vec::new(), Vec::new()], cores }
+        Self { id, tables: vec![Vec::new(), Vec::new()], cores, compact: false }
     }
 
     fn apply(&mut self, item: Item) -> Message {
@@ -26,7 +27,7 @@ impl Slot {
             table.push(Line::cold(item.line, self.cores));
         }
         let mut retired = Vec::new();
-        let outcome = table[k].step(item.number, item.event, &mut retired);
+        let outcome = table[k].step(item.number, item.event, self.compact, &mut retired);
         Message { layout: item.layout, outcome, retired }
     }
 }

@@ -90,7 +90,7 @@ pub struct Retirement {
 
 impl Retirement {
     pub fn start(&self) -> usize {
-        self.log[0].event
+        self.log[0].first
     }
 
     pub fn last(&self) -> usize {

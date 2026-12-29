@@ -127,40 +127,41 @@ fn access(token: Token, trace: &Trace) -> Result<Event, Problem> {
     Err(token.error("unknown"))
 }
 
-fn tokens(line: &str) -> Vec<Token<'_>> {
+// Borrow only the current token. Keeping all the views live made the
+// long invalid trace expensive on the interpreter.
+fn token<'a>(line: &'a str, cursor: &mut usize) -> Option<Token<'a>> {
     let bytes = line.as_bytes();
-    let mut at = 0usize;
-    let mut words = Vec::new();
-    while at < bytes.len() {
-        let start = at;
-        while at < bytes.len() && bytes[at] != 32 {
-            at += 1;
-        }
-        if at != start {
-            words.push(Token { column: start + 1, text: &line[start..at] });
-        }
+    let mut at = *cursor;
+    while at < bytes.len() && bytes[at] == 32 {
         at += 1;
     }
-    words
+    if at == bytes.len() {
+        return None;
+    }
+    let start = at;
+    while at < bytes.len() && bytes[at] != 32 {
+        at += 1;
+    }
+    *cursor = at;
+    Some(Token { column: start + 1, text: &line[start..at] })
 }
 
 pub fn parse(line: &str) -> Result<Trace, Problem> {
-    let words = tokens(line);
+    let mut cursor = 0usize;
     let end = line.len() + 1;
-    if words.len() == 0 {
+    let Some(first) = token(line, &mut cursor) else {
         return Err(Problem { column: end, reason: "width" });
-    }
-    let width = words[0].positive(1000000, "width")?;
-    if words.len() < 2 {
+    };
+    let width = first.positive(1000000, "width")?;
+    let Some(second) = token(line, &mut cursor) else {
         return Err(Problem { column: end, reason: "cores" });
-    }
-    let cores = words[1].positive(8, "cores")?;
+    };
+    let cores = second.positive(8, "cores")?;
     let mut trace = Trace { cut: None, plan: crate::route::Plan::standard(), width, cores, fields: Vec::new(), events: Vec::new() };
     let mut in_events = false;
     let mut configured = false;
     let mut cut_column = 0usize;
-    for i in 2..words.len() {
-        let word = words[i];
+    while let Some(word) = token(line, &mut cursor) {
         if in_events && !configured && trace.events.is_empty() && word.text.starts_with('@') {
             trace.plan = plan(word)?;
             configured = true;

@@ -7,8 +7,8 @@ Feed synthetic traces on stdin. From the repository root, set
 p=examples/programs/linebounce
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" \
     --engine interpreter --grant input --grant out < "$p/fixtures/basic.in"
-python3 -B "$p/check.py" interpreter --through 10
-python3 -B "$p/check.py" native --through 10
+python3 -B "$p/check.py" interpreter --through 11
+python3 -B "$p/check.py" native --through 11
 rustc --edition=2021 "$p/reference.rs" -o target/linebounce-rust
 target/linebounce-rust < "$p/fixtures/basic.in"
 ```
@@ -86,3 +86,30 @@ Place `~N` after any replay settings and before the events to pause after N
 events. N ranges from zero to the number of events. The owner finishes a
 copy of the paused state against that prefix, checks an empty round on the
 retained slots and resumes them. Only the complete trace goes to stdout.
+
+## Measuring work
+
+```sh
+python3 -B "$p/speed.py" interpreter
+python3 -B "$p/speed.py" native
+"$VALVALIA_COMPILER" run "$p/main.vva" --entry measure --no-store \
+    --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant clock --grant out
+target/linebounce-rust --measure
+```
+
+The measurement entry uses [four eight-event workloads](fixtures/speed.in).
+IDs 0–3 are hits, adjacent writes, four readers and already separated writes.
+Variants 0 and 1 keep their slots across every cut. Variants 2 and 3 replay
+from the start at each cut. Even variants keep the full log and odd ones
+coalesce consecutive touches to a word within a residency. Each round takes
+one event. Every variant must match the same final outcomes and histories.
+
+Each raw row gives workload, variant, line lookups, invalidations, returned
+records (one outcome per lookup and one retirement per invalidation), live
+copies before final close, stored records across all final-trace histories,
+runs, hits, dirty transfers, true and false losses, then elapsed nanoseconds.
+The first three work counters include repeated prefixes. Timers surround
+replay including final close. Compilation, parsing, checks against the serial
+reference and output are outside that interval. Python checks the counters
+before reporting times in workload and variant order. Rust includes scoped
+thread creation and uses per-core maps. The clocks measure tool work only.
