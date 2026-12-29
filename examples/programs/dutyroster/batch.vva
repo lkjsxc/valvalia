@@ -1,9 +1,6 @@
-use crate::clock::Zone;
-use crate::coverage::{self, Window};
-use crate::edit::{self, Edit, Override};
-use crate::live::Live;
+use crate::coverage::Window;
+use crate::edit::{self, Edit};
 use crate::parse::Fields;
-use crate::series::Series;
 
 pub const EDIT_LIMIT: usize = 128;
 
@@ -74,47 +71,4 @@ impl Batch {
             }
         }
     }
-}
-
-struct Change {
-    key: usize,
-    team: usize,
-    change: Override,
-}
-
-pub fn apply(batch: Batch, series: &[Series], zones: &[Zone], live: &mut [Live]) -> String {
-    if batch.invalid_header { return String::new(); }
-    let mut changes = Vec::new();
-    for (i, edit) in batch.edits.iter().enumerate() {
-        let Some(index) = edit::locate(series, edit.key) else {
-            return Problem { line: i + 1, reason: Reason::Unknown }.describe();
-        };
-        let Some(change) = edit::resolve(*edit, index, series, zones) else {
-            return Problem { line: i + 1, reason: Reason::Missing }.describe();
-        };
-        changes.push(Change { key: edit.key, team: series[index].team, change });
-    }
-    if let Some(problem) = batch.problem { return problem.describe(); }
-    if changes.is_empty() {
-        return Problem { line: 1, reason: Reason::Empty }.describe();
-    }
-    let mut trial = Vec::new();
-    for team in &*live {
-        for (key, row) in &team.rows {
-            let mut candidate = row.current();
-            for proposal in &changes {
-                if proposal.key == *key {
-                    candidate = proposal.change.apply(row.original);
-                }
-            }
-            if let Some(d) = candidate { trial.push(d); }
-        }
-    }
-    if let Some(gap) = coverage::first_gap(batch.window, &mut trial) {
-        return format!("reject gap {} {}\n", gap.lo, gap.hi);
-    }
-    for proposal in changes {
-        live[proposal.team].update(proposal.key, proposal.change);
-    }
-    String::from("commit\n")
 }

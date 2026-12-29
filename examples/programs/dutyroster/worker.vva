@@ -1,0 +1,71 @@
+use crate::batch::{Problem, Reason};
+use crate::clock::Zone;
+use crate::edit;
+use crate::live::Live;
+use crate::protocol::{Patch, Pending, Proposal, Request};
+use crate::series::Series;
+
+pub struct Worker {
+    pub team: usize,
+    pub live: Live,
+    pending: Option<Pending>,
+    pub proposal: Option<Proposal>,
+}
+
+impl Worker {
+    pub fn new(team: usize) -> Worker {
+        Worker {
+            team,
+            live: Live::empty(),
+            pending: None,
+            proposal: None,
+        }
+    }
+
+    pub fn propose(&mut self, request: &Request, series: &[Series], zones: &[Zone]) {
+        assert!(self.pending.is_none() && self.proposal.is_none());
+        let mut reply = Proposal::empty(request.id, self.team);
+        let mut patches = Vec::new();
+        for task in &request.tasks {
+            if task.team != self.team { continue; }
+            let key = task.edit.key;
+            let row = self.live.rows.get(&key).unwrap();
+            match edit::resolve(task.edit, task.series, series, zones) {
+                None => {
+                    reply.errors.push(Problem { line: task.line, reason: Reason::Missing });
+                }
+                Some(change) => {
+                    if let Some(before) = row.current() {
+                        reply.removed.push(before);
+                    }
+                    if let Some(after) = change.apply(row.original) {
+                        reply.added.push(after);
+                    }
+                    patches.push(Patch { key, change });
+                }
+            }
+        }
+
+        // The live range includes old copies of touched keys. Omit
+        // those copies, including moves whose targets leave the window.
+        let mut touching = Vec::new();
+        self.live.starts.query(request.window, &mut touching);
+        for duty in touching {
+            if !patches.iter().any(|p| p.key == duty.key) {
+                reply.unchanged.push(duty);
+            }
+        }
+        self.pending = Some(Pending { id: request.id, patches });
+        self.proposal = Some(reply);
+    }
+
+    pub fn finish(&mut self, id: usize, commit: bool) {
+        let pending = self.pending.take().unwrap();
+        assert!(pending.id == id);
+        if commit {
+            for patch in pending.patches {
+                self.live.update(patch.key, patch.change);
+            }
+        }
+    }
+}

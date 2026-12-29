@@ -1,0 +1,16 @@
+proposal 1 2 =3.0@0..120
+proposal 1 1 -2.0@60..120
+proposal 1 0 -1.0@0..60
+commit
+span 0 120 3.0=Jan
+totals 0 120 0
+proposal 2 2 =3.0@0..120
+proposal 2 1 !2
+proposal 2 0 !1
+reject edit 1 missing-time
+proposal 3 2 -3.0@0..120
+proposal 3 1 +2.0@60..120
+proposal 3 0
+reject gap 0 60
+span 0 120 3.0=Jan
+totals 0 120 0

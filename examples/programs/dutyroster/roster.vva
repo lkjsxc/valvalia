@@ -1,7 +1,9 @@
-use crate::batch::{self, Batch, Reason};
+use crate::batch::{Batch, Reason};
 use crate::index;
 use crate::edit;
-use crate::live::Live;
+use crate::worker::Worker;
+use crate::protocol;
+use crate::round;
 use crate::coverage;
 use crate::series::{self, Series};
 use crate::clock::{self, Zone};
@@ -11,14 +13,17 @@ pub struct Book {
     zones: Vec<Zone>,
     series: Vec<Series>,
     teams: Vec<String>,
-    live: Vec<Live>,
+    workers: Vec<Worker>,
+    serial: usize,
+    trace: bool,
     verify: bool,
     batch: Option<Batch>,
 }
 
 impl Book {
     pub fn new() -> Book {
-        Book { zones: Vec::new(), series: Vec::new(), teams: Vec::new(), live: Vec::new(), verify: false, batch: None }
+        Book { zones: Vec::new(), series: Vec::new(), teams: Vec::new(), workers: Vec::new(),
+            serial: 0, trace: false, verify: false, batch: None }
     }
 
     pub fn command(&mut self, line: &str, row: usize) -> String {
@@ -41,15 +46,15 @@ impl Book {
     fn fresh(&self, window: coverage::Window) -> Vec<series::Duty> {
         let mut all = Vec::new();
         for (i, s) in self.series.iter().enumerate() {
-            self.live[s.team].fresh(i, s, &self.zones, &mut all);
+            self.workers[s.team].live.fresh(i, s, &self.zones, &mut all);
         }
         all.into_iter().filter(|d| window.overlaps(d)).collect()
     }
 
     fn indexed(&self, window: coverage::Window) -> Vec<series::Duty> {
         let mut duties = Vec::new();
-        for team in &self.live {
-            team.starts.query(window, &mut duties);
+        for team in &self.workers {
+            team.live.starts.query(window, &mut duties);
         }
         if self.verify {
             let mut scan = self.fresh(window);
@@ -69,7 +74,16 @@ impl Book {
         if self.batch.is_some() {
             if f.word(0) == "end" && f.len() == 1 {
                 let b = self.batch.take().unwrap();
-                let answer = batch::apply(b, &self.series, &self.zones, &mut self.live);
+                if b.invalid_header { return Ok(String::new()); }
+                self.serial += 1;
+                let request = protocol::route(self.serial, b, &self.series);
+                let mut answer = String::new();
+                round::prepare(&mut self.workers, &request, &self.series, &self.zones);
+                let verdict = round::inspect(&mut self.workers, &request, self.trace, &mut answer);
+                for worker in &mut self.workers {
+                    worker.finish(verdict.id, verdict.commit);
+                }
+                answer.push_str(&verdict.result);
                 self.verify_all();
                 return Ok(answer);
             }
@@ -95,8 +109,8 @@ impl Book {
                 series::add(&mut self.series, &mut self.teams, &self.zones, f)?;
                 let i = self.series.len() - 1;
                 let s = &self.series[i];
-                if s.team == self.live.len() { self.live.push(Live::empty()); }
-                self.live[s.team].register(i, s, &self.zones);
+                if s.team == self.workers.len() { self.workers.push(Worker::new(s.team)); }
+                self.workers[s.team].live.register(i, s, &self.zones);
                 Ok(String::new())
             }
             "move" | "cancel" | "restore" => {
@@ -108,9 +122,14 @@ impl Book {
                     return Err(f.fault(4, "missing-time"));
                 };
                 let team = self.series[i].team;
-                self.live[team].update(request.key, change);
+                self.workers[team].live.update(request.key, change);
                 self.verify_all();
                 Ok(format!("changed {}\n", series::label(request.key)))
+            }
+            "trace" => {
+                f.expect(1)?;
+                self.trace = true;
+                Ok(String::new())
             }
             "verify" => {
                 f.expect(1)?;
@@ -127,7 +146,7 @@ impl Book {
                 f.expect(1)?;
                 let mut output = String::new();
                 for s in &self.series {
-                    self.live[s.team].describe(s, &self.teams[s.team], &mut output);
+                    self.workers[s.team].live.describe(s, &self.teams[s.team], &mut output);
                 }
                 Ok(output)
             }

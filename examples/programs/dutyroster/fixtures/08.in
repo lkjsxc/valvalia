@@ -1,0 +1,22 @@
+zone Z 0
+change Z 120 60
+series 1 A Eve Z 0 00:00 60 earlier daily 1
+series 2 B May Z 0 01:00 60 earlier daily 1
+series 3 C Jan Z 0 00:00 120 earlier daily 1
+trace
+verify
+batch 0 120
+cancel 1 0
+cancel 2 0
+end
+show 0 120
+batch 0 120
+move 1 0 0 02:15 earlier
+move 2 0 0 02:20 later
+end
+batch 0 120
+move 2 0 0 01:00 earlier
+cancel 3 0
+end
+show 0 120
+reset

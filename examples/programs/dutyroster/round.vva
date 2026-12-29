@@ -1,0 +1,79 @@
+use crate::clock::Zone;
+use crate::coverage;
+use crate::protocol::{self, Proposal, Request};
+use crate::series::{self, Duty, Series};
+use crate::worker::Worker;
+
+pub struct Verdict {
+    pub id: usize,
+    pub commit: bool,
+    pub result: String,
+}
+
+fn describe(label: &str, duties: &[Duty], text: &mut String) {
+    for d in duties {
+        text.push_str(&format!(" {}{}@{}..{}", label, series::label(d.key), d.start, d.end));
+    }
+}
+
+fn trace(reply: &Proposal, out: &mut String) {
+    out.push_str(&format!("proposal {} {}", reply.id, reply.team));
+    describe("-", &reply.removed, out);
+    describe("+", &reply.added, out);
+    describe("=", &reply.unchanged, out);
+    for error in &reply.errors {
+        out.push_str(&format!(" !{}", error.line));
+    }
+    out.push('\n');
+}
+
+pub fn prepare(workers: &mut [Worker], request: &Request, series: &[Series], zones: &[Zone]) {
+    for worker in workers {
+        worker.propose(request, series, zones);
+    }
+}
+
+// Move each reply out exactly once. Deliberately deliver in descending
+// team number, so that the order cannot stand in for edit order.
+fn collect(workers: &mut [Worker], id: usize) -> Vec<Proposal> {
+    let mut replies = Vec::new();
+    for worker in workers {
+        let proposal = worker.proposal.take().unwrap();
+        assert!(proposal.id == id && proposal.team == worker.team);
+        replies.push(proposal);
+    }
+    replies.sort_by_key(|r| r.team);
+    replies.reverse();
+    replies
+}
+
+pub fn inspect(workers: &mut [Worker], request: &Request, verbose: bool, out: &mut String) -> Verdict {
+    let id = request.id;
+    let mut problem = request.problem;
+    let mut trial = Vec::new();
+    let replies = collect(workers, id);
+    let mut remaining = workers.len();
+    for proposal in replies {
+        remaining -= 1;
+        assert!(proposal.team == remaining);
+        if verbose { trace(&proposal, out); }
+        for issue in proposal.errors {
+            problem = protocol::first(problem, issue);
+        }
+        for d in proposal.unchanged {
+            trial.push(d);
+        }
+        for d in proposal.added {
+            if request.window.overlaps(&d) { trial.push(d); }
+        }
+    }
+    assert!(remaining == 0);
+    if let Some(error) = problem {
+        return Verdict { id, commit: false, result: error.describe() };
+    }
+    if let Some(gap) = coverage::first_gap(request.window, &mut trial) {
+        let result = format!("reject gap {} {}\n", gap.lo, gap.hi);
+        return Verdict { id, commit: false, result };
+    }
+    Verdict { id, commit: true, result: String::from("commit\n") }
+}

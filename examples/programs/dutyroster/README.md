@@ -7,8 +7,8 @@ mkdir -p target
 export VALVALIA_COMPILER=/path/to/valvalia
 p=examples/programs/dutyroster
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$p/fixtures/01.in"
-python3 -B "$p/check.py" interpreter --through 7
-python3 -B "$p/check.py" native --through 7
+python3 -B "$p/check.py" interpreter --through 8
+python3 -B "$p/check.py" native --through 8
 ```
 
 One command per line. Input fits 262144 bytes, lines fit 256 bytes of printable ASCII with spaces or tabs. A syntax error shows the one-based row and byte column of the field. Times are signed UTC minutes from midnight on day zero, with exclusive ends. Use `shift DAY HH:MM OFFSET DURATION` to translate a local start. Days run from 0 to 36524, offsets from -720 to +720 minutes east of UTC and durations from 1 to 10080 elapsed minutes.
@@ -24,3 +24,5 @@ Declare zones before the first series. Use `series ID TEAM PERSON ZONE DAY HH:MM
 `verify` cross-checks the per-team start indexes against fresh expansion immediately, after each edit and for each query until reset. The ordered map uses a signed UTC minute times 6,400,000 plus the key. Its range starts 10079 minutes before LO, then exact end times eliminate false positives.
 
 Between `batch LO HI` and `end`, give 1–128 edits on distinct keys. The first invalid edit (one-based) wins, then the first uncovered interval. Overlap is allowed. A rejected batch leaves all duties unchanged.
+
+`trace` prints numeric proposals until reset. Teams are numbered from zero on first appearance. A proposal shows the request, team, removals (-), additions (+), untouched overlapping duties (=) and error positions (!). Delivery runs from the last team to the first. Only the owner borrows display names.

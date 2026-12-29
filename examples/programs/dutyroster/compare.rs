@@ -1,4 +1,7 @@
 // Compile the shared parser and scheduling rules as Rust.
+#[path = "round.vva"] mod round;
+#[path = "worker.vva"] mod worker;
+#[path = "protocol.vva"] mod protocol;
 #[path = "batch.vva"] mod batch;
 #[path = "index.vva"] mod index;
 #[path = "live.vva"] mod live;
