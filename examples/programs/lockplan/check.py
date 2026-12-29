@@ -1,0 +1,60 @@
+"""Run one engine against the same batches as the Rust comparison."""
+import argparse
+import difflib
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+FIX = HERE / "fixtures"
+
+
+def cases(through):
+    for n in range(1, through + 1):
+        base = FIX / f"{n:02}"
+        yield base.name, base.with_suffix(".in").read_text(), base.with_suffix(".out").read_text()
+    yield "bytes", "list\n" + " " * 8186 + "\n.\nlist\n" + " " * 8187 + "\n.\n", ".\nerror bytes-limit\n.\n"
+    yield "names", "list\n" + "".join(f"release n{i} 1\n" for i in range(13)) + ".\n", "error 14 9 packages-limit\n.\n"
+    yield "edges", "list\nrelease a 1" + " a 1 1" * 97 + "\n.\n", "error 2 589 edges-limit\n.\n"
+    yield "versions", "list\n" + "".join(f"release x {i}\n" for i in range(1, 26)) + ".\n", "error 26 11 releases-limit\n.\n"
+
+
+def execute(argv, data=""):
+    result = subprocess.run(argv, cwd=ROOT, input=data.encode(), stdout=subprocess.PIPE, timeout=45)
+    result.check_returncode()
+    return result.stdout.decode()
+
+
+def compare(label, actual, expected):
+    if actual != expected:
+        diff = difflib.unified_diff(expected.splitlines(), actual.splitlines(), "expected", label, n=2)
+        raise AssertionError("\n".join(list(diff)[:60]))
+
+
+def run(engine, through, work):
+    compiler = Path(os.environ["VALVALIA_COMPILER"]).resolve()
+    flags = ["--no-store", "--library-dir", compiler.parent / "library"]
+    program = [compiler, "run", HERE / "main.vva", *flags, "--engine", engine,
+               "--grant", "input", "--grant", "out"]
+    witness = work / "witness"
+    execute(["rustc", "--edition=2021", "-Adead_code", HERE / "witness.rs", "-o", witness])
+    batches = list(cases(through))
+    data = "".join(x for _, x, _ in batches)
+    expected = "".join(x for _, _, x in batches)
+    compare("Rust", execute([witness], data), expected)
+    compare(engine, execute(program, data), expected)
+    print(f"complete through={through} engine={engine} Rust=match sets={len(batches)} "
+          f"batches={expected.splitlines().count('.')} bytes={len(expected)}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("engine", choices=["interpreter", "native"])
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 2))
+    args = parser.parse_args()
+    target = ROOT / "target"
+    target.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target) as tmp:
+        run(args.engine, args.through, Path(tmp))

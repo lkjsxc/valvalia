@@ -1,0 +1,76 @@
+use crate::model::{Catalogue, Key, Range, Release, EDGES, RELEASES};
+use crate::scan::{error, Error, Fields};
+
+pub struct Batch {
+    pub book: Catalogue,
+    pub command: String,
+}
+
+fn package(book: &mut Catalogue, fields: &mut Fields) -> Result<usize, Error> {
+    let name = fields.name()?;
+    match book.intern(name) {
+        Some(id) => Ok(id),
+        None => Err(fields.bad("packages-limit")),
+    }
+}
+
+fn ranges(book: &mut Catalogue, fields: &mut Fields) -> Result<Vec<Range>, Error> {
+    let mut needs = Vec::new();
+    while fields.more() {
+        let id = package(book, fields)?;
+        if book.edges == EDGES {
+            return Err(fields.bad("edges-limit"));
+        }
+        let low = fields.number()?;
+        let high = fields.number()?;
+        if high < low {
+            return Err(fields.bad("reversed"));
+        }
+        needs.push(Range { id, low, high });
+        book.edges += 1;
+    }
+    Ok(needs)
+}
+
+fn release(book: &mut Catalogue, fields: &mut Fields) -> Result<(), Error> {
+    let id = package(book, fields)?;
+    let key = Key { id, version: fields.number()? };
+    if book.index(key).is_some() {
+        return Err(fields.bad("duplicate-release"));
+    }
+    if book.releases.len() == RELEASES {
+        return Err(fields.bad("releases-limit"));
+    }
+    let needs = ranges(book, fields)?;
+    book.insert(Release { key, needs });
+    Ok(())
+}
+
+pub fn parse(text: &str) -> Result<Batch, Error> {
+    let mut book = Catalogue::new();
+    let mut command = String::new();
+    let mut line = 0usize;
+    for row in text.split('\n') {
+        line += 1;
+        let mut fields = Fields::new(line, row);
+        if !fields.more() {
+            continue;
+        }
+        let op = fields.word()?;
+        if command.is_empty() {
+            if op != "list" {
+                return Err(fields.bad("command"));
+            }
+            command = op.to_string();
+            fields.finish()?;
+        } else if op == "release" {
+            release(&mut book, &mut fields)?;
+        } else {
+            return Err(fields.bad("record"));
+        }
+    }
+    if command.is_empty() {
+        return Err(error(1, 1, "command"));
+    }
+    Ok(Batch { book, command })
+}
