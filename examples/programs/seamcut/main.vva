@@ -1,3 +1,5 @@
+mod raster;
+mod contrast;
 mod scan;
 mod pgm;
 
@@ -9,6 +11,11 @@ fn request(command: &str, data: &[u8]) -> Result<String, Fault> {
     source.finish()?;
     match command {
         "copy" => Ok(pgm::write(&photo)),
+        "cost" => {
+            let mut image = raster::Raster::new(&photo);
+            contrast::rebuild(&mut image);
+            Ok(image.grid())
+        },
         _ => Err(Fault::new("command", 0)),
     }
 }

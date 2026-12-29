@@ -21,3 +21,26 @@ def cases(stage):
         ('sample', 11, 'P2 1 1 255 256'), ('extra', 13, 'P2 1 1 255 0 1'),
     ]:
         yield tag, 'copy\n' + s, f'error {tag} {offset}\n'
+    if stage >= 2:
+        for i, a in enumerate(scenes()):
+            yield f'cost-{i}', 'cost\n' + pgm(a), grid(costs(a))
+
+
+def scenes():
+    yield [[255]]
+    yield [[0, 13, 155, 254, 255]]
+    yield [[255], [123], [0]]
+    yield [[0, 0, 0], [0, 255, 0], [0, 0, 0]]
+    yield [[0, 255], [255, 0]]
+    yield [[0, 0, 0], [0, 1, 1], [2, 0, 1]]
+
+
+def grid(a):
+    return ''.join(' '.join(map(str, row)) + '\n' for row in a)
+
+
+def costs(a):
+    def axis(row):
+        return [abs(r-l) for l, r in zip(row[:1]+row[:-1], row[1:]+row[-1:])]
+    vertical = list(zip(*map(axis, zip(*a))))
+    return [[x+y for x, y in zip(axis(row), dy)] for row, dy in zip(a, vertical)]

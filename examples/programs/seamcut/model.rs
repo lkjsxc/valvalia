@@ -93,6 +93,7 @@ fn process(packet: &[u8]) -> Answer<String> {
     }
     match cmd {
         "copy" => Ok(pgm(&a)),
+        "cost" => Ok(grid(&costs(&a))),
         _ => Err(("command", 0)),
     }
 }
@@ -108,4 +109,23 @@ fn main() {
             Err((tag, n)) => println!("error {tag} {n}"),
         }
     }
+}
+fn costs(a: &Grid) -> Vec<Vec<usize>> {
+    let (w, h) = (a[0].len(), a.len());
+    (0..h)
+        .map(|y| {
+            (0..w)
+                .map(|x| {
+                    let dx = a[y][x.saturating_sub(1)].abs_diff(a[y][(x + 1).min(w - 1)]);
+                    let dy = a[y.saturating_sub(1)][x].abs_diff(a[(y + 1).min(h - 1)][x]);
+                    dx as usize + dy as usize
+                })
+                .collect()
+        })
+        .collect()
+}
+fn grid(c: &[Vec<usize>]) -> String {
+    c.iter()
+        .map(|r| r.iter().map(usize::to_string).collect::<Vec<_>>().join(" ") + "\n")
+        .collect()
 }
