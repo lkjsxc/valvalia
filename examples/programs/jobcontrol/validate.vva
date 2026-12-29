@@ -1,0 +1,152 @@
+// Replay against a private projection. Invalid proposals cannot mutate
+// jobs, consume a ticket, release the terminal or publish a partial reply.
+use crate::lane::{self, Cell, Delta, Event, Reply};
+use crate::members::{self, Job, RUN, STOPPED};
+use crate::log;
+
+
+fn index(replies: &[Reply], width: usize, round: usize) -> Result<[usize; 4], &'static str> {
+    if width == 0 || width > 4 || replies.len() != width {
+        return Err("width");
+    }
+    let mut order = [4usize; 4];
+    for i in 0..replies.len() {
+        let reply = &replies[i];
+        if reply.round != round {
+            return Err("round");
+        }
+        if reply.slot >= width || order[reply.slot] != 4 {
+            return Err("slot");
+        }
+        order[reply.slot] = i;
+    }
+    Ok(order)
+}
+
+fn same(sent: Event, echoed: Event) -> bool {
+    sent.line == echoed.line &&
+        sent.job == echoed.job &&
+        sent.serial == echoed.serial &&
+        sent.id == echoed.id &&
+        sent.op == echoed.op &&
+        sent.status == echoed.status
+}
+
+fn missing(d: Delta, reason: usize) -> Result<(), &'static str> {
+    if d.reason != reason || d.before != lane::MISSING || d.after != lane::MISSING {
+        return Err("identity");
+    }
+    Ok(())
+}
+
+// Check the claimed effect independently of the worker transition routine.
+// Refusing a valid change is also a protocol violation.
+fn effect(d: Delta, old: usize) -> Result<usize, &'static str> {
+    if d.before != old {
+        return Err("prior");
+    }
+    let e = d.event;
+    let next = if e.op == log::STOP && old == RUN {
+        STOPPED
+    } else if e.op == log::CONT && old == STOPPED {
+        RUN
+    } else if e.op == log::EXIT && old >= RUN {
+        e.status
+    } else {
+        if d.reason != lane::INVALID || d.after != old {
+            return Err("refusal");
+        }
+        return Ok(old);
+    };
+    if d.reason != lane::ACCEPT || d.after != next {
+        return Err("change");
+    }
+    Ok(next)
+}
+
+fn apply(jobs: &[Job], shadow: &mut [Cell], d: Delta) -> Result<(), &'static str> {
+    let e = d.event;
+    let Some(i) = members::find(jobs, e.job) else {
+        return missing(d, lane::UNKNOWN);
+    };
+    if jobs[i].serial != e.serial {
+        return missing(d, lane::STALE);
+    }
+    let Some(k) = lane::locate(shadow, e) else {
+        return missing(d, lane::ABSENT);
+    };
+    let next = effect(d, shadow[k].state)?;
+    shadow[k].state = next;
+    Ok(())
+}
+
+fn snapshot(jobs: &[Job]) -> Vec<Cell> {
+    let mut result = Vec::new();
+    for job in jobs {
+        for m in &job.pipeline {
+            result.push(Cell {
+                job: job.number,
+                serial: job.serial,
+                id: m.id,
+                state: m.state,
+            });
+        }
+    }
+    result
+}
+
+// Require every member, including unfinished members with no reports.
+// State order within a slot follows launch order then pipeline order.
+fn coverage(expected: &[Cell], reply: &Reply, width: usize) -> Result<(), &'static str> {
+    let mut cursor = 0usize;
+    for cell in expected {
+        if cell.id % width != reply.slot {
+            continue;
+        }
+        if cursor >= reply.next.len() {
+            return Err("coverage");
+        }
+        let got = reply.next[cursor];
+        if got.job != cell.job || got.serial != cell.serial || got.id != cell.id {
+            return Err("member");
+        }
+        if got.state != cell.state {
+            return Err("state");
+        }
+        cursor += 1;
+    }
+    if cursor != reply.next.len() {
+        return Err("coverage");
+    }
+    Ok(())
+}
+
+pub fn inspect(jobs: &[Job], events: &[Event], replies: &[Reply], width: usize,
+               round: usize) -> Result<Vec<Delta>, &'static str> {
+    let order = index(replies, width, round)?;
+    let mut cursors = [0usize; 4];
+    let mut shadow = snapshot(jobs);
+    let mut ordered = Vec::new();
+    for &e in events {
+        let slot = e.id % width;
+        let reply = &replies[order[slot]];
+        let k = cursors[slot];
+        if k >= reply.changes.len() {
+            return Err("short");
+        }
+        let d = reply.changes[k];
+        if !same(e, d.event) {
+            return Err("position");
+        }
+        apply(jobs, &mut shadow, d)?;
+        ordered.push(d);
+        cursors[slot] += 1;
+    }
+    for reply in replies {
+        if cursors[reply.slot] != reply.changes.len() {
+            return Err("extra");
+        }
+        coverage(&shadow, reply, width)?;
+    }
+    Ok(ordered)
+}

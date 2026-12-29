@@ -36,22 +36,6 @@ pub fn serial(requests: Vec<Work>) -> Vec<Reply> {
     replies
 }
 
-// A stopped member may resume later in this same batch. Emit the stop
-// before the resume even when producers returned in a different order.
-pub fn merge(replies: &[Reply], events: &[Event]) -> Vec<Delta> {
-    let mut cursors = [0usize; 4];
-    let mut ordered = Vec::new();
-    for e in events {
-        let slot = e.id % replies.len();
-        let index = cursors[slot];
-        let d = replies[slot].changes[index];
-        assert!(d.event.line == e.line);
-        ordered.push(d);
-        cursors[slot] += 1;
-    }
-    ordered
-}
-
 pub fn commit(jobs: &mut [Job], d: Delta) -> usize {
     assert!(d.reason == lane::ACCEPT);
     let e = d.event;

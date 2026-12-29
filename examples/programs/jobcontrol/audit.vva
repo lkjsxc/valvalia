@@ -1,0 +1,79 @@
+mod validate;
+mod shell;
+mod batch;
+mod lane;
+mod ledger;
+mod resume;
+mod terminal;
+mod counts;
+mod members;
+mod log;
+
+// This entry has no access to arbitrary program inputs. The last two
+// members stay live, including id 1 on the idle slot.
+fn corrupt(replies: &mut Vec<lane::Reply>, which: usize) -> &'static str {
+    match which {
+        0 => { replies.pop(); "width" }
+        1 => { replies[0].slot = 1; "slot" }
+        2 => { replies[1].round = 6; "round" }
+        3 => { replies[0].changes.pop(); "short" }
+        4 => {
+            let extra = replies[0].changes[0];
+            replies[0].changes.push(extra);
+            "extra"
+        }
+        5 => { replies[0].changes[1].event.line = 2; "position" }
+        6 => { replies[0].changes[0].event.serial = 3; "position" }
+        7 => { replies[0].changes[1].before = members::RUN; "prior" }
+        8 => { replies[0].changes[2].after = 0; "change" }
+        9 => { replies[0].changes[1].reason = lane::ACCEPT; "refusal" }
+        10 => { replies[1].next.pop(); "coverage" }
+        11 => { replies[0].next[1].id = 2; "member" }
+        12 => { replies[0].next[0].serial = 7; "member" }
+        13 => { replies[1].next[0].state = 2; "state" }
+        14 => { replies[0].changes[3].reason = lane::UNKNOWN; "identity" }
+        _ => {
+            let extra = replies[1].next[0];
+            replies[1].next.push(extra);
+            "coverage"
+        }
+    }
+}
+
+fn check_retry() {
+    let Ok(start) = log::decode(1, "launch 2 job fg 2 1 4") else { unreachable!() };
+    let jobs = vec![members::start(&start, 1)];
+    let reports = ["stop 2 1 2", "stop 2 1 2", "exit 2 1 2 7", "exit 2 2 2 3"];
+    let mut events = Vec::new();
+    for i in 0..reports.len() {
+        let Ok(c) = log::decode(i + 2, reports[i]) else { unreachable!() };
+        events.push(lane::event(&c));
+    }
+    for which in 0..16 {
+        let mut replies = batch::serial(batch::split(&jobs, &events, 2, 7));
+        let expected = corrupt(&mut replies, which);
+        let Err(problem) = validate::inspect(&jobs, &events, &replies, 2, 7) else {
+            unreachable!()
+        };
+        assert!(problem == expected);
+        assert!(jobs[0].pipeline[0].state == members::RUN);
+        let retry = batch::serial(batch::split(&jobs, &events, 2, 7));
+        assert!(retry[1].changes.is_empty());
+        assert!(retry[1].next[0].state == members::RUN);
+        let ordered = validate::inspect(&jobs, &events, &retry, 2, 7).unwrap();
+        assert!(ordered.len() == 4);
+        assert!(ordered[0].after == members::STOPPED);
+        assert!(ordered[1].reason == lane::INVALID);
+        assert!(ordered[2].after == 7);
+        assert!(ordered[3].reason == lane::STALE);
+    }
+}
+
+pub fn main(mut out: Stdout) {
+    check_retry();
+    let text = include_str!("fixtures/09.log");
+    let lines: Vec<&str> = text.lines().collect();
+    for mask in 0..8 {
+        shell::replay(&lines, &mut out, mask);
+    }
+}

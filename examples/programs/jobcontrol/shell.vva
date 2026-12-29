@@ -1,0 +1,108 @@
+use crate::{batch, counts, lane, ledger, log, members, resume, terminal, validate};
+use crate::log::Command;
+
+struct Shell {
+    tty: terminal::TerminalState,
+    jobs: Vec<members::Job>,
+    serial: usize,
+}
+
+fn execute(s: &mut Shell, c: &Command) -> String {
+    if c.op == log::LAUNCH {
+        if members::find(&s.jobs, c.job).is_some() { return String::from("busy"); }
+        if s.jobs.len() == 2 { return String::from("full"); }
+        if s.serial == 64 { return String::from("serial"); }
+        if c.front && s.tty.owner != 0 { return String::from("occupied"); }
+        s.serial += 1;
+        if c.front { terminal::give(&mut s.tty, s.serial, c.line); }
+        s.jobs.push(members::start(c, s.serial));
+        let mode = if c.front { "fg" } else { "bg" };
+        return format!("launch {}@{} {} {} {:?}", c.job, s.serial, c.name, mode, c.ids);
+    }
+    if c.op == log::INTERRUPT {
+        return terminal::deliver(&s.tty, &s.jobs);
+    }
+    let Some(i) = members::find(&s.jobs, c.job) else {
+        return String::from("unknown");
+    };
+    if s.jobs[i].serial != c.serial { return String::from("stale"); }
+    if c.op == log::WAIT {
+        if s.jobs[i].tally.live != 0 {
+            return String::from("pending");
+        }
+        let job = s.jobs.remove(i);
+        let last = job.pipeline[job.pipeline.len() - 1];
+        return format!("wait {}@{} {}", job.number, job.serial, last.state);
+    }
+    if c.op == log::FG || c.op == log::BG {
+        return resume::apply(&mut s.jobs[i], &mut s.tty, c);
+    }
+    unreachable!()
+}
+
+fn emit(s: &Shell, line: usize, mut answer: String, out: &mut Stdout) {
+    terminal::describe(&s.tty, &mut answer);
+    members::describe(&s.jobs, &mut answer);
+    out.write(format!("{} {}\n", line, answer).as_bytes());
+}
+
+fn flush(s: &mut Shell, pending: &mut Vec<lane::Event>, round: &mut usize, out: &mut Stdout) {
+    if pending.is_empty() { return; }
+    *round += 1;
+    let requests = batch::split(&s.jobs, pending, 2, *round);
+    let replies = batch::serial(requests);
+    let ordered = match validate::inspect(&s.jobs, pending, &replies, 2, *round) {
+        Ok(changes) => changes,
+        Err(_) => {
+            let retry = batch::serial(batch::split(&s.jobs, pending, 2, *round));
+            validate::inspect(&s.jobs, pending, &retry, 2, *round).unwrap()
+        }
+    };
+    for d in ordered {
+        if d.reason == lane::ACCEPT {
+            let j = batch::commit(&mut s.jobs, d);
+            terminal::release(&mut s.tty, &s.jobs[j], &d.event);
+        }
+        emit(s, d.event.line, lane::message(d), out);
+    }
+    pending.clear();
+}
+
+pub fn replay(lines: &[&str], out: &mut Stdout, cuts: usize) {
+    let mut s = Shell { tty: terminal::free(), jobs: Vec::new(), serial: 0 };
+    let mut slots = ledger::Slots::Empty;
+    let mut pending = Vec::new();
+    let mut round = 0usize;
+    for i in 0..lines.len() {
+        let answer = match log::decode(i + 1, lines[i]) {
+            Ok(c) => {
+                if c.op >= log::STOP && c.op <= log::EXIT {
+                    pending.push(lane::event(&c));
+                    // Optional cuts are used only by the partition witness.
+                    if i > 0 && i <= 3 && cuts & (1usize << (i - 1)) != 0 {
+                        flush(&mut s, &mut pending, &mut round, out);
+                    }
+                    continue;
+                }
+                flush(&mut s, &mut pending, &mut round, out);
+                let before = s.jobs.len();
+                let mut text = execute(&mut s, &c);
+                if s.jobs.len() > before {
+                    slots = ledger::open(slots, c.job, s.serial, c.name, &mut text);
+                } else if s.jobs.len() < before {
+                    slots = ledger::wait(slots, c.serial, &mut text);
+                }
+                text
+            }
+            Err(e) => {
+                flush(&mut s, &mut pending, &mut round, out);
+                format!("error {} {}", e.field, e.reason)
+            }
+        };
+        emit(&s, i + 1, answer, out);
+    }
+    flush(&mut s, &mut pending, &mut round, out);
+    let tail = ledger::finish(slots);
+    out.write(tail.as_bytes());
+    out.write(b"\n.\n");
+}

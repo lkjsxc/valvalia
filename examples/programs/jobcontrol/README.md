@@ -9,8 +9,8 @@ its library and put rustc (edition 2021) on PATH.
 ```sh
 p=examples/programs/jobcontrol
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter --grant input --grant out < "$p/fixtures/01.log"
-python3 -B "$p/check.py" interpreter --through 8
-python3 -B "$p/check.py" native --through 8
+python3 -B "$p/check.py" interpreter --through 9
+python3 -B "$p/check.py" native --through 9
 rustc --edition=2021 "$p/model.rs" -o target/job-model
 target/job-model < "$p/fixtures/01.log"
 ```
@@ -67,3 +67,9 @@ Consecutive reports split by member ID modulo two. Each slot sees a launch
 directory, its own members and only its reports. A control, syntax error
 or log boundary flushes the batch. The owner replays deltas and refusals in
 event order, including repeated reports about the same member.
+
+The owner checks slot and round uniqueness, each echoed input, prior state,
+refusal reason, transition and complete next state against a private replay.
+Only validated replies reach the terminal. A failed proposal is discarded and
+retried serially. The audit entry tests 16 corrupt proposals with clean retries
+and all eight partitions of four consecutive reports.

@@ -88,6 +88,11 @@ def check(engine, n, work, exhaustive):
     compare(engine, run(command, data, timeout=1200 if exhaustive else 90), answer)
     if n >= 4:
         mutation(command, work)
+    if n >= 9:
+        cuts = (HERE / "fixtures/09.log").read_text().splitlines()
+        audit = [V, "run", HERE / "audit.vva", *FLAGS, "--engine", engine, "--grant", "out"]
+        compare("all eight cuts", run(audit), expected([cuts]) * 8)
+        print("16 exact proposal refusals with fresh retries, 8 batch partitions")
     print(f"PASS {engine} through {n}, Rust + Python, {len(logs)} logs, "
           f"{sum(map(len, logs))} events, {len(answer)} bytes")
 
