@@ -138,3 +138,37 @@ nanoseconds. The Python driver recomputes all 64 checks directly from
 the eight versions. The Rust comparison uses dense rows with job-tagged
 counts and valid inputs. Only the product performs preflight overflow
 checks. Timings describe individual runs, with no speed threshold.
+
+## Checks
+
+Set `VALVALIA_COMPILER` to an absolute executable path. Use Python 3,
+rustc on PATH and a writable repository `target/`. Commands below use
+fresh files under that directory.
+
+```sh
+mkdir -p target
+rustc --edition=2021 "$P/witness.rs" -o target/patch-rust
+target/patch-rust "$P/fixtures/one.info"
+for engine in interpreter native; do
+  python3 -B "$P/check.py" "$engine" --through 12
+  python3 -B "$P/mutation.py" "$engine"
+done
+```
+
+The driver writes the expected output before invoking the program.
+Use a lower stage for a smaller cumulative run. The Rust reader
+parses whole records and checks the same LCOV examples. Python builds
+diffs from tagged edits, also reads a hand-authored diff, generates
+LCOV from tables and recomputes the entire accepted snapshot on each
+event. Tests include every cut of a CRLF sample and all finish orders
+of three attempts. The mutation command copies sources to scratch and
+removes the call that drops old contributions. Success requires the
+unchanged oracle to match the correct program and reject exactly the
+stale third snapshot.
+
+Stage 12 runs six refused sources and six accepted counterparts. Five
+pairs also go through rustc. The shared cases exercise keeping a slice
+of a discarded block, changing the manifest under a live view, clearing
+a pending record under a loan, sending a report twice, and simultaneous
+exclusive access to one position. The last pair checks valvalia's
+worker stdout restriction. The accepted form writes after the join.

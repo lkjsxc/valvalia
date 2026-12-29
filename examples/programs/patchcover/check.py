@@ -4,6 +4,7 @@ from itertools import permutations
 import difflib
 import edits
 import speed
+import controls
 from oracle import lcov, summary, replay, one_record_peak
 import os
 from pathlib import Path
@@ -199,12 +200,14 @@ def cases(t, n):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=("interpreter", "native"))
-    p.add_argument("--through", type=int, choices=range(1, 12), required=True)
+    p.add_argument("--through", type=int, choices=range(1, 13), required=True)
     args = p.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
         suite = Suite(Path(tmp))
         cases(suite, args.through)
+        if args.through >= 12:
+            controls.check(suite.root, args.engine)
         suite.verify(args.engine)
         if args.through >= 11:
             speed.verify(suite.root, args.engine, run, compare)
