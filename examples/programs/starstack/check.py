@@ -422,6 +422,9 @@ def check(engine, through, only_time=False):
     compare(engine, run(cmd, data), pairs)
     if through >= 11:
         measure(engine, rust)
+    if through >= 12:
+        import refusals
+        refusals.check(engine, V, FLAGS, WORK)
     print(f"{engine} through {through} complete {len(pairs)}/{len(pairs)} requests vs Python and Rust")
 
 

@@ -1,0 +1,11 @@
+fn worker(exposure: &[u8]) -> u8 {
+    let mut value = exposure[0];
+    value = 0;
+    value
+}
+fn main() {
+    let grid = [7u8, 3];
+    let input = &grid[..];
+    let (job, local) = std::task::spawn(|| worker(input), || input[1]);
+    assert!(job.join() + local == 3);
+}

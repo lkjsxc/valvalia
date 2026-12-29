@@ -7,8 +7,8 @@ adjacent library. The comparison uses Python 3 and rustc.
 ```sh
 V="$VALVALIA_COMPILER"
 "$V" run examples/programs/starstack/main.vva --no-store --library-dir "${V%/*}/library" --engine native --grant input --grant out < examples/programs/starstack/fixtures/row.txt
-python3 -B examples/programs/starstack/check.py interpreter --through 11
-python3 -B examples/programs/starstack/check.py native --through 11
+python3 -B examples/programs/starstack/check.py interpreter --through 12
+python3 -B examples/programs/starstack/check.py native --through 12
 rustc -O --edition=2021 examples/programs/starstack/reference.rs -o target/star-reference
 target/star-reference < examples/programs/starstack/fixtures/row.txt
 ```
@@ -161,3 +161,25 @@ followed by row-major `sample middle present kept sum` lines. The final
 `ns` line records elapsed nanoseconds for alignment, sorting and rolling.
 Run these commands with valid frame data. The Python driver checks every
 shift, every sample summary and the counters before printing timings.
+
+## Refusal pairs
+
+The [six pairs](mistakes/) have executable `.ok.vva` twins. The driver
+checks the first valvalia diagnostic by location, code and reason and the
+first Rust diagnostic by location and code. Both passing programs must
+run. Rust uses a scoped thread and unwraps the join result for the worker
+case. The function trying to write to the input is identical. The other
+five are shared sources.
+
+| Mistake | valvalia | Rust |
+| --- | --- | --- |
+| Two darks in a three-sample array | E_TYPE | E0308 |
+| A slice of a local row after return | E_BORROW | E0515 |
+| Free the reference while its score iterator lives | E_BORROW | E0505 |
+| Two mutable loans of the same histogram bin | E_BORROW | E0499 |
+| Read the moved band | E_MOVE | E0382 |
+| Write through a worker's shared exposure | E_BORROW | E0594 |
+
+The score iterator has an opaque return type. The passing twin explicitly
+drops the iterator before freeing its reference. Moving the last read
+earlier alone still leaves the iterator alive on both compilers.

@@ -1,0 +1,10 @@
+fn terms(reference: &[u8]) -> impl Iterator<Item = &u8> + '_ {
+    reference.iter()
+}
+fn main() {
+    let reference = vec![7u8, 8];
+    let mut score = terms(&reference);
+    assert!(*score.next().unwrap() == 7);
+    drop(score);
+    drop(reference);
+}
