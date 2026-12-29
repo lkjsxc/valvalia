@@ -3,7 +3,7 @@ import argparse
 import os
 from pathlib import Path
 import subprocess
-from oracle import shared
+from oracle import shared, evidence
 
 HERE = Path(__file__).resolve().parent
 WORK = Path("target/pluralcheck")
@@ -56,6 +56,22 @@ def cases(stage):
             yield frame("tree 0", "", template), f"error fr 1 {at+3} {cause}\n"
 
 
+    if stage >= 4:
+        for a, b, n in [
+            ("$file then $n$file", "$n $file $file", 0),
+            ("$file$file$n", "$n$file$item", 61),
+            ("[%3=1|[=4|$a|$b]|$c]", "$a", 4),
+            ("[%3=1|[=4|$a|$b]|$c]", "$b", 7),
+            ("[%3=1|[=4|$a|$b]|$c]", "$c", 6),
+            ("$$$z", "[=1000000000|$z|$no]", 10**9),
+        ]:
+            yield frame(f"at {n} {n}", a, b), "fr K " + evidence(a, b, n)
+        yield frame("at 0 1", "", ""), "error request 1 1 count\n"
+        yield frame("at 1 1 fr Bad", "", ""), "error request 1 1 selection\n"
+        yield ("at 1 0 fr B\n@\nA\t$x\nB\t$b\n@fr\nB\t$b\n.\n",
+               "fr B " + evidence("$b", "$b", 0))
+
+
 def run(cmd, data=b"", timeout=45):
     result = subprocess.run(cmd, input=data, stdout=subprocess.PIPE, timeout=timeout)
     result.check_returncode()
@@ -95,6 +111,6 @@ def check(engine, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 4))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 5))
     args = parser.parse_args()
     check(args.engine, args.through)

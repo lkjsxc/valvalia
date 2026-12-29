@@ -5,8 +5,8 @@ Run from the repository root with `VALVALIA_COMPILER` set to the compiler beside
 ```sh
 p=examples/programs/pluralcheck
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$p/fixtures/keys.txt"
-python3 -B "$p/check.py" interpreter --through 3
-python3 -B "$p/check.py" native --through 3
+python3 -B "$p/check.py" interpreter --through 4
+python3 -B "$p/check.py" native --through 4
 ```
 
 Send LF lines. A request starts with `keys M`, where M is the inclusive maximum count
@@ -34,3 +34,9 @@ with divisor (zero means exact) and value. Write `[=61|yes|no]` or
 to depth 16. Decimal constants are 0 through 1000000000, divisors 2 through
 6, residues strictly less than the divisor. No whitespace inside conditions.
 Each ordinary text run, escape, name and choice counts as one node.
+
+`at M N` evaluates every common key at N (0 through M). Append a locale and
+key to select one message, for example `at 120 61 fr File`. Y selects the first
+arm, N the second. Paths give choice spans, names preserve selection order,
+and frequencies and differences use byte order. Words and ordering do not
+affect the verdict. A second occurrence still counts.

@@ -1,3 +1,4 @@
+mod eval;
 mod tree;
 mod lex;
 mod catalog;
@@ -15,6 +16,7 @@ fn execute(req: &Request, out: &mut String) -> Result<(), Fault> {
         for book in &req.locales { tree::inspect(book, out)?; }
         return Ok(());
     }
+    if req.mode.as_str() == "at" { return eval::at(req, out); }
     if req.mode.as_str() != "keys" || !req.args.is_empty() {
         return Err(command_error("arguments"));
     }
