@@ -62,3 +62,75 @@ impl Index {
         Ok(())
     }
 }
+
+impl Line {
+    fn without(&self, job: usize) -> usize {
+        let mut sum = 0usize;
+        for part in &self.parts {
+            if part.job != job {
+                sum += part.count;
+            }
+        }
+        sum
+    }
+
+    fn remove(&mut self, job: usize) {
+        self.parts.retain(|part| part.job != job);
+        self.mentions = self.parts.len();
+        self.hits = self.without(job);
+    }
+}
+
+struct Change {
+    position: usize,
+    part: Part,
+}
+
+pub struct Delta {
+    changes: Vec<Change>,
+    pub examined: usize,
+}
+
+impl Delta {
+    /// Preflight the entire report. A row can occur in more than one test.
+    /// Start from other jobs only, then accumulate this candidate exactly once.
+    pub fn prepare(index: &Index, patch: &Patch, job: usize, report: &Report) -> Result<Delta, Fault> {
+        let mut pending = vec![None; patch.size];
+        let mut changes = Vec::new();
+        let mut examined = 0usize;
+        for (r, record) in report.records.iter().enumerate() {
+            for d in &record.rows {
+                examined += 1;
+                if let Some(position) = patch.lookup(&record.path, d.line) {
+                    let base = match pending[position] {
+                        Some(value) => value,
+                        None => index.lines[position].without(job),
+                    };
+                    if d.hits > COUNT - base {
+                        return Err(bad(record.at, "sum"));
+                    }
+                    pending[position] = Some(base + d.hits);
+                    let part = Part { job, record: r, count: d.hits };
+                    changes.push(Change { position, part });
+                }
+            }
+        }
+        Ok(Delta { changes, examined })
+    }
+
+    /// Only touched positions have to be revisited on a later replacement.
+    pub fn install(self, index: &mut Index, job: usize, previous: &[usize]) -> Vec<usize> {
+        for position in previous {
+            index.lines[*position].remove(job);
+        }
+        let mut active = Vec::new();
+        for change in self.changes {
+            let line = &mut index.lines[change.position];
+            line.mentions += 1;
+            line.hits += change.part.count;
+            line.parts.push(change.part);
+            active.push(change.position);
+        }
+        active
+    }
+}

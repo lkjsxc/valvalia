@@ -2,7 +2,7 @@
 import argparse
 import difflib
 import edits
-from oracle import lcov, summary
+from oracle import lcov, summary, replay
 import os
 from pathlib import Path
 import subprocess
@@ -66,6 +66,18 @@ class Suite:
                 v.parent / "library", "--engine", engine, "--grant", "input",
                 "--grant", f"files={self.root}", "--grant", "out"]
         compare(expected, run(argv, input=commands))
+
+
+def pair(a, b):
+    return [("", "f", {4: a, 5: b})]
+
+
+def regression(t):
+    for f in (HERE / "fixtures").iterdir():
+        (t.root / f.name).write_bytes(f.read_bytes())
+    events = [("A", 1, pair(1, 0)), ("B", 1, pair(0, 1)), ("A", 2, pair(0, 0))]
+    t.case("retry 100 retry.diff retry.jobs retry.plan",
+           replay([("f", 4), ("f", 5)], events, 100, {}))
 
 
 def cases(t, n):
@@ -133,12 +145,20 @@ def cases(t, n):
         t.case(f"jobs 50 {diff} {jobs} {t.put(plan)}",
                summary(edits.read_patch(hand), tables, 50, defaults))
         t.case(f"jobs 50 {diff} {jobs} {t.put('')}", "error 0 incomplete\n")
+    if n >= 7:
+        regression(t)
+        events = [("A", 2, pair(7, 8)), ("B", 1, pair(0, 1)), ("A", 1, pair(0, 0)),
+                  ("A", 2, pair(7, 8)), ("A", 2, pair(1, 0)), ("A", 3, pair(1, 2**32-1)),
+                  ("A", 3, [("", "z", {1: 4})]), ("B", 3, []), ("B", 2, pair(1, 1))]
+        plan = "".join(f"{j} {v} {t.put(lcov(table))}\n" for j, v, table in events)
+        t.case(f"retry 100 retry.diff retry.jobs {t.put(plan)}",
+               replay([("f", 4), ("f", 5)], events, 100, {}))
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=("interpreter", "native"))
-    p.add_argument("--through", type=int, choices=range(1, 7), required=True)
+    p.add_argument("--through", type=int, choices=range(1, 8), required=True)
     args = p.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:

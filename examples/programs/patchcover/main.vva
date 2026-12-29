@@ -1,5 +1,6 @@
 //! Patch Cover. One request per line, one dot after each response.
 mod text;
+mod retry;
 mod book;
 mod manifest;
 mod coverage;
@@ -15,14 +16,20 @@ fn execute(files: &mut ReadDirectory, cmd: &str) -> Result<String, Fault> {
     let name = words.next().ok_or(bad(0, "command"))?;
     let mut out = String::new();
     match op {
-        "jobs" => {
+        "jobs" | "retry" => {
             let gate = summary::Gate::new(text::number(name, 0, 100)?);
             let diff = read(files, words.next().ok_or(bad(0, "command"))?)?;
             let source = read(files, words.next().ok_or(bad(0, "command"))?)?;
             let plan = read(files, words.next().ok_or(bad(0, "command"))?)?;
             let patch = patch::parse(&diff)?;
             let names = manifest::parse(&source)?;
-            book::combine(files, &patch, &names, &plan, &gate, &mut out)?;
+            if op == "jobs" {
+                book::combine(files, &patch, &names, &plan, &gate, &mut out)?;
+            } else {
+                let book = book::Book::new(&patch, names.ids.len());
+                let mut owner = retry::Owner { patch: &patch, names: &names, gate: &gate, book };
+                owner.replay(files, &plan, &mut out)?;
+            }
         }
         "cover" => {
             let percent = text::number(name, 0, 100)?;

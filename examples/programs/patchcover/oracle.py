@@ -59,3 +59,28 @@ def summary(added, jobs, percent, defaults=None):
     verdict = "no-data" if not known else "pass" if hit*100 >= percent*known else "fail"
     out += f"total {totals(lines.values())} {verdict}\n"
     return out + f"misses {len(misses)}" + "".join(f" {i}" for i in misses) + "\n"
+
+
+def replay(added, events, pct, defaults):
+    """Keep only accepted full tables. Revisit every row from scratch."""
+    versions, jobs = {}, {}
+    out = ""
+    for job, version, data in events:
+        old = versions.get(job, 0)
+        if version < old:
+            action = "older"
+        elif isinstance(data, str):
+            action = "reject " + data
+        elif old == version:
+            action = "repeat" if jobs[job] == data else "reject 0 conflict"
+        else:
+            proposed = dict(jobs, **{job: data})
+            fresh = snapshot(added, proposed, defaults)
+            if any(sum(c.values()) > 2**32-1 for _, c in fresh.values()):
+                action = "reject 1 sum"
+            else:
+                versions[job] = version
+                jobs = proposed
+                action = "accepted"
+        out += f"{job} {version} {action}\n" + summary(added, jobs, pct, defaults)
+    return out
