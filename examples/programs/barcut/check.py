@@ -14,7 +14,7 @@ ROOT = HERE.parents[2]
 V = Path(os.environ["VALVALIA_COMPILER"]).resolve()
 FLAGS = ["--no-store", "--library-dir", V.parent / "library"]
 GRANTS = ["--grant", "input", "--grant", "out"]
-STAGES = 10
+STAGES = 11
 
 
 def execute(cmd, data="", timeout=900):
@@ -105,6 +105,13 @@ def check(engine, stage, work, all_prefixes):
         cases.extend(fixture("serial"))
     if stage >= 10:
         cases.extend(fixture("finish"))
+    if stage >= 11:
+        speed = fixture("speed")
+        cases.extend(speed)
+        samples = execute([rust], batch(speed)).splitlines()
+        compare("Rust metrics", "\n".join(s.rsplit(" ns ", 1)[0] for s in samples), speed)
+        jobs = matrix("plain")
+        compare("Rust scoped", execute([rust], batch(jobs)), jobs)
     cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
     output = execute(cmd, batch(cases))
     compare(engine, output, cases)

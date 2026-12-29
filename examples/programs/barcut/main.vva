@@ -6,6 +6,7 @@ mod clamp;
 mod audit;
 mod stop;
 mod serial;
+mod speed;
 mod frontier;
 mod slots;
 mod finish;
@@ -63,6 +64,10 @@ fn answer(line: &str, number: usize) -> Result<String, Fault> {
             words.finish()?;
             Ok(finish::run(&job, number, cfg, rule))
         }
+        "bench" => {
+            let spec = speed::spec(&mut words)?;
+            Ok(speed::run(&job, spec).report(&job))
+        }
         _ => Err(error(1, "command")),
     }
 }
@@ -79,6 +84,18 @@ pub fn main(mut input: Stdin, mut out: Stdout) {
             Err(fault) => fault.show(),
         };
         out.write(reply.as_bytes());
+        out.write(b"\n");
+    }
+}
+
+pub fn measure(mut input: Stdin, mut out: Stdout, mut clock: Clock) {
+    let text = String::from_utf8(input.read_to_end().unwrap()).unwrap();
+    for line in text.lines() {
+        let result = match speed::timed(line, &mut clock) {
+            Ok(answer) => answer,
+            Err(fault) => fault.show(),
+        };
+        out.write(result.as_bytes());
         out.write(b"\n");
     }
 }

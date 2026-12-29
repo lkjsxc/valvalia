@@ -16,7 +16,7 @@ VALVALIA_COMPILER set to the compiler beside the library.
 B=examples/programs/barcut
 V=$VALVALIA_COMPILER
 "$V" run "$B/main.vva" --no-store --library-dir "${V%/*}/library" --engine native --grant input --grant out < "$B/stock.txt"
-stage=9
+stage=11
 python3 -B "$B/check.py" interpreter --through "$stage"
 python3 -B "$B/check.py" native --through "$stage"
 rustc --edition=2021 -O "$B/witness.rs" -o target/barcut-rust
@@ -108,3 +108,29 @@ at a zero-piece stop and offers the old joined replies. Between passes
 the owner shares the lowest complete candidate cost. Only strictly
 more expensive prefixes can be discarded. Every affected ancestor stays
 out of the cache.
+
+`bench` takes a policy and positive quantum. `plain` and `saved` finish a
+first choice per pass within the total 100,000-visit cap. `keep` resumes
+after each quantum. `restart` replays to the same cumulative allowance.
+Both use plain search to isolate the cost of rebuilding stacks. The byte
+count sums the printable plans sent back each pass, excluding newlines,
+envelopes and absent answers. See [measurements](timing.md).
+
+The Rust witness accepts `stock`, `plain` and the benchmark fixtures.
+It uses scoped first-choice groups for `plain`, checks winning assignments
+with residual lengths, and runs the timing trials serially. Compare only
+complete searches across implementations. Rust counts first-choice
+attempts and valvalia's recursive `plain` counts the root.
+
+```sh
+target/barcut-rust < "$B/exact.txt"
+for engine in interpreter native
+do
+    python3 -B "$B/measure.py" "$engine"
+    "$V" run "$B/tests/bucket.vva" --engine "$engine" --no-store --library-dir "${V%/*}/library" --grant clock --grant out
+done
+```
+
+Only the `measure` entry needs `clock` in addition to input and output.
+It reads the same benchmark lines and appends nanoseconds. The standalone
+loop reduction uses the clock and output only.
