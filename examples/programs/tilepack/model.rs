@@ -47,7 +47,10 @@ fn digits(p: &[u8]) -> String {
 fn solve(line: &str) -> Answer<String> {
     let mut r = Reader { tokens: line.split_whitespace(), at: 0 };
     let op = r.next()?;
-    if op == "play" { return playback(&mut r); }
+    if op == "play" { return playback(&mut r,None); }
+    if op == "seek" {
+        let args = [r.num(256)?,r.small(usize::MAX)?,r.small(usize::MAX)?,r.small(usize::MAX)?];
+        return playback(&mut r,Some(args)); }
     if op == "tiny" {
         let mut out = String::from("cost ");
         for _ in 0..r.num(1000)? {
@@ -264,7 +267,7 @@ impl Reader<'_> {
     }
 }
 
-fn playback(r: &mut Reader) -> Answer<String> {
+fn playback(r: &mut Reader, query: Option<[usize;4]>) -> Answer<String> {
     r.tag("TP1")?;
     let s = r.small(usize::MAX)?;
     if s!=2 && s!=8 {return Err(format!("side {}",r.at-1));}
@@ -298,26 +301,38 @@ fn playback(r: &mut Reader) -> Answer<String> {
         dict.push(p);
     }
     let mut bank = vec![None; k];
+    let mut since = vec![0;k];
+    let mut focus = String::new();
+    let [period,start,target,cell] = query.unwrap_or([1,0,0,0]);
+    if start > target || start%period != 0 { return Err("snapshot 2".into()); }
+    if target>=n {return Err("frame 3".into());}
+    if cell>=w*h {return Err("cell 4".into());}
     let mut output = String::new();
     let mut cost = 0;
-    for _ in 0..n {
+    for t in 0..n {
         r.tag("F")?;
         let mut written = vec![];
         for _ in 0..r.small(k)? {
             let j = r.small(k-1)?;
             if written.contains(&j) {return Err(format!("duplicate {}",r.at-1));}
             written.push(j);
+            since[j]=t;
             bank[j] = Some(r.small(count-1)?);
             cost+=1;
         }
         r.tag("D")?;
         output.push(' ');
-        for _ in 0..h {
+        for y in 0..h {
             let mut row = vec![];
-            for _ in 0..w {
+            for x in 0..w {
                 let j = r.small(k-1)?;
                 let id = bank[j].ok_or_else(|| format!("empty {}",r.at-1))?;
-                row.push(reflect(&dict[id],s,r.small(3)?));
+                let flip = r.small(3)?;
+                if t==target && y*w+x==cell {
+                    let key = hex(&encode(&dict[id],s));
+                    focus = format!("from {start} at {t} slot {j} since {} bytes {key} flip {flip} pixels",since[j]);
+                }
+                row.push(reflect(&dict[id],s,flip));
             }
             for i in 0..s {
                 for p in &row {output+=&digits(&p[i*s..i*s+s]);}
@@ -325,5 +340,8 @@ fn playback(r: &mut Reader) -> Answer<String> {
         }
     }
     if r.tokens.next().is_some() {return Err(format!("extra {}",r.at));}
+    if query.is_some() {
+        return Ok(format!("{focus} {}",output.split_whitespace().nth(target).unwrap()));
+    }
     Ok(format!("pixels {cost}{output}"))
 }

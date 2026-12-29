@@ -156,6 +156,22 @@ def malformed():
     yield "play TP1 8 32 32 1 2", "err work 6"
 
 
+def seeks(frames, k, period):
+    words,steps = schedule(frames,k)
+    text = file_text(frames,k)
+    slots = {}
+    for t,(writes,draw) in enumerate(steps):
+        for j,i in writes:
+            slots[j] = (words[i].hex(),t)
+        pixels = screens(frames,2,2)[t]
+        for start in range(0,t+1,period):
+            for cell in {0,len(draw)-1}:
+                j,f = draw[cell]
+                v,since = slots[j]
+                yield (f"seek {period} {start} {t} {cell} "+text,
+                       f"from {start} at {t} slot {j} since {since} bytes {v} flip {f} pixels {pixels}")
+
+
 def cases(n):
     yield (HERE / "fixtures/grid.txt").read_text().strip(), "tiles 0011 3202 2233 1000"
     yield "grid 2 1 1 1 2 00 11 22 33", "tiles 0011 2233"
@@ -220,6 +236,13 @@ def cases(n):
         yield request("file",solid("01"),1), "err capacity 0 2 1"
         yield from malformed()
 
+    if n >= 8:
+        yield from seeks(solid("01","01","22","00"),2,2)
+        yield from seeks(MIRRORS,3,1)
+        text = file_text(solid("01","22"))
+        for args,err in [("2 1 1 0","snapshot 2"),("2 0 2 0","frame 3"),("1 0 1 2","cell 4")]:
+            yield "seek "+args+" "+text,"err "+err
+
 
 def run(argv, data=b""):
     result = subprocess.run(argv, input=data, stdout=subprocess.PIPE, timeout=240)
@@ -259,7 +282,7 @@ def check(engine, n, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 8), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 9), required=True)
     args = parser.parse_args()
     target = HERE.parents[2] / "target"
     target.mkdir(exist_ok=True)

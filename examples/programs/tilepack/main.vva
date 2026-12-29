@@ -7,6 +7,7 @@ mod future;
 mod tiny;
 mod wire;
 mod player;
+mod seek;
 mod input;
 mod grid;
 
@@ -14,6 +15,9 @@ use input::{Fields, Fault, fail};
 
 fn execute(fields: &mut Fields) -> Result<String, Fault> {
     let verb = fields.word()?;
+    if verb == "seek" {
+        return seek::explain(fields);
+    }
     if verb == "play" {
         let file = wire::read(fields)?;
         return Ok(player::play(&file));
