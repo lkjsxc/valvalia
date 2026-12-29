@@ -1,0 +1,6 @@
+pub fn main() {
+    let mut history = vec![7u8];
+    let base = &history[0];
+    history[0] = 9;
+    assert!(*base == 7);
+}

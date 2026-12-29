@@ -1,6 +1,7 @@
 """Check complete scripts against expected output on one engine and in Rust."""
 import oracle
 import benchmark
+import controls
 import argparse
 import difflib
 import os
@@ -146,6 +147,8 @@ def check(engine, stage, work, mutate):
         assert oracle.unpack(got, work) >= 5
     if stage >= 7:
         assert oracle.unpack(oracle.reassemble(got), work) >= 131
+    if stage >= 12:
+        controls.check(V, OPTIONS, engine, work, run)
     print(f"PASS {engine} through {stage} + Rust, {len(batch)}/{len(batch)} scripts, "
           f"{len(got.splitlines())} lines complete")
 
@@ -153,7 +156,7 @@ def check(engine, stage, work, mutate):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 12), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 13), required=True)
     parser.add_argument("--mutation", action="store_true")
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)

@@ -1,0 +1,9 @@
+fn source<'a>(owner: &'a [u8]) -> &'a [u8] {
+    let local = owner.to_vec();
+    assert!(local.len() == 1);
+    &local[..]
+}
+pub fn main() {
+    let frame = [7u8];
+    assert!(source(&frame)[0] == 7);
+}

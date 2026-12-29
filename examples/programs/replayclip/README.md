@@ -6,8 +6,8 @@ with its library beside it. Rust and Python 3 are required for the comparison.
 ```sh
 P=examples/programs/replayclip
 "$VALVALIA_COMPILER" run "$P/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$P/fixtures/01-capture.in"
-python3 -B "$P/check.py" interpreter --through 11
-python3 -B "$P/check.py" native --through 11
+python3 -B "$P/check.py" interpreter --through 12
+python3 -B "$P/check.py" native --through 12
 rustc --edition=2021 -O "$P/witness.rs" -o target/replay-rust
 target/replay-rust < "$P/fixtures/01-capture.in"
 ```
@@ -112,3 +112,20 @@ is excluded. Interpreter time includes loading and checking the IR.
 `--hex` compares two output loops on 96 rows of 192 bytes.
 
 [Measured timings and payload counts](measurements.md) cover both layouts.
+
+### Compiler controls
+
+Stage 12 compiles the six pairs under [controls](controls/) and runs each
+passing twin. It checks the diagnostic, source location and relevant cause
+for the refused form. Rust compiles the same first four files. The shared
+writer case uses scoped Rust threads to reproduce the overlap. Rust has no
+corresponding output grant rule.
+
+| Mistake | valvalia | Rust |
+| --- | --- | --- |
+| Evict while holding a deque reference | E_BORROW | E0502 |
+| Return a slice of a local frame | E_BORROW | E0515 |
+| Overwrite borrowed history | E_BORROW | E0502 |
+| Read packet bytes after delivery | E_MOVE | E0382 |
+| Give two workers one writable history | E_BORROW | E0499 |
+| Send the owner's output grant into a parallel call | E_AUTHORITY | — |
