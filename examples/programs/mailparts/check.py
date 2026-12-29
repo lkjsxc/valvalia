@@ -61,6 +61,8 @@ def cases(stage):
         yield from stage6()
     if stage >= 7:
         yield from stage7()
+    if stage >= 8:
+        yield from stage8()
 
 
 def cases_end():
@@ -246,6 +248,18 @@ def stage7():
     yield "list", h+data, row("1","full",len(h),len(h+data),8192)
     yield "1", h+data+b"x", f"error decoded-size {len(h+data)}\n"
     yield "list", h+b"X"*999, f"error line {len(h)+998}\n"
+
+
+def stage8():
+    tree = [("x",b"AB\0",b"base64"),[("x",b"\xff!",b"quoted-printable")],
+            ("y", b"1\r\n", b"7bit"), ("z", b"", b"base64"), ("t", b"last", b"7bit")]
+    for slots in range(1,5):
+        for cmd, msg, answer in generated(tree):
+            yield f"{cmd}|{slots}|{slots}", msg, answer
+    first, tail, close = damaged()
+    for data, error, pos in [(b"=F","escape",0), (b"XX=G","hex",3)]:
+        yield "1.1|2|1", first+tail+data+close, f"error {error} {len(first+tail)+pos}\n"
+    yield "1|5|1", NL, "error plan 0\n"
 
 
 def frame(cmd, mail):

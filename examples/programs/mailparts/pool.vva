@@ -1,0 +1,104 @@
+use crate::tree::Node;
+use crate::worker::{self, Slot};
+use crate::mailbox::{self, Receipt};
+use crate::output::Checked;
+use crate::problem::{at, Fault};
+
+pub struct Plan {
+    pub width: usize,
+    pub budget: usize,
+}
+
+pub fn configure(spec: &str) -> Option<Plan> {
+    let (slots, chunk) = spec.split_once('|')?;
+    let width = slots.parse::<usize>().ok()?;
+    let budget = chunk.parse::<usize>().ok()?;
+    if width == 0 || width > 4 || budget == 0 {
+        return None;
+    }
+    Some(Plan { width, budget })
+}
+
+pub struct Session {
+    sequence: usize,
+    slots: Vec<Slot>,
+}
+
+pub fn session() -> Session {
+    Session { sequence: 0, slots: Vec::new() }
+}
+
+fn receive(mail: &[u8], slot: &mut Slot, records: &mut [Receipt]) -> Result<bool, Fault> {
+    let Some(reply) = slot.reply.take() else {
+        return Ok(false);
+    };
+    let Some(task) = &slot.task else {
+        return Err(at("orphan", 0));
+    };
+    let record = &mut records[task.leaf];
+    if !record.accept(mail, task.start, task.end, reply)? {
+        return Err(at("delivery", task.start));
+    }
+    if record.done {
+        slot.task = None;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+// Search errors after the last join. Traversing the receipts in their
+// original order gives deterministic file order even when jobs finish early.
+fn collect(records: Vec<Receipt>) -> Result<Checked, Fault> {
+    let mut bodies = Vec::new();
+    for record in records {
+        if let Some(error) = record.fault {
+            return Err(error);
+        }
+        if !record.done {
+            return Err(at("incomplete", bodies.len()));
+        }
+        bodies.push(record.body);
+    }
+    Ok(Checked { bodies })
+}
+
+impl Session {
+    fn resize(&mut self, width: usize) {
+        self.slots.truncate(width);
+        while self.slots.len() < width {
+            self.slots.push(worker::idle());
+        }
+    }
+
+    pub fn decode(&mut self, mail: &[u8], nodes: &[Node], ids: &[usize], plan: Plan)
+        -> Result<Checked, Fault> {
+        self.sequence += 1;
+        self.resize(plan.width);
+        let mut records = Vec::new();
+        for &id in ids {
+            records.push(mailbox::begin(self.sequence, &nodes[id].path));
+        }
+        let mut next = 0;
+        let mut done = 0;
+        while done < ids.len() {
+            for slot in &mut self.slots {
+                if slot.task.is_none() && next < ids.len() {
+                    let node = &nodes[ids[next]];
+                    let ticket = records[next].expected.copy_id();
+                    slot.assign(next, ticket, node.head.body, node.end, &node.head.transfer);
+                    next += 1;
+                }
+                slot.prepare(plan.budget);
+            }
+            for slot in &mut self.slots {
+                slot.run(mail);
+            }
+            for slot in &mut self.slots {
+                if receive(mail, slot, &mut records)? {
+                    done += 1;
+                }
+            }
+        }
+        collect(records)
+    }
+}

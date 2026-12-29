@@ -1,6 +1,9 @@
 mod header;
 mod delimiter;
 mod tree;
+mod mailbox;
+mod worker;
+mod pool;
 mod visit;
 mod wire;
 mod render;
@@ -13,7 +16,7 @@ mod problem;
 
 use problem::Fault;
 
-fn process(mail: &[u8], command: &str) -> Result<String, Fault> {
+fn process(session: &mut pool::Session, mail: &[u8], command: &str) -> Result<String, Fault> {
     if mail.len() > wire::MAX_MESSAGE {
         return Err(problem::at("message-size", wire::MAX_MESSAGE));
     }
@@ -21,22 +24,31 @@ fn process(mail: &[u8], command: &str) -> Result<String, Fault> {
     if command == "headers" {
         return Ok(format!("headers 0..{} {} {}\n", head.body, head.media, head.transfer));
     }
+    let (command, spec) = command.split_once('|').unwrap_or((command, ""));
     let (command, cuts) = command.split_once('@').unwrap_or((command, ""));
     let nodes = tree::parse(mail, head)?;
     let mut listing = visit::Listing { leaves: Vec::new() };
     visit::walk(&nodes, 0, &mut listing);
-    let all = decode::validate(mail, &nodes, &listing.leaves, cuts)?;
+    let all = if spec.is_empty() {
+        decode::validate(mail, &nodes, &listing.leaves, cuts)?
+    } else {
+        let Some(plan) = pool::configure(spec) else {
+            return Err(problem::at("plan", 0));
+        };
+        session.decode(mail, &nodes, &listing.leaves, plan)?
+    };
     output::publish(&nodes, &listing.leaves, all, command)
 }
 
-fn reply(mail: &[u8], command: &str) -> String {
-    match process(mail, command) {
+fn reply(session: &mut pool::Session, mail: &[u8], command: &str) -> String {
+    match process(session, mail, command) {
         Ok(text) => text,
         Err(fault) => fault.describe(),
     }
 }
 
 pub fn main(mut input: Stdin, mut out: Stdout, mut args: Arguments) {
+    let mut session = pool::session();
     let options = args.args();
     let command = if options.is_empty() {
         "list"
@@ -52,7 +64,7 @@ pub fn main(mut input: Stdin, mut out: Stdout, mut args: Arguments) {
         Ok(data) => data,
     };
     if command != "batch" {
-        out.write(reply(&bytes, command).as_bytes());
+        out.write(reply(&mut session, &bytes, command).as_bytes());
         return;
     }
     let mut offset = 0;
@@ -61,7 +73,7 @@ pub fn main(mut input: Stdin, mut out: Stdout, mut args: Arguments) {
             out.write(b"error framing 0\n");
             return;
         };
-        let response = reply(&bytes[frame.start..frame.end], frame.command);
+        let response = reply(&mut session, &bytes[frame.start..frame.end], frame.command);
         out.write(response.as_bytes());
         out.write(b".\n");
         offset = frame.end;

@@ -1,0 +1,91 @@
+use crate::problem::{at, Fault};
+
+// All fields of a delivery are owned. In particular neither a path nor
+// the evidence for a rejected token points back into a worker's input.
+pub struct Ticket {
+    pub message: usize,
+    pub path: String,
+    pub chunk: usize,
+}
+
+impl Ticket {
+    pub fn copy_id(&self) -> Ticket {
+        Ticket {
+            message: self.message,
+            path: self.path.clone(),
+            chunk: self.chunk,
+        }
+    }
+
+    pub fn matches(&self, other: &Ticket) -> bool {
+        self.message == other.message && self.path == other.path && self.chunk == other.chunk
+    }
+}
+
+pub enum Payload {
+    Bytes(Vec<u8>),
+    Failed(Fault),
+    Finished,
+}
+
+pub struct Reply {
+    pub ticket: Ticket,
+    pub payload: Payload,
+}
+
+pub struct Receipt {
+    pub expected: Ticket,
+    pub body: Vec<u8>,
+    pub fault: Option<Fault>,
+    pub done: bool,
+}
+
+pub fn begin(message: usize, path: &str) -> Receipt {
+    Receipt {
+        expected: Ticket { message, path: path.to_owned(), chunk: 0 },
+        body: Vec::new(),
+        fault: None,
+        done: false,
+    }
+}
+
+pub struct Evidence<'a> {
+    pub offset: usize,
+    pub bytes: &'a [u8],
+}
+
+// Scope the view to the owner. A reply referring outside its own leaf is
+// invalid even if its offset is a valid position elsewhere in this mail.
+pub fn locate<'a>(mail: &'a [u8], start: usize, end: usize, fault: &Fault)
+    -> Result<Evidence<'a>, Fault> {
+    let offset = fault.offset;
+    if offset < start || offset >= end || end > mail.len() {
+        return Err(at("bad-offset", offset));
+    }
+    Ok(Evidence { offset, bytes: &mail[offset..offset + 1] })
+}
+
+impl Receipt {
+    pub fn accept(&mut self, mail: &[u8], start: usize, end: usize, reply: Reply)
+        -> Result<bool, Fault> {
+        if self.done || !self.expected.matches(&reply.ticket) {
+            return Ok(false);
+        }
+        match reply.payload {
+            Payload::Bytes(bytes) => {
+                self.body.extend_from_slice(&bytes);
+            }
+            Payload::Failed(error) => {
+                let evidence = locate(mail, start, end, &error)?;
+                assert_eq!(evidence.bytes[0], mail[evidence.offset]);
+                self.fault = Some(error);
+                self.done = true;
+            }
+            Payload::Finished => {
+                self.done = true;
+            }
+        }
+        self.expected.chunk += 1;
+        Ok(true)
+    }
+}

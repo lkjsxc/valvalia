@@ -7,7 +7,7 @@ Run from the repository root with the prebuilt compiler and its adjacent library
 V=$VALVALIA_COMPILER
 printf 'Subject: Example\r\n\r\nOne' | "$V" run examples/programs/mailparts/main.vva --no-store --library-dir "${V%/*}/library" --engine native --grant args --grant input --grant out -- headers
 for e in interpreter native; do
-    python3 -B examples/programs/mailparts/check.py "$e" --through 7
+    python3 -B examples/programs/mailparts/check.py "$e" --through 8
 done
 ```
 
@@ -71,3 +71,21 @@ then validate every leaf. The first bad leaf in file order wins. Report
 its first detected error, including the encoded byte which would take the
 output over 8,192 bytes. Only resolve a path and render the result after
 validation. Failure emits one error line and no listing or attachment bytes.
+
+For serial worker checks append |slots|budget, e.g. list|3|64. Use one
+to four slots, with a positive byte budget per pass. A slot retains the
+decoder until a separate finish request or a failure. A reply owns a
+message number, path, chunk index and bytes or offsets. The owner rebuilds
+the failing input view and checks its range. The Rust comparison runs
+whole leaves in scoped workers and returns results in file order.
+
+Try the [two reports](fixtures/two-reports.txt) from the repository root.
+The fixture is stored with LF to make it easy to inspect. Restore CRLF on
+input. The first attachment yields 414200 and the second yields 4200.
+
+```sh
+for cmd in list 1.1.1 1.2 '1.1.1|2|1'; do
+    sed 's/$/\r/' examples/programs/mailparts/fixtures/two-reports.txt |
+      "$V" run examples/programs/mailparts/main.vva --no-store --library-dir "${V%/*}/library" --engine interpreter --grant args --grant input --grant out -- "$cmd"
+done
+```

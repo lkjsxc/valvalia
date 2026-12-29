@@ -218,8 +218,25 @@ fn descend(raw:&[u8],h:Head,path:String,stack:&mut Vec<String>,parts:&mut Vec<Pa
     }
 }
 
+// The witness uses recursive descent and whole-body jobs, independent of
+// the number or placement of chunk boundaries in the tested implementation.
+fn workers(raw:&[u8],parts:&[Part],width:usize)->Vec<Answer<Vec<u8>>>{
+    std::thread::scope(|scope|{
+        let jobs:Vec<_>=(0..width).map(|slot|scope.spawn(move ||{
+            (slot..parts.len()).step_by(width).map(|i|{
+                let (_,h,end)=&parts[i];
+                (i,decode(raw,h,*end))
+            }).collect::<Vec<_>>()
+        })).collect();
+        let mut ordered:Vec<_>=jobs.into_iter().flat_map(|j|j.join().unwrap()).collect();
+        ordered.sort_by_key(|p|p.0);
+        ordered.into_iter().map(|p|p.1).collect()
+    })
+}
+
 fn run(raw: &[u8], cmd: &str) -> Answer<String> {
     if raw.len()>65536 {return fail("message-size",65536)}
+    let (cmd,spec)=cmd.split_once('|').unwrap_or((cmd,""));
     let cmd=cmd.split('@').next().unwrap();
     let h=header(raw,0)?;
     if cmd=="headers" {
@@ -230,7 +247,13 @@ fn run(raw: &[u8], cmd: &str) -> Answer<String> {
     let mut text=String::new();
     let mut found=false;
     let group=parts.iter().any(|(p,_,_)|p.starts_with(&format!("{cmd}.")));
-    let validated:Vec<_>=parts.iter().map(|(_,h,end)|decode(raw,h,*end)).collect();
+    let validated:Vec<_>=if spec.is_empty(){
+        parts.iter().map(|(_,h,end)|decode(raw,h,*end)).collect()
+    }else{
+        let width:usize=spec.split('|').next().unwrap().parse().unwrap();
+        if !(1..=4).contains(&width){return fail("plan",0)}
+        workers(raw,&parts,width)
+    };
     let bodies:Vec<_>=validated.into_iter().collect::<Answer<_>>()?;
     for ((path,h,end),bytes) in parts.into_iter().zip(bodies) {
         if cmd=="list" {text+=&row(&path,&h,end,bytes.len())}

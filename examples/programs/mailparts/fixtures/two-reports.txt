@@ -1,0 +1,18 @@
+Subject: Two invented reports
+Content-Type: multipart/mixed; boundary="a"
+
+--a
+Content-Type: multipart/mixed; boundary="b"
+
+--b
+Content-Disposition: attachment; filename="report.txt"
+Content-Transfer-Encoding: base64
+
+QUIA
+--b--
+--a
+Content-Disposition: attachment; filename="report.txt"
+Content-Transfer-Encoding: quoted-printable
+
+B=00
+--a--
