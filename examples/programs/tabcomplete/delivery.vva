@@ -38,6 +38,32 @@ impl Saved {
         self.pages = pages;
     }
 
+    // Disturb just one header in a duplicate of the first packet. The
+    // following delivery can still use the original saved batch.
+    pub fn altered(&self, tag: u8, at: usize) -> Result<Page, crate::wire::Error> {
+        if self.pages.is_empty() {
+            return Err(crate::wire::fail("missing", at));
+        }
+        let mut page = duplicate(&self.pages[0]);
+        match tag {
+            b'i' => page.id = 1000001,
+            b'v' => page.version += 1,
+            b'p' => page.pass += 1,
+            b's' => page.start += 1,
+            b'e' => page.end += 1,
+            b'd' => page.done = !page.done,
+            b'r' => page.number += 1,
+            b'h' => {
+                if page.hits.is_empty() {
+                    return Err(crate::wire::fail("missing", at));
+                }
+                page.hits[0].id = 1000001;
+            }
+            _ => return Err(crate::wire::fail("fault", at)),
+        }
+        Ok(page)
+    }
+
     pub fn replay(&self) -> Vec<Page> {
         let mut copy = Vec::new();
         for page in &self.pages {

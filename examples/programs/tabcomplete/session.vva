@@ -20,24 +20,39 @@ pub fn replay(r: &mut Reader<'_>, sources: Vec<Catalog>) -> Result<String, Error
             req = request::start(number, catalog::input(r)?)?;
             received = inbox::begin(&mut jobs, number);
             out.push_str(&format!("request {}\n", number));
+        } else if op == b'x' {
+            let replacement = catalog::provider(r)?;
+            req = crate::revision::change(&mut jobs, replacement, &req, &mut out)?;
+            received = inbox::begin(&mut jobs, req.number);
+            out.push_str(&format!("request {}\n", req.number));
+        } else if op == b'!' {
+            let page = saved.altered(r.tag()?, at)?;
+            received.accept(req.number, page, &mut out);
         } else if op == b'd' {
             for page in saved.replay() {
                 received.accept(req.number, page, &mut out);
             }
         } else if op == b'p' || op == b'h' {
             let budget = r.number(ROWS)?;
-            let pages = worker::serial(&mut jobs, &req, budget);
-            if op == b'h' {
-                saved.hold(pages, &mut out);
-            } else {
-                for page in pages {
-                    received.accept(req.number, page, &mut out);
+            if received.prepare(budget) {
+                let pages = worker::serial(&mut jobs, &req, budget);
+                if op == b'h' {
+                    saved.hold(pages, &mut out);
+                } else {
+                    for page in pages {
+                        received.accept(req.number, page, &mut out);
+                    }
                 }
+            } else {
+                out.push_str("reject pending\n");
             }
         } else {
             return Err(fail("op", at));
         }
         received.report(&jobs, &req, &mut out);
+        if received.ready() && !received.published {
+            let _published = crate::publication::finish(&req, &mut received, &mut out)?;
+        }
         if out.len() > OUTPUT { return Err(fail("output", OUTPUT)); }
     }
     r.end()?;

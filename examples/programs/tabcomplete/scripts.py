@@ -21,6 +21,8 @@ class Trace:
         self.passes = [0] * len(self.sources)
         self.retired = [False] * len(self.sources)
         self.round = 0
+        self.pending = False
+        self.published = False
 
     def dispatch(self, budget):
         self.round += 1
@@ -42,6 +44,10 @@ class Trace:
                 self.text += f"reject request {number} {key}\n"
                 continue
             i = [s[0] for s in self.sources].index(key)
+            if turn != self.passes[i] + 1 or self.retired[i]:
+                self.text += f"reject pass {number} {key}\n"
+                continue
+            self.pending = False
             self.seen[i] = hi
             self.passes[i] = turn
             self.retired[i] = done
@@ -56,7 +62,26 @@ class Trace:
         hits = self.api.winners(self.line, self.pos, visible)
         self.text += self.api.report(self.line, self.pos, hits).replace("matches", "partial", 1)
 
+        if all(self.retired) and not self.published:
+            self.published = True
+            self.text += f"final {self.number} {len(hits)}\n"
+            for name, _ in hits:
+                self.text += self.api.splice(self.line, self.pos, name)
+
     def step(self, op, arg):
+        if op == "x":
+            i = [s[0] for s in self.sources].index(arg[0])
+            self.sources[i] = arg
+            self.versions[i] += 1
+            self.text += f"catalog {arg[0]} {self.versions[i]}\n"
+            self.start(self.line, self.pos)
+            return op + self.api.provider(arg)
+        if op == "!":
+            number, key = self.saved[0][:2]
+            reason = dict(i="provider", v="version", p="pass", s="range",
+                          e="range", d="done", r="request", h="source")[arg]
+            self.text += f"reject {reason} {number + (arg == 'r')} {1000001 if arg == 'i' else key}\n"
+            return op + arg
         if op == "n":
             line, pos = arg
             self.start(line, pos)
@@ -65,9 +90,13 @@ class Trace:
             self.receive(self.saved)
             return op
         assert op in "ph"
+        if self.pending:
+            self.text += "reject pending\n"
+            return op + self.api.n(arg)
         pages = self.dispatch(arg)
         if op == "h":
             self.saved = pages
+            self.pending = bool(pages)
             self.text += f"held {len(pages)}\n"
         else:
             self.receive(pages)
@@ -91,6 +120,18 @@ def rounds(api):
         yield serial(api, sources, api.plain("a"), 1, [("p", n) for n in (0, 1, 2, 1, 1)])
     line = api.Line().word(("q", "go")).spaces(1).word(("p", "a"), ("q", "b"))
     yield serial(api, api.SOURCES, line, 6, [("p", n) for n in (2, 2, 3, 1)])
+
+
+def revisions(api):
+    src = [(9, "early", api.commands("ab", "ax")), (1, "late", api.commands("xx", "ab", "ab"))]
+    yield serial(api, src, api.plain("a"), 1, [("p", 1), ("p", 1), ("p", 1)])
+    yield serial(api, src, api.plain("a"), 1, [
+        ("h", 1), ("p", 1), *[("!", tag) for tag in "rivpsedh"],
+        ("d", None), ("d", None), ("p", 2), ("d", None)])
+    yield serial(api, src, api.plain("a"), 1, [
+        ("p", 1), ("h", 1), ("x", (1, "new", api.commands("ab", "aa"))),
+        ("p", 1), ("d", None), ("p", 1)])
+    yield serial(api, [], api.plain(""), 0, [("p", 0)])
 
 
 def typing(api):
