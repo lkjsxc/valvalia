@@ -5858,6 +5858,11 @@ output. Human wording and JSON key order have no role in comparison.
   Query afresh when input evidence is incomplete. Keep reviewed inputs
   immutable through build. These observations establish no live handle identity.
 
+With `--store`, a grant edit can reuse the front-end definitions of the
+same source and configuration. The compiler independently checks the IR
+again, validates the current grants and renders a fresh report. Executable
+cache keys continue to include the configured grants.
+
 The [comparison example](../tools/authority_changes.py) reports each changed
 entry field, parameter, binding, operation count by kind and cleanup, checked
 closure and input field separately. A binding change includes both origins.

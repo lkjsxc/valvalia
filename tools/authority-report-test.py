@@ -23,6 +23,28 @@ def write_grants(program, *values):
         f'const GRANTS: &[&str] = &[\n{grants}\n];\nconst CASES: &[&str] = &[];\n')
 
 
+def stored_pair(work, fresh, complete_reuse):
+    """A new compiler process must reproduce the independently computed answer."""
+    cache, fixture = work / "cache", work / "store-fixture"
+    if not cache.exists():
+        cache.mkdir()
+        fixture.write_bytes(os.urandom(32))
+    command = [*fresh.args, "--store", cache, "--store-key", fixture, "--stats"]
+    command.remove("--no-store")
+    result = subprocess.run(command, capture_output=True, env=dict(os.environ, VVA_SELECTOR="never-print-this-value"))
+    lines = result.stderr.splitlines(keepends=True)
+    diagnostics = b"".join(line for line in lines if not line.startswith((b"VALVALIA_STATS ", b"VALVALIA_STORE_IO ")))
+    assert (result.returncode, result.stdout, diagnostics) == (fresh.returncode, fresh.stdout, fresh.stderr), (
+        "stored result differs from fresh", command)
+    stats, = (json.loads(line[len(b"VALVALIA_STATS "):]) for line in lines if line.startswith(b"VALVALIA_STATS "))
+    assert "store_hits" in stats and stats["ir_functions"] == stats["checked_rechecked"] > 0
+    assert stats["checked_local_reused"] == stats["checked_reused"] == 0
+    if complete_reuse:
+        assert stats["front_definitions"] == 0 and stats["front_reused"] > 0
+    else:
+        assert stats["front_definitions"] > 0
+
+
 def report(work, program, label, *options):
     global successes
     result = subprocess.run([compiler, "authority", program, "--format", "json-v1", "--no-store", *options],
@@ -32,6 +54,8 @@ def report(work, program, label, *options):
     data = parse(result.stdout)
     assert data["inputs"]["compiler_sha256"] == producer
     assert data["inputs"]["manifest_sha256"] == hashlib.sha256((program / "program.vva").read_bytes()).hexdigest()
+    if label in ("original", "repeat", "wider", "restored", "helper"):
+        stored_pair(work, result, label in ("repeat", "wider", "restored"))
     (work / label).write_bytes(result.stdout)
     successes += 1
     return data
@@ -42,6 +66,7 @@ def refuse(reason, *args):
     result = subprocess.run([compiler, *args], capture_output=True)
     assert result.returncode == 1 and not result.stdout and reason in result.stderr, result
     refusals += 1
+    return result
 
 
 def compare(work, a, b, valid=True):
@@ -118,9 +143,9 @@ pub fn main(mut listen: Listener, mut config: Directory) {
     refuse(b"E_USAGE", "authority", program, *flag, *flag)
     refuse(b"E_USAGE", "authority", program, "--format", "json-v2")
     write_grants(program, listen)
-    refuse(b"missing --grant config", "authority", program, *flag)
+    stored_pair(work, refuse(b"missing --grant config", "authority", program, *flag, "--no-store"), True)
     write_grants(program, listen, narrow, wide)
-    refuse(b"duplicate grant config", "authority", program, *flag)
+    stored_pair(work, refuse(b"duplicate grant config", "authority", program, *flag, "--no-store"), True)
     source.write_text("pub fn main(image: Image) {}\n")
     write_grants(program, "image=missing")
     refuse(b"E_CHILD_IMAGE", "authority", program, *flag)
@@ -170,4 +195,4 @@ try:
 except BaseException as problem:
     print(f"authority json-v1 failed: {successes}/10 reports, {refusals}/7 refusals, {problem!r}", file=sys.stderr)
     raise
-print(f"authority json-v1 complete: {successes}/10 reports, {refusals}/7 refusals, 6 malformed comparisons rejected")
+print(f"authority json-v1 complete: {successes}/10 reports, {refusals}/7 refusals, 6 malformed comparisons rejected, 7 stored/fresh pairs")

@@ -97,6 +97,8 @@ reuse=(--store "$work/store" --store-key "$work/key")
 cmp "$work/direct" "$work/reference"
 sed 's/root=data/root=other/' "$work/manifest" > "$program/program.vva"
 "$compiler" build "$program" "${reuse[@]}" -o "$work/cached"
+"$compiler" build "$program" --no-store -o "$work/reference"
+cmp "$work/cached" "$work/reference"
 (cd /; "$work/cached") > "$work/output"
 cmp "$program/other/number" "$work/output"
 cp "$work/manifest" "$program/program.vva"
@@ -105,6 +107,8 @@ cp "$work/manifest" "$program/program.vva"
 # a manifest-relative path. The same built image must observe either directory.
 sed 's/root=data/root=env:VALVALIA_PROGRAM_DIRECTORY_ROOT/' "$work/manifest" > "$program/program.vva"
 "$compiler" build "$program" "${reuse[@]}" -o "$work/environment"
+"$compiler" build "$program" --no-store -o "$work/reference"
+cmp "$work/environment" "$work/reference"
 "$compiler" authority "$program" > "$work/authority"
 grep -Fq 'root=env:VALVALIA_PROGRAM_DIRECTORY_ROOT' "$work/authority" || fail 'authority lost the environment grant'
 for selection in data other; do

@@ -3170,6 +3170,19 @@ fn optional_key(out: &mut Vec<u8>, value: &Option<String>) {
     }
 }
 fn request_key(options: &Options) -> String {
+    scoped_request_key(options, &options.grants)
+}
+
+// Only the "front" namespace holds elaboration checkpoints. Elaboration
+// consumes no entry grants. The checkpoint still verifies the resolved
+// source fingerprint and its IR goes back through independent checking.
+// Output and artifact keys must retain the concrete grants.
+fn front_key(options: &Options) -> String {
+    let no_grants: [String; 0] = [];
+    scoped_request_key(options, &no_grants)
+}
+
+fn scoped_request_key(options: &Options, grants: &[String]) -> String {
     let mut out = Vec::new();
     store::push_bytes(&mut out, b"valvalia-input-closure-2");
     store::push_word(&mut out, options.input_bytes);
@@ -3194,8 +3207,8 @@ fn request_key(options: &Options) -> String {
         None => store::push_word(&mut out, 0),
     }
     if options.profile { optional_key(&mut out, &options.output); }
-    store::push_word(&mut out, options.grants.len());
-    for grant in &options.grants { store::push_bytes(&mut out, grant.as_bytes()); }
+    store::push_word(&mut out, grants.len());
+    for grant in grants { store::push_bytes(&mut out, grant.as_bytes()); }
     store::push_word(&mut out, options.engines.len());
     for engine in &options.engines { store::push_bytes(&mut out, engine.as_bytes()); }
     store::push_word(&mut out, options.arguments.len());
@@ -3799,7 +3812,7 @@ fn compile_snapshot(
     } else { None };
     stats.mark("key_hash")?;
     if let Some(fingerprint) = &front {
-        let key = request_key(options);
+        let key = front_key(options);
         let payload: Option<Vec<u8>> = memo.store.as_mut().and_then(|store| store.get("front", &key));
         stats.mark("store_io")?;
         if let Some(payload) = payload {
@@ -3889,7 +3902,7 @@ fn compile_snapshot(
     if let (Some(fingerprint), Some(catalog)) = (&front, &front_catalog) {
         let payload = elaborate::incremental::encode(fingerprint, catalog, &meaning);
         stats.mark("front_encode")?;
-        if let Some(store) = memo.store.as_mut() { store.put("front", &request_key(options), &payload); }
+        if let Some(store) = memo.store.as_mut() { store.put("front", &front_key(options), &payload); }
         stats.mark("store_io")?;
     }
     memo.front_definitions += resolved.functions.len();

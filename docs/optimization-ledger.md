@@ -1231,3 +1231,39 @@ Keep for the allocation reduction. Six uninstrumented pairs showed no
 clear peak RSS or CPU gain. Median worker peaks were 274.15 and 274.18 MB.
 Paired user time changed by a median +4.6% (−6.6% to +15.8%), compared
 with +6.2% (−4.2% to +27.5%) on the unpaired control.
+
+## Directory grant changes (2026-12-29)
+
+Keep the grant list out of the [front-end checkpoint key](../src/check/driver.vva).
+Elaboration depends on the resolved program and configuration. The driver
+still checks the resumed IR, admits the current grants and includes the
+grants in executable cache keys.
+
+Compare the JSON report before and after this key change on papervalboot
+`e8eee14ee`, `src/example-service`. Run three series per compiler in
+alternating order on a shared Linux x86-64 Ryzen 9 9955HX. Start each
+series with an empty store. In separate processes run
+`valvalia authority DIR --format json-v1 --stats --store STORE --store-key KEY`
+on the original, repeat unchanged, widen `config` from
+`/etc/papervalboot/example` to its parent, then restore the original
+manifest. Check each result against a new `--no-store` process.
+
+The table gives medians in milliseconds. CPU includes user and system time.
+
+| Step | Elapsed before | Elapsed after | CPU before | CPU after |
+| --- | ---: | ---: | ---: | ---: |
+| Original | 2,059 | 2,239 | 2,021 | 2,171 |
+| Repeat | 975 | 1,120 | 969 | 1,060 |
+| Wider | 1,839 | 950 | 1,774 | 942 |
+| Restored | 1,176 | 1,073 | 1,107 | 1,019 |
+| Four calls per series | 6,051 | 5,575 | 5,885 | 5,411 |
+
+The last row takes the median after summing each series. The original and
+repeat calls took longer. Widening reused all 7,073 definitions, up from
+zero, and independently rechecked all 67 IR functions. Median peak RSS
+for that step rose from 252,212 to 257,840 KiB. Without a store, widening
+took 1,868 → 2,039 ms elapsed and 1,782 → 2,022 ms CPU. These samples
+measure compiler invocations alone. All 34 stored results matched fresh
+runs, including a missing grant and nested helper edits. The
+[directory tests](../tools/authority-report-test.py) exercise the same
+binding change and compare reports and refusals.
