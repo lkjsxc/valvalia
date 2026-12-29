@@ -122,9 +122,10 @@ def exhaustive():
     assert count == 1170
 
 
-def batched(events, end, maps=(OLD, NEW)):
+def batched(events, end, maps=(OLD, NEW), audit=False, stale=False):
     """Expected progress from a fresh replay, discarding every open tail."""
-    body = "show batches\n" + document(maps, [], end).rsplit("end ", 1)[0]
+    mode = "delivery" if audit else "batches"
+    body = f"show {mode}\n" + document(maps, [], 0).rsplit("end ", 1)[0]
     keys = []
     passes = []
     now = sent = 0
@@ -143,14 +144,24 @@ def batched(events, end, maps=(OLD, NEW)):
             now = event
             body += f"advance {now}\n"
             passes.append(("advance", sent, now))
+        elif end is None:
+            body += "cancel"
         else:
             body += f"end {end}"
             passes.append(("end", sent, end))
 
     text = ""
+    if audit:
+        text = f"script @id maps 1 {maps[0][0]} 2 {maps[1][0]}\n"
     through = 0
     logs = [[], []]
     for step, (kind, n, at) in enumerate(passes, 1):
+        if audit:
+            if step > 1:
+                text += "reject stale pass\n"
+            elif stale:
+                text += "reject cancelled script\n"
+            text += "reject duplicate map range deadline\nretry saved\n"
         text += f"pass {step} {kind} {at}\n"
         for i, (label, wait, bindings) in enumerate(maps):
             rows = answers(bindings, wait, keys[:n], at, kind == "end")
@@ -161,11 +172,16 @@ def batched(events, end, maps=(OLD, NEW)):
             text += f"{label} next {next_key} seen {n} expiry {expiry}\n"
             text += "".join(r.render(label) for r in rows[cut:])
             logs[i] = rows
+        if audit:
+            text += "reject published\n"
         common = min(log[-1].last if log else 0 for log in logs)
         assert through <= common <= n
         text += f"settled {common}\n" + differences(*logs, common, through)
         through = common
-    assert through == len(keys)
+    if end is None:
+        text += "cancelled\n"
+    else:
+        assert through == len(keys)
     return body, text
 
 

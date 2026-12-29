@@ -1,3 +1,4 @@
+use crate::delivery::{Ticket, first};
 use crate::clock::Event;
 use crate::decision::Decision;
 use crate::model::{Key, Map};
@@ -6,13 +7,15 @@ use crate::schedule::{Kind, Pass};
 use crate::tree::{Tree, build};
 
 pub struct Worker {
+    pub ticket: Ticket,
     pub state: Slot,
     tree: Tree,
     pub seen: usize,
 }
 
-pub fn open(map: &Map) -> Worker {
+pub fn open(map: &Map, id: usize, position: usize) -> Worker {
     Worker {
+        ticket: first(id, position),
         state: empty(),
         tree: build(map),
         seen: 0,
@@ -31,7 +34,9 @@ pub fn pack(input: &[Key], pass: Pass) -> Batch {
     }
 }
 
+#[derive(Clone)]
 pub struct Reply {
+    pub ticket: Ticket,
     pub decisions: Vec<Decision>,
     pub next: usize,
     pub seen: usize,
@@ -64,10 +69,12 @@ pub fn process(mut worker: Worker, map: &Map, batch: Batch) -> Return {
     }
     let next = worker.state.first_open(worker.seen);
     let reply = Reply {
+        ticket: worker.ticket,
         decisions,
         next,
         seen: worker.seen,
         expiry: worker.state.expiry,
     };
+    worker.ticket.pass += 1;
     Return { worker, reply }
 }

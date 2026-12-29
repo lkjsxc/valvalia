@@ -92,11 +92,20 @@ fn compare(left: &str, right: &str, n: usize, previous: usize) -> String {
 
 type Pass = (&'static str, usize, usize);
 
-fn batches(maps: &[Map], keys: &[(usize, &str)], passes: &[Pass]) -> String {
+fn batches(maps: &[Map], keys: &[(usize, &str)], passes: &[Pass],
+           id: usize, audit: bool, cancelled: bool, stale: bool) -> String {
     let mut out = String::new();
+    if audit {
+        out += &format!("script {id} maps 1 {} 2 {}\n", maps[0].name, maps[1].name);
+    }
     let mut logs = [String::new(), String::new()];
     let mut previous = 0;
     for (step, &(kind, seen, now)) in passes.iter().enumerate() {
+        if audit {
+            if step > 0 { out += "reject stale pass\n"; }
+            else if stale { out += "reject cancelled script\n"; }
+            out += "reject duplicate map range deadline\nretry saved\n";
+        }
         out += &format!("pass {} {kind} {now}\n", step+1);
         let fresh = std::thread::scope(|scope| {
             let left = scope.spawn(|| trace(&maps[0], &keys[..seen], now, kind == "end"));
@@ -113,20 +122,23 @@ fn batches(maps: &[Map], keys: &[(usize, &str)], passes: &[Pass]) -> String {
             out += &format!("{} next {next} seen {seen} expiry {expiry}\n", map.name);
             out += fresh[i].strip_prefix(&logs[i]).unwrap();
         }
+        if audit { out += "reject published\n"; }
         logs = fresh;
         out += &format!("settled {common}\n");
         out += &compare(&logs[0], &logs[1], common, previous);
         previous = common;
     }
-    assert_eq!(previous, keys.len());
+    if cancelled { out += "cancelled\n"; }
+    else { assert_eq!(previous, keys.len()); }
     out
 }
 
-fn evaluate(text: &str) -> Checked<String> {
+fn evaluate(text: &str, id: usize, stale: &mut bool) -> Checked<String> {
     let mut maps: Vec<Map> = Vec::new();
     let mut keys = vec![];
     let mut clock = 0;
     let mut ended = false;
+    let mut cancelled = false;
     let mut mode = "compare";
     let mut passes: Vec<Pass> = vec![];
     let mut issued = 0;
@@ -145,7 +157,7 @@ fn evaluate(text: &str) -> Checked<String> {
             "show" if i == 0 => {
                 fields(2)?;
                 mode = words[1];
-                if mode != "pairs" && mode != "lookup" && mode != "trace" && mode != "compare" && mode != "batches" && mode != "parse" { return Err((n, 2, "mode")); }
+                if mode != "pairs" && mode != "lookup" && mode != "trace" && mode != "compare" && mode != "batches" && mode != "delivery" && mode != "parse" { return Err((n, 2, "mode")); }
             }
             "map" if !playing => {
                 fields(3)?;
@@ -175,7 +187,18 @@ fn evaluate(text: &str) -> Checked<String> {
                     start += alias.len() + 1;
                 }
             }
-            "pass" if mode == "batches" && maps.len() == 2 => {
+            "cancel" if mode == "delivery" && maps.len() == 2 => {
+                fields(1)?;
+                if issued != keys.len() {
+                    if passes.len() == 128 { return Err((n, 1, "passes")); }
+                    if keys.len() - issued > 64 { return Err((n, 1, "batch")); }
+                    passes.push(("keys", keys.len(), clock));
+                }
+                if passes.is_empty() { return Err((n, 1, "no-pass")); }
+                cancelled = true;
+                ended = true;
+            }
+            "pass" if matches!(mode, "batches" | "delivery") && maps.len() == 2 => {
                 playing = true;
                 fields(1)?;
                 if passes.len() == 128 { return Err((n, 1, "passes")); }
@@ -184,12 +207,12 @@ fn evaluate(text: &str) -> Checked<String> {
                 issued = keys.len();
             }
             cmd @ ("key" | "end" | "advance") if !maps.is_empty()
-                && (cmd != "advance" || mode == "batches") => {
+                && (cmd != "advance" || matches!(mode, "batches" | "delivery")) => {
                 playing = true;
                 fields(if cmd == "key" { 3 } else { 2 })?;
                 let at = number(words[1], n, 2)?;
                 if at < clock { return Err((n, 2, "order")); }
-                if mode == "batches" {
+                if matches!(mode, "batches" | "delivery") {
                     if maps.len() != 2 { return Err((n, 1, "two-maps")); }
                     if cmd != "key" {
                         if passes.len() == 128 { return Err((n, 1, "passes")); }
@@ -215,8 +238,11 @@ fn evaluate(text: &str) -> Checked<String> {
         }
     }
     if !ended { return Err((text.lines().count() + 1, 1, "missing-end")); }
-    if mode == "batches" {
-        return Ok(batches(&maps, &keys, &passes));
+    if matches!(mode, "batches" | "delivery") {
+        let audit = mode == "delivery";
+        let result = batches(&maps, &keys, &passes, id, audit, cancelled, *stale);
+        if audit { *stale = cancelled; }
+        return Ok(result);
     }
     if mode == "trace" || mode == "compare" {
         if maps.len() == 1 { return Ok(trace(&maps[0], &keys, clock, true)); }
@@ -273,8 +299,9 @@ fn evaluate(text: &str) -> Checked<String> {
 fn main() {
     assert!(Event::Timeout < Event::Key && Event::Key < Event::End);
     let text = fs::read_to_string(env::args().nth(1).unwrap()).unwrap();
-    for frame in text.split("\n.\n") {
-        match evaluate(frame) {
+    let mut stale = false;
+    for (i, frame) in text.split("\n.\n").enumerate() {
+        match evaluate(frame, i+1, &mut stale) {
             Ok(out) => print!("{out}"),
             Err((line, col, why)) => println!("error {line} {col} {why}"),
         }

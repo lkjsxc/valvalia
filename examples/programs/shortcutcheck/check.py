@@ -131,6 +131,22 @@ def cases(stage):
         yield batched([(0, "g"), "pass", 1, (1, "x"), 2, 3], 3)
         yield "show batches\nmap a 1\nmap b 2\nadvance 3\nkey 2 x\nend 4", "error 5 2 order\n"
 
+    if stage >= 10:
+        # The cancelled and restarted scripts use the same maps, key
+        # numbers, times and first pass, differing only in script ID.
+        yield batched([(0, "a"), (1, "b"), "pass"], None, FAILED, audit=True)
+        yield batched([(0, "a"), (1, "b"), "pass", (2, "d"), "pass", 8],
+                      10, FAILED, audit=True, stale=True)
+        yield batched([(0, "a"), "pass", (1, "b")], None, FAILED, audit=True)
+        yield batched([(0, "a"), "pass", (1, "b"), 6, "pass", 8],
+                      10, FAILED, audit=True, stale=True)
+        yield batched([(0, "x"), (1, "g"), "pass", (1, "x"), 3, "pass"],
+                      3, audit=True)
+        yield batched([], 0, audit=True)
+        yield "show delivery\nmap a 1\nmap b 2\ncancel", "error 4 1 no-pass\n"
+        yield ("show delivery\nmap a 1\nmap b 2\nkey 0 a\ncancel\nend 0",
+               "error 6 1 after-end\n")
+
 
 def run(cmd, timeout=360):
     result = subprocess.run(cmd, stdout=subprocess.PIPE, timeout=timeout, check=True)
@@ -148,7 +164,8 @@ def compare(label, data, expected, got):
 
 
 def check(engine, stage, root):
-    data = list(cases(stage))
+    data = [(text, expected.replace("@id", str(i)))
+            for i, (text, expected) in enumerate(cases(stage), 1)]
     scripts = root / "scripts"
     scripts.write_text("\n.\n".join(text.rstrip("\n") for text, _ in data))
     expected = "".join(out + ".\n" for _, out in data)
@@ -185,7 +202,7 @@ def check(engine, stage, root):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 10), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 11), required=True)
     args = parser.parse_args()
     Path("target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir="target") as work:

@@ -12,8 +12,8 @@ p=examples/programs/shortcutcheck
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store \
   --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native \
   --grant source="$p/fixtures" --grant out
-python3 -B "$p/check.py" interpreter --through 9
-python3 -B "$p/check.py" native --through 9
+python3 -B "$p/check.py" interpreter --through 10
+python3 -B "$p/check.py" native --through 10
 ```
 
 ## Scripts
@@ -122,3 +122,25 @@ binding has a longer alternative and waits through an empty pass. Advancing
 to 5 reveals [the timing change](fixtures/advance.out) without another key.
 For every pass Python and Rust replay the entire input so far independently.
 Both omit the final flush until the explicit end.
+
+## Checking delivery
+
+`show delivery` runs the same passes with deliberately faulty deliveries.
+Scripts are numbered from 1 in file order, including invalid frames. The maps
+in a pair are 1 and 2. The owner checks both script, map and pass numbers
+before reading either payload. It checks coverage from the previous frontier,
+names against the consumed keys, decision time bounds and pending expiry.
+These checks do not independently choose the winning binding.
+
+The test sends the same map twice, an unknown map, a broken range and a
+wrong deadline. It also submits a bad second reply through the publication
+path and checks that neither log, the pass counter nor the output advanced.
+The owner retries using the saved answers without replaying keys and then
+rejects the same pair once published. The next pass also tries a stale reply.
+The Python and Rust checks predict the rejection lines and independently
+derive the expected decisions. Only valvalia injects the faults.
+
+In this mode `cancel` can replace `end TIME`. It sends unsent keys, requires
+at least one pass and discards both slots without a flush. The next delivery
+test tries one real reply saved across cancellation. Even with the same
+first pass, map names and key numbers, it belongs to a different script.

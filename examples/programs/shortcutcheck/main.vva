@@ -1,4 +1,6 @@
 mod model;
+mod delivery;
+mod audit;
 mod schedule;
 mod batch;
 mod session;
@@ -32,7 +34,7 @@ fn load(root: &mut ReadDirectory) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-fn evaluate(text: &str) -> String {
+fn evaluate(text: &str, id: usize, saved: &mut audit::Saved) -> String {
     match parse::read(text) {
         Ok(script) => {
             if script.mode == "pairs" {
@@ -41,8 +43,8 @@ fn evaluate(text: &str) -> String {
             if script.mode == "lookup" {
                 return lookup::inspect(&script);
             }
-            if script.mode == "batches" {
-                return session::play(&script);
+            if script.mode == "batches" || script.mode == "delivery" {
+                return session::play(&script, id, saved);
             }
             if script.mode != "parse" {
                 return compare::complete(&script);
@@ -63,8 +65,11 @@ pub fn main(mut source: ReadDirectory, mut out: Stdout) {
         return;
     };
     let mut result = String::new();
+    let mut id = 0usize;
+    let mut saved = audit::empty();
     for script in text.split("\n.\n") {
-        let answer = evaluate(script);
+        id += 1;
+        let answer = evaluate(script, id, &mut saved);
         if result.len() + answer.len() + 2 > OUTPUT {
             out.write(b"error output\n");
             return;

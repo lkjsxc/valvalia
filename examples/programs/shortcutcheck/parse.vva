@@ -87,16 +87,24 @@ pub fn read<'a>(text: &'a str) -> Result<Script<'a>, Fault> {
         let cmd = fields[0];
         if cmd == "show" && line == 1 {
             exact(line, fields.len(), 2)?;
-            if fields[1] != "pairs" && fields[1] != "lookup" && fields[1] != "trace" && fields[1] != "compare" && fields[1] != "batches" && fields[1] != "parse" {
+            if fields[1] != "pairs" && fields[1] != "lookup" && fields[1] != "trace" && fields[1] != "compare" && fields[1] != "batches" && fields[1] != "delivery" && fields[1] != "parse" {
                 return Err(fault(line, 2, "mode"));
             }
             script.mode = fields[1];
-            batches = script.mode == "batches";
+            batches = script.mode == "batches" || script.mode == "delivery";
         } else if cmd == "map" && !playing {
             header(&mut script.maps, &fields, line)?;
         } else if cmd == "bind" && !playing && !script.maps.is_empty() {
             let i = script.maps.len() - 1;
             crate::bindings::insert(&mut script.maps[i], &mut script.words, &fields, line)?;
+        } else if cmd == "cancel" && script.mode == "delivery" && script.maps.len() == 2 {
+            exact(line, fields.len(), 1)?;
+            crate::schedule::cut(&mut script.plan, script.keys.len(), clock, false, line)?;
+            if script.plan.is_empty() {
+                return Err(fault(line, 1, "no-pass"));
+            }
+            script.cancelled = true;
+            ended = true;
         } else if cmd == "pass" && batches && script.maps.len() == 2 {
             playing = true;
             exact(line, fields.len(), 1)?;
