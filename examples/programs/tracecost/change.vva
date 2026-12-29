@@ -1,0 +1,57 @@
+use crate::fold::{fold, Paths};
+use crate::frames::immediate;
+use crate::trace::{read, Problem};
+
+struct Change {
+    path: String,
+    before: u64,
+    after: u64,
+}
+
+impl Change {
+    fn delta(&self) -> i64 {
+        // At most 2^16 samples of less than 2^32 weight per run.
+        self.after as i64 - self.before as i64
+    }
+
+    fn write(&self, out: &mut String) {
+        out.push_str(&format!("{} {} {} {:+}\n",
+            self.path, self.before, self.after, self.delta()));
+    }
+}
+
+fn join(before: Paths, mut after: Paths) -> Vec<Change> {
+    let mut changes = Vec::new();
+    for (path, weight) in before {
+        let current = after.remove(&path).unwrap_or(0);
+        changes.push(Change { path, before: weight, after: current });
+    }
+    for (path, weight) in after {
+        changes.push(Change { path, before: 0, after: weight });
+    }
+    changes.sort_by(|a, b| {
+        let x = a.delta();
+        let y = b.delta();
+        if x == y { a.path.cmp(&b.path) } else { y.cmp(&x) }
+    });
+    changes
+}
+
+fn totals(text: &str) -> Result<Paths, Problem> {
+    let run = read(text)?;
+    let records = immediate(&run)?;
+    Ok(fold(&records))
+}
+
+pub fn compare(body: &str) -> Result<String, Problem> {
+    let Some((old, new)) = body.split_once("\n---\n") else {
+        return Err(Problem::Invalid(0, "pair".to_string()));
+    };
+    let before = totals(old)?;
+    let after = totals(new)?;
+    let mut out = String::new();
+    for change in join(before, after) {
+        change.write(&mut out);
+    }
+    Ok(out)
+}
