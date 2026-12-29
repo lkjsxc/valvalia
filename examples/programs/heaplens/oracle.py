@@ -146,3 +146,21 @@ class Graph:
         for k in sorted(d):
             lines[d[k]] += f" {k}={proof[k][0].split()[1]}"
         return "\n".join(lines) + f"\ncost {rounds} {visits}\n"
+
+    def workers(self, omit=()):
+        d = self.answer(omit)
+        rounds, _, _ = self.costs(d)
+        log = ""
+        for depth in range(1, rounds + 1):
+            log += f"batches {depth}"
+            for w in range(4):
+                delivered = set()
+                fired = 0
+                for rule, (args, _, _) in self.rules.items():
+                    if rule % 4 == w:
+                        delivered.update(k for k in args if d.get(k) == depth-1)
+                        if set(args) <= d.keys() and max(d[k] for k in args) == depth-1:
+                            fired += 1
+                log += f" {w}={len(delivered)}/{fired}"
+            log += "\n"
+        return log + self.trace(omit)

@@ -1,0 +1,27 @@
+// The owner holds the only Answer. Workers read an immutable frontier
+// and reply with positions into the same ordered rule table.
+pub const WIDTH: usize = 4;
+
+pub struct Proposal {
+    pub target: usize,
+    pub rule: usize,
+    pub depth: usize,
+}
+
+pub struct Batch {
+    pub worker: usize,
+    pub proposals: Vec<Proposal>,
+    pub received: usize,
+}
+
+pub struct Round {
+    pub frontier: Vec<usize>,
+    pub depth: usize,
+}
+
+pub fn initial(h: &crate::dump::Heap, a: &crate::mark::Answer) -> Round {
+    Round {
+        frontier: crate::indexed::roots(h, a),
+        depth: 1,
+    }
+}

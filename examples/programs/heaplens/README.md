@@ -7,8 +7,8 @@ and Python 3 on PATH for comparisons.
 ```sh
 p=examples/programs/heaplens
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$p/fixtures/document.heap"
-python3 -B "$p/check.py" interpreter --through 7
-python3 -B "$p/check.py" native --through 7
+python3 -B "$p/check.py" interpreter --through 8
+python3 -B "$p/check.py" native --through 8
 ```
 
 Use one record per line with whitespace between words. Blank lines are ignored.
@@ -56,3 +56,9 @@ waiting index and compares every frontier with its chosen reasons. Step zero
 lists roots. The final empty step establishes closure. The two cost rows give
 rounds and visits. A scan visits every rule per round, including weak links.
 The index counts a visit for each distinct live input of a marking rule.
+
+`?serial` and `?reverse` accept the same omissions as audit. Four partitions
+own rules by ID modulo four. Each batches row gives the round and one
+`partition=unique-inputs/proposals` pair per worker. Reverse consumes the
+same batches in reverse order, including their contents, after recording
+them in partition order.

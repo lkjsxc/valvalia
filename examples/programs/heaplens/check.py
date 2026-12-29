@@ -133,6 +133,18 @@ def cases(n):
             yield text + "\n" + queries, expected
 
 
+    if n >= 8:
+        for name in ["document", "diamond", "weak", "late"]:
+            text = fixture(name)
+            g = Graph(text)
+            for omit in subsets(g.roots):
+                names = " ".join(sorted(omit))
+                yield text + f"\n?serial {names}?reverse {names}", g.workers(omit) * 2
+        # Rules 6 and 10 share their source and worker. Rule 2 fires later.
+        text = fixture("diamond") + "\nedge 10 1 shortcut 2"
+        yield text + "\n?serial?reverse", Graph(text).workers() * 2
+
+
 def compare(label, actual, expected):
     if actual != expected:
         diff = difflib.unified_diff(expected.splitlines(True), actual.splitlines(True),
@@ -188,7 +200,7 @@ def check(engine, n):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", type=int, choices=range(1, 8), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 9), required=True)
     parser.add_argument("--mutant", action="store_true")
     args = parser.parse_args()
     try:
