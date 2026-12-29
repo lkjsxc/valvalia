@@ -1,0 +1,35 @@
+mod index;
+mod work;
+mod reverse;
+mod forward;
+mod mapping;
+mod segments;
+mod number;
+mod error;
+mod input;
+
+fn sample(bytes: &[u8], clock: &mut Clock) -> Result<String, error::Fault> {
+    let mut reader = input::Reader { data: bytes, at: 1 };
+    let workload = work::parse(&mut reader)?;
+    let start = clock.nanoseconds().unwrap();
+    let result = work::execute(&workload);
+    let elapsed = clock.nanoseconds().unwrap() - start;
+    let mut text = format!("{} ", elapsed);
+    text.push_str(&work::render(&workload, &result));
+    Ok(text)
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, mut clock: Clock) {
+    let bytes = input.read_to_end().unwrap();
+    let mut start = 0usize;
+    for i in 0..bytes.len() {
+        if bytes[i] == b'\n' {
+            match sample(&bytes[start..i], &mut clock) {
+                Ok(text) => out.write(text.as_bytes()),
+                Err(e) => out.write(format!("error {} {}\n", e.kind, e.at).as_bytes()),
+            }
+            out.write(b".\n");
+            start = i + 1;
+        }
+    }
+}

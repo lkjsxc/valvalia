@@ -1,0 +1,73 @@
+use crate::catalog::Catalog;
+use crate::error::{fail, Fault};
+use crate::input::Reader;
+use crate::rounds::{self, Rounds};
+
+pub struct Pending {
+    id: String,
+    rounds: Rounds,
+}
+
+pub struct Staging {
+    pending: Option<Pending>,
+}
+
+pub fn empty() -> Staging {
+    Staging { pending: None }
+}
+
+impl Staging {
+    pub fn start(&mut self, r: &mut Reader<'_>, parallel: bool) -> Result<String, Fault> {
+        let id = r.id()?;
+        if self.pending.is_some() {
+            return Err(fail("busy", 1));
+        }
+        let rounds = rounds::begin(r, parallel)?;
+        rounds.validate()?;
+        let result = format!("staging {} {}\n", id, rounds.active);
+        self.pending = Some(Pending { id, rounds });
+        Ok(result)
+    }
+
+    fn identify(&self, r: &mut Reader<'_>) -> Result<(), Fault> {
+        let id = r.id()?;
+        let at = r.at;
+        let round = r.number(1024)?;
+        r.end()?;
+        let Some(stage) = &self.pending else {
+            return Err(fail("no-stage", 1));
+        };
+        if id != stage.id {
+            return Err(fail("wrong-stage", 1));
+        }
+        if round != stage.rounds.round {
+            return Err(fail("wrong-step", at));
+        }
+        Ok(())
+    }
+
+    pub fn abort(&mut self, r: &mut Reader<'_>) -> Result<String, Fault> {
+        self.identify(r)?;
+        self.pending = None;
+        Ok("aborted\n".to_string())
+    }
+
+    pub fn advance(&mut self, catalog: &mut Catalog, r: &mut Reader<'_>) -> Result<String, Fault> {
+        self.identify(r)?;
+        // Failed decoding drops the entire candidate, including successful
+        // sibling rows. Failed command validation above leaves it untouched.
+        let mut stage = self.pending.take().unwrap();
+        stage.rounds.step()?;
+        stage.rounds.check_errors()?;
+        if stage.rounds.active > 0 {
+            let message = format!("step {} {} {}\n", stage.rounds.round,
+                stage.rounds.active, stage.rounds.largest);
+            self.pending = Some(stage);
+            return Ok(message);
+        }
+        let mut out = format!("ready {} {}\n", stage.id, stage.rounds.largest);
+        let build = stage.rounds.into_build(stage.id)?;
+        out.push_str(&catalog.publish(build)?);
+        Ok(out)
+    }
+}

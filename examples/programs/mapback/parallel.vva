@@ -1,0 +1,51 @@
+use crate::catalog::{Build, Ticket};
+use crate::chunks::{Job, Worker};
+use crate::delivery::Group;
+
+fn decode_one(mut worker: Worker, jobs: &[Job]) -> Worker {
+    worker.step(jobs);
+    worker
+}
+
+pub fn decode(workers: &mut Vec<Worker>, jobs: &[Job]) {
+    if workers.len() == 2 {
+        // Own each mutable state in its arm. The immutable job table can be
+        // shared until both states and their batches have come back.
+        let second = workers.pop().unwrap();
+        let first = workers.pop().unwrap();
+        let (remote, here) = std::task::spawn(
+            move || decode_one(first, jobs),
+            move || decode_one(second, jobs),
+        );
+        let there = remote.join();
+        workers.push(there);
+        workers.push(here);
+    } else {
+        std::slice::par_for_each(workers, |_, worker| worker.step(jobs));
+    }
+}
+
+fn resolve_one(mut group: Group, build: &Build, ticket: &Ticket) -> Group {
+    group.resolve(build, ticket);
+    group
+}
+
+pub fn resolve(groups: &mut Vec<Group>, build: &Build, ticket: &Ticket, width: usize) {
+    if width == 2 {
+        // A previous round may have used four groups. Keep the inactive
+        // suffix, including its attempt counts, for a later wider round.
+        let first = groups.remove(0);
+        let second = groups.remove(0);
+        let (remote, here) = std::task::spawn(
+            move || resolve_one(first, build, ticket),
+            move || resolve_one(second, build, ticket),
+        );
+        let there = remote.join();
+        groups.insert(0, here);
+        groups.insert(0, there);
+    } else {
+        std::slice::par_for_each(&mut groups[..width], |_, group| {
+            group.resolve(build, ticket);
+        });
+    }
+}

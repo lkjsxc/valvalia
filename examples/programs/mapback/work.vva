@@ -1,0 +1,148 @@
+use crate::error::{fail, Fault};
+use crate::forward::{self, Map};
+use crate::index;
+use crate::input::{Frame, Reader};
+use crate::reverse::{self, Query};
+
+pub struct Work {
+    pub map: Map,
+    frames: Vec<Frame>,
+    queries: Vec<Query>,
+    mode: usize,
+    digits: usize,
+    bytes: usize,
+}
+
+pub fn parse(r: &mut Reader<'_>) -> Result<Work, Fault> {
+    let mode = r.number(2)?;
+    let start = r.at;
+    let map = forward::prepare(r.bundle()?)?;
+    let bytes = r.at - start;
+    let frames = r.frames()?;
+    let queries = reverse::queries(r)?;
+    r.end()?;
+    let mut digits = 0usize;
+    for &c in map.bundle.mappings.as_bytes() {
+        if c != b',' && c != b';' {
+            digits += 1;
+        }
+    }
+    let mut size = map.lines.len();
+    for line in &map.lines {
+        size += line.rows.len();
+    }
+    // Bound even the reference traversal, including empty generated lines.
+    if size * (frames.len() + queries.len()) > 100000 ||
+        queries.len() * map.entries.len() > 16384 {
+        return Err(fail("work", start));
+    }
+    Ok(Work { map, frames, queries, mode, digits, bytes })
+}
+
+struct Hit {
+    request: usize,
+    offset: usize,
+    end: usize,
+}
+
+pub struct ResultSet {
+    visits: usize,
+    hits: Vec<Hit>,
+}
+
+impl ResultSet {
+    fn hit(&mut self, request: usize, offset: usize, end: usize) {
+        self.hits.push(Hit { request, offset, end });
+    }
+
+    fn frame(&mut self, map: &Map, i: usize, frame: &Frame, indexed: bool) {
+        if frame.path != map.bundle.path || frame.line >= map.lines.len() {
+            return;
+        }
+        let target = &map.lines[frame.line];
+        if frame.column >= target.length {
+            return;
+        }
+        let mut best = None;
+        if indexed {
+            best = index::forward(target, frame.column, &mut self.visits);
+        } else {
+            let mut line = 0usize;
+            while line < map.lines.len() {
+                let rows = &map.lines[line].rows;
+                self.visits += rows.len();
+                let mut j = 0usize;
+                while j < rows.len() {
+                    if rows[j].line == frame.line && rows[j].column <= frame.column {
+                        best = Some(&rows[j]);
+                    }
+                    j += 1;
+                }
+                line += 1;
+            }
+        }
+        if let Some(s) = best {
+            if s.origin.is_some() {
+                self.hit(i, s.at, 0);
+            }
+        }
+    }
+
+    fn breakpoint(&mut self, map: &Map, i: usize, q: Query, indexed: bool) {
+        if indexed {
+            for span in index::reverse(map, q, &mut self.visits) {
+                self.hit(i, span.marker.at, span.end);
+            }
+        } else {
+            for line in &map.lines {
+                self.visits += line.rows.len();
+            }
+            for span in reverse::scan(map, q) {
+                self.hit(i, span.marker.at, span.end);
+            }
+        }
+    }
+}
+
+fn lookup(work: &Work, map: &Map, indexed: bool) -> ResultSet {
+    let mut result = ResultSet { visits: 0, hits: Vec::new() };
+    for i in 0..work.frames.len() {
+        if indexed && i > 0 && forward::repeated(&work.frames[i - 1], &work.frames[i]) {
+            let n = result.hits.len();
+            if n > 0 && result.hits[n - 1].request == i - 1 {
+                let offset = result.hits[n - 1].offset;
+                result.hit(i, offset, 0);
+            }
+        } else {
+            result.frame(map, i, &work.frames[i], indexed);
+        }
+    }
+    for j in 0..work.queries.len() {
+        result.breakpoint(map, work.frames.len() + j, work.queries[j], indexed);
+    }
+    result
+}
+
+pub fn execute(work: &Work) -> ResultSet {
+    if work.mode == 2 {
+        let copy = work.map.clone();
+        lookup(work, &copy, true)
+    } else {
+        lookup(work, &work.map, work.mode == 1)
+    }
+}
+
+pub fn render(work: &Work, result: &ResultSet) -> String {
+    let copied = if work.mode == 2 { work.bytes } else { 0 };
+    let mut text = format!("work {} {} {} {} {}\n", work.digits, result.visits,
+        result.hits.len(), work.bytes, copied);
+    for hit in &result.hits {
+        text.push_str(&format!("{} {} {}\n", hit.request, hit.offset, hit.end));
+    }
+    text
+}
+
+pub fn run(r: &mut Reader<'_>) -> Result<String, Fault> {
+    let work = parse(r)?;
+    Ok(render(&work, &execute(&work)))
+}

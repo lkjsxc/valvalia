@@ -1,0 +1,8 @@
+pub struct Fault {
+    pub kind: String,
+    pub at: usize,
+}
+
+pub fn fail(kind: &str, at: usize) -> Fault {
+    Fault { kind: kind.to_string(), at }
+}

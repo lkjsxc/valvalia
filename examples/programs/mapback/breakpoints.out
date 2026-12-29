@@ -1,0 +1,14 @@
+trace v1
+0 0 a.ts 0 0
+1 unmapped
+.
+ranges 1
+0 0 2
+ranges 1
+0 0 1
+.
+line 0 4 2
+0 2 0 0 a.ts 0 0
+2 4 5 unmapped
+units 2 2 0
+.

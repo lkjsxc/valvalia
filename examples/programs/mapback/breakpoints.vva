@@ -1,0 +1,48 @@
+use crate::catalog::{Build, Catalog};
+use crate::error::{fail, Fault};
+use crate::index;
+use crate::input::Reader;
+use crate::names;
+use crate::reverse;
+
+// A trace can request breakpoints in a pinned map even after publication of
+// another build. Selecting a live version by ID also works for a build with
+// no pending traces. Only a ticket can address a private copy.
+fn select<'a>(catalog: &'a Catalog, r: &mut Reader<'_>, by_trace: bool)
+    -> Result<&'a Build, Fault> {
+    if by_trace {
+        let number = r.number(1000000)?;
+        let slot = catalog.ticket(number)?;
+        catalog.snapshot(slot)
+    } else {
+        let id = r.id()?;
+        let slot = catalog.version(&id)?;
+        Ok(&catalog.live[slot])
+    }
+}
+
+pub fn lookup(catalog: &Catalog, r: &mut Reader<'_>, by_trace: bool) -> Result<String, Fault> {
+    let build = select(catalog, r, by_trace)?;
+    let at = r.at;
+    let path = r.id()?;
+    let Some(i) = build.find(&path) else {
+        return Err(fail("bundle", at));
+    };
+    let map = &build.maps[i];
+    let queries = reverse::queries(r)?;
+    r.end()?;
+    let mut out = format!("breakpoints {} {}\n", build.id, path);
+    let mut ranges = 0usize;
+    for query in queries {
+        let mut visits = 0usize;
+        let spans = index::reverse(map, query, &mut visits);
+        ranges += spans.len();
+        // Both sections may repeat a name spelling.
+        if ranges > 8192 {
+            return Err(fail("ranges", ranges));
+        }
+        reverse::render(map, &spans, &mut out);
+        names::render(names::unique(map, &spans), &mut out);
+    }
+    Ok(out)
+}
