@@ -1,0 +1,28 @@
+use crate::parse::{self, Fields, Fault};
+
+pub struct Book {}
+
+impl Book {
+    pub fn new() -> Book {
+        Book {}
+    }
+
+    pub fn command(&mut self, line: &str, row: usize) -> String {
+        let result = match parse::fields(line) {
+            Ok(f) => self.dispatch(&f),
+            Err(e) => Err(e),
+        };
+        match result {
+            Ok(text) => text,
+            Err(e) => format!("error {row} {} {}\n", e.col, e.what),
+        }
+    }
+
+    fn dispatch(&mut self, f: &Fields) -> Result<String, Fault> {
+        if f.len() == 0 { return Ok(String::new()); }
+        match f.word(0) {
+            "shift" => parse::shift(f),
+            _ => Err(f.fault(0, "command")),
+        }
+    }
+}

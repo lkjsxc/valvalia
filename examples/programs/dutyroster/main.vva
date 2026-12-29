@@ -1,0 +1,30 @@
+mod parse;
+mod roster;
+
+const INPUT_LIMIT: usize = 262144;
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let mut bytes: Vec<u8> = Vec::new();
+    let mut block = [0u8; 4096];
+    loop {
+        let Ok(n) = input.read(&mut block) else {
+            out.write(b"error input\n");
+            return;
+        };
+        if n == 0 { break; }
+        if bytes.len() + n > INPUT_LIMIT {
+            out.write(b"error input-limit\n");
+            return;
+        }
+        bytes.extend_from_slice(&block[..n]);
+    }
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        out.write(b"error encoding\n");
+        return;
+    };
+    let mut book = roster::Book::new();
+    for (index, line) in text.lines().enumerate() {
+        let answer = book.command(line, index + 1);
+        out.write(answer.as_bytes());
+    }
+}

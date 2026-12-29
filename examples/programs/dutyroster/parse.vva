@@ -1,0 +1,109 @@
+// All time arithmetic stays signed, including the day-zero overlap.
+pub const DAY: i64 = 1440;
+pub const LAST_DAY: i64 = 36524;
+pub const MAX_DURATION: i64 = 10080;
+pub const OFFSET: i64 = 720;
+
+pub struct Fault {
+    pub col: usize,
+    pub what: String,
+}
+
+pub fn error(col: usize, what: &str) -> Fault {
+    Fault { col, what: String::from(what) }
+}
+
+pub struct Fields<'a> {
+    words: Vec<&'a str>,
+    columns: Vec<usize>,
+    end: usize,
+}
+
+pub fn fields(line: &str) -> Result<Fields<'_>, Fault> {
+    if line.len() > 256 { return Err(error(257, "line-limit")); }
+    let mut words = Vec::new();
+    let mut columns = Vec::new();
+    let data = line.as_bytes();
+    let mut i = 0;
+    while i < data.len() {
+        if data[i] == b' ' || data[i] == b'\t' {
+            i += 1;
+        } else {
+            let begin = i;
+            while i < data.len() && data[i] != b' ' && data[i] != b'\t' {
+                if data[i] < 33 || data[i] > 126 {
+                    return Err(error(i + 1, "ascii"));
+                }
+                i += 1;
+            }
+            words.push(&line[begin..i]);
+            columns.push(begin + 1);
+        }
+    }
+    Ok(Fields { words, columns, end: data.len() + 1 })
+}
+
+impl<'a> Fields<'a> {
+    pub fn len(&self) -> usize { self.words.len() }
+
+    pub fn word(&self, index: usize) -> &str { self.words[index] }
+
+    pub fn fault(&self, index: usize, what: &str) -> Fault {
+        if index >= self.len() { return error(self.end, what); }
+        error(self.columns[index], what)
+    }
+
+    pub fn expect(&self, n: usize) -> Result<(), Fault> {
+        if self.len() != n { return Err(self.fault(n, "fields")); }
+        Ok(())
+    }
+
+    pub fn number(&self, i: usize, lo: i64, hi: i64, what: &str) -> Result<i64, Fault> {
+        let Ok(value) = self.word(i).parse::<i64>() else {
+            return Err(self.fault(i, what));
+        };
+        if value < lo || value > hi {
+            return Err(self.fault(i, what));
+        }
+        Ok(value)
+    }
+
+    pub fn day(&self, i: usize) -> Result<i64, Fault> {
+        self.number(i, 0, LAST_DAY, "day")
+    }
+
+    pub fn duration(&self, i: usize) -> Result<i64, Fault> {
+        self.number(i, 1, MAX_DURATION, "duration")
+    }
+
+    pub fn offset(&self, i: usize) -> Result<i64, Fault> {
+        self.number(i, -OFFSET, OFFSET, "offset")
+    }
+
+    pub fn time(&self, i: usize) -> Result<i64, Fault> {
+        let b = self.word(i).as_bytes();
+        if b.len() != 5 || b[2] != b':' {
+            return Err(self.fault(i, "time"));
+        }
+        for k in [0usize, 1, 3, 4] {
+            if b[k] < b'0' || b[k] > b'9' {
+                return Err(self.fault(i, "time"));
+            }
+        }
+        let h = (b[0] - b'0') * 10 + b[1] - b'0';
+        let m = (b[3] - b'0') * 10 + b[4] - b'0';
+        if h > 23 || m > 59 { return Err(self.fault(i, "time")); }
+        Ok(h as i64 * 60 + m as i64)
+    }
+
+    pub fn local(&self, i: usize) -> Result<i64, Fault> {
+        Ok(self.day(i)? * DAY + self.time(i + 1)?)
+    }
+}
+
+pub fn shift(f: &Fields) -> Result<String, Fault> {
+    f.expect(5)?;
+    let start = f.local(1)? - f.offset(3)?;
+    let end = start + f.duration(4)?;
+    Ok(format!("shift {start} {end}\n"))
+}
