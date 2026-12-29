@@ -1,0 +1,114 @@
+// Numeric messages only. The owner resolves the display names after join.
+use crate::batch::{Batch, Problem, Reason};
+use crate::coverage::Window;
+use crate::edit::{self, Edit, Override};
+use crate::series::{Duty, Series};
+
+#[derive(Clone, Copy)]
+pub struct Work {
+    pub line: usize,
+    pub series: usize,
+    pub team: usize,
+    pub edit: Edit,
+}
+
+pub struct Request {
+    pub id: usize,
+    pub window: Window,
+    pub tasks: Vec<Work>,
+    pub problem: Option<Problem>,
+}
+
+pub fn first(current: Option<Problem>, next: Problem) -> Option<Problem> {
+    match current {
+        Some(old) if old.line <= next.line => Some(old),
+        _ => Some(next),
+    }
+}
+
+pub fn route(id: usize, batch: Batch, series: &[Series]) -> Request {
+    let mut tasks = Vec::new();
+    let mut problem = batch.problem;
+    for (i, edit) in batch.edits.iter().enumerate() {
+        let line = i + 1;
+        match edit::locate(series, edit.key) {
+            None => {
+                problem = first(
+                    problem,
+                    Problem {
+                        line,
+                        reason: Reason::Unknown,
+                    },
+                );
+            }
+            Some(index) => {
+                let team = series[index].team;
+                tasks.push(Work {
+                    line,
+                    series: index,
+                    team,
+                    edit: *edit,
+                });
+            }
+        }
+    }
+    if tasks.is_empty() && problem.is_none() {
+        problem = Some(Problem {
+            line: 1,
+            reason: Reason::Empty,
+        });
+    }
+    Request {
+        id,
+        window: batch.window,
+        tasks,
+        problem,
+    }
+}
+
+// A transaction log for a single worker. Even changes outside the
+// protected interval go here. A skip or cancellation has no index entry.
+pub struct Patch {
+    pub key: usize,
+    pub change: Override,
+}
+
+pub struct Pending {
+    pub id: usize,
+    pub patches: Vec<Patch>,
+}
+
+pub struct Proposal {
+    pub id: usize,
+    pub team: usize,
+    pub removed: Vec<Duty>,
+    pub added: Vec<Duty>,
+    pub unchanged: Vec<Duty>,
+    pub errors: Vec<Problem>,
+}
+
+impl Proposal {
+    pub fn empty(id: usize, team: usize) -> Proposal {
+        Proposal {
+            id,
+            team,
+            removed: Vec::new(),
+            added: Vec::new(),
+            unchanged: Vec::new(),
+            errors: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Decision {
+    pub id: usize,
+    pub commit: bool,
+}
+
+pub struct Ack {
+    pub id: usize,
+    pub team: usize,
+    pub commit: bool,
+    pub applied: bool,
+}

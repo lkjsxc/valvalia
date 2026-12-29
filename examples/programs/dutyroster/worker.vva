@@ -1,0 +1,160 @@
+use crate::batch::{Problem, Reason};
+use crate::clock::Zone;
+use crate::coverage::Window;
+use crate::edit;
+use crate::inventory::{self, Inventory};
+use crate::live::Live;
+use crate::metrics::Counters;
+use crate::protocol::{Ack, Decision};
+use crate::protocol::{Patch, Pending, Proposal, Request};
+use crate::series::Duty;
+use crate::series::Series;
+
+pub struct Worker {
+    pub team: usize,
+    pub live: Live,
+    pub counts: Counters,
+    pending: Option<Pending>,
+    last: usize,
+    pub acknowledgement: Option<Ack>,
+    pub report: Option<Inventory>,
+    pub proposal: Option<Proposal>,
+}
+
+impl Worker {
+    pub fn new(team: usize) -> Worker {
+        Worker {
+            team,
+            live: Live::empty(),
+            counts: Counters::new(false),
+            pending: None,
+            last: 0,
+            acknowledgement: None,
+            report: None,
+            proposal: None,
+        }
+    }
+
+    pub fn query(
+        &mut self,
+        window: Window,
+        series: &[Series],
+        zones: &[Zone],
+        out: &mut Vec<Duty>,
+    ) {
+        if self.counts.fresh {
+            let mut scan = Vec::new();
+            for (index, s) in series.iter().enumerate() {
+                if s.team == self.team {
+                    self.counts.expanded += s.count;
+                    self.live.fresh(index, s, zones, &mut scan);
+                }
+            }
+            self.counts.examined += scan.len();
+            for d in scan {
+                if window.overlaps(&d) {
+                    out.push(d);
+                }
+            }
+        } else {
+            self.counts.examined += self.live.starts.query(window, out);
+        }
+    }
+
+    pub fn propose(&mut self, request: &Request, series: &[Series], zones: &[Zone]) {
+        assert!(self.pending.is_none() && self.proposal.is_none());
+        assert!(request.id > self.last);
+        let mut reply = Proposal::empty(request.id, self.team);
+        let mut patches = Vec::new();
+        let mut routed = 0;
+        for task in &request.tasks {
+            if task.team != self.team {
+                continue;
+            }
+            routed += 1;
+            let key = task.edit.key;
+            let row = self.live.rows.get(&key).unwrap();
+            match edit::resolve(task.edit, task.series, series, zones) {
+                None => {
+                    reply.errors.push(Problem {
+                        line: task.line,
+                        reason: Reason::Missing,
+                    });
+                }
+                Some(change) => {
+                    if let Some(before) = row.current() {
+                        reply.removed.push(before);
+                    }
+                    if let Some(after) = change.apply(row.original) {
+                        reply.added.push(after);
+                    }
+                    patches.push(Patch { key, change });
+                }
+            }
+        }
+
+        // The live range includes old copies of touched keys. Omit
+        // those copies, including moves whose targets leave the window.
+        let mut touching = Vec::new();
+        self.query(request.window, series, zones, &mut touching);
+        for duty in touching {
+            if !patches.iter().any(|p| p.key == duty.key) {
+                reply.unchanged.push(duty);
+            }
+        }
+        self.counts.proposal(routed, patches.len(), &reply);
+        self.pending = Some(Pending {
+            id: request.id,
+            patches,
+        });
+        self.proposal = Some(reply);
+    }
+
+    fn matches(&self, id: usize) -> bool {
+        match &self.pending {
+            Some(batch) => batch.id == id && id > self.last,
+            None => false,
+        }
+    }
+
+    pub fn decide(&mut self, decision: Decision) {
+        assert!(self.acknowledgement.is_none());
+        let applied = self.matches(decision.id);
+        if applied {
+            let pending = self.pending.take().unwrap();
+            if decision.commit {
+                for patch in pending.patches {
+                    self.live.update(patch.key, patch.change);
+                }
+            }
+            self.last = decision.id;
+        }
+        self.counts.decision();
+        self.acknowledgement = Some(Ack {
+            id: decision.id,
+            team: self.team,
+            commit: decision.commit,
+            applied,
+        });
+    }
+
+    pub fn read(&mut self, id: usize) {
+        assert!(self.report.is_none());
+        let report = inventory::capture(id, self.team, &self.live);
+        self.counts.inventory(&report);
+        self.report = Some(report);
+    }
+
+    pub fn idle(&self) -> bool {
+        self.pending.is_none()
+            && self.proposal.is_none()
+            && self.acknowledgement.is_none()
+            && self.report.is_none()
+    }
+}
+
+impl Worker {
+    pub fn waiting(&self, id: usize) -> bool {
+        self.matches(id) && self.proposal.is_none() && self.acknowledgement.is_none()
+    }
+}

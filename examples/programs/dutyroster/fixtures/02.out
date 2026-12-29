@@ -1,0 +1,9 @@
+at 90 210
+skip
+at 120 121
+error 23 13 spacing
+error 25 13 spacing
+error 26 18 offset
+at 60 90
+at 120 150
+at 180 181

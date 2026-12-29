@@ -1,0 +1,17 @@
+zone Z 0
+series 1 A Ann Z 0 00:00 60 earlier daily 2
+series 2 B Bea Z 0 01:00 60 earlier daily 1
+verify
+trace
+batch 0 120
+move 1 1 2 12:00 earlier
+end
+batch 0 120
+cancel 1 1
+cancel 2 0
+hold
+replay 1
+decide
+inventory
+read 0 120
+reset

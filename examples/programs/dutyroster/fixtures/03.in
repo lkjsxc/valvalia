@@ -1,0 +1,13 @@
+zone Spring 0
+change Spring 1560 60
+zone Fall 60
+change Fall 1560 0
+series 9 A Karla Spring 0 03:30 15 earlier daily 3
+series 3 B Ren Fall 0 03:30 15 later daily 3
+series 11 C Abi Spring 0 02:10 30 earlier daily 3
+series 12 C Rob Fall 1 02:10 30 later weekly 2
+series 9 B Bob Fall 1 00:00 30 earlier daily 1
+series 13 B Bob Fall 1 00:00 30 earlier daily 0
+series 14 B Bob Fall 36524 00:00 30 earlier weekly 2
+list
+reset

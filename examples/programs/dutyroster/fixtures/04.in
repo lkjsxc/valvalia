@@ -1,0 +1,11 @@
+show -3 4
+zone Z 0
+series 9 Ops Ali Z 0 00:00 90 earlier daily 1
+series 2 Ops Ali Z 0 00:30 60 earlier daily 1
+series 12 Ops Gil Z 0 00:30 60 earlier daily 1
+series 3 Db Han Z 0 01:30 10 earlier daily 1
+series 4 Db Pat Z 0 01:30 15 earlier daily 1
+series 5 Db Joe Z 0 02:00 1 earlier daily 1
+show 15 120
+show 10 10
+reset

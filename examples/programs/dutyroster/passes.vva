@@ -1,0 +1,43 @@
+use crate::clock::Zone;
+use crate::protocol::{Decision, Request};
+use crate::series::Series;
+use crate::worker::Worker;
+use std::slice::par_for_each;
+
+// Every pass owns the same disjoint slots until it returns. Shared
+// inputs are borrowed only for this call. No scheduling order is assumed.
+pub fn prepare(
+    workers: &mut [Worker],
+    request: &Request,
+    series: &[Series],
+    zones: &[Zone],
+    parallel: bool,
+) {
+    if parallel {
+        par_for_each(workers, |_, worker| worker.propose(request, series, zones));
+    } else {
+        for worker in workers {
+            worker.propose(request, series, zones);
+        }
+    }
+}
+
+pub fn decide(workers: &mut [Worker], decision: Decision, parallel: bool) {
+    if parallel {
+        par_for_each(workers, |_, worker| worker.decide(decision));
+    } else {
+        for worker in workers {
+            worker.decide(decision);
+        }
+    }
+}
+
+pub fn read(workers: &mut [Worker], id: usize, parallel: bool) {
+    if parallel {
+        par_for_each(workers, |_, worker| worker.read(id));
+    } else {
+        for worker in workers {
+            worker.read(id);
+        }
+    }
+}

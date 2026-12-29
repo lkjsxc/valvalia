@@ -1,0 +1,185 @@
+use crate::audit;
+use crate::clock::{self, Zone};
+use crate::coverage;
+use crate::edit;
+use crate::index;
+use crate::inventory;
+use crate::metrics::Counters;
+use crate::parse::{self, Fault, Fields};
+use crate::round;
+use crate::series::{self, Series};
+use crate::teams::Teams;
+
+pub struct Book {
+    pub zones: Vec<Zone>,
+    pub series: Vec<Series>,
+    teams: Vec<String>,
+    pub workers: Teams,
+    pub serial: usize,
+    pub trace: bool,
+    pub verify: bool,
+    scan_mode: bool,
+}
+
+impl Book {
+    pub fn new() -> Book {
+        Book {
+            zones: Vec::new(),
+            series: Vec::new(),
+            teams: Vec::new(),
+            workers: Teams::new(),
+            serial: 0,
+            trace: false,
+            verify: false,
+            scan_mode: false,
+        }
+    }
+
+    fn fresh(&self, window: coverage::Window) -> Vec<series::Duty> {
+        let mut all = Vec::new();
+        for (i, s) in self.series.iter().enumerate() {
+            self.workers
+                .member(s.team)
+                .live
+                .fresh(i, s, &self.zones, &mut all);
+        }
+        all.into_iter().filter(|d| window.overlaps(d)).collect()
+    }
+
+    fn indexed(&self, window: coverage::Window) -> Vec<series::Duty> {
+        let mut duties = Vec::new();
+        for team in &self.workers.slots {
+            team.live.starts.query(window, &mut duties);
+        }
+        if self.verify {
+            let mut scan = self.fresh(window);
+            index::compare(&mut duties, &mut scan);
+        }
+        duties
+    }
+
+    pub fn verify_all(&self) {
+        if self.verify {
+            self.indexed(coverage::Window {
+                lo: clock::FIRST,
+                hi: clock::LAST,
+            });
+        }
+    }
+
+    pub fn inventory(&mut self) -> String {
+        let reports = round::read(&mut self.workers);
+        if self.verify {
+            audit::validate(&reports, &self.series, &self.zones);
+        }
+        inventory::describe(&reports, self.serial)
+    }
+
+    pub fn execute(&mut self, f: &Fields) -> Result<String, Fault> {
+        match f.word(0) {
+            "order" => self.workers.configure(f),
+            "shift" => parse::shift(f),
+            "zone" | "change" if !self.series.is_empty() => Err(f.fault(0, "zones-closed")),
+            "series" => {
+                series::add(&mut self.series, &mut self.teams, &self.zones, f)?;
+                let i = self.series.len() - 1;
+                let s = &self.series[i];
+                self.workers.register(i, s, &self.zones, self.scan_mode);
+                Ok(String::new())
+            }
+            "move" | "cancel" | "restore" => {
+                let request = edit::read(f)?;
+                let Some(i) = edit::locate(&self.series, request.key) else {
+                    return Err(f.fault(1, "unknown-duty"));
+                };
+                let Some(change) = edit::resolve(request, i, &self.series, &self.zones) else {
+                    return Err(f.fault(4, "missing-time"));
+                };
+                let team = self.series[i].team;
+                self.workers
+                    .member_mut(team)
+                    .live
+                    .update(request.key, change);
+                self.verify_all();
+                Ok(format!("changed {}\n", series::label(request.key)))
+            }
+            "inventory" => {
+                f.expect(1)?;
+                Ok(self.inventory())
+            }
+            "read" => {
+                let window = coverage::window(f)?;
+                let reports = round::read(&mut self.workers);
+                let duties = inventory::flatten(&reports);
+                Ok(coverage::show(window, &duties, &self.series))
+            }
+            "trace" => {
+                f.expect(1)?;
+                self.trace = true;
+                Ok(String::new())
+            }
+            "verify" => {
+                f.expect(1)?;
+                self.verify = true;
+                self.verify_all();
+                Ok(String::new())
+            }
+            "measure" => {
+                f.expect(2)?;
+                self.scan_mode = match f.word(1) {
+                    "fresh" => true,
+                    "index" => false,
+                    _ => return Err(f.fault(1, "mode")),
+                };
+                for worker in &mut self.workers.slots {
+                    worker.counts = Counters::new(self.scan_mode);
+                }
+                Ok(String::new())
+            }
+            "counts" => {
+                f.expect(1)?;
+                let mut total = Counters::new(self.scan_mode);
+                for worker in &self.workers.slots {
+                    total.include(&worker.counts);
+                }
+                Ok(total.summary())
+            }
+            "show" => {
+                let window = coverage::window(f)?;
+                let mut duties = Vec::new();
+                for worker in &mut self.workers.slots {
+                    worker.query(window, &self.series, &self.zones, &mut duties);
+                }
+                if self.verify {
+                    let mut other = if self.scan_mode {
+                        self.indexed(window)
+                    } else {
+                        self.fresh(window)
+                    };
+                    index::compare(&mut duties, &mut other);
+                }
+                Ok(coverage::show(window, &duties, &self.series))
+            }
+            "list" => {
+                f.expect(1)?;
+                let mut output = String::new();
+                for s in &self.series {
+                    self.workers
+                        .member(s.team)
+                        .live
+                        .describe(s, &self.teams[s.team], &mut output);
+                }
+                Ok(output)
+            }
+            "zone" => clock::declare(&mut self.zones, f),
+            "change" => clock::change(&mut self.zones, f),
+            "at" => clock::probe(&self.zones, f),
+            "reset" => {
+                f.expect(1)?;
+                *self = Book::new();
+                Ok(String::new())
+            }
+            _ => Err(f.fault(0, "command")),
+        }
+    }
+}

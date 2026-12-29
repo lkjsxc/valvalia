@@ -1,0 +1,32 @@
+zone Z 0
+series 1 A Eve Z 0 00:00 60 earlier daily 1
+series 2 B May Z 0 01:00 60 earlier daily 1
+verify
+batch 0 120
+move 1 0 0 01:00 earlier
+end
+batch 0 120
+move 2 0 0 00:00 earlier
+end
+batch 0 120
+move 2 0 0 00:00 earlier
+move 1 0 0 01:00 earlier
+end
+show 0 120
+batch 0 120
+cancel 1 0
+restore 1 0
+cancel 3 0
+end
+batch 0 120
+cancel 7 0
+move nonsense
+end
+batch 0 120
+cancel 2 0
+move nonsense
+end
+batch 0 120
+end
+show 0 120
+reset

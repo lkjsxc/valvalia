@@ -1,0 +1,22 @@
+changed 8.0
+changed 3.0
+span 50 60 -
+span 60 75 3.0=Ori 8.0=Uma
+span 75 90 8.0=Uma
+totals 10 15 15
+error 64 12 missing-time
+span 60 65 3.0=Ori 8.0=Uma
+totals 0 0 5
+changed 8.0
+duty 8.0 Call Uma cancelled
+duty 8.1 Call Uma 1500 1530
+duty 3.0 Api Ori 60 75
+changed 8.0
+span 1500 1530 8.0=Uma 8.1=Uma
+totals 0 0 30
+changed 8.0
+changed 3.0
+duty 8.0 Call Uma skip
+duty 8.1 Call Uma 1500 1530
+duty 3.0 Api Ori 7740 7755
+error 73 8 unknown-duty

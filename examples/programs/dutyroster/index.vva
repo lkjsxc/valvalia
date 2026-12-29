@@ -1,0 +1,89 @@
+use crate::coverage::Window;
+use crate::parse::MAX_DURATION;
+use crate::series::{Duty, COUNT, MAX_ID};
+use std::collections::BTreeMap;
+
+// This is lexicographic (UTC, key), including on day zero. With a key
+// width of 6,400,000 and |UTC| below 53 million the product fits i64.
+const WIDTH: i64 = 6400000;
+
+fn position(d: &Duty) -> i64 {
+    d.start * WIDTH + d.key as i64
+}
+
+pub struct Starts {
+    entries: BTreeMap<i64, Duty>,
+    longest: i64,
+}
+
+impl Starts {
+    pub fn empty() -> Starts {
+        assert!(WIDTH == ((MAX_ID + 1) * COUNT) as i64);
+        Starts {
+            entries: BTreeMap::new(),
+            longest: 0,
+        }
+    }
+
+    pub fn insert(&mut self, d: Duty) {
+        let duration = d.end - d.start;
+        assert!(duration > 0 && duration <= MAX_DURATION);
+        self.keep_bound(duration);
+        let old = self.entries.insert(position(&d), d);
+        assert!(old.is_none());
+    }
+
+    pub fn longest(&self) -> i64 {
+        self.longest
+    }
+
+    pub fn keep_bound(&mut self, previous: i64) {
+        self.longest = self.longest.max(previous);
+    }
+
+    pub fn remove(&mut self, d: Duty) {
+        let old = self.entries.remove(&position(&d));
+        assert!(old.is_some());
+    }
+
+    pub fn query(&self, w: Window, out: &mut Vec<Duty>) -> usize {
+        // Retain a high-water mark on removal. Every insert, including
+        // the first move of a skipped duty, raises it when needed.
+        // At lo - longest even the longest interval would just end.
+        if self.longest() == 0 {
+            return 0;
+        }
+        let first = (w.lo - self.longest + 1) * WIDTH;
+        let limit = w.hi * WIDTH;
+        let mut examined = 0;
+        for (_, duty) in self.entries.range(first..limit) {
+            examined += 1;
+            if w.overlaps(duty) {
+                out.push(*duty);
+            }
+        }
+        examined
+    }
+}
+
+pub fn compare(actual: &mut Vec<Duty>, expected: &mut Vec<Duty>) {
+    actual.sort_by_key(|d| d.key);
+    expected.sort_by_key(|d| d.key);
+    assert!(actual.len() == expected.len());
+    for i in 0..actual.len() {
+        let a = actual[i];
+        let b = expected[i];
+        assert!(a.key == b.key && a.series == b.series);
+        assert!(a.start == b.start && a.end == b.end);
+    }
+}
+
+impl Starts {
+    pub fn ordered(&self) -> Vec<Duty> {
+        let mut entries = Vec::new();
+        for (_, duty) in &self.entries {
+            entries.push(*duty);
+        }
+        entries
+    }
+}

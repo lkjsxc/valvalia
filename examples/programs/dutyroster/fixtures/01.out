@@ -1,0 +1,17 @@
+shift -330 -270
+shift 1470 1471
+shift 1439 1441
+shift 52596719 52606799
+error 5 7 day
+error 6 7 day
+error 7 9 time
+error 8 9 time
+error 9 9 time
+error 10 10 time
+error 11 15 offset
+error 12 15 offset
+error 13 19 duration
+error 14 17 duration
+error 15 17 duration
+error 16 14 fields
+error 17 19 fields

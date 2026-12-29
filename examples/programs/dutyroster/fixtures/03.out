@@ -1,0 +1,14 @@
+error 41 8 duplicate-id
+error 42 47 count
+error 43 52 last-day
+duty 9.0 A Karla 210 225
+duty 9.1 A Karla 1590 1605
+duty 9.2 A Karla 3030 3045
+duty 3.0 B Ren 150 165
+duty 3.1 B Ren 1650 1665
+duty 3.2 B Ren 3090 3105
+duty 11.0 C Abi 130 160
+duty 11.1 C Abi skip
+duty 11.2 C Abi 2950 2980
+duty 12.0 C Rob 1570 1600
+duty 12.1 C Rob 11650 11680

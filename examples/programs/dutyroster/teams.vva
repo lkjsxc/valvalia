@@ -1,0 +1,105 @@
+use crate::clock::Zone;
+use crate::metrics::Counters;
+use crate::parse::{Fault, Fields};
+use crate::passes;
+use crate::protocol::{Decision, Request};
+use crate::series::Series;
+use crate::worker::Worker;
+
+// Team numbers are stable across changes of slot order. Every newly
+// registered team joins the same end of the logical order.
+pub struct Teams {
+    pub slots: Vec<Worker>,
+    reverse: bool,
+    parallel: bool,
+    read_id: usize,
+}
+
+impl Teams {
+    pub fn new() -> Teams {
+        Teams {
+            slots: Vec::new(),
+            reverse: false,
+            parallel: true,
+            read_id: 0,
+        }
+    }
+
+    pub fn slot(&self, team: usize) -> usize {
+        assert!(team < self.slots.len());
+        if self.reverse {
+            self.slots.len() - 1 - team
+        } else {
+            team
+        }
+    }
+
+    pub fn member(&self, team: usize) -> &Worker {
+        let pos = self.slot(team);
+        let worker = &self.slots[pos];
+        assert!(worker.team == team);
+        worker
+    }
+
+    pub fn member_mut(&mut self, team: usize) -> &mut Worker {
+        let pos = self.slot(team);
+        let worker = &mut self.slots[pos];
+        assert!(worker.team == team);
+        worker
+    }
+
+    pub fn register(&mut self, index: usize, series: &Series, zones: &[Zone], fresh: bool) {
+        if series.team == self.slots.len() {
+            let mut worker = Worker::new(series.team);
+            worker.counts = Counters::new(fresh);
+            if self.reverse {
+                self.slots.insert(0, worker);
+            } else {
+                self.slots.push(worker);
+            }
+        }
+        self.member_mut(series.team)
+            .live
+            .register(index, series, zones);
+    }
+
+    pub fn configure(&mut self, fields: &Fields) -> Result<String, Fault> {
+        fields.expect(2)?;
+        let (parallel, reverse) = match fields.word(1) {
+            "serial" => (false, false),
+            "forward" => (true, false),
+            "reverse" => (true, true),
+            _ => return Err(fields.fault(1, "order")),
+        };
+        self.require_idle();
+        if reverse != self.reverse {
+            self.slots.reverse();
+            self.reverse = reverse;
+        }
+        self.parallel = parallel;
+        Ok(String::new())
+    }
+
+    pub fn prepare(&mut self, request: &Request, series: &[Series], zones: &[Zone]) {
+        self.require_idle();
+        passes::prepare(&mut self.slots, request, series, zones, self.parallel);
+    }
+
+    pub fn decide(&mut self, decision: Decision) {
+        passes::decide(&mut self.slots, decision, self.parallel);
+    }
+
+    // A transaction can request several inventories, even while held.
+    // Give each read its own id so a previous reply cannot pass validation.
+    pub fn read(&mut self) -> usize {
+        self.read_id += 1;
+        passes::read(&mut self.slots, self.read_id, self.parallel);
+        self.read_id
+    }
+
+    pub fn require_idle(&self) {
+        for worker in &self.slots {
+            assert!(worker.idle());
+        }
+    }
+}
