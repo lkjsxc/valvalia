@@ -1,0 +1,128 @@
+use crate::board::*;
+use crate::geometry::attacked;
+use crate::generate::{candidates, order, piece_moves};
+use crate::play::{make, undo};
+
+pub fn in_check(b: &Board, side: i32) -> bool {
+    let king = if side == WHITE { b.white } else { b.black };
+    attacked(b, king, -side)
+}
+
+// The end square is tested on the resulting board along with every
+// other move. For the transit square the rook has not moved yet.
+fn castles(b: &mut Board, out: &mut Vec<Move>) {
+    let side = b.side;
+    let from = if side == WHITE { 25 } else { 95 };
+    let rights = if side == WHITE { b.rights } else { b.rights >> 2 };
+    if rights & 3 == 0 || b.cells[from] != KING * side {
+        return;
+    }
+    for short in [true, false] {
+        let flag = if short { 1 } else { 2 };
+        let rook = if short { from + 3 } else { from - 4 };
+        let cross = if short { from + 1 } else { from - 1 };
+        let to = if short { from + 2 } else { from - 2 };
+        if rights & flag == 0 || b.cells[rook] != ROOK * side
+            || b.cells[cross] != 0 || b.cells[to] != 0
+            || (!short && b.cells[from - 3] != 0) {
+            continue;
+        }
+        if in_check(b, side) {
+            return;
+        }
+        let step = Move { from, to: cross, promotion: 0 };
+        if safe(b, step) {
+            out.push(Move { from, to, promotion: 0 });
+        }
+    }
+}
+
+pub fn safe(b: &mut Board, m: Move) -> bool {
+    let side = b.side;
+    let token = make(b, m);
+    let legal = !in_check(b, side);
+    undo(b, token);
+    legal
+}
+
+pub fn options(b: &mut Board) -> Vec<Move> {
+    let mut moves = candidates(b);
+    castles(b, &mut moves);
+    moves
+}
+
+pub fn moves(b: &mut Board) -> Vec<Move> {
+    let mut result = Vec::new();
+    for m in options(b) {
+        if safe(b, m) {
+            result.push(m);
+        }
+    }
+    order(&mut result);
+    result
+}
+
+pub fn has_move(b: &mut Board) -> bool {
+    let mut moves = Vec::new();
+    let mut at = 21usize;
+    while at < 99 {
+        let p = b.cells[at];
+        if p != WALL && p * b.side > 0 {
+            piece_moves(b, at, &mut moves);
+            while let Some(m) = moves.pop() {
+                if safe(b, m) {
+                    return true;
+                }
+            }
+        }
+        at += 1;
+    }
+    // A legal castle requires a safe ordinary king step to its
+    // transit square. With no ordinary legal move it cannot help.
+    false
+}
+
+// With a stationary king, removing a single friendly piece can expose
+// only a sliding attack along a ray through that piece. Collect the
+// pinned first blockers once per leaf. The en passant exception
+// can remove a second blocker on a different square.
+fn blockers(b: &Board, king: usize) -> [bool; 120] {
+    let mut blocked = [false; 120];
+    for step in crate::geometry::STEPS {
+        let mut at = crate::geometry::shift(king, step);
+        while b.cells[at] == 0 {
+            at = crate::geometry::shift(at, step);
+        }
+        if b.cells[at] == WALL || b.cells[at] * b.side < 0 {
+            continue;
+        }
+        let first = at;
+        at = crate::geometry::shift(at, step);
+        while b.cells[at] == 0 {
+            at = crate::geometry::shift(at, step);
+        }
+        let p = -b.side * b.cells[at];
+        let straight = step == 1 || step == -1 || step == 10 || step == -10;
+        let expected = if straight { ROOK } else { BISHOP };
+        blocked[first] = p == QUEEN || p == expected;
+    }
+    blocked
+}
+
+pub fn leaf_count(b: &mut Board) -> u64 {
+    let side = b.side;
+    let king = if side == WHITE { b.white } else { b.black };
+    let checked = in_check(b, side);
+    let blocked = blockers(b, king);
+    let mut total = 0u64;
+    for m in options(b) {
+        if checked || m.from == king || m.to == b.target || blocked[m.from] {
+            if safe(b, m) {
+                total += 1;
+            }
+        } else {
+            total += 1;
+        }
+    }
+    total
+}

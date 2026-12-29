@@ -1,0 +1,61 @@
+use crate::board::*;
+
+pub const STEPS: [i32; 8] = [1, -1, 10, -10, 9, -9, 11, -11];
+pub const JUMPS: [i32; 8] = [8, -8, 12, -12, 19, -19, 21, -21];
+
+pub fn shift(at: usize, step: i32) -> usize {
+    (at as i32 + step) as usize
+}
+
+// Look out from the target. The first occupied square stops even
+// a friendly ray. Pins never remove attacks from a king's path.
+pub fn attacked(b: &Board, at: usize, side: i32) -> bool {
+    let p = &b.cells;
+    let behind = shift(at, -10 * side);
+    if p[behind - 1] == side * PAWN || p[behind + 1] == side * PAWN {
+        return true;
+    }
+    for jump in JUMPS {
+        if p[shift(at, jump)] == side * KNIGHT {
+            return true;
+        }
+    }
+    for i in 0..8 {
+        let step = STEPS[i];
+        let mut to = shift(at, step);
+        if p[to] == side * KING {
+            return true;
+        }
+        while p[to] == 0 {
+            to = shift(to, step);
+        }
+        let slider = if i < 4 { ROOK } else { BISHOP };
+        if p[to] == side * slider || p[to] == side * QUEEN {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn attacks(b: &Board, side: i32) -> String {
+    let mut text = String::new();
+    for x in 0..8 {
+        for y in 0..8 {
+            let at = square(x, y);
+            if attacked(b, at, side) {
+                if !text.is_empty() {
+                    text.push(' ');
+                }
+                text.push_str(&name(at));
+            }
+        }
+    }
+    text
+}
+
+pub fn occupied<'a>(b: &'a Board) -> impl Iterator<Item = usize> + 'a {
+    (21usize..99).filter(move |at| {
+        let p = b.cells[*at];
+        p != WALL && p * b.side > 0
+    })
+}

@@ -1,0 +1,76 @@
+use crate::batch::{Candidate, Proposal, Request};
+use crate::board::*;
+use crate::frames;
+use crate::material::Material;
+use crate::play::{make, undo};
+use crate::{prune, score, table};
+
+pub struct Worker {
+    board: Board,
+    cache: table::Table,
+    reply: Option<Proposal>,
+}
+
+pub fn new(slots: usize) -> Worker {
+    Worker {
+        board: empty(),
+        cache: table::new(slots),
+        reply: None,
+    }
+}
+
+pub struct Plan {
+    pub request: Request,
+    pub roots: Vec<Move>,
+    pub lanes: Vec<Vec<usize>>,
+}
+
+// Keep schedule selection on the owner. A worker receives only
+// ordinary indices and the immutable snapshot for this round.
+struct Partition {
+    include: Box<dyn Fn(usize) -> bool>,
+}
+
+fn parity(lane: usize) -> Partition {
+    Partition { include: Box::new(move |i| i % 2 == lane) }
+}
+
+pub fn plan(request: Request, roots: Vec<Move>) -> Plan {
+    let mut lanes = Vec::new();
+    for index in 0..2 {
+        let rule = parity(index);
+        let mut lane = Vec::new();
+        for i in 0..roots.len() {
+            if (rule.include)(i) {
+                lane.push(i);
+            }
+        }
+        lanes.push(lane);
+    }
+    Plan { request, roots, lanes }
+}
+
+pub fn compute(w: &mut Worker, root: &Board, plan: &Plan, lane: usize) {
+    w.board = copy_position(root);
+    let mut stats = frames::fresh();
+    let mut answers = Vec::new();
+    let depth = plan.request.depth - 1;
+    for index in &plan.lanes[lane] {
+        let first = plan.roots[*index];
+        let token = make(&mut w.board, first);
+        let mut branch = frames::fresh();
+        let line = prune::search(&mut w.board, depth, &Material {}, &mut branch, &mut w.cache);
+        undo(&mut w.board, token);
+        frames::add(&mut stats, &branch);
+        answers.push(Candidate { index: *index, line: score::extend(first, line) });
+    }
+    assert!(w.board.cells == root.cells);
+    assert!(w.board.white == root.white && w.board.black == root.black);
+    assert!(w.board.rights == root.rights && w.board.target == root.target);
+    assert!(w.board.half == root.half && w.board.full == root.full && w.board.side == root.side);
+    w.reply = Some(Proposal { request: plan.request, lane, answers, stats });
+}
+
+pub fn take(w: &mut Worker) -> Proposal {
+    w.reply.take().unwrap()
+}

@@ -1,0 +1,69 @@
+// Record only costs and partition sizes. Reporting the joined work
+// must never publish a score or line from a retained proposal.
+use crate::batch::{Batch, Request};
+use crate::frames::{self, Frame};
+
+struct Cost {
+    lane: usize,
+    roots: usize,
+    stats: Frame,
+}
+
+struct Round {
+    request: Request,
+    costs: Vec<Cost>,
+    total: Frame,
+}
+
+pub struct History {
+    rounds: Vec<Round>,
+}
+
+pub fn new() -> History {
+    History { rounds: Vec::new() }
+}
+
+fn measure(batch: &Batch) -> Round {
+    let mut costs = Vec::new();
+    let mut total = frames::fresh();
+    total.nodes = 1;
+    for proposal in &batch.replies {
+        frames::add(&mut total, &proposal.stats);
+        costs.push(Cost {
+            lane: proposal.lane,
+            roots: proposal.answers.len(),
+            stats: proposal.stats,
+        });
+    }
+    Round { request: batch.request, costs, total }
+}
+
+impl History {
+    pub fn record(&mut self, batch: &Batch) -> Frame {
+        let round = measure(batch);
+        let totals = round.total;
+        self.rounds.push(round);
+        totals
+    }
+
+    // One entry per completed depth of the most recent go, or a
+    // single entry for hold. Output in physical worker order.
+    pub fn report(&self) -> String {
+        if self.rounds.is_empty() {
+            return String::from("no rounds");
+        }
+        let mut text = String::new();
+        for round in &self.rounds {
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            let tag = round.request;
+            text.push_str(&format!("round {} {} {}", tag.id, tag.depth, frames::write(&round.total)));
+            for (index, cost) in round.costs.iter().enumerate() {
+                text.push_str(&format!("\nworker {} lane {} roots {} {}",
+                    index, cost.lane, cost.roots, frames::write(&cost.stats)));
+            }
+        }
+        text
+    }
+}

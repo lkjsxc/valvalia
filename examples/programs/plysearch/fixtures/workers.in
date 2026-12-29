@@ -1,0 +1,13 @@
+workers
+position 7k/8/8/8/8/8/8/K7 w - - 0 1
+go 2
+workers
+go 2
+workers
+position 7k/8/6K1/8/8/8/8/8 b - - 0 1
+hold 1
+workers
+hold 1
+workers
+submit 0
+submit 1
