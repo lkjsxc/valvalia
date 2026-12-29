@@ -1,4 +1,5 @@
 mod wire;
+mod revision;
 mod progress;
 mod cursor;
 mod schedule;
@@ -13,6 +14,9 @@ use wire::{Fault, fault};
 
 fn execute(raw: &[u8]) -> Result<String, Fault> {
     let r = wire::request(raw)?;
+    if r.mode == 10 {
+        return revision::session(&r);
+    }
     if r.mode != 3 && r.mode != 4 && r.mode != 15 && r.mode != 8 && r.mode != 9 && !r.extra.is_empty() {
         return Err(fault("trailing", "request", raw.len() - r.extra.len()));
     }
@@ -83,6 +87,7 @@ fn execute(raw: &[u8]) -> Result<String, Fault> {
         let answer = repeat::scan(&view)?;
         return report::render(&left, &right, &answer.hits);
     }
+
 
 
     Err(fault("mode", "request", 0))

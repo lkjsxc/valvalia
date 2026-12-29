@@ -13,7 +13,27 @@ pub enum Phase {
 }
 
 #[derive(Clone, Copy)]
+pub struct Version {
+    pub left: usize,
+    pub right: usize,
+    pub minimum: usize,
+    pub generation: usize,
+}
+
+pub fn initial(minimum: usize) -> Version {
+    Version { left: 1, right: 1, minimum, generation: 1 }
+}
+
+impl Version {
+    pub fn same(&self, other: Version) -> bool {
+        self.left == other.left && self.right == other.right
+            && self.minimum == other.minimum && self.generation == other.generation
+    }
+}
+
+#[derive(Clone, Copy)]
 pub struct Cursor {
+    pub version: Version,
     pub slot: usize,
     pub pass: usize,
     pub row: usize,
@@ -25,10 +45,11 @@ pub struct Cursor {
     pub phase: Phase,
 }
 
-pub fn partition(rows: usize, slots: usize, id: usize, interleaved: bool) -> Cursor {
+pub fn partition(rows: usize, slots: usize, id: usize, interleaved: bool, version: Version) -> Cursor {
     let start = if interleaved { id } else { id * rows / slots };
     let end = if interleaved { rows } else { (id + 1) * rows / slots };
     Cursor {
+        version,
         slot: id,
         pass: 0,
         row: start,

@@ -179,6 +179,30 @@ def cases(stage):
         "page 0 2 4 1 1 compare 1 0 1 0 1\n"
         "page 0 3 3 1 0 done 2 0 0 0 3\ntotal 11 2 6 2 1\n"
         + evidence(b"a+1", b"x+1", 2))
+    if stage < 10:
+        return
+    old = (b"a+b", b"x+y", 3)
+    def session(script, budget=6):
+        return request(10, *old, plan(1, 0, budget) + script)
+
+    yield session(b"HSAAFS"), (
+        "held 0 1 6\nstate 0 0 0 0\naccepted 1 1 3 1 0 1\npass 1 1 3 1 0 1\n"
+        + evidence(*old) + "state 6 1 0 1\n")
+    yield session(b"HASL"+frame(b"a+a")+b"ASF"), (
+        "held 0 1 6\naccepted 1 1 3 1 0 1\nstate 6 1 0 1\nreuse 2 1 3 2\n"
+        "stale 1 1 3 1 0 1\nstate 0 0 0 0\ncomplete 0\n")
+    yield session(b"HASR"+frame(b"x-x")+b"ASF", 4), (
+        "held 0 1 4\naccepted 1 1 3 1 0 1\nstate 4 0 1 0\nrebuild 1 2 3 2\n"
+        "stale 1 1 3 1 0 1\nstate 0 0 0 0\ncomplete 0\n")
+    yield session(b"HM"+word(2)+b"M"+word(3)+b"AF"), (
+        "held 0 1 6\nrebuild 1 1 2 2\nrebuild 1 1 3 3\nstale 1 1 3 1 0 1\n"
+        + evidence(*old))
+    yield session(b"HAASHAF", 3), (
+        "held 0 1 3\naccepted 1 1 3 1 0 1\npass 1 1 3 1 0 1\nstate 3 0 1 0\n"
+        "held 0 2 3\naccepted 1 1 3 1 0 2\n" + evidence(*old))
+    yield session(b"A"), "error empty session 12\n"
+    yield session(b"M"+word(0)), "error minimum session 13\n"
+    yield session(b"L"+frame(b"a/")), "error slash left 1\n"
 
 
 def run(command, data=b"", timeout=2400):
@@ -219,7 +243,7 @@ def mutation(engine):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 10))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 11))
     parser.add_argument("--exhaustive", action="store_true")
     parser.add_argument("--mutation", action="store_true")
     args = parser.parse_args()
