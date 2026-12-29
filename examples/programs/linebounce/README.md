@@ -1,0 +1,30 @@
+# Line Bounce
+
+Feed synthetic traces on stdin. From the repository root, set
+`VALVALIA_COMPILER` to a valvalia binary with the library alongside it.
+
+```sh
+p=examples/programs/linebounce
+"$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" \
+    --engine interpreter --grant input --grant out < "$p/fixtures/basic.in"
+python3 -B "$p/check.py" interpreter --through 1
+python3 -B "$p/check.py" native --through 1
+rustc --edition=2021 "$p/reference.rs" -o target/linebounce-rust
+target/linebounce-rust < "$p/fixtures/basic.in"
+```
+
+Each printable ASCII line is a complete trace, for example
+`2 2 x=0 y=1 | 0Rx 0Ry 1Wx`. Separate tokens with spaces. Supply a line
+width in words (1–1000000), cores (1–8), 1–32 distinct lowercase names
+(1–16 letters) with distinct one-word offsets (0–1000000), a vertical bar
+and up to 1024 events. Numbers are unsigned decimal. Each access joins a
+zero-based core, R or W and a declared name. The final LF is optional.
+Input stops on a nonprintable byte or a limit of 65536 bytes per line
+excluding LF, 1024 traces or 1048576 bytes total.
+
+Output starts with trace number, width, cores, fields and accesses.
+Field rows give ID, name, offset and floor(offset/width). Access rows
+give ID, core, operation and field ID. IDs start at zero. Errors give a
+one-based line and token column plus the reason. A missing token points
+just beyond the line. Structural errors skip a trace. Stream errors stop
+the input and an I/O error uses zero for both positions.

@@ -1,0 +1,16 @@
+use crate::trace::Trace;
+
+pub fn render(t: &Trace, number: usize) -> String {
+    let mut text = format!("trace {} {} {} {} {}\n",
+        number, t.width, t.cores, t.fields.len(), t.events.len());
+    for i in 0..t.fields.len() {
+        let f = &t.fields[i];
+        text.push_str(&format!("field {} {} {} {}\n", i, f.name, f.offset, f.line));
+    }
+    for i in 0..t.events.len() {
+        let event = t.events[i];
+        let op = if event.write { "W" } else { "R" };
+        text.push_str(&format!("access {} {} {} {}\n", i, event.core, op, event.field));
+    }
+    text
+}

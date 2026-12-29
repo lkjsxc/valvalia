@@ -1,0 +1,135 @@
+// Standalone witness. The input and output are the only shared implementation boundary.
+use std::fmt::Write;
+use std::io::{self, Read};
+
+struct Trace<'a> {
+    width: usize,
+    cores: usize,
+    fields: Vec<(&'a str, usize)>,
+    events: Vec<(usize, bool, usize)>,
+}
+
+type Fault = (usize, &'static str);
+
+fn parse(s: &str) -> Result<Trace<'_>, Fault> {
+    let mut words = s.split(' ').filter(|w| !w.is_empty());
+    let column = |w: &str| 1 + w.as_ptr() as usize - s.as_ptr() as usize;
+    let num = |raw: &str, max: usize| {
+        raw.bytes()
+            .all(|b| b.is_ascii_digit())
+            .then(|| raw.parse::<usize>().ok())
+            .flatten()
+            .filter(|&n| n <= max)
+    };
+    let mut header = |key, max| {
+        let w = words.next().ok_or((s.len() + 1, key))?;
+        num(w, max).filter(|&n| n > 0).ok_or((column(w), key))
+    };
+    let width = header("width", 1_000_000)?;
+    let cores = header("cores", 8)?;
+    let mut fields = vec![];
+    loop {
+        let w = words.next().ok_or((s.len() + 1, "separator"))?;
+        let c = column(w);
+        if w == "|" {
+            if fields.is_empty() {
+                return Err((c, "fields"));
+            }
+            break;
+        }
+        if fields.len() == 32 {
+            return Err((c, "fields"));
+        }
+        let (name, offset) = w.split_once('=').ok_or((c, "field"))?;
+        if !(1..=16).contains(&name.len()) || !name.bytes().all(|b| b.is_ascii_lowercase()) {
+            return Err((c, "name"));
+        }
+        let offset = num(offset, 1_000_000).ok_or((c, "offset"))?;
+        for &(other, n) in &fields {
+            if other == name {
+                return Err((c, "duplicate-name"));
+            }
+            if n == offset {
+                return Err((c, "duplicate-offset"));
+            }
+        }
+        fields.push((name, offset));
+    }
+    let mut events = vec![];
+    for w in words {
+        let c = column(w);
+        if events.len() == 1024 {
+            return Err((c, "events"));
+        }
+        let n = w.find(|b: char| !b.is_ascii_digit()).unwrap_or(w.len());
+        let core = num(&w[..n], cores - 1).ok_or((c, "core"))?;
+        let write = match w.as_bytes().get(n) {
+            Some(b'R') => false,
+            Some(b'W') => true,
+            _ => return Err((c, "operation")),
+        };
+        let field = fields
+            .iter()
+            .position(|&(k, _)| k == &w[n + 1..])
+            .ok_or((c, "unknown"))?;
+        events.push((core, write, field));
+    }
+    Ok(Trace {
+        width,
+        cores,
+        fields,
+        events,
+    })
+}
+
+fn render(t: &Trace, id: usize) -> String {
+    let mut s = format!(
+        "trace {id} {} {} {} {}\n",
+        t.width,
+        t.cores,
+        t.fields.len(),
+        t.events.len()
+    );
+    for (i, (name, offset)) in t.fields.iter().enumerate() {
+        writeln!(s, "field {i} {name} {offset} {}", offset / t.width).unwrap();
+    }
+    for (i, &(c, w, f)) in t.events.iter().enumerate() {
+        writeln!(s, "access {i} {c} {} {f}", if w { 'W' } else { 'R' }).unwrap();
+    }
+    s
+}
+
+fn process(line: &[u8], id: usize) {
+    match parse(std::str::from_utf8(line).unwrap()) {
+        Ok(t) => print!("{}", render(&t, id)),
+        Err((c, key)) => println!("error {id} {c} {key}"),
+    }
+}
+
+fn main() {
+    let mut line = vec![];
+    let mut id = 1;
+    for (i, byte) in io::stdin().lock().bytes().enumerate() {
+        let Ok(b) = byte else {
+            println!("error 0 0 io");
+            return;
+        };
+        if i >= 1048576 || id > 1024 || (line.len() == 65536 && b != 10) {
+            println!("error {id} {} limit", line.len() + 1);
+            return;
+        }
+        if b == 10 {
+            process(&line, id);
+            line.clear();
+            id += 1;
+        } else if !(32..=126).contains(&b) {
+            println!("error {id} {} ascii", line.len() + 1);
+            return;
+        } else {
+            line.push(b);
+        }
+    }
+    if !line.is_empty() {
+        process(&line, id);
+    }
+}

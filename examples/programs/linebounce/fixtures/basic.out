@@ -1,0 +1,16 @@
+trace 1 2 2 3 3
+field 0 x 0 0
+field 1 y 1 0
+field 2 z 2 1
+access 0 0 R 0
+access 1 1 W 1
+access 2 0 R 2
+trace 2 1 1 1 0
+field 0 a 1000000 1000000
+error 3 1 width
+error 4 9 offset
+error 5 9 duplicate-offset
+error 6 9 duplicate-name
+error 7 11 core
+error 8 11 operation
+error 9 11 unknown

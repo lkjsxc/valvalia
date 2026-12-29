@@ -1,0 +1,170 @@
+//! The trace owns the names. Events carry compact declaration indices.
+pub struct Field {
+    pub name: String,
+    pub offset: usize,
+    pub line: usize,
+}
+
+#[derive(Clone, Copy)]
+pub struct Event {
+    pub core: usize,
+    pub write: bool,
+    pub field: usize,
+}
+
+pub struct Trace {
+    pub width: usize,
+    pub cores: usize,
+    pub fields: Vec<Field>,
+    pub events: Vec<Event>,
+}
+
+pub struct Problem {
+    pub column: usize,
+    pub reason: &'static str,
+}
+
+#[derive(Clone, Copy)]
+struct Token<'a> {
+    column: usize,
+    text: &'a str,
+}
+
+impl<'a> Token<'a> {
+    fn error(&self, reason: &'static str) -> Problem {
+        Problem { column: self.column, reason }
+    }
+
+    fn positive(&self, max: usize, reason: &'static str) -> Result<usize, Problem> {
+        if let Some(n) = decimal(self.text, max) {
+            if n != 0 {
+                return Ok(n);
+            }
+        }
+        Err(self.error(reason))
+    }
+}
+
+// Limit before conversion. Leading zeros are decimal.
+fn decimal(text: &str, max: usize) -> Option<usize> {
+    if text.is_empty() {
+        return None;
+    }
+    let mut value = 0usize;
+    for &b in text.as_bytes() {
+        if b < 48 || b > 57 {
+            return None;
+        }
+        value = value * 10 + (b - 48) as usize;
+        if value > max {
+            return None;
+        }
+    }
+    Some(value)
+}
+
+fn identifier(name: &str) -> bool {
+    if name.len() == 0 || name.len() > 16 {
+        return false;
+    }
+    for &b in name.as_bytes() {
+        if b < 97 || b > 122 {
+            return false;
+        }
+    }
+    true
+}
+
+fn field(token: Token, width: usize, fields: &[Field]) -> Result<Field, Problem> {
+    if fields.len() == 32 {
+        return Err(token.error("fields"));
+    }
+    let Some((name, raw)) = token.text.split_once('=') else {
+        return Err(token.error("field"));
+    };
+    if !identifier(name) {
+        return Err(token.error("name"));
+    }
+    let Some(offset) = decimal(raw, 1000000) else {
+        return Err(token.error("offset"));
+    };
+    for f in fields {
+        if f.name.as_str() == name {
+            return Err(token.error("duplicate-name"));
+        }
+        if f.offset == offset {
+            return Err(token.error("duplicate-offset"));
+        }
+    }
+    Ok(Field { name: String::from(name), offset, line: offset / width })
+}
+
+fn access(token: Token, trace: &Trace) -> Result<Event, Problem> {
+    if trace.events.len() == 1024 {
+        return Err(token.error("events"));
+    }
+    let bytes = token.text.as_bytes();
+    let mut pos = 0usize;
+    while pos < bytes.len() && bytes[pos] >= 48 && bytes[pos] <= 57 {
+        pos += 1;
+    }
+    let Some(core) = decimal(&token.text[..pos], trace.cores - 1) else {
+        return Err(token.error("core"));
+    };
+    if pos == bytes.len() || bytes[pos] != 82 && bytes[pos] != 87 {
+        return Err(token.error("operation"));
+    }
+    let name = &token.text[pos + 1..];
+    for i in 0..trace.fields.len() {
+        if name == trace.fields[i].name.as_str() {
+            return Ok(Event { core, write: bytes[pos] == 87, field: i });
+        }
+    }
+    Err(token.error("unknown"))
+}
+
+fn tokens(line: &str) -> Vec<Token<'_>> {
+    let mut at = 1usize;
+    let mut words = Vec::new();
+    for text in line.split(' ') {
+        if !text.is_empty() {
+            words.push(Token { column: at, text });
+        }
+        at += text.len() + 1;
+    }
+    words
+}
+
+pub fn parse(line: &str) -> Result<Trace, Problem> {
+    let words = tokens(line);
+    let end = line.len() + 1;
+    if words.len() == 0 {
+        return Err(Problem { column: end, reason: "width" });
+    }
+    let width = words[0].positive(1000000, "width")?;
+    if words.len() < 2 {
+        return Err(Problem { column: end, reason: "cores" });
+    }
+    let cores = words[1].positive(8, "cores")?;
+    let mut trace = Trace { width, cores, fields: Vec::new(), events: Vec::new() };
+    let mut in_events = false;
+    for i in 2..words.len() {
+        let word = words[i];
+        if in_events {
+            let event = access(word, &trace)?;
+            trace.events.push(event);
+        } else if word.text == "|" {
+            if trace.fields.is_empty() {
+                return Err(word.error("fields"));
+            }
+            in_events = true;
+        } else {
+            let f = field(word, width, &trace.fields)?;
+            trace.fields.push(f);
+        }
+    }
+    if !in_events {
+        return Err(Problem { column: end, reason: "separator" });
+    }
+    Ok(trace)
+}
