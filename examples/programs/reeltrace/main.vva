@@ -9,6 +9,7 @@ mod readers;
 mod recall;
 mod index;
 mod audit;
+mod cost;
 mod run;
 
 use manifest::Sheet;

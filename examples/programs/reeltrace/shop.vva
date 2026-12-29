@@ -17,7 +17,7 @@ fn change(stock: &mut Inventory, sheet: &Sheet, row: &[&str], line: usize)
         return stock.create(sheet.id(row[1])?, number(row[2])?);
     }
     if row[0] == "cut" && row.len() == 5 {
-        return stock.split(sheet.id(row[1])?, number(row[2])?,
+        return stock.split(sheet.id(row[1])?, crate::manifest::coordinate(row[2])?,
             sheet.id(row[3])?, sheet.id(row[4])?);
     }
     if row[0] == "rewind" && row.len() == 3 {
@@ -131,6 +131,10 @@ impl Shop {
         }
         if row[0] == "?pins" && row.len() == 1 {
             return Ok(self.readers.pins());
+        }
+        if row[0] == "?compare" && row.len() == 5 {
+            let query = crate::recall::request(&self.stock, sheet, row)?;
+            return crate::cost::compare(&self.stock, query, number(row[4])?);
         }
         change(&mut self.stock, sheet, row, line)?;
         self.revision += 1;

@@ -1,4 +1,6 @@
 //! Canonical text belongs to the caller. Identifiers borrow it.
+use std::collections::HashMap;
+
 pub fn read<T: AsRef<str>>(mut lines: impl Iterator<Item = T>) -> String {
     let mut text = String::new();
     while let Some(line) = lines.next() {
@@ -17,12 +19,20 @@ pub fn identifier(s: &str) -> bool {
 }
 
 pub fn number(s: &str) -> Result<usize, &'static str> {
+    let n = coordinate(s)?;
+    if n > 1000000000000 { return Err("number"); }
+    Ok(n)
+}
+
+// Up to 128 masters can contribute to the same destination. Checking
+// after each digit bounds the next multiplication by 128 * 10^13.
+pub fn coordinate(s: &str) -> Result<usize, &'static str> {
     if s.len() == 0 { return Err("number"); }
     let mut n = 0usize;
     for b in s.as_bytes() {
         if !b.is_ascii_digit() { return Err("number"); }
         n = n * 10 + (*b - b'0') as usize;
-        if n > 1000000000000 { return Err("number"); }
+        if n > 128000000000000 { return Err("number"); }
     }
     Ok(n)
 }
@@ -38,31 +48,34 @@ pub fn words(line: &str) -> Vec<&str> {
 
 pub struct Sheet<'a> {
     names: Vec<&'a str>,
+    ids: HashMap<&'a str, usize>,
 }
 
 impl<'a> Sheet<'a> {
     pub fn read(text: &'a str) -> Self {
         let mut count = 0usize;
         let mut names = Vec::new();
+        let mut ids = HashMap::new();
         for line in text.lines() {
             count += 1;
             if count > 2304 { break; }
             let row = words(line);
             for word in row {
-                if identifier(word) && !names.contains(&word) { names.push(word); }
+                if identifier(word) && !ids.contains_key(word) {
+                    ids.insert(word, names.len());
+                    names.push(word);
+                }
             }
             // The temporary token vector dies here. Views still point at text.
         }
-        Self { names }
+        Self { names, ids }
     }
 
     pub fn id(&self, name: &str) -> Result<usize, &'static str> {
-        if identifier(name) {
-            for i in 0..self.names.len() {
-                if self.names[i] == name { return Ok(i); }
-            }
+        match self.ids.get(name) {
+            Some(id) => Ok(*id),
+            None => Err("name"),
         }
-        Err("name")
     }
 
     pub fn name(&self, id: usize) -> &str { self.names[id] }

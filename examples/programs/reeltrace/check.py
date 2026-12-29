@@ -3,9 +3,8 @@ import argparse
 import os
 from pathlib import Path
 import subprocess
-import sys
 
-from oracle import expected, logs
+from oracle import expected, logs, limits
 
 HERE = Path(__file__).resolve().parent
 WORK = Path('target/reeltrace')
@@ -20,8 +19,8 @@ def command(engine):
             '--grant', 'input', '--grant', 'out']
 
 
-def check(engine, stage):
-    cases = list(logs(stage))
+def check(engine, stage, pressure=False):
+    cases = list(limits() if pressure else logs(stage))
     answers = [expected(log) for log in cases]
     payload = ''.join(log + '.\n' for log in cases)
     WORK.mkdir(parents=True, exist_ok=True)
@@ -53,7 +52,8 @@ def check(engine, stage):
         reason = f'failed {error}'
         raise
     finally:
-        print(f'{engine} through {stage} expected {len(answers)} completed {passed} '
+        scope = 'limits' if pressure else f'through {stage}'
+        print(f'{engine} {scope} expected {len(answers)} completed {passed} '
               f'missing {len(answers)-passed} results {sum(a.count(chr(10))-1 for a in answers[:passed])} {reason}')
 
 
@@ -61,5 +61,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['native', 'interpreter', 'rust'])
     parser.add_argument('--through', type=int, choices=range(1, 14), required=True)
+    parser.add_argument('--pressure', action='store_true', help='run only large boundary cases')
     args = parser.parse_args()
-    check(args.engine, args.through)
+    check(args.engine, args.through, args.pressure)

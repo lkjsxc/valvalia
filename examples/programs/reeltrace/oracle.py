@@ -11,8 +11,8 @@ def name(s):
     return s
 
 
-def number(s):
-    if not s.isdigit() or len(s.lstrip('0')) > 13 or int(s.lstrip('0') or '0') > 10**12:
+def number(s, maximum=10**12):
+    if not s.isdigit() or len(s.lstrip('0')) > 15 or int(s.lstrip('0') or '0') > maximum:
         raise ValueError('number')
     return int(s.lstrip('0') or '0')
 
@@ -39,7 +39,7 @@ def part(label, start, seq):
 
 
 def bounds(a, b, n):
-    x, y = number(a), number(b)
+    x, y = number(a, 128*10**12), number(b, 128*10**12)
     if not x < y <= n:
         raise ValueError('range')
     return x, y
@@ -131,7 +131,7 @@ class Shop:
                     self.rolls[key] = [(key, i, '+') for i in range(length)]
                 self.count += 1
             case ['cut', old, n, a, b]:
-                key, at, a, b = name(old), number(n), name(a), name(b)
+                key, at, a, b = name(old), number(n, 128*10**12), name(a), name(b)
                 seq = self.live(key)
                 if not 0 < at < len(seq):
                     raise ValueError('range')
@@ -201,6 +201,17 @@ class Shop:
                 n = sum(runs(seq) for _,seq in self.destinations())
                 assert n == self.count
                 return f'audit {n} {len(seen)}'
+            case ['?compare', m, a, b, w]:
+                if name(m) not in self.masters:
+                    raise ValueError('unknown')
+                x, y = bounds(a, b, self.masters[m])
+                width = number(w)
+                if not 1 <= width <= 32:
+                    raise ValueError('width')
+                hit = sum('@' in token for token in self.find(m, x, y).split())
+                size = 16*len(self.masters) + 25*(len(self.used)+len(self.boxes)) + 33*len(self.scrap) + self.count*82
+                pages = 2*((hit+width-1)//width)
+                return f'scan {self.count} index {hit} copy {2*size} share {size} pages {pages}'
             case ['?ends', raw]:
                 seq = self.live(name(raw))
                 a, x, _ = seq[0]
@@ -232,7 +243,7 @@ class Reader:
         self.version = shop.revision
         text = shop.execute(line, ['?' + way] + rest)
         self.parts = [s for s in text.split() if '@' in s]
-        self.position = number(rest[-2])
+        self.position = number(rest[-2], 128*10**12)
 
     def page(self):
         chunks = self.parts[:self.width]
@@ -298,7 +309,7 @@ class Session:
                 self.active[r.slot] = r
             return result
         if len(words) == 4 and words[0] in ('?next', '?cancel'):
-            slot, reader, pos = map(number, words[1:])
+            slot, reader, pos = number(words[1]), number(words[2]), number(words[3], 128*10**12)
             if slot > 1:
                 raise ValueError('slot')
             r = self.active.get(slot)
@@ -315,8 +326,9 @@ class Session:
 
 
 def expected(log):
-    if log == fixture('huge'):
-        return (FIXTURES / 'huge.out').read_text()
+    for case in ('huge', 'wide'):
+        if log == fixture(case):
+            return (FIXTURES / f'{case}.out').read_text()
     shop = Session()
     rows = log.splitlines()
     if rows and rows[0] == '+':
@@ -338,7 +350,7 @@ def expected(log):
         results.append(f'{line} {answer}')
     if shop.draft is not None:
         results.append('error uncommitted')
-    return '\n'.join(results) + '\n.\n'
+    return ''.join(r + '\n' for r in results) + '.\n'
 
 
 def fixture(stem):
@@ -376,6 +388,9 @@ def logs(stage):
         for a, b in [(0, 1), (1, 0)]:
             yield (fixture('pair') + f'?next {a} {6+a} 2\n?next {a} {6+a} 4\n?pins\n'
                    f'?next {b} {6+b} 2\n?next {b} {6+b} 4\n?pins\n')
+    if stage >= 11:
+        yield fixture('cost')
+        yield fixture('wide')
 
 
 def tiny():
@@ -396,3 +411,13 @@ def tiny():
                     log += f'?find {m} {i} {j}\n'
         yield log
         yield log + 'new A 1\n'
+
+
+def limits():
+    """The full inventory can still be cut at an existing seam."""
+    yield ''.join(f'new R{i} 1\n' for i in range(129)) + '?account\n'
+    yield 'bad\n' * 257
+    yield '?master A\n' * 2049
+    stock = 'new A 2\nnew B 1\nsplice A B C\n'
+    stock += ''.join(f'new R{i} 1\n' for i in range(126))
+    yield stock + 'cut C 1 L R\ncut C 2 L R\n?ends L\n?ends R\n?account\n'

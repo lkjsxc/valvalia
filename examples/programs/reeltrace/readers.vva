@@ -72,7 +72,7 @@ impl Readers {
     pub fn checked(&self, row: &[&str]) -> Result<Cursor, &'static str> {
         let slot = crate::page::slot(row[1])?;
         let reader = number(row[2])?;
-        let position = number(row[3])?;
+        let position = crate::manifest::coordinate(row[3])?;
         let Some(c) = self.slots[slot] else { return Err("stale") };
         if c.reader != reader || position != c.position() { return Err("stale"); }
         Ok(c)

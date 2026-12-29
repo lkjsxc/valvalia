@@ -9,7 +9,7 @@ p=examples/programs/reeltrace
 mkdir -p target/reeltrace
 rustc --edition 2024 -O "$p/witness.rs" -o target/reeltrace/witness
 for engine in interpreter native rust; do
-    python3 -B "$p/check.py" "$engine" --through 10
+    python3 -B "$p/check.py" "$engine" --through 11
 done
 ```
 
@@ -19,7 +19,8 @@ Separate words by spaces. `new NAME LENGTH` starts a master.
 `?master NAME` asks for its original length. Each reply starts with the
 one-based input record number. A successful change reports its revision.
 Names are one to sixteen ASCII letters, digits or underscores. Numbers use
-decimal digits through 10^12 inclusive. Lengths are positive. Limit a log to
+decimal digits through 10^12 inclusive. Destination coordinates and cut
+points can reach 128 × 10^12. Lengths are positive. Limit a log to
 256 changes, 2,048 queries and 128 runs. A request fits in a million bytes of
 printable ASCII and LF. Output fits in four million bytes.
 
@@ -60,3 +61,39 @@ Coordinates follow the query's direction of lookup and increase even for
 reversed runs. `end` closes the slot. Slots 0 and 1 can share one saved
 revision while the working copy changes. A second distinct saved revision
 is refused until the last pin goes away. `?pins` lists retained counts.
+
+## Cost comparison
+
+`?compare MASTER START END WIDTH` reports runs examined by a scan, matching
+runs read after a binary search, bytes retained by two copies or one shared
+copy, and pages delivered to two readers. The counters omit binary-search
+key comparisons. Bytes measure the same packed payload on all three paths,
+excluding the working inventory, capacities, vector headers, manifest,
+reader state, temporaries and allocator overhead. Each numeric column takes
+eight bytes. Kind and direction take one. Each master costs 16 bytes. A bin
+costs 25, plus 8 for a scrap reason. Consumed names still cost a bin. A run
+and its two index entries cost 82.
+
+```sh
+rustc --edition 2024 -O "$p/bench.rs" -o target/reeltrace/bench
+for engine in interpreter native rust; do
+    python3 -B "$p/speed.py" "$engine"
+done
+```
+
+The separate [benchmark](bench.vva) takes only `--grant out --grant clock`.
+It splits one 32-label roll into singletons and also constructs 32 uncut
+trillion-label rolls. Each version probes 64 intervals then opens two
+readers four times, with a page width of four. Construction of the working
+inventory, compilation, formatting, output and the initial scan comparisons
+fall outside the elapsed nanoseconds. Retention includes copying and
+releasing snapshots. [Rust](bench.rs) builds the same tables directly.
+Python checks every count and the fold of the ordered answers before
+printing a single timing sample per variant. Small intervals are sensitive
+to scheduling and timer overhead.
+
+For larger stress inputs append `--pressure` to the check command. These
+separate cases reach the record and material bounds and show that at the
+run limit one may still cut on a seam. Use the default checks for cumulative
+stages. The harness saves requests, expected answers and observed output in
+`target/reeltrace/`. Run engines one at a time.

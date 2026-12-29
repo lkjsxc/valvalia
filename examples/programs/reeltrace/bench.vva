@@ -1,0 +1,92 @@
+//! Isolate the kernels from compiler, parsing, construction and output.
+mod manifest;
+mod stock;
+mod destination;
+mod run;
+mod index;
+mod trace;
+mod recall;
+mod page;
+mod audit;
+mod cost;
+
+use stock::Inventory;
+use trace::{Request, Window};
+use cost::Report;
+
+fn fragments() -> Inventory {
+    let mut stock = Inventory::empty();
+    stock.create(0, 32).unwrap();
+    for i in 0..31 {
+        stock.split(2 * i, 1, 2 * i + 1, 2 * i + 2).unwrap();
+    }
+    stock
+}
+
+fn uncut() -> Inventory {
+    let mut stock = Inventory::empty();
+    for i in 0..32 { stock.create(i, 1000000000000).unwrap(); }
+    stock
+}
+
+fn narrow(fragmented: bool, i: usize) -> Request {
+    if fragmented {
+        Request { key: 0, window: Window { start: i, end: i + 1 } }
+    } else {
+        Request {
+            key: i,
+            window: Window { start: 999999999998, end: 1000000000000 },
+        }
+    }
+}
+
+fn wide(fragmented: bool) -> Request {
+    let end = if fragmented { 32usize } else { 1000000000000usize };
+    Request { key: 0, window: Window { start: 0, end } }
+}
+
+fn series(stock: &Inventory, fragmented: bool, mode: usize, rounds: usize) -> Report {
+    let mut answer = Report::empty();
+    if mode < 2 {
+        for i in 0..rounds {
+            let request = narrow(fragmented, i % 32);
+            cost::lookup(stock, request, mode == 1, &mut answer);
+        }
+    } else {
+        let query = wide(fragmented);
+        answer.bytes = cost::payload(stock) * if mode == 2 { 2usize } else { 1usize };
+        for i in 0..rounds {
+            cost::two(stock, query, 4, mode == 2, &mut answer);
+        }
+    }
+    answer
+}
+
+fn measure(stock: &Inventory, fragmented: bool, clock: &mut Clock, out: &mut Stdout) {
+    let name = if fragmented { "fragments" } else { "long" };
+    // Compare whole hits before recording any times.
+    for i in 0..32 {
+        let query = narrow(fragmented, i);
+        let indexed = stock.sources.find(query);
+        let scanned = recall::scan(stock, query);
+        assert!(audit::agree(&indexed.hits, &scanned));
+    }
+    let answer = cost::compare(stock, wide(fragmented), 4).unwrap();
+    let modes = ["scan", "index", "copy", "share"];
+    for mode in 0..4 {
+        let rounds = if mode < 2 { 64usize } else { 4usize };
+        let start = clock.nanoseconds().unwrap();
+        let report = series(stock, fragmented, mode, rounds);
+        let elapsed = clock.nanoseconds().unwrap() - start;
+        let line = format!("{} {} {} {} {} {} {} {}\n", name, modes[mode], rounds,
+            report.runs, report.bytes, report.pages, report.sum, elapsed);
+        out.write(line.as_bytes());
+    }
+}
+
+pub fn main(mut clock: Clock, mut out: Stdout) {
+    let pieces = fragments();
+    measure(&pieces, true, &mut clock, &mut out);
+    let rolls = uncut();
+    measure(&rolls, false, &mut clock, &mut out);
+}

@@ -1,7 +1,7 @@
 //! Half-open coordinate translation. A slice always retains orientation,
 //! even if the clipped range contains just one label.
 use crate::stock::Inventory;
-use crate::manifest::{Sheet, number};
+use crate::manifest::{Sheet, coordinate};
 use crate::run::Run;
 
 #[derive(Clone, Copy)]
@@ -12,8 +12,8 @@ pub struct Window {
 
 impl Window {
     pub fn read(a: &str, b: &str, size: usize) -> Result<Self, &'static str> {
-        let start = number(a)?;
-        let end = number(b)?;
+        let start = coordinate(a)?;
+        let end = coordinate(b)?;
         if start >= end || end > size { return Err("range"); }
         Ok(Self { start, end })
     }

@@ -4,8 +4,14 @@ use std::io::{self, Read};
 type Reply = Result<String, &'static str>;
 
 fn number(s: &str) -> Result<usize, &'static str> {
+    let n = coordinate(s)?;
+    if n > 1_000_000_000_000 { return Err("number"); }
+    Ok(n)
+}
+
+fn coordinate(s: &str) -> Result<usize, &'static str> {
     if !s.bytes().all(|b| b.is_ascii_digit()) { return Err("number"); }
-    s.parse::<usize>().ok().filter(|x| *x <= 1_000_000_000_000).ok_or("number")
+    s.parse::<usize>().ok().filter(|x| *x <= 128_000_000_000_000).ok_or("number")
 }
 
 fn name(s: &str) -> Result<&str, &'static str> {
@@ -49,7 +55,7 @@ impl Piece {
 }
 
 fn interval(a: &str, b: &str, n: usize) -> Result<(usize,usize), &'static str> {
-    let (x,y) = (number(a)?,number(b)?);
+    let (x,y) = (coordinate(a)?,coordinate(b)?);
     if x >= y || y > n { return Err("range"); }
     Ok((x,y))
 }
@@ -94,19 +100,32 @@ impl Shop {
         a == b && d == e && if d { hi+1 == lo } else { lo+1 == hi }
     }
 
-    fn boundaries(&self, key: &str) -> Vec<usize> {
+    // Descend only through material in the requested part. After repeated
+    // splits and rejoins the history is a DAG, so revisiting discarded
+    // ranges would turn a short log into an exponential walk.
+    fn cuts(&self, key: &str, lo: usize, hi: usize) -> Vec<usize> {
         let mut cuts = vec![];
         let mut offset = 0;
         for edge in &self.rolls[key].parts {
-            if offset != 0 { cuts.push(offset); }
-            for x in self.boundaries(&edge.parent) {
-                if x > edge.start && x < edge.start + edge.size {
-                    let t = x - edge.start;
+            let a = lo.max(offset);
+            let b = hi.min(offset + edge.size);
+            if lo < offset && offset < hi { cuts.push(offset); }
+            if a < b {
+                let mut x = a - offset;
+                let mut y = b - offset;
+                if edge.reversed { (x,y) = (edge.size - y, edge.size - x); }
+                for boundary in self.cuts(&edge.parent, edge.start+x, edge.start+y) {
+                    let t = boundary - edge.start;
                     cuts.push(offset + if edge.reversed { edge.size - t } else { t });
                 }
             }
             offset += edge.size;
         }
+        cuts
+    }
+
+    fn boundaries(&self, key: &str) -> Vec<usize> {
+        let mut cuts = self.cuts(key,0,self.rolls[key].size);
         cuts.sort_unstable();
         cuts
     }
@@ -200,7 +219,7 @@ impl Shop {
                 self.count += 1;
             }
             ["cut", old, n, left, right] => {
-                let (old, at, left, right) = (name(old)?, number(n)?, name(left)?, name(right)?);
+                let (old, at, left, right) = (name(old)?, coordinate(n)?, name(left)?, name(right)?);
                 let length = self.live(old)?;
                 if at == 0 || at >= length { return Err("range"); }
                 if left == right || self.rolls.contains_key(left) || self.rolls.contains_key(right) { return Err("used"); }
@@ -300,6 +319,17 @@ impl Shop {
                     total += n;
                 }
                 return Ok(format!("audit {count} {total}"));
+            }
+            ["?compare", key, a, b, w] => {
+                let n = self.masters.get(name(key)?).ok_or("unknown")?;
+                let (x,y) = interval(a,b,*n)?;
+                let width = number(w)?;
+                if !(1..=32).contains(&width) { return Err("width"); }
+                let count = self.find(key,x,y).len();
+                let bytes = self.masters.len()*16 + (self.rolls.len()+self.boxes.len())*25
+                    + self.scrap.len()*33 + self.count*82;
+                return Ok(format!("scan {} index {count} copy {} share {bytes} pages {}",
+                    self.count,bytes*2,count.div_ceil(width)*2));
             }
             ["?ends", key] => {
                 let length = self.live(name(key)?)?;
@@ -412,7 +442,7 @@ impl Session {
                 let prior = self.readers.iter().flatten().next().map(|r| r.saved.clone());
                 let saved = prior.clone().filter(|old| old.revision == self.shop.revision)
                     .unwrap_or_else(|| std::sync::Arc::new(self.shop.clone()));
-                let mut reader = Reader { slot:s, id:i, width, saved, position:number(row[row.len()-2])?,
+                let mut reader = Reader { slot:s, id:i, width, saved, position:coordinate(row[row.len()-2])?,
                     query:row[3..].iter().map(|s| s.to_string()).collect() };
                 let (text, more) = reader.page()?;
                 if self.readers[s].is_some() { return Err("busy"); }
@@ -422,7 +452,7 @@ impl Session {
             }
             [op @ ("?next" | "?cancel"), raw, id, pos] => {
                 let s = slot(raw)?;
-                let (id,pos) = (number(id)?,number(pos)?);
+                let (id,pos) = (number(id)?,coordinate(pos)?);
                 let r = self.readers[s].as_mut().ok_or("stale")?;
                 if r.id != id || r.position != pos { return Err("stale"); }
                 if *op == "?cancel" {
