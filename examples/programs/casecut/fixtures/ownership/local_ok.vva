@@ -1,0 +1,4 @@
+fn trial(source: &[u8]) -> &[u8] {
+    &source[1..]
+}
+fn main() { assert!(trial(b"AC")[0] == 67); }

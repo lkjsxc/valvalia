@@ -1,0 +1,53 @@
+// Separate from replay. Ask the driver about the reported file and
+// every single deletion, even if two queries have identical bytes.
+use crate::cuts::{self, Cut, Pieces};
+use crate::wire::{self, Fault, Key, Verdict};
+use crate::journal::Journal;
+
+pub fn verify(log: &mut Journal, fields: &[&str]) -> Result<(), Fault> {
+    if fields.len() != 4 {
+        return Err(Fault::Syntax);
+    }
+    let id = wire::number(fields[1])?;
+    let code = fields[2].as_bytes();
+    if code.len() != 1 || code[0] < b'A' || code[0] > b'Z' {
+        return Err(Fault::Verdict);
+    }
+    let target = Verdict::Fail(code[0]);
+    let data = wire::decode(fields[3])?;
+    let key = Key {
+        id,
+        round: 0,
+        trial: 0,
+    };
+    let original = Pieces {
+        left: &data,
+        right: b"",
+    };
+    let verdict = log.ask(false, key, &original)?;
+    if verdict != target {
+        log.record(format!("lost {id} {}", verdict.text()))?;
+        return Ok(());
+    }
+
+    let mut removable = 0usize;
+    for i in 0..data.len() {
+        let key = Key {
+            id,
+            round: 1,
+            trial: i + 1,
+        };
+        let candidate = cuts::split(&data, Cut { lo: i, hi: i + 1 });
+        let answer = log.ask(false, key, &candidate)?;
+        if answer == target {
+            log.record(format!("removable {id} {i}"))?;
+            removable += 1;
+        }
+    }
+    if removable == 0 {
+        log.record(format!("minimal {id} {}", data.len()))?;
+    } else {
+        log.record(format!("redundant {id} {removable}"))?;
+    }
+    Ok(())
+}

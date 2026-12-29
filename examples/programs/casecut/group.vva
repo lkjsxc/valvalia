@@ -1,0 +1,80 @@
+// Exact equality of the byte strings visible to the driver. The cut
+// position itself never participates in the comparison.
+use crate::batch::Slot;
+use crate::cuts::Cut;
+use crate::search::Case;
+
+fn equal(data: &[u8], a: Cut, b: Cut) -> bool {
+    let removed = a.hi - a.lo;
+    if removed != b.hi - b.lo {
+        return false;
+    }
+    // Outside [a.lo,b.lo) both candidates read identical input indices.
+    // Inside, only the earlier deletion shifts the byte being read.
+    let mut i = a.lo;
+    while i < b.lo {
+        if data[i + removed] != data[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+pub fn classify(data: &[u8], slots: &mut [Slot], unique: bool) -> usize {
+    let mut count = 0usize;
+    for i in 0..slots.len() {
+        let mut leader = i;
+        if unique {
+            for j in 0..i {
+                if slots[j].first == j && equal(data, slots[j].cut, slots[i].cut) {
+                    leader = j;
+                    break;
+                }
+            }
+        }
+        slots[i].first = leader;
+        if leader == i {
+            count += 1;
+        }
+    }
+    count
+}
+
+pub fn expand(slots: &mut [Slot]) {
+    for i in 0..slots.len() {
+        let first = slots[i].first;
+        if first != i {
+            let verdict = slots[first].answer.unwrap();
+            slots[i].answer = Some(verdict);
+        }
+    }
+}
+
+pub struct Meter {
+    pub trials: usize,
+    pub queries: usize,
+}
+
+impl Meter {
+    pub fn new() -> Meter {
+        Meter {
+            trials: 0,
+            queries: 0,
+        }
+    }
+
+    pub fn issued(&mut self, logical: usize, actual: usize) {
+        self.trials += logical;
+        self.queries += actual;
+    }
+
+    pub fn report(&self, case: &Case) -> String {
+        let id = case.id;
+        let trials = self.trials;
+        let queries = self.queries;
+        let commits = case.commits;
+        let copied = case.copied;
+        format!("stats {id} {trials} {queries} {commits} {copied}")
+    }
+}

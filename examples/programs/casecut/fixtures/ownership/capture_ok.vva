@@ -1,0 +1,9 @@
+fn observe(_source: &Stdin) -> u8 { 65 }
+fn main(input: Stdin, threads: Threads) {
+    let mut replies = [0u8; 2];
+    let value = observe(&input);
+    std::slice::par_for_each(&mut replies, |i, item| {
+        *item = value;
+    });
+    assert!(replies[0] == 65 && replies[1] == 65);
+}

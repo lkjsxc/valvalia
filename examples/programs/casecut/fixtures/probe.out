@@ -1,0 +1,6 @@
+ask 1 0 0 -
+skip 1 pass
+ask 2 0 0 004100
+start 2 fail X
+ask 30 0 0 0a
+skip 30 invalid
