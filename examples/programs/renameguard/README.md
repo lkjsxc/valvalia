@@ -1,0 +1,28 @@
+# Rename Guard
+
+From the project root, set `VALVALIA_COMPILER` to the absolute compiler path.
+The adjacent library must match it. The program treats both inputs as data.
+
+```sh
+p=examples/programs/renameguard
+"$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant args --grant files="$p/fixtures" --grant out -- capture.py inspect.cmd
+mkdir -p target
+rustc --edition 2021 -O "$p/reference.rs" -o target/rename-rust
+for engine in interpreter native rust; do
+    python3 -B "$p/check.py" "$engine" --through 1
+done
+```
+
+Give one to 64 source and script path pairs relative to the read-only grant.
+Each script has one command per line. `tokens` lists number, byte start and
+exclusive end, line, column, nesting depth and spelling. Bytes and depth start
+at zero, other counts at one. `export` writes a length line, the exact bytes
+and a framing newline. Each transcript ends with `end`. No input is executed
+or overwritten. The Rust witness expects trusted fixture paths.
+
+Source is printable ASCII and LF. Comments start with #. Indent code with
+four spaces per level. Names start with a lowercase ASCII letter followed by
+lowercase letters, decimal digits or underscores. No Python keywords as names.
+Decimal integers have no leading zero except 0 itself.
+Limits per pair are 8192 source bytes, 16384 script bytes, 1024 tokens,
+16 indentation levels, 128 nonempty commands and 1 MiB of answer text.

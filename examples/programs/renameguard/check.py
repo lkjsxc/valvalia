@@ -1,0 +1,88 @@
+"""Run from the repository root. Each command compares one complete transcript."""
+import argparse
+import difflib
+import os
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+from oracle import session
+
+HERE = Path(__file__).resolve().parent
+FIX = HERE / "fixtures"
+MAIN = HERE / "main.vva"
+
+
+def cases(stage):
+    yield "capture", (FIX / "capture.py").read_text(), (FIX / "inspect.cmd").read_text(), None
+    yield "spacing", "# a\n\n  # x\na_2   = f(0, 87) + (z) #hi", "tokens\nexport", None
+    yield "empty", "", "tokens\nexport\nwhat\n", None
+    for name, src, error in [
+        ("zero", "n = 00\n", "zero 1 5"),
+        ("indent", "\n  a = 0", "indent 2 3"),
+        ("tab", "#\t", "character 1 2"),
+        ("cr", "x=2\r\n", "character 1 4"),
+        ("upper", "X=0", "character 1 1"),
+        ("keyword", "x=for", "keyword 1 3"),
+        ("limit", "#" * 8193, "size"),
+        ("depth", " " * 68 + "x=1", "depth 1 69"),
+        ("tokens", "x=1\n" * 342, "tokens 342 2"),
+    ]:
+        yield name, src, "tokens", f"error {error}\n"
+    yield "commands", "", "export\n" * 129, "error commands\n"
+    yield "script", "", "a" * 16385, "error size\n"
+
+
+def compare(got, want, label):
+    if got != want:
+        diff = difflib.unified_diff(want.splitlines(True), got.splitlines(True),
+                                    "expected", label, n=1)
+        raise AssertionError("".join(diff)[:2000])
+
+
+def invoke(engine, root, paths, main=MAIN):
+    if engine == "rust":
+        command = [str(Path("target/rename-rust").resolve()), *[str(root / p) for p in paths]]
+    else:
+        cc = Path(os.environ["VALVALIA_COMPILER"])
+        command = [str(cc), "run", str(main), "--no-store", "--library-dir",
+                   str(cc.parent / "library"), "--engine", engine, "--grant", "args",
+                   "--grant", f"files={root}", "--grant", "out", "--", *paths]
+    return subprocess.run(command, stdout=subprocess.PIPE, check=True, timeout=50).stdout.decode()
+
+
+def check(engine, stage, items):
+    with TemporaryDirectory(dir="target") as tmp:
+        root = Path(tmp).resolve()
+        paths = []
+        expected = ""
+        for name, text, script, want in items:
+            src, cmd = name + ".py", name + ".cmd"
+            (root / src).write_bytes(text.encode())
+            (root / cmd).write_bytes(script.encode())
+            paths.extend((src, cmd))
+            expected += (session(text, script) if want is None else want) + "end\n"
+        assert 0 < len(items) <= 64
+        (root / "expected").write_text(expected)
+        actual = invoke(engine, root, paths)
+        compare(actual, (root / "expected").read_text(), engine)
+        for i, (_, text, script, _) in enumerate(items):
+            assert (root / paths[2*i]).read_bytes() == text.encode()
+            assert (root / paths[2*i+1]).read_bytes() == script.encode()
+        return len(expected)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("engine", choices=["interpreter", "native", "rust"])
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 2))
+    args = parser.parse_args()
+    items = list(cases(args.through))
+    prefix = f"{args.engine} through={args.through} expected={len(items)}"
+    try:
+        size = check(args.engine, args.through, items)
+    except Exception:
+        print(f"{prefix} completed=0 missing={len(items)} failed transcript", file=sys.stderr)
+        raise
+    print(f"{prefix} completed={len(items)} missing=0 bytes={size} complete")
