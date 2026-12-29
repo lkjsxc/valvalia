@@ -56,6 +56,7 @@ def compare(argv, cases):
                   min(len(expected), len(actual)))
         raise AssertionError((argv[0], at, expected[max(0, at-60):at+150],
                               actual[max(0, at-60):at+150]))
+    return actual
 
 
 def check(engine, through, tmp):
@@ -81,6 +82,9 @@ def check(engine, through, tmp):
         cases.extend(stream.steps())
     if through >= 10:
         cases.extend(stream.streams())
+    if through >= 13:
+        import inspect_layers
+        cases.extend(inspect_layers.cases())
     program = [V, "run", MAIN, *FLAGS, "--engine", engine, *GRANTS]
     compare(program, cases)
     if through >= 6:
@@ -95,16 +99,25 @@ def check(engine, through, tmp):
     if through >= 12:
         import ownership
         total += ownership.check(run, V, FLAGS, engine, tmp)
+    if through >= 13:
+        import threaded
+        total += threaded.check(run, compare, V, ir, FLAGS, GRANTS, engine, tmp, rust)
     return total
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 13))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 14))
     args = parser.parse_args()
     started = monotonic()
     Path("target").mkdir(exist_ok=True)
-    with TemporaryDirectory(dir="target") as folder:
-        n = check(args.engine, args.through, Path(folder))
+    try:
+        if not __debug__:
+            raise RuntimeError("run without Python optimization so all assertions execute")
+        with TemporaryDirectory(dir="target") as folder:
+            n = check(args.engine, args.through, Path(folder))
+    except BaseException:
+        print(f"{args.engine} stages 1..{args.through} failed {monotonic()-started:.3f}s", flush=True)
+        raise
     print(f"{args.engine} stages 1..{args.through} complete {n} cases {monotonic()-started:.3f}s")

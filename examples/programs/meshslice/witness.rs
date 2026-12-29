@@ -72,7 +72,14 @@ fn parse(source: &str) -> Result<Model, Error> {
 fn request(block: &str) -> Result<String, Error> {
     let (command, source) = block.split_once('\n').ok_or((0, "header"))?;
     let words = command.split_whitespace().collect::<Vec<_>>();
-    let [mode, k, count] = words.as_slice() else {
+    let (fields, budget) = match words.as_slice() {
+        [mode, _, _, limit] if matches!(*mode, "parallel" | "reverse" | "serial") => (
+            &words[..3],
+            limit.parse::<usize>().map_err(|_| (0, "budget"))?,
+        ),
+        fields => (fields, 1024),
+    };
+    let [mode, k, count] = fields else {
         return Err((0, "header"));
     };
     let k = k.parse::<i64>().map_err(|_| (0, "layers"))?;
@@ -81,6 +88,9 @@ fn request(block: &str) -> Result<String, Error> {
         return Err((0, "layers"));
     }
     let (p, f) = parse(source)?;
+    if matches!(*mode, "parallel" | "reverse" | "serial") {
+        return Ok(scoped(&p, &f, k..k + count, *mode, budget));
+    }
     if matches!(*mode, "full" | "incremental") {
         return Ok(workload(&p, &f, k..k + count, *mode == "incremental"));
     }
@@ -313,4 +323,92 @@ fn workload(p: &[P], f: &[(usize, Tri)], heights: std::ops::Range<i64>, sweep: b
     )
     .unwrap();
     result
+}
+
+// Recompute cuts in each scoped worker. Join all results before sorting.
+// The serial witness uses exactly the same page and limit convention.
+fn scoped(
+    p: &[P],
+    f: &[(usize, Tri)],
+    heights: std::ops::Range<i64>,
+    mode: &str,
+    limit: usize,
+) -> String {
+    let width = if mode == "serial" { 1 } else { 4 };
+    let mut parts = vec![Vec::new(); width];
+    for (index, k) in heights.enumerate() {
+        parts[index % width].push(k)
+    }
+    if mode == "reverse" {
+        parts.reverse()
+    }
+    let rounds = parts.iter().map(Vec::len).max().unwrap() + 1;
+    let mut active = vec![0; width];
+    let mut peaks = active.clone();
+    let mut visits = active.clone();
+    let (mut peak, mut bytes, mut pending) = (0, 0, 0);
+    let mut out = String::new();
+    let mut written = 0;
+    let mut failed = false;
+    for i in 0..rounds {
+        let mut replies = std::thread::scope(|s| {
+            let jobs = parts
+                .iter()
+                .enumerate()
+                .filter_map(|(id, band)| {
+                    let k = *band.get(i)?;
+                    Some(s.spawn(move || {
+                        let count = f.iter().filter(|(_, t)| cut(p, *t, k).is_some()).count();
+                        let body = if count > limit {
+                            String::new()
+                        } else {
+                            route(p, f, k)
+                        };
+                        (k, id, count, body)
+                    }))
+                })
+                .collect::<Vec<_>>();
+            jobs.into_iter()
+                .map(|job| job.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        replies.sort_by_key(|r| r.0);
+        bytes = bytes.max(replies.iter().map(|r| r.3.len()).sum::<usize>());
+        pending = pending.max(replies.len());
+        for (k, id, n, text) in replies {
+            active[id] = n;
+            visits[id] += n;
+            peaks[id] = peaks[id].max(n);
+            if !failed {
+                if n > limit {
+                    writeln!(out, "error layer {k} line 0 segment-limit {n} {limit}").unwrap();
+                    failed = true;
+                } else {
+                    out.push_str(&text);
+                    written += 1;
+                }
+            }
+        }
+        peak = peak.max(active.iter().sum::<usize>());
+    }
+    for (i, band) in parts.iter().enumerate() {
+        writeln!(
+            out,
+            "end {i} {} {} {} {}",
+            band.len(),
+            visits[i],
+            active[i],
+            peaks[i]
+        )
+        .unwrap();
+    }
+    writeln!(
+        out,
+        "buffer {pending} {bytes} visits {} active {peak} rounds {rounds}",
+        visits.iter().sum::<usize>()
+    )
+    .unwrap();
+    let status = if failed { "incomplete" } else { "complete" };
+    writeln!(out, "{status} {written}").unwrap();
+    out
 }

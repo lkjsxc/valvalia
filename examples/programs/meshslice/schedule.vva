@@ -1,6 +1,6 @@
 // Partition the requested k values, including empty layers. Worker IDs name
 // positions in the state vector, independent of any operating system thread.
-use crate::model::{Request, Issue, issue};
+use crate::model::{issue, Issue, Request};
 
 pub const WIDTH: usize = 4;
 
@@ -28,7 +28,11 @@ pub fn bands(request: &Request) -> Vec<Assignment> {
     let mut first = request.first;
     for worker in 0..WIDTH {
         let count = if worker < extra { short + 1 } else { short };
-        parts.push(Assignment { first, count, step: 1 });
+        parts.push(Assignment {
+            first,
+            count,
+            step: 1,
+        });
         first += count as i64;
     }
     parts
@@ -62,7 +66,11 @@ pub fn validate(parts: &[Assignment], request: &Request) -> Result<(), Issue> {
 }
 
 pub fn serial(request: &Request) -> Vec<Assignment> {
-    vec![Assignment { first: request.first, count: request.count, step: 1 }]
+    vec![Assignment {
+        first: request.first,
+        count: request.count,
+        step: 1,
+    }]
 }
 
 pub fn interleaved(request: &Request) -> Vec<Assignment> {

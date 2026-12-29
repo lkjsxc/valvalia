@@ -1,6 +1,6 @@
-use crate::model::{Mesh, Issue, issue};
 use crate::edges::Topology;
-use crate::exact::{Point, cut};
+use crate::exact::{cut, Point};
+use crate::model::{issue, Issue, Mesh};
 
 #[derive(Clone, Copy)]
 pub struct Segment {
@@ -23,7 +23,10 @@ pub struct Cutter {
 
 pub fn start(k: i64, edges: usize) -> Cutter {
     Cutter {
-        section: Section { points: Vec::new(), segments: Vec::new() },
+        section: Section {
+            points: Vec::new(),
+            segments: Vec::new(),
+        },
         slots: vec![0usize; edges],
         k,
     }
@@ -55,7 +58,11 @@ impl Cutter {
         if used != 2 {
             return Err(issue(mesh.faces[face].line, "crossing-count"));
         }
-        self.section.segments.push(Segment { a: hits[0], b: hits[1], face });
+        self.section.segments.push(Segment {
+            a: hits[0],
+            b: hits[1],
+            face,
+        });
         Ok(())
     }
 }
@@ -84,7 +91,7 @@ pub fn describe(section: &Section, k: i64) -> String {
     for s in &section.segments {
         let p = section.points[s.a].text();
         let q = section.points[s.b].text();
-        text.push_str(&format!("segment {} {} {}\n", s.face+1, p, q));
+        text.push_str(&format!("segment {} {} {}\n", s.face + 1, p, q));
     }
     text
 }

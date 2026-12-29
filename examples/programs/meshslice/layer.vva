@@ -1,5 +1,5 @@
-use crate::section::{self, Section};
 use crate::model::Issue;
+use crate::section::{self, Section};
 use crate::{contour, fill, route};
 
 #[derive(Clone, Copy)]

@@ -1,8 +1,8 @@
-use crate::model::{Issue, issue};
-use crate::protocol::{self, Producer, Shared, Message, End, Page};
-use crate::schedule::Assignment;
 use crate::layer::{self, Detail};
-use crate::sweep::{Sweep, Calendar};
+use crate::model::{issue, Issue};
+use crate::protocol::{self, End, Message, Page, Producer, Shared};
+use crate::schedule::Assignment;
+use crate::sweep::{Calendar, Sweep};
 
 pub struct Worker {
     pub id: usize,
@@ -30,7 +30,9 @@ pub fn start(plan: &Calendar, parts: &[Assignment]) -> Vec<Worker> {
 
 impl Worker {
     fn page(&mut self, shared: &Shared, k: i64) -> Result<Page, Issue> {
-        let section = self.cursor.next(shared.mesh, shared.table, shared.plan, k)?;
+        let section = self
+            .cursor
+            .next(shared.mesh, shared.table, shared.plan, k)?;
         if section.segments.len() > shared.budget {
             return Err(Issue {
                 line: 0,
@@ -59,11 +61,16 @@ impl Worker {
 
     pub fn check_end(&self, receipt: End) -> Result<(), Issue> {
         let actual = self.summary();
-        if !self.retired || self.reply.is_some() ||
-           actual.worker != receipt.worker || actual.sent != receipt.sent ||
-           actual.sent != self.assigned.count || actual.visits != receipt.visits ||
-           actual.tests != receipt.tests || actual.active != receipt.active ||
-           actual.peak != receipt.peak {
+        if !self.retired
+            || self.reply.is_some()
+            || actual.worker != receipt.worker
+            || actual.sent != receipt.sent
+            || actual.sent != self.assigned.count
+            || actual.visits != receipt.visits
+            || actual.tests != receipt.tests
+            || actual.active != receipt.active
+            || actual.peak != receipt.peak
+        {
             return Err(issue(0, "shutdown"));
         }
         Ok(())
@@ -96,9 +103,7 @@ pub fn serial_round(workers: &mut [Worker], shared: &Shared) {
     }
 }
 
-pub fn rehearse(
-    parts: &[Assignment], shared: &Shared, out: &mut Stdout,
-) -> Result<(), Issue> {
+pub fn rehearse(parts: &[Assignment], shared: &Shared, out: &mut Stdout) -> Result<(), Issue> {
     let mut workers = start(shared.plan, parts);
     let mut remaining = workers.len();
     let mut round = 0usize;
@@ -127,4 +132,12 @@ pub fn rehearse(
         round += 1;
     }
     Ok(())
+}
+
+// The join is inside par_for_each. Model, topology and calendar are lent
+// for the call. No callback has a handle to the output or to a sibling.
+pub fn parallel_round(workers: &mut [Worker], shared: &Shared) {
+    std::slice::par_for_each(workers, |_, state| {
+        state.dispatch(shared);
+    });
 }

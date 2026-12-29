@@ -1,0 +1,197 @@
+// The diagnostic index retains each incident face, including every face of a
+// nonmanifold fan. Production needs only compact edge IDs and incidences.
+use crate::edges::{Edge, Topology};
+use crate::exact;
+use crate::model::{Face, Mesh, LIMIT};
+
+struct Forest {
+    parent: Vec<usize>,
+    weight: Vec<usize>,
+}
+
+impl Forest {
+    fn new(count: usize) -> Forest {
+        let mut parent = Vec::new();
+        for id in 0..count {
+            parent.push(id);
+        }
+        Forest {
+            parent,
+            weight: vec![1usize; count],
+        }
+    }
+
+    fn root(&mut self, mut id: usize) -> usize {
+        while id != self.parent[id] {
+            let next = self.parent[id];
+            let above = self.parent[next];
+            self.parent[id] = above;
+            id = above;
+        }
+        id
+    }
+
+    fn connect(&mut self, left: usize, right: usize) {
+        let a = self.root(left);
+        let b = self.root(right);
+        if a == b {
+            return;
+        }
+        let (large, small) = if self.weight[a] >= self.weight[b] {
+            (a, b)
+        } else {
+            (b, a)
+        };
+        self.parent[small] = large;
+        let extra = self.weight[small];
+        self.weight[large] += extra;
+    }
+}
+
+pub struct Surface {
+    pub first_line: usize,
+    pub faces: usize,
+    pub edges: usize,
+    pub open: usize,
+    pub branching: usize,
+    pub low: i64,
+    pub high: i64,
+}
+
+impl Surface {
+    fn new(first_line: usize) -> Surface {
+        Surface {
+            first_line,
+            faces: 0,
+            edges: 0,
+            open: 0,
+            branching: 0,
+            low: LIMIT,
+            high: -LIMIT,
+        }
+    }
+
+    fn add_face(&mut self, mesh: &Mesh, face: &Face) {
+        self.faces += 1;
+        for v in face.v {
+            let z = mesh.vertices[v].z;
+            self.low = self.low.min(z);
+            self.high = self.high.max(z);
+        }
+    }
+
+    fn add_edge(&mut self, edge: &Edge) {
+        self.edges += 1;
+        if edge.count == 1 {
+            self.open += 1;
+        } else if edge.count > 2 {
+            self.branching += 1;
+        }
+    }
+}
+
+pub struct Catalog<'a> {
+    pub surfaces: Vec<Surface>,
+    pub face_surface: Vec<usize>,
+    pub edge_surface: Vec<usize>,
+    pub incidents: Vec<Vec<&'a Face>>,
+}
+
+pub fn catalog<'a>(mesh: &'a Mesh, table: &Topology) -> Catalog<'a> {
+    let mut forest = Forest::new(mesh.faces.len());
+    let mut incidents: Vec<Vec<&'a Face>> = Vec::new();
+    for _ in 0..table.edges.len() {
+        incidents.push(Vec::new());
+    }
+    // An edge belongs to at least one face by construction.
+    let mut first = vec![0usize; table.edges.len()];
+    for (id, face) in mesh.faces.iter().enumerate() {
+        for side in table.sides[id] {
+            if incidents[side].is_empty() {
+                first[side] = id;
+            } else {
+                forest.connect(first[side], id);
+            }
+            incidents[side].push(face);
+        }
+    }
+
+    // Name components in first-face order, independently of the forest root.
+    let mut surfaces = Vec::new();
+    let mut label = vec![0usize; mesh.faces.len()];
+    let mut face_surface = Vec::new();
+    for (id, face) in mesh.faces.iter().enumerate() {
+        let root = forest.root(id);
+        if label[root] == 0 {
+            surfaces.push(Surface::new(face.line));
+            label[root] = surfaces.len();
+        }
+        let which = label[root] - 1;
+        surfaces[which].add_face(mesh, face);
+        face_surface.push(which);
+    }
+    let mut edge_surface = Vec::new();
+    for (id, edge) in table.edges.iter().enumerate() {
+        let which = face_surface[first[id]];
+        surfaces[which].add_edge(edge);
+        edge_surface.push(which);
+    }
+    Catalog {
+        surfaces,
+        face_surface,
+        edge_surface,
+        incidents,
+    }
+}
+
+impl<'a> Catalog<'a> {
+    pub fn summary(&self, table: &Topology) -> String {
+        let mut report = String::new();
+        for (i, s) in self.surfaces.iter().enumerate() {
+            report.push_str(&format!(
+                "surface {} line {} faces {} edges {} ",
+                i + 1,
+                s.first_line,
+                s.faces,
+                s.edges
+            ));
+            report.push_str(&format!(
+                "z {} {} open {} branch {}\n",
+                s.low, s.high, s.open, s.branching
+            ));
+        }
+        for d in &table.duplicates {
+            report.push_str(&format!("line {} duplicate {}\n", d.line, d.original));
+        }
+        report
+    }
+
+    // Return the actual punctures in this plane. A missing horizontal cap
+    // can invalidate the surface while leaving every sampled loop closed.
+    pub fn defects(&self, mesh: &Mesh, table: &Topology, k: i64) -> String {
+        let mut report = String::new();
+        for (id, edge) in table.edges.iter().enumerate() {
+            if edge.count == 2 {
+                continue;
+            }
+            let a = mesh.vertices[edge.a];
+            let b = mesh.vertices[edge.b];
+            if let Some(hit) = exact::cut(a, b, k) {
+                let reason = if edge.count == 1 { "open" } else { "branch" };
+                report.push_str(&format!(
+                    "{} surface {} edge {} {} at {} lines",
+                    reason,
+                    self.edge_surface[id] + 1,
+                    edge.a + 1,
+                    edge.b + 1,
+                    hit.text()
+                ));
+                for face in &self.incidents[id] {
+                    report.push_str(&format!(" {}", face.line));
+                }
+                report.push('\n');
+            }
+        }
+        report
+    }
+}

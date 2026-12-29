@@ -1,16 +1,33 @@
 # Mesh Slice
 
-From the repository root with VALVALIA_COMPILER set to a valvalia binary beside its library, run
+Slice a small integer OBJ model offline. The output describes exact contours,
+straight fill runs and travel between runs. It contains no machine commands.
+
+From the repository root, set `VALVALIA_COMPILER` to the path of a valvalia
+binary with a sibling `library` directory. To inspect the tube fixture and
+then produce two layers with four worker records, run
 
 ```sh
 p=examples/programs/meshslice
-{ echo 'model 0 1'; cat "$p/fixtures/triangle.obj"; } |
+{ echo 'inspect -1 4 4'; cat "$p/fixtures/tube.obj"; } |
   "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out
-python3 -B "$p/check.py" interpreter --through 1
-python3 -B "$p/check.py" native --through 1
+{ echo 'parallel 0 2'; cat "$p/fixtures/tube.obj"; } |
+  "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out --grant threads=4
 ```
 
-Checks need Python 3 and rustc on PATH. Input is UTF-8, at most 1 MiB.
+At k = 0 the inspector finds an outer contour and a hole. Its row at
+y = 9/2 shows the bore between the solid intervals.
+
+```text
+row 4 y 9/2
+solid 0 3 region 1
+gap 3 7 region 2
+solid 7 10 region 1
+```
+
+## Requests
+
+Input is UTF-8, at most 1 MiB for the whole batch.
 Start a request with a mode, first integer k and count (1 through 64).
 Each k must be in -64 through 63. Follow with OBJ records, one per line.
 Separate requests with a line containing only %% and LF line endings.
@@ -27,6 +44,34 @@ with the first incident line and the vertex pair. Use closed to stop at the
 first such problem (duplicates first). Either winding is allowed. All slicing
 assumes closed shells without self-intersection, contact or mutual intersection.
 Edge incidence alone cannot establish these geometric conditions.
+
+## Inspecting damage and empty space
+
+Use `inspect first count [j]` to group faces by connected mesh edges. The
+surface numbers follow first face order. Each summary includes its first
+OBJ line, face and edge counts, z extent, open and branching edge counts.
+After the summaries come duplicate face lines, then one record per height.
+
+- `empty` means no triangle intersects this plane. This includes gaps between parts.
+- `broken` lists each open or branching edge crossing the plane, its vertex
+  indices, exact crossing point and all incident face lines.
+- `skipped` means the plane intersects an invalid mesh without crossing a
+  defective edge. A missing horizontal cap can produce this result.
+- `closed` includes the number of segments per surface, canonical ring
+  numbers, parent and nesting depth, bounds, counts of occupied rows,
+  split rows and spans. Depth zero is an outer contour. Odd depths mark
+  holes and positive even depths mark islands.
+
+For a closed layer, the optional j from -64 through 63 requests a detailed
+row at y = j + 1/2. Each solid and intervening gap names its innermost
+ring. Region 0 is outside all rings, as between two disjoint boxes. A row
+without spans reads `clear`. The final summary counts the four layer states
+and gives the first empty and broken k when present. Meshes that fail the
+edge or duplicate checks never produce fill. A detected contour contact
+is an error. The inspector only samples one vertex per ring for nesting
+and cannot rule out all contacts or intersections.
+
+## Geometry
 
 The segments mode prints each k (meaning z = k + 1/2) and the number of
 intersected mesh edges, then each cut face number (one-based) and its two x,y
@@ -57,6 +102,16 @@ numerator is 2(Xa Yb - Xb Ya) + r(Xb Da - Xa Db), denominator
 2^24, respectively. The denominator is positive on a crossing. Even a
 difference of two cross products in a ratio comparison fits in 2^56.
 
+Inspection checks one interior sample per reported row interval against
+ring parity. It uses the mediant of the left endpoint and the first vertex
+on the row strictly inside the interval. If no such vertex exists, it uses
+the right endpoint instead.
+At horizontal boundaries the same half-open rule applies. Adding these
+two numerators and denominators gives magnitudes at most 2^32 and 2^25.
+The homogeneous sample has |X| and |Y| at most 2^33 and D at most 2^26.
+In its orientation determinant with two contour points, the three signed
+terms are bounded by 2^55, 2^56 and 2^56. Their sum fits in i64.
+
 The route mode prints the loops followed by the ordered path within each
 layer. A fill line joins two exact x,y endpoints. A travel line is the
 jump from the end of one run to the start of the next, including across a
@@ -80,8 +135,17 @@ All positions in the worker vector persist until the final join.
 
 ## Ordered output
 
-Use serial for a single sweep, bands for four contiguous bands or interleave
-for four ascending sequences of stride four. An optional fourth header field
+Use `serial` for a single sweep, `bands` for four contiguous bands or
+`interleave` for four ascending sequences of stride four. These three
+schedules run serially. Use `parallel` for the interleaved schedule with
+`std::slice::par_for_each` or `reverse` to reverse the assignment of those
+sequences to the same four positions. Each worker keeps its own sweep
+between calls and borrows the shared mesh, edge table and event lists.
+Only the owner reads input and writes joined results. Grant input and out for all
+modes. Use `--grant threads=N` to set a ceiling on threads for parallel work.
+The four worker records persist independently of the number of threads.
+
+An optional fourth header field in these five modes
 sets the per-layer segment limit, from 0 through 1024 (the default).
 Each join produces at most one message per live worker. The owner consumes
 these in worker order, writes the consecutive prefix in height order and retains
@@ -92,10 +156,36 @@ The first failed layer in height order gets an error with k and its reason.
 Earlier complete layers stay written. The owner drains later work, checking
 the message order and each worker's final state. Its end records are followed
 by buffer, giving peak pending results and peak payload bytes (layer text
-alone, including newlines), visits to active faces, maximum sum of live
-prefix lengths after a step (including retired states), and rounds including
-the last end. The final complete or incomplete marker counts layers written.
+alone, including newlines), visits to active faces, peak sum of all workers'
+active prefix lengths after a step (including retired workers), and rounds
+including the last end. The final complete or incomplete marker counts layers written.
 These counts exclude allocation overhead, scratch, index and input storage.
+
+## Checks
+
+Use Python 3 with assertions enabled, rustc on PATH and Linux /proc for the
+native thread samples. Run one engine at a time. Use any stage from 1 to 13
+to stop after that cumulative set of checks.
+
+```sh
+p=examples/programs/meshslice
+python3 -B "$p/check.py" interpreter --through 13
+python3 -B "$p/check.py" native --through 13
+```
+
+Python rescans faces with Fraction, walks the graph of exact positions and
+classifies the midpoint of each interval between distinct row crossings.
+Hand-computed spans cover boxes and the tube. A scratch copy pairs each
+ring separately. The checks require this change to preserve the contours
+while producing [0,10] and [3,7] at z = 1/2 and y = 9/2, in place of
+[0,3] and [7,10]. Rust uses integer ratios and scoped threads.
+
+Stage 13 follows direct calls from the worker round in fresh valvalia IR to
+the pair of recursive calls under `par`. It compares serial, parallel and
+reversed streams at thread ceilings 1, 2 and 4, including ordered errors,
+the end of each worker and the final marker. The native check samples the
+process thread count while verifying twelve repetitions of a 32-layer tube.
+Sampling can miss short-lived threads.
 
 ## Measuring the two algorithms
 

@@ -1,7 +1,7 @@
 // Paths store unique mesh-edge IDs (compressed to local point indices).
 // owner is meaningful only when degree is one. Merged paths leave empty
 // slots so that neither endpoint map nor completed paths need renumbering.
-use crate::model::{Issue, issue, MAX_FACES};
+use crate::model::{issue, Issue, MAX_FACES};
 use crate::section::Segment;
 
 struct Paths {
@@ -15,7 +15,7 @@ fn ends<T>(values: &mut [T], i: usize, j: usize) -> (&mut T, &mut T) {
 }
 
 fn last(path: &[usize]) -> usize {
-    path[path.len()-1]
+    path[path.len() - 1]
 }
 
 impl Paths {
@@ -101,7 +101,7 @@ pub fn join(size: usize, segments: &[Segment]) -> Result<Vec<Vec<usize>>, Issue>
     }
     for s in segments {
         if paths.degree[s.a] == 1 || paths.degree[s.b] == 1 {
-            return Err(issue(s.face+1, "unmatched-end"));
+            return Err(issue(s.face + 1, "unmatched-end"));
         }
     }
     let mut loops = Vec::new();
@@ -128,11 +128,11 @@ pub fn chains(source: &str) -> Result<String, Issue> {
     for (i, line) in source.lines().enumerate() {
         let words: Vec<&str> = line.split_whitespace().take(3).collect();
         if words.len() != 2 || i >= MAX_FACES {
-            return Err(issue(i+1, "segment"));
+            return Err(issue(i + 1, "segment"));
         }
-        let a = node(words[0], i+1)?;
-        let b = node(words[1], i+1)?;
-        size = size.max(a.max(b)+1);
+        let a = node(words[0], i + 1)?;
+        let b = node(words[1], i + 1)?;
+        size = size.max(a.max(b) + 1);
         segments.push(Segment { a, b, face: i });
     }
     let loops = join(size, &segments)?;

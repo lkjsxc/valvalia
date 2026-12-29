@@ -1,6 +1,6 @@
-use crate::exact::{Ratio, reduced};
+use crate::exact::{reduced, Ratio};
 use crate::fill::Run;
-use crate::model::{Issue, issue};
+use crate::model::{issue, Issue};
 
 #[derive(Clone, Copy)]
 struct Endpoint {
@@ -10,7 +10,7 @@ struct Endpoint {
 
 impl Endpoint {
     fn text(&self) -> String {
-        let y = reduced(2*self.j+1, 2);
+        let y = reduced(2 * self.j + 1, 2);
         format!("{},{}", self.x.text(), y.text())
     }
 }
@@ -23,9 +23,19 @@ struct Trace {
 }
 
 fn directed(run: Run, reverse: bool) -> (Endpoint, Endpoint) {
-    let left = Endpoint { x: run.start, j: run.j };
-    let right = Endpoint { x: run.stop, j: run.j };
-    if reverse { (right, left) } else { (left, right) }
+    let left = Endpoint {
+        x: run.start,
+        j: run.j,
+    };
+    let right = Endpoint {
+        x: run.stop,
+        j: run.j,
+    };
+    if reverse {
+        (right, left)
+    } else {
+        (left, right)
+    }
 }
 
 impl Trace {
@@ -33,10 +43,12 @@ impl Trace {
         let (start, end) = directed(run, reverse);
         let from = start.text();
         if let Some(previous) = self.previous {
-            self.text.push_str(&format!("travel {} {}\n", previous.text(), from));
+            self.text
+                .push_str(&format!("travel {} {}\n", previous.text(), from));
             self.jumps += 1;
         }
-        self.text.push_str(&format!("fill {} {}\n", from, end.text()));
+        self.text
+            .push_str(&format!("fill {} {}\n", from, end.text()));
         self.deposits += 1;
         self.previous = Some(end);
     }

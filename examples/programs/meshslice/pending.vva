@@ -1,6 +1,6 @@
 // The owner holds exactly the pages that have arrived but cannot yet be
 // written. Store results in descending height order so the minimum pops first.
-use crate::model::{Issue, issue};
+use crate::model::{issue, Issue};
 use crate::protocol::Page;
 
 pub struct Arrival {
@@ -86,8 +86,10 @@ impl Pending {
                 }
                 Err(problem) => {
                     self.failed = true;
-                    let text = format!("error layer {} line {} {}\n",
-                        arrival.k, problem.line, problem.cause);
+                    let text = format!(
+                        "error layer {} line {} {}\n",
+                        arrival.k, problem.line, problem.cause
+                    );
                     out.write(text.as_bytes());
                 }
             }
@@ -99,7 +101,11 @@ impl Pending {
         if !self.buffer.is_empty() || self.next != self.stop || self.bytes != 0 {
             return Err(issue(0, "missing-height"));
         }
-        let status = if self.failed { "incomplete" } else { "complete" };
+        let status = if self.failed {
+            "incomplete"
+        } else {
+            "complete"
+        };
         out.write(format!("{} {}\n", status, self.written).as_bytes());
         Ok(())
     }

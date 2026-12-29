@@ -45,13 +45,19 @@ fn precedes(points: &[Point], ids: &[usize], a: Walk, b: Walk) -> bool {
 }
 
 fn canonical(points: &[Point], ids: &[usize]) -> Ring {
-    let mut best = Walk { start: 0, backwards: false };
+    let mut best = Walk {
+        start: 0,
+        backwards: false,
+    };
     for i in 0..ids.len() {
         if compare(points[ids[i]], points[ids[best.start]]) > 0 {
             continue;
         }
         for backwards in [false, true] {
-            let candidate = Walk { start: i, backwards };
+            let candidate = Walk {
+                start: i,
+                backwards,
+            };
             if precedes(points, ids, candidate, best) {
                 best = candidate;
             }
@@ -81,7 +87,7 @@ pub fn contours(section: &Section) -> Result<Vec<Ring>, Issue> {
     for ids in &loops {
         let ring = canonical(&section.points, ids);
         let mut i = rings.len();
-        while i > 0 && before(&ring, &rings[i-1]) {
+        while i > 0 && before(&ring, &rings[i - 1]) {
             i -= 1;
         }
         rings.insert(i, ring);

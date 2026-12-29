@@ -1,6 +1,6 @@
 // Workers share one immutable model for a round. Only owned replies leave it.
-use crate::model::{Mesh, Issue};
 use crate::edges::Topology;
+use crate::model::{Issue, Mesh};
 use crate::sweep::Calendar;
 
 pub struct Shared<'a> {
@@ -43,7 +43,9 @@ pub fn step<T: Producer>(state: &mut T, shared: &Shared) -> Option<T::Reply> {
 
 impl End {
     pub fn text(&self) -> String {
-        format!("end {} {} {} {} {}\n",
-            self.worker, self.sent, self.visits, self.active, self.peak)
+        format!(
+            "end {} {} {} {} {}\n",
+            self.worker, self.sent, self.visits, self.active, self.peak
+        )
     }
 }

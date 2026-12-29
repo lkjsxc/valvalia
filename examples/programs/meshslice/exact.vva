@@ -25,7 +25,10 @@ fn gcd(mut a: i64, mut b: i64) -> i64 {
 
 pub fn reduced(n: i64, d: i64) -> Ratio {
     let divisor = gcd(n.abs(), d);
-    Ratio { n: n / divisor, d: d / divisor }
+    Ratio {
+        n: n / divisor,
+        d: d / divisor,
+    }
 }
 
 impl Ratio {

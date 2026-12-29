@@ -1,9 +1,9 @@
 // Comparable complete layer workloads. Both methods hand the same cutter
 // active face IDs and run the entire geometry and output pipeline.
 use crate::edges::Topology;
-use crate::model::{Mesh, Request, Issue};
+use crate::model::{Issue, Mesh, Request};
 use crate::section::{self, Section};
-use crate::{layer, sweep, edges};
+use crate::{edges, layer, sweep};
 
 pub struct Totals {
     pub tests: usize,
@@ -14,7 +14,12 @@ pub struct Totals {
 
 impl Totals {
     fn new() -> Totals {
-        Totals { tests: 0, visits: 0, layers: 0, payload: 0 }
+        Totals {
+            tests: 0,
+            visits: 0,
+            layers: 0,
+            payload: 0,
+        }
     }
 
     fn publish(&mut self, layer: &Section, k: i64, out: &mut Stdout) -> Result<(), Issue> {
@@ -27,14 +32,19 @@ impl Totals {
     }
 
     fn report(&self, out: &mut Stdout) {
-        let text = format!("tests {} visits {} layers {} bytes {}\n",
-            self.tests, self.visits, self.layers, self.payload);
+        let text = format!(
+            "tests {} visits {} layers {} bytes {}\n",
+            self.tests, self.visits, self.layers, self.payload
+        );
         out.write(text.as_bytes());
     }
 }
 
 fn full(
-    mesh: &Mesh, table: &Topology, request: &Request, out: &mut Stdout,
+    mesh: &Mesh,
+    table: &Topology,
+    request: &Request,
+    out: &mut Stdout,
 ) -> Result<Totals, Issue> {
     let mut totals = Totals::new();
     for i in 0..request.count {
@@ -47,7 +57,10 @@ fn full(
 }
 
 fn incremental(
-    mesh: &Mesh, table: &Topology, request: &Request, out: &mut Stdout,
+    mesh: &Mesh,
+    table: &Topology,
+    request: &Request,
+    out: &mut Stdout,
 ) -> Result<Totals, Issue> {
     let calendar = sweep::calendar(mesh);
     let mut cursor = calendar.begin();

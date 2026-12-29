@@ -1,0 +1,125 @@
+// Attribute each interval on the selected inspection row to its innermost
+// ring. A gap can pass through a hole or the space between two parts.
+use crate::contour::Ring;
+use crate::exact::{Point, Ratio};
+use crate::fill::Run;
+use crate::model::Issue;
+use crate::region::Nesting;
+
+pub enum Disagreement {
+    EmptySpan,
+    DepositInVoid(i64),
+    MissedSolid(i64),
+}
+
+impl From<Disagreement> for Issue {
+    fn from(problem: Disagreement) -> Issue {
+        let cause = match problem {
+            Disagreement::EmptySpan => "empty-span".to_string(),
+            Disagreement::DepositInVoid(j) => format!("deposit-in-void {}", j),
+            Disagreement::MissedSolid(j) => format!("missed-solid {}", j),
+        };
+        Issue { line: 0, cause }
+    }
+}
+
+fn before(a: Ratio, b: Ratio) -> bool {
+    a.n * b.d < b.n * a.d
+}
+
+// Use the mediant instead of multiplying the two denominators. A tangent
+// vertex can fall strictly inside a merged span. Probe before the first
+// such vertex, so it cannot coincide with a non-horizontal contour edge.
+fn sample(rings: &[Ring], left: Ratio, right: Ratio, j: i64) -> Result<Point, Disagreement> {
+    if !before(left, right) {
+        return Err(Disagreement::EmptySpan);
+    }
+    let row = 2 * j + 1;
+    let mut limit = right;
+    for ring in rings {
+        for vertex in &ring.points {
+            if 2 * vertex.y != row * vertex.d {
+                continue;
+            }
+            let x = Ratio {
+                n: vertex.x,
+                d: vertex.d,
+            };
+            if before(left, x) && before(x, limit) {
+                limit = x;
+            }
+        }
+    }
+    let n = left.n + limit.n;
+    let d = left.d + limit.d;
+    Ok(Point {
+        x: 2 * n,
+        y: row * d,
+        d: 2 * d,
+    })
+}
+
+struct Evidence {
+    text: String,
+    previous: Option<Ratio>,
+}
+
+impl Evidence {
+    fn interval(
+        &mut self,
+        rings: &[Ring],
+        nesting: &Nesting,
+        j: i64,
+        left: Ratio,
+        right: Ratio,
+        deposit: bool,
+    ) -> Result<(), Disagreement> {
+        let p = sample(rings, left, right, j)?;
+        let (owner, solid) = nesting.owner(rings, p);
+        if deposit && !solid {
+            return Err(Disagreement::DepositInVoid(j));
+        }
+        if !deposit && solid {
+            return Err(Disagreement::MissedSolid(j));
+        }
+        let label = if deposit { "solid" } else { "gap" };
+        self.text.push_str(&format!(
+            "{} {} {} region {}\n",
+            label,
+            left.text(),
+            right.text(),
+            owner
+        ));
+        Ok(())
+    }
+
+    fn add(&mut self, rings: &[Ring], nesting: &Nesting, run: Run) -> Result<(), Disagreement> {
+        if let Some(end) = self.previous {
+            self.interval(rings, nesting, run.j, end, run.start, false)?;
+        }
+        self.interval(rings, nesting, run.j, run.start, run.stop, true)?;
+        self.previous = Some(run.stop);
+        Ok(())
+    }
+}
+
+pub fn describe(
+    rings: &[Ring],
+    nesting: &Nesting,
+    runs: &[Run],
+    j: i64,
+) -> Result<String, Disagreement> {
+    let mut evidence = Evidence {
+        text: format!("row {} y {}/2\n", j, 2 * j + 1),
+        previous: None,
+    };
+    for run in runs {
+        if run.j == j {
+            evidence.add(rings, nesting, *run)?;
+        }
+    }
+    if evidence.previous.is_none() {
+        evidence.text.push_str("clear\n");
+    }
+    Ok(evidence.text)
+}

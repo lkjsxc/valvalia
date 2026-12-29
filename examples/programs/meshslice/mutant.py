@@ -1,5 +1,4 @@
 """Replace only row-wide pairing, preserving the geometry and the oracle."""
-from pathlib import Path
 import shutil
 from shapes import tube, obj
 from oracle import filled, rings, describe

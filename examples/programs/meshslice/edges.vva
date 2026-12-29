@@ -1,6 +1,6 @@
 // Edges get compact IDs in order of first appearance, independent of direction.
+use crate::model::{Issue, Mesh, MAX_VERTICES};
 use std::collections::BTreeMap;
-use crate::model::{Mesh, Issue, MAX_VERTICES};
 
 pub struct Edge {
     pub a: usize,
@@ -35,7 +35,12 @@ fn intern(
         return *id;
     }
     let next = edges.len();
-    edges.push(Edge { a, b, line, count: 1 });
+    edges.push(Edge {
+        a,
+        b,
+        line,
+        count: 1,
+    });
     ids.insert(key, next);
     next
 }
@@ -57,7 +62,10 @@ pub fn index(mesh: &Mesh) -> Topology {
     for f in &mesh.faces {
         let key = face_key(f.v);
         if let Some(old) = seen.get(&key) {
-            duplicates.push(Repetition { line: f.line, original: *old });
+            duplicates.push(Repetition {
+                line: f.line,
+                original: *old,
+            });
         } else {
             seen.insert(key, f.line);
         }
@@ -68,12 +76,16 @@ pub fn index(mesh: &Mesh) -> Topology {
             intern(&mut ids, &mut edges, z, x, f.line),
         ]);
     }
-    Topology { edges, sides, duplicates }
+    Topology {
+        edges,
+        sides,
+        duplicates,
+    }
 }
 
 fn incidence(e: &Edge) -> String {
     let label = if e.count == 1 { "open" } else { "branch" };
-    format!("{} {} {} {}", label, e.a+1, e.b+1, e.count)
+    format!("{} {} {} {}", label, e.a + 1, e.b + 1, e.count)
 }
 
 pub fn inspect(index: &Topology) -> String {
@@ -91,11 +103,17 @@ pub fn inspect(index: &Topology) -> String {
 
 pub fn closed(index: &Topology) -> Result<(), Issue> {
     if let Some(d) = index.duplicates.first() {
-        return Err(Issue { line: d.line, cause: format!("duplicate {}", d.original) });
+        return Err(Issue {
+            line: d.line,
+            cause: format!("duplicate {}", d.original),
+        });
     }
     for e in &index.edges {
         if e.count != 2 {
-            return Err(Issue { line: e.line, cause: incidence(e) });
+            return Err(Issue {
+                line: e.line,
+                cause: incidence(e),
+            });
         }
     }
     Ok(())

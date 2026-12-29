@@ -1,8 +1,8 @@
 // Dense prefix with a reverse index. Zero in slot means absent.
 // Removing a face relocates just the old tail and updates its reverse index.
-use crate::model::{Issue, issue, Mesh};
-use crate::section::{self, Section, Cutter};
 use crate::edges::Topology;
+use crate::model::{issue, Issue, Mesh};
+use crate::section::{self, Cutter, Section};
 
 pub struct Active {
     ids: Vec<usize>,
@@ -56,7 +56,11 @@ impl Active {
 
 #[requires(n <= ids.len())]
 fn cut_prefix(
-    ids: &[usize], n: usize, mesh: &Mesh, table: &Topology, k: i64,
+    ids: &[usize],
+    n: usize,
+    mesh: &Mesh,
+    table: &Topology,
+    k: i64,
 ) -> Result<Section, Issue> {
     let mut cutter = section::start(k, table.edges.len());
     add_all(ids, n, &mut cutter, mesh, table)?;
@@ -65,7 +69,11 @@ fn cut_prefix(
 
 #[requires(n <= ids.len())]
 fn add_all(
-    ids: &[usize], n: usize, cutter: &mut Cutter, mesh: &Mesh, table: &Topology,
+    ids: &[usize],
+    n: usize,
+    cutter: &mut Cutter,
+    mesh: &Mesh,
+    table: &Topology,
 ) -> Result<(), Issue> {
     for i in 0..n {
         let face = ids[i];

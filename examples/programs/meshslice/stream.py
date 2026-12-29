@@ -44,6 +44,8 @@ def schedule(mode, heights):
     if mode == "bands":
         return list(bands(heights))
     parts = [heights[i::4] for i in range(4)]
+    if mode == "reverse":
+        parts.reverse()
     return parts
 
 

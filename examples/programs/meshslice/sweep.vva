@@ -1,8 +1,8 @@
 // One immutable calendar, one cursor and dense set per ascending sequence.
-use crate::model::{Issue, issue, Mesh};
-use crate::edges::Topology;
-use crate::section::{self, Section};
 use crate::active::{self, Active};
+use crate::edges::Topology;
+use crate::model::{issue, Issue, Mesh};
+use crate::section::{self, Section};
 
 #[derive(Clone, Copy)]
 struct Event {
@@ -38,7 +38,11 @@ pub fn calendar(mesh: &Mesh) -> Calendar {
     }
     enter.sort_by_key(|event| event.height);
     leave.sort_by_key(|event| event.height);
-    Calendar { enter, leave, faces: mesh.faces.len() }
+    Calendar {
+        enter,
+        leave,
+        faces: mesh.faces.len(),
+    }
 }
 
 impl Calendar {
@@ -88,7 +92,11 @@ impl Sweep {
     }
 
     pub fn next(
-        &mut self, mesh: &Mesh, table: &Topology, plan: &Calendar, k: i64,
+        &mut self,
+        mesh: &Mesh,
+        table: &Topology,
+        plan: &Calendar,
+        k: i64,
     ) -> Result<Section, Issue> {
         self.advance(plan, k)?;
         self.visits += self.active.used;
@@ -99,7 +107,7 @@ impl Sweep {
 pub fn ids(layer: &Section) -> String {
     let mut ids = Vec::new();
     for s in &layer.segments {
-        ids.push(s.face+1);
+        ids.push(s.face + 1);
     }
     ids.sort();
     let mut line = "active".to_string();
