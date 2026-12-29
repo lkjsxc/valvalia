@@ -62,6 +62,10 @@ def evidence(a, b, n):
     return oracle.evidence(list(tokens(a)), list(tokens(b)), find(a, b, n))
 
 
+def plan(slots, layout, budget):
+    return word(slots) + word(layout) + word(budget)
+
+
 def cases(stage):
     yield request(1), "files 0 0 1\n"
     yield request(1, b"abc\n", b"123", 11), "files 4 3 11\n"
@@ -138,6 +142,17 @@ def cases(stage):
         yield request(7, *row), evidence(*row)
     for a, b in [(b"a b a + b", b"x + y + y"), (b"if x 01 x", b"if y 1 y")]:
         yield request(17, a, b), oracle.audit(list(tokens(a)), list(tokens(b)))
+    if stage < 8:
+        return
+    for slots, layout, budget, row in [
+        (1, 0, 1, (b"a+b+c+d+e+f", b"z+y+x+w+v+u", 11)),
+        (2, 0, 2, EXAMPLES[7]), (3, 1, 3, EXAMPLES[4]),
+        (4, 0, 1, MUTATION[1]), (4, 1, 30, EXAMPLES[2]),
+    ]:
+        yield request(8, *row, plan(slots, layout, budget)), evidence(*row)
+    yield request(8, extra=plan(5, 0, 1)), "error slots plan 0\n"
+    yield request(8, extra=plan(2, 2, 1)), "error layout plan 4\n"
+    yield request(8, extra=plan(2, 1, 0)), "error budget plan 8\n"
 
 
 def run(command, data=b"", timeout=2400):
@@ -178,7 +193,7 @@ def mutation(engine):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 8))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 9))
     parser.add_argument("--exhaustive", action="store_true")
     parser.add_argument("--mutation", action="store_true")
     args = parser.parse_args()

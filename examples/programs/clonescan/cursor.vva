@@ -1,0 +1,137 @@
+use crate::repeat::View;
+use crate::search::Hit;
+
+// Reading a bucket, opening a candidate and deciding maximality are
+// separate steps. In particular, a prefix at the minimum is not a hit.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Phase {
+    Lookup,
+    Open,
+    Compare,
+    Close,
+    Done,
+}
+
+#[derive(Clone, Copy)]
+pub struct Cursor {
+    pub slot: usize,
+    pub pass: usize,
+    pub row: usize,
+    pub end: usize,
+    pub stride: usize,
+    pub bucket: usize,
+    pub right: usize,
+    pub length: usize,
+    pub phase: Phase,
+}
+
+pub fn partition(rows: usize, slots: usize, id: usize, interleaved: bool) -> Cursor {
+    let start = if interleaved { id } else { id * rows / slots };
+    let end = if interleaved { rows } else { (id + 1) * rows / slots };
+    Cursor {
+        slot: id,
+        pass: 0,
+        row: start,
+        end,
+        stride: if interleaved { slots } else { 1 },
+        bucket: 0,
+        right: 0,
+        length: 0,
+        phase: if start < end { Phase::Lookup } else { Phase::Done },
+    }
+}
+
+pub struct Page {
+    pub state: Cursor,
+    pub hits: Vec<Hit>,
+    pub work: usize,
+    pub opened: usize,
+    pub closed: usize,
+    pub compared: usize,
+    pub resumed: usize,
+}
+
+impl Cursor {
+    pub fn pending(&self) -> bool {
+        self.phase == Phase::Compare || self.phase == Phase::Close
+    }
+
+    fn next_row(&mut self) {
+        self.row += self.stride;
+        self.bucket = 0;
+        self.right = 0;
+        self.length = 0;
+        self.phase = if self.row < self.end { Phase::Lookup } else { Phase::Done };
+    }
+
+    fn lookup(&mut self, view: &View<'_>) {
+        self.right = view.index.first(view.sums[self.row]);
+        if self.right == view.index.end() {
+            self.next_row();
+        } else {
+            self.phase = Phase::Open;
+        }
+    }
+
+    fn compare(&mut self, view: &View<'_>) {
+        if !view.equal(self.row, self.right, self.length) {
+            self.phase = Phase::Close;
+            return;
+        }
+        self.length += 1;
+        // end limits ownership of *starts*. A run may cross that limit.
+        if !view.more(self.row, self.right, self.length) {
+            self.phase = Phase::Close;
+        }
+    }
+
+    fn close(&mut self, view: &View<'_>, hits: &mut Vec<Hit>) {
+        if self.length >= view.index.minimum
+            && !view.grows_left(self.row, self.right, self.length) {
+            hits.push(Hit { i: self.row, j: self.right, length: self.length });
+        }
+        self.bucket += 1;
+        self.right = view.index.after(self.right);
+        self.length = 0;
+        if self.right == view.index.end() {
+            self.next_row();
+        } else {
+            self.phase = Phase::Open;
+        }
+    }
+}
+
+// No references escape the call. The clipped previous-occurrence
+// distances encode the entire binding history needed to resume.
+pub fn advance(view: &View<'_>, mut state: Cursor, budget: usize) -> Page {
+    let mut hits = Vec::new();
+    let mut work = 0usize;
+    let mut opened = 0usize;
+    let mut closed = 0usize;
+    let mut compared = 0usize;
+    let resumed = if state.pending() && budget > 0 { 1usize } else { 0usize };
+    state.pass += 1;
+    while work < budget && state.phase != Phase::Done {
+        work += 1;
+        match state.phase {
+            Phase::Lookup => state.lookup(view),
+            Phase::Open => {
+                opened += 1;
+                state.phase = Phase::Compare;
+            }
+            Phase::Compare => {
+                compared += 1;
+                state.compare(view);
+            }
+            Phase::Close => {
+                if state.length >= view.index.minimum && state.row > 0 && state.right > 0 {
+                    compared += 1;
+                }
+                closed += 1;
+                state.close(view, &mut hits);
+            }
+            Phase::Done => break,
+        }
+    }
+    Page { state, hits, work, opened, closed, compared, resumed }
+}

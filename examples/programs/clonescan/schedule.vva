@@ -1,0 +1,122 @@
+use crate::cursor::{self, Cursor, Phase, Page};
+use crate::repeat::View;
+use crate::search::Hit;
+use crate::wire::{self, Fault, fault, word};
+
+#[derive(Clone, Copy)]
+pub struct Plan {
+    pub slots: usize,
+    pub interleaved: bool,
+    pub budget: usize,
+}
+
+pub fn parse(raw: &[u8]) -> Result<Plan, Fault> {
+    let mut pos = 0usize;
+    let slots = word(raw, &mut pos)?;
+    let layout = word(raw, &mut pos)?;
+    let budget = word(raw, &mut pos)?;
+    if slots < 1 || slots > 4 {
+        return Err(fault("slots", "plan", 0));
+    }
+    if layout > 1 {
+        return Err(fault("layout", "plan", 4));
+    }
+    if budget == 0 || budget > wire::WORK {
+        return Err(fault("budget", "plan", 8));
+    }
+    if pos != raw.len() {
+        return Err(fault("trailing", "plan", pos));
+    }
+    Ok(Plan { slots, interleaved: layout == 1, budget })
+}
+
+pub struct Owner {
+    pub states: Vec<Cursor>,
+    pub hits: Vec<Hit>,
+    pub work: usize,
+    pub opened: usize,
+    pub closed: usize,
+    pub compared: usize,
+    pub resumed: usize,
+}
+
+pub fn begin(rows: usize, plan: Plan) -> Owner {
+    let mut states = Vec::new();
+    for slot in 0..plan.slots {
+        states.push(cursor::partition(rows, plan.slots, slot, plan.interleaved));
+    }
+    Owner {
+        states,
+        hits: Vec::new(),
+        work: 0,
+        opened: 0,
+        closed: 0,
+        compared: 0,
+        resumed: 0,
+    }
+}
+
+impl Owner {
+    pub fn done(&self) -> bool {
+        self.states.iter().all(|c| c.phase == Phase::Done)
+    }
+
+    pub fn receive(&mut self, page: Page) -> Result<(), Fault> {
+        let slot = page.state.slot;
+        if slot >= self.states.len() || page.state.pass != self.states[slot].pass + 1 {
+            return Err(fault("pass", "slot", slot));
+        }
+        if page.opened > wire::PAIRS - self.opened {
+            return Err(fault("limit", "pairs", wire::PAIRS));
+        }
+        if page.work > wire::WORK - self.work {
+            return Err(fault("exhausted", "work", wire::WORK));
+        }
+        self.states[slot] = page.state;
+        self.opened += page.opened;
+        self.closed += page.closed;
+        self.compared += page.compared;
+        self.resumed += page.resumed;
+        self.work += page.work;
+        for hit in page.hits {
+            self.hits.push(hit);
+        }
+        Ok(())
+    }
+
+    pub fn finish(&mut self) -> Result<(), Fault> {
+        if !self.done() || self.closed != self.opened {
+            return Err(fault("unfinished", "pairs", self.closed));
+        }
+        // Sorting is deferred until every start has been visited. A slot's
+        // last hit can precede another slot's first hit in file order.
+        self.hits.sort_by_key(|h| (h.i, h.j));
+        for k in 1..self.hits.len() {
+            let x = self.hits[k - 1];
+            let y = self.hits[k];
+            if x.i == y.i && x.j == y.j {
+                return Err(fault("duplicate", "hit", k));
+            }
+        }
+        Ok(())
+    }
+}
+
+pub fn serial(view: &View<'_>, plan: Plan) -> Result<Owner, Fault> {
+    let mut owner = begin(view.sums.len(), plan);
+    while !owner.done() {
+        for slot in 0..plan.slots {
+            let state = owner.states[slot];
+            if state.phase != Phase::Done {
+                let remaining = wire::WORK - owner.work;
+                if remaining == 0 {
+                    return Err(fault("exhausted", "work", wire::WORK));
+                }
+                let batch = cursor::advance(view, state, plan.budget.min(remaining));
+                owner.receive(batch)?;
+            }
+        }
+    }
+    owner.finish()?;
+    Ok(owner)
+}
