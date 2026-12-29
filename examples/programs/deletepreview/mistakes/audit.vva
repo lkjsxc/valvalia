@@ -1,0 +1,7 @@
+fn main() {
+    let mut export = String::from("table:A");
+    let audit = &export[6..];
+    let _size = export.len();
+    assert_eq!(audit, "A");
+    export.clear();
+}

@@ -2,6 +2,7 @@
 from itertools import product
 import oracle
 import speed
+import ownership
 import argparse
 import os
 from pathlib import Path
@@ -259,6 +260,8 @@ def check(engine, stage, limits, full, size):
     if stage >= 11 and not full:
         timed = [*command, "--entry", "timed", "--grant", "clock"]
         speed.compare(engine, 4, 2, timed, rust, graph, run, OUT)
+    if stage >= 12 and not full:
+        ownership.check(engine, COMPILER, FLAGS, HERE, OUT, run)
     print(f"PASS {engine} through {stage}, {len(examples)} replies match Rust and Python")
 
 

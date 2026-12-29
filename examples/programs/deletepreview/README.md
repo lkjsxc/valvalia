@@ -6,8 +6,8 @@ Run from the repository root with the compiler and adjacent library.
 V=$VALVALIA_COMPILER
 printf '%s\n' 'validate|project:A;task:B,project:cascade:A|A' |
   "$V" run examples/programs/deletepreview/main.vva --no-store --library-dir "${V%/*}/library" --engine native --grant input --grant out
-python3 -B examples/programs/deletepreview/check.py interpreter --through 11
-python3 -B examples/programs/deletepreview/check.py native --through 11
+python3 -B examples/programs/deletepreview/check.py interpreter --through 12
+python3 -B examples/programs/deletepreview/check.py native --through 12
 ```
 
 Each stdin line has `validate|export|roots`. Separate rows by semicolons.
@@ -128,3 +128,13 @@ The [small loop](fixtures/reduced.vva) visited those 1,248 fields in
 That loop isolates the scan, without delivery, sorting or trial work.
 One shared-host observation cannot establish a stable speedup. The fan
 scan took longer on the interpreter after the formatting change.
+
+## Ownership controls
+
+The six [passing inputs](mistakes/) are changed one line at a time by
+[ownership.py](ownership.py). It checks the first valvalia diagnostic
+including code and location, and Rust's code. The mistakes return text
+from a local export, clear borrowed storage, remove a borrowed row, lend
+one field twice, reuse a moved batch, and write through the worker's
+shared snapshot. Rust's worker uses a small scoped adapter to supply the
+same shared vector and to call the owner after both jobs return.
