@@ -11,6 +11,10 @@ mod blocks;
 mod table;
 mod storage;
 mod borrowed;
+mod worker;
+mod message;
+mod dispatch;
+mod controls;
 
 use crate::fault::{Fault, fail};
 use crate::sheet::Sheet;
@@ -42,6 +46,15 @@ fn request(source: &str) -> Result<String, Fault> {
     }
     if let Some(size) = command.strip_prefix("audit ") {
         return borrowed::run(sheet, &plan, blocks::width(size)?, true);
+    }
+    if let Some(size) = command.strip_prefix("workers ") {
+        return dispatch::run(sheet, &plan, dispatch::serial(size, false)?);
+    }
+    if let Some(size) = command.strip_prefix("reverse ") {
+        return dispatch::run(sheet, &plan, dispatch::serial(size, true)?);
+    }
+    if let Some(kind) = command.strip_prefix("probe ") {
+        return controls::probe(kind);
     }
     execute(command, &sheet, &plan)
 }

@@ -179,7 +179,8 @@ fn request(src: &str) -> Answer<String> {
         return Ok(text + &format!("frames {} clips {clips}\n", sums.len()));
     }
     if let Some(text) = cmd.strip_prefix("ring ").or_else(|| cmd.strip_prefix("borrow "))
-        .or_else(|| cmd.strip_prefix("audit ")) {
+        .or_else(|| cmd.strip_prefix("audit "))
+        .or_else(|| cmd.strip_prefix("workers ")).or_else(|| cmd.strip_prefix("reverse ")) {
         if !text.parse::<usize>().is_ok_and(|n| (1..=256).contains(&n)) {return Err((1,"block"))}
         let prefix = if cmd.starts_with("audit ") {audit(&s, text.parse().unwrap())} else {String::new()};
         return Ok(prefix + &stereo(&mix(&s)));

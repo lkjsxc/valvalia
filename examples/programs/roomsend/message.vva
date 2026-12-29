@@ -1,0 +1,122 @@
+// The owner announces a common interval. A live worker may return a
+// shorter final block. An idle or retired worker returns no message.
+use crate::blocks::Range;
+use crate::fault::{Fault, fail};
+use crate::level::{Frame, Output};
+
+pub const WIDTH: usize = 4;
+
+pub struct Reply {
+    pub worker: usize,
+    pub start: usize,
+    pub samples: Vec<Frame>,
+    pub last: bool,
+}
+
+// Expected ends come from the sheet, independently of worker progress.
+// A worker is required to cover every instant up to its end, including
+// leading silence and holes between two tracks in the same assignment.
+pub struct Receiver {
+    pub ends: [usize; WIDTH],
+    pub next: usize,
+    pub retired: [bool; WIDTH],
+    pub accepted: usize,
+}
+
+pub fn receiver(ends: [usize; WIDTH]) -> Receiver {
+    let mut retired = [false; WIDTH];
+    for i in 0..WIDTH {
+        retired[i] = ends[i] == 0;
+    }
+    Receiver { ends, next: 0, retired, accepted: 0 }
+}
+
+pub struct Round {
+    start: usize,
+    stop: usize,
+    seen: [bool; WIDTH],
+    sum: Vec<Frame>,
+}
+
+impl Receiver {
+    pub fn begin(&self, range: &Range) -> Result<Round, Fault> {
+        if range.start != self.next || range.end <= range.start {
+            return Err(fail(0, "round-start"));
+        }
+        let mut sum = Vec::with_capacity(range.end - range.start);
+        sum.resize(range.end - range.start, [0i64; 2]);
+        Ok(Round {
+            start: range.start,
+            stop: range.end,
+            seen: [false; WIDTH],
+            sum,
+        })
+    }
+
+    pub fn finished(&self, expected: usize) -> Result<(), Fault> {
+        if self.next != expected { return Err(fail(0, "incomplete")); }
+        for i in 0..WIDTH {
+            if !self.retired[i] { return Err(fail(0, "live-worker")); }
+        }
+        Ok(())
+    }
+}
+
+impl Round {
+    fn validate(&self, receiver: &Receiver, reply: &Reply) -> Result<(), Fault> {
+        let id = reply.worker;
+        if id >= WIDTH { return Err(fail(0, "worker-id")); }
+        if self.seen[id] { return Err(fail(0, "repeat")); }
+        if receiver.retired[id] { return Err(fail(0, "retired")); }
+        if reply.start != self.start { return Err(fail(0, "start")); }
+
+        let end = receiver.ends[id];
+        let expected = end.min(self.stop) - self.start;
+        if reply.last && self.start + reply.samples.len() < end {
+            return Err(fail(0, "early-end"));
+        }
+        if reply.samples.len() != expected {
+            return Err(fail(0, "block-length"));
+        }
+        if reply.last != (end <= self.stop) {
+            return Err(fail(0, "end-marker"));
+        }
+        Ok(())
+    }
+
+    // Taking ownership prevents a caller from submitting a block twice.
+    // A second independently constructed copy still needs a runtime check.
+    pub fn accept(&mut self, receiver: &Receiver, reply: Reply) -> Result<(), Fault> {
+        self.validate(receiver, &reply)?;
+        self.seen[reply.worker] = true;
+        for index in 0..reply.samples.len() {
+            let frame = reply.samples[index];
+            self.sum[index][0] += frame[0];
+            self.sum[index][1] += frame[1];
+        }
+        Ok(())
+    }
+
+    // A rejected round has not changed the receiver or the audio sink.
+    pub fn commit(self, receiver: &mut Receiver, output: &mut Output) -> Result<(), Fault> {
+        if receiver.next != self.start || output.frames != self.start {
+            return Err(fail(0, "stale-round"));
+        }
+        for id in 0..WIDTH {
+            if !receiver.retired[id] && !self.seen[id] {
+                return Err(fail(0, "missing"));
+            }
+        }
+        for id in 0..WIDTH {
+            if self.seen[id] {
+                receiver.accepted += 1;
+                receiver.retired[id] = receiver.ends[id] <= self.stop;
+            }
+        }
+        for pair in self.sum {
+            output.push(pair);
+        }
+        receiver.next = self.stop;
+        Ok(())
+    }
+}

@@ -137,6 +137,25 @@ def cases(stage):
             "0 -25600 0 -100\n0 0 0 0\n0 0 0 0\n25600 0 100 0\n0 0 0 0\nframes 5 clips 0 0\n")
 
 
+    if stage >= 9:
+        for filters, tracks in [workers(), next(tails()), ({}, [])]:
+            for cmd in ["workers 3", "reverse 3"]:
+                yield cmd + "\n" + sheet(filters, tracks), stereo(frames(filters, tracks))
+        for probe, why in [("start", "start"), ("repeat", "repeat"), ("early", "early-end"),
+                           ("length", "block-length"), ("missing", "missing"), ("retired", "retired")]:
+            yield "probe " + probe, "error 0 " + why + "\n"
+
+
+def workers():
+    filters = {"d": [256], "i": [-256], "q": [128], "e": [0, 0, 0, 256, 0]}
+    tracks = [Track("a", 0, "e", "d", [100, 0], [(1, 0, "q")]),
+              Track("b", 3, "d", "q", [32767, 1]),
+              Track("c", 3, "i", "q", [-32000, 1]),
+              Track("d", 12, "e", "e", [0, 3]),
+              Track("f", 16, "d", "d", [9, 0, 0])]
+    return filters, tracks
+
+
 def wrap():
     filters = {"d": [256], "s": [-1, 128, 0], "a": [-256] + [0]*62 + [255]}
     noise = [((i*17111 + 91) % 65536) - 32768 for i in range(74)]
@@ -197,7 +216,8 @@ def verify(engine, stage, tmp):
     process(["rustc", "--edition=2021", HERE / "reference.rs", "-O", "-o", rust])
     rows = list(cases(stage))
     data, expected = batch(rows)
-    equal("Rust", process([rust], data), expected)
+    shared, answer = batch([row for row in rows if not row[0].startswith("probe ")])
+    equal("Rust", process([rust], shared), answer)
     cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine,
            "--grant", "input", "--grant", "out"]
     if args.mutant:
@@ -211,7 +231,7 @@ def verify(engine, stage, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 9), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 10), required=True)
     parser.add_argument("--mutant", action="store_true")
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)

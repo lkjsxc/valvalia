@@ -1,0 +1,102 @@
+use crate::blocks::{self, Range};
+use crate::fault::{Fault, fail};
+use crate::level::{self, Output};
+use crate::message::{self, Receiver, WIDTH};
+use crate::schedule::Plan;
+use crate::sheet::{Sheet, Track};
+use crate::table::{self, Table};
+use crate::worker::{self, Worker};
+
+pub struct Mode {
+    pub size: usize,
+    pub reverse_delivery: bool,
+    pub reverse_assignment: bool,
+}
+
+// Only the owner has an output stream or a receiver. Each worker has
+// exclusive access to its own histories and one outgoing message slot.
+struct Session {
+    workers: Vec<Worker>,
+    receiver: Receiver,
+    output: Output,
+    rounds: usize,
+}
+
+fn start(sheet: &Sheet, plan: &Plan, mode: &Mode) -> Session {
+    let workers = worker::assign(&sheet.tracks, plan, mode.reverse_assignment);
+    let mut ends = [0usize; WIDTH];
+    for id in 0..WIDTH {
+        ends[id] = workers[id].end;
+    }
+    Session {
+        workers,
+        receiver: message::receiver(ends),
+        output: level::open(),
+        rounds: 0,
+    }
+}
+
+fn produce(workers: &mut [Worker], range: &Range, tracks: &[Track], table: &Table) {
+    for id in 0..workers.len() {
+        workers[id].produce(id, range, tracks, table);
+    }
+}
+
+impl Session {
+    fn deliver(&mut self, range: &Range, reverse: bool) -> Result<(), Fault> {
+        let mut round = self.receiver.begin(range)?;
+        for step in 0..WIDTH {
+            let id = if reverse { WIDTH - 1 - step } else { step };
+            if let Some(reply) = self.workers[id].receive() {
+                if reply.worker != id { return Err(fail(0, "sender")); }
+                round.accept(&self.receiver, reply)?;
+            }
+        }
+        round.commit(&mut self.receiver, &mut self.output)?;
+        self.rounds += 1;
+        Ok(())
+    }
+
+    fn input(&mut self, sheet: Sheet, plan: &Plan, mode: &Mode) -> Result<(), Fault> {
+        while self.receiver.next < plan.input {
+            let range = blocks::cut(self.receiver.next, plan.input, mode.size);
+            let used = table::select(&sheet.tracks, &range);
+            let current = table::resolve(&sheet.filters, &used, self.rounds % 2 == 1);
+            produce(&mut self.workers, &range, &sheet.tracks, &current);
+            self.deliver(&range, mode.reverse_delivery)?;
+        }
+        Ok(())
+    }
+
+    fn tail(&mut self, plan: &Plan, mode: &Mode) -> Result<(), Fault> {
+        let none = table::empty();
+        let current = table::resolve(&[], &none, false);
+        while self.receiver.next < plan.output {
+            let range = blocks::cut(self.receiver.next, plan.output, mode.size);
+            produce(&mut self.workers, &range, &[], &current);
+            self.deliver(&range, mode.reverse_delivery)?;
+        }
+        Ok(())
+    }
+
+    fn finish(self, plan: &Plan) -> Result<String, Fault> {
+        self.receiver.finished(plan.output)?;
+        worker::shutdown(&self.workers, plan, self.receiver.accepted)?;
+        Ok(self.output.close())
+    }
+}
+
+pub fn run(sheet: Sheet, plan: &Plan, mode: Mode) -> Result<String, Fault> {
+    let mut session = start(&sheet, plan, &mode);
+    session.input(sheet, plan, &mode)?;
+    session.tail(plan, &mode)?;
+    session.finish(plan)
+}
+
+pub fn serial(size: &str, reverse: bool) -> Result<Mode, Fault> {
+    Ok(Mode {
+        size: blocks::width(size)?,
+        reverse_delivery: reverse,
+        reverse_assignment: false,
+    })
+}

@@ -1,0 +1,113 @@
+use crate::blocks::Range;
+use crate::fault::{Fault, fail};
+use crate::history::{self, History};
+use crate::level::Frame;
+use crate::message::{Reply, WIDTH};
+use crate::schedule::Plan;
+use crate::sheet::Track;
+use crate::table::Table;
+
+pub struct Worker {
+    pub end: usize,
+    pub histories: Vec<History>,
+    next: usize,
+    sent: usize,
+    mailbox: Option<Reply>,
+}
+
+fn empty() -> Worker {
+    Worker {
+        end: 0,
+        histories: Vec::new(),
+        next: 0,
+        sent: 0,
+        mailbox: None,
+    }
+}
+
+// Assign tracks round-robin. Reversal changes which worker owns a track,
+// independently of the order in which completed messages will be consumed.
+pub fn assign(tracks: &[Track], plan: &Plan, reverse: bool) -> Vec<Worker> {
+    let mut workers = Vec::with_capacity(WIDTH);
+    for _ in 0..WIDTH {
+        workers.push(empty());
+    }
+    for index in 0..tracks.len() {
+        let natural = index % WIDTH;
+        let target = if reverse { WIDTH - 1 - natural } else { natural };
+        let state = &mut workers[target];
+        let end = plan.tracks[index].output;
+        state.end = state.end.max(end);
+        state.histories.push(history::start(index, &tracks[index], end));
+    }
+    workers
+}
+
+impl Worker {
+    // The current views are used only during this step. A worker can be
+    // called with no input storage at all for the final delay-only steps.
+    fn one(&mut self, at: usize, tracks: &[Track], table: &Table) -> Frame {
+        let mut result: Frame = Default::default();
+        for state in self.histories.iter_mut() {
+            if at < state.end {
+                if !tracks.is_empty() {
+                    state.feed(at, &tracks[state.track], table);
+                }
+                let frame = state.take(at);
+                result[0] += frame[0];
+                result[1] += frame[1];
+            }
+        }
+        result
+    }
+
+    pub fn produce(&mut self, worker: usize, range: &Range, tracks: &[Track], table: &Table) {
+        if self.next == self.end { return; }
+        let start = self.next;
+        let stop = range.end.min(self.end);
+        let mut samples = Vec::with_capacity(stop - start);
+        for at in start..stop {
+            samples.push(self.one(at, tracks, table));
+        }
+        self.next = stop;
+        self.sent += 1;
+        self.mailbox = Some(Reply { worker, start, samples, last: stop == self.end });
+    }
+
+    pub fn receive(&mut self) -> Option<Reply> {
+        self.mailbox.take()
+    }
+
+    fn check(&self, plan: &Plan) -> Result<usize, Fault> {
+        if self.mailbox.is_some() {
+            return Err(fail(0, "unread"));
+        }
+        if self.next != self.end {
+            return Err(fail(0, "worker-position"));
+        }
+        let mut products = 0usize;
+        for history in &self.histories {
+            if !history.drained(self.next) { return Err(fail(0, "pending")); }
+            if history.products != plan.tracks[history.track].products {
+                return Err(fail(0, "worker-products"));
+            }
+            products += history.products;
+        }
+        Ok(products)
+    }
+}
+
+pub fn shutdown(workers: &[Worker], plan: &Plan, received: usize) -> Result<(), Fault> {
+    let mut sent = 0usize;
+    let mut products = 0usize;
+    let mut tracks = 0usize;
+    for worker in workers {
+        products += worker.check(plan)?;
+        tracks += worker.histories.len();
+        sent += worker.sent;
+    }
+    if tracks != plan.tracks.len() { return Err(fail(0, "worker-count")); }
+    if products != plan.products { return Err(fail(0, "products")); }
+    if sent != received { return Err(fail(0, "delivery")); }
+    Ok(())
+}

@@ -6,8 +6,8 @@ Run from the repository root with the compiler and its sibling library.
 ```sh
 p=examples/programs/roomsend
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter --grant input --grant out < "$p/fixtures/click.mix"
-python3 -B "$p/check.py" interpreter --through 8
-python3 -B "$p/check.py" native --through 8
+python3 -B "$p/check.py" interpreter --through 9
+python3 -B "$p/check.py" native --through 9
 rustc --edition=2021 -O "$p/reference.rs" -o target/room-ref
 target/room-ref < "$p/fixtures/click.mix"
 ```
@@ -46,7 +46,7 @@ absolute input frame of a declared track. The first sample always uses the
 initial pair. Only later samples accept changes, at most one per channel
 and frame, 256 per track. Changes can appear out of order. The response of
 an earlier sample stays intact. Reproduce the deliberately erased echo with
-`python3 -B "$p/check.py" native --through 8 --mutant` or use interpreter.
+`python3 -B "$p/check.py" native --through 9 --mutant` or use interpreter.
 
 Every tap schedules a frame even for a zero gain or silent input. Each
 constant-response span contributes an exclusive end of last input position
@@ -69,3 +69,13 @@ no samples or filter copies retained and peak table payload 304 bytes.
 The table uses a fixed 32-word map and three 64-bit words per live row
 (ID, address, length). These are payload sizes, excluding the input, scalar
 cursors, selection flags, vector headers, allocation overhead and output text.
+
+`workers N` partitions tracks round-robin across four serial workers.
+`reverse N` changes reply order. A reply owns its worker ID, absolute start,
+wide stereo frames and final marker. A worker sends silence up to a late
+start or between its tracks. It retires at the maximum end of all assigned
+tracks. The owner validates every reply against the announced interval
+and planned ends before publishing a round. The valvalia-only `probe`
+controls in controls.vva inject start, repeat, early, length, missing and
+retired errors. Python checks their exact codes separately from the shared
+Rust audio comparison.
