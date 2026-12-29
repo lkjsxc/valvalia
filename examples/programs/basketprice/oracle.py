@@ -49,7 +49,7 @@ class Model:
         self.holds = {}
         self.sales = {}
         self.next_hold = 1
-        self.baskets = {1: Basket()}
+        self.baskets = {i: Basket() for i in range(1, 5)}
 
     def lookup(self, row, pos):
         code = row.word(pos)
@@ -138,6 +138,34 @@ class Model:
         for number in list(self.holds):
             self.settle(number, False)
 
+    def order(self, row):
+        require(len(row.parts) >= 2, 2, "arity")
+        require(len(row.parts) <= 5, 6, "arity")
+        lanes = []
+        for pos in range(2, len(row.parts) + 1):
+            lane = row.number(pos, 1, 4)
+            require(lane not in lanes, pos, "duplicate")
+            require(all(other != lane for other, _ in self.holds.values()), pos, "locked")
+            lanes.append(lane)
+        return lanes
+
+    def saving(self, plan):
+        return sum(self.rules[name][1] for name, _ in plan)
+
+    def batch(self, lanes):
+        before = self.audit()
+        proposals = {}
+        for lane in lanes:
+            proposals[lane] = self.optimum(self.baskets[lane], before)
+            self.emit("proposal", lane, self.saving(proposals[lane]))
+        for lane in lanes:
+            # Price each lane from scratch with reconstructed live stock.
+            plan = self.optimum(self.baskets[lane], self.audit())
+            if plan != proposals[lane]:
+                self.emit("retry", lane, self.saving(plan))
+            self.show(self.baskets[lane], plan)
+            self.reserve(lane, plan)
+
     def event(self, row):
         cmd = row.parts[0]
         if cmd == "product":
@@ -160,6 +188,8 @@ class Model:
             off = row.number(n, 1, sum(self.prices[x] for x in codes))
             self.rules[name] = codes, off
             self.initial[name] = count
+        elif cmd == "batch":
+            self.batch(self.order(row))
         elif cmd == "stock":
             row.count(1)
             self.audit(True)
@@ -168,8 +198,8 @@ class Model:
             self.settle(row.number(2, 1, 65536), cmd == "sell")
         elif cmd in ("price", "hold"):
             row.count(2)
-            b = self.baskets[row.number(2, 1, 1)]
-            lane = row.number(2, 1, 1)
+            b = self.baskets[row.number(2, 1, 4)]
+            lane = row.number(2, 1, 4)
             self.unlocked(lane)
             plan = self.optimum(b, self.audit())
             self.show(b, plan)
@@ -177,7 +207,7 @@ class Model:
                 self.reserve(lane, plan)
         elif cmd == "eligible":
             row.count(2)
-            b = self.baskets[row.number(2, 1, 1)]
+            b = self.baskets[row.number(2, 1, 4)]
             for pair, count in sorted(Counter(combinations(sorted(b.scans.values()), 2)).items()):
                 self.emit("pairs", *pair, count)
             for name, (_, off) in self.rules.items():
@@ -185,8 +215,8 @@ class Model:
                     self.emit("match", name, *picks, off)
         elif cmd == "scan":
             row.count(3)
-            self.unlocked(row.number(2, 1, 1))
-            b = self.baskets[row.number(2, 1, 1)]
+            self.unlocked(row.number(2, 1, 4))
+            b = self.baskets[row.number(2, 1, 4)]
             code = self.lookup(row, 3)
             require(len(b.scans) < 10, 3, "full")
             b.scans[b.next] = code
@@ -195,8 +225,8 @@ class Model:
             b.next += 1
         elif cmd == "void":
             row.count(3)
-            self.unlocked(row.number(2, 1, 1))
-            b = self.baskets[row.number(2, 1, 1)]
+            self.unlocked(row.number(2, 1, 4))
+            b = self.baskets[row.number(2, 1, 4)]
             serial = row.number(3, 1, 65536)
             require(serial in b.scans, 3, "inactive")
             del b.scans[serial]
@@ -204,7 +234,7 @@ class Model:
             self.emit("void", serial, "rev", b.rev)
         elif cmd == "list":
             row.count(2)
-            b = self.baskets[row.number(2, 1, 1)]
+            b = self.baskets[row.number(2, 1, 4)]
             for serial, code in b.scans.items():
                 self.emit("unit", serial, code, self.prices[code])
             for code, count in sorted(Counter(b.scans.values()).items()):

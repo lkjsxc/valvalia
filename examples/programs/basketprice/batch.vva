@@ -1,0 +1,37 @@
+//! Lanes submit in cashier order. Plans belong to this batch until the
+//! owner checks stock and transfers each winner into the ledger.
+use crate::input::{at, Fault, Row};
+use crate::ledger::Ledger;
+use crate::search::Plan;
+
+pub struct Proposal {
+    pub lane: usize,
+    pub plan: Plan,
+}
+
+impl Proposal {
+    pub fn announce(&self, out: &mut String) {
+        out.push_str(&format!("proposal {} {}\n", self.lane, self.plan.saved));
+    }
+}
+
+pub fn order(row: &Row, ledger: &Ledger) -> Result<Vec<usize>, Fault> {
+    if row.words.len() < 2 {
+        return Err(at(2, "arity"));
+    }
+    if row.words.len() > 5 {
+        return Err(at(6, "arity"));
+    }
+    let mut lanes = Vec::new();
+    for pos in 2..row.words.len() + 1 {
+        let lane = row.number(pos, 1, 4)?;
+        if lanes.contains(&lane) {
+            return Err(at(pos, "duplicate"));
+        }
+        if ledger.unlocked(lane).is_err() {
+            return Err(at(pos, "locked"));
+        }
+        lanes.push(lane);
+    }
+    Ok(lanes)
+}

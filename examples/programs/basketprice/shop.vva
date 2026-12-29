@@ -16,7 +16,7 @@ fn open<'a>() -> Shop<'a> {
     Shop {
         offers: Offers { rules: Vec::new() },
         cat: Catalogue { items: Vec::new() },
-        baskets: vec![empty()],
+        baskets: vec![empty(), empty(), empty(), empty()],
         ledger: start(),
     }
 }
@@ -42,6 +42,30 @@ impl<'a> Shop<'a> {
         let basket = &self.baskets[lane - 1];
         plan.show(basket, &self.offers, &self.cat, out);
         crate::receipt::write(basket, &self.cat, &self.offers, plan, out);
+    }
+
+    fn batch(&mut self, row: &Row, out: &mut String) -> Result<(), Fault> {
+        let lanes = crate::batch::order(row, &self.ledger)?;
+        let mut proposals = Vec::new();
+        for lane in lanes {
+            let plan = self.preview(lane);
+            let proposal = crate::batch::Proposal { lane, plan };
+            proposal.announce(out);
+            proposals.push(proposal);
+        }
+        for proposal in proposals {
+            let lane = proposal.lane;
+            let plan = if self.ledger.enough(&proposal.plan) {
+                proposal.plan
+            } else {
+                let retry = self.preview(lane);
+                out.push_str(&format!("retry {lane} {}\n", retry.saved));
+                retry
+            };
+            self.quote(lane, &plan, out);
+            self.ledger.reserve(lane, &self.baskets[lane - 1], plan, out);
+        }
+        Ok(())
     }
 
     fn settle(&mut self, id: usize, sale: bool, out: &mut String) -> Result<(), Fault> {
@@ -72,6 +96,7 @@ impl<'a> Shop<'a> {
         match command {
             "product" => self.cat.add(row),
             "single" | "pair" => self.add_offer(row),
+            "batch" => self.batch(row, out),
             "stock" => {
                 row.count(1)?;
                 self.ledger.report(&self.offers, out);

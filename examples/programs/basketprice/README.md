@@ -50,3 +50,9 @@ new number. `sell NUMBER` consumes it, prints a receipt and clears the
 basket. `cancel NUMBER` unlocks without clearing. End of input and reset
 cancel remaining holds. The owner transfers a linear token for every
 hold. The ledger checks which token to settle and how to move the stock.
+
+The lane argument now ranges from 1 through 4. `batch 2 1 3 4` accepts
+one to four distinct unlocked lanes. All proposals use the same snapshot.
+The owner awards holds in argument order. A conflict forces a complete
+new search with current availability before the next award. A zero-saving
+plan also locks the basket.
