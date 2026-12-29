@@ -1,3 +1,5 @@
+mod batch;
+mod lane;
 mod ledger;
 mod resume;
 mod terminal;
@@ -42,17 +44,44 @@ fn execute(s: &mut Shell, c: &Command) -> String {
     if c.op == log::FG || c.op == log::BG {
         return resume::apply(&mut s.jobs[i], &mut s.tty, c);
     }
-    let answer = members::report(&mut s.jobs[i], c);
-    terminal::release(&mut s.tty, &s.jobs[i], c);
-    answer
+    unreachable!()
+}
+
+fn emit(s: &Shell, line: usize, mut answer: String, out: &mut Stdout) {
+    terminal::describe(&s.tty, &mut answer);
+    members::describe(&s.jobs, &mut answer);
+    out.write(format!("{} {}\n", line, answer).as_bytes());
+}
+
+fn flush(s: &mut Shell, pending: &mut Vec<lane::Event>, round: &mut usize, out: &mut Stdout) {
+    if pending.is_empty() { return; }
+    *round += 1;
+    let requests = batch::split(&s.jobs, pending, 2, *round);
+    let replies = batch::serial(requests);
+    let ordered = batch::merge(&replies, pending);
+    for d in ordered {
+        if d.reason == lane::ACCEPT {
+            let j = batch::commit(&mut s.jobs, d);
+            terminal::release(&mut s.tty, &s.jobs[j], &d.event);
+        }
+        emit(s, d.event.line, lane::message(d), out);
+    }
+    pending.clear();
 }
 
 fn replay(lines: &[&str], out: &mut Stdout) {
     let mut s = Shell { tty: terminal::free(), jobs: Vec::new(), serial: 0 };
     let mut slots = ledger::Slots::Empty;
+    let mut pending = Vec::new();
+    let mut round = 0usize;
     for i in 0..lines.len() {
-        let mut answer = match log::decode(i + 1, lines[i]) {
+        let answer = match log::decode(i + 1, lines[i]) {
             Ok(c) => {
+                if c.op >= log::STOP && c.op <= log::EXIT {
+                    pending.push(lane::event(&c));
+                    continue;
+                }
+                flush(&mut s, &mut pending, &mut round, out);
                 let before = s.jobs.len();
                 let mut text = execute(&mut s, &c);
                 if s.jobs.len() > before {
@@ -62,12 +91,14 @@ fn replay(lines: &[&str], out: &mut Stdout) {
                 }
                 text
             }
-            Err(e) => format!("error {} {}", e.field, e.reason),
+            Err(e) => {
+                flush(&mut s, &mut pending, &mut round, out);
+                format!("error {} {}", e.field, e.reason)
+            }
         };
-        terminal::describe(&s.tty, &mut answer);
-        members::describe(&s.jobs, &mut answer);
-        out.write(format!("{} {}\n", i + 1, answer).as_bytes());
+        emit(&s, i + 1, answer, out);
     }
+    flush(&mut s, &mut pending, &mut round, out);
     let tail = ledger::finish(slots);
     out.write(tail.as_bytes());
     out.write(b"\n.\n");

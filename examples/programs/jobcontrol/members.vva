@@ -57,19 +57,6 @@ pub fn transition(old: usize, op: usize, status: usize) -> Option<usize> {
     None
 }
 
-pub fn report(job: &mut Job, c: &log::Command) -> String {
-    let Some(i) = index(job, c.id) else {
-        return String::from("member");
-    };
-    let old = job.pipeline[i].state;
-    let Some(next) = transition(old, c.op, c.status) else {
-        return String::from("transition");
-    };
-    job.pipeline[i].state = next;
-    counts::change(&mut job.tally, old, next, c.line);
-    format!("report {} {}@{} {}", c.op, c.job, c.serial, c.id)
-}
-
 pub fn describe(jobs: &[Job], out: &mut String) {
     for job in jobs {
         out.push_str(&format!(" | {}@{}", job.number, job.serial));

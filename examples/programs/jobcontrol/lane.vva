@@ -1,0 +1,131 @@
+// Transport records are deliberately independent of names, ownership
+// tickets, capabilities and the terminal. Every position has one answer.
+use crate::log;
+use crate::members;
+
+#[derive(Clone, Copy)]
+pub struct Event {
+    pub line: usize,
+    pub job: usize,
+    pub serial: usize,
+    pub id: usize,
+    pub op: usize,
+    pub status: usize,
+}
+
+pub fn event(c: &log::Command) -> Event {
+    Event {
+        line: c.line,
+        job: c.job,
+        serial: c.serial,
+        id: c.id,
+        op: c.op,
+        status: c.status,
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Cell {
+    pub job: usize,
+    pub serial: usize,
+    pub id: usize,
+    pub state: usize,
+}
+
+#[derive(Clone, Copy)]
+pub struct Launch {
+    pub number: usize,
+    pub serial: usize,
+}
+
+pub struct Work {
+    pub round: usize,
+    pub slot: usize,
+    pub launches: Vec<Launch>,
+    pub prior: Vec<Cell>,
+    pub events: Vec<Event>,
+}
+
+pub const ACCEPT: usize = 0;
+pub const UNKNOWN: usize = 1;
+pub const STALE: usize = 2;
+pub const ABSENT: usize = 3;
+pub const INVALID: usize = 4;
+pub const MISSING: usize = 258;
+
+#[derive(Clone, Copy)]
+pub struct Delta {
+    pub event: Event,
+    pub before: usize,
+    pub after: usize,
+    pub reason: usize,
+}
+
+pub struct Reply {
+    pub round: usize,
+    pub slot: usize,
+    pub next: Vec<Cell>,
+    pub changes: Vec<Delta>,
+}
+
+fn refused(e: Event, state: usize, reason: usize) -> Delta {
+    Delta { event: e, before: state, after: state, reason }
+}
+
+fn identify(launches: &[Launch], e: Event) -> usize {
+    for launch in launches {
+        if launch.number == e.job {
+            if launch.serial == e.serial {
+                return ACCEPT;
+            }
+            return STALE;
+        }
+    }
+    UNKNOWN
+}
+
+pub fn locate(cells: &[Cell], e: Event) -> Option<usize> {
+    for i in 0..cells.len() {
+        let cell = cells[i];
+        if cell.serial == e.serial && cell.job == e.job && cell.id == e.id {
+            return Some(i);
+        }
+    }
+    None
+}
+
+fn propose(cells: &mut [Cell], launches: &[Launch], e: Event) -> Delta {
+    let identity = identify(launches, e);
+    if identity != ACCEPT {
+        return refused(e, MISSING, identity);
+    }
+    let Some(i) = locate(cells, e) else {
+        return refused(e, MISSING, ABSENT);
+    };
+    let old = cells[i].state;
+    let Some(next) = members::transition(old, e.op, e.status) else {
+        return refused(e, old, INVALID);
+    };
+    cells[i].state = next;
+    Delta { event: e, before: old, after: next, reason: ACCEPT }
+}
+
+pub fn run(work: Work) -> Reply {
+    let mut next = work.prior;
+    let mut changes = Vec::new();
+    for &e in &work.events {
+        let delta = propose(&mut next, &work.launches, e);
+        changes.push(delta);
+    }
+    Reply { round: work.round, slot: work.slot, next, changes }
+}
+
+pub fn message(d: Delta) -> String {
+    if d.reason == UNKNOWN { return String::from("unknown"); }
+    if d.reason == STALE { return String::from("stale"); }
+    if d.reason == ABSENT { return String::from("member"); }
+    if d.reason == INVALID { return String::from("transition"); }
+    assert!(d.reason == ACCEPT);
+    let e = d.event;
+    format!("report {} {}@{} {}", e.op, e.job, e.serial, e.id)
+}

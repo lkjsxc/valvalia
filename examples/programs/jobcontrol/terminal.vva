@@ -17,7 +17,7 @@ pub fn give(t: &mut TerminalState, serial: usize, at: usize) {
     t.changed = at;
 }
 
-pub fn release(t: &mut TerminalState, job: &Job, event: &log::Command) {
+pub fn release(t: &mut TerminalState, job: &Job, event: &crate::lane::Event) {
     if t.owner != job.serial {
         return;
     }
