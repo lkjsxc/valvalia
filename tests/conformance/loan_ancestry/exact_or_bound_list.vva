@@ -1,0 +1,20 @@
+// expect: value 316
+// witness: {"rustAccept":true}
+// A cursor over nodes that store a shared view of a record with an exclusive one.
+// A node's views are bounds already, so the loop keeps no growing exact name.
+struct Rec<'a> { b: &'a mut usize, n: usize }
+struct Node<'a, 'b> { v: &'a Rec<'b>, next: Option<Box<Node<'a, 'b>>> }
+pub fn probe() -> usize {
+    let (mut x, mut y) = (1usize, 2usize);
+    let first = Rec { b: &mut x, n: 3 };
+    let second = Rec { b: &mut y, n: 4 };
+    let mut list = Node { v: &first, next: Some(Box::new(Node { v: &second, next: None })) };
+    let mut sum = 0usize;
+    { let mut cur = &list; loop { let v = cur.v; sum += *v.b + v.n; match &cur.next { Some(node) => { cur = &**node; } None => break } } }
+    { let mut cur = &mut list; loop { let v = cur.v; sum += *v.b * 100; match &mut cur.next { Some(node) => { cur = &mut **node; } None => break } } }
+    let mut cur = &list;
+    let mut last = list.v;
+    let mut i = 0usize;
+    while i < 3 { i += 1; last = cur.v; if let Some(node) = &cur.next { cur = &**node; } }
+    sum + *last.b + last.n
+}

@@ -1003,7 +1003,7 @@ fn loop_view(
     let known: &[SourceBound] = &known;
     // A bound alone would forget what was lent through an exact name.
     if loan.sources.iter().any(|source| classes::leads_on(types, function, source)
-        && loop_name(source, known).is_none()) { return None; }
+        && loop_name(source).is_none()) { return None; }
     let mut finite = loop_bounds(types, function, &mut view.sources, &outer, known);
     view.parents = Vec::new();
     let mut joined = view.clone();
@@ -1078,7 +1078,7 @@ fn loop_bounds(
     for index in 0..sources.len() {
         for wide in outer {
             if wide.origin != sources[index].origin && bound_covers(wide, &sources[index]) {
-                keep_name(types, function, &sources[index], known, &mut leading);
+                keep_name(types, function, &sources[index], &mut leading);
                 sources[index] = wide.clone();
                 sources[index].exact = false;
                 kept = false;
@@ -1091,7 +1091,7 @@ fn loop_bounds(
             sources[index].partitions = view.partitions.clone();
             kept &= *view == sources[index];
         } else if !loop_source(&sources[index]) {
-            keep_name(types, function, &sources[index], known, &mut leading);
+            keep_name(types, function, &sources[index], &mut leading);
             classes::bound(&mut sources[index]);
             kept = false;
         }
@@ -1102,22 +1102,18 @@ fn loop_bounds(
     }
     kept
 }
-fn keep_name(
-    types: &[Type], function: &Function, source: &SourceBound, known: &[SourceBound], leading: &mut Vec<SourceBound>,
-) {
+fn keep_name(types: &[Type], function: &Function, source: &SourceBound, leading: &mut Vec<SourceBound>) {
     if !classes::leads_on(types, function, source) { return; }
-    if let Some(name) = loop_name(source, known) { leading.push(name); }
+    if let Some(name) = loop_name(source) { leading.push(name); }
 }
-// The exact name that a loop can keep: the whole place without its splits, or
-// one that the header has already. A container can hold a shared reference that
-// leads to an exclusive one, so any other path could grow with every iteration.
-// `loop_view` refuses that.
-fn loop_name(source: &SourceBound, known: &[SourceBound]) -> Option<SourceBound> {
+// The exact name that a loop keeps: the whole place without its splits. Only
+// fields lead to a place that lends, since a walk ends at a view in a container
+// (`classes::lends`), so the name cannot grow with every iteration. `loop_view`
+// refuses any other.
+fn loop_name(source: &SourceBound) -> Option<SourceBound> {
     let mut name = source.clone();
     name.partitions.clear();
-    if loop_source(&name) { return Some(name); }
-    if known.contains(source) { return Some(source.clone()); }
-    None
+    if loop_source(&name) { Some(name) } else { None }
 }
 fn loop_source(source: &SourceBound) -> bool {
     let mut elements = 0usize;

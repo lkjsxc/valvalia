@@ -1113,6 +1113,9 @@ name of local storage a walk goes on through the references stored there and mee
 what an exclusive one lent, also behind
 [a shared one](../tests/conformance/loan_ancestry/reject_exact_or_bound_shared.vva):
 a view lent before the shared borrow stays. From a bound it stops at the storage.
+The loan of a view stored in a container names only bounds, so a walk ends there
+from either name, and [a cursor over a list](../tests/conformance/loan_ancestry/exact_or_bound_list.vva)
+of such views needs no exact name.
 Where both names of such storage meet, after a branch, at a loop header or in one walk, the loan
 keeps both, and an access through its holder has to pass the checks of each.
 [A second exclusive view](../tests/conformance/loan_ancestry/reject_exact_or_bound_view.vva)
