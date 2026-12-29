@@ -3610,6 +3610,10 @@ For a [closure stored in a record or tuple struct](../tests/conformance/closure_
 a later generic call can supply scalar or nongeneric nominal parameter types
 and constrain a numeric result before defaulting. The receiver and trait must
 identify one implementation whose callable bound supplies those types.
+A [written numeric input](../tests/conformance/closure_values/stored_input.vva)
+can also fix the type of an unsuffixed number at the call when the bound takes
+a type parameter directly or by reference. A [second, untyped reference input](../tests/conformance/closure_values/reject_stored_input.vva)
+still needs an explicit reference annotation.
 This leaves the [closure’s capture kind](../tests/conformance/closure_values/stored_once.vva)
 unchanged. The call cannot [introduce a fresh input lifetime](../tests/conformance/closure_values/reject_stored_region.vva)
 even when the [body constrains the input to a reference](../tests/conformance/closure_values/reject_stored_body_region.vva).

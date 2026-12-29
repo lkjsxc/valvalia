@@ -1,0 +1,14 @@
+// expect: reject E_TRAIT 13
+// witness: {}
+trait Compare<T> { fn same(&self, left: &T, right: &T) -> bool; }
+struct Pair<F>(F);
+impl<T, F: Fn(&T, &T) -> bool> Compare<T> for Pair<F> {
+    fn same(&self, left: &T, right: &T) -> bool { (self.0)(left, right) }
+}
+fn matches_pair<T, C: Compare<T>>(values: &[T], compare: C) -> bool {
+    compare.same(&values[0], &values[1])
+}
+pub fn probe() -> usize {
+    let compare = Pair(|left: &u8, right| left == right);
+    matches_pair(&[255, 1], compare) as usize
+}

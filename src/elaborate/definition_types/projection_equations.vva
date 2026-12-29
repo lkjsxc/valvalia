@@ -646,7 +646,7 @@ impl Infer<'_, '_, '_> {
         Ok(Match::Yes(resolved))
     }
 
-    fn literal_compatible(&self, variable: Variable, shape: &Shape) -> bool {
+    pub(super) fn literal_compatible(&self, variable: Variable, shape: &Shape) -> bool {
         let node = &self.definition.nodes[variable];
         (!node.integer || shape.integer())
             && (!node.float || matches!(shape, Shape::Atom(name) if name == "f32" || name == "f64"))

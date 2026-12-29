@@ -273,6 +273,29 @@ impl Infer<'_, '_, '_> {
         }
     }
 
+    // A written input can fix a number in the caller before defaulting.
+    // Follow only a direct parameter of the implementation (T or &T).
+    // Neither the reference nor an associated type is an inference target.
+    fn stored_input_literal(&self, input: a::TypeId, argument: Variable,
+        environment: &BTreeMap<String, Variable>) -> Option<(Variable, Variable)> {
+        let (ty, value) = match &self.source.types[input].kind {
+            a::Type::Ref { mutable, inner, .. } => {
+                let Some(Shape::Ref(kind, value)) = self.shape(argument) else { return None; };
+                if kind != *mutable { return None; }
+                (*inner, value)
+            }
+            _ => (input, argument),
+        };
+        let a::Type::Path(path) = &self.source.types[ty].kind else { return None; };
+        if path.declaration.is_some() || path.qualification.is_some() || !path.args.is_empty() { return None; }
+        let target = self.definition.root(*environment.get(&path.name)?);
+        let node = &self.definition.nodes[target];
+        if node.shape.is_some() || !(node.integer || node.float) { return None; }
+        let shape = self.shape(value)?;
+        if !self.literal_compatible(target, &shape) { return None; }
+        Some((target, value))
+    }
+
     // A unique implementation for a wrapper can constrain a closure already
     // stored in it. Its signature supplies value equations only. Selection
     // still checks the bound and the closure keeps its original capture kind.
@@ -289,7 +312,12 @@ impl Infer<'_, '_, '_> {
         for index in 0..arguments.len() {
             let argument = arguments[index];
             let ty = params[index].ty;
-            if !super::super::qualified_paths::written_hole(self.source, ty) { continue; }
+            if !super::super::qualified_paths::written_hole(self.source, ty) {
+                if let Some(pair) = self.stored_input_literal(inputs[index], argument, environment) {
+                    equations.push(pair);
+                }
+                continue;
+            }
             let written = &self.source.types[ty].kind;
             // A body can already have constrained an untyped input to &str.
             // That does not give it a fresh lifetime for each call. Check all
