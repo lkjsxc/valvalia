@@ -1,0 +1,96 @@
+//! Patch Cover. One request per line, one dot after each response.
+mod text;
+mod stream;
+mod shutdown;
+mod layout;
+mod publication;
+mod worker;
+mod pending;
+mod schedule;
+mod dispatch;
+mod blocks;
+mod retry;
+mod book;
+mod manifest;
+mod coverage;
+mod summary;
+mod patch;
+mod lcov;
+
+mod requests;
+mod command;
+
+use text::{read, Fault};
+use command::{Mode, Project, Request, Single};
+use summary::Gate;
+
+struct Driver {
+    files: ReadDirectory,
+}
+
+impl Driver {
+    fn project(&mut self, req: Project, out: &mut String) -> Result<(), Fault> {
+        let diff = read(&mut self.files, req.diff)?;
+        let patch = patch::parse(&diff)?;
+        let source = read(&mut self.files, req.manifest)?;
+        let names = manifest::parse(&source)?;
+        let plan = read(&mut self.files, req.plan)?;
+        let gate = Gate::new(req.percent);
+        let book = book::Book::new(&patch, names.ids.len());
+        let mut owner = retry::Owner { patch: &patch, names: &names, gate: &gate, book };
+        match req.mode {
+            Mode::Jobs => book::combine(&mut self.files, &mut owner.book, &patch, &names,
+                                       &plan, &gate, out),
+            Mode::Retry => owner.replay(false, &mut self.files, &plan, out),
+            Mode::Blocks => owner.replay(true, &mut self.files, &plan, out),
+            Mode::Scheduled(layout) => dispatch::execute(layout, &mut self.files, &mut owner, &plan, out),
+        }
+    }
+
+    fn cover(&mut self, req: Single, out: &mut String) -> Result<(), Fault> {
+        let diff = read(&mut self.files, req.diff)?;
+        let patch = patch::parse(&diff)?;
+        let source = match req.manifest {
+            Some(path) => read(&mut self.files, path)?,
+            None => String::from("job job job"),
+        };
+        let names = manifest::parse(&source)?;
+        let job = names.find(req.job, 0)?;
+        let default = names.defaults[job];
+        let info = read(&mut self.files, req.info)?;
+        let report = lcov::parse(&info, default)?;
+        let mut index = coverage::Index::new(&patch);
+        index.include(&patch, &report, 0)?;
+        let reports = vec![report];
+        let gate = Gate::new(req.percent);
+        summary::write(&patch, &index, &gate, &reports, &[default], out);
+        Ok(())
+    }
+}
+
+impl requests::Handler for Driver {
+    type Error = Fault;
+
+    fn handle(&mut self, line: &str) -> Result<String, Fault> {
+        let mut out = String::new();
+        match command::parse(line)? {
+            Request::Lcov(name, job) => {
+                let input = read(&mut self.files, name)?;
+                lcov::parse(&input, job)?.write(job, &mut out);
+            }
+            Request::Patch(name) => {
+                let diff = read(&mut self.files, name)?;
+                patch::parse(&diff)?.write(&mut out);
+            }
+            Request::Cover(req) => self.cover(req, &mut out)?,
+            Request::Run(req) => self.project(req, &mut out)?,
+        }
+        Ok(out)
+    }
+}
+
+pub fn main(mut input: Stdin, files: ReadDirectory, mut out: Stdout, threads: Threads) {
+    let mut driver = Driver { files };
+    let mut reader = requests::Reader::new();
+    reader.run(&mut driver, &mut input, &mut out);
+}

@@ -1,0 +1,22 @@
+//! Focused kernel benchmark. No parser, file or thread authority.
+mod text;
+mod lcov;
+mod blocks;
+mod manifest;
+mod patch;
+mod coverage;
+mod summary;
+mod book;
+mod retry;
+mod publication;
+mod pending;
+mod worker;
+mod workload;
+
+pub fn main(mut clock: Clock, mut out: Stdout) {
+    for shared in [true, false] {
+        for rebuild in [true, false] {
+            workload::measure(&mut clock, &mut out, shared, rebuild);
+        }
+    }
+}

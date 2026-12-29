@@ -1,0 +1,139 @@
+//! All counts refer exclusively to added lines, including uninstrumented ones.
+use crate::text::Code;
+use crate::lcov::Report;
+use crate::patch::Patch;
+use crate::text::{bad, Fault, COUNT};
+
+#[derive(Clone, Copy)]
+pub struct Part {
+    pub job: usize,
+    pub record: usize,
+    pub count: usize,
+}
+
+pub struct Line {
+    pub parts: Vec<Part>,
+    pub mentions: usize,
+    pub hits: usize,
+}
+
+impl Line {
+    fn new() -> Line {
+        Line { parts: Vec::new(), mentions: 0, hits: 0 }
+    }
+
+    pub fn state(&self) -> &'static str {
+        if self.mentions == 0 {
+            "unknown"
+        } else if self.hits == 0 {
+            "miss"
+        } else {
+            "hit"
+        }
+    }
+}
+
+pub struct Index {
+    pub lines: Vec<Line>,
+}
+
+impl Index {
+    pub fn new(patch: &Patch) -> Index {
+        let mut lines = Vec::new();
+        for _i in 0..patch.size {
+            lines.push(Line::new());
+        }
+        Index { lines }
+    }
+
+    pub fn include(&mut self, patch: &Patch, report: &Report, job: usize) -> Result<(), Fault> {
+        for (r, record) in report.records.iter().enumerate() {
+            let Some(positions) = patch.positions(&record.path) else { continue };
+            for d in &record.rows {
+                if let Some(pos) = positions.lookup(d.line) {
+                    let line = &mut self.lines[pos];
+                    if d.hits > COUNT - line.hits {
+                        return Err(bad(record.at, Code::Sum));
+                    }
+                    line.parts.push(Part { job, record: r, count: d.hits });
+                    line.mentions += 1;
+                    line.hits += d.hits;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Line {
+    fn without(&self, job: usize) -> usize {
+        let mut sum = 0usize;
+        for part in &self.parts {
+            if part.job != job {
+                sum += part.count;
+            }
+        }
+        sum
+    }
+
+    fn remove(&mut self, job: usize) {
+        self.parts.retain(|part| part.job != job);
+        self.mentions = self.parts.len();
+        self.hits = self.without(job);
+    }
+}
+
+struct Change {
+    position: usize,
+    part: Part,
+}
+
+pub struct Delta {
+    changes: Vec<Change>,
+    pub examined: usize,
+}
+
+impl Delta {
+    /// Preflight the entire report. A row can occur in more than one test.
+    /// Start from other jobs only, then accumulate this candidate exactly once.
+    pub fn prepare(index: &Index, patch: &Patch, job: usize, report: &Report) -> Result<Delta, Fault> {
+        let mut pending = vec![None; patch.size];
+        let mut changes = Vec::new();
+        let mut examined = 0usize;
+        for (r, record) in report.records.iter().enumerate() {
+            examined += record.rows.len();
+            let Some(positions) = patch.positions(&record.path) else { continue };
+            for d in &record.rows {
+                if let Some(position) = positions.lookup(d.line) {
+                    let base = match pending[position] {
+                        Some(value) => value,
+                        None => index.lines[position].without(job),
+                    };
+                    if d.hits > COUNT - base {
+                        return Err(bad(record.at, Code::Sum));
+                    }
+                    pending[position] = Some(base + d.hits);
+                    let part = Part { job, record: r, count: d.hits };
+                    changes.push(Change { position, part });
+                }
+            }
+        }
+        Ok(Delta { changes, examined })
+    }
+
+    /// Only touched positions have to be revisited on a later replacement.
+    pub fn install(self, index: &mut Index, job: usize, previous: &[usize]) -> Vec<usize> {
+        for position in previous {
+            index.lines[*position].remove(job);
+        }
+        let mut active = Vec::new();
+        for change in self.changes {
+            let line = &mut index.lines[change.position];
+            line.mentions += 1;
+            line.hits += change.part.count;
+            line.parts.push(change.part);
+            active.push(change.position);
+        }
+        active
+    }
+}

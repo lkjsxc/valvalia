@@ -1,0 +1,161 @@
+//! Project limits and errors shared by the text readers.
+pub const LINE: usize = 1000000;
+pub const COUNT: usize = 4294967295;
+pub const ROWS: usize = 4096;
+pub const WIDTH: usize = 1024;
+pub const BYTES: usize = 262144;
+
+pub struct Fault {
+    pub line: usize,
+    pub reason: Code,
+}
+
+
+pub fn bad(line: usize, reason: Code) -> Fault {
+    Fault { line, reason }
+}
+
+pub fn label(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 192 && s.as_bytes().iter().all(|b| *b >= 33 && *b <= 126)
+}
+
+pub fn number(s: &str, line: usize, limit: usize) -> Result<usize, Fault> {
+    if s.is_empty() {
+        return Err(bad(line, Code::Number));
+    }
+    let mut n = 0usize;
+    for b in s.as_bytes() {
+        if *b < b'0' || *b > b'9' {
+            return Err(bad(line, Code::Number));
+        }
+        n = n * 10 + (*b - b'0') as usize;
+        if n > limit {
+            return Err(bad(line, Code::Overflow));
+        }
+    }
+    Ok(n)
+}
+
+pub fn read(files: &mut ReadDirectory, name: &str) -> Result<String, Fault> {
+    let mut file = files.open(name).map_err(|_| bad(0, Code::Open))?;
+    let mut bytes = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        let n = file.read(&mut buf).map_err(|_| bad(0, Code::Read))?;
+        if n == 0 {
+            break;
+        }
+        if bytes.len() + n > BYTES {
+            return Err(bad(0, Code::Size));
+        }
+        bytes.extend_from_slice(&buf[..n]);
+    }
+    String::from_utf8(bytes).map_err(|_| bad(0, Code::Encoding))
+}
+
+#[derive(Clone, Copy)]
+pub enum Code {
+    Cancel,
+    Closed,
+    Command,
+    Conflict,
+    Count,
+    Cut,
+    Data,
+    Duplicate,
+    EarlyEnd,
+    Encoding,
+    End,
+    Field,
+    Found,
+    Hit,
+    Hunk,
+    Incomplete,
+    Job,
+    Length,
+    Manifest,
+    Mode,
+    New,
+    Null,
+    Number,
+    Old,
+    Open,
+    Order,
+    Overflow,
+    Overlap,
+    Pair,
+    Path,
+    Pending,
+    Plan,
+    Read,
+    Records,
+    Rows,
+    Schedule,
+    Sequence,
+    Size,
+    Source,
+    Start,
+    Sum,
+    Test,
+    Total,
+    Unfinished,
+    UnknownJob,
+    Wait,
+    Width,
+    Zero,
+}
+
+impl Code {
+    pub fn text(&self) -> &'static str {
+        match self {
+            Code::Cancel => "cancel",
+            Code::Closed => "closed",
+            Code::Command => "command",
+            Code::Conflict => "conflict",
+            Code::Count => "count",
+            Code::Cut => "cut",
+            Code::Data => "data",
+            Code::Duplicate => "duplicate",
+            Code::EarlyEnd => "early-end",
+            Code::Encoding => "encoding",
+            Code::End => "end",
+            Code::Field => "field",
+            Code::Found => "found",
+            Code::Hit => "hit",
+            Code::Hunk => "hunk",
+            Code::Incomplete => "incomplete",
+            Code::Job => "job",
+            Code::Length => "length",
+            Code::Manifest => "manifest",
+            Code::Mode => "mode",
+            Code::New => "new",
+            Code::Null => "null",
+            Code::Number => "number",
+            Code::Old => "old",
+            Code::Open => "open",
+            Code::Order => "order",
+            Code::Overflow => "overflow",
+            Code::Overlap => "overlap",
+            Code::Pair => "pair",
+            Code::Path => "path",
+            Code::Pending => "pending",
+            Code::Plan => "plan",
+            Code::Read => "read",
+            Code::Records => "records",
+            Code::Rows => "rows",
+            Code::Schedule => "schedule",
+            Code::Sequence => "sequence",
+            Code::Size => "size",
+            Code::Source => "source",
+            Code::Start => "start",
+            Code::Sum => "sum",
+            Code::Test => "test",
+            Code::Total => "total",
+            Code::Unfinished => "unfinished",
+            Code::UnknownJob => "unknown-job",
+            Code::Wait => "wait",
+            Code::Width => "width",
+            Code::Zero => "zero",
+        }
+    }
+}

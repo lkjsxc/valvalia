@@ -1,0 +1,46 @@
+//! Deliver a joined step before draining the longest complete prefix.
+//! The accounting unit is a compact record (two u64 lengths, label bytes,
+//! then pairs of u64s). Allocator capacity and live parser state are separate.
+use crate::lcov::Record;
+use crate::pending::Pending;
+use crate::retry::Owner;
+
+pub const BUDGET: usize = 4096;
+
+pub fn cost(record: &Record) -> usize {
+    16 + record.test.len() + record.path.len() + 16 * record.rows.len()
+}
+
+pub struct Queue {
+    pub entries: Vec<Pending>,
+    first: usize,
+    pub peak: usize,
+}
+
+impl Queue {
+    pub fn new(entries: Vec<Pending>) -> Queue {
+        Queue { entries, first: 0, peak: 0 }
+    }
+
+    pub fn waiting(&self) -> bool {
+        self.first < self.entries.len()
+    }
+
+    pub fn flush(&mut self, owner: &mut Owner, out: &mut String) {
+        let mut pending = 0usize;
+        for i in self.first..self.entries.len() {
+            pending += self.entries[i].bytes;
+        }
+        self.peak = self.peak.max(pending);
+        while self.waiting() {
+            let next = &mut self.entries[self.first];
+            if !next.done {
+                break;
+            }
+            let key = next.ticket.key;
+            let result = next.take();
+            owner.publish(key, result, out);
+            self.first += 1;
+        }
+    }
+}
