@@ -1,0 +1,68 @@
+use crate::model::Point;
+use crate::visits::{Run, Open, Track};
+
+// The history itself is append-only between corrections. A checkpoint
+// needs only the lengths of its prefixes and the small in-flight state.
+#[derive(Clone, Copy)]
+struct Mark {
+    open: Option<Open>,
+    events: usize,
+    stays: usize,
+}
+
+pub struct Checkpoint {
+    pub first: usize,
+    last: Option<Point>,
+    gaps: usize,
+    marks: Vec<Mark>,
+}
+
+pub fn save(run: &Run, first: usize) -> Checkpoint {
+    let mut marks = Vec::new();
+    for t in &run.tracks {
+        marks.push(Mark {
+            open: t.open,
+            events: t.events.len(),
+            stays: t.stays.len(),
+        });
+    }
+    Checkpoint { first, last: run.last, gaps: run.gaps.len(), marks }
+}
+
+impl Checkpoint {
+    // Replaying into a new run leaves the accepted one untouched until
+    // the entire replacement prefix is ready to publish.
+    pub fn restore(&self, run: &Run) -> Run {
+        let mut tracks = Vec::new();
+        for i in 0..self.marks.len() {
+            let mark = self.marks[i];
+            let track = &run.tracks[i];
+            tracks.push(Track {
+                open: mark.open,
+                stays: track.stays[..mark.stays].to_vec(),
+                events: track.events[..mark.events].to_vec(),
+            });
+        }
+        Run { tracks, last: self.last, gaps: run.gaps[..self.gaps].to_vec() }
+    }
+}
+
+// Strict timestamps give at most one match. A future sample in the same
+// input line is deliberately outside the search range.
+pub fn locate(points: &[Point], t: i64) -> Option<usize> {
+    let mut lo = 0usize;
+    let mut hi = points.len();
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if points[mid].t < t { lo = mid + 1; }
+        else { hi = mid; }
+    }
+    if lo < points.len() && points[lo].t == t { Some(lo) }
+    else { None }
+}
+
+pub fn containing(cuts: &[usize], i: usize) -> usize {
+    let mut batch = 0usize;
+    while cuts[batch] <= i { batch += 1; }
+    batch
+}

@@ -1,3 +1,4 @@
+use crate::checkpoint::{self, Checkpoint};
 use crate::model::{Route, Problem};
 use crate::visits::{Run, empty};
 use crate::report::{Report, report, write_visits};
@@ -45,13 +46,44 @@ pub fn stream(route: &Route) -> Result<String, Problem> {
     let mut sent = cursor(count);
     let mut out = report();
     let mut first = 0usize;
-    for &end in &route.cuts {
-        run.advance(route, &map, &route.points[first..end]);
+    let mut history: Vec<Checkpoint> = Vec::new();
+    let mut points = route.points[..].to_vec();
+    for batch in 0..route.cuts.len() {
+        let end = route.cuts[batch];
+        history.push(checkpoint::save(&run, first));
+        run.advance(route, &map, &points[first..end]);
         out.add(&format!("batch {}", end));
         publish(&mut out, route, &run, &mut sent, false);
         first = end;
+        if let Some(fix) = route.fixes[batch] {
+            let Some(i) = checkpoint::locate(&points[..end], fix.t) else {
+                out.add(&format!("rejected {}", fix.t));
+                continue;
+            };
+            let from = checkpoint::containing(&route.cuts, i);
+            let mut replacement = history[from].restore(&run);
+            let mut replay = history[from].first;
+            // Restoring before the point also restores its predecessor.
+            // The suffix includes the link to the successor, if known.
+            let mut suffix = Vec::new();
+            let mut edited = points[..].to_vec();
+            edited[i] = fix;
+            for j in from..batch + 1 {
+                let stop = route.cuts[j];
+                suffix.push(checkpoint::save(&replacement, replay));
+                replacement.advance(route, &map, &edited[replay..stop]);
+                replay = stop;
+            }
+            history.truncate(from);
+            for saved in suffix { history.push(saved); }
+            run = replacement;
+            points = edited;
+            sent = cursor(count);
+            out.add(&format!("replace {}", fix.t));
+            publish(&mut out, route, &run, &mut sent, false);
+        }
     }
-    run.advance(route, &map, &route.points[first..]);
+    run.advance(route, &map, &points[first..]);
     run.finish();
     out.add("finish");
     publish(&mut out, route, &run, &mut sent, true);

@@ -20,6 +20,7 @@ struct Route {
     yards: Vec<Yard>,
     points: Vec<Point>,
     cuts: Vec<usize>,
+    fixes: Vec<Option<Point>>,
 }
 
 struct Reader<'a> {
@@ -94,11 +95,19 @@ fn parse(line: &str) -> Answer<Route> {
     if yards.is_empty() { return Err(format!("error {} map", r.next)); }
     let mut points: Vec<Point> = vec![];
     let mut cuts=vec![];
+    let mut fixes=vec![];
+    let mut corrections=0;
     while r.is("p") || (mode=="live" && r.is("cut")) {
         if r.is("cut") {
             if cuts.len()==128 {return Err(format!("error {} batches", r.next));}
             cuts.push(points.len());
             r.pop()?;
+            if r.is("fix") {
+                if corrections==16 {return Err(format!("error {} corrections", r.next));}
+                r.pop()?;
+                fixes.push(Some([r.int(0,1000000)?,r.xy()?,r.xy()?]));
+                corrections+=1;
+            } else {fixes.push(None);}
             continue;
         }
         if points.len() == 512 { return Err(format!("error {} samples", r.next)); }
@@ -111,7 +120,7 @@ fn parse(line: &str) -> Answer<Route> {
     if !r.is("finish") { return Err(format!("error {} finish", r.next)); }
     r.pop()?;
     if r.fields.next().is_some() { return Err(format!("error {} trailing", r.next)); }
-    Ok(Route { mode, gap, dwell, bins, yards, points, cuts })
+    Ok(Route { mode, gap, dwell, bins, yards, points, cuts, fixes })
 }
 
 fn records(r: &Route) -> String {

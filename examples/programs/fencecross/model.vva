@@ -34,6 +34,7 @@ pub struct Route {
     pub zones: Vec<Zone>,
     pub points: Vec<Point>,
     pub cuts: Vec<usize>,
+    pub fixes: Vec<Option<Point>>,
 }
 
 pub struct Problem {

@@ -31,6 +31,7 @@ def cases(through, full=False):
     if through >= 7: yield from oracle.questions()
     if through >= 8: yield from oracle.index_cases()
     if through >= 9: yield from oracle.live_cases()
+    if through >= 10: yield from oracle.correction_cases()
 
 def limits():
     base = "parse 1 1 z a + 0 0 1 1"
@@ -73,7 +74,7 @@ def verify(label, args, rows):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=["interpreter", "native", "rust"])
-    p.add_argument("--through", required=True, type=int, choices=range(1, 10))
+    p.add_argument("--through", required=True, type=int, choices=range(1, 11))
     p.add_argument("--limits", action="store_true")
     p.add_argument("--full", action="store_true")
     args = p.parse_args()

@@ -12,7 +12,7 @@ p=examples/programs/fencecross
 mkdir -p target/fencecross
 rustc --edition=2021 -O "$p/reference.rs" -o target/fencecross/reference
 for engine in interpreter native rust; do
-    python3 -B "$p/check.py" "$engine" --through 9
+    python3 -B "$p/check.py" "$engine" --through 10
 done
 ```
 
@@ -79,3 +79,9 @@ are followed by a snapshot of `open NAME START FIRED`. The bit records
 whether dwell was reached. Events exactly at the latest sample wait until
 the next link or `finish` resolves their order. The `finish` record begins
 the last batch and flushes open visits, pending events and zone summaries.
+
+After a cut, optionally give `fix TIME X Y` (at most 16 per session).
+An unseen time prints `rejected TIME` and leaves the route intact. Otherwise
+`replace TIME` supersedes the prior report with a corrected prefix. Replay
+starts just before the batch containing the changed point. Its predecessor
+is part of the checkpoint. Later batches resume incremental output.

@@ -199,7 +199,7 @@ def index_cases():
             yield example(mode, zones, points, bins=(1, 3))
 
 
-def streaming(yards, batches, mode="live"):
+def streaming(yards, batches, mode="live", fixes=None):
     request = spec(mode, yards, bins=(1, 3))
     points, output, seen = [], [], set()
     for i, batch in enumerate(batches):
@@ -213,6 +213,21 @@ def streaming(yards, batches, mode="live"):
                 output.append(record)
                 if not record.startswith("open "):
                     seen.add(record)
+        if fixes and i in fixes:
+            t,x,y = fixes[i]
+            request += f" fix {t} {x} {y}"
+            if t not in {p[0] for p in points}:
+                output.append(f"rejected {t}")
+                continue
+            points = [(t,x,y) if pt[0]==t else pt for pt in points]
+            output.append(f"replace {t}")
+            seen.clear()
+            snapshot = trace("scan", yards, points, bins=(1, 3), done=False)
+            if snapshot != "empty":
+                for record in snapshot.split("|"):
+                    output.append(record)
+                    if not record.startswith("open "):
+                        seen.add(record)
     return request, "|".join(output)
 
 
@@ -226,3 +241,10 @@ def live_cases():
         [[(0, 3, 1), (3, 2, 1)], [(5, 3, 1)], []],
     ]:
         yield streaming(groups, batches)
+
+
+def correction_cases(mode="live"):
+    batches = [[(0, 1, 1), (2, 1, 1)], [(3, 1, 1)], [], [(6, 1, 1)], [(8, 1, 1)], []]
+    for edits in [{3: (0, -1, 1)}, {3: (3, 5, 1)}, {4: (8, 4, 1)},
+                  {1: (8, 2, 2), 3: (1, 0, 0)}, {3: (3, 5, 1), 4: (6, -1, 1)}]:
+        yield streaming(BAY, batches, mode, edits)

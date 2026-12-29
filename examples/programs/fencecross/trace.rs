@@ -84,13 +84,27 @@ pub fn trace(r:&Route,points:&[Point])->String {
 }
 
 pub fn stream(r:&Route)->String {
+    let mut points=r.points.clone();
     let mut history=std::collections::HashSet::new();
     let mut out=vec![];
     for (i,&n) in r.cuts.iter().chain([r.points.len()].iter()).enumerate() {
         let done=i==r.cuts.len();
         out.push(if done {"finish".to_owned()} else {format!("batch {n}")});
-        for record in prefix(r,&r.points[..n],done) {
+        for record in prefix(r,&points[..n],done) {
             if record.starts_with("open ") || history.insert(record.clone()) {out.push(record);}
+        }
+        if !done {
+            if let Some(p) = r.fixes[i] {
+                if let Some(old) = points[..n].iter_mut().find(|x| x[0]==p[0]) {
+                    *old=p;
+                    out.push(format!("replace {}",p[0]));
+                    history.clear();
+                    for row in prefix(r,&points[..n],false) {
+                        if !row.starts_with("open ") {history.insert(row.clone());}
+                        out.push(row);
+                    }
+                } else {out.push(format!("rejected {}",p[0]));}
+            }
         }
     }
     out.join("|")
