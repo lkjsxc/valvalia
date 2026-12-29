@@ -1,0 +1,16 @@
+job 1 plan 8 1 2 2 2
+job 15 replay 256 4 16 3 256
+job 1000000000 plan 1024 2 64 128 512
+job 7 plan 1 8 1 1 8
+error 5 1 mode
+error 6 2 zero
+error 7 3 decimal
+error 8 3 limit
+error 9 4 sheets
+error 10 4 limit
+error 11 5 limit
+error 12 6 limit
+error 13 6 missing
+error 14 7 extra
+error 15 1 missing
+error 16 2 limit

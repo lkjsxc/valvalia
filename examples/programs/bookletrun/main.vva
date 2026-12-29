@@ -1,0 +1,38 @@
+mod job;
+
+fn process(line: &str, row: usize) -> String {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    match job::parse(&words) {
+        Ok(j) => job::header(j),
+        Err(e) => format!("error {} {} {}\n", row, e.field, e.reason),
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let mut bytes = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        let count = input.read(&mut buf).unwrap();
+        if count == 0 { break; }
+        if bytes.len() + count > job::MAX_BYTES {
+            out.write(b"batch bytes\n");
+            return;
+        }
+        bytes.extend_from_slice(&buf[..count]);
+    }
+    match std::str::from_utf8(&bytes) {
+        Err(_) => out.write(b"batch utf8\n"),
+        Ok(text) => {
+            let mut row = 0usize;
+            for line in text.lines() {
+                row += 1;
+                if row > job::MAX_LINES {
+                    out.write(b"batch lines\n");
+                    break;
+                }
+                let report = process(line, row);
+                out.write(report.as_bytes());
+            }
+        }
+    }
+}
