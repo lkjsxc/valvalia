@@ -49,6 +49,12 @@ class Model:
         self.holds = {}
         self.sales = {}
         self.next_hold = 1
+        self.batch_no = 0
+        self.queue = []
+        self.ready = set()
+        self.attempt = {}
+        self.proposed = {}
+        self.started = False
         self.baskets = {i: Basket() for i in range(1, 5)}
 
     def lookup(self, row, pos):
@@ -135,6 +141,9 @@ class Model:
             b.rev += 1
 
     def close(self):
+        if self.queue:
+            self.emit("abort", self.batch_no)
+            self.queue.clear()
         for number in list(self.holds):
             self.settle(number, False)
 
@@ -152,22 +161,57 @@ class Model:
     def saving(self, plan):
         return sum(self.rules[name][1] for name, _ in plan)
 
-    def batch(self, lanes):
-        before = self.audit()
-        proposals = {}
+    def tag(self, lane):
+        return (self.batch_no, lane, self.baskets[lane].rev, self.attempt[lane])
+
+    def propose(self, lane, attempt):
+        self.attempt[lane] = attempt
+        plan = self.optimum(self.baskets[lane], self.audit())
+        self.proposed[lane] = plan
+        self.emit("proposal", *self.tag(lane), self.saving(plan))
+
+    def begin(self, lanes):
+        self.queue = lanes
+        self.batch_no += 1
+        self.started = False
+        self.ready.clear()
         for lane in lanes:
-            proposals[lane] = self.optimum(self.baskets[lane], before)
-            self.emit("proposal", lane, self.saving(proposals[lane]))
-        for lane in lanes:
-            # Price each lane from scratch with reconstructed live stock.
-            plan = self.optimum(self.baskets[lane], self.audit())
-            if plan != proposals[lane]:
-                self.emit("retry", lane, self.saving(plan))
-            self.show(self.baskets[lane], plan)
-            self.reserve(lane, plan)
+            self.propose(lane, 1)
+
+    def deliver(self, lane, tag):
+        if lane not in self.queue or lane in self.ready or tag != self.tag(lane):
+            self.emit("discard", *tag, "to", lane)
+            return
+        self.emit("deliver", *tag)
+        self.started = True
+        self.ready.add(lane)
+        while self.queue and self.queue[0] in self.ready:
+            first = self.queue[0]
+            self.ready.remove(first)
+            # Sequential fresh pricing, regardless of how the proposal was produced.
+            plan = self.optimum(self.baskets[first], self.audit())
+            if plan != self.proposed[first]:
+                self.propose(first, 2)
+                return
+            self.queue.pop(0)
+            self.show(self.baskets[first], plan)
+            self.reserve(first, plan)
+
+    def finish(self):
+        while self.queue:
+            first = self.queue[0]
+            self.deliver(first, self.tag(first))
+
+    def edit(self, row):
+        lane = row.number(2, 1, 4)
+        self.unlocked(lane)
+        require(not self.queue or not self.started and lane not in self.queue, 2, "pending")
+        return self.baskets[lane]
 
     def event(self, row):
         cmd = row.parts[0]
+        require(not self.queue or cmd in {"scan", "void", "list", "eligible", "stock",
+                                          "deliver", "answer", "finish", "withdraw"}, 1, "busy")
         if cmd == "product":
             row.count(3)
             code, price = row.word(2), row.number(3, 1, 1000000)
@@ -188,8 +232,30 @@ class Model:
             off = row.number(n, 1, sum(self.prices[x] for x in codes))
             self.rules[name] = codes, off
             self.initial[name] = count
-        elif cmd == "batch":
-            self.batch(self.order(row))
+        elif cmd in ("batch", "begin"):
+            self.begin(self.order(row))
+            if cmd == "batch":
+                self.finish()
+        elif cmd == "withdraw":
+            row.count(2)
+            lane = row.number(2, 1, 4)
+            require(not self.queue or not self.started, 1, "busy")
+            require(lane in self.queue, 2, "request")
+            self.queue.remove(lane)
+            self.emit("withdraw", self.batch_no, lane)
+        elif cmd == "finish":
+            row.count(1)
+            self.finish()
+        elif cmd in ("answer", "deliver"):
+            row.count(6 if cmd == "answer" else 2)
+            lane = row.number(2, 1, 4)
+            if cmd == "answer":
+                tag = (row.number(3, 1, 65536), row.number(4, 1, 4),
+                       row.number(5, 0, 65536), row.number(6, 1, 65536))
+            else:
+                require(lane in self.queue, 2, "request")
+                tag = self.tag(lane)
+            self.deliver(lane, tag)
         elif cmd == "stock":
             row.count(1)
             self.audit(True)
@@ -215,8 +281,7 @@ class Model:
                     self.emit("match", name, *picks, off)
         elif cmd == "scan":
             row.count(3)
-            self.unlocked(row.number(2, 1, 4))
-            b = self.baskets[row.number(2, 1, 4)]
+            b = self.edit(row)
             code = self.lookup(row, 3)
             require(len(b.scans) < 10, 3, "full")
             b.scans[b.next] = code
@@ -225,8 +290,7 @@ class Model:
             b.next += 1
         elif cmd == "void":
             row.count(3)
-            self.unlocked(row.number(2, 1, 4))
-            b = self.baskets[row.number(2, 1, 4)]
+            b = self.edit(row)
             serial = row.number(3, 1, 65536)
             require(serial in b.scans, 3, "inactive")
             del b.scans[serial]

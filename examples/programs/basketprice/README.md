@@ -56,3 +56,13 @@ one to four distinct unlocked lanes. All proposals use the same snapshot.
 The owner awards holds in argument order. A conflict forces a complete
 new search with current availability before the next award. A zero-saving
 plan also locks the basket.
+
+`begin LANES...` separates pricing from delivery. The four numbers on a
+proposal identify batch, lane, revision and attempt. Its last number is the
+saving. Until the first valid delivery, `withdraw LANE` removes a request
+and allows edits. `deliver LANE` releases its waiting reply, or use
+`answer DEST BATCH LANE REVISION ATTEMPT` to test delivery tags. A wrong
+or repeated tag cannot release a plan. Once awards start, the front lane
+must be awarded or retried before later lanes can take stock. `finish`
+delivers outstanding replies in request order. Ending a script aborts
+undelivered requests before cancelling reservations.

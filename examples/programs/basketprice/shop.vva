@@ -1,3 +1,4 @@
+use crate::batch::{idle, Batch, Id, Proposal};
 use crate::offers::Offers;
 use crate::basket::{empty, Basket, Catalogue};
 use crate::input::{at, fields, Fault, Row};
@@ -10,6 +11,7 @@ struct Shop<'a> {
     offers: Offers<'a>,
     baskets: Vec<Basket>,
     ledger: Ledger,
+    batch: Batch,
 }
 
 fn open<'a>() -> Shop<'a> {
@@ -18,6 +20,7 @@ fn open<'a>() -> Shop<'a> {
         cat: Catalogue { items: Vec::new() },
         baskets: vec![empty(), empty(), empty(), empty()],
         ledger: start(),
+        batch: idle(),
     }
 }
 
@@ -44,27 +47,66 @@ impl<'a> Shop<'a> {
         crate::receipt::write(basket, &self.cat, &self.offers, plan, out);
     }
 
-    fn batch(&mut self, row: &Row, out: &mut String) -> Result<(), Fault> {
+    fn dispatch(&mut self, ids: &[Id], out: &mut String) {
+        for id in ids {
+            let plan = self.preview(id.lane);
+            let proposal = Proposal { id: *id, plan };
+            self.batch.post(proposal, out);
+        }
+    }
+
+    fn awards(&mut self, out: &mut String) {
+        while let Some(proposal) = self.batch.next_ready() {
+            let id = proposal.id;
+            let lane = id.lane;
+            let index = lane - 1;
+            assert!(id.matches(self.batch.front()));
+            assert_eq!(id.revision, self.baskets[index].revision);
+            if !self.ledger.enough(&proposal.plan) {
+                let retry = self.batch.retry();
+                self.dispatch(&[retry], out);
+                return;
+            }
+            self.quote(lane, &proposal.plan, out);
+            self.ledger.reserve(lane, &self.baskets[index], proposal.plan, out);
+            self.batch.advance();
+        }
+    }
+
+    fn deliver(&mut self, lane: usize, id: Id, out: &mut String) {
+        let revision = self.baskets[lane - 1].revision;
+        if self.batch.deliver(lane, id, revision, out) {
+            self.awards(out);
+        }
+    }
+
+    fn finish_batch(&mut self, out: &mut String) {
+        while self.batch.active() {
+            let id = self.batch.front();
+            self.deliver(id.lane, id, out);
+        }
+    }
+
+    fn begin(&mut self, row: &Row, out: &mut String) -> Result<(), Fault> {
         let lanes = crate::batch::order(row, &self.ledger)?;
-        let mut proposals = Vec::new();
-        for lane in lanes {
-            let plan = self.preview(lane);
-            let proposal = crate::batch::Proposal { lane, plan };
-            proposal.announce(out);
-            proposals.push(proposal);
+        let ids = self.batch.begin(&lanes, &self.baskets);
+        self.dispatch(&ids, out);
+        if row.words[0] == "batch" {
+            self.finish_batch(out);
         }
-        for proposal in proposals {
-            let lane = proposal.lane;
-            let plan = if self.ledger.enough(&proposal.plan) {
-                proposal.plan
-            } else {
-                let retry = self.preview(lane);
-                out.push_str(&format!("retry {lane} {}\n", retry.saved));
-                retry
-            };
-            self.quote(lane, &plan, out);
-            self.ledger.reserve(lane, &self.baskets[lane - 1], plan, out);
-        }
+        Ok(())
+    }
+
+    fn message(&mut self, row: &Row, out: &mut String) -> Result<(), Fault> {
+        let explicit = row.words[0] == "answer";
+        row.count(if explicit { 6 } else { 2 })?;
+        let lane = row.number(2, 1, 4)?;
+        let id = if explicit {
+            Id::read(row)?
+        } else {
+            self.batch.expected(lane)?
+        };
+        self.deliver(lane, id, out);
         Ok(())
     }
 
@@ -83,6 +125,7 @@ impl<'a> Shop<'a> {
     }
 
     fn close(&mut self, open: Vec<Ticket>, out: &mut String) {
+        self.batch.abort(out);
         while !self.ledger.holds.is_empty() {
             let id = self.ledger.holds[0].number;
             assert!(self.settle(id, false, out).is_ok());
@@ -93,10 +136,27 @@ impl<'a> Shop<'a> {
 
     fn event(&mut self, row: &Row<'a>, out: &mut String) -> Result<(), Fault> {
         let command = row.words[0];
+        if self.batch.active() {
+            match command {
+                "scan" | "void" | "list" | "eligible" | "stock" |
+                "deliver" | "answer" | "finish" | "withdraw" => {}
+                _ => return Err(at(1, "busy")),
+            }
+        }
         match command {
             "product" => self.cat.add(row),
             "single" | "pair" => self.add_offer(row),
-            "batch" => self.batch(row, out),
+            "begin" | "batch" => self.begin(row, out),
+            "deliver" | "answer" => self.message(row, out),
+            "withdraw" => {
+                row.count(2)?;
+                self.batch.withdraw(row.number(2, 1, 4)?, out)
+            }
+            "finish" => {
+                row.count(1)?;
+                self.finish_batch(out);
+                Ok(())
+            }
             "stock" => {
                 row.count(1)?;
                 self.ledger.report(&self.offers, out);
@@ -133,6 +193,9 @@ impl<'a> Shop<'a> {
                 row.count(3)?;
                 let lane = row.number(2, 1, self.baskets.len())?;
                 self.ledger.unlocked(lane)?;
+                if !self.batch.can_edit(lane) {
+                    return Err(at(2, "pending"));
+                }
                 let b = &mut self.baskets[lane - 1];
                 if command == "scan" {
                     let item = self.cat.lookup(row, 3)?;
