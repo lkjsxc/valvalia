@@ -1,0 +1,23 @@
+product apple 100
+product pear 65
+single A apple 40
+single B apple 25
+single C pear 35
+scan 1 apple
+scan 2 apple
+batch 2 1
+stats
+cancel 2
+sell 1
+stats
+void 1 1
+scan 1 pear
+stats
+price 1
+fresh
+price 1
+stats
+cached
+hold 1
+sell 3
+stats

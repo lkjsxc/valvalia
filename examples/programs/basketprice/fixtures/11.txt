@@ -1,0 +1,22 @@
+fresh
+product apple 100
+product pear 80
+product tea 120
+pair A apple pear 75 1
+pair B tea apple 65 2
+single C apple 30 2
+single D tea 40 3
+pair E pear tea 55 2
+scan 1 apple
+scan 1 pear
+scan 1 tea
+scan 1 apple
+scan 1 pear
+scan 1 tea
+batch 1
+cancel 1
+stats
+cached
+single AA apple 100
+price 1
+stats

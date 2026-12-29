@@ -1,0 +1,244 @@
+use crate::command::{Command, Delivery, Edit, Report};
+use crate::batch::{idle, Batch, Id};
+use crate::offers::Offers;
+use crate::basket::{empty, Basket, Catalogue};
+use crate::input::{at, fields, Fault, Row};
+use crate::ledger::{start, Ledger};
+use crate::quote::Quote;
+use crate::ticket::Ticket;
+
+struct Shop<'a> {
+    cat: Catalogue<'a>,
+    offers: Offers<'a>,
+    baskets: Vec<Basket>,
+    ledger: Ledger,
+    batch: Batch,
+    workers: crate::lanes::Team,
+    journal: crate::journal::Journal,
+    fresh: bool,
+}
+
+fn open<'a>(mode: crate::lanes::Mode) -> Shop<'a> {
+    Shop {
+        offers: Offers { rules: Vec::new() },
+        cat: Catalogue { items: Vec::new() },
+        baskets: vec![empty(), empty(), empty(), empty()],
+        ledger: start(),
+        batch: idle(),
+        workers: crate::lanes::start(mode),
+        journal: crate::journal::new(),
+        fresh: false,
+    }
+}
+
+impl<'a> Shop<'a> {
+    fn preview(&mut self, lane: usize) -> Quote {
+        let basket = &self.baskets[lane - 1];
+        let plan = self.workers.worker(lane).preview(
+            basket, &self.offers, &self.ledger.counts, self.fresh, false,
+        );
+        crate::quote::price(basket, &self.cat, plan)
+    }
+
+    fn quote(&self, lane: usize, price: &Quote, out: &mut String) {
+        let basket = &self.baskets[lane - 1];
+        crate::receipt::write(basket, &self.cat, &self.offers, price, out);
+    }
+
+    fn dispatch(&mut self, ids: &[Id], out: &mut String) {
+        for id in ids {
+            self.workers.send(*id, self.fresh);
+        }
+        self.workers.join(&self.baskets, &self.cat, &self.offers, &self.ledger.counts);
+        for id in ids {
+            let proposal = self.workers.collect(*id);
+            self.batch.post(proposal, out);
+        }
+        self.workers.check_idle();
+    }
+
+    fn awards(&mut self, out: &mut String) {
+        while let Some(proposal) = self.batch.next_ready() {
+            let id = proposal.id;
+            let lane = id.lane;
+            let index = lane - 1;
+            assert!(id.matches(self.batch.front()));
+            assert_eq!(id.revision, self.baskets[index].revision);
+            if !self.ledger.enough(&proposal.price.plan) {
+                let retry = self.batch.retry();
+                self.dispatch(&[retry], out);
+                return;
+            }
+            self.quote(lane, &proposal.price, out);
+            self.ledger.reserve(lane, &self.baskets[index], proposal.price, out);
+            self.batch.advance();
+        }
+    }
+
+    fn deliver(&mut self, lane: usize, id: Id, out: &mut String) {
+        let revision = self.baskets[lane - 1].revision;
+        if self.batch.deliver(lane, id, revision, out) {
+            self.awards(out);
+        }
+    }
+
+    fn finish_batch(&mut self, out: &mut String) {
+        while self.batch.active() {
+            let id = self.batch.front();
+            self.deliver(id.lane, id, out);
+        }
+    }
+
+    fn begin(&mut self, lanes: &[usize], out: &mut String) {
+        let ids = self.batch.begin(lanes, &self.baskets);
+        self.dispatch(&ids, out);
+    }
+
+    fn message(&mut self, event: Delivery, out: &mut String) -> Result<(), Fault> {
+        match event {
+            Delivery::Waiting(lane) => {
+                let id = self.batch.expected(lane)?;
+                self.deliver(lane, id, out);
+            }
+            Delivery::Tagged(lane, id) => self.deliver(lane, id, out),
+            Delivery::Withdraw(lane) => self.batch.withdraw(lane, out)?,
+            Delivery::Finish => self.finish_batch(out),
+        }
+        Ok(())
+    }
+
+    fn settle(&mut self, id: usize, sale: bool, out: &mut String) -> Result<(), Fault> {
+        let hold = self.ledger.finish(id, sale)?;
+        let lane = hold.lane;
+        assert_eq!(hold.revision, self.baskets[lane - 1].revision);
+        if sale {
+            self.journal.sale(
+                hold, &mut self.baskets[lane - 1], &self.cat, &self.offers, out,
+            );
+            self.workers.invalidate(lane, self.baskets[lane - 1].revision);
+        } else {
+            self.journal.cancel();
+            out.push_str(&format!("cancel {id} lane {lane}\n"));
+        }
+        Ok(())
+    }
+
+    fn balances(&self, out: &mut String) {
+        self.batch.check(&self.baskets, &self.ledger);
+        crate::audit::balances(&self.baskets, &self.ledger, &self.offers);
+        self.ledger.report(&self.offers, out);
+    }
+
+    fn close(&mut self, open: Vec<Ticket>, out: &mut String) {
+        self.batch.abort(out);
+        while !self.ledger.holds.is_empty() {
+            let id = self.ledger.holds[0].number;
+            assert!(self.settle(id, false, out).is_ok());
+            self.balances(out);
+        }
+        let rest = self.ledger.transfer(open);
+        crate::ledger::shutdown(rest);
+        self.workers.shutdown(out);
+        self.journal.reconcile(&self.ledger, &self.offers, out);
+        self.balances(out);
+    }
+
+    fn inspect(&self, report: Report, out: &mut String) -> Result<(), Fault> {
+        match report {
+            Report::Stock => {}
+            Report::Coupons => {
+                self.ledger.book.verify(&self.ledger.counts);
+                self.ledger.book.write(&self.offers, out);
+            }
+            Report::Basket(lane) => self.baskets[lane - 1].list(&self.cat, out),
+            Report::Matches(lane) => {
+                let basket = &self.baskets[lane - 1];
+                self.offers.eligible(&self.cat, basket, out);
+            }
+            Report::Stats => self.workers.stats(out),
+            Report::Receipt(id) => {
+                if !self.journal.replay(id, &self.cat, &self.offers, out) {
+                    return Err(at(2, "sale"));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn edit(&mut self, lane: usize, edit: Edit, out: &mut String) -> Result<(), Fault> {
+        let b = &mut self.baskets[lane - 1];
+        match edit {
+            Edit::Scan(item) => b.scan(item, out)?,
+            Edit::Void(serial) => b.void(serial, out)?,
+        }
+        self.workers.invalidate(lane, b.revision);
+        Ok(())
+    }
+
+    fn event(&mut self, row: &Row<'a>, out: &mut String) -> Result<(), Fault> {
+        let command = crate::command::parse(
+            row, &self.cat, &self.offers, &self.ledger, &self.batch,
+        )?;
+        match command {
+            Command::Product(product) => self.cat.add(product)?,
+            Command::Discount(rule, stock) => {
+                self.offers.rules.push(rule);
+                self.ledger.stock(stock);
+            }
+            Command::Edit(lane, edit) => self.edit(lane, edit, out)?,
+            Command::Start(lanes) => self.begin(&lanes, out),
+            Command::Batch(lanes) => {
+                self.begin(&lanes, out);
+                self.finish_batch(out);
+            }
+            Command::Message(event) => self.message(event, out)?,
+            Command::Fresh(value) => self.fresh = value,
+            Command::Report(report) => self.inspect(report, out)?,
+            Command::Sell(id) => self.settle(id, true, out)?,
+            Command::Cancel(id) => self.settle(id, false, out)?,
+            Command::Price(lane) => {
+                self.ledger.unlocked(lane)?;
+                let price = self.preview(lane);
+                self.quote(lane, &price, out);
+            }
+            Command::Hold(lane) => {
+                self.ledger.unlocked(lane)?;
+                let price = self.preview(lane);
+                self.quote(lane, &price, out);
+                self.ledger.reserve(lane, &self.baskets[lane - 1], price, out);
+            }
+        }
+        Ok(())
+    }
+}
+
+pub fn run(text: &str) -> String {
+    let mut out = String::new();
+    let (mode, script) = crate::lanes::header(text);
+    let mut shop = open(mode);
+    let mut tickets = Vec::new();
+    for (i, line) in script.lines().enumerate() {
+        let result = match fields(line) {
+            Err(e) => Err(e),
+            Ok(row) => {
+                if row.words.is_empty() {
+                    continue;
+                }
+                if row.words[0] == "reset" && row.words.len() == 1 {
+                    shop.close(tickets, &mut out);
+                    tickets = Vec::new();
+                    shop = open(mode);
+                    continue;
+                }
+                shop.event(&row, &mut out)
+            }
+        };
+        if let Err(e) = result {
+            out.push_str(&format!("error {} {} {}\n", i + 1, e.field, e.reason));
+        }
+        tickets = shop.ledger.transfer(tickets);
+        shop.balances(&mut out);
+    }
+    shop.close(tickets, &mut out);
+    out
+}

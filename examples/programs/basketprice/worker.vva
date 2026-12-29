@@ -1,0 +1,90 @@
+//! The worker owns its table, request and reply. No stock can move during
+//! a step. A caller must collect every reply before reusing any slot.
+use crate::basket::{Basket, Catalogue};
+use crate::batch::{Id, Proposal};
+use crate::ledger::Count;
+use crate::memo::{empty, Memo};
+use crate::offers::Offers;
+use crate::search::{best, Plan};
+
+struct Job {
+    id: Id,
+    fresh: bool,
+}
+
+pub struct Worker {
+    lane: usize,
+    pub memo: Memo,
+    request: Option<Job>,
+    reply: Option<Proposal>,
+}
+
+pub fn new(lane: usize) -> Worker {
+    Worker {
+        lane,
+        memo: empty(),
+        request: None,
+        reply: None,
+    }
+}
+
+impl Worker {
+    pub fn idle(&self) -> bool {
+        self.request.is_none() && self.reply.is_none()
+    }
+
+    pub fn send(&mut self, id: Id, fresh: bool) {
+        assert_eq!(self.lane, id.lane);
+        assert!(self.idle());
+        self.request = Some(Job { id, fresh });
+    }
+
+    pub fn preview(
+        &mut self,
+        basket: &Basket,
+        offers: &Offers,
+        counts: &[Count],
+        fresh: bool,
+        retry: bool,
+    ) -> Plan {
+        self.memo.begin(basket.revision, fresh, retry);
+        best(basket, offers, counts, &mut self.memo)
+    }
+
+    pub fn step(
+        &mut self,
+        baskets: &[Basket],
+        catalogue: &Catalogue,
+        offers: &Offers,
+        counts: &[Count],
+    ) {
+        assert!(self.reply.is_none());
+        if let Some(job) = self.request.take() {
+            let id = job.id;
+            let basket = &baskets[self.lane - 1];
+            assert_eq!(id.revision, basket.revision);
+            let plan = self.preview(basket, offers, counts, job.fresh, id.attempt > 1);
+            let price = crate::quote::price(basket, catalogue, plan);
+            self.reply = Some(Proposal { id, price });
+        }
+    }
+
+    pub fn collect(&mut self, expected: Id) -> Proposal {
+        assert!(self.request.is_none());
+        let reply = self.reply.take().unwrap();
+        assert!(reply.id.matches(expected));
+        reply
+    }
+}
+
+pub fn serial(
+    workers: &mut [Worker],
+    baskets: &[Basket],
+    catalogue: &Catalogue,
+    offers: &Offers,
+    counts: &[Count],
+) {
+    for worker in workers {
+        worker.step(baskets, catalogue, offers, counts);
+    }
+}

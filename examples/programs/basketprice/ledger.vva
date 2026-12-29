@@ -1,0 +1,153 @@
+//! Stock moves only at the till. Validate the entire request before taking
+//! the first coupon, so a losing lane leaves every other offer untouched.
+use crate::basket::Basket;
+use crate::input::{at, Fault};
+use crate::offers::Offers;
+use crate::search::Plan;
+use crate::ticket::Ticket;
+
+pub struct Count {
+    pub initial: usize,
+    pub free: usize,
+    pub held: usize,
+    pub sold: usize,
+}
+
+pub struct Hold {
+    pub number: usize,
+    pub lane: usize,
+    pub revision: usize,
+    pub price: crate::quote::Quote,
+    pub vouchers: Vec<crate::coupons::Voucher>,
+}
+
+enum Change {
+    Issued(usize),
+    Settled(usize),
+}
+
+pub struct Ledger {
+    pub counts: Vec<Count>,
+    pub book: crate::coupons::Book,
+    pub holds: Vec<Hold>,
+    next: usize,
+    changes: Vec<Change>,
+}
+
+pub fn start() -> Ledger {
+    Ledger {
+        counts: Vec::new(),
+        book: crate::coupons::new(),
+        holds: Vec::new(),
+        next: 1,
+        changes: Vec::new(),
+    }
+}
+
+impl Ledger {
+    pub fn issued(&self) -> usize {
+        self.next - 1
+    }
+
+    pub fn stock(&mut self, initial: usize) {
+        self.book.stock(initial);
+        self.counts.push(Count { initial, free: initial, held: 0, sold: 0 });
+    }
+
+    pub fn unlocked(&self, lane: usize) -> Result<(), Fault> {
+        if self.holds.iter().any(|h| h.lane == lane) {
+            return Err(at(2, "locked"));
+        }
+        Ok(())
+    }
+
+    pub fn enough(&self, plan: &Plan) -> bool {
+        plan.picks.iter().all(|pick| self.counts[pick.id].free > 0)
+    }
+
+    pub fn reserve(&mut self, lane: usize, basket: &Basket, price: crate::quote::Quote, out: &mut String) {
+        assert!(self.unlocked(lane).is_ok());
+        let plan = &price.plan;
+        assert!(self.enough(plan));
+        for pick in &plan.picks {
+            let count = &mut self.counts[pick.id];
+            count.free -= 1;
+            count.held += 1;
+        }
+        let number = self.next;
+        self.next += 1;
+        let vouchers = self.book.allocate(number, plan);
+        self.holds.push(Hold {
+            number,
+            lane,
+            revision: basket.revision,
+            price,
+            vouchers,
+        });
+        self.changes.push(Change::Issued(number));
+        out.push_str(&format!("hold {number} lane {lane}\n"));
+    }
+
+    pub fn finish(&mut self, number: usize, sale: bool) -> Result<Hold, Fault> {
+        let i = self.holds.iter().position(|h| h.number == number)
+            .ok_or(at(2, "ticket"))?;
+        let hold = self.holds.remove(i);
+        self.book.resolve(&hold.vouchers, number, sale);
+        for pick in &hold.price.plan.picks {
+            let count = &mut self.counts[pick.id];
+            count.held -= 1;
+            if sale {
+                count.sold += 1;
+            } else {
+                count.free += 1;
+            }
+        }
+        self.changes.push(Change::Settled(number));
+        Ok(hold)
+    }
+
+    pub fn report(&self, offers: &Offers, out: &mut String) {
+        for (i, count) in self.counts.iter().enumerate() {
+            let name = offers.rules[i].name();
+            assert_eq!(count.initial, count.free + count.held + count.sold);
+            out.push_str(&format!("stock {name} {} {} {} {}\n",
+                                 count.initial, count.free, count.held, count.sold));
+        }
+    }
+
+    // A command can create or retire several reservations. Apply its ticket
+    // transfers in event order before reading another command.
+    pub fn transfer(&mut self, mut open: Vec<Ticket>) -> Vec<Ticket> {
+        while !self.changes.is_empty() {
+            match self.changes.remove(0) {
+                Change::Issued(id) => open.push(Ticket::issue(id)),
+                Change::Settled(id) => open = discharge(open, id),
+            }
+        }
+        assert_eq!(open.len(), self.holds.len());
+        open
+    }
+}
+
+fn discharge(mut open: Vec<Ticket>, id: usize) -> Vec<Ticket> {
+    let mut kept = Vec::new();
+    let mut found = false;
+    while let Some(token) = open.pop() {
+        if token.number() == id {
+            assert!(!found);
+            assert_eq!(token.settle(), id);
+            found = true;
+        } else {
+            kept.push(token);
+        }
+    }
+    assert!(found);
+    kept
+}
+
+pub fn shutdown(mut open: Vec<Ticket>) {
+    while let Some(token) = open.pop() {
+        let id = token.settle();
+        assert_eq!(id, 0);
+    }
+}

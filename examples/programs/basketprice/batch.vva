@@ -1,0 +1,238 @@
+//! A delivered reply gives the lane a place in the award queue. Only the
+//! front may reserve stock. Losing a coupon replaces its request and leaves
+//! the rest of the queue in place.
+use crate::basket::Basket;
+use crate::input::{at, Fault, Row};
+use crate::ledger::Ledger;
+use crate::quote::Quote;
+
+#[derive(Clone, Copy)]
+pub struct Id {
+    pub batch: usize,
+    pub lane: usize,
+    pub revision: usize,
+    pub attempt: usize,
+}
+
+impl Id {
+    pub fn matches(&self, other: Id) -> bool {
+        self.batch == other.batch &&
+        self.lane == other.lane &&
+        self.revision == other.revision &&
+        self.attempt == other.attempt
+    }
+
+    pub fn retry(&self) -> Id {
+        Id {
+            batch: self.batch,
+            lane: self.lane,
+            revision: self.revision,
+            attempt: self.attempt + 1,
+        }
+    }
+
+    pub fn read(row: &Row) -> Result<Id, Fault> {
+        row.count(6)?;
+        Ok(Id {
+            batch: row.number(3, 1, 65536)?,
+            lane: row.number(4, 1, 4)?,
+            revision: row.number(5, 0, 65536)?,
+            attempt: row.number(6, 1, 65536)?,
+        })
+    }
+
+    pub fn write(&self, event: &str, out: &mut String) {
+        out.push_str(&format!("{event} {} {} {} {}",
+                             self.batch, self.lane, self.revision, self.attempt));
+    }
+}
+
+pub struct Proposal {
+    pub id: Id,
+    pub price: Quote,
+}
+
+impl Proposal {
+    pub fn announce(&self, out: &mut String) {
+        self.id.write("proposal", out);
+        out.push_str(&format!(" {} {}\n", self.price.plan.saved, self.price.due));
+    }
+}
+
+struct Request {
+    expected: Id,
+    ready: Option<Proposal>,
+}
+
+pub struct Batch {
+    pub number: usize,
+    awarding: bool,
+    queue: Vec<Request>,
+    mail: crate::mailbox::Mailbox,
+}
+
+pub fn idle() -> Batch {
+    Batch {
+        number: 0,
+        awarding: false,
+        queue: Vec::new(),
+        mail: crate::mailbox::empty(),
+    }
+}
+
+impl Batch {
+    pub fn active(&self) -> bool {
+        !self.queue.is_empty()
+    }
+
+    pub fn begin(&mut self, lanes: &[usize], baskets: &[Basket]) -> Vec<Id> {
+        assert!(!self.active());
+        self.mail.expire();
+        self.number += 1;
+        self.awarding = false;
+        let mut ids = Vec::new();
+        for lane in lanes {
+            let id = Id {
+                batch: self.number,
+                lane: *lane,
+                revision: baskets[*lane - 1].revision,
+                attempt: 1,
+            };
+            ids.push(id);
+            self.queue.push(Request {
+                expected: id,
+                ready: None,
+            });
+        }
+        ids
+    }
+
+    fn find(&self, lane: usize) -> Option<usize> {
+        self.queue.iter().position(|r| r.expected.lane == lane)
+    }
+
+    pub fn can_edit(&self, lane: usize) -> bool {
+        !self.active() || (!self.awarding && self.find(lane).is_none())
+    }
+
+    pub fn withdraw(&mut self, lane: usize, out: &mut String) -> Result<(), Fault> {
+        if self.awarding && self.active() {
+            return Err(at(1, "busy"));
+        }
+        let index = self.find(lane).ok_or(at(2, "request"))?;
+        self.queue.remove(index);
+        out.push_str(&format!("withdraw {} {lane}\n", self.number));
+        Ok(())
+    }
+
+    pub fn post(&mut self, reply: Proposal, out: &mut String) {
+        let index = self.find(reply.id.lane).unwrap();
+        let req = &mut self.queue[index];
+        assert!(req.expected.matches(reply.id));
+        assert!(req.ready.is_none());
+        reply.announce(out);
+        self.mail.post(reply);
+    }
+
+    pub fn front(&self) -> Id {
+        self.queue[0].expected
+    }
+
+    pub fn expected(&self, lane: usize) -> Result<Id, Fault> {
+        let i = self.find(lane).ok_or(at(2, "request"))?;
+        Ok(self.queue[i].expected)
+    }
+
+    // The script controls timing and tags, never the contents of a plan.
+    // Take the one owned reply only after every part of the ID matches.
+    pub fn deliver(&mut self, lane: usize, id: Id, revision: usize, out: &mut String) -> bool {
+        if let Some(index) = self.find(lane) {
+            let req = &mut self.queue[index];
+            if req.expected.matches(id) && revision == id.revision {
+                if let Some(reply) = self.mail.receive(id) {
+                    assert!(reply.id.matches(id));
+                    req.ready = Some(reply);
+                    self.awarding = true;
+                    id.write("deliver", out);
+                    out.push('\n');
+                    return true;
+                }
+            }
+        }
+        self.mail.discard_late(lane, id);
+        id.write("discard", out);
+        out.push_str(&format!(" to {lane}\n"));
+        false
+    }
+
+    pub fn next_ready(&mut self) -> Option<Proposal> {
+        if self.queue.is_empty() {
+            return None;
+        }
+        self.queue[0].ready.take()
+    }
+
+    pub fn retry(&mut self) -> Id {
+        let new = self.front().retry();
+        self.queue[0].expected = new;
+        new
+    }
+
+    pub fn advance(&mut self) {
+        self.queue.remove(0);
+    }
+
+    pub fn check(&self, baskets: &[Basket], ledger: &Ledger) {
+        self.mail.check();
+        let mut lanes = [false; 4];
+        for (position, request) in self.queue.iter().enumerate() {
+            let id = request.expected;
+            let index = id.lane - 1;
+            assert!(!lanes[index]);
+            lanes[index] = true;
+            assert_eq!(id.batch, self.number);
+            assert_eq!(id.revision, baskets[index].revision);
+            assert!(ledger.unlocked(id.lane).is_ok());
+            // With stock frozen during a batch a retry can never lose again.
+            assert!(id.attempt == 1 || (id.attempt == 2 && position == 0));
+            match &request.ready {
+                Some(reply) => {
+                    assert!(position != 0);
+                    assert!(self.awarding);
+                    assert!(id.matches(reply.id));
+                    assert!(!self.mail.has(id));
+                }
+                None => assert!(self.mail.has(id)),
+            }
+        }
+    }
+
+    pub fn abort(&mut self, out: &mut String) {
+        self.mail.expire();
+        if self.active() {
+            out.push_str(&format!("abort {}\n", self.number));
+            self.queue.clear();
+        }
+    }
+}
+
+pub fn order(row: &Row, ledger: &Ledger) -> Result<Vec<usize>, Fault> {
+    if row.words.len() < 2 {
+        return Err(at(2, "arity"));
+    }
+    if row.words.len() > 5 {
+        return Err(at(6, "arity"));
+    }
+    let mut lanes = Vec::new();
+    for pos in 2..row.words.len() + 1 {
+        let lane = row.number(pos, 1, 4)?;
+        if lanes.contains(&lane) {
+            return Err(at(pos, "duplicate"));
+        }
+        if ledger.unlocked(lane).is_err() {
+            return Err(at(pos, "locked"));
+        }
+        lanes.push(lane);
+    }
+    Ok(lanes)
+}
