@@ -1,4 +1,5 @@
 """Compare complete transcripts, one compiler invocation for a suite of sessions."""
+import mistakes
 from oracle import session, batches
 import speed
 import shutil
@@ -219,6 +220,8 @@ def check(engine, n, tmp):
             timed = [COMPILER, "run", HERE/"speed.vva", *FLAGS, "--engine", engine,
                      "--grant", "input", "--grant", "out", "--grant", "clock"]
             speed.measure(engine, model, timed, run)
+        if n >= 12:
+            mistakes.compare(COMPILER, FLAGS, engine, tmp, run)
         completed = len(suite)
         print(f"Rust and {engine} matched {len(expected)} bytes")
     finally:
@@ -230,7 +233,7 @@ def check(engine, n, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 12))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 13))
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT/"target") as name:

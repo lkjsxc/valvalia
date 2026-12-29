@@ -88,3 +88,15 @@ allocator and index overhead) and search records examined. A scan reads
 one change per event. The index counts position probes plus one change on
 a hit. Rust uses flat stacks and reports the equivalent encoded byte count.
 These short samples are workload observations, not throughput estimates.
+
+## Ownership checks
+
+Stage 12 runs the six passing twins under [ownership](ownership) and
+requires a diagnostic for each bad body. They cover a returned local
+view, invalidating a queued name, a short-lived caller name, reuse of a
+moved box, concurrent exclusive captures and a second join. The Rust
+adapter uses scoped threads and a consuming result wrapper. Rust checks
+the move on a second join. Only valvalia requires a join on every normal
+path. Frame identity, timeline order, stale replies, bounds and rollback
+remain application checks. Valvalia also forbids even one exclusive view
+captured inside a task. The passing pair moves independent owners instead.
