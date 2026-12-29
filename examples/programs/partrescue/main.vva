@@ -4,6 +4,7 @@ mod agreement;
 mod recover;
 mod resume;
 mod lines;
+mod ledger;
 mod offers;
 mod parse;
 mod parity;

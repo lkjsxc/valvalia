@@ -66,11 +66,9 @@ impl Session {
             if trace {
                 offers::show(out, &self.grid, self.round, &report);
             }
-            if self.mode == Mode::Scan {
-                offers::failed_line(out, &self.grid, &report);
-                return false;
-            }
-            let Some(writes) = agreement::plan(&self.grid, &mut report, out) else {
+            let audit = self.mode == Mode::Audit;
+            let preview = self.mode == Mode::Scan;
+            let Some(writes) = agreement::plan(&self.grid, &mut report, out, audit, preview) else {
                 return false;
             };
             if trace { agreement::trace(out, &self.grid, &writes); }

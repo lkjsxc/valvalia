@@ -1,0 +1,88 @@
+//! The raw worker batch is ordinary owned data. At the join the owner issues
+//! one linear value per proposal and consumes all of them on every path.
+use crate::lines::Block;
+use crate::offers::Proposal;
+use crate::wire::number;
+
+pub linear struct Held {
+    bytes: Box<Block>,
+}
+
+pub enum Origin {
+    Row(Held),
+    Column(Held),
+    Empty,
+}
+
+#[derive(Clone, Copy)]
+pub enum Action {
+    Install,
+    Retire,
+    Discard,
+}
+
+pub struct Counts {
+    pub installs: usize,
+    pub retired: usize,
+    pub discarded: usize,
+}
+
+pub fn begin() -> Counts {
+    Counts { installs: 0, retired: 0, discarded: 0 }
+}
+
+impl Counts {
+    pub fn show(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(b"counts");
+        number(out, self.installs);
+        number(out, self.retired);
+        number(out, self.discarded);
+        out.push(10);
+    }
+}
+
+impl Held {
+    pub fn new(data: Block) -> Self {
+        Self { bytes: Box::new(data) }
+    }
+
+    fn install(self, p: &Proposal, writes: &mut Vec<Proposal>, counts: &mut Counts) {
+        let bytes = self.bytes;
+        writes.push(Proposal { line: p.line, pos: p.pos, bytes: *bytes });
+        counts.installs += 1;
+    }
+
+    fn retire(self, counts: &mut Counts) {
+        let bytes = self.bytes;
+        drop(bytes);
+        counts.retired += 1;
+    }
+
+    fn discard(self, counts: &mut Counts) {
+        let bytes = self.bytes;
+        drop(bytes);
+        counts.discarded += 1;
+    }
+
+    fn settle(self, action: Action, p: &Proposal, writes: &mut Vec<Proposal>, counts: &mut Counts) {
+        match action {
+            Action::Install => return self.install(p, writes, counts),
+            Action::Retire => return self.retire(counts),
+            Action::Discard => return self.discard(counts),
+        }
+    }
+}
+
+pub fn consume(
+    source: Origin,
+    action: Action,
+    p: &Proposal,
+    writes: &mut Vec<Proposal>,
+    counts: &mut Counts,
+) {
+    match source {
+        Origin::Row(block) => return block.settle(action, p, writes, counts),
+        Origin::Column(block) => return block.settle(action, p, writes, counts),
+        Origin::Empty => return,
+    }
+}

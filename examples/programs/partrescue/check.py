@@ -128,9 +128,9 @@ def mutant(engine, work, cmd):
         (scratch / source.name).write_bytes(source.read_bytes())
     path = scratch / "agreement.vva"
     text = path.read_text()
-    marker = "writes.push(first);"
+    marker = "actions.push(Action::Install);\n            actions.push(Action::Retire);"
     assert text.count(marker) == 1
-    path.write_text(text.replace(marker, "if !paired { writes.push(first); }"))
+    path.write_text(text.replace(marker, "actions.push(Action::Discard); actions.push(Action::Discard);"))
     bad = cmd.copy()
     bad[2] = scratch / "main.vva"
     data, want = control()
@@ -176,7 +176,16 @@ def resumes():
     yield pad + "U 1 1 01\nQ\n", Model(pad).restore(False) + "error 1 padding\nabandoned\n"
 
 
+def audits():
+    for frame in [*disagreements(), (HERE / "fixtures/damaged.txt").read_text(),
+                  archive(b"ABCD", 2, 1, [0, 1, 2, 3]), archive(b"A", 1, 1, [0]),
+                  archive(bytes(range(49)), 2, 16, [0, 1, 2])]:
+        yield request(frame, "audit"), Model(frame).restore(audit=True)
+
+
 def cases(n):
+    if n >= 8:
+        yield from audits()
     if n >= 7:
         yield from resumes()
     if n >= 6:
@@ -221,7 +230,7 @@ def check(engine, stage, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 8))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 9))
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:

@@ -7,8 +7,8 @@ beside its library, run the sample or the cumulative checks.
 p=examples/programs/partrescue
 V=$VALVALIA_COMPILER
 "$V" run "$p/main.vva" --no-store --library-dir "${V%/*}/library" --engine native --grant input --grant out < "$p/fixtures/pack.txt"
-python3 -B "$p/check.py" interpreter --through 7
-python3 -B "$p/check.py" native --through 7
+python3 -B "$p/check.py" interpreter --through 8
+python3 -B "$p/check.py" native --through 8
 rustc --edition=2021 -O "$p/witness.rs" -o target/comparison
 target/comparison < "$p/fixtures/pack.txt"
 ```
@@ -56,3 +56,11 @@ rectangle a common XOR change to all four corners cancels on both axes.
 For example, erase all of `ABCD` and supply `40` at (0,0). The checks
 admit `40434245`. With `ABC` and a zero pad, that change would make the
 pad 01 and is rejected. See [the input](fixtures/resume.txt).
+
+Suffix `audit` adds `counts installed retired discarded` per round.
+A good pair installs one and retires one. Failure discards all offers,
+even those for unrelated coordinates. The owner converts each proposed
+block to a linear boxed array. Explicit returns in each match arm
+discharge the token. The checker enforces consumption on normal return.
+It does not infer which cell owns that value, or whether two copies
+agree. The program checks those facts and compares the counts.

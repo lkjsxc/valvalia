@@ -80,11 +80,17 @@ class Model:
         self.cells.update(writes)
         return True
 
-    def restore(self, trace=True, options=()):
+    def restore(self, trace=True, options=(), audit=False):
         while True:
             start = len(self.log)
             before = self.cells.copy()
             ok = self.step()
+            if audit:
+                offers = sum(s.startswith("offer ") for s in self.log[start:])
+                count = sum(s.startswith("put ") for s in self.log[start:])
+                retired = offers - count if ok else 0
+                discarded = 0 if ok else offers
+                self.log.insert(len(self.log)-count, f"counts {count} {retired} {discarded}")
             if not trace:
                 del self.log[start:len(self.log) - int(not ok)]
             if not ok:
