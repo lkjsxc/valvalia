@@ -1207,7 +1207,7 @@ impl<H: Host> Interpreter<'_, H> {
         // A view of no storage reads and writes nothing, and conflicts with nothing.
         if access.cell == Location::nowhere() { return self.sequence(access).map(|_| ()); }
         let cell = self.cell(access.cell)?;
-        if initialized {
+        if initialized && cell.value.is_none() {
             self.value(access.cell)?;
         }
         if write && cell.immutable {
@@ -1222,11 +1222,15 @@ impl<H: Host> Interpreter<'_, H> {
                 "write to the shared payload of an rc block",
             ));
         }
-        // The same conjunction as before, cheapest test first: a read conflicts
-        // only with a mutable loan, and the permission closure is built once,
-        // only when some live overlapping loan could conflict.
-        let mut permitted = BTreeSet::new();
-        let mut closed = false;
+        // At a root there are no ancestors. The walk count includes every
+        // target at or below it, including loans on retired occupants.
+        if self.unloaned_root(access.cell, cell) { return Ok(()); }
+        self.check_loans(access, write)
+    }
+    fn unloaned_root(&self, location: Location, cell: &Cell) -> bool {
+        cell.parent.is_none() && self.loans_below[location.index] == 0usize
+    }
+    fn check_loans(&self, access: &Access, write: bool) -> Result<(), RunError> {
         // A loan overlaps only if its target is on the ancestor walk from the
         // accessed cell, or that walk from its target visits the accessed cell.
         // When no loan targeting a cell beneath the accessed cell is counted,
@@ -1238,7 +1242,8 @@ impl<H: Host> Interpreter<'_, H> {
             let mut tags = Vec::new();
             let mut slot = access.cell;
             loop {
-                tags.extend_from_slice(&self.loan_targets[slot.index]);
+                let targets = &self.loan_targets[slot.index];
+                if !targets.is_empty() { tags.extend_from_slice(targets); }
                 match self.cells.get(slot.index) {
                     Some(cell) if cell.allocated => match cell.parent {
                         Some(parent) => slot = parent,
@@ -1247,11 +1252,14 @@ impl<H: Host> Interpreter<'_, H> {
                     _ => break,
                 }
             }
-            tags.sort();
+            if tags.is_empty() { return Ok(()); }
+            if tags.len() > 1usize { tags.sort(); }
             Some(tags)
         } else {
             None
         };
+        let mut permitted = BTreeSet::new();
+        let mut closed = false;
         let mut index = 0usize;
         let mut scan = self.loans.iter();
         loop {
@@ -1270,6 +1278,8 @@ impl<H: Host> Interpreter<'_, H> {
                 && self.same_occupant(loan.target, loan.identity)
                 && self.overlaps(access, loan)
             {
+                // A direct permission is always in its own closure.
+                if !closed && access.permissions.contains(tag) { continue; }
                 if !closed {
                     permitted = self.permissions(&access.permissions);
                     closed = true;
@@ -1496,11 +1506,11 @@ impl<H: Host> Interpreter<'_, H> {
             _ => Ok(()),
         }
     }
+    fn local_cell(&self, frame: &Frame, local: usize) -> Result<Location, RunError> {
+        frame.locals.get(local).copied().ok_or_else(|| self.invalid("local index is not declared"))
+    }
     fn local(&self, frame: &Frame, local: usize) -> Result<Access, RunError> {
-        let cell = *frame
-            .locals
-            .get(local)
-            .ok_or_else(|| self.invalid("local index is not declared"))?;
+        let cell = self.local_cell(frame, local)?;
         let declaration = &self.program.functions[frame.function].locals[local];
         Ok(Access {
             callable: Slot::none(),
@@ -1692,12 +1702,18 @@ impl<H: Host> Interpreter<'_, H> {
     }
     fn take(&mut self, access: &Access) -> Result<Value, RunError> {
         self.access(access, true, true)?;
-        let value = self.cells[access.cell.index].value.take().unwrap();
-        self.cells[access.cell.index].empty = Empty::Moved;
-        for child in Self::children(&value) {
-            self.set_parent(child, None);
+        Ok(self.take_accessed(access.cell))
+    }
+    // Caller has established initialized write access with no intervening mutation.
+    fn take_accessed(&mut self, location: Location) -> Value {
+        let value = self.cells[location.index].value.take().unwrap();
+        self.cells[location.index].empty = Empty::Moved;
+        if Self::has_children(&value) {
+            for child in Self::children(&value) {
+                self.set_parent(child, None);
+            }
         }
-        Ok(value)
+        value
     }
     // Cleanup alone may take a value whose parts already left. Every other move
     // hands the value on as whole, so a missing part would drop twice natively.
@@ -1724,7 +1740,19 @@ impl<H: Host> Interpreter<'_, H> {
             next = self.cells[owner.index].parent;
         }
     }
+    // Consuming a whole local needs no projection or permission path
+    // when it is an initialized, writable root without loans or holes.
+    fn can_take_local(&self, location: Location) -> bool {
+        let cell = &self.cells[location.index];
+        cell.allocated && !cell.hollow && cell.value.is_some()
+            && !cell.immutable && !cell.counted && self.unloaned_root(location, cell)
+    }
     fn take_local(&mut self, frame: &Frame, local: usize) -> Result<(usize, Value), RunError> {
+        let location = self.local_cell(frame, local)?;
+        if self.can_take_local(location) {
+            let ty = self.program.functions[frame.function].locals[local].ty;
+            return Ok((ty, self.take_accessed(location)));
+        }
         let access = self.local(frame, local)?;
         Ok((access.ty, self.take_whole(&access)?))
     }
@@ -1886,8 +1914,8 @@ impl<H: Host> Interpreter<'_, H> {
         Ok(())
     }
     fn put_local(&mut self, frame: &Frame, local: usize, value: Value) -> Result<(), RunError> {
-        let destination = self.local(frame, local)?;
-        self.put(destination.cell, value)
+        let destination = self.local_cell(frame, local)?;
+        self.put(destination, value)
     }
     fn is_copy(&self, ty: usize) -> Result<bool, RunError> {
         let mut pending = vec![ty];
@@ -2404,7 +2432,9 @@ impl<H: Host> Interpreter<'_, H> {
             self.push_frame(function, vec![(parameter, value)], ReturnTo::Discard)?;
             return Ok(());
         }
-        let value = self.take(&work.access)?;
+        // The destructor path above suspended and will recheck on resume.
+        // All checks since access() on this path were read-only.
+        let value = self.take_accessed(work.access.cell);
         self.mark_hollow(work.access.cell);
         self.cells[work.access.cell.index].empty = Empty::Dropped;
         let mut children = Self::children(&value);
