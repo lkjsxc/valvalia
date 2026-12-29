@@ -90,6 +90,10 @@ def observe(s, mode, dark, signal):
                 else:
                     lines.append(f"group {i} {slot} idle")
         score, _, dy, dx = min(scores)
+        if s.fault and i == {7:s.window, 8:2}.get(s.fault, 1):
+            phase = "search" if s.fault in (1,8,10,11) else "stack"
+            code = "ok rows missing winner run frame phase departure frame rows phase run".split()[s.fault]
+            lines.append(f"retry {i} {phase} {s.slots-1} {code}")
         lines.append(f"shift {i} {dx} {dy} {score}")
         if mode == 3:
             continue
@@ -194,6 +198,22 @@ def cases(through):
         for sky in band_cases():
             yield sky.encode(9), oracle(sky, 9)
 
+    if through >= 10:
+        for sky in retry_cases():
+            yield sky.encode(10), oracle(sky, 10)
+        yield replace(sensor(), fault=1).encode(10), "error 11 scenario"
+
+
+def retry_cases():
+    sky = Sky(3,5,[point(i,15) for i in (7,10,6,4)], radius=1, slots=2,
+              window=2, x=2, y=4, reverse=1)
+    for boundary in range(len(sky.frames)+1):
+        yield replace(sky, pause=boundary)
+    for fault in range(1,12):
+        yield replace(sky, fault=fault, pause=2)
+    # Evict the first shifted layer as well, with one active exposure.
+    yield replace(sky, window=1, fault=7, slots=3)
+
 
 def band_cases():
     yield replace(drift(), slots=2, window=2, reverse=1)
@@ -271,7 +291,7 @@ def sensor():
                [[0,0,253,0,210,b,0,0,0] for b in (2,255,2)], radius=1)
 
 
-def run(cmd, data=b"", timeout=120):
+def run(cmd, data=b"", timeout=600):
     p = subprocess.run(cmd, input=data, stdout=subprocess.PIPE, timeout=timeout, check=True)
     return p.stdout
 

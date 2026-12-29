@@ -8,6 +8,8 @@ mod audit;
 mod ticket;
 mod groups;
 mod bands;
+mod checkpoint;
+mod retry;
 
 fn process(run: usize, session: frames::Session, text: &mut String) {
     if session.plan.mode == 1 {
@@ -26,6 +28,9 @@ fn process(run: usize, session: frames::Session, text: &mut String) {
         let mut stack = bands::new(p, run);
         let mut images = session.images;
         images.reverse();
+        if p.mode >= 10 && p.pause == 0 {
+            stack = checkpoint::resume(checkpoint::pause(stack), &dark).unwrap();
+        }
         for frame in 0..p.count {
             let winner = {
                 let raw = images.pop().unwrap();
@@ -39,11 +44,13 @@ fn process(run: usize, session: frames::Session, text: &mut String) {
                 };
                 let winner = bands::Winner { run, frame, shift };
                 let source = coverage::Source { raw: &raw, dark: &dark, signal: &signal };
-                let changes = stack.serial(winner, &source);
-                assert!(stack.accept(winner, changes).is_ok());
+                assert!(stack.advance(winner, &source, text).is_ok());
                 winner
             };
             // The incoming raw and corrected grids have dropped.
+            if p.mode >= 10 && p.pause == frame + 1 {
+                stack = checkpoint::resume(checkpoint::pause(stack), &dark).unwrap();
+            }
             winner.shift.report(frame, text);
             stack.report(text);
         }

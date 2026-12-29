@@ -1,0 +1,64 @@
+use crate::bands::{Change, Winner};
+use crate::frames::Plan;
+use crate::groups::Scores;
+use crate::ticket::{Refusal, Phase};
+
+pub fn report(text: &mut String, frame: usize, phase: &str, error: Refusal) {
+    text.push_str(&format!("retry {} {} {} {}\n",
+        frame, phase, error.slot, error.reason));
+}
+
+pub fn search_fault(p: Plan, frame: usize, begin: usize) -> usize {
+    if p.fault == 1 && frame == 1 && begin == p.radius + 2 {
+        return 1;
+    }
+    if p.fault == 8 && frame == 2 && begin == p.radius {
+        return 8;
+    }
+    if frame == 1 && begin == p.radius && (p.fault == 10 || p.fault == 11) {
+        return p.fault;
+    }
+    0
+}
+
+// Disturb one reply after delivery. On a real retry a fresh round uses
+// the same cursor, never the partial scores it just refused.
+pub fn change_scores(fault: usize, replies: &mut Vec<Scores>) {
+    let last = replies.len() - 1;
+    let stamp = &mut replies[last].ticket;
+    match fault {
+        1 => stamp.begin -= 1,
+        8 => stamp.frame -= 1,
+        10 => stamp.phase = Phase::Stack,
+        11 => stamp.run ^= 1,
+        _ => {}
+    }
+}
+
+pub fn stack_fault(p: Plan, frame: usize) -> usize {
+    if p.fault == 7 && frame == p.window { return 7; }
+    if frame == 1 && ((p.fault >= 2 && p.fault <= 6) || p.fault == 9) {
+        return p.fault;
+    }
+    0
+}
+
+pub fn change_layers(fault: usize, previous: Option<Winner>, changes: &mut Vec<Change>) {
+    let last = changes.len() - 1;
+    match fault {
+        2 => { changes.pop(); }
+        3 => changes[last].winner = previous.unwrap(),
+        4 => changes[last].ticket.run ^= 1,
+        5 => changes[last].ticket.frame -= 1,
+        6 => changes[last].ticket.phase = Phase::Search,
+        7 => {
+            // A late failure, after all earlier bands could have evicted.
+            // Preserve every other field, including the proposed additions.
+            if let Some(old) = &mut changes[last].outgoing {
+                old.frame += 1;
+            }
+        }
+        9 => changes[last].ticket.end += 1,
+        _ => {}
+    }
+}

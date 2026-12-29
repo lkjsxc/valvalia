@@ -177,10 +177,31 @@ impl Search {
         result.unwrap()
     }
 
+    pub fn review(&mut self, mut replies: Vec<Scores>, fault: usize) -> Result<(), Refusal> {
+        if fault != 0 { crate::retry::change_scores(fault, &mut replies); }
+        self.accept(replies)
+    }
+
+    fn step(&mut self, pair: &Pair, fault: usize) -> Result<(), Refusal> {
+        let replies = self.rehearse(pair);
+        self.review(replies, fault)
+    }
+
     pub fn solve(&mut self, pair: &Pair, text: &mut String) -> Shift {
         while self.cursor < self.bottom() {
-            let replies = self.rehearse(pair);
-            assert!(self.accept(replies).is_ok());
+            let fault = crate::retry::search_fault(self.plan, self.frame, self.cursor);
+            if fault != 0 {
+                let before = self.cursor;
+                match self.step(pair, fault) {
+                    Ok(()) => panic!("invalid scores accepted"),
+                    Err(e) => crate::retry::report(text, self.frame, "search", e),
+                }
+                assert!(self.cursor == before);
+                for group in &self.groups {
+                    assert!(group.through == before);
+                }
+            }
+            assert!(self.step(pair, 0).is_ok());
         }
         self.finish(text)
     }

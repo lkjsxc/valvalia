@@ -86,7 +86,7 @@ impl<'a> Cursor<'a> {
     }
 
     fn plan(&mut self) -> Result<Plan, Error> {
-        let mode = self.number(1, 9)?;
+        let mode = self.number(1, 10)?;
         let width = self.number(1, 64)?;
         let height = self.number(1, 64)?;
         let radius = self.number(0, 8)?;
@@ -100,7 +100,13 @@ impl<'a> Cursor<'a> {
         let y = self.number(0, height - 1)?;
         let slots = self.number(1, 4)?;
         let reverse = self.number(0, 1)? == 1;
-        let fault = self.number(0, 0)?;
+        let fault = self.number(0, 11)?;
+        if fault > 0 && (mode < 10 || count < 2
+            || (fault == 1 && height - 2 * radius <= 2)
+            || (fault == 7 && count <= window)
+            || (fault == 8 && count < 3)) {
+            return Err(problem(11, "scenario"));
+        }
         let pause = self.number(0, count)?;
         let plan = Plan {
             mode, width, height, radius, window, tolerance, count,

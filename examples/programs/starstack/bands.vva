@@ -191,6 +191,47 @@ impl Stack {
         Ok(())
     }
 
+    pub fn review(&mut self, winner: Winner, mut changes: Vec<Change>,
+                  fault: usize) -> Result<(), Refusal> {
+        if fault != 0 {
+            let last = &self.bands[0].queue;
+            let prior = if last.is_empty() {
+                None
+            } else {
+                let layer = &last[last.len() - 1];
+                Some(Winner { run: self.run, frame: layer.frame, shift: layer.shift })
+            };
+            crate::retry::change_layers(fault, prior, &mut changes);
+        }
+        self.accept(winner, changes)
+    }
+
+    fn attempt(&mut self, winner: Winner, input: &Source,
+               fault: usize) -> Result<(), Refusal> {
+        let proposals = self.serial(winner, input);
+        self.review(winner, proposals, fault)
+    }
+
+    pub fn advance(&mut self, winner: Winner, input: &Source,
+                   text: &mut String) -> Result<(), Refusal> {
+        let before = self.next;
+        let fault = crate::retry::stack_fault(self.plan, before);
+        if fault != 0 {
+            match self.attempt(winner, input, fault) {
+                Ok(()) => panic!("invalid bands admitted"),
+                Err(e) => crate::retry::report(text, before, "stack", e),
+            }
+            assert!(self.next == before);
+            crate::checkpoint::verify(self)?;
+        }
+        self.attempt(winner, input, 0)?;
+        assert!(self.next == before + 1);
+        if fault != 0 {
+            crate::checkpoint::verify(self)?;
+        }
+        Ok(())
+    }
+
     pub fn report(&self, text: &mut String) {
         for band in &self.bands {
             let incoming = &band.queue[band.queue.len() - 1];

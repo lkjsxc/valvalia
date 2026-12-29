@@ -32,6 +32,10 @@ impl Histogram {
         }
     }
 
+    pub fn same(&self, other: &Histogram) -> bool {
+        self.total == other.total && self.occupied == other.occupied && self.bins == other.bins
+    }
+
     pub fn contains(&self, value: u8) -> bool {
         self.bins[value as usize] > 0
     }

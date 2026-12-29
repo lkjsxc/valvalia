@@ -7,8 +7,8 @@ adjacent library. The comparison uses Python 3 and rustc.
 ```sh
 V="$VALVALIA_COMPILER"
 "$V" run examples/programs/starstack/main.vva --no-store --library-dir "${V%/*}/library" --engine native --grant input --grant out < examples/programs/starstack/fixtures/row.txt
-python3 -B examples/programs/starstack/check.py interpreter --through 9
-python3 -B examples/programs/starstack/check.py native --through 9
+python3 -B examples/programs/starstack/check.py interpreter --through 10
+python3 -B examples/programs/starstack/check.py native --through 10
 rustc --edition=2021 examples/programs/starstack/reference.rs -o target/star-reference
 target/star-reference < examples/programs/starstack/fixtures/row.txt
 ```
@@ -21,7 +21,7 @@ Mode 1 echoes the grids. Errors name the zero-based word or the whole line.
 
 Dimensions, window and exposure count are 1–64. Radius is 0–8 with a nonempty
 interior. Tolerance is 0–255. The query (x,y) must be in bounds. Slots are
-1–4, reverse is 0 or 1, fault is 0, and pause is 0 through the frame count.
+1–4, reverse is 0 or 1, fault defaults to 0, and pause is 0 through the frame count.
 The line limit is 1,200,000 bytes before LF. A request holds at most 67 × 4096
 input samples. Search is limited to two million comparisons across all shifts,
 interior pixels and nonreference frames. One score is at most 4096 × 255,
@@ -104,3 +104,37 @@ proposals the owner updates each queue and histogram. The window retains
 raw bytes and sensor locations for its own covered samples. It holds no
 loans into old input grids. The serialized request line remains in the
 input buffer through the reply.
+
+## Pause and retry
+
+Mode 10 checks the same tables with a pause after `pause` frames. A pause
+at zero happens before the first arrival. Only the ordered queues and
+identity cross this in-memory boundary. On resume the owner checks the
+origin and correction of every sample, repopulates the histograms and
+compares them with a fresh rebuild. This implements no durable storage.
+
+Every proposal identifies the run (input line index), frame, phase, slot
+and half-open rows. The owner validates the full proposal set before
+changing its state. For nonzero fault numbers in mode 10 the driver
+alters one reply, expects a refusal and repeats the round. The extra line
+`retry frame phase slot reason` precedes the successful frame. Search
+and stack retries reuse their last accepted state. A failed eviction
+leaves the original oldest layer and all its bin counts intact.
+
+| Fault | Change |
+| --- | --- |
+| 1 | Overlap the first two search batches by one row |
+| 2 | Remove the last band's reply |
+| 3 | Reuse the previous winner |
+| 4, 5, 6 | Change stack run, frame or phase |
+| 7 | Change the departing frame in the last band |
+| 8 | Reuse a previous score frame number |
+| 9 | Extend the last band past the sensor |
+| 10, 11 | Change search phase or run |
+
+Faults require two exposures. Fault 1 needs three interior rows, 7 needs
+an eviction and 8 needs a third exposure. These are internal protocol
+checks. The owner checks score bounds and provenance, trusting its own
+worker arithmetic. Python and Rust compute the numerical answer
+independently and expect the indicated retry message. They run no
+valvalia worker protocol.

@@ -23,8 +23,8 @@ fn parse(line: &[u8]) -> Result<Input, Problem> {
     };
     let mut h = [0; 13];
     for (i, (lo, mut hi)) in [
-        (1,9), (1,64), (1,64), (0,8), (1,64), (0,255), (1,64),
-        (0,0), (0,0), (1,4), (0,1), (0,0), (0,0)
+        (1,10), (1,64), (1,64), (0,8), (1,64), (0,255), (1,64),
+        (0,0), (0,0), (1,4), (0,1), (0,11), (0,0)
     ].into_iter().enumerate() {
         match i {
             7 => hi = h[1] - 1,
@@ -33,6 +33,11 @@ fn parse(line: &[u8]) -> Result<Input, Problem> {
             _ => (),
         }
         h[i] = take(i, lo, hi)?;
+        if i == 11 && h[11] > 0 && (h[0] < 10 || h[6] < 2 ||
+            h[11] == 1 && h[2] <= 2*h[3]+2 || h[11] == 7 && h[6] <= h[4] ||
+            h[11] == 8 && h[6] < 3) {
+            return Err((11,"scenario"));
+        }
         if i == 3 && h[1].min(h[2]) <= 2*h[3] { return Err((3,"interior")); }
     }
     let [_, w, y, r, _, _, n, ..] = h;
@@ -132,6 +137,19 @@ fn stack(h: [usize; 13], raw: &[Vec<u8>], dark: &[u8], signal: &[Vec<u8>]) -> St
             }
             *choices.iter().min().unwrap()
         };
+        // The numerical reference always rebuilds. Expect one protocol
+        // diagnostic at the chosen arrival before its successful retry.
+        if h[11] != 0 && n == match h[11] {7 => h[4], 8 => 2, _ => 1} {
+            let (phase, reason) = match h[11] {
+                1 => ("search","rows"), 2 => ("stack","missing"),
+                3 => ("stack","winner"), 4 => ("stack","run"),
+                5 => ("stack","frame"), 6 => ("stack","phase"),
+                7 => ("stack","departure"), 8 => ("search","frame"),
+                9 => ("stack","rows"), 10 => ("search","phase"),
+                11 => ("search","run"), _ => unreachable!(),
+            };
+            writeln!(out, "retry {n} {phase} {} {reason}", h[9]-1).unwrap();
+        }
         writeln!(out, "shift {n} {dx} {dy} {score}").unwrap();
         if h[0] < 4 { continue; }
         let aligned: Vec<_> = (0..image.len()).map(|k| {
