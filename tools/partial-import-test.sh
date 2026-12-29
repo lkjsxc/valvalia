@@ -192,6 +192,11 @@ if [[ -n $baseline ]]; then
     printf 'ok partial-import baseline: unchanged accepted twins preserve exact ordinary IR in both modes and every prior ordinary primary diagnostic remains\n'
 fi
 if [[ -n $witness ]]; then
+    # Rust reports E0412 or E0425 for an unknown type. E0425 also covers
+    # missing values, so check the type name and namespace.
+    missing_absent_type() {
+        grep -Eq '^error\[E0(412|425)\]: cannot find type `Absent` in this scope$' "$work/rust-error"
+    }
     rust_values=0
     rust_verdicts=0
     for mode in off on; do
@@ -215,12 +220,15 @@ if [[ -n $witness ]]; then
                     import_replay|import_outer_local|import_macro_local|import_empty|import_pattern|import_pattern_hidden|import_namespaces|import_ambiguous_inner|import_ambiguous_outer|import_explicit_patterns|import_grouped|import_block_hidden|import_type_local|import_enum_glob|import_macro_reexport)
                         [[ $status == 0 && $("$work/rust") == 42 ]] || fail "Rust capability-boundary $name $mode/$level"
                         ;;
-                    import_ambiguity|import_nonleak|import_poison|import_ambiguous_pattern|import_inner_ambiguity|import_inner_poison)
+                    import_inner_poison)
+                        [[ $status != 0 ]] || fail "Rust accepted $name $mode/$level"
+                        missing_absent_type || fail "Rust wrong refusal for $name $mode/$level"
+                        ;;
+                    import_ambiguity|import_nonleak|import_poison|import_ambiguous_pattern|import_inner_ambiguity)
                         [[ $status != 0 ]] || fail "Rust accepted $name $mode/$level"
                         code=E0659
                         if [[ $name == import_nonleak ]]; then code=E0425; fi
                         if [[ $name == import_poison ]]; then code=E0432; fi
-                        if [[ $name == import_inner_poison ]]; then code=E0412; fi
                         grep -Fq "error[$code]" "$work/rust-error" || fail "Rust wrong refusal for $name $mode/$level"
                         ;;
                 esac
@@ -238,7 +246,7 @@ if [[ -n $witness ]]; then
             if "$witness" --edition=2021 --crate-name partial_imports -C "debug-assertions=$mode" -C "opt-level=$level" "$work/rust.vva" -o "$work/rust" > "$work/rust-output" 2> "$work/rust-error"; then
                 fail "Rust accepted isolated poisoned type $mode/$level"
             fi
-            grep -Fq 'error[E0412]' "$work/rust-error" || fail "Rust isolated poison $mode/$level wrong refusal"
+            missing_absent_type || fail "Rust isolated poison $mode/$level wrong refusal"
             rust_verdicts=$((rust_verdicts + 1))
         done
     done
