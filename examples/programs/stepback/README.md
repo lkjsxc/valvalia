@@ -1,0 +1,22 @@
+# Step Back
+
+Read an offline recording and its command script. No access to a live process.
+From the repository root, with `VALVALIA_COMPILER` set to an absolute path
+and its library alongside it, run
+
+```sh
+p=examples/programs/stepback
+{ cat "$p/fixtures/recursive.trace"; echo script; cat "$p/fixtures/rows.script"; } |
+  "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter --grant input --grant out
+python3 -B "$p/check.py" interpreter --through 1
+python3 -B "$p/check.py" native --through 1
+```
+
+The first line lists `symbols` followed by distinct identifiers. Then each
+event gives a thread (0..7), source line (1..999999), and `enter FUNCTION`,
+`set LOCAL INT64` or `return`. The line `script` starts commands. `rows`
+prints normalized events with one-based positions. Separate sessions with
+`%%` on its own line. A dot ends each answer. Errors identify one-based row
+and whitespace-separated field. Input is UTF-8 up to 4 MiB, 8192 bytes per
+line, 12500 lines per session, 128 ASCII identifiers up to 32 bytes,
+4096 events and 512 commands. Replies are limited to 1 MiB per session.

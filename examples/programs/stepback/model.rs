@@ -1,0 +1,102 @@
+// Independent comparison. Keep the original words instead of interning names.
+use std::fmt::Write;
+use std::io::Read;
+
+#[derive(Clone, Copy)]
+struct Event<'a> {
+    id: usize,
+    t: usize,
+    line: usize,
+    op: &'a str,
+    name: &'a str,
+    value: i64,
+}
+
+fn number(s: &str) -> Option<usize> {
+    if s.starts_with('+') { None } else { s.parse().ok() }
+}
+
+fn parse<'a>(lines: &[&'a str]) -> Result<(Vec<&'a str>, Vec<Event<'a>>), String> {
+    let mut head = lines.first().unwrap_or(&"").split_whitespace();
+    if head.next() != Some("symbols") {
+        return Err("error 1 1 symbols".into());
+    }
+    let mut names = Vec::new();
+    for s in head {
+        if !s.bytes().enumerate().all(|(i,b)| b == b'_' || b.is_ascii_alphabetic()
+            || i != 0 && b.is_ascii_digit()) || s.len() > 32 || names.contains(&s) || names.len() == 128 {
+            return Err(format!("error 1 {} name", names.len()+2));
+        }
+        names.push(s);
+    }
+    let mut events = Vec::new();
+    for (i,row) in lines.iter().enumerate().skip(1) {
+        let bad = |col: usize, why: &str| format!("error {} {} {}", i+1, col, why);
+        if i > 4096 { return Err(bad(1, "events")) }
+        let w: Vec<_> = row.split_whitespace().collect();
+        if w.len() < 3 { return Err(bad(w.len()+1, "event")) }
+        let t = number(w[0]).ok_or_else(|| bad(1,"number"))?;
+        if t >= 8 { return Err(bad(1,"thread")) }
+        let line = number(w[1]).ok_or_else(|| bad(2,"number"))?;
+        if !(1..=999999).contains(&line) { return Err(bad(2,"line")) }
+        let (name, mut value) = match w.as_slice() {
+            [_,_, "return"] => ("", 0),
+            [_,_, "enter", name] | [_,_, "set", name, _] => (*name, 0),
+            _ => return Err(bad(3,"event")),
+        };
+        if !name.is_empty() && !names.contains(&name) { return Err(bad(4,"name")) }
+        if w.len() == 5 { value = w[4].parse().map_err(|_| bad(5,"number"))? }
+        events.push(Event { id:i, t, line, op:w[2], name, value });
+    }
+    Ok((names, events))
+}
+
+fn rows(events: &[Event], out: &mut String) {
+    for e in events {
+        write!(out, "{} {} {} {}", e.id, e.t, e.line, e.op).unwrap();
+        if e.op != "return" { write!(out," {}", e.name).unwrap(); }
+        if e.op == "set" { write!(out," {}", e.value).unwrap(); }
+        out.push('\n');
+    }
+}
+
+fn session(lines: &[&str]) -> Result<String,String> {
+    let cut = lines.iter().position(|s| *s == "script")
+        .ok_or_else(|| format!("error {} 1 script",lines.len()+1))?;
+    let (_names, events) = parse(&lines[..cut])?;
+    let mut out = String::new();
+    for (i, line) in lines.iter().enumerate().skip(cut+1) {
+        if i-cut > 512 { return Err(format!("error {} 1 queries",i+1)) }
+        match *line {
+            "rows" => rows(&events, &mut out),
+            _ => out.push_str("bad command\n"),
+        }
+        if out.len() > 1048576 { return Err(format!("error {} 1 output",i+1)) }
+    }
+    Ok(out)
+}
+
+fn main() {
+    let mut s = String::new();
+    if std::io::stdin().take(4194305).read_to_string(&mut s).is_err() || s.len()>4194304 {
+        println!("error 0 0 input");
+        return;
+    }
+    let mut group = Vec::new();
+    let emit = |g: &[&str]| match session(g) {
+        Ok(out) => println!("{out}."),
+        Err(e) => println!("{e}\n."),
+    };
+    for line in s.lines() {
+        if line == "%%" {
+            emit(&group);
+            group.clear();
+        } else if line.len() > 8192 || group.len() == 12500 {
+            println!("error 0 0 input");
+            return;
+        } else {
+            group.push(line);
+        }
+    }
+    if !group.is_empty() { emit(&group); }
+}

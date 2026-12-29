@@ -1,0 +1,49 @@
+// IDs are indices into a frozen table. Event positions and source lines
+// start at one. A zero position is reserved for the empty prefix.
+pub const THREADS: usize = 8;
+pub const EVENTS: usize = 4096;
+pub const QUERIES: usize = 512;
+pub const OUTPUT: usize = 1048576;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Action {
+    Enter,
+    Set,
+    Return,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct Event {
+    pub pos: usize,
+    pub thread: usize,
+    pub line: usize,
+    pub action: Action,
+    pub symbol: usize,
+    pub value: i64,
+}
+
+pub struct Recording {
+    pub names: Vec<String>,
+    pub events: Vec<Event>,
+}
+
+pub fn lookup(names: &[String], word: &str) -> Option<usize> {
+    for i in 0..names.len() {
+        if names[i].as_str() == word {
+            return Some(i);
+        }
+    }
+    None
+}
+
+impl Event {
+    pub fn decode_text(&self, names: &[String]) -> String {
+        let mut text = format!("{} {} {} ", self.pos, self.thread, self.line);
+        match self.action {
+            Action::Enter => text.push_str(&format!("enter {}", names[self.symbol])),
+            Action::Set => text.push_str(&format!("set {} {}", names[self.symbol], self.value)),
+            Action::Return => text.push_str("return"),
+        }
+        text
+    }
+}

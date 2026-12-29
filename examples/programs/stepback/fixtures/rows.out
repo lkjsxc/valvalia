@@ -1,0 +1,5 @@
+1 0 1 enter f
+2 0 2 set x 4
+3 0 1 enter f
+4 0 2 set x 9
+5 0 3 return
