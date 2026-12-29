@@ -1,6 +1,7 @@
 """Oracle and differential runner. Run from the repository root."""
 import argparse
 from oracle import answer
+from mutation import mutation
 import os
 from pathlib import Path
 import subprocess
@@ -28,6 +29,9 @@ def fixture(name):
 
 
 def cases(stage):
+    if stage >= 4:
+        for line in fixture("change"):
+            yield line, answer(line)
     if stage >= 3:
         for line in fixture("trades"):
             yield line, answer(line)
@@ -84,6 +88,8 @@ def check(engine, stage):
     compare("rust", run([model], data), expected)
     cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
     compare(engine, run(cmd, data), expected)
+    if stage >= 4:
+        mutation(cmd, run, WORK, fixture('change')[:2], answer)
     print(f"complete {engine} through {stage}, {len(tests)}/{len(tests)} histories "
           f"matched Python and Rust, {len(expected)} bytes")
 

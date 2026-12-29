@@ -30,7 +30,7 @@ impl Outcome {
     }
 
     pub fn show(&self, out: &mut String) {
-        out.push_str(&format!("step {} ok\n", self.command.n));
+        out.push_str(&format!("step {} {}\n", self.command.n, crate::amend::status(self.status)));
         for t in &self.trades {
             out.push_str(&format!("trade {}.{} {} {} {} {} {} {} {} {}\n",
                 t.n, t.seq, t.sym as char, t.buyer as char, t.seller as char,
@@ -107,11 +107,4 @@ pub fn cross(book: &mut Book, incoming: usize, outcome: &mut Outcome) {
     if book.orders[incoming].left != 0 {
         book.rest(incoming);
     }
-}
-
-pub fn apply(book: &mut Book, c: Command) -> Outcome {
-    let mut result = Outcome::new(c);
-    let incoming = book.submit(c);
-    cross(book, incoming, &mut result);
-    result
 }

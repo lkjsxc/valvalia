@@ -23,11 +23,33 @@ def answer(line):
     mode, symbols, slots, span, reverse, fault = header.split()
     out = ""
     units = []
+    seen = set()
     for record in records:
-        n, op, s, i, side, price, qty = record.split()
-        price, qty = int(price), int(qty)
+        n, op, s, i, *args = record.split()
+        key = s, i
+        old = [u for u in units if (u[0], u[-1]) == key]
+        status = "ok"
+        if op == "N" and key in seen:
+            status = "duplicate"
+        elif op != "N" and not old:
+            status = "closed" if key in seen else "absent"
+        out += f"step {n} {status}\n"
+        if status != "ok":
+            out += snapshot(units, symbols)
+            continue
+        seen.add(key)
+        if old:
+            units = [u for u in units if (u[0], u[-1]) != key]
+        if op == "C":
+            out += snapshot(units, symbols)
+            continue
+        side = args.pop(0) if op == "N" else old[0][1]
+        price, qty = map(int, args)
+        if old and price == old[0][2] and qty <= len(old):
+            units.extend(old[:qty])
+            out += snapshot(units, symbols)
+            continue
         incoming = [(s, side, price, int(n), k, i) for k in range(qty)]
-        out += f"step {n} ok\n"
         direction = 1 if side == "B" else -1
         eligible = sorted((u for u in units if u[0] == s and u[1] != side
                            and direction * (u[2] - price) <= 0),

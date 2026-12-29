@@ -12,6 +12,7 @@ struct Order {
 #[derive(Clone, Default)]
 struct Book {
     live: Vec<Order>,
+    seen: Vec<char>,
 }
 
 impl Book {
@@ -35,8 +36,26 @@ pub fn simulate(f: Feed) -> String {
     for c in f.commands {
         let ix = f.symbols.iter().position(|s| *s == c.sym).unwrap();
         let b = &mut books[ix];
-        writeln!(out, "step {} ok", c.n).unwrap();
+        let pos = b.live.iter().position(|o| o.id == c.id);
+        let status = match c.op {
+            'N' if b.seen.contains(&c.id) => "duplicate",
+            'N' => "ok",
+            _ if pos.is_some() => "ok",
+            _ if b.seen.contains(&c.id) => "closed",
+            _ => "absent",
+        };
+        writeln!(out, "step {} {status}", c.n).unwrap();
+        if status != "ok" || c.op == 'C' {
+            if status == "ok" { b.live.remove(pos.unwrap()); }
+            for (b, &s) in books.iter().zip(&f.symbols) { b.show(s, &mut out); }
+            continue;
+        }
         let mut incoming = Order { id:c.id, side:c.side, price:c.price, left:c.qty, priority:c.n };
+        if let Some(pos) = pos {
+            let old = b.live.remove(pos);
+            incoming.side = old.side;
+            if old.price == c.price && old.left >= c.qty { incoming.priority = old.priority; }
+        } else { b.seen.push(c.id); }
         let mut seq = 0;
         while incoming.left > 0 {
             let best = b.live.iter().enumerate().filter(|(_,o)| {
