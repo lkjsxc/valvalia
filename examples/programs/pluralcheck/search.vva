@@ -1,5 +1,5 @@
 use crate::catalog::{Request, Fault, command_error, absent, align};
-use crate::eval::{Plan, prepare, evaluate, trials, evidence};
+use crate::eval::{Plan, prepare, evidence};
 use crate::tree::compile;
 
 pub struct ResultSet {
@@ -9,15 +9,13 @@ pub struct ResultSet {
 }
 
 pub fn scan(plan: &Plan, points: &[usize]) -> ResultSet {
-    let mut pair = trials(plan);
+    let mut balances = crate::balance::empty(plan);
     let mut first = None;
-    let mut visits = 0usize;
     for &n in points {
-        let ok = evaluate(plan, n, &mut pair, false);
-        visits += pair.source.visits + pair.translation.visits;
+        let ok = balances.test(plan, n);
         if !ok && first.is_none() { first = Some(n); }
     }
-    ResultSet { first, tested: points.len(), visits }
+    ResultSet { first, tested: points.len(), visits: balances.visits }
 }
 
 pub fn answer(plan: &Plan, first: Option<usize>, out: &mut String) {

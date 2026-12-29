@@ -1,6 +1,6 @@
 // The owner keeps the durable state. A worker gets an owned assignment
 // and reads the same two trees as its peers. No output in the worker.
-use crate::eval::{Plan, evaluate, trials};
+use crate::eval::Plan;
 
 #[derive(Clone, Copy)]
 pub struct Stamp {
@@ -51,12 +51,12 @@ pub fn minimum(old: Option<usize>, value: usize) -> Option<usize> {
 }
 
 pub fn worker(plan: &Plan, job: Job) -> Batch {
-    let mut local = trials(plan);
+    let mut local = crate::balance::empty(plan);
     let mut next = job.start;
     let mut first = job.earlier;
     let mut checked = Vec::with_capacity(job.points.len());
     for point in job.points {
-        let passed = evaluate(plan, point.count, &mut local, false);
+        let passed = local.test(plan, point.count);
         checked.push(Checked { point, passed });
         if !passed { first = minimum(first, point.index); }
         next += job.width;

@@ -47,6 +47,7 @@ fn answer(cmd: &str, a: &str, b: &str) -> Result<String, String> {
             tokens(a, "source", &mut out)?;
             tokens(b, "fr", &mut out)?;
         }
+        _ if cmd.starts_with("time ") => return Ok(measure(cmd, a, b)),
         _ if cmd.starts_with("check ") => {
             let max = cmd[6..].parse().unwrap();
             let plan = Plan::new(a, b, max);
@@ -246,4 +247,38 @@ impl<'a> Trace<'a> {
         }
         out.push('\n');
     }
+}
+
+fn measure(cmd: &str, a: &str, b: &str) -> String {
+    let (_, mode) = cmd.split_once(' ').unwrap();
+    let (kind, max) = mode.split_once(' ').unwrap();
+    let m = max.parse().unwrap();
+    let plan = Plan::new(a, b, m);
+    let points = if kind == "scan" {
+        (0..=m).collect::<Vec<_>>()
+    } else {
+        plan.points.clone()
+    };
+    let mut first = None;
+    let mut visits = 0;
+    let start = std::time::Instant::now();
+    for &n in &points {
+        let (ok, v, _) = plan.test(n, false);
+        visits += v;
+        if !ok && first.is_none() {
+            first = Some(n);
+        }
+    }
+    let elapsed = start.elapsed().as_nanos();
+    let evidence = plan.verdict(first);
+    format!(
+        "{} {} {} {} {} {}\n{}",
+        elapsed,
+        points.len(),
+        plan.points.len(),
+        m + 1 - points.len(),
+        visits,
+        evidence.len(),
+        evidence
+    )
 }

@@ -5,8 +5,8 @@ Run from the repository root with `VALVALIA_COMPILER` set to the compiler beside
 ```sh
 p=examples/programs/pluralcheck
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$p/fixtures/keys.txt"
-python3 -B "$p/check.py" interpreter --through 10
-python3 -B "$p/check.py" native --through 10
+python3 -B "$p/check.py" interpreter --through 11
+python3 -B "$p/check.py" native --through 11
 ```
 
 Send LF lines. A request starts with `keys M`, where M is the inclusive maximum count
@@ -98,3 +98,16 @@ before trying the genuine batch and replaying it. Validation covers identity,
 round, slot uniqueness, assignment, positions, candidate values, completeness
 and summary consistency. Workers are trusted to evaluate templates correctly.
 These checks cannot prove a consistent lie about a predicate.
+
+## Measuring scans
+
+The harness also runs the separate `profile.vva` entry with the input and
+out grants plus `--grant clock`. It takes up to 64 single-key scan/check
+frames within 64 KiB. Each line gives elapsed nanoseconds, tested counts,
+representative count, counts skipped, nodes visited on selected paths and
+bytes of retained verdict and evidence (excluding locale and key). The
+following lines contain those exact bytes. Only the scan loop and its
+scratch allocation are timed, excluding compilation, parsing, candidate
+generation and report formatting. The Rust witness uses the same interval
+and inputs. Timing is printed only after counters and evidence agree with
+Python. These are individual samples on a shared host.

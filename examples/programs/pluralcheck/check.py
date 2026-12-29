@@ -1,6 +1,7 @@
 """Independent byte-for-byte checks. Run from the repository root."""
 import argparse
 from mutant import mutation
+from speed import profile
 from schedule import schedules, changes
 from oracle import ranges, representatives
 import os
@@ -152,12 +153,14 @@ def check(engine, stage):
         correct = "".join(s + ".\n" for s in outputs[i:i+2]).encode()
         (WORK / f"original-{engine}").write_bytes(correct)
         mutation(HERE, WORK, engine, cmd, run, correct)
+    if stage >= 11:
+        profile(engine, HERE, WORK, cmd, model, run, frame)
     print(f"PASS {engine} through {stage}, complete {len(outputs)}/{len(requests)} replies")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 11))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 12))
     args = parser.parse_args()
     check(args.engine, args.through)
