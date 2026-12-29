@@ -1,0 +1,91 @@
+"""Cumulative checks. Each request and its full expected response are paired here."""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+V = Path(os.environ["VALVALIA_COMPILER"]).resolve()
+FLAGS = ["--no-store", "--library-dir", V.parent / "library"]
+GRANTS = ["--grant", "input", "--grant", "out"]
+
+
+def canonical(obj):
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"))
+
+
+def cases(n):
+    for line in (HERE / "fixtures/wire.txt").read_text().splitlines():
+        yield line, canonical(json.loads(line.split("|")[1]))
+    for raw in ["{}", ' { "a" : null ,\n "b": false }\t', '{"a":0}', '{"a":true}', '{"a":2}']:
+        yield "wire 2 b,a|" + raw, canonical(json.loads(raw))
+    # Offsets measured from the first byte after |, including whitespace.
+    for raw, at in [
+        ('', 0), ('[1]', 0), ('{"c":1}', 1), ('{"a":1,"a":0}', 7),
+        ('{"a":3}', 5), ('{"b":01}', 6), ('{"a":-1}', 5), ('{"a":1.2}', 6),
+        ('{"a":null,}', 10), ('{"a":falze}', 8), ('{"a":t', 6), ('{}x', 2),
+        ('{"a\\n":0}', 3), ('{"a" 1}', 5), ('{"a":{}}', 5), ('{"a":12}', 6),
+        ('{"":1}', 2), ('{"1":1}', 2), ('{"a":"x"}', 5), ('{', 1),
+    ]:
+        yield "wire 2 b,a|" + raw, f"error wire {at}"
+    for keys in ["a,a", "a,b,c,d,e,f,g", "1", "ab,", "a-x", "a"*25]:
+        yield f"wire 0 {keys}|{{}}", "error vocabulary"
+    for m in ["16", "-1", "00", "+2"]:
+        yield f"wire {m} a|{{}}", "error maximum"
+    for bad in ["?", "x|{}"]:
+        yield bad, "error header"
+    yield "wire 0 a|{}" + " "*(8192-11), "{}"
+    yield 'wire 2 _Z,q_1|{"q_1":2,"_Z":null}', '{"_Z":null,"q_1":2}'
+    yield "wire 0 a|{}" + " "*8192, "error size"
+
+
+def run(cmd, data=b"", timeout=45):
+    return subprocess.run(cmd, input=data, stdout=subprocess.PIPE, check=True,
+                          cwd=ROOT, timeout=timeout).stdout
+
+
+def compare(label, actual, expected, items):
+    if actual == expected:
+        return
+    lines = actual.splitlines()
+    for i, (raw, answer) in enumerate(items):
+        got = lines[i] if i < len(lines) else None
+        if got != answer.encode():
+            raise AssertionError((label, i, raw[:240], answer, got))
+    raise AssertionError((label, "extra bytes or missing terminator", actual[-60:]))
+
+
+def check(engine, n, tmp, items):
+    data = b"\x1e".join(x.encode() for x, _ in items)
+    expected = "".join(y+"\n" for _, y in items).encode()
+    (tmp/"expected").write_bytes(expected)
+    run(["rustc", "--edition=2021", HERE/"witness.rs", "-o", tmp/"rust"])
+    compare("rust", run([tmp/"rust"], data), expected, items)
+    cmd = [V, "run", HERE/"main.vva", *FLAGS, "--engine", engine, *GRANTS]
+    compare(engine, run(cmd, data), expected, items)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("engine", choices=["interpreter", "native"])
+    parser.add_argument("--through", type=int, choices=range(1, 2), required=True)
+    a = parser.parse_args()
+    items = list(cases(a.through))
+    count = len(items)
+    prefix = f"{a.engine} through {a.through} expected={count}"
+    (ROOT/"target").mkdir(exist_ok=True)
+    try:
+        assert 0 < count <= 256
+        with tempfile.TemporaryDirectory(dir=ROOT/"target") as tmp:
+            check(a.engine, a.through, Path(tmp), items)
+    except Exception as exc:
+        print(prefix, "completed=0 verified=0 failed", exc, flush=True)
+        raise
+    print(prefix, f"completed={count} verified={count} missing=0 complete")
+
+
+if __name__ == "__main__":
+    main()
