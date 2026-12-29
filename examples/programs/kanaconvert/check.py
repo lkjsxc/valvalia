@@ -126,6 +126,15 @@ def fixtures(stage):
         for book, s, t in matrix:
             yield line("A", book, t, s), show(exhaustive(book, s, t), s, t)
 
+    if stage >= 5:
+        for book, s in [(KAMI + [("み", "実", 0, 0)], "かみを"), ([], ""),
+                        (twins, "か\u3099か"), (KAMI, "🦊かみ?")]:
+            matches = sorted((i+len(e[2]), e[0], i, e[3]) for i in range(len(s))
+                             for e in choices(book, s, i) if e[0] < len(book))
+            text = "".join(f"hit {end} {j} {start}\t{word}\n"
+                           for end, j, start, word in matches)
+            yield line("I", book, COSTS, s), text + show(exhaustive(book, s, COSTS), s, COSTS)
+
 
 def run(cmd, data=b"", timeout=300):
     p = subprocess.run(cmd, input=data, stdout=subprocess.PIPE, timeout=timeout)
@@ -168,7 +177,7 @@ def check(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", type=int, choices=range(1, 5), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 6), required=True)
     options = parser.parse_args()
     try:
         check(options)

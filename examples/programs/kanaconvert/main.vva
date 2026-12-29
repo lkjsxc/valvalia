@@ -4,6 +4,8 @@ mod tape;
 mod matches;
 mod paths;
 mod lattice;
+mod index;
+mod candidates;
 
 use crate::wire::{Fault, fault};
 
@@ -19,13 +21,15 @@ fn request(data: &[u8], out: &mut String) -> Result<(), Fault> {
     let book = catalog::read(&mut fields)?;
     if mode == "D" {
         catalog::describe(&book, out);
-    } else if mode == "M" || mode == "P" || mode == "A" {
+    } else if mode == "M" || mode == "P" || mode == "A" || mode == "I" {
         let text = fields.take()?;
         let tape = tape::read(text, fields.pos)?;
         if mode == "M" {
             matches::list(&book, &tape, out);
         } else if mode == "P" {
             paths::exhaustive(&book, &tape, out)?;
+        } else if mode == "I" {
+            candidates::compare(&book, &tape, out)?;
         } else {
             let counts = vec![0usize; book.words.len()];
             let table = lattice::fresh(&book, &tape, &counts)?;

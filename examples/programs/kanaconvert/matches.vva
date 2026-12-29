@@ -59,9 +59,16 @@ pub fn emit(book: &Catalog, tape: &Tape, edge: Choice, out: &mut String) {
 }
 
 pub fn describe(book: &Catalog, tape: &Tape, edge: Choice, fee: usize, out: &mut String) {
-    out.push_str(&format!("word {} {} {} {} {} {} {} {}\t",
-        edge.id, edge.start, edge.end, tape.offsets[edge.start], tape.offsets[edge.end],
-        edge.class, edge.price, fee));
+    out.push_str("word");
+    crate::wire::column(out, edge.id);
+    crate::wire::column(out, edge.start);
+    crate::wire::column(out, edge.end);
+    crate::wire::column(out, tape.offsets[edge.start]);
+    crate::wire::column(out, tape.offsets[edge.end]);
+    crate::wire::column(out, edge.class);
+    crate::wire::column(out, edge.price);
+    crate::wire::column(out, fee);
+    out.push('\t');
     if edge.id < book.words.len() {
         out.push_str(field(&book.words[edge.id], |e: &Entry| &e.reading));
     } else {

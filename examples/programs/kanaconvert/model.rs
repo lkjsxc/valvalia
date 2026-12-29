@@ -208,12 +208,23 @@ fn request(raw: &[u8]) -> Answer<String> {
                 writeln!(out, "id {i} {} {}\t{}\t{}", w.class, w.base, w.key, w.value).unwrap();
             }
         }
-        "P" | "A" => {
+        "P" | "A" | "I" => {
             let text = r.take()?;
             if text.chars().count() > 256 {
                 return Err(format!("length {}", r.n));
             }
             let rows = search(&book, text, &vec![0; book.entries.len()]);
+            if mode == "I" {
+                let mut hits = rows
+                    .iter()
+                    .flatten()
+                    .filter(|e| e.id < book.entries.len())
+                    .collect::<Vec<_>>();
+                hits.sort_by_key(|e| (e.hi, e.id));
+                for e in hits {
+                    writeln!(out, "hit {} {} {}\t{}", e.hi, e.id, e.lo, e.value).unwrap();
+                }
+            }
             if mode == "P" {
                 let mut paths = vec![0usize; rows.len() + 1];
                 paths[0] = 1;

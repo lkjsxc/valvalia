@@ -83,3 +83,16 @@ pub fn read_batch(input: &mut Stdin) -> Result<Vec<u8>, Fault> {
         data.extend_from_slice(&block[..n]);
     }
 }
+
+// Small positions and IDs dominate the trace. Append a digit directly
+// without allocating an intermediate formatted string for each word.
+pub fn number(out: &mut String, value: usize) {
+    if value >= 10 {
+        number(out, value / 10);
+    }
+    out.push((48u8 + (value % 10) as u8) as char);
+}
+pub fn column(out: &mut String, value: usize) {
+    out.push(' ');
+    number(out, value);
+}

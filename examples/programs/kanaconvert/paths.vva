@@ -35,8 +35,14 @@ impl Path {
     }
 
     pub fn describe(&self, book: &Catalog, tape: &Tape, out: &mut String) {
-        out.push_str(&format!("path {} {}\t{}\n", self.score, self.edges.len(),
-            self.text(book, tape)));
+        out.push_str("path");
+        crate::wire::column(out, self.score);
+        crate::wire::column(out, self.edges.len());
+        out.push('\t');
+        for edge in &self.edges {
+            matches::emit(book, tape, *edge, out);
+        }
+        out.push('\n');
         let mut fee = 0usize;
         for (i, edge) in self.edges.iter().enumerate() {
             if i > 0 {
