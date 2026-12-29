@@ -4,6 +4,7 @@ mod search;
 mod queue;
 mod failure;
 mod routing;
+mod edits;
 mod board;
 
 pub fn number(s: &str) -> Result<usize, String> {
@@ -50,6 +51,7 @@ fn command(board: &board::Board, plan: &pads::Plan, mode: &str, args: &[&str])
     if mode == "find" && args.is_empty() { return Ok(search::single(board, plan)); }
     if mode == "explain" && args.is_empty() { return Ok(failure::first(board, plan)); }
     if mode == "route" && args.is_empty() { return Ok(routing::serial(board, plan)); }
+    if mode == "edit" { return edits::history(board, plan, args); }
     Err("syntax".to_string())
 }
 

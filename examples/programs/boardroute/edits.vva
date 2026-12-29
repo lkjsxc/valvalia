@@ -1,0 +1,91 @@
+use crate::board::Board;
+use crate::pads::Plan;
+use crate::routing::{self, Layout};
+use crate::number;
+
+pub struct Change {
+    pub cell: usize,
+    pub blocked: bool,
+}
+
+fn parse(raw: &str) -> Result<Change, String> {
+    let bytes = raw.as_bytes();
+    if bytes.len() < 2 || (bytes[0] != b'+' && bytes[0] != b'-') {
+        return Err("edit".to_string());
+    }
+    let rest = std::str::from_utf8(&bytes[1..]).unwrap();
+    let cell = number(rest)?;
+    Ok(Change { cell, blocked: bytes[0] == b'+' })
+}
+
+pub fn prepare(board: &Board, plan: &Plan, batch: &str) -> Result<Board, String> {
+    let mut next = board.clone();
+    let mut seen = vec![false; plan.owner.len()];
+    let mut at = 0usize;
+    for word in batch.split(',') {
+        if at == 16 { return Err("edits@16".to_string()); }
+        let change = match parse(word) {
+            Ok(edit) => edit,
+            Err(why) => return Err(format!("{}@{}", why, at)),
+        };
+        let id = change.cell;
+        if id >= seen.len() { return Err(format!("outside@{}", at)); }
+        if plan.owner[id] != 0 { return Err(format!("pad@{}", at)); }
+        if seen[id] { return Err(format!("repeat@{}", at)); }
+        seen[id] = true;
+        next.walls[id] = change.blocked;
+        at += 1;
+    }
+    Ok(next)
+}
+
+pub struct Published {
+    pub board: Board,
+    pub revision: usize,
+    pub layout: Layout,
+}
+
+pub fn initial(board: &Board, plan: &Plan) -> Published {
+    Published {
+        board: board.clone(),
+        revision: 0,
+        layout: routing::full(board, plan),
+    }
+}
+
+impl Published {
+    pub fn describe(&self, plan: &Plan) -> String {
+        let mut text = format!("{}:", self.revision);
+        for &wall in &self.board.walls {
+            text.push(if wall { '#' } else { '.' });
+        }
+        text.push(':');
+        text.push_str(&self.layout.describe(&self.board, plan));
+        text
+    }
+
+    pub fn publish(&mut self, next: Board, result: Layout) {
+        self.board = next;
+        self.layout = result;
+        self.revision += 1;
+    }
+}
+
+pub fn history(board: &Board, plan: &Plan, batches: &[&str]) -> Result<String, String> {
+    if batches.len() > 8 { return Err("batches".to_string()); }
+    let mut state = initial(board, plan);
+    let mut text = state.describe(plan);
+    for &batch in batches {
+        text.push(';');
+        match prepare(&state.board, plan, batch) {
+            Ok(next) => {
+                let result = routing::full(&next, plan);
+                assert!(result.replay(&next, plan));
+                state.publish(next, result);
+            }
+            Err(why) => text.push_str(&format!("!{}:", why)),
+        }
+        text.push_str(&state.describe(plan));
+    }
+    Ok(text)
+}

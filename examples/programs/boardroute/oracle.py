@@ -95,6 +95,8 @@ def command(b, mode, args):
         return report(b, 0, {}, shortest(b, 0, {}))
     if mode == "route" and not args:
         return serial(b)[0]
+    if mode == "edit":
+        return history(b, args, mode)
     raise ValueError("syntax")
 
 
@@ -203,3 +205,34 @@ def serial(b):
     keys = {n[0]: str(i+1) for i, n in enumerate(b.nets)}
     occupied = "".join(keys.get(copper.get(x), "0") for x in range(len(b.cells)))
     return " ".join(answers) + "|" + occupied, paths
+
+
+def change(b, batch):
+    updates = {}
+    for i, atom in enumerate(batch.split(",")):
+        try:
+            require(i < 16, "edits")
+            require(len(atom) > 1 and atom[0] in "+-", "edit")
+            x = number(atom[1:])
+            require(x < len(b.cells), "outside")
+            require(x not in b.pads, "pad")
+            require(x not in updates, "repeat")
+            updates[x] = "#" if atom[0] == "+" else "."
+        except ValueError as e:
+            raise ValueError(f"{e}@{i}") from e
+    return "".join(updates.get(i, c) for i, c in enumerate(b.cells))
+
+
+def history(b, batches, mode):
+    require(len(batches) <= 8, "batches")
+    revision = 0
+    text = f"0:{b.cells}:{serial(b)[0]}"
+    for batch in batches:
+        text += ";"
+        try:
+            b.cells = change(b, batch)
+            revision += 1
+        except ValueError as e:
+            text += f"!{e}:"
+        text += f"{revision}:{b.cells}:{serial(b)[0]}"
+    return text

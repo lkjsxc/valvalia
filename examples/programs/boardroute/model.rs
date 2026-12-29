@@ -6,6 +6,7 @@ fn num(s: &str) -> Answer<usize> {
     s.parse().map_err(|_| "number")
 }
 
+#[derive(Clone)]
 struct Board { w: usize, h: usize, walls: Vec<bool> }
 impl Board {
     fn read(a: &str, b: &str) -> Answer<Self> {
@@ -116,6 +117,7 @@ fn command(b:&Board,nets:&[Net],owner:&[usize],mode:&str,args:&[&str])->Answer<S
         return Ok(b.report(nets,owner,owner,0,&path))
     }
     if mode=="route" && args.is_empty(){return Ok(b.serial(nets,owner).0)}
+    if mode=="edit" {return history(b,nets,owner,args,mode)}
     Err("syntax")
 }
 fn main() {
@@ -231,4 +233,38 @@ impl Board {
         }
         (format!("{}|{}",rows.join(" "),copper.iter().collect::<String>()),paths)
     }
+}
+
+fn changed(b:&Board,pads:&[usize],batch:&str)->Result<Board,String> {
+    let mut next=b.clone();
+    let mut seen=std::collections::HashSet::new();
+    for (i,s) in batch.split(',').enumerate(){
+        if i>=16{return Err("edits@16".into())}
+        if s.len()<2||!s.starts_with(['+','-']){return Err(format!("edit@{i}"))}
+        let x=num(&s[1..]).map_err(|e|format!("{e}@{i}"))?;
+        if x>=pads.len(){return Err(format!("outside@{i}"))}
+        if pads[x]!=0{return Err(format!("pad@{i}"))}
+        if !seen.insert(x){return Err(format!("repeat@{i}"))}
+        next.walls[x]=s.starts_with('+');
+    }
+    Ok(next)
+}
+fn snapshot(b:&Board,revision:usize,result:&str)->String {
+    let walls:String=b.walls.iter().map(|x|if *x {'#'}else{'.'}).collect();
+    format!("{revision}:{walls}:{result}")
+}
+fn history(b:&Board,nets:&[Net],pads:&[usize],args:&[&str],_mode:&str)->Answer<String>{
+    if args.len()>8{return Err("batches")}
+    let mut b=b.clone();
+    let mut revision=0;
+    let mut text=snapshot(&b,revision,&b.serial(nets,pads).0);
+    for &batch in args {
+        text.push(';');
+        match changed(&b,pads,batch) {
+            Ok(next)=>{revision+=1;b=next;}
+            Err(e)=>text.push_str(&format!("!{e}:")),
+        }
+        text.push_str(&snapshot(&b,revision,&b.serial(nets,pads).0));
+    }
+    Ok(text)
 }
