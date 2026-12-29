@@ -1,0 +1,18 @@
+root doc 1
+root cache 6
+object 1 1 Document
+object 2 4 Map
+object 3 2 Page
+object 4 8 Key
+object 5 1024 Buffer
+object 6 2 Cache
+object 7 512 Buffer
+object 8 1 Unused
+edge 1 1 map 2
+edge 2 6 page 3
+edge 3 3 key 4
+map 4 2 4 5
+edge 6 5 next 7
+map 5 2 5 7
+weak 8 6 hint 5
+map 7 2 8 1

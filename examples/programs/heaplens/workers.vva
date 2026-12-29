@@ -1,0 +1,120 @@
+use crate::dump::Heap;
+use crate::waiting::{self, Index};
+use crate::messages::{Round, Proposal, Batch, WIDTH};
+
+pub struct Worker {
+    pub owner: usize,
+    pub index: Index,
+    pub reply: Option<Batch>,
+}
+
+pub struct Team {
+    pub parallel: bool,
+    pub version: usize,
+    pub members: Vec<Worker>,
+    pub interests: Vec<usize>,
+}
+
+pub fn prepare(h: &Heap) -> Team {
+    let mut members = Vec::new();
+    for owner in 0..WIDTH {
+        members.push(Worker {
+            owner,
+            index: waiting::build(h, owner, WIDTH),
+            reply: None,
+        });
+    }
+    // Several fields of one object may land in the same partition.
+    // The bit set collapses them to a single notice to that worker.
+    let mut interests = vec![0usize; h.width];
+    for r in &h.rules {
+        if !r.weak {
+            let bit = 1usize << (r.id % WIDTH);
+            interests[r.source] |= bit;
+            if r.key > 0 {
+                interests[r.key] |= bit;
+            }
+        }
+    }
+    Team { parallel: false, version: 0, members, interests }
+}
+
+fn route(interests: &[usize], owner: usize, round: &Round) -> Vec<usize> {
+    let bit = 1usize << owner;
+    let mut inbox = Vec::new();
+    for id in &round.frontier {
+        if interests[*id] & bit != 0 {
+            inbox.push(*id);
+        }
+    }
+    inbox
+}
+
+pub fn visit(worker: &mut Worker, interests: &[usize], round: &Round) {
+    let inbox = route(interests, worker.owner, round);
+    let hits = waiting::notify(&mut worker.index, &inbox, round.depth - 1);
+    let mut proposals = Vec::new();
+    for hit in hits {
+        proposals.push(Proposal {
+            cause: hit.cause,
+            query: round.query,
+            target: hit.target,
+            rule: hit.rule,
+            depth: round.depth,
+        });
+    }
+    worker.reply = Some(Batch {
+        query: round.query,
+        step: round.depth,
+        worker: worker.owner,
+        proposals,
+        received: inbox.len(),
+    });
+}
+
+fn joined(members: &mut [Worker], interests: &[usize], round: &Round) {
+    std::slice::par_for_each(members, |_, worker| {
+        visit(worker, interests, round);
+    });
+}
+
+pub fn dispatch(team: &mut Team, round: &Round) {
+    if team.parallel {
+        joined(&mut team.members, &team.interests, round);
+        return;
+    }
+    for worker in team.members.iter_mut() {
+        visit(worker, &team.interests, round);
+    }
+}
+
+pub fn collect(team: &mut Team) -> Vec<Batch> {
+    let mut replies = Vec::new();
+    for worker in team.members.iter_mut() {
+        if let Some(reply) = worker.reply.take() {
+            replies.push(reply);
+        }
+    }
+    // Drain every outbox first. Reversing the assignment changes
+    // the physical slot, never the canonical partition order.
+    replies.sort_by_key(|batch| batch.worker);
+    replies
+}
+
+pub fn visits(team: &Team) -> usize {
+    let mut count = 0usize;
+    for worker in &team.members {
+        count += worker.index.visits;
+    }
+    count
+}
+
+// A query starts only between joins. Invalidate every receipt,
+// including those held by the owner, before reusing any slot.
+pub fn restart(team: &mut Team) {
+    team.version += 1;
+    for member in team.members.iter_mut() {
+        waiting::reset(&mut member.index);
+        member.reply = None;
+    }
+}

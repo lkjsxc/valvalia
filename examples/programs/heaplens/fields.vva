@@ -1,0 +1,69 @@
+use crate::dump::Heap;
+use crate::mark::{Answer, DEAD};
+
+// The two distinguished buckets cannot collide with a field literally
+// called "map" or "root". All ordinary field labels are dump views.
+struct Group<'a> {
+    field: &'a str,
+    count: usize,
+    bytes: usize,
+}
+
+fn add<'a>(rows: &mut Vec<Group<'a>>, field: &'a str, size: usize) {
+    for row in rows.iter_mut() {
+        let count = &mut row.count;
+        if row.field == field {
+            *count += 1;
+            row.bytes += size;
+            return;
+        }
+    }
+    rows.push(Group { field, count: 1, bytes: size });
+}
+
+struct Summary<'a> {
+    roots: Group<'a>,
+    maps: Group<'a>,
+    fields: Vec<Group<'a>>,
+}
+
+fn tally<'a>(h: &Heap<'a>, a: &Answer) -> Summary<'a> {
+    let mut roots = Group { field: "", count: 0, bytes: 0 };
+    let mut maps = Group { field: "", count: 0, bytes: 0 };
+    let mut fields = Vec::new();
+    for o in &h.objects {
+        let depth = a.depth[o.id];
+        if depth == DEAD {
+            continue;
+        }
+        if depth == 0 {
+            roots.count += 1;
+            roots.bytes += o.size;
+            continue;
+        }
+        let rule = &h.rules[a.reason[o.id]];
+        if rule.key > 0 {
+            maps.count += 1;
+            maps.bytes += o.size;
+        } else {
+            add(&mut fields, rule.field, o.size);
+        }
+    }
+    fields.sort_by(|x, y| x.field.cmp(&y.field));
+    Summary { roots, maps, fields }
+}
+
+pub fn report(h: &Heap, a: &Answer) -> String {
+    let t = tally(h, a);
+    let mut out = format!("root {} {}\nmap {} {}\n",
+        t.roots.count, t.roots.bytes, t.maps.count, t.maps.bytes);
+    let mut count = t.roots.count + t.maps.count;
+    let mut bytes = t.roots.bytes + t.maps.bytes;
+    for row in &t.fields {
+        out.push_str(&format!("field {} {} {}\n", row.field, row.count, row.bytes));
+        count += row.count;
+        bytes += row.bytes;
+    }
+    out.push_str(&format!("retained {count} {bytes}\n"));
+    out
+}

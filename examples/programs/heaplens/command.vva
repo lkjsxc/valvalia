@@ -1,0 +1,106 @@
+// Token views borrow one input snapshot. The only multiline command
+// is replay. Silently ignoring the second line of an omit request
+// could present a loss estimate for a different set of roots.
+use crate::dump::Heap;
+use crate::{completion, dump, fields, indexed, joined, mark, measure};
+use crate::{proof, removal, report, restart, session};
+
+enum Operation {
+    Dump,
+    Live,
+    Fields,
+    Rank,
+    Proof,
+    Omit,
+    Audit,
+    Serial,
+    Switch,
+    Limited,
+    Measure,
+    Joined,
+}
+
+struct Query<'a> {
+    op: Operation,
+    words: Vec<&'a str>,
+    lines: Vec<&'a str>,
+}
+
+fn operation(words: &[&str]) -> Option<Operation> {
+    if words.is_empty() {
+        return None;
+    }
+    let verb = words[0];
+    if words.len() == 1 {
+        if verb == "dump" {
+            return Some(Operation::Dump);
+        }
+        if verb == "live" {
+            return Some(Operation::Live);
+        }
+        if verb == "fields" {
+            return Some(Operation::Fields);
+        }
+        if verb == "rank" {
+            return Some(Operation::Rank);
+        }
+    }
+    if (verb == "why" || verb == "replay") && words.len() == 2 {
+        return Some(Operation::Proof);
+    }
+    if verb == "switch" && words.len() == 3 {
+        return Some(Operation::Switch);
+    }
+    if verb == "omit" {
+        return Some(Operation::Omit);
+    }
+    if verb == "audit" {
+        return Some(Operation::Audit);
+    }
+    if verb == "serial" || verb == "reverse" {
+        return Some(Operation::Serial);
+    }
+    if verb == "limit" || verb == "fault" {
+        return Some(Operation::Limited);
+    }
+    if verb == "scan" || verb == "wait" {
+        return Some(Operation::Measure);
+    }
+    if verb == "joined" {
+        return Some(Operation::Joined);
+    }
+    None
+}
+
+fn parse(text: &str) -> Option<Query<'_>> {
+    let mut input = text.trim().lines();
+    let header = input.next()?;
+    let words: Vec<&str> = header.split_whitespace().collect();
+    let op = operation(&words)?;
+    let lines: Vec<&str> = input.collect();
+    if !lines.is_empty() && words[0] != "replay" {
+        return None;
+    }
+    Some(Query { op, words, lines })
+}
+
+pub fn run(h: &Heap, text: &str) -> String {
+    let q = match parse(text) {
+        Some(query) => query,
+        None => return "error query\n".to_string(),
+    };
+    match q.op {
+        Operation::Dump => dump::records(h),
+        Operation::Live => report::live(h, &mark::scan(h)),
+        Operation::Fields => fields::report(h, &mark::scan(h)),
+        Operation::Rank => removal::rank(h),
+        Operation::Proof => proof::query(h, &q.words, &q.lines),
+        Operation::Omit => removal::omit(h, &q.words[1..]),
+        Operation::Audit => indexed::audit(h, &q.words[1..]),
+        Operation::Serial => session::query(h, &q.words),
+        Operation::Switch => restart::switch(h, &q.words),
+        Operation::Limited => completion::query(h, &q.words),
+        Operation::Measure => measure::query(h, &q.words),
+        Operation::Joined => joined::query(h, &q.words),
+    }
+}

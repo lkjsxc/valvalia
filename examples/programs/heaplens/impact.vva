@@ -1,0 +1,107 @@
+// A comparison is always made from the same original roots. A retained
+// object can switch reasons or move deeper without changing the live total.
+use crate::dump::Heap;
+use crate::mark::{Answer, DEAD};
+use crate::removal;
+use crate::workers::Team;
+use crate::joined;
+
+struct Change {
+    id: usize,
+    before: usize,
+    after: usize,
+    old_reason: usize,
+    new_reason: usize,
+}
+
+struct Delta {
+    unchanged: usize,
+    unchanged_bytes: usize,
+    changed: Vec<Change>,
+    changed_bytes: usize,
+    dead: usize,
+    dead_bytes: usize,
+}
+
+fn changes(h: &Heap, before: &Answer, after: &Answer) -> Result<Delta, &'static str> {
+    let mut row = Delta {
+        unchanged: 0,
+        unchanged_bytes: 0,
+        changed: Vec::new(),
+        changed_bytes: 0,
+        dead: 0,
+        dead_bytes: 0,
+    };
+    for o in &h.objects {
+        let old = before.depth[o.id];
+        let new = after.depth[o.id];
+        if new < old {
+            return Err("nonmonotone");
+        }
+        if old == DEAD {
+            row.dead += 1;
+            row.dead_bytes += o.size;
+            continue;
+        }
+        if new == DEAD {
+            continue;
+        }
+        let old_reason = before.reason[o.id];
+        let new_reason = after.reason[o.id];
+        if old == new && old_reason == new_reason {
+            row.unchanged += 1;
+            row.unchanged_bytes += o.size;
+        } else {
+            row.changed.push(Change {
+                id: o.id,
+                before: old,
+                after: new,
+                old_reason,
+                new_reason,
+            });
+            row.changed_bytes += o.size;
+        }
+    }
+    Ok(row)
+}
+
+fn label(h: &Heap, depth: usize, pos: usize) -> String {
+    if depth == 0 {
+        format!("root {}", h.roots[pos].name)
+    } else {
+        format!("rule {}", h.rules[pos].id)
+    }
+}
+
+fn detail(h: &Heap, row: &Change) -> String {
+    let old = label(h, row.before, row.old_reason);
+    let new = label(h, row.after, row.new_reason);
+    format!("changed {} {} {old} {} {new}\n", row.id, row.before, row.after)
+}
+
+fn compare(h: &Heap, initial: &Answer, remaining: &Answer) -> Result<String, &'static str> {
+    let lost = removal::difference(h, initial, remaining);
+    let delta = changes(h, initial, remaining)?;
+    let count = delta.unchanged + delta.changed.len() + delta.dead + lost.ids.len();
+    let bytes = delta.unchanged_bytes + delta.changed_bytes + delta.dead_bytes + lost.bytes;
+    if count != h.objects.len() || bytes != h.total {
+        return Err("conservation");
+    }
+    let mut out = removal::lost(&lost);
+    out.push_str(&format!("unchanged {} {}\n", delta.unchanged, delta.unchanged_bytes));
+    out.push_str(&format!("changed {} {}\n", delta.changed.len(), delta.changed_bytes));
+    for row in &delta.changed {
+        out.push_str(&detail(h, row));
+    }
+    out.push_str(&format!("already-dead {} {}\n", delta.dead, delta.dead_bytes));
+    Ok(out)
+}
+
+pub fn report(h: &Heap, mut team: Team, names: &[&str]) -> Result<String, &'static str> {
+    let omitted = removal::mask(h, names)?;
+    let initial = joined::full(h, &mut team, &vec![false; h.roots.len()])?;
+    let remaining = joined::full(h, &mut team, &omitted)?;
+    let summary = crate::shutdown::close(h, team)?;
+    crate::shutdown::check_closed(h, &remaining, &summary)?;
+    compare(h, &initial, &remaining)
+}

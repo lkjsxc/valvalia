@@ -1,0 +1,13 @@
+root doc 1
+root cache 2
+object 1 8 Document
+object 2 4 Cache
+object 3 16 Handle
+object 4 8192 Buffer
+object 5 512 Spare
+edge 1 1 direct 4
+edge 2 2 handle 3
+edge 3 3 cached 4
+edge 4 4 loop 4
+weak 5 2 hint 4
+map 6 5 5 4

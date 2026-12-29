@@ -1,0 +1,68 @@
+use crate::dump::Heap;
+
+// Even a chain through every object cannot have this depth.
+pub const DEAD: usize = 4097;
+
+pub struct Answer {
+    pub depth: Vec<usize>,
+    pub reason: Vec<usize>,
+    pub rounds: usize,
+    pub visits: usize,
+}
+
+pub fn start(h: &Heap, omitted: &[bool]) -> Answer {
+    let mut depth = vec![DEAD; h.width];
+    let mut reason = vec![0usize; h.width];
+    for i in 0..h.roots.len() {
+        if omitted[i] {
+            continue;
+        }
+        let root = &h.roots[i];
+        if depth[root.id] == DEAD {
+            depth[root.id] = 0;
+            reason[root.id] = i;
+        }
+    }
+    Answer { depth, reason, rounds: 0, visits: 0 }
+}
+
+// A round may publish into depth d, but reads only depths < d.
+// Every productive round marks a previously unmarked object.
+// Include the final round without a discovery in the cost.
+pub fn scan(h: &Heap) -> Answer {
+    excluding(h, &vec![false; h.roots.len()])
+}
+
+pub fn excluding(h: &Heap, omitted: &[bool]) -> Answer {
+    let mut a = start(h, omitted);
+    loop {
+        a.rounds += 1;
+        let mut changed = false;
+        for i in 0..h.rules.len() {
+            let r = &h.rules[i];
+            a.visits += 1;
+            if r.weak || a.depth[r.source] >= a.rounds {
+                continue;
+            }
+            if r.key != 0 && a.depth[r.key] >= a.rounds {
+                continue;
+            }
+            if a.depth[r.target] == DEAD {
+                a.depth[r.target] = a.rounds;
+                a.reason[r.target] = i;
+                changed = true;
+            }
+        }
+        if !changed {
+            return a;
+        }
+    }
+}
+
+impl crate::measure::Method for crate::measure::Scan {
+    type Output = Answer;
+
+    fn analyze(&self, h: &Heap, omitted: &[bool]) -> Answer {
+        excluding(h, omitted)
+    }
+}

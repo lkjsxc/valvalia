@@ -1,0 +1,50 @@
+// A compact per-query report for comparing strategies. Keep the
+// result observable even when two strategies visit different rules.
+use crate::dump::Heap;
+use crate::mark::{Answer, DEAD};
+use crate::removal;
+
+pub trait Method {
+    type Output;
+    fn analyze(&self, h: &Heap, omitted: &[bool]) -> Self::Output;
+}
+
+pub struct Scan {}
+pub struct Waiting {}
+
+fn summary(h: &Heap, a: &Answer) -> String {
+    let mut count = 0usize;
+    let mut bytes = 0usize;
+    let mut depth_sum = 0usize;
+    let mut reason_sum = 0usize;
+    for o in &h.objects {
+        let depth = a.depth[o.id];
+        if depth != DEAD {
+            count += 1;
+            bytes += o.size;
+            depth_sum += depth;
+            if depth > 0 {
+                reason_sum += h.rules[a.reason[o.id]].id;
+            }
+        }
+    }
+    format!("measure {} {} {count} {bytes} {depth_sum} {reason_sum}\n",
+        a.rounds, a.visits)
+}
+
+fn sample<M: Method<Output = Answer>>(method: &M, h: &Heap, omitted: &[bool]) -> String {
+    let answer = method.analyze(h, omitted);
+    summary(h, &answer)
+}
+
+pub fn query(h: &Heap, words: &[&str]) -> String {
+    let omitted = match removal::mask(h, &words[1..]) {
+        Ok(mask) => mask,
+        Err(code) => return format!("error {code}\n"),
+    };
+    if words[0] == "scan" {
+        sample(&Scan {}, h, &omitted)
+    } else {
+        sample(&Waiting {}, h, &omitted)
+    }
+}
