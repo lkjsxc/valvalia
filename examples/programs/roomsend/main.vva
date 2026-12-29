@@ -12,6 +12,7 @@ use crate::sheet::Sheet;
 fn execute(command: &str, sheet: &Sheet) -> Result<String, Fault> {
     match command {
         "inspect" => Ok(inspect::describe(sheet)),
+        "stereo" => direct::stereo(sheet),
         "mono L" => direct::mono(sheet, false),
         "mono R" => direct::mono(sheet, true),
         _ => Err(fail(1, "command")),

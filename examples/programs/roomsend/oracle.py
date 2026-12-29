@@ -49,3 +49,14 @@ def level(total):
 def mono(totals):
     clipped = sum(level(x)[1] for x in totals)
     return "".join(f"{x} {level(x)[0]}\n" for x in totals) + f"frames {len(totals)} clips {clipped}\n"
+
+
+def frames(filters, tracks):
+    from itertools import zip_longest
+    return list(zip_longest(*(gather(filters, tracks, c) for c in range(2)), fillvalue=0))
+
+
+def stereo(sums):
+    clips = [sum(level(row[c])[1] for row in sums) for c in range(2)]
+    return "".join(f"{l} {r} {level(l)[0]} {level(r)[0]}\n" for l, r in sums) + (
+        f"frames {len(sums)} clips {clips[0]} {clips[1]}\n")

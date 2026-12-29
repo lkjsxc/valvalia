@@ -1,5 +1,5 @@
 """Cumulative checks from the repository root. One compilation per request batch."""
-from oracle import Track, gather, mono, sheet
+from oracle import Track, frames, stereo, gather, mono, sheet
 import argparse
 import difflib
 import os
@@ -63,6 +63,16 @@ def cases(stage):
         yield "mono L", "error 1 one-track\n"
 
 
+    if stage >= 3:
+        for a, b in [([256], [1, -2, 3]), ([0, -256], [128]), ([0], [0])]:
+            filters = {"a": a, "b": b}
+            tracks = [Track("x", 2, "a", "b", [-32768, 0, 32767, 1])]
+            text = sheet(filters, tracks)
+            for c, name in enumerate("LR"):
+                yield f"mono {name}\n" + text, mono(gather(filters, tracks, c))
+            yield "stereo\n" + text, stereo(frames(filters, tracks))
+
+
 def batch(rows):
     source = "\n---\n".join(x for x, _ in rows).encode()
     assert len(source) <= 131072
@@ -85,7 +95,7 @@ def verify(engine, stage, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 3), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 4), required=True)
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as scratch:

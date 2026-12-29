@@ -88,6 +88,33 @@ fn channel(s: &Sheet, t: &Track, side: usize) -> Vec<i64> {
     sums
 }
 
+fn stereo(sums: &[[i64; 2]]) -> String {
+    let mut text = String::new();
+    let mut clips = [0usize;2];
+    for &[l,r] in sums {
+        let (a,x) = scale(l);
+        let (b,y) = scale(r);
+        clips[0] += x;
+        clips[1] += y;
+        text += &format!("{l} {r} {a} {b}\n");
+    }
+    text + &format!("frames {} clips {} {}\n", sums.len(), clips[0], clips[1])
+}
+
+fn mix(s: &Sheet) -> Vec<[i64; 2]> {
+    let mut sums = vec![];
+    for t in &s.tracks {
+        for side in 0..2 {
+            let values = channel(s, t, side);
+            sums.resize(values.len().max(sums.len()), [0i64;2]);
+            for (dst, x) in sums.iter_mut().zip(values) {
+                dst[side] += x;
+            }
+        }
+    }
+    sums
+}
+
 fn request(src: &str) -> Answer<String> {
     if src.len() > 65536 {return Err((0, "sheet-size"))}
     let s = parse(src)?;
@@ -103,6 +130,10 @@ fn request(src: &str) -> Answer<String> {
             text += &format!("{wide} {pcm}\n");
         }
         return Ok(text + &format!("frames {} clips {clips}\n", sums.len()));
+    }
+    if cmd == "stereo" {
+        if s.tracks.len() != 1 {return Err((1,"one-track"))}
+        return Ok(stereo(&mix(&s)));
     }
     if cmd != "inspect" {return Err((1,"command"))}
     let mut text = String::from("rate 8000\n");

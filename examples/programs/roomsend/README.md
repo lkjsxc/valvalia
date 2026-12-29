@@ -6,8 +6,8 @@ Run from the repository root with the compiler and its sibling library.
 ```sh
 p=examples/programs/roomsend
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter --grant input --grant out < "$p/fixtures/click.mix"
-python3 -B "$p/check.py" interpreter --through 2
-python3 -B "$p/check.py" native --through 2
+python3 -B "$p/check.py" interpreter --through 3
+python3 -B "$p/check.py" native --through 3
 rustc --edition=2021 -O "$p/reference.rs" -o target/room-ref
 target/room-ref < "$p/fixtures/click.mix"
 ```
@@ -33,3 +33,7 @@ offset j contributes sample × tap at input time + j. The largest product
 magnitude is 2²³. At most 64 samples from each of eight tracks reach a given
 channel and frame, bounding even partial sums by 2³² in i64. Divide by 256
 toward zero after summing and count out-of-range results before clamping.
+
+`stereo` takes one track. It prints wide left, wide right, PCM left, PCM right
+per frame, padding the shorter side with zeros. The footer is
+`frames COUNT clips LEFT RIGHT`.
