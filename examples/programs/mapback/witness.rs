@@ -59,6 +59,7 @@ fn request(data: &[u8]) -> Result<String, Fault> {
             text += &z;
             Ok(text)
         }
+        Some(b'R') => reverse(&mut r),
         _ => Err(fail("command", 0)),
     }
 }
@@ -162,4 +163,27 @@ fn lookup(b: &input::Bundle, rows: &[Raw], frames: &[input::Frame], base: usize)
         out += &format!("{} {result}\n", base+i);
     }
     out
+}
+
+fn reverse(r: &mut Reader<'_>) -> Result<String, Fault> {
+    let b = r.bundle()?;
+    let rows = decode(&b)?;
+    let mut out = String::new();
+    for _ in 0..r.number(256)? {
+        let key = [r.number(255)? as i64, r.number(1000000)? as i64, r.number(1000000)? as i64];
+        let limit = r.number(1000000)?;
+        let mut hits = vec![];
+        for (i, (line, _, fields)) in rows.iter().enumerate() {
+            if fields.get(1..4) != Some(&key) || fields[0] as usize >= limit { continue; }
+            let end = rows.get(i+1).filter(|(n, _, _)| n == line)
+                .map_or(b.lengths[*line], |(_, _, next)| next[0] as usize).min(limit);
+            let mut span = format!("{} {} {end}", line, fields[0]);
+            if let Some(&n) = fields.get(4) { span += &format!(" {} {}", n, b.names[n as usize]); }
+            hits.push(span);
+        }
+        out += &format!("ranges {}\n", hits.len());
+        for s in hits { out += &format!("{s}\n"); }
+    }
+    r.end()?;
+    Ok(out)
 }

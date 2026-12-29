@@ -137,6 +137,30 @@ def mutation(engine):
     raise AssertionError("wrong version passed")
 
 
+def ranges(cells, key, limit):
+    for i, row in enumerate(cells):
+        offset = 0
+        for marker, runs in itertools.groupby(row[:limit]):
+            end = offset + len(list(runs))
+            if marker and marker[1:4] == key:
+                name = marker[4] if len(marker) == 5 else None
+                yield i, offset, end, name
+            offset = end
+
+
+def breakpoint_case(lines, lengths, queries):
+    cells = paint(lines, lengths)
+    result = []
+    for *key, limit in queries:
+        hits = list(ranges(cells, tuple(key), limit))
+        result.append(f"ranges {len(hits)}")
+        for i, start, end, name in hits:
+            suffix = "" if name is None else f" {name} {NAMES[name]}"
+            result.append(f"{i} {start} {end}" + suffix)
+    q = pack(len(queries)) + "".join(pack(*row) for row in queries)
+    return Case("R" + specimen(lines, lengths) + q, "\n".join(result))
+
+
 def cases(stage):
     sample = (HERE / "sample.in").read_text().rstrip("\n")
     yield Case(sample, "build v1 a.js 1 1 1 6 2\nframe a.js 0 1\nframe a.js 0 3")
@@ -204,6 +228,13 @@ def cases(stage):
             cmd = "F" + pack("v") + specimen(lines, lengths) + frames(*trace)
             yield Case(cmd, report("v", results))
 
+    if stage >= 6:
+        for lines, lengths in maps():
+            queries = [(*key, end) for key in (A, B) for end in range(max(lengths) + 1)]
+            yield breakpoint_case(lines, lengths, queries)
+        yield breakpoint_case([[(1, *A), (3, *A), (5,)]], [8],
+                              [(*A, n) for n in range(9)] + [(2, 1, 2, 9)])
+
 
 def compare(cmd, tests, timeout=50):
     batch = "".join(t.line + "\n" for t in tests).encode()
@@ -231,7 +262,7 @@ def program(engine, main=HERE / "main.vva"):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 6))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 7))
     parser.add_argument("--mutation", action="store_true")
     args = parser.parse_args()
     WORK.mkdir(exist_ok=True, parents=True)

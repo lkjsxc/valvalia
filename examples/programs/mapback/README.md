@@ -7,8 +7,8 @@ its library beside it and rustc on PATH.
 "$VALVALIA_COMPILER" run examples/programs/mapback/main.vva --no-store \
   --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native \
   --grant input --grant out < examples/programs/mapback/sample.in
-python3 -B examples/programs/mapback/check.py interpreter --through 5
-python3 -B examples/programs/mapback/check.py native --through 5
+python3 -B examples/programs/mapback/check.py interpreter --through 6
+python3 -B examples/programs/mapback/check.py native --through 6
 ```
 
 Send one command per LF-delimited record. Each reply ends with a line containing
@@ -49,3 +49,9 @@ or the exact source index, spelling, original line and column, optionally name
 index and spelling. A marker starts at its own column and stops just before the
 next marker on that line. Use `--mutation` with either check command to verify
 the unmapped-marker control in a temporary source copy.
+
+`R` takes a bundle and a list of up to 256 queries. Each gives an exact source
+index, original line, column and exclusive generated column limit (use 1000000
+for no clipping). Each answer lists generated line, start, exclusive end and
+optional name index and spelling in generated order. Missing indexes have no
+matches. A reply can contain up to 16384 ranges in total.
