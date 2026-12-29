@@ -65,6 +65,7 @@ fn request(line: &str) -> String {
         Ok(g) => g, Err((i, why)) => return format!("error {i} {why}"),
     };
     let mut out = String::new();
+    let mut saved = "saved 0.0".to_owned();
     let mut desk = Desk::default();
     let mut e = Evidence::start(&g, 1);
     for (i, command) in script.split(';').enumerate() {
@@ -74,7 +75,13 @@ fn request(line: &str) -> String {
             ["graph"] => g.graph(),
             ["causes"] => g.explain(&e.live),
             ["rank"] => e.ranked(&g),
+            ["audit"] => saved.clone(),
+            ["round",w,b] => if let Some((width,budget))=layout(w,b) {
+                let (text,slots)=summary(&g,&e,&desk,width,budget);
+                saved=slots; text
+            } else {"reject layout".into()},
             ["restart"] => {
+                saved = "saved 0.0".to_owned();
                 desk = Desk::default();
                 e = Evidence::start(&g,e.run+1);
                 format!("restart {}",e.run)
@@ -343,4 +350,59 @@ fn play(g:&Graph, budget:usize, reverse:bool, tape:&str) -> String {
         let status = d.reply(g,&mut e,"1",&serial.to_string(),name,value);
         if status.starts_with("reject") {text.push_str(&status); return text}
     }
+}
+
+fn all(n: usize, budget: usize) -> Vec<Vec<usize>> {
+    let mut choices: Vec<_> = (1..=n).map(|i|vec![i]).collect();
+    if budget == 2 {
+        for i in 1..=n {
+            for j in i+1..=n {choices.push(vec![i,j]);}
+        }
+    }
+    choices
+}
+
+fn layout(w: &str, b: &str) -> Option<(usize, usize)> {
+    if matches!(w,"1"|"2"|"3"|"4") && matches!(b,"1"|"2") {
+        Some((w.parse().unwrap(),b.parse().unwrap()))
+    } else {None}
+}
+
+fn shard(g:&Graph,e:&Evidence,slots:usize,budget:usize,slot:usize) -> Vec<Score> {
+    all(g.names.len()-2,budget).into_iter().skip(slot).step_by(slots)
+        .filter(|ids| ids.iter().all(|&id| !e.closed[id] &&
+            e.live.iter().any(|&c|g.fails(id,c)) &&
+            e.live.iter().any(|&c|!g.fails(id,c))))
+        .map(|ids|Score::predict(g,&e.live,ids)).collect()
+}
+
+fn summary(g:&Graph,e:&Evidence,d:&Desk,width:usize,budget:usize) -> (String,String) {
+    let mut s = format!("round {}.{}",e.run,e.log.len());
+    let mut audit = format!("saved {}.{}",e.run,e.log.len());
+    let mut leaders=vec![];
+    for k in 0..width {
+        let mut scores=shard(g,e,width,budget,k);
+        write!(audit," [{k} ").unwrap();
+        for score in &scores {
+            let masks=score.groups.iter().map(|group|group.iter().map(|&i|1u64<<i).sum::<u64>()
+                        .to_string()).collect::<Vec<_>>().join(",");
+            write!(audit,"{}={masks} ",score.name(g)).unwrap();
+        }
+        audit.push(']');
+        scores.sort_by_key(Score::key);
+        write!(s," [{k} {}",scores.len()).unwrap();
+        for score in scores.into_iter().take(2) {
+            let sizes=score.groups.iter().map(|v|v.len().to_string()).collect::<Vec<_>>().join(",");
+            write!(s," {}={sizes}",score.name(g)).unwrap();
+            leaders.push(score);
+        }
+        s.push(']');
+    }
+    leaders.sort_by_key(Score::key);
+    let mut reference = e.scores(g,budget);
+    reference.sort_by_key(Score::key);
+    assert!(leaders.iter().take(2).eq(reference.iter().take(2)));
+    if !d.open.is_empty() {write!(s," {} provisional",d.pending(g,e)).unwrap();}
+    write!(s," {}",e.advice(g,budget)).unwrap();
+    (s,audit)
 }

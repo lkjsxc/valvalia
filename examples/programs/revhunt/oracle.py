@@ -37,6 +37,7 @@ class Search:
         self.run = run
         self.log = []
         self.open = {}
+        self.saved = "saved 0.0"
         self.serial = 0
         self.closed = {0, self.tip}
 
@@ -69,6 +70,14 @@ class Search:
         return "causes " + " ".join(paths)
 
     def execute(self, cmd):
+        if cmd == "audit":
+            return self.saved
+        if cmd.startswith("round "):
+            _, width, budget = cmd.split()
+            if width not in ("1", "2", "3", "4") or budget not in ("1", "2"):
+                return "reject layout"
+            result, self.saved = self.summary(int(width), int(budget))
+            return result
         if cmd == "causes":
             return self.causes()
         if cmd == "rank":
@@ -167,6 +176,27 @@ class Search:
         return " ".join(["pending", *(f"{self.run}.{k}={self.names[t]}"
                                       for k, t in self.open.items())])
 
+    def summary(self, width, budget):
+        from itertools import combinations
+        full = [ids for k in range(1, budget+1)
+                for ids in combinations(range(1, self.tip), k)]
+        tag = f"{self.run}.{len(self.log)}"
+        result, audit = "round " + tag, "saved " + tag
+        scores = self.scores(budget)
+        for slot in range(width):
+            owned = [s for s in scores if s[-1] in full[slot::width]]
+            result += f" [{slot} {len(owned)}"
+            audit += f" [{slot} "
+            for *_, ids in owned:
+                masks = [sum(1 << i for i in group) for group in self.groups(ids)]
+                audit += self.label(ids) + "=" + ",".join(map(str, masks)) + " "
+            for *_, ids in sorted(owned)[:2]:
+                result += " " + self.label(ids) + "=" + ",".join(
+                    str(len(g)) for g in self.groups(ids))
+            audit += "]"
+            result += "]"
+        return result + " " + self.execute(f"plan {budget}"), audit
+
     def hunt(self, cause, skips, budget, reverse):
         direction = "last" if reverse else "first"
         tape = "".join("s" if skips & (1 << (t-1)) else "f" if t in self.worlds[cause] else "p"
@@ -198,14 +228,20 @@ class Search:
 def exhaustive():
     total = reverse = 0
     for graph in graphs():
+        commands, answers = [], []
         for cause in range(1, 5):
             for skips in range(8):
                 for budget in (1, 2):
                     pair, case = Search(graph).hunt(cause, skips, budget, False)
-                    yield case
+                    commands.append(case[0].split("|")[1])
+                    answers.append(case[1])
                     total += 1
                     if pair:
-                        yield Search(graph).hunt(cause, skips, budget, True)[1]
+                        _, (line, answer) = Search(graph).hunt(cause, skips, budget, True)
+                        commands.append(line.split("|")[1])
+                        answers.append(answer)
                         reverse += 1
+        assert len(commands) == len(answers) == 96
+        yield graph + "|" + ";".join(commands), " / ".join(answers)
     assert total == 512 and reverse > 0
     print(f"oracle searches {total} plus {reverse} reversed")

@@ -1,0 +1,89 @@
+// Slot membership is independent of the current evidence. Number ALL
+// interior tests, then all ordered-by-ID combinations, even after closure.
+use crate::scoring::Tests;
+
+pub fn ordinal(n: usize, t: Tests) -> usize {
+    let i = t.first;
+    if t.second == 0 {
+        return i - 1;
+    }
+    // The first i-1 rows contain (n-1) + ... + (n-i+1) cells.
+    let before = (i - 1) * (2 * n - i) / 2;
+    n + before + (t.second - i - 1)
+}
+
+pub fn owner(n: usize, width: usize, t: Tests) -> usize {
+    ordinal(n, t) % width
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Layout {
+    pub width: usize,
+    pub budget: usize,
+}
+
+pub fn parse(width: &str, budget: &str) -> Option<Layout> {
+    let w = match width {
+        "1" => 1usize,
+        "2" => 2usize,
+        "3" => 3usize,
+        "4" => 4usize,
+        _ => return None,
+    };
+    let b = match budget {
+        "1" => 1usize,
+        "2" => 2usize,
+        _ => return None,
+    };
+    Some(Layout { width: w, budget: b })
+}
+
+pub struct Cursor {
+    n: usize,
+    first: usize,
+    second: usize,
+    pairs: bool,
+    done: bool,
+}
+
+pub fn choices(n: usize, budget: usize) -> Cursor {
+    Cursor {
+        n,
+        first: 1,
+        second: 0,
+        pairs: budget == 2,
+        done: n == 0,
+    }
+}
+
+impl Iterator for Cursor {
+    type Item = Tests;
+
+    fn next(&mut self) -> Option<Tests> {
+        if self.done {
+            return None;
+        }
+        let t = Tests {
+            first: self.first,
+            second: self.second,
+        };
+        if self.second == 0 {
+            if self.first < self.n {
+                self.first += 1;
+            } else if self.pairs && self.n >= 2 {
+                self.first = 1;
+                self.second = 2;
+            } else {
+                self.done = true;
+            }
+        } else if self.second < self.n {
+            self.second += 1;
+        } else if self.first + 1 < self.n {
+            self.first += 1;
+            self.second = self.first + 1;
+        } else {
+            self.done = true;
+        }
+        Some(t)
+    }
+}

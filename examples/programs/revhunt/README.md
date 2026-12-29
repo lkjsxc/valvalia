@@ -13,8 +13,8 @@ From the repository root with VALVALIA_COMPILER pointing at the binary beside li
 ```sh
 p=examples/programs/revhunt
 echo 'R A:R B:R T:B,A | graph' | "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter --grant input --grant out
-python3 -B "$p/check.py" interpreter --through 8
-python3 -B "$p/check.py" native --through 8
+python3 -B "$p/check.py" interpreter --through 9
+python3 -B "$p/check.py" native --through 9
 ```
 
 The check also builds the independent witness with rustc and saves input and
@@ -54,3 +54,10 @@ means there is a ticket outstanding and the following advice is provisional.
 A restart cancels all pending tickets, clears evidence and increments the
 run number on the same graph. Ticket serials start again at one. Run numbers
 are scoped to one script.
+
+round S B distributes singles and then pairs by position modulo S (1–4
+slots), with budget B. The positions include every interior test, even
+after closure. The owner retains groups between compatible rounds and checks
+the proposals against a fresh scan before committing. Each slot reports its
+index, useful choices examined and two best group-size vectors when present.
+The audit command dumps all retained group masks, with bit i for cause i.

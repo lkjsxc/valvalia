@@ -1,0 +1,64 @@
+use crate::scoring::{self, Tests, Score};
+
+// A local third place cannot beat either local leader in the global order.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Entry {
+    pub score: Score,
+    pub sizes: [usize; 4],
+}
+
+pub fn entry(t: Tests, groups: &[u64; 4]) -> Entry {
+    let sizes = scoring::sizes(groups);
+    Entry {
+        score: scoring::score(t, &sizes),
+        sizes,
+    }
+}
+
+pub struct Top {
+    pub entries: Vec<Entry>,
+}
+
+pub fn empty() -> Top {
+    Top { entries: Vec::new() }
+}
+
+pub fn offer(top: &mut Top, item: Entry) {
+    if top.entries.len() == 2 {
+        if top.entries[1].score <= item.score {
+            return;
+        }
+        top.entries.pop();
+    }
+    if !top.entries.is_empty() && item.score < top.entries[0].score {
+        top.entries.insert(0, item);
+    } else {
+        top.entries.push(item);
+    }
+}
+
+pub fn merge(top: &mut Top, part: &Top) {
+    for &item in &part.entries {
+        offer(top, item);
+    }
+}
+
+pub fn same(a: &Top, b: &Top) -> bool {
+    if a.entries.len() != b.entries.len() {
+        return false;
+    }
+    for i in 0..a.entries.len() {
+        if a.entries[i] != b.entries[i] {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn at(top: &Top, i: usize) -> Option<Score> {
+    if i < top.entries.len() {
+        Some(top.entries[i].score)
+    } else {
+        None
+    }
+}

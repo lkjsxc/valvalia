@@ -94,6 +94,17 @@ def cases(stage):
             "reply 2 2 B fail;state;plan 2;restart;causes;issue 2;reply 2 2 B skip;pending")
 
 
+    if stage >= 9:
+        for i, graph in enumerate(graphs()):
+            width = 1 + i % 4
+            cmd = f"round {width} 2;audit"
+            yield Search(graph).case(f"{cmd};pass A;{cmd};skip C;{cmd};round 2 1;audit")
+        yield Search("R A:R B:A T:B").case("round 4 2;issue 2;reply 1 1 A skip;round 4 2;"
+                                             "reply 1 2 B fail;round 4 2;audit;restart;audit")
+        yield "R T:R|round 5 1;round 2 0", "reject layout / reject layout"
+        yield Search("R T:R").case("round 4 2;audit")
+
+
 def run(cmd, data=b"", timeout=300):
     result = subprocess.run(cmd, cwd=ROOT, input=data, stdout=subprocess.PIPE,
                             timeout=timeout, check=True)
