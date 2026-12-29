@@ -1,0 +1,16 @@
+launch 6 old fg 2 7
+wait 6 1
+exit 6 1 7 111
+stop 6 1 2
+wait 6 1
+exit 6 1 2 3
+launch 6 new fg 2 7
+wait 6 1
+wait 6 1
+launch 6 new fg 2 7
+exit 6 1 2 42
+interrupt
+wait 6 1
+exit 6 2 2 19
+exit 6 2 7 0
+wait 6 2

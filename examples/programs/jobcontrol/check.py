@@ -5,7 +5,7 @@ import shutil
 from pathlib import Path
 import subprocess
 import tempfile
-from itertools import zip_longest
+from itertools import zip_longest, product
 
 from oracle import expected
 
@@ -30,13 +30,21 @@ def compare(who, actual, answer):
             raise AssertionError(f"{who} row {i}: got {a!r}, expected {b!r}")
 
 
-def cases(n):
+def cases(n, exhaustive=False):
     for path in sorted((HERE / "fixtures").glob("*.log")):
         if int(path.stem) <= n:
             for part in path.read_text().split("\n.\n"):
                 yield part.splitlines()
     if n >= 4:
         yield (HERE / "fixtures/04-extra.txt").read_text().splitlines()
+    if n >= 6:
+        yield [cmd for s in range(1, 65) for cmd in
+               ("launch 1 tiny bg 1", f"exit 1 {s} 1 7", f"wait 1 {s}")] + ["launch 1 full bg 1"]
+    if exhaustive:
+        moves = [f"{op} 1 1 {pid}" + (f" {code}" if op == "exit" else "")
+                 for pid, code in [(1, 3), (2, 7)] for op in ["stop", "continue", "exit"]]
+        for sequence in product(moves, repeat=4):
+            yield ["launch 1 ab fg 1 2", *sequence, "interrupt", "wait 1 1"]
     yield ["x" * 257, "launch 1 ok bg 9"]
 
 
@@ -66,8 +74,8 @@ def mutation(command, work):
     print("Mutation caught, delivery [9, 2] became [], control [] unchanged")
 
 
-def check(engine, n, work):
-    logs = list(cases(n))
+def check(engine, n, work, exhaustive):
+    logs = list(cases(n, exhaustive))
     data = encode(logs)
     golden = work / "expected.txt"
     golden.write_bytes(expected(logs))
@@ -77,7 +85,7 @@ def check(engine, n, work):
     compare("Rust", run([rust], data), answer)
     command = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine,
                "--grant", "input", "--grant", "out"]
-    compare(engine, run(command, data), answer)
+    compare(engine, run(command, data, timeout=1200 if exhaustive else 90), answer)
     if n >= 4:
         mutation(command, work)
     print(f"PASS {engine} through {n}, Rust + Python, {len(logs)} logs, "
@@ -88,7 +96,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
     parser.add_argument("--through", type=int, choices=range(1, 14), required=True)
+    parser.add_argument("--exhaustive", action="store_true", help="add all 1296 histories")
     options = parser.parse_args()
     TARGET.mkdir(exist_ok=True, parents=True)
     with tempfile.TemporaryDirectory(dir=TARGET) as tmp:
-        check(options.engine, options.through, Path(tmp))
+        check(options.engine, options.through, Path(tmp), options.exhaustive)

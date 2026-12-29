@@ -102,38 +102,42 @@ class Model:
             ids = [pid for job in self.jobs.values() if job.serial == owner
                    for pid in job.history if job.state(pid) in ("R", "S")]
             return f"deliver {ids}"
-        if op != "wait":
-            if j not in self.jobs:
-                return "unknown"
-            job = self.jobs[j]
-            if job.serial != s:
-                return "stale"
-            if op in ("fg", "bg"):
-                if job.kind() == "done":
-                    return "finished"
-                if op == "fg" and self.terminal(at)[0]:
-                    return "occupied"
-                if op == "bg" and job.kind() != "stopped":
-                    return "active"
-                stopped = [pid for pid in job.history if job.state(pid) == "S"]
-                if job.kind() == "stopped":
-                    job.changed = at
-                for pid in stopped:
-                    job.history[pid].append((at, "continue", 0))
-                if op == "fg":
-                    self.takeover = at, job
-                return f"resume {OPS.index(op)+1} {stopped}"
-            if p not in job.history:
-                return "member"
-            allowed = {"R": ["stop", "exit"], "S": ["continue", "exit"]}
-            if op not in allowed.get(job.state(p), []):
-                return "transition"
-            before = job.kind()
-            job.history[p].append((at, op, x))
-            if job.kind() != before:
+        if j not in self.jobs:
+            return "unknown"
+        job = self.jobs[j]
+        if job.serial != s:
+            return "stale"
+        if op == "wait":
+            if job.kind() != "done":
+                return "pending"
+            del self.jobs[j]
+            return f"wait {j}@{s} {job.state(next(reversed(job.history)))}"
+        if op in ("fg", "bg"):
+            if job.kind() == "done":
+                return "finished"
+            if op == "fg" and self.terminal(at)[0]:
+                return "occupied"
+            if op == "bg" and job.kind() != "stopped":
+                return "active"
+            stopped = [pid for pid in job.history if job.state(pid) == "S"]
+            if job.kind() == "stopped":
                 job.changed = at
-            return f"report {OPS.index(op)+1} {j}@{s} {p}"
-        return f"op {OPS.index(op)+1} {j}@{s} {p} {x}"
+            for pid in stopped:
+                job.history[pid].append((at, "continue", 0))
+            if op == "fg":
+                self.takeover = at, job
+            return f"resume {OPS.index(op)+1} {stopped}"
+        if p not in job.history:
+            return "member"
+        allowed = {"R": ["stop", "exit"], "S": ["continue", "exit"]}
+        if op not in allowed.get(job.state(p), []):
+            return "transition"
+        before = job.kind()
+        job.history[p].append((at, op, x))
+        if job.kind() != before:
+            job.changed = at
+        return f"report {OPS.index(op)+1} {j}@{s} {p}"
+
 
     def replay(self, lines):
         for at, line in enumerate(lines, 1):

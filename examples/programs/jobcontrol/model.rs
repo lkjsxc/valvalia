@@ -131,7 +131,19 @@ fn decode(
             .collect();
         return Ok(format!("deliver {delivery:?}"));
     }
-    if op != 8 {
+    if op == 8 {
+        let Some(i) = jobs.iter().position(|job| job.j == j) else {
+            return Ok("unknown".into());
+        };
+        if jobs[i].serial != s {
+            return Ok("stale".into());
+        }
+        if jobs[i].summary().0 != "done" {
+            return Ok("pending".into());
+        }
+        let job = jobs.remove(i);
+        return Ok(format!("wait {j}@{s} {}", job.pipeline.last().unwrap().1));
+    } else {
         let Some(job) = jobs.iter_mut().find(|job| job.j == j) else {
             return Ok("unknown".into());
         };
@@ -181,7 +193,6 @@ fn decode(
         }
         return Ok(format!("report {op} {j}@{s} {p}"));
     }
-    Ok(format!("op {op} {j}@{s} {p} {x}"))
 }
 
 fn main() {
