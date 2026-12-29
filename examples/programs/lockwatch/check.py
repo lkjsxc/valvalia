@@ -8,6 +8,7 @@ from oracle import expected
 from histories import histories
 from mutation import omission
 from speed import measurements
+import mistakes
 
 HERE = Path(__file__).resolve().parent
 WORK = Path("target/lockwatch")
@@ -121,6 +122,8 @@ def check(engine, n):
         omission(HERE, WORK, reader_pair(), execute, compare)
     if n >= 11:
         profile(engine, rust)
+    if n >= 12:
+        mistakes.verify(HERE, WORK, V, FLAGS, engine)
     print(f"complete through {n} {engine} and Rust: {len(blocks)}/{len(blocks)} traces, "
           f"{len(want.splitlines())} lines each")
 
@@ -128,7 +131,7 @@ def check(engine, n):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 12))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 13))
     args = parser.parse_args()
     try:
         check(args.engine, args.through)

@@ -1,0 +1,9 @@
+fn example() -> usize {
+    let mut table = vec![1usize];
+    std::task::update(&mut table, |old| {
+        old[0] = 2;
+        old[0]
+    }, |old| old.len(), |out, a, b| { out.push(a + b); });
+    table[0]
+}
+fn main() -> usize { example() }

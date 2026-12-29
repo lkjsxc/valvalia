@@ -1,0 +1,7 @@
+fn example() -> usize {
+    let mut rows = vec![String::from("X")];
+    let view = rows[0].as_str();
+    rows[0] = String::from("Y");
+    view.len()
+}
+fn main() -> usize { example() }

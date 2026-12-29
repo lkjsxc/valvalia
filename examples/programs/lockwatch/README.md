@@ -9,8 +9,8 @@ P=examples/programs/lockwatch
 mkdir -p target
 rustc --edition=2021 "$P/model.rs" -o target/watch
 target/watch < "$P/fixtures/trace.txt"
-python3 -B "$P/check.py" interpreter --through 11
-python3 -B "$P/check.py" native --through 11
+python3 -B "$P/check.py" interpreter --through 12
+python3 -B "$P/check.py" native --through 12
 ~~~
 
 Separate runs by a line containing two hyphens. Start with the header
@@ -182,3 +182,20 @@ to 19.0 µs natively. Rust took longer with the prefix check on that input.
 The longest single interval was the interpreter's 673 ms group search
 on the long queue after rebuilding. That queue has no cycle and reaches
 66 dependencies. The [25-line input](fixtures/hot.txt) reproduces the case.
+
+## Ownership controls
+
+The six sources in mistakes are intentionally invalid. The check generates
+a neighboring valid use for each under target/lockwatch/controls. It checks
+the first diagnostic code, reason and location and executes each valid
+program for the value 1. Rust gets a printing entry and, for the shared
+table test, a scoped implementation of the same read and commit boundary.
+
+| Use | valvalia | Rust | Passing change |
+| --- | --- | --- | --- |
+| Clear map holding entry | E_BORROW 5:5 | E0499 | Remove clear |
+| Lend queue twice | E_BORROW 9:26 | E0499 | Lend a second queue |
+| Return local name | E_BORROW 1:1 | E0515 | Return caller's view |
+| Replace borrowed row | E_BORROW 4:5 | E0502 | Keep an owned copy |
+| Read moved batch | E_MOVE 5:5 | E0382 | Use returned count |
+| Mutate shared table | E_BORROW 4:9 | E0596 | Read in the worker |

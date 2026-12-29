@@ -1,0 +1,6 @@
+fn label<'a>(input: &'a str) -> &'a str {
+    let local = input.to_string();
+    local.as_str()
+}
+fn example() -> usize { label("X").len() }
+fn main() -> usize { example() }
