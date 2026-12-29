@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import shutil
 from performance import check_speed
+from scoped import check_scoped
 from ownership import check_ownership
 from oracle import answers, paired, exhaustive, OLD, batched, splits, NEW, FAILED
 
@@ -210,13 +211,15 @@ def check(engine, stage, root):
         check_speed(root, rust, cmd, run, engine)
     if stage >= 12:
         check_ownership(root, V, COMMON, engine, RUST, run)
-    print(f"PASS through {stage} {engine} + Rust, {len(data)} scripts, {len(expected)} bytes")
+    if stage >= 13:
+        check_scoped(root, V, COMMON, engine, rust, run, compare)
+    print(f"PASS through {stage} {engine} + Rust, {len(data)} scripts, {len(expected)} bytes, complete")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 13), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 14), required=True)
     args = parser.parse_args()
     Path("target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir="target") as work:

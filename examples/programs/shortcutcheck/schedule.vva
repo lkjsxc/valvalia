@@ -56,3 +56,19 @@ pub fn tick(plan: &mut Vec<Pass>, stop: usize, previous: usize, now: usize,
     let kind = if finish { Kind::End } else { Kind::Advance };
     add(plan, Pass { kind, start: stop, stop, at: now }, line)
 }
+
+// A complete comparison can use the same bounded packets without
+// exposing pass boundaries or requiring extra commands in the file.
+// At MAX_KEYS this needs 64 key batches and a final time-only pass.
+pub fn whole(keys: &[crate::model::Key], end: usize) -> Vec<Pass> {
+    let mut passes = Vec::new();
+    let mut start = 0usize;
+    while start < keys.len() {
+        let stop = keys.len().min(start + MAX_BATCH);
+        let at = keys[stop - 1].time;
+        passes.push(Pass { kind: Kind::Keys, start, stop, at });
+        start = stop;
+    }
+    passes.push(Pass { kind: Kind::End, start, stop: start, at: end });
+    passes
+}

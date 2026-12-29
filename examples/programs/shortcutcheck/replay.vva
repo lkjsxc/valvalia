@@ -44,6 +44,37 @@ impl Slot {
         }
     }
 
+    // The owner checks the returned cursor against the original keys
+    // while the batch itself has already gone away. Walking at most
+    // MAX_WIDTH keys also covers a prefix saved by a cancelling pass.
+    pub fn holds(&self, tree: &Tree, expected: &[Key]) -> bool {
+        if expected.len() != self.pending.len() {
+            return false;
+        }
+        let mut node = 0usize;
+        let mut best = None;
+        let mut ignored = 0usize;
+        for i in 0..expected.len() {
+            let a = &expected[i];
+            let b = &self.pending[i];
+            if a.number != b.number || a.time != b.time || a.id != b.id {
+                return false;
+            }
+            let Some(child) = tree.step(node, a.id, &mut ignored) else {
+                return false;
+            };
+            // A leaf should have fired immediately.
+            if !tree.longer(child) {
+                return false;
+            }
+            node = child;
+            if let Some(row) = tree.binding(child) {
+                best = Some(row);
+            }
+        }
+        self.node == node && self.best == best
+    }
+
     fn flush(&mut self, map: &Map, tree: &Tree, now: usize, why: Reason,
              out: &mut Vec<Decision>) {
         self.expiry = None;

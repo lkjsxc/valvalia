@@ -1,3 +1,4 @@
+mod execution;
 mod measure;
 mod model;
 mod delivery;
@@ -35,9 +36,9 @@ fn load(root: &mut ReadDirectory) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-fn evaluate(text: &str, id: usize, saved: &mut audit::Saved) -> String {
+fn evaluate(text: &str, id: usize, saved: &mut audit::Saved, route: execution::Route) -> String {
     match parse::read(text) {
-        Ok(script) => {
+        Ok(mut script) => {
             if script.mode == "pairs" {
                 return bindings::pairs(&script);
             }
@@ -45,18 +46,34 @@ fn evaluate(text: &str, id: usize, saved: &mut audit::Saved) -> String {
                 return lookup::inspect(&script);
             }
             if script.mode == "batches" || script.mode == "delivery" {
-                return session::play(&script, id, saved);
+                return session::play(&script, id, saved, route);
             }
-            if script.mode != "parse" {
-                return compare::complete(&script);
+            if script.mode == "parse" {
+                return model::describe(&script);
             }
-            model::describe(&script)
+            if route != execution::Route::Serial && script.maps.len() == 2 {
+                script.plan = schedule::whole(&script.keys, script.end);
+                return session::play(&script, id, saved, route);
+            }
+            compare::complete(&script)
         }
         Err(e) => format!("error {} {} {}\n", e.line, e.field, e.kind),
     }
 }
 
-pub fn main(mut source: ReadDirectory, mut out: Stdout) {
+pub fn main(source: ReadDirectory, out: Stdout) {
+    serve(source, out, execution::Route::Serial);
+}
+
+pub fn paired(source: ReadDirectory, out: Stdout, threads: Threads) {
+    serve(source, out, execution::Route::Paired);
+}
+
+pub fn reversed(source: ReadDirectory, out: Stdout, threads: Threads) {
+    serve(source, out, execution::Route::Reversed);
+}
+
+fn serve(mut source: ReadDirectory, mut out: Stdout, route: execution::Route) {
     if !clock::consistent() {
         out.write(b"error order\n");
         return;
@@ -70,7 +87,7 @@ pub fn main(mut source: ReadDirectory, mut out: Stdout) {
     let mut saved = audit::empty();
     for script in text.split("\n.\n") {
         id += 1;
-        let answer = evaluate(script, id, &mut saved);
+        let answer = evaluate(script, id, &mut saved, route);
         if result.len() + answer.len() + 2 > OUTPUT {
             out.write(b"error output\n");
             return;

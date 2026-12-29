@@ -38,22 +38,30 @@ pub fn report(diff: &Differences, out: &mut String) {
 }
 
 pub fn complete(script: &Script) -> String {
+    let left = run(script, &script.maps[0]);
+    let right = if script.maps.len() == 2 {
+        run(script, &script.maps[1])
+    } else {
+        Vec::new()
+    };
+    render(script, &left, &right)
+}
+
+pub fn render(script: &Script, left: &[Decision], right: &[Decision]) -> String {
     let count = script.keys.len();
     let mut out = String::new();
-    let left = run(script, &script.maps[0]);
-    if !covered(&left, count) {
+    if !covered(left, count) {
         return "error coverage\n".to_string();
     }
-    write(script, &script.maps[0], &left, &mut out);
+    write(script, &script.maps[0], left, &mut out);
     if script.maps.len() == 2 {
-        let right = run(script, &script.maps[1]);
-        if !covered(&right, count) {
+        if !covered(right, count) {
             return "error coverage\n".to_string();
         }
-        write(script, &script.maps[1], &right, &mut out);
+        write(script, &script.maps[1], right, &mut out);
         if script.mode != "trace" {
             let mut progress = crate::progress::start();
-            let Some(differences) = progress.compare(script, &left, &right) else {
+            let Some(differences) = progress.compare(script, left, right) else {
                 return "error progress\n".to_string();
             };
             report(&differences, &mut out);

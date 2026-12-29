@@ -22,6 +22,15 @@ pub fn open(map: &Map, id: usize, position: usize) -> Worker {
     }
 }
 
+impl Worker {
+    pub fn holds(&self, input: &[Key], first: usize) -> bool {
+        if self.seen > input.len() || first == 0 || first > self.seen + 1 {
+            return false;
+        }
+        self.state.holds(&self.tree, &input[first - 1..self.seen])
+    }
+}
+
 pub struct Batch {
     pub pass: Pass,
     pub keys: Vec<Key>,

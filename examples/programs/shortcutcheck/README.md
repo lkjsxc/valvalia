@@ -11,9 +11,24 @@ and Python 3.
 p=examples/programs/shortcutcheck
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store \
   --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native \
-  --grant source="$p/fixtures" --grant out
-python3 -B "$p/check.py" interpreter --through 12
-python3 -B "$p/check.py" native --through 12
+  --grant source="$p/fixtures/example" --grant out
+python3 -B "$p/check.py" interpreter --through 13
+python3 -B "$p/check.py" native --through 13
+```
+
+In [the example](fixtures/example/scripts), the bindings are identical
+but the new wait drops from 5 ms to 3 ms. The second g arrives at 4 ms.
+The old map sees one double press. The new map has already fired the
+single press at 3 ms and fires another at 7 ms.
+
+```text
+old action top 1 2 4 exact
+new action go 1 1 3 timeout
+new action go 2 2 7 timeout
+first 1
+timing 1 4 3
+timing 2 4 7
+.
 ```
 
 ## Scripts
@@ -90,6 +105,7 @@ with both maps in a thread scope. The driver compares all outputs, including
 zero with a 2 ms wait and ending 3 ms after the last key.
 
 ```sh
+mkdir -p target
 "$HOME/.cargo/bin/rustc" --edition=2024 -O "$p/witness.rs" -o target/shortcut-rust
 target/shortcut-rust "$p/fixtures/tie"
 ```
@@ -215,3 +231,46 @@ Its passing twin uses `--grant threads=1` and exercises both branches.
 | moved | Use the actions in the reply | Use the original vector after moving it | E_MOVE | E0382 |
 | slots | Lend a different buffer to each slot | Lend the same buffer twice | E_BORROW | E0499 |
 | join | Join once on either path | Return on mismatch with a live answer | E_OBLIGATION | — |
+
+## Scoped replay
+
+```sh
+"$VALVALIA_COMPILER" run "$p/main.vva" --no-store \
+  --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native \
+  --entry paired --grant source="$p/fixtures/example" --grant out --grant threads=2
+```
+
+The default entry runs serially. With two maps, `paired` and `reversed`
+use [scoped jobs](execution.vva) for replay. The default and trace modes
+split at 64 keys and send a final end pass. The two incremental modes keep
+the script's own boundaries. A single map needs no worker.
+
+Each job moves its state and an owned batch into the call, reads one
+immutable map, and returns the next state with an owned reply. Both jobs
+finish inside `std::task::spawn`. The owner joins once before inspecting
+either answer. On odd passes `paired` gives the old map to the worker,
+then swaps the positions for even passes. `reversed` uses the opposite
+assignment and hands the owner the second map's reply first after joining.
+All input and output stay with the owner.
+
+The owner checks both the reply and the next state's identity. It also
+checks the pending keys against the original input and follows their tree
+path to verify the saved cursor and longest complete binding. Only then
+can delivery publish the pass. A test resets the cursor while leaving the
+reply intact and requires `error slot` before any pass is published.
+
+The [driver](scoped.py) checks the emitted valvalia IR, following both
+calls under `par` to the batch processor and checking for one join. It
+runs that IR with thread grants 1, 2 and 4 on each engine and compares
+both delivery orders byte for byte with serial, Python and Rust answers.
+The cases include a mismatch at key 65 that makes keys 64 and 65 a new
+shortcut, a split 1 ms before expiry, a cancelled prefix and a stale
+reply on restart.
+
+The native check needs Linux with access to its own child processes
+under `/proc`. It samples task counts during 192 repeated scripts per
+grant and checks every answer. A grant limits concurrency. Sampling may
+miss brief activity, and there are only two jobs to run at once.
+A future pool could retain the two slot records and reject superseded
+rounds. Validating key coverage and expiry would remain this program's
+responsibility. These checks use only scoped tasks.
