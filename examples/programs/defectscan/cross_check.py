@@ -58,6 +58,34 @@ def exhaustive(check):
     print("checked 4096 mask/rule/layout combinations and 8 wider rolls")
 
 
+def protocol(check, here, call, same):
+    copy = check.root / "protocol"
+    copy.mkdir()
+    for path in here.glob("*.vva"):
+        shutil.copy(path, copy)
+    source = copy / "main.vva"
+    modules = "".join(line for line in source.read_text().splitlines(True) if line.startswith("mod "))
+    source.write_text(modules + (here / "fixtures/protocol.vva").read_text())
+    cmd = check.compile(source, "delivery")
+    same("protocol", call(cmd), b"7 rejected, 2 installed, 3 retired\n")
+    check.count += 9
+    idle = ["#.....", "#.....", "#.....", "#....#", ".....#"]
+    data, expected = build([(idle, 8, [1, 3, 5])])
+    check.expect("idle", data, expected)
+    prefix = data.removesuffix(b"end\n")
+    published = "".join(replies(idle, 8)[:-1])
+    # Keep trace replies as well as groups already closed on the final good row.
+    end_reply = replies(idle, 8)[-1].encode()
+    assert expected.endswith(end_reply) and published
+    check.expect("idle abort", prefix + b"...x..\n", expected[:-len(end_reply)] + b"error 5 3 byte\n")
+    check.scoped = check.root / "scoped"
+    call(["rustc", "--edition=2021", "-O", here / "scoped.rs", "-o", check.scoped])
+    rust_in, rust_want = build([*wide(), (idle, 8, [1, 3, 5])])
+    same("Rust scoped strips vs pixel walk", call([check.scoped], rust_in), rust_want)
+    check.count += 9
+    print("assignment preflight and idle-strip abort passed")
+
+
 def square(check, here, call, same):
     data = (here / "fixtures/square.in").read_bytes()
     expected = (here / "fixtures/square.out").read_bytes()

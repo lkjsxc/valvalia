@@ -16,8 +16,10 @@ pub struct Front {
 impl Front {
     pub fn new(plan: &Plan) -> Front {
         let mut workers = Vec::new();
-        for &strip in &plan.layout.strips {
-            workers.push(Worker::new(strip));
+        if plan.rule != 0 {
+            for &strip in &plan.layout.strips {
+                workers.push(Worker::new(strip));
+            }
         }
         Front {
             peaks: Peaks::new(),
@@ -63,11 +65,14 @@ impl Front {
         let (live, closed) = forest.finish(&mut labels);
         self.peaks.observe(previous, labels.len(), old, live.len() + closed.len(), marks.len());
         assert!(dense(&labels, live.len()));
+        let mut replies = Vec::new();
         for i in 0..batches.len() {
             let local = &labels[offsets[i]..offsets[i + 1]];
             let reply = Reply::from_labels(batches[i].id, local);
-            self.workers[i].inbox = Some(reply);
+            replies.push(reply);
         }
+        let accepted = crate::delivery::dispatch(&mut self.workers, replies, &offsets, &labels, row);
+        assert!(accepted.is_ok());
         for worker in &mut self.workers {
             worker.install();
         }

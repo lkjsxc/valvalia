@@ -1,0 +1,109 @@
+use crate::worker::Worker;
+use crate::messages::{Request, Reply};
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Rejection {
+    Stale,
+    Address,
+    Duplicate,
+    Missing,
+    Group,
+    Busy,
+}
+
+fn destination(id: Request, row: usize, strip: usize) -> Result<(), Rejection> {
+    if id.row != row {
+        return Err(Rejection::Stale);
+    }
+    if id.strip != strip {
+        return Err(Rejection::Address);
+    }
+    Ok(())
+}
+
+fn inspect(worker: &Worker, reply: &Reply, expected: &[usize]) -> Result<(), Rejection> {
+    let strip = worker.strip.id;
+    destination(reply.id, worker.epoch, strip)?;
+    if worker.sent.is_some() || worker.inbox.is_some() {
+        return Err(Rejection::Busy);
+    }
+    if expected.len() != worker.staged.len() {
+        return Err(Rejection::Missing);
+    }
+    let mut seen = vec![false; expected.len()];
+    for assignment in &reply.assignments {
+        // The envelope can be current and still carry a delayed assignment.
+        destination(assignment.id, worker.epoch, strip)?;
+        let local = assignment.local;
+        if local >= seen.len() {
+            return Err(Rejection::Address);
+        }
+        if seen[local] {
+            return Err(Rejection::Duplicate);
+        }
+        if assignment.group != expected[local] {
+            return Err(Rejection::Group);
+        }
+        seen[local] = true;
+    }
+    for present in seen {
+        if !present {
+            return Err(Rejection::Missing);
+        }
+    }
+    Ok(())
+}
+
+// Mail arrives in arbitrary order. The offsets and expected group ids
+// belong to the owner and are indexed by logical strip, never by arrival.
+fn preflight(workers: &[Worker], replies: &[Reply], offsets: &[usize],
+             expected: &[usize], row: usize) -> Result<Vec<usize>, Rejection> {
+    let count = workers.len();
+    if offsets.len() != count + 1 || offsets[0] != 0 || offsets[count] != expected.len() {
+        return Err(Rejection::Address);
+    }
+    let mut slots = vec![count; count];
+    for slot in 0..count {
+        let id = workers[slot].strip.id;
+        if id >= count || slots[id] != count {
+            return Err(Rejection::Address);
+        }
+        if workers[slot].epoch != row {
+            return Err(Rejection::Stale);
+        }
+        slots[id] = slot;
+    }
+    let mut delivered = vec![false; count];
+    for reply in replies {
+        let strip = reply.id.strip;
+        if strip >= count {
+            return Err(Rejection::Address);
+        }
+        if delivered[strip] {
+            return Err(Rejection::Duplicate);
+        }
+        let start = offsets[strip];
+        let stop = offsets[strip + 1];
+        if start > stop || stop > expected.len() {
+            return Err(Rejection::Address);
+        }
+        inspect(&workers[slots[strip]], reply, &expected[start..stop])?;
+        delivered[strip] = true;
+    }
+    if replies.len() != count {
+        return Err(Rejection::Missing);
+    }
+    Ok(slots)
+}
+
+pub fn dispatch(workers: &mut [Worker], replies: Vec<Reply>, offsets: &[usize],
+                expected: &[usize], row: usize) -> Result<(), Rejection> {
+    let slots = preflight(workers, &replies, offsets, expected, row)?;
+    // No destination changes until the last assignment of the last
+    // envelope has been checked, including envelopes for empty strips.
+    for reply in replies {
+        let slot = slots[reply.id.strip];
+        workers[slot].inbox = Some(reply);
+    }
+    Ok(())
+}

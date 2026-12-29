@@ -7,7 +7,7 @@ with its library alongside. Put rustc and Python 3 on PATH.
 V=$VALVALIA_COMPILER
 "$V" run examples/programs/defectscan/main.vva --no-store --library-dir "${V%/*}/library" --engine native --grant input --grant out < examples/programs/defectscan/fixtures/bad.in
 for engine in interpreter native; do
-    python3 -B examples/programs/defectscan/check.py "$engine" --through 9
+    python3 -B examples/programs/defectscan/check.py "$engine" --through 10
 done
 ```
 
@@ -52,9 +52,21 @@ The 80-byte header has its own column numbers at row zero.
    root once. Its summary survives, even if several old groups reached it.
    Every other remaining root closes because a future row can reach the past
    only through the current row. The end marker closes the remaining roots.
-5. Return one assignment per local run. The trace reads installed labels
+5. Check the row, strip, local number and target group on every assignment.
+   Reject late, missing or repeated messages before modifying any inbox.
+   Return one assignment per local run. The trace reads installed labels
    after delivery. It reports the earliest pixel known at this moment, so a
    later bridge may change the key without changing a previous reply.
+
+The Rust comparison accepts valid rolls. Scoped workers label each strip,
+and a column table supplies neighbours to the owner. The cumulative checks
+compare the installed keys and closed groups against the Python pixel walk.
+
+```sh
+mkdir -p target
+rustc --edition=2021 -O examples/programs/defectscan/scoped.rs -o target/scoped
+target/scoped < examples/programs/defectscan/fixtures/square.in
+```
 
 The executable keeps no previous input rows. The Python reference walks each
 whole test roll, counts each exposed side and computes closure from the last

@@ -4,6 +4,8 @@ mod geometry;
 mod contact;
 mod forest;
 mod front;
+mod delivery;
+mod retire;
 mod boundary;
 mod trace;
 mod strips;
@@ -54,6 +56,7 @@ fn roll(reader: &mut Reader, out: &mut Stdout, size: plan::Plan) -> bool {
                 row += 1;
             }
             Ok(None) => {
+                retire::all(&mut state.workers, row, pending.len());
                 let mut last = Vec::new();
                 while let Some(item) = pending.pop() {
                     last.push(item.open());
@@ -72,6 +75,7 @@ fn roll(reader: &mut Reader, out: &mut Stdout, size: plan::Plan) -> bool {
                 return true;
             }
             Err(error) => {
+                retire::all(&mut state.workers, row, pending.len());
                 while let Some(item) = pending.pop() {
                     item.abandon();
                     state.balance.abandoned += 1;

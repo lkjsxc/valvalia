@@ -56,7 +56,7 @@ class Check:
 def rows(check):
     data = []
     expected = []
-    for width in range(1, 10):
+    for width in range(1, 11):
         data.append(f"{width} runs\n")
         for y, digits in enumerate(itertools.product(".#", repeat=width)):
             line = "".join(digits)
@@ -78,7 +78,7 @@ def rows(check):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 10), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 11), required=True)
     args = parser.parse_args()
     Path("target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir="target") as folder:
@@ -130,6 +130,8 @@ def main():
         if args.through >= 9:
             import cross_check
             cross_check.square(check, HERE, call, same)
+            if args.through >= 10:
+                cross_check.protocol(check, HERE, call, same)
             cross_check.exhaustive(check)
         print(f"complete {args.engine} stages 1..{args.through} PASS {check.count} cases")
 

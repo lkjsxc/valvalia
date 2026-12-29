@@ -1,0 +1,97 @@
+use crate::messages::{Reply, Request, Assignment};
+use crate::delivery::{dispatch, Rejection};
+use crate::worker::Worker;
+use crate::strips::Strip;
+
+fn proposals(row: usize) -> Vec<Reply> {
+    let mut proposals = Vec::new();
+    proposals.push(Reply::from_labels(Request { row, strip: 0 }, &[0]));
+    proposals.push(Reply::from_labels(Request { row, strip: 1 }, &[1, 2]));
+    proposals
+}
+
+fn submit(workers: &mut [Worker], messages: Vec<Reply>, row: usize) -> Result<(), Rejection> {
+    dispatch(workers, messages, &[0, 1, 3], &[0, 1, 2], row)
+}
+
+fn unchanged(workers: &[Worker]) {
+    for worker in workers {
+        assert!(worker.epoch == 1 && worker.inbox.is_none());
+        assert!(worker.sent.is_none());
+        assert!(worker.installed[0].span.left == worker.strip.left);
+        assert!(worker.installed[0].label == worker.strip.id);
+    }
+    assert!(workers[1].staged[0].span.left == 4);
+    assert!(workers[1].staged[0].label == 0);
+    assert!(workers[1].installed[0].span.left == 3);
+    assert!(workers[1].installed[1].label == 2);
+}
+
+fn reject(workers: &mut [Worker], replies: Vec<Reply>, why: Rejection) {
+    match submit(workers, replies, 1) {
+        Err(reason) => assert!(reason == why),
+        Ok(()) => panic!("accepted bad assignment"),
+    }
+    unchanged(workers);
+}
+
+fn prepare(workers: &mut [Worker], row: usize, data: &[u8]) {
+    for worker in workers {
+        worker.gather(row, data, 4);
+        let batch = worker.sent.take().unwrap();
+        assert!(batch.id.matches(row, worker.strip.id));
+    }
+}
+
+fn commit(workers: &mut [Worker]) {
+    for worker in workers {
+        worker.install();
+    }
+}
+
+pub fn main(input: Stdin, mut out: Stdout) {
+    let mut workers = Vec::new();
+    workers.push(Worker::new(Strip { id: 0, left: 0, right: 3 }));
+    workers.push(Worker::new(Strip { id: 1, left: 3, right: 7 }));
+    prepare(&mut workers, 0, b"#..#.#.");
+    let first = proposals(0);
+    let saved: Assignment = first[1].assignments[0];
+    assert!(submit(&mut workers, first, 0).is_ok());
+    commit(&mut workers);
+    prepare(&mut workers, 1, b".#..#.#");
+    unchanged(&workers);
+
+    let mut late = proposals(1);
+    late[1].assignments[0] = saved;
+    reject(&mut workers, late, Rejection::Stale);
+    let mut twice = proposals(1);
+    let copy = twice[1].assignments[0];
+    twice[1].assignments.push(copy);
+    reject(&mut workers, twice, Rejection::Duplicate);
+    let mut short = proposals(1);
+    short[1].assignments.pop();
+    reject(&mut workers, short, Rejection::Missing);
+    let mut missing = proposals(1);
+    missing.pop();
+    reject(&mut workers, missing, Rejection::Missing);
+    let mut strip = proposals(1);
+    strip[1].assignments[0].id.strip = 0;
+    reject(&mut workers, strip, Rejection::Address);
+    let mut wrong = proposals(1);
+    wrong[1].assignments[1].group = 1;
+    reject(&mut workers, wrong, Rejection::Group);
+    let mut delayed = proposals(1);
+    delayed[1].id.row = 0;
+    reject(&mut workers, delayed, Rejection::Stale);
+
+    let mut valid = proposals(1);
+    valid[1].assignments.reverse();
+    valid.reverse();
+    assert!(submit(&mut workers, valid, 1).is_ok());
+    commit(&mut workers);
+    assert!(workers[1].installed[0].span.left == 4);
+    assert!(workers[1].installed[0].label == 1);
+    crate::retire::all(&mut workers, 2, 3);
+    assert!(workers[0].installed.is_empty() && workers[1].installed.is_empty());
+    out.write(b"7 rejected, 2 installed, 3 retired\n");
+}
