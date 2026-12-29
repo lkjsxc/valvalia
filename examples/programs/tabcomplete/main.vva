@@ -14,6 +14,7 @@ mod session;
 mod delivery;
 mod publication;
 mod revision;
+mod selection;
 use wire::{Error, fail};
 
 fn request(raw: &str) -> Result<String, Error> {

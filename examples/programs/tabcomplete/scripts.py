@@ -9,6 +9,7 @@ class Trace:
         self.versions = [1] * len(sources)
         self.saved = []
         self.number = 0
+        self.history = []
         self.text = ""
         self.start(line, pos)
 
@@ -20,6 +21,7 @@ class Trace:
         self.seen = [0] * len(self.sources)
         self.passes = [0] * len(self.sources)
         self.retired = [False] * len(self.sources)
+        self.active = True
         self.round = 0
         self.pending = False
         self.published = False
@@ -40,6 +42,9 @@ class Trace:
 
     def receive(self, pages):
         for number, key, version, turn, lo, hi, done, count in pages:
+            if not self.active:
+                self.text += f"reject inactive {number} {key}\n"
+                continue
             if number != self.number:
                 self.text += f"reject request {number} {key}\n"
                 continue
@@ -62,13 +67,48 @@ class Trace:
         hits = self.api.winners(self.line, self.pos, visible)
         self.text += self.api.report(self.line, self.pos, hits).replace("matches", "partial", 1)
 
-        if all(self.retired) and not self.published:
+        if self.active and all(self.retired) and not self.published:
+            self.history.insert(0, (self.number, list(self.versions), self.line.raw, self.pos, hits))
+            del self.history[2:]
             self.published = True
             self.text += f"final {self.number} {len(hits)}\n"
             for name, _ in hits:
                 self.text += self.api.splice(self.line, self.pos, name)
 
     def step(self, op, arg):
+        if op == "z":
+            self.text += f"closed {self.number}\n"
+            return op
+        if op == "c":
+            self.text += f"cancelled {self.number}\n" if self.active else "reject inactive\n"
+            self.active = False
+            return op
+        if op == "a":
+            age, rank, raw, pos = arg
+            error = ""
+            if not self.active:
+                error = "inactive"
+            elif age >= len(self.history):
+                error = "unpublished"
+            else:
+                number, versions, original, cursor, hits = self.history[age]
+                if self.versions != versions:
+                    error = "versions"
+                elif number != self.number:
+                    error = "request"
+                elif raw != original:
+                    error = "line"
+                elif pos != cursor:
+                    error = "cursor"
+                elif rank >= len(hits):
+                    error = "rank"
+                else:
+                    edit = self.api.splice(self.line, pos, hits[rank][0])
+                    self.text += edit.replace("edit", f"applied {number}", 1)
+                    self.active = False
+            if error:
+                self.text += f"reject {error}\n"
+            return op + self.api.n(age) + self.api.n(rank) + self.api.n(pos) + self.api.field(raw)
         if op == "x":
             i = [s[0] for s in self.sources].index(arg[0])
             self.sources[i] = arg
@@ -90,6 +130,9 @@ class Trace:
             self.receive(self.saved)
             return op
         assert op in "ph"
+        if not self.active:
+            self.text += "reject inactive\n"
+            return op + self.api.n(arg)
         if self.pending:
             self.text += "reject pending\n"
             return op + self.api.n(arg)
@@ -108,7 +151,8 @@ def serial(api, sources, line, pos, steps):
     data = trace.initial + api.n(len(steps))
     for op, arg in steps:
         data += trace.step(op, arg)
-        trace.report()
+        if op != "z":
+            trace.report()
     return data, trace.text
 
 
@@ -120,6 +164,23 @@ def rounds(api):
         yield serial(api, sources, api.plain("a"), 1, [("p", n) for n in (0, 1, 2, 1, 1)])
     line = api.Line().word(("q", "go")).spaces(1).word(("p", "a"), ("q", "b"))
     yield serial(api, api.SOURCES, line, 6, [("p", n) for n in (2, 2, 3, 1)])
+
+
+def applications(api):
+    src = [(1, "one", api.commands("ab", "aba")), (3, "two", [])]
+    pick = ("a", (0, 0, "ab", 1))
+    run = ("p", 4)
+    end = ("z", None)
+    for steps in [
+        [pick, run, ("a", (0, 0, "ac", 1)), ("a", (0, 0, "ab", 2)),
+         ("a", (0, 8, "ab", 1)), pick, pick, end],
+        [run, ("n", (api.plain("ab"), 2)), pick, run, ("a", (1, 0, "ab", 1)), end],
+        [run, ("c", None), pick, run, end],
+        [run, ("x", src[0]), run, ("a", (1, 0, "ab", 1)), pick, end],
+        [("h", 1), ("c", None), ("d", None), end],
+        [("d", None), pick, end],
+    ]:
+        yield serial(api, src, api.plain("ab"), 1, steps)
 
 
 def revisions(api):

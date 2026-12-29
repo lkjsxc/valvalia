@@ -1,59 +1,162 @@
-use crate::catalog::{self, Catalog};
-use crate::inbox;
-use crate::request;
+use crate::catalog::{self, Catalog, Input};
+use crate::delivery::{self, Saved};
+use crate::inbox::{self, Inbox};
+use crate::request::{self, Request};
+use crate::selection::{self, History};
 use crate::wire::{Error, Reader, ROWS, OUTPUT, fail};
-use crate::worker;
+use crate::worker::{self, Page, Slot};
 
-pub fn replay(r: &mut Reader<'_>, sources: Vec<Catalog>) -> Result<String, Error> {
+struct Session {
+    req: Request,
+    jobs: Vec<Slot>,
+    received: Inbox,
+    saved: Saved,
+    history: History,
+    active: bool,
+}
+
+fn open(sources: Vec<Catalog>, input: Input) -> Result<Session, Error> {
+    let req = request::start(1, input)?;
     let mut jobs = worker::slots(sources);
-    let input = catalog::input(r)?;
-    let mut req = request::start(1, input)?;
-    let mut saved = crate::delivery::empty();
-    let mut received = inbox::begin(&mut jobs, req.number);
-    let mut out = format!("request {}\n", req.number);
-    let count = r.number(128)?;
-    for _ in 0..count {
-        let at = r.at;
-        let op = r.tag()?;
-        if op == b'n' {
-            let number = req.number + 1;
-            req = request::start(number, catalog::input(r)?)?;
-            received = inbox::begin(&mut jobs, number);
-            out.push_str(&format!("request {}\n", number));
-        } else if op == b'x' {
-            let replacement = catalog::provider(r)?;
-            req = crate::revision::change(&mut jobs, replacement, &req, &mut out)?;
-            received = inbox::begin(&mut jobs, req.number);
-            out.push_str(&format!("request {}\n", req.number));
-        } else if op == b'!' {
-            let page = saved.altered(r.tag()?, at)?;
-            received.accept(req.number, page, &mut out);
-        } else if op == b'd' {
-            for page in saved.replay() {
-                received.accept(req.number, page, &mut out);
-            }
-        } else if op == b'p' || op == b'h' {
-            let budget = r.number(ROWS)?;
-            if received.prepare(budget) {
-                let pages = worker::serial(&mut jobs, &req, budget);
-                if op == b'h' {
-                    saved.hold(pages, &mut out);
-                } else {
-                    for page in pages {
-                        received.accept(req.number, page, &mut out);
-                    }
-                }
-            } else {
-                out.push_str("reject pending\n");
-            }
-        } else {
-            return Err(fail("op", at));
+    let received = inbox::begin(&mut jobs, req.number);
+    Ok(Session {
+        req,
+        jobs,
+        received,
+        saved: delivery::empty(),
+        history: selection::empty(),
+        active: true,
+    })
+}
+
+impl Session {
+    fn reset(&mut self, req: Request, out: &mut String) {
+        self.received = inbox::begin(&mut self.jobs, req.number);
+        self.req = req;
+        self.active = true;
+        out.push_str(&format!("request {}\n", self.req.number));
+    }
+
+    fn accept(&mut self, page: Page, out: &mut String) {
+        if !self.active {
+            out.push_str(&format!("reject inactive {} {}\n", page.number, page.id));
+            self.received.discarded += page.hits.len();
+            return;
         }
-        received.report(&jobs, &req, &mut out);
-        if received.ready() && !received.published {
-            let _published = crate::publication::finish(&req, &mut received, &mut out)?;
+        self.received.accept(self.req.number, page, out);
+    }
+
+    fn advance(&mut self, budget: usize, hold: bool, out: &mut String) {
+        if !self.active {
+            out.push_str("reject inactive\n");
+            return;
+        }
+        if !self.received.prepare(budget) {
+            out.push_str("reject pending\n");
+            return;
+        }
+        let pages = worker::serial(&mut self.jobs, &self.req, budget);
+        if hold {
+            self.saved.hold(pages, out);
+        } else {
+            for page in pages {
+                self.accept(page, out);
+            }
+        }
+    }
+
+    fn cancel(&mut self, out: &mut String) {
+        if self.active {
+            self.active = false;
+            out.push_str(&format!("cancelled {}\n", self.req.number));
+        } else {
+            out.push_str("reject inactive\n");
+        }
+    }
+
+    fn apply(&mut self, age: usize, rank: usize, observed: Input, out: &mut String) {
+        if !self.active {
+            out.push_str("reject inactive\n");
+            return;
+        }
+        match self.history.select(age, rank, &observed, &self.req, &self.jobs) {
+            Err(reason) => out.push_str(&format!("reject {}\n", reason)),
+            Ok(next) => {
+                self.active = false;
+                out.push_str(&selection::applied(self.req.number, &next));
+            }
+        }
+    }
+
+    fn snapshot(&mut self, out: &mut String) -> Result<(), Error> {
+        self.received.report(&self.jobs, &self.req, out);
+        if self.active && self.received.ready() && !self.received.published {
+            let result = crate::publication::finish(&self.req, &mut self.received, out)?;
+            self.history.push(result);
         }
         if out.len() > OUTPUT { return Err(fail("output", OUTPUT)); }
+        Ok(())
+    }
+
+    fn step(&mut self, r: &mut Reader<'_>, out: &mut String) -> Result<(), Error> {
+        let at = r.at;
+        let op = r.tag()?;
+        match op {
+            b'n' => {
+                let next = request::start(self.req.number + 1, catalog::input(r)?)?;
+                self.reset(next, out);
+            }
+            b'x' => {
+                let replacement = catalog::provider(r)?;
+                let next = crate::revision::change(&mut self.jobs, replacement, &self.req, out)?;
+                self.reset(next, out);
+            }
+            b'!' => {
+                let page = self.saved.altered(r.tag()?, at)?;
+                self.accept(page, out);
+            }
+            b'd' => {
+                let pages = self.saved.replay();
+                for page in pages {
+                    self.accept(page, out);
+                }
+            }
+            b'p' | b'h' => {
+                self.advance(r.number(ROWS)?, op == b'h', out);
+            }
+            b'c' => self.cancel(out),
+            b'a' => {
+                let age = r.number(1)?;
+                let rank = r.number(1024)?;
+                self.apply(age, rank, catalog::input(r)?, out);
+            }
+            _ => return Err(fail("op", at)),
+        }
+        self.snapshot(out)
+    }
+
+    // Consuming the session retires the saved batch, both publications
+    // and all the slots together. A following frame starts with no history.
+    fn close(self, out: &mut String) {
+        out.push_str(&format!("closed {}\n", self.req.number));
+    }
+}
+
+pub fn replay(r: &mut Reader<'_>, sources: Vec<Catalog>) -> Result<String, Error> {
+    let mut owner = open(sources, catalog::input(r)?)?;
+    let mut out = format!("request {}\n", owner.req.number);
+    let count = r.number(128)?;
+    for i in 0..count {
+        if r.raw.as_bytes().get(r.at) == Some(&b'z') {
+            r.at += 1;
+            if i + 1 != count {
+                return Err(fail("closed", r.at));
+            }
+            r.end()?;
+            owner.close(&mut out);
+            return Ok(out);
+        }
+        owner.step(r, &mut out)?;
     }
     r.end()?;
     Ok(out)

@@ -1,0 +1,66 @@
+use crate::catalog::Input;
+use crate::publication::Publication;
+use crate::request::Request;
+use crate::worker::Slot;
+use crate::wire::field;
+
+// Selection is by publication age (0 or 1) and zero-based rank, never
+// by spelling. Two identical edits can authorize different requests.
+pub struct History {
+    recent: Vec<Publication>,
+}
+
+pub fn empty() -> History {
+    History { recent: Vec::new() }
+}
+
+fn context(published: &Publication, current: &Request,
+           observed: &Input, jobs: &[Slot]) -> Result<(), &'static str> {
+    if published.versions.len() != jobs.len() {
+        return Err("versions");
+    }
+    for i in 0..jobs.len() {
+        let issued = &published.versions[i];
+        if jobs[i].catalog.id != issued.id || jobs[i].version != issued.revision {
+            return Err("versions");
+        }
+    }
+    if published.number != current.number {
+        return Err("request");
+    }
+    let original = &published.original;
+    if original.line != current.original.line || original.line != observed.line {
+        return Err("line");
+    }
+    if original.cursor != current.original.cursor || original.cursor != observed.cursor {
+        return Err("cursor");
+    }
+    Ok(())
+}
+
+impl History {
+    pub fn push(&mut self, publication: Publication) {
+        if self.recent.len() == 2 {
+            self.recent.remove(0);
+        }
+        self.recent.push(publication);
+    }
+
+    pub fn select(&self, age: usize, rank: usize, observed: &Input,
+                  req: &Request, jobs: &[Slot]) -> Result<Input, &'static str> {
+        if age >= self.recent.len() {
+            return Err("unpublished");
+        }
+        let selected = &self.recent[self.recent.len() - 1 - age];
+        context(selected, req, observed, jobs)?;
+        if rank >= selected.edits.len() {
+            return Err("rank");
+        }
+        let change = &selected.edits[rank];
+        Ok(Input { line: change.line.clone(), cursor: change.cursor })
+    }
+}
+
+pub fn applied(number: usize, value: &Input) -> String {
+    format!("applied {} {} {}\n", number, value.cursor, field(&value.line))
+}
