@@ -45,6 +45,10 @@ class Model:
         self.emit = emit
         self.prices = {}
         self.rules = {}
+        self.initial = {}
+        self.holds = {}
+        self.sales = {}
+        self.next_hold = 1
         self.baskets = {1: Basket()}
 
     def lookup(self, row, pos):
@@ -100,6 +104,40 @@ class Model:
             self.rules[n][1] for n, _ in plan)
         self.emit("total", net)
 
+    def audit(self, report=False):
+        held = Counter(name for _, plan in self.holds.values() for name, _ in plan)
+        sold = Counter(name for _, plan in self.sales.values() for name, _ in plan)
+        free = {}
+        for name, initial in self.initial.items():
+            free[name] = initial - held[name] - sold[name]
+            assert free[name] >= 0
+            if report:
+                self.emit("stock", name, initial, free[name], held[name], sold[name])
+        return {n for n, count in free.items() if count}
+
+    def unlocked(self, lane):
+        require(all(other != lane for other, _ in self.holds.values()), 2, "locked")
+
+    def reserve(self, lane, plan):
+        self.holds[self.next_hold] = lane, plan
+        self.emit("hold", self.next_hold, "lane", lane)
+        self.next_hold += 1
+
+    def settle(self, number, sale):
+        require(number in self.holds, 2, "ticket")
+        lane, plan = self.holds.pop(number)
+        self.emit("sale" if sale else "cancel", number, "lane", lane)
+        if sale:
+            self.sales[number] = lane, plan
+            b = self.baskets[lane]
+            self.show(b, plan)
+            b.scans.clear()
+            b.rev += 1
+
+    def close(self):
+        for number in list(self.holds):
+            self.settle(number, False)
+
     def event(self, row):
         cmd = row.parts[0]
         if cmd == "product":
@@ -110,17 +148,33 @@ class Model:
             self.prices[code] = price
         elif cmd in ("single", "pair"):
             n = 4 if cmd == "single" else 5
-            row.count(n)
+            if len(row.parts) == n + 1:
+                count = row.number(n + 1, 0, 1000000)
+            else:
+                row.count(n)
+                count = 1
             name = row.word(2)
             require(name not in self.rules, 2, "duplicate")
             require(len(self.rules) < 8, 2, "offers")
             codes = sorted(self.lookup(row, j) for j in range(3, n))
             off = row.number(n, 1, sum(self.prices[x] for x in codes))
             self.rules[name] = codes, off
-        elif cmd == "price":
+            self.initial[name] = count
+        elif cmd == "stock":
+            row.count(1)
+            self.audit(True)
+        elif cmd in ("sell", "cancel"):
+            row.count(2)
+            self.settle(row.number(2, 1, 65536), cmd == "sell")
+        elif cmd in ("price", "hold"):
             row.count(2)
             b = self.baskets[row.number(2, 1, 1)]
-            self.show(b, self.optimum(b, self.rules))
+            lane = row.number(2, 1, 1)
+            self.unlocked(lane)
+            plan = self.optimum(b, self.audit())
+            self.show(b, plan)
+            if cmd == "hold":
+                self.reserve(lane, plan)
         elif cmd == "eligible":
             row.count(2)
             b = self.baskets[row.number(2, 1, 1)]
@@ -131,6 +185,7 @@ class Model:
                     self.emit("match", name, *picks, off)
         elif cmd == "scan":
             row.count(3)
+            self.unlocked(row.number(2, 1, 1))
             b = self.baskets[row.number(2, 1, 1)]
             code = self.lookup(row, 3)
             require(len(b.scans) < 10, 3, "full")
@@ -140,6 +195,7 @@ class Model:
             b.next += 1
         elif cmd == "void":
             row.count(3)
+            self.unlocked(row.number(2, 1, 1))
             b = self.baskets[row.number(2, 1, 1)]
             serial = row.number(3, 1, 65536)
             require(serial in b.scans, 3, "inactive")
@@ -169,9 +225,12 @@ def expected(script):
         try:
             row = Row(line.removesuffix("\r"))
             if row.parts == ["reset"]:
+                model.close()
                 model = Model(emit)
             elif row.parts:
                 model.event(row)
         except Fault as err:
             emit("error", i, *err.args)
+        model.audit()
+    model.close()
     return "".join(lines)

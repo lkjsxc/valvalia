@@ -1,54 +1,121 @@
 use crate::offers::Offers;
 use crate::basket::{empty, Basket, Catalogue};
 use crate::input::{at, fields, Fault, Row};
+use crate::ledger::{start, Ledger};
+use crate::search::{best, Plan};
+use crate::ticket::Ticket;
 
 struct Shop<'a> {
     cat: Catalogue<'a>,
     offers: Offers<'a>,
-    basket: Basket,
+    baskets: Vec<Basket>,
+    ledger: Ledger,
 }
 
 fn open<'a>() -> Shop<'a> {
-    Shop { offers: Offers { rules: Vec::new() }, cat: Catalogue { items: Vec::new() }, basket: empty() }
+    Shop {
+        offers: Offers { rules: Vec::new() },
+        cat: Catalogue { items: Vec::new() },
+        baskets: vec![empty()],
+        ledger: start(),
+    }
 }
 
 impl<'a> Shop<'a> {
+    fn add_offer(&mut self, row: &Row<'a>) -> Result<(), Fault> {
+        let n = if row.words[0] == "pair" { 6 } else { 5 };
+        let stock = if row.words.len() == n {
+            row.number(n, 0, 1000000)?
+        } else {
+            1
+        };
+        self.offers.add(&self.cat, row)?;
+        self.ledger.stock(stock);
+        Ok(())
+    }
+
+    fn preview(&self, lane: usize) -> Plan {
+        best(&self.baskets[lane - 1], &self.offers, &self.ledger.counts)
+    }
+
+    fn quote(&self, lane: usize, plan: &Plan, out: &mut String) {
+        let basket = &self.baskets[lane - 1];
+        plan.show(basket, &self.offers, &self.cat, out);
+        crate::receipt::write(basket, &self.cat, &self.offers, plan, out);
+    }
+
+    fn settle(&mut self, id: usize, sale: bool, out: &mut String) -> Result<(), Fault> {
+        let hold = self.ledger.finish(id, sale)?;
+        let lane = hold.lane;
+        assert_eq!(hold.revision, self.baskets[lane - 1].revision);
+        if sale {
+            out.push_str(&format!("sale {id} lane {lane}\n"));
+            self.quote(lane, &hold.plan, out);
+            self.baskets[lane - 1].sold();
+        } else {
+            out.push_str(&format!("cancel {id} lane {lane}\n"));
+        }
+        Ok(())
+    }
+
+    fn close(&mut self, open: Vec<Ticket>, out: &mut String) {
+        while !self.ledger.holds.is_empty() {
+            let id = self.ledger.holds[0].number;
+            assert!(self.settle(id, false, out).is_ok());
+        }
+        let rest = self.ledger.transfer(open);
+        crate::ledger::shutdown(rest);
+    }
+
     fn event(&mut self, row: &Row<'a>, out: &mut String) -> Result<(), Fault> {
         let command = row.words[0];
         match command {
             "product" => self.cat.add(row),
-            "single" | "pair" => self.offers.add(&self.cat, row),
-            "price" => {
-                row.count(2)?;
-                row.number(2, 1, 1)?;
-                let plan = crate::search::best(&self.basket, &self.offers);
-                plan.show(&self.basket, &self.offers, &self.cat, out);
-                crate::receipt::write(&self.basket, &self.cat, &self.offers, &plan, out);
+            "single" | "pair" => self.add_offer(row),
+            "stock" => {
+                row.count(1)?;
+                self.ledger.report(&self.offers, out);
                 Ok(())
             }
-            "eligible" => {
+            "sell" | "cancel" => {
                 row.count(2)?;
-                row.number(2, 1, 1)?;
-                self.offers.eligible(&self.cat, &self.basket, out);
+                let number = row.number(2, 1, 65536)?;
+                self.settle(number, command == "sell", out)
+            }
+            "price" | "hold" => {
+                row.count(2)?;
+                let lane = row.number(2, 1, self.baskets.len())?;
+                self.ledger.unlocked(lane)?;
+                let plan = self.preview(lane);
+                self.quote(lane, &plan, out);
+                if command == "hold" {
+                    self.ledger.reserve(lane, &self.baskets[lane - 1], plan, out);
+                }
                 Ok(())
             }
-            "scan" => {
+            "eligible" | "list" => {
+                row.count(2)?;
+                let lane = row.number(2, 1, self.baskets.len())?;
+                let b = &self.baskets[lane - 1];
+                if command == "eligible" {
+                    self.offers.eligible(&self.cat, b, out);
+                } else {
+                    b.list(&self.cat, out);
+                }
+                Ok(())
+            }
+            "scan" | "void" => {
                 row.count(3)?;
-                row.number(2, 1, 1)?;
-                let item = self.cat.lookup(row, 3)?;
-                self.basket.scan(item, out)
-            }
-            "void" => {
-                row.count(3)?;
-                row.number(2, 1, 1)?;
-                let serial = row.number(3, 1, 65536)?;
-                self.basket.void(serial, out)
-            }
-            "list" => {
-                row.count(2)?;
-                row.number(2, 1, 1)?;
-                self.basket.list(&self.cat, out);
-                Ok(())
+                let lane = row.number(2, 1, self.baskets.len())?;
+                self.ledger.unlocked(lane)?;
+                let b = &mut self.baskets[lane - 1];
+                if command == "scan" {
+                    let item = self.cat.lookup(row, 3)?;
+                    b.scan(item, out)
+                } else {
+                    let serial = row.number(3, 1, 65536)?;
+                    b.void(serial, out)
+                }
             }
             _ => Err(at(1, "command")),
         }
@@ -58,6 +125,7 @@ impl<'a> Shop<'a> {
 pub fn run(text: &str) -> String {
     let mut out = String::new();
     let mut shop = open();
+    let mut tickets = Vec::new();
     for (i, line) in text.lines().enumerate() {
         let result = match fields(line) {
             Err(e) => Err(e),
@@ -66,6 +134,8 @@ pub fn run(text: &str) -> String {
                     continue;
                 }
                 if row.words[0] == "reset" && row.words.len() == 1 {
+                    shop.close(tickets, &mut out);
+                    tickets = Vec::new();
                     shop = open();
                     continue;
                 }
@@ -75,6 +145,8 @@ pub fn run(text: &str) -> String {
         if let Err(e) = result {
             out.push_str(&format!("error {} {} {}\n", i + 1, e.field, e.reason));
         }
+        tickets = shop.ledger.transfer(tickets);
     }
+    shop.close(tickets, &mut out);
     out
 }

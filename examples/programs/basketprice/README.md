@@ -42,3 +42,11 @@ lexicographically first sorted sequence of (name, increasing scan numbers).
 A receipt prints serial, code, original cents, offer (or `-`), share and
 net for every active unit. The earlier member of a pair absorbs as many
 cents as possible. Both lines carry its name even if one share is zero.
+
+An optional final count on each offer sets stock from zero to 1000000.
+The default is one. `stock` shows initial, free, held and sold counts.
+`hold 1` prices and locks the basket, reserving the entire plan under a
+new number. `sell NUMBER` consumes it, prints a receipt and clears the
+basket. `cancel NUMBER` unlocks without clearing. End of input and reset
+cancel remaining holds. The owner transfers a linear token for every
+hold. The ledger checks which token to settle and how to move the stock.

@@ -73,6 +73,11 @@ impl Basket {
         Ok(())
     }
 
+    pub fn sold(&mut self) {
+        self.active.clear();
+        self.revision += 1;
+    }
+
     pub fn list(&self, cat: &Catalogue, out: &mut String) {
         let mut total = 0usize;
         for scan in &self.active {

@@ -1,0 +1,24 @@
+product apple 100
+single A apple 40 1
+single B apple 30 0
+scan 1 apple
+price 1
+price 1
+stock
+hold 1
+stock
+hold 1
+scan 1 apple
+void 1 1
+cancel 1
+stock
+cancel 1
+hold 1
+sell 2
+sell 2
+list 1
+stock
+scan 1 apple
+hold 1
+sell 3
+stock

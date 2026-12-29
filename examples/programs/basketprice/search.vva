@@ -81,8 +81,8 @@ fn branch(basket: &Basket, candidates: &[Rule], ids: &[usize], free: usize) -> P
     best
 }
 
-pub fn best(basket: &Basket, offers: &Offers) -> Plan {
-    let mut ids: Vec<usize> = (0..offers.rules.len()).collect();
+pub fn best(basket: &Basket, offers: &Offers, stock: &[crate::ledger::Count]) -> Plan {
+    let mut ids: Vec<usize> = (0..offers.rules.len()).filter(|i| stock[*i].free > 0).collect();
     ids.sort_by(|a, b| offers.rules[*a].name().cmp(offers.rules[*b].name()));
     let mut candidates = Vec::new();
     for id in &ids {
