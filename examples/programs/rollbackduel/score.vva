@@ -1,0 +1,72 @@
+//! Predicted points and positions. No publication or other effects here.
+use crate::arena::{Action, Pair, Position, advance, start};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Score {
+    pub a: usize,
+    pub b: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct State {
+    pub pos: Position,
+    pub score: Score,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Points {
+    pub a: bool,
+    pub b: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct ResultRow {
+    pub state: State,
+    pub points: Points,
+}
+
+pub fn initial() -> State {
+    State {
+        pos: start(),
+        score: Score { a: 0, b: 0 },
+    }
+}
+
+fn earns(attacker: Action, defender: Action) -> bool {
+    attacker == Action::Hit && defender != Action::Guard
+}
+
+pub fn step(state: State, pair: Pair) -> ResultRow {
+    let pos = advance(state.pos, pair);
+    let close = pos.a + 1 == pos.b;
+    let points = Points {
+        a: close && earns(pair.a, pair.b),
+        b: close && earns(pair.b, pair.a),
+    };
+    let mut score = state.score;
+    if points.a { score.a += 1; }
+    if points.b { score.b += 1; }
+    ResultRow { state: State { pos, score }, points }
+}
+
+impl Points {
+    pub fn label(self) -> &'static str {
+        if self.a && self.b {
+            "AB"
+        } else if self.a {
+            "A"
+        } else if self.b {
+            "B"
+        } else {
+            "-"
+        }
+    }
+}
+
+impl ResultRow {
+    pub fn text(self) -> String {
+        let pos = self.state.pos;
+        let score = self.state.score;
+        format!("{} {} {} {} {}", pos.a, pos.b, score.a, score.b, self.points.label())
+    }
+}

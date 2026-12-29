@@ -1,0 +1,62 @@
+//! One-based field numbers include the command itself.
+use crate::arena::{Action, Pair};
+
+pub const MAX_TICKS: usize = 256;
+pub const MAX_BYTES: usize = 262144;
+pub const MAX_LINE: usize = 512;
+
+pub struct Fault {
+    pub field: usize,
+    pub reason: &'static str,
+}
+
+pub fn fault(field: usize, reason: &'static str) -> Fault {
+    Fault { field, reason }
+}
+
+pub enum Command {
+    Table,
+    Exact,
+    Play(Pair),
+}
+
+fn count(words: &[&str], need: usize) -> Result<(), Fault> {
+    if words.len() < need {
+        return Err(fault(words.len() + 1, "missing"));
+    }
+    if words.len() > need {
+        return Err(fault(need + 1, "extra"));
+    }
+    Ok(())
+}
+
+fn action(words: &[&str], i: usize) -> Result<Action, Fault> {
+    Action::parse(words[i]).ok_or(fault(i + 1, "action"))
+}
+
+pub fn parse(line: &str) -> Result<Command, Fault> {
+    if line.len() > MAX_LINE {
+        return Err(fault(1, "line-limit"));
+    }
+    let words: Vec<&str> = line.split_whitespace().collect();
+    if words.is_empty() {
+        return Err(fault(1, "missing"));
+    }
+    match words[0] {
+        "arena" => {
+            count(&words, 1)?;
+            Ok(Command::Table)
+        }
+        "exact" => {
+            count(&words, 1)?;
+            Ok(Command::Exact)
+        }
+        "play" => {
+            count(&words, 3)?;
+            let a = action(&words, 1)?;
+            let b = action(&words, 2)?;
+            Ok(Command::Play(Pair { a, b }))
+        }
+        _ => Err(fault(1, "command")),
+    }
+}

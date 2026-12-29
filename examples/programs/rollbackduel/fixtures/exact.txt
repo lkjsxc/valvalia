@@ -1,0 +1,15 @@
+exact
+play hit hit
+play guard hit
+play hit guard
+play left right
+play hit idle
+play right right
+play right hit
+play hit idle
+play ghost guard
+play idle guard now
+play idle
+play idle -1
+bad
+play left left

@@ -54,3 +54,16 @@ pub fn table(out: &mut Stdout) {
         }
     }
 }
+
+impl Action {
+    pub fn parse(word: &str) -> Option<Action> {
+        match word {
+            "idle" => Some(Action::Idle),
+            "left" => Some(Action::Left),
+            "right" => Some(Action::Right),
+            "hit" => Some(Action::Hit),
+            "guard" => Some(Action::Guard),
+            _ => None,
+        }
+    }
+}

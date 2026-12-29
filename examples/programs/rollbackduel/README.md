@@ -4,11 +4,23 @@ From the repository root, set `VALVALIA_COMPILER` to the absolute path of a
 valvalia binary with its accompanying `library` directory. Put rustc on PATH.
 
 ```sh
-python3 -B examples/programs/rollbackduel/check.py interpreter --through 1
-python3 -B examples/programs/rollbackduel/check.py native --through 1
+python3 -B examples/programs/rollbackduel/check.py interpreter --through 2
+python3 -B examples/programs/rollbackduel/check.py native --through 2
 ```
 
 The arena table prints the resulting A and B cells for every initial
 0 ≤ A < B ≤ 6 and both actions, nested in A cell, B cell, A action, B action
 order. Actions are idle, left, right, hit and guard. Movement stops at the
 edges. Meeting and crossing cancel both moves.
+
+Run a UTF-8 script from stdin, at most 262144 bytes, 512 bytes per line
+and 256 ticks per match. Use `arena` for the table. `exact` starts a fresh
+match at cells 2 and 3. This is also the default. Each `play ACTION ACTION`
+prints tick, positions, cumulative scores and scorers in AB order (- for none).
+A hit scores after movement at distance one unless guarded. Refusals give
+one-based line, field and reason without advancing time. Whole-input errors use 0 0.
+
+```sh
+d=examples/programs/rollbackduel
+"$VALVALIA_COMPILER" run "$d/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$d/fixtures/exact.txt"
+```
