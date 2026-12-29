@@ -1,4 +1,5 @@
 """Generate invented captures and compare every output byte with written answers."""
+import oracle
 import argparse
 import os
 from pathlib import Path
@@ -61,6 +62,8 @@ def compare(label, got, want):
 
 def cases(stage):
     yield from captures()
+    if stage >= 2:
+        yield from oracle.levels()
 
 
 def check(engine, stage):
@@ -95,7 +98,7 @@ def check(engine, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 2))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 3))
     args = parser.parse_args()
     try:
         check(args.engine, args.through)

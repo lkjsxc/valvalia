@@ -1,0 +1,70 @@
+use crate::capture::{Capture, Run, Wire, MAX_SAMPLE};
+use std::marker::Invariant;
+
+pub sealed struct Thresholds {
+    low: usize,
+    high: usize,
+}
+
+impl Invariant for Thresholds {
+    fn holds(&self) -> bool {
+        self.low < self.high
+    }
+}
+
+impl Thresholds {
+    pub fn new(low: usize, high: usize) -> Option<Self> {
+        if low < high && high <= MAX_SAMPLE {
+            Some(Self { low, high })
+        } else {
+            None
+        }
+    }
+
+    pub fn low(&self) -> usize { self.low }
+    pub fn high(&self) -> usize { self.high }
+}
+
+#[derive(Clone, Copy)]
+pub struct Signal {
+    pub high: bool,
+    // Run numbers start at one. Zero identifies the initial high.
+    pub source: usize,
+}
+
+impl Signal {
+    pub fn idle() -> Self {
+        Self { high: true, source: 0 }
+    }
+
+    pub fn enter(&mut self, limits: &Thresholds, run: &Run) -> bool {
+        let previous = self.high;
+        if run.level <= limits.low() {
+            self.high = false;
+            self.source = run.id;
+        } else if run.level >= limits.high() {
+            self.high = true;
+            self.source = run.id;
+        }
+        previous && !self.high
+    }
+}
+
+fn trace(out: &mut String, side: usize, wire: &Wire, limits: &Thresholds) {
+    let mut signal = Signal::idle();
+    for run in &wire.runs {
+        let falling = signal.enter(limits, run);
+        out.push_str(&format!("level {} {} {} {} {}\n",
+            side, run.id, run.first, signal.high, signal.source));
+        if falling {
+            out.push_str(&format!("fall {} {}\n", side, run.first));
+        }
+    }
+}
+
+pub fn describe(c: &Capture) -> String {
+    let mut out = String::new();
+    trace(&mut out, 1, &c.tx, &c.limits);
+    trace(&mut out, 2, &c.rx, &c.limits);
+    out
+}

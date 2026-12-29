@@ -88,6 +88,7 @@ fn describe(c: &Capture) -> String {
 fn analyze(cmd: &str, c: &Capture) -> String {
     match cmd {
         "runs" => describe(c),
+        "levels" => levels(c),
         _ => "error 0 1 command\n".into(),
     }
 }
@@ -102,4 +103,45 @@ fn main() {
         };
         print!("@{}\n{}", i+1, out);
     }
+}
+
+#[derive(Clone, Copy)]
+struct Tick {
+    high: bool,
+    run: usize,
+    source: usize,
+    fall: bool,
+}
+
+fn expand(c: &Capture, wire: &[Run]) -> Vec<Tick> {
+    let mut ticks = Vec::new();
+    let mut high = true;
+    let mut source = 0;
+    for (i, r) in wire.iter().enumerate() {
+        for _ in r.start..r.end {
+            let prev = high;
+            if r.level <= c.lo || r.level >= c.hi {
+                high = r.level >= c.hi;
+                source = i+1;
+            }
+            ticks.push(Tick { high, run: i+1, source, fall: prev && !high });
+        }
+    }
+    ticks
+}
+
+fn levels(c: &Capture) -> String {
+    let mut out = String::new();
+    for (i, w) in c.wires.iter().enumerate() {
+        let side = i+1;
+        let ticks = expand(c, w);
+        for r in w {
+            let t = ticks[r.start];
+            writeln!(out, "level {side} {} {} {} {}", t.run, r.start, t.high, t.source).unwrap();
+            if t.fall {
+                writeln!(out, "fall {side} {}", r.start).unwrap();
+            }
+        }
+    }
+    out
 }

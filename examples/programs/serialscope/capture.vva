@@ -1,3 +1,4 @@
+use crate::levels::Thresholds;
 use crate::preset::Preset;
 
 // Limits on a saved capture, independent of the size of the input file.
@@ -20,8 +21,7 @@ pub struct Wire {
 }
 
 pub struct Capture {
-    pub low: usize,
-    pub high: usize,
+    pub limits: Thresholds,
     pub delay: usize,
     pub preset: Preset,
     pub tx: Wire,
@@ -99,9 +99,9 @@ pub fn read(line: &str) -> Result<Capture, Fault> {
     }
     let low = decimal(head[1], 0, 2)?;
     let high = decimal(head[2], 0, 3)?;
-    if high > MAX_SAMPLE || low >= high {
+    let Some(limits) = Thresholds::new(low, high) else {
         return Err(fault(0, 3, "thresholds"));
-    }
+    };
     let delay = decimal(head[3], 0, 4)?;
     if delay > MAX_TICKS {
         return Err(fault(0, 4, "delay"));
@@ -116,7 +116,7 @@ pub fn read(line: &str) -> Result<Capture, Fault> {
     };
     let tx = wire(parts[1], 1)?;
     let rx = wire(parts[2], 2)?;
-    Ok(Capture { low, high, delay, preset, tx, rx })
+    Ok(Capture { limits, delay, preset, tx, rx })
 }
 
 fn intervals(out: &mut String, side: usize, wire: &Wire) {
@@ -127,7 +127,7 @@ fn intervals(out: &mut String, side: usize, wire: &Wire) {
 
 pub fn describe(c: &Capture) -> String {
     let mut out = format!("capture {} {} {} {} {} {} {}\n",
-        c.low, c.high, c.delay, c.preset.width(), c.preset.odd(), c.tx.end, c.rx.end);
+        c.limits.low(), c.limits.high(), c.delay, c.preset.width(), c.preset.odd(), c.tx.end, c.rx.end);
     intervals(&mut out, 1, &c.tx);
     intervals(&mut out, 2, &c.rx);
     out
