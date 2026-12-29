@@ -74,3 +74,17 @@ unchanged. Fix and retry in the same input. Empty groups advance only the
 batch number. A malformed header aborts the session. See
 [the retry example](fixtures/retry.trace). Validation is by batch within a
 bounded input. There is no disk state between runs.
+
+## Query benchmark
+
+Stage 11 also runs `speed.vva` with `--grant clock` and the same two
+stream grants, and `model speed` built by rustc -O. Only the benchmark takes
+a clock. The harness supplies three validated traces, each followed by
+`probes` and eight stops. Time covers the eight seeks and inclusive reverse
+searches for frame 1's x, with K=8 or replay from zero. It excludes input,
+compilation, indexing, output and the comparison. The three counts preceding
+the times are events replayed, encoded checkpoint payload bytes (excluding
+allocator and index overhead) and search records examined. A scan reads
+one change per event. The index counts position probes plus one change on
+a hit. Rust uses flat stacks and reports the equivalent encoded byte count.
+These short samples are workload observations, not throughput estimates.

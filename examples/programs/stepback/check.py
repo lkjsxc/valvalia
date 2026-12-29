@@ -1,5 +1,6 @@
 """Compare complete transcripts, one compiler invocation for a suite of sessions."""
 from oracle import session, batches
+import speed
 import shutil
 import argparse
 import os
@@ -207,13 +208,17 @@ def check(engine, n, tmp):
         expected = "".join(out+".\n" for _, _, out in suite).encode()
         (tmp / "expected").write_bytes(expected)
         model = tmp / "model"
-        run(["rustc", "--edition=2021", HERE/"model.rs", "-o", model])
+        run(["rustc", "-O", "--edition=2021", HERE/"model.rs", "-o", model])
         verify("Rust", suite, run([model], data))
         command = [COMPILER, "run", HERE/"main.vva", *FLAGS, "--engine", engine,
                    "--grant", "input", "--grant", "out"]
         verify(engine, suite, run(command, data))
         if n >= 8:
             mutant(command, tmp)
+        if n >= 11:
+            timed = [COMPILER, "run", HERE/"speed.vva", *FLAGS, "--engine", engine,
+                     "--grant", "input", "--grant", "out", "--grant", "clock"]
+            speed.measure(engine, model, timed, run)
         completed = len(suite)
         print(f"Rust and {engine} matched {len(expected)} bytes")
     finally:
@@ -225,7 +230,7 @@ def check(engine, n, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 11))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 12))
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT/"target") as name:

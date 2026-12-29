@@ -1,3 +1,4 @@
+mod speed;
 mod ingest;
 // Independent comparison. Keep the original words instead of interning names.
 use std::fmt::Write;
@@ -298,6 +299,7 @@ fn main() {
         println!("error 0 0 input");
         return;
     }
+    if std::env::args().nth(1).as_deref() == Some("speed") { speed::bench(&s); return; }
     let mut group = Vec::new();
     let emit = |g: &[&str]| match session(g) {
         Ok(out) => println!("{out}."),
