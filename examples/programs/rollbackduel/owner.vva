@@ -8,16 +8,18 @@ use crate::feed;
 pub struct Match {
     plays: Vec<Pair>,
     feed: feed::Feed,
+    width: usize,
     a: Client,
     b: Client,
 }
 
-pub fn start(reference: bool) -> Match {
+pub fn start(reference: bool, width: usize) -> Match {
     Match {
+        width,
         plays: Vec::new(),
         feed: feed::empty(),
-        a: new_client(Player::A, reference),
-        b: new_client(Player::B, reference),
+        a: new_client(Player::A, reference, width),
+        b: new_client(Player::B, reference, width),
     }
 }
 
@@ -25,6 +27,9 @@ impl Match {
     pub fn play(&mut self, pair: Pair, out: &mut Stdout) -> Result<(), Fault> {
         if self.plays.len() >= MAX_TICKS {
             return Err(fault(1, "tick-limit"));
+        }
+        if self.plays.len() - self.feed.through == self.width {
+            return Err(fault(1, "window"));
         }
         self.plays.push(pair);
         self.a.append(pair.a);
@@ -49,8 +54,14 @@ impl Match {
 
     fn show(&mut self, out: &mut Stdout) {
         out.write(format!("view {}\n", self.plays.len()).as_bytes());
-        trace::window(Player::A, &self.a.frames, out);
-        trace::window(Player::B, &self.b.frames, out);
-        self.feed.confirm(&self.plays, &self.a.frames, &self.b.frames, out);
+        let through = self.feed.through;
+        let left = self.a.active(through);
+        let right = self.b.active(through);
+        assert!(left.len() <= self.width);
+        trace::window(Player::A, left, out);
+        trace::window(Player::B, right, out);
+        self.feed.confirm(&self.plays, left, right, out);
+        self.a.retire(self.feed.through);
+        self.b.retire(self.feed.through);
     }
 }

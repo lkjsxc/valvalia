@@ -4,8 +4,8 @@ From the repository root, set `VALVALIA_COMPILER` to the absolute path of a
 valvalia binary with its accompanying `library` directory. Put rustc on PATH.
 
 ```sh
-python3 -B examples/programs/rollbackduel/check.py interpreter --through 5
-python3 -B examples/programs/rollbackduel/check.py native --through 5
+python3 -B examples/programs/rollbackduel/check.py interpreter --through 6
+python3 -B examples/programs/rollbackduel/check.py native --through 6
 ```
 
 The arena table prints the resulting A and B cells for every initial
@@ -38,3 +38,10 @@ Only `point TICK PLAYER` lines are official events. `official THROUGH A B`
 lists the consecutive confirmed prefix and cumulative score. A tick needs
 both deliveries. Each new confirmed row must agree in both clients on the
 starting state, actions, resulting state and points before publication.
+
+An optional width after `saved` or `history` is 1 to 256 (default 256).
+A full window blocks play until a prefix retires. Views include the
+confirming ticks just before retirement. The saved client compacts and
+reuses two buffers with a base state and preceding moves. The owner keeps
+its bounded original log. The full-history comparison retains all inputs.
+Add `--mutation` to either check command to run the last-arrival counterexample.

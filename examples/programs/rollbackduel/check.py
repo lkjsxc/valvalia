@@ -3,6 +3,7 @@ import argparse
 import itertools
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 
@@ -94,8 +95,10 @@ def project(plays, known, side):
     return result
 
 
-def view(side, window):
+def view(side, window, through):
     for t, (moves, known, state, events) in window.items():
+        if t <= through:
+            continue
         codes = "".join(("+" if i == side or known else "?") + a[0]
                         for i, a in enumerate(moves))
         yield f"{'AB'[side]} {t} {codes} {render(state, events)}\n"
@@ -105,9 +108,17 @@ def delayed(data, offset):
     for line_no, line in enumerate(data.splitlines(), offset+1):
         op, *args = line.split()
         if op in ("history", "saved"):
+            limit = int(args[0]) if args else 256
+            if not 1 <= limit <= 256:
+                yield f"error {line_no} 2 width\n"
+                continue
+            width = limit
             plays, known, through = [], set(), 0
             continue
         if op == "play":
+            if len(plays) - through >= width:
+                yield f"error {line_no} 1 window\n"
+                continue
             plays.append(args)
         else:
             who, t = args
@@ -125,7 +136,7 @@ def delayed(data, offset):
                 yield f"replay {'BA'[source]} {t} {len(plays)}\n"
         yield f"view {len(plays)}\n"
         for side in range(2):
-            yield from view(side, project(plays, known, side))
+            yield from view(side, project(plays, known, side), through)
         state = (2, 3, 0, 0)
         for t, moves in enumerate(plays, 1):
             if not {(0, t), (1, t)} <= known:
@@ -142,11 +153,48 @@ def fixture(name):
     return (HERE / "fixtures" / (name + ".txt")).read_text()
 
 
+def mutation(cmd, work):
+    data = fixture("prediction")
+    expected = "".join(delayed(data, 0))
+    compare("correct forecast", run(cmd, data), expected)
+    for source in HERE.glob("*.vva"):
+        shutil.copyfile(source, work / source.name)
+    file = work / "client.vva"
+    original = file.read_text()
+    def change(anchor, value):
+        nonlocal original
+        assert original.count(anchor) == 1, anchor
+        original = original.replace(anchor, value)
+    change("    base_tick: usize,", "    arrival: Action,\n    base_tick: usize,")
+    change("        base_tick: 0,", "        arrival: Action::Idle,\n        base_tick: 0,")
+    change("self.history[i].remote = Some(action);",
+           "self.arrival = action; self.history[i].remote = Some(action);")
+    change("let base = self.base_tick;",
+           "if first == self.frames.len() { last = self.arrival; } let base = self.base_tick;")
+    file.write_text(original)
+    wrong_cmd = [work / "main.vva" if arg == HERE / "main.vva" else arg for arg in cmd]
+    got = run(wrong_cmd, data)
+    right = "A 3 +h?i 2 3 2 0 A"
+    wrong = "A 3 +h?g 2 3 1 0 -"
+    assert right in expected and wrong in got
+    assert "A 2 +h+i 2 3 1 0 A" in got and "point " not in got
+    try:
+        compare("mutant", got, expected)
+    except SystemExit as error:
+        assert right in str(error) and wrong in str(error)
+        print(f"correct passes, mutant rejected: {error}")
+    else:
+        raise SystemExit("last-arrival mutant passed")
+
+
 def check(args, work):
     rust = work / "witness"
     run(["rustc", "--edition=2021", "-O", HERE / "witness.rs", "-o", rust])
     cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", args.engine,
            "--grant", "out", "--grant", "input"]
+    if args.mutation:
+        mutation(cmd, work)
+        return
     rows = "".join(arena())
     compare("Rust arena", run([rust]), rows)
     data = "arena\n"
@@ -160,6 +208,8 @@ def check(args, work):
             text += fixture("history").replace("history", "saved")
         if args.through >= 5:
             text += fixture("official")
+        if args.through >= 6:
+            text += fixture("window") + fixture("prediction")
         rows += "".join(delayed(text, data.count("\n")))
         data += text
     compare("duel", run(cmd, data), rows)
@@ -169,7 +219,8 @@ def check(args, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 6), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 7), required=True)
+    parser.add_argument("--mutation", action="store_true")
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as temp:

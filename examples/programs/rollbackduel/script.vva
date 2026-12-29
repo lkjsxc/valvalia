@@ -17,7 +17,7 @@ pub fn fault(field: usize, reason: &'static str) -> Fault {
 pub enum Command {
     Table,
     Exact,
-    Delayed(bool),
+    Delayed(bool, usize),
     Deliver(Player, usize),
     Play(Pair),
 }
@@ -54,8 +54,15 @@ pub fn parse(line: &str) -> Result<Command, Fault> {
             Ok(Command::Exact)
         }
         "history" | "saved" => {
-            count(&words, 1)?;
-            Ok(Command::Delayed(words[0] == "history"))
+            let mut width = MAX_TICKS;
+            if words.len() > 1 {
+                count(&words, 2)?;
+                width = words[1].parse::<usize>().unwrap_or(0);
+                if width == 0 || width > MAX_TICKS {
+                    return Err(fault(2, "width"));
+                }
+            }
+            Ok(Command::Delayed(words[0] == "history", width))
         }
         "deliver" => {
             count(&words, 3)?;
