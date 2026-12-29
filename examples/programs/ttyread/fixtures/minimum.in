@@ -1,0 +1,4 @@
+trace byte raw keep 3 0 start raw
+0 byte 21 0 byte 4 1 byte 10 2 byte 127 2 read 5
+3 read 2 4 byte 255 4 read 5 4 byte 13 4 read 3
+5 byte 65 6 byte 66 1000000 advance

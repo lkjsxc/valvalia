@@ -12,6 +12,7 @@ pub struct Terminal {
 
 #[derive(Clone, Copy)]
 pub enum Reason {
+    Minimum,
     Immediate,
     Empty,
     Line,
@@ -23,6 +24,7 @@ pub struct Request {
     pub number: usize,
     pub start: usize,
     pub size: usize,
+    pub target: usize,
 }
 
 pub struct Completion {
@@ -57,6 +59,11 @@ impl Terminal {
             }
             size = self.lines.limit(size);
             if size == 0 { Reason::Record } else { Reason::Line }
+        } else if req.target > 0 {
+            if self.queue.available() < req.target {
+                return None;
+            }
+            Reason::Minimum
         } else if self.queue.available() == 0 {
             Reason::Empty
         } else {
@@ -81,7 +88,12 @@ impl Terminal {
                 if self.pending.is_some() {
                     busy = true;
                 } else {
-                    self.pending = Some(Request { number: command, start: event.tick, size });
+                    self.pending = Some(Request {
+                        number: command,
+                        start: event.tick,
+                        size,
+                        target: self.rules.min.min(size),
+                    });
                 }
             }
             Action::Byte(value) => {

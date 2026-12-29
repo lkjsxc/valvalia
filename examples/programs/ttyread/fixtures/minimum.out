@@ -1,0 +1,5 @@
+read 5 2 2 minimum 21@1 4@2 10@3 127@4
+refuse 8 busy
+read 6 3 4 minimum 255@7 13@9
+left 65@11 66@12
+wait 10 4 3 minimum 3

@@ -48,7 +48,8 @@ pub fn run(script: &Script) -> String {
             reason = if front.is_empty() { "record" } else { "line" };
             front
         } else {
-            reason = if queue.is_empty() { "empty" } else { "immediate" };
+            if queue.len() < rules.min.min(size) { continue; }
+            reason = if rules.min > 0 { "minimum" } else if queue.is_empty() { "empty" } else { "immediate" };
             &mut queue
         };
         write!(out, "read {id} {start} {t} {reason}").unwrap();
@@ -67,7 +68,11 @@ pub fn run(script: &Script) -> String {
         values(&mut out, queue);
     }
     if let Some((id,start,size)) = waiting {
-        writeln!(out, "wait {id} {start} {size} line").unwrap();
+        if rules.line {
+            writeln!(out, "wait {id} {start} {size} line").unwrap();
+        } else {
+            writeln!(out, "wait {id} {start} {size} minimum {}", rules.min.min(size)).unwrap();
+        }
     }
     out
 }
