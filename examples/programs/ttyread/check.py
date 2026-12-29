@@ -28,6 +28,12 @@ def fixture(name):
 
 def cases(stage):
     yield fixture('decode')
+    if stage >= 8:
+        yield fixture("compare")
+        yield fixture("deadlines")
+        yield ("compare byte a keep 0 0 byte b cr 0 0 start a b 0 byte 13",
+               "difference none\nprofile a\nleft 13@1\nbyte 1 13 queued\n"
+               "profile b\nleft 10@1\nbyte 1 10 queued\n")
     if stage >= 7:
         yield fixture("switch")
         yield ("trace line l cr start l 0 select q", "error 9 unknown\n")
@@ -110,7 +116,7 @@ def run(engine, stage, tmp):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', type=int, choices=range(1, 8), required=True)
+    parser.add_argument('--through', type=int, choices=range(1, 9), required=True)
     args = parser.parse_args()
     TARGET.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=TARGET) as tmp:

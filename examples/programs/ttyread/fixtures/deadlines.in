@@ -1,0 +1,2 @@
+compare byte fast keep 3 2 byte slow keep 3 4 start fast slow
+0 read 3 1 byte 65 2 advance 3 byte 66 7 advance

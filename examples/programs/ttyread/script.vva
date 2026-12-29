@@ -32,6 +32,7 @@ pub struct Script {
     pub op: String,
     pub profiles: Vec<Profile>,
     pub first: usize,
+    pub second: usize,
     pub events: Vec<Event>,
 }
 

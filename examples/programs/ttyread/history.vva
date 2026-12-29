@@ -1,0 +1,122 @@
+use crate::audit::Ledger;
+use crate::request::Request;
+use crate::script::Script;
+use crate::terminal::{Completion, Step, Terminal};
+use crate::report;
+
+pub struct History {
+    pub start: usize,
+    pub steps: Vec<Step>,
+    pub terminal: Terminal,
+}
+
+impl History {
+    pub fn serial(script: &Script, start: usize) -> History {
+        let mut terminal = Terminal::new(start, script.profiles[start].rules);
+        let mut steps = Vec::with_capacity(script.events.len());
+        for e in &script.events {
+            steps.push(terminal.step(*e));
+        }
+        History { start, steps, terminal }
+    }
+
+    pub fn describe(&self, script: &Script, out: &mut String) {
+        out.push_str(&format!("profile {}\n", script.profiles[self.start].name));
+        let mut ledger = Ledger::new(self.steps.len());
+        for step in &self.steps {
+            report::show(out, step, script);
+            if let Some(req) = step.pending {
+                out.push_str(&format!("after {} ", step.command));
+                report::wait(out, req);
+            }
+            ledger.apply(&step.changes);
+        }
+        report::finish(out, &self.terminal);
+        ledger.describe(out);
+    }
+}
+
+fn same_request(a: Option<Request>, b: Option<Request>) -> bool {
+    let Some(left) = a else {
+        return b.is_none();
+    };
+    let Some(right) = b else {
+        return false;
+    };
+    left.number == right.number && left.start == right.start
+        && left.size == right.size && left.target == right.target
+        && left.deadline == right.deadline
+}
+
+fn same_completion(a: &Completion, b: &Completion) -> bool {
+    if a.request != b.request || a.start != b.start || a.end != b.end {
+        return false;
+    }
+    if report::reason(a.reason) != report::reason(b.reason) || a.bytes.len() != b.bytes.len() {
+        return false;
+    }
+    for i in 0..a.bytes.len() {
+        if a.bytes[i].origin != b.bytes[i].origin || a.bytes[i].value != b.bytes[i].value {
+            return false;
+        }
+    }
+    true
+}
+
+fn same_refusal(left: &Step, right: &Step) -> bool {
+    if let Some(a) = left.refusal {
+        if let Some(b) = right.refusal {
+            return a.label() == b.label();
+        }
+        return false;
+    }
+    right.refusal.is_none()
+}
+
+// Compare the observable read protocol at the boundary of each command.
+// An edit or a translated byte can stay private until a read reveals it.
+pub fn equivalent(a: &Step, b: &Step) -> bool {
+    if !same_refusal(a, b) || !same_request(a.pending, b.pending) {
+        return false;
+    }
+    if a.completed.len() != b.completed.len() {
+        return false;
+    }
+    for i in 0..a.completed.len() {
+        if !same_completion(&a.completed[i], &b.completed[i]) {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn difference(a: &History, b: &History) -> Option<usize> {
+    let n = a.steps.len().min(b.steps.len());
+    for i in 0..n {
+        if !equivalent(&a.steps[i], &b.steps[i]) {
+            return Some(i + 1);
+        }
+    }
+    if a.steps.len() != b.steps.len() {
+        return Some(n + 1);
+    }
+    None
+}
+
+pub fn pair(script: &Script, a: &History, b: &History) -> String {
+    let mut out = String::new();
+    if let Some(first) = difference(a, b) {
+        out.push_str(&format!("difference {}\n", first));
+    } else {
+        out.push_str("difference none\n");
+    }
+    a.describe(script, &mut out);
+    b.describe(script, &mut out);
+    out
+}
+
+pub fn compare(script: &Script) -> String {
+    let left = History::serial(script, script.first);
+    let right = History::serial(script, script.second);
+    pair(script, &left, &right)
+}

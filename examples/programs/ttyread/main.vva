@@ -8,12 +8,15 @@ mod request;
 mod terminal;
 mod settings;
 mod report;
+mod history;
 
 fn execute(input: &[u8]) -> String {
     match parse::decode(input) {
         Err(fault) => fault.message(),
         Ok(script) => if script.op.as_str() == "decode" {
             script::dump(&script)
+        } else if script.op.as_str() == "compare" {
+            history::compare(&script)
         } else {
             report::replay(&script)
         },
