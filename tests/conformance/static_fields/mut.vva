@@ -1,4 +1,4 @@
-// expect: reject E_UNSUPPORTED
+// expect: reject E_BORROW 3
 struct N { name: &'static str }
 fn g<'a>(s: &'a str) -> usize { let mut n = N { name: "a" }; let r = &mut n.name; *r = s; n.name.len() }
 fn main() -> usize { g("a") }

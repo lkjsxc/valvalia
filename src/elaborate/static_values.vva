@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 type Path = Vec<Projection>;
 type Slot = (usize, Path);
+const SLOT_BORROW: &str = "keep a mutable borrow of a static reference slot local for reads or replacement";
 
 #[derive(Default)]
 pub(super) struct Promises {
@@ -15,6 +16,9 @@ pub(super) struct Promises {
     // A local constrains writes in this body only. It is neither a
     // requirement on a caller nor an independent source of static data.
     locals: BTreeMap<usize, Vec<Slot>>,
+    // A named region behind a mutable reference constrains the slot even
+    // when the binding only reads from it. Keyed by function and local.
+    invariant: BTreeSet<(usize, usize)>,
     // A field promise belongs to its nominal owner, including through borrows.
     fields: BTreeMap<usize, Vec<Path>>,
 }
@@ -96,10 +100,21 @@ impl Compiler<'_> {
         for (id, body) in &self.scoped_bodies {
             let mut locals = Vec::new();
             for annotation in &body.annotations.bindings {
-                if !annotation.region.is_static() { continue; }
+                if !annotation.region.is_static() {
+                    if annotation.invariant { promises.invariant.insert((*id, annotation.place.local)); }
+                    continue;
+                }
                 let place = &annotation.place;
                 let path = store_flow::selector(&self.types, &self.functions[*id], place);
                 locals.push((place.local, path));
+            }
+            // A typed initializer also constrains a discarded binding.
+            for entries in body.annotations.checkpoints.values() {
+                for annotation in entries {
+                    if annotation.invariant && !annotation.region.is_static() {
+                        promises.invariant.insert((*id, annotation.place.local));
+                    }
+                }
             }
             if !locals.is_empty() { promises.locals.insert(*id, locals); }
         }
@@ -287,9 +302,55 @@ impl Trace<'_> {
         }
     }
 
+    // A field assignment can drop its owner reference before Replace consumes
+    // the address. A match can also bind that address to a local. Follow
+    // every use, including moves and reborrows, regardless of drop order.
+    // These are the same transfers that destinations follows in reverse
+    // when write checks the incoming reference. Do not let the address escape.
+    fn check_slot_loans(&self, mut pending: Vec<(usize, a::Span)>) -> Result<()> {
+        if pending.is_empty() { return Ok(()); }
+        let mut uses: Vec<Vec<usize>> = vec![Vec::new(); self.function.locals.len()];
+        let mut locals = Vec::new();
+        for (index, instruction) in self.function.body.iter().enumerate() {
+            locals.clear();
+            super::loan_ends::mentions(&instruction.op, &mut locals);
+            for local in &locals { uses[*local].push(index); }
+        }
+        while let Some((holder, span)) = pending.pop() {
+            // The referent of &mut is invariant. Neither an explicit shorter
+            // lifetime nor another incoming address can constrain this loan.
+            if self.promises.invariant.contains(&(self.id, holder)) {
+                return Err(err(span, "E_UNSUPPORTED", "keep the static lifetime of the borrowed reference slot"));
+            }
+            if holder < self.function.params
+                || !self.flow.definitions.get(&holder).is_some_and(|defs: &Vec<usize>| defs.len() == 1usize) {
+                return Err(err(span, "E_UNSUPPORTED", "keep a single source for a mutable borrow of a static reference slot"));
+            }
+            let indices = std::mem::replace(&mut uses[holder], Vec::new());
+            for index in indices {
+                let op = &self.function.body[index].op;
+                match op {
+                    Op::Drop { .. } | Op::DropIf { .. } => {}
+                    Op::Assign { place, src } if *src == holder && place.projections.is_empty() =>
+                        pending.push((place.local, span)),
+                    Op::Read { dst, place, .. } if place.projections.is_empty() => pending.push((*dst, span)),
+                    Op::Read { place, .. } | Op::Borrow { place, mutable: false, .. }
+                        if place.local == holder && place.projections.first() == Some(&Projection::Deref) => {}
+                    Op::Borrow { dst, place, mutable: true } if place.local == holder
+                        && place.projections.len() == 1usize && place.projections[0] == Projection::Deref =>
+                        pending.push((*dst, span)),
+                    Op::Intrinsic { name: IntrinsicOp::Replace, args, .. } if args[0] == holder => {}
+                    _ => return Err(err(span, "E_UNSUPPORTED", SLOT_BORROW)),
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn check(&mut self) -> Result<()> {
         let body = self.function;
-        for (index, instruction) in body.body.iter().enumerate() {
+        let mut slots = Vec::new();
+        for instruction in &body.body {
             let span = a::Span { file: instruction.file.unwrap_or(self.function.file), line: instruction.line,
                 column: instruction.column, ..a::Span::default() };
             match &instruction.op {
@@ -324,16 +385,11 @@ impl Trace<'_> {
                 | Op::ViewRange { place, mutable: true, .. } => {
                     let slot = self.place(place);
                     if self.promised(slot.0, &slot.1) {
-                        // Assignment through a loan keeps the old slot initialized.
-                        // Replace consumes its temporary address and the write
-                        // below checks the new value against the original place.
                         if let Op::Borrow { dst, .. } = &instruction.op {
-                            if let Some(next) = body.body.get(index + 1usize) {
-                                if matches!(&next.op, Op::Intrinsic { name: IntrinsicOp::Replace, args, .. }
-                                    if args[0] == *dst) { continue; }
-                            }
+                            slots.push((*dst, span));
+                            continue;
                         }
-                        return Err(err(span, "E_UNSUPPORTED", "assign a static reference directly instead of borrowing its slot mutably"));
+                        return Err(err(span, "E_UNSUPPORTED", SLOT_BORROW));
                     }
                 }
                 Op::Intrinsic { name, args, .. } => match name {
@@ -349,6 +405,7 @@ impl Trace<'_> {
                 _ => {}
             }
         }
+        self.check_slot_loans(slots)?;
         for (slot, span) in &self.needed {
             if !self.prove(slot.clone()) {
                 return Err(err(*span, "E_BORROW",

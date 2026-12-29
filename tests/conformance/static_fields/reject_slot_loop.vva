@@ -1,0 +1,9 @@
+// expect: reject E_BORROW 6
+// witness: {}
+struct Row { tag: &'static str }
+fn update(short: &str) -> usize {
+    let mut rows = vec![Row { tag: "x" }];
+    for row in rows.iter_mut() { row.tag = short; }
+    rows[0].tag.len()
+}
+pub fn probe() -> usize { update("ok") }

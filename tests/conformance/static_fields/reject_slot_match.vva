@@ -1,0 +1,16 @@
+// expect: reject E_BORROW 9
+// witness: {}
+enum Status { Cancel(&'static str) }
+fn update(s: &mut Status, short: &str) {
+    match s {
+        Status::Cancel(text) => {
+            let alias = &mut *text;
+            *alias = "ok";
+            *alias = short;
+        }
+    }
+}
+pub fn probe() {
+    let mut s = Status::Cancel("no");
+    update(&mut s, "new");
+}

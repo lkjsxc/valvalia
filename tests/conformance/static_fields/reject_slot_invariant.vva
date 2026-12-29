@@ -1,0 +1,9 @@
+// expect: reject E_UNSUPPORTED 6
+// witness: {}
+struct Row { tag: &'static str }
+fn length<'a>(short: &'a str) -> usize {
+    let mut row = Row { tag: "tag" };
+    let slot: &mut &'a str = &mut row.tag;
+    slot.len() + short.len()
+}
+pub fn probe() -> usize { length("x") }
