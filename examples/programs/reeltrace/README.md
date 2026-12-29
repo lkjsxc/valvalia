@@ -9,7 +9,7 @@ p=examples/programs/reeltrace
 mkdir -p target/reeltrace
 rustc --edition 2024 -O "$p/witness.rs" -o target/reeltrace/witness
 for engine in interpreter native rust; do
-    python3 -B "$p/check.py" "$engine" --through 11
+    python3 -B "$p/check.py" "$engine" --through 12
 done
 ```
 
@@ -97,3 +97,24 @@ separate cases reach the record and material bounds and show that at the
 run limit one may still cut on a seam. Use the default checks for cumulative
 stages. The harness saves requests, expected answers and observed output in
 `target/reeltrace/`. Run engines one at a time.
+
+## Compiler and runtime boundaries
+
+Run `python3 -B "$p/probes.py" "$engine"` separately for interpreter,
+native and Rust (`rust`). This generates six mistakes and six working
+controls under target. To check one example append its name and
+`good` or `bad`. Each passing twin must execute and return its own
+answer. Each mistake must receive its designated diagnostic.
+
+| Case | Compiler responsibility |
+| --- | --- |
+| seal | Restrict construction to destination methods. Rust uses a private representation. |
+| escape | Keep manifest storage alive while the box view is used. |
+| inventory | Keep a saved inventory alive through the last borrowed run use. |
+| splice | Consume each owned roll once. |
+| page | Transfer an owned page to one consumer. |
+| join | Consume the worker answer exactly once on a normal return. |
+
+The compiler can reject reuse of a moved value. The shop must check
+consumed names in text, distinct live inputs, nonempty intervals, matching
+cursor IDs and positions, coverage and the last reader of a revision.

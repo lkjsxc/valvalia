@@ -391,6 +391,10 @@ def logs(stage):
     if stage >= 11:
         yield fixture('cost')
         yield fixture('wide')
+    if stage >= 12:
+        # Runtime refusals after type checking. A fresh input is still usable.
+        yield ('new A 1\nnew B 1\nsplice A B C\nsplice A B D\npack C X\n'
+               '?open 0 1 back box X 0 2\n?next 0 6 1\n?next 0 6 1\n')
 
 
 def tiny():
