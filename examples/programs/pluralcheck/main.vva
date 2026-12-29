@@ -1,3 +1,4 @@
+mod prefix;
 mod batch;
 mod state;
 mod schedule;
@@ -23,7 +24,7 @@ fn execute(req: &Request, out: &mut String) -> Result<(), Fault> {
         for book in &req.locales { tree::inspect(book, out)?; }
         return Ok(());
     }
-    if req.mode.as_str() == "batch" { return schedule::run(req, out); }
+    if req.mode.as_str() == "batch" || req.mode.as_str() == "first" { return schedule::run(req, out); }
     if req.mode.as_str() == "at" { return eval::at(req, out); }
     if req.mode.as_str() == "grid" || req.mode.as_str() == "regrid" { return grid::compare(req, out); }
     if req.mode.as_str() == "scan" || req.mode.as_str() == "check" || req.mode.as_str() == "points" { return search::check(req, out); }

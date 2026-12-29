@@ -5,8 +5,8 @@ Run from the repository root with `VALVALIA_COMPILER` set to the compiler beside
 ```sh
 p=examples/programs/pluralcheck
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$p/fixtures/keys.txt"
-python3 -B "$p/check.py" interpreter --through 8
-python3 -B "$p/check.py" native --through 8
+python3 -B "$p/check.py" interpreter --through 9
+python3 -B "$p/check.py" native --through 9
 ```
 
 Send LF lines. A request starts with `keys M`, where M is the inclusive maximum count
@@ -77,3 +77,10 @@ line lists position=count followed by + for pass or - for mismatch, then
 the next position, remaining work and the slot's earliest bad position.
 A dash alone means none. Empty slots already have no work. Each round is
 validated before advancing any slot. The final line counts checked candidates.
+
+`first M S B forward` also accepts reverse order. A pending failure can
+still be displaced. A proved failure has a passing prefix covering every
+smaller representative. A pass needs complete coverage. All replies from
+an already issued round are inspected, then unnecessary rounds are skipped.
+With two slots and allowance two, slot zero can fail at position 2 while
+slot one has yet to deliver its failure at 1. Delivery order cannot decide it.

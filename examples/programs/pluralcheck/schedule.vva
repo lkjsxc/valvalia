@@ -11,6 +11,7 @@ pub struct Policy {
     pub width: usize,
     pub limit: usize,
     pub reverse: bool,
+    pub early: bool,
 }
 
 pub fn options(req: &Request) -> Result<Policy, Fault> {
@@ -23,7 +24,7 @@ pub fn options(req: &Request) -> Result<Policy, Fault> {
     if order != "forward" && order != "reverse" {
         return Err(command_error("order"));
     }
-    Ok(Policy { width, limit, reverse: order == "reverse" })
+    Ok(Policy { width, limit, reverse: order == "reverse", early: req.mode.as_str() != "batch" })
 }
 
 fn record(batch: &Batch, out: &mut String) {
@@ -46,13 +47,18 @@ pub fn advance(plan: &Plan, points: &[usize], old: &State, policy: Policy,
     let mut replies = dispatch(plan, jobs);
     if policy.reverse { replies.reverse(); }
     let next = commit(old, &replies, points, policy.limit)?;
-    for batch in &replies { record(batch, out); }
+    let mut inspection = crate::prefix::start(old);
+    for batch in &replies {
+        record(batch, out);
+        if policy.early { inspection.observe(batch, points, out); }
+    }
+    if policy.early { inspection.verify(&next)?; }
     Ok(next)
 }
 
 pub fn finish(plan: &Plan, points: &[usize], mut state: State, policy: Policy,
               out: &mut String) -> Result<State, Fault> {
-    while !state.complete() {
+    while !state.complete() && !(policy.early && crate::prefix::settled(&state)) {
         state = advance(plan, points, &state, policy, out)?;
         if out.len() > 262144 { return Err(command_error("output")); }
     }

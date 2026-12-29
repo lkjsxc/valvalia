@@ -1,0 +1,66 @@
+use crate::state::State;
+use crate::batch::Batch;
+use crate::catalog::{Fault, command_error};
+
+// A failure past a gap is evidence, but the answer can still change.
+// Only the first position not known to pass can certify a failure.
+pub enum Decision {
+    Waiting,
+    Failure(usize),
+    Pass,
+}
+
+pub fn decide(marks: &[u8]) -> Decision {
+    for (i, &mark) in marks.iter().enumerate() {
+        if mark == 0 { return Decision::Waiting; }
+        if mark == 2 { return Decision::Failure(i); }
+    }
+    Decision::Pass
+}
+
+pub fn settled(state: &State) -> bool {
+    match decide(&state.marks) {
+        Decision::Waiting => false,
+        Decision::Pass => state.complete(),
+        Decision::Failure(i) => state.first == Some(i),
+    }
+}
+
+// Replay the delivery order only after the entire round has been
+// validated. These observations do not mutate durable slot progress.
+pub struct Inspection {
+    seen: Vec<u8>,
+    first: Option<usize>,
+}
+
+pub fn start(old: &State) -> Inspection {
+    Inspection { seen: old.marks.clone(), first: old.first }
+}
+
+impl Inspection {
+    pub fn observe(&mut self, batch: &Batch, counts: &[usize], out: &mut String) {
+        for item in &batch.checked {
+            let i = item.point.index;
+            self.seen[i] = if item.passed { 1 } else { 2 };
+            if !item.passed {
+                self.first = crate::batch::minimum(self.first, i);
+            }
+        }
+        match decide(&self.seen) {
+            Decision::Waiting => {
+                if let Some(i) = self.first {
+                    out.push_str(&format!("pending {}\n", counts[i]));
+                }
+            }
+            Decision::Failure(i) => out.push_str(&format!("proved {}\n", counts[i])),
+            Decision::Pass => out.push_str("proved pass\n"),
+        }
+    }
+
+    pub fn verify(&self, next: &State) -> Result<(), Fault> {
+        if self.first != next.first || self.seen != next.marks {
+            return Err(command_error("inspection"));
+        }
+        Ok(())
+    }
+}
