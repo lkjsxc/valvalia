@@ -164,7 +164,11 @@ fn request(src: &[u8]) -> Result<String, &'static str> {
         return Ok(wire(&d,json.as_bytes()).map(|m|audit(&d,&s,&m)).unwrap_or_else(|at|format!("error wire {at}")));
     }
     if args[0]=="least" && args.len()==4 {
-        return Ok(least(&d,&schema(&d,text)?,limit(args[3])?)?.as_ref().map(dump).unwrap_or("empty".into()));
+        return Ok(least(&d,&schema(&d,text)?,None,&mut false,limit(args[3])?)?.as_ref().map(dump).unwrap_or("empty".into()));
+    }
+    if args[0]=="compare" && args.len()==4 {
+        let (a,b)=text.split_once('|').ok_or("body")?;
+        return direction(&d,&schema(&d,a)?,&schema(&d,b)?,limit(args[3])?);
     }
     Err("command")
 }
@@ -316,30 +320,40 @@ fn keysets<'a>(keys:&'a [String],n:usize,set:&mut Vec<&'a str>,out:&mut Vec<Vec<
         set.pop();
     }
 }
-fn assignments(d:&Domain,s:&Schema,keys:&[&str],row:&mut Map,left:&mut usize)->Result<Option<Map>,Fail>{
+fn assignments(d:&Domain,s:&Schema,receiver:Option<&Schema>,sent:&mut bool,keys:&[&str],row:&mut Map,left:&mut usize)->Result<Option<Map>,Fail>{
     if let Some((k,rest))=keys.split_first(){
         for v in 1..=4+d.max{
             row.insert(k.to_string(),v);
-            if let Some(answer)=assignments(d,s,rest,row,left)?{return Ok(Some(answer))}
+            if let Some(answer)=assignments(d,s,receiver,sent,rest,row,left)?{return Ok(Some(answer))}
         }
         row.remove(*k);
         return Ok(None)
     }
     *left=left.checked_sub(1).ok_or("budget")?;
-    Ok(reasons(s,row).is_empty().then(||row.clone()))
+    if !reasons(s,row).is_empty(){return Ok(None)}
+    *sent=true;
+    Ok(receiver.is_none_or(|r|!reasons(r,row).is_empty()).then(||row.clone()))
 }
-fn least(d:&Domain,s:&Schema,mut left:usize)->Result<Option<Map>,Fail>{
+fn least(d:&Domain,s:&Schema,receiver:Option<&Schema>,sent:&mut bool,mut left:usize)->Result<Option<Map>,Fail>{
     for size in 0..=d.keys.len(){
         let mut sets=vec![];
         keysets(&d.keys,size,&mut vec![],&mut sets);
         let mut best=None;
         for keys in sets{
             left=left.checked_sub(1).ok_or("budget")?;
-            if let Some(m)=assignments(d,s,&keys,&mut Map::new(),&mut left)?{
+            if let Some(m)=assignments(d,s,receiver,sent,&keys,&mut Map::new(),&mut left)?{
                 if best.as_ref().is_none_or(|old| &m<old){best=Some(m)}
             }
         }
         if best.is_some(){return Ok(best)}
     }
     Ok(None)
+}
+
+fn direction(d:&Domain,a:&Schema,b:&Schema,budget:usize)->Result<String,Fail>{
+    let mut sent=false;
+    if let Some(m)=least(d,a,Some(b),&mut sent,budget)?{
+        return Ok(format!("break {} {}",dump(&m),reasons(b,&m).join(",")))
+    }
+    Ok(if sent{"included"}else{"included empty"}.into())
 }

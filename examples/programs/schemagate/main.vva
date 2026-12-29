@@ -1,3 +1,4 @@
+mod compare;
 mod search;
 mod rules;
 mod mode;
@@ -44,6 +45,9 @@ fn request(data: &[u8]) -> Result<String, String> {
         let limit = search::budget(args[3])?;
         let spec = schema::Schema::parse(&space, text)?;
         return search::feasible(&space, &spec, limit);
+    }
+    if args[0] == "compare" && args.len() == 4 {
+        return compare::pair(&space, text, search::budget(args[3])?);
     }
     Err(String::from("error command"))
 }

@@ -69,3 +69,12 @@ def dump(space, row):
 def least(space, text):
     rows = language(space, text)
     return dump(space, min(rows, key=order)) if rows else "empty"
+
+
+def direction(space, a, b):
+    sender = language(space, a)
+    lost = sender - language(space, b)
+    if lost:
+        msg = min(lost, key=order)
+        return "break " + dump(space, msg) + " " + ",".join(reasons(space, b, msg))
+    return "included" if sender else "included empty"

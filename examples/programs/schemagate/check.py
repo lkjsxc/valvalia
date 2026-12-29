@@ -82,6 +82,14 @@ def cases(n):
         yield "least 0 a 6|- a!=0", "error budget"
         yield "least 0 a 7|- a!=0", '{"a":0}'
         yield "least 0 a 100001|-", "error limit"
+    if n >= 6:
+        for a, b in [("-", "- a!=0"), ("- a!=0", "- a?=0"), ("+", "-"),
+                     ("- a!=null b?=0 >a,b ~a,b", "+"),
+                     ("- b!=int c!=bool", "- a!=true b?=null >b,a"),
+                     ("- a!=null/0", "- a!=0"), ("- b!=null a?=bool", "- b!=null"),
+                     ("- a!=int b?=int c?=null", "- a!=2 b?=int c?=null ~a,c")]:
+            yield f"compare 2 b,c,a 1000|{a}|{b}", oracle.direction(("abc", 2), a, b)
+        yield "compare 0 a 1|-|-", "error budget"
     yield "wire 0 a|{}" + " "*(8192-11), "{}"
     yield 'wire 2 _Z,q_1|{"q_1":2,"_Z":null}', '{"_Z":null,"q_1":2}'
     yield "wire 0 a|{}" + " "*8192, "error size"
@@ -116,7 +124,7 @@ def check(engine, n, tmp, items):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 6), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 7), required=True)
     a = parser.parse_args()
     items = list(cases(a.through))
     count = len(items)

@@ -1,0 +1,57 @@
+use crate::domain::{Domain, Message, canonical};
+use crate::schema::Schema;
+use crate::search::{Work, least};
+use crate::validate::check;
+
+pub enum Answer {
+    Empty,
+    Included,
+    Break(Message),
+}
+
+pub struct ResultRow {
+    pub answer: Answer,
+    pub work: Work,
+}
+
+pub fn direction(d: &Domain, from: &Schema, to: &Schema, limit: usize)
+    -> Result<ResultRow, String> {
+    let mut work = Work::new(limit);
+    let witness = least(d, from, to, true, &mut work)?;
+    let answer = if let Some(msg) = witness {
+        Answer::Break(msg)
+    } else if work.sent {
+        Answer::Included
+    } else {
+        Answer::Empty
+    };
+    Ok(ResultRow { answer, work })
+}
+
+impl Answer {
+    pub fn render(&self, d: &Domain, from: &Schema, to: &Schema) -> Result<String, String> {
+        match self {
+            Answer::Empty => Ok(String::from("included empty")),
+            Answer::Included => Ok(String::from("included")),
+            Answer::Break(msg) => {
+                let sender = check(d, from, msg);
+                let receiver = check(d, to, msg);
+                if !sender.accepted() || receiver.accepted() {
+                    return Err(String::from("error recheck"));
+                }
+                let json = canonical(d, msg);
+                Ok(format!("break {} {}", json, receiver.reasons()))
+            }
+        }
+    }
+}
+
+pub fn pair(d: &Domain, text: &str, limit: usize) -> Result<String, String> {
+    let Some((a, b)) = text.split_once('|') else {
+        return Err(String::from("error body"));
+    };
+    let from = Schema::parse(d, a)?;
+    let to = Schema::parse(d, b)?;
+    let row = direction(d, &from, &to, limit)?;
+    row.answer.render(d, &from, &to)
+}
