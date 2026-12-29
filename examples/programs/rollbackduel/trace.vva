@@ -1,0 +1,36 @@
+//! Keep I/O at the owner. Each row includes both actual and guessed actions.
+use crate::arena::Player;
+use crate::client::Frame;
+
+fn mark(known: bool) -> &'static str {
+    if known { "+" } else { "?" }
+}
+
+pub fn window(side: Player, frames: &[Frame], out: &mut Stdout) {
+    for frame in frames {
+        let a = mark(side == Player::A || frame.known);
+        let b = mark(side == Player::B || frame.known);
+        let mut row = crate::line::begin(side.name());
+        row.number(frame.tick);
+        row.word(a);
+        row.append(frame.moves.a.code());
+        row.append(b);
+        row.append(frame.moves.b.code());
+        row.number(frame.row.state.pos.a);
+        row.number(frame.row.state.pos.b);
+        row.number(frame.row.state.score.a);
+        row.number(frame.row.state.score.b);
+        row.word(frame.row.points.label());
+        row.end(out);
+    }
+}
+
+pub fn interval(side: Player, first: usize, last: usize, out: &mut Stdout) {
+    if first != 0 {
+        let mut row = crate::line::begin("replay");
+        row.word(side.name());
+        row.number(first);
+        row.number(last);
+        row.end(out);
+    }
+}

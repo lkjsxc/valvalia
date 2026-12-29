@@ -1,0 +1,35 @@
+saved 0
+saved 257
+saved 1
+play hit guard
+play hit hit
+deliver B 1
+deliver A 1
+deliver B 1
+play hit idle
+deliver A 2
+deliver B 2
+play hit hit
+deliver B 3
+deliver A 3
+play guard guard
+deliver A 4
+deliver B 4
+saved 2
+play hit right
+play left hit
+play hit guard
+deliver A 2
+deliver B 2
+deliver A 1
+deliver B 1
+play left guard
+play hit hit
+deliver B 3
+deliver A 3
+deliver B 2
+play right left
+deliver B 4
+deliver A 4
+deliver A 5
+deliver B 5

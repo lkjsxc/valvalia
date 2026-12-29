@@ -1,0 +1,149 @@
+//! Measure dispatch through join and snapshot export without per-tick I/O.
+//! Timings come from the external driver, so this program needs no clock.
+use crate::accounting::Work;
+use crate::arena::{Action, Pair, Player};
+use crate::message::{Delivery, Joined};
+use crate::score::{self, State};
+use crate::snapshot;
+use crate::worker::{self, Workers};
+
+pub const LENGTH: usize = 96;
+pub const WIDTH: usize = 8;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Schedule {
+    Immediate,
+    Burst,
+    Wrong,
+}
+
+impl Schedule {
+    fn moves(self, tick: usize) -> Pair {
+        let idle = Pair { a: Action::Idle, b: Action::Idle };
+        match self {
+            Schedule::Immediate => {
+                if tick % 2 == 1 {
+                    Pair { a: Action::Hit, b: Action::Hit }
+                } else {
+                    idle
+                }
+            }
+            Schedule::Burst => idle,
+            Schedule::Wrong => {
+                if ((tick - 1) / WIDTH) % 2 == 0 {
+                    Pair { a: Action::Hit, b: Action::Guard }
+                } else {
+                    Pair { a: Action::Idle, b: Action::Hit }
+                }
+            }
+        }
+    }
+
+    fn due(self, tick: usize) -> bool {
+        self == Schedule::Immediate || tick % WIDTH == 0
+    }
+}
+
+struct Trial {
+    through: usize,
+    original: Vec<Pair>,
+    state: State,
+    bytes: usize,
+    requests: usize,
+    workers: Workers,
+}
+
+pub struct Measurement {
+    pub work: Work,
+    pub bytes: usize,
+    pub requests: usize,
+    pub state: State,
+}
+
+fn open(reference: bool) -> Trial {
+    Trial {
+        through: 0,
+        original: Vec::with_capacity(LENGTH),
+        state: score::initial(),
+        bytes: 0,
+        requests: 0,
+        workers: worker::open(reference, WIDTH, crate::schedule::Execution::Serial),
+    }
+}
+
+impl Trial {
+    fn observe(&mut self, snapshot: &Joined) {
+        self.requests += 1;
+        assert!(snapshot.current(self.requests));
+        let len = self.original.len() - self.through;
+        assert!(len <= WIDTH);
+        assert!(snapshot.a.frames.len() == len);
+        assert!(snapshot.b.frames.len() == len);
+        let a = snapshot::encode(&snapshot.a);
+        let b = snapshot::encode(&snapshot.b);
+        self.bytes += a.len() + b.len();
+    }
+
+    fn play(&mut self, pair: Pair) {
+        self.original.push(pair);
+        let answer = self.workers.dispatch(self.through, Some(pair), &[], &self.original);
+        self.observe(&answer);
+    }
+
+    fn deliver(&mut self) {
+        let mut facts = Vec::new();
+        for i in self.through..self.original.len() {
+            for source in [Player::A, Player::B] {
+                facts.push(Delivery { source, tick: i + 1, field: 0 });
+            }
+        }
+        let answer = self.workers.dispatch(self.through, None, &facts, &self.original);
+        self.observe(&answer);
+        for i in 0..answer.a.frames.len() {
+            let a = answer.a.frames[i];
+            let b = answer.b.frames[i];
+            let pair = self.original[self.through];
+            assert!(a.known && b.known);
+            assert!(a.moves == pair && b.moves == pair);
+            let exact = score::step(self.state, pair);
+            assert!(a.row == exact && b.row == exact);
+            self.state = exact.state;
+            self.through += 1;
+        }
+        self.workers.retire(self.through);
+    }
+}
+
+pub fn measure(reference: bool, schedule: Schedule) -> Measurement {
+    let mut trial = open(reference);
+    for i in 0..LENGTH {
+        let tick = i + 1;
+        trial.play(schedule.moves(tick));
+        if schedule.due(tick) {
+            trial.deliver();
+        }
+    }
+    assert!(trial.through == LENGTH);
+    let work = trial.workers.work();
+    trial.workers.shutdown();
+    Measurement {
+        work,
+        bytes: trial.bytes,
+        requests: trial.requests,
+        state: trial.state,
+    }
+}
+
+impl Measurement {
+    pub fn report(&self, out: &mut Stdout) {
+        let mut line = crate::line::begin("speed");
+        line.number(self.work.simulated);
+        line.number(self.work.peak);
+        line.number(self.work.corrections);
+        line.number(self.bytes);
+        line.number(self.requests);
+        line.number(self.state.score.a);
+        line.number(self.state.score.b);
+        line.end(out);
+    }
+}

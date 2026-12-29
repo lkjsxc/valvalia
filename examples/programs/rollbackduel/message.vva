@@ -1,0 +1,84 @@
+//! The owner translates a list of public keys into two private requests.
+use crate::arena::{Action, Pair, Player};
+use crate::client::Frame;
+
+#[derive(Clone, Copy)]
+pub struct Delivery {
+    pub source: Player,
+    pub tick: usize,
+    pub field: usize,
+}
+
+#[derive(Clone, Copy)]
+pub struct Fact {
+    pub tick: usize,
+    pub action: Action,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Order {
+    Together,
+    OlderFirst,
+    NewerFirst,
+}
+
+pub struct Batch {
+    pub order: Order,
+    pub cut: usize,
+    pub items: Vec<Delivery>,
+}
+
+pub struct Request {
+    pub id: usize,
+    pub through: usize,
+    pub own: Option<Action>,
+    pub remote: Vec<Fact>,
+}
+
+pub struct Reply {
+    pub id: usize,
+    pub side: Player,
+    pub first: usize,
+    pub frames: Vec<Frame>,
+}
+
+pub struct Joined {
+    pub a: Reply,
+    pub b: Reply,
+}
+
+pub struct BadTick {
+    pub field: usize,
+}
+
+pub fn validate(items: &[Delivery], latest: usize) -> Result<(), BadTick> {
+    for item in items {
+        if item.tick == 0 || item.tick > latest {
+            return Err(BadTick { field: item.field });
+        }
+    }
+    Ok(())
+}
+
+pub fn request(side: Player, id: usize, through: usize, play: Option<Pair>,
+               items: &[Delivery], original: &[Pair]) -> Request {
+    let own = match play {
+        Some(pair) => Some(pair.get(side)),
+        None => None,
+    };
+    let mut remote = Vec::new();
+    for item in items {
+        if item.source != side && item.tick > through {
+            let action = original[item.tick - 1].get(item.source);
+            remote.push(Fact { tick: item.tick, action });
+        }
+    }
+    Request { id, through, own, remote }
+}
+
+impl Joined {
+    pub fn current(&self, expected: usize) -> bool {
+        self.a.id == expected && self.b.id == expected
+            && self.a.side == Player::A && self.b.side == Player::B
+    }
+}

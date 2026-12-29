@@ -1,0 +1,178 @@
+//! Private observations and checkpoints, indexed by increasing tick.
+use crate::arena::{Action, Pair, Player};
+use crate::message::Fact;
+use crate::score::{ResultRow, State, initial, step};
+
+#[derive(Clone, Copy)]
+pub struct Input {
+    pub own: Action,
+    pub remote: Option<Action>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Frame {
+    pub tick: usize,
+    pub before: State,
+    pub moves: Pair,
+    pub known: bool,
+    pub row: ResultRow,
+}
+
+pub struct Client {
+    pub side: Player,
+    pub work: crate::accounting::Work,
+    history: Vec<Input>,
+    frames: Vec<Frame>,
+    state: State,
+    reference: bool,
+    window: crate::window::Window,
+    base_moves: Pair,
+    base_state: State,
+}
+
+pub fn new_client(side: Player, reference: bool, width: usize) -> Client {
+    let limit = if reference { crate::script::MAX_TICKS } else { width };
+    Client {
+        side,
+        work: crate::accounting::zero(),
+        history: Vec::with_capacity(width),
+        frames: Vec::with_capacity(width),
+        state: initial(),
+        reference,
+        window: crate::window::new(limit),
+        base_moves: Pair { a: Action::Idle, b: Action::Idle },
+        base_state: initial(),
+    }
+}
+
+trait Replay {
+    fn fields(&mut self) -> (&mut State, &Vec<Input>);
+}
+
+impl Replay for Client {
+    fn fields(&mut self) -> (&mut State, &Vec<Input>) {
+        (&mut self.state, &self.history)
+    }
+}
+
+impl Client {
+    pub fn frame(&self, tick: usize) -> Frame {
+        let row = self.frames[self.window.index(tick)];
+        assert!(row.tick == tick);
+        row
+    }
+
+    // Export a dense owned reply even if the physical window is split
+    // across the end and beginning of the allocation.
+    pub fn snapshot(&self, through: usize) -> Vec<Frame> {
+        let n = self.window.latest() - through;
+        let mut result = Vec::with_capacity(n);
+        for i in 0..n {
+            result.push(self.frame(through + i + 1));
+        }
+        result
+    }
+
+    pub fn retire(&mut self, through: usize) {
+        if self.reference || self.window.base() == through {
+            return;
+        }
+        let frame = self.frame(through);
+        assert!(frame.known);
+        self.base_moves = frame.moves;
+        self.base_state = frame.row.state;
+        self.window.retire(through);
+    }
+
+    pub fn append(&mut self, own: Action) {
+        let offset = self.window.len();
+        let slot = self.window.reserve();
+        let input = Input { own, remote: None };
+        if slot == self.history.len() {
+            self.history.push(input);
+        } else {
+            self.history[slot] = input;
+        }
+        self.simulate(offset, true);
+    }
+
+    // Compare every delivered fact with the old forecast. A later match
+    // still becomes a prediction anchor when replay crosses that tick.
+    pub fn correct(&mut self, facts: &[Fact]) -> usize {
+        let mut first = 0;
+        for fact in facts {
+            if fact.tick <= self.window.base() {
+                continue;
+            }
+            let i = self.window.index(fact.tick);
+            if self.history[i].remote.is_some() {
+                continue;
+            }
+            self.history[i].remote = Some(fact.action);
+            self.frames[i].known = true;
+            let predicted = self.frames[i].moves.get(self.side.other());
+            if predicted != fact.action && (first == 0 || fact.tick < first) {
+                first = fact.tick;
+            }
+        }
+        if first != 0 {
+            self.work.corrections += 1;
+            self.simulate(first - self.window.base() - 1, false);
+        }
+        first
+    }
+
+    // A frame contains the action used, including a repeated guess. Thus
+    // its predecessor supplies exactly the prediction seed for a suffix.
+    fn simulate(&mut self, first: usize, appending: bool) {
+        let mut last = self.base_moves.get(self.side.other());
+        let base = self.window.base();
+        let side = self.side;
+        if self.reference {
+            self.work.replay(0, self.history.len());
+            // Reconstruct from the initial state every time, without
+            // rewriting frames whose inputs could not have changed.
+            let mut state = initial();
+            for i in 0..first {
+                let input = self.history[i];
+                if let Some(action) = input.remote {
+                    last = action;
+                }
+                let moves = Pair::from_view(side, input.own, last);
+                state = step(state, moves).state;
+            }
+            self.state = state;
+        } else {
+            self.work.replay(first, self.window.len());
+            if first == 0 {
+                self.state = self.base_state;
+            } else {
+                last = self.frame(base + first).moves.get(side.other());
+                if !appending {
+                    self.state = self.frame(base + first + 1).before;
+                }
+            }
+        }
+        for offset in first..self.window.len() {
+            let tick = base + offset + 1;
+            let i = self.window.index(tick);
+            let frame = {
+                let (state, history) = self.fields();
+                let input = history[i];
+                if let Some(action) = input.remote {
+                    last = action;
+                }
+                let before = *state;
+                let moves = Pair::from_view(side, input.own, last);
+                let row = step(before, moves);
+                *state = row.state;
+                Frame { tick, before, moves, known: input.remote.is_some(), row }
+            };
+            if i == self.frames.len() {
+                self.frames.push(frame);
+            } else {
+                self.frames[i] = frame;
+            }
+        }
+    }
+}

@@ -1,0 +1,58 @@
+//! The official record advances only across a common, fully observed prefix.
+use crate::arena::Player;
+use crate::client::Frame;
+use crate::score::{State, initial};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Point {
+    pub tick: usize,
+    pub player: Player,
+}
+
+pub struct Feed {
+    pub through: usize,
+    pub state: State,
+    pub published: Vec<Point>,
+}
+
+pub fn empty() -> Feed {
+    Feed {
+        through: 0,
+        state: initial(),
+        published: Vec::new(),
+    }
+}
+
+impl Feed {
+    fn publish(&mut self, tick: usize, player: Player, out: &mut Stdout) {
+        self.published.push(Point { tick, player });
+        let mut line = crate::line::begin("point");
+        line.number(tick);
+        line.word(player.name());
+        line.end(out);
+    }
+
+    // Both replies have been checked against the delivery log and every
+    // notice has been reconciled before any point becomes official.
+    pub fn confirm(&mut self, end: usize, rows: &[Frame], out: &mut Stdout) {
+        for i in 0..end - self.through {
+            let left = rows[i];
+            assert!(left.tick == self.through + 1);
+            self.through = left.tick;
+            self.state = left.row.state;
+            if left.row.points.a {
+                self.publish(left.tick, Player::A, out);
+            }
+            if left.row.points.b {
+                self.publish(left.tick, Player::B, out);
+            }
+        }
+        let score = self.state.score;
+        assert!(self.published.len() == score.a + score.b);
+        let mut line = crate::line::begin("official");
+        line.number(self.through);
+        line.number(score.a);
+        line.number(score.b);
+        line.end(out);
+    }
+}

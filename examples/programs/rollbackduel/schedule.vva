@@ -1,0 +1,26 @@
+//! Scheduling changes physical visitation order, never the identity of
+//! the player that receives a particular move.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Execution {
+    Serial,
+    Parallel,
+    Reversed,
+}
+
+impl Execution {
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "serial" => Some(Self::Serial),
+            "parallel" => Some(Self::Parallel),
+            "reversed" => Some(Self::Reversed),
+            _ => None,
+        }
+    }
+}
+
+// A reply is an owned result. This trait does not expose the slot or
+// permit borrowing the sibling's history.
+pub trait Respond {
+    type Answer;
+    fn respond(&mut self) -> Self::Answer;
+}
