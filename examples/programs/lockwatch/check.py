@@ -22,6 +22,11 @@ def cases(n):
     yield "trace\n" + "\n".join(f"begin {i}" for i in range(1, 26))
     yield "trace\nbegin +2\ncancel " + "9" * 30 + "\n" + "x" * 129 + "\nresolve" * 96
     yield "unknown"
+    if n >= 2:
+        yield fixture("locks")
+        yield "replay\n" + "\n".join(f"begin {i}\nrequest {i} X R" for i in range(1, 18))
+        yield "replay\nbegin 5" + "".join(
+            f"\nrequest 5 {a}{b} W" for a in "ab" for b in "abcdefghijklmnopq")
 
 
 def run(cmd, data=b"", timeout=90):
@@ -56,7 +61,7 @@ def check(engine, n):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 2))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 3))
     args = parser.parse_args()
     try:
         check(args.engine, args.through)

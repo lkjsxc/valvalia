@@ -1,0 +1,21 @@
+replay
+request 3 LOST W
+begin 12
+begin 3
+begin 90
+request 12 s R
+request 3 S R
+request 3 S W
+request 90 S W
+request 90 LOST R
+finish 90
+request 12 Lost W
+request 3 lost R
+cancel 90
+finish 12
+finish 3
+begin 12
+cancel 90
+request 12 s W
+begin 10
+request 10 S W

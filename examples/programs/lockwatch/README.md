@@ -9,8 +9,8 @@ P=examples/programs/lockwatch
 mkdir -p target
 rustc --edition=2021 "$P/model.rs" -o target/watch
 target/watch < "$P/fixtures/trace.txt"
-python3 -B "$P/check.py" interpreter --through 1
-python3 -B "$P/check.py" native --through 1
+python3 -B "$P/check.py" interpreter --through 2
+python3 -B "$P/check.py" native --through 2
 ~~~
 
 Separate runs by a line containing two hyphens. Start with the header
@@ -33,3 +33,9 @@ one to twenty ASCII letters per resource and R or W for mode. Each run
 allows 96 commands of up to 128 bytes and 24 distinct starts. Exceeding
 the command limit stops the run. Input over 256 KiB, invalid UTF-8 or
 output over 8 MiB replaces the whole batch with one error.
+
+Use the replay header for stateful checks. A new ID starts once, including
+after retirement. A transaction can hold multiple resources and can have
+one outstanding wait. Finish requires a live transaction with no wait.
+Cancel also removes waits. A rejected command leaves all state unchanged.
+There are 32 distinct keys per run, 16 requests per key including holders.

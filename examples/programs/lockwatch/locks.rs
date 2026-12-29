@@ -1,0 +1,69 @@
+use crate::{Command, start};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Request {
+    pub id: usize,
+    pub mode: char,
+    pub at: usize,
+}
+
+pub struct Row {
+    pub label: String,
+    pub q: Vec<Request>,
+}
+
+impl Row {
+    pub fn prefix(&self) -> usize {
+        match self.q.first() {
+            None => 0,
+            Some(r) if r.mode == 'W' => 1,
+            _ => self.q.iter().take_while(|r| r.mode == 'R').count(),
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Model {
+    pub order: Vec<usize>,
+    pub live: Vec<usize>,
+    pub rows: BTreeMap<String, Row>,
+}
+
+impl Model {
+    pub fn apply(&mut self, c: Command, at: usize) -> Result<String, &'static str> {
+        let id = c.id;
+        match c.verb {
+            "resolve" => return Ok("none".into()),
+            "begin" => {
+                let line = start(&mut self.order, id)?;
+                self.live.push(id);
+                return Ok(line);
+            }
+            _ => {}
+        }
+        if !self.live.contains(&id) { return Err("inactive"); }
+        if c.verb != "cancel" && self.rows.values().any(|row|
+            row.q[row.prefix()..].iter().any(|r| r.id == id)) {
+            return Err("waiting");
+        }
+        if c.verb == "request" {
+            let key = c.name.to_ascii_lowercase();
+            if let Some(row) = self.rows.get(&key) {
+                if row.q.iter().any(|r| r.id == id) { return Err("held"); }
+                if row.q.len() == 16 { return Err("queue"); }
+            } else if self.rows.len() == 32 {
+                return Err("resources");
+            }
+            let row = self.rows.entry(key).or_insert_with(|| Row { label: c.name.into(), q: vec![] });
+            row.q.push(Request { id, mode: c.mode.chars().next().unwrap(), at });
+            let state = if row.prefix() == row.q.len() { "hold" } else { "wait" };
+            return Ok(format!("{state} {id} {}", row.label));
+        }
+        self.live.retain(|x| *x != id);
+        for row in self.rows.values_mut() {
+            row.q.retain(|r| r.id != id);
+        }
+        Ok(format!("{} {id}", c.verb))
+    }
+}

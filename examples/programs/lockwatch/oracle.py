@@ -1,5 +1,6 @@
 """Expected records from accepted requests in arrival order."""
 import re
+from reference import Model
 
 
 def parse(line):
@@ -43,7 +44,8 @@ def record(ids, op, who, name, mode):
 
 def expected(block):
     lines = block.removesuffix("\n").split("\n")
-    if lines[0] != "trace":
+    model = Model()
+    if lines[0] not in ("trace", "replay"):
         return "error header\n--\n"
     ids, log = [], []
     for at, line in enumerate(lines[1:], 1):
@@ -51,7 +53,8 @@ def expected(block):
             log.append("97 error commands\n")
             break
         try:
-            result = record(ids, *parse(line))
+            cmd = parse(line)
+            result = record(ids, *cmd) if lines[0] == "trace" else model.apply(at, *cmd)
         except ValueError as e:
             result = f"error {e}"
         log.append(f"{at} {result}\n")

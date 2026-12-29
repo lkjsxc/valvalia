@@ -1,4 +1,5 @@
 mod trace;
+mod locks;
 
 const INPUT: usize = 262144;
 const OUTPUT: usize = 8388608;
@@ -27,10 +28,12 @@ fn read(input: &mut Stdin) -> Result<String, &'static str> {
 
 fn run(block: &str, log: &mut String) {
     let mut lines = block.lines();
-    if lines.next() != Some("trace") {
+    let header = lines.next().unwrap_or("");
+    if header != "trace" && header != "replay" {
         log.push_str("error header\n");
         return;
     }
+    let mut table = locks::Table::new();
     let mut starts = Vec::new();
     for (i, line) in lines.enumerate() {
         let at = i + 1;
@@ -39,6 +42,10 @@ fn run(block: &str, log: &mut String) {
             break;
         }
         let result = match trace::decode(line, at) {
+            Ok(c) if header == "replay" => match table.apply(&c) {
+                Ok(s) => s,
+                Err(e) => format!("error {}", e),
+            },
             Ok(c) => trace::record(&c, &mut starts),
             Err(e) => format!("error {}", e.reason()),
         };

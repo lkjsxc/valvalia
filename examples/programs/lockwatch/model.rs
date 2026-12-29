@@ -1,4 +1,5 @@
 // Independent, executable comparison. Keep the wire format identical.
+mod locks;
 use std::io::{self, Read};
 use std::fmt::Write;
 
@@ -51,7 +52,9 @@ fn record(c: Command, ids: &mut Vec<usize>) -> Result<String, &'static str> {
 
 fn run(block: &str, out: &mut String) {
     let mut lines = block.lines();
-    if lines.next() != Some("trace") {
+    let mut model = locks::Model::default();
+    let header = lines.next().unwrap_or("");
+    if !matches!(header, "trace" | "replay") {
         out.push_str("error header\n");
         return;
     }
@@ -61,7 +64,10 @@ fn run(block: &str, out: &mut String) {
             out.push_str("97 error commands\n");
             break;
         }
-        let r = parse(line).and_then(|c| record(c, &mut ids));
+        let r = parse(line).and_then(|c| match header {
+            "trace" => record(c, &mut ids),
+            _ => model.apply(c, at),
+        });
         writeln!(out, "{at} {}", r.unwrap_or_else(|e| format!("error {e}"))).unwrap();
         if out.len() > 8388608 { break; }
     }
