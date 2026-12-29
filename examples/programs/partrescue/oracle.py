@@ -80,6 +80,28 @@ class Model:
         self.cells.update(writes)
         return True
 
+    def restore(self, trace=True, options=()):
+        while True:
+            start = len(self.log)
+            before = self.cells.copy()
+            ok = self.step()
+            if not trace:
+                del self.log[start:len(self.log) - int(not ok)]
+            if not ok:
+                break
+            for (r, c), b in self.cells.items():
+                if b is not None:
+                    assert all(a[r * self.cols + c] == b[0] for a in options)
+            if before == self.cells:
+                unknown = sorted(p for p, v in self.cells.items() if v is None)
+                if unknown:
+                    self.log.append("missing" + "".join(f" {r} {c}" for r, c in unknown))
+                else:
+                    data = b"".join(self.cells[p] for p in sorted(self.cells))
+                    self.log.append("file " + (data[:self.length].hex() or "-"))
+                break
+        return self.text()
+
     def text(self):
         return "".join(line + "\n" for line in self.log)
 

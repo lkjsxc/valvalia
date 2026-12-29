@@ -25,6 +25,12 @@ impl Line {
         }
     }
 
+    pub fn accept(&mut self, pos: usize, data: &[u8]) {
+        self.missing -= 1;
+        self.index_xor ^= pos;
+        self.known(data);
+    }
+
     fn observe(&mut self, grid: &Grid, pos: usize) {
         if grid.known[pos] {
             self.known(grid.block(pos));

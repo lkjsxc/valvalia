@@ -7,8 +7,8 @@ beside its library, run the sample or the cumulative checks.
 p=examples/programs/partrescue
 V=$VALVALIA_COMPILER
 "$V" run "$p/main.vva" --no-store --library-dir "${V%/*}/library" --engine native --grant input --grant out < "$p/fixtures/pack.txt"
-python3 -B "$p/check.py" interpreter --through 5
-python3 -B "$p/check.py" native --through 5
+python3 -B "$p/check.py" interpreter --through 6
+python3 -B "$p/check.py" native --through 6
 rustc --edition=2021 -O "$p/witness.rs" -o target/comparison
 target/comparison < "$p/fixtures/pack.txt"
 ```
@@ -37,3 +37,11 @@ A complete line whose residual is nonzero reports `bad R row` or
 Suffix `step` checks that snapshot and prints one `put r c hex` per
 accepted cell in row order. A complete-line error, conflicting offers
 or nonzero padding cancels the entire step.
+
+Without a suffix, read and restore the archive. Every accepted block updates
+the two incident counts and XOR residuals once. Each round starts after
+the whole previous step is installed. When no line can propose a block,
+the program prints `missing r c ...` in row order or, only after all lines
+check and every position is known, `file hex` with padding removed.
+Use `trace` to see all offers and installations, including the final round
+without offers. Diagnostic modes reveal block bytes. They are for testing.

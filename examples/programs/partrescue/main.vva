@@ -1,6 +1,7 @@
 //! Part Rescue consumes only supplied bytes. All I/O belongs to this owner.
 mod wire;
 mod agreement;
+mod recover;
 mod lines;
 mod offers;
 mod parse;
@@ -36,18 +37,8 @@ impl Frame {
                     if archive.mode == parse::Mode::List {
                         archive.grid.print(reply);
                     } else {
-                        let lines = lines::scan_all(&archive.grid);
-                        let mut report = offers::gather(&lines);
-                        offers::show(reply, &archive.grid, 1, &report);
-                        if archive.mode == parse::Mode::Step {
-                            let mut grid = archive.grid;
-                            if let Some(writes) = agreement::plan(&grid, &mut report, reply) {
-                                agreement::install(&mut grid, &writes);
-                                agreement::trace(reply, &grid, &writes);
-                            }
-                        } else {
-                            offers::failed_line(reply, &archive.grid, &report);
-                        }
+                        let mut session = recover::start(archive);
+                        session.advance(reply);
                     }
                 }
                 Err(e) => error(reply, e),

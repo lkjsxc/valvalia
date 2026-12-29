@@ -102,7 +102,52 @@ def steps():
         yield request(frame, "step"), m.text()
 
 
+def rounds():
+    chain = archive(b"123456789", 3, 1, [0, 1, 4, 5, 8])
+    assert Model(chain).restore().count("round ") == 4  # includes final clean scan
+    samples = [chain, archive(b"123456789", 3, 1, [0, 4, 8]),
+               archive(b"123456789", 3, 1, [0, 2, 6, 8]),
+               archive(bytes(range(102)), 3, 16, [0, 1, 4, 5, 8]),
+               archive(b"", 3, 16), archive(b"\x00", 2, 1, [1]), *disagreements()]
+    for frame in samples:
+        yield request(frame, "trace"), Model(frame).restore()
+        yield frame, Model(frame).restore(False)
+
+
+def control():
+    intact = archive(b"ABCD", 2, 1)
+    damaged = (HERE / "fixtures/damaged.txt").read_text()
+    assert damaged == archive(b"ABCD", 2, 1, [0, 1, 2])
+    return intact + damaged, Model(intact).restore(False) + Model(damaged).restore(False)
+
+
+def mutant(engine, work, cmd):
+    scratch = work / "mutant"
+    scratch.mkdir()
+    for source in HERE.glob("*.vva"):
+        (scratch / source.name).write_bytes(source.read_bytes())
+    path = scratch / "agreement.vva"
+    text = path.read_text()
+    marker = "writes.push(first);"
+    assert text.count(marker) == 1
+    path.write_text(text.replace(marker, "if !paired { writes.push(first); }"))
+    bad = cmd.copy()
+    bad[2] = scratch / "main.vva"
+    data, want = control()
+    actual = run(bad, data)
+    try:
+        compare(engine, actual, want)
+    except SystemExit as diff:
+        compare("specific mutant outcome", actual, "file 41424344\nmissing 0 0\n")
+        print(f"mutant rejected after intact control, {diff}")
+    else:
+        raise SystemExit("discarded matching offers escaped")
+
+
 def cases(n):
+    if n >= 6:
+        yield control()
+        yield from rounds()
     if n >= 5:
         yield from steps()
     if n >= 4:
@@ -125,11 +170,16 @@ def check(engine, stage, work):
     run(["rustc", "--edition=2021", "-O", HERE / "witness.rs", "-o", rust])
     data, want = stream(packs(stage))
     compare("Rust", run([rust], data), want)
+    if stage >= 6:
+        data, want = stream(rounds())
+        compare("Rust rescan", run([rust], data), want)
     batch = list(cases(stage))
     data, want = stream(batch)
     cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine,
            "--grant", "input", "--grant", "out"]
     compare(engine, run(cmd, data), want)
+    if stage >= 6:
+        mutant(engine, work, cmd)
     print(f"PASS {engine} through {stage} complete {len(batch)}/{len(batch)} "
           f"cases and Rust packing, {len(want)} output bytes")
 
@@ -137,7 +187,7 @@ def check(engine, stage, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 6))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 7))
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:

@@ -8,6 +8,8 @@ pub enum Mode {
     List,
     Scan,
     Step,
+    Restore,
+    Trace,
 }
 
 pub struct Archive {
@@ -69,12 +71,14 @@ fn check_record(p: &Fields, g: &mut Grid, seen: &mut [bool]) -> Result<(), Fault
 
 pub fn read(lines: &[Vec<u8>]) -> Result<Archive, Fault> {
     let header = fields(&lines[0], 1);
-    let mut mode = Mode::List;
+    let mut mode = Mode::Restore;
     if header.words.len() == 6 {
         let name = header.words[5];
         if name == b"scan" { mode = Mode::Scan; }
         else if name == b"step" { mode = Mode::Step; }
-        else if name != b"list" { return Err(fault(1, b"mode")); }
+        else if name == b"list" { mode = Mode::List; }
+        else if name == b"trace" { mode = Mode::Trace; }
+        else { return Err(fault(1, b"mode")); }
     } else { header.count(5)?; }
     if header.words[0] != b"G" { return Err(fault(1, b"header")); }
     let rows = header.number(1)?;

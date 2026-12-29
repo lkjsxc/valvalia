@@ -33,12 +33,8 @@ pub fn plan(g: &Grid, report: &mut Report, out: &mut Vec<u8>) -> Option<Vec<Prop
             reject(out, g, pos, b"padding");
             return None;
         }
-        if paired {
-            // Retain exactly one of the matching row and column values.
-            writes.push(first);
-        } else {
-            writes.push(first);
-        }
+        // A matching pair has one installation, not two retirements.
+        writes.push(first);
     }
     Some(writes)
 }

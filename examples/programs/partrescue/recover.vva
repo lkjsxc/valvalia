@@ -1,0 +1,80 @@
+//! The owner inspects one snapshot at a time, including a final clean round.
+use crate::agreement;
+use crate::grid::Grid;
+use crate::lines::{self, Line};
+use crate::offers::{self, Proposal};
+use crate::parse::{Archive, Mode};
+use crate::wire::hex;
+
+pub struct Session {
+    pub grid: Grid,
+    lines: Vec<Line>,
+    round: usize,
+    mode: Mode,
+}
+
+pub fn start(archive: Archive) -> Session {
+    let lines = lines::scan_all(&archive.grid);
+    Session {
+        grid: archive.grid,
+        lines,
+        round: 0,
+        mode: archive.mode,
+    }
+}
+
+impl Session {
+    fn update(&mut self, writes: &[Proposal]) {
+        for p in writes {
+            let r = p.pos / self.grid.cols;
+            let c = self.grid.rows + p.pos % self.grid.cols;
+            let data = &p.bytes[..self.grid.width];
+            self.lines[r].accept(p.pos, data);
+            self.lines[c].accept(p.pos, data);
+        }
+        agreement::install(&mut self.grid, writes);
+    }
+
+    fn finish(&self, out: &mut Vec<u8>) -> bool {
+        let mut stalled = false;
+        for pos in 0..self.grid.cells() {
+            if !self.grid.known[pos] {
+                if !stalled { out.extend_from_slice(b"missing"); }
+                offers::coordinate(out, &self.grid, pos);
+                stalled = true;
+            }
+        }
+        if !stalled {
+            out.extend_from_slice(b"file");
+            hex(out, &self.grid.data[..self.grid.length]);
+        }
+        out.push(10);
+        stalled
+    }
+
+    // True leaves the saved residuals available for a future supply.
+    pub fn advance(&mut self, out: &mut Vec<u8>) -> bool {
+        loop {
+            self.round += 1;
+            let mut report = offers::gather(&self.lines);
+            let trace = self.mode != Mode::Restore;
+            if trace {
+                offers::show(out, &self.grid, self.round, &report);
+            }
+            if self.mode == Mode::Scan {
+                offers::failed_line(out, &self.grid, &report);
+                return false;
+            }
+            let Some(writes) = agreement::plan(&self.grid, &mut report, out) else {
+                return false;
+            };
+            if trace { agreement::trace(out, &self.grid, &writes); }
+            if self.mode == Mode::Step {
+                self.update(&writes);
+                return false;
+            }
+            if writes.len() == 0 { return self.finish(out); }
+            self.update(&writes);
+        }
+    }
+}
