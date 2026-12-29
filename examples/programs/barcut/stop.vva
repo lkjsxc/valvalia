@@ -1,0 +1,68 @@
+use crate::clamp::{checked, plan, Delivery};
+use crate::model::{Bar, Job, Part};
+use crate::search::{solve, Plan};
+
+// A revision starts at the returned physical intervals. An unopened bar
+// keeps its previous start and a completely spent bar disappears.
+fn remainder(job: &Job, issued: &Delivery, count: usize) -> Job {
+    let mut bars = Vec::new();
+    for i in 0..job.bars.len() {
+        let original = job.bars[i];
+        if issued.trace.next[i] == original.start {
+            bars.push(original);
+        }
+    }
+    for tail in &issued.saved {
+        bars.push(Bar { id: tail.id, start: tail.low, end: tail.high });
+    }
+    bars.sort_by_key(|bar| bar.id);
+    let mut parts = Vec::new();
+    for i in count..job.parts.len() {
+        let old = &job.parts[i];
+        parts.push(Part { name: old.name.clone(), size: old.size });
+    }
+    Job { bars, parts, saw: job.saw }
+}
+
+pub fn outstanding(job: &Job) -> String {
+    let mut text = "due".to_string();
+    for part in &job.parts {
+        text.push_str(&format!(" {} {}", part.name, part.size));
+    }
+    text
+}
+
+pub struct Revision {
+    pub next: Job,
+    pub report: String,
+}
+
+// A physical stop settles the prefix on a known optimum. Only completed
+// pieces and their saw loss leave inventory. The next order starts with
+// just the returned stock and has an independent price and score.
+pub fn change(job: &Job, best: Plan, count: usize) -> Result<Revision, String> {
+    let (prefix, report) = checked(job, best, count)?;
+    let next = remainder(job, &prefix, count);
+    let mut removed = prefix.trace.lost;
+    for i in 0..count {
+        removed += job.parts[i].size;
+    }
+    if removed + next.stock() != job.stock() {
+        return Err("recovery".to_string());
+    }
+    Ok(Revision { next, report })
+}
+
+pub fn run(job: &Job, limit: usize, count: usize) -> String {
+    let Some(best) = solve(job, limit) else {
+        return "limit".to_string();
+    };
+    if !best.possible {
+        return "none".to_string();
+    }
+    match change(job, best, count) {
+        Ok(revision) => format!("{} | {} | {}", revision.report,
+                                outstanding(&revision.next), plan(&revision.next, limit)),
+        Err(reason) => format!("{}-error", reason),
+    }
+}

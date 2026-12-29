@@ -1,0 +1,99 @@
+// Vary the number of active slots on an unfinished job. This is a
+// search pause only. Neither a partial plan nor a parked slot changes
+// the set of physical bars on the rack.
+use crate::clamp;
+use crate::delivery::{read, Rule};
+use crate::finish::{status, Dispatch, Session};
+use crate::input::{error, Fault, Words};
+use crate::model::{Job, MAX_NODES};
+use crate::parallel::Scoped;
+use crate::serial::{settings, Sequential, Settings};
+use crate::slots::Batch;
+
+struct Wave {
+    cfg: Settings,
+    rule: Rule,
+}
+
+struct Program {
+    slots: usize,
+    waves: Vec<Wave>,
+}
+
+fn parse(words: &mut Words) -> Result<Program, Fault> {
+    let slots = words.number(1, 4)?;
+    let count = words.number(1, 32)?;
+    let mut passes = 0usize;
+    let mut visits = 0usize;
+    let mut waves = Vec::new();
+    for _ in 0..count {
+        let first = words.pos + 1;
+        let cfg = settings(words)?;
+        if cfg.width > slots {
+            return Err(error(first, "active"));
+        }
+        passes += cfg.passes;
+        visits += cfg.width * cfg.budget * cfg.passes;
+        if passes > 10000 || visits > MAX_NODES {
+            return Err(error(words.pos, "work"));
+        }
+        let rule = read(words)?;
+        waves.push(Wave { cfg, rule });
+    }
+    words.finish()?;
+    Ok(Program { slots, waves })
+}
+
+// Record a checkpoint only after all replies of its last pass have
+// been accepted together. Earlier checkpoints survive a later refusal.
+fn run<D: Dispatch<Reply = Batch>>(
+    driver: &D,
+    job: &Job,
+    number: usize,
+    program: Program,
+    log: &mut String,
+) -> Result<(), String> {
+    let mut session = Session::start(job, number, 0, program.slots);
+    for i in 0..program.waves.len() {
+        let wave = &program.waves[i];
+        log.push_str(&format!("wave {} ", i + 1));
+        let before = session.owner.summary.visits;
+        session.advance(driver, job, wave.cfg, wave.rule)?;
+        let owner = &session.owner;
+        let used = owner.summary.visits - before;
+        log.push_str(&format!("visits {} {}", used, status(job, owner)));
+        if owner.complete(job) {
+            if owner.summary.best.possible {
+                let text = clamp::settle(job, owner.summary.best)?;
+                log.push_str(" | ");
+                log.push_str(&text);
+            }
+            break;
+        }
+        if i + 1 == program.waves.len() {
+            log.push_str(&owner.register.report(job));
+        } else {
+            log.push_str(" | ");
+        }
+    }
+    Ok(())
+}
+
+pub fn execute(
+    job: &Job,
+    number: usize,
+    words: &mut Words,
+    threaded: bool,
+) -> Result<String, Fault> {
+    let program = parse(words)?;
+    let mut log = String::new();
+    let result = if threaded {
+        run(&Scoped, job, number, program, &mut log)
+    } else {
+        run(&Sequential, job, number, program, &mut log)
+    };
+    if let Err(reason) = result {
+        log.push_str(&format!("refuse {}", reason));
+    }
+    Ok(log)
+}

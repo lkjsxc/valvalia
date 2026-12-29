@@ -1,0 +1,15 @@
+// expect: value 7
+linear struct Segment { length: usize }
+impl Segment {
+    fn new(length: usize) -> Self { Self { length } }
+    fn size(&self) -> usize { self.length }
+    fn save(self) -> usize { let Segment { length } = self; length }
+}
+pub fn probe() -> usize {
+    let mut rack = Vec::new();
+    let tail = Segment::new(7);
+    let mut count = tail.size();
+    rack.push(tail);
+    while let Some(saved) = rack.pop() { count += saved.save(); }
+    count - 7
+}

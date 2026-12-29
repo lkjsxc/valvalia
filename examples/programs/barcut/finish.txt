@@ -1,0 +1,15 @@
+finish 1 2 1 11 2 12 2 A 5 B 5 1 3 2 normal
+finish 1 2 1 11 2 12 2 A 5 B 5 2 1 2 reverse
+finish 1 2 1 11 2 12 2 A 5 B 5 2 1 3 reverse
+finish 1 2 1 11 2 12 2 A 5 B 5 2 1 4 zero
+finish 1 2 1 11 2 12 2 A 5 B 5 2 3 1 duplicate
+finish 1 2 1 11 2 12 2 A 5 B 5 2 3 1 missing
+finish 1 2 1 11 2 12 2 A 5 B 5 2 3 1 stale
+finish 1 2 1 11 2 12 2 A 5 B 5 2 3 1 job
+finish 1 2 1 11 2 12 2 A 5 B 5 2 3 1 branch
+finish 1 2 1 11 2 12 2 A 5 B 5 2 3 1 pass
+finish 1 2 1 11 2 12 2 A 5 B 5 2 3 1 slot
+finish 1 2 1 11 2 12 2 A 5 B 5 2 3 1 over
+finish 1 2 9 7 3 7 2 A 7 B 7 2 9 1 reverse
+finish 1 3 1 2 2 3 3 4 3 a 1 b 2 c 4 1 100 3 normal
+finish 1 3 1 11 2 12 3 13 2 a 5 b 5 1 10 2 normal

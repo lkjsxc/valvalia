@@ -1,0 +1,90 @@
+use crate::cut::{take, Span, Step};
+use crate::input::{decimal, Words};
+use crate::model::Job;
+
+// One cursor for each physical bar. A cursor never goes back to start
+// after a successful assignment, even if the last cut took the whole tail.
+pub struct Record {
+    pub steps: Vec<Step>,
+    pub next: Vec<usize>,
+    pub taken: usize,
+    pub cuts: usize,
+    pub lost: usize,
+}
+
+impl Record {
+    pub fn empty(job: &Job) -> Self {
+        let mut next = Vec::new();
+        for bar in &job.bars {
+            next.push(bar.start);
+        }
+        Self { steps: Vec::new(), next, taken: 0, cuts: 0, lost: 0 }
+    }
+
+    pub fn add(&mut self, job: &Job, index: usize, step: Step) {
+        let bar = job.bars[index];
+        if self.next[index] == bar.start {
+            self.taken += bar.length();
+        }
+        if let Some(loss) = step.kerf {
+            self.cuts += 1;
+            self.lost += loss.width();
+        }
+        self.next[index] = step.rest.low;
+        self.steps.push(step);
+    }
+
+    pub fn assign(&mut self, job: &Job, id: usize) -> Result<(), String> {
+        let order = self.steps.len();
+        let Some(index) = job.position(id) else {
+            return Err(format!("unknown {}", order + 1));
+        };
+        let mut bar = job.bars[index];
+        bar.start = self.next[index];
+        let Some(step) = take(bar, job.parts[order].size, job.saw) else {
+            return Err(format!("impossible {}", order + 1));
+        };
+        self.add(job, index, step);
+        Ok(())
+    }
+
+    pub fn report(&self, job: &Job) -> String {
+        let mut text = "list".to_string();
+        for i in 0..self.steps.len() {
+            self.steps[i].describe(&mut text, &job.parts[i]);
+        }
+        for i in 0..job.bars.len() {
+            let bar = job.bars[i];
+            let low = self.next[i];
+            if low == bar.start {
+                text.push_str(&format!(" U {}", bar.id));
+            } else if low < bar.end {
+                let tail = Span { id: bar.id, low, high: bar.end };
+                tail.append(&mut text, "T");
+            }
+        }
+        text.push_str(&format!(" total {} {} {}", self.taken, self.cuts, self.lost));
+        text
+    }
+}
+
+// Parse and validate in lockstep so that a later malformed ID cannot
+// hide an earlier refusal at the saw.
+pub fn proposed(job: &Job, words: &mut Words) -> String {
+    let mut record = Record::empty(job);
+    for i in 0..job.parts.len() {
+        let Ok(token) = words.word() else {
+            return format!("missing {}", i + 1);
+        };
+        let Some(id) = decimal(token) else {
+            return format!("unknown {}", i + 1);
+        };
+        if let Err(problem) = record.assign(job, id) {
+            return problem;
+        }
+    }
+    if words.more() {
+        return format!("extra {}", job.parts.len() + 1);
+    }
+    record.report(job)
+}

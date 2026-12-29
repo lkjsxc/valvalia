@@ -1,0 +1,8 @@
+list P A 1 0 5 K 1 5 6 R 1 6 11 P B 1 6 11 R 1 11 11
+impossible 1
+list P A 7 0 5 K 7 5 7 R 7 7 7
+list P A 7 0 5 R 7 5 5
+impossible 2
+list P A 7 0 5 K 7 5 7 R 7 7 12
+list
+need-one-bar

@@ -1,0 +1,6 @@
+list P A 1 0 5 K 1 5 6 R 1 6 11 T 1 6 11 U 2 total 11 1 1 | due B 8 C 5 | list P B 2 0 8 R 2 8 8 P C 1 6 11 R 1 11 11 total 13 0 0
+list P A 1 0 5 K 1 5 6 R 1 6 11 P B 2 0 8 R 2 8 8 T 1 6 11 total 19 1 1 | due C 5 | list P C 1 6 11 R 1 11 11 total 5 0 0
+list P A 1 0 5 K 1 5 6 R 1 6 11 P B 2 0 8 R 2 8 8 P C 1 6 11 R 1 11 11 total 19 1 1 | due | list total 0 0 0
+limit
+error 12 range
+none

@@ -1,0 +1,11 @@
+wave 1 visits 1 closed 1 pruned 0 pending 2 3 4 | wave 2 visits 0 closed 1 pruned 0 pending 2 3 4 | wave 3 visits 2 closed 3 pruned 0 pending 3 | wave 4 visits 1 closed 4 pruned 0 best 5 0 1 | list P A 1 0 5 R 1 5 5 U 2 U 3 U 4 total 5 0 0
+wave 1 visits 2 closed 0 pruned 0 pending 1 2 | wave 2 visits 0 closed 0 pruned 0 pending 1 2 | wave 3 visits 1 closed 0 pruned 0 pending 1 2 | wave 4 visits 3 closed 2 pruned 1 best 11 1 1 1 | list P A 1 0 5 K 1 5 6 R 1 6 11 P B 1 6 11 R 1 11 11 U 2 total 11 1 1
+wave 1 visits 2 closed 0 pruned 0 pending 1 2 | wave 2 visits 0 closed 0 pruned 0 pending 1 2 bar 1 active replies 2 visits 1 reused 0 pruned 0 bar 2 active replies 1 visits 1 reused 0 pruned 0
+wave 1 visits 2 closed 0 pruned 0 pending 1 2 | wave 2 refuse duplicate
+wave 1 visits 2 closed 0 pruned 0 pending 1 2 | wave 2 refuse revision
+wave 1 visits 1 closed 1 pruned 0 pending 2 | wave 2 visits 1 closed 2 pruned 0 none
+error 15 active
+error 13 work
+error 13 work
+wave 1 visits 0 closed 0 pruned 0 best 0 0 | list total 0 0 0
+wave 1 visits 4 closed 4 pruned 0 best 5 0 1 | list P A 1 0 5 R 1 5 5 U 2 U 3 U 4 total 5 0 0

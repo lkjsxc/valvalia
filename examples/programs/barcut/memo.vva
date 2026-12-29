@@ -1,0 +1,81 @@
+use crate::search::{Plan, State};
+
+const BUCKETS: usize = 257;
+const CAPACITY: usize = 4096;
+
+struct Entry {
+    key: State,
+    answer: Plan,
+    previous: usize,
+}
+
+// Indices are one-based so zero is an empty chain. This table belongs
+// to one job, including its saw width, bar offsets and ordered requests.
+pub struct Table {
+    active: bool,
+    bars: usize,
+    heads: [usize; BUCKETS],
+    entries: Vec<Entry>,
+    pub hits: usize,
+}
+
+fn bucket(key: State, bars: usize) -> usize {
+    let mut hash = key.depth;
+    let mut i = 0usize;
+    while i < bars {
+        hash = (hash * 31 + key.left[i]) % BUCKETS;
+        i += 1;
+    }
+    hash
+}
+
+fn same(first: State, second: State) -> bool {
+    if first.depth != second.depth {
+        return false;
+    }
+    for i in 0..first.left.len() {
+        if first.left[i] != second.left[i] {
+            return false;
+        }
+    }
+    true
+}
+
+impl Table {
+    pub fn new(active: bool, bars: usize) -> Self {
+        Self {
+            active,
+            bars,
+            heads: [0usize; BUCKETS],
+            entries: Vec::new(),
+            hits: 0,
+        }
+    }
+
+    pub fn find(&mut self, key: State) -> Option<Plan> {
+        if !self.active {
+            return None;
+        }
+        let mut at = self.heads[bucket(key, self.bars)];
+        while at != 0 {
+            let index = at - 1;
+            if same(self.entries[index].key, key) {
+                self.hits += 1;
+                return Some(self.entries[index].answer);
+            }
+            at = self.entries[index].previous;
+        }
+        None
+    }
+
+    // Refuse new insertions at capacity. Misses still compute the full answer.
+    pub fn save(&mut self, key: State, answer: Plan) {
+        if !self.active || self.entries.len() >= CAPACITY {
+            return;
+        }
+        let slot = bucket(key, self.bars);
+        let previous = self.heads[slot];
+        self.entries.push(Entry { key, answer, previous });
+        self.heads[slot] = self.entries.len();
+    }
+}
