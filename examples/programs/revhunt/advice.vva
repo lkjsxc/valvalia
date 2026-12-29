@@ -1,0 +1,114 @@
+use crate::history::History;
+use crate::ancestry::has;
+use crate::evidence::Evidence;
+use crate::scoring::{self, Score};
+
+#[derive(Clone, Copy)]
+pub enum Choice<'a> {
+    One(&'a str),
+    Two(&'a str, &'a str),
+}
+
+pub fn bind<'a>(h: &'a History, s: Score) -> Choice<'a> {
+    let a = h.rows[s.first].name.as_str();
+    if s.width == 1 {
+        Choice::One(a)
+    } else {
+        Choice::Two(a, h.rows[s.second].name.as_str())
+    }
+}
+
+fn write(c: Choice, out: &mut String) {
+    match c {
+        Choice::One(a) => out.push_str(a),
+        Choice::Two(a, b) => {
+            out.push_str(a);
+            out.push('+');
+            out.push_str(b);
+        }
+    }
+}
+
+pub struct Decision<'a> {
+    pub winner: Option<Score>,
+    pub runner: Option<Score>,
+    pub changes: Vec<Choice<'a>>,
+}
+
+// Scores are visited in input order, singles before pairs. Preserve every
+// displaced winner, including changes that depend on the secondary rule.
+pub fn choose<'a>(h: &'a History, scores: Vec<Score>) -> Decision<'a> {
+    let mut best: Option<Score> = None;
+    let mut second: Option<Score> = None;
+    let mut old: Vec<Score> = Vec::new();
+    {
+        let mut visit = |s: Score| {
+            if best.is_none() || s < best.unwrap() {
+                let mut incoming = Some(s);
+                std::mem::swap(&mut best, &mut incoming);
+                if let Some(prev) = incoming {
+                    old.push(prev);
+                    std::mem::swap(&mut second, &mut incoming);
+                }
+            } else if second.is_none() || s < second.unwrap() {
+                let mut incoming = Some(s);
+                std::mem::swap(&mut second, &mut incoming);
+            }
+        };
+        for score in scores {
+            visit(score);
+        }
+    }
+    let mut changes = Vec::new();
+    for prev in old {
+        changes.push(bind(h, prev));
+    }
+    if let Some(final_score) = best {
+        changes.push(bind(h, final_score));
+    }
+    Decision { winner: best, runner: second, changes }
+}
+
+fn unresolved(h: &History, e: &Evidence, sets: &[u64], out: &mut String) {
+    if e.possible.count_ones() == 1 {
+        let id = e.possible.trailing_zeros() as usize;
+        out.push_str(&format!("cause {}", h.rows[id].name));
+        return;
+    }
+    out.push_str("ambiguous");
+    for row in &h.rows {
+        if has(e.possible, row.id) {
+            out.push(' ');
+            out.push_str(&row.name);
+        }
+    }
+    out.push_str(" tests");
+    for i in 1..sets.len()-1 {
+        let why = if has(e.closed, i) {
+            "closed"
+        } else if e.possible & sets[i] == 0 {
+            "all-pass"
+        } else {
+            "all-fail"
+        };
+        out.push_str(&format!(" {}={}", h.rows[i].name, why));
+    }
+}
+
+pub fn explain(h: &History, e: &Evidence, sets: &[u64], d: &Decision, out: &mut String) {
+    let Some(winner) = d.winner else {
+        unresolved(h, e, sets, out);
+        return;
+    };
+    out.push_str("choose ");
+    scoring::describe(h, e, sets, winner, out);
+    if let Some(runner) = d.runner {
+        out.push_str(" next ");
+        scoring::describe(h, e, sets, runner, out);
+    }
+    out.push_str(" winners");
+    for &c in &d.changes {
+        out.push(' ');
+        write(c, out);
+    }
+}

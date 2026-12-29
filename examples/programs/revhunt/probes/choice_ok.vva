@@ -1,0 +1,11 @@
+#[derive(Clone, Copy)]
+enum Choice<'a> { One(&'a str), Two(&'a str, &'a str) }
+fn pick<'a>(name: &'a str) -> Option<Choice<'a>> {
+    let mut best = None;
+    let mut next = Some(Choice::One(name));
+    std::mem::swap(&mut best, &mut next);
+    best
+}
+fn main() {
+    assert!(matches!(pick("A"), Some(Choice::One("A"))));
+}

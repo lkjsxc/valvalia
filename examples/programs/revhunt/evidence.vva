@@ -1,0 +1,117 @@
+use crate::ancestry::{bit, has, initial};
+use crate::history::{History, lookup};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    Pass,
+    Fail,
+    Skip,
+}
+
+pub fn parse(word: &str) -> Option<Outcome> {
+    match word {
+        "pass" => Some(Outcome::Pass),
+        "fail" => Some(Outcome::Fail),
+        "skip" => Some(Outcome::Skip),
+        _ => None,
+    }
+}
+
+pub fn label(value: Outcome) -> &'static str {
+    match value {
+        Outcome::Pass => "pass",
+        Outcome::Fail => "fail",
+        Outcome::Skip => "skip",
+    }
+}
+
+pub struct Answer {
+    pub id: usize,
+    pub value: Outcome,
+    pub removed: u64,
+}
+
+pub struct Evidence {
+    pub run: usize,
+    pub possible: u64,
+    pub closed: u64,
+    pub answers: Vec<Answer>,
+}
+
+pub fn start(sets: &[u64], run: usize) -> Evidence {
+    Evidence {
+        run,
+        possible: initial(sets),
+        closed: bit(0) | bit(sets.len()-1),
+        answers: Vec::new(),
+    }
+}
+
+pub fn version(e: &Evidence) -> usize {
+    e.answers.len()
+}
+
+fn reduce(old: u64, ancestors: u64, value: Outcome) -> u64 {
+    match value {
+        Outcome::Pass => old & !ancestors,
+        Outcome::Fail => old & ancestors,
+        Outcome::Skip => old,
+    }
+}
+
+// No mutation until every guard passes. Each removed ID is logged once.
+pub fn record(e: &mut Evidence, sets: &[u64], id: usize, value: Outcome)
+    -> Result<usize, &'static str>
+{
+    if has(e.closed, id) {
+        return Err("closed");
+    }
+    let next = reduce(e.possible, sets[id], value);
+    if next == 0 {
+        return Err("conflict");
+    }
+    let removed = e.possible ^ next;
+    e.answers.push(Answer { id, value, removed });
+    e.closed |= bit(id);
+    e.possible = next;
+    Ok(version(e))
+}
+
+pub fn manual(h: &History, sets: &[u64], e: &mut Evidence, name: &str, value: Outcome)
+    -> Result<usize, &'static str>
+{
+    let id = lookup(h, name).ok_or("unknown")?;
+    record(e, sets, id, value)
+}
+
+pub fn result(answer: Result<usize, &'static str>, out: &mut String) {
+    match answer {
+        Ok(v) => out.push_str(&format!("ok {}", v)),
+        Err(reason) => out.push_str(&format!("reject {}", reason)),
+    }
+}
+
+pub fn state(h: &History, e: &Evidence, out: &mut String) {
+    out.push_str(&format!("run {} v{} live", e.run, version(e)));
+    for row in &h.rows {
+        if has(e.possible, row.id) {
+            out.push(' ');
+            out.push_str(&row.name);
+        }
+    }
+    out.push_str(" log");
+    for item in &e.answers {
+        out.push_str(&format!(" {}-{}[", label(item.value), h.rows[item.id].name));
+        let mut first = true;
+        for row in &h.rows {
+            if has(item.removed, row.id) {
+                if !first {
+                    out.push(',');
+                }
+                out.push_str(&row.name);
+                first = false;
+            }
+        }
+        out.push(']');
+    }
+}

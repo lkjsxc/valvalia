@@ -1,0 +1,2 @@
+R A:R B:R T:B,A | graph
+graph 0=R() 1=A(0 ) 2=B(0 ) 3=T(2 1 )

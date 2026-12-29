@@ -1,0 +1,105 @@
+// Slots are logical workers, independent of the runtime's thread grant.
+// The proposals stay separate from the accepted batch through the join.
+use crate::worker::{self, Snapshot, Batch, Reply};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Order {
+    Serial,
+    Forward,
+    Reverse,
+}
+
+pub fn order(word: &str) -> Option<Order> {
+    match word {
+        "serial" => Some(Order::Serial),
+        "first" => Some(Order::Forward),
+        "last" => Some(Order::Reverse),
+        _ => None,
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Mode {
+    pub order: Order,
+    pub slots: usize,
+}
+
+pub fn default_mode() -> Mode {
+    Mode { order: Order::Serial, slots: 0 }
+}
+
+struct Pair<'a> {
+    state: Snapshot,
+    sets: &'a [u64],
+    saved: &'a Batch,
+    proposals: Vec<Reply>,
+}
+
+fn paired(s: Snapshot, sets: &[u64], saved: &Batch) -> Vec<Reply> {
+    let mut pair = Pair {
+        state: s,
+        sets,
+        saved,
+        proposals: Vec::new(),
+    };
+    std::task::update(
+        &mut pair,
+        |old| worker::propose(old.state, old.sets, old.saved, 0),
+        |old| worker::propose(old.state, old.sets, old.saved, 1),
+        |owner, first, second| {
+            owner.proposals.push(first);
+            owner.proposals.push(second);
+        },
+    );
+    pair.proposals
+}
+
+struct Mailbox {
+    replies: Vec<Reply>,
+}
+
+fn indexed(s: Snapshot, sets: &[u64], saved: &Batch) -> Vec<Reply> {
+    let mut boxes = Vec::new();
+    for slot in 0..s.tag.layout.width {
+        boxes.push(Mailbox { replies: Vec::new() });
+    }
+    std::slice::par_for_each(&mut boxes, |slot, dest| {
+        let response = worker::propose(s, sets, saved, slot);
+        dest.replies.push(response);
+    });
+    let mut replies = Vec::new();
+    for mut item in boxes {
+        replies.push(item.replies.pop().unwrap());
+    }
+    replies
+}
+
+pub fn launch(order: Order, state: Snapshot, sets: &[u64], old: &Batch) -> Batch {
+    if order == Order::Serial {
+        return worker::serial(state, sets, old);
+    }
+    let mut replies = if state.tag.layout.width == 2 {
+        paired(state, sets, old)
+    } else {
+        indexed(state, sets, old)
+    };
+    // Both scoped arms have finished. Change only delivery to the owner.
+    if order == Order::Reverse {
+        replies.reverse();
+    }
+    Batch { tag: state.tag, replies }
+}
+
+// Called only after inspect has checked tags, bijection, membership,
+// bucket counts, scores and both leaders in actual delivery order.
+pub fn by_slot(batch: &mut Batch) {
+    for index in 0..batch.replies.len() {
+        let mut at = index;
+        while batch.replies[at].slot != index {
+            at += 1;
+        }
+        if index != at {
+            batch.replies.swap(index, at);
+        }
+    }
+}

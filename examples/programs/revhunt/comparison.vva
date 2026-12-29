@@ -1,0 +1,93 @@
+// Compare a proposed pair with the optimal set and show when the second
+// answer can still narrow the search. All predictions use the same snapshot.
+// Neither order consumes a ticket or changes the accepted groups.
+use crate::history::{self, History};
+use crate::evidence::Evidence;
+use crate::ancestry::has;
+use crate::scoring::{self, Tests, Score};
+use crate::tickets::{self, Desk};
+
+fn pair(h: &History, sets: &[u64], e: &Evidence, a: &str, b: &str)
+    -> Result<Tests, &'static str>
+{
+    let x = history::lookup(h, a).ok_or("unknown")?;
+    let y = history::lookup(h, b).ok_or("unknown")?;
+    if x == y {
+        return Err("same");
+    }
+    if has(e.closed, x) || has(e.closed, y) {
+        return Err("closed");
+    }
+    if !scoring::available(e, sets, x) || !scoring::available(e, sets, y) {
+        return Err("constant");
+    }
+    Ok(Tests { first: x.min(y), second: x.max(y) })
+}
+
+fn criterion(winner: Score, other: Score) -> &'static str {
+    if winner.worst != other.worst {
+        "worst"
+    } else if winner.squares != other.squares {
+        "squares"
+    } else if winner.width != other.width {
+        "width"
+    } else if winner != other {
+        "ids"
+    } else {
+        "optimal"
+    }
+}
+
+fn split(sets: &[u64], live: u64, second: usize, out: &mut String) {
+    let pass = live & !sets[second];
+    let fail = live & sets[second];
+    out.push_str(&format!("{},{}", pass.count_ones(), fail.count_ones()));
+    if fail != 0 && pass != 0 {
+        out.push('*');
+    }
+}
+
+fn conditional(h: &History, sets: &[u64], e: &Evidence, first: usize, second: usize,
+               out: &mut String) {
+    let ancestors = sets[first];
+    out.push_str(&format!(" then {}>{}[pass=", h.rows[first].name, h.rows[second].name));
+    split(sets, e.possible & !ancestors, second, out);
+    out.push_str(" fail=");
+    split(sets, e.possible & ancestors, second, out);
+    out.push_str(" skip=");
+    split(sets, e.possible, second, out);
+    out.push(']');
+}
+
+fn compare(h: &History, sets: &[u64], e: &Evidence, tests: Tests, out: &mut String) {
+    // The two useful tests guarantee that this list is nonempty.
+    let mut options = scoring::scan(e, sets, 2);
+    options.sort_by(Score::cmp);
+    let best = options[0];
+    let joint = scoring::evaluate(e, sets, tests);
+    out.push_str("pair ");
+    scoring::describe(h, e, sets, joint, out);
+    out.push_str(" best ");
+    scoring::describe(h, e, sets, best, out);
+    out.push_str(" by ");
+    out.push_str(criterion(best, joint));
+    conditional(h, sets, e, tests.first, tests.second, out);
+    conditional(h, sets, e, tests.second, tests.first, out);
+}
+
+pub fn explain(h: &History, sets: &[u64], e: &Evidence, d: &Desk,
+               a: &str, b: &str, out: &mut String) {
+    match pair(h, sets, e, a, b) {
+        Ok(tests) => {
+            if tickets::busy(d) {
+                tickets::pending(d, h, out);
+                out.push_str(" provisional ");
+            }
+            compare(h, sets, e, tests, out);
+        }
+        Err(why) => {
+            out.push_str("reject ");
+            out.push_str(why);
+        }
+    }
+}

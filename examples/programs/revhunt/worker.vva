@@ -1,0 +1,160 @@
+// All messages contain owned data. The saved groups belong to the owner
+// until the complete new batch is accepted.
+use crate::ancestry::{bit, has};
+use crate::layout::{self, Layout};
+use crate::scoring::{self, Tests};
+use crate::leaders::{self, Top};
+use crate::evidence::{self, Evidence};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Tag {
+    pub run: usize,
+    pub version: usize,
+    pub layout: Layout,
+}
+
+pub fn tag(e: &Evidence, config: Layout) -> Tag {
+    Tag {
+        run: e.run,
+        version: evidence::version(e),
+        layout: config,
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Snapshot {
+    pub tag: Tag,
+    pub possible: u64,
+    pub closed: u64,
+}
+
+pub fn snapshot(e: &Evidence, config: Layout) -> Snapshot {
+    Snapshot {
+        tag: tag(e, config),
+        possible: e.possible,
+        closed: e.closed,
+    }
+}
+
+pub struct Cell {
+    pub tests: Tests,
+    pub groups: [u64; 4],
+}
+
+pub struct Reply {
+    pub tag: Tag,
+    pub slot: usize,
+    pub cells: Vec<Cell>,
+    pub top: Top,
+    pub examined: usize,
+    pub visits: usize,
+}
+
+pub struct Batch {
+    pub tag: Tag,
+    pub replies: Vec<Reply>,
+}
+
+pub fn empty() -> Batch {
+    let config = Layout { width: 0, budget: 0 };
+    let tag = Tag { run: 0, version: 0, layout: config };
+    Batch { tag, replies: Vec::new() }
+}
+
+fn begin(tag: Tag, slot: usize) -> Reply {
+    Reply {
+        tag,
+        slot,
+        cells: Vec::new(),
+        top: leaders::empty(),
+        examined: 0,
+        visits: 0,
+    }
+}
+
+fn keep(reply: &mut Reply, tests: Tests, groups: [u64; 4]) {
+    let item = leaders::entry(tests, &groups);
+    leaders::offer(&mut reply.top, item);
+    reply.examined += 1;
+    reply.cells.push(Cell { tests, groups });
+}
+
+fn open(s: Snapshot, sets: &[u64], id: usize) -> bool {
+    !has(s.closed, id) && scoring::useful(s.possible, sets[id])
+}
+
+fn eligible(s: Snapshot, sets: &[u64], tests: Tests) -> bool {
+    open(s, sets, tests.first) && (tests.second == 0 || open(s, sets, tests.second))
+}
+
+fn bucket(t: Tests, sets: &[u64], cause: usize) -> usize {
+    let a = if has(sets[t.first], cause) { 1usize } else { 0usize };
+    if t.second == 0 {
+        return a;
+    }
+    let b = if has(sets[t.second], cause) { 1usize } else { 0usize };
+    2 * a + b
+}
+
+// Scatter each cause once. The owner's reference path intersects whole
+// masks independently and never uses the worker's bucket routine.
+fn fresh(s: Snapshot, sets: &[u64], slot: usize) -> Reply {
+    let mut r = begin(s.tag, slot);
+    let config = s.tag.layout;
+    let n = sets.len() - 2;
+    for t in layout::choices(n, config.budget) {
+        if layout::owner(n, config.width, t) == slot && eligible(s, sets, t) {
+            let mut groups = [0u64; 4];
+            let mut remaining = s.possible;
+            while remaining != 0 {
+                let cause = remaining.trailing_zeros() as usize;
+                let k = bucket(t, sets, cause);
+                groups[k] |= bit(cause);
+                remaining &= remaining - 1;
+                r.visits += 1;
+            }
+            keep(&mut r, t, groups);
+        }
+    }
+    r
+}
+
+// Closed tests stay closed. A constant prediction stays constant on any
+// nonempty subset. Thus no pruned choice can return in this run.
+fn update(s: Snapshot, sets: &[u64], old: &Reply) -> Reply {
+    let mut r = begin(s.tag, old.slot);
+    for cell in &old.cells {
+        let tests = cell.tests;
+        if eligible(s, sets, tests) {
+            let mut groups = cell.groups;
+            for i in 0..scoring::count(tests) {
+                groups[i] &= s.possible;
+            }
+            keep(&mut r, tests, groups);
+        }
+    }
+    r
+}
+
+pub fn reusable(s: Snapshot, old: &Batch) -> bool {
+    old.tag.run == s.tag.run
+        && old.tag.version <= s.tag.version
+        && old.tag.layout == s.tag.layout
+        && old.replies.len() == s.tag.layout.width
+}
+
+pub fn propose(s: Snapshot, sets: &[u64], old: &Batch, slot: usize) -> Reply {
+    if reusable(s, old) {
+        update(s, sets, &old.replies[slot])
+    } else {
+        fresh(s, sets, slot)
+    }
+}
+
+pub fn serial(s: Snapshot, sets: &[u64], old: &Batch) -> Batch {
+    let mut replies = Vec::new();
+    for slot in 0..s.tag.layout.width {
+        replies.push(propose(s, sets, old, slot));
+    }
+    Batch { tag: s.tag, replies }
+}

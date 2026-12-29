@@ -1,0 +1,7 @@
+struct Revision { id: usize }
+fn main() {
+    let v = vec![Revision { id: 1 }, Revision { id: 2 }];
+    let (yes, no): (Vec<&Revision>, Vec<&Revision>) =
+        v.iter().partition(|r| r.id == 1);
+    assert!(yes[0].id == 1 && no[0].id == 2);
+}

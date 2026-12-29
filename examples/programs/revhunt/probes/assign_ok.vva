@@ -1,0 +1,8 @@
+fn main() {
+    let mut second: Option<usize> = None;
+    let mut visit = |n: usize| {
+        let mut value = Some(n); std::mem::swap(&mut second, &mut value);
+    };
+    visit(3);
+    assert!(second.unwrap() == 3);
+}

@@ -1,0 +1,7 @@
+struct Batch { scores: Vec<usize> }
+fn accept(b: Batch) -> usize { b.scores[0] }
+fn main() {
+    let b = Batch { scores: vec![3usize] };
+    let first = accept(b);
+    assert!(first + accept(b) == 6);
+}

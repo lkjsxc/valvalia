@@ -1,0 +1,9 @@
+enum Choice<'a> { One(&'a str), Two(&'a str, &'a str) }
+fn main() {
+    let stable = "A".to_string();
+    let choice = Choice::One("A".to_string().as_str());
+    match choice {
+        Choice::One(s) => assert!(s == "A"),
+        _ => assert!(false),
+    }
+}

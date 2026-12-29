@@ -1,0 +1,75 @@
+mod outlook;
+mod comparison;
+mod why;
+mod input;
+mod commands;
+mod session;
+mod dispatch;
+mod counters;
+mod delivery;
+mod layout;
+mod leaders;
+mod worker;
+mod inspect;
+mod rounds;
+mod replay;
+mod tickets;
+mod advice;
+mod scoring;
+mod partition;
+mod evidence;
+mod ancestry;
+mod history;
+
+fn request(line: &str) -> String {
+    if line.len() > 16384 {
+        return "error 0 length".to_string();
+    }
+    let Some((text, script)) = line.split_once('|') else {
+        return "error 0 separator".to_string();
+    };
+    let h = match history::parse(text) {
+        Ok(value) => value,
+        Err(e) => return format!("error {} {}", e.at, e.kind),
+    };
+    let mut out = String::new();
+    let mut search = session::start(h);
+    for (index, text) in script.split(';').enumerate() {
+        if index == 96 {
+            return "error 97 commands".to_string();
+        }
+        if index != 0 {
+            out.push_str(" / ");
+        }
+        match commands::parse(text) {
+            Ok(request) => session::apply(&mut search, request, &mut out),
+            Err(error) => commands::reject(error, index + 1, &mut out),
+        }
+        if out.len() > 262144 {
+            return format!("error {} output", index + 1);
+        }
+    }
+    out
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let bytes = match input::read(&mut input) {
+        Ok(value) => value,
+        Err(why) => {
+            out.write(format!("error 0 {}\n", why).as_bytes());
+            return;
+        }
+    };
+    let lines = match input::decode(&bytes) {
+        Ok(value) => value,
+        Err(why) => {
+            out.write(format!("error 0 {}\n", why).as_bytes());
+            return;
+        }
+    };
+    for line in lines {
+        let answer = request(line);
+        out.write(answer.as_bytes());
+        out.write(b"\n");
+    }
+}
