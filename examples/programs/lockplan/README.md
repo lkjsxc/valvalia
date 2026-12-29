@@ -81,3 +81,14 @@ project ID. The final project sections are always in input order.
 in a later pass. The `reads` total excludes parsing and final checks.
 Two releases of one package occupy separate cache entries. Empty
 manifests have an explicit loaded bit, so a leaf is loaded just once.
+
+For delivery tests use `test` and put `inject NUMBER ACTION` after a
+project line. The action runs when that project requests manifest NUMBER.
+The selector is a captured predicate kept at the owner. `hold` delays a
+reply by one pass. `repeat` sends an extra copy in the following pass.
+`cross` sends a copy to the next project, wrapping around if needed, and
+has no effect with one project. `number` or `key` first sends a copy
+with a changed request number or version. `cancel` retires just this
+waiter. Each original reply is still delivered. A worker logs every
+acceptance and refusal, including duplicates that arrive after completion.
+An `ignore` line gives the recipient before the rejected reply fields.

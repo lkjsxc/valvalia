@@ -2,7 +2,9 @@ use crate::model::Catalogue;
 use crate::search::Answer;
 
 pub fn result(out: &mut String, book: &Catalogue, answer: &Answer) {
-    if answer.limit {
+    if answer.cancelled {
+        out.push_str("cancelled\n");
+    } else if answer.limit {
         out.push_str("limit search\n");
     } else if !answer.found {
         out.push_str("impossible\n");

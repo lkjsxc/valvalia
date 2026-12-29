@@ -45,6 +45,7 @@ struct Frame {
 
 #[derive(Clone, Copy)]
 pub struct Answer {
+    pub cancelled: bool,
     pub found: bool,
     pub limit: bool,
     pub lock: Lock,
@@ -78,6 +79,7 @@ impl Search {
             exhaustive,
             budget,
             answer: Answer {
+                cancelled: false,
                 found: false,
                 limit: false,
                 lock: [0; NAMES],

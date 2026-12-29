@@ -7,7 +7,7 @@ pub fn dispatch(batch: Batch) -> String {
     }
     let list = crate::search::index(&batch.book);
     let mut out = String::new();
-    let requests = batch.command == "ask" || batch.command == "share";
+    let requests = batch.command == "ask" || batch.command == "share" || batch.command == "test";
     let reporting = batch.command == "report" || requests;
     let answers = if requests {
         crate::rounds::run(&batch, &list, &mut out)

@@ -34,6 +34,15 @@ def trace(lines):
             assert pending.pop(key) == int(count)
             assert (key in loaded) == (op == "hit")
             loaded.add(key)
+        elif op == "ignore":
+            dest, tag, source, seq, name, version = args
+            assert tag == "reply"
+            assert source != dest or live.get(dest) != (seq, (name, int(version)))
+        elif op in ("hold", "cancel"):
+            pid, seq = args
+            assert live[pid][0] == seq
+            if op == "cancel":
+                del live[pid]
         elif op == "done":
             pid, = args
             assert pid not in live and pid not in finished

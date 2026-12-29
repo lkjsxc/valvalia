@@ -1,0 +1,20 @@
+test
+release app 1
+release app 2 lib 1 1
+release lib 1
+release lib 2
+project change app 1 2 lib 2 2
+inject 1 number
+inject 1 key
+inject 1 cross
+inject 1 hold
+project keep app 2 2
+inject 1 repeat
+inject 2 repeat
+project drop app 2 2
+inject 1 cancel
+.
+test
+project p
+inject 1 bogus
+.

@@ -5,6 +5,7 @@ use crate::scan::{error, Error, Fields};
 pub struct Batch {
     pub book: Catalogue,
     pub projects: Vec<Project>,
+    pub actions: Vec<crate::schedule::Action>,
     pub budget: usize,
     pub command: String,
 }
@@ -77,6 +78,7 @@ fn old(book: &mut Catalogue, current: &mut Project, fields: &mut Fields) -> Resu
 
 pub fn parse(text: &str) -> Result<Batch, Error> {
     let mut budget = 4096usize;
+    let mut actions = Vec::new();
     let mut projects = Vec::new();
     let mut book = Catalogue::new();
     let mut command = String::new();
@@ -89,7 +91,7 @@ pub fn parse(text: &str) -> Result<Batch, Error> {
         }
         let op = fields.word()?;
         if command.is_empty() {
-            if op != "list" && op != "check" && op != "solve" && op != "update" && op != "report" && op != "ask" && op != "share" {
+            if op != "list" && op != "check" && op != "solve" && op != "update" && op != "report" && op != "ask" && op != "share" && op != "test" {
                 return Err(fields.bad("command"));
             }
             command = op.to_string();
@@ -99,6 +101,8 @@ pub fn parse(text: &str) -> Result<Batch, Error> {
             fields.finish()?;
         } else if op == "project" && command != "list" {
             project(&mut book, &mut projects, &mut fields)?;
+        } else if op == "inject" && command == "test" && !projects.is_empty() {
+            actions.push(crate::schedule::parse(&mut fields, projects.len() - 1)?);
         } else if op == "why" && !projects.is_empty() {
             let i = projects.len() - 1;
             if !projects[i].why.is_empty() {
@@ -121,5 +125,5 @@ pub fn parse(text: &str) -> Result<Batch, Error> {
     if command != "list" && projects.is_empty() {
         return Err(error(1, 1, "no-project"));
     }
-    Ok(Batch { book, command, projects, budget })
+    Ok(Batch { book, command, projects, budget, actions })
 }

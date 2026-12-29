@@ -64,6 +64,16 @@ impl Slot {
         }
     }
 
+    pub fn cancelled(&self) -> bool {
+        self.search.answer.cancelled
+    }
+
+    pub fn cancel(&mut self) {
+        self.waiting = None;
+        self.search.answer.cancelled = true;
+        self.search.answer.found = false;
+    }
+
     fn receive(&mut self, list: &Index, table: &[Vec<Range>]) {
         for reply in &self.inbox {
             let accepted = match self.waiting {
@@ -85,6 +95,11 @@ impl Slot {
     pub fn advance(&mut self, list: &Index, table: &[Vec<Range>]) {
         self.receive(list, table);
         if self.finished || self.waiting.is_some() {
+            return;
+        }
+        if self.cancelled() {
+            self.finished = true;
+            self.sent = Some(Message::Finished(self.search.answer));
             return;
         }
         match self.search.advance(list) {

@@ -18,15 +18,22 @@ pub fn run(batch: &Batch, list: &Index, out: &mut String) -> Vec<Answer> {
     }
     let mut cache = Cache::new(list.keys.len());
     let shared = batch.command != "ask";
+    let mut delivery = crate::schedule::Delivery::new();
+    let mut queued = false;
     let mut remaining = slots.len();
-    while remaining != 0 {
+    while remaining != 0 || queued || delivery.pending() {
         // No manifest or output capability crosses this boundary.
         for slot in &mut slots {
             slot.advance(list, &cache.table);
         }
         for slot in &mut slots {
             for d in &slot.decisions {
-                trace(out, &batch.book, if d.accepted { "accept" } else { "ignore" }, d.ticket);
+                if d.accepted {
+                    trace(out, &batch.book, "accept", d.ticket);
+                } else {
+                    out.push_str(&format!("ignore {} ", slot.id));
+                    trace(out, &batch.book, "reply", d.ticket);
+                }
             }
             slot.decisions.clear();
             if let Some(message) = slot.sent.take() {
@@ -43,9 +50,15 @@ pub fn run(batch: &Batch, list: &Index, out: &mut String) -> Vec<Answer> {
                 }
             }
         }
+        delivery.release(&mut slots);
         for reply in cache.serve(&batch.book, shared, out) {
-            let destination = reply.ticket.project;
-            slots[destination].inbox.push(reply);
+            delivery.route(&mut slots, &batch.actions, reply, out);
+        }
+        queued = false;
+        for slot in &slots {
+            if !slot.inbox.is_empty() {
+                queued = true;
+            }
         }
     }
     if shared {
