@@ -35,6 +35,16 @@ class Case:
     rust: bool = True
 
 
+def vlq(n):
+    alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    value = 2 * abs(n) + int(n < 0)
+    out = ""
+    while value >= 32:
+        out += alphabet[32 + value % 32]
+        value //= 32
+    return out + alphabet[value]
+
+
 def cases(stage):
     sample = (HERE / "sample.in").read_text().rstrip("\n")
     yield Case(sample, "build v1 a.js 1 1 1 6 2\nframe a.js 0 1\nframe a.js 0 3")
@@ -50,6 +60,18 @@ def cases(stage):
         ("I1:v" + bundle("") + "1025,", f"limit {7 + len(bundle(''))}"),
     ]:
         yield Case(line, "error " + expected)
+
+    if stage >= 2:
+        for value in [0, 1, -1, 15, -15, 16, -16, 31, -31, 511, -512, 32768, -999999, 1000000]:
+            code = vlq(value)
+            for cut in range(len(code) + 1):
+                yield Case("N" + pack(code, cut), f"number {value}")
+        for code, reason in [("B", "negative-zero 0"), ("gA", "long 1"),
+                             ("hA", "long 1"), ("", "unfinished 0"), ("+", "unfinished 1"),
+                             ("ggggg", "range 4"), ("AA", "extra 1"), ("!", "digit 0"),
+                             (vlq(-1000001), "range 4")]:
+            for cut in range(len(code) + 1):
+                yield Case("N" + pack(code, cut), "error " + reason)
 
 
 def compare(cmd, tests, timeout=50):
@@ -78,7 +100,7 @@ def program(engine, main=HERE / "main.vva"):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 2))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 3))
     args = parser.parse_args()
     WORK.mkdir(exist_ok=True, parents=True)
     tests = list(cases(args.through))

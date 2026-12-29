@@ -1,0 +1,89 @@
+use crate::error::{fail, Fault};
+use crate::input::Reader;
+
+pub struct Digits {
+    pub bits: usize,
+    pub place: usize,
+}
+
+pub fn empty() -> Digits {
+    Digits { bits: 0, place: 1 }
+}
+
+fn digit(c: u8, offset: usize) -> Result<usize, Fault> {
+    if c >= b'A' && c <= b'Z' {
+        return Ok((c - b'A') as usize);
+    }
+    if c >= b'a' && c <= b'z' {
+        return Ok(26 + (c - b'a') as usize);
+    }
+    if c >= b'0' && c <= b'9' {
+        return Ok(52 + (c - b'0') as usize);
+    }
+    match c {
+        b'+' => Ok(62),
+        b'/' => Ok(63),
+        _ => Err(fail("digit", offset)),
+    }
+}
+
+impl Digits {
+    pub fn pending(&self) -> bool {
+        self.place != 1
+    }
+
+    // Five groups suffice for a sign bit and a magnitude up to one million.
+    // place is at most 32^4, even for an adversarial continuation chain.
+    pub fn push(&mut self, c: u8, at: usize) -> Result<Option<i64>, Fault> {
+        let d = digit(c, at)?;
+        let low = d % 32;
+        self.bits += self.place * low;
+        if self.bits > 2000001 {
+            return Err(fail("range", at));
+        }
+        if d >= 32 {
+            if self.place == 1048576 {
+                return Err(fail("range", at));
+            }
+            self.place *= 32;
+            return Ok(None);
+        }
+        if low == 0 && self.pending() {
+            return Err(fail("long", at));
+        }
+        if self.bits == 1 {
+            return Err(fail("negative-zero", at));
+        }
+        let magnitude = (self.bits / 2) as i64;
+        let signed = if self.bits % 2 == 1 { -magnitude } else { magnitude };
+        self.place = 1;
+        self.bits = 0;
+        Ok(Some(signed))
+    }
+}
+
+fn part(d: &mut Digits, value: &mut Option<i64>, bytes: &[u8], start: usize)
+    -> Result<(), Fault> {
+    for i in 0..bytes.len() {
+        if value.is_some() {
+            return Err(fail("extra", start + i));
+        }
+        *value = d.push(bytes[i], start + i)?;
+    }
+    Ok(())
+}
+
+pub fn single(r: &mut Reader<'_>) -> Result<String, Fault> {
+    let text = r.text(64)?;
+    let split = r.number(text.len())?;
+    r.end()?;
+    let bytes = text.as_bytes();
+    let mut d = empty();
+    let mut result = None;
+    part(&mut d, &mut result, &bytes[..split], 0)?;
+    part(&mut d, &mut result, &bytes[split..], split)?;
+    match result {
+        Some(v) => Ok(format!("number {}\n", v)),
+        None => Err(fail("unfinished", bytes.len())),
+    }
+}
