@@ -86,7 +86,7 @@ pub fn read<'a>(text: &'a str) -> Result<Script<'a>, Fault> {
         let cmd = fields[0];
         if cmd == "show" && line == 1 {
             exact(line, fields.len(), 2)?;
-            if fields[1] != "pairs" && fields[1] != "lookup" && fields[1] != "trace" && fields[1] != "parse" {
+            if fields[1] != "pairs" && fields[1] != "lookup" && fields[1] != "trace" && fields[1] != "compare" && fields[1] != "parse" {
                 return Err(fault(line, 2, "mode"));
             }
             script.mode = fields[1];

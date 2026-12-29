@@ -1,5 +1,5 @@
 use crate::clock::{Event, due};
-use crate::decision::{Decision, Reason, write};
+use crate::decision::{Decision, Reason};
 use crate::tree::{Tree, build};
 use crate::model::{Key, Map, Script};
 
@@ -126,13 +126,4 @@ pub fn run(script: &Script, map: &Map) -> Vec<Decision> {
     }
     state.finish(map, &tree, script.end, &mut decisions);
     decisions
-}
-
-pub fn trace(script: &Script) -> String {
-    let mut out = String::new();
-    for map in &script.maps {
-        let decisions = run(script, map);
-        write(script, map, &decisions, &mut out);
-    }
-    out
 }

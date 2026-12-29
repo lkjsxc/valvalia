@@ -12,8 +12,8 @@ p=examples/programs/shortcutcheck
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store \
   --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native \
   --grant source="$p/fixtures" --grant out
-python3 -B "$p/check.py" interpreter --through 6
-python3 -B "$p/check.py" native --through 6
+python3 -B "$p/check.py" interpreter --through 7
+python3 -B "$p/check.py" native --through 7
 ```
 
 ## Scripts
@@ -71,3 +71,25 @@ m action go 2 2 10 timeout
 Moving the second key one millisecond earlier produces one `top` at 4.
 The test driver changes just the equality case in a temporary copy and
 requires `top` at 5 there, preserving the 4 ms control.
+
+## Comparing maps
+
+With two maps, the default replay ends with `first N` (or `first none`),
+then `timing N OLD_MS NEW_MS` for each key whose decision time moved.
+Each key gets its result's kind, name and entire range. Grouping two keys
+under one command therefore differs from two invocations of that command.
+Only the four result fields determine the first difference. A timeout
+change alone can move every decision without changing that line.
+`show trace` suppresses the comparison.
+
+[The Python oracle](oracle.py) partitions at idle gaps, looks ahead to the
+longest complete choice and independently finds when the final competing
+extension failed. [The Rust witness](witness.rs) scans rows in input order
+with both maps in a thread scope. The driver compares all outputs, including
+1,170 scripts with 1–4 keys chosen from g and x and 0–3 ms gaps, starting at
+zero with a 2 ms wait and ending 3 ms after the last key.
+
+```sh
+"$HOME/.cargo/bin/rustc" --edition=2024 "$p/witness.rs" -o target/shortcut-rust
+target/shortcut-rust "$p/fixtures/tie"
+```

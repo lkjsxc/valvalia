@@ -1,4 +1,5 @@
 mod model;
+mod compare;
 mod clock;
 mod decision;
 mod replay;
@@ -36,8 +37,8 @@ fn evaluate(text: &str) -> String {
             if script.mode == "lookup" {
                 return lookup::inspect(&script);
             }
-            if script.mode == "trace" {
-                return replay::trace(&script);
+            if script.mode != "parse" {
+                return compare::complete(&script);
             }
             model::describe(&script)
         }

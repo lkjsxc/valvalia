@@ -61,3 +61,60 @@ def answers(bindings, wait, keys, end):
             result.append(Result(kind, name, start+1, start+width, previous, reason))
             start += width
     return result
+
+
+def differences(left, right, count):
+    def expand(trace):
+        positions = {}
+        for r in trace:
+            for i in range(r.first, r.last + 1):
+                assert i not in positions
+                positions[i] = (r.kind, r.name, r.first, r.last, r.time)
+        assert list(positions) == list(range(1, len(positions)+1))
+        return positions
+
+    a, b = expand(left), expand(right)
+    first = "none"
+    timing = ""
+    for i in range(1, count + 1):
+        if first == "none" and a[i][:4] != b[i][:4]:
+            first = str(i)
+        if a[i][4] != b[i][4]:
+            timing += f"timing {i} {a[i][4]} {b[i][4]}\n"
+    return f"first {first}\n" + timing
+
+
+OLD = ("old", 2, {("g",): "go", ("g", "g"): "top", ("g", "x"): "cross"})
+NEW = ("new", 2, {("g",): "go", ("x", "g"): "back"})
+
+
+def document(maps, keys, end):
+    text = ""
+    for label, wait, bindings in maps:
+        text += f"map {label} {wait}\n"
+        for sequence, action in bindings.items():
+            text += f"bind {action} {' '.join(sequence)}\n"
+    text += "".join(f"key {time} {key}\n" for time, key in keys)
+    return text + f"end {end}"
+
+
+def paired(keys, end, maps=(OLD, NEW)):
+    result = ""
+    traces = []
+    for label, wait, bindings in maps:
+        trace = answers(bindings, wait, keys, end)
+        traces.append(trace)
+        result += "".join(r.render(label) for r in trace)
+    return document(maps, keys, end), result + differences(*traces, len(keys))
+
+
+def exhaustive():
+    from itertools import product, accumulate
+    count = 0
+    for n in range(1, 5):
+        for words in product("gx", repeat=n):
+            for gaps in product(range(4), repeat=n-1):
+                keys = list(zip(accumulate(gaps, initial=0), words))
+                yield paired(keys, keys[-1][0] + 3)
+                count += 1
+    assert count == 1170

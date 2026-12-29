@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import shutil
-from oracle import answers
+from oracle import answers, paired, exhaustive, OLD
 
 HERE = Path(__file__).resolve().parent
 V = Path(os.environ["VALVALIA_COMPILER"])
@@ -93,8 +93,18 @@ def cases(stage):
                "key 9 a\nend 14"), "m action hi 1 3 6 exact\nm literal a 4 4 14 timeout\n"
         yield "map m 1\nbind hi a b\nkey 1 a\nend 1", "m literal a 1 1 1 end\n"
 
+    if stage >= 7:
+        yield paired([], 0)
+        yield paired([(0, "g")], 1)
+        yield paired([(0, "g")], 6, (OLD, ("new", 4, OLD[2])))
+        yield paired([(0, "g"), (0, "g")], 4, (
+            ("a", 3, {("g", "g"): "go"}), ("b", 3, {("g",): "go"})))
+        yield paired([(0, "x"), (1, "g")], 4, (
+            ("a", 2, {("g",): "g"}), ("b", 2, {})))
+        yield from exhaustive()
 
-def run(cmd, timeout=45):
+
+def run(cmd, timeout=360):
     result = subprocess.run(cmd, stdout=subprocess.PIPE, timeout=timeout, check=True)
     return result.stdout.decode()
 
@@ -147,7 +157,7 @@ def check(engine, stage, root):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 7), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 8), required=True)
     args = parser.parse_args()
     Path("target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir="target") as work:

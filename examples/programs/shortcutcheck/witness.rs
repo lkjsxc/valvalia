@@ -64,12 +64,38 @@ fn trace(map: &Map, keys: &[(usize, &str)], end: usize) -> String {
     out
 }
 
+fn compare(left: &str, right: &str, n: usize) -> String {
+    fn expanded(trace: &str) -> Vec<(Vec<&str>, usize)> {
+        let mut result = vec![];
+        for line in trace.lines() {
+            let cols: Vec<_> = line.split_whitespace().collect();
+            let start = cols[3].parse::<usize>().unwrap();
+            let end = cols[4].parse::<usize>().unwrap();
+            assert_eq!(start, result.len() + 1);
+            for _ in start..=end {
+                result.push((cols[1..5].to_vec(), cols[5].parse().unwrap()));
+            }
+        }
+        result
+    }
+    let a = expanded(left);
+    let b = expanded(right);
+    let mut changes = String::new();
+    let first = (0..n).find(|&i| a[i].0 != b[i].0);
+    for i in 0..n {
+        if a[i].1 != b[i].1 {
+            changes += &format!("timing {} {} {}\n", i+1, a[i].1, b[i].1);
+        }
+    }
+    format!("first {}\n{changes}", first.map_or("none".into(), |i| (i+1).to_string()))
+}
+
 fn evaluate(text: &str) -> Checked<String> {
     let mut maps: Vec<Map> = Vec::new();
     let mut keys = vec![];
     let mut clock = 0;
     let mut ended = false;
-    let mut mode = "trace";
+    let mut mode = "compare";
     for (i, raw) in text.lines().enumerate() {
         let n = i + 1;
         if raw.len() > 1024 { return Err((n, 1, "line")); }
@@ -84,7 +110,7 @@ fn evaluate(text: &str) -> Checked<String> {
             "show" if i == 0 => {
                 fields(2)?;
                 mode = words[1];
-                if mode != "pairs" && mode != "lookup" && mode != "trace" && mode != "parse" { return Err((n, 2, "mode")); }
+                if mode != "pairs" && mode != "lookup" && mode != "trace" && mode != "compare" && mode != "parse" { return Err((n, 2, "mode")); }
             }
             "map" if keys.is_empty() => {
                 fields(3)?;
@@ -130,8 +156,15 @@ fn evaluate(text: &str) -> Checked<String> {
         }
     }
     if !ended { return Err((text.lines().count() + 1, 1, "missing-end")); }
-    if mode == "trace" {
-        return Ok(maps.iter().map(|m| trace(m, &keys, clock)).collect());
+    if mode == "trace" || mode == "compare" {
+        if maps.len() == 1 { return Ok(trace(&maps[0], &keys, clock)); }
+        return Ok(std::thread::scope(|scope| {
+            let old = scope.spawn(|| trace(&maps[0], &keys, clock));
+            let b = trace(&maps[1], &keys, clock);
+            let a = old.join().unwrap();
+            let diff = if mode == "trace" { String::new() } else { compare(&a, &b, keys.len()) };
+            a + &b + &diff
+        }));
     }
     if mode == "lookup" {
         let mut out = String::new();
