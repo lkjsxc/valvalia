@@ -83,3 +83,37 @@ def route(grid, name, cell, extra=(), tag="route"):
     height, cells = escape(grid, cell, extra)
     proof = "blocked" if height else "floor"
     return f"{tag} {name} {height} {len(cells)-1} {proof} {cells}\n"
+
+
+def history(grid, area, commands):
+    extra = set()
+    w, h = len(grid[0]), len(grid)
+    rim = edges(w, h)
+    original = sum(sum(grid, []))
+    levels = threshold(grid)
+    output = fill(grid, area)
+    version = 0
+    for line, command in enumerate(commands, start=h+2):
+        op, *args = command.split()
+        cell = int(args[-2])*w + int(args[-1])
+        if op == "ask":
+            output += route(grid, args[0], cell, extra)
+            continue
+        if cell in rim:
+            output += f"refused {line} edge\n"
+            continue
+        if op == "open" and cell in extra:
+            output += f"refused {line} already\n"
+            continue
+        if op == "close" and cell not in extra:
+            output += f"refused {line} absent\n"
+            continue
+        version += 1
+        extra ^= {cell}
+        old = levels
+        levels = threshold(grid, extra)
+        changed = [i for i in range(w*h) if levels[i] != old[i]]
+        before, after = [(sum(x)-original)*area for x in (old, levels)]
+        output += f"{op} {version} {cell} {before} {after} {changed}\n"
+        output += fill(grid, area, extra)
+    return output

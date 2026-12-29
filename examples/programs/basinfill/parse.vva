@@ -1,3 +1,4 @@
+use crate::history::{ASK, OPEN, CLOSE};
 use crate::terrain::{Command, Grid, Plan, Fault, fault};
 
 fn number(word: &str, line: usize, field: usize, limit: usize,
@@ -19,7 +20,7 @@ fn header(line: &str) -> Result<Plan, Fault> {
     let fields: Vec<&str> = line.split_ascii_whitespace().collect();
     if fields.len() != 4 { return Err(fault(1, 0, "header")); }
     if fields[0] != "map" && fields[0] != "near" && fields[0] != "spill" && fields[0] != "fill"
-        && fields[0] != "route" {
+        && fields[0] != "route" && fields[0] != "edit" {
         return Err(fault(1, 1, "mode"));
     }
     let width = number(fields[1], 1, 2, 4096, "width")?;
@@ -55,15 +56,21 @@ fn valid_name(name: &str) -> bool {
     true
 }
 
-fn command(g: &Grid, text: &str, line: usize) -> Result<Command, Fault> {
+fn command(g: &Grid, edits: bool, text: &str, line: usize) -> Result<Command, Fault> {
     let f: Vec<&str> = text.split_ascii_whitespace().collect();
+    if edits && f.len() == 3 && (f[0] == "open" || f[0] == "close") {
+        let action = if f[0] == "open" { OPEN } else { CLOSE };
+        let r = number(f[1], line, 2, g.height - 1, "row-index")?;
+        let c = number(f[2], line, 3, g.width - 1, "column")?;
+        return Ok(Command { action, name: String::new(), cell: g.index(r, c), line });
+    }
     if f.len() != 4 || f[0] != "ask" {
         return Err(fault(line, 1, "command"));
     }
     if !valid_name(f[1]) { return Err(fault(line, 2, "name")); }
     let r = number(f[2], line, 3, g.height - 1, "row-index")?;
     let c = number(f[3], line, 4, g.width - 1, "column")?;
-    Ok(Command { name: f[1].to_string(), cell: g.index(r, c), line })
+    Ok(Command { action: ASK, name: f[1].to_string(), cell: g.index(r, c), line })
 }
 
 pub fn plan(source: &str) -> Result<Plan, Fault> {
@@ -80,7 +87,7 @@ pub fn plan(source: &str) -> Result<Plan, Fault> {
         if result.commands.len() == 64 {
             return Err(fault(line, 1, "commands"));
         }
-        let next = command(&result.grid, text, line)?;
+        let next = command(&result.grid, result.mode == "edit", text, line)?;
         result.commands.push(next);
         line += 1;
     }

@@ -102,3 +102,7 @@ pub fn describe(g: &Grid, s: &Surface, out: &mut String) {
         out.push_str(&format!("spill {:?}\n", values));
     }
 }
+
+pub fn copy(s: &Surface) -> Surface {
+    Surface { left: s.left, right: s.right, levels: s.levels.clone() }
+}

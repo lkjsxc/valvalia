@@ -1,0 +1,104 @@
+use crate::compass;
+use crate::terrain::{Command, Fault, Grid, Plan, fault};
+use crate::flood::{self, Surface, Work};
+use crate::queue;
+use crate::route;
+use crate::volume::{self, Fill};
+
+pub const ASK: usize = 0;
+pub const OPEN: usize = 1;
+pub const CLOSE: usize = 2;
+
+pub struct State {
+    pub revision: usize,
+    pub open: Vec<bool>,
+    pub surface: Surface,
+    pub fill: Fill,
+}
+
+pub fn initial(g: &Grid) -> Result<State, Fault> {
+    let open = flood::outlets(g);
+    let surface = flood::fresh(g, &open, &mut flood::zero());
+    let fill = volume::fill(g, &surface)?;
+    Ok(State { revision: 0, open, surface, fill })
+}
+
+pub fn reject(g: &Grid, state: &State, command: &Command) -> Option<&'static str> {
+    let i = command.cell;
+    if compass::edge(g, i) { return Some("edge"); }
+    if command.action == OPEN && state.open[i] { return Some("already"); }
+    if command.action == CLOSE && !state.open[i] { return Some("absent"); }
+    None
+}
+
+// With one more outlet the old routes remain legal. To improve a
+// previous answer a path must end at the new outlet. Along such a path
+// reaching an unimproved vertex makes further propagation redundant.
+pub fn improve(g: &Grid, s: &mut Surface, cell: usize, work: &mut Work) {
+    let mut q = queue::empty();
+    flood::lower(g, s, &mut q, cell, 0);
+    flood::settle(g, s, &mut q, work);
+}
+
+pub fn propose(g: &Grid, state: &State, cmd: &Command) -> Result<State, Fault> {
+    let mut open = state.open.clone();
+    let adding = cmd.action == OPEN;
+    open[cmd.cell] = adding;
+    let mut work = flood::zero();
+    let surface = if adding {
+        let mut copy = flood::copy(&state.surface);
+        improve(g, &mut copy, cmd.cell, &mut work);
+        copy
+    } else {
+        flood::fresh(g, &open, &mut work)
+    };
+    let reference = flood::fresh(g, &open, &mut flood::zero());
+    for i in 0..g.ground.len() {
+        let h = surface.levels[i];
+        let old = state.surface.levels[i];
+        if h != reference.levels[i] || (adding && h > old) || (!adding && h < old) {
+            return Err(fault(cmd.line, 1, "mismatch"));
+        }
+    }
+    let fill = volume::fill(g, &surface)?;
+    Ok(State { revision: state.revision + 1, open, surface, fill })
+}
+
+pub fn report(old: &State, new: &State, cmd: &Command, out: &mut String) {
+    let mut changed = Vec::new();
+    for i in 0..old.fill.depth.len() {
+        if old.fill.depth[i] != new.fill.depth[i] {
+            changed.push(i);
+        }
+    }
+    let verb = if cmd.action == OPEN { "open" } else { "close" };
+    out.push_str(&format!("{} {} {} {} {} {:?}\n",
+        verb, new.revision, cmd.cell, old.fill.volume, new.fill.volume, changed));
+}
+
+pub fn snapshot(g: &Grid, state: &State, out: &mut String) {
+    flood::describe(g, &state.surface, out);
+    volume::describe(g, &state.fill, out);
+}
+
+pub fn play(plan: &Plan, out: &mut String) -> Result<(), Fault> {
+    let g = &plan.grid;
+    let mut state = initial(g)?;
+    snapshot(g, &state, out);
+    for cmd in &plan.commands {
+        if cmd.action == ASK {
+            let answer = route::find(g, &state.open, &state.surface, cmd.cell)?;
+            route::show("route", &cmd.name, &answer, out);
+            continue;
+        }
+        if let Some(reason) = reject(g, &state, cmd) {
+            out.push_str(&format!("refused {} {}\n", cmd.line, reason));
+            continue;
+        }
+        let next = propose(g, &state, cmd)?;
+        report(&state, &next, cmd, out);
+        snapshot(g, &next, out);
+        state = next;
+    }
+    Ok(())
+}

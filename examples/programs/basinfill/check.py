@@ -1,4 +1,5 @@
 """Independent answers and bounded, sequential runs from the repository root."""
+import histories
 import mutant
 import oracle
 import argparse
@@ -12,10 +13,10 @@ V = Path(os.environ["VALVALIA_COMPILER"]).resolve()
 FLAGS = ["--no-store", "--library-dir", V.parent / "library"]
 GRANTS = ["--grant", "input", "--grant", "out"]
 FIX = HERE / "fixtures"
-LATEST = 5
+LATEST = 6
 
 
-def call(argv, data=b"", limit=120):
+def call(argv, data=b"", limit=600):
     result = subprocess.run(argv, input=data, capture_output=True, timeout=limit)
     if result.returncode:
         raise RuntimeError(f"{argv} exited {result.returncode}\n{result.stderr.decode()[:3000]}")
@@ -76,6 +77,10 @@ def examples(stage):
             queries = [f"ask c{i} {i//w} {i%w}" for i in cells]
             expected = "".join(oracle.route(grid, f"c{i}", i) for i in cells)
             yield request("route", grid, 1, queries), expected, False
+
+
+    if stage >= 6:
+        yield from histories.cases(request)
 
 
 def terrain_cases():

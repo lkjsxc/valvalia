@@ -29,6 +29,7 @@ impl Grid {
 }
 
 pub struct Command {
+    pub action: usize,
     pub name: String,
     pub cell: usize,
     pub line: usize,
