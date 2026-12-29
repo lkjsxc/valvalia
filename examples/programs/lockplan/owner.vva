@@ -15,6 +15,9 @@ pub fn dispatch(batch: Batch) -> String {
             if batch.command != "solve" && answer.found && !answer.limit {
                 crate::output::changes(&mut out, &batch.book, &p.old, &answer.lock);
             }
+            if answer.found && !answer.limit && !p.why.is_empty() {
+                crate::why::explain(&mut out, &batch.book, p, &answer.lock);
+            }
             continue;
         }
         match validate(&batch.book, &p.roots, &p.old) {

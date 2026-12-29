@@ -74,13 +74,71 @@ def exhaustive():
                 for replay in (False, True):
                     data = "update\n" + catalogue(rows)
                     expected = ""
+                    seen = set()
                     for i, old in enumerate(assignments(book)):
                         name = f"p{i}"
                         lock = best(book, roots, old)
                         if replay:
+                            # Several histories can land on exactly the same
+                            # lock. Replay each distinct winner once per input.
+                            key = tuple(sorted(lock.items()))
+                            if key in seen:
+                                continue
+                            seen.add(key)
                             old = lock
                             lock = best(book, roots, old)
                             assert cost(old, lock) == (0, 0)
                         data += f"project {name}{edges(roots)}\nold{pairs(old)}\n"
                         expected += result(name, old, lock)
                     yield f"{graph}-{lo}-{hi}-{reverse}-{replay}", data + ".\n", expected + ".\n"
+
+
+def explanation(book, roots, lock, target):
+    # Breadth-first layers give the shortest path. Keep only the first
+    # (lexicographically earliest) prefix reaching each name.
+    def children(path):
+        needs = book[path[-1], lock[path[-1]]] if path else roots
+        return sorted({n for n, _, _ in needs})
+    queue = [()]
+    seen = set()
+    winner = None
+    for prefix in queue:
+        for child in children(prefix):
+            if child not in seen:
+                seen.add(child)
+                queue.append(prefix + (child,))
+                if child == target:
+                    winner = queue[-1]
+    stack = [()]
+    loops = set()
+    visits = 0
+    while stack:
+        path = stack.pop()
+        for child in children(path):
+            visits += 1
+            if visits > 4096:
+                return "limit paths\n"
+            if child in path:
+                loops.add(child)
+            else:
+                stack.append(path + (child,))
+    line = f"why {target}"
+    if winner is None:
+        line += " absent"
+    else:
+        incoming = roots
+        for name in winner:
+            line += "".join(f" [{a},{b}]" for n, a, b in sorted(incoming) if n == name)
+            line += f" {name}@{lock[name]}"
+            incoming = book[name, lock[name]]
+    return line + "\n" + " ".join(["loops", *sorted(loops)]) + "\n"
+
+
+def paths():
+    for names in ("abcd", "abcdefg"):
+        book = {(k, 1): [(n, 1, 2) for n in names if k != n] for k in names}
+        roots = [(names[-1], 1, 1), ("a", 1, 1), ("d", 1, 1)]
+        lock = best(book, roots, {})
+        data = "update\n" + catalogue(book) + f"project demo{edges(roots)}\nwhy c\n.\n"
+        expected = result("demo", {}, lock) + explanation(book, roots, lock, "c") + ".\n"
+        yield "dense-" + names, data, expected

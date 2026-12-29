@@ -110,6 +110,7 @@ pub struct Project {
     pub name: String,
     pub roots: Vec<Range>,
     pub old: Lock,
+    pub why: String,
 }
 
 impl Range {

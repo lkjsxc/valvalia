@@ -60,7 +60,7 @@ fn project(book: &mut Catalogue, projects: &mut Vec<Project>, fields: &mut Field
         }
     }
     let roots = ranges(book, fields)?;
-    projects.push(Project { name, roots, old: [0; NAMES] });
+    projects.push(Project { name, roots, old: [0; NAMES], why: String::new() });
     Ok(())
 }
 
@@ -99,6 +99,13 @@ pub fn parse(text: &str) -> Result<Batch, Error> {
             fields.finish()?;
         } else if op == "project" && command != "list" {
             project(&mut book, &mut projects, &mut fields)?;
+        } else if op == "why" && !projects.is_empty() {
+            let i = projects.len() - 1;
+            if !projects[i].why.is_empty() {
+                return Err(fields.bad("duplicate-why"));
+            }
+            projects[i].why = fields.name()?.to_string();
+            fields.finish()?;
         } else if op == "old" && !projects.is_empty() {
             let i = projects.len() - 1;
             old(&mut book, &mut projects[i], &mut fields)?;

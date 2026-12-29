@@ -35,3 +35,22 @@ project. A name can occur only once in a project's lock.
 Use `budget N` before the first project to change the 4096 trial budget
 per search. A search stopped early prints `limit search` even if some
 candidate worked. An exhausted search without a solution prints `impossible`.
+
+Add `why NAME` to a project for a shortest explanation. Each step shows
+all incoming ranges from that parent, in numeric order, followed by the
+selected name and version. The first step uses the project as its parent.
+Equally short paths are compared by their complete sequence of names.
+`loops` lists distinct names hit a second time on a simple path from any
+root, including paths that continue past the target. Duplicate edges share
+a visit. Beyond 4096 visits, including repeated names at cycle boundaries,
+`limit paths` replaces both explanation lines. This leaves the lock intact.
+
+## Limits
+
+The stream keeps at most 8192 input bytes per batch plus one lookahead
+byte and a 4096-byte input block. Overlong batches drain to the next dot.
+Use UTF-8 and names of 1 to 24 ASCII letters, digits, underscores or hyphens.
+Versions and explicit budgets are decimal 1 through 9999. Each batch can
+contain 12 package names including old or missing packages, 24 releases,
+32 distinct projects, and 96 requirement triples including all roots.
+Diagnostics on fields give a one-based line and byte column in the batch.
