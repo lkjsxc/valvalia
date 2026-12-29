@@ -1,0 +1,83 @@
+use crate::batch::{Batch, dispatch};
+use crate::catalog::{Request, Fault, number, command_error, align, absent};
+use crate::cover::representatives;
+use crate::eval::{Plan, prepare};
+use crate::search::{reserve, answer};
+use crate::state::{State, begin, commit};
+use crate::tree::compile;
+
+#[derive(Clone, Copy)]
+pub struct Policy {
+    pub width: usize,
+    pub limit: usize,
+    pub reverse: bool,
+}
+
+pub fn options(req: &Request) -> Result<Policy, Fault> {
+    if req.args.len() != 3 { return Err(command_error("arguments")); }
+    let width = number(&req.args[0]).unwrap_or(0);
+    let limit = number(&req.args[1]).unwrap_or(0);
+    if width < 1 || width > 4 { return Err(command_error("slots")); }
+    if limit < 1 || limit > 512 { return Err(command_error("allowance")); }
+    let order = req.args[2].as_str();
+    if order != "forward" && order != "reverse" {
+        return Err(command_error("order"));
+    }
+    Ok(Policy { width, limit, reverse: order == "reverse" })
+}
+
+fn record(batch: &Batch, out: &mut String) {
+    out.push_str(&format!("round {} slot {}", batch.tag.round, batch.tag.slot));
+    for item in &batch.checked {
+        let mark = if item.passed { "+" } else { "-" };
+        out.push_str(&format!(" {}={}{}", item.point.index, item.point.count, mark));
+    }
+    let tail = if batch.more { "more" } else { "end" };
+    out.push_str(&format!(" next {} {} first ", batch.next, tail));
+    match batch.first {
+        None => out.push_str("-\n"),
+        Some(index) => out.push_str(&format!("{}\n", index)),
+    }
+}
+
+pub fn advance(plan: &Plan, points: &[usize], old: &State, policy: Policy,
+               out: &mut String) -> Result<State, Fault> {
+    let jobs = old.assign(points, policy.limit);
+    let mut replies = dispatch(plan, jobs);
+    if policy.reverse { replies.reverse(); }
+    let next = commit(old, &replies, points, policy.limit)?;
+    for batch in &replies { record(batch, out); }
+    Ok(next)
+}
+
+pub fn finish(plan: &Plan, points: &[usize], mut state: State, policy: Policy,
+              out: &mut String) -> Result<State, Fault> {
+    while !state.complete() {
+        state = advance(plan, points, &state, policy, out)?;
+        if out.len() > 262144 { return Err(command_error("output")); }
+    }
+    out.push_str(&format!("checked {}/{} ", state.checked, points.len()));
+    answer(plan, state.witness(points), out);
+    Ok(state)
+}
+
+pub fn run(req: &Request, out: &mut String) -> Result<(), Fault> {
+    let policy = options(req)?;
+    let source = compile(&req.source)?;
+    let mut work = 2000000usize;
+    let mut key_id = 0usize;
+    for book in &req.locales {
+        let translated = compile(book)?;
+        for pair in align(&req.source, book) {
+            if absent(&req.source, book, &pair, out) { continue; }
+            key_id += 1;
+            let plan = prepare(&source[pair.left], &translated[pair.right]);
+            let counts = representatives(plan.a, plan.b, req.max);
+            reserve(&mut work, &plan, counts.len())?;
+            let state = begin(1, key_id, 1, policy.width, counts.len());
+            out.push_str(&format!("{} {}\n", book.id, req.source.rows[pair.left].key));
+            finish(&plan, &counts, state, policy, out)?;
+        }
+    }
+    Ok(())
+}

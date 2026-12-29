@@ -1,6 +1,7 @@
 """Independent byte-for-byte checks. Run from the repository root."""
 import argparse
 from mutant import mutation
+from schedule import schedules
 from oracle import ranges, representatives
 import os
 from pathlib import Path
@@ -124,6 +125,8 @@ def compare(label, got, expected, requests):
 def check(engine, stage):
     twins = list(shared(stage))
     examples = list(cases(stage))
+    if stage >= 8:
+        examples.extend((frame(cmd, a, b), expected) for cmd, a, b, expected in schedules(stage))
     examples.extend((frame(cmd, a, b), expected) for cmd, a, b, expected in twins)
     requests, outputs = zip(*examples)
     data = "".join(requests).encode()
@@ -153,6 +156,6 @@ def check(engine, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 8))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 9))
     args = parser.parse_args()
     check(args.engine, args.through)

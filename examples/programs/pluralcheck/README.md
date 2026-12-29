@@ -5,8 +5,8 @@ Run from the repository root with `VALVALIA_COMPILER` set to the compiler beside
 ```sh
 p=examples/programs/pluralcheck
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$p/fixtures/keys.txt"
-python3 -B "$p/check.py" interpreter --through 7
-python3 -B "$p/check.py" native --through 7
+python3 -B "$p/check.py" interpreter --through 8
+python3 -B "$p/check.py" native --through 8
 ```
 
 Send LF lines. A request starts with `keys M`, where M is the inclusive maximum count
@@ -69,3 +69,11 @@ Before and after lines show the first syntactic name on each side followed by
 the range result. A manually implemented Clone preserves distinct borrow
 origins. The old translation and its tree leave scope before the replacement
 is parsed. Only the source view and owned output survive.
+
+`batch M S B forward` divides a key's sorted candidates by position modulo
+S (1 through 4). Each slot checks at most B (1 through 512) per call. Replace
+`forward` with `reverse` to inspect completed replies in reverse order. A
+line lists position=count followed by + for pass or - for mismatch, then
+the next position, remaining work and the slot's earliest bad position.
+A dash alone means none. Empty slots already have no work. Each round is
+validated before advancing any slot. The final line counts checked candidates.
