@@ -22,7 +22,9 @@ impl Grid {
 
     pub fn line(&self, row: usize) -> &[u8] {
         let start = self.index(row, 0);
-        &self.ground[start..start + self.width]
+        let tail = &self.ground[start..];
+        if self.width > tail.len() { panic!("incomplete row"); }
+        first(tail, self.width)
     }
 }
 
@@ -59,4 +61,10 @@ pub fn describe(plan: &Plan, out: &mut String) {
         out.push_str(&format!("at {} {} {} {} {}\n",
             q.name, g.row(i), g.column(i), i, g.ground[i]));
     }
+}
+
+#[requires(n <= row.len())]
+#[ensures(result.len() == n)]
+pub fn first<'a>(row: &'a [u8], n: usize) -> &'a [u8] {
+    &row[..n]
 }

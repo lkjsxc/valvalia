@@ -1,10 +1,15 @@
+mod compass;
 mod terrain;
 mod parse;
 
 use crate::terrain::{Plan, Fault};
 
 fn run(plan: &Plan, out: &mut String) -> Result<(), Fault> {
-    terrain::describe(plan, out);
+    if plan.mode == "near" {
+        compass::describe(&plan.grid, out);
+    } else {
+        terrain::describe(plan, out);
+    }
     Ok(())
 }
 

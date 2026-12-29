@@ -1,4 +1,5 @@
 """Independent answers and bounded, sequential runs from the repository root."""
+import oracle
 import argparse
 import os
 from pathlib import Path
@@ -10,7 +11,7 @@ V = Path(os.environ["VALVALIA_COMPILER"]).resolve()
 FLAGS = ["--no-store", "--library-dir", V.parent / "library"]
 GRANTS = ["--grant", "input", "--grant", "out"]
 FIX = HERE / "fixtures"
-LATEST = 1
+LATEST = 2
 
 
 def call(argv, data=b"", limit=120):
@@ -47,6 +48,12 @@ def examples(stage):
         ("map 1 1 1\n3" + "\nask Q 0 0" * 65, "67 1 commands"),
     ]:
         yield bad, f"error {reason}\n", False
+
+
+    if stage >= 2:
+        for w, h in [(1, 1), (1, 5), (5, 1), (2, 2), (4, 3)]:
+            grid = [[0]*w for _ in range(h)]
+            yield request("near", grid), oracle.near(grid), False
 
 
 def batch(cases):

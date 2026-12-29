@@ -7,8 +7,8 @@ valvalia executable with an adjacent library directory and Rust on PATH.
 export VALVALIA_COMPILER="$PWD/target/valvalia"
 P=examples/programs/basinfill
 "$VALVALIA_COMPILER" run "$P/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$P/fixtures/map.txt"
-python3 -B "$P/check.py" interpreter --through 1
-python3 -B "$P/check.py" native --through 1
+python3 -B "$P/check.py" interpreter --through 2
+python3 -B "$P/check.py" native --through 2
 rustc --edition=2021 -O "$P/witness.rs" -o target/basin-rust
 target/basin-rust < "$P/fixtures/map.txt"
 ```
@@ -26,3 +26,6 @@ Limits are 4096 cells, positive dimensions, 64 KiB per request, 2048 requests
 and 1 MiB total input, 2 MiB result per frame and 16 MiB total result plus a
 terminal batch error. A batch error ends processing. The largest possible
 fill is 4096 × 255 × 4 = 4,177,920 cubic units.
+
+Replace `map` with `near` to list every cell, edge status and adjacent
+indices in north, west, east, south order. Only existing steps appear.

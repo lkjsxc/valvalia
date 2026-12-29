@@ -1,0 +1,46 @@
+use crate::terrain::Grid;
+
+pub const NORTH: usize = 0;
+pub const WEST: usize = 1;
+pub const EAST: usize = 2;
+pub const SOUTH: usize = 3;
+
+// Ordering matters. The first differing step decides ties between
+// equally short escape routes. Missing steps simply drop out.
+pub fn directions() -> [usize; 4] {
+    [NORTH, WEST, EAST, SOUTH]
+}
+
+pub fn step(g: &Grid, cell: usize, dir: usize) -> Option<usize> {
+    if dir == NORTH && cell >= g.width {
+        return Some(cell - g.width);
+    }
+    if dir == WEST && g.column(cell) != 0 {
+        return Some(cell - 1);
+    }
+    if dir == EAST && g.column(cell) + 1 < g.width {
+        return Some(cell + 1);
+    }
+    if dir == SOUTH && cell + g.width < g.ground.len() {
+        return Some(cell + g.width);
+    }
+    None
+}
+
+pub fn edge(g: &Grid, cell: usize) -> bool {
+    cell < g.width || cell + g.width >= g.ground.len()
+        || g.column(cell) == 0 || g.column(cell) + 1 == g.width
+}
+
+pub fn describe(g: &Grid, out: &mut String) {
+    for cell in 0..g.ground.len() {
+        let mut neighbors = Vec::new();
+        for dir in directions() {
+            if let Some(next) = step(g, cell, dir) {
+                neighbors.push(next);
+            }
+        }
+        let kind = if edge(g, cell) { "edge" } else { "inside" };
+        out.push_str(&format!("{} {} {:?}\n", cell, kind, neighbors));
+    }
+}
