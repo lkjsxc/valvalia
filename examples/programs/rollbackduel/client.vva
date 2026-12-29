@@ -1,0 +1,67 @@
+//! One private timeline. Only the owner has the original pairs.
+use crate::arena::{Action, Pair, Player};
+use crate::score::{ResultRow, State, initial, step};
+
+#[derive(Clone, Copy)]
+pub struct Input {
+    pub own: Action,
+    pub remote: Option<Action>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Frame {
+    pub tick: usize,
+    pub moves: Pair,
+    pub known: bool,
+    pub row: ResultRow,
+}
+
+pub struct Client {
+    pub side: Player,
+    history: Vec<Input>,
+    pub frames: Vec<Frame>,
+    state: State,
+}
+
+pub fn new_client(side: Player) -> Client {
+    Client {
+        side,
+        history: Vec::new(),
+        frames: Vec::new(),
+        state: initial(),
+    }
+}
+
+impl Client {
+    pub fn append(&mut self, own: Action) {
+        self.history.push(Input { own, remote: None });
+        self.rebuild();
+    }
+
+    pub fn receive(&mut self, tick: usize, action: Action) {
+        self.history[tick - 1].remote = Some(action);
+        self.rebuild();
+    }
+
+    // Fold in tick order, so an older input received later cannot erase
+    // the prediction source supplied by a newer tick.
+    fn rebuild(&mut self) {
+        self.state = initial();
+        self.frames.clear();
+        let mut last = Action::Idle;
+        for (i, input) in self.history.iter().enumerate() {
+            if let Some(action) = input.remote {
+                last = action;
+            }
+            let moves = Pair::from_view(self.side, input.own, last);
+            let row = step(self.state, moves);
+            self.state = row.state;
+            self.frames.push(Frame {
+                tick: i + 1,
+                moves,
+                known: input.remote.is_some(),
+                row,
+            });
+        }
+    }
+}

@@ -1,0 +1,17 @@
+//! Keep I/O at the owner. Each row includes both actual and guessed actions.
+use crate::arena::Player;
+use crate::client::Frame;
+
+fn mark(known: bool) -> &'static str {
+    if known { "+" } else { "?" }
+}
+
+pub fn window(side: Player, frames: &[Frame], out: &mut Stdout) {
+    for frame in frames {
+        let a = mark(side == Player::A || frame.known);
+        let b = mark(side == Player::B || frame.known);
+        out.write(format!("{} {} {}{}{}{} {}\n",
+            side.name(), frame.tick, a, frame.moves.a.code(), b,
+            frame.moves.b.code(), frame.row.text()).as_bytes());
+    }
+}

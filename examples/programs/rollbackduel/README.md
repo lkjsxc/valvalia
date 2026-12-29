@@ -4,8 +4,8 @@ From the repository root, set `VALVALIA_COMPILER` to the absolute path of a
 valvalia binary with its accompanying `library` directory. Put rustc on PATH.
 
 ```sh
-python3 -B examples/programs/rollbackduel/check.py interpreter --through 2
-python3 -B examples/programs/rollbackduel/check.py native --through 2
+python3 -B examples/programs/rollbackduel/check.py interpreter --through 3
+python3 -B examples/programs/rollbackduel/check.py native --through 3
 ```
 
 The arena table prints the resulting A and B cells for every initial
@@ -24,3 +24,8 @@ one-based line, field and reason without advancing time. Whole-input errors use 
 d=examples/programs/rollbackduel
 "$VALVALIA_COMPILER" run "$d/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$d/fixtures/exact.txt"
 ```
+
+`history` starts two clients from scratch. `deliver B 2` gives A the real B
+move at tick 2. Each view row starts with client, tick, A and B actions
+(+ known or ? predicted and the initial of the action), then the same
+positions, scores and events as an exact tick. See [history](fixtures/history.txt).

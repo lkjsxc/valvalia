@@ -54,9 +54,9 @@ def render(state, points):
     return " ".join(map(str, (*state, points)))
 
 
-def exact(data):
+def exact(data, offset=0):
     tick, state = 0, (2, 3, 0, 0)
-    for line_no, line in enumerate(data.splitlines(), 1):
+    for line_no, line in enumerate(data.splitlines(), offset+1):
         w = line.split()
         def error(field, reason):
             return f"error {line_no} {field} {reason}\n"
@@ -80,6 +80,43 @@ def exact(data):
             yield f"tick {tick} {render(state, events)}\n"
 
 
+def project(plays, known, side):
+    """Find the greatest known tick independently for each guess."""
+    result = {}
+    state = (2, 3, 0, 0)
+    for t, pair in enumerate(plays, 1):
+        remote = 1-side
+        k = max((j for who, j in known if who == remote and j <= t), default=0)
+        moves = list(pair)
+        moves[remote] = plays[k-1][remote] if k else "idle"
+        state, events = simulate(state, moves)
+        result[t] = (moves, k == t, state, events)
+    return result
+
+
+def view(side, window):
+    for t, (moves, known, state, events) in window.items():
+        codes = "".join(("+" if i == side or known else "?") + a[0]
+                        for i, a in enumerate(moves))
+        yield f"{'AB'[side]} {t} {codes} {render(state, events)}\n"
+
+
+def delayed(data, offset):
+    for line_no, line in enumerate(data.splitlines(), offset+1):
+        op, *args = line.split()
+        if op == "history":
+            plays, known = [], set()
+            continue
+        if op == "play":
+            plays.append(args)
+        else:
+            who, t = args
+            known.add(("AB".index(who), int(t)))
+        yield f"view {len(plays)}\n"
+        for side in range(2):
+            yield from view(side, project(plays, known, side))
+
+
 def fixture(name):
     return (HERE / "fixtures" / (name + ".txt")).read_text()
 
@@ -94,15 +131,19 @@ def check(args, work):
     data = "arena\n"
     if args.through >= 2:
         data += fixture("exact") + "x"*513 + "\n\nexact\n" + "play idle idle\n"*257
-        rows += "".join(exact("\n" + data.split("\n", 1)[1]))[len("error 1 1 missing\n"):]
+        rows += "".join(exact(data.split("\n", 1)[1], 1))
+    if args.through >= 3:
+        text = fixture("history")
+        rows += "".join(delayed(text, data.count("\n")))
+        data += text
     compare("duel", run(cmd, data), rows)
-    print(f"{args.engine} through {args.through} complete, 525/525 arena rows with Rust")
+    print(f"{args.engine} through {args.through} complete, 525/525 arena rows with Rust, {len(rows.splitlines())} trace lines")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 3), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 4), required=True)
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as temp:

@@ -1,0 +1,51 @@
+//! Assign the next tick only after checking the command.
+use crate::arena::{Pair, Player};
+use crate::client::{Client, new_client};
+use crate::script::{Fault, MAX_TICKS, fault};
+use crate::trace;
+
+pub struct Match {
+    plays: Vec<Pair>,
+    a: Client,
+    b: Client,
+}
+
+pub fn start() -> Match {
+    Match {
+        plays: Vec::new(),
+        a: new_client(Player::A),
+        b: new_client(Player::B),
+    }
+}
+
+impl Match {
+    pub fn play(&mut self, pair: Pair, out: &mut Stdout) -> Result<(), Fault> {
+        if self.plays.len() >= MAX_TICKS {
+            return Err(fault(1, "tick-limit"));
+        }
+        self.plays.push(pair);
+        self.a.append(pair.a);
+        self.b.append(pair.b);
+        self.show(out);
+        Ok(())
+    }
+
+    pub fn deliver(&mut self, player: Player, tick: usize, out: &mut Stdout) -> Result<(), Fault> {
+        if tick == 0 || tick > self.plays.len() {
+            return Err(fault(3, "tick"));
+        }
+        let action = self.plays[tick - 1].get(player);
+        match player {
+            Player::A => self.b.receive(tick, action),
+            Player::B => self.a.receive(tick, action),
+        }
+        self.show(out);
+        Ok(())
+    }
+
+    fn show(&self, out: &mut Stdout) {
+        out.write(format!("view {}\n", self.plays.len()).as_bytes());
+        trace::window(Player::A, &self.a.frames, out);
+        trace::window(Player::B, &self.b.frames, out);
+    }
+}

@@ -67,3 +67,53 @@ impl Action {
         }
     }
 }
+
+impl Action {
+    pub fn code(self) -> &'static str {
+        match self {
+            Action::Idle => "i",
+            Action::Left => "l",
+            Action::Right => "r",
+            Action::Hit => "h",
+            Action::Guard => "g",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Player {
+    A,
+    B,
+}
+
+impl Player {
+    pub fn name(self) -> &'static str {
+        match self {
+            Player::A => "A",
+            Player::B => "B",
+        }
+    }
+
+    pub fn other(self) -> Player {
+        match self {
+            Player::A => Player::B,
+            Player::B => Player::A,
+        }
+    }
+}
+
+impl Pair {
+    pub fn get(self, side: Player) -> Action {
+        match side {
+            Player::A => self.a,
+            Player::B => self.b,
+        }
+    }
+
+    pub fn from_view(side: Player, own: Action, remote: Action) -> Pair {
+        match side {
+            Player::A => Pair { a: own, b: remote },
+            Player::B => Pair { a: remote, b: own },
+        }
+    }
+}

@@ -1,0 +1,16 @@
+history
+play hit guard
+play hit idle
+deliver B 2
+deliver B 1
+play hit idle
+deliver A 2
+play right right
+deliver A 1
+deliver B 4
+play left hit
+deliver A 4
+deliver B 5
+deliver A 3
+deliver B 3
+deliver A 5
