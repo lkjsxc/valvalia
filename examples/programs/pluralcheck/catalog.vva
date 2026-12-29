@@ -110,6 +110,7 @@ pub fn read(data: &[u8]) -> Result<Request, Fault> {
     }
     let mut source = empty("source");
     let mut locales: Vec<Book> = Vec::new();
+    let revising = mode.as_str() == "keep";
     let mut physical = 2usize;
     for raw in rows {
         physical += 1;
@@ -119,7 +120,15 @@ pub fn read(data: &[u8]) -> Result<Request, Fault> {
             let i = raw.iter().position(|b| *b >= 128).unwrap_or(0);
             return Err(fault(&current.id, current.rows.len() + 1, i + 1, "printable"));
         };
+        if revising && count > 0 && line.starts_with('+') {
+            if count == 8 || locales[0].id.as_str() != &line[1..] {
+                return Err(fault("request", physical, 2, "revision"));
+            }
+            locales.push(empty(&line[1..]));
+            continue;
+        }
         if let Some(id) = line.strip_prefix('@') {
+            if revising && count > 0 { return Err(fault("request", physical, 1, "revision")); }
             if let Some(pos) = bad_letter(id) {
                 return Err(fault("request", physical, pos + 2, "locale"));
             }
@@ -136,7 +145,7 @@ pub fn read(data: &[u8]) -> Result<Request, Fault> {
     }
     if locales.is_empty() { return Err(command_error("translation")); }
     source.rows.sort_by(|a, b| a.key.cmp(&b.key));
-    locales.sort_by(|a, b| a.id.cmp(&b.id));
+    if !revising { locales.sort_by(|a, b| a.id.cmp(&b.id)); }
     for book in &mut locales {
         book.rows.sort_by(|a, b| a.key.cmp(&b.key));
     }

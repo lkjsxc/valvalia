@@ -5,8 +5,8 @@ Run from the repository root with `VALVALIA_COMPILER` set to the compiler beside
 ```sh
 p=examples/programs/pluralcheck
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$p/fixtures/keys.txt"
-python3 -B "$p/check.py" interpreter --through 6
-python3 -B "$p/check.py" native --through 6
+python3 -B "$p/check.py" interpreter --through 7
+python3 -B "$p/check.py" native --through 7
 ```
 
 Send LF lines. A request starts with `keys M`, where M is the inclusive maximum count
@@ -62,3 +62,10 @@ the smallest witness first. There are at most 60 plus the number of distinct
 in-range exact constants. The mutation check in `check.py` substitutes 0..59
 in a scratch copy and requires the precise failure in `fixtures/exception.txt`
 to disappear at 61 while the result through 60 stays unchanged.
+
+`keep M` expects a single key in the source and translation and a replacement
+introduced by `+ID` for the same locale and key. Each template needs a name.
+Before and after lines show the first syntactic name on each side followed by
+the range result. A manually implemented Clone preserves distinct borrow
+origins. The old translation and its tree leave scope before the replacement
+is parsed. Only the source view and owned output survive.

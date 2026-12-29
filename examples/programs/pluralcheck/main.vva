@@ -1,3 +1,4 @@
+mod retain;
 mod cover;
 mod grid;
 mod search;
@@ -36,7 +37,11 @@ fn execute(req: &Request, out: &mut String) -> Result<(), Fault> {
 fn reply(data: &[u8]) -> Result<String, Fault> {
     let req = catalog::read(data)?;
     let mut text = String::new();
-    execute(&req, &mut text)?;
+    if req.mode.as_str() == "keep" {
+        retain::replace(req, &mut text)?;
+    } else {
+        execute(&req, &mut text)?;
+    }
     if text.len() > 262144 { return Err(command_error("output")); }
     Ok(text)
 }

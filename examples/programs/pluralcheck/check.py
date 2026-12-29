@@ -96,6 +96,17 @@ def cases(stage):
                 yield frame(f"scan {m}", a, b), "fr K " + report(a, b, range(m+1))
 
 
+    if stage >= 7:
+        old, new = "[=2|$item|$file]", "[=61|$late|$file]"
+        yield (frame("keep 120", "$file", old)[:-2] + f"+fr\nK\t{new}\n.\n",
+               "before file item " + evidence("$file", old, 2) +
+               "after file late " + evidence("$file", new, 61))
+        yield (frame("keep 1", "$a", "$a")[:-2] + "+fr\nK\t$a\n.\n",
+               "before a a pass\nafter a a pass\n")
+        yield (frame("keep 1", "$a", "$a")[:-2] + "+it\nK\t$a\n.\n",
+               "error request 6 2 revision\n")
+
+
 def run(cmd, data=b"", timeout=600):
     result = subprocess.run(cmd, input=data, stdout=subprocess.PIPE, timeout=timeout)
     result.check_returncode()
@@ -142,6 +153,6 @@ def check(engine, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 7))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 8))
     args = parser.parse_args()
     check(args.engine, args.through)
