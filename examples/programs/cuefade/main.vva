@@ -17,12 +17,14 @@ mod producer;
 mod accept;
 mod merge;
 mod windows;
+mod active;
+mod metrics;
 
 fn request(text: &str, out: &mut String) -> Result<(), field::Error> {
     let show = parse::read(text)?;
     if show.mode == "decode" {
         dump::decoded(&show, out);
-    } else if show.mode == "block" {
+    } else if show.mode == "block" || show.mode == "active" || show.mode == "scan" {
         windows::run(&show, out)?;
     } else if show.mode == "edit" {
         edit::run(show, out);

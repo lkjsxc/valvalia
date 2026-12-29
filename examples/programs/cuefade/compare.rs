@@ -55,7 +55,7 @@ fn read(s: &str) -> Answer<Sheet<'_>> {
         if a.len() > 35 { return Err(err(36, "extra")); }
         if line == 1 {
             sheet.mode = a[0];
-            if a[0] == "block" {
+            if matches!(a[0], "block" | "active" | "scan") {
                 exact(7)?;
                 sheet.cut = num(3, 1, 64, "cut")?;
                 sheet.slots = num(4, 1, 4, "slots")?;
@@ -65,7 +65,7 @@ fn read(s: &str) -> Answer<Sheet<'_>> {
             } else {
                 exact(3)?;
             }
-            if !matches!(a[0], "play" | "trace" | "jump" | "edit" | "block" | "decode") { return Err(err(1, "mode")); }
+            if !matches!(a[0], "play" | "trace" | "jump" | "edit" | "block" | "scan" | "active" | "decode") { return Err(err(1, "mode")); }
             sheet.width = num(1, 1, 16, "channels")?;
             sheet.end = num(2, 0, 4095, "last")?;
             if sheet.width * (sheet.end + 1) > 8192 { return Err(err(3, "frames")); }
@@ -196,6 +196,14 @@ fn main() {
     let mut batch = String::new();
     io::stdin().read_to_string(&mut batch).unwrap();
     for part in batch.split('%') {
+        if std::env::args().nth(1).as_deref() == Some("time") {
+            let s = read(part.trim()).unwrap();
+            let start = std::time::Instant::now();
+            let reply = simulate(&s);
+            let elapsed = start.elapsed().as_nanos();
+            println!("ns {elapsed}\n{reply}.");
+            continue;
+        }
         let result = match read(part.trim()) {
             Ok(sheet) if sheet.mode != "decode" => simulate(&sheet),
             Ok(sheet) => render(&sheet),
@@ -237,7 +245,10 @@ fn expand(s: &Sheet, desk: usize) -> Table {
 }
 
 fn simulate(s: &Sheet) -> String {
-    let tables: Vec<_> = (0..s.desks.len()).map(|i| expand(s, i)).collect();
+    let mut counts = Counts::default();
+    let timing = matches!(s.mode, "scan" | "active");
+    let tables: Vec<_> = if timing { measured(s, &mut counts) }
+        else { (0..s.desks.len()).map(|i| expand(s, i)).collect() };
     let mut output = s.revision.clone();
     let mut frames = vec![];
     let mut manual = vec![None; s.width];
@@ -290,6 +301,83 @@ fn simulate(s: &Sheet) -> String {
         }
         if s.mode == "jump" { frames.push(output.split_off(offset)); }
     }
+    if timing {
+        let changes = output.lines().filter(|row| row.starts_with("F ")).count();
+        writeln!(output, "counts {} {changes} {} {}", counts.evaluations, counts.checkpoints, counts.messages).unwrap();
+    }
     for &t in &s.jumps { output.push_str(&frames[t]); }
     output
+}
+
+// The timing comparison also materializes each full desk table. This
+// variant fills a row from the previous row, visiting a work list or
+// every channel before applying that tick's commands.
+#[derive(Default)]
+struct Counts {
+    evaluations: usize,
+    checkpoints: usize,
+    messages: usize,
+}
+
+fn measured(s: &Sheet, counts: &mut Counts) -> Vec<Table> {
+    let mut result = vec![];
+    let sparse = s.mode == "active";
+    for desk in 0..s.desks.len() {
+        let mut table = Vec::new();
+        let mut moving = vec![false; s.width];
+        let mut cells: Vec<Option<Point>> = vec![None; s.width];
+        let mut agenda: Vec<usize> = Vec::new();
+        for t in 0..=s.end {
+            let mut visit = |i: usize| {
+                if let Some(p) = &mut cells[i] {
+                    counts.evaluations += 1;
+                    let k = t - p.since;
+                    let old = p.level;
+                    p.level = if k >= p.duration { p.target } else {
+                        (k * p.target + (p.duration-k) * p.start) / p.duration
+                    };
+                    if old != p.level { counts.messages += 5; }
+                    if k >= p.duration { moving[i] = false; }
+                }
+            };
+            if sparse {
+                for &i in &agenda { visit(i); }
+            } else {
+                for i in 0..s.width { visit(i); }
+            }
+            for &(_, op) in s.log.iter().filter(|x| x.0 == t) {
+                match op {
+                    Step::Go(cue, duration) if s.cues[cue].owner == desk => {
+                        for &(i, target) in &s.cues[cue].levels {
+                            let start = cells[i].map_or(0, |p| p.level);
+                            let first = cells[i].map_or(cue, |p| p.first);
+                            let level = if duration == 0 { target } else { start };
+                            cells[i] = Some(Point { cue, level, start, first, target, duration, since: t });
+                            moving[i] = duration != 0 && start != target;
+                            counts.messages += 14;
+                        }
+                    }
+                    Step::Release(id, i) if id == desk => {
+                        if cells[i].take().is_some() { counts.messages += 4; }
+                        moving[i] = false;
+                    }
+                    _ => (),
+                }
+            }
+            if sparse && (s.log.iter().any(|x| x.0 == t) || !agenda.is_empty()) {
+                agenda.clear();
+                agenda.extend((0..s.width).filter(|&i| moving[i]));
+            }
+            if (t+1) % s.cut == 0 || t == s.end {
+                counts.checkpoints += cells.iter().map(|x| if x.is_some() { 10 } else { 1 }).sum::<usize>();
+                if desk == 0 {
+                    counts.checkpoints += 3 + s.width*2;
+                    counts.messages += 8 * s.slots;
+                }
+            }
+            table.push(cells.clone());
+        }
+        result.push(table);
+    }
+    result
 }

@@ -81,20 +81,36 @@ pub fn inspect(board: &Board, show: &Show, tick: usize, ch: usize, out: &mut Str
 pub struct Trace {
     pub previous: Vec<Sample>,
     pub dense: bool,
+    pub changed: usize,
 }
 
 impl Trace {
     pub fn new(show: &Show) -> Trace {
         Trace {
             previous: vec![empty(); show.channels],
+            changed: 0,
             dense: show.mode == "play",
         }
     }
 
     pub fn frame(&mut self, board: &Board, show: &Show, tick: usize, out: &mut String) {
-        for ch in 0..show.channels {
+        self.selected(board, show, tick, out, crate::active::none(), false);
+    }
+
+    pub fn selected(
+        &mut self,
+        board: &Board,
+        show: &Show,
+        tick: usize,
+        out: &mut String,
+        dirty: crate::active::Active,
+        sparse: bool,
+    ) {
+        let mut visits = crate::active::visits(dirty, show.channels, sparse && tick != 0);
+        while let Some(ch) = visits.next() {
             let next = sample(board, show, ch);
             if self.dense || tick == 0 || next != self.previous[ch] {
+                self.changed += 1;
                 record(show, tick, ch, next, out);
                 self.previous[ch] = next;
             }

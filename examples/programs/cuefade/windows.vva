@@ -64,6 +64,7 @@ fn rejected<'a>(
 pub fn run(show: &Show, out: &mut String) -> Result<(), Error> {
     let settings = show.windows;
     let mut round = initial(build(show), settings.slots, 0);
+    round.sparse = show.mode != "scan";
     let mut owner = new(show);
     let mut tried = false;
     while round.next <= show.last {
@@ -87,6 +88,10 @@ pub fn run(show: &Show, out: &mut String) -> Result<(), Error> {
         if let Err(fault) = commit(&mut owner, show, &mut round, batches, out) {
             return Err(bad(0, 0, &describe(fault)));
         }
+    }
+    if show.mode == "scan" || show.mode == "active" {
+        owner.metrics.changed = owner.trace.changed;
+        out.push_str(&owner.metrics.summary());
     }
     Ok(())
 }

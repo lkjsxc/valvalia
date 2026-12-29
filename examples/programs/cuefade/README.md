@@ -143,3 +143,48 @@ index. A shadow of each accepted slot checks message order and contents
 against the instruction list, including silent holds and the final proposed
 state. Only then does the owner merge by tick and priority, run the controls
 in file order, inspect and commit. Controls cannot affect a track's fade.
+
+## Cost of scanning
+
+`scan` and `active` take the block header and append
+`counts EVALUATIONS CHANGES CHECKPOINT_BYTES MESSAGE_BYTES`. A scan visits
+all slots and all channels each tick. The active path keeps a bit per moving
+fade, clears it upon completion and resamples channels with messages or
+control changes. It still emits holds at tick 0 and answers every inspection.
+A blackout transition dirties every channel. Normal blocks use this path.
+
+Evaluations count the producer's ongoing level calculations before events.
+The validator checks that count and the final work list. Changes count F
+rows, including tick 0. Checkpoint bytes are the actual encoded board body
+saved at each block end for these modes. Message bytes use the packed sizes
+in [metrics.vva](metrics.vva), including empty completions. Neither includes
+allocator overhead, trace text or the proposed slot returned by ownership
+transfer.
+
+Time the same two modes after parsing on each engine and in Rust.
+
+```sh
+for case in holds busy black; do
+  for engine in interpreter native rust; do
+    python3 -B "$D/speed.py" "$engine" "$case"
+  done
+done
+```
+
+One observation per cell on the shared devmain Linux host. The timer covers
+window planning, execution, proposal checks, checkpoint encoding, mixing and
+trace formatting. It excludes compilation, parsing and writing stdout. Rust
+times expanding its desk tables and formatting its own mix, with checkpoint
+sizes computed from the table contents. It has no proposal validator.
+The ratio divides interpreter by native time. Both traces and all counters
+were checked before reporting. These small single runs illustrate costs,
+with no timing threshold.
+
+| Case | Mode | Interpreter ns | Native ns | Ratio | Rust ns | Evaluations | F rows | Checkpoint B | Message B |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| holds | scan | 566920875 | 88176 | 6429.4 | 88386 | 1140 | 14 | 393 | 316 |
+| holds | active | 278868402 | 41367 | 6741.3 | 65513 | 20 | 14 | 393 | 316 |
+| busy | scan | 976935367 | 162665 | 6005.8 | 56216 | 372 | 123 | 273 | 1766 |
+| busy | active | 927921067 | 133961 | 6926.8 | 47469 | 198 | 123 | 273 | 1766 |
+| black | scan | 723357529 | 150773 | 4797.7 | 84819 | 728 | 48 | 273 | 1162 |
+| black | active | 557564580 | 110397 | 5050.5 | 68077 | 208 | 48 | 273 | 1162 |

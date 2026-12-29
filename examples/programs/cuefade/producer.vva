@@ -47,19 +47,31 @@ pub fn produce(round: &Round, id: usize) -> Batch {
     let mut proposed = round.slots[id].fork();
     let ticket = round.request(id);
     let mut messages = Vec::new();
+    let mut evaluated = 0usize;
     let plan = &round.plan;
     for tick in ticket.begin..ticket.end {
-        for i in 0..proposed.cells.len() {
-            advance(&mut proposed, i, tick, &mut messages);
+        let mut visits = crate::active::visits(proposed.moving, proposed.cells.len(), round.sparse);
+        while let Some(i) = visits.next() {
+            if proposed.cells[i].claim.active {
+                evaluated += 1;
+                advance(&mut proposed, i, tick, &mut messages);
+                if round.sparse {
+                    proposed.moving.track(i, proposed.cells[i].claim, tick);
+                }
+            }
         }
         for step in plan.offsets[tick]..plan.offsets[tick + 1] {
             let inst = plan.steps[step];
             if proposed.owns(inst.index) {
                 execute(&mut proposed, inst, tick, &mut messages);
+                if round.sparse {
+                    let i = inst.index - proposed.base;
+                    proposed.moving.track(i, proposed.cells[i].claim, tick);
+                }
             }
         }
     }
-    Batch { ticket, messages, proposed }
+    Batch { ticket, messages, proposed, evaluated }
 }
 
 pub fn serial(round: &Round) -> Vec<Batch> {

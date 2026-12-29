@@ -123,6 +123,14 @@ def cases(stage):
         yield silent, expected(silent)
         yield silent.replace("2 2 1 1", "0 2 1 1"), "error 1 4 cut\n"
 
+    if stage >= 11:
+        edge = ("block 16 3 2 1 0 0\n" + "".join(f"track n{i} 2\n" for i in range(8))
+                + "cue n3 x 16 10\ncue n4 y 1 4\ncue n7 z 16 9\ngo 0 x\ngo 0 y\ngo 0 z")
+        for mode in ("scan", "active"):
+            for data in (trace.replace("trace 2 9", "block 2 9 3 2 0 0"), edge):
+                src = data.replace("block", mode)
+                yield src, expected(src)
+
 
 def run(cmd, data=b""):
     return subprocess.run(cmd, input=data, check=True, stdout=subprocess.PIPE,
@@ -154,7 +162,7 @@ def check(engine, stage, pairs):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=("interpreter", "native"))
-    p.add_argument("--through", type=int, required=True, choices=range(1, 11))
+    p.add_argument("--through", type=int, required=True, choices=range(1, 12))
     args = p.parse_args()
     tests = list(cases(args.through))
     try:

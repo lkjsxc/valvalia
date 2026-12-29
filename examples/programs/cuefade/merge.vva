@@ -8,10 +8,11 @@ use crate::playback::{Board, idle, start};
 pub struct Owner<'a> {
     pub board: Board<'a>,
     pub trace: Trace,
+    pub metrics: crate::metrics::Metrics,
 }
 
 pub fn new<'a>(show: &Show<'a>) -> Owner<'a> {
-    Owner { board: start(show), trace: Trace::new(show) }
+    Owner { metrics: crate::metrics::zero(), board: start(show), trace: Trace::new(show) }
 }
 
 fn apply<'a>(board: &mut Board<'a>, show: &Show<'a>, message: Message) {
@@ -32,10 +33,24 @@ fn apply<'a>(board: &mut Board<'a>, show: &Show<'a>, message: Message) {
     }
 }
 
-fn controls(board: &mut Board, show: &Show, tick: usize) {
+fn controls(
+    board: &mut Board,
+    show: &Show,
+    tick: usize,
+    dirty: &mut crate::active::Active,
+) {
     while board.cursor < show.events.len() {
         let event = show.events[board.cursor];
         if event.tick != tick { break; }
+        match event.action {
+            crate::model::Action::Manual(ch, _) => dirty.set(ch, true),
+            crate::model::Action::Black(on) => {
+                if on != board.controls.blackout {
+                    for ch in 0..show.channels { dirty.set(ch, true); }
+                }
+            }
+            _ => {}
+        }
         board.controls.apply(event.action);
         board.cursor += 1;
     }
@@ -47,10 +62,12 @@ fn consume<'a>(
     tick: usize,
     batch: &Batch,
     pos: &mut usize,
+    dirty: &mut crate::active::Active,
 ) {
     while *pos < batch.messages.len() {
         let message = batch.messages[*pos];
         if message.tick != tick { break; }
+        dirty.set(message.index % show.channels, true);
         apply(&mut owner.board, show, message);
         *pos += 1;
     }
@@ -66,16 +83,23 @@ pub fn commit<'a>(
     out: &mut String,
 ) -> Result<(), Fault> {
     let order = check(round, &batches)?;
+    let measure = show.mode == "scan" || show.mode == "active";
+    if measure { owner.metrics.collect(&batches); }
     let mut cursors = vec![0usize; order.len()];
     for tick in round.next..round.end {
+        let mut dirty = crate::active::none();
         for slot in 0..order.len() {
             let batch = &batches[order[slot]];
-            consume(owner, show, tick, batch, &mut cursors[slot]);
+            consume(owner, show, tick, batch, &mut cursors[slot], &mut dirty);
         }
         // A control never affects a claim. Projecting controls in file
         // order after all playback messages is equivalent to interleaving.
-        controls(&mut owner.board, show, tick);
-        owner.trace.frame(&owner.board, show, tick, out);
+        controls(&mut owner.board, show, tick, &mut dirty);
+        owner.trace.selected(&owner.board, show, tick, out, dirty, round.sparse);
+        if measure && tick + 1 == round.end {
+            let saved = crate::checkpoint::save(&owner.board, show, tick, out.len());
+            owner.metrics.checkpoints += saved.data.len();
+        }
     }
     for batch in batches {
         round.slots[batch.ticket.slot] = batch.proposed;

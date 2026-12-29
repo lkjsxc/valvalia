@@ -85,17 +85,29 @@ fn contents(round: &Round, batch: &Batch) -> bool {
     let input = &round.slots[batch.ticket.slot];
     let mut shadow = input.fork();
     let mut stream = Cursor { messages: &batch.messages, next: 0 };
+    let mut evaluated = 0usize;
     let plan = &round.plan;
     for tick in round.next..round.end {
-        for i in 0..shadow.cells.len() {
-            if !advance(&mut shadow, i, tick, &mut stream) { return false; }
+        let mut visits = crate::active::visits(shadow.moving, shadow.cells.len(), round.sparse);
+        while let Some(i) = visits.next() {
+            if shadow.cells[i].claim.active {
+                evaluated += 1;
+                if !advance(&mut shadow, i, tick, &mut stream) { return false; }
+                if round.sparse { shadow.moving.track(i, shadow.cells[i].claim, tick); }
+            }
         }
         for step in plan.offsets[tick]..plan.offsets[tick + 1] {
-            if !verify(&mut shadow, plan.steps[step], tick, &mut stream) { return false; }
+            let inst = plan.steps[step];
+            if !verify(&mut shadow, inst, tick, &mut stream) { return false; }
+            if round.sparse && shadow.owns(inst.index) {
+                let offset = inst.index - shadow.base;
+                shadow.moving.track(offset, shadow.cells[offset].claim, tick);
+            }
         }
     }
     if stream.next != stream.messages.len() { return false; }
     let proposal = &batch.proposed;
+    if batch.evaluated != evaluated || shadow.moving != proposal.moving { return false; }
     if proposal.base != shadow.base || proposal.cells.len() != shadow.cells.len() {
         return false;
     }

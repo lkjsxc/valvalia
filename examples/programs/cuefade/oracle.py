@@ -57,7 +57,7 @@ def expected(source):
     if mode == "jump":
         ticks = [a[0] for a in actions if a[1] == "seek"]
     for t in ticks:
-        if mode == "block":
+        if mode in ("block", "scan", "active"):
             cut, slots, reverse, retry = map(int, source.splitlines()[0].split()[3:])
             if retry and t == (cut if cut <= end else 0):
                 for kind in ("missing", "repeated", "range", "identity", "revision", "contents"):
@@ -86,7 +86,10 @@ def expected(source):
                 if seg:
                     s, a, b, d, first, name = seg
                     out.append(f"C {desk} {level(seg, t)} {a} {b} {s} {d} {first} {name}\n")
-    return "".join(out)
+    text = "".join(out)
+    if mode in ("scan", "active"):
+        text += counters(source, text)
+    return text
 
 
 def reconstruct(source, answer):
@@ -121,3 +124,28 @@ def revised(source):
         bound = min(uses) if uses else int(lines[0].split()[2])+1
         prefix = f"edited {min(uses) if uses else '-'} {bound//3}\n"
     return prefix + expected("\n".join(lines))
+
+
+def counters(source, answer):
+    mode, width, end, tracks, cues, actions = read(source)
+    cut, slots, *_ = map(int, source.splitlines()[0].split()[3:])
+    history = timeline(tracks, cues, actions)
+    evaluated = checkpoints = messages = 0
+    for line in history.values():
+        for i, (tick, seg) in enumerate(line):
+            if not seg:
+                if i and line[i-1][1]:
+                    messages += 4
+                continue
+            messages += 14
+            start, a, b, d, *_ = seg
+            stop = line[i+1][0] if i+1 < len(line) else end
+            evaluated += stop-start if mode == "scan" else min(stop-start, d) if a != b else 0
+            messages += 5 * sum(level(seg, t) != level(seg, t-1) for t in range(start+1, stop+1))
+    for t in range(0, end+1, cut):
+        final = min(t + cut - 1, end)
+        checkpoints += 3 + 2*width + width*len(tracks)
+        checkpoints += 9 * sum(bool(at(line, final)) for line in history.values())
+        messages += 8 * slots
+    changed = sum(row.startswith("F ") for row in answer.splitlines())
+    return f"counts {evaluated} {changed} {checkpoints} {messages}\n"
