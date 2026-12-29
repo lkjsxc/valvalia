@@ -12,21 +12,50 @@ def lcov(table):
     return text
 
 
-def summary(added, jobs, percent, defaults=None):
-    defaults = defaults or {}
-    out = ""
-    hit = known = 0
-    misses = []
-    for index, (path, line) in enumerate(sorted(set(added)), 1):
+def snapshot(added, jobs, defaults):
+    from collections import Counter
+
+    result = {}
+    for path, line in sorted(set(added)):
         counts = [(test or defaults.get(job, job), rows[line]) for job, records in jobs.items()
                   for test, p, rows in records if p == path and line in rows]
-        names = sorted(set(name for name, count in counts if count))
-        known += bool(counts)
-        hit += bool(names)
-        state = "hit" if names else "miss" if counts else "unknown"
-        if state == "miss":
-            misses.append(index)
-        out += f"{path} {line} {state}" + "".join(" " + t for t in names) + "\n"
-    verdict = "no-data" if known == 0 else "pass" if hit*100 >= percent*known else "fail"
-    out += f"total {hit}/{known} {len(set(added))-known} {verdict}\n"
+        sums = Counter()
+        for name, count in counts:
+            sums[name] += count
+        result[path, line] = len(counts), +sums
+    return result
+
+
+def totals(data):
+    values = list(data)
+    known = sum(bool(n) for n, _ in values)
+    hit = sum(bool(names) for _, names in values)
+    return (f"{hit}/{known} {len(values)-known} {sum(n for n, _ in values)} "
+            f"{sum(sum(c.values()) for _, c in values)}")
+
+
+def summary(added, jobs, percent, defaults=None):
+    lines = snapshot(added, jobs, defaults or {})
+    out = ""
+    misses = []
+    hit = known = 0
+    for path in sorted({p for p, _ in lines}):
+        group = []
+        for (p, line), (n, sums) in lines.items():
+            if p != path:
+                continue
+            group.append((n, sums))
+            known += bool(n)
+            hit += bool(sums)
+            state = "hit" if sums else "miss" if n else "unknown"
+            if state == "miss":
+                misses.append(list(lines).index((p, line)) + 1)
+            out += f"{p} {line} {state} {n} {sum(sums.values())}"
+            out += "".join(f" {k}={sums[k]}" for k in sorted(sums))
+            if len(sums) == 1:
+                out += " sole " + next(iter(sums))
+            out += "\n"
+        out += f"file {path} {totals(group)}\n"
+    verdict = "no-data" if not known else "pass" if hit*100 >= percent*known else "fail"
+    out += f"total {totals(lines.values())} {verdict}\n"
     return out + f"misses {len(misses)}" + "".join(f" {i}" for i in misses) + "\n"

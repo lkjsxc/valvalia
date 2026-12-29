@@ -122,12 +122,23 @@ def cases(t, n):
         t.case(f"cover 0 {diff} {report} {bad} X", "error 1 unknown-job\n")
         dup = t.put(lcov([("", "a", {}), ("unit", "a", {})]))
         t.case(f"cover 0 {diff} {dup} {manifest} A", "error 6 pair\n")
+    if n >= 6:
+        defaults = {"A": "unit", "B": "unit", "C": "smoke", "D": "e2e"}
+        tables = {"A": [("", "a", {1: 3, 2: 0})],
+                  "B": [("", "a", {1: 7, 2: 1}), ("other", "a", {2: 4})],
+                  "C": [("", "z", {2: 0, 9: 0})],
+                  "D": [("", "a", {3: 88}), ("", "b/a", {1: 1})]}
+        jobs = t.put("".join(f"job {j} {d}\n" for j, d in defaults.items()))
+        plan = "".join(f"{j} {t.put(lcov(r))}\n" for j, r in reversed(tables.items()))
+        t.case(f"jobs 50 {diff} {jobs} {t.put(plan)}",
+               summary(edits.read_patch(hand), tables, 50, defaults))
+        t.case(f"jobs 50 {diff} {jobs} {t.put('')}", "error 0 incomplete\n")
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=("interpreter", "native"))
-    p.add_argument("--through", type=int, choices=range(1, 6), required=True)
+    p.add_argument("--through", type=int, choices=range(1, 7), required=True)
     args = p.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:

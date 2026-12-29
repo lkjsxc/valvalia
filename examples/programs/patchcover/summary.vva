@@ -26,10 +26,14 @@ struct Total {
     known: usize,
     hit: usize,
     unknown: usize,
+    mentions: usize,
+    hits: usize,
 }
 
 impl Total {
     fn count(&mut self, line: &Line) {
+        self.mentions += line.mentions;
+        self.hits += line.hits;
         if line.mentions > 0 {
             self.known += 1;
             if line.hits > 0 {
@@ -67,24 +71,58 @@ fn misses(lines: &[Line]) -> impl Iterator<Item=usize> + '_ {
     lines.iter().enumerate().filter(|p| p.1.mentions > 0 && p.1.hits == 0).map(|p| p.0)
 }
 
+fn count_for(line: &Line, reports: &[Report], defaults: &[&str], name: &str) -> usize {
+    let mut sum = 0usize;
+    for part in &line.parts {
+        let record = &reports[part.job].records[part.record];
+        if record.name(defaults[part.job]) == name {
+            sum += part.count;
+        }
+    }
+    sum
+}
+
+fn details(line: &Line, reports: &[Report], defaults: &[&str], out: &mut String) {
+    out.push_str(&format!("{} {} {}", line.state(), line.mentions, line.hits));
+    let names = positive(line, reports, defaults);
+    for name in &names {
+        let sum = count_for(line, reports, defaults, name);
+        out.push_str(&format!(" {}={}", *name, sum));
+    }
+    if names.len() == 1 {
+        out.push_str(&format!(" sole {}", names[0]));
+    }
+    out.push('\n');
+}
+
+impl Total {
+    fn write(&self, out: &mut String) {
+        out.push_str(&format!(" {}/{} {} {} {}", self.hit, self.known, self.unknown,
+                              self.mentions, self.hits));
+    }
+}
+
 pub fn write(patch: &Patch, idx: &Index, gate: &Gate, reports: &[Report], defaults: &[&str], out: &mut String) {
     let mut total = Total::default();
     let mut pos = 0usize;
     for file in &patch.files {
+        let mut subtotal = Total::default();
         for n in &file.lines {
             let line = &idx.lines[pos];
             total.count(line);
-            out.push_str(&format!("{} {} {}", file.path, *n, line.state()));
-            let names = positive(line, reports, defaults);
-            for test in names {
-                out.push_str(&format!(" {}", test));
-            }
-            out.push('\n');
+            subtotal.count(line);
+            out.push_str(&format!("{} {} ", file.path, *n));
+            details(line, reports, defaults, out);
             pos += 1;
         }
+        out.push_str(&format!("file {}", file.path));
+        subtotal.write(out);
+        out.push('\n');
     }
     let decision = gate.verdict(total.hit, total.known);
-    out.push_str(&format!("total {}/{} {} {}\n", total.hit, total.known, total.unknown, decision));
+    out.push_str("total");
+    total.write(out);
+    out.push_str(&format!(" {}\n", decision));
     out.push_str(&format!("misses {}", misses(&idx.lines).count()));
     for i in misses(&idx.lines) {
         out.push_str(&format!(" {}", i + 1));
