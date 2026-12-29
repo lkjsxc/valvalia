@@ -1,0 +1,66 @@
+use std::borrow::Cow;
+use crate::record::{self, Row, TOTAL, LINE};
+
+pub struct Fault {
+    pub offset: usize,
+    pub reason: &'static str,
+}
+
+pub struct Parser {
+    job: usize,
+    offset: usize,
+    next: usize,
+    carry: Vec<u8>,
+    pub ended: bool,
+}
+
+impl Parser {
+    pub fn new(job: usize) -> Self {
+        Self { job, offset: 0, next: 0, carry: Vec::new(), ended: false }
+    }
+
+    fn bad(&self, reason: &'static str) -> Fault {
+        Fault { offset: self.offset, reason }
+    }
+
+    fn complete(&mut self, line: Cow<[u8]>, rows: &mut Vec<Row>) -> Result<(), Fault> {
+        if line[0] == b'\n' { return Err(self.bad("blank")); }
+        let tick = match record::header(line.as_ref()) {
+            Ok(t) => t,
+            Err(reason) => return Err(self.bad(reason)),
+        };
+        rows.push(Row { tick, job: self.job, id: self.next, bytes: line.into_owned() });
+        self.next += 1;
+        Ok(())
+    }
+
+    pub fn feed(&mut self, bytes: &[u8], rows: &mut Vec<Row>) -> Result<(), Fault> {
+        if self.ended { return Err(self.bad("ended")); }
+        let mut start = 0usize;
+        for i in 0..bytes.len() {
+            let len = self.carry.len() + i + 1 - start;
+            if self.offset + len > TOTAL { return Err(self.bad("total")); }
+            if len > LINE { return Err(self.bad("long")); }
+            if bytes[i] != b'\n' { continue; }
+            let part = &bytes[start..i + 1];
+            if self.carry.is_empty() {
+                self.complete(Cow::Borrowed(part), rows)?;
+            } else {
+                self.carry.extend_from_slice(part);
+                let joined = std::mem::take(&mut self.carry);
+                self.complete(Cow::Owned(joined), rows)?;
+            }
+            self.offset += len;
+            start = i + 1;
+        }
+        self.carry.extend_from_slice(&bytes[start..]);
+        Ok(())
+    }
+
+    pub fn end(&mut self, rows: &mut Vec<Row>) -> Result<(), Fault> {
+        if self.ended { return Err(self.bad("ended")); }
+        if !self.carry.is_empty() { return Err(self.bad("fragment")); }
+        self.ended = true;
+        Ok(())
+    }
+}

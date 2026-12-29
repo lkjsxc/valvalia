@@ -6,8 +6,8 @@ beside its library. The comparison needs Python 3 and Rust 2021.
 ~~~sh
 P=examples/programs/logmerge
 "$VALVALIA_COMPILER" run "$P/main.vva" --no-store --library-dir "$(dirname "$VALVALIA_COMPILER")/library" --engine native --grant input --grant out < "$P/fixtures/raw.in"
-python3 -B "$P/check.py" interpreter --through 1
-python3 -B "$P/check.py" native --through 1
+python3 -B "$P/check.py" interpreter --through 2
+python3 -B "$P/check.py" native --through 2
 ~~~
 
 A session starts with `raw N` and LF followed by N lines (0 to 16384).
@@ -17,3 +17,7 @@ Limits are 4096 bytes per line including LF and 65536 bytes per job.
 Success prints tick, job, zero-based entry number and lowercase hex
 for each complete record followed by done. Failure prints error, job,
 zero-based byte offset of the offending line and reason. Sessions can repeat.
+
+`log N` supplies N commands for a single job. Use + followed by
+contiguous hexadecimal pairs (possibly none) for a chunk, and ! for end.
+A trailing partial line is an error at end. Each command ends with LF.

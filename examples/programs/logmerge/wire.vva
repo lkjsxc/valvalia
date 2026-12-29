@@ -30,3 +30,23 @@ pub fn emit(row: &Row, out: &mut Stdout) {
 pub fn fault(job: usize, offset: usize, reason: &str, out: &mut Stdout) {
     out.write(format!("error {job} {offset} {reason}\n").as_bytes());
 }
+
+fn nibble(c: u8) -> Option<u8> {
+    if c >= b'0' && c <= b'9' { return Some(c - b'0'); }
+    if c >= b'a' && c <= b'f' { return Some(c - b'a' + 10); }
+    if c >= b'A' && c <= b'F' { return Some(c - b'A' + 10); }
+    None
+}
+
+pub fn unhex(text: &[u8]) -> Option<Vec<u8>> {
+    if text.len() % 2 != 0 { return None; }
+    let mut bytes = Vec::new();
+    let mut i = 0usize;
+    while i < text.len() {
+        let high = nibble(text[i])?;
+        let low = nibble(text[i + 1])?;
+        bytes.push((high << 4) | low);
+        i += 2;
+    }
+    Some(bytes)
+}

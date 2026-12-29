@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess as sp
 import sys
+from oracle import single
 
 HERE = Path(__file__).resolve().parent
 TARGET = HERE.parents[2] / "target" / "logmerge"
@@ -15,6 +16,11 @@ GRANTS = ["--grant", "input", "--grant", "out"]
 def cases(stage):
     fixtures = HERE / "fixtures"
     yield "raw", (fixtures / "raw.in").read_bytes(), (fixtures / "raw.out").read_bytes()
+    if stage >= 2:
+        for data in (b"7 W space  here\n08 I x\n", b"1 I ok\n2 Z bad\n"):
+            for cut in range(len(data)+1):
+                yield single(f"cut {cut}", [data[:cut], b"", data[cut:]])
+        yield single("fragment", [b"1 E oops"])
 
 
 def run(command, data=b"", limit=40):
@@ -39,7 +45,7 @@ def compare(command, tests):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 2), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 3), required=True)
     args = parser.parse_args()
     TARGET.mkdir(exist_ok=True, parents=True)
     tests = list(cases(args.through))

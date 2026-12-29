@@ -93,6 +93,105 @@ fn main() {
             }
             lines.push(bytes);
         }
-        raw(lines);
+        if parts[0] == "log" {
+            single(lines)
+        } else {
+            raw(lines)
+        }
     }
+}
+
+#[derive(Default)]
+struct Parser {
+    offset: usize,
+    pending: Vec<u8>,
+    next: usize,
+    ended: bool,
+}
+
+fn decode(text: &[u8]) -> Option<Vec<u8>> {
+    if text.len() % 2 != 0 {
+        return None;
+    }
+    text.chunks(2)
+        .map(|p| {
+            let hi = (p[0] as char).to_digit(16)?;
+            let lo = (p[1] as char).to_digit(16)?;
+            Some((hi * 16 + lo) as u8)
+        })
+        .collect()
+}
+
+impl Parser {
+    fn feed(
+        &mut self,
+        job: usize,
+        chunk: Option<Vec<u8>>,
+        rows: &mut Vec<Row>,
+    ) -> Result<(), &'static str> {
+        if self.ended {
+            return Err("ended");
+        }
+        let Some(chunk) = chunk else {
+            if !self.pending.is_empty() {
+                return Err("fragment");
+            }
+            self.ended = true;
+            return Ok(());
+        };
+        for byte in chunk {
+            self.pending.push(byte);
+            if self.offset + self.pending.len() > 65536 {
+                return Err("total");
+            }
+            if self.pending.len() > 4096 {
+                return Err("long");
+            }
+            if byte == 10 {
+                let bytes = std::mem::take(&mut self.pending);
+                if bytes.len() == 1 {
+                    return Err("blank");
+                }
+                let len = bytes.len();
+                let tick = header(&bytes)?;
+                rows.push(Row {
+                    tick,
+                    job,
+                    id: self.next,
+                    bytes,
+                });
+                self.next += 1;
+                self.offset += len;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn single(lines: Vec<Vec<u8>>) {
+    let mut parser = Parser::default();
+    let mut rows = vec![];
+    for bytes in lines {
+        let part = if bytes == b"!\n" {
+            None
+        } else {
+            let Some(data) = decode(&bytes[1..bytes.len() - 1]) else {
+                println!("script hex");
+                return;
+            };
+            Some(data)
+        };
+        if let Err(reason) = parser.feed(0, part, &mut rows) {
+            println!("error 0 {} {reason}", parser.offset);
+            return;
+        }
+    }
+    if !parser.ended {
+        println!("script end");
+        return;
+    }
+    for row in &rows {
+        emit(row)
+    }
+    println!("done");
 }

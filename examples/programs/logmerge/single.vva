@@ -1,0 +1,38 @@
+use crate::parser::Parser;
+use crate::wire;
+
+pub fn play(n: usize, input: &mut Stdin, out: &mut Stdout) {
+    let mut parser = Parser::new(0);
+    let mut rows = Vec::new();
+    let mut failed = false;
+    for i in 0..n {
+        let Some(line) = wire::read(input) else {
+            out.write(b"script short\n");
+            return;
+        };
+        if failed { continue; }
+        let result = if line.as_slice() == b"!\n" {
+            parser.end(&mut rows)
+        } else {
+            if line.len() < 2 || line[0] != b'+' || line[line.len()-1] != b'\n' {
+                out.write(b"script command\n");
+                failed = true;
+                continue;
+            }
+            let Some(bytes) = wire::unhex(&line[1..line.len()-1]) else {
+                out.write(b"script hex\n");
+                failed = true;
+                continue;
+            };
+            parser.feed(&bytes, &mut rows)
+        };
+        if let Err(e) = result {
+            wire::fault(0, e.offset, e.reason, out);
+            failed = true;
+        }
+    }
+    if failed { return; }
+    if !parser.ended { out.write(b"script end\n"); return; }
+    for row in &rows { wire::emit(row, out); }
+    out.write(b"done\n");
+}

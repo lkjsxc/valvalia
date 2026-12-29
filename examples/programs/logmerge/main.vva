@@ -1,3 +1,5 @@
+mod single;
+mod parser;
 mod record;
 mod wire;
 use record::Row;
@@ -32,7 +34,8 @@ fn raw(n: usize, input: &mut Stdin, out: &mut Stdout) {
 
 pub fn main(mut input: Stdin, mut out: Stdout) {
     while let Some(line) = wire::read(&mut input) {
-        if !line.starts_with(b"raw ") || line.len() < 6 || line[line.len()-1] != b'\n' {
+        let chunks = line.starts_with(b"log ");
+        if (!chunks && !line.starts_with(b"raw ")) || line.len() < 6 || line[line.len()-1] != b'\n' {
             out.write(b"script header\n");
             return;
         }
@@ -40,6 +43,7 @@ pub fn main(mut input: Stdin, mut out: Stdout) {
             out.write(b"script header\n");
             return;
         };
-        raw(n, &mut input, &mut out);
+        if chunks { single::play(n, &mut input, &mut out); }
+        else { raw(n, &mut input, &mut out); }
     }
 }
