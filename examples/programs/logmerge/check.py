@@ -164,7 +164,7 @@ def compare(command, tests):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 12), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 13), required=True)
     parser.add_argument("--mutation", action="store_true")
     args = parser.parse_args()
     TARGET.mkdir(exist_ok=True, parents=True)
@@ -183,6 +183,9 @@ def main():
         run([V, "build", ir, *FLAGS, *GRANTS, "-o", binary])
         pipe_test(binary)
         command = [binary]
+    if args.through >= 12:
+        import safety
+        safety.check(args.engine, V, FLAGS, HERE, TARGET, run)
     if args.through >= 11:
         from speed import measure
         measure(command, args.engine)

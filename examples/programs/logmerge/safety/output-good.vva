@@ -1,0 +1,6 @@
+fn emit(out: &mut Stdout) { out.write(b"step\n"); }
+fn compute() -> usize { 1 }
+fn main(mut out: Stdout) {
+    let (a, b) = par { compute(), compute() };
+    if a + b == 2 { emit(&mut out); }
+}

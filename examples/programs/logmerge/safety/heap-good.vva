@@ -1,0 +1,9 @@
+use std::collections::BinaryHeap;
+fn main() -> i32 {
+    let mut heap = BinaryHeap::new();
+    heap.push(9);
+    let mut head = heap.peek_mut().unwrap();
+    *head = 7;
+    drop(head);
+    heap.pop().unwrap()
+}

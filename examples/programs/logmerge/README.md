@@ -9,8 +9,8 @@ mkdir -p target/logmerge
 rustc --edition=2021 -O "$P/witness.rs" -o target/logmerge/witness
 target/logmerge/witness < "$P/fixtures/pipe.in"
 "$VALVALIA_COMPILER" run "$P/main.vva" --no-store --library-dir "$(dirname "$VALVALIA_COMPILER")/library" --engine native --grant input --grant out < "$P/fixtures/raw.in"
-python3 -B "$P/check.py" interpreter --through 11
-python3 -B "$P/check.py" native --through 11
+python3 -B "$P/check.py" interpreter --through 12
+python3 -B "$P/check.py" native --through 12
 ~~~
 
 A session starts with `raw N` and LF followed by N lines (0 to 16384).
@@ -90,3 +90,12 @@ threads to parse owned bytes and a serial owner to choose rows.
 A full sort follows any inversion in the new run or at its join with
 the sorted backlog. The reduced case shows the cost of sorting an
 unchanged backlog on every drain step.
+
+## Ownership checks
+
+Stage 12 checks six rejected programs and runs their twins. The first
+five compare Rust verdicts and values on the same bodies. They cover
+escaping a joined local line, growing a borrowed fragment, popping a
+lent heap, reusing a moved batch and aliasing two mutable queue inputs.
+The last pair checks valvalia authority. A parallel arm cannot receive
+Stdout. Writing from the owner after the join is allowed.
