@@ -107,9 +107,20 @@ pub fn accept(replies: &[Reply], rows: &[Row], frame: &Frame,
             };
             if masks[plan.used] { return Err(bad(n, 1, "mask")); }
             masks[plan.used] = true;
-            for prefix in &merged {
-                if prefix.valid && prefix.used & plan.used == 0 {
-                    offer(&mut next, combine(*prefix, plan));
+            // The first prefix is known. Later prefixes must use
+            // a submask of the complement of this exact local set.
+            if sources == bit {
+                next[plan.used] = plan;
+            } else {
+                let free = (size - 1) ^ plan.used;
+                let mut mask = free;
+                loop {
+                    let prefix = merged[mask];
+                    if prefix.valid {
+                        offer(&mut next, combine(prefix, plan));
+                    }
+                    if mask == 0 { break; }
+                    mask = (mask - 1) & free;
                 }
             }
         }

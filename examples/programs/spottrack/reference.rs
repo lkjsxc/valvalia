@@ -1,3 +1,4 @@
+mod timing;
 // Independent implementation. Use ordered maps to parse and sort in one pass.
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -80,6 +81,7 @@ fn main() {
     let mut input = String::new();
     io::stdin().read_to_string(&mut input).unwrap();
     for line in input.lines() {
+        if std::env::args().nth(1).as_deref() == Some("--speed") { timing::run(line); println!("."); continue; }
         match request(line) {
             Ok(report) => print!("{report}"),
             Err((r, c, reason)) => println!("error {r} {c} {reason}"),

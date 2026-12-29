@@ -72,23 +72,26 @@ pub fn offer(table: &mut [Plan], p: Plan) {
 // or an equally cheap, earlier prefix dominates every other prefix.
 pub fn solve(rows: &[Row], width: usize) -> Vec<Plan> {
     let size = 1usize << width;
-    let mut old = vacant(size);
-    old[0] = empty();
+    let mut states = vacant(size);
+    states[0] = empty();
     for row in rows {
-        let mut next = vacant(size);
-        for p in &old {
+        // Adding any unused bit strictly increases the mask. Visit it
+        // first, so no transition can take a second edge on this row.
+        let mut mask = size;
+        while mask > 0 {
+            mask -= 1;
+            let p = states[mask];
             if p.valid {
-                offer(&mut next, miss(*p, row.rank));
+                states[mask] = miss(p, row.rank);
                 for edge in &row.pairs {
-                    if p.used & (1usize << edge.index) == 0 {
-                        offer(&mut next, take(*p, row.rank, *edge));
+                    if mask & (1usize << edge.index) == 0 {
+                        offer(&mut states, take(p, row.rank, *edge));
                     }
                 }
             }
         }
-        old = next;
     }
-    old
+    states
 }
 
 pub fn best(table: &[Plan]) -> Plan {

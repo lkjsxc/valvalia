@@ -95,3 +95,46 @@ corrupt IDs, costs and tags, and a double claim whenever two detections
 exist. After a good retry it rejects the repeated commit. Each rejected
 delivery compares all slot state before and after. The transcript must
 be identical to one ordinary commit, even on empty frames.
+
+## Solver measurements
+
+```sh
+"$V" run "$P/speed.vva" --no-store --library-dir "${V%/*}/library" --engine native \
+  --grant input --grant out --grant timer < "$P/speed.txt"
+target/reference --speed < "$P/speed.txt"
+"$V" run "$P/submasks.vva" --engine interpreter --no-store --library-dir "${V%/*}/library"
+```
+
+Only the speed entry also requests a Clock. Replace native with
+interpreter for the other engine. Each frame prints its index, the
+packed assignment key and cost in quarter units. Two summary lines give
+method, summed nanoseconds, eligible pairs, feasible final table entries,
+disjoint prefix/offer combinations, peak entries per frame and surviving
+first misses. For split tables entries count the local offers combined,
+including empty sets. Single uses already constructed rows. Split includes
+local edge generation, owned messages and merge validation. Both exclude
+input, reporting, slot updates and instrumentation walks. Rust times a
+memoized suffix search and, separately, scoped threads enumerating local
+pairings and merging by actual tags. These timings include Rust thread
+startup. The valvalia split measurement uses serial slots.
+
+One run on a shared Linux x86-64 host, in microseconds, rounded. Each
+time covers one movie. Rust columns came from the native comparison run.
+
+| Movie | Single interpreter | Single native | Rust | Split interpreter | Split native | Rust |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Sparse | 24329 | 6.48 | 9.54 | 105739 | 25.87 | 411.62 |
+| Crossing | 41434 | 5.97 | 14.29 | 155230 | 23.96 | 166.26 |
+| Dense | 302793 | 47.94 | 147.60 | 866940 | 113.08 | 546.42 |
+| Empty | 3723 | 0.89 | 0.55 | 17634 | 5.32 | 93.17 |
+
+The dense split took about 7667 times native in the interpreter.
+In separate before/after runs, updating masks in descending order and
+visiting submasks of the complement cut dense split time from 1519 to
+940 ms in the interpreter and 173 to 124 µs natively. Single changed
+from 457 to 329 ms and 59 to 53 µs. The dense case checked 3614
+candidate combinations before filtering. The new enumeration visits
+1252 feasible combinations, including initial empty-prefix inserts.
+[Submasks](submasks.vva) reproduces that count with no grants.
+Scheduling and clock resolution affect these samples, especially
+the shortest intervals. No timing threshold is part of the check.

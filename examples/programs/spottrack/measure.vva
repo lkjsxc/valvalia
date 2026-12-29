@@ -1,0 +1,106 @@
+// Measure the solver on identical snapshots. The single table consumes
+// precomputed edges. The slot route includes local edge generation,
+// packaging, validation and the merge. Frame updates are outside both.
+use crate::input::{bad, Movie, Problem};
+use crate::partition::{active, all_rows, create};
+use crate::table::{best, solve, Plan};
+use crate::audit::describe_plan;
+use crate::{proposal, delivery, merge};
+
+struct Sample {
+    nanos: usize,
+    entries: usize,
+    combinations: usize,
+    peak: usize,
+}
+
+fn sample() -> Sample {
+    Sample { nanos: 0, entries: 0, combinations: 0, peak: 0 }
+}
+
+fn count_states(table: &[Plan]) -> usize {
+    let mut count = 0usize;
+    for plan in table {
+        if plan.valid { count += 1; }
+    }
+    count
+}
+
+fn account_global(stats: &mut Sample, table: &[Plan]) {
+    let count = count_states(table);
+    stats.entries += count;
+    stats.peak = stats.peak.max(count);
+}
+
+// Count precisely the candidate prefix/offer pairs at the disjointness
+// test after excluding intersecting masks. Do this separately so instrumentation doesn't change timing.
+fn account_slots(stats: &mut Sample, replies: &[proposal::Reply], width: usize) {
+    let mut reachable = vec![false; 1usize << width];
+    reachable[0] = true;
+    let mut batch = 0usize;
+    for reply in replies {
+        batch += reply.offers.len();
+        let mut next = vec![false; reachable.len()];
+        for mask in 0..reachable.len() {
+            if !reachable[mask] { continue; }
+            for alt in &reply.offers {
+                if mask & alt.plan.used == 0 {
+                    stats.combinations += 1;
+                    next[mask | alt.plan.used] = true;
+                }
+            }
+        }
+        reachable = next;
+    }
+    stats.entries += batch;
+    stats.peak = stats.peak.max(batch);
+}
+
+fn report(label: &str, stats: &Sample, pairs: usize, kept: usize) -> String {
+    format!("{} {} {} {} {} {} {}\n", label, stats.nanos, pairs,
+        stats.entries, stats.combinations, stats.peak, kept)
+}
+
+pub fn compare(movie: &Movie, timer: &mut Clock) -> Result<String, Problem> {
+    let route = movie.route;
+    let mut slots = create(route.count);
+    let mut next = 1usize;
+    let mut single = sample();
+    let mut split = sample();
+    let mut pairs = 0usize;
+    let mut kept = 0usize;
+    let mut trace = String::new();
+    for frame in &movie.frames {
+        let width = frame.spots.len();
+        let ids = active(&slots);
+        let rows = all_rows(&slots, &ids, frame, movie.radius);
+        let before = timer.nanoseconds().unwrap();
+        let table = solve(&rows, width);
+        let global = best(&table);
+        single.nanos += timer.nanoseconds().unwrap() - before;
+        account_global(&mut single, &table);
+        let start = timer.nanoseconds().unwrap();
+        let replies = proposal::collect(&slots, &ids, frame, movie.radius, 1);
+        let plan = merge::accept(&replies, &rows, frame, route, 1)?;
+        split.nanos += timer.nanoseconds().unwrap() - start;
+        account_slots(&mut split, &replies, width);
+        if plan.order != global.order || plan.cost != global.cost {
+            return Err(bad(frame.number + 1, 1, "benchmark"));
+        }
+        for row in &rows {
+            pairs += row.pairs.len();
+            if !row.missed && crate::table::pick(plan, row.rank) == 6 {
+                kept += 1;
+            }
+        }
+        trace.push_str(&format!("{} {} {}\n", frame.number, plan.order, plan.cost));
+        let batch = describe_plan(&rows, plan, frame, next);
+        let packets = delivery::send(&batch, route);
+        if delivery::commit(&mut slots, &packets, &batch, route, frame, &mut next).is_err() {
+            return Err(bad(frame.number + 1, 1, "delivery"));
+        }
+    }
+    trace.push_str(&report("single", &single, pairs, kept));
+    trace.push_str(&report("split", &split, pairs, kept));
+    Ok(trace)
+}
