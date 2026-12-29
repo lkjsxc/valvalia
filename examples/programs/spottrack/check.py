@@ -13,6 +13,8 @@ GRANTS = ["--grant", "input", "--grant", "out"]
 
 
 def cases(stage):
+    if stage >= 6:
+        yield from oracle.histories("walk")
     if stage >= 5:
         yield from oracle.histories("paths")
     if stage >= 4:
@@ -84,6 +86,6 @@ def check(engine, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", type=int, choices=range(1, 6), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 7), required=True)
     args = parser.parse_args()
     check(args.engine, args.through)

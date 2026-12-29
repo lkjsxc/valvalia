@@ -104,9 +104,13 @@ pub fn follow(movie: &Movie) -> Result<String, Problem> {
     for frame in &movie.frames {
         let rows = prepare(&tracks, frame, movie.radius);
         let plan = choose(&rows, frame.spots.len());
-        for r in &rows {
-            let track = tracks.get_mut(&r.id).unwrap();
-            apply(track, r, plan, frame);
+        if movie.mode == "walk" {
+            crate::edit::walk(&mut tracks, &rows, plan, frame);
+        } else {
+            for r in &rows {
+                let track = tracks.get_mut(&r.id).unwrap();
+                apply(track, r, plan, frame);
+            }
         }
         births(&mut tracks, plan, frame);
     }

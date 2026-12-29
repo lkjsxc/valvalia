@@ -42,7 +42,7 @@ fn request(line: &str) -> Report {
     let mut rows = line.split('|');
     let header: Vec<_> = rows.next().unwrap().split_whitespace().collect();
     let mut radius = 0i64;
-    if header.len() == 2 && matches!(header[0], "edges" | "assign" | "paths") {
+    if header.len() == 2 && matches!(header[0], "edges" | "assign" | "paths" | "walk") {
         radius = header[1].parse().map_err(|_| (0, 2, "integer"))?;
         if !(0..=100000).contains(&radius) { return Err((0, 2, "radius")); }
     } else if header != ["frames"] && header != ["predict"] {
@@ -56,7 +56,7 @@ fn request(line: &str) -> Report {
     if header == ["predict"] { return trace(&frames); }
     if header[0] == "edges" { return edges(&frames, radius); }
     if header[0] == "assign" { return assign(&frames, radius); }
-    if header[0] == "paths" { return follow(&frames, radius); }
+    if header[0] == "paths" || header[0] == "walk" { return follow(&frames, radius); }
     let mut id = 0;
     for (n, frame) in frames.iter().enumerate() {
         writeln!(text, "frame {n} {}", frame.len()).unwrap();

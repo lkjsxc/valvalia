@@ -54,3 +54,10 @@ tag order. Each path header gives ID, state, last real frame, sighting
 count, gap count and total cost. An `at` row gives frame, tag, x, y
 and match cost (zero for a birth). Each `gap` names a missed frame,
 including a final or closing miss.
+
+`walk` gives the same report as `paths`. The latter looks up IDs and
+edits one field at a time. The former makes a second ordered map walk
+using an owned plan. It lends history and totals together under a returned
+track, builds a child edit locally, then updates the parent's totals.
+On the pinned compiler a mutable map item cannot escape its iteration
+and returning the child through a method is refused.
