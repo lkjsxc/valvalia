@@ -198,3 +198,37 @@ def frames():
     for group in (vote_cases(), start_cases(), short_cases(), matrix()):
         for c in group:
             yield c.line("frames"), "@1\n" + frame_text(c)
+
+
+def full(runs, preset):
+    return [t for t in decisions(Sweep(runs), preset) if isinstance(t, Frame)]
+
+
+def echo_rows(c):
+    from itertools import zip_longest
+    for n, (a,b) in enumerate(zip_longest(full(c.tx,c.preset), full(c.rx,c.preset)), 1):
+        if a is None:
+            yield f"extra {n} {b.fields()}\n"
+        elif b is None:
+            yield f"missing {n} {a.fields()}\n"
+        else:
+            d = b.start - a.start
+            flags = " ".join(map(boolean, (a.byte != b.byte, d < 0, d > c.delay)))
+            yield f"echo {n} {a.fields()} {b.fields()} {d} {flags}\n"
+
+
+def echo_cases():
+    for gap in (2, 3, 4):
+        yield Case(frame(4), [(gap, 900)] + frame(4))
+    yield Case([(2, 900)] + frame(255, bad=True, low=True), frame(13, low=True))
+    yield Case(frame(4) + frame(7), frame(4, bad=True))
+    yield Case([], frame(5) + frame(1, low=True))
+    yield Case([(1, 0), (3, 1023)] + frame(9) + [(2, 0)], frame(9))
+    yield Case(frame(6, low=True) + [(1,900)] + frame(8),
+               frame(6) + frame(3, bad=True), delay=0)
+    yield Case(frame(2), frame(2), delay=0)
+
+
+def echoes():
+    for c in echo_cases():
+        yield c.line("echo"), "@1\n" + "".join(echo_rows(c))

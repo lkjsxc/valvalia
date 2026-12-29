@@ -1,0 +1,119 @@
+use crate::capture::Capture;
+use crate::decoder::{scan, Events};
+use crate::frames::Trial;
+
+#[derive(Clone, Copy)]
+pub struct Pair {
+    pub ordinal: usize,
+    pub sent: Trial,
+    pub returned: Trial,
+    pub delay: i64,
+    pub changed: bool,
+    pub early: bool,
+    pub late: bool,
+}
+
+impl Pair {
+    fn compare(ordinal: usize, sent: Trial, returned: Trial, limit: usize) -> Self {
+        let delay = returned.start as i64 - sent.start as i64;
+        Self {
+            ordinal,
+            sent,
+            returned,
+            delay,
+            changed: sent.byte != returned.byte,
+            early: delay < 0,
+            late: delay > limit as i64,
+        }
+    }
+
+    pub fn write(&self, out: &mut String) {
+        out.push_str(&format!("echo {} {} {} {} {} {} {} {} {} {} {}\n",
+            self.ordinal,
+            self.sent.byte, self.sent.parity_error, self.sent.stop_error,
+            self.returned.byte, self.returned.parity_error, self.returned.stop_error,
+            self.delay, self.changed, self.early, self.late));
+    }
+}
+
+pub struct Ledger {
+    sent: Vec<Trial>,
+    returned: Vec<Trial>,
+    pub pairs: Vec<Pair>,
+    limit: usize,
+    tx_ended: bool,
+    rx_ended: bool,
+    pub peak: usize,
+}
+
+fn append(to: &mut Vec<Trial>, events: &Events) {
+    for t in &events.decided {
+        if t.complete() {
+            to.push(*t);
+        }
+    }
+}
+
+impl Ledger {
+    pub fn new(limit: usize) -> Self {
+        Self {
+            sent: Vec::new(),
+            returned: Vec::new(),
+            pairs: Vec::new(),
+            limit,
+            tx_ended: false,
+            rx_ended: false,
+            peak: 0,
+        }
+    }
+
+    pub fn pending(&self) -> usize {
+        self.sent.len() + self.returned.len() - 2 * self.pairs.len()
+    }
+
+    pub fn receive(&mut self, side: usize, events: &Events, end: bool) {
+        if side == 1 {
+            append(&mut self.sent, events);
+            self.tx_ended = end;
+        } else {
+            append(&mut self.returned, events);
+            self.rx_ended = end;
+        }
+        let mut i = self.pairs.len();
+        while i < self.sent.len() && i < self.returned.len() {
+            let pair = Pair::compare(i + 1, self.sent[i], self.returned[i], self.limit);
+            self.pairs.push(pair);
+            i += 1;
+        }
+        if self.pending() > self.peak {
+            self.peak = self.pending();
+        }
+    }
+
+    pub fn write(&self, out: &mut String) {
+        for pair in &self.pairs {
+            pair.write(out);
+        }
+        if self.tx_ended && self.rx_ended {
+            for i in self.pairs.len()..self.sent.len() {
+                let f = self.sent[i];
+                out.push_str(&format!("missing {} {} {} {}\n",
+                    i + 1, f.byte, f.parity_error, f.stop_error));
+            }
+            for i in self.pairs.len()..self.returned.len() {
+                let f = self.returned[i];
+                out.push_str(&format!("extra {} {} {} {}\n",
+                    i + 1, f.byte, f.parity_error, f.stop_error));
+            }
+        }
+    }
+}
+
+pub fn describe(c: &Capture) -> String {
+    let mut ledger = Ledger::new(c.delay);
+    ledger.receive(1, &scan(c, &c.tx), true);
+    ledger.receive(2, &scan(c, &c.rx), true);
+    let mut out = String::new();
+    ledger.write(&mut out);
+    out
+}

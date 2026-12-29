@@ -14,8 +14,8 @@ s=examples/programs/serialscope
 "$VALVALIA_COMPILER" run "$s/main.vva" --no-store \
   --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter \
   --grant input --grant out < "$s/fixtures/center.txt"
-python3 -B "$s/check.py" interpreter --through 5
-python3 -B "$s/check.py" native --through 5
+python3 -B "$s/check.py" interpreter --through 6
+python3 -B "$s/check.py" native --through 6
 python3 -B "$s/mutant.py" interpreter
 python3 -B "$s/mutant.py" native
 rustc --edition=2021 -O "$s/model.rs" -o target/serial-model
@@ -69,3 +69,8 @@ window with high intervals. Rust scans ticks. Both compare complete text
 with the analyzer. The center test changes one expression in a scratch
 copy and requires exactly byte 1 and a parity error for the first row,
 with the unflipped second row unchanged.
+* `echo` pairs complete frames by one-based ordinal, including bad frames.
+  Each side gives byte, parity error and stop error. Then come signed start
+  delay (return minus send), changed, early and late. Equality with the
+  delay limit passes. Missing and extra rows name ordinal and surviving
+  frame fields after both wires end.

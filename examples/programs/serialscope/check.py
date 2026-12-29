@@ -71,6 +71,8 @@ def cases(stage):
         yield from oracle.starts()
     if stage >= 5:
         yield from oracle.frames()
+    if stage >= 6:
+        yield from oracle.echoes()
 
 
 def check(engine, stage):
@@ -106,7 +108,7 @@ def check(engine, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 6))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 7))
     args = parser.parse_args()
     try:
         check(args.engine, args.through)

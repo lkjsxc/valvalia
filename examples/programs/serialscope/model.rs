@@ -90,6 +90,7 @@ fn analyze(cmd: &str, c: &Capture) -> String {
         "votes" => votes(c),
         "data" => data(c),
         "frames" => frames(c),
+        "echo" => echo(c),
         "runs" => describe(c),
         "levels" => levels(c),
         _ => "error 0 1 command\n".into(),
@@ -277,4 +278,38 @@ fn frames(c: &Capture) -> String {
         write_trials(&mut out, i+1, &scan(c,w));
     }
     out
+}
+
+fn full(events: &Events) -> Vec<Frame> {
+    events.decided.iter().filter_map(|t| match t {
+        Trial::Full(f) => Some(*f),
+        _ => None,
+    }).collect()
+}
+
+fn fields(f: &Frame) -> String {
+    format!("{} {} {}", f.data, f.parity, f.stop)
+}
+
+fn echoes(sent: &[Frame], returned: &[Frame], limit: usize) -> String {
+    let mut out = String::new();
+    for i in 0..sent.len().max(returned.len()) {
+        let n = i+1;
+        match (sent.get(i), returned.get(i)) {
+            (Some(a), Some(b)) => {
+                let d = b.start as isize - a.start as isize;
+                writeln!(out, "echo {n} {} {} {d} {} {} {}", fields(a), fields(b),
+                    a.data != b.data, d < 0, d > limit as isize).unwrap();
+            }
+            (Some(a), None) => writeln!(out, "missing {n} {}", fields(a)).unwrap(),
+            (None, Some(b)) => writeln!(out, "extra {n} {}", fields(b)).unwrap(),
+            _ => unreachable!(),
+        }
+    }
+    out
+}
+
+fn echo(c: &Capture) -> String {
+    let [sent, returned] = c.wires.each_ref().map(|w| full(&scan(c, w)));
+    echoes(&sent, &returned, c.delay)
 }
