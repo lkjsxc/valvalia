@@ -77,7 +77,7 @@ pub fn read(line: &str) -> Result<Movie, Problem> {
     let mut rows = line.split('|');
     let header = rows.next().unwrap();
     let words: Vec<&str> = header.split_whitespace().collect();
-    if words.len() != 1 || words[0] != "frames" {
+    if words.len() != 1 || (words[0] != "frames" && words[0] != "predict") {
         return Err(bad(0, 1, "header"));
     }
     let mut frames = Vec::new();

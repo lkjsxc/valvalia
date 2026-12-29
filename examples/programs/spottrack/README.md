@@ -25,3 +25,7 @@ track, numbering in frame then tag order. Rows give the frame and count,
 then one new ID and triple per spot. Errors give the one-based frame row
 (zero for the header), one-based word and reason. A rejected movie emits
 no partial results.
+
+Use `predict|0 4 -2 1|1|2 9 -1 0|3` for calibration with a known
+single path. Each prediction gives frame, ID and two reduced fractions
+before observing that frame. Two consecutive misses end the path.

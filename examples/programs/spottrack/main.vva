@@ -1,8 +1,10 @@
+mod motion;
 mod input;
 
 use crate::input::{Movie, Problem};
 
 fn dispatch(movie: &Movie) -> Result<String, Problem> {
+    if movie.mode == "predict" { return motion::trace(movie); }
     let mut text = String::new();
     let mut id = 1usize;
     for frame in &movie.frames {

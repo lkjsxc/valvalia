@@ -41,7 +41,7 @@ fn parse(text: &str, row: usize) -> Result<Frame, Error> {
 fn request(line: &str) -> Report {
     let mut rows = line.split('|');
     let header: Vec<_> = rows.next().unwrap().split_whitespace().collect();
-    if header != ["frames"] {
+    if header != ["frames"] && header != ["predict"] {
         return Err((0, 1, "header"));
     }
     let frames = rows.enumerate().map(|(i, row)| parse(row, i + 1)).collect::<Result<Vec<_>, _>>()?;
@@ -49,6 +49,7 @@ fn request(line: &str) -> Report {
         return Err((1, 1, "sequence"));
     }
     let mut text = String::new();
+    if header == ["predict"] { return trace(&frames); }
     let mut id = 0;
     for (n, frame) in frames.iter().enumerate() {
         writeln!(text, "frame {n} {}", frame.len()).unwrap();
@@ -70,4 +71,35 @@ fn main() {
         }
         println!(".");
     }
+}
+type History = Vec<(usize, i64, Point, i64)>;
+
+fn forecast(path: &History, now: usize) -> Point {
+    let &(t, _, (x, y), _) = path.last().unwrap();
+    let (s, _, (a, b), _) = path.iter().rev().nth(1).copied().unwrap_or((t, 0, (x, y), 0));
+    let extend = |v: i64, u: i64| 2 * (v + (v - u) * (now - t) as i64)
+        - if t - s == 2 { (v - u) * (now - t) as i64 } else { 0 };
+    (extend(x, a), extend(y, b))
+}
+
+fn frac(n: i64, d: i64) -> String {
+    let g = (1..=d).rev().find(|i| d % i == 0 && n % i == 0).unwrap();
+    format!("{}/{}", n / g, d / g)
+}
+
+fn trace(frames: &[Frame]) -> Report {
+    let mut path = History::new();
+    let mut text = String::new();
+    for (n, frame) in frames.iter().enumerate() {
+        if frame.len() > 1 { return Err((n + 1, 5, "single")); }
+        if let Some(last) = path.last() {
+            if n - last.0 > 2 { return Err((n + 1, 1, "closed")); }
+            let (x, y) = forecast(&path, n);
+            writeln!(text, "predict {n} 1 {} {}", frac(x, 2), frac(y, 2)).unwrap();
+        }
+        if let Some((&tag, &point)) = frame.first_key_value() {
+            path.push((n, tag, point, 0));
+        }
+    }
+    Ok(text)
 }

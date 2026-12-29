@@ -3,6 +3,7 @@ import argparse
 import os
 from pathlib import Path
 import subprocess
+import oracle
 
 HERE = Path(__file__).resolve().parent
 WORK = HERE.parents[2] / "target" / "spottrack"
@@ -12,6 +13,8 @@ GRANTS = ["--grant", "input", "--grant", "out"]
 
 
 def cases(stage):
+    if stage >= 2:
+        yield from oracle.predictions()
     yield from zip((HERE / "frames.txt").read_text().splitlines(),
                    (HERE / "frames.out").read_text().split(".\n")[:-1], strict=True)
     yield "frames|" + "|".join(map(str, range(33))), "error 33 1 limit\n"
@@ -52,6 +55,6 @@ def check(engine, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", type=int, choices=range(1, 2), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 3), required=True)
     args = parser.parse_args()
     check(args.engine, args.through)
