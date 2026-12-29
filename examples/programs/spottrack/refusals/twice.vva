@@ -1,0 +1,9 @@
+struct Track { history: Vec<usize>, totals: Vec<usize> }
+fn main() -> usize {
+    let mut t = Track { history: vec![1usize], totals: vec![2usize] };
+    let first = &mut t.history;
+    let second = &mut t.history;
+    first.push(3);
+    second.push(4);
+    first[1] + second[1]
+}

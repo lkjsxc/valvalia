@@ -138,3 +138,14 @@ candidate combinations before filtering. The new enumeration visits
 [Submasks](submasks.vva) reproduces that count with no grants.
 Scheduling and clock resolution affect these samples, especially
 the shortest intervals. No timing threshold is part of the check.
+
+## Ownership controls
+
+The [six refused inputs](refusals/) each have a single local repair in
+[ownership.py](ownership.py). Every good twin must run and give 7.
+The driver checks the first diagnostic's location, code and subject.
+It also runs the Rust twins. The worker pair uses Rust scoped threads
+and the other five share the same body. The six mistakes erase a
+borrowed track, lend a history twice, edit through a parent during a
+child edit, return a reference into a local frame, read a moved table,
+and send one mutable track to both workers.

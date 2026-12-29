@@ -93,12 +93,15 @@ def check(engine, stage):
     if stage >= 11:
         import benchmark
         benchmark.compare(engine, run, COMPILER, FLAGS, GRANTS, rust, WORK)
+    if stage >= 12:
+        import ownership
+        ownership.examine(COMPILER, FLAGS, engine, WORK / "ownership")
     print(f"PASS {engine} through {stage}, {len(records)} reports match Python fixtures and Rust")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", type=int, choices=range(1, 12), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 13), required=True)
     args = parser.parse_args()
     check(args.engine, args.through)

@@ -1,0 +1,9 @@
+struct Edit<'a> { history: &'a mut Vec<usize> }
+fn main() -> usize {
+    let mut path = vec![1usize];
+    let parent = Edit { history: &mut path };
+    let child = Edit { history: &mut *parent.history };
+    parent.history.push(4);
+    child.history.push(3);
+    path[1] + path[2]
+}
