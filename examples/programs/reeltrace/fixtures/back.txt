@@ -1,0 +1,17 @@
+new A 7
+new B 4
+cut A 4 L R
+rewind R V
+pack V Q
+pack B Q
+?back box Q 1 6
+?back box Q 0 1
+?back roll L 0 4
+?back roll R 0 2
+?back box Q 7 7
+?back box Q 6 8
+?back roll X 0 1
+?back spool L 1 2
+scrap L lost
+?back scrap 15 2 4
+.

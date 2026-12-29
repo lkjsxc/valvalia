@@ -53,6 +53,11 @@ impl Shop {
             let bin = &self.stock.bins[slot];
             return Ok(format!("{} {}", bin.dest.label(sheet), bin.length));
         }
+        if row[0] == "?back" && row.len() == 5 {
+            let query = crate::trace::back_request(&self.stock, sheet, row)?;
+            let hits = crate::trace::back_scan(&self.stock, query);
+            return Ok(crate::trace::render(&self.stock, sheet, &hits, "back"));
+        }
         change(&mut self.stock, sheet, row, line)?;
         self.revision += 1;
         Ok(format!("ok {}", self.revision))

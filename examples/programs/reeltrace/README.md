@@ -9,7 +9,7 @@ p=examples/programs/reeltrace
 mkdir -p target/reeltrace
 rustc --edition 2024 -O "$p/witness.rs" -o target/reeltrace/witness
 for engine in interpreter native rust; do
-    python3 -B "$p/check.py" "$engine" --through 5
+    python3 -B "$p/check.py" "$engine" --through 6
 done
 ```
 
@@ -31,3 +31,7 @@ Use `rewind INPUT NEW` to reverse a roll, including each run.
 `pack ROLL BOX` appends to a box. `scrap ROLL REASON` records waste by
 one-based record number. `?account` totals all three categories and
 `?size KIND ID` selects a roll, box or scrap record.
+
+`?back KIND ID START END` traces a nonempty half-open interval. A piece
+such as `box:Q@1-3=A@4-6-` puts A's labels 5 and 4 in positions 1 and 2.
+Bounds increase on both sides. The final sign gives direction.

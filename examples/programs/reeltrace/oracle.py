@@ -31,6 +31,19 @@ def runs(seq):
     return sum(1 for _ in groups(seq))
 
 
+def part(label, start, seq):
+    master, _, direction = seq[0]
+    lo, hi = sorted((seq[0][1], seq[-1][1]))
+    return f'{label}@{start}-{start+len(seq)}={master}@{lo}-{hi+1}{direction}'
+
+
+def bounds(a, b, n):
+    x, y = number(a), number(b)
+    if not x < y <= n:
+        raise ValueError('range')
+    return x, y
+
+
 class Shop:
     def __init__(self):
         self.masters = {}
@@ -131,6 +144,11 @@ class Shop:
                 scrap = sum(len(seq) for _, seq in self.scrap.values())
                 assert stock + packed + scrap == sum(self.masters.values())
                 return f'stock {stock} packed {packed} scrap {scrap}'
+            case ['?back', kind, key, a, b]:
+                label, seq = self.locate(kind, key)
+                x, y = bounds(a, b, len(seq))
+                view = seq[x:y]
+                return 'back ' + ' '.join(part(label, x+i, view[i:j]) for i,j in groups(view))
             case ['?ends', raw]:
                 seq = self.live(name(raw))
                 a, x, _ = seq[0]
@@ -186,3 +204,5 @@ def logs(stage):
         yield fixture('splice')
     if stage >= 5:
         yield fixture('packing')
+    if stage >= 6:
+        yield fixture('back')

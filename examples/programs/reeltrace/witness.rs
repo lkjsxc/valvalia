@@ -30,6 +30,30 @@ struct Reel {
     parts: Vec<Edge>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Piece {
+    label: String,
+    start: usize,
+    end: usize,
+    master: String,
+    low: usize,
+    high: usize,
+    rev: bool,
+}
+
+impl Piece {
+    fn text(&self) -> String {
+        format!("{}@{}-{}={}@{}-{}{}",self.label,self.start,self.end,self.master,
+                self.low,self.high,if self.rev { "-" } else { "+" })
+    }
+}
+
+fn interval(a: &str, b: &str, n: usize) -> Result<(usize,usize), &'static str> {
+    let (x,y) = (number(a)?,number(b)?);
+    if x >= y || y > n { return Err("range"); }
+    Ok((x,y))
+}
+
 #[derive(Default)]
 struct Shop {
     masters: BTreeMap<String, usize>,
@@ -101,6 +125,38 @@ impl Shop {
             }
             _ => Err("kind")
         }
+    }
+
+    fn pieces(&self, label: &str, rolls: &[String], x: usize, y: usize) -> Vec<Piece> {
+        let mut parts: Vec<Piece> = Vec::new();
+        let mut offset = 0;
+        for roll in rolls {
+            let size = self.rolls[roll].size;
+            let mut cuts = self.boundaries(roll);
+            cuts.push(size);
+            let mut start = 0;
+            for end in cuts {
+                let a = x.max(offset+start);
+                let b = y.min(offset+end);
+                start = end;
+                if a >= b { continue; }
+                let (m, i, rev) = self.origin(roll, a-offset);
+                let (_, j, _) = self.origin(roll, b-offset-1);
+                let (low, high) = (i.min(j), i.max(j)+1);
+                if let Some(last) = parts.last_mut() {
+                    if last.master == m && last.rev == rev &&
+                        (if rev { high == last.low } else { low == last.high }) {
+                        last.end = b;
+                        last.low = last.low.min(low);
+                        last.high = last.high.max(high);
+                        continue;
+                    }
+                }
+                parts.push(Piece { label: label.into(), start: a, end: b, master: m.into(), low, high, rev });
+            }
+            offset += size;
+        }
+        parts
     }
 
     fn execute(&mut self, row: &[&str], _line: usize) -> Reply {
@@ -178,6 +234,13 @@ impl Shop {
                 let packed: usize = self.boxes.values().flatten().map(|r| self.rolls[r].size).sum();
                 let scrap: usize = self.scrap.values().map(|(_,r)| self.rolls[r].size).sum();
                 return Ok(format!("stock {stock} packed {packed} scrap {scrap}"));
+            }
+            ["?back", kind, key, a, b] => {
+                let (label, seq) = self.locate(kind,key)?;
+                let size = seq.iter().map(|r| self.rolls[r].size).sum();
+                let (x,y) = interval(a,b,size)?;
+                let parts = self.pieces(&label, &seq, x,y);
+                return Ok(format!("back {}",parts.iter().map(Piece::text).collect::<Vec<_>>().join(" ")));
             }
             ["?ends", key] => {
                 let length = self.live(name(key)?)?;
