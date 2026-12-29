@@ -1,0 +1,6 @@
+fn restore(batch: Vec<i32>) -> Vec<i32> { batch }
+fn main() -> i32 {
+    let batch = vec![3, 7];
+    let queue = restore(batch);
+    queue[0] + queue[1]
+}

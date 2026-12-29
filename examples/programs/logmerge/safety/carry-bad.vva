@@ -1,0 +1,6 @@
+fn main() -> i32 {
+    let mut carry = vec![7u8];
+    let part = &carry[..];
+    carry.push(8);
+    part[0] as i32
+}

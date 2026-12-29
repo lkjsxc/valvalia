@@ -1,0 +1,34 @@
+use crate::parser::Parser;
+use crate::wire;
+
+pub fn play(n: usize, input: &mut Stdin, out: &mut Stdout) {
+    let mut parser = Parser::new(0);
+    let mut rows = Vec::new();
+    let mut failed = false;
+    for i in 0..n {
+        let Some(line) = wire::read(input) else {
+            if !failed { crate::decode::ScriptError::Short.emit(out); }
+            return;
+        };
+        if failed { continue; }
+        let result = match crate::script::step(&line, 1) {
+            Ok(mut commands) => {
+                let action = commands.pop().unwrap();
+                crate::worker::apply(&mut parser, action, &mut rows)
+            }
+            Err(e) => {
+                e.emit(out);
+                failed = true;
+                continue;
+            }
+        };
+        if let Err(e) = result {
+            wire::fault(0, e.offset, e.reason.text(), out);
+            failed = true;
+        }
+    }
+    if failed { return; }
+    if !parser.ended { out.write(b"script end\n"); return; }
+    for row in &rows { wire::emit(row, out); }
+    out.write(b"done\n");
+}

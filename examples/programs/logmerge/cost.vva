@@ -1,0 +1,85 @@
+use std::rc::Rc;
+use std::cell::Cell;
+use std::cmp::Ordering;
+use crate::record::Row;
+
+// Only the owner uses a shared counter. Its lifetime ends with this merge.
+// Queue ordering uses a local counter in each worker.
+pub struct Head {
+    pub key: (usize, usize, usize),
+    pub calls: Rc<Cell<usize>>,
+}
+
+impl PartialEq for Head {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key
+    }
+}
+
+impl Eq for Head {}
+
+impl PartialOrd for Head {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Head {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.calls.set(self.calls.get() + 1);
+        compare(self.key, other.key)
+    }
+}
+
+fn compare(a: (usize, usize, usize), b: (usize, usize, usize)) -> Ordering {
+    if a < b { Ordering::Less }
+    else if a == b { Ordering::Equal }
+    else { Ordering::Greater }
+}
+
+pub fn order(a: &Row, b: &Row) -> Ordering {
+    compare((a.tick, a.job, a.id), (b.tick, b.job, b.id))
+}
+
+pub struct Cost {
+    pub comparisons: usize,
+    pub offered: usize,
+    pub returned: usize,
+    pub copies: usize,
+    live: usize,
+    peak: usize,
+}
+
+impl Cost {
+    pub fn new() -> Self {
+        Self {
+            comparisons: 0,
+            offered: 0,
+            returned: 0,
+            copies: 0,
+            live: 0,
+            peak: 0,
+        }
+    }
+
+    pub fn add(&mut self, bytes: usize) {
+        self.live += bytes;
+        if self.live > self.peak { self.peak = self.live; }
+    }
+
+    pub fn remove(&mut self, rows: &[Row]) {
+        for row in rows {
+            self.live -= row.bytes.len();
+        }
+    }
+
+    pub fn emit(&self, out: &mut Stdout) {
+        assert!(self.live == 0);
+        let comparisons = self.comparisons;
+        let offered = self.offered;
+        let returned = self.returned;
+        let copied = self.copies;
+        let peak = self.peak;
+        out.write(format!("work {comparisons} {offered} {returned} {copied} {peak}\n").as_bytes());
+    }
+}

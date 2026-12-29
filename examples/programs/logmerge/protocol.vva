@@ -1,0 +1,65 @@
+// A session has at most 16384 input steps plus one drain step per
+// completed row. Each step numbers three requests per job.
+use crate::parser::Fault;
+use crate::record::Row;
+use crate::script::Action;
+
+pub const READ: usize = 0;
+pub const OFFER: usize = 1;
+pub const RETURN: usize = 2;
+
+#[derive(Clone, Copy)]
+pub struct Tag {
+    pub step: usize,
+    pub job: usize,
+    pub phase: usize,
+}
+
+impl Tag {
+    pub fn sequence(&self) -> usize {
+        self.step * 3 + self.phase
+    }
+
+    pub fn verify(&self, job: usize, step: usize, phase: usize) {
+        assert!(self.job == job);
+        assert!(self.step == step);
+        assert!(self.phase == phase);
+    }
+}
+
+pub struct Window {
+    pub low: usize,
+    pub limit: usize,
+}
+
+pub enum Command {
+    Advance(Action),
+    Offer(Window),
+    Restore(Vec<Row>),
+}
+
+pub struct Request {
+    pub tag: Tag,
+    pub command: Command,
+}
+
+pub struct Progress {
+    pub mark: usize,
+    pub ended: bool,
+    pub added: usize,
+    pub bytes: usize,
+    pub copies: usize,
+    pub comparisons: usize,
+    pub failure: Option<Fault>,
+}
+
+pub enum Answer {
+    Advanced(Progress),
+    Offered(Vec<Row>),
+    Restored(usize),
+}
+
+pub struct Reply {
+    pub tag: Tag,
+    pub answer: Answer,
+}

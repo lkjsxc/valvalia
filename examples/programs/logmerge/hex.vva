@@ -1,0 +1,54 @@
+use crate::decode::{Decode, ScriptError};
+
+pub enum HexError {
+    Unpaired,
+    BadDigit,
+}
+
+impl From<HexError> for ScriptError {
+    fn from(error: HexError) -> ScriptError {
+        ScriptError::Hex
+    }
+}
+
+pub struct Encoded<'a> {
+    pub digits: &'a [u8],
+}
+
+fn nibble(c: u8) -> Result<u8, HexError> {
+    if c >= b'0' && c <= b'9' { return Ok(c - b'0'); }
+    if c >= b'a' && c <= b'f' { return Ok(c - b'a' + 10); }
+    if c >= b'A' && c <= b'F' { return Ok(c - b'A' + 10); }
+    Err(HexError::BadDigit)
+}
+
+impl<'a> Decode for Encoded<'a> {
+    type Output = Vec<u8>;
+    type Error = HexError;
+
+    fn decode(&self) -> Result<Vec<u8>, HexError> {
+        if self.digits.len() % 2 != 0 {
+            return Err(HexError::Unpaired);
+        }
+        let mut bytes = Vec::new();
+        let mut i = 0usize;
+        while i < self.digits.len() {
+            let high = nibble(self.digits[i])?;
+            let low = nibble(self.digits[i + 1])?;
+            bytes.push((high << 4) | low);
+            i += 2;
+        }
+        Ok(bytes)
+    }
+}
+
+fn digit(n: u8) -> u8 {
+    if n < 10 { b'0' + n } else { b'a' + n - 10 }
+}
+
+pub fn append(source: &[u8], bytes: &mut Vec<u8>) {
+    for &c in source {
+        bytes.push(digit(c >> 4));
+        bytes.push(digit(c & 15));
+    }
+}

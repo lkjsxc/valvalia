@@ -1,0 +1,47 @@
+// The script decoder classifies complete fields before allocating chunk
+// storage. Its input views must not escape into the request vector.
+pub trait Decode {
+    type Output;
+    type Error;
+
+    fn decode(&self) -> Result<Self::Output, Self::Error>;
+}
+
+pub struct Fields<'a> {
+    pub words: Vec<&'a [u8]>,
+}
+
+impl<'a> Fields<'a> {
+    pub fn from_line(line: &'a [u8], max: usize) -> Option<Self> {
+        if !line.ends_with(b"\n") { return None; }
+        let mut words = Vec::new();
+        for word in line[..line.len()-1].split(|c| *c == b' ') {
+            if words.len() == max { return None; }
+            words.push(word);
+        }
+        Some(Self { words })
+    }
+}
+
+pub enum ScriptError {
+    Short,
+    Command,
+    Hex,
+    Arity,
+    End,
+    Header,
+}
+
+impl ScriptError {
+    pub fn emit(&self, out: &mut Stdout) {
+        let text = match self {
+            Self::Short => "short",
+            Self::Command => "command",
+            Self::Hex => "hex",
+            Self::Arity => "arity",
+            Self::End => "end",
+            Self::Header => "header",
+        };
+        out.write(format!("script {text}\n").as_bytes());
+    }
+}

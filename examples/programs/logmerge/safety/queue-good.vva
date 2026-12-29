@@ -1,0 +1,10 @@
+fn workers(left: &mut Vec<i32>, right: &mut Vec<i32>) -> i32 {
+    left.push(3);
+    right.push(4);
+    left[0] + right[0]
+}
+fn main() -> i32 {
+    let mut queue = Vec::new();
+    let mut other = Vec::new();
+    workers(&mut queue, &mut other)
+}
