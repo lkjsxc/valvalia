@@ -19,7 +19,7 @@ fn loop_view_cases(types: &[Type], function: &Function) {
     let kept = &shared.parents[0];
     assert!(!kept.definite && kept.only.is_empty());
     assert!(kept.retired.as_ref().unwrap().instruction.is_none());
-    assert!(conflicts(&shared, &key.parents, &parts, false));
+    assert!(conflicts(types, function, &shared, &key.parents, &parts, false));
 
     // Equal footprints in these first two cases are already covered and
     // pruned. Skip just that shortcut in a copy to test the two checks alone.
@@ -59,10 +59,10 @@ fn loop_view_cases(types: &[Type], function: &Function) {
     sibling.partitions.push((3, 1));
     let access = vec![sibling];
     let none: Vec<Parent> = Vec::new();
-    assert!(!conflicts(&child, &none, &access, false));
+    assert!(!conflicts(types, function, &child, &none, &access, false));
     assert!(prior_view(types, function, None, &child, &parts).is_none());
     let wide = loop_view(types, function, None, &child, &parts).unwrap();
     assert!(wide == shared);
-    assert!(conflicts(&wide, &none, &access, false));
-    assert!(conflicts(&wide, &none, &access, true));
+    assert!(conflicts(types, function, &wide, &none, &access, false));
+    assert!(conflicts(types, function, &wide, &none, &access, true));
 }
