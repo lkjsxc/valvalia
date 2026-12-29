@@ -37,3 +37,19 @@ def reasons(best, target=None):
         result.append(line(target))
         target = best[target][1]
     return result
+
+
+def effects(rows, best):
+    edits = {"clear": [], "block": []}
+    for child, (_, fields) in sorted(rows.items()):
+        if child in best:
+            continue
+        for key, edge in sorted(fields.items()):
+            if edge and edge[1] in best:
+                rule, parent = edge
+                edits[rule].append((child, key, parent))
+    lines = reasons(best)
+    for rule, items in edits.items():
+        lines.extend(" ".join((rule, *item)) for item in items)
+    lines.append("blocked" if edits["block"] else "allowed")
+    return lines

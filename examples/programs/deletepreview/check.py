@@ -4,6 +4,7 @@ import argparse
 import os
 from pathlib import Path
 import subprocess
+import shutil
 
 HERE = Path(__file__).resolve().parent
 OUT = Path("target/deletepreview")
@@ -77,6 +78,10 @@ def cases(stage):
                     yield f"why:{name}|{version}", "\n".join(oracle.reasons(best, name))
         yield "why:Q|x:A|A", "error 0 0 unknown-row"
 
+    if stage >= 5:
+        for case, rows, roots in inputs("effects"):
+            yield f"effects|{case}", "\n".join(oracle.effects(rows, oracle.paths(rows, roots)))
+
 
 def boundary_cases():
     rows = ";".join(f"x:R{i}" for i in range(256))
@@ -99,6 +104,29 @@ def compare(label, result, wanted):
         raise AssertionError(f"{label} case {i+1} got {a[i:i+1]!r} expected {b[i:i+1]!r}")
 
 
+def mutation(command):
+    scratch = OUT / "early"
+    scratch.mkdir(exist_ok=True)
+    for module in HERE.glob("*.vva"):
+        shutil.copyfile(module, scratch / module.name)
+    path = scratch / "survivors.vva"
+    before = path.read_text()
+    # Keep a block observed when its target disappears at an earlier depth.
+    guard = "if depth[child] != UNSEEN { continue; }"
+    assert before.count(guard) == 1
+    path.write_text(before.replace(guard, "if depth[child] != UNSEEN && "
+                    "!(link.rule == Rule::Block && depth[link.to] < depth[child]) { continue; }"))
+    pair = list(inputs("effects"))[:2]
+    data = "".join(f"effects|{case}\n" for case, _, _ in pair).encode()
+    expected = ["\n".join(oracle.effects(rows, oracle.paths(rows, roots))) + "\n"
+                for _, rows, roots in pair]
+    wrong = run([*command[:2], scratch / "main.vva", *command[3:]], data)
+    bad, control, end = wrong.decode().split(".\n")
+    assert not end and control == expected[1] and bad != expected[0]
+    assert bad == expected[0].replace("allowed\n", "block B lock A\nblocked\n")
+    print("Early block mutant differs only by B.lock and denied status, control unchanged")
+
+
 def check(engine, stage, limits):
     OUT.mkdir(parents=True, exist_ok=True)
     rust = OUT / "reference"
@@ -115,6 +143,8 @@ def check(engine, stage, limits):
         got = run(argv, data)
         (OUT / label).write_bytes(got)
         compare(label, got, expected)
+    if stage >= 5:
+        mutation(command)
     print(f"PASS {engine} through {stage}, {len(examples)} replies match Rust and Python")
 
 

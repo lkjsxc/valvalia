@@ -91,6 +91,7 @@ fn solve(line: &str) -> Result<String, String> {
     let roots = request(&rows, ids)?;
     match mode {
         "validate" => Ok(format!("valid {} {}", rows.len(), roots.len())),
+        "effects" => Ok(effects(&rows, &causes(&rows, &roots))),
         "reasons" => Ok(reasons(&causes(&rows, &roots), None)),
         m if m.starts_with("why:") => {
             if !rows.contains_key(&m[4..]) { return Err("error 0 0 unknown-row".into()); }
@@ -162,4 +163,21 @@ fn reasons(plan: &Causes, target: Option<&str>) -> String {
     let mut ids: Vec<_> = plan.keys().copied().collect();
     ids.sort_by_key(|id| (plan[id].0, *id));
     ids.iter().fold("plan".to_string(), |s, id| s + &line(id))
+}
+
+fn effects(rows: &Rows, plan: &Causes) -> String {
+    let mut result = reasons(plan, None);
+    let mut blocked = false;
+    for rule in ["clear", "block"] {
+        for (&id, row) in rows {
+            if plan.contains_key(id) { continue; }
+            for (key, &(kind, target)) in &row.fields {
+                if kind == rule && plan.contains_key(target) {
+                    result += &format!("\n{rule} {id} {key} {target}");
+                    blocked |= rule == "block";
+                }
+            }
+        }
+    }
+    result + if blocked { "\nblocked" } else { "\nallowed" }
 }
