@@ -22,6 +22,7 @@ impl Job {
     }
 }
 struct Job {
+    name: String,
     changed: usize,
     j: u32,
     serial: u32,
@@ -98,12 +99,23 @@ fn decode(
                 *tty = (*serial, at);
             }
             jobs.push(Job {
+                name: w[2].to_owned(),
                 changed: at,
                 j,
                 serial: *serial,
                 pipeline: ids.iter().map(|&id| (id, "R".into())).collect(),
             });
-            return Ok(format!("launch {j}@{serial} {} {} {ids:?}", w[2], w[3]));
+            let mut names: Vec<_> = jobs.iter().map(|job| job.name.as_str()).collect();
+            names.sort();
+            let first = if names.len() == 2 {
+                format!(" first={}", names[0])
+            } else {
+                String::new()
+            };
+            return Ok(format!(
+                "launch {j}@{serial} {} {} {ids:?}{first}",
+                w[2], w[3]
+            ));
         }
         Some("stop") => (2, 4),
         Some("continue") => (3, 4),
@@ -142,7 +154,11 @@ fn decode(
             return Ok("pending".into());
         }
         let job = jobs.remove(i);
-        return Ok(format!("wait {j}@{s} {}", job.pipeline.last().unwrap().1));
+        return Ok(format!(
+            "wait {j}@{s} {} closed={}",
+            job.pipeline.last().unwrap().1,
+            job.name
+        ));
     } else {
         let Some(job) = jobs.iter_mut().find(|job| job.j == j) else {
             return Ok("unknown".into());
@@ -216,6 +232,10 @@ fn main() {
             }
             println!();
         }
-        println!(".");
+        print!("unwaited");
+        for job in jobs {
+            print!(" {}@{}={}", job.j, job.serial, job.name);
+        }
+        println!("\n.");
     }
 }

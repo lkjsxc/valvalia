@@ -1,0 +1,6 @@
+linear struct Job { live: usize }
+impl Job {
+    fn new() -> Self { Self { live: 1 } }
+    fn close(self) -> usize { let Job { live } = self; live }
+}
+pub fn main() { assert!(Job::new().close() == 1); }

@@ -1,0 +1,104 @@
+// Linear names and their dispositions stay at the owner. These two concrete
+// slots follow launch order, irrespective of job number or member partition.
+struct Identity {
+    number: usize,
+    serial: usize,
+    name: String,
+}
+
+pub linear struct Ticket {
+    key: Identity,
+}
+
+impl Ticket {
+    fn open(number: usize, serial: usize, name: String) -> Self {
+        Self { key: Identity { number, serial, name } }
+    }
+
+    fn serial(&self) -> usize {
+        self.key.serial
+    }
+
+    fn name(&self) -> &str {
+        self.key.name.as_str()
+    }
+
+    fn settle(self, expected: usize, text: &mut String) {
+        let key = self.key;
+        assert!(key.serial == expected);
+        text.push_str(&format!(" closed={}", key.name));
+    }
+
+    fn outstanding(self, text: &mut String) {
+        let key = self.key;
+        text.push_str(&format!(" {}@{}={}", key.number, key.serial, key.name));
+    }
+}
+
+pub enum Slots {
+    Empty,
+    One(Ticket),
+    Two(Ticket, Ticket),
+}
+
+fn inspect(a: &Ticket, b: &Ticket, text: &mut String) {
+    // sort() and first() refuse loans of linear payloads on this compiler.
+    // Two slots need exactly one comparison. Neither name changes owners.
+    let names = if a.name() <= b.name() {
+        vec![a.name(), b.name()]
+    } else {
+        vec![b.name(), a.name()]
+    };
+    text.push_str(" first=");
+    text.push_str(names[0]);
+}
+
+pub fn open(slots: Slots, number: usize, serial: usize, name: String, text: &mut String) -> Slots {
+    match slots {
+        Slots::Empty => Slots::One(Ticket::open(number, serial, name)),
+        Slots::One(a) => {
+            let b = Ticket::open(number, serial, name);
+            inspect(&a, &b, text);
+            Slots::Two(a, b)
+        }
+        Slots::Two(a, b) => {
+            assert!(false);
+            Slots::Two(a, b)
+        }
+    }
+}
+
+pub fn wait(slots: Slots, serial: usize, text: &mut String) -> Slots {
+    match slots {
+        Slots::Empty => {
+            assert!(false);
+            Slots::Empty
+        }
+        Slots::One(a) => {
+            a.settle(serial, text);
+            Slots::Empty
+        }
+        Slots::Two(a, b) => {
+            if a.serial() == serial {
+                a.settle(serial, text);
+                Slots::One(b)
+            } else {
+                b.settle(serial, text);
+                Slots::One(a)
+            }
+        }
+    }
+}
+
+pub fn finish(slots: Slots) -> String {
+    let mut text = String::from("unwaited");
+    match slots {
+        Slots::Empty => {}
+        Slots::One(a) => a.outstanding(&mut text),
+        Slots::Two(a, b) => {
+            a.outstanding(&mut text);
+            b.outstanding(&mut text);
+        }
+    }
+    text
+}

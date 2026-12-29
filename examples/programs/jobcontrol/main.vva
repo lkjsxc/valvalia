@@ -1,3 +1,4 @@
+mod ledger;
 mod resume;
 mod terminal;
 mod counts;
@@ -11,7 +12,7 @@ struct Shell {
     serial: usize,
 }
 
-fn execute(s: &mut Shell, c: Command) -> String {
+fn execute(s: &mut Shell, c: &Command) -> String {
     if c.op == log::LAUNCH {
         if members::find(&s.jobs, c.job).is_some() { return String::from("busy"); }
         if s.jobs.len() == 2 { return String::from("full"); }
@@ -19,7 +20,7 @@ fn execute(s: &mut Shell, c: Command) -> String {
         if c.front && s.tty.owner != 0 { return String::from("occupied"); }
         s.serial += 1;
         if c.front { terminal::give(&mut s.tty, s.serial, c.line); }
-        s.jobs.push(members::start(&c, s.serial));
+        s.jobs.push(members::start(c, s.serial));
         let mode = if c.front { "fg" } else { "bg" };
         return format!("launch {}@{} {} {} {:?}", c.job, s.serial, c.name, mode, c.ids);
     }
@@ -39,25 +40,37 @@ fn execute(s: &mut Shell, c: Command) -> String {
         return format!("wait {}@{} {}", job.number, job.serial, last.state);
     }
     if c.op == log::FG || c.op == log::BG {
-        return resume::apply(&mut s.jobs[i], &mut s.tty, &c);
+        return resume::apply(&mut s.jobs[i], &mut s.tty, c);
     }
-    let answer = members::report(&mut s.jobs[i], &c);
-    terminal::release(&mut s.tty, &s.jobs[i], &c);
+    let answer = members::report(&mut s.jobs[i], c);
+    terminal::release(&mut s.tty, &s.jobs[i], c);
     answer
 }
 
 fn replay(lines: &[&str], out: &mut Stdout) {
     let mut s = Shell { tty: terminal::free(), jobs: Vec::new(), serial: 0 };
+    let mut slots = ledger::Slots::Empty;
     for i in 0..lines.len() {
         let mut answer = match log::decode(i + 1, lines[i]) {
-            Ok(c) => execute(&mut s, c),
+            Ok(c) => {
+                let before = s.jobs.len();
+                let mut text = execute(&mut s, &c);
+                if s.jobs.len() > before {
+                    slots = ledger::open(slots, c.job, s.serial, c.name, &mut text);
+                } else if s.jobs.len() < before {
+                    slots = ledger::wait(slots, c.serial, &mut text);
+                }
+                text
+            }
             Err(e) => format!("error {} {}", e.field, e.reason),
         };
         terminal::describe(&s.tty, &mut answer);
         members::describe(&s.jobs, &mut answer);
         out.write(format!("{} {}\n", i + 1, answer).as_bytes());
     }
-    out.write(b".\n");
+    let tail = ledger::finish(slots);
+    out.write(tail.as_bytes());
+    out.write(b"\n.\n");
 }
 
 fn read(input: &mut Stdin) -> Option<Vec<u8>> {

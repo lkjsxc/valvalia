@@ -40,7 +40,8 @@ def parse(line):
 
 
 class Job:
-    def __init__(self, serial, ids, at):
+    def __init__(self, serial, ids, at, name):
+        self.name = name
         self.changed = at
         self.serial = serial
         self.history = {pid: [] for pid in ids}
@@ -66,6 +67,7 @@ class Job:
 class Model:
     def __init__(self):
         self.jobs = {}
+        self.closed = []
         self.serial = 0
         self.takeover = None
 
@@ -93,10 +95,12 @@ class Model:
             if p == "fg" and self.terminal(at)[0]:
                 return "occupied"
             self.serial += 1
-            self.jobs[j] = Job(self.serial, x, at)
+            self.jobs[j] = Job(self.serial, x, at, s)
             if p == "fg":
                 self.takeover = at, self.jobs[j]
-            return f"launch {j}@{self.serial} {s} {p} {x}"
+            names = sorted(job.name for job in self.jobs.values())
+            first = f" first={names[0]}" if len(names) == 2 else ""
+            return f"launch {j}@{self.serial} {s} {p} {x}{first}"
         if op == "interrupt":
             owner, _ = self.terminal(at)
             ids = [pid for job in self.jobs.values() if job.serial == owner
@@ -110,8 +114,9 @@ class Model:
         if op == "wait":
             if job.kind() != "done":
                 return "pending"
+            self.closed.append(s)
             del self.jobs[j]
-            return f"wait {j}@{s} {job.state(next(reversed(job.history)))}"
+            return f"wait {j}@{s} {job.state(next(reversed(job.history)))} closed={job.name}"
         if op in ("fg", "bg"):
             if job.kind() == "done":
                 return "finished"
@@ -146,6 +151,9 @@ class Model:
                                for j, job in self.jobs.items())
             owner, changed = self.terminal(at)
             yield f"{at} {result} tty={owner}:{changed}{snapshot}"
+        self.closed.extend(job.serial for job in self.jobs.values())
+        assert sorted(self.closed) == list(range(1, self.serial + 1))
+        yield "unwaited" + "".join(f" {j}@{job.serial}={job.name}" for j, job in self.jobs.items())
         yield "."
 
 

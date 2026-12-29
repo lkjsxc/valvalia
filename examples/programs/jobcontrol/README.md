@@ -9,8 +9,8 @@ its library and put rustc (edition 2021) on PATH.
 ```sh
 p=examples/programs/jobcontrol
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter --grant input --grant out < "$p/fixtures/01.log"
-python3 -B "$p/check.py" interpreter --through 6
-python3 -B "$p/check.py" native --through 6
+python3 -B "$p/check.py" interpreter --through 7
+python3 -B "$p/check.py" native --through 7
 rustc --edition=2021 "$p/model.rs" -o target/job-model
 target/job-model < "$p/fixtures/01.log"
 ```
@@ -47,3 +47,18 @@ Wait removes a done job and returns the rightmost member's status. The job
 number is busy until then. Reuse never resets the launch serial. The additional --exhaustive check
 includes every prefix in the 6^4 four-report histories for a two-member
 foreground job, with final interrupt and wait.
+
+Each launch creates a linear ticket holding its name. A successful wait
+settles it. The final unwaited row settles all remaining tickets in launch
+order, even after bad syntax. For two tickets, first is the lexically
+smallest borrowed name. The one-comparison sort constructs the ordered
+vector directly and indexes it. On 68b1964e6, the documented linear loan
+rule rejects sort and first with E_OBLIGATION. Invariant on a linear job is
+outside the sealed-type contract. The probes directory includes direct
+forms, the indexed twin and sealed and plain controls. To reproduce:
+
+```sh
+for f in "$p"/probes/*.vva; do
+  "$VALVALIA_COMPILER" run "$f" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter
+done
+```
