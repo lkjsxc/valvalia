@@ -65,6 +65,8 @@ fn request(line: &str) -> String {
         Ok(g) => g, Err((i, why)) => return format!("error {i} {why}"),
     };
     let mut out = String::new();
+    let mut stats = cost(0,0,0,0);
+    let mut previous = None;
     let mut held = None;
     let mut saved = "saved 0.0".to_owned();
     let mut desk = Desk::default();
@@ -80,31 +82,46 @@ fn request(line: &str) -> String {
                 None => "reject layout".into(),
                 Some(_) if held.is_some() => "reject occupied".into(),
                 Some(config) => {
-                    held=Some((e.run,e.log.len(),config));
+                    held=Some((e.run,e.log.len(),config,previous));
                     format!("held {}.{}",e.run,e.log.len())
                 }
             },
             ["deliver",fault] => match *fault {
                 "slot"|"version"|"missing"|"count"|"size"|"group"|"ok" => match held.take() {
                     None => "reject empty".into(),
-                    Some((r,v,_)) if (r,v)!=(e.run,e.log.len()) => "reject stale".into(),
-                    Some((_,_,(width,budget))) => match *fault {
+                    Some((r,v,_,_)) if (r,v)!=(e.run,e.log.len()) => "reject stale".into(),
+                    Some((_,_,(width,budget),base)) => match *fault {
                         "slot"|"version"|"missing" => "reject identity".into(),
                         "ok" => {
                             let (text,slots)=summary(&g,&e,&desk,width,budget);
-                            saved=slots; text
+                            saved=slots;
+                let key=(e.run,width,budget);
+                let n=e.scores(&g,budget).len();
+                let visits=if base==Some(key) {0} else {n*e.live.len()};
+                previous=Some(key);
+                let count=(0..width).map(|k| shard(&g,&e,width,budget,k).len().min(2)).sum();
+                stats=cost(n,visits,width,count); text
                         }
                         _ => "reject contents".into(),
                     }
                 },
                 _ => "reject fault".into(),
             },
+            ["cost"] => stats.clone(),
             ["audit"] => saved.clone(),
             ["round",w,b] => if let Some((width,budget))=layout(w,b) {
                 let (text,slots)=summary(&g,&e,&desk,width,budget);
-                saved=slots; text
+                saved=slots;
+                let key=(e.run,width,budget);
+                let n=e.scores(&g,budget).len();
+                let visits=if previous==Some(key) {0} else {n*e.live.len()};
+                previous=Some(key);
+                let count=(0..width).map(|k| shard(&g,&e,width,budget,k).len().min(2)).sum();
+                stats=cost(n,visits,width,count); text
             } else {"reject layout".into()},
             ["restart"] => {
+                previous=None;
+                stats=cost(0,0,0,0);
                 saved = "saved 0.0".to_owned();
                 desk = Desk::default();
                 e = Evidence::start(&g,e.run+1);
@@ -134,7 +151,14 @@ fn main() {
         println!("error 0 encoding");
         return;
     }
-    for line in text.lines() { println!("{}", request(line)); }
+    let timing=std::env::args().nth(1).as_deref()==Some("--speed");
+    for line in text.lines() {
+        if timing {
+            let g=Graph::parse(line).unwrap();
+            speed::series(&g,false);
+            speed::series(&g,true);
+        } else { println!("{}", request(line)); }
+    }
 }
 
 impl Graph<'_> {
@@ -429,4 +453,10 @@ fn summary(g:&Graph,e:&Evidence,d:&Desk,width:usize,budget:usize) -> (String,Str
     if !d.open.is_empty() {write!(s," {} provisional",d.pending(g,e)).unwrap();}
     write!(s," {}",e.advice(g,budget)).unwrap();
     (s,audit)
+}
+
+mod speed;
+
+fn cost(n:usize,visits:usize,slots:usize,leaders:usize) -> String {
+    format!("visits {visits} scores {n} groups {} reply {}",32*n,64*slots+48*n+72*leaders)
 }

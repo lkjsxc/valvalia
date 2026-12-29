@@ -1,0 +1,46 @@
+// A wire-size model for the proposal payload. Each field occupies a u64
+// word. No native object layout, pointers or allocator overhead is implied.
+use crate::worker::{Batch, Reply};
+
+pub struct Counts {
+    pub visits: usize,
+    pub scores: usize,
+    pub saved_bytes: usize,
+    pub reply_bytes: usize,
+}
+
+pub fn zero() -> Counts {
+    Counts { visits: 0, scores: 0, saved_bytes: 0, reply_bytes: 0 }
+}
+
+fn add_reply(total: &mut Counts, r: &Reply) {
+    total.visits += r.visits;
+    total.scores += r.examined;
+    // A saved cell has four bit masks, including unused single buckets.
+    total.saved_bytes += 32 * r.cells.len();
+    // Tag (run, version, slots, budget), slot, examined count, visit
+    // count, number of leaders. The examined count is also the cell count.
+    let header = 8 * 8;
+    // Each candidate transmits two IDs and the four masks. Each leader
+    // transmits five score fields and four bucket sizes.
+    let cells = 6 * 8 * r.cells.len();
+    let leaders = 9 * 8 * r.top.entries.len();
+    total.reply_bytes += header + cells + leaders;
+}
+
+pub fn measure(batch: &Batch) -> Counts {
+    let mut total = zero();
+    for reply in &batch.replies {
+        add_reply(&mut total, reply);
+    }
+    total
+}
+
+pub fn describe(total: &Counts, out: &mut String) {
+    out.push_str(&format!("visits {} scores {} groups {} reply {}",
+                          total.visits, total.scores, total.saved_bytes, total.reply_bytes));
+}
+
+pub fn report(batch: &Batch, out: &mut String) {
+    describe(&measure(batch), out);
+}

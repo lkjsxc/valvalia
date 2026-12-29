@@ -39,6 +39,8 @@ class Search:
         self.log = []
         self.open = {}
         self.saved = "saved 0.0"
+        self.previous = None
+        self.stats = "visits 0 scores 0 groups 0 reply 0"
         self.serial = 0
         self.closed = {0, self.tip}
 
@@ -77,7 +79,7 @@ class Search:
                 return "reject layout"
             if self.held:
                 return "reject occupied"
-            self.held = (self.run, len(self.log), int(width), int(budget))
+            self.held = (self.run, len(self.log), int(width), int(budget), self.previous)
             return f"held {self.run}.{len(self.log)}"
         if cmd.startswith("deliver "):
             fault = cmd.split()[1]
@@ -85,7 +87,7 @@ class Search:
                 return "reject fault"
             if self.held is None:
                 return "reject empty"
-            run, v, width, budget = self.held
+            run, v, width, budget, base = self.held
             self.held = None
             if run != self.run or v != len(self.log):
                 return "reject stale"
@@ -93,8 +95,11 @@ class Search:
                 return "reject identity"
             if fault != "ok":
                 return "reject contents"
+            self.previous = base
             result, self.saved = self.summary(width, budget)
             return result
+        if cmd == "cost":
+            return self.stats
         if cmd == "audit":
             return self.saved
         if cmd.startswith("round "):
@@ -208,8 +213,10 @@ class Search:
         tag = f"{self.run}.{len(self.log)}"
         result, audit = "round " + tag, "saved " + tag
         scores = self.scores(budget)
+        leaders = 0
         for slot in range(width):
             owned = [s for s in scores if s[-1] in full[slot::width]]
+            leaders += min(len(owned), 2)
             result += f" [{slot} {len(owned)}"
             audit += f" [{slot} "
             for *_, ids in owned:
@@ -220,6 +227,11 @@ class Search:
                     str(len(g)) for g in self.groups(ids))
             audit += "]"
             result += "]"
+        n = len(scores)
+        visits = 0 if self.previous == (width, budget) else n*len(self.live)
+        self.previous = (width, budget)
+        self.stats = (f"visits {visits} scores {n} groups {32*n} reply "
+                      f"{64*width + 48*n + 72*leaders}")
         return result + " " + self.execute(f"plan {budget}"), audit
 
     def hunt(self, cause, skips, budget, reverse):

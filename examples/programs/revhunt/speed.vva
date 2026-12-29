@@ -1,0 +1,70 @@
+// Measure the scoring kernel only. Parsing, validation, evidence changes,
+// formatting and compilation all lie outside the clock intervals.
+mod history;
+mod evidence;
+mod ancestry;
+mod scoring;
+mod layout;
+mod leaders;
+mod worker;
+mod inspect;
+mod counters;
+
+use crate::evidence::{Evidence, Outcome};
+use crate::worker::Batch;
+
+fn report_top(batch: &Batch, out: &mut String) {
+    let mut top = leaders::empty();
+    for r in &batch.replies {
+        leaders::merge(&mut top, &r.top);
+    }
+    for item in &top.entries {
+        let s = item.score;
+        out.push_str(&format!(" {}+{}={}/{}", s.first, s.second, s.worst, s.squares));
+    }
+}
+
+fn sample(clock: &mut Clock, e: &Evidence, sets: &[u64], saved: &Batch,
+          retain: bool, out: &mut String) -> Batch {
+    let config = layout::Layout { width: 1, budget: 2 };
+    let s = worker::snapshot(e, config);
+    let empty = worker::empty();
+    let baseline = if retain { saved } else { &empty };
+    let start = clock.nanoseconds().unwrap();
+    let result = worker::serial(s, sets, baseline);
+    let elapsed = clock.nanoseconds().unwrap() - start;
+    // Recheck all cells, membership, leaders and group sizes after timing.
+    assert!(inspect::check(e, sets, s.tag, &result).is_ok());
+    out.push_str(&format!("{} ", elapsed));
+    counters::report(&result, out);
+    report_top(&result, out);
+    out.push('\n');
+    result
+}
+
+fn series(clock: &mut Clock, sets: &[u64], retain: bool, out: &mut String) {
+    let mut e = evidence::start(sets, 1);
+    let mut saved = worker::empty();
+    for step in 0..4 {
+        if step != 0 {
+            let answer = if step == 3 { Outcome::Skip } else { Outcome::Pass };
+            assert!(evidence::record(&mut e, sets, step, answer).is_ok());
+        }
+        let batch = sample(clock, &e, sets, &saved, retain, out);
+        saved = batch;
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, mut clock: Clock) {
+    let bytes = input.read_to_end().unwrap();
+    let text = std::str::from_utf8(&bytes).unwrap();
+    for graph in text.lines() {
+        let h = history::parse(graph).ok().unwrap();
+        assert!(h.rows.len() >= 5);
+        let sets = ancestry::build(&h);
+        let mut buffer = String::new();
+        series(&mut clock, &sets, false, &mut buffer);
+        series(&mut clock, &sets, true, &mut buffer);
+        out.write(buffer.as_bytes());
+    }
+}

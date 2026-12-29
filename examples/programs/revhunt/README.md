@@ -13,8 +13,8 @@ From the repository root with VALVALIA_COMPILER pointing at the binary beside li
 ```sh
 p=examples/programs/revhunt
 echo 'R A:R B:R T:B,A | graph' | "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter --grant input --grant out
-python3 -B "$p/check.py" interpreter --through 10
-python3 -B "$p/check.py" native --through 10
+python3 -B "$p/check.py" interpreter --through 11
+python3 -B "$p/check.py" native --through 11
 ```
 
 The check also builds the independent witness with rustc and saves input and
@@ -68,3 +68,19 @@ even when the same choices would still win. The first matching reply for a
 pending test remains valid after its partner reports. The script can exercise
 rejection with deliver missing, slot, version, count, group or size. These
 alter the last proposal only. Retry with round to use the last accepted state.
+
+cost shows the most recently accepted round's cause placements, scores,
+retained mask bytes and modeled reply bytes. Each reply has eight 64-bit
+header words, six per examined choice and nine per leader. Four masks
+(32 bytes) per choice stay available for reuse. These counts exclude
+collection metadata and allocation overhead. Updating intersects masks
+without placing individual causes again.
+
+The speed entry additionally takes --grant clock. For each shape it
+compares four rounds on one serial slot with budget two. The evidence
+sequence is empty, pass A, pass B, skip C. Each measured interval covers
+worker scoring, including the local top two. The owner checks the result
+outside the interval. check.py compares all rows before reporting the median
+sum of four intervals over three runs. Timings exclude compilation. Rust
+uses parent walks and retains explicit groups. Visits count new cause
+placements, excluding pruning, eligibility tests and validation.

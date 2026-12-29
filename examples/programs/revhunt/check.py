@@ -120,6 +120,13 @@ def cases(stage):
                                      "round 2 2;audit;state")
 
 
+    if stage >= 11:
+        from speed import WORKLOADS
+        for graph in WORKLOADS.values():
+            yield Search(graph).case("cost;round 1 2;cost;pass A;hold 1 2;deliver ok;cost;"
+                                     "pass B;round 1 2;cost;skip C;round 1 2;cost;restart;cost")
+
+
 def run(cmd, data=b"", timeout=300):
     result = subprocess.run(cmd, cwd=ROOT, input=data, stdout=subprocess.PIPE,
                             timeout=timeout, check=True)
@@ -155,6 +162,9 @@ def check(engine, stage):
     if stage >= 3:
         from mutation import check_skip
         check_skip(run, cmd, WORK, HERE, fixture)
+    if stage >= 11:
+        from speed import measure
+        measure(engine, run, V, FLAGS, GRANTS, rust, WORK)
     return len(tests)
 
 
