@@ -1,0 +1,16 @@
+linear struct Undo { previous: i32 }
+impl Undo {
+    fn make() -> Self { Self { previous: 7 } }
+    fn restore(self) -> i32 {
+        let Undo { previous } = self;
+        previous
+    }
+}
+fn visit(cut: bool) -> i32 {
+    let token = Undo::make();
+    if cut {
+        return token.restore();
+    }
+    token.restore()
+}
+pub fn main() { assert_eq!(visit(true), 7); }

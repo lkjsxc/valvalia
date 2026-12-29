@@ -1,0 +1,7 @@
+4k3/P7/8/8/8/8/8/4K3 w - - 0 1
+held 0 2 1
+4k3/7P/8/8/8/8/8/4K3 w - - 0 1
+held 1 3 1
+discard 2 1 obsolete
+publish 3 1
+depth 1 best h7h8q score 900 line h7h8q

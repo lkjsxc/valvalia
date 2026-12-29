@@ -1,0 +1,133 @@
+use crate::board::*;
+use crate::geometry::shift;
+
+// Only this module can open a token. Keeping the move inside it also
+// prevents a caller from supplying a different move to undo.
+pub linear struct Undo {
+    delta: Delta,
+}
+
+struct Delta {
+    action: Move,
+    original: i32,
+    captured: i32,
+    victim: usize,
+    rook: usize,
+    rook_to: usize,
+    rights: u8,
+    target: usize,
+    half: u64,
+    full: u64,
+}
+
+fn revoke(square: usize) -> u8 {
+    match square {
+        21 => 2,
+        28 => 1,
+        91 => 8,
+        98 => 4,
+        _ => 0,
+    }
+}
+
+fn put_king(b: &mut Board, side: i32, at: usize) {
+    if side == WHITE {
+        b.white = at;
+    } else {
+        b.black = at;
+    }
+}
+
+// The input is always a generated move. A diagonal pawn step to an
+// empty target takes the pawn on the adjacent file before testing check.
+pub fn make(b: &mut Board, m: Move) -> Undo {
+    let side = b.side;
+    let original = b.cells[m.from];
+    let kind = original * side;
+    let mut victim = m.to;
+    if kind == PAWN && m.to == b.target && b.cells[m.to] == 0
+        && file(m.from) != file(m.to) {
+        victim = shift(m.to, -10 * side);
+    }
+    let mut rook = NONE;
+    let mut rook_to = NONE;
+    if kind == KING {
+        if m.to == m.from + 2 {
+            rook = m.from + 3;
+            rook_to = m.from + 1;
+        }
+        if m.to + 2 == m.from {
+            rook = m.from - 4;
+            rook_to = m.from - 1;
+        }
+    }
+    let captured = b.cells[victim];
+    let delta = Delta {
+        action: m,
+        original,
+        captured,
+        victim,
+        rook,
+        rook_to,
+        rights: b.rights,
+        target: b.target,
+        half: b.half,
+        full: b.full,
+    };
+    b.cells[m.from] = 0;
+    b.cells[victim] = 0;
+    b.cells[m.to] = if m.promotion == 0 { original } else { side * m.promotion };
+    if rook != NONE {
+        b.cells[rook] = 0;
+        b.cells[rook_to] = side * ROOK;
+    }
+    if kind == KING {
+        put_king(b, side, m.to);
+        b.rights &= if side == WHITE { 12 } else { 3 };
+    }
+    b.rights &= !(revoke(m.from) | revoke(m.to));
+    b.target = NONE;
+    if kind == PAWN && shift(m.from, 20 * side) == m.to {
+        b.target = shift(m.from, 10 * side);
+    }
+    if kind == PAWN || captured != 0 {
+        b.half = 0;
+    } else {
+        b.half += 1;
+    }
+    if side == BLACK {
+        b.full += 1;
+    }
+    b.side = -side;
+    Undo::new(delta)
+}
+
+pub fn undo(b: &mut Board, token: Undo) {
+    let d = token.open();
+    b.side = -b.side;
+    b.rights = d.rights;
+    b.target = d.target;
+    b.half = d.half;
+    b.full = d.full;
+    b.cells[d.action.from] = d.original;
+    b.cells[d.action.to] = 0;
+    b.cells[d.victim] = d.captured;
+    if d.rook != NONE {
+        b.cells[d.rook_to] = 0;
+        b.cells[d.rook] = b.side * ROOK;
+    }
+    if d.original == KING * b.side {
+        let side = b.side;
+        put_king(b, side, d.action.from);
+    }
+}
+
+impl Undo {
+    fn new(delta: Delta) -> Self {
+        Self { delta }
+    }
+
+    fn open(self) -> Delta {
+        self.delta
+    }
+}

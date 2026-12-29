@@ -1,0 +1,116 @@
+// A two-rank border and a file on each side keep every single
+// knight jump and every ray's first stop inside the mailbox.
+pub const WALL: i32 = 9;
+pub const PAWN: i32 = 1;
+pub const KNIGHT: i32 = 2;
+pub const BISHOP: i32 = 3;
+pub const ROOK: i32 = 4;
+pub const QUEEN: i32 = 5;
+pub const KING: i32 = 6;
+
+pub const WHITE: i32 = 1;
+pub const BLACK: i32 = -1;
+pub const NONE: usize = 0;
+
+pub struct Board {
+    pub cells: [i32; 120],
+    pub white: usize,
+    pub black: usize,
+    pub side: i32,
+    pub rights: u8,
+    pub target: usize,
+    pub half: u64,
+    pub full: u64,
+}
+
+pub fn square(file: usize, rank: usize) -> usize {
+    21 + rank * 10 + file
+}
+
+pub fn file(at: usize) -> usize {
+    at % 10 - 1
+}
+
+pub fn rank(at: usize) -> usize {
+    at / 10 - 2
+}
+
+pub fn name(at: usize) -> String {
+    let mut s = String::new();
+    s.push((b'a' + file(at) as u8) as char);
+    s.push((b'1' + rank(at) as u8) as char);
+    s
+}
+
+pub fn empty() -> Board {
+    let mut cells = [WALL; 120];
+    for y in 0..8 {
+        for x in 0..8 {
+            cells[square(x, y)] = 0;
+        }
+    }
+    Board {
+        cells,
+        white: NONE,
+        black: NONE,
+        side: WHITE,
+        rights: 0,
+        target: NONE,
+        half: 0,
+        full: 1,
+    }
+}
+
+pub fn piece(c: u8) -> i32 {
+    match c {
+        b'P' => PAWN,
+        b'N' => KNIGHT,
+        b'B' => BISHOP,
+        b'R' => ROOK,
+        b'Q' => QUEEN,
+        b'K' => KING,
+        b'p' => -PAWN,
+        b'n' => -KNIGHT,
+        b'b' => -BISHOP,
+        b'r' => -ROOK,
+        b'q' => -QUEEN,
+        b'k' => -KING,
+        _ => 0,
+    }
+}
+
+pub fn letter(piece: i32) -> char {
+    let letters = b"kqrbnp.PNBRQK";
+    letters[(6 + piece) as usize] as char
+}
+
+#[derive(Clone, Copy)]
+pub struct Move {
+    pub from: usize,
+    pub to: usize,
+    pub promotion: i32,
+}
+
+pub fn coordinate(m: Move) -> String {
+    let mut s = name(m.from);
+    s.push_str(&name(m.to));
+    if m.promotion != 0 {
+        s.push(letter(-m.promotion));
+    }
+    s
+}
+
+// One private scratch position per worker. All recursive changes to
+// the copy use linear undo, including the move at the root.
+pub fn copy_position(b: &Board) -> Board {
+    Board {
+        cells: b.cells,
+        white: b.white,
+        black: b.black,
+        side: b.side,
+        rights: b.rights,
+        target: b.target,
+        half: b.half,
+        full: b.full,
+    }
+}

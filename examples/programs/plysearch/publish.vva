@@ -1,0 +1,94 @@
+// All I/O stays with the owner. Each position replacement and each
+// new iterative search invalidates the old publication cursor, even if
+// exactly the same pieces will be searched again.
+use crate::command::{error, Error};
+use crate::batch::{self, Batch, Request};
+use crate::score::{self, Line};
+
+pub struct Cursor {
+    pub id: u64,
+    pub next: usize,
+    pub cancelled: bool,
+}
+
+pub fn initial() -> Cursor {
+    Cursor { id: 1, next: 1, cancelled: false }
+}
+
+pub fn restart(cursor: &mut Cursor) -> Result<(), Error> {
+    if cursor.id == u64::MAX {
+        return Err(error("ids-exhausted"));
+    }
+    cursor.id += 1;
+    cursor.next = 1;
+    cursor.cancelled = false;
+    Ok(())
+}
+
+fn rejection(cursor: &Cursor, batch: &Batch) -> Option<&'static str> {
+    let tag = batch.request;
+    if cursor.cancelled {
+        return Some("cancelled");
+    }
+    if tag.id != cursor.id {
+        return Some("obsolete");
+    }
+    if tag.depth < cursor.next {
+        return Some("duplicate");
+    }
+    if tag.depth > cursor.next {
+        return Some("early");
+    }
+    if !batch::complete(batch) {
+        return Some("incomplete");
+    }
+    None
+}
+
+enum State<'a> {
+    Pending(&'a Batch),
+    Accepted(&'a Line, String),
+    Rejected(&'static str),
+}
+
+struct Delivery<'a> {
+    tag: Request,
+    state: State<'a>,
+}
+
+// Advance the cursor once. A selected line borrows its batch until
+// the owner has formatted it. Neither branch writes the worker tables.
+fn collect<'a>(cursor: &mut Cursor, delivery: &mut Delivery<'a>, logged: bool) -> String {
+    let tag = delivery.tag;
+    loop {
+        let state = &delivery.state;
+        match state {
+            State::Pending(batch) => {
+                if let Some(reason) = rejection(cursor, *batch) {
+                    delivery.state = State::Rejected(reason);
+                } else {
+                    let mut header = String::new();
+                    if logged {
+                        header = format!("publish {} {}\n", tag.id, tag.depth);
+                    }
+                    let line = batch::winner(*batch);
+                    cursor.next += 1;
+                    delivery.state = State::Accepted(line, header);
+                }
+            }
+            State::Accepted(line, header) => {
+                let mut text = header.clone();
+                text.push_str(&score::write(*line, tag.depth));
+                return text;
+            }
+            State::Rejected(reason) => {
+                return format!("discard {} {} {}", tag.id, tag.depth, *reason);
+            }
+        }
+    }
+}
+
+pub fn submit(cursor: &mut Cursor, batch: &Batch, logged: bool) -> String {
+    let mut delivery = Delivery { tag: batch.request, state: State::Pending(batch) };
+    collect(cursor, &mut delivery, logged)
+}

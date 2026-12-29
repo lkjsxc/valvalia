@@ -1,0 +1,7 @@
+struct Line { path: String }
+fn publish(line: Line) -> usize { line.path.len() }
+pub fn main() {
+    let line = Line { path: String::from("a7a8q") };
+    let n = publish(line);
+    assert_eq!(n, 5);
+}

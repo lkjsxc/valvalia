@@ -1,0 +1,99 @@
+mod history;
+mod publish;
+mod analysis;
+mod batch;
+mod worker;
+mod rounds;
+mod table;
+mod frames;
+mod prune;
+mod score;
+mod material;
+mod reference;
+mod divide;
+mod legal;
+mod play;
+mod trace;
+mod generate;
+mod geometry;
+mod board;
+mod fen;
+mod notation;
+
+mod owner;
+mod command;
+mod pending;
+
+use owner::{Owner, Output};
+
+fn write(out: &mut Stdout, mut text: String) {
+    text.push('\n');
+    out.write(text.as_bytes());
+}
+
+fn process(owner: &mut Owner, bytes: &[u8], out: &mut Stdout) {
+    let line = match std::str::from_utf8(bytes) {
+        Ok(s) => s,
+        Err(e) => {
+            write(out, format!("error {} utf8", e.valid_up_to()));
+            return;
+        }
+    };
+    let command = match command::parse(line) {
+        Ok(c) => c,
+        Err(e) => {
+            write(out, format!("error {} {}", e.at, e.reason));
+            return;
+        }
+    };
+    match owner::execute(owner, command) {
+        Ok(Output::Text(text)) => write(out, text),
+        Ok(Output::Rounds(limit)) => {
+            for depth in 1..limit + 1 {
+                let text = analysis::advance(&mut owner.session, &mut owner.board, depth);
+                write(out, text);
+            }
+        }
+        Err(e) => write(out, format!("error {} {}", e.at, e.reason)),
+    }
+}
+
+// One incomplete line can span several short reads. A caller can
+// submit joined work without closing stdin or waiting for another line.
+fn stream(input: &mut Stdin, out: &mut Stdout) {
+    let mut owner = owner::open();
+    let mut pending = Vec::new();
+    let mut block = [0u8; 4096];
+    loop {
+        let n = match input.read(&mut block) {
+            Ok(count) => count,
+            Err(_) => {
+                write(out, String::from("error 0 input"));
+                return;
+            }
+        };
+        if n == 0 {
+            if !pending.is_empty() {
+                process(&mut owner, &pending, out);
+            }
+            return;
+        }
+        let mut start = 0;
+        for i in 0..n {
+            if block[i] == b'\n' {
+                pending.extend_from_slice(&block[start..i]);
+                if pending.last() == Some(&b'\r') {
+                    pending.pop();
+                }
+                process(&mut owner, &pending, out);
+                pending.clear();
+                start = i + 1;
+            }
+        }
+        pending.extend_from_slice(&block[start..n]);
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    stream(&mut input, &mut out);
+}
