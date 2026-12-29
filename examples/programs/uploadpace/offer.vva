@@ -1,0 +1,101 @@
+use crate::model::{Action, Plan};
+use crate::queue::Client;
+use crate::read::Fault;
+
+// An offer quotes a specific prefix. No client credit has been deducted yet.
+#[derive(Clone, Copy)]
+pub struct Range {
+    pub upload: usize,
+    pub offset: usize,
+    pub count: usize,
+}
+
+pub struct Member {
+    pub id: usize,
+    pub state: Client,
+    pub ranges: Vec<Range>,
+}
+
+impl Member {
+    pub fn new(plan: &Plan, id: usize) -> Member {
+        Member {
+            id,
+            state: Client::new(plan.clients[id]),
+            ranges: Vec::new(),
+        }
+    }
+
+    fn apply(&mut self, plan: &Plan, tick: usize) -> Result<(), Fault> {
+        self.state.meter.begin();
+        for event in &plan.events {
+            if event.tick != tick {
+                continue;
+            }
+            match event.action {
+                Action::Client(id, limit) => {
+                    if id == self.id {
+                        self.state.meter.replace(limit);
+                    }
+                }
+                Action::Start(i) => {
+                    let spec = &plan.uploads[i];
+                    if spec.client == self.id {
+                        self.state.enqueue(i, spec.length);
+                    }
+                }
+                Action::Cancel(i) => {
+                    if plan.uploads[i].client == self.id && self.state.cancel(i).is_none() {
+                        return Err(Fault { kind: "closed", at: event.at + 1 });
+                    }
+                }
+                Action::Link(_) => {}
+            }
+        }
+        self.state.meter.refill();
+        Ok(())
+    }
+
+    fn quote(&mut self) {
+        self.ranges.clear();
+        let mut available = self.state.meter.available();
+        for item in &self.state.queue {
+            if available == 0 {
+                break;
+            }
+            let count = item.remaining().min(available);
+            self.ranges.push(Range {
+                upload: item.upload,
+                offset: item.offset,
+                count,
+            });
+            available -= count;
+        }
+    }
+
+    pub fn prepare(&mut self, plan: &Plan, tick: usize) -> Result<(), Fault> {
+        self.apply(plan, tick)?;
+        self.quote();
+        Ok(())
+    }
+
+    pub fn verify(&self, plan: &Plan) -> bool {
+        let mut remaining = self.state.meter.available();
+        for i in 0..self.state.queue.len() {
+            if remaining == 0 {
+                return self.ranges.len() == i;
+            }
+            if i >= self.ranges.len() {
+                return false;
+            }
+            let head = self.state.queue[i];
+            let item = self.ranges[i];
+            if item.upload != head.upload || item.offset != head.offset ||
+                item.count != head.remaining().min(remaining) ||
+                plan.uploads[head.upload].client != self.id {
+                return false;
+            }
+            remaining -= item.count;
+        }
+        self.ranges.len() == self.state.queue.len()
+    }
+}

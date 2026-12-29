@@ -1,0 +1,116 @@
+// Fault injection after the join. Reuse the original snapshot on every
+// attempt, then accept a correct set from precisely the same workers.
+mod arbitrate;
+mod audit;
+mod circuit;
+mod grant;
+mod meter;
+mod model;
+mod offer;
+mod queue;
+mod read;
+mod refill;
+mod review;
+mod serial;
+mod slots;
+mod trace;
+mod transition;
+mod workers;
+
+use arbitrate::{Book, refill_link};
+use circuit::Tape;
+use model::Plan;
+use read::Fault;
+use serial::Owner;
+use slots::{Layout, Slot};
+use workers::{Delivery, Status, Workers};
+
+fn rejected(answer: Result<Vec<Slot>, Fault>) {
+    let Err(error) = answer else { panic!("accepted broken reply"); };
+    assert!(error.kind == "protocol" && error.at == 0);
+}
+
+fn check_offers(plan: &Plan, layout: &Layout, workers: &mut Workers) -> Vec<Slot> {
+    for fault in 0..10 {
+        let mut replies = workers.offers(plan);
+        assert!(replies[0].source == 1 && replies[1].source == 0);
+        let reply = &mut replies[1];
+        match fault {
+            0 => reply.source = 1,
+            1 => reply.tick += 1,
+            2 => reply.state.id = 3,
+            3 => reply.status = Status::Closed(7),
+            4 => reply.state.members[0].id = 1,
+            5 => reply.state.members[0].state.meter.spend(1),
+            6 => reply.state.members[0].ranges[0].offset += 1,
+            7 => reply.state.members[0].ranges[0].count -= 1,
+            8 => { reply.state.members[0].state.queue.pop(); }
+            _ => { replies.pop(); }
+        }
+        rejected(transition::proposals(plan, layout, 0, &workers.slots, replies));
+    }
+    let replies = workers.offers(plan);
+    assert!(workers.slots[0].members[0].state.queue.is_empty());
+    transition::proposals(plan, layout, 0, &workers.slots, replies).unwrap()
+}
+
+fn check_decision(plan: &Plan, layout: &Layout, offered: &[Slot]) -> Book {
+    let before = Owner::new(plan);
+    let mut next = Owner::new(plan);
+    refill_link(&mut next, plan, 0);
+    let mut book = Book::new(plan.clients.len());
+    let mut tape = Tape::empty();
+    tape.decide(&mut next, &mut book, layout, offered);
+    book.trace = tape.expand(0);
+    assert!(review::decision(plan, 0, &before, &next, layout, offered, &book));
+    assert!(next.next == 1);
+    next.next = 0;
+    assert!(!review::decision(plan, 0, &before, &next, layout, offered, &book));
+    next.next = 1;
+    book.cursors[1].total += 1;
+    assert!(!review::decision(plan, 0, &before, &next, layout, offered, &book));
+    book.cursors[1].total -= 1;
+    book.trace.runs[0].upload = 2;
+    assert!(!review::decision(plan, 0, &before, &next, layout, offered, &book));
+    book.trace.runs[0].upload = 0;
+    assert!(review::decision(plan, 0, &before, &next, layout, offered, &book));
+    book
+}
+
+fn check_receipts(layout: &Layout, staged: &mut Workers, delivery: &Delivery<'_>) {
+    for fault in 0..7 {
+        let mut replies = staged.grants(delivery, true);
+        assert!(replies[0].source == 1 && replies[1].source == 0);
+        let reply = &mut replies[1];
+        match fault {
+            0 => reply.tick = 1,
+            1 => reply.source = 1,
+            2 => reply.state.tick = 0,
+            3 => reply.status = Status::Offered,
+            4 => reply.state.members[0].state.queue[0].offset = 0,
+            5 => reply.state.members[0].state.meter.spend(1),
+            _ => { reply.state.members[0].state.queue.clear(); }
+        }
+        rejected(transition::receipts(layout, 0, &staged.slots, &delivery.book, replies));
+    }
+    let replies = staged.grants(delivery, true);
+    let closing = transition::receipts(layout, 0, &staged.slots, &delivery.book, replies).unwrap();
+    let saved = &staged.slots[0].members[0].state;
+    let paid = &closing[0].members[0].state;
+    assert!(saved.meter.available() == 4 && saved.queue.len() == 2);
+    assert!(paid.meter.available() == 2 && paid.queue.len() == 1);
+    assert!(paid.queue[0].upload == 1 && paid.queue[0].offset == 1);
+}
+
+pub fn main(threads: Threads) {
+    let (_, plan) = read::parse("team 2 striped reverse 1 2 3 3 0 4 4 1 4 4 0 start 0 A 1 0 start 0 B 6 0 start 1 C 4").unwrap();
+    let layout = Layout::striped(2, 2);
+    let mut workers = Workers::new(layout.assign(&plan));
+    let offered = check_offers(&plan, &layout, &mut workers);
+    let book = check_decision(&plan, &layout, &offered);
+    let current = grant::distribute(&offered, &book);
+    let delayed = Vec::new();
+    let delivery = Delivery { book, current, delayed: &delayed };
+    let mut staged = Workers::new(offered);
+    check_receipts(&layout, &mut staged, &delivery);
+}

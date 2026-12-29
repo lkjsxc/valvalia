@@ -1,0 +1,129 @@
+use crate::model::Limit;
+use crate::queue::Head;
+use crate::refill;
+use std::marker::Invariant;
+
+#[derive(Clone, Copy)]
+pub struct Account {
+    pub opening: usize,
+    pub added: usize,
+    pub cut: usize,
+    pub overflow: usize,
+    pub spent: usize,
+    pub closing: usize,
+}
+
+impl Account {
+    pub fn check(&self) {
+        assert!(self.opening + self.added ==
+                self.cut + self.overflow + self.spent + self.closing);
+    }
+
+    pub fn write(&self, tick: usize, id: usize, text: &mut String) {
+        self.check();
+        text.push_str(&format!("meter {} {} {} {} {} {} {} {}\n",
+            tick, id, self.opening, self.added, self.cut,
+            self.overflow, self.spent, self.closing));
+    }
+}
+
+pub sealed struct Meter {
+    capacity: usize,
+    rate: usize,
+    credit: usize,
+    opening: usize,
+    cut: usize,
+    overflow: usize,
+    spent: usize,
+}
+
+impl Invariant for Meter {
+    fn holds(&self) -> bool {
+        self.credit <= self.capacity
+    }
+}
+
+impl Meter {
+    pub fn empty(limit: Limit) -> Meter {
+        Meter {
+            capacity: limit.capacity, rate: limit.rate, credit: 0,
+            opening: 0, cut: 0, overflow: 0, spent: 0,
+        }
+    }
+
+    pub fn limit(&self) -> Limit {
+        Limit { capacity: self.capacity, rate: self.rate }
+    }
+
+    pub fn snapshot(&self) -> Meter {
+        Meter {
+            capacity: self.capacity, rate: self.rate, credit: self.credit,
+            opening: self.opening, cut: self.cut, overflow: self.overflow, spent: self.spent,
+        }
+    }
+
+    pub fn available(&self) -> usize {
+        self.credit
+    }
+
+    pub fn begin(&mut self) {
+        self.opening = self.credit;
+        self.cut = 0;
+        self.overflow = 0;
+        self.spent = 0;
+    }
+
+    // A second edit to this meter at the same tick sees the reduced credit.
+    pub fn replace(&mut self, limit: Limit) {
+        let lost = self.credit.saturating_sub(limit.capacity);
+        *self.install(limit) += lost;
+    }
+
+    fn install(&mut self, limit: Limit) -> &mut usize {
+        self.rate = limit.rate;
+        self.capacity = limit.capacity;
+        if self.credit > limit.capacity {
+            self.credit = limit.capacity;
+        }
+        &mut self.cut
+    }
+
+    pub fn refill(&mut self) {
+        let added = self.credit + self.rate;
+        self.credit = added.min(self.capacity);
+        self.overflow = added - self.credit;
+    }
+
+    pub fn alongside(&mut self, queue: &[Head], copy: bool) -> usize {
+        let added = self.credit + self.rate;
+        let pending = if copy {
+            let (new, bytes) = par {
+                refill::bounded(self.credit, self.capacity, self.rate),
+                refill::backlog(queue)
+            };
+            self.credit = new;
+            bytes
+        } else {
+            let (_, bytes) = par {
+                refill::credit(&mut self.credit, self.capacity, self.rate),
+                refill::backlog(queue)
+            };
+            bytes
+        };
+        self.overflow = added - self.credit;
+        pending
+    }
+
+    pub fn spend(&mut self, count: usize) {
+        assert!(count <= self.credit);
+        self.credit -= count;
+        self.spent += count;
+    }
+
+    pub fn account(&self) -> Account {
+        Account {
+            opening: self.opening, added: self.rate, cut: self.cut,
+            overflow: self.overflow, spent: self.spent, closing: self.credit,
+        }
+    }
+}

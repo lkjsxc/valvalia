@@ -1,0 +1,56 @@
+use crate::arbitrate::{Book, refill_link};
+use crate::retry::Replay;
+use crate::grant;
+use crate::circuit::Tape;
+use crate::audit::Audit;
+use crate::model::Plan;
+use crate::read::Fault;
+use crate::serial::Owner;
+use crate::slots::{self, Layout, Slot};
+
+pub fn record(report: &mut Audit, plan: &Plan, tick: usize, owner: &Owner,
+              layout: &Layout, slots: &[Slot], book: &Book) {
+    report.begin(plan, tick, &book.trace, owner.link.account());
+    for i in 0..plan.clients.len() {
+        let member = layout.member(slots, i);
+        report.client(plan, tick, i, &member.state);
+    }
+    report.close(plan, tick, owner.next);
+}
+
+pub fn run(plan: &Plan, mode: &str) -> Result<String, Fault> {
+    let layout = Layout::striped(plan.clients.len(), 2);
+    let mut slots = layout.assign(plan);
+    let mut owner = Owner::new(plan);
+    let mut report = Audit::new(plan);
+    let mut replay = Replay::new();
+    let retry = mode == "retry";
+    let compact = mode == "compact";
+    let mut encoded = String::new();
+    for tick in 0..plan.ticks {
+        slots::prepare(&mut slots, plan, &layout, tick)?;
+        refill_link(&mut owner, plan, tick);
+        let mut book = Book::new(plan.clients.len());
+        if mode == "fast" || compact {
+            let mut tape = Tape::empty();
+            tape.decide(&mut owner, &mut book, &layout, &slots);
+            if compact {
+                tape.write(plan, tick, &mut encoded);
+            }
+            book.trace = tape.expand(tick);
+        } else {
+            book.decide(&mut owner, &slots, &layout, tick);
+        }
+        let batches = grant::distribute(&slots, &book);
+        if retry {
+            replay.challenge(&mut slots, &book, &batches);
+        }
+        assert!(grant::settle(&mut slots, &book, batches));
+        if retry {
+            replay.after(&mut slots, &book);
+        }
+        record(&mut report, plan, tick, &owner, &layout, &slots, &book);
+    }
+    report.finish(plan);
+    if compact { Ok(encoded) } else { Ok(report.text) }
+}

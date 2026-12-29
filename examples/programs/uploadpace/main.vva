@@ -1,0 +1,55 @@
+mod model;
+mod team;
+mod review;
+mod transition;
+mod workers;
+mod slots;
+mod offer;
+mod arbitrate;
+mod session;
+mod circuit;
+mod grant;
+mod retry;
+mod meter;
+mod refill;
+mod queue;
+mod trace;
+mod serial;
+mod audit;
+mod read;
+
+use read::Fault;
+
+fn request(line: &str) -> Result<String, Fault> {
+    let (mode, plan) = read::parse(line)?;
+    match mode.as_str() {
+        "offer" | "retry" | "fast" | "compact" => session::run(&plan, mode.as_str()),
+        "team" => team::run(&plan),
+        "ledger" => serial::schedule(&plan, true, "ledger"),
+        "loan" | "copy" => serial::schedule(&plan, true, mode.as_str()),
+        "send" => serial::schedule(&plan, false, "send"),
+        "inspect" => {
+            if plan.events.iter().any(|e| matches!(e.action, model::Action::Cancel(_))) {
+                serial::schedule(&plan, false, "send")?;
+            }
+            Ok(plan.describe())
+        }
+        _ => Err(Fault { kind: "mode", at: 1 }),
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let bytes = input.read_to_end().unwrap();
+    let Ok(batch) = String::from_utf8(bytes) else {
+        out.write(b"error utf8 0\n.\n");
+        return;
+    };
+    for line in batch.lines() {
+        let reply = match request(line) {
+            Ok(text) => text,
+            Err(e) => format!("error {} {}\n", e.kind, e.at),
+        };
+        out.write(reply.as_bytes());
+        out.write(b".\n");
+    }
+}

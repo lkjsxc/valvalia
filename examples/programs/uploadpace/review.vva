@@ -1,0 +1,153 @@
+// Check a decision against pre-charge queues. The arbiter skips complete
+// circuits over offers. Here we replay the expanded runs by deleting
+// exhausted clients from a ring, without using offers or circuit metadata.
+use crate::arbitrate::Book;
+use crate::model::{Action, Plan};
+use crate::queue::Client;
+use crate::serial::Owner;
+use crate::slots::{Layout, Slot};
+use crate::trace::Run;
+
+struct Allowance {
+    bytes: usize,
+    sent: usize,
+    head: usize,
+    used: usize,
+}
+
+impl Allowance {
+    fn new(client: &Client) -> Allowance {
+        let mut length = 0usize;
+        for head in &client.queue {
+            length += head.remaining();
+        }
+        let bytes = length.min(client.meter.available());
+        Allowance { bytes, sent: 0, head: 0, used: 0 }
+    }
+
+    fn accept(&mut self, client: &Client, run: &Run) -> bool {
+        if run.count == 0 || run.count > self.bytes - self.sent ||
+            self.head >= client.queue.len() {
+            return false;
+        }
+        let head = client.queue[self.head];
+        if run.upload != head.upload || run.offset != head.offset + self.used ||
+            run.count > head.remaining() - self.used {
+            return false;
+        }
+        self.sent += run.count;
+        self.used += run.count;
+        if self.used == head.remaining() {
+            self.head += 1;
+            self.used = 0;
+        }
+        true
+    }
+}
+
+struct Ring {
+    clients: Vec<Allowance>,
+    active: Vec<usize>,
+    turn: usize,
+    next: usize,
+    balance: usize,
+    previous: Option<usize>,
+}
+
+impl Ring {
+    fn new(layout: &Layout, offered: &[Slot], next: usize, balance: usize) -> Ring {
+        let mut clients = Vec::new();
+        for id in 0..layout.places.len() {
+            let member = layout.member(offered, id);
+            clients.push(Allowance::new(&member.state));
+        }
+        let mut active = Vec::new();
+        for distance in 0..clients.len() {
+            let id = (next + distance) % clients.len();
+            if clients[id].bytes > 0 {
+                active.push(id);
+            }
+        }
+        Ring { clients, active, turn: 0, next, balance, previous: None }
+    }
+
+    fn visit(&mut self, layout: &Layout, offered: &[Slot], run: &Run) -> bool {
+        if self.active.is_empty() || run.count > self.balance ||
+            (self.active.len() > 1 && run.count > 1) || self.previous == Some(run.upload) {
+            return false;
+        }
+        let id = self.active[self.turn];
+        let member = layout.member(offered, id);
+        let allowance = &mut self.clients[id];
+        if !allowance.accept(&member.state, run) {
+            return false;
+        }
+        if allowance.sent == allowance.bytes {
+            self.active.remove(self.turn);
+        } else {
+            self.turn += 1;
+        }
+        if self.turn == self.active.len() {
+            self.turn = 0;
+        }
+        self.next = (id + 1) % self.clients.len();
+        self.balance -= run.count;
+        self.previous = Some(run.upload);
+        true
+    }
+
+    fn settled(&self, closing: &Owner, book: &Book) -> bool {
+        if self.balance > 0 && !self.active.is_empty() {
+            return false;
+        }
+        if self.next != closing.next || self.balance != closing.link.available() ||
+            book.cursors.len() != self.clients.len() {
+            return false;
+        }
+        for id in 0..self.clients.len() {
+            if book.cursors[id].total != self.clients[id].sent {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+// Verify the link ledger against the saved state and every intervening
+// replacement. Credit discarded between two changes cannot reappear.
+fn budget(plan: &Plan, tick: usize, before: &Owner, after: &Owner) -> Option<usize> {
+    let mut limit = before.link.limit();
+    let opening = before.link.available();
+    let mut keep = opening;
+    for event in &plan.events {
+        if event.tick == tick {
+            if let Action::Link(edit) = event.action {
+                keep = keep.min(edit.capacity);
+                limit = edit;
+            }
+        }
+    }
+    let amount = limit.capacity.min(keep + limit.rate);
+    let account = after.link.account();
+    if after.link.limit().capacity != limit.capacity || account.added != limit.rate ||
+        account.opening != opening || account.cut != opening - keep ||
+        account.overflow != keep + limit.rate - amount ||
+        account.closing + account.spent != amount {
+        return None;
+    }
+    Some(amount)
+}
+
+pub fn decision(plan: &Plan, tick: usize, before: &Owner, after: &Owner,
+                layout: &Layout, offered: &[Slot], book: &Book) -> bool {
+    let Some(amount) = budget(plan, tick, before, after) else {
+        return false;
+    };
+    let mut ring = Ring::new(layout, offered, before.next, amount);
+    for run in &book.trace.runs {
+        if run.tick != tick || !ring.visit(layout, offered, run) {
+            return false;
+        }
+    }
+    ring.settled(after, book)
+}

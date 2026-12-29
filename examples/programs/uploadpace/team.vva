@@ -1,0 +1,100 @@
+use crate::arbitrate::{Book, refill_link};
+use crate::audit::Audit;
+use crate::circuit::Tape;
+use crate::grant::{self, Batch};
+use crate::model::Plan;
+use crate::queue::Head;
+use crate::read::Fault;
+use crate::review;
+use crate::serial::Owner;
+use crate::session;
+use crate::slots::Layout;
+use crate::transition;
+use crate::workers::{Delivery, Workers};
+
+struct Team {
+    layout: Layout,
+    workers: Workers,
+    owner: Owner,
+    previous: Vec<Batch>,
+}
+
+impl Team {
+    fn new(plan: &Plan) -> Team {
+        let settings = plan.settings;
+        let layout = Layout::grouped(plan.clients.len(), settings.count, settings.blocks);
+        let workers = Workers::new(layout.assign(plan));
+        Team { layout, workers, owner: Owner::new(plan), previous: Vec::new() }
+    }
+
+    fn tick(&mut self, plan: &Plan, tick: usize, audit: &mut Audit) -> Result<(), Fault> {
+        let offers = self.workers.offers(plan);
+        let proposed = transition::proposals(plan, &self.layout, tick,
+                                              &self.workers.slots, offers)?;
+
+        // Keep both the link decision and client changes tentative. No
+        // worker is given a mutable link meter or circular pointer.
+        let mut next = Owner { link: self.owner.link.snapshot(), next: self.owner.next };
+        refill_link(&mut next, plan, tick);
+        let mut book = Book::new(plan.clients.len());
+        let mut tape = Tape::empty();
+        tape.decide(&mut next, &mut book, &self.layout, &proposed);
+        book.trace = tape.expand(tick);
+        if !review::decision(plan, tick, &self.owner, &next, &self.layout, &proposed, &book) {
+            return Err(Fault { kind: "protocol", at: 0 });
+        }
+        let current = grant::distribute(&proposed, &book);
+        if !grant::accepted(&proposed, &book, &current) {
+            return Err(Fault { kind: "protocol", at: 0 });
+        }
+
+        let mut staged = Workers::new(proposed);
+        let delivery = Delivery { book, current, delayed: &self.previous };
+        let replies = staged.grants(&delivery, plan.settings.reverse);
+        let closing = transition::receipts(&self.layout, tick, &staged.slots,
+                                            &delivery.book, replies)?;
+        session::record(audit, plan, tick, &next, &self.layout, &closing, &delivery.book);
+        self.owner = next;
+        self.workers.slots = closing;
+        self.previous = delivery.current;
+        Ok(())
+    }
+
+    // Transfer all remaining work to the owner, even for slots which have
+    // never received a nonempty grant. Restore global arrival order.
+    fn shutdown(self, plan: &Plan) -> Vec<Head> {
+        let mut pending: Vec<Option<Head>> = vec![None; plan.uploads.len()];
+        for slot in self.workers.slots {
+            assert!(slot.tick == plan.ticks);
+            for member in slot.members {
+                let mut floor = 0usize;
+                for head in member.state.queue {
+                    let i = head.upload;
+                    assert!(i >= floor && plan.uploads[i].client == member.id);
+                    assert!(pending[i].is_none());
+                    pending[i] = Some(head);
+                    floor = i + 1;
+                }
+            }
+        }
+        let mut recovered = Vec::new();
+        for entry in pending {
+            if let Some(head) = entry {
+                recovered.push(head);
+            }
+        }
+        recovered
+    }
+}
+
+pub fn run(plan: &Plan) -> Result<String, Fault> {
+    let mut team = Team::new(plan);
+    let mut audit = Audit::new(plan);
+    for tick in 0..plan.ticks {
+        team.tick(plan, tick, &mut audit)?;
+    }
+    let pending = team.shutdown(plan);
+    audit.recover(plan, &pending);
+    audit.finish(plan);
+    Ok(audit.text)
+}

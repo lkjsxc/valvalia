@@ -1,0 +1,105 @@
+use crate::model::{Plan, Action};
+use crate::offer::{Member, Range};
+use crate::serial::Owner;
+use crate::slots::{Layout, Slot};
+use crate::trace::Trace;
+
+// Each client has a cursor over its quote. The owner advances cursors without
+// modifying the queues. A run can cross a tick boundary only as a new quote.
+pub struct Cursor {
+    pub index: usize,
+    pub used: usize,
+    pub total: usize,
+}
+
+impl Cursor {
+    fn new() -> Cursor {
+        Cursor { index: 0, used: 0, total: 0 }
+    }
+
+    pub fn current(&self, member: &Member) -> Option<Range> {
+        if self.index == member.ranges.len() {
+            return None;
+        }
+        let range = member.ranges[self.index];
+        assert!(self.used < range.count);
+        Some(Range {
+            upload: range.upload,
+            offset: range.offset + self.used,
+            count: range.count - self.used,
+        })
+    }
+
+    pub fn take(&mut self, range: Range, count: usize) {
+        assert!(count > 0 && count <= range.count);
+        self.total += count;
+        if range.count == count {
+            self.index += 1;
+            self.used = 0;
+        } else {
+            self.used += count;
+        }
+    }
+}
+
+pub struct Book {
+    pub cursors: Vec<Cursor>,
+    pub trace: Trace,
+    pub idle: usize,
+}
+
+impl Book {
+    pub fn new(n: usize) -> Book {
+        let mut cursors = Vec::new();
+        for _ in 0..n {
+            cursors.push(Cursor::new());
+        }
+        Book { cursors, trace: Trace::empty(), idle: 0 }
+    }
+
+    pub fn decide(&mut self, owner: &mut Owner, slots: &[Slot], layout: &Layout, tick: usize) {
+        // Resolve the slot mapping once. Scanning a client now needs only
+        // its immutable range slice and the matching cursor.
+        let mut quotes: Vec<&[Range]> = Vec::new();
+        for i in 0..self.cursors.len() {
+            let member = layout.member(slots, i);
+            quotes.push(member.ranges.as_slice());
+        }
+        let n = quotes.len();
+        let mut i = owner.next;
+        let mut idle = 0usize;
+        while owner.link.available() > 0 && idle < n {
+            let cursor = &mut self.cursors[i];
+            let ranges = quotes[i];
+            if cursor.index == ranges.len() {
+                idle += 1;
+                self.idle += 1;
+            } else {
+                let item = ranges[cursor.index];
+                self.trace.send(tick, item.upload, item.offset + cursor.used, 1);
+                cursor.used += 1;
+                cursor.total += 1;
+                if cursor.used == item.count {
+                    cursor.used = 0;
+                    cursor.index += 1;
+                }
+                idle = 0;
+                owner.link.spend(1);
+                owner.next = (i + 1) % n;
+            }
+            i = (i + 1) % n;
+        }
+    }
+}
+
+pub fn refill_link(owner: &mut Owner, plan: &Plan, tick: usize) {
+    owner.link.begin();
+    for event in &plan.events {
+        if event.tick == tick {
+            if let Action::Link(limit) = event.action {
+                owner.link.replace(limit);
+            }
+        }
+    }
+    owner.link.refill();
+}

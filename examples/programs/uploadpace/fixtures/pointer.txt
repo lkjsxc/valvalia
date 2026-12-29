@@ -1,0 +1,2 @@
+send 4 2 1 1 0 1 1 1 1 1 0 start 0 A 2 0 start 1 B 2
+send 4 1 1 1 0 1 1 0 start 0 A 2
