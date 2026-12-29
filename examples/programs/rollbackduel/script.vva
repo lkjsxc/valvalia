@@ -17,7 +17,7 @@ pub fn fault(field: usize, reason: &'static str) -> Fault {
 pub enum Command {
     Table,
     Exact,
-    History,
+    Delayed(bool),
     Deliver(Player, usize),
     Play(Pair),
 }
@@ -53,9 +53,9 @@ pub fn parse(line: &str) -> Result<Command, Fault> {
             count(&words, 1)?;
             Ok(Command::Exact)
         }
-        "history" => {
+        "history" | "saved" => {
             count(&words, 1)?;
-            Ok(Command::History)
+            Ok(Command::Delayed(words[0] == "history"))
         }
         "deliver" => {
             count(&words, 3)?;

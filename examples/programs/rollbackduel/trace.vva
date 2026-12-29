@@ -15,3 +15,9 @@ pub fn window(side: Player, frames: &[Frame], out: &mut Stdout) {
             frame.moves.b.code(), frame.row.text()).as_bytes());
     }
 }
+
+pub fn interval(side: Player, first: usize, last: usize, out: &mut Stdout) {
+    if first != 0 {
+        out.write(format!("replay {} {first} {last}\n", side.name()).as_bytes());
+    }
+}

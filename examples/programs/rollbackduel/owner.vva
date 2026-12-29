@@ -10,11 +10,11 @@ pub struct Match {
     b: Client,
 }
 
-pub fn start() -> Match {
+pub fn start(reference: bool) -> Match {
     Match {
         plays: Vec::new(),
-        a: new_client(Player::A),
-        b: new_client(Player::B),
+        a: new_client(Player::A, reference),
+        b: new_client(Player::B, reference),
     }
 }
 
@@ -35,10 +35,11 @@ impl Match {
             return Err(fault(3, "tick"));
         }
         let action = self.plays[tick - 1].get(player);
-        match player {
+        let first = match player {
             Player::A => self.b.receive(tick, action),
             Player::B => self.a.receive(tick, action),
-        }
+        };
+        trace::interval(player.other(), first, self.plays.len(), out);
         self.show(out);
         Ok(())
     }

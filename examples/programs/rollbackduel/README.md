@@ -4,8 +4,8 @@ From the repository root, set `VALVALIA_COMPILER` to the absolute path of a
 valvalia binary with its accompanying `library` directory. Put rustc on PATH.
 
 ```sh
-python3 -B examples/programs/rollbackduel/check.py interpreter --through 3
-python3 -B examples/programs/rollbackduel/check.py native --through 3
+python3 -B examples/programs/rollbackduel/check.py interpreter --through 4
+python3 -B examples/programs/rollbackduel/check.py native --through 4
 ```
 
 The arena table prints the resulting A and B cells for every initial
@@ -29,3 +29,7 @@ d=examples/programs/rollbackduel
 move at tick 2. Each view row starts with client, tick, A and B actions
 (+ known or ? predicted and the initial of the action), then the same
 positions, scores and events as an exact tick. See [history](fixtures/history.txt).
+
+`saved` uses checkpoints. `replay CLIENT FIRST LAST` shows the inclusive
+changed suffix in either mode. A matching or repeated delivery has no
+replay. The reference may also simulate unchanged ticks.

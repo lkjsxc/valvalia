@@ -104,14 +104,25 @@ def view(side, window):
 def delayed(data, offset):
     for line_no, line in enumerate(data.splitlines(), offset+1):
         op, *args = line.split()
-        if op == "history":
+        if op in ("history", "saved"):
             plays, known = [], set()
             continue
         if op == "play":
             plays.append(args)
         else:
             who, t = args
-            known.add(("AB".index(who), int(t)))
+            if who not in ("A", "B"):
+                yield f"error {line_no} 2 player\n"
+                continue
+            t = int(t)
+            if not 1 <= t <= len(plays):
+                yield f"error {line_no} 3 tick\n"
+                continue
+            source = "AB".index(who)
+            old = project(plays, known, 1-source)
+            known.add((source, t))
+            if old[t][0][source] != plays[t-1][source]:
+                yield f"replay {'BA'[source]} {t} {len(plays)}\n"
         yield f"view {len(plays)}\n"
         for side in range(2):
             yield from view(side, project(plays, known, side))
@@ -134,6 +145,9 @@ def check(args, work):
         rows += "".join(exact(data.split("\n", 1)[1], 1))
     if args.through >= 3:
         text = fixture("history")
+        if args.through >= 4:
+            text += fixture("corrections")
+            text += fixture("history").replace("history", "saved")
         rows += "".join(delayed(text, data.count("\n")))
         data += text
     compare("duel", run(cmd, data), rows)
@@ -143,7 +157,7 @@ def check(args, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 4), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 5), required=True)
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as temp:
