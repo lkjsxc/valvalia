@@ -43,10 +43,11 @@ pub struct Scan {
 pub struct Basket {
     pub active: Vec<Scan>,
     next: usize,
+    pub revision: usize,
 }
 
 pub fn empty() -> Basket {
-    Basket { active: Vec::new(), next: 1 }
+    Basket { active: Vec::new(), next: 1, revision: 0 }
 }
 
 impl Basket {
@@ -57,7 +58,18 @@ impl Basket {
         let serial = self.next;
         self.active.push(Scan { serial, item });
         self.next += 1;
-        out.push_str(&format!("scan {serial}\n"));
+        self.revision += 1;
+        out.push_str(&format!("scan {serial} rev {}", self.revision));
+        out.push('\n');
+        Ok(())
+    }
+
+    pub fn void(&mut self, serial: usize, out: &mut String) -> Result<(), Fault> {
+        let index = self.active.iter().position(|s| s.serial == serial)
+            .ok_or(at(3, "inactive"))?;
+        self.active.remove(index);
+        self.revision += 1;
+        out.push_str(&format!("void {serial} rev {}\n", self.revision));
         Ok(())
     }
 
@@ -67,6 +79,16 @@ impl Basket {
             let p = &cat.items[scan.item];
             total += p.cents;
             out.push_str(&format!("unit {} {} {}\n", scan.serial, p.code, p.cents));
+        }
+        let mut quantities = std::collections::BTreeMap::new();
+        for scan in &self.active {
+            let code = cat.items[scan.item].code;
+            *quantities.entry(code).or_insert(0usize) += 1;
+        }
+        for (code, count) in quantities {
+            let item = cat.find(code).unwrap();
+            let amount = count * cat.items[item].cents;
+            out.push_str(&format!("quantity {code} {count} {amount}\n"));
         }
         out.push_str(&format!("sum {total}\n"));
     }

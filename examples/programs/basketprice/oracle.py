@@ -36,6 +36,7 @@ class Basket:
     def __init__(self):
         self.scans = {}
         self.next = 1
+        self.rev = 0
 
 
 class Model:
@@ -63,13 +64,24 @@ class Model:
             code = self.lookup(row, 3)
             require(len(b.scans) < 10, 3, "full")
             b.scans[b.next] = code
-            self.emit("scan", b.next)
+            b.rev += 1
+            self.emit("scan", b.next, "rev", b.rev)
             b.next += 1
+        elif cmd == "void":
+            row.count(3)
+            b = self.baskets[row.number(2, 1, 1)]
+            serial = row.number(3, 1, 65536)
+            require(serial in b.scans, 3, "inactive")
+            del b.scans[serial]
+            b.rev += 1
+            self.emit("void", serial, "rev", b.rev)
         elif cmd == "list":
             row.count(2)
             b = self.baskets[row.number(2, 1, 1)]
             for serial, code in b.scans.items():
                 self.emit("unit", serial, code, self.prices[code])
+            for code, count in sorted(Counter(b.scans.values()).items()):
+                self.emit("quantity", code, count, count * self.prices[code])
             self.emit("sum", sum(self.prices[x] for x in b.scans.values()))
         else:
             raise Fault(1, "command")

@@ -26,3 +26,6 @@ nothing. Use `reset` to start an independent example.
 
 Rust compiles the shared modules with a different entry point. Python builds
 the expected transcript independently before running either executable.
+
+Successful edits increment the revision. `void 1 SERIAL` removes an active
+scan permanently. Lists include quantities and extended prices in code order.

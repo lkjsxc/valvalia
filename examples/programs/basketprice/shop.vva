@@ -21,6 +21,12 @@ impl<'a> Shop<'a> {
                 let item = self.cat.lookup(row, 3)?;
                 self.basket.scan(item, out)
             }
+            "void" => {
+                row.count(3)?;
+                row.number(2, 1, 1)?;
+                let serial = row.number(3, 1, 65536)?;
+                self.basket.void(serial, out)
+            }
             "list" => {
                 row.count(2)?;
                 row.number(2, 1, 1)?;
