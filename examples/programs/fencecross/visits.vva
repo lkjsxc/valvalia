@@ -119,3 +119,8 @@ impl Run {
         }
     }
 }
+
+impl crate::summary::Measure for Stay {
+    type Value = Time;
+    fn value(&self) -> Time { self.duration() }
+}

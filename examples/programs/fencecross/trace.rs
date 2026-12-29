@@ -37,11 +37,23 @@ fn visits(r: &Route, zone: usize, points: &[Point]) -> Vec<Visit> {
 pub fn trace(r: &Route, points: &[Point]) -> String {
     let mut out = vec![];
     let mut events = vec![];
+    let mut summaries = vec![];
     for w in points.windows(2).filter(|w| w[1][0]-w[0][0]>r.gap) {
         out.push(format!("gap {} {}", w[0][0], w[1][0]));
     }
     for (i,yard) in r.yards.iter().enumerate() {
-        for v in visits(r,i,points) {
+        let rows=visits(r,i,points);
+        if r.mode=="scan" {
+            let durations: Vec<_>=rows.iter().map(|v|duration(v.start,v.end)).collect();
+            let mut counts=vec![0;r.bins.len()+1];
+            for &d in &durations {counts[r.bins.partition_point(|b|tick(*b)<=d)]+=1;}
+            let count=durations.iter().filter(|d|**d>=tick(r.dwell)).count();
+            let longest=durations.iter().enumerate().rev().max_by_key(|(_,d)|*d)
+                .map(|(j,t)|format!("{} {t}",rows[j].start)).unwrap_or_else(||"- -".into());
+            let bins=counts.iter().map(ToString::to_string).collect::<Vec<_>>().join(" ");
+            summaries.push(format!("total {} {} {count} {longest} {bins}",yard.name,super::sum::sum(&durations)));
+        }
+        for v in rows {
             if r.mode != "visits" {
                 events.push((v.start, &yard.name, 0));
                 let hit = Time(v.start.0+i128::from(r.dwell)*v.start.1,v.start.1);
@@ -55,5 +67,6 @@ pub fn trace(r: &Route, points: &[Point]) -> String {
     for (t, name, kind) in events {
         out.push(format!("event {t} {name} {}",["entry","threshold","exit"][kind]));
     }
+    out.extend(summaries);
     if out.is_empty() { "empty".into() } else { out.join("|") }
 }

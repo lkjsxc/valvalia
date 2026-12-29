@@ -1,3 +1,5 @@
+mod summary;
+mod total;
 mod events;
 mod visits;
 mod yard;

@@ -1,0 +1,106 @@
+// The sum of many stays can need a denominator wider than any one
+// duration. Store nonnegative integers in base 10^6, low digit first.
+// Multipliers are at most 10^12, divisors at most 10^6, so a digit
+// product plus an incoming carry and one more digit always fits i64.
+use crate::time::{Time, gcd};
+
+const BASE: i64 = 1000000;
+
+struct Natural {
+    digits: Vec<i64>,
+}
+
+fn small(n: i64) -> Natural {
+    Natural { digits: vec![n] }
+}
+
+impl Natural {
+    fn remainder(&self, divisor: i64) -> i64 {
+        let mut r = 0i64;
+        let mut i = self.digits.len();
+        while i > 0 {
+            i -= 1;
+            r = (r * BASE + self.digits[i]) % divisor;
+        }
+        r
+    }
+
+    fn divide(&mut self, divisor: i64) {
+        if divisor == 1 { return; }
+        let mut r = 0i64;
+        let mut i = self.digits.len();
+        while i > 0 {
+            i -= 1;
+            let n = r * BASE + self.digits[i];
+            self.digits[i] = n / divisor;
+            r = n % divisor;
+        }
+        while self.digits.len() > 1 && self.digits[self.digits.len() - 1] == 0 {
+            self.digits.pop();
+        }
+    }
+
+    fn multiply(&mut self, factor: i64) {
+        if factor == 1 { return; }
+        let mut carry = 0i64;
+        for digit in &mut self.digits {
+            let product = *digit * factor + carry;
+            *digit = product % BASE;
+            carry = product / BASE;
+        }
+        while carry > 0 {
+            self.digits.push(carry % BASE);
+            carry /= BASE;
+        }
+    }
+
+    fn accumulate(&mut self, term: &Natural, factor: i64) {
+        let mut carry = 0i64;
+        let mut i = 0usize;
+        while i < term.digits.len() || carry > 0 {
+            if i == self.digits.len() { self.digits.push(0); }
+            let next = if i < term.digits.len() { term.digits[i] } else { 0 };
+            let sum = self.digits[i] + next * factor + carry;
+            self.digits[i] = sum % BASE;
+            carry = sum / BASE;
+            i += 1;
+        }
+    }
+
+    fn text(&self) -> String {
+        let mut i = self.digits.len() - 1;
+        let mut s = format!("{}", self.digits[i]);
+        while i > 0 {
+            i -= 1;
+            s.push_str(&format!("{:06}", self.digits[i]));
+        }
+        s
+    }
+}
+
+pub struct Total {
+    numerator: Natural,
+    denominator: Natural,
+}
+
+pub fn zero() -> Total {
+    Total { numerator: small(0), denominator: small(1) }
+}
+
+impl Total {
+    // For reduced a/b + c/d set g = gcd(b,d). Form a*(d/g) + c*(b/g).
+    // This is coprime to both b/g and d/g. Only factors of g can cancel.
+    pub fn add(&mut self, duration: Time) {
+        let g = gcd(self.denominator.remainder(duration.d), duration.d);
+        self.numerator.multiply(duration.d / g);
+        self.denominator.divide(g);
+        self.numerator.accumulate(&self.denominator, duration.n);
+        let cancel = gcd(self.numerator.remainder(g), g);
+        self.numerator.divide(cancel);
+        self.denominator.multiply(duration.d / cancel);
+    }
+
+    pub fn text(&self) -> String {
+        format!("{}/{}", self.numerator.text(), self.denominator.text())
+    }
+}

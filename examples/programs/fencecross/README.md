@@ -12,7 +12,7 @@ p=examples/programs/fencecross
 mkdir -p target/fencecross
 rustc --edition=2021 -O "$p/reference.rs" -o target/fencecross/reference
 for engine in interpreter native rust; do
-    python3 -B "$p/check.py" "$engine" --through 6
+    python3 -B "$p/check.py" "$engine" --through 7
 done
 ```
 
@@ -56,3 +56,14 @@ then entry, threshold, exit. A threshold at the exact exit counts.
 Short visits have no threshold event. Run the outside-endpoints control
 with `python3 -B "$p/mutant.py" ENGINE VERSION` for interpreter and native
 and each of `good` and `wrong`. The latter changes only a temporary copy.
+
+`scan` adds `total NAME INSIDE COUNT START LENGTH BINS...`. COUNT includes
+visits lasting at least DWELL ticks. START and LENGTH give the earliest
+longest visit, or two dashes. All stays enter the histogram. A duration on
+a cutoff enters the higher bin. With no cutoffs there is one bin.
+
+A clipped endpoint has denominator at most 1,000 and a duration at most
+1,000,000 in the denominator. Comparing durations uses at most 10^18 in
+a cross product. A total can exceed those bounds. The program accumulates
+it in reduced form with base-one-million digits. The Rust comparison builds
+a common denominator by prime factors and uses decimal digits.

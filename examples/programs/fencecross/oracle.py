@@ -1,4 +1,5 @@
 """Independent whole-route interval sets with exact rational endpoints."""
+from bisect import bisect_right
 from fractions import Fraction as F
 from itertools import product
 
@@ -121,6 +122,19 @@ def trace(mode, yards, points, gap=6, dwell=3, bins=()):
                     events.append((a+dwell, name, 1))
     kinds = ["entry", "threshold", "exit"]
     out += [f"event {fmt(t)} {z} {kinds[k]}" for t, z, k in sorted(events)]
+    if mode == "scan":
+        for name, rects in yards.items():
+            lengths = [(b-a, a) for a,b in allowed(rects, points, gap)]
+            total = sum((d for d,_ in lengths), F(0))
+            best = "- -"
+            if lengths:
+                length, start = max(lengths, key=lambda x: (x[0], -x[1]))
+                best = f"{fmt(start)} {fmt(length)}"
+            counts = [0] * (len(bins) + 1)
+            for d,_ in lengths:
+                counts[bisect_right(bins,d)] += 1
+            qualifying = sum(d >= dwell for d,_ in lengths)
+            out.append(f"total {name} {fmt(total)} {qualifying} {best} " + " ".join(map(str, counts)))
     return "|".join(out) or "empty"
 
 
@@ -152,3 +166,15 @@ def dwell_cases():
                    [(0, 1, 1), (2, 1, 1), (9, 1, 1), (15, 1, 1)],
                    [(0, 2, 1), (6, 0, 1), (12, 2, 1)]]:
         yield example("trace", yards, points)
+
+
+def questions():
+    for points in [[], [(0, -1, 1), (6, 3, 1), (12, -1, 1)],
+                   [(0, 0, 1), (1, 1, 1), (8, 1, 1), (10, 1, 1), (17, 1, 1), (20, 1, 1)],
+                   [(0, -1, 1), (5, 3, 1), (9, -2, 1), (15, 7, 1)]]:
+        yield example("scan", MAP | BAY, points, bins=(1, 2, 3, 4))
+    # The product of different prime denominators does not fit a word.
+    pts = [(0, -1, 1)]
+    for i, d in enumerate([503, 509, 521, 523, 541, 547, 557, 563]):
+        pts.extend([(9*i+8, -250, 1), (9*i+9, d-250, 1)])
+    yield example("scan", BAY, pts)

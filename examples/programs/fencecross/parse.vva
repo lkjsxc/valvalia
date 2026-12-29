@@ -119,7 +119,7 @@ pub fn parse(line: &str) -> Result<Route, Problem> {
     let tokens = split(line);
     let mut words = Words { tokens, pos: 0 };
     let mode = String::from(words.take()?);
-    if mode != "parse" && mode != "clip" && mode != "edges" && mode != "yards" && mode != "visits" && mode != "trace" { return Err(error(1, "mode")); }
+    if mode != "parse" && mode != "clip" && mode != "edges" && mode != "yards" && mode != "visits" && mode != "trace" && mode != "scan" { return Err(error(1, "mode")); }
     let gap = words.number(1, LIMIT)?;
     let dwell = words.number(1, LIMIT)?;
     let mut bins: Vec<i64> = Vec::new();
