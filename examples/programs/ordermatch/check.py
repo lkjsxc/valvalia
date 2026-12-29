@@ -1,0 +1,89 @@
+"""Oracle and differential runner. Run from the repository root."""
+import argparse
+import os
+from pathlib import Path
+import subprocess
+
+HERE = Path(__file__).resolve().parent
+WORK = Path("target/ordermatch")
+V = Path(os.environ["VALVALIA_COMPILER"])
+FLAGS = ["--no-store", "--library-dir", V.parent / "library"]
+GRANTS = ["--grant", "input", "--grant", "out"]
+
+
+def decoded(line):
+    header, *records = line.split("|")
+    out = "".join(f"symbol {s}\n" for s in header.split()[1])
+    for record in records:
+        n, op, s, i, *rest = record.split()
+        side = rest.pop(0) if op == "N" else "-"
+        p, q = map(int, rest or (0, 0))
+        out += f"cmd {int(n)} {op} {s} {i} {side} {p} {q}\n"
+    return out
+
+
+def fixture(name):
+    return (HERE / "fixtures" / (name + ".txt")).read_text().splitlines()
+
+
+def cases(stage):
+    for line in fixture("feed"):
+        yield line, decoded(line)
+    header = "1 X 1 8 0 0"
+    for line, why in [
+        ("", "syntax"), ("1 XX 1 8 0 0", "symbols"), ("1 XYZWQ 1 8 0 0", "symbols"),
+        ("1 X 0 8 0 0", "range"), ("1 X 1 129 0 0", "range"), ("x"*4097, "length"),
+        ("x\x00", "ascii"),
+    ]:
+        yield line, f"error 0 {why}\n"
+    for record, why in [
+        ("1 N X A B 0 1", "range"), ("1 N X A S 10001 2", "range"),
+        ("1 N X A B 1 1001", "range"), ("1 N X A B -1 5", "range"),
+        ("1 N X A B 2 0", "range"), ("1 N X A B 1 9" + "0"*100, "range"),
+        ("1 C Y A", "symbol"), ("1 U X a 4 6", "letter"), ("1 U X A 1", "syntax"),
+        ("1 N X A D 1 1", "side"), ("1 K X B", "syntax"), ("3 C X A", "sequence"),
+    ]:
+        yield header + "|" + record, f"error 1 {why}\n"
+    yield header + "|1 C X A|2 U X A 4 x", "error 2 range\n"
+    full = header + "".join(f"|{i} C X A" for i in range(1, 129))
+    yield full, decoded(full)
+    yield full + "|129 C X A", "error 129 count\n"
+
+
+def run(argv, data=b"", timeout=40):
+    return subprocess.run(argv, input=data, stdout=subprocess.PIPE, check=True,
+                          timeout=timeout).stdout
+
+
+def compare(label, actual, expected):
+    (WORK / label).write_bytes(actual)
+    if actual != expected:
+        a = actual.split(b".\n")
+        b = expected.split(b".\n")
+        i = next(i for i in range(max(len(a), len(b))) if a[i:i+1] != b[i:i+1])
+        raise AssertionError(f"{label} history {i+1}, got {str(a[i:i+1])[:900]}, "
+                             f"expected {str(b[i:i+1])[:900]}")
+
+
+def check(engine, stage):
+    WORK.mkdir(parents=True, exist_ok=True)
+    tests = list(cases(stage))
+    data = "".join(line + "\n" for line, _ in tests).encode()
+    expected = "".join(answer + ".\n" for _, answer in tests).encode()
+    (WORK / "feed").write_bytes(data)
+    (WORK / "expected").write_bytes(expected)
+    model = WORK / "model"
+    run(["rustc", "--edition=2021", HERE / "model.rs", "-o", model])
+    compare("rust", run([model], data), expected)
+    cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
+    compare(engine, run(cmd, data), expected)
+    print(f"complete {engine} through {stage}, {len(tests)}/{len(tests)} histories "
+          f"matched Python and Rust, {len(expected)} bytes")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("engine", choices=["interpreter", "native"])
+    parser.add_argument("--through", type=int, choices=range(1, 14), required=True)
+    args = parser.parse_args()
+    check(args.engine, args.through)

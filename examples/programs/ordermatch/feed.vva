@@ -1,0 +1,120 @@
+// One line is one complete exchange. Validate the whole feed before replay.
+#[derive(Clone, Copy)]
+pub struct Command {
+    pub n: usize,
+    pub op: u8,
+    pub sym: u8,
+    pub id: u8,
+    pub side: u8,
+    pub price: usize,
+    pub qty: usize,
+}
+
+pub struct Feed {
+    pub mode: usize,
+    pub symbols: Vec<u8>,
+    pub slots: usize,
+    pub span: usize,
+    pub reverse: bool,
+    pub fault: usize,
+    pub commands: Vec<Command>,
+}
+
+pub struct Error {
+    pub n: usize,
+    pub why: &'static str,
+}
+
+struct BadNumber { n: usize }
+
+impl From<BadNumber> for Error {
+    fn from(e: BadNumber) -> Error {
+        Error { n: e.n, why: "range" }
+    }
+}
+
+fn number(s: &str, n: usize, lo: usize, hi: usize) -> Result<usize, BadNumber> {
+    let mut v = 0usize;
+    for &b in s.as_bytes() {
+        if b < b'0' || b > b'9' { return Err(BadNumber { n }); }
+        v = v * 10 + (b - b'0') as usize;
+        if v > hi { return Err(BadNumber { n }); }
+    }
+    if s.is_empty() || v < lo { return Err(BadNumber { n }); }
+    Ok(v)
+}
+
+fn letter(s: &str, n: usize) -> Result<u8, Error> {
+    let b = s.as_bytes();
+    if b.len() != 1 || b[0] < b'A' || b[0] > b'Z' {
+        return Err(Error { n, why: "letter" });
+    }
+    Ok(b[0])
+}
+
+fn command(fields: &[&str], n: usize, symbols: &[u8]) -> Result<Command, Error> {
+    if fields.len() < 4 { return Err(Error { n, why: "syntax" }); }
+    if number(fields[0], n, 1, 128)? != n {
+        return Err(Error { n, why: "sequence" });
+    }
+    let op = letter(fields[1], n)?;
+    let sym = letter(fields[2], n)?;
+    if !symbols.contains(&sym) { return Err(Error { n, why: "symbol" }); }
+    let id = letter(fields[3], n)?;
+    let mut c = Command { n, op, sym, id, side: b'-', price: 0, qty: 0 };
+    if op == b'N' && fields.len() == 7 {
+        c.side = letter(fields[4], n)?;
+        if c.side != b'B' && c.side != b'S' {
+            return Err(Error { n, why: "side" });
+        }
+    } else if op == b'C' && fields.len() == 4 {
+        return Ok(c);
+    } else if op != b'U' || fields.len() != 6 {
+        return Err(Error { n, why: "syntax" });
+    }
+    c.price = number(fields[fields.len() - 2], n, 1, 10000)?;
+    c.qty = number(fields[fields.len() - 1], n, 1, 1000)?;
+    Ok(c)
+}
+
+fn header(fields: &[&str]) -> Result<Feed, Error> {
+    if fields.len() != 6 { return Err(Error { n: 0, why: "syntax" }); }
+    let mode = number(fields[0], 0, 1, 13)?;
+    let mut symbols = Vec::new();
+    for &s in fields[1].as_bytes() {
+        if s < b'A' || s > b'Z' || symbols.contains(&s) || symbols.len() == 4 {
+            return Err(Error { n: 0, why: "symbols" });
+        }
+        symbols.push(s);
+    }
+    let slots = number(fields[2], 0, 1, 4)?;
+    let span = number(fields[3], 0, 1, 128)?;
+    let reverse = number(fields[4], 0, 0, 1)? != 0;
+    let fault = number(fields[5], 0, 0, 16)?;
+    Ok(Feed { mode, symbols, slots, span, reverse, fault, commands: Vec::new() })
+}
+
+pub fn parse(line: &str) -> Result<Feed, Error> {
+    let mut records = line.split('|');
+    let first = records.next().unwrap();
+    let fields: Vec<&str> = first.split_whitespace().collect();
+    let mut feed = header(&fields)?;
+    for record in records {
+        let n = feed.commands.len() + 1;
+        if n > 128 { return Err(Error { n, why: "count" }); }
+        let parts: Vec<&str> = record.split_whitespace().collect();
+        let c = command(&parts, n, &feed.symbols)?;
+        feed.commands.push(c);
+    }
+    Ok(feed)
+}
+
+pub fn dump(f: &Feed, out: &mut String) {
+    for &s in &f.symbols {
+        out.push_str(&format!("symbol {}\n", s as char));
+    }
+    for c in &f.commands {
+        out.push_str(&format!("cmd {} {} {} {} {} {} {}\n",
+            c.n, c.op as char, c.sym as char, c.id as char, c.side as char, c.price, c.qty));
+    }
+}
