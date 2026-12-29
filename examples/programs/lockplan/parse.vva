@@ -5,6 +5,7 @@ use crate::scan::{error, Error, Fields};
 pub struct Batch {
     pub book: Catalogue,
     pub projects: Vec<Project>,
+    pub budget: usize,
     pub command: String,
 }
 
@@ -75,6 +76,7 @@ fn old(book: &mut Catalogue, current: &mut Project, fields: &mut Fields) -> Resu
 }
 
 pub fn parse(text: &str) -> Result<Batch, Error> {
+    let mut budget = 4096usize;
     let mut projects = Vec::new();
     let mut book = Catalogue::new();
     let mut command = String::new();
@@ -87,10 +89,13 @@ pub fn parse(text: &str) -> Result<Batch, Error> {
         }
         let op = fields.word()?;
         if command.is_empty() {
-            if op != "list" && op != "check" {
+            if op != "list" && op != "check" && op != "solve" {
                 return Err(fields.bad("command"));
             }
             command = op.to_string();
+            fields.finish()?;
+        } else if op == "budget" && command == "solve" && projects.is_empty() {
+            budget = fields.number()?;
             fields.finish()?;
         } else if op == "project" && command != "list" {
             project(&mut book, &mut projects, &mut fields)?;
@@ -109,5 +114,5 @@ pub fn parse(text: &str) -> Result<Batch, Error> {
     if command != "list" && projects.is_empty() {
         return Err(error(1, 1, "no-project"));
     }
-    Ok(Batch { book, command, projects })
+    Ok(Batch { book, command, projects, budget })
 }

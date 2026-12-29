@@ -1,0 +1,19 @@
+use crate::model::Catalogue;
+use crate::search::Answer;
+
+pub fn result(out: &mut String, book: &Catalogue, answer: &Answer) {
+    if answer.limit {
+        out.push_str("limit search\n");
+    } else if !answer.found {
+        out.push_str("impossible\n");
+    } else {
+        out.push_str("lock");
+        for &id in &book.order {
+            let v = answer.lock[id];
+            if v != 0 {
+                out.push_str(&format!(" {} {}", book.name(id), v));
+            }
+        }
+        out.push('\n');
+    }
+}

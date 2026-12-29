@@ -1,0 +1,176 @@
+use crate::model::{Catalogue, Key, Lock, Range, NAMES};
+
+// The worker sees the index in release order but has no way to look up
+// manifests through it. Each name occupies one contiguous run of keys.
+pub struct Index {
+    pub order: Vec<usize>,
+    pub keys: Vec<Key>,
+    start: [usize; NAMES],
+    end: [usize; NAMES],
+}
+
+pub fn index(book: &Catalogue) -> Index {
+    let mut keys = Vec::new();
+    let mut start = [0usize; NAMES];
+    let mut end = [0usize; NAMES];
+    for item in &book.releases {
+        let id = item.key.id;
+        if end[id] == 0 {
+            start[id] = keys.len();
+        }
+        keys.push(item.key);
+        end[id] = keys.len();
+    }
+    Index { order: book.order.clone(), keys, start, end }
+}
+
+#[derive(Clone, Copy)]
+struct Bounds {
+    low: usize,
+    high: usize,
+}
+
+struct Undo {
+    id: usize,
+    before: Bounds,
+}
+
+struct Frame {
+    id: usize,
+    // Roll back every edge down to this mark on revisiting the frame.
+    mark: usize,
+    next: usize,
+}
+
+pub struct Answer {
+    pub found: bool,
+    pub limit: bool,
+    pub lock: Lock,
+    pub trials: usize,
+    pub backtracks: usize,
+}
+
+pub struct Search {
+    pending: [Bounds; NAMES],
+    chosen: Lock,
+    log: Vec<Undo>,
+    stack: Vec<Frame>,
+    extend: bool,
+    budget: usize,
+    pub answer: Answer,
+}
+
+impl Search {
+    pub fn new(roots: &[Range], budget: usize) -> Self {
+        let mut search = Search {
+            pending: [Bounds { low: 0, high: 0 }; NAMES],
+            chosen: [0; NAMES],
+            log: Vec::new(),
+            stack: Vec::new(),
+            extend: true,
+            budget,
+            answer: Answer {
+                found: false,
+                limit: false,
+                lock: [0; NAMES],
+                trials: 0,
+                backtracks: 0,
+            },
+        };
+        search.apply(roots);
+        search.log.clear();
+        search
+    }
+
+    // Root edges form the permanent prefix. Manifest edges are active
+    // exactly until the decision requesting that manifest is withdrawn.
+    pub fn apply(&mut self, needs: &[Range]) {
+        self.extend = true;
+        for r in needs {
+            let id = r.id;
+            let before = self.pending[id];
+            let low = before.low.max(r.low);
+            let high = if before.low == 0 { r.high } else { before.high.min(r.high) };
+            if low > high || (self.chosen[id] != 0 && !r.allows(self.chosen[id])) {
+                self.extend = false;
+                return;
+            }
+            if low != before.low || high != before.high {
+                self.log.push(Undo { id, before });
+                self.pending[id] = Bounds { low, high };
+            }
+        }
+    }
+
+    fn undecided(&self, list: &Index) -> Option<usize> {
+        for &id in &list.order {
+            if self.chosen[id] == 0 && self.pending[id].low > 0 {
+                return Some(id);
+            }
+        }
+        None
+    }
+
+    fn withdraw(&mut self, id: usize, mark: usize) {
+        while self.log.len() > mark {
+            let entry = self.log.pop().unwrap();
+            self.pending[entry.id] = entry.before;
+        }
+        if self.chosen[id] != 0 {
+            self.chosen[id] = 0;
+            self.answer.backtracks += 1;
+        }
+    }
+
+    fn candidate(&mut self, list: &Index) -> Option<usize> {
+        while !self.stack.is_empty() {
+            let top = self.stack.len() - 1;
+            let id = self.stack[top].id;
+            let mark = self.stack[top].mark;
+            self.withdraw(id, mark);
+            let bounds = self.pending[id];
+            while self.stack[top].next > list.start[id] {
+                self.stack[top].next -= 1;
+                let i = self.stack[top].next;
+                let version = list.keys[i].version;
+                if version >= bounds.low && version <= bounds.high {
+                    if self.answer.trials == self.budget {
+                        self.answer.limit = true;
+                        return None;
+                    }
+                    self.answer.trials += 1;
+                    self.chosen[id] = version;
+                    return Some(i);
+                }
+            }
+            self.stack.pop();
+        }
+        None
+    }
+
+    // Some(i) parks the decision on the stack until apply sees release i.
+    // None ends the search, including an explicit incomplete search.
+    pub fn advance(&mut self, list: &Index) -> Option<usize> {
+        if self.extend {
+            match self.undecided(list) {
+                Some(id) => {
+                    self.stack.push(Frame { id, mark: self.log.len(), next: list.end[id] });
+                }
+                None => {
+                    self.answer.found = true;
+                    self.answer.lock = self.chosen;
+                    return None;
+                }
+            }
+        }
+        self.candidate(list)
+    }
+}
+
+pub fn solve(book: &Catalogue, list: &Index, roots: &[Range], budget: usize) -> Answer {
+    let mut search = Search::new(roots, budget);
+    while let Some(i) = search.advance(list) {
+        search.apply(&book.releases[i].needs);
+    }
+    search.answer
+}

@@ -5,9 +5,15 @@ pub fn dispatch(batch: Batch) -> String {
     if batch.command == "list" {
         return batch.book.listing();
     }
+    let list = crate::search::index(&batch.book);
     let mut out = String::new();
     for p in &batch.projects {
         out.push_str(&format!("project {}\n", p.name));
+        if batch.command == "solve" {
+            let answer = crate::search::solve(&batch.book, &list, &p.roots, batch.budget);
+            crate::output::result(&mut out, &batch.book, &answer);
+            continue;
+        }
         match validate(&batch.book, &p.roots, &p.old) {
             Ok(()) => out.push_str("valid\n"),
             Err(e) => out.push_str(&format!("invalid {}\n", e)),
