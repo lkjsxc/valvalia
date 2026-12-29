@@ -1,0 +1,72 @@
+// Two kinds of work share one join protocol. The worker has no input
+// or output capability. A pipe is read to completion at the owner.
+use crate::batch::Lane;
+use crate::cuts::{self, Cut};
+use crate::rule;
+use crate::wire::{self, Fault, Key, Reply};
+use crate::workers::Task;
+
+struct Ticket {
+    key: Key,
+    cut: Cut,
+}
+
+pub struct Trials<'a> {
+    data: &'a [u8],
+    tickets: Vec<Ticket>,
+}
+
+pub fn trials(lane: &Lane) -> Trials<'_> {
+    let mut tickets = Vec::with_capacity(lane.queries);
+    for i in 0..lane.slots.len() {
+        let slot = &lane.slots[i];
+        if slot.first == i {
+            tickets.push(Ticket {
+                key: slot.key,
+                cut: slot.cut,
+            });
+        }
+    }
+    Trials {
+        data: &lane.case.data,
+        tickets,
+    }
+}
+
+impl<'a> Task for Trials<'a> {
+    type Output = Result<Reply, Fault>;
+
+    fn count(&self) -> usize {
+        self.tickets.len()
+    }
+
+    fn evaluate(&self, i: usize) -> Result<Reply, Fault> {
+        let ticket = &self.tickets[i];
+        let pair = cuts::split(self.data, ticket.cut);
+        let verdict = rule::judge(pair.left, pair.right);
+        Ok(Reply {
+            key: ticket.key,
+            verdict,
+        })
+    }
+}
+
+// With an external driver, only decoding is parallel. Parse the
+// message's own case ID instead of labeling it with the current case.
+// The message belongs to this read even when its case is wrong.
+pub struct Frames {
+    pub lines: Vec<String>,
+}
+
+impl Task for Frames {
+    type Output = Result<Reply, Fault>;
+
+    fn count(&self) -> usize {
+        self.lines.len()
+    }
+
+    fn evaluate(&self, i: usize) -> Result<Reply, Fault> {
+        // The owner receives parse errors in wire order.
+        wire::parse_reply(&self.lines[i])
+    }
+}

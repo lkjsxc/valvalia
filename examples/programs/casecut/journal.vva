@@ -1,0 +1,102 @@
+// A saved batch transcript is canonical: the requests of both lanes,
+// followed by each lane's replies and decision in order. In replay
+// mode every event reads exactly one frame. No driver is contacted.
+use crate::batch::Lane;
+use crate::cuts::{self, Pieces};
+use crate::rule;
+use crate::wire::{self, Fault, Key, Reply, Verdict};
+
+pub struct Journal<'a> {
+    pub input: &'a mut wire::Reader,
+    pub out: &'a mut Stdout,
+    pub replay: bool,
+    pub compact: bool,
+    pub row: usize,
+}
+
+impl<'a> Journal<'a> {
+    pub fn record(&mut self, event: String) -> Result<(), Fault> {
+        self.row += 1;
+        if self.replay {
+            // The result frame may contain the complete origin list.
+            let line = wire::frame(self.input, 32768)?;
+            let observed = line.ok_or(Fault::Eof)?;
+            if observed != event {
+                return Err(Fault::Replay(self.row));
+            }
+        } else {
+            self.out.write(event.as_bytes());
+            self.out.write(b"\n");
+        }
+        Ok(())
+    }
+
+    pub fn read(&mut self) -> Result<Reply, Fault> {
+        wire::read_reply(self.input)
+    }
+
+    pub fn saved(
+        &mut self,
+        key: Key,
+        candidate: &Pieces<'_>,
+        builtin: bool,
+    ) -> Result<Reply, Fault> {
+        self.row += 1;
+        let reply = self.read()?;
+        if reply.key != key {
+            return Err(Fault::Replay(self.row));
+        }
+        if builtin && reply.verdict != rule::judge(candidate.left, candidate.right) {
+            return Err(Fault::Replay(self.row));
+        }
+        Ok(reply)
+    }
+
+    pub fn ask(&mut self, builtin: bool, key: Key, pair: &Pieces<'_>) -> Result<Verdict, Fault> {
+        let hex = wire::hex(pair.left, pair.right);
+        self.record(format!("ask {} {hex}", key.text()))?;
+        if self.replay {
+            return Ok(self.saved(key, pair, builtin)?.verdict);
+        }
+
+        let answer = if builtin {
+            rule::judge(pair.left, pair.right)
+        } else {
+            let reply = self.read()?;
+            if reply.key != key {
+                return Err(Fault::Identity);
+            }
+            reply.verdict
+        };
+        self.record(format!("say {} {}", key.text(), answer.text()))?;
+        Ok(answer)
+    }
+
+    pub fn verdicts(&mut self, lane: &mut Lane, builtin: bool) -> Result<(), Fault> {
+        if self.compact {
+            return Ok(());
+        }
+        for i in 0..lane.slots.len() {
+            if lane.slots[i].first != i {
+                continue;
+            }
+            let key = lane.slots[i].key;
+            if self.replay {
+                let pair = cuts::split(&lane.case.data, lane.slots[i].cut);
+                let reply = self.saved(key, &pair, builtin)?;
+                lane.receive(reply)?;
+            } else {
+                let answer = lane.slots[i].answer.unwrap();
+                self.record(format!("say {} {}", key.text(), answer.text()))?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn finish(&mut self) {
+        if self.replay {
+            self.out
+                .write(format!("verified {}\n", self.row).as_bytes());
+        }
+    }
+}

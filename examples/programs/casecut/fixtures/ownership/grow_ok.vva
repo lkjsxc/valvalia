@@ -1,0 +1,10 @@
+use std::collections::HashSet;
+fn main() {
+    let mut bytes = vec![65u8, 66];
+    let mut seen = HashSet::new();
+    seen.insert(&bytes[..]);
+    assert!(seen.len() == 1);
+    drop(seen);
+    bytes.push(67);
+    assert!(bytes.len() == 3);
+}

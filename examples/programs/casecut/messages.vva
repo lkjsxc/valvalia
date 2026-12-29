@@ -1,0 +1,100 @@
+// The position belongs to a dispatch, the key to an external case.
+// An epoch can establish the former without establishing the latter.
+use crate::wire::{Fault, Reply};
+
+pub const WIDTH: usize = 4;
+
+#[derive(Clone, Copy)]
+pub enum Order {
+    Forward,
+    Reverse,
+}
+
+impl Order {
+    pub fn parse(word: &str) -> Result<Order, Fault> {
+        match word {
+            "forward" => Ok(Order::Forward),
+            "reverse" => Ok(Order::Reverse),
+            _ => Err(Fault::Syntax),
+        }
+    }
+
+    pub fn worker(&self, ordinal: usize) -> usize {
+        let index = ordinal % WIDTH;
+        match self {
+            Order::Forward => index,
+            Order::Reverse => WIDTH - 1 - index,
+        }
+    }
+}
+
+// Each producer owns its output until the join. A worker with no work
+// still returns an empty message with the current epoch.
+pub struct Item {
+    pub ordinal: usize,
+    pub reply: Result<Reply, Fault>,
+}
+
+pub struct Message {
+    pub epoch: usize,
+    pub worker: usize,
+    pub items: Vec<Item>,
+}
+
+pub struct Inbox {
+    epoch: usize,
+    order: Order,
+    workers: usize,
+    received: usize,
+    replies: Vec<Option<Result<Reply, Fault>>>,
+}
+
+impl Inbox {
+    pub fn empty(epoch: usize, order: Order, size: usize) -> Inbox {
+        let mut replies = Vec::with_capacity(size);
+        for _ in 0..size {
+            replies.push(None);
+        }
+        Inbox {
+            epoch,
+            order,
+            workers: 0,
+            received: 0,
+            replies,
+        }
+    }
+
+    // Consume messages in worker order and restore dispatch order
+    // before the reducer sees a single verdict.
+    pub fn accept(&mut self, message: Message) -> Result<(), Fault> {
+        if message.epoch != self.epoch || message.worker != self.workers {
+            return Err(Fault::Worker);
+        }
+        let worker = message.worker;
+        self.workers += 1;
+        for item in message.items {
+            let i = item.ordinal;
+            if i >= self.replies.len() || self.order.worker(i) != worker {
+                return Err(Fault::Worker);
+            }
+            if self.replies[i].is_some() {
+                return Err(Fault::Worker);
+            }
+            self.replies[i] = Some(item.reply);
+            self.received += 1;
+        }
+        Ok(())
+    }
+
+    pub fn finish(self) -> Result<Vec<Reply>, Fault> {
+        if self.workers != WIDTH || self.received != self.replies.len() {
+            return Err(Fault::Worker);
+        }
+        let mut ordered = Vec::with_capacity(self.received);
+        for pending in self.replies {
+            let result = pending.ok_or(Fault::Worker)?;
+            ordered.push(result?);
+        }
+        Ok(ordered)
+    }
+}

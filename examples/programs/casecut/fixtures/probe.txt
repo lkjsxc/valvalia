@@ -1,0 +1,6 @@
+probe 1 -
+say 1 0 0 pass
+probe 2 004100
+say 2 0 0 fail X
+probe 30 0a
+say 30 0 0 invalid

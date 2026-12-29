@@ -1,0 +1,7 @@
+fn main() {
+    let mut bytes = vec![65u8, 66, 67];
+    let candidate = &bytes[1..];
+    bytes = vec![65u8, 67];
+    assert!(candidate[0] == 66);
+    assert!(bytes.len() == 2);
+}
