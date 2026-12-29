@@ -1,0 +1,20 @@
+// expect: value 42
+// witness: {}
+use std::ops::Index;
+struct Spot(usize);
+struct View<'a> { rows: &'a [usize] }
+impl<'a> Index<&Spot> for View<'a> {
+    type Output = usize;
+    fn index(&self, key: &Spot) -> &usize { &self.rows[key.0] }
+}
+fn first<T: for<'k> Index<&'k Spot, Output = usize>>(v: &T) -> usize {
+    let key = Spot(0);
+    v[&key]
+}
+pub fn probe() -> usize {
+    let rows = [40usize, 2];
+    let v = View { rows: &rows };
+    let keep;
+    { let key = Spot(1); keep = &v[&key]; }
+    first(&v) + *keep
+}

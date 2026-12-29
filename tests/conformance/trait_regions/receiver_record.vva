@@ -1,0 +1,14 @@
+// expect: value 42
+// witness: {}
+struct Key<'r>(&'r usize);
+struct View<'a>(&'a usize);
+trait Read<K> { fn read(&self, k: K) -> usize; }
+impl<'a, 'k> Read<Key<'k>> for View<'a> {
+    fn read(&self, k: Key<'k>) -> usize { *self.0 + *k.0 }
+}
+pub fn probe() -> usize {
+    let x = 2usize;
+    let v = View(&x);
+    let y = 40usize;
+    v.read(Key(&y))
+}
