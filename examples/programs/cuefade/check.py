@@ -1,0 +1,78 @@
+"""Compare complete responses in one batch per engine."""
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+HERE = Path(__file__).resolve().parent
+TMP = Path("target/cuefade")
+TMP.mkdir(parents=True, exist_ok=True)
+V = Path(os.environ["VALVALIA_COMPILER"]).absolute()
+FLAGS = ["--no-store", "--library-dir", V.parent / "library"]
+GRANTS = ["--grant", "input", "--grant", "out"]
+
+
+def fixture(stem):
+    root = HERE / "fixtures" / stem
+    return root.with_suffix(".txt").read_text(), root.with_suffix(".out").read_text()
+
+
+def cases(stage):
+    yield fixture("show")
+    head = "decode 1 4\ntrack a 3\ncue a up 1 1"
+    for bad, at in [
+        ("", "1 1 missing"), ("decode 17 0", "1 2 channels"),
+        ("decode 1 4096", "1 3 last"), ("decode 16 512", "1 3 frames"),
+        ("decode 1 0\ntrack a 2\ntrack a 1", "3 2 duplicate"),
+        (head + " 1 50", "3 6 duplicate"), (head+"77"+"7", "3 5 level"),
+        (head[:-1]+"-1", "3 5 level"), (head[:-3]+"2 1", "3 4 channel"),
+        (head+"\ncue no up 1 0", "4 2 track"), (head+"\ncue a up 1 3", "4 3 duplicate"),
+        (head+"\ngo 0 bad", "4 3 cue"), (head+"\ngo 0 up 1000001", "4 4 duration"),
+        (head+"\ngo 3 up\ngo 2 up", "5 2 order"), (head+"\ngo 5 up", "4 2 tick"),
+        (head+"\ntrack b 2", "4 1 section"), (head+"\ngo 0 up"*513, "516 1 events"),
+        ("decode 1 0\n"+"".join(f"track t{i} 0\n" for i in range(9)), "10 1 tracks"),
+        (head+"".join(f"\ncue a x{i} 1 0" for i in range(128)), "131 1 cues"),
+    ]:
+        yield bad, f"error {at}\n"
+
+
+def run(cmd, data=b""):
+    return subprocess.run(cmd, input=data, check=True, stdout=subprocess.PIPE,
+                          timeout=120).stdout
+
+
+def compare(name, pairs, output):
+    chunks = output.decode().split(".\n")
+    if chunks.pop() or len(chunks) != len(pairs):
+        raise ValueError(f"{name} got {len(chunks)} replies for {len(pairs)} cases")
+    for i, ((source, expected), actual) in enumerate(zip(pairs, chunks)):
+        if expected != actual:
+            raise ValueError(f"{name} case {i}\n{source}\nexpected {expected!r}\nreceived {actual!r}")
+    print(f"{name} expected={len(pairs)} completed={len(chunks)} missing=0")
+
+
+def check(engine, stage, pairs):
+    data = "\n%\n".join(s for s, _ in pairs).encode()
+    (TMP / "batch.txt").write_bytes(data)
+    (TMP / "expected.txt").write_text("".join(e+".\n" for _, e in pairs))
+    run(["rustc", "--edition=2024", "-O", HERE / "compare.rs", "-o", TMP / "compare"])
+    compare("rust", pairs, run([TMP / "compare"], data))
+    cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
+    compare(engine, pairs, run(cmd, data))
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser()
+    p.add_argument("engine", choices=("interpreter", "native"))
+    p.add_argument("--through", type=int, required=True, choices=range(1, 2))
+    args = p.parse_args()
+    tests = list(cases(args.through))
+    try:
+        if not tests:
+            raise ValueError("empty case set")
+        check(args.engine, args.through, tests)
+    except Exception as error:
+        print(f"failed expected={len(tests)} reason={error}", file=sys.stderr)
+        raise
+    print(f"complete through={args.through} results={len(tests)}")

@@ -1,0 +1,22 @@
+use crate::model::{Action, Show};
+
+pub fn decoded(show: &Show, out: &mut String) {
+    out.push_str(&format!("show {} {}\n", show.channels, show.last));
+    for track in &show.tracks {
+        out.push_str(&format!("track {} {}\n", track.name, track.default));
+    }
+    for cue in &show.cues {
+        out.push_str(&format!("cue {} {}", show.tracks[cue.track].name, cue.name));
+        for target in &cue.targets {
+            out.push_str(&format!(" {} {}", target.channel + 1, target.level));
+        }
+        out.push('\n');
+    }
+    for e in &show.events {
+        match e.action {
+            Action::Go(id, duration) => {
+                out.push_str(&format!("go {} {} {}\n", e.tick, show.cues[id].name, duration));
+            }
+        }
+    }
+}

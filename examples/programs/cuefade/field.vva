@@ -1,0 +1,58 @@
+pub struct Error {
+    pub line: usize,
+    pub field: usize,
+    pub reason: String,
+}
+
+pub fn bad(line: usize, field: usize, reason: &str) -> Error {
+    Error { line, field, reason: String::from(reason) }
+}
+
+pub struct Row<'a> {
+    pub line: usize,
+    pub fields: Vec<&'a str>,
+}
+
+impl<'a> Row<'a> {
+    pub fn read(line: usize, text: &'a str) -> Result<Row<'a>, Error> {
+        let mut fields = Vec::new();
+        for word in text.split_ascii_whitespace() {
+            if fields.len() == 35 { return Err(bad(line, 36, "extra")); }
+            fields.push(word);
+        }
+        if fields.is_empty() { return Err(bad(line, 1, "missing")); }
+        Ok(Row { line, fields })
+    }
+
+    pub fn fail(&self, index: usize, reason: &str) -> Error {
+        bad(self.line, index + 1, reason)
+    }
+
+    pub fn exact(&self, count: usize) -> Result<(), Error> {
+        if self.fields.len() < count { return Err(self.fail(self.fields.len(), "missing")); }
+        if self.fields.len() > count { return Err(self.fail(count, "extra")); }
+        Ok(())
+    }
+
+    pub fn name(&self, index: usize) -> Result<&'a str, Error> {
+        let s = self.fields[index];
+        if s.len() > 16 { return Err(self.fail(index, "name")); }
+        for byte in s.as_bytes() {
+            if !byte.is_ascii_alphanumeric() && *byte != b'_' {
+                return Err(self.fail(index, "name"));
+            }
+        }
+        Ok(s)
+    }
+
+    pub fn number(&self, i: usize, low: usize, high: usize, reason: &str) -> Result<usize, Error> {
+        let mut n = 0usize;
+        for byte in self.fields[i].as_bytes() {
+            if !byte.is_ascii_digit() { return Err(self.fail(i, reason)); }
+            n = n * 10 + (*byte - b'0') as usize;
+            if n > high { return Err(self.fail(i, reason)); }
+        }
+        if n < low { return Err(self.fail(i, reason)); }
+        Ok(n)
+    }
+}
