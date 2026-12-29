@@ -89,10 +89,12 @@ def model(args, log=None):
     complete = {}
     events = []
     accepted = set()
+    attempts = dict.fromkeys(book, 0)
     source = iter(enumerate(log or [], 1))
 
     def ack(serial, key, side, pair):
         rest = f"{serial} {numbers(key)} {side} {numbers(pair)}\n"
+        action = "ok"
         if log is not None:
             for i, event in source:
                 action, origin, number, face = event.split()
@@ -112,28 +114,41 @@ def model(args, log=None):
                 if serial:
                     lines.append("next " + rest)
                 return False
-        lines.append("ok " + rest)
+        lines.append(action + " " + rest)
         accepted.add((serial, side))
-        events.append(f"ok {job} {serial} {side}")
-        return True
+        events.append(f"{action} {job} {serial} {side}")
+        return action
 
     while len(complete) < len(book):
         selected = [k for k in book if k not in complete][:tray]
         stack = []
+        survived = []
         for key in selected:
             serial = len(paper) + 1
             pair = book[key][:2]
-            if not ack(serial, key, "F", pair):
+            outcome = ack(serial, key, "F", pair)
+            if not outcome:
                 return "".join(lines), events
             paper[serial] = (key, pair)
-            stack.append(serial)
-        for requested in reversed(selected):
+            attempts[key] += 1
+            if outcome == "ok":
+                stack.append(serial)
+                survived.append(key)
+        for requested in reversed(survived):
             serial = stack.pop()
             key, front = paper[serial]
             pair = book[requested][2:]
-            if not ack(serial, key, "B", pair):
+            outcome = ack(serial, key, "B", pair)
+            if not outcome:
                 return "".join(lines), events
-            complete[key] = front + pair
+            if outcome == "ok":
+                complete[key] = front + pair
+        if any(attempts[k] == 3 and k not in complete for k in book):
+            lines.append("exhausted\n")
+            for k in book:
+                if k not in complete:
+                    lines.append(f"unfinished {numbers(k)} {attempts[k]}\n")
+            return "".join(lines), events
     if log is not None:
         ack(0, (), "F", ())
         lines.append("complete\n")
@@ -169,3 +184,31 @@ def plans():
         expected.append(model(args)[0])
     assert len(data) == 1024
     return "".join(data).encode(), "".join(expected).encode()
+
+
+def generate(args, failures):
+    log = []
+    while True:
+        result, accepted = model(args, log)
+        last = next((line for line in result.splitlines() if line.startswith("next ")), None)
+        if last is None:
+            return log
+        _, serial, c, s, d, face, *_ = last.split()
+        action = "jam" if len(accepted) in failures else "ok"
+        log.append(f"{action} {args[0]} {serial} {face}")
+
+
+def jams():
+    pairs = []
+    for args in [(6, 1, 1, 2, 1), (6, 8, 1, 2, 2), (6, 9, 2, 2, 4)]:
+        for i in range(len(model(args)[1])):
+            pairs.append(replay(args, generate(args, {i})))
+    args = (6, 13, 1, 2, 3)
+    for failures in ({0, 1, 2}, {0, 3}, {3, 4}, {0, 5, 8}):
+        pairs.append(replay(args, generate(args, failures)))
+    args = (6, 8, 1, 2, 2)
+    for failures in ({0, 1, 2, 3, 4}, {2, 3, 6, 7, 10}):
+        pairs.append(replay(args, generate(args, failures)))
+    log = generate(args, {2})
+    pairs.append(replay(args, log[:5] + ["ok 6 2 B"] + log[5:]))
+    return batch(pairs)

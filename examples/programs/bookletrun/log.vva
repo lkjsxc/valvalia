@@ -4,7 +4,15 @@ use crate::printer::Feed;
 pub const MAX_EVENTS: usize = 4096;
 
 #[derive(Clone, Copy)]
+pub enum Outcome {
+    Good,
+    Jam,
+    Pause,
+}
+
+#[derive(Clone, Copy)]
 pub struct Ack {
+    pub jam: bool,
     pub job: usize,
     pub serial: usize,
     pub back: bool,
@@ -26,7 +34,7 @@ pub fn parse(j: Job, words: &[&str]) -> Result<Log, Error> {
         if records.len() >= MAX_EVENTS {
             return Err(job::error(i + 1, "events"));
         }
-        if words[i] != "ok" {
+        if words[i] != "ok" && words[i] != "jam" {
             return Err(job::error(i + 1, "event"));
         }
         let job = job::number(words, i + 1, 1000000000)?;
@@ -39,7 +47,7 @@ pub fn parse(j: Job, words: &[&str]) -> Result<Log, Error> {
             "B" => true,
             _ => return Err(job::error(i + 4, "side")),
         };
-        records.push(Ack { job, serial, back });
+        records.push(Ack { job, serial, back, jam: words[i] == "jam" });
         i += 4;
     }
     Ok(Log { automatic, records, position: 0, seen: vec![0usize] })
@@ -65,16 +73,18 @@ impl Log {
         String::new()
     }
 
-    pub fn accept(&mut self, j: Job, proposal: Feed, text: &mut String) -> bool {
+    pub fn accept(&mut self, j: Job, proposal: Feed, text: &mut String) -> Outcome {
+        let mut jam = false;
         if !self.automatic {
             loop {
                 if self.position == self.records.len() {
-                    return false;
+                    return Outcome::Pause;
                 }
                 let event = self.records[self.position];
                 self.position += 1;
                 let why = self.refusal(j, event, proposal.serial, proposal.back);
                 if why.is_empty() {
+                    jam = event.jam;
                     break;
                 }
                 text.push_str(&format!("refuse {} {}\n", self.position, why));
@@ -85,7 +95,7 @@ impl Log {
         } else {
             self.seen.push(1);
         }
-        true
+        if jam { Outcome::Jam } else { Outcome::Good }
     }
 
     pub fn finish(&mut self, j: Job, text: &mut String) {

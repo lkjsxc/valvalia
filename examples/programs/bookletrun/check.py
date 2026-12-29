@@ -85,6 +85,10 @@ def check(engine, stage):
         batch, result = oracle.prefixes()
         data += batch
         expected += result
+    if stage >= 6:
+        batch, result = oracle.jams()
+        data += batch
+        expected += result
     cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
     compare(engine, expected, run(cmd, data))
     if stage >= 4:
@@ -97,6 +101,6 @@ def check(engine, stage):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=["interpreter", "native"])
-    p.add_argument("--through", type=int, required=True, choices=range(1, 6))
+    p.add_argument("--through", type=int, required=True, choices=range(1, 7))
     args = p.parse_args()
     check(args.engine, args.through)

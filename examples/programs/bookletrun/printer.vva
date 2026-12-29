@@ -1,7 +1,7 @@
 use crate::fold::{self, Pair, Sheet};
 use crate::job::{self, Job};
 use crate::layout::Key;
-use crate::log::Log;
+use crate::log::{Log, Outcome};
 
 #[derive(Clone, Copy)]
 pub struct Feed {
@@ -43,6 +43,9 @@ pub struct Printer {
     pub job: Job,
     pub book: Vec<Sheet>,
     pub output: Vec<Sheet>,
+    pub attempts: Vec<usize>,
+    pub spoiled: usize,
+    pub exhausted: bool,
     pub finished: Vec<usize>,
     pub fed: usize,
     pub text: String,
@@ -60,6 +63,9 @@ impl Printer {
             job: j,
             book,
             output,
+            attempts: vec![0usize; j.keys],
+            spoiled: 0,
+            exhausted: false,
             finished: vec![0usize; j.keys],
             fed: 0,
             text: job::header(j),
@@ -79,32 +85,64 @@ impl Printer {
         selected
     }
 
+    fn spoil(&mut self, slot: usize) {
+        self.spoiled += 1;
+        if self.attempts[slot] == job::ATTEMPTS {
+            self.exhausted = true;
+        }
+    }
+
+    fn unfinished(&mut self) {
+        for i in 0..self.job.keys {
+            if self.finished[i] == 0 {
+                let key = self.book[i].key;
+                self.text.push_str(&format!("unfinished {} {} {} {}\n",
+                    key.copy, key.section, key.depth, self.attempts[i]));
+            }
+        }
+    }
+
     fn tray(&mut self, selected: &[usize], log: &mut Log) -> bool {
         let mut stack = Vec::new();
         for &slot in selected {
             let sheet = self.book[slot];
             let serial = self.fed + 1;
             let front = Feed { slot, serial, back: false, pair: sheet.front };
-            if !log.accept(self.job, front, &mut self.text) {
+            let outcome = log.accept(self.job, front, &mut self.text);
+            if matches!(outcome, Outcome::Pause) {
                 front.write(sheet.key, &mut self.text, "next");
                 return false;
             }
-            front.write(sheet.key, &mut self.text, "ok");
             self.fed = serial;
-            self.output[slot].front = front.pair;
-            stack.push((serial, slot));
+            self.attempts[slot] += 1;
+            if matches!(outcome, Outcome::Jam) {
+                front.write(sheet.key, &mut self.text, "jam");
+                self.spoil(slot);
+            } else {
+                front.write(sheet.key, &mut self.text, "ok");
+                self.output[slot].front = front.pair;
+                stack.push((serial, slot));
+            }
         }
         while let Some((serial, slot)) = stack.pop() {
             let sheet = self.book[slot];
             let pair = self.book[slot].back;
             let back = Feed { slot, serial, back: true, pair };
-            if !log.accept(self.job, back, &mut self.text) {
-                back.write(sheet.key, &mut self.text, "next");
-                return false;
+            match log.accept(self.job, back, &mut self.text) {
+                Outcome::Pause => {
+                    back.write(sheet.key, &mut self.text, "next");
+                    return false;
+                },
+                Outcome::Jam => {
+                    back.write(sheet.key, &mut self.text, "jam");
+                    self.spoil(slot);
+                },
+                Outcome::Good => {
+                    back.write(sheet.key, &mut self.text, "ok");
+                    self.output[slot].back = back.pair;
+                    self.finished[slot] = serial;
+                },
             }
-            back.write(sheet.key, &mut self.text, "ok");
-            self.output[slot].back = back.pair;
-            self.finished[slot] = serial;
         }
         true
     }
@@ -116,6 +154,11 @@ impl Printer {
                 break;
             }
             if !self.tray(&selected, &mut log) {
+                return self.text;
+            }
+            if self.exhausted {
+                self.text.push_str("exhausted\n");
+                self.unfinished();
                 return self.text;
             }
         }

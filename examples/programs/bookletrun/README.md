@@ -62,3 +62,20 @@ scoped threads for independent sections and its own physical stack.
   expected job, serial and side advances the run. A `next` line has the
   same fields as `ok` and describes an uncharged proposal. Append another
   record to the line and run again to continue.
+
+## Jams and retry order
+
+Use `jam JOB SERIAL SIDE` in place of an `ok` record. The serial is
+spoiled, including a good front if the back jammed. Finish the chosen
+tray without adding work, skipping the backs of front jams. On the
+next tray start again at the lowest unfinished key, including a fresh
+front with a new serial for every retry. Three attempts at a key are
+allowed. If the third fails, finish the tray and stop. The
+`unfinished` lines list keys and their attempt counts.
+
+```text
+replay 6 8 1 2 2 ok 6 1 F ok 6 2 F jam 6 2 B ok 6 1 B
+```
+
+The next front is serial 3 for depth 2. Repeating the back acknowledgement
+for serial 2 cannot complete that sheet.
