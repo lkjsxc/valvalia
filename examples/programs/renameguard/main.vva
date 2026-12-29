@@ -1,6 +1,8 @@
 //! Each pair of read-only input files opens an independent document.
 mod limits;
 mod source;
+mod grammar;
+mod syntax;
 
 fn read(files: &mut ReadDirectory, path: &[u8], limit: usize) -> Result<String, String> {
     let name = std::str::from_utf8(path).map_err(|_| "error path\n".to_string())?;
@@ -17,7 +19,7 @@ fn read(files: &mut ReadDirectory, path: &[u8], limit: usize) -> Result<String, 
 }
 
 fn session(text: String, script: &str) -> Result<String, String> {
-    let tokens = source::scan(&text)?;
+    let tree = syntax::parse(&text)?;
     let mut out = String::new();
     let mut count = 0usize;
     for line in script.lines() {
@@ -25,7 +27,7 @@ fn session(text: String, script: &str) -> Result<String, String> {
         count += 1;
         if count > limits::COMMANDS { return Err("error commands\n".to_string()); }
         let answer = match line {
-            "tokens" => source::listing(&tokens, &text),
+            "tokens" => source::listing(&tree.tokens, &text),
             "export" => format!("bytes {}\n{}\n", text.len(), text),
             _ => "error command\n".to_string(),
         };

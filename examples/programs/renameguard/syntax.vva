@@ -1,0 +1,133 @@
+//! The parser builds the scope tree in preorder. Each contiguous subtree
+//! and each module statement also has a half-open interval of token indices.
+use crate::grammar::Line;
+use crate::source::{Kind, Token};
+
+#[derive(Clone, Copy)]
+pub struct Site {
+    pub scope: usize,
+    pub binds: bool,
+}
+
+#[derive(Clone)]
+pub struct Block {
+    pub parent: usize,
+    pub id: usize,
+    pub start: usize,
+    pub end: usize,
+    pub bindings: Vec<usize>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Statement {
+    pub start: usize,
+    pub end: usize,
+    pub function: usize,
+}
+
+#[derive(Clone)]
+pub struct Tree {
+    pub tokens: Vec<Token>,
+    pub sites: Vec<Site>,
+    pub blocks: Vec<Block>,
+    pub statements: Vec<Statement>,
+}
+
+impl Tree {
+    fn create(tokens: Vec<Token>) -> Tree {
+        let len = tokens.len();
+        let module = Block {
+            parent: 0,
+            id: 0,
+            start: 0,
+            end: len,
+            bindings: Vec::new(),
+        };
+        Tree {
+            tokens,
+            sites: vec![Site { scope: 0, binds: false }; len],
+            blocks: vec![module],
+            statements: Vec::new(),
+        }
+    }
+
+    fn bind(&mut self, scope: usize, at: usize) {
+        self.sites[at] = Site { scope, binds: true };
+        self.blocks[scope].bindings.push(at);
+    }
+
+    fn statement(&mut self, text: &str, start: usize, cursor: &mut Line,
+                 stack: &mut Vec<usize>) -> Result<(), String> {
+        let first = self.tokens[start];
+        let scope = stack[first.depth];
+        let end = start + cursor.tokens.len();
+        let mut child = 0usize;
+        if cursor.eat(Kind::Def) {
+            cursor.need(Kind::Name)?;
+            self.bind(scope, start + 1);
+            let params = cursor.parameters(text)?;
+            child = self.blocks.len();
+            self.blocks.push(Block {
+                parent: scope,
+                id: start + 2,
+                start,
+                end: self.tokens.len(),
+                bindings: Vec::new(),
+            });
+            for p in params { self.bind(child, start + p); }
+            stack.push(child);
+        } else {
+            if cursor.eat(Kind::Return) {
+                if scope == 0 { return Err(first.error("return")); }
+            } else {
+                cursor.need(Kind::Name)?;
+                self.bind(scope, start);
+                cursor.need(Kind::Equal)?;
+            }
+            let rhs = start + cursor.at;
+            cursor.expression(0)?;
+            for i in rhs..end {
+                self.sites[i].scope = scope;
+            }
+        }
+        if !cursor.done() { return Err(cursor.error("syntax")); }
+        if scope == 0 {
+            if let Some(previous) = self.statements.last_mut() {
+                previous.end = start;
+            }
+            self.statements.push(Statement { start, end: self.tokens.len(), function: child });
+        }
+        Ok(())
+    }
+}
+
+pub fn parse(text: &str) -> Result<Tree, String> {
+    let tokens = crate::source::scan(text)?;
+    let mut tree = Tree::create(tokens);
+    let mut stack = vec![0usize];
+    let mut start = 0usize;
+    // Copy only the coordinates, leaving spellings in the source.
+    let stream = tree.tokens.clone();
+    let mut it = stream.iter().copied().peekable();
+    let mut pending = false;
+    while let Some(first) = it.peek().copied() {
+        let level = first.depth;
+        if pending && level + 1 < stack.len() { return Err(first.error("body")); }
+        if level >= stack.len() { return Err(first.error("indent")); }
+        while level + 1 < stack.len() {
+            let closed = stack.pop().unwrap();
+            tree.blocks[closed].end = start;
+        }
+        let mut end = start + 1;
+        while end < stream.len() && stream[end].line == first.line {
+            end += 1;
+        }
+        let tokens: Vec<_> = it.by_ref().take(end - start).collect();
+        let mut line = Line { tokens, at: 0 };
+        tree.statement(text, start, &mut line, &mut stack)?;
+        pending = first.kind == Kind::Def;
+        start = end;
+    }
+    if pending { return Err(tree.tokens[start - 1].error("body")); }
+    Ok(tree)
+}

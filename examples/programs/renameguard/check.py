@@ -34,6 +34,24 @@ def cases(stage):
     yield "script", "", "a" * 16385, "error size\n"
 
 
+    if stage >= 2:
+        yield "calls", "def f(a,b):\n    # w\n    return a + g(f(),(b+1))\n", "tokens", None
+        for name, text, error in [
+            ("body", "def f():\n# empty", "body 1 8"),
+            ("short", "def f():\na=0", "body 2 1"),
+            ("badlevel", "a=2\n    a=3", "indent 2 5"),
+            ("duplicate", "def f(a,a):\n    return 0", "duplicate 1 9"),
+            ("return", "return x", "return 1 1"),
+            ("arg", "a=g(1,)", "syntax 1 7"),
+            ("expression", "a=2+", "syntax 1 5"),
+            ("deep", "a="+"("*17+"0"+")"*17, "expression 1 20"),
+            ("multiline", "x=(\n    1)", "syntax 1 4"),
+            ("adjacent", "x=2g", "syntax 1 4"),
+            ("trailing", "x=f()()", "syntax 1 6"),
+        ]:
+            yield name, text, "export", f"error {error}\n"
+
+
 def compare(got, want, label):
     if got != want:
         diff = difflib.unified_diff(want.splitlines(True), got.splitlines(True),
@@ -76,7 +94,7 @@ def check(engine, stage, items):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native", "rust"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 2))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 3))
     args = parser.parse_args()
     items = list(cases(args.through))
     prefix = f"{args.engine} through={args.through} expected={len(items)}"

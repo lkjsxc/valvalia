@@ -1,3 +1,5 @@
+mod parser;
+use parser::Tree;
 // Independent comparison for the fixture driver. Run on trusted fixture paths.
 use std::{env, fs, fmt::Write};
 type Answer<T> = Result<T, String>;
@@ -52,7 +54,7 @@ fn lex(src:&str) -> Answer<Vec<Tok>> {
 }
 fn session(text:String,script:&str)->Answer<String>{
     if script.len()>16384 {return Err("error size\n".into())}
-    let tokens=lex(&text)?;
+    let tree=Tree::parse(lex(&text)?)?; let tokens=&tree.t;
     let mut out=String::new();
     for (n,cmd) in script.lines().filter(|s|!s.is_empty()).enumerate(){
         if n==128 {return Err("error commands\n".into())}

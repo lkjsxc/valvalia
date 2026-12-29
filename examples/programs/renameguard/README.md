@@ -9,7 +9,7 @@ p=examples/programs/renameguard
 mkdir -p target
 rustc --edition 2021 -O "$p/reference.rs" -o target/rename-rust
 for engine in interpreter native rust; do
-    python3 -B "$p/check.py" "$engine" --through 1
+    python3 -B "$p/check.py" "$engine" --through 2
 done
 ```
 
@@ -26,3 +26,11 @@ lowercase letters, decimal digits or underscores. No Python keywords as names.
 Decimal integers have no leading zero except 0 itself.
 Limits per pair are 8192 source bytes, 16384 script bytes, 1024 tokens,
 16 indentation levels, 128 nonempty commands and 1 MiB of answer text.
+
+One statement header or assignment per line. A module contains assignments
+and functions. A function has distinct plain parameters and at least one
+statement, including nested functions or `return expression`. An assignment
+has one name on the left. Use decimal integers, names, parentheses, addition
+and calls by name with positional arguments. No trailing commas. Nest
+expressions at most 16 levels. Syntax errors give the first unexpected token
+or the position after the last token on an incomplete line.
