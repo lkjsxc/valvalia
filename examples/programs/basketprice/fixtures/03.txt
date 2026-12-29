@@ -1,0 +1,22 @@
+product pear 45
+product apple 100
+single A apple 25
+pair B pear apple 145
+pair C apple apple 60
+pair D pear pear 5
+single A pear 3
+pair E apple apple 201
+single E pear 0
+single E pear 46
+single E plum 5
+scan 1 apple
+eligible 1
+scan 1 pear
+scan 1 apple
+eligible 1
+single E apple 100
+single F apple 1
+single G pear 45
+pair H apple pear 2
+single I pear 1
+eligible 1

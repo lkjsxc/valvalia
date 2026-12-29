@@ -1,0 +1,11 @@
+product apple 100
+single A apple 40 1
+single B apple 25 1
+scan 1 apple
+scan 2 apple
+begin 2 1
+deliver 1
+deliver 2
+finish
+sell 1
+sell 2

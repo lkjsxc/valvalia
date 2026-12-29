@@ -1,0 +1,63 @@
+//! Split a pair discount in scan order, including a zero share on the
+//! later scan if the first one covers the entire discount.
+use crate::basket::{Basket, Catalogue};
+use crate::offers::Offers;
+use crate::rule::Rule;
+use crate::quote::Quote;
+
+struct Line<'a> {
+    applied: Rule<'a>,
+    gross: usize,
+    share: usize,
+    net: usize,
+}
+
+impl<'a> Line<'a> {
+    fn new(rules: &[Rule<'a>], id: usize, gross: usize, share: usize) -> Self {
+        // Matching before cloning preserves the name's original lifetime.
+        let applied = match rules.get(id) {
+            Some(rule) => rule.clone(),
+            None => Rule::Plain,
+        };
+        assert!(share <= applied.saving());
+        assert!(share <= gross);
+        Line { applied, gross, share, net: gross - share }
+    }
+
+    fn write(&self, number: usize, code: &str, out: &mut String) {
+        let name = self.applied.name();
+        out.push_str(&format!("line {number} {code} {} {name} {} {}\n",
+                             self.gross, self.share, self.net));
+    }
+}
+
+pub fn write(
+    basket: &Basket,
+    cat: &Catalogue,
+    offers: &Offers,
+    price: &Quote,
+    out: &mut String,
+) {
+    crate::audit::quote(basket, cat, offers, price);
+    for pick in &price.plan.picks {
+        let name = offers.rules[pick.id].name();
+        let first = price.amounts[pick.hit.first].serial;
+        let last = price.amounts[pick.hit.last].serial;
+        if first == last {
+            out.push_str(&format!("use {name} {first} {}\n", pick.amount));
+        } else {
+            out.push_str(&format!("use {name} {first} {last} {}\n", pick.amount));
+        }
+    }
+    out.push_str(&format!("price {} {} {}\n", price.gross, price.plan.saved, price.due));
+    let mut sum = 0usize;
+    for amount in &price.amounts {
+        let code = cat.items[amount.item].code;
+        let id = amount.offer.unwrap_or(offers.rules.len());
+        let line = Line::new(&offers.rules, id, amount.original, amount.saving);
+        line.write(amount.serial, code, out);
+        sum += line.net;
+    }
+    assert_eq!(sum, price.due);
+    out.push_str(&format!("total {sum}\n"));
+}

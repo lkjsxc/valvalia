@@ -1,0 +1,18 @@
+//! Only this join needs scheduling authority. The visitor is a direct
+//! call with shared loans and an exclusive loan of a single worker.
+use crate::basket::{Basket, Catalogue};
+use crate::ledger::Count;
+use crate::offers::Offers;
+use crate::worker::Worker;
+
+pub fn joined(
+    slots: &mut [Worker],
+    baskets: &[Basket],
+    cat: &Catalogue,
+    offers: &Offers,
+    counts: &[Count],
+) {
+    std::slice::par_for_each(slots, |_, slot| {
+        slot.step(baskets, cat, offers, counts);
+    });
+}

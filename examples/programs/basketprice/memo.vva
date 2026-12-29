@@ -1,0 +1,112 @@
+//! The keys are local to a single lane revision. One bit per product scan
+//! and one per rule suffice, even when there are several copies of a code.
+//! A count matters only through availability since each rule is usable once.
+use std::collections::HashMap;
+use crate::search::Decision;
+
+pub struct Memo {
+    pub index: crate::candidates::Index,
+    pub table: Table,
+}
+
+pub fn empty() -> Memo {
+    Memo {
+        index: crate::candidates::new(),
+        table: table(),
+    }
+}
+
+impl Memo {
+    pub fn invalidate(&mut self, revision: usize) {
+        self.index.clear();
+        self.table.invalidate(revision);
+    }
+
+    pub fn begin(&mut self, revision: usize, fresh: bool, retry: bool) {
+        if fresh {
+            self.index.clear();
+        }
+        self.table.begin(revision, fresh, retry);
+    }
+
+    pub fn report(&self, lane: usize, out: &mut String) {
+        self.table.report(lane, out);
+    }
+}
+
+pub struct Table {
+    revision: usize,
+    plans: HashMap<usize, Decision>,
+    searches: usize,
+    states: usize,
+    hits: usize,
+    retries: usize,
+    peak: usize,
+}
+
+fn table() -> Table {
+    Table {
+        revision: 0,
+        plans: HashMap::new(),
+        searches: 0,
+        states: 0,
+        hits: 0,
+        retries: 0,
+        peak: 0,
+    }
+}
+
+fn key(remaining: usize, unused: usize) -> usize {
+    assert!(remaining < 256);
+    assert!(unused < 1024);
+    (remaining << 10) | unused
+}
+
+impl Table {
+    pub fn invalidate(&mut self, revision: usize) {
+        self.plans.clear();
+        self.revision = revision;
+    }
+
+    pub fn begin(&mut self, revision: usize, fresh: bool, retry: bool) {
+        assert_eq!(revision, self.revision);
+        self.searches += 1;
+        if retry {
+            self.retries += 1;
+        }
+        if fresh {
+            self.plans.clear();
+        }
+    }
+
+    pub fn lookup(&mut self, remaining: usize, unused: usize) -> Option<Decision> {
+        let code = key(remaining, unused);
+        if let Some(plan) = self.plans.get(&code) {
+            self.hits += 1;
+            return Some(*plan);
+        }
+        self.states += 1;
+        None
+    }
+
+    pub fn store(&mut self, remaining: usize, unused: usize, plan: Decision) {
+        let code = key(remaining, unused);
+        self.plans.insert(code, plan);
+        self.peak = self.peak.max(self.plans.len());
+    }
+
+    // Reading back a completed path is not another search visit.
+    pub fn decision(&self, remaining: usize, unused: usize) -> Decision {
+        let code = key(remaining, unused);
+        *self.plans.get(&code).unwrap()
+    }
+
+    pub fn size(&self) -> usize {
+        self.plans.len()
+    }
+
+    pub fn report(&self, lane: usize, out: &mut String) {
+        out.push_str(&format!("stats {lane} {} {} {} {} {} {}\n",
+            self.searches, self.states, self.hits, self.retries, self.peak, self.size()));
+    }
+}

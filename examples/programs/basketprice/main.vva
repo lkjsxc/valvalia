@@ -1,0 +1,54 @@
+//! A till reads a bounded script. Only the owner touches either stream.
+mod input;
+mod command;
+mod mailbox;
+mod quote;
+mod coupons;
+mod execute;
+mod lanes;
+mod candidates;
+mod audit;
+mod journal;
+mod worker;
+mod memo;
+mod batch;
+mod ledger;
+mod ticket;
+mod receipt;
+mod search;
+mod rule;
+mod offers;
+mod basket;
+mod shop;
+
+fn read(input: &mut Stdin) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    let mut block = [0u8; 2048];
+    loop {
+        let n = match input.read(&mut block) {
+            Ok(size) => size,
+            Err(_) => return Err(String::from("error 0 0 read\n")),
+        };
+        if n == 0 {
+            return Ok(bytes);
+        }
+        if bytes.len() + n > 65536 {
+            return Err(String::from("error 0 0 size\n"));
+        }
+        bytes.extend_from_slice(&block[..n]);
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let bytes = match read(&mut input) {
+        Ok(data) => data,
+        Err(reason) => {
+            out.write(reason.as_bytes());
+            return;
+        }
+    };
+    match std::str::from_utf8(&bytes) {
+        Ok(text) => out.write(shop::run(text).as_bytes()),
+        Err(_) => out.write(b"error 0 0 utf8\n"),
+    }
+}

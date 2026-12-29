@@ -1,0 +1,25 @@
+product oat 35
+product plum 50
+single Half oat 15
+single Gone plum 20 0
+scan 1 oat
+scan 2 oat
+scan 3 plum
+begin 2 1
+deliver 1
+deliver 2
+finish
+begin 4 3
+deliver 3
+deliver 4
+sell 4
+sell 1
+cancel 2
+scan 2 plum
+scan 2 oat
+price 2
+receipt 1
+receipt 2
+receipt 4
+hold 2
+stock

@@ -1,0 +1,6 @@
+struct Plan { ids: Vec<usize> }
+fn send(plan: Plan) -> usize { plan.ids.len() }
+pub fn main() {
+    let plan = Plan { ids: vec![1usize] };
+    assert_eq!(send(plan), 1);
+}
