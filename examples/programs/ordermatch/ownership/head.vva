@@ -1,0 +1,7 @@
+pub fn main() -> bool {
+    let mut queue = vec![1usize, 2];
+    let first = &queue[0];
+    let value = *first;
+    queue.push(3);
+    value == 1 && queue.len() == 3
+}

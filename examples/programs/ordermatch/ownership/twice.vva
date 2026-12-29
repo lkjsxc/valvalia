@@ -1,0 +1,10 @@
+linear struct Buyer { id: usize }
+impl Buyer {
+    fn issue() -> Self { Self { id: 9 } }
+    fn settle(self) -> usize { let Self { id } = self; id }
+}
+pub fn main() -> bool {
+    let buyer = Buyer::issue();
+    let n = buyer.settle();
+    n == 9
+}

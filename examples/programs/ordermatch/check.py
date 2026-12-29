@@ -3,6 +3,7 @@ import argparse
 from oracle import answer
 from mutation import mutation
 from speed import benchmark
+from mistakes import ownership
 import os
 from itertools import product
 from pathlib import Path
@@ -142,6 +143,8 @@ def check(engine, stage):
         mutation(cmd, run, WORK, fixture('change')[:2], answer)
     if stage >= 11:
         benchmark(cmd, model, run, engine, WORK)
+    if stage >= 12:
+        ownership(V, FLAGS, engine, WORK)
     print(f"complete {engine} through {stage}, {len(tests)}/{len(tests)} histories "
           f"matched Python and Rust, {len(expected)} bytes")
 

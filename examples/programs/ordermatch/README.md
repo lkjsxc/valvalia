@@ -14,7 +14,7 @@ mkdir -p target
 rustc --edition=2021 "$D/model.rs" -o target/order-model
 target/order-model < "$D/fixtures/why.txt"
 for e in interpreter native; do
-  python3 -B "$D/check.py" "$e" --through 11 || exit 1
+  python3 -B "$D/check.py" "$e" --through 12 || exit 1
 done
 ```
 
@@ -235,3 +235,24 @@ On the cancellation stream indexing cut ID inspections from 1378 to 78
 and native time from 25.548 to 15.830 µs. The flat scan still had the
 lowest native time on that feed. Scanning the sweep inspected 1001
 candidates against 49 with queues and took the most interpreter time.
+
+## Ownership controls
+
+Stage 12 runs every [passing example](ownership/) and makes one edit in a
+scratch copy using [mistakes.py](mistakes.py). It checks the exact site and
+diagnostic, and checks both forms with Rust where there is a counterpart.
+The jobs control needs a Threads grant of two. Rust uses scoped threads.
+
+| Mistake | valvalia | Rust |
+| --- | --- | --- |
+| Settle the buyer twice | E_MOVE | E0382 |
+| Return before settling the seller | E_OBLIGATION | accepted |
+| Use a pair after unpacking | E_MOVE | E0382 |
+| Construct a sealed pair outside its module | E_SEAL | accepted with public fields |
+| Grow a queue with its head borrowed | E_BORROW | E0502 |
+| Move a book to two jobs | E_MOVE | E0382 |
+
+Rust has no corresponding mandatory settlement or sealing with public
+fields. A separate Rust control with private fields gives E0451. Each
+accepted Rust control runs an assertion. The two generic/linear limits
+are tested separately and excluded from the six mistakes.
