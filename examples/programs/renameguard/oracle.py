@@ -52,6 +52,16 @@ def session(text, script):
             pending = None if new is None else (tag, text, new)
             answer += f"request {tag}\n" + report
             continue
+        if line.startswith("replace "):
+            new, err = replace(text, line[8:])
+            if err:
+                answer += err
+                continue
+            history.append(text)
+            previous, text = text, new
+            pending = None
+            revision += 1
+            line = "state"
         if line.startswith("apply "):
             if pending is None or pending[:2] != (line[6:], text):
                 answer += "error stale\n"
@@ -257,3 +267,21 @@ def audit(text, previous):
     middle = now[len(now)//2][5] if now else "-"
     return (f"index {total} {sites} {middle} {retained}\n"
             f"cache {len(now)-hits} {hits} {rebased} {size}\n")
+
+
+def replace(text, args):
+    import ast
+    number, encoded = args.split(" ", 1)
+    block = ast.parse(text).body
+    if not number.isdecimal() or not 1 <= int(number) <= len(block):
+        return None, "error statement\n"
+    statement = block[int(number) - 1]
+    fragment = encoded.replace("|", "\n")
+    try:
+        if len(ast.parse(fragment).body) != 1:
+            return None, "error statement\n"
+    except SyntaxError as e:
+        return None, f"error syntax {e.lineno} {e.offset}\n"
+    lines = text.split("\n")
+    lines[statement.lineno - 1:statement.end_lineno] = [fragment]
+    return "\n".join(lines), None

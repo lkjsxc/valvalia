@@ -9,7 +9,7 @@ p=examples/programs/renameguard
 mkdir -p target
 rustc --edition 2021 -O "$p/reference.rs" -o target/rename-rust
 for engine in interpreter native rust; do
-    python3 -B "$p/check.py" "$engine" --through 9
+    python3 -B "$p/check.py" "$engine" --through 10
 done
 ```
 
@@ -80,3 +80,10 @@ module lookup results including misses. Only function interiors are cached.
 The byte count assumes three 64-bit header words plus source, two per
 dependency plus spelling, and three per name plus one per path element.
 It excludes allocator overhead.
+
+`replace N SOURCE` replaces the Nth top-level statement (from one).
+Use `|` for a newline in SOURCE. A literal pipe cannot be entered in
+this command. Replacement covers the statement's physical lines including
+its last comment, excluding the last LF. The fragment must parse as one
+statement. Fragment errors are relative to its first byte. The complete
+result must also parse. Failure leaves any pending preview usable.

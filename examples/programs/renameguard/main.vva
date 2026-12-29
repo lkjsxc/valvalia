@@ -1,4 +1,5 @@
 mod document;
+mod replace;
 mod cache;
 mod index;
 //! Each pair of read-only input files opens an independent document.

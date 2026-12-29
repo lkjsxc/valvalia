@@ -77,6 +77,12 @@ fn session(mut text:String,script:&str)->Answer<String>{
                     Err(s)=>out.push_str(&s),
                 }
             },
+            _ if cmd.starts_with("replace ")=>match preview::replace(&tree,&text,&cmd[8..]){
+                Ok(next)=>{history.push(text);text=next;tree=Tree::parse(lex(&text)?)?;
+                    cache=Cache::build(&tree,&text,&cache.items);pending=None;rev+=1;
+                    writeln!(out,"state {doc} {rev}").unwrap();},
+                Err(s)=>out.push_str(&s),
+            },
             _ if cmd.starts_with("apply ")=>{
                 if pending.as_ref().is_some_and(|(tag,src,_)|tag==&cmd[6..]&&*src==text){
                     history.push(text);

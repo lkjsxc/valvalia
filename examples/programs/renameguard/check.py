@@ -117,6 +117,16 @@ def cases(stage):
         yield "noindex", "a=b", "audit", None
 
 
+    if stage >= 10:
+        text = ("a=1 # old\n# keep\ndef f(x):\n    return x\n"
+                "def h(z):\n    def i():\n        return z + miss\n    return i()")
+        yield "global", text, ("names\nreplace 1 miss=7\naudit\nnames\nexport\n"
+                               "replace 2 def f(p,q):|    s=p+q|    return s\n"
+                               "audit\nnames\nexport\nundo\naudit\nundo\naudit\nexport"), None
+        yield "invalid", text, ("preview 0 b\nreplace 1 n=\nreplace 1 z=2|j=3\n"
+                                "replace 4 j=1\nstate\napply 1 0 1\naudit\nexport"), None
+
+
 def compare(got, want, label):
     if got != want:
         diff = difflib.unified_diff(want.splitlines(True), got.splitlines(True),
@@ -159,7 +169,7 @@ def check(engine, stage, items):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native", "rust"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 10))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 11))
     args = parser.parse_args()
     items = list(cases(args.through))
     prefix = f"{args.engine} through={args.through} expected={len(items)}"

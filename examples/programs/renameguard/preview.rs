@@ -37,3 +37,18 @@ pub fn preview(tree:&Tree,text:&str,args:&str)->Answer<(String,String)> {
     }
     Ok((format!("preview {}\n{rows}",edits.len()),new))
 }
+
+pub fn replace(tree:&Tree,text:&str,args:&str)->Answer<String>{
+    let (number,raw)=args.split_once(' ').ok_or("error command\n")?;
+    let pos=number.parse::<usize>().ok().and_then(|i|i.checked_sub(1)).ok_or("error statement\n")?;
+    let start=*tree.top.get(pos).ok_or("error statement\n")?;
+    let last=tree.top.get(pos+1).copied().unwrap_or(tree.t.len())-1;
+    let end=tree.t[last].end;
+    let limit=text[end..].find('\n').map_or(text.len(),|n|end+n);
+    let fragment=raw.replace('|',"\n");
+    if Tree::parse(lex(&fragment)?)?.top.len()!=1{return Err("error statement\n".into())}
+    let mut s=text.to_string();
+    s.replace_range(tree.t[start].start..limit,&fragment);
+    Tree::parse(lex(&s)?)?;
+    Ok(s)
+}

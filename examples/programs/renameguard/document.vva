@@ -141,6 +141,11 @@ impl Session {
             "tokens" => crate::source::listing(&self.current.tree.tokens, &self.current.text),
             "export" => self.current.export(),
             "state" => self.state(),
+            _ if line.starts_with("replace ") => {
+                let text = crate::replace::prepare(&self.current, &line[8..])?;
+                let next = Snapshot::build(text, &self.current.cache.functions)?;
+                self.install(next, true)
+            }
             "undo" => return self.undo(),
             "reopen" => self.reopen(),
             _ if line.starts_with("preview ") => self.preview(&line[8..]),
