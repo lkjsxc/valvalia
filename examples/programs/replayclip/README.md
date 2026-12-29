@@ -6,8 +6,8 @@ with its library beside it. Rust and Python 3 are required for the comparison.
 ```sh
 P=examples/programs/replayclip
 "$VALVALIA_COMPILER" run "$P/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$P/fixtures/01-capture.in"
-python3 -B "$P/check.py" interpreter --through 5
-python3 -B "$P/check.py" native --through 5
+python3 -B "$P/check.py" interpreter --through 6
+python3 -B "$P/check.py" native --through 6
 rustc --edition=2021 -O "$P/witness.rs" -o target/replay-rust
 target/replay-rust < "$P/fixtures/01-capture.in"
 ```
@@ -39,3 +39,9 @@ There are four active slots. A fifth request fails without consuming its name.
 `held` lists stored IDs in order, including evicted frames still needed by a
 save. Each frame has at most five claims. At most WINDOW + 4 × (WINDOW + 32)
 frame payloads can be live, at most 288 × 4096 bytes. Eviction precedes insertion.
+
+`trace` puts a packet line before each raw export row. Packet format is
+`packet NAME ID raw|xor HEX`. The first packet holds the whole frame.
+Each delta is the bytewise XOR with the previous raw frame of that clip.
+For a separate decoder, `audit NAME FIRST` resets the cursor and the same
+packet lines as input yield `row NAME ID HEX` or a located error.

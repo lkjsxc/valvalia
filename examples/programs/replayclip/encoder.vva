@@ -1,0 +1,28 @@
+use crate::packet::{Encode, Packet};
+
+pub struct Encoder {
+    previous: Vec<u8>,
+}
+
+impl Encoder {
+    pub fn new() -> Self {
+        Encoder { previous: Vec::new() }
+    }
+}
+
+impl Encode for Encoder {
+    type Output = Packet;
+
+    fn encode(&mut self, name: usize, id: usize, raw: &[u8]) -> Packet {
+        let delta = !self.previous.is_empty();
+        let mut bytes = raw.to_vec();
+        if delta {
+            assert!(self.previous.len() == raw.len());
+            for i in 0..raw.len() {
+                bytes[i] ^= self.previous[i];
+            }
+        }
+        self.previous = raw.to_vec();
+        Packet { name, id, delta, bytes }
+    }
+}

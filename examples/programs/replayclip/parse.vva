@@ -49,6 +49,8 @@ impl<'a> Fields<'a> {
         Ok(value)
     }
 
+    pub fn column(&self) -> usize { self.at + 1 }
+
     pub fn more(&self) -> bool {
         self.at <= self.text.len()
     }

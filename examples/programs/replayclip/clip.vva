@@ -1,6 +1,8 @@
 //! A clip covers an inclusive interval of accepted frame numbers.
 use crate::recorder::Recorder;
-use crate::pixels;
+use crate::packet::Encode;
+use crate::encoder::Encoder;
+use crate::decoder::Decoder;
 
 pub struct Clip {
     pub name: usize,
@@ -28,10 +30,14 @@ impl Clip {
 
     pub fn export(&self, rec: &Recorder, out: &mut Stdout) {
         self.header(rec, out);
+        let mut encoder = Encoder::new();
+        let mut decoder = Decoder::new(self.name, self.first, rec.width * rec.height);
         for id in self.first..self.last + 1 {
             let raw = rec.store.raw(id);
-            out.write(pixels::hex(raw).as_bytes());
-            out.write(b"\n");
+            let packet = encoder.encode(self.name, id, raw);
+            if rec.trace { packet.write(out); }
+            decoder.accept(packet).unwrap();
+            decoder.write(false, out);
         }
     }
 }

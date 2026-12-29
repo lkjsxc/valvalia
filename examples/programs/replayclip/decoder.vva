@@ -1,0 +1,55 @@
+//! Validation is read-only. A failed packet must never change the
+//! reference for a subsequent delta.
+use crate::packet::Packet;
+use crate::parse::{Fault, fault};
+use crate::pixels;
+
+pub struct Decoder {
+    name: usize,
+    next: usize,
+    size: usize,
+    previous: Vec<u8>,
+}
+
+impl Decoder {
+    pub fn new(name: usize, first: usize, size: usize) -> Self {
+        Decoder { name, next: first, size, previous: Vec::new() }
+    }
+
+    pub fn check(&self, packet: &Packet) -> Result<(), Fault> {
+        if self.name == 0 || packet.name != self.name {
+            return Err(fault(1, "identity"));
+        }
+        if packet.id != self.next {
+            return Err(fault(1, "sequence"));
+        }
+        if packet.delta == self.previous.is_empty() {
+            return Err(fault(1, "kind"));
+        }
+        if packet.bytes.len() != self.size {
+            return Err(fault(1, "size"));
+        }
+        Ok(())
+    }
+
+    pub fn accept(&mut self, packet: Packet) -> Result<(), Fault> {
+        self.check(&packet)?;
+        let mut decoded = packet.bytes;
+        if packet.delta {
+            for i in 0..self.size {
+                decoded[i] ^= self.previous[i];
+            }
+        }
+        self.previous = decoded;
+        self.next += 1;
+        Ok(())
+    }
+
+    pub fn write(&self, tagged: bool, out: &mut Stdout) {
+        if tagged {
+            out.write(format!("row {} {} ", self.name, self.next - 1).as_bytes());
+        }
+        out.write(pixels::hex(&self.previous).as_bytes());
+        out.write(b"\n");
+    }
+}

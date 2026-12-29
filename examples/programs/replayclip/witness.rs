@@ -54,6 +54,8 @@ struct Capture {
     w: usize, h: usize, fps: usize, window: usize,
     used: std::collections::HashSet<usize>,
     pending: Vec<Request>,
+    trace: bool,
+    audit: Option<(usize,usize,Vec<u8>)>,
     next: usize,
     frames: VecDeque<(usize, Vec<u8>)>,
 }
@@ -67,7 +69,16 @@ impl Capture {
             let last = r.frames.back().unwrap().0;
             println!("clip {} {first} {last} {} {} {} {} {}",
                      r.name, self.w, self.h, self.fps, r.frames.len(), (r.left != 0) as u8);
-            for (_, raw) in r.frames { println!("{}", hex(&raw)); }
+            let mut prev: Vec<u8> = Vec::new();
+            for (id, raw) in r.frames {
+                if self.trace {
+                    let (tag, data) = if prev.is_empty() { ("raw", raw.clone()) }
+                        else { ("xor", raw.iter().zip(&prev).map(|(a,b)| a ^ b).collect()) };
+                    println!("packet {} {id} {tag} {}", r.name, hex(&data));
+                }
+                println!("{}", hex(&raw));
+                prev = raw;
+            }
         }
     }
 
@@ -93,6 +104,39 @@ impl Capture {
                     (&self.frames.make_contiguous()[..], &[][..])
                 } else { self.frames.as_slices() };
                 for (id, raw) in a.iter().chain(b) { println!("frame {id} {}", hex(raw)); }
+            }
+            "trace" => { f.done()?; self.trace = true; }
+            "audit" => {
+                let name = f.num(1,4095)?;
+                let first = f.num(0,4095)?;
+                f.done()?;
+                self.audit = Some((name, first, vec![]));
+            }
+            "packet" => {
+                let name = f.num(1,4095)?;
+                let id = f.num(0,4095)?;
+                let col = f.column;
+                let delta = match f.word() {
+                    "raw" => false, "xor" => true, _ => return Err((col,"kind"))
+                };
+                let start = f.column;
+                let word = f.word();
+                f.done()?;
+                let size = self.w*self.h*2;
+                if word.len() != size { return Err((start+size.min(word.len()),"length")); }
+                if let Some(i) = word.bytes().position(|b| !b.is_ascii_hexdigit()) {
+                    return Err((start+i, "digit"));
+                }
+                let (wanted, next, prev) = self.audit.as_mut().ok_or((1,"identity"))?;
+                if name != *wanted { return Err((1,"identity")); }
+                if id != *next { return Err((1,"sequence")); }
+                if delta == prev.is_empty() { return Err((1,"kind")); }
+                *prev = (0..size).step_by(2).map(|i| {
+                    let b = u8::from_str_radix(&word[i..i+2],16).unwrap();
+                    if delta { b ^ prev[i/2] } else { b }
+                }).collect();
+                *next += 1;
+                println!("row {name} {id} {}",hex(prev));
             }
             "save" => {
                 let name = f.num(1,4095)?;

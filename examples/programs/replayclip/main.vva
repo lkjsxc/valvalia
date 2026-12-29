@@ -1,4 +1,7 @@
 //! One script can contain several independent captures.
+mod packet;
+mod encoder;
+mod decoder;
 mod clip;
 mod store;
 mod pending;
@@ -22,6 +25,25 @@ fn script(input: &mut Stdin) -> Result<Vec<u8>, i64> {
     Ok(bytes)
 }
 
+fn read_packet(fields: &mut Fields, size: usize) -> Result<packet::Packet, Fault> {
+    let name = fields.positive(4095)?;
+    let id = fields.number(4095)?;
+    let kind = fields.column();
+    let delta = match fields.word() {
+        "raw" => false,
+        "xor" => true,
+        _ => return Err(parse::fault(kind, "kind")),
+    };
+    let offset = fields.column() - 1;
+    let word = fields.word();
+    fields.done()?;
+    let bytes = match pixels::decode(word.as_bytes(), size) {
+        Ok(data) => data,
+        Err(e) => return Err(parse::fault(offset + e.col, e.why)),
+    };
+    Ok(packet::Packet { name, id, delta, bytes })
+}
+
 fn execute(line: &str, rec: &mut Recorder, out: &mut Stdout) -> Result<(), Fault> {
     let mut fields = Fields::new(line);
     let command = fields.word();
@@ -42,6 +64,21 @@ fn execute(line: &str, rec: &mut Recorder, out: &mut Stdout) -> Result<(), Fault
                     fields.done()?;
                     rec.finish(true, out);
                     rec.open = false;
+                }
+                "trace" => {
+                    fields.done()?;
+                    rec.trace = true;
+                }
+                "audit" => {
+                    let name = fields.positive(4095)?;
+                    let first = fields.number(4095)?;
+                    fields.done()?;
+                    rec.audit = decoder::Decoder::new(name, first, rec.width * rec.height);
+                }
+                "packet" => {
+                    let packet = read_packet(&mut fields, rec.width * rec.height)?;
+                    rec.audit.accept(packet)?;
+                    rec.audit.write(true, out);
                 }
                 "live" | "flat" => {
                     fields.done()?;
