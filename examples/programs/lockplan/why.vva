@@ -1,0 +1,188 @@
+// Search distinct simple name paths, retaining every range for presentation.
+// The path bound limits work independently of the solver trial budget.
+use crate::model::{Catalogue, Key, Lock, Project, Range};
+
+const VISITS: usize = 512;
+
+struct Notes<'a> {
+    best: Vec<&'a str>,
+    loops: Vec<&'a str>,
+}
+
+struct Graph<'a> {
+    names: Vec<&'a str>,
+    children: Vec<Vec<usize>>,
+    sources: Vec<usize>,
+}
+
+fn distinct(edges: &[Range]) -> Vec<usize> {
+    let mut nodes = Vec::new();
+    for edge in edges {
+        if !nodes.contains(&edge.id) {
+            nodes.push(edge.id);
+        }
+    }
+    nodes
+}
+
+fn graph<'a>(book: &'a Catalogue, roots: &[Range], lock: &Lock) -> Graph<'a> {
+    let mut names = Vec::new();
+    let mut children = Vec::new();
+    for id in 0..book.names.len() {
+        names.push(book.name(id));
+        if lock[id] == 0 {
+            children.push(Vec::new());
+        } else {
+            let key = Key {
+                id,
+                version: lock[id],
+            };
+            let i = book.index(key).unwrap();
+            children.push(distinct(&book.releases[i].needs));
+        }
+    }
+    Graph {
+        names,
+        children,
+        sources: distinct(roots),
+    }
+}
+
+fn prefer(path: &[&str], best: &[&str]) -> bool {
+    if best.is_empty() || path.len() != best.len() {
+        return best.is_empty() || path.len() < best.len();
+    }
+    for i in 0..path.len() {
+        if path[i] != best[i] {
+            return path[i] < best[i];
+        }
+    }
+    false
+}
+
+impl<'a> Graph<'a> {
+    // Keep the two lists separate at the recursive call. Only entries
+    // copied from names can persist beyond a stack pop.
+    fn visit(
+        &self,
+        id: usize,
+        target: &str,
+        path: &mut Vec<&'a str>,
+        best: &mut Vec<&'a str>,
+        loops: &mut Vec<&'a str>,
+        left: &mut usize,
+    ) -> bool {
+        if *left == 0 {
+            return false;
+        }
+        *left -= 1;
+        let name = self.names[id];
+        if path.contains(&name) {
+            if !loops.contains(&name) {
+                loops.push(name);
+            }
+            return true;
+        }
+        path.push(name);
+        if name == target && prefer(path, best) {
+            best.clear();
+            for &step in path.iter() {
+                best.push(step);
+            }
+        }
+        // Continue past a target for the complete set of turn-backs.
+        for &child in &self.children[id] {
+            if !self.visit(child, target, path, best, loops, left) {
+                path.pop();
+                return false;
+            }
+        }
+        path.pop();
+        true
+    }
+
+    fn walk(&self, target: &str) -> Option<Notes<'a>> {
+        let mut notes = Notes {
+            best: Vec::new(),
+            loops: Vec::new(),
+        };
+        let mut path = Vec::new();
+        let mut left = VISITS;
+        for &id in &self.sources {
+            if !self.visit(
+                id,
+                target,
+                &mut path,
+                &mut notes.best,
+                &mut notes.loops,
+                &mut left,
+            ) {
+                return None;
+            }
+        }
+        Some(notes)
+    }
+}
+
+fn print_ranges(out: &mut String, incoming: &[Range], id: usize) {
+    let mut ranges: Vec<Range> = Vec::new();
+    for r in incoming {
+        if r.id == id {
+            let mut pos = 0usize;
+            for other in &ranges {
+                if r.low < other.low || (r.low == other.low && r.high < other.high) {
+                    break;
+                }
+                pos += 1;
+            }
+            ranges.insert(pos, *r);
+        }
+    }
+    for r in &ranges {
+        out.push_str(&format!(" [{},{}]", r.low, r.high));
+    }
+}
+
+fn print_path(out: &mut String, book: &Catalogue, p: &Project, lock: &Lock, path: &[&str]) {
+    out.push_str(&format!("why {}", p.why));
+    if path.is_empty() {
+        out.push_str(" absent\n");
+        return;
+    }
+    let mut previous: Option<usize> = None;
+    for &name in path {
+        for &id in &book.order {
+            if book.name(id) == name {
+                match previous {
+                    None => print_ranges(out, &p.roots, id),
+                    Some(i) => print_ranges(out, &book.releases[i].needs, id),
+                }
+                out.push_str(&format!(" {}@{}", name, lock[id]));
+                previous = book.index(Key {
+                    id,
+                    version: lock[id],
+                });
+                break;
+            }
+        }
+    }
+    out.push('\n');
+}
+
+pub fn explain(out: &mut String, book: &Catalogue, p: &Project, lock: &Lock) {
+    let selected = graph(book, &p.roots, lock);
+    match selected.walk(&p.why) {
+        None => out.push_str("limit paths\n"),
+        Some(notes) => {
+            print_path(out, book, p, lock, &notes.best);
+            out.push_str("loops");
+            for &id in &book.order {
+                let name = book.name(id);
+                if notes.loops.contains(&name) {
+                    out.push_str(&format!(" {}", name));
+                }
+            }
+            out.push('\n');
+        }
+    }
+}

@@ -1,0 +1,8 @@
+struct Request { number: usize, package: String }
+fn receive(r: Request) -> usize { r.number }
+fn main() {
+    let message = Request { number: 1, package: "app".to_string() };
+    let number = message.number;
+    let accepted = receive(message);
+    assert_eq!(accepted, number);
+}

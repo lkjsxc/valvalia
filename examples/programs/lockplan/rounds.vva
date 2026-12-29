@@ -1,0 +1,100 @@
+use crate::cache::Cache;
+use crate::model::Catalogue;
+use crate::parse::Batch;
+use crate::search::{Answer, Index};
+use crate::worker::{Message, Slot, Ticket};
+
+fn trace(out: &mut String, book: &Catalogue, op: &str, t: Ticket) {
+    out.push_str(&format!(
+        "{} {} {} {} {}\n",
+        op,
+        t.project,
+        t.sequence,
+        book.name(t.key.id),
+        t.key.version
+    ));
+}
+
+pub fn run(batch: &Batch, list: &Index, out: &mut String) -> Vec<Answer> {
+    let mut slots = Vec::new();
+    let mut finished = Vec::new();
+    for i in 0..batch.projects.len() {
+        slots.push(Slot::new(i, &batch.projects[i], batch.budget));
+        finished.push(None);
+    }
+    let mut cache = Cache::new(list.keys.len());
+    let verbose = batch.command != "demand";
+    let shared = batch.command != "ask";
+    let mut delivery = crate::schedule::Delivery::new();
+    let mut queued = false;
+    let mut accounts = crate::settlement::Settlement::new(slots.len());
+    let mut delivered = 0usize;
+    let mut remaining = slots.len();
+    while remaining != 0 || queued || delivery.pending() {
+        let packets = batch.order.pass(&mut slots, list, &cache.table);
+        for packet in packets {
+            let id = packet.id;
+            for d in packet.decisions {
+                accounts.decision(id, d.ticket, d.accepted);
+                if !verbose {
+                    continue;
+                }
+                if d.accepted {
+                    trace(out, &batch.book, "accept", d.ticket);
+                } else {
+                    out.push_str(&format!("ignore {} ", id));
+                    trace(out, &batch.book, "reply", d.ticket);
+                }
+            }
+            if let Some(message) = packet.sent {
+                match message {
+                    Message::Ask(request) => {
+                        if verbose {
+                            trace(out, &batch.book, "ask", request.ticket);
+                        }
+                        cache.metrics.exchange();
+                        accounts.issue(id, request.ticket);
+                        cache.enqueue(request);
+                    }
+                    Message::Finished(answer) => {
+                        accounts.finish(id, answer.cancelled);
+                        finished[id] = Some(answer);
+                        remaining -= 1;
+                        if verbose {
+                            out.push_str(&format!("done {}\n", id));
+                        }
+                    }
+                }
+            }
+        }
+        delivery.release(&mut slots);
+        let mut replies = cache.serve(&batch.book, shared, verbose, out);
+        batch.order.deliveries(&mut replies);
+        for reply in replies {
+            let ticket = reply.ticket;
+            delivery.route(&mut slots, &batch.actions, reply, out);
+            if slots[ticket.project].cancelled() {
+                accounts.cancel(ticket);
+            }
+        }
+        queued = false;
+        for slot in &slots {
+            delivered += slot.inbox.len();
+            if !slot.inbox.is_empty() {
+                queued = true;
+            }
+        }
+    }
+    accounts.close(delivered, batch.audit, out);
+    if shared && verbose {
+        out.push_str(&format!("reads {}\n", cache.metrics.reads));
+    }
+    let mut answers = Vec::new();
+    for answer in finished {
+        answers.push(answer.unwrap());
+    }
+    if !verbose {
+        cache.metrics.finish(&answers, out);
+    }
+    answers
+}

@@ -1,0 +1,40 @@
+mod cache;
+mod eager;
+mod joined;
+mod metrics;
+mod model;
+mod output;
+mod owner;
+mod parallel;
+mod parse;
+mod rank;
+mod report;
+mod rounds;
+mod scan;
+mod schedule;
+mod search;
+mod settlement;
+mod stream;
+mod verify;
+mod why;
+mod worker;
+mod writer;
+
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let mut reader = stream::Stream::new();
+    let mut block = [0u8; 4096];
+    loop {
+        match input.read(&mut block) {
+            Ok(0) => break,
+            Ok(n) => {
+                let reply = reader.feed(&block[..n]);
+                out.write(reply.as_bytes());
+            }
+            Err(_) => {
+                out.write(b"error read\n");
+                return;
+            }
+        }
+    }
+    out.write(reader.finish().as_bytes());
+}

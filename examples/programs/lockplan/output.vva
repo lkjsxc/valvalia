@@ -1,0 +1,41 @@
+use crate::model::Catalogue;
+use crate::search::Answer;
+
+pub fn result(out: &mut String, book: &Catalogue, answer: &Answer) {
+    if answer.cancelled {
+        out.push_str("cancelled\n");
+    } else if answer.limit {
+        out.push_str("limit search\n");
+    } else if !answer.found {
+        out.push_str("impossible\n");
+    } else {
+        out.push_str("lock");
+        for id in book.selected(&answer.lock) {
+            out.push_str(&format!(" {} {}", book.name(id), answer.lock[id]));
+        }
+        out.push('\n');
+    }
+}
+
+pub fn changes(
+    out: &mut String,
+    book: &Catalogue,
+    old: &crate::model::Lock,
+    new: &crate::model::Lock,
+) {
+    let score = crate::rank::cost(old, new, &book.order);
+    out.push_str(&format!(
+        "changes {} added {}\n",
+        score.changes, score.additions
+    ));
+    for &id in &book.order {
+        if old[id] != new[id] {
+            out.push_str(&format!(
+                "delta {} {} {}\n",
+                book.name(id),
+                old[id],
+                new[id]
+            ));
+        }
+    }
+}

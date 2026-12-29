@@ -1,0 +1,13 @@
+project tied
+lock a 1 b 1 t 2 x 1 z 2
+why t [1,2] a@1 [1,3] [2,2] [2,4] t@2
+loops a b t
+project absent
+lock a 1 b 1 t 2
+why z absent
+loops b t
+project root
+lock a 1 b 1 t 2 x 1 z 2
+why z [1,2] [2,2] z@2
+loops t
+.

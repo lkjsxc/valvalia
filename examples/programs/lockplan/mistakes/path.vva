@@ -1,0 +1,9 @@
+fn main() {
+    let mut path = vec!["app", "codec"];
+    let mut other = Vec::new();
+    other.push("tool");
+    let mut reading = path.iter();
+    other.push("io");
+    assert_eq!(*reading.next().unwrap(), "app");
+    path.push("leaf");
+}

@@ -1,0 +1,25 @@
+solve
+release a 1 b 1 2
+release a 2 b 1 1 gone 1 1
+release b 1
+release b 2
+release c 1 a 1 1
+release d 1 b 1 1
+release e 1 b 2 2
+project fallback a 1 2
+project conflict d 1 1 e 1 1
+project late a 1 2 c 1 1
+project empty
+.
+solve
+budget 1
+release a 1
+release a 2 missing 1 1
+project capped a 1 2
+.
+solve
+release app 2 codec 1 1
+release app 1
+release codec 1 app 1 1
+project cycle app 1 2
+.

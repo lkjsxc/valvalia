@@ -1,0 +1,39 @@
+// Eager baseline. Each project owns a fresh copy of every manifest.
+// The ordinary report mode can instead solve against the original book.
+use crate::metrics::Metrics;
+use crate::model::{Catalogue, Project, Range};
+use crate::search::{Answer, Index, Search};
+
+struct Snapshot {
+    dependencies: Vec<Vec<Range>>,
+}
+
+impl Snapshot {
+    fn load(book: &Catalogue, metrics: &mut Metrics) -> Self {
+        let mut dependencies = Vec::new();
+        for release in &book.releases {
+            metrics.manifest(&release.needs);
+            dependencies.push(release.needs.clone());
+        }
+        Snapshot { dependencies }
+    }
+
+    fn solve(&self, list: &Index, p: &Project, budget: usize) -> Answer {
+        let mut search = Search::new(&p.roots, budget, p.old, true);
+        while let Some(i) = search.advance(list) {
+            search.apply(&self.dependencies[i]);
+        }
+        search.answer
+    }
+}
+
+pub fn run(batch: &crate::parse::Batch, list: &Index, out: &mut String) -> Vec<Answer> {
+    let mut metrics = Metrics::new();
+    let mut answers = Vec::new();
+    for p in &batch.projects {
+        let copy = Snapshot::load(&batch.book, &mut metrics);
+        answers.push(copy.solve(list, p, batch.budget));
+    }
+    metrics.finish(&answers, out);
+    answers
+}

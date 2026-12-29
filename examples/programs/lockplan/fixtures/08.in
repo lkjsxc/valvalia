@@ -1,0 +1,9 @@
+share
+release lib 2
+release app 1 lib 1 2
+release lib 1
+project old app 1 1 lib 1 1
+why lib
+project new app 1 1 lib 2 2
+why lib
+.

@@ -1,0 +1,30 @@
+list
+release z 2 missing 1 2
+release A 10
+release A 2
+.
+list
+release x 2
+release x 2
+.
+list
+release z 1 b 3 2
+.
+list
+release z -2
+.
+list
+release z 0
+.
+list
+release z 10000
+.
+list
+  release   x 1 b 1
+.
+list
+release weird! 1
+.
+list
+release abcdefghijklmnopqrstuvwxyz 1
+.

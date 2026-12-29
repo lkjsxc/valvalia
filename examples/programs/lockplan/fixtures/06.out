@@ -1,0 +1,23 @@
+project app
+lock app 1 lib 1
+changes 0 added 1
+delta app 0 1
+why lib [1,1] lib@1
+loops
+uses app app
+uses app lib
+project lib
+lock app 1 lib 2
+changes 0 added 2
+delta app 0 1
+delta lib 0 2
+uses lib app
+uses lib lib
+project bad
+impossible
+project none
+lock
+changes 0 added 0
+count app 2
+count lib 2
+.

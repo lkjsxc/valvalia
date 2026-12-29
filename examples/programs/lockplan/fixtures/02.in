@@ -1,0 +1,30 @@
+check
+release a 1 a 1 1 b 1 2
+release b 1
+release c 1 b 2 2
+release d 1 e 1 1
+release e 1 d 1 1
+project self a 1 1
+old b 1 a 1
+project missing a 1 1
+old a 1
+project conflict a 1 1 c 1 1
+old a 1 c 1 b 1
+project extra a 1 1
+old a 1 b 1 e 1 d 1
+project unavailable b 1 2
+old b 2
+project cycle d 1 1
+old d 1 e 1
+project empty
+.
+check
+project z
+old a 1 a 2
+.
+check
+project z
+project z
+.
+check
+.

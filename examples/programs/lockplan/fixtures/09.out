@@ -1,0 +1,48 @@
+ask 0 1 app 2
+ask 1 1 app 2
+ask 2 1 app 2
+read app 2 3
+hold 0 1
+cancel 2 1
+ignore 0 reply 0 2 app 2
+ignore 0 reply 0 1 app 3
+ignore 1 reply 0 1 app 2
+accept 1 1 app 2
+ask 1 2 lib 1
+ignore 2 reply 2 1 app 2
+done 2
+read lib 1 1
+accept 0 1 app 2
+ask 0 2 app 1
+ignore 1 reply 1 1 app 2
+accept 1 2 lib 1
+done 1
+read app 1 1
+accept 0 2 app 1
+ask 0 3 lib 2
+ignore 1 reply 1 2 lib 1
+read lib 2 1
+accept 0 3 lib 2
+done 0
+reads 4
+project change
+lock app 1 lib 2
+changes 0 added 2
+delta app 0 1
+delta lib 0 2
+uses change app
+uses change lib
+project keep
+lock app 2 lib 1
+changes 0 added 2
+delta app 0 2
+delta lib 0 1
+uses keep app
+uses keep lib
+project drop
+cancelled
+count app 2
+count lib 2
+.
+error 3 10 injection
+.

@@ -1,0 +1,35 @@
+use crate::model::{Catalogue, Key, Lock, Range, NAMES};
+
+// A work item is an incoming constraint. A visited bit suppresses only
+// the expansion of children, never validation of that constraint.
+pub fn validate(book: &Catalogue, roots: &[Range], lock: &Lock) -> Result<(), String> {
+    let mut pending = roots.to_vec();
+    let mut visited = [false; NAMES];
+    let mut cursor = 0usize;
+    while cursor < pending.len() {
+        let r = pending[cursor];
+        cursor += 1;
+        let version = lock[r.id];
+        if version == 0 {
+            return Err(format!("missing {}", book.name(r.id)));
+        }
+        if !r.allows(version) {
+            return Err(format!("range {}", book.name(r.id)));
+        }
+        if visited[r.id] {
+            continue;
+        }
+        visited[r.id] = true;
+        let index = match book.index(Key { id: r.id, version }) {
+            Some(i) => i,
+            None => return Err(format!("unavailable {}", book.name(r.id))),
+        };
+        pending.extend_from_slice(&book.releases[index].needs);
+    }
+    for &id in &book.order {
+        if !visited[id] && lock[id] != 0 {
+            return Err(format!("extra {}", book.name(id)));
+        }
+    }
+    Ok(())
+}

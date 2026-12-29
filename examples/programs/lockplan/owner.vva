@@ -1,0 +1,70 @@
+use crate::parse::Batch;
+use crate::verify::validate;
+
+pub fn dispatch(batch: Batch) -> String {
+    if batch.command == "list" {
+        return batch.book.listing();
+    }
+    let list = crate::search::index(&batch.book);
+    let mut out = String::new();
+    let requests = batch.command == "ask" || batch.command == "share" || batch.command == "test";
+    let reporting = batch.command == "report" || requests;
+    let answers = if batch.command == "full" {
+        crate::eager::run(&batch, &list, &mut out)
+    } else if requests || batch.command == "demand" {
+        crate::rounds::run(&batch, &list, &mut out)
+    } else {
+        Vec::new()
+    };
+    let mut index = 0usize;
+    let mut saved = Vec::new();
+    for p in batch.projects {
+        out.push_str(&format!("project {}\n", p.name));
+        if batch.command != "check" {
+            let answer = if answers.is_empty() {
+                crate::search::solve(
+                    &batch.book,
+                    &list,
+                    &p,
+                    batch.budget,
+                    batch.command != "solve",
+                )
+            } else {
+                answers[index]
+            };
+            index += 1;
+            if answer.found && !answer.limit {
+                // Re-read the original manifests with a reachability walk.
+                // Neither the solver bounds nor a cached reply certify the lock.
+                if let Err(e) = validate(&batch.book, &p.roots, &answer.lock) {
+                    return format!("error internal-lock {} {}\n", p.name, e);
+                }
+            }
+            crate::output::result(&mut out, &batch.book, &answer);
+            if batch.command != "solve" && answer.found && !answer.limit {
+                crate::output::changes(&mut out, &batch.book, &p.old, &answer.lock);
+            }
+            if answer.found && !answer.limit && !p.why.is_empty() {
+                crate::why::explain(&mut out, &batch.book, &p, &answer.lock);
+            }
+            if reporting && answer.found && !answer.limit {
+                saved.push(crate::report::collect(
+                    &batch.book,
+                    &p.name,
+                    &answer.lock,
+                    &mut out,
+                ));
+            }
+            continue;
+        }
+        match validate(&batch.book, &p.roots, &p.old) {
+            Ok(()) => out.push_str("valid\n"),
+            Err(e) => out.push_str(&format!("invalid {}\n", e)),
+        }
+    }
+    // The project owners and every temporary writer are gone.
+    if reporting {
+        crate::report::counts(&batch.book, &saved, &mut out);
+    }
+    out
+}

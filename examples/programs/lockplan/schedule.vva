@@ -1,0 +1,114 @@
+// The test schedule belongs to the owner. It cannot mutate search state
+// or the manifest table. Every injection preserves the genuine reply.
+use crate::scan::{error, Error, Fields};
+use crate::worker::{Reply, Slot};
+
+pub struct Action {
+    project: usize,
+    selects: Box<dyn Fn(usize) -> bool>,
+    kind: String,
+}
+
+pub struct BadAction {
+    line: usize,
+    column: usize,
+}
+
+impl From<BadAction> for Error {
+    fn from(bad: BadAction) -> Error {
+        error(bad.line, bad.column, "injection")
+    }
+}
+
+fn validate(kind: &str, line: usize, column: usize) -> Result<(), BadAction> {
+    if kind == "hold"
+        || kind == "repeat"
+        || kind == "cross"
+        || kind == "number"
+        || kind == "key"
+        || kind == "cancel"
+    {
+        return Ok(());
+    }
+    Err(BadAction { line, column })
+}
+
+pub fn parse(fields: &mut Fields, project: usize) -> Result<Action, Error> {
+    let request = fields.number()?;
+    let kind = fields.word()?;
+    validate(kind, fields.line, fields.start + 1)?;
+    fields.finish()?;
+    Ok(Action {
+        project,
+        selects: Box::new(move |n| n == request),
+        kind: kind.to_string(),
+    })
+}
+
+pub struct Delivery {
+    // Move the previous pass's held replies out before deferring any
+    // new ones. A hold therefore lasts exactly one joined pass.
+    held: Vec<Reply>,
+}
+
+impl Delivery {
+    pub fn new() -> Self {
+        Delivery { held: Vec::new() }
+    }
+
+    pub fn pending(&self) -> bool {
+        !self.held.is_empty()
+    }
+
+    pub fn release(&mut self, slots: &mut [Slot]) {
+        let ready = std::mem::replace(&mut self.held, Vec::new());
+        for reply in ready {
+            let id = reply.ticket.project;
+            slots[id].inbox.push(reply);
+        }
+    }
+
+    pub fn route(
+        &mut self,
+        slots: &mut [Slot],
+        actions: &[Action],
+        reply: Reply,
+        out: &mut String,
+    ) {
+        let original = reply.ticket;
+        let id = original.project;
+        let mut hold = false;
+        for action in actions {
+            if action.project != id || !(action.selects)(original.sequence) {
+                continue;
+            }
+            let mut ticket = original;
+            let index = reply.index;
+            if action.kind == "hold" {
+                hold = true;
+                out.push_str(&format!("hold {} {}\n", id, original.sequence));
+            } else if action.kind == "repeat" {
+                self.held.push(Reply { ticket, index });
+            } else if action.kind == "cross" {
+                let other = (id + 1) % slots.len();
+                if other != id {
+                    slots[other].inbox.push(Reply { ticket, index });
+                }
+            } else if action.kind == "number" {
+                ticket.sequence += 1;
+                slots[id].inbox.push(Reply { ticket, index });
+            } else if action.kind == "key" {
+                ticket.key.version += 1;
+                slots[id].inbox.push(Reply { ticket, index });
+            } else if action.kind == "cancel" && !slots[id].cancelled() {
+                slots[id].cancel();
+                out.push_str(&format!("cancel {} {}\n", id, original.sequence));
+            }
+        }
+        if hold {
+            self.held.push(reply);
+        } else {
+            slots[id].inbox.push(reply);
+        }
+    }
+}

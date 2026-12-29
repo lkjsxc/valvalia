@@ -1,0 +1,16 @@
+ask 0 1 a 2
+done 1
+accept 0 1 a 2
+ask 0 2 a 1
+accept 0 2 a 1
+done 0
+project fallback
+lock a 1
+changes 1 added 0
+delta a 2 1
+uses fallback a
+project empty
+lock
+changes 0 added 0
+count a 1
+.

@@ -1,0 +1,172 @@
+use crate::model::{Catalogue, Key, Range, Release, EDGES, RELEASES};
+use crate::model::{Project, NAMES, PROJECTS};
+use crate::scan::{error, Error, Fields};
+
+pub struct Batch {
+    pub book: Catalogue,
+    pub projects: Vec<Project>,
+    pub actions: Vec<crate::schedule::Action>,
+    pub order: crate::joined::Order,
+    pub audit: bool,
+    pub budget: usize,
+    pub command: String,
+}
+
+fn package(book: &mut Catalogue, fields: &mut Fields) -> Result<usize, Error> {
+    let name = fields.name()?;
+    match book.intern(name) {
+        Some(id) => Ok(id),
+        None => Err(fields.bad("packages-limit")),
+    }
+}
+
+fn ranges(book: &mut Catalogue, fields: &mut Fields) -> Result<Vec<Range>, Error> {
+    let mut needs = Vec::new();
+    while fields.more() {
+        let id = package(book, fields)?;
+        if book.edges == EDGES {
+            return Err(fields.bad("edges-limit"));
+        }
+        let low = fields.number()?;
+        let high = fields.number()?;
+        if high < low {
+            return Err(fields.bad("reversed"));
+        }
+        needs.push(Range { id, low, high });
+        book.edges += 1;
+    }
+    Ok(needs)
+}
+
+fn release(book: &mut Catalogue, fields: &mut Fields) -> Result<(), Error> {
+    let id = package(book, fields)?;
+    let key = Key {
+        id,
+        version: fields.number()?,
+    };
+    if book.index(key).is_some() {
+        return Err(fields.bad("duplicate-release"));
+    }
+    if book.releases.len() == RELEASES {
+        return Err(fields.bad("releases-limit"));
+    }
+    let needs = ranges(book, fields)?;
+    book.insert(Release { key, needs });
+    Ok(())
+}
+
+fn project(
+    book: &mut Catalogue,
+    projects: &mut Vec<Project>,
+    fields: &mut Fields,
+) -> Result<(), Error> {
+    let name = fields.name()?.to_string();
+    if projects.len() == PROJECTS {
+        return Err(fields.bad("projects-limit"));
+    }
+    for other in projects.iter() {
+        if other.name == name {
+            return Err(fields.bad("duplicate-project"));
+        }
+    }
+    let roots = ranges(book, fields)?;
+    projects.push(Project {
+        name,
+        roots,
+        old: [0; NAMES],
+        why: String::new(),
+    });
+    Ok(())
+}
+
+fn old(book: &mut Catalogue, current: &mut Project, fields: &mut Fields) -> Result<(), Error> {
+    while fields.more() {
+        let id = package(book, fields)?;
+        if current.old[id] != 0 {
+            return Err(fields.bad("duplicate-lock"));
+        }
+        current.old[id] = fields.number()?;
+    }
+    Ok(())
+}
+
+fn known_command(command: &str) -> bool {
+    match command {
+        "list" | "check" | "solve" | "update" | "report" => true,
+        "ask" | "share" | "test" | "full" | "demand" => true,
+        _ => false,
+    }
+}
+
+pub fn parse(text: &str) -> Result<Batch, Error> {
+    let mut order = crate::joined::Order::serial();
+    let mut audit = false;
+    let mut budget = 4096usize;
+    let mut actions = Vec::new();
+    let mut projects = Vec::new();
+    let mut book = Catalogue::new();
+    let mut command = String::new();
+    let mut line = 0usize;
+    for row in text.split('\n') {
+        line += 1;
+        let mut fields = Fields::new(line, row);
+        if !fields.more() {
+            continue;
+        }
+        let op = fields.word()?;
+        if command.is_empty() {
+            if !known_command(op) {
+                return Err(fields.bad("command"));
+            }
+            command = op.to_string();
+            fields.finish()?;
+        } else if op == "order"
+            && projects.is_empty()
+            && (command == "test" || command == "share" || command == "ask" || command == "demand")
+        {
+            order = crate::joined::Order::parse(&mut fields)?;
+        } else if op == "audit"
+            && projects.is_empty()
+            && (command == "test" || command == "share" || command == "ask")
+        {
+            fields.finish()?;
+            audit = true;
+        } else if op == "budget" && command != "list" && command != "check" && projects.is_empty() {
+            budget = fields.number()?;
+            fields.finish()?;
+        } else if op == "project" && command != "list" {
+            project(&mut book, &mut projects, &mut fields)?;
+        } else if op == "inject" && command == "test" && !projects.is_empty() {
+            actions.push(crate::schedule::parse(&mut fields, projects.len() - 1)?);
+        } else if op == "why" && !projects.is_empty() {
+            let i = projects.len() - 1;
+            if !projects[i].why.is_empty() {
+                return Err(fields.bad("duplicate-why"));
+            }
+            projects[i].why = fields.name()?.to_string();
+            fields.finish()?;
+        } else if op == "old" && !projects.is_empty() {
+            let i = projects.len() - 1;
+            old(&mut book, &mut projects[i], &mut fields)?;
+        } else if op == "release" && projects.is_empty() {
+            release(&mut book, &mut fields)?;
+        } else {
+            return Err(fields.bad("record"));
+        }
+    }
+    if command.is_empty() {
+        return Err(error(1, 1, "command"));
+    }
+    if command != "list" && projects.is_empty() {
+        return Err(error(1, 1, "no-project"));
+    }
+    Ok(Batch {
+        book,
+        command,
+        projects,
+        budget,
+        actions,
+        audit,
+        order,
+    })
+}
