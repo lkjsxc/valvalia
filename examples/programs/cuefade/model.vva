@@ -38,6 +38,7 @@ pub struct Show<'a> {
     pub tracks: Vec<Track<'a>>,
     pub cues: Vec<Cue<'a>>,
     pub events: Vec<Event>,
+    pub jumps: Vec<usize>,
 }
 
 impl<'a> Show<'a> {

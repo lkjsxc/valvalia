@@ -23,11 +23,12 @@ struct Sheet<'a> {
     desks: Vec<(&'a str, usize)>,
     cues: Vec<Cue<'a>>,
     log: Vec<(usize, Step)>,
+    jumps: Vec<usize>,
 }
 
 fn read(s: &str) -> Answer<Sheet<'_>> {
     let mut sheet = Sheet {
-        mode: "", width: 0, end: 0, desks: vec![], cues: vec![], log: vec![],
+        mode: "", width: 0, end: 0, desks: vec![], cues: vec![], log: vec![], jumps: vec![],
     };
     let mut line = 0;
     for row in s.lines() {
@@ -53,10 +54,17 @@ fn read(s: &str) -> Answer<Sheet<'_>> {
         if line == 1 {
             exact(3)?;
             sheet.mode = a[0];
-            if !matches!(a[0], "play" | "trace" | "decode") { return Err(err(1, "mode")); }
+            if !matches!(a[0], "play" | "trace" | "jump" | "decode") { return Err(err(1, "mode")); }
             sheet.width = num(1, 1, 16, "channels")?;
             sheet.end = num(2, 0, 4095, "last")?;
             if sheet.width * (sheet.end + 1) > 8192 { return Err(err(3, "frames")); }
+        } else if a[0] == "seek" {
+            if sheet.mode != "jump" { return Err(err(1, "mode")); }
+            exact(2)?;
+            if sheet.jumps.len() == 64 || (sheet.jumps.len()+1)*sheet.width > 512 { return Err(err(1, "requests")); }
+            sheet.jumps.push(num(1, 0, sheet.end, "tick")?);
+        } else if !sheet.jumps.is_empty() {
+            return Err(err(1, "section"));
         } else if a[0] == "track" {
             if !sheet.cues.is_empty() || !sheet.log.is_empty() { return Err(err(1, "section")); }
             exact(3)?;
@@ -95,6 +103,7 @@ fn read(s: &str) -> Answer<Sheet<'_>> {
                     Step::Go(id, d)
                 }
                 "inspect" => {
+                    if sheet.mode == "jump" { return Err(err(1, "mode")); }
                     exact(3)?;
                     Step::Inspect(num(2, 1, sheet.width, "channel")?-1)
                 }
@@ -124,6 +133,7 @@ fn read(s: &str) -> Answer<Sheet<'_>> {
     let n = line + 1;
     if sheet.desks.is_empty() { return Err(format!("error {n} 1 track\n")); }
     if sheet.cues.is_empty() { return Err(format!("error {n} 1 cue\n")); }
+    if sheet.mode == "jump" && sheet.jumps.is_empty() { return Err(format!("error {n} 1 seek\n")); }
     Ok(sheet)
 }
 
@@ -195,10 +205,12 @@ fn expand(s: &Sheet, desk: usize) -> Table {
 fn simulate(s: &Sheet) -> String {
     let tables: Vec<_> = (0..s.desks.len()).map(|i| expand(s, i)).collect();
     let mut output = String::new();
+    let mut frames = vec![];
     let mut manual = vec![None; s.width];
     let mut last = vec![String::new(); s.width];
     let mut black = false;
     for t in 0..=s.end {
+        let offset = output.len();
         for &(_, op) in s.log.iter().filter(|x| x.0 == t) {
             match op {
                 Step::Set(ch, value) => manual[ch] = value,
@@ -218,12 +230,14 @@ fn simulate(s: &Sheet) -> String {
             let value = if black { 0 } else { manual[ch].unwrap_or(v) };
             let m = manual[ch].map_or("-".to_string(), |x| x.to_string());
             let row = format!("{value} {v} {desk} {name} {m} {}", black as usize);
-            if s.mode == "play" || row != last[ch] {
+            if s.mode == "jump" || s.mode == "play" || row != last[ch] {
                 writeln!(output, "F {t} {} {row}", ch+1).unwrap();
                 last[ch] = row;
             }
         }
-        for &(_, op) in s.log.iter().filter(|x| x.0 == t) {
+        let mut requests: Vec<_> = s.log.iter().filter(|x| x.0 == t).map(|x| x.1).collect();
+        if s.mode == "jump" { requests.extend((0..s.width).map(Step::Inspect)); }
+        for op in requests {
             if let Step::Inspect(ch) = op {
                 writeln!(output, "I {t} {}", ch+1).unwrap();
                 for (i, table) in tables.iter().enumerate() {
@@ -235,6 +249,8 @@ fn simulate(s: &Sheet) -> String {
                 }
             }
         }
+        if s.mode == "jump" { frames.push(output.split_off(offset)); }
     }
+    for &t in &s.jumps { output.push_str(&frames[t]); }
     output
 }

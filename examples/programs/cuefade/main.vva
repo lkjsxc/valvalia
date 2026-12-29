@@ -8,11 +8,15 @@ mod history;
 mod control;
 mod playback;
 mod output;
+mod checkpoint;
+mod jump;
 
 fn request(text: &str, out: &mut String) -> Result<(), field::Error> {
     let show = parse::read(text)?;
     if show.mode == "decode" {
         dump::decoded(&show, out);
+    } else if show.mode == "jump" {
+        jump::run(&show, out);
     } else {
         output::play(&show, out);
     }

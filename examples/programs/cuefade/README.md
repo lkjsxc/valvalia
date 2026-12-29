@@ -92,3 +92,17 @@ C TRACK LEVEL START TARGET START_TICK DURATION FIRST_CUE LAST_CUE
 The endpoints describe the last go even after the fade completes. The first
 cue name dates from the first claim since release. Both names borrow the
 sheet text. The temporary change slot can go away immediately.
+
+## Seek after a completed tick
+
+`jump CHANNELS LAST` takes the same show and commands except for inspect.
+Append 1–64 `seek TICK` lines in any order (at most 512 requested channel
+records in total). Each returns the entire frame and inspections of every
+channel. The program indexes completed ticks 2, 5, 8 and so on. It restores
+the most recent snapshot through the requested tick and plays any intervening
+commands. Before tick 2 it starts empty.
+
+The checkpoint stores the event cursor, blackout and manual settings, and
+one entry per track/channel pair. An active entry includes both cue IDs, the
+level, endpoints, start tick and full duration. This private encoding lives
+for one show only.

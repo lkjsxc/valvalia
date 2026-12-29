@@ -1,0 +1,96 @@
+// A checkpoint owns bytes only. IDs refer to the same immutable cue names
+// on either side of an edit. The data never comes from an external file.
+use crate::fade::Fade;
+use crate::history::Names;
+use crate::model::Show;
+use crate::playback::{Board, Claim, start};
+
+pub struct Checkpoint {
+    pub tick: usize,
+    pub offset: usize,
+    pub data: Vec<u8>,
+}
+
+fn put16(data: &mut Vec<u8>, value: usize) {
+    data.push((value & 255) as u8);
+    data.push((value >> 8) as u8);
+}
+
+struct Reader<'a> {
+    data: &'a [u8],
+    index: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn byte(&mut self) -> usize {
+        let value = self.data[self.index];
+        self.index += 1;
+        value as usize
+    }
+
+    fn word(&mut self) -> usize {
+        let low = self.byte();
+        low + self.byte() * 256
+    }
+}
+
+fn encode_claim(data: &mut Vec<u8>, board: &Board, show: &Show, i: usize) {
+    let claim = board.claims[i];
+    if !claim.active {
+        data.push(0);
+        return;
+    }
+    let fade = claim.fade;
+    let first = show.cue_id(board.names[i].first).unwrap();
+    data.push((claim.cue + 1) as u8);
+    data.push(first as u8);
+    data.push(claim.level as u8);
+    data.push(fade.start as u8);
+    data.push(fade.target as u8);
+    put16(data, fade.since);
+    put16(data, fade.duration & 65535);
+    data.push((fade.duration >> 16) as u8);
+}
+
+pub fn save(board: &Board, show: &Show, tick: usize, offset: usize) -> Checkpoint {
+    let mut data = Vec::new();
+    put16(&mut data, board.cursor);
+    data.push(board.controls.blackout as u8);
+    for channel in &board.controls.channels {
+        put16(&mut data, channel.manual.unwrap_or(256));
+    }
+    for i in 0..board.claims.len() {
+        encode_claim(&mut data, board, show, i);
+    }
+    Checkpoint { tick, offset, data }
+}
+
+pub fn restore<'a>(saved: &Checkpoint, show: &Show<'a>) -> Board<'a> {
+    let mut r = Reader { data: &saved.data, index: 0 };
+    let mut board = start(show);
+    board.cursor = r.word();
+    board.controls.blackout = r.byte() == 1;
+    for channel in &mut board.controls.channels {
+        let n = r.word();
+        if n != 256 { channel.manual = Some(n); }
+    }
+    for i in 0..board.claims.len() {
+        let id = r.byte();
+        if id != 0 {
+            let cue = id - 1;
+            let first = r.byte();
+            let level = r.byte();
+            let start = r.byte();
+            let target = r.byte();
+            let since = r.word();
+            let duration = r.word() + r.byte() * 65536;
+            let fade = Fade { start, target, since, duration };
+            board.claims[i] = Claim { active: true, cue, level, fade };
+            board.names[i] = Names {
+                first: show.cues[first].name,
+                last: show.cues[cue].name,
+            };
+        }
+    }
+    board
+}

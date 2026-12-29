@@ -96,6 +96,17 @@ def cases(stage):
             src = tiny + first.format(0) + "\n" + second.format(tick) + "\ninspect 2 1"
             yield src, expected(src)
 
+    if stage >= 8:
+        jump = cover.replace("play", "jump")
+        for t in (9, 3, 2, 1, 4, 0, 6, 5, 8, 7, 2, 9):
+            jump += f"seek {t}\n"
+        yield jump, expected(jump)
+        long = ("jump 1 6\ntrack key 1000000\ncue key a 1 255\ngo 0 a\n"
+                "manual 2 1 255\nclear 6 1\nseek 6\nseek 5\nseek 4\nseek 3")
+        yield long, expected(long)
+        yield long + "\nseek 7", "error 11 2 tick\n"
+        yield long + "\ngo 3 a", "error 11 1 section\n"
+
 
 def run(cmd, data=b""):
     return subprocess.run(cmd, input=data, check=True, stdout=subprocess.PIPE,
@@ -127,7 +138,7 @@ def check(engine, stage, pairs):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=("interpreter", "native"))
-    p.add_argument("--through", type=int, required=True, choices=range(1, 8))
+    p.add_argument("--through", type=int, required=True, choices=range(1, 9))
     args = p.parse_args()
     tests = list(cases(args.through))
     try:

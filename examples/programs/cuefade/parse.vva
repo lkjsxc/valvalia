@@ -6,7 +6,7 @@ const MAX_FADE: usize = 1000000;
 fn header<'a>(row: &Row<'a>) -> Result<Show<'a>, Error> {
     row.exact(3)?;
     let mode = row.fields[0];
-    if mode != "play" && mode != "trace" && mode != "decode" { return Err(row.fail(0, "mode")); }
+    if mode != "play" && mode != "trace" && mode != "jump" && mode != "decode" { return Err(row.fail(0, "mode")); }
     let channels = row.number(1, 1, 16, "channels")?;
     let last = row.number(2, 0, 4095, "last")?;
     if (last + 1) * channels > 8192 { return Err(row.fail(2, "frames")); }
@@ -15,6 +15,7 @@ fn header<'a>(row: &Row<'a>) -> Result<Show<'a>, Error> {
         tracks: Vec::new(),
         cues: Vec::new(),
         events: Vec::new(),
+        jumps: Vec::new(),
     })
 }
 
@@ -79,6 +80,7 @@ fn event(show: &Show, row: &Row) -> Result<Event, Error> {
             Action::Go(id, duration)
         }
         "inspect" => {
+            if show.mode == "jump" { return Err(row.fail(0, "mode")); }
             row.exact(3)?;
             Action::Inspect(row.number(2, 1, show.channels, "channel")? - 1)
         }
@@ -116,7 +118,18 @@ pub fn read<'a>(text: &'a str) -> Result<Show<'a>, Error> {
     for text in lines {
         line += 1;
         let row = Row::read(line, text)?;
+        if !show.jumps.is_empty() && row.fields[0] != "seek" {
+            return Err(row.fail(0, "section"));
+        }
         match row.fields[0] {
+            "seek" => {
+                if show.mode != "jump" { return Err(row.fail(0, "mode")); }
+                row.exact(2)?;
+                if show.jumps.len() == 64 || (show.jumps.len() + 1) * show.channels > 512 {
+                    return Err(row.fail(0, "requests"));
+                }
+                show.jumps.push(row.number(1, 0, show.last, "tick")?);
+            }
             "track" => {
                 if !show.cues.is_empty() || !show.events.is_empty() {
                     return Err(row.fail(0, "section"));
@@ -137,5 +150,8 @@ pub fn read<'a>(text: &'a str) -> Result<Show<'a>, Error> {
     }
     if show.tracks.is_empty() { return Err(bad(line + 1, 1, "track")); }
     if show.cues.is_empty() { return Err(bad(line + 1, 1, "cue")); }
+    if show.mode == "jump" && show.jumps.is_empty() {
+        return Err(bad(line + 1, 1, "seek"));
+    }
     Ok(show)
 }

@@ -51,7 +51,10 @@ def expected(source):
     lines = timeline(tracks, cues, actions)
     last = {}
     out = []
-    for t in range(end + 1):
+    ticks = range(end + 1)
+    if mode == "jump":
+        ticks = [a[0] for a in actions if a[1] == "seek"]
+    for t in ticks:
         for ch in range(1, width + 1):
             active = [(desk, seg) for desk in tracks if (seg := at(lines.get((desk, ch), []), t))]
             desk, seg = max(active, key=lambda pair: level(pair[1], t), default=("-", None))
@@ -62,10 +65,11 @@ def expected(source):
             black = next((int(a[2]) for a in reversed(actions) if a[0] <= t and a[1] == "black"), 0)
             final = 0 if black else value if manual == "-" else int(manual)
             row = f"{final} {value} {desk} {name} {manual} {black}"
-            if mode == "play" or row != last.get(ch):
+            if mode in ("play", "jump") or row != last.get(ch):
                 out.append(f"F {t} {ch} {row}\n")
                 last[ch] = row
-        for tick, op, *fields in actions:
+        requests = actions if mode != "jump" else [(t, "inspect", i) for i in range(1, width+1)]
+        for tick, op, *fields in requests:
             if op != "inspect" or tick != t:
                 continue
             ch = int(fields[0])
