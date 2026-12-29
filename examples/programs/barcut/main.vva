@@ -5,6 +5,9 @@ mod memo;
 mod clamp;
 mod audit;
 mod stop;
+mod serial;
+mod frontier;
+mod slots;
 mod input;
 mod model;
 
@@ -45,6 +48,11 @@ fn answer(line: &str) -> Result<String, Fault> {
             let count = words.number(0, job.parts.len())?;
             words.finish()?;
             Ok(stop::run(&job, limit, count))
+        }
+        "serial" => {
+            let settings = serial::settings(&mut words)?;
+            words.finish()?;
+            Ok(serial::run(&job, settings))
         }
         _ => Err(error(1, "command")),
     }

@@ -16,7 +16,7 @@ VALVALIA_COMPILER set to the compiler beside the library.
 B=examples/programs/barcut
 V=$VALVALIA_COMPILER
 "$V" run "$B/main.vva" --no-store --library-dir "${V%/*}/library" --engine native --grant input --grant out < "$B/stock.txt"
-stage=6
+stage=9
 python3 -B "$B/check.py" interpreter --through "$stage"
 python3 -B "$B/check.py" native --through "$stage"
 rustc --edition=2021 -O "$B/witness.rs" -o target/barcut-rust
@@ -90,3 +90,10 @@ survive. Do not add these two stock costs to price a single withdrawal.
 
 The stage 8 check stops at every prefix of the sample winners. Add
 `--prefixes` to include all 2,768 stops across the 850 feasible matrix jobs.
+
+`serial` takes slot count (1–4), nodes per slot per pass (0–100,000) and
+passes (0–10,000). Their product cannot exceed 100,000. Each slot takes
+at most one first-bar branch per pass. The first attempt counts once
+even on an impossible bar, then each feasible child costs one visit.
+A paused search lists every pending first ID and may offer a provisional
+answer. No stock is issued on a pause.

@@ -1,0 +1,90 @@
+// The slot's position owns the search. No state is associated with an
+// operating-system thread and no worker can touch the linear stock.
+use crate::frontier::Branch;
+use crate::memo::Table;
+use crate::model::Job;
+use crate::search::Plan;
+
+#[derive(Clone, Copy)]
+pub struct Request {
+    pub budget: usize,
+    pub pass: usize,
+}
+
+pub struct Batch {
+    pub branch: usize,
+    pub pass: usize,
+    pub visits: usize,
+    pub hits: usize,
+    pub candidate: Plan,
+    pub complete: bool,
+}
+
+pub struct Slot {
+    pub index: usize,
+    stride: usize,
+    table: Table,
+    active: Branch,
+    pub reply: Option<Batch>,
+}
+
+impl Slot {
+    pub fn open(index: usize, stride: usize, job: &Job, cache: bool) -> Self {
+        Self {
+            index,
+            stride,
+            table: Table::new(cache, job.bars.len()),
+            active: Branch::new(index),
+            reply: None,
+        }
+    }
+
+    // Striding assigns every first bar to exactly one record. A slot
+    // works on at most one branch per pass. A zero budget still yields
+    // a tagged observation of the current branch.
+    pub fn step(&mut self, job: &Job, request: Request) {
+        let branch = self.active.first;
+        if branch >= job.bars.len() {
+            return;
+        }
+        let before = self.table.hits;
+        let visits = self.active.advance(job, &mut self.table, request.budget);
+        self.reply = Some(Batch {
+            branch,
+            pass: request.pass,
+            visits,
+            hits: self.table.hits - before,
+            candidate: self.active.best,
+            complete: self.active.done,
+        });
+        if self.active.done {
+            self.active = Branch::new(branch + self.stride);
+        }
+    }
+}
+
+pub fn open(job: &Job, count: usize, cache: bool) -> Vec<Slot> {
+    let mut slots = Vec::new();
+    for i in 0..count {
+        slots.push(Slot::open(i, count, job, cache));
+    }
+    slots
+}
+
+pub fn sequential(job: &Job, slots: &mut Vec<Slot>, request: Request) {
+    for slot in slots.iter_mut() {
+        slot.step(job, request);
+    }
+}
+
+// Drain only after every slot has returned. Slots retain the stack,
+// pending choice and memo table for their next pass.
+pub fn collect(slots: &mut Vec<Slot>) -> Vec<Batch> {
+    let mut joined = Vec::new();
+    for slot in slots.iter_mut() {
+        if let Some(batch) = slot.reply.take() {
+            joined.push(batch);
+        }
+    }
+    joined
+}

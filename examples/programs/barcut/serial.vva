@@ -1,0 +1,92 @@
+use crate::input::{error, Fault, Words};
+use crate::model::{Job, MAX_BARS, MAX_NODES};
+use crate::search::{blank, Plan};
+use crate::slots::{collect, open, sequential, Batch, Request};
+
+#[derive(Clone, Copy)]
+pub struct Settings {
+    pub width: usize,
+    pub budget: usize,
+    pub passes: usize,
+}
+
+pub fn settings(words: &mut Words) -> Result<Settings, Fault> {
+    let width = words.number(1, 4)?;
+    let budget = words.number(0, MAX_NODES)?;
+    let passes = words.number(0, 10000)?;
+    if width * budget * passes > MAX_NODES {
+        return Err(error(words.pos, "work"));
+    }
+    Ok(Settings { width, budget, passes })
+}
+
+pub struct Summary {
+    pub best: Plan,
+    pub complete: [bool; MAX_BARS],
+    pub count: usize,
+    pub visits: usize,
+    pub hits: usize,
+}
+
+impl Summary {
+    pub fn new(job: &Job) -> Self {
+        Self {
+            best: blank(job.parts.is_empty()),
+            complete: [false; MAX_BARS],
+            count: 0,
+            visits: 0,
+            hits: 0,
+        }
+    }
+
+    pub fn add(&mut self, batch: Batch) {
+        self.visits += batch.visits;
+        self.hits += batch.hits;
+        self.best.consider(batch.candidate);
+        if batch.complete {
+            self.complete[batch.branch] = true;
+            self.count += 1;
+        }
+    }
+
+    pub fn finished(&self, job: &Job) -> bool {
+        job.parts.is_empty() || self.count == job.bars.len()
+    }
+
+    pub fn pending(&self, job: &Job) -> String {
+        let mut text = "pending".to_string();
+        for i in 0..job.bars.len() {
+            if !self.complete[i] {
+                text.push_str(&format!(" {}", job.bars[i].id));
+            }
+        }
+        text
+    }
+
+    pub fn report(&self, job: &Job) -> String {
+        let stats = format!("closed {} visits {} reused {}", self.count, self.visits, self.hits);
+        if self.finished(job) {
+            return format!("{} {}", stats, self.best.show(job.parts.len()));
+        }
+        let mut answer = format!("{} {}", stats, self.pending(job));
+        if self.best.possible {
+            answer.push_str(&format!(" provisional {}", self.best.show(job.parts.len())));
+        }
+        answer
+    }
+}
+
+pub fn run(job: &Job, cfg: Settings) -> String {
+    let mut slots = open(job, cfg.width, true);
+    let mut summary = Summary::new(job);
+    for pass in 0..cfg.passes {
+        if summary.finished(job) {
+            break;
+        }
+        sequential(job, &mut slots, Request { budget: cfg.budget, pass });
+        for reply in collect(&mut slots) {
+            summary.add(reply);
+        }
+    }
+    summary.report(job)
+}
