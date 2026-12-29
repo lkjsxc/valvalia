@@ -1,6 +1,6 @@
 //! Shared HTTP connection states, framing, readiness and fixed deadlines.
 use crate::http_policy::Policy;
-use crate::http_protocol::{header_end, parse_with_methods, Request};
+use crate::http_protocol::{header_end, parse_with_methods, refused_body, Request};
 use std::buffer::{ReadBuffer, WriteCursor};
 use std::timers::DeadlineQueue;
 
@@ -9,6 +9,7 @@ const ACCEPT_STEPS: usize = 64usize;
 const EXPIRE_STEPS: usize = 64usize;
 const ACCEPT_RETRY_NS: usize = 100_000_000usize;
 const STOP_TOKEN: usize = !0usize;
+const DISCARD_QUIET_NS: usize = 2_000_000_000usize;
 
 fn deadline(now: usize, duration: usize) -> usize {
     now.checked_add(duration).unwrap_or(!0usize)
@@ -148,7 +149,7 @@ impl Response {
     }
 }
 #[derive(Clone, Copy)]
-enum Phase { Idle, Header, Body, Write, Events }
+enum Phase { Idle, Header, Body, Write, Discard, Events }
 enum Step { Again, Wait, Close, Failure(String) }
 #[derive(Clone, Copy)]
 struct Drain { through: usize, until: usize }
@@ -251,12 +252,28 @@ impl Connection {
         Ok(Step::Again)
     }
     fn read_header_step<H: Handler>(&mut self, handler: &mut H, clock: &mut Clock) -> Result<Step, i64> {
+        // RFC 9112 section 2.2: ignore empty lines ahead of a request line.
+        let mut blank = 0usize;
+        while self.input.len() - blank >= 2usize && self.input[blank] == b'\r'
+            && self.input[blank + 1usize] == b'\n' { blank += 2usize; }
+        if blank != 0usize {
+            self.consumed = blank;
+            if !self.more_admitted() { return Ok(Step::Close); }
+            self.next_request(clock.nanoseconds()?);
+            return Ok(Step::Again);
+        }
         let found = { header_end(&self.input, self.scan) };
         if let Some(end) = found {
             let parsed = { parse_with_methods(&self.input[..end], handler.methods()) };
             let request = match parsed {
                 Ok(request) => request,
-                Err(status) => return self.bad_request(status, clock, handler.methods()),
+                Err(status) => {
+                    if status == 405u16 {
+                        self.consumed = end;
+                        self.body_left = refused_body(&self.input[..end]);
+                    }
+                    return self.bad_request(status, clock, handler.methods());
+                }
             };
             let wall = clock.unix_seconds()?;
             if let Some(reply) = handler.preflight(&request, wall) {
@@ -268,6 +285,8 @@ impl Connection {
                 let elapsed = now - self.started;
                 // Reject before retaining or waiting for this request's body.
                 // Its unread framing requires closing after the response.
+                self.consumed = end;
+                self.body_left = request.body;
                 self.begin_write(Response::new(reply.status, request.head, false, elapsed,
                     &reply.kind, reply.body, handler.methods(), &date, reply.headers, reply.standard_headers, false), now);
                 return Ok(Step::Again);
@@ -314,6 +333,33 @@ impl Connection {
         if self.retaining { self.body.extend_from_slice(&buffer[..count]); }
         self.body_left -= count;
         if self.body_left == 0usize { self.prepare(&mut *handler, clock) } else { Ok(Step::Again) }
+    }
+    // Closing with received bytes unread resets the connection, which can
+    // destroy the response. Drop the rest of a refused body before closing.
+    fn finish_close(&mut self, now: usize) -> Step {
+        let available = self.input.len() - self.consumed;
+        if self.body_left <= available { return Step::Close; }
+        self.body_left -= available;
+        self.phase = Phase::Discard;
+        self.started = now;
+        self.discard_deadline(now);
+        Step::Again
+    }
+    // A quiet peer closes soon; a sending one closes by the request deadline.
+    fn discard_deadline(&mut self, now: usize) {
+        let quiet = deadline(now, DISCARD_QUIET_NS);
+        let whole = deadline(self.started, self.policy.request);
+        self.expires = if quiet < whole { quiet } else { whole };
+        self.clamp_deadline();
+    }
+    fn discard_step(&mut self, clock: &mut Clock) -> Result<Step, i64> {
+        let mut buffer = [0u8; 8192];
+        let wanted = if self.body_left < buffer.len() { self.body_left } else { buffer.len() };
+        let count = self.stream.read(&mut buffer[..wanted])?;
+        self.body_left -= count;
+        if count == 0usize || self.body_left == 0usize { return Ok(Step::Close); }
+        self.discard_deadline(clock.nanoseconds()?);
+        Ok(Step::Again)
     }
     fn next_request(&mut self, now: usize) {
         if let Some(mut drain) = self.drain {
@@ -363,7 +409,7 @@ impl Connection {
                     self.expires = !0usize;
                     return Ok(Step::Again);
                 }
-                if close || !self.more_admitted() { return Ok(Step::Close); }
+                if close || !self.more_admitted() { return Ok(self.finish_close(clock.nanoseconds()?)); }
                 self.next_request(clock.nanoseconds()?);
                 Ok(Step::Again)
             }
@@ -395,6 +441,7 @@ impl Connection {
                 Phase::Idle | Phase::Header => self.read_header_step(&mut *handler, clock),
                 Phase::Body => self.body_step(&mut *handler, clock),
                 Phase::Write => self.write_step(clock),
+                Phase::Discard => self.discard_step(clock),
                 Phase::Events => self.event_step(&mut *handler, clock),
             };
             match result {

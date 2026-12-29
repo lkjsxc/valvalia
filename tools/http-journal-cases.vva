@@ -75,6 +75,12 @@ pub fn main(mut world: World) {
         early.send(b"POST /entries HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1073741824\r\n\r\n").unwrap();
         let _ = read(&mut early, 401u16);
         early.eof().unwrap();
+        // The client sends the whole body before it reads the refusal.
+        let mut upload = Connection::new(target.connect().unwrap());
+        upload.send(b"POST /entries HTTP/1.1\r\nHost: localhost\r\nContent-Length: 65536\r\n\r\n").unwrap();
+        for _index in 0usize..8usize { upload.send(&[b'x'; 8192]).unwrap(); }
+        let _ = read(&mut upload, 401u16);
+        upload.eof().unwrap();
         let value = request(&mut connection, &token, "POST", "/entries", "{\"text\":\"alpha\"}", 201u16);
         entry(&value, 1usize, 1usize, "alpha");
         let mut pipeline = encoded(&token, "POST", "/entries", "{\"text\":\"snow \\u2603\\n\\u0000\"}");

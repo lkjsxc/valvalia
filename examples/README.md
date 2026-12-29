@@ -298,6 +298,9 @@ Header bytes accumulate in growable storage using fixed read chunks. There is no
 header-size acceptance cap. Content-Length request bodies are drained before the
 response; transfer encodings return 501. Expect headers return 417 before body
 reading, so a sender waiting for 100 Continue receives an immediate final reply.
+A request refused with 405 or by the handler before its body is read gets its reply at
+once; the server then discards the rest of the declared body and closes, after two quiet
+seconds or the request deadline at the latest. Empty lines before a request line are ignored.
 Malformed framing, headers or path
 encoding return 400, unsupported methods return 405 with `Allow: GET, HEAD`,
 and an unsupported HTTP version returns 505.

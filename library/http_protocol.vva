@@ -537,6 +537,18 @@ pub fn parse_with_methods(bytes: &[u8], methods: &str) -> Result<Request, u16> {
         keep_alive: !close && (version == b"HTTP/1.1" || keep_alive),
     })
 }
+// The declared body behind a header refused only for its method.
+pub fn refused_body(bytes: &[u8]) -> usize {
+    let (method, _rest, _found) = split_delimiter(bytes, b' ');
+    let method = match request_text(method.to_vec()) {
+        Ok(method) => method,
+        Err(_) => return 0usize,
+    };
+    match parse_with_methods(bytes, &method) {
+        Ok(request) => request.body,
+        Err(_) => 0usize,
+    }
+}
 pub fn header_end(bytes: &[u8], start: usize) -> Option<usize> {
     if start > bytes.len() {
         return None;

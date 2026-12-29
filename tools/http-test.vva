@@ -210,7 +210,27 @@ fn persistence(target: &mut Connector, root: &mut Directory) -> Result<usize, St
     persistent_response(&mut connection, &old, false)?;
     persistent_response(&mut connection, &get, true)?;
     connection.eof()?;
-    Ok(12usize)
+
+    // Empty lines before a request line are not part of either request.
+    let small = ordinary("/small.txt", b"valvalia\n");
+    let mut connection = Connection::new(io(target.connect(), "connect empty lines")?);
+    let mut spaced = b"\r\n"[..].to_vec();
+    spaced.extend_from_slice(&request(&small, "keep-alive"));
+    spaced.extend_from_slice(b"\r\n");
+    connection.send(&spaced)?;
+    persistent_response(&mut connection, &small, false)?;
+    connection.send(&request(&small, "close"))?;
+    persistent_response(&mut connection, &small, true)?;
+    connection.eof()?;
+
+    // A refused upload keeps its response: the client sends the body, then reads.
+    let refused = bad("/small.txt", 405u16);
+    let mut connection = Connection::new(io(target.connect(), "connect refused upload")?);
+    connection.send(b"POST /small.txt HTTP/1.1\r\nHost: localhost\r\nContent-Length: 65536\r\n\r\n")?;
+    for _index in 0usize..8usize { connection.send(&[b'x'; 8192])?; }
+    persistent_response(&mut connection, &refused, true)?;
+    connection.eof()?;
+    Ok(15usize)
 }
 fn exercise(world: &mut World, port: u16, root: &mut Directory) -> Result<(), String> {
     let mut target = io(world.connector("127.0.0.1", port), "grant loopback connector")?;
