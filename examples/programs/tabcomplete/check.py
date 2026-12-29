@@ -126,12 +126,51 @@ def positions():
             yield frame("C", line.raw, pos), wanted
 
 
+def commands(*names):
+    return [("", 0, name) for name in names]
+
+
+SOURCES = [(8, "shell", commands("go", "get", "greet", "run") +
+            [("go", 1, "a b"), ("go", 1, 'a"b'), ("go", 2, "abc"), ("run", 1, "xy")]),
+           (2, "other", commands("go", "go", " b", 'a"\\b') +
+            [("go", 1, "a b"), ("go", 2, "a c")]),
+           (0, "empty", [])]
+
+
+def routes():
+    yield from mixed()
+    yield Line().word(("p", "g"), ("q", "o")).spaces(1).word(("p", "a")).spaces(1)
+    yield Line().word(("p", "unknown")).spaces(1)
+    yield Line().word(("q", "go")).spaces(1).word(("p", "x")).spaces(2)
+
+
+def eligible(line, pos, sources):
+    i, _, _, left, _ = focus(line, pos)
+    cmd = line.words[0][2] if i else ""
+    for key, _, rows in sources:
+        for j, (command, arg, name) in enumerate(rows):
+            if (cmd, i) == (command, arg):
+                yield key, j, name, left
+
+
+def routed():
+    for line in routes():
+        for pos in range(len(line.raw) + 1):
+            if pos not in line.forbidden:
+                expected = "".join(f"prefix {key} {j} {field(name)} {field(left)}\n"
+                                   for key, j, name, left in eligible(line, pos, SOURCES)
+                                   if name[:len(left)] == left)
+                yield frame("P", line.raw, pos, SOURCES), expected
+
+
 def cases(stage):
     yield from inputs()
     if stage >= 2:
         yield from words()
     if stage >= 3:
         yield from positions()
+    if stage >= 4:
+        yield from routed()
 
 
 def command(engine, path):
@@ -152,7 +191,7 @@ def compare(label, actual, expected):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("native", "interpreter"))
-    parser.add_argument("--through", type=int, choices=range(1, 4), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 5), required=True)
     args = parser.parse_args()
     TMP.mkdir(parents=True, exist_ok=True)
     tests = list(cases(args.through))

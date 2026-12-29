@@ -169,6 +169,16 @@ fn run(line: &[u8]) -> Answer<String> {
         return Ok(format!("cursor {} {} {} {} {}\n", q.index, q.start, q.end,
                           field(q.left), field(q.right)));
     }
+    if mode == b'P' {
+        for s in &sources {
+            for (j, row) in s.rows.iter().enumerate() {
+                if row.cmd == q.cmd && row.arg == q.index && row.name.starts_with(q.left) {
+                    writeln!(out, "prefix {} {j} {} {}", s.id, field(row.name), field(q.left)).unwrap();
+                }
+            }
+        }
+        return Ok(out);
+    }
     Err(("mode", 0))
 }
 

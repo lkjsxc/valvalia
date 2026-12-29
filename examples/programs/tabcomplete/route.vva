@@ -1,0 +1,43 @@
+use crate::catalog::{Catalog, Row};
+use crate::cursor::Query;
+use crate::wire::field;
+
+pub trait Fits {
+    fn fits(&self, query: &Query<'_>) -> bool;
+}
+
+impl Fits for Row {
+    fn fits(&self, query: &Query<'_>) -> bool {
+        self.arg == query.index && self.command.as_str() == query.command
+            && self.name.starts_with(query.left)
+    }
+}
+
+pub struct Prefix<'a> {
+    pub row: usize,
+    pub matched: &'a str,
+}
+
+fn filter<'a, T: Fits>(rows: &[T], query: &Query<'a>) -> Vec<Prefix<'a>> {
+    let mut ids = Vec::new();
+    for i in 0..rows.len() {
+        if rows[i].fits(query) {
+            ids.push(i);
+        }
+    }
+    let matched = query.left;
+    ids.into_iter().map(move |row| Prefix { row, matched }).collect()
+}
+
+pub fn report(sources: &[Catalog], query: &Query<'_>) -> String {
+    let mut out = String::new();
+    for cat in sources {
+        let matches = filter(&cat.rows, query);
+        for hit in &matches {
+            let name = &cat.rows[hit.row].name;
+            out.push_str(&format!("prefix {} {} {} {}\n", cat.id, hit.row,
+                                  field(name), field(hit.matched)));
+        }
+    }
+    out
+}

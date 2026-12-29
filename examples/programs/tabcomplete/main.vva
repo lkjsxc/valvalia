@@ -3,6 +3,7 @@ mod catalog;
 mod words;
 
 mod cursor;
+mod route;
 use wire::{Error, fail};
 
 fn request(raw: &str) -> Result<String, Error> {
@@ -24,6 +25,9 @@ fn request(raw: &str) -> Result<String, Error> {
     let query = focus.query(&tokens, &input.line, &mut cmd, &mut text);
     if mode == b'C' {
         return Ok(focus.describe(&query));
+    }
+    if mode == b'P' {
+        return Ok(route::report(&sources, &query));
     }
     Err(fail("mode", 0))
 }
