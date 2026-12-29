@@ -1,0 +1,79 @@
+// Run an independent search from a per-revision answer tape. The trace
+// records every prefix, including provisional winners between two replies.
+use crate::history::History;
+use crate::evidence::{self, Evidence};
+use crate::ancestry::has;
+use crate::{tickets, scoring, advice};
+
+fn decode(code: u8) -> Option<&'static str> {
+    match code {
+        b'p' => Some("pass"),
+        b'f' => Some("fail"),
+        b's' => Some("skip"),
+        _ => None,
+    }
+}
+
+fn live(h: &History, e: &Evidence, out: &mut String) {
+    out.push('[');
+    let mut first = true;
+    for row in &h.rows {
+        if has(e.possible, row.id) {
+            if !first {
+                out.push(',');
+            }
+            first = false;
+            out.push_str(&row.name);
+        }
+    }
+    out.push(']');
+}
+
+pub fn play(h: &History, sets: &[u64], budget: usize, reverse: bool,
+            tape: &str, out: &mut String) {
+    if tape.len() != sets.len() - 2 {
+        out.push_str("reject tape");
+        return;
+    }
+    for code in tape.bytes() {
+        if decode(code).is_none() {
+            out.push_str("reject tape");
+            return;
+        }
+    }
+    let mut d = tickets::new();
+    let mut e = evidence::start(sets, 1);
+    loop {
+        live(h, &e, out);
+        let decision = advice::choose(h, scoring::scan(&e, sets, budget));
+        if tickets::busy(&d) {
+            out.push('?');
+            if let Some(s) = decision.winner {
+                scoring::label(h, scoring::tests(s), out);
+            }
+        } else if let Some(s) = decision.winner {
+            scoring::label(h, scoring::tests(s), out);
+            tickets::open_set(&mut d, 1, s);
+        } else {
+            if e.possible.count_ones() == 1 {
+                out.push_str("unique");
+            } else {
+                out.push_str("ambiguous");
+            }
+            return;
+        }
+        let (serial, id) = tickets::next(&d, reverse);
+        let word = decode(tape.as_bytes()[id-1]).unwrap();
+        let name = h.rows[id].name.as_str();
+        out.push(' ');
+        out.push_str(name);
+        out.push('=');
+        out.push_str(word);
+        out.push(' ');
+        if let Err(reason) = tickets::accept(&mut d, h, sets, &mut e, 1, serial, name, word) {
+            out.push_str("reject ");
+            out.push_str(reason);
+            return;
+        }
+    }
+}

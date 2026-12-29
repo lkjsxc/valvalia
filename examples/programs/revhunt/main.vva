@@ -1,3 +1,5 @@
+mod replay;
+mod tickets;
 mod advice;
 mod scoring;
 mod partition;
@@ -19,6 +21,7 @@ fn request(line: &str) -> String {
     let mut out = String::new();
     let sets = ancestry::build(&h);
     let mut e = evidence::start(&sets, 1);
+    let mut d = tickets::new();
     let mut count = 0usize;
     for command in script.split(';') {
         count += 1;
@@ -30,9 +33,21 @@ fn request(line: &str) -> String {
         }
         let cmd = command.trim();
         let fields: Vec<&str> = cmd.split_ascii_whitespace().collect();
-        if cmd == "plan 1" || cmd == "plan 2" {
+        if fields.len() == 4 && fields[0] == "play" && (fields[1] == "1" || fields[1] == "2")
+            && (fields[2] == "first" || fields[2] == "last") {
+            let budget = if fields[1] == "1" { 1usize } else { 2usize };
+            replay::play(&h, &sets, budget, fields[2] == "last", fields[3], &mut out);
+        } else if cmd == "pending" {
+            tickets::pending(&d, &h, &mut out);
+        } else if cmd == "issue 1" || cmd == "issue 2" {
+            let budget = if cmd == "issue 1" { 1usize } else { 2usize };
+            tickets::request(&mut d, &h, &e, &sets, budget, &mut out);
+        } else if fields.len() == 5 && fields[0] == "reply" {
+            let answer = tickets::reply(&mut d, &h, &sets, &mut e, &fields);
+            evidence::result(answer, &mut out);
+        } else if cmd == "plan 1" || cmd == "plan 2" {
             let budget = if cmd == "plan 1" { 1usize } else { 2usize };
-            advice::advise(&h, &e, &sets, budget, &mut out);
+            tickets::plan(&d, &h, &e, &sets, budget, &mut out);
         } else if cmd == "rank" {
             scoring::ranked(&h, &e, &sets, &mut out);
         } else if cmd == "singles" {
@@ -41,7 +56,7 @@ fn request(line: &str) -> String {
             evidence::state(&h, &e, &mut out);
         } else if fields.len() == 2 && evidence::parse(fields[0]).is_some() {
             let value = evidence::parse(fields[0]).unwrap();
-            let answer = evidence::manual(&h, &sets, &mut e, fields[1], value);
+            let answer = tickets::manual(&d, &h, &sets, &mut e, fields[1], value);
             evidence::result(answer, &mut out);
         } else if cmd == "graph" {
             out.push_str("graph");

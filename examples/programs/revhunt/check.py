@@ -70,7 +70,21 @@ def cases(stage):
         yield Search("R A:R B:R C:A,B D:R T:C,D").case("fail C;skip A;skip B;plan 2")
         yield Search(chain(12)).case("plan 1;plan 2")
 
-def run(cmd, data=b"", timeout=50):
+    if stage >= 7:
+        from oracle import exhaustive
+        yield from exhaustive()
+        yield "R A:R T:A|play 2 first bad", "reject tape"
+        yield "R A:R T:A|play 1 last x", "reject tape"
+        for graph in graphs():
+            yield Search(graph).case("issue 2;pending;plan 2;state")
+        g = "R A:R B:A T:B"
+        yield Search(g).case("issue 2;reply 2 1 A pass;reply 1 3 B fail;reply 1 1 B skip;"
+                             "reply 1 1 A bad;reply +1 1 A pass;issue 1;pass B;pending;state;"
+                             "reply 1 2 B pass;plan 2;reply 1 1 A fail;pending;state;"
+                             "reply 1 1 A pass;reply 1 1 A pass;pending;plan 2;issue 2")
+
+
+def run(cmd, data=b"", timeout=300):
     result = subprocess.run(cmd, cwd=ROOT, input=data, stdout=subprocess.PIPE,
                             timeout=timeout, check=True)
     return result.stdout

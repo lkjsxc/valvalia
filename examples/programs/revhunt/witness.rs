@@ -65,6 +65,7 @@ fn request(line: &str) -> String {
         Ok(g) => g, Err((i, why)) => return format!("error {i} {why}"),
     };
     let mut out = String::new();
+    let mut desk = Desk::default();
     let mut e = Evidence::start(&g, 1);
     for (i, command) in script.split(';').enumerate() {
         if i == 96 { return "error 97 commands".into(); }
@@ -74,9 +75,16 @@ fn request(line: &str) -> String {
             ["causes"] => g.explain(&e.live),
             ["rank"] => e.ranked(&g),
             ["state"] => e.state(&g),
-            ["plan", b @ ("1"|"2")] => e.advice(&g,b.parse().unwrap()),
+            ["play", b @ ("1"|"2"), order @ ("first"|"last"), tape] => play(&g,b.parse().unwrap(),*order=="last",tape),
+            ["plan", b @ ("1"|"2")] => {
+                let advice = e.advice(&g,b.parse().unwrap());
+                if desk.open.is_empty() {advice} else {format!("{} provisional {advice}",desk.pending(&g,&e))}
+            },
+            ["pending"] => desk.pending(&g,&e),
+            ["issue",b @ ("1"|"2")] => desk.issue(&g,&e,b.parse().unwrap()),
+            ["reply",r,t,name,v] => desk.reply(&g,&mut e,r,t,name,v),
             ["singles"] => e.tests(&g),
-            [v @ ("pass"|"fail"|"skip"),name] => e.report(&g,name,v),
+            [v @ ("pass"|"fail"|"skip"),name] => if desk.open.is_empty() { e.report(&g,name,v) } else {"reject busy".into()},
             _ => format!("reject {} command", i+1),
         });
         if out.len() > 262144 { return format!("error {} output", i+1); }
@@ -259,5 +267,75 @@ impl Evidence {
         let mut text = format!("choose {}",scores[0].detail(g));
         if let Some(next) = scores.get(1) { write!(text," next {}",next.detail(g)).unwrap(); }
         format!("{text} winners {}",changes.join(" "))
+    }
+}
+
+#[derive(Default)]
+struct Desk {
+    next: usize,
+    open: std::collections::BTreeMap<usize,usize>,
+}
+
+fn number(s:&str) -> Option<usize> {
+    if s.len()>9 || !s.bytes().all(|b| b.is_ascii_digit()) {None} else {s.parse().ok()}
+}
+
+impl Desk {
+    fn pending(&self, g:&Graph, e:&Evidence) -> String {
+        let mut s = "pending".to_string();
+        for (serial,&id) in &self.open {
+            write!(s," {}.{serial}={}",e.run,g.names[id]).unwrap();
+        }
+        s
+    }
+    fn issue(&mut self,g:&Graph,e:&Evidence,budget:usize) -> String {
+        if !self.open.is_empty() {return "reject busy".into()}
+        let Some(best) = e.scores(g,budget).into_iter().min_by_key(Score::key)
+            else {return "reject finished".into()};
+        for id in best.ids {
+            self.next+=1;
+            self.open.insert(self.next,id);
+        }
+        self.pending(g,e)
+    }
+    fn reply(&mut self,g:&Graph,e:&mut Evidence,r:&str,t:&str,name:&str,v:&str) -> String {
+        let (Some(run),Some(serial)) = (number(r),number(t)) else {return "reject number".into()};
+        if run != e.run {return "reject run".into()}
+        let Some(&id) = self.open.get(&serial) else {return "reject ticket".into()};
+        if name != g.names[id] {return "reject revision".into()}
+        if !matches!(v,"pass"|"fail"|"skip") {return "reject answer".into()}
+        let status = e.report(g,name,v);
+        if status.starts_with("ok ") {self.open.remove(&serial);}
+        status
+    }
+}
+
+fn play(g:&Graph, budget:usize, reverse:bool, tape:&str) -> String {
+    if tape.len()!=g.names.len()-2 || !tape.bytes().all(|b|b"pfs".contains(&b)){
+        return "reject tape".into();
+    }
+    let mut d = Desk::default();
+    let mut e = Evidence::start(g,1);
+    let mut text = String::new();
+    loop {
+        let live = e.live.iter().map(|&i|g.names[i]).collect::<Vec<_>>().join(",");
+        write!(text,"[{live}]").unwrap();
+        let best = e.scores(g,budget).into_iter().min_by_key(Score::key);
+        if !d.open.is_empty() {
+            text.push('?');
+            if let Some(s) = best { text.push_str(&s.name(g)); }
+        } else if let Some(s) = best {
+            text.push_str(&s.name(g));
+            d.issue(g,&e,budget);
+        } else {
+            text.push_str(if e.live.len()==1 {"unique"} else {"ambiguous"});
+            return text;
+        }
+        let (&serial,&id) = if reverse {d.open.last_key_value()} else {d.open.first_key_value()}.unwrap();
+        let value = match tape.as_bytes()[id-1] { b'p'=>"pass",b'f'=>"fail",_=>"skip" };
+        let name = g.names[id];
+        write!(text," {name}={value} ").unwrap();
+        let status = d.reply(g,&mut e,"1",&serial.to_string(),name,value);
+        if status.starts_with("reject") {text.push_str(&status); return text}
     }
 }

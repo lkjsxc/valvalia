@@ -13,8 +13,8 @@ From the repository root with VALVALIA_COMPILER pointing at the binary beside li
 ```sh
 p=examples/programs/revhunt
 echo 'R A:R B:R T:B,A | graph' | "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter --grant input --grant out
-python3 -B "$p/check.py" interpreter --through 6
-python3 -B "$p/check.py" native --through 6
+python3 -B "$p/check.py" interpreter --through 7
+python3 -B "$p/check.py" native --through 7
 ```
 
 The check also builds the independent witness with rustc and saves input and
@@ -39,3 +39,14 @@ Use plan 1 or plan 2 to limit the test budget. The recommendation gives the
 top two scores when available and the successive winners in visit order,
 singles before pairs. With no useful test it identifies a sole cause or
 reports why each interior test cannot help.
+
+Use issue 1 or issue 2 to open a set of tickets, pending to list them and
+reply RUN TICKET NAME OUTCOME to return one answer. Numeric fields use
+1–9 decimal digits. While a set is open, plans are provisional and manual
+reports and new issues are refused. A refused reply leaves its ticket open.
+
+For repeated searches on a history, play BUDGET first TAPE starts an independent
+run. Supply one letter per interior revision in ID order (p pass, f fail,
+s skip). Use last instead of first for reversed replies. Every step shows
+[live causes] followed by the winner, then the answer used. A question mark
+means there is a ticket outstanding and the following advice is provisional.

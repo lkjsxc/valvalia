@@ -1,0 +1,140 @@
+use crate::history::History;
+use crate::scoring::{self, Score};
+use crate::evidence::{self, Evidence, Outcome};
+use crate::advice;
+
+// A ticket is moved into the pending vector and consumed on acceptance.
+// The script supplies a reference to this identity, never a ticket value.
+pub struct Ticket {
+    run: usize,
+    number: usize,
+    revision: usize,
+}
+
+pub struct Desk {
+    next: usize,
+    open: Vec<Ticket>,
+}
+
+pub fn new() -> Desk {
+    Desk { next: 1, open: Vec::new() }
+}
+
+pub fn busy(d: &Desk) -> bool {
+    !d.open.is_empty()
+}
+
+fn print_one(h: &History, t: &Ticket, out: &mut String) {
+    out.push_str(&format!(" {}.{}={}", t.run, t.number, h.rows[t.revision].name));
+}
+
+pub fn pending(d: &Desk, h: &History, out: &mut String) {
+    out.push_str("pending");
+    for ticket in &d.open {
+        print_one(h, ticket, out);
+    }
+}
+
+fn issue_one(d: &mut Desk, run: usize, revision: usize) {
+    let t = Ticket {
+        run,
+        number: d.next,
+        revision,
+    };
+    d.next += 1;
+    d.open.push(t);
+}
+
+pub fn issue(d: &mut Desk, h: &History, run: usize, winner: Option<Score>, out: &mut String) {
+    if busy(d) {
+        out.push_str("reject busy");
+        return;
+    }
+    let Some(s) = winner else {
+        out.push_str("reject finished");
+        return;
+    };
+    open_set(d, run, s);
+    pending(d, h, out);
+}
+
+pub fn open_set(d: &mut Desk, run: usize, s: Score) {
+    issue_one(d, run, s.first);
+    if s.width == 2 {
+        issue_one(d, run, s.second);
+    }
+}
+
+pub fn manual(d: &Desk, h: &History, sets: &[u64], e: &mut Evidence,
+              name: &str, value: Outcome) -> Result<usize, &'static str> {
+    if busy(d) {
+        return Err("busy");
+    }
+    evidence::manual(h, sets, e, name, value)
+}
+
+pub fn number(word: &str) -> Result<usize, &'static str> {
+    if word.is_empty() || word.len() > 9 {
+        return Err("number");
+    }
+    let mut n = 0usize;
+    for b in word.bytes() {
+        if !b.is_ascii_digit() {
+            return Err("number");
+        }
+        n = n * 10 + (b - b'0') as usize;
+    }
+    Ok(n)
+}
+
+fn locate(d: &Desk, run: usize, number: usize) -> Result<usize, &'static str> {
+    for i in 0..d.open.len() {
+        if d.open[i].run == run && d.open[i].number == number {
+            return Ok(i);
+        }
+    }
+    Err("ticket")
+}
+
+pub fn reply(d: &mut Desk, h: &History, sets: &[u64], e: &mut Evidence,
+             fields: &[&str]) -> Result<usize, &'static str> {
+    accept(d, h, sets, e, number(fields[1])?, number(fields[2])?, fields[3], fields[4])
+}
+
+pub fn accept(d: &mut Desk, h: &History, sets: &[u64], e: &mut Evidence,
+              run: usize, serial: usize, name: &str, word: &str) -> Result<usize, &'static str> {
+    if run != e.run {
+        return Err("run");
+    }
+    let index = locate(d, run, serial)?;
+    let id = d.open[index].revision;
+    if h.rows[id].name.as_str() != name {
+        return Err("revision");
+    }
+    let value = evidence::parse(word).ok_or("answer")?;
+    // Evidence version is deliberately absent from the ticket identity.
+    // Its partner may already have narrowed the search.
+    let version = evidence::record(e, sets, id, value)?;
+    let _consumed = d.open.remove(index);
+    Ok(version)
+}
+
+pub fn plan(d: &Desk, h: &History, e: &Evidence, sets: &[u64], budget: usize, out: &mut String) {
+    if busy(d) {
+        pending(d, h, out);
+        out.push_str(" provisional ");
+    }
+    advice::advise(h, e, sets, budget, out);
+}
+
+pub fn request(d: &mut Desk, h: &History, e: &Evidence, sets: &[u64],
+               budget: usize, out: &mut String) {
+    let scores = scoring::scan(e, sets, budget);
+    let decision = advice::choose(h, scores);
+    issue(d, h, e.run, decision.winner, out);
+}
+
+pub fn next(d: &Desk, reverse: bool) -> (usize, usize) {
+    let at = if reverse { d.open.len() - 1 } else { 0usize };
+    (d.open[at].number, d.open[at].revision)
+}

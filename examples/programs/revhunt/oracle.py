@@ -36,6 +36,8 @@ class Search:
         self.live = list(self.worlds)
         self.run = run
         self.log = []
+        self.open = {}
+        self.serial = 0
         self.closed = {0, self.tip}
 
     def report(self, value, name):
@@ -74,12 +76,41 @@ class Search:
         if cmd == "singles":
             return " ".join(["tests", *map(self.detail, self.scores(1))])
         if cmd in ("plan 1", "plan 2"):
-            return self.plan(int(cmd[-1]))
+            prefix = self.pending() + " provisional " if self.open else ""
+            return prefix + self.plan(int(cmd[-1]))
+        if cmd == "pending":
+            return self.pending()
+        if cmd in ("issue 1", "issue 2"):
+            if self.open:
+                return "reject busy"
+            scores = self.scores(int(cmd[-1]))
+            if not scores:
+                return "reject finished"
+            for test in min(scores)[-1]:
+                self.serial += 1
+                self.open[self.serial] = test
+            return self.pending()
+        if cmd.startswith("reply "):
+            _, run, ticket, name, value = cmd.split()
+            if not all(s.isdigit() and len(s) <= 9 for s in (run, ticket)):
+                return "reject number"
+            if int(run) != self.run:
+                return "reject run"
+            if int(ticket) not in self.open:
+                return "reject ticket"
+            if self.names[self.open[int(ticket)]] != name:
+                return "reject revision"
+            if value not in ("pass", "fail", "skip"):
+                return "reject answer"
+            status = self.report(value, name)
+            if status.startswith("ok "):
+                del self.open[int(ticket)]
+            return status
         if cmd == "state":
             return self.state()
         fields = cmd.split()
         if len(fields) == 2 and fields[0] in ("pass", "fail", "skip"):
-            return self.report(*fields)
+            return "reject busy" if self.open else self.report(*fields)
         raise ValueError(cmd)
 
     def case(self, script):
@@ -126,3 +157,50 @@ class Search:
         records = [self.label(s[-1]) for i, s in enumerate(scores) if s == min(scores[:i+1])]
         return ("choose " + " next ".join(map(self.detail, sorted(scores)[:2]))
                 + " winners " + " ".join(records))
+
+    def pending(self):
+        return " ".join(["pending", *(f"{self.run}.{k}={self.names[t]}"
+                                      for k, t in self.open.items())])
+
+    def hunt(self, cause, skips, budget, reverse):
+        direction = "last" if reverse else "first"
+        tape = "".join("s" if skips & (1 << (t-1)) else "f" if t in self.worlds[cause] else "p"
+                       for t in range(1, self.tip))
+        request = f"{self.text}|play {budget} {direction} {tape}"
+        trace = ""
+        used_pair = False
+        while True:
+            trace += "[" + ",".join(self.names[i] for i in self.live) + "]"
+            scores = self.scores(budget)
+            if self.open:
+                trace += "?"
+            elif not scores:
+                trace += "unique" if len(self.live) == 1 else "ambiguous"
+                return used_pair, (request, trace)
+            else:
+                self.execute(f"issue {budget}")
+                used_pair |= len(self.open) == 2
+            if scores:
+                trace += self.label(min(scores)[-1])
+            serial = (max if reverse else min)(self.open)
+            t = self.open[serial]
+            value = {"s": "skip", "p": "pass", "f": "fail"}[tape[t-1]]
+            trace += f" {self.names[t]}={value} "
+            status = self.execute(f"reply 1 {serial} {self.names[t]} {value}")
+            assert status.startswith("ok ") and cause in self.live
+
+
+def exhaustive():
+    total = reverse = 0
+    for graph in graphs():
+        for cause in range(1, 5):
+            for skips in range(8):
+                for budget in (1, 2):
+                    pair, case = Search(graph).hunt(cause, skips, budget, False)
+                    yield case
+                    total += 1
+                    if pair:
+                        yield Search(graph).hunt(cause, skips, budget, True)[1]
+                        reverse += 1
+    assert total == 512 and reverse > 0
+    print(f"oracle searches {total} plus {reverse} reversed")
