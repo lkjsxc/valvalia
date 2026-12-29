@@ -1,0 +1,13 @@
+// expect: reject E_TYPE 11
+// witness: {"rustCode":"E0282"}
+struct Item { price: usize }
+struct Rule<F>(F);
+trait Quote { fn quote(&self) -> usize; }
+impl<F: Fn(Item) -> usize> Quote for Rule<F> {
+    fn quote(&self) -> usize { (self.0)(Item { price: 4 }) }
+}
+fn cost<T: Quote>(rule: &T) -> usize { rule.quote() }
+pub fn probe() -> usize {
+    let rule = Rule(|item| item.price);
+    cost(&rule)
+}

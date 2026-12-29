@@ -1,0 +1,24 @@
+// expect: value 23
+// witness: {}
+#[derive(Clone, Copy, PartialEq)]
+enum Seed { Pea, Dill }
+struct Rule<F> { accepts: F }
+trait Market { fn open(&self) -> bool; }
+impl<F> Market for Rule<F> where F: Fn(Seed, Seed) -> bool {
+    fn open(&self) -> bool { (self.accepts)(Seed::Pea, Seed::Dill) }
+}
+fn trade<R: Market>(rule: &R) -> bool { rule.open() }
+
+struct Pack<F>(F);
+trait Policy { fn limit(&self) -> usize; }
+impl<F: Fn(&str) -> usize> Policy for Pack<F> {
+    fn limit(&self) -> usize { (self.0)("north") }
+}
+fn read<P: Policy>(pack: &P) -> usize { pack.limit() }
+
+pub fn probe() -> usize {
+    let rule = Rule { accepts: |left, right| left != right };
+    let limit = 23;
+    let pack = Pack(|_: &str| limit);
+    if trade(&rule) { read(&pack) } else { 0 }
+}

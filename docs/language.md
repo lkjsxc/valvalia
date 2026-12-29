@@ -3574,6 +3574,17 @@ including result-only generic parameters, but grant no origins; signatures still
 validate. Contextual/inferred parameters, irrefutable patterns, nested closures
 and borrowed adapters work. Environments have ordinary Copy/cleanup rules.
 
+For a [closure stored in a record or tuple struct](../tests/conformance/closure_values/stored_bound.vva),
+a later generic call can supply scalar or nongeneric nominal parameter types
+and constrain a numeric result before defaulting. The receiver and trait must
+identify one implementation whose callable bound supplies those types.
+This leaves the [closure’s capture kind](../tests/conformance/closure_values/stored_once.vva)
+unchanged. The call cannot [introduce a fresh input lifetime](../tests/conformance/closure_values/reject_stored_region.vva)
+even when the [body constrains the input to a reference](../tests/conformance/closure_values/reject_stored_body_region.vva).
+It cannot [resolve an earlier field lookup](../tests/conformance/closure_values/reject_stored_lookup.vva)
+on an unknown parameter. A [mutating closure](../tests/conformance/closure_values/reject_stored_capture.vva)
+still fails an `Fn` requirement.
+
 Inferred return types constrain shape without granting reborrows: returning a
 captured mutable reference consumes it and requires FnOnce, through constructors,
 tuples, branches, loop breaks and explicit returns. Declared outputs retain

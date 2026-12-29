@@ -686,11 +686,11 @@ impl Infer<'_, '_, '_> {
             return Ok(true);
         }
         let literal = self.open_literal(receiver);
-        // A trait of the program without parameters only tells the type of a
-        // number: `calc(3)` when usize alone implements the bound, or
-        // `calc(W(3))` when `W<usize>` alone does.
-        if arguments.is_empty() && self.source.traits[owner].associated.is_empty()
-            && !self.implementations.accepts_callables(owner) && !self.holds_open_literal(receiver) { return Ok(true); }
+        // A trait without parameters can still constrain a number, or the
+        // signature of a closure stored in the receiver.
+        let closure_only = arguments.is_empty() && self.source.traits[owner].associated.is_empty()
+            && !self.implementations.accepts_callables(owner) && !self.holds_open_literal(receiver);
+        if closure_only && !self.has_open_closure(receiver) { return Ok(true); }
         let head = self.shape_head(receiver);
         let head_view = match &head { Some(name) => Some(name.as_str()), None => None };
         // An implementation for every callable applies to callable values and
@@ -720,6 +720,11 @@ impl Infer<'_, '_, '_> {
             selected = Some((candidate, matched));
         }
         let Some((candidate, matched)) = selected else { return Ok(true); };
+        // A stored closure alone cannot choose the other fields of the wrapper.
+        if closure_only && matched.is_none() {
+            self.watch_shape(receiver, id);
+            return Ok(false);
+        }
         if !self.implementations.callable_blanket(candidate) {
             if let Some(environment) = &matched {
                 if !literal && self.undetermined_part(candidate, environment, id)? { return Ok(false); }
@@ -892,6 +897,12 @@ impl Infer<'_, '_, '_> {
                 && (literal || !self.open_literal(part)) { continue; }
             let a::Type::Path(path) = self.source.types[bound].kind.clone() else { continue; };
             if path.args.is_empty() { continue; }
+            if path.declaration.is_none() && matches!(path.name.as_str(), "Fn" | "FnMut" | "FnOnce") {
+                if let Some(Shape::Closure(expression, _)) = self.shape(part) {
+                    self.stored_closure_bound(expression, &path, environment)?;
+                }
+                continue;
+            }
             let Some((declaration, arguments, _)) = self.trait_application(part, &path, environment)? else { continue; };
             let a::Item::Trait(owner) = self.source.declarations[declaration].item else { continue; };
             self.obligation(Obligation::Predicate { receiver: part, owner, arguments, span });

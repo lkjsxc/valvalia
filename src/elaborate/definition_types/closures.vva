@@ -245,6 +245,92 @@ impl Infer<'_, '_, '_> {
         }
     }
 
+    pub(super) fn has_open_closure(&self, receiver: Variable) -> bool {
+        let Some(Shape::Nominal(_, parts)) = self.shape(receiver) else { return false; };
+        for part in parts {
+            let Some(Shape::Closure(expression, _)) = self.shape(part) else { continue; };
+            let closure = self.definition.closures.get(&expression).unwrap();
+            for argument in &closure.arguments {
+                match self.shape(*argument) {
+                    None => return true,
+                    Some(Shape::Ref(_, inner)) if self.shape(inner).is_none() => return true,
+                    _ => {}
+                }
+            }
+        }
+        false
+    }
+
+    fn stored_value_type(&self, value: Variable) -> bool {
+        match self.shape(value) {
+            None => self.open_literal(value),
+            Some(Shape::Atom(_)) => true,
+            // Region arguments are absent from the shape. Check the
+            // declaration too, so Row<'a> cannot look like a plain Row.
+            Some(Shape::Nominal(owner, _)) =>
+                crate::generics::defaults::parameters(self.source, owner).is_empty(),
+            _ => false,
+        }
+    }
+
+    // A unique implementation for a wrapper can constrain a closure already
+    // stored in it. Its signature supplies value equations only. Selection
+    // still checks the bound and the closure keeps its original capture kind.
+    pub(super) fn stored_closure_bound(&mut self, expression: a::ExprId, path: &a::Path,
+        environment: &BTreeMap<String, Variable>) -> Result<()> {
+        if path.args.len() != 2usize { return Ok(()); }
+        let a::Type::Tuple(inputs) = self.source.types[path.args[0]].kind.clone() else { return Ok(()); };
+        let closure = self.definition.closures.get(&expression).unwrap();
+        if inputs.len() != closure.arguments.len() { return Ok(()); }
+        let arguments = closure.arguments.clone();
+        let result = closure.result;
+        let a::Expr::Closure { params, .. } = &self.source.exprs[expression].kind else { return Ok(()); };
+        let mut equations = Vec::new();
+        for index in 0..arguments.len() {
+            let argument = arguments[index];
+            let ty = params[index].ty;
+            if !super::super::qualified_paths::written_hole(self.source, ty) { continue; }
+            let written = &self.source.types[ty].kind;
+            // A body can already have constrained an untyped input to &str.
+            // That does not give it a fresh lifetime for each call. Check all
+            // such inputs before using even the result of the bound.
+            if matches!(written, a::Type::Infer) {
+                let value = self.source_type(inputs[index], environment)?;
+                if !self.stored_value_type(value) { return Ok(()); }
+                equations.push((argument, value));
+            } else if let a::Type::Ref { inner, .. } = written {
+                if !matches!(self.source.types[*inner].kind, a::Type::Infer) { return Ok(()); }
+                // The reference was written explicitly. Only its referent
+                // can receive a type here.
+                let Some(Shape::Ref(kind, actual)) = self.shape(argument) else { return Ok(()); };
+                let value = self.source_type(inputs[index], environment)?;
+                let Some(Shape::Ref(expected, target)) = self.shape(value) else { return Ok(()); };
+                if kind != expected || !self.stored_value_type(target) { return Ok(()); }
+                equations.push((actual, target));
+            } else {
+                // A nested hole can itself hide a reference.
+                return Ok(());
+            }
+        }
+        if self.open_literal(result) {
+            let value = self.source_type(path.args[1], environment)?;
+            if self.stored_value_type(value) { equations.push((result, value)); }
+        }
+        let span = self.source.exprs[expression].span;
+        for (actual, value) in equations {
+            let root = self.definition.root(actual);
+            if self.shape(root).is_some() { continue; }
+            // A later bound cannot resolve an earlier field or method lookup
+            // on an unknown parameter.
+            if self.waiting[root].iter().any(|id: &usize| matches!(&self.obligations[*id],
+                Some(Obligation::Method { .. } | Obligation::Field { .. } | Obligation::Index { .. }))) {
+                continue;
+            }
+            self.unify(root, value, span)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn callable_bound(
         &mut self,
         receiver: Variable,

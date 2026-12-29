@@ -1,0 +1,13 @@
+// expect: reject E_TRAIT 12
+// witness: {"rustCode":"E0525"}
+struct Pack<F>(F);
+trait Policy { fn limit(&self) -> usize; }
+impl<F: Fn(u8) -> usize> Policy for Pack<F> {
+    fn limit(&self) -> usize { (self.0)(1) }
+}
+fn read<P: Policy>(pack: &P) -> usize { pack.limit() }
+pub fn probe() -> usize {
+    let mut count = 0;
+    let pack = Pack(|_| { count += 1; count });
+    read(&pack)
+}

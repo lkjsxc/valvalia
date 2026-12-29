@@ -1,0 +1,12 @@
+// expect: reject E_TRAIT 11
+// witness: {}
+struct Pack<F>(F);
+trait Policy { fn limit(&self) -> usize; }
+impl<F: Fn(&str) -> usize> Policy for Pack<F> {
+    fn limit(&self) -> usize { (self.0)("north") }
+}
+fn read<P: Policy>(pack: &P) -> usize { pack.limit() }
+pub fn probe() -> usize {
+    let pack = Pack(|word| { let text: &str = word; 4 });
+    read(&pack)
+}

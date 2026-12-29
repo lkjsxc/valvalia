@@ -1,0 +1,15 @@
+// expect: value 7
+// witness: {}
+struct Task<F>(F);
+trait Run { fn run(self) -> usize; }
+impl<F: FnOnce(u8) -> usize> Run for Task<F> {
+    fn run(self) -> usize { (self.0)(3) }
+}
+fn finish<T: Run>(task: T) -> usize { task.run() }
+
+pub fn probe() -> usize {
+    let items = vec![1, 2];
+    let task = Task(move |x| items.len() + x as usize);
+    let first = (task.0)(0);
+    first + finish(task)
+}
