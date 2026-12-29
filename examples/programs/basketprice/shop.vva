@@ -1,9 +1,9 @@
-use crate::batch::{idle, Batch, Id, Proposal};
+use crate::batch::{idle, Batch, Id};
 use crate::offers::Offers;
 use crate::basket::{empty, Basket, Catalogue};
 use crate::input::{at, fields, Fault, Row};
 use crate::ledger::{start, Ledger};
-use crate::search::{best, Plan};
+use crate::search::Plan;
 use crate::ticket::Ticket;
 
 struct Shop<'a> {
@@ -12,7 +12,8 @@ struct Shop<'a> {
     baskets: Vec<Basket>,
     ledger: Ledger,
     batch: Batch,
-    memos: Vec<crate::memo::Memo>,
+    workers: Vec<crate::worker::Worker>,
+    journal: crate::journal::Journal,
     fresh: bool,
 }
 
@@ -23,7 +24,8 @@ fn open<'a>() -> Shop<'a> {
         baskets: vec![empty(), empty(), empty(), empty()],
         ledger: start(),
         batch: idle(),
-        memos: (0..4).map(|_| crate::memo::empty()).collect(),
+        workers: (1..5).map(|lane| crate::worker::new(lane)).collect(),
+        journal: crate::journal::new(),
         fresh: false,
     }
 }
@@ -43,9 +45,9 @@ impl<'a> Shop<'a> {
 
     fn preview(&mut self, lane: usize, retry: bool) -> Plan {
         let basket = &self.baskets[lane - 1];
-        let memo = &mut self.memos[lane - 1];
-        memo.begin(basket.revision, self.fresh, retry);
-        best(basket, &self.offers, &self.ledger.counts, memo)
+        self.workers[lane - 1].preview(
+            basket, &self.offers, &self.ledger.counts, self.fresh, retry,
+        )
     }
 
     fn quote(&self, lane: usize, plan: &Plan, out: &mut String) {
@@ -56,8 +58,13 @@ impl<'a> Shop<'a> {
 
     fn dispatch(&mut self, ids: &[Id], out: &mut String) {
         for id in ids {
-            let plan = self.preview(id.lane, id.attempt > 1);
-            let proposal = Proposal { id: *id, plan };
+            self.workers[id.lane - 1].send(*id, self.fresh);
+        }
+        crate::worker::serial(
+            &mut self.workers, &self.baskets, &self.cat, &self.offers, &self.ledger.counts,
+        );
+        for id in ids {
+            let proposal = self.workers[id.lane - 1].collect(*id);
             self.batch.post(proposal, out);
         }
     }
@@ -122,14 +129,20 @@ impl<'a> Shop<'a> {
         let lane = hold.lane;
         assert_eq!(hold.revision, self.baskets[lane - 1].revision);
         if sale {
-            out.push_str(&format!("sale {id} lane {lane}\n"));
-            self.quote(lane, &hold.plan, out);
-            self.baskets[lane - 1].sold();
-            self.memos[lane - 1].invalidate(self.baskets[lane - 1].revision);
+            self.journal.sale(
+                hold, &mut self.baskets[lane - 1], &self.cat, &self.offers, out,
+            );
+            self.workers[lane - 1].memo.invalidate(self.baskets[lane - 1].revision);
         } else {
+            self.journal.cancel();
             out.push_str(&format!("cancel {id} lane {lane}\n"));
         }
         Ok(())
+    }
+
+    fn balances(&self, out: &mut String) {
+        crate::audit::balances(&self.baskets, &self.ledger, &self.offers);
+        self.ledger.report(&self.offers, out);
     }
 
     fn close(&mut self, open: Vec<Ticket>, out: &mut String) {
@@ -137,9 +150,12 @@ impl<'a> Shop<'a> {
         while !self.ledger.holds.is_empty() {
             let id = self.ledger.holds[0].number;
             assert!(self.settle(id, false, out).is_ok());
+            self.balances(out);
         }
         let rest = self.ledger.transfer(open);
         crate::ledger::shutdown(rest);
+        self.journal.reconcile(&self.ledger, &self.offers, out);
+        self.balances(out);
     }
 
     fn event(&mut self, row: &Row<'a>, out: &mut String) -> Result<(), Fault> {
@@ -172,14 +188,22 @@ impl<'a> Shop<'a> {
             }
             "stats" => {
                 row.count(1)?;
-                for (i, memo) in self.memos.iter().enumerate() {
-                    memo.report(i + 1, out);
+                for (i, worker) in self.workers.iter().enumerate() {
+                    worker.memo.report(i + 1, out);
                 }
                 Ok(())
             }
             "stock" => {
                 row.count(1)?;
-                self.ledger.report(&self.offers, out);
+
+                Ok(())
+            }
+            "receipt" => {
+                row.count(2)?;
+                let id = row.number(2, 1, 65536)?;
+                if !self.journal.replay(id, &self.cat, &self.offers, out) {
+                    return Err(at(2, "sale"));
+                }
                 Ok(())
             }
             "sell" | "cancel" => {
@@ -224,7 +248,7 @@ impl<'a> Shop<'a> {
                     let serial = row.number(3, 1, 65536)?;
                     b.void(serial, out)?;
                 }
-                self.memos[lane - 1].invalidate(b.revision);
+                self.workers[lane - 1].memo.invalidate(b.revision);
                 Ok(())
             }
             _ => Err(at(1, "command")),
@@ -256,6 +280,7 @@ pub fn run(text: &str) -> String {
             out.push_str(&format!("error {} {} {}\n", i + 1, e.field, e.reason));
         }
         tickets = shop.ledger.transfer(tickets);
+        shop.balances(&mut out);
     }
     shop.close(tickets, &mut out);
     out

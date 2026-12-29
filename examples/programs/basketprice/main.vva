@@ -1,5 +1,8 @@
 //! A till reads a bounded script. Only the owner touches either stream.
 mod input;
+mod audit;
+mod journal;
+mod worker;
 mod memo;
 mod batch;
 mod ledger;

@@ -50,6 +50,7 @@ class Model:
         self.initial = {}
         self.holds = {}
         self.sales = {}
+        self.archived = {}
         self.next_hold = 1
         self.fresh = False
         self.batch_no = 0
@@ -164,6 +165,9 @@ class Model:
         if sale:
             self.sales[number] = lane, plan
             b = self.baskets[lane]
+            saved = Basket()
+            saved.scans = b.scans.copy()
+            self.archived[number] = saved
             self.show(b, plan)
             b.scans.clear()
             b.rev += 1
@@ -175,6 +179,13 @@ class Model:
             self.queue.clear()
         for number in list(self.holds):
             self.settle(number, False)
+            self.audit(True)
+        codes = [code for b in self.archived.values() for code in b.scans.values()]
+        gross = sum(self.prices[c] for c in codes)
+        savings = sum(self.saving(plan) for _, plan in self.sales.values())
+        self.emit("closed", len(self.sales), self.next_hold - 1 - len(self.sales),
+                  len(codes), gross, savings, gross - savings)
+        self.audit(True)
 
     def order(self, row):
         require(len(row.parts) >= 2, 2, "arity")
@@ -295,7 +306,13 @@ class Model:
                           b.peak, len(b.memo))
         elif cmd == "stock":
             row.count(1)
-            self.audit(True)
+        elif cmd == "receipt":
+            row.count(2)
+            number = row.number(2, 1, 65536)
+            require(number in self.sales, 2, "sale")
+            lane, plan = self.sales[number]
+            self.emit("sale", number, "lane", lane)
+            self.show(self.archived[number], plan)
         elif cmd in ("sell", "cancel"):
             row.count(2)
             self.settle(row.number(2, 1, 65536), cmd == "sell")
@@ -360,10 +377,13 @@ def expected(script):
             if row.parts == ["reset"]:
                 model.close()
                 model = Model(emit)
+                continue
             elif row.parts:
                 model.event(row)
+            else:
+                continue
         except Fault as err:
             emit("error", i, *err.args)
-        model.audit()
+        model.audit(True)
     model.close()
     return "".join(lines)

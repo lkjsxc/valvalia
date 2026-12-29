@@ -1,0 +1,106 @@
+//! A sale owns the retired units and their plan. The catalogue and the
+//! rules are append-only, so replay needs no copy of borrowed names.
+use crate::basket::{Basket, Catalogue};
+use crate::ledger::{Hold, Ledger};
+use crate::offers::Offers;
+use crate::search::Plan;
+
+struct Sale {
+    ticket: usize,
+    lane: usize,
+    basket: Basket,
+    plan: Plan,
+}
+
+pub struct Journal {
+    sales: Vec<Sale>,
+    cancelled: usize,
+    gross: usize,
+    savings: usize,
+    units: usize,
+}
+
+pub fn new() -> Journal {
+    Journal {
+        sales: Vec::new(),
+        cancelled: 0,
+        gross: 0,
+        savings: 0,
+        units: 0,
+    }
+}
+
+impl Sale {
+    fn print(&self, cat: &Catalogue, offers: &Offers, out: &mut String) {
+        out.push_str(&format!("sale {} lane {}\n", self.ticket, self.lane));
+        self.plan.show(&self.basket, offers, cat, out);
+        crate::receipt::write(&self.basket, cat, offers, &self.plan, out);
+    }
+}
+
+impl Journal {
+    pub fn sale(
+        &mut self,
+        hold: Hold,
+        basket: &mut Basket,
+        cat: &Catalogue,
+        offers: &Offers,
+        out: &mut String,
+    ) {
+        let archived = basket.retire();
+        for unit in &archived.active {
+            self.gross += cat.items[unit.item].cents;
+        }
+        self.units += archived.active.len();
+        self.savings += hold.plan.saved;
+        let record = Sale {
+            ticket: hold.number,
+            lane: hold.lane,
+            basket: archived,
+            plan: hold.plan,
+        };
+        record.print(cat, offers, out);
+        self.sales.push(record);
+    }
+
+    pub fn cancel(&mut self) {
+        self.cancelled += 1;
+    }
+
+    pub fn replay(
+        &self,
+        ticket: usize,
+        cat: &Catalogue,
+        offers: &Offers,
+        out: &mut String,
+    ) -> bool {
+        for sale in &self.sales {
+            if sale.ticket == ticket {
+                sale.print(cat, offers, out);
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn reconcile(&self, ledger: &Ledger, offers: &Offers, out: &mut String) {
+        assert!(ledger.holds.is_empty());
+        assert_eq!(ledger.issued(), self.sales.len() + self.cancelled);
+        let mut sold = [0usize; 8];
+        let mut value = 0usize;
+        for sale in &self.sales {
+            for pick in &sale.plan.picks {
+                sold[pick.id] += 1;
+                value += offers.rules[pick.id].saving();
+            }
+        }
+        for (i, count) in ledger.counts.iter().enumerate() {
+            assert_eq!(count.sold, sold[i]);
+            assert_eq!(count.held, 0);
+        }
+        assert_eq!(value, self.savings);
+        let net = self.gross - self.savings;
+        out.push_str(&format!("closed {} {} {} {} {} {net}\n",
+            self.sales.len(), self.cancelled, self.units, self.gross, self.savings));
+    }
+}

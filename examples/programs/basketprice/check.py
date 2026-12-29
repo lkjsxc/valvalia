@@ -1,6 +1,7 @@
 """From the repository root, run check.py ENGINE --through N."""
 import argparse
 import difflib
+from itertools import permutations
 import os
 from pathlib import Path
 import subprocess
@@ -29,9 +30,21 @@ def compare(label, want, got):
         raise SystemExit("".join(delta)[:3000])
 
 
+def schedules():
+    for order in permutations((1, 2, 3)):
+        for settlement in ("sell", "cancel"):
+            yield ("product apple 100\nsingle A apple 40\nsingle B apple 25\n"
+                   "scan 1 apple\nscan 2 apple\nscan 3 apple\nbegin 2 1 3\n"
+                   + "".join(f"deliver {i}\n" for i in order)
+                   + "finish\n"
+                   + "".join(f"{settlement} {i}\n" for i in (3, 1, 2)))
+
+
 def suite(n):
-    return "reset\n".join((HERE / f"fixtures/{i:02}.txt").read_text()
-                           for i in range(1, n + 1))
+    scripts = [(HERE / f"fixtures/{i:02}.txt").read_text() for i in range(1, n + 1)]
+    if n >= 10:
+        scripts.extend(schedules())
+    return "reset\n".join(scripts)
 
 
 def main():

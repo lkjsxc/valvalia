@@ -74,3 +74,11 @@ and ten-bit set of unused positions. Rule IDs are stable and append-only.
 Edits and sales clear the lane's table, even for an identical replacement.
 `stats` prints lane, searches, new states, hits, retries, peak table size
 and current size. The theoretical key space is 262144 per lane.
+
+The owner prints stock after each command including errors. `receipt NUMBER`
+replays a sale by hold number even after subsequent edits. Closing prints
+sales, cancellations, units sold, gross, savings and net. It checks all
+settlements against issued tickets and sold coupons against archived receipts.
+The Python comparison rebuilds available stock after each event and prices
+surviving requests one at a time. The suite includes all six permutations
+of three replies for both sale and cancellation.

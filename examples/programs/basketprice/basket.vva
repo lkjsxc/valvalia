@@ -73,9 +73,11 @@ impl Basket {
         Ok(())
     }
 
-    pub fn sold(&mut self) {
-        self.active.clear();
+    pub fn retire(&mut self) -> Basket {
+        let active = std::mem::replace(&mut self.active, Vec::new());
+        let previous = Basket { active, next: self.next, revision: self.revision };
         self.revision += 1;
+        previous
     }
 
     pub fn list(&self, cat: &Catalogue, out: &mut String) {
