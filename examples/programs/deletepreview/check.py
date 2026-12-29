@@ -103,6 +103,35 @@ def cases(stage):
                 yield f"groups:{width}|{case}", preview(rows, roots)
 
 
+    if stage >= 10:
+        yield from retries()
+
+
+def refreshed(rows, roots):
+    text = preview(rows, roots)
+    return text + ("\nrefreshed" if "allowed" in text.splitlines() else "")
+
+
+def retries():
+    allowed, blocked = inputs("retry")
+    for i, fault in enumerate(("missing", "duplicate", "depth", "export", "request",
+                                "phase", "progress", "slot", "step-missing", "step-phase")):
+        case, rows, roots = (allowed, blocked)[i % 2]
+        reason = fault.removeprefix("step-")
+        yield (f"retry:{i%4+1}:{fault}|{case}",
+               f"reject {reason}\nretry\n" + refreshed(rows, roots))
+    case, rows, roots = allowed
+    for old in ("t:A;t:C,p:cascade:A", "t:A"):
+        yield f"replace:2|{case}|{old}", "reject export\nretry\n" + refreshed(rows, roots)
+    for case, rows, roots in (allowed, blocked):
+        second = list(rows)[-1]
+        first = oracle.preview(rows, oracle.paths(rows, roots), cancel=True)
+        yield (f"cancel:3|{case}|{second}",
+               "\n".join(first) + "\nnext\n" + refreshed(rows, {second}))
+    yield "retry:3:step-missing|t:A|", "error 0 0 no-depth"
+    yield "retry:3:unknown|t:A|", "error 0 0 fault"
+
+
 def claims():
     originals = []
     for case, rows, roots in inputs("claims"):

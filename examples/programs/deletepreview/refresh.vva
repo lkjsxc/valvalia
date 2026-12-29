@@ -1,0 +1,83 @@
+// Refresh existing slot indexes by projecting the old edges onto the
+// compacted row space. No cascade edge is added by a clear operation.
+use crate::cascade::UNSEEN;
+use crate::delivery::Session;
+use crate::model::{Export, Problem, problem};
+use crate::protocol::Proposal;
+use crate::reasons::Plan;
+use crate::slot::{self, Slot};
+use crate::index;
+
+fn numbers(plan: &Plan) -> Vec<usize> {
+    let mut compact = Vec::new();
+    let mut new = 0;
+    for &depth in &plan.marks.depth {
+        if depth == UNSEEN {
+            compact.push(new);
+            new += 1;
+        } else {
+            compact.push(UNSEEN);
+        }
+    }
+    compact
+}
+
+fn project(slots: &mut Vec<Slot>, plan: &Plan, after: &Export<'_>,
+           session: Session) -> Result<(), Problem> {
+    let remap = numbers(plan);
+    let width = slots.len();
+    let mut retained = Vec::new();
+    for slot in slots.iter_mut() {
+        for bucket in &slot.incoming {
+            for link in bucket {
+                let child = remap[link.child];
+                if child == UNSEEN { continue; }
+                let parent = remap[link.parent];
+                if parent == UNSEEN { return Err(problem(0, 0, "cascade-left")); }
+                retained.push(Proposal { child, parent, field: link.field });
+            }
+        }
+        slot.incoming.clear();
+        slot.children.clear();
+        for _ in 0..after.rows.len() { slot.incoming.push(Vec::new()); }
+    }
+    // Compaction may move a retained child into a different slot.
+    let mut rank = vec![0usize; after.rows.len()];
+    for (i, &child) in after.order.iter().enumerate() {
+        rank[child] = i;
+        slots[child % width].children.push(child);
+    }
+    retained.sort_by_key(|edge| 2 * rank[edge.child] + edge.field);
+    for edge in retained {
+        slots[edge.child % width].incoming[edge.parent].push(edge);
+    }
+    slot::reset(slots, session);
+    Ok(())
+}
+
+fn matches(a: &Slot, b: &Slot) -> bool {
+    if a.number != b.number || a.next != 0 || a.children != b.children
+        || a.incoming.len() != b.incoming.len() { return false; }
+    for i in 0..a.incoming.len() {
+        let left = &a.incoming[i];
+        let right = &b.incoming[i];
+        if left.len() != right.len() { return false; }
+        for j in 0..left.len() {
+            if left[j].parent != right[j].parent || left[j].child != right[j].child
+                || left[j].field != right[j].field { return false; }
+        }
+    }
+    true
+}
+
+pub fn checked(slots: &mut Vec<Slot>, plan: &Plan, after: &Export<'_>,
+               session: Session) -> Result<(), Problem> {
+    project(slots, plan, after, session)?;
+    let fresh = slot::partition(after, slots.len());
+    for i in 0..slots.len() {
+        if !matches(&slots[i], &fresh[i]) { return Err(problem(0, 0, "refresh")); }
+    }
+    // Also check all clearing and blocking references against the new rows.
+    index::inspect(after)?;
+    Ok(())
+}

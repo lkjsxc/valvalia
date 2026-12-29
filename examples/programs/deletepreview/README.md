@@ -6,8 +6,8 @@ Run from the repository root with the compiler and adjacent library.
 V=$VALVALIA_COMPILER
 printf '%s\n' 'validate|project:A;task:B,project:cascade:A|A' |
   "$V" run examples/programs/deletepreview/main.vva --no-store --library-dir "${V%/*}/library" --engine native --grant input --grant out
-python3 -B examples/programs/deletepreview/check.py interpreter --through 9
-python3 -B examples/programs/deletepreview/check.py native --through 9
+python3 -B examples/programs/deletepreview/check.py interpreter --through 10
+python3 -B examples/programs/deletepreview/check.py native --through 10
 ```
 
 Each stdin line has `validate|export|roots`. Separate rows by semicolons.
@@ -64,3 +64,18 @@ the owner receives one reply from every slot. The final lines are reasons.
 `groups:N` uses the same slots for cascade and a separate final phase.
 Each slot returns clear and block lists for its children after closure.
 All replies must arrive before any trial change. Output matches `preview`.
+
+`retry:N:fault` changes one delivery after the join, using `missing`,
+`duplicate`, `depth`, `export`, `request`, `phase`, `progress` or `slot`.
+Prefix with `step-` to corrupt a cascade round instead of the final pass.
+The owner checks the envelopes before opening the payloads. It keeps the
+good replies and retries without rerunning workers or installing a rejected
+cursor. This tests delivery errors among local workers, without authentication
+or recovery from a trap.
+
+`replace:N|export|roots|old-export` injects a real final reply from the old
+export. Both exports must accept the same roots. `cancel:N|export|roots|second`
+cancels after the final barrier and starts a new request on the same slots.
+After an allowed trial in these modes, surviving indexed edges migrate to
+their compacted numbers. The program compares the refreshed slots with a
+rebuild and checks the full borrowed index against a scan.

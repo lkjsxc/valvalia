@@ -1,9 +1,11 @@
+use crate::delivery::{self, Phase, Session};
 use crate::model::{Export, Rule};
 use crate::cascade::UNSEEN;
 use crate::protocol::{Batch, Producer, Proposal, Wave};
 
 pub struct Slot {
     pub number: usize,
+    pub session: Session,
     // The next depth this slot expects. Zero also means no prior depth.
     pub next: usize,
     pub children: Vec<usize>,
@@ -23,7 +25,7 @@ fn local(data: &Export<'_>, number: usize, count: usize) -> Slot {
             }
         }
     }
-    Slot { number, next: 0, children, incoming }
+    Slot { number, session: Session { export: 1, request: 1 }, next: 0, children, incoming }
 }
 
 pub fn partition(data: &Export<'_>, count: usize) -> Vec<Slot> {
@@ -47,10 +49,15 @@ impl Producer for Slot {
             }
         }
         Batch {
-            slot: self.number,
-            depth: wave.depth,
-            next: self.next + 1,
+            header: delivery::header(self, Phase::Cascade, wave.depth),
             proposals,
         }
+    }
+}
+
+pub fn reset(slots: &mut Vec<Slot>, session: Session) {
+    for slot in slots {
+        slot.session = session;
+        slot.next = 0;
     }
 }

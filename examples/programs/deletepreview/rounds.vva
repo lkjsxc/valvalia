@@ -1,3 +1,4 @@
+use crate::delivery::{self, Phase, Run};
 use crate::model::{Export, Problem, Rule, problem};
 use crate::protocol::{Batch, Producer, Wave};
 use crate::slot::{self, Slot};
@@ -22,21 +23,6 @@ fn dispatch(slots: &[Slot], wave: &Wave) -> Vec<Batch> {
     replies
 }
 
-fn barrier(slots: &[Slot], wave: &Wave, replies: &[Batch]) -> Result<(), Problem> {
-    let mut seen = vec![false; slots.len()];
-    for batch in replies {
-        if batch.slot >= slots.len() { return Err(problem(0, 0, "slot")); }
-        if seen[batch.slot] { return Err(problem(0, 0, "duplicate")); }
-        if batch.depth != wave.depth { return Err(problem(0, 0, "depth")); }
-        if slots[batch.slot].next != wave.depth || batch.next != wave.depth + 1 {
-            return Err(problem(0, 0, "cursor"));
-        }
-        seen[batch.slot] = true;
-    }
-    if seen.contains(&false) { return Err(problem(0, 0, "missing")); }
-    Ok(())
-}
-
 fn resolve(data: &Export<'_>, wave: &mut Wave, causes: &mut Vec<Option<Cause>>,
            replies: &[Batch]) -> Result<(), Problem> {
     let end = wave.marks.queue.len();
@@ -44,7 +30,7 @@ fn resolve(data: &Export<'_>, wave: &mut Wave, causes: &mut Vec<Option<Cause>>,
     for batch in replies {
         for &edge in &batch.proposals {
             let child = edge.child;
-            if child >= data.rows.len() || child % replies.len() != batch.slot
+            if child >= data.rows.len() || child % replies.len() != batch.header.slot
                 || edge.field >= data.rows[child].fields.len() {
                 return Err(problem(0, 0, "proposal"));
             }
@@ -74,22 +60,21 @@ fn resolve(data: &Export<'_>, wave: &mut Wave, causes: &mut Vec<Option<Cause>>,
 }
 
 pub fn layers(data: &Export<'_>, slots: &mut Vec<Slot>,
-              log: &mut String) -> Result<Plan, Problem> {
+              log: &mut String, run: &mut Run) -> Result<Plan, Problem> {
     let marks = cascade::start(data.rows.len(), &data.roots);
     let mut wave = Wave { marks, depth: 0, start: 0 };
     let mut causes = vec![None; data.rows.len()];
     while wave.start < wave.marks.queue.len() {
-        let replies = dispatch(slots, &wave);
-        barrier(slots, &wave, &replies)?;
+        let mut replies = dispatch(slots, &wave);
+        if run.reverse { replies.reverse(); }
+        let progress = delivery::close(run, slots, Phase::Cascade, wave.depth, &replies)?;
         log.push_str(&format!("depth {}", wave.depth));
         for batch in &replies {
             log.push_str(&format!(" {}", batch.proposals.len()));
         }
         log.push('\n');
         resolve(data, &mut wave, &mut causes, &replies)?;
-        for batch in replies {
-            slots[batch.slot].next = batch.next;
-        }
+        progress.install(slots);
     }
     Ok(reasons::arrange(data, wave.marks, causes))
 }
@@ -97,7 +82,8 @@ pub fn layers(data: &Export<'_>, slots: &mut Vec<Slot>,
 pub fn rehearse(data: &Export<'_>, count: usize) -> Result<String, Problem> {
     let mut slots = slot::partition(data, count);
     let mut log = String::new();
-    let plan = layers(data, &mut slots, &mut log)?;
+    let mut run = delivery::ordinary();
+    let plan = layers(data, &mut slots, &mut log, &mut run)?;
     log.push_str(&reasons::render(data, &plan));
     Ok(log)
 }

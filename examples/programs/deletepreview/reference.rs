@@ -88,7 +88,8 @@ fn solve(line: &str) -> Result<String, String> {
     let parts: Vec<_> = line.split('|').collect();
     let [mode, source, ids, rest @ ..] = parts.as_slice() else { return Err("error 0 0 syntax".into()); };
     let mode = *mode;
-    if rest.len() != usize::from(matches!(mode, "verify" | "again")) {
+    let extra = matches!(mode, "verify" | "again") || mode.starts_with("cancel:") || mode.starts_with("replace:");
+    if rest.len() != usize::from(extra) {
         return Err("error 0 0 syntax".into());
     }
     let rows = parse(source)?;
@@ -96,6 +97,20 @@ fn solve(line: &str) -> Result<String, String> {
     match mode {
         m if m.starts_with("groups:") => Ok(grouped(&rows, &roots, width(&m[7..])?)),
         m if m.starts_with("rounds:") => Ok(rehearsal(&rows, source, &causes(&rows, &roots), width(&m[7..])?)),
+        m if m.starts_with("retry:") => retry(&rows, &roots, &m[6..]),
+        m if m.starts_with("cancel:") => {
+            let second = request(&rows, rest[0])?;
+            width(&m[7..])?;
+            let mut reply = effects(&rows, &causes(&rows, &roots)) + "\ncancelled";
+            let unchanged = trial(&mut rows.clone(), &Causes::new());
+            reply += unchanged.strip_prefix("plan\nallowed").unwrap();
+            Ok(reply + "\nnext\n" + &refreshed(&rows, &second))
+        }
+        m if m.starts_with("replace:") => {
+            request(&parse(rest[0])?, ids)?;
+            width(&m[8..])?;
+            Ok("reject export\nretry\n".to_string() + &refreshed(&rows, &roots))
+        }
         "validate" => Ok(format!("valid {} {}", rows.len(), roots.len())),
         "verify" => {
             let expected = trial(&mut rows.clone(), &causes(&rows, &roots));
@@ -303,4 +318,20 @@ fn grouped(rows: &Rows, roots: &Roots, width: usize) -> String {
     }).collect();
     assert_eq!(expected, claimed);
     result
+}
+
+fn refreshed(rows: &Rows, roots: &Roots) -> String {
+    let mut result = trial(&mut rows.clone(), &causes(rows, roots));
+    if result.lines().any(|s| s == "allowed") { result += "\nrefreshed"; }
+    result
+}
+
+fn retry(rows: &Rows, roots: &Roots, options: &str) -> Result<String, String> {
+    let (count, issue) = options.split_once(':').ok_or("error 0 0 fault")?;
+    width(count)?;
+    let name = issue.strip_prefix("step-").unwrap_or(issue);
+    if !matches!(name, "missing" | "duplicate" | "depth" | "export" | "request" |
+                 "phase" | "progress" | "slot") { return Err("error 0 0 fault".into()); }
+    if issue != name && roots.is_empty() { return Err("error 0 0 no-depth".into()); }
+    Ok(format!("reject {name}\nretry\n{}", refreshed(rows, roots)))
 }

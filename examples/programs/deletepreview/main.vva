@@ -1,3 +1,6 @@
+mod refresh;
+mod retry;
+mod delivery;
 mod finish;
 mod protocol;
 mod slot;
@@ -19,13 +22,24 @@ fn execute(line: &str) -> Result<String, Problem> {
     let Some(source) = parts.next() else { return Err(problem(0, 0, "syntax")); };
     let Some(request) = parts.next() else { return Err(problem(0, 0, "syntax")); };
     let argument = parts.next();
-    if matches!(mode, "verify" | "again") != argument.is_some() {
+    let extra = matches!(mode, "verify" | "again") || mode.starts_with("cancel:")
+        || mode.starts_with("replace:");
+    if extra != argument.is_some() {
         return Err(problem(0, 0, "syntax"));
     }
     if parts.next().is_some() { return Err(problem(0, 0, "syntax")); }
     let data = parse::export(source, request)?;
     match mode {
         _ if mode.starts_with("groups:") => finish::preview(&data, rounds::width(&mode[7..])?),
+        _ if mode.starts_with("retry:") => retry::exercise(&data, &mode[6..], delivery::ordinary()),
+        _ if mode.starts_with("cancel:") => {
+            let roots = parse::request(&data, argument.unwrap())?;
+            retry::cancel(&data, roots, rounds::width(&mode[7..])?, delivery::ordinary())
+        }
+        _ if mode.starts_with("replace:") => {
+            let old = parse::export(argument.unwrap(), request)?;
+            retry::replace(&data, &old, rounds::width(&mode[8..])?, delivery::ordinary())
+        }
         _ if mode.starts_with("rounds:") => rounds::rehearse(&data, rounds::width(&mode[7..])?),
         "verify" => verify::check(&data, argument.unwrap()),
         "again" => verify::again(&data, parse::request(&data, argument.unwrap())?),
