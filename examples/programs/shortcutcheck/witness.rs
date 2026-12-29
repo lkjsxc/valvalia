@@ -26,16 +26,26 @@ fn trace(map: &Map, keys: &[(usize, &str)]) -> String {
     let mut out = String::new();
     let mut start = 0;
     for end in 0..keys.len() {
-        let buffer: Vec<_> = keys[start..=end].iter().map(|k| k.1).collect();
-        if map.rows.iter().any(|r| r.1.starts_with(&buffer) && r.1.len() > buffer.len()) {
-            continue;
+        while start <= end {
+            let mut open = vec![];
+            let mut longer = false;
+            for key in &keys[start..=end] {
+                open.push(key.1);
+                longer = map.rows.iter().any(|r| r.1.starts_with(&open) && r.1.len() > open.len());
+                if !longer { break; }
+            }
+            if longer { break; }
+            let best = map.rows.iter().filter(|r| open.starts_with(&r.1)).max_by_key(|r| r.1.len());
+            let (kind, name, used, why) = match best {
+                Some((a, seq, _)) => ("action", *a, seq.len(),
+                    if seq.len() == open.len() { "exact" } else { "mismatch" }),
+                None => ("literal", keys[start].1, 1,
+                    if map.rows.iter().any(|r| r.1[0] == open[0]) { "mismatch" } else { "unbound" }),
+            };
+            out += &format!("{} {kind} {name} {} {} {} {why}\n", map.name, start+1,
+                            start+used, keys[end].0);
+            start += used;
         }
-        let (kind, name, why) = match map.rows.iter().find(|r| r.1 == buffer) {
-            Some(row) => ("action", row.0, "exact"),
-            None => ("literal", keys[start].1, "unbound"),
-        };
-        out += &format!("{} {kind} {name} {} {} {} {why}\n", map.name, start+1, end+1, keys[end].0);
-        start = end + 1;
     }
     out
 }

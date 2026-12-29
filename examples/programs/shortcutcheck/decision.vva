@@ -4,10 +4,12 @@ use crate::model::{Map, Script};
 pub enum Reason {
     Exact,
     Unbound,
+    Mismatch,
 }
 
 pub fn label(reason: Reason) -> &'static str {
     match reason {
+        Reason::Mismatch => "mismatch",
         Reason::Exact => "exact",
         Reason::Unbound => "unbound",
     }

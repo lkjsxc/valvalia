@@ -42,3 +42,14 @@ and writes to `out`. The UTF-8 input limit is 1 MiB and output limit is
 4 MiB for the whole file. A file error replaces all output. Each script is
 validated before replay. A script error gives a 1-based line, field and code.
 Each response ends with a dot line.
+
+## Trace
+
+The default output lists each map's decisions in key order. Every row gives
+the map, `action` or `literal`, name, inclusive first and last key number,
+decision time and reason. A leaf fires immediately (`exact`). A first key
+with no outgoing edge passes through (`unbound`). A path with extensions
+waits. If a later key rules them out, the longest complete prefix wins, or
+the first literal if none completed (`mismatch`). All unused keys, including
+the one which ruled out the extensions, go through the root again with
+their original numbers and the same decision time.

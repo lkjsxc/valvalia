@@ -6,6 +6,7 @@ pub struct Slot {
     node: usize,
     best: Option<usize>,
     pending: Vec<Key>,
+    pub replayed: usize,
     pub comparisons: usize,
 }
 
@@ -15,6 +16,7 @@ pub fn empty() -> Slot {
         best: None,
         pending: Vec::new(),
         comparisons: 0,
+        replayed: 0,
     }
 }
 
@@ -41,7 +43,24 @@ impl Slot {
         self.clear_path();
     }
 
-    pub fn input(&mut self, map: &Map, tree: &Tree, key: Key, out: &mut Vec<Decision>) {
+    // A release always consumes at least one pending key. Recursive
+    // reconsideration is therefore bounded by the maximum binding width.
+    fn release(&mut self, map: &Map, tree: &Tree, now: usize, reason: Reason,
+               out: &mut Vec<Decision>) {
+        let used = match self.best {
+            Some(i) => map.rows[i].keys.len(),
+            None => 1,
+        };
+        let suffix = self.pending[used..].to_vec();
+        self.emit(map, now, reason, out);
+        for unused in suffix {
+            self.replayed += 1;
+            self.accept(map, tree, unused, now, out);
+        }
+    }
+
+    fn accept(&mut self, map: &Map, tree: &Tree, key: Key, now: usize,
+              out: &mut Vec<Decision>) {
         self.pending.push(key);
         let edge = tree.step(self.node, key.id, &mut self.comparisons);
         if let Some(node) = edge {
@@ -50,10 +69,12 @@ impl Slot {
                 self.best = Some(binding);
             }
             if !tree.longer(node) {
-                self.emit(map, key.time, Reason::Exact, out);
+                self.emit(map, now, Reason::Exact, out);
             }
         } else if self.pending.len() == 1 {
-            self.emit(map, key.time, Reason::Unbound, out);
+            self.emit(map, now, Reason::Unbound, out);
+        } else {
+            self.release(map, tree, now, Reason::Mismatch, out);
         }
     }
 }
@@ -63,7 +84,7 @@ pub fn run(script: &Script, map: &Map) -> Vec<Decision> {
     let mut state = empty();
     let mut decisions = Vec::new();
     for key in &script.keys {
-        state.input(map, &tree, *key, &mut decisions);
+        state.accept(map, &tree, *key, key.time, &mut decisions);
     }
     decisions
 }

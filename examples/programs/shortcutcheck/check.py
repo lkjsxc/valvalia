@@ -58,6 +58,17 @@ def cases(stage):
             "old action swap 4 4 2 exact\n")
         yield "map empty 4\nend 1", ""
 
+    if stage >= 5:
+        yield ("map m 10\nbind one a\nbind long a b c\nbind pair b d\n"
+               "key 0 a\nkey 2 b\nkey 6 d\nend 7"), (
+            "m action one 1 1 6 mismatch\nm action pair 2 3 6 exact\n")
+        yield ("map m 10\nbind long a b c\nbind bit b\n"
+               "key 0 a\nkey 1 b\nkey 2 d\nend 3"), (
+            "m literal a 1 1 2 mismatch\nm action bit 2 2 2 exact\nm literal d 3 3 2 unbound\n")
+        yield ("map m 10\nbind one a\nbind two a b\nbind long a b c d\n"
+               "key 1 a\nkey 2 b\nkey 3 c\nkey 4 x\nend 9"), (
+            "m action two 1 2 4 mismatch\nm literal c 3 3 4 unbound\nm literal x 4 4 4 unbound\n")
+
 
 def run(cmd, timeout=45):
     result = subprocess.run(cmd, stdout=subprocess.PIPE, timeout=timeout, check=True)
@@ -91,7 +102,7 @@ def check(engine, stage, root):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 5), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 6), required=True)
     args = parser.parse_args()
     Path("target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir="target") as work:
