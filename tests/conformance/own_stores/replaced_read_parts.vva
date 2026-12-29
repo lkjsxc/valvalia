@@ -1,0 +1,52 @@
+// expect: value 26
+// witness: {}
+// A read below a replaced reference names what the body has put there, so a
+// result with a lifetime of its own needs no other part of the source.
+struct Row<'n> { name: &'n i32, id: i32 }
+struct Pair<'x, 'y> { a: Row<'x>, b: Row<'y> }
+struct Log<'a, 'x> { row: &'a Row<'x>, id: i32 }
+struct Node<'s, 'n> { next: Option<&'s Node<'s, 'n>>, name: &'n i32 }
+struct Hold<'s, 'n> { node: &'s Node<'s, 'n>, id: i32 }
+struct Scope<'a> { parent: Option<&'a Scope<'a>>, name: &'a i32 }
+struct Walker<'a> { scope: &'a Scope<'a>, depth: usize }
+fn part<'a, 'x, 'y>(l: &mut Log<'a, 'x>, o: &'a Pair<'x, 'y>) -> &'x i32 { l.row = &o.a; l.row.name }
+fn each<'a, 'x, 'y>(l: &mut Log<'a, 'x>, o: &'a [Pair<'x, 'y>]) -> &'x i32 { for p in o { l.row = &p.a; } l.row.name }
+fn node<'s, 'n>(l: &mut Hold<'s, 'n>, o: &'s Node<'s, 'n>) -> &'n i32 { l.node = o; l.node.name }
+impl<'a> Walker<'a> {
+    fn enter(&mut self, s: &'a Scope<'a>) -> &'a i32 {
+        self.scope = s;
+        self.depth += 1;
+        match self.scope.parent { Some(p) => p.name, None => self.scope.name }
+    }
+    fn top(&mut self, s: &'a Scope<'a>) -> &'a i32 {
+        self.scope = s;
+        while let Some(p) = self.scope.parent { self.scope = p; }
+        self.scope.name
+    }
+}
+pub fn probe() -> usize {
+    let one = 1; let two = 2; let four = 4; let eight = 8;
+    let first = Row { name: &one, id: 0 };
+    let mut other = 16;
+    let a; let b: i32;
+    {
+        let pairs = [Pair { a: Row { name: &two, id: 0 }, b: Row { name: &other, id: 0 } }];
+        let mut log = Log { row: &first, id: 0 };
+        a = part(&mut log, &pairs[0]);
+        b = *each(&mut log, &pairs);
+    }
+    other += 1;
+    let start = Node { next: None, name: &one };
+    let next = Node { next: Some(&start), name: &four };
+    let mut hold = Hold { node: &start, id: 0 };
+    let c = node(&mut hold, &next);
+    let root = Scope { parent: None, name: &eight };
+    let inner = Scope { parent: Some(&root), name: &one };
+    let deep = Scope { parent: Some(&inner), name: &two };
+    let mut walker = Walker { scope: &root, depth: 0 };
+    let d = *walker.enter(&inner);
+    let mut other_walker = Walker { scope: &root, depth: 0 };
+    let e = *other_walker.top(&deep);
+    let sum = *a + b + *c + d + e;
+    sum as usize + (other - 15) as usize
+}

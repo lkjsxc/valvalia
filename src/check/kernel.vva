@@ -1069,6 +1069,7 @@ fn links_to(loan: &Loan, link: &Parent) -> bool {
 // A guard needs the same storage path, cut and exactness. Forgetting a
 // suffix of partitions only withdraws a disjointness proof. It keeps the
 // path, but the larger part may now subsume a sibling in the same loan.
+// A name that the entry already has cannot make it grow, so it stays.
 // An exact name that leads on stays beside the wider one (`normalize_names`).
 fn loop_bounds(
     types: &[Type], function: &Function, sources: &mut Vec<SourceBound>, outer: &[SourceBound], known: &[SourceBound],
@@ -1091,7 +1092,7 @@ fn loop_bounds(
             renamed |= *view != part;
             sources[index].partitions = view.partitions.clone();
             kept &= *view == sources[index];
-        } else if !loop_source(&sources[index]) {
+        } else if !known.contains(&sources[index]) && !loop_source(&sources[index]) {
             keep_name(types, function, &sources[index], &mut leading);
             classes::bound(&mut sources[index]);
             kept = false;
@@ -1387,6 +1388,9 @@ struct State {
     site: Option<(usize, usize)>,
     loans: Loans,
     stores: BTreeMap<Origin, Vec<SourceBound>>,
+    // The sources that this body can have put in a slot of parameter storage.
+    // `stores` permits them. A read below the slot goes on from these.
+    written: BTreeMap<Origin, Vec<SourceBound>>,
     // What each slot behind an exclusive input holds, where that is no longer
     // its entry view.
     slots: BTreeMap<Origin, slots::Content>,
@@ -3410,6 +3414,7 @@ fn merge(types: &[Type], function: &Function, mut a: State, mut b: State, linear
     slots::merge(&mut a, &b);
     a.effects.join(&b.effects);
     let _ = join_lent(&mut a, &b);
+    let _ = classes::join_written(&mut a, &b, false);
     a.empty_view_vectors.retain(|local| b.empty_view_vectors.contains(local));
     a.tags.retain(|tag| b.tags.contains(tag));
     a.predicates
@@ -4718,6 +4723,7 @@ fn check_function_body(
         site: None,
         loans: Loans::default(),
         stores: BTreeMap::new(),
+        written: BTreeMap::new(),
         slots: BTreeMap::new(),
         lent: Vec::new(),
         effects: scoped::Effects::default(),
@@ -4871,7 +4877,8 @@ fn check_function_body(
                         validate_merge(&control.entry, &state, types, function, line)?;
                         let effects_changed = control.entry.effects.join(&state.effects);
                         let tags_changed = intersect_tag_facts(&mut control.entry, &state);
-                        let lent_changed = join_lent(&mut control.entry, &state);
+                        let written_changed = classes::join_written(&mut control.entry, &state, true);
+                        let lent_changed = join_lent(&mut control.entry, &state) || written_changed;
                         if intersect_obligation_facts(&mut control.entry, &state) || effects_changed || tags_changed || lent_changed {
                             // There are finitely many call-site/leaf effects and
                             // external sources; a loop only adds their unions.
@@ -5986,7 +5993,8 @@ fn check_function_body(
                         }
                         let effects_changed = !widened && control.entry.effects.join(&state.effects);
                         let tags_changed = !widened && intersect_tag_facts(&mut control.entry, &state);
-                        let lent_changed = join_lent(&mut control.entry, &state);
+                        let written_changed = classes::join_written(&mut control.entry, &state, true);
+                        let lent_changed = join_lent(&mut control.entry, &state) || written_changed;
                         if widened || lent_changed || intersect_obligation_facts(&mut control.entry, &state) || effects_changed || tags_changed {
                             state = control.entry.clone();
                             control.breaks.clear();

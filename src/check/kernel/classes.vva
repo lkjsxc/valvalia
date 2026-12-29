@@ -718,6 +718,169 @@ fn selected_field(types: &[Type], function: &Function, found: &Found, bound: &So
     if source == *bound { Some(address) } else { None }
 }
 
+/// The places that a view stored at `rest` in a referent of type `referent` can
+/// have, when the reference shows something of `input`. An exact source is the
+/// referent. A bound shows some part of it: the same path below each part that
+/// has the referent's type, and nothing if it has none. A slice or an array lies
+/// wherever one of its elements does, as one value can be viewed as a slice of
+/// its own type. None if the parts cannot be listed. The flag tells whether the
+/// source is exact. Each place comes with the length that `input` names.
+fn below_input(
+    types: &[Type], function: &Function, input: &SourceBound, referent: usize, rest: &[Projection],
+) -> Option<(Vec<(Origin, usize)>, bool)> {
+    let root = base(types, function, &input.origin.root)?;
+    let mut storage = root;
+    for step in &input.origin.projections { storage = concrete_step(types, storage, step)?; }
+    let exact = input.exact && storage == referent;
+    let mut skipped = 0usize;
+    let mut parts = vec![Vec::new()];
+    if !exact {
+        let mut part = referent;
+        while let TypeKind::Slice { inner, .. } | TypeKind::Array { inner, .. } = types[part].kind {
+            if rest.get(skipped) != Some(&Projection::Each) { return None; }
+            part = inner;
+            skipped += 1;
+        }
+        parts = occurrences(types, storage, part, false)?;
+    }
+    let owner = class_path(types, root, &input.origin.projections)?;
+    let mut found = Vec::new();
+    for path in parts {
+        let mut projections = input.origin.projections.clone();
+        projections.extend_from_slice(&path);
+        projections.extend_from_slice(&rest[skipped..]);
+        let projections = class_path(types, root, &projections)?;
+        let mut named = 0usize;
+        while named < owner.len() && named < projections.len() && owner[named] == projections[named] { named += 1; }
+        found.push((Origin { root: input.origin.root.clone(), projections }, named));
+    }
+    Some((found, exact))
+}
+
+/// The other views that a read at `address` can find because this body may have
+/// replaced a reference on its way. The read goes on below each source that a
+/// write has put in that slot (`State::written`). `whole` takes a source whose
+/// places have no list. Second in each pair: whether the address is reached by
+/// exact names alone.
+fn replaced(
+    state: &State, types: &[Type], function: &Function, address: &Origin, whole: &mut Vec<SourceBound>,
+) -> Vec<(Origin, bool)> {
+    let mut found: Vec<(Origin, bool)> = Vec::new();
+    if state.written.is_empty() { return found; }
+    let mut seen: BTreeSet<(Origin, usize, bool)> = BTreeSet::new();
+    let mut pending = vec![(address.clone(), 0usize, true)];
+    while let Some((at, named, exact)) = pending.pop() {
+        if !seen.insert((at.clone(), named, exact)) { continue; }
+        // Past this many places the sources stand for themselves.
+        if seen.len() > 256usize {
+            for (_, inputs) in &state.written {
+                for input in inputs { keep_whole(state, input, whole); }
+            }
+            break;
+        }
+        if at != *address { found.push((at.clone(), exact)); }
+        let Some(mut ty) = base(types, function, &at.root) else { continue; };
+        for (index, projection) in at.projections.iter().enumerate() {
+            // A source names the referent of a slot on its own way as it was when
+            // the view was made, and lists the replacements beside it.
+            if index >= named {
+                if let TypeKind::Ref { inner, .. } = types[ty].kind {
+                    let slot = Origin { root: at.root.clone(), projections: at.projections[..index].to_vec() };
+                    if let Some(inputs) = state.written.get(&slot) {
+                        for input in inputs {
+                            match below_input(types, function, input, inner, &at.projections[index + 1usize..]) {
+                                Some((places, same)) => for (place, length) in places { pending.push((place, length, exact && same)); },
+                                None => keep_whole(state, input, whole),
+                            }
+                        }
+                    }
+                }
+            }
+            let Some(next) = concrete_step(types, ty, projection) else { break; };
+            ty = next;
+        }
+    }
+    found
+}
+/// Adds a source as a bound over all that it holds, with what was put in it.
+fn keep_whole(state: &State, input: &SourceBound, whole: &mut Vec<SourceBound>) {
+    let mut pending = vec![input.clone()];
+    while let Some(mut source) = pending.pop() {
+        // The name stays as the contract has it. It covers what lies behind it.
+        source.exact = false;
+        source.partitions.clear();
+        if whole.contains(&source) { continue; }
+        for (slot, inputs) in &state.written {
+            if overlaps(&source.origin, slot) { pending.extend_from_slice(inputs); }
+        }
+        whole.push(source);
+    }
+}
+
+// Remembers what a write puts in a slot of parameter storage. A view that moved
+// on inside its entry referent is found in the same classes (`advances`), and
+// static storage lends nothing that can end.
+fn record(state: &mut State, types: &[Type], function: &Function, address: &Origin, loan: &Loan) {
+    let own = entry(address);
+    let mut sources = Vec::new();
+    for source in &loan.sources {
+        if !matches!(source.origin.root, Root::Parameter(_))
+            || source.origin == own.origin && source.cut == own.cut && source.exact
+            || advanced(address, loan, source) && one_inventory(types, function, address, true) { continue; }
+        // Only the place counts here. Parts of one split have the same views.
+        let mut source = source.clone();
+        source.partitions.clear();
+        sources.push(source);
+    }
+    if !sources.is_empty() { extend_bounds(get_or_default(&mut state.written, address.clone()), &sources); }
+}
+// Returns whether `state` gained a source, so a loop header is replayed. A list
+// that a loop walks would lengthen a name in each round. So a header keeps a name
+// behind a second reference only where the contract has the same one. Any other
+// becomes a bound over the declared source that permits it (`external`), and the
+// set is finite.
+pub(super) fn join_written(state: &mut State, incoming: &State, header: bool) -> bool {
+    let mut changed = false;
+    for (slot, inputs) in &incoming.written {
+        for input in inputs {
+            if state.written.get(slot).is_some_and(|known: &Vec<SourceBound>| known.contains(input)) { continue; }
+            let mut source = input.clone();
+            if header && leads_deeper(&source) { declared(state, slot, &mut source); }
+            let known = get_or_default(&mut state.written, slot.clone());
+            if known.contains(&source) { continue; }
+            extend_bounds(known, &vec![source]);
+            changed = true;
+        }
+    }
+    changed
+}
+// Whether the name of a source passes a reference behind its cut.
+fn leads_deeper(source: &SourceBound) -> bool {
+    for (index, step) in source.origin.projections.iter().enumerate() {
+        if index >= source.cut && matches!(step, Projection::Deref | Projection::Knot(_)) { return true; }
+    }
+    false
+}
+// Names a stored source by the closest declared one that covers it.
+fn declared(state: &State, slot: &Origin, source: &mut SourceBound) {
+    let mut length: Option<usize> = None;
+    if let Some(permitted) = state.stores.get(slot) {
+        for input in permitted {
+            let size = input.origin.projections.len();
+            if input.origin.root == source.origin.root && input.cut == source.cut
+                && is_prefix(&input.origin.projections, &source.origin.projections)
+                && !length.is_some_and(|known| known >= size) { length = Some(size); }
+        }
+    }
+    match length {
+        Some(size) => if size < source.origin.projections.len() {
+            source.origin.projections.truncate(size);
+            source.exact = false;
+        },
+        None => bound(source),
+    }
+}
+
 pub(super) fn read(
     state: &State, types: &[Type], function: &Function, place: &Place, holder: &Place, line: usize,
 ) -> Result<Option<Loan>, Diagnostic> {
@@ -732,7 +895,17 @@ pub(super) fn read(
         let address = selected_field(types, function, &found, bound).ok_or_else(|| no_class(line))?;
         inexact.push(address);
     }
-    for address in found.addresses {
+    let mut whole = Vec::new();
+    let mut selected = found.addresses.clone();
+    for address in &found.addresses {
+        if !matches!(address.root, Root::Parameter(_)) { continue; }
+        for (other, exact) in replaced(state, types, function, address, &mut whole) {
+            if !exact { inexact.push(other.clone()); }
+            if selected.contains(&other) { continue; }
+            selected.push(other);
+        }
+    }
+    for address in selected {
         let mut next = if let Root::Local(local) = address.root {
             let slot = Place { local, projections: address.projections };
             let Some(loan) = state.loans.get(&slot) else {
@@ -768,6 +941,12 @@ pub(super) fn read(
         next.holder = holder.clone();
         if let Some(old) = &result { join_names(types, function, &mut next, old); }
         result = Some(next);
+    }
+    if !whole.is_empty() {
+        if let Some(loan) = &mut result {
+            loan.sources.extend_from_slice(&whole);
+            normalize_sources(&mut loan.sources);
+        }
     }
     // Where no path has stored a view yet, an optional one is absent. A plain one
     // keeps the whole bound, as no value stands for its absence.
@@ -966,6 +1145,7 @@ pub(super) fn write(
             }
             Root::Parameter(_) => {
                 external(state, types, function, &address, loan, line)?;
+                record(state, types, function, &address, loan);
                 let own = entry(&address);
                 for source in &loan.sources {
                     // Restoring the entry referent lends nothing new.

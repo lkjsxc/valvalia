@@ -1,0 +1,151 @@
+valvalia-ir 1
+# expect: reject E_BORROW
+# A later turn of the loop stores the name read from the new row.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "u64" int 64 unsigned
+type "isize" int 64 signed
+type "u16" int 16 unsigned
+type "u32" int 32 unsigned
+type "i8" int 8 signed
+type "i16" int 16 signed
+type "char" char
+type "u128" int 128 unsigned
+type "i128" int 128 signed
+type "f32" f32
+type "$std::net::Ipv4Addr" struct copy "a" 5 "b" 5 "c" 5 "d" 5
+type "$std::net::Ipv6Addr" struct copy "a" 9 "b" 9 "c" 9 "d" 9 "e" 9 "f" 9 "g" 9 "h" 9
+type "$std::duration::Duration" struct copy "secs" 7 "nanos" 10
+type "Keep" struct move "row" 23 "last" 22
+type "Row" struct move "name" 22 "id" 2
+type "&t2" ref shared 2
+type "&t21" ref shared 21
+type "&mut t20" ref mut 20
+type "&mut t22" ref mut 22
+type "&mut t23" ref mut 23
+type "$const-value:1" struct copy
+type "[t21;1]" array 21 1
+fn "f" 2 0
+store-leaf 0 deref field 1 from 0 deref field 0 deref field 0
+store-leaf 0 deref field 0 from 1
+local "l" 24 let
+local "o" 23 let
+local "$" 2 let
+local "i" 2 mut
+local "$" 2 let
+local "$" 2 let
+local "$" 2 let
+local "$" 1 let
+local "$" 1 let
+local "$" 22 let
+local "$" 25 let
+local "$" 22 let
+local "$" 0 let
+local "$" 23 let
+local "$" 26 let
+local "$" 23 let
+local "$" 0 let
+local "$" 2 let
+local "$" 2 let
+local "$" 2 let
+local "$" 0 let
+local "$" 0 let
+local "$" 0 let
+@11 int 2 0
+@11 assign 2 3
+@11 loop
+@11 read 4 copy 3
+@11 int 5 2
+@11 read 6 copy 5
+@11 binary 7 "<" 4 6
+@11 drop 5
+@11 unary 8 "!" 7
+@11 if 8
+@11 break
+@11 end
+@11 read 9 copy 0 deref field 0 deref field 0
+@11 borrow 10 mut 0 deref field 1
+@11 intrinsic 11 "replace" 10 9
+@11 drop 11
+@11 unit 12
+@11 drop 12
+@11 read 13 copy 1
+@11 borrow 14 mut 0 deref field 0
+@11 intrinsic 15 "replace" 14 13
+@11 drop 15
+@11 unit 16
+@11 drop 16
+@11 int 17 1
+@11 read 18 copy 3
+@11 binary 19 "+" 18 17
+@11 assign 19 3
+@11 unit 20
+@11 drop 20
+@11 unit 21
+@11 drop 21
+@11 continue
+@11 end
+@11 unit 22
+@11 drop 3
+@11 drop 1
+@11 drop 0
+@11 return 22
+endfn
+fn "main" 0 2
+local "$" 2 let
+local "one" 2 let
+local "$" 2 let
+local "two" 2 let
+local "$" 22 let
+local "$" 2 let
+local "$" 21 let
+local "$" 28 let
+local "first" 28 let
+local "$" 22 let
+local "$" 2 let
+local "$" 21 let
+local "$" 28 let
+local "second" 28 let
+local "$" 23 let
+local "$" 22 let
+local "$" 20 let
+local "l" 20 mut
+local "$" 24 let
+local "$" 23 let
+local "$" 0 let
+local "$" 2 let
+@13 int 0 1
+@13 assign 0 1
+@14 int 2 2
+@14 assign 2 3
+@15 borrow 4 shared 1
+@15 int 5 0
+@15 struct 6 4 5
+@15 array 7 6
+@15 assign 7 8
+@16 borrow 9 shared 3
+@16 int 10 0
+@16 struct 11 9 10
+@16 array 12 11
+@16 assign 12 13
+@17 borrow 14 shared 8 field 0
+@17 borrow 15 shared 1
+@17 struct 16 14 15
+@17 assign 16 17
+@18 borrow 18 mut 17
+@18 borrow 19 shared 13 field 0
+@18 call 20 0 18 19
+@12 drop 20
+@19 read 21 copy 17 field 1 deref
+@19 drop 17
+@19 drop 13
+@19 drop 8
+@12 drop 3
+@12 drop 1
+@12 return 21
+endfn
