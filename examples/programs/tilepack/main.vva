@@ -1,5 +1,6 @@
 mod format;
 mod bits;
+mod canon;
 mod input;
 mod grid;
 
@@ -22,6 +23,9 @@ fn execute(fields: &mut Fields) -> Result<String, Fault> {
     fields.finish()?;
     if verb == "grid" {
         return Ok(grid::show(&movie));
+    }
+    if verb == "flip" {
+        return Ok(canon::show(&movie));
     }
     Err(fail("verb", 0))
 }

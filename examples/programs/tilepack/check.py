@@ -30,6 +30,12 @@ def patterns():
             yield 8, "0"*i + bit + "0"*(63-i)
 
 
+def canonical(p, s):
+    variants = ["".join(p[i^mask] for i in range(s*s))
+                for mask in (0, s-1, s*(s-1), s*s-1)]
+    return min((pack(data, s), f) for f, data in enumerate(variants))
+
+
 def cases(n):
     yield (HERE / "fixtures/grid.txt").read_text().strip(), "tiles 0011 3202 2233 1000"
     yield "grid 2 1 1 1 2 00 11 22 33", "tiles 0011 2233"
@@ -54,6 +60,13 @@ def cases(n):
             q = "32"*(t*t//2)
             yield single("mix",s,p) + " " + " ".join(q[i:i+t] for i in range(0,t*t,t)), (
                 "bytes " + pack(p,s).hex() + " " + pack(q,t).hex())
+
+    if n >= 3:
+        for p in ("0000","3333","1212","0330","3000","0300","0030","0003","0312",
+                  "3"+"0"*63, "01233321"*8):
+            s = 2 if len(p)==4 else 8
+            v, f = canonical(p,s)
+            yield single("flip",s,p), f"flips {v.hex()} {f} {p}"
 
 
 def run(argv, data=b""):
@@ -90,7 +103,7 @@ def check(engine, n, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 3), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 4), required=True)
     args = parser.parse_args()
     target = HERE.parents[2] / "target"
     target.mkdir(exist_ok=True)

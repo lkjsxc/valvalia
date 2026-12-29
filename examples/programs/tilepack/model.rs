@@ -88,6 +88,14 @@ fn solve(line: &str) -> Answer<String> {
         }
         return Ok(out);
     }
+    if op == "flip" {
+        let mut out = String::from("flips");
+        for p in frames.iter().flatten() {
+            let (v,f) = canonical(p,s);
+            out += &format!(" {} {f} {}",hex(&v),digits(p));
+        }
+        return Ok(out);
+    }
     Err("verb 0".into())
 }
 
@@ -111,4 +119,19 @@ fn encode(p: &[u8], s: usize) -> Vec<u8> {
 
 fn hex(v: &[u8]) -> String {
     v.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn reflect(p: &[u8], s: usize, f: usize) -> Pixels {
+    let mut result = p.to_vec();
+    if f&1 != 0 { result.chunks_mut(s).for_each(|row| row.reverse()); }
+    if f&2 != 0 {
+        for y in 0..s/2 {
+            for x in 0..s { result.swap(y*s+x,(s-y-1)*s+x); }
+        }
+    }
+    result
+}
+
+fn canonical(p: &[u8], s: usize) -> (Vec<u8>,usize) {
+    (0..4).map(|f| (encode(&reflect(p,s,f),s),f)).min().unwrap()
 }
