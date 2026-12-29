@@ -91,6 +91,12 @@ def cases(stage):
 
     if stage >= 7:
         yield from claims()
+    if stage >= 8:
+        for case, rows, roots in inputs("rounds"):
+            for width in range(1, 5):
+                yield f"rounds:{width}|{case}", oracle.rehearsal(rows, roots, width)
+        yield "rounds:0|t:A|A", "error 0 0 slots"
+        yield "rounds:5|t:A|A", "error 0 0 slots"
 
 
 def claims():

@@ -75,3 +75,17 @@ def preview(rows, best, cancel=False):
             shown.append(key + ":" + (":".join(edge) if edge else "-"))
         lines.append(" ".join(["row", table, child, str(changed), *shown]))
     return lines
+
+
+def rehearsal(rows, roots, width):
+    best = paths(rows, roots)
+    log = []
+    for depth in range(1 + max((x[0] for x in best.values()), default=-1)):
+        counts = [0] * width
+        for i, (child, (_, fields)) in enumerate(rows.items()):
+            if child in best and best[child][0] == depth + 1:
+                for edge in fields.values():
+                    if edge and edge[0] == "cascade" and edge[1] in best and best[edge[1]][0] == depth:
+                        counts[i % width] += 1
+        log.append(" ".join(["depth", str(depth), *map(str, counts)]))
+    return "\n".join(log + reasons(best))

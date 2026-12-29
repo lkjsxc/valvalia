@@ -1,0 +1,56 @@
+use crate::model::{Export, Rule};
+use crate::cascade::UNSEEN;
+use crate::protocol::{Batch, Producer, Proposal, Wave};
+
+pub struct Slot {
+    pub number: usize,
+    // The next depth this slot expects. Zero also means no prior depth.
+    pub next: usize,
+    pub children: Vec<usize>,
+    pub incoming: Vec<Vec<Proposal>>,
+}
+
+fn local(data: &Export<'_>, number: usize, count: usize) -> Slot {
+    let mut children = Vec::new();
+    let mut incoming: Vec<Vec<Proposal>> = Vec::new();
+    for _ in 0..data.rows.len() { incoming.push(Vec::new()); }
+    for &child in &data.order {
+        if child % count != number { continue; }
+        children.push(child);
+        for (field, link) in data.rows[child].fields.iter().enumerate() {
+            if link.rule == Rule::Cascade {
+                incoming[link.to].push(Proposal { child, parent: link.to, field });
+            }
+        }
+    }
+    Slot { number, next: 0, children, incoming }
+}
+
+pub fn partition(data: &Export<'_>, count: usize) -> Vec<Slot> {
+    let mut slots = Vec::new();
+    for id in 0..count { slots.push(local(data, id, count)); }
+    slots
+}
+
+impl Producer for Slot {
+    type Reply = Batch;
+
+    fn produce(&self, wave: &Wave) -> Batch {
+        let mut proposals = Vec::new();
+        // The queue suffix is frozen at this depth. In particular no
+        // earlier slot can suppress an equal-depth proposal in a later one.
+        for &parent in &wave.marks.queue[wave.start..] {
+            for &edge in &self.incoming[parent] {
+                if wave.marks.depth[edge.child] == UNSEEN {
+                    proposals.push(edge);
+                }
+            }
+        }
+        Batch {
+            slot: self.number,
+            depth: wave.depth,
+            next: self.next + 1,
+            proposals,
+        }
+    }
+}

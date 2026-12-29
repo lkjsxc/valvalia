@@ -94,6 +94,7 @@ fn solve(line: &str) -> Result<String, String> {
     let rows = parse(source)?;
     let roots = request(&rows, ids)?;
     match mode {
+        m if m.starts_with("rounds:") => Ok(rehearsal(&rows, source, &causes(&rows, &roots), width(&m[7..])?)),
         "validate" => Ok(format!("valid {} {}", rows.len(), roots.len())),
         "verify" => {
             let expected = trial(&mut rows.clone(), &causes(&rows, &roots));
@@ -229,4 +230,44 @@ fn trial<'a>(rows: &mut Rows<'a>, plan: &Causes<'a>) -> String {
         }
     }
     text
+}
+
+fn width(s: &str) -> Result<usize, String> {
+    match s {
+        "1" | "2" | "3" | "4" => Ok(s.parse().unwrap()),
+        _ => Err("error 0 0 slots".into()),
+    }
+}
+
+fn rehearsal(rows: &Rows, source: &str, plan: &Causes, width: usize) -> String {
+    let order: Vec<_> = source.split(';').filter(|s| !s.is_empty())
+        .map(|s| s.split(',').next().unwrap().split_once(':').unwrap().1).collect();
+    let mut log = String::new();
+    if let Some(depth) = plan.values().map(|v| v.0).max() {
+        for d in 0..=depth {
+            log += &format!("depth {d}");
+            std::thread::scope(|scope| {
+                let mut handles = vec![];
+                for slot in 0..width {
+                    let order = &order;
+                    handles.push(scope.spawn(move || {
+                        let mut n = 0;
+                        for &child in order.iter().skip(slot).step_by(width) {
+                            if plan.get(child).is_some_and(|v| v.0 == d+1) {
+                                for &(rule, target) in rows[child].fields.values() {
+                                    if rule == "cascade" && plan.get(target).is_some_and(|v| v.0 == d) {
+                                        n += 1;
+                                    }
+                                }
+                            }
+                        }
+                        n
+                    }));
+                }
+                for job in handles { log += &format!(" {}", job.join().unwrap()); }
+            });
+            log.push('\n');
+        }
+    }
+    log + &reasons(plan, None)
 }

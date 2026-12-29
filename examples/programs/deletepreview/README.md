@@ -6,8 +6,8 @@ Run from the repository root with the compiler and adjacent library.
 V=$VALVALIA_COMPILER
 printf '%s\n' 'validate|project:A;task:B,project:cascade:A|A' |
   "$V" run examples/programs/deletepreview/main.vva --no-store --library-dir "${V%/*}/library" --engine native --grant input --grant out
-python3 -B examples/programs/deletepreview/check.py interpreter --through 7
-python3 -B examples/programs/deletepreview/check.py native --through 7
+python3 -B examples/programs/deletepreview/check.py interpreter --through 8
+python3 -B examples/programs/deletepreview/check.py native --through 8
 ```
 
 Each stdin line has `validate|export|roots`. Separate rows by semicolons.
@@ -55,3 +55,8 @@ replays the claimed plan to check exact order, edits and resulting rows.
 
 `again|export|roots|second` requires a blocked first request, then tests
 the second root list on the same working copy.
+
+`rounds:N` rehearses one to four serial slots. Child row number modulo N,
+counting from zero, chooses its slot. Each depth line counts proposals
+from each slot, including zero for idle slots. A slot advances only after
+the owner receives one reply from every slot. The final lines are reasons.

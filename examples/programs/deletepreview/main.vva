@@ -1,3 +1,6 @@
+mod protocol;
+mod slot;
+mod rounds;
 mod verify;
 mod trial;
 mod survivors;
@@ -21,6 +24,7 @@ fn execute(line: &str) -> Result<String, Problem> {
     if parts.next().is_some() { return Err(problem(0, 0, "syntax")); }
     let data = parse::export(source, request)?;
     match mode {
+        _ if mode.starts_with("rounds:") => rounds::rehearse(&data, rounds::width(&mode[7..])?),
         "verify" => verify::check(&data, argument.unwrap()),
         "again" => verify::again(&data, parse::request(&data, argument.unwrap())?),
         "validate" => Ok(format!("valid {} {}\n", data.rows.len(), data.roots.len())),

@@ -1,0 +1,28 @@
+// Only owned row and field numbers cross the worker boundary. A proposal
+// carries no borrowed string or reference into a growable collection.
+use crate::cascade::Marks;
+
+#[derive(Clone, Copy)]
+pub struct Proposal {
+    pub child: usize,
+    pub parent: usize,
+    pub field: usize,
+}
+
+pub struct Wave {
+    pub marks: Marks,
+    pub start: usize,
+    pub depth: usize,
+}
+
+pub struct Batch {
+    pub slot: usize,
+    pub depth: usize,
+    pub next: usize,
+    pub proposals: Vec<Proposal>,
+}
+
+pub trait Producer {
+    type Reply;
+    fn produce(&self, wave: &Wave) -> Self::Reply;
+}
