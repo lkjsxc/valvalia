@@ -1,0 +1,14 @@
+scan 4 95 32 2 0 0
+track stage 24
+track fills 1
+cue stage open 1 120 2 60 3 15 4 45
+cue stage close 1 0 2 0 3 0 4 0
+cue fills fill 1 60 2 60 3 60 4 60
+black 0 1
+go 0 open
+go 8 fill
+go 12 close
+manual 41 2 100
+go 80 open
+black 90 0
+inspect 94 2

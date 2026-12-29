@@ -1,0 +1,74 @@
+mod model;
+mod field;
+mod parse;
+mod dump;
+mod policy;
+mod fade;
+mod history;
+mod control;
+mod playback;
+mod output;
+mod checkpoint;
+mod jump;
+mod edit;
+mod plan;
+mod delivery;
+mod producer;
+mod accept;
+mod merge;
+mod windows;
+mod dispatch;
+mod audit;
+mod retry;
+mod active;
+mod metrics;
+
+fn request(text: &str, out: &mut String) -> Result<(), field::Error> {
+    let show = parse::read(text)?;
+    if show.mode == "decode" {
+        dump::decoded(&show, out);
+    } else if windows::enabled(show.mode) {
+        windows::run(show, out)?;
+    } else if show.mode == "edit" {
+        edit::run(show, out);
+    } else if show.mode == "jump" {
+        jump::run(&show, out);
+    } else {
+        output::play(&show, out);
+    }
+    Ok(())
+}
+
+fn batch(input: &mut Stdin) -> Option<Vec<u8>> {
+    let mut data = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        let count = input.read(&mut buf).ok()?;
+        if count == 0 { return Some(data); }
+        if data.len() + count > 262144 { return None; }
+        data.extend_from_slice(&buf[..count]);
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let Some(data) = batch(&mut input) else {
+        out.write(b"error 0 0 input\n");
+        return;
+    };
+    let Ok(text) = std::str::from_utf8(&data) else {
+        out.write(b"error 0 0 utf8\n");
+        return;
+    };
+    let mut remaining = 8388608usize;
+    for (i, part) in text.split('%').enumerate() {
+        if i >= 256 { out.write(b"error 0 0 batch\n"); return; }
+        let mut reply = String::new();
+        if let Err(e) = request(part.trim(), &mut reply) {
+            reply = format!("error {} {} {}\n", e.line, e.field, e.reason);
+        }
+        if reply.len() + 2 > remaining { out.write(b"error 0 0 output\n"); return; }
+        remaining -= reply.len() + 2;
+        out.write(reply.as_bytes());
+        out.write(b".\n");
+    }
+}

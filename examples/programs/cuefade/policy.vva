@@ -1,0 +1,28 @@
+// Resolve the default once when reading the track. Workers get numbers only.
+struct Rule<F>(F);
+
+trait Policy {
+    fn duration(&self, name: &str) -> usize;
+}
+
+impl<F: Fn(&str) -> usize> Policy for Rule<F> {
+    fn duration(&self, name: &str) -> usize {
+        (self.0)(name)
+    }
+}
+
+fn apply<P: Policy>(policy: &P, name: &str) -> usize {
+    policy.duration(name)
+}
+
+pub fn resolve(name: &str, key: &str, ticks: usize) -> usize {
+    if key == "snap" {
+        // The unsuffixed capture in this generic call is refused on the pin.
+        let zero = 0usize;
+        return apply(&Rule(|_: &str| zero), name);
+    }
+    if key == "length" {
+        return apply(&Rule(|track: &str| track.len()), name);
+    }
+    apply(&Rule(|_: &str| ticks), name)
+}

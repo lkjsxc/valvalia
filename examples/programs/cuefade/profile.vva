@@ -1,0 +1,45 @@
+mod model;
+mod field;
+mod parse;
+mod dump;
+mod policy;
+mod fade;
+mod history;
+mod control;
+mod playback;
+mod output;
+mod checkpoint;
+mod jump;
+mod edit;
+mod plan;
+mod delivery;
+mod producer;
+mod accept;
+mod merge;
+mod windows;
+mod dispatch;
+mod audit;
+mod retry;
+mod active;
+mod metrics;
+
+// Separate timing entry. Read the batch first and validate each sheet
+// before starting its timer. Return the very trace that was measured.
+pub fn main(mut input: Stdin, mut out: Stdout, mut clock: Clock) {
+    let data = input.read_to_end().unwrap();
+    let text = std::str::from_utf8(&data).unwrap();
+    for part in text.split('%') {
+        let Ok(show) = parse::read(part.trim()) else {
+            out.write(b"bad workload\n");
+            return;
+        };
+        let mut trace = String::new();
+        let start = clock.nanoseconds().unwrap();
+        let result = windows::run(show, &mut trace);
+        let elapsed = clock.nanoseconds().unwrap() - start;
+        if result.is_err() { out.write(b"bad proposal\n"); return; }
+        out.write(format!("ns {}\n", elapsed).as_bytes());
+        out.write(trace.as_bytes());
+        out.write(b".\n");
+    }
+}

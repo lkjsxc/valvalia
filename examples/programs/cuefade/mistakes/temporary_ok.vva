@@ -1,0 +1,9 @@
+// expect: value 3
+fn label<'a>(source: &'a str) -> &'a str {
+    let temporary = String::from(source);
+    source
+}
+fn main() -> usize {
+    let cue = String::from("red");
+    label(cue.as_str()).len()
+}

@@ -1,0 +1,51 @@
+// Each call borrows the last accepted state. The two answers share the
+// snapshot and have no references back to it. update joins the worker
+// before invoking the owner callback in (worker, local) order.
+use crate::delivery::{Batch, Round};
+use crate::producer::{produce, serial};
+
+struct Pair<'a> {
+    snapshot: &'a Round,
+    replies: Vec<Batch>,
+}
+
+fn two(round: &Round) -> Vec<Batch> {
+    let mut pair = Pair { snapshot: round, replies: Vec::new() };
+    std::task::update(
+        &mut pair,
+        |old| produce(old.snapshot, 0),
+        |old| produce(old.snapshot, 1),
+        |owner, first, second| {
+            owner.replies.push(first);
+            owner.replies.push(second);
+        },
+    );
+    pair.replies
+}
+
+fn many(round: &Round) -> Vec<Batch> {
+    let mut boxes: Vec<Option<Batch>> = Vec::new();
+    for _ in 0..round.slots.len() { boxes.push(None); }
+    std::slice::par_for_each(&mut boxes, |id, place| {
+        *place = Some(produce(round, id));
+    });
+    let mut replies = Vec::new();
+    for entry in boxes {
+        replies.push(entry.unwrap());
+    }
+    replies
+}
+
+// Reverse only after all workers finish. A delivery position is never
+// used as a slot identity.
+pub fn send(round: &Round, parallel: bool, reverse: bool) -> Vec<Batch> {
+    let mut replies = if !parallel {
+        serial(round)
+    } else if round.slots.len() == 2 {
+        two(round)
+    } else {
+        many(round)
+    };
+    if reverse { replies.reverse(); }
+    replies
+}
