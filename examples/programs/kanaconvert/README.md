@@ -18,7 +18,7 @@ v="$VALVALIA_COMPILER"
 rustc --edition=2021 -O "$p/model.rs" -o target/kana-model
 target/kana-model < "$p/fixtures/kami.tsv"
 for engine in interpreter native; do
-    python3 -B "$p/check.py" "$engine" --through 6
+    python3 -B "$p/check.py" "$engine" --through 7
     python3 -B "$p/wrong.py" "$engine"
 done
 ```
@@ -63,6 +63,20 @@ with a scalar count. Use `?` alone to read the current result. Each step
 prints `state REVISION LENGTH` and the paths. Revisions start at zero and
 advance even on a successful empty append or zero erase. Removing too many
 scalars prints `reject erase` and keeps the old state.
+
+Use `!` followed by a one-based rank and the displayed revision to
+confirm. A stale revision or missing rank leaves the reading and counts
+alone. On success, `commit` carries the owned text, `learn` lists one
+spelling per changed ID in file order and the reading clears. `uses`
+shows every count after each step. Each occurrence of an ID reduces its
+future price by one down to zero. Literal choices never learn. Repeated
+IDs keep gaining uses even at zero cost.
+
+The compiler on the tested revision rejects a loop over mutable entry
+records that keeps borrowed row spellings across iterations. The separate
+count vector lets one pass over IDs apply the deltas and return borrowed
+spellings. The owner reads them immediately. Similarly, the field selector
+uses a higher-ranked bound so the argument supplies the returned loan.
 
 Each input position in the incremental editor has an immutable row. An
 erase drops later rows, scalars and byte offsets together. To extend one

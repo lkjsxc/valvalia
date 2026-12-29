@@ -1,4 +1,5 @@
 use crate::catalog::Catalog;
+use crate::learning;
 use crate::index::{self, Index};
 use crate::lattice::{self, Table};
 use crate::tape::{self, Tape};
@@ -72,8 +73,29 @@ impl Editor {
         Ok(true)
     }
 
+    fn confirm(&mut self, book: &Catalog, rank: usize, revision: usize, out: &mut String) {
+        if revision != self.revision {
+            out.push_str("reject stale\n");
+            return;
+        }
+        let answers = self.table.answers();
+        if rank == 0 || rank > answers.len() {
+            out.push_str("reject rank\n");
+            return;
+        }
+        let path = &answers[rank - 1];
+        let text = path.text(book, &self.tape);
+        let delta = learning::occurrences(path, self.counts.len());
+        let names = learning::apply(book, &mut self.counts, &delta);
+        learning::report(text, &names, out);
+        self.table.truncate(0);
+        self.tape.truncate(0);
+        self.revision += 1;
+    }
+
     fn display(&self, book: &Catalog, out: &mut String) {
         out.push_str(&format!("state {} {}\n", self.revision, self.tape.len()));
+        learning::totals(&self.counts, out);
         self.table.show(book, &self.tape, out);
     }
 }
@@ -143,6 +165,10 @@ pub fn script(book: &Catalog, fields: &mut Fields<'_>, fresh: bool, out: &mut St
             if !edit.erase(book, n, fresh)? {
                 out.push_str("reject erase\n");
             }
+        } else if op == "!" {
+            let rank = fields.number(1000000)?;
+            let revision = fields.number(1000000)?;
+            edit.confirm(book, rank, revision, out);
         } else if op != "?" {
             return Err(fault("command", fields.pos));
         }

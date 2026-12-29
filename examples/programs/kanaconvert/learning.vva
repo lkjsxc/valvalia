@@ -1,0 +1,50 @@
+use crate::catalog::Catalog;
+use crate::paths::Path;
+
+// Occurrences belong to a path. Actual use counts belong to dictionary
+// IDs. This also distinguishes identical entries with equal spellings.
+pub fn occurrences(path: &Path, size: usize) -> Vec<usize> {
+    let mut delta = vec![0usize; size];
+    for edge in &path.edges {
+        if edge.id < size {
+            delta[edge.id] += 1;
+        }
+    }
+    delta
+}
+
+// The returned names borrow only the immutable catalog. Neither a second
+// pass over the dictionary nor a copy of any spelling is needed.
+pub fn apply<'a>(book: &'a Catalog, counts: &mut Vec<usize>, delta: &[usize])
+    -> Vec<&'a str>
+{
+    let mut names = Vec::new();
+    for id in 0..counts.len() {
+        if delta[id] != 0 {
+            // At most 128 confirmations of at most 256 choices apiece.
+            counts[id] += delta[id];
+            names.push(book.words[id].spelling.as_str());
+        }
+    }
+    names
+}
+
+pub fn report(text: String, names: &[&str], out: &mut String) {
+    out.push_str("commit\t");
+    out.push_str(&text);
+    out.push('\n');
+    out.push_str("learn");
+    for name in names {
+        out.push('\t');
+        out.push_str(*name);
+    }
+    out.push('\n');
+}
+
+pub fn totals(counts: &[usize], out: &mut String) {
+    out.push_str("uses");
+    for n in counts {
+        crate::wire::column(out, *n);
+    }
+    out.push('\n');
+}

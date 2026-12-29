@@ -7,6 +7,7 @@ mod lattice;
 mod index;
 mod candidates;
 mod editor;
+mod learning;
 
 use crate::wire::{Fault, fault};
 

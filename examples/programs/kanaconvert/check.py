@@ -89,6 +89,13 @@ def edit_cases(stage):
     yield [], ["+", "a😀か", "-", 2, "+", "ん🍵", "+", ""]
     yield [("かみを", "全文", 0, 1)], ["+", "か", "+", "み", "+", "を"]
 
+    if stage >= 7:
+        yield KAMI, ["+", "かみを", "!", 2, 1, "!", 2, 1, "+", "かみを", "!", 1, 3]
+        yield [("x", "X", 0, 2), ("y", "Y", 0, 1)], [
+            "+", "yxxx😀", "!", 1, 1, "+", "x", "!", 1, 3, "+", "x"]
+        yield [], ["+", "z", "!", 2, 1, "!", 1, 0, "!", 1, 1, "!", 0, 2, "?"]
+        yield [("a", "同", 0, 0)]*2, ["+", "a", "!", 2, 1, "+", "a"]
+
 
 def session(book, ops, t=COSTS):
     s = out = ""
@@ -106,9 +113,27 @@ def session(book, ops, t=COSTS):
             else:
                 s = s[:len(s)-n]
                 rev += 1
+        elif op == "!":
+            rank, claimed = next(commands), next(commands)
+            paths = exhaustive(book, s, t, counts)
+            if claimed != rev:
+                out += "reject stale\n"
+            elif not 1 <= rank <= len(paths):
+                out += "reject rank\n"
+            else:
+                _, _, ids, edges = paths[rank-1]
+                out += "commit\t" + "".join(e[3] for e in edges) + "\nlearn"
+                for j, word in enumerate(book):
+                    if j in ids:
+                        counts[j] += ids.count(j)
+                        out += "\t" + word[1]
+                out += "\n"
+                s = ""
+                rev += 1
         else:
             assert op == "?"
         out += f"state {rev} {len(s)}\n"
+        out += "uses" + "".join(f" {n}" for n in counts) + "\n"
         out += show(exhaustive(book, s, t, counts), s, t)
     return out
 
@@ -227,7 +252,7 @@ def check(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", type=int, choices=range(1, 7), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 8), required=True)
     options = parser.parse_args()
     try:
         check(options)

@@ -333,7 +333,7 @@ fn main() {
 fn script(b: &Book, r: &mut Reader<'_>, out: &mut String, mode: &str) -> Answer<()> {
     let mut revision = 0;
     let mut reading = String::new();
-    let counts = vec![0; b.entries.len()];
+    let mut counts = vec![0; b.entries.len()];
     let mut steps = 0;
     let mut work = 0;
     while let Some((_, op)) = r.cells.next() {
@@ -370,6 +370,33 @@ fn script(b: &Book, r: &mut Reader<'_>, out: &mut String, mode: &str) -> Answer<
                     revision += 1;
                 }
             }
+            "!" => {
+                let rank = r.int(1000000)?;
+                let claimed = r.int(1000000)?;
+                let best = routes(b, &search(b, &reading, &counts));
+                if claimed != revision {
+                    out.push_str("reject stale\n")
+                } else if !(1..=best.len()).contains(&rank) {
+                    out.push_str("reject rank\n")
+                } else {
+                    let path = &best[rank - 1];
+                    writeln!(out, "commit\t{}", path.text()).unwrap();
+                    out.push_str("learn");
+                    let mut changed = std::collections::BTreeSet::new();
+                    for edge in &path.edges {
+                        if let Some(n) = counts.get_mut(edge.id) {
+                            *n += 1;
+                            changed.insert(edge.id);
+                        }
+                    }
+                    for id in changed {
+                        write!(out, "\t{}", b.entries[id].value).unwrap()
+                    }
+                    out.push('\n');
+                    reading.clear();
+                    revision += 1;
+                }
+            }
             "?" => (),
             _ => return Err(format!("command {}", r.n)),
         }
@@ -377,6 +404,11 @@ fn script(b: &Book, r: &mut Reader<'_>, out: &mut String, mode: &str) -> Answer<
             return Err("work 0".into());
         }
         writeln!(out, "state {revision} {}", reading.chars().count()).unwrap();
+        out.push_str("uses");
+        for n in &counts {
+            write!(out, " {n}").unwrap()
+        }
+        out.push('\n');
         for route in routes(b, &search(b, &reading, &counts)) {
             route.show(b, out)
         }
