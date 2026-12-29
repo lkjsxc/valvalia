@@ -13,6 +13,8 @@ mod messages;
 mod edges;
 mod worker;
 mod output;
+mod account;
+mod buffer;
 mod storage;
 mod plan;
 mod ownership;
@@ -67,6 +69,7 @@ fn roll(reader: &mut Reader, out: &mut Stdout, size: plan::Plan) -> bool {
                     out.write(b"end\n");
                 } else {
                     if size.stats {
+                        state.traffic.write(out);
                         state.peaks.write(out);
                         state.balance.write(out);
                     }

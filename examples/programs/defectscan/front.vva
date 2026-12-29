@@ -8,6 +8,8 @@ use crate::plan::Plan;
 
 pub struct Front {
     pub peaks: Peaks,
+    pub traffic: crate::account::Traffic,
+    measure: bool,
     pub balance: Balance,
     pub workers: Vec<Worker>,
     rule: usize,
@@ -23,6 +25,8 @@ impl Front {
         }
         Front {
             peaks: Peaks::new(),
+            traffic: crate::account::Traffic::new(),
+            measure: plan.stats,
             balance: Balance::new(),
             workers,
             rule: plan.rule,
@@ -70,6 +74,9 @@ impl Front {
             let local = &labels[offsets[i]..offsets[i + 1]];
             let reply = Reply::from_labels(batches[i].id, local);
             replies.push(reply);
+        }
+        if self.measure {
+            self.traffic.record(&batches, &replies, self.rule, live.len());
         }
         let accepted = crate::delivery::dispatch(&mut self.workers, replies, &offsets, &labels, row);
         assert!(accepted.is_ok());

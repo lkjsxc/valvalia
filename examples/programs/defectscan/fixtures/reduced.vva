@@ -1,0 +1,10 @@
+// Thirty-two single-pixel groups close on each checkerboard row.
+pub fn main(mut out: Stdout) {
+    for y in 0..96usize {
+        for i in 0..32usize {
+            let x = i * 2 + (y + 1) % 2;
+            out.write(format!("group {} {} {} {} {} {} {} {}\n",
+                              y, x, 1, y, x, y + 1, x + 1, 4).as_bytes());
+        }
+    }
+}

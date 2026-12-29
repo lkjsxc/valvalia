@@ -31,7 +31,7 @@ impl Live {
         assert!(value.area > 0);
     }
 
-    pub fn emit(self, out: &mut Stdout) {
+    pub fn emit(self, out: &mut crate::buffer::Buffer) {
         let value = self.open();
         value.write(out);
     }

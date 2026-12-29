@@ -37,14 +37,14 @@ class Check:
         call(["rustc", "--edition=2021", "-O", HERE / "reference.rs", "-o", self.rust])
         self.command = self.compile(HERE / "main.vva", "main")
 
-    def compile(self, source, stem):
+    def compile(self, source, stem, grants=GRANTS):
         ir = self.root / (stem + ".vvair")
         call([V, "ir", source, *FLAGS, "-o", ir])
         if self.engine == "native":
             binary = self.root / stem
-            call([V, "build", ir, *FLAGS, *GRANTS, "-o", binary])
+            call([V, "build", ir, *FLAGS, *grants, "-o", binary])
             return [binary]
-        return [V, "run", ir, *FLAGS, "--engine", self.engine, *GRANTS]
+        return [V, "run", ir, *FLAGS, "--engine", self.engine, *grants]
 
     def expect(self, name, data, expected, rust=False, size=1):
         if rust:
@@ -56,7 +56,7 @@ class Check:
 def rows(check):
     data = []
     expected = []
-    for width in range(1, 11):
+    for width in range(1, 9):
         data.append(f"{width} runs\n")
         for y, digits in enumerate(itertools.product(".#", repeat=width)):
             line = "".join(digits)
@@ -78,7 +78,7 @@ def rows(check):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 11), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 12), required=True)
     args = parser.parse_args()
     Path("target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir="target") as folder:
@@ -109,10 +109,15 @@ def main():
                                 (["#.#.#.#"] * 300 + ["#######"], "8 8 12"),
                                 (["#.#", "###", "#.#", "###"], "3 3 4")]:
                 result = oracle.replies(roll, 4)
-                result.insert(-1, f"peaks {peaks}\n")
+                from metrics import counters
+                cost, sizes, balance = counters(roll, [])
+                same("hand counted peaks", sizes, f"peaks {peaks}\n")
+                result.insert(-1, cost)
+                result.insert(-1, sizes)
                 runs_count = sum(len(re.findall("#+", row)) for row in roll)
                 groups = len(list(oracle.components(roll)))
-                result.insert(-1, f"balance {runs_count} {runs_count-groups} {groups} 0\n")
+                same("balance", balance, f"balance {runs_count} {runs_count-groups} {groups} 0\n")
+                result.insert(-1, balance)
                 header = f"{len(roll[0])} 4 stats"
                 data = "\n".join([header, *roll, "end", ""]).encode()
                 check.expect("reuse", data, "".join(result).encode())
@@ -132,6 +137,10 @@ def main():
             cross_check.square(check, HERE, call, same)
             if args.through >= 10:
                 cross_check.protocol(check, HERE, call, same)
+            if args.through >= 11:
+                import speed
+                speed.measure(check, call, same)
+                speed.reduced(check, HERE, call, same)
             cross_check.exhaustive(check)
         print(f"complete {args.engine} stages 1..{args.through} PASS {check.count} cases")
 

@@ -7,7 +7,7 @@ with its library alongside. Put rustc and Python 3 on PATH.
 V=$VALVALIA_COMPILER
 "$V" run examples/programs/defectscan/main.vva --no-store --library-dir "${V%/*}/library" --engine native --grant input --grant out < examples/programs/defectscan/fixtures/bad.in
 for engine in interpreter native; do
-    python3 -B examples/programs/defectscan/check.py "$engine" --through 10
+    python3 -B examples/programs/defectscan/check.py "$engine" --through 11
 done
 ```
 
@@ -23,6 +23,15 @@ Eight neighbours connect corners without sharing sides.
 Groups list key row and column, pixel area, top, left, exclusive bottom and right, and exposed unit sides.
 After a good row, newly closed groups in key order precede `row Y COUNT`.
 At end the remaining groups precede `end COUNT AREA PERIMETER` for the entire roll.
+With `stats`, the cost line gives tested pairs, connected pairs, logical batch
+bytes, logical reply bytes, largest combined row of messages and most live
+groups. Each field occupies eight bytes in this accounting. A batch has nine
+header fields plus two per run and three per local contact. A reply has three
+plus four per assignment. The representation counts no vector capacity,
+allocator overhead or transport traffic. Workers and owner share an address
+space. Tests include every candidate overlap considered by the sweep and
+one horizontal edge pair per cut, plus both diagonal pairs under rule 8.
+
 With `4 stats` or `8 stats` a peaks line before the end reply counts
 two rows of runs, forest nodes and combined forest plus result summary slots.
 For width W the counts are at most 2W, 2W and 4W. These exclude spare capacity.
@@ -74,3 +83,33 @@ occupied row. For key traces it repeats the walk on each prefix. The square
 fixture also runs against a scratch version that forgets to remove shared
 sides at a redundant horizontal union. Both the group and final perimeter
 must change from 8 to 10 while every other byte stays fixed.
+
+## Measurements
+
+[The workloads](speed.py) have 64 columns and 96 rows under rule 4.
+They use a solid roll, a checkerboard and single-column scratches four
+columns apart with solid bridges in rows 28, 62 and 94. The two layouts
+are one full-width worker and four serial workers cut at columns 16, 32
+and 48. A separate stats run checks every counter with [Python](metrics.py).
+Use `check.py ENGINE --through 11` to repeat.
+
+The timer covers a process from launch through output capture. The native
+and Rust images are already built. The interpreter loads fresh checked IR.
+These are single runs on a shared machine. The checkerboard closes 32
+groups per row. The [small reproduction](fixtures/reduced.vva) emits just
+the 3,072 group lines with a separate format and write per line. The program
+now builds one reply per row in a reusable buffer, skips sorting groups
+already in key order and excludes corners from the four-neighbour sweep.
+
+One devmain run with compiler af337a960 and Rust 1.97.0 gave these wall
+times in milliseconds. Rust used the serial strip path next to the native
+run. The ratio is interpreter time divided by native time.
+
+| Pattern | Strips | Interpreter | Native | Rust | Ratio |
+|---|---:|---:|---:|---:|---:|
+| solid | 1 | 1419.375 | 0.579 | 1.040 | 2451.4 |
+| solid | 4 | 2240.749 | 1.703 | 0.729 | 1315.8 |
+| checker | 1 | 12358.963 | 1.389 | 1.441 | 8897.7 |
+| checker | 4 | 12155.585 | 2.494 | 1.668 | 4873.9 |
+| scratches | 1 | 3796.483 | 0.808 | 0.850 | 4698.6 |
+| scratches | 4 | 4487.292 | 0.802 | 0.767 | 5595.1 |

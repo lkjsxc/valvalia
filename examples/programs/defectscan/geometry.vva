@@ -42,10 +42,16 @@ impl Summary {
         self.perimeter += other.perimeter;
     }
 
-    pub fn write(&self, out: &mut Stdout) {
-        out.write(format!("group {} {} {} {} {} {} {} {}\n",
-                          self.key.row, self.key.column, self.area,
-                          self.key.row, self.left, self.bottom, self.right,
-                          self.perimeter).as_bytes());
+    pub fn write(&self, out: &mut crate::buffer::Buffer) {
+        out.prefix(b"group");
+        out.field(self.key.row);
+        out.field(self.key.column);
+        out.field(self.area);
+        out.field(self.key.row);
+        out.field(self.left);
+        out.field(self.bottom);
+        out.field(self.right);
+        out.field(self.perimeter);
+        out.newline();
     }
 }

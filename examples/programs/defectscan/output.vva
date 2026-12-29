@@ -1,35 +1,58 @@
 use crate::ownership::Live;
 use crate::geometry::Summary;
+use crate::buffer::Buffer;
 
 pub struct Totals {
     count: usize,
     area: usize,
     perimeter: usize,
+    buffer: Buffer,
+}
+
+fn ordered(groups: &[Summary]) -> bool {
+    for i in 1..groups.len() {
+        if groups[i].key.before(groups[i - 1].key) {
+            return false;
+        }
+    }
+    true
 }
 
 impl Totals {
     pub fn new() -> Totals {
-        Totals { count: 0, area: 0, perimeter: 0 }
+        Totals { count: 0, area: 0, perimeter: 0, buffer: Buffer::new() }
     }
 
-    fn publish(&mut self, mut groups: Vec<Summary>, out: &mut Stdout) {
-        groups.sort_by_key(|s| (s.key.row, s.key.column));
+    fn publish(&mut self, mut groups: Vec<Summary>) {
+        // A checkerboard already closes each previous row in key order.
+        if !ordered(&groups) {
+            groups.sort_by_key(|s| (s.key.row, s.key.column));
+        }
         for group in groups {
             self.count += 1;
             self.area += group.area;
             self.perimeter += group.perimeter;
-            Live::hold(group).emit(out);
+            Live::hold(group).emit(&mut self.buffer);
         }
     }
 
     pub fn row(&mut self, row: usize, groups: Vec<Summary>, out: &mut Stdout) {
         let count = groups.len();
-        self.publish(groups, out);
-        out.write(format!("row {} {}\n", row, count).as_bytes());
+        self.publish(groups);
+        self.buffer.prefix(b"row");
+        self.buffer.field(row);
+        self.buffer.field(count);
+        self.buffer.newline();
+        self.buffer.send(out);
     }
 
     pub fn end(&mut self, groups: Vec<Summary>, out: &mut Stdout) {
-        self.publish(groups, out);
-        out.write(format!("end {} {} {}\n", self.count, self.area, self.perimeter).as_bytes());
+        self.publish(groups);
+        self.buffer.prefix(b"end");
+        self.buffer.field(self.count);
+        self.buffer.field(self.area);
+        self.buffer.field(self.perimeter);
+        self.buffer.newline();
+        self.buffer.send(out);
     }
 }

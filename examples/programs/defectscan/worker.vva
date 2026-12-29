@@ -14,17 +14,18 @@ pub struct Worker {
 }
 
 // Ordered sweep. An old interval ending at the left endpoint is
-// eligible for a corner, so only discard strictly earlier intervals.
+// eligible for a corner under rule 8. Skip those comparisons under rule 4.
 fn contacts(old: &[Marked], new: &[Marked], rule: usize) -> (Vec<Touch>, usize) {
     let mut tests = 0usize;
     let mut touches = Vec::new();
     let mut start = 0usize;
+    let side_only = if rule == 4 { 1usize } else { 0usize };
     for item in new {
-        while start < old.len() && old[start].span.right < item.span.left {
+        while start < old.len() && old[start].span.right < item.span.left + side_only {
             start += 1;
         }
         let mut i = start;
-        while i < old.len() && old[i].span.left <= item.span.right {
+        while i < old.len() && old[i].span.left + side_only <= item.span.right {
             tests += 1;
             if let Some(shared) = overlap(old[i].span, item.span, rule) {
                 touches.push(Touch { previous: old[i].label, local: item.label, shared });
