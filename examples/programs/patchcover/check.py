@@ -2,6 +2,7 @@
 import argparse
 import difflib
 import edits
+from oracle import lcov, summary
 import os
 from pathlib import Path
 import subprocess
@@ -103,12 +104,19 @@ def cases(t, n):
             ("@@ -0,0 +1 @@\n-x\n", "4 count"),
         ]:
             t.case("patch " + t.put("--- a/f\n+++ b/f\n" + h), f"error {err}\n")
+    if n >= 4:
+        diff = t.put(hand)
+        for pct, rows in [(50, {1: 1, 2: 0}), (50, {1: 0, 2: 0}), (0, {}),
+                          (51, {1: 9, 2: 0}), (100, {2: 8})]:
+            table = [("", "a", rows), ("unit", "other", {1: 4})]
+            t.case(f"cover {pct} {diff} {t.put(lcov(table))}",
+                   summary(edits.read_patch(hand), {"job": table}, pct))
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=("interpreter", "native"))
-    p.add_argument("--through", type=int, choices=range(1, 4), required=True)
+    p.add_argument("--through", type=int, choices=range(1, 5), required=True)
     args = p.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:

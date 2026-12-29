@@ -1,0 +1,57 @@
+use crate::coverage::{Index, Line};
+use crate::patch::Patch;
+
+pub struct Gate {
+    accept: Box<dyn Fn(usize, usize) -> bool>,
+}
+
+impl Gate {
+    pub fn new(percent: usize) -> Gate {
+        Gate { accept: Box::new(move |hit, known| hit * 100 >= known * percent) }
+    }
+
+    fn verdict(&self, hit: usize, known: usize) -> &'static str {
+        if known == 0 {
+            "no-data"
+        } else if (self.accept)(hit, known) {
+            "pass"
+        } else {
+            "fail"
+        }
+    }
+}
+
+#[derive(Default)]
+struct Total {
+    known: usize,
+    hit: usize,
+    unknown: usize,
+}
+
+impl Total {
+    fn count(&mut self, line: &Line) {
+        if line.mentions > 0 {
+            self.known += 1;
+            if line.hits > 0 {
+                self.hit += 1;
+            }
+        } else {
+            self.unknown += 1;
+        }
+    }
+}
+
+pub fn write(patch: &Patch, idx: &Index, gate: &Gate, out: &mut String) {
+    let mut total = Total::default();
+    let mut pos = 0usize;
+    for file in &patch.files {
+        for n in &file.lines {
+            let line = &idx.lines[pos];
+            total.count(line);
+            out.push_str(&format!("{} {} {}\n", file.path, *n, line.state()));
+            pos += 1;
+        }
+    }
+    let decision = gate.verdict(total.hit, total.known);
+    out.push_str(&format!("total {}/{} {} {}\n", total.hit, total.known, total.unknown, decision));
+}

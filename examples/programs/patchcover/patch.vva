@@ -176,3 +176,20 @@ pub fn parse(input: &str) -> Result<Patch, Fault> {
     }
     Ok(patch)
 }
+
+impl Patch {
+    /// Each added line has a dense, stable position for this entire run.
+    pub fn lookup(&self, name: &str, line: usize) -> Option<usize> {
+        let mut base = 0usize;
+        for file in &self.files {
+            if file.path.as_str() == name {
+                return match file.lines.binary_search(&line) {
+                    Ok(pos) => Some(base + pos),
+                    Err(_) => None,
+                };
+            }
+            base += file.lines.len();
+        }
+        None
+    }
+}

@@ -1,0 +1,55 @@
+//! All counts refer exclusively to added lines, including uninstrumented ones.
+use crate::lcov::Report;
+use crate::patch::Patch;
+use crate::text::{bad, Fault, COUNT};
+
+pub struct Line {
+    pub mentions: usize,
+    pub hits: usize,
+}
+
+impl Line {
+    fn new() -> Line {
+        Line { mentions: 0, hits: 0 }
+    }
+
+    pub fn state(&self) -> &'static str {
+        if self.mentions == 0 {
+            "unknown"
+        } else if self.hits == 0 {
+            "miss"
+        } else {
+            "hit"
+        }
+    }
+}
+
+pub struct Index {
+    pub lines: Vec<Line>,
+}
+
+impl Index {
+    pub fn new(patch: &Patch) -> Index {
+        let mut lines = Vec::new();
+        for _i in 0..patch.size {
+            lines.push(Line::new());
+        }
+        Index { lines }
+    }
+
+    pub fn include(&mut self, patch: &Patch, report: &Report) -> Result<(), Fault> {
+        for record in &report.records {
+            for d in &record.rows {
+                if let Some(pos) = patch.lookup(&record.path, d.line) {
+                    let line = &mut self.lines[pos];
+                    if d.hits > COUNT - line.hits {
+                        return Err(bad(record.at, "sum"));
+                    }
+                    line.mentions += 1;
+                    line.hits += d.hits;
+                }
+            }
+        }
+        Ok(())
+    }
+}
