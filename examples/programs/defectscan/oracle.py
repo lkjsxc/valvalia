@@ -3,6 +3,7 @@ SIDES = ((1, 0), (-1, 0), (0, 1), (0, -1))
 
 
 def components(rows, rule=4):
+    neighbors = SIDES if rule == 4 else SIDES + ((1, 1), (-1, 1), (1, -1), (-1, -1))
     black = {(y, x) for y, row in enumerate(rows)
              for x, value in enumerate(row) if value == "#"}
     seen = set()
@@ -15,7 +16,7 @@ def components(rows, rule=4):
         while pending:
             y, x = pending.pop()
             perimeter += sum((y + dy, x + dx) not in black for dy, dx in SIDES)
-            for dy, dx in SIDES:
+            for dy, dx in neighbors:
                 p = (y + dy, x + dx)
                 if p in black and p not in points:
                     points.add(p)
@@ -35,6 +36,14 @@ SHAPES = [
     ["#.#.#", "#####", "..#.."],
     ["....", "...."],
     ["..#..", ".##.#", "....#"],
+]
+
+
+CORNERS = [
+    ["#.", ".#"],
+    ["#..", "..#"],
+    ["#.#.#.#", "#######"],
+    ["..##", "##..", "...#"],
 ]
 
 

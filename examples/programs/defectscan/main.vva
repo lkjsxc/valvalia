@@ -2,6 +2,7 @@ mod input;
 mod runs;
 mod geometry;
 mod whole;
+mod contact;
 
 use input::{Fault, Reader};
 
@@ -29,7 +30,7 @@ fn roll(reader: &mut Reader, out: &mut Stdout, size: (usize, usize)) -> bool {
             }
             Ok(None) => {
                 if rule != 0 {
-                    whole::groups(&pixels, width, out);
+                    whole::groups(&pixels, width, rule, out);
                 }
                 out.write(b"end\n");
                 return true;
@@ -46,6 +47,9 @@ fn next(reader: &mut Reader) -> Result<Option<(usize, usize)>, Fault> {
     let Some(line) = reader.header()? else {
         return Ok(None);
     };
+    if line.ends_with(b" 8") {
+        return Ok(Some((input::width(&line[..line.len() - 2])?, 8)));
+    }
     if line.ends_with(b" 4") {
         return Ok(Some((input::width(&line[..line.len() - 2])?, 4)));
     }

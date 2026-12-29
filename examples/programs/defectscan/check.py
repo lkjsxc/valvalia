@@ -78,7 +78,7 @@ def rows(check):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 3), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 4), required=True)
     args = parser.parse_args()
     Path("target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir="target") as folder:
@@ -86,6 +86,9 @@ def main():
         rows(check)
         if args.through >= 2:
             oracle.whole(check, oracle.SHAPES, 4)
+        if args.through >= 3:
+            for rule in [4, 8]:
+                oracle.whole(check, oracle.CORNERS, rule)
         print(f"complete {args.engine} stages 1..{args.through} PASS {check.count} cases")
 
 

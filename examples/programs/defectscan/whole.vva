@@ -1,47 +1,49 @@
-// Small, complete reference for the initial geometry tests.
+// Complete roll of runs. Every vertical edge is visited in both directions.
+use crate::contact::overlap;
 use crate::geometry::Summary;
-use crate::runs::Run;
+use crate::runs::{Run, scan};
 
-fn pixel(position: usize, width: usize) -> Summary {
-    let left = position % width;
-    Summary::new(position / width, Run { left, right: left + 1 })
-}
-
-fn visit(index: usize, marks: &[u8], seen: &mut [bool],
-         stack: &mut Vec<usize>, component: &mut Summary) {
-    if marks[index] == b'#' {
-        component.perimeter -= 1;
-        if !seen[index] {
-            seen[index] = true;
-            stack.push(index);
+pub fn groups(marks: &[u8], width: usize, rule: usize, out: &mut Stdout) {
+    let height = marks.len() / width;
+    let mut rows = Vec::new();
+    let mut offsets = Vec::new();
+    let mut spans: Vec<Run> = Vec::new();
+    for y in 0..height {
+        offsets.push(spans.len());
+        for span in scan(&marks[y * width..(y + 1) * width], 0, width) {
+            rows.push(y);
+            spans.push(span);
         }
     }
-}
-
-pub fn groups(marks: &[u8], width: usize, out: &mut Stdout) {
-    let mut seen = vec![false; marks.len()];
-    for start in 0..marks.len() {
-        if seen[start] || marks[start] == b'.' {
+    offsets.push(spans.len());
+    let mut seen = vec![false; spans.len()];
+    for start in 0..spans.len() {
+        if seen[start] {
             continue;
         }
         let mut stack = vec![start];
-        let mut component = pixel(start, width);
+        let mut component = Summary::new(rows[start], spans[start]);
         seen[start] = true;
         while let Some(i) = stack.pop() {
+            let y = rows[i];
             if i != start {
-                component.include(pixel(i, width));
+                component.include(Summary::new(y, spans[i]));
             }
-            if i % width > 0 {
-                visit(i - 1, marks, &mut seen, &mut stack, &mut component);
-            }
-            if i % width + 1 < width {
-                visit(i + 1, marks, &mut seen, &mut stack, &mut component);
-            }
-            if i >= width {
-                visit(i - width, marks, &mut seen, &mut stack, &mut component);
-            }
-            if i + width < marks.len() {
-                visit(i + width, marks, &mut seen, &mut stack, &mut component);
+            let lo = y.saturating_sub(1);
+            let hi = (y + 2).min(height);
+            for other in lo..hi {
+                if other == y {
+                    continue;
+                }
+                for j in offsets[other]..offsets[other + 1] {
+                    if let Some(shared) = overlap(spans[i], spans[j], rule) {
+                        component.perimeter -= shared;
+                        if !seen[j] {
+                            seen[j] = true;
+                            stack.push(j);
+                        }
+                    }
+                }
             }
         }
         component.write(out);
