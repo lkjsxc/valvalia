@@ -1,0 +1,69 @@
+use crate::pgm::Image;
+
+// Coordinates never change, even when the pixel moves to a different row.
+#[derive(Clone, Copy)]
+pub struct Pixel {
+    pub value: u8,
+    pub mask: u8,
+    pub x: usize,
+    pub y: usize,
+    pub horizontal: usize,
+    pub cost: usize,
+}
+
+pub struct Raster {
+    pub width: usize,
+    pub height: usize,
+    pub pixels: Vec<Pixel>,
+}
+
+impl Raster {
+    pub fn new(photo: &Image) -> Self {
+        let mut pixels = Vec::with_capacity(photo.samples.len());
+        for (index, &value) in photo.samples.iter().enumerate() {
+            pixels.push(Pixel {
+                value,
+                mask: 0,
+                x: index % photo.width,
+                y: index / photo.width,
+                horizontal: 0,
+                cost: 0,
+            });
+        }
+        Self { width: photo.width, height: photo.height, pixels }
+    }
+
+    pub fn at(&self, x: usize, y: usize) -> Pixel {
+        self.pixels[y * self.width + x]
+    }
+
+    pub fn grid(&self) -> String {
+        let mut text = String::new();
+        for row in self.pixels.chunks(self.width) {
+            for (i, p) in row.iter().enumerate() {
+                if i > 0 { text.push(' '); }
+                text.push_str(&p.cost.to_string());
+            }
+            text.push('\n');
+        }
+        text
+    }
+}
+
+impl Raster {
+    pub fn export(&self) -> Image {
+        let mut samples = Vec::with_capacity(self.pixels.len());
+        for p in &self.pixels {
+            samples.push(p.value);
+        }
+        Image { width: self.width, height: self.height, samples }
+    }
+
+    pub fn inspect(&self) -> String {
+        let mut text = crate::pgm::write(&self.export());
+        for p in &self.pixels {
+            text.push_str(&format!("# pixel {} {} {} {}\n", p.x, p.y, p.mask, p.cost));
+        }
+        text
+    }
+}

@@ -1,0 +1,177 @@
+use crate::axis::Axis;
+use crate::edit::Editor;
+use crate::journal::{Cut, Journal, Removal};
+use crate::pgm;
+use crate::raster::{Pixel, Raster};
+use crate::records::Records;
+use crate::scan::Fault;
+
+fn read_cut(records: &mut Records<'_>, width: usize, height: usize) -> Result<Cut, Fault> {
+    let fields = records.read("cut", 5)?;
+    let (axis, width, height) = match fields.word(4) {
+        "V" => (Axis::Vertical, width, height),
+        "H" => (Axis::Horizontal, height, width),
+        _ => return Err(Fault::new("axis", records.line)),
+    };
+    if width <= 1 || fields.number(0)? != width || fields.number(1)? != height {
+        return Err(Fault::new("dimensions", records.line));
+    }
+    let cost = fields.number(2)?;
+    if cost > height * 510 {
+        return Err(Fault::new("sum", records.line));
+    }
+    if fields.number(3)? != height {
+        return Err(Fault::new("length", records.line));
+    }
+    let mut removed = Vec::with_capacity(height);
+    let mut last = 0usize;
+    for y in 0..height {
+        let item = records.read("drop", 4)?;
+        let column = item.number(0)?;
+        if column >= width {
+            return Err(Fault::new("column", records.line));
+        }
+        if y > 0 && column.abs_diff(last) > 1 {
+            return Err(Fault::new("jump", records.line));
+        }
+        last = column;
+        let value = item.number(3)?;
+        if value > 255 {
+            return Err(Fault::new("value", records.line));
+        }
+        let pixel = Pixel {
+            x: item.number(1)?,
+            y: item.number(2)?,
+            value: value as u8,
+            mask: 0,
+            horizontal: 0,
+            cost: 0,
+        };
+        removed.push(Removal { column, pixel });
+    }
+    Ok(Cut { axis, width, height, cost, removed })
+}
+
+fn load(image: &mut Raster, data: &[u8]) -> Result<Journal, Fault> {
+    let mut records = Records::new(data)?;
+    let header = records.read("seamcut", 5)?;
+    let original_width = header.number(1)?;
+    let original_height = header.number(2)?;
+    let count = header.number(3)?;
+    if header.word(0) != "1" || (header.word(4) != "ok" && header.word(4) != "impossible") {
+        return Err(Fault::new("header", 1));
+    }
+    if original_width == 0 || original_width > pgm::SIDE
+        || original_height == 0 || original_height > pgm::SIDE
+        || original_height > pgm::AREA / original_width
+        || count > original_width + original_height - 2 {
+        return Err(Fault::new("dimensions", 1));
+    }
+    let mut width = original_width;
+    let mut height = original_height;
+    let mut cuts = Vec::with_capacity(count);
+    for _ in 0..count {
+        let cut = read_cut(&mut records, width, height)?;
+        match cut.axis {
+            Axis::Horizontal => height -= 1,
+            Axis::Vertical => width -= 1,
+        }
+        cuts.push(cut);
+    }
+    if width != image.width || height != image.height {
+        return Err(Fault::new("dimensions", 1));
+    }
+    for p in image.pixels.iter_mut() {
+        let item = records.read("keep", 3)?;
+        p.x = item.number(0)?;
+        p.y = item.number(1)?;
+        let mask = item.number(2)?;
+        if mask != 0 && mask != 255 {
+            return Err(Fault::new("mask", records.line));
+        }
+        p.mask = mask as u8;
+    }
+    records.finish()?;
+    Ok(Journal { original_width, original_height, cuts })
+}
+
+// Widths, row counts and offsets have all been checked before we index.
+// Traversing backwards permits one expansion in place per cut.
+pub fn expand(image: &mut Raster, cut: &Cut) {
+    if cut.axis == Axis::Horizontal { image.transpose(); }
+    for item in &cut.removed {
+        image.pixels.push(item.pixel);
+    }
+    for y in (0..cut.height).rev() {
+        let item = &cut.removed[y];
+        let base = y * image.width;
+        for x in (0..cut.width).rev() {
+            let pixel = if x == item.column {
+                item.pixel
+            } else if x > item.column {
+                image.pixels[base + x - 1]
+            } else {
+                image.pixels[base + x]
+            };
+            image.pixels[y * cut.width + x] = pixel;
+        }
+    }
+    image.width = cut.width;
+    if cut.axis == Axis::Horizontal { image.transpose(); }
+}
+
+fn validate_origins(image: &Raster, journal: &Journal) -> Result<(), Fault> {
+    let mut restored = Raster {
+        width: image.width,
+        height: image.height,
+        pixels: image.pixels.clone(),
+    };
+    for i in (0..journal.cuts.len()).rev() {
+        expand(&mut restored, &journal.cuts[i]);
+    }
+    identity(&restored)
+}
+
+pub fn identity(restored: &Raster) -> Result<(), Fault> {
+    for (i, p) in restored.pixels.iter().enumerate() {
+        if p.x != i % restored.width || p.y != i / restored.width {
+            return Err(Fault::new("origin", i));
+        }
+    }
+    Ok(())
+}
+
+// Even a request to undo zero cuts checks the whole history.
+pub fn archive(
+    mut image: Raster,
+    data: &[u8],
+    command: &str,
+    original: Option<&Raster>,
+) -> Result<String, Fault> {
+    let mut journal = load(&mut image, data)?;
+    if command == "verify" || command == "compare" {
+        return crate::verify::check(image, &journal, original);
+    }
+    validate_origins(&image, &journal)?;
+    if command == "mask" {
+        return Ok(crate::export::mask(&image));
+    }
+    if command == "map" {
+        return Ok(crate::export::map(&image, &journal));
+    }
+    let text = command.strip_prefix("resume ").ok_or(Fault::new("command", 0))?;
+    let (token, next) = text.split_once(' ').unwrap_or((text, ""));
+    let count = token.parse::<usize>().map_err(|_| Fault::new("undo", 0))?;
+    if count > journal.cuts.len() {
+        return Err(Fault::new("undo", 0));
+    }
+    for _ in 0..count {
+        let cut = journal.cuts.pop().unwrap();
+        expand(&mut image, &cut);
+    }
+    let mut editor = Editor { image, journal, blocked: false, audit: crate::audit::Audit::new() };
+    if !next.is_empty() {
+        editor.resize(next)?;
+    }
+    Ok(editor.save())
+}

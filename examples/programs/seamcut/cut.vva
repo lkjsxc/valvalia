@@ -1,0 +1,35 @@
+use crate::contrast;
+use crate::path::Path;
+use crate::raster::{Pixel, Raster};
+
+// Shift the tail over the hole. Refresh the horizontal difference at the
+// last pixel before the cut, also when its new neighbor is itself.
+fn close(row: &mut [Pixel], x: usize) {
+    let (left, tail) = row.split_at_mut(x);
+    let previous = if x > 0 { left[x.saturating_sub(2)].value } else { 0 };
+    let mut last = None;
+    for pixel in left.iter_mut() {
+        last = Some(pixel);
+    }
+    tail.copy_within(1.., 0);
+    if let Some(pixel) = last {
+        let next = if tail.len() == 1 { pixel.value } else { tail[0].value };
+        pixel.horizontal = contrast::difference(previous, next);
+    }
+}
+
+// Each destination starts no later than its source and ends before the
+// next unread row. No auxiliary picture is needed.
+pub fn compact(image: &mut Raster, seam: &Path) {
+    let width = image.width;
+    let stride = width - 1;
+    for (y, &x) in seam.columns.iter().enumerate() {
+        let start = y * width;
+        close(&mut image.pixels[start..start + width], x);
+        if y != 0 {
+            image.pixels.copy_within(start..start + stride, y * stride);
+        }
+    }
+    image.width = stride;
+    image.pixels.truncate(stride * image.height);
+}
