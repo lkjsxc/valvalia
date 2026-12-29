@@ -1,0 +1,56 @@
+mod input;
+mod grid;
+
+use input::{Fields, Fault, fail};
+
+fn execute(fields: &mut Fields) -> Result<String, Fault> {
+    let verb = fields.word()?;
+    let movie = grid::read(fields)?;
+    fields.finish()?;
+    if verb == "grid" {
+        return Ok(grid::show(&movie));
+    }
+    Err(fail("verb", 0))
+}
+
+fn respond(bytes: &[u8], out: &mut Stdout) {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        out.write(b"err text 0\n");
+        return;
+    };
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let mut fields = Fields { words, pos: 0 };
+    match execute(&mut fields) {
+        Ok(reply) => out.write(reply.as_bytes()),
+        Err(e) => out.write(format!("err {} {}", e.code, e.at).as_bytes()),
+    }
+    out.write(b"\n");
+}
+
+fn main(mut input: Stdin, mut out: Stdout) {
+    let mut chunk = [0u8; 4096];
+    let mut line = Vec::new();
+    loop {
+        let Ok(n) = input.read(&mut chunk) else {
+            out.write(b"err input 0\n");
+            return;
+        };
+        if n == 0 {
+            if !line.is_empty() {
+                respond(&line, &mut out);
+            }
+            return;
+        }
+        for &byte in &chunk[..n] {
+            if byte == 10 {
+                respond(&line, &mut out);
+                line.clear();
+            } else if line.len() == 524288 {
+                out.write(b"err bytes 524288\n");
+                return;
+            } else {
+                line.push(byte);
+            }
+        }
+    }
+}

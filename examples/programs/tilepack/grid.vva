@@ -1,0 +1,90 @@
+use crate::input::{Fields, Fault, fail};
+
+#[derive(Clone, Copy)]
+pub struct Shape {
+    pub side: usize,
+    pub cols: usize,
+    pub rows: usize,
+    pub slots: usize,
+    pub frames: usize,
+}
+
+impl Shape {
+    pub fn cells(&self) -> usize {
+        self.cols * self.rows
+    }
+
+    pub fn width(&self) -> usize {
+        self.cols * self.side
+    }
+
+    pub fn height(&self) -> usize {
+        self.rows * self.side
+    }
+
+    pub fn origin(&self, index: usize) -> usize {
+        index / self.cols * self.side * self.width() + index % self.cols * self.side
+    }
+
+    pub fn tile(&self, frame: &[u8], index: usize) -> Vec<u8> {
+        let mut tile = Vec::new();
+        for y in 0..self.side {
+            let begin = self.origin(index) + y * self.width();
+            tile.extend_from_slice(&frame[begin..begin + self.side]);
+        }
+        tile
+    }
+}
+
+pub fn shape(fields: &mut Fields) -> Result<Shape, Fault> {
+    let at = fields.pos;
+    let side = fields.number()?;
+    if side != 2 && side != 8 {
+        return Err(fail("side", at));
+    }
+    let cols = fields.bound(1, 64)?;
+    let rows = fields.bound(1, 64)?;
+    let slots = fields.bound(1, 64)?;
+    let frames = fields.bound(1, 256)?;
+    // Keep all products downstream of individual bounds.
+    if cols * rows > 1024 {
+        return Err(fail("cells", at + 2));
+    }
+    let tiles = cols * rows * frames;
+    if tiles > 8192 || tiles * side * side > 65536 || tiles * slots * frames > 4000000 {
+        return Err(fail("work", at + 4));
+    }
+    Ok(Shape { side, cols, rows, slots, frames })
+}
+
+pub struct Movie {
+    pub shape: Shape,
+    pub grids: Vec<Vec<u8>>,
+}
+
+pub fn read(fields: &mut Fields) -> Result<Movie, Fault> {
+    let shape = shape(fields)?;
+    let mut grids = Vec::new();
+    for _ in 0..shape.frames {
+        grids.push(fields.pixels(shape.width(), shape.height())?);
+    }
+    Ok(Movie { shape, grids })
+}
+
+pub fn digits(out: &mut String, pixels: &[u8]) {
+    for &v in pixels {
+        out.push((48 + v) as char);
+    }
+}
+
+pub fn show(movie: &Movie) -> String {
+    let mut out = String::from("tiles");
+    for frame in &movie.grids {
+        for index in 0..movie.shape.cells() {
+            out.push(' ');
+            let tile = movie.shape.tile(frame, index);
+            digits(&mut out, &tile);
+        }
+    }
+    out
+}
