@@ -44,26 +44,47 @@ impl<'a> Tokens<'a> {
 }
 
 struct Job<'a> {
-    tick: usize,
     client: usize,
     name: &'a str,
     size: usize,
 }
 
-fn simulate(ticks: usize, link: (usize, usize), clients: &[(usize, usize)],
-            jobs: &[Job]) -> Check<String> {
+#[derive(Clone, Copy)]
+enum Event {
+    Add(usize),
+    Edit(usize, (usize, usize)),
+    Remove(usize, usize),
+}
+
+fn simulate(mut link: (usize, usize), mut clients: Vec<(usize, usize)>,
+            jobs: &[Job], calendar: &[Vec<Event>]) -> Check<String> {
     let mut circle: VecDeque<_> = (0..clients.len()).collect();
     let mut ready = vec![VecDeque::new(); clients.len()];
     let mut credit = vec![0; clients.len()];
     let mut remaining = jobs.iter().map(|j| j.size).collect::<Vec<_>>();
     let mut shared = 0;
     let mut output = String::new();
-    for t in 0..ticks {
-        for (id, j) in jobs.iter().enumerate().filter(|(_, j)| j.tick == t) {
-            ready[j.client].push_back(id);
+    for (t, events) in calendar.iter().enumerate() {
+        for &event in events {
+            match event {
+                Event::Add(id) => ready[jobs[id].client].push_back(id),
+                Event::Edit(i, limit) if i == clients.len() => {
+                    link = limit;
+                    shared = shared.min(limit.0);
+                }
+                Event::Edit(i, limit) => {
+                    clients[i] = limit;
+                    credit[i] = credit[i].min(limit.0);
+                }
+                Event::Remove(id, pos) => {
+                    let q = &mut ready[jobs[id].client];
+                    let index = q.iter().position(|&x| x == id).ok_or(("closed", pos))?;
+                    q.remove(index);
+                }
+            }
         }
         shared = link.0.min(shared + link.1);
-        for (c, (cap, rate)) in credit.iter_mut().zip(clients) {
+        for (c, (cap, rate)) in credit.iter_mut().zip(&clients) {
             *c = (*cap).min(*c + rate);
         }
         let mut sends: Vec<(usize, usize, usize)> = vec![];
@@ -108,14 +129,34 @@ fn request(line: &str) -> Check<String> {
         clients.push(input.pair()?);
     }
     let mut jobs: Vec<Job> = vec![];
-    let (mut tick, mut total) = (0, 0);
+    let mut calendar = vec![vec![]; ticks];
+    let (mut tick, mut total, mut events) = (0, 0, 0);
+    let mut cancellation = false;
     while input.words.clone().next().is_some() {
-        if jobs.len() == 64 {
+        if events == 64 {
             return Err(("events", input.offset + 1));
         }
         tick = input.integer(tick, ticks - 1)?;
-        if input.take()? != "start" {
-            return Err(("event", input.offset));
+        events += 1;
+        match input.take()? {
+            "link" => {
+                calendar[tick].push(Event::Edit(n, input.pair()?));
+                continue;
+            }
+            "client" => {
+                let i = input.integer(0, n - 1)?;
+                calendar[tick].push(Event::Edit(i, input.pair()?));
+                continue;
+            }
+            "cancel" => {
+                let name = input.label()?;
+                let id = jobs.iter().position(|j| j.name == name).ok_or(("unknown", input.offset))?;
+                calendar[tick].push(Event::Remove(id, input.offset));
+                cancellation = true;
+                continue;
+            }
+            "start" => {}
+            _ => return Err(("event", input.offset)),
         }
         let client = input.integer(0, n - 1)?;
         let name = input.label()?;
@@ -127,11 +168,17 @@ fn request(line: &str) -> Check<String> {
         if total > 65536 {
             return Err(("trace", input.offset));
         }
-        jobs.push(Job { tick, client, name, size });
+        calendar[tick].push(Event::Add(jobs.len()));
+        jobs.push(Job { client, name, size });
     }
     match mode {
-        "send" => simulate(ticks, link, &clients, &jobs),
-        "inspect" => Ok(format!("valid {ticks} {n} {} {total}\n", jobs.len())),
+        "send" => simulate(link, clients, &jobs, &calendar),
+        "inspect" => {
+            if cancellation {
+                simulate(link, clients, &jobs, &calendar)?;
+            }
+            Ok(format!("valid {ticks} {n} {events} {total}\n"))
+        }
         _ => Err(("mode", 1)),
     }
 }

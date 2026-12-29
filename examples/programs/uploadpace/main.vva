@@ -11,7 +11,12 @@ fn request(line: &str) -> Result<String, Fault> {
     let (mode, plan) = read::parse(line)?;
     match mode.as_str() {
         "send" => serial::schedule(&plan),
-        "inspect" => Ok(plan.describe()),
+        "inspect" => {
+            if plan.events.iter().any(|e| matches!(e.action, model::Action::Cancel(_))) {
+                serial::schedule(&plan)?;
+            }
+            Ok(plan.describe())
+        }
         _ => Err(Fault { kind: "mode", at: 1 }),
     }
 }

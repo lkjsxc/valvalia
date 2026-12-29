@@ -46,7 +46,16 @@ pub fn schedule(plan: &Plan) -> Result<String, Fault> {
     let mut cursor = 0usize;
     for tick in 0..plan.ticks {
         while cursor < plan.events.len() && plan.events[cursor].tick == tick {
-            match plan.events[cursor].action {
+            let event = &plan.events[cursor];
+            match event.action {
+                Action::Link(limit) => owner.link.replace(limit),
+                Action::Client(id, limit) => clients[id].meter.replace(limit),
+                Action::Cancel(i) => {
+                    let id = plan.uploads[i].client;
+                    if clients[id].cancel(i).is_none() {
+                        return Err(Fault { kind: "closed", at: event.at + 1 });
+                    }
+                }
                 Action::Start(i) => {
                     let spec = &plan.uploads[i];
                     clients[spec.client].enqueue(i, spec.length);

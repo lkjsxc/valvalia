@@ -18,17 +18,32 @@ def answer(row):
     events = [[] for _ in range(ticks)]
     for tick in words:
         op = next(words)
-        assert op == "start"
-        events[int(tick)].append((int(next(words)), next(words), int(next(words))))
+        if op == "start":
+            args = int(next(words)), next(words), int(next(words))
+        elif op == "cancel":
+            args = (next(words),)
+        else:
+            i = n if op == "link" else int(next(words))
+            args = i, int(next(words)), int(next(words))
+        events[int(tick)].append((op, args))
     tokens = {i: [] for i in limits}
     queues = [deque() for _ in range(n)]
     uploads = {}
     pointer = 0
     runs = []
     for tick, arrivals in enumerate(events):
-        for client, name, size in arrivals:
-            queues[client].append(name)
-            uploads[name] = deque(range(size))
+        for op, args in arrivals:
+            if op == "start":
+                client, name, size = args
+                queues[client].append(name)
+                uploads[name] = deque(range(size))
+            elif op == "cancel":
+                name, = args
+                next(q for q in queues if name in q).remove(name)
+            else:
+                i, capacity, rate = args
+                limits[i] = capacity, rate
+                del tokens[i][capacity:]
         for i, (capacity, rate) in limits.items():
             tokens[i].extend([tick] * rate)
             del tokens[i][capacity:]

@@ -2,8 +2,8 @@
 import argparse
 import difflib
 import itertools
-import shutil
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -31,12 +31,8 @@ def cases(stage):
     many = base + "".join(f" 0 start 0 job{i} 1" for i in range(64))
     yield many, "valid 1 1 64 64\n"
     yield many + " 0 start 0 extra 2", "error events 329\n"
-
-
     if stage >= 2:
         yield from oracle.workloads(HERE / "fixtures/fifo.txt")
-
-
     if stage >= 3:
         yield from oracle.workloads(HERE / "fixtures/pointer.txt")
         yield from oracle.workloads(HERE / "fixtures/sharing.txt")
@@ -48,6 +44,20 @@ def cases(stage):
                 if y:
                     row += f" 0 start 1 B {y}"
                 yield row, oracle.answer(row)
+
+
+    if stage >= 4:
+        yield from oracle.workloads(HERE / "fixtures/changes.txt")
+        prefix = "send 3 1 1 1 0 1 1 "
+        for text, expected in [
+            ("0 cancel X", "unknown 11"),
+            ("0 start 0 A 1 1 cancel A 2 start 0 B 1", "closed 16"),
+            ("0 start 0 A 2 0 cancel A 1 cancel A", "closed 19"),
+            ("0 start 0 A 2 0 cancel A 1 start 0 A 1", "duplicate 20"),
+            ("0 client 1 0 0", "range 11"),
+            ("0 link 2 1000001", "range 12"),
+        ]:
+            yield prefix + text, f"error {expected}\n"
 
 
 def command(engine, source):
@@ -105,7 +115,7 @@ def verify(engine, stage, work):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 4))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 5))
     args = parser.parse_args()
     target = ROOT / "target" / "uploadpace"
     target.mkdir(parents=True, exist_ok=True)

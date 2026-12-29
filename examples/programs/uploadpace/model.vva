@@ -20,6 +20,9 @@ pub struct Upload {
 #[derive(Clone, Copy)]
 pub enum Action {
     Start(usize),
+    Link(Limit),
+    Client(usize, Limit),
+    Cancel(usize),
 }
 
 pub struct Event {

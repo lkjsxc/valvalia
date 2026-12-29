@@ -26,14 +26,22 @@ run within a tick. Offsets start at zero. Scan clients cyclically from zero for 
 first ready client. Move past each byte winner, retaining that position on
 idle scans and across tick boundaries.
 
+The remaining event forms are `tick link capacity rate`, `tick client id
+capacity rate` and `tick cancel name`. Apply edits in input order before the
+refill. A capacity cut discards excess credit immediately, even if a later
+event restores the old capacity. Cancel removes the unsent suffix of an
+open upload. All names stay reserved. Parsing and bounds checks precede
+simulation. A cancellation of a closed upload stops simulation at that event.
+On error, the response contains only the first error of the failing pass.
+
 From the repository root, with the compiler path exported, its library beside
 it and Rust on PATH, run
 
 ```sh
 p=examples/programs/uploadpace
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$p/fixtures/bounds.txt"
-python3 -B "$p/check.py" interpreter --through 3
-python3 -B "$p/check.py" native --through 3
+python3 -B "$p/check.py" interpreter --through 4
+python3 -B "$p/check.py" native --through 4
 ```
 
 In the first case of [pointer.txt](fixtures/pointer.txt) each meter has one

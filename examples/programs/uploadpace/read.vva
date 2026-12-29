@@ -102,6 +102,18 @@ impl<'a> Words<'a> {
             let at = self.pos;
             let action = match keyword {
                 "start" => self.start(plan)?,
+                "link" => Action::Link(self.limit()?),
+                "client" => {
+                    let i = self.number(0, plan.clients.len() - 1)?;
+                    Action::Client(i, self.limit()?)
+                }
+                "cancel" => {
+                    let name = self.name()?;
+                    let Some(i) = plan.find(name) else {
+                        return Err(self.error("unknown"));
+                    };
+                    Action::Cancel(i)
+                }
                 _ => return Err(self.error("event")),
             };
             plan.events.push(Event { tick, at, action });

@@ -28,6 +28,15 @@ impl Client {
         self.queue.push(Head { upload, offset: 0, length });
     }
 
+    pub fn cancel(&mut self, upload: usize) -> Option<Head> {
+        for i in 0..self.queue.len() {
+            if self.queue[i].upload == upload {
+                return Some(self.queue.remove(i));
+            }
+        }
+        None
+    }
+
     pub fn ready(&self) -> bool {
         !self.queue.is_empty() && self.meter.available() > 0
     }

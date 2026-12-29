@@ -14,6 +14,12 @@ impl Meter {
         self.credit
     }
 
+    // A second edit to this meter at the same tick sees the reduced credit.
+    pub fn replace(&mut self, limit: Limit) {
+        self.limit = limit;
+        self.credit = self.credit.min(limit.capacity);
+    }
+
     pub fn refill(&mut self) {
         let added = self.credit + self.limit.rate;
         self.credit = added.min(self.limit.capacity);
