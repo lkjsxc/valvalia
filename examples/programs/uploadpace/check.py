@@ -108,6 +108,26 @@ def mutation(engine, work):
     print(f"{engine} pointer oracle ABAB, scratch AABB rejected, single-client AA agrees")
 
 
+def probe(engine, name, refusal="", grants=()):
+    source = HERE / "probes" / f"{name}.vva"
+    cmd = [V, "run", source, *FLAGS, "--engine", engine, *grants]
+    proc = subprocess.run(cmd, capture_output=True, timeout=45)
+    diag = proc.stderr.decode()
+    if refusal:
+        assert proc.returncode == 1 and not proc.stdout and refusal in diag, (name, diag)
+    else:
+        assert proc.returncode == 0 and not proc.stdout and not diag, (name, diag)
+    print(engine, name, refusal or "passed")
+
+
+def limits(engine):
+    probe(engine, "clamp")
+    probe(engine, "excess", "excess.vva:5: R0009")
+    probe(engine, "nested", "nested.vva:7:5: E_CONTRACT sealed invariant requires a live guard")
+    probe(engine, "owner_first")
+    probe(engine, "nested_excess", "nested_excess.vva:7: R0009")
+
+
 def verify(engine, stage, work):
     samples = list(cases(stage))
     data = "".join(s + "\n" for s, _ in samples).encode()
@@ -117,13 +137,15 @@ def verify(engine, stage, work):
     compare(engine, run(command(engine, HERE / "main.vva"), data), samples)
     if stage >= 3:
         mutation(engine, work)
+    if stage >= 6:
+        limits(engine)
     return len(samples)
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 6))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 7))
     args = parser.parse_args()
     target = ROOT / "target" / "uploadpace"
     target.mkdir(parents=True, exist_ok=True)

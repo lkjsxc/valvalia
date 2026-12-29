@@ -1,4 +1,5 @@
 use crate::model::Limit;
+use std::marker::Invariant;
 
 #[derive(Clone, Copy)]
 pub struct Account {
@@ -24,7 +25,7 @@ impl Account {
     }
 }
 
-pub struct Meter {
+pub sealed struct Meter {
     capacity: usize,
     rate: usize,
     credit: usize,
@@ -32,6 +33,12 @@ pub struct Meter {
     cut: usize,
     overflow: usize,
     spent: usize,
+}
+
+impl Invariant for Meter {
+    fn holds(&self) -> bool {
+        self.credit <= self.capacity
+    }
 }
 
 impl Meter {
@@ -55,11 +62,17 @@ impl Meter {
 
     // A second edit to this meter at the same tick sees the reduced credit.
     pub fn replace(&mut self, limit: Limit) {
-        let kept = self.credit.min(limit.capacity);
-        self.cut += self.credit - kept;
-        self.credit = kept;
-        self.capacity = limit.capacity;
+        let lost = self.credit.saturating_sub(limit.capacity);
+        *self.install(limit) += lost;
+    }
+
+    fn install(&mut self, limit: Limit) -> &mut usize {
         self.rate = limit.rate;
+        self.capacity = limit.capacity;
+        if self.credit > limit.capacity {
+            self.credit = limit.capacity;
+        }
+        &mut self.cut
     }
 
     pub fn refill(&mut self) {

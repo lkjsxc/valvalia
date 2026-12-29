@@ -1,0 +1,15 @@
+use std::marker::Invariant;
+sealed(Link) struct Meter { balance: usize, cap: usize }
+impl Invariant for Meter { fn holds(&self) -> bool { self.balance <= self.cap } }
+sealed struct Link { client: Meter, balance: usize, cap: usize, queue: Vec<usize> }
+impl Invariant for Link { fn holds(&self) -> bool { self.balance <= self.cap } }
+impl Link {
+    fn spend(&mut self, n: usize) -> &mut Vec<usize> {
+        self.balance -= n; self.client.balance -= n; &mut self.queue
+    }
+    fn trial() -> usize {
+        let mut s = Link { client: Meter { balance: 4, cap: 5 }, balance: 7, cap: 9, queue: vec![0usize] };
+        s.spend(2)[0] += 2; s.client.balance * 100 + s.balance * 10 + s.queue[0]
+    }
+}
+pub fn main() { assert!(Link::trial() == 252); }

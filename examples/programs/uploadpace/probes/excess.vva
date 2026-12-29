@@ -1,0 +1,15 @@
+use std::marker::Invariant;
+sealed struct Meter { balance: usize, cap: usize, discarded: usize }
+impl Invariant for Meter { fn holds(&self) -> bool { self.balance <= self.cap } }
+impl Meter {
+    fn shrink(&mut self, cap: usize) -> &mut usize {
+        self.cap = cap;
+
+        &mut self.discarded
+    }
+    fn trial() -> usize {
+        let mut m = Meter { balance: 7, cap: 9, discarded: 0 };
+        *m.shrink(2) += 5; m.balance * 10 + m.discarded
+    }
+}
+pub fn main() { assert!(Meter::trial() == 25); }

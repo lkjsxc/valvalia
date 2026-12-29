@@ -52,14 +52,22 @@ The planner checks opening + added = cut + overflow + spent + closing. It
 replays every run, compares spent bytes at both levels, checks the exact
 remaining suffixes and partitions the input bytes into the three totals.
 
+The sealed meter permits a temporary excess inside `install`. It repairs
+the balance before lending the discarded-credit field to the caller.
+[Separate controls](probes/) test the two write orders for a nested client
+and its owner followed by a queue loan. On 68b1964e6 the owner-first order
+works. The client-first order is refused at the method with E_CONTRACT.
+Two unrepaired excesses must trap with R0009. The application keeps link
+and clients separate.
+
 From the repository root, with the compiler path exported, its library beside
 it and Rust on PATH, run
 
 ```sh
 p=examples/programs/uploadpace
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$p/fixtures/bounds.txt"
-python3 -B "$p/check.py" interpreter --through 5
-python3 -B "$p/check.py" native --through 5
+python3 -B "$p/check.py" interpreter --through 6
+python3 -B "$p/check.py" native --through 6
 ```
 
 In the first case of [pointer.txt](fixtures/pointer.txt) each meter has one
