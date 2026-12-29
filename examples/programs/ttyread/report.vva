@@ -22,20 +22,24 @@ fn list(out: &mut String, bytes: &[Byte]) {
     out.push_str("\n");
 }
 
-fn show(out: &mut String, step: &Step) {
-    if step.busy {
-        out.push_str(&format!("refuse {} busy\n", step.command));
-    }
+fn show(out: &mut String, step: &Step, script: &Script) {
     for c in &step.completed {
         out.push_str(&format!("read {} {} {} {}", c.request, c.start, c.end, reason(c.reason)));
         list(out, &c.bytes);
+    }
+    if let Some(refusal) = step.refusal {
+        out.push_str(&format!("refuse {} {}\n", step.command, refusal.label()));
+    }
+    if let Some(change) = step.change {
+        let audit = crate::settings::resolve(&script.profiles, step.command, change);
+        audit.write(out);
     }
 }
 
 fn finish(out: &mut String, terminal: &Terminal) {
     out.push_str("left");
     list(out, terminal.queue.remaining());
-    if terminal.rules.line {
+    if terminal.current.rules.line {
         out.push_str("records");
         for n in terminal.lines.sizes() {
             out.push_str(&format!(" {}", n));
@@ -45,7 +49,7 @@ fn finish(out: &mut String, terminal: &Terminal) {
     }
     if let Some(req) = terminal.pending {
         out.push_str(&format!("wait {} {} {} ", req.number, req.start, req.size));
-        if terminal.rules.line {
+        if terminal.current.rules.line {
             out.push_str("line\n");
         } else {
             if req.target == 0 {
@@ -62,12 +66,12 @@ fn finish(out: &mut String, terminal: &Terminal) {
 }
 
 pub fn replay(script: &Script) -> String {
-    let mut terminal = Terminal::new(script.profiles[script.first].rules);
+    let mut terminal = Terminal::new(script.first, script.profiles[script.first].rules);
     let mut out = String::new();
     let mut ledger = Ledger::new(script.events.len());
     for e in &script.events {
         let step = terminal.step(*e);
-        show(&mut out, &step);
+        show(&mut out, &step, script);
         ledger.apply(&step.changes);
     }
     finish(&mut out, &terminal);

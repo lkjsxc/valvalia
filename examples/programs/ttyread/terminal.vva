@@ -1,3 +1,4 @@
+use crate::settings::{Setting, Change, Refusal};
 use crate::audit::{Mark, received, returned};
 use crate::request::Request;
 use crate::lines::Lines;
@@ -6,7 +7,8 @@ use crate::buffer::Queue;
 use crate::translate::{Byte, translate};
 
 pub struct Terminal {
-    pub rules: Rules,
+    pub current: Setting,
+    pub previous: Option<Setting>,
     pub queue: Queue,
     pub lines: Lines,
     pub pending: Option<Request>,
@@ -33,25 +35,47 @@ pub struct Completion {
 
 pub struct Step {
     pub command: usize,
-    pub busy: bool,
+    pub refusal: Option<Refusal>,
+    pub change: Option<Change>,
     pub changes: Vec<Mark>,
     pub pending: Option<Request>,
     pub completed: Vec<Completion>,
 }
 
 impl Terminal {
-    pub fn new(rules: Rules) -> Terminal {
+    pub fn new(id: usize, rules: Rules) -> Terminal {
         Terminal {
-            rules,
+            current: Setting { id, rules },
+            previous: None,
             queue: Queue::new(),
             lines: Lines::new(),
             pending: None,
         }
     }
 
+    fn switch(&mut self, selected: Option<Setting>) -> Result<Change, Refusal> {
+        if self.pending.is_some() {
+            return Err(Refusal::Pending);
+        }
+        if self.queue.available() != 0 || self.lines.ready() || !self.lines.edit.is_empty() {
+            return Err(Refusal::Buffered);
+        }
+        let next = match selected {
+            Some(setting) => setting,
+            None => match self.previous {
+                Some(old) => old,
+                None => return Err(Refusal::NoPrevious),
+            },
+        };
+        let old = self.current;
+        self.previous = Some(old);
+        self.current = next;
+        Ok(Change { before: old.id, after: next.id })
+    }
+
     fn ready(&mut self, req: Request, now: usize) -> Option<Completion> {
         let mut size = req.size;
-        let reason = if self.rules.line {
+        let reason = if self.current.rules.line {
             if !self.lines.ready() {
                 return None;
             }
@@ -62,7 +86,7 @@ impl Terminal {
                 return None;
             }
             Reason::Minimum
-        } else if self.rules.timeout > 0 {
+        } else if self.current.rules.timeout > 0 {
             if self.queue.available() == 0 {
                 return None;
             }
@@ -89,7 +113,8 @@ impl Terminal {
     pub fn step(&mut self, event: Event) -> Step {
         let command = event.number;
         let mut completed = Vec::new();
-        let mut busy = false;
+        let mut refusal = None;
+        let mut change = None;
         let mut changes = Vec::new();
         // One command can observe an expiry and submit a new read.
         if let Some(req) = self.pending {
@@ -100,23 +125,35 @@ impl Terminal {
         match event.action {
             Action::Read(size) => {
                 if self.pending.is_some() {
-                    busy = true;
+                    refusal = Some(Refusal::Busy);
                 } else {
-                    let req = Request::start(command, event.tick, size, self.rules, self.queue.available());
+                    let req = Request::start(command, event.tick, size, self.current.rules, self.queue.available());
                     self.pending = Some(req);
                 }
             }
             Action::Byte(value) => {
-                let byte = translate(self.rules.cr, command, value);
-                received(&mut changes, byte, self.rules.line);
-                if self.rules.line {
+                let byte = translate(self.current.rules.cr, command, value);
+                received(&mut changes, byte, self.current.rules.line);
+                if self.current.rules.line {
                     self.lines.accept(&mut self.queue, byte, &mut changes);
                 } else {
                     self.queue.put(byte);
                     if let Some(mut req) = self.pending {
-                        req.arrival(event.tick, self.rules.timeout);
+                        req.arrival(event.tick, self.current.rules.timeout);
                         self.pending = Some(req);
                     }
+                }
+            }
+            Action::Select(id, rules) => {
+                match self.switch(Some(Setting { id, rules })) {
+                    Ok(record) => change = Some(record),
+                    Err(error) => refusal = Some(error),
+                }
+            }
+            Action::Back => {
+                match self.switch(None) {
+                    Ok(record) => change = Some(record),
+                    Err(error) => refusal = Some(error),
                 }
             }
             Action::Advance => {}
@@ -129,6 +166,6 @@ impl Terminal {
         for done in &completed {
             returned(&mut changes, &done.bytes, done.request);
         }
-        Step { command, completed, busy, changes, pending: self.pending }
+        Step { command, completed, refusal, change, changes, pending: self.pending }
     }
 }

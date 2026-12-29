@@ -75,7 +75,7 @@ impl<'a> Words<'a> {
         Ok(profiles)
     }
 
-    fn commands(&mut self) -> Result<Vec<Event>, Fault> {
+    fn commands(&mut self, profiles: &[Profile]) -> Result<Vec<Event>, Fault> {
         let mut events = Vec::new();
         let mut last = 0usize;
         while self.pos < self.fields.len() {
@@ -96,6 +96,11 @@ impl<'a> Words<'a> {
                 Action::Read(size)
             } else if verb == "byte" {
                 Action::Byte(self.number(255)? as u8)
+            } else if verb == "select" {
+                let id = self.lookup(profiles)?;
+                Action::Select(id, profiles[id].rules)
+            } else if verb == "back" {
+                Action::Back
             } else if verb == "advance" {
                 Action::Advance
             } else {
@@ -123,6 +128,6 @@ pub fn decode(bytes: &[u8]) -> Result<Script, Fault> {
     }
     let profiles = words.catalog()?;
     let first = words.lookup(&profiles)?;
-    let events = words.commands()?;
+    let events = words.commands(&profiles)?;
     Ok(Script { op: String::from(op), profiles, first, events })
 }

@@ -1,0 +1,54 @@
+use crate::script::{Profile, Rules};
+
+#[derive(Clone, Copy)]
+pub struct Setting {
+    pub id: usize,
+    pub rules: Rules,
+}
+
+#[derive(Clone, Copy)]
+pub struct Change {
+    pub before: usize,
+    pub after: usize,
+}
+
+#[derive(Clone, Copy)]
+pub enum Refusal {
+    Busy,
+    Pending,
+    Buffered,
+    NoPrevious,
+}
+
+impl Refusal {
+    pub fn label(&self) -> &'static str {
+        match *self {
+            Refusal::Busy => "busy",
+            Refusal::Pending => "pending",
+            Refusal::Buffered => "buffered",
+            Refusal::NoPrevious => "no-previous",
+        }
+    }
+}
+
+// An owner can retain the audit while the worker changes settings.
+// Only the owner resolves catalog IDs into borrowed names.
+pub struct Audit<'a> {
+    pub command: usize,
+    pub before: &'a str,
+    pub after: &'a str,
+}
+
+pub fn resolve<'a>(catalog: &'a [Profile], command: usize, change: Change) -> Audit<'a> {
+    Audit {
+        command,
+        before: catalog[change.before].name.as_str(),
+        after: catalog[change.after].name.as_str(),
+    }
+}
+
+impl<'a> Audit<'a> {
+    pub fn write(&self, out: &mut String) {
+        out.push_str(&format!("switch {} {} {}\n", self.command, self.before, self.after));
+    }
+}

@@ -28,6 +28,11 @@ def fixture(name):
 
 def cases(stage):
     yield fixture('decode')
+    if stage >= 7:
+        yield fixture("switch")
+        yield ("trace line l cr start l 0 select q", "error 9 unknown\n")
+        yield ("decode line l cr start l 0 select l 0 back",
+               "line l cr\nstart l\n1 0 select l\n2 0 back\n")
     if stage >= 6:
         yield fixture("audit")
     if stage >= 5:
@@ -105,7 +110,7 @@ def run(engine, stage, tmp):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', type=int, choices=range(1, 7), required=True)
+    parser.add_argument('--through', type=int, choices=range(1, 8), required=True)
     args = parser.parse_args()
     TARGET.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=TARGET) as tmp:

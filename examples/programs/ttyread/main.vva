@@ -6,6 +6,7 @@ mod buffer;
 mod lines;
 mod request;
 mod terminal;
+mod settings;
 mod report;
 
 fn execute(input: &[u8]) -> String {

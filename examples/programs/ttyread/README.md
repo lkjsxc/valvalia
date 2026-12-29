@@ -5,8 +5,8 @@ Replay invented inputs passed as individual arguments. No terminal, command exec
 ```sh
 p=examples/programs/ttyread
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "$(dirname "$VALVALIA_COMPILER")/library" --engine interpreter --grant args --grant out -- "$(cat "$p/fixtures/decode.in")"
-python3 -B "$p/check.py" interpreter --through 6
-python3 -B "$p/check.py" native --through 6
+python3 -B "$p/check.py" interpreter --through 7
+python3 -B "$p/check.py" native --through 7
 rustc --edition=2021 "$p/witness.rs" -o target/ttyread-rust
 target/ttyread-rust "$(cat "$p/fixtures/decode.in")"
 ```
@@ -17,7 +17,7 @@ Each argument holds one UTF-8 script with ASCII whitespace between fields. The g
 decode PROFILE... start NAME COMMAND...
 PROFILE = line NAME MAP | byte NAME MAP MIN TIMEOUT
 MAP = cr | keep
-COMMAND = TICK read SIZE | TICK byte VALUE | TICK advance
+COMMAND = TICK read SIZE | TICK byte VALUE | TICK advance | TICK select NAME | TICK back
 ```
 
 Use 1–16 unique names of 1–24 ASCII letters, digits or underscores. Ticks never decrease. Commands at a tick keep file order. Tick and timeout are at most 1,000,000, hence deadlines fit in 2,000,000. A script allows 512 commands, bounding buffered bytes and records by the same count. MIN is 0–512, SIZE 1–512 and VALUE 0–255. The decoder prints normalized commands with one-based numbers. Errors give the one-based token and cause, with token zero for frame errors. A dot on its own line ends each response. Limit each argument to 8,192 bytes and each response to 8 MiB. Pass 1–1,024 arguments within host command-line limits. An invalid argument count produces one unframed error.
@@ -35,3 +35,5 @@ Run `python3 -B examples/programs/ttyread/mutation.py interpreter` and again wit
 Use explain for a final row per input byte, ordered by origin. The last column identifies the request which returned a byte or the command that erased it. A newline is data, even when translated from 13. The control category covers 4, 21 and 127 in line mode. Queued includes the unfinished edit.
 
 The check compiles the same decoder with Rust and runs a separate Rust event loop with its own queue of records and timer. An additional test entry grid.vva needs only out. It generates 625 six-command scripts per profile, in base-five order. Python undoes erases backwards inside terminated segments and compares the third arrival with the first gap of at least two ticks. Both paths compare every response including leftovers.
+
+Select sets a profile by name. Back exchanges the current and previous settings. Either requires no pending read, queued data, records (even empty ones) or unfinished line, checked after expiry. Back also requires a previous profile. A refusal preserves both settings. Switch rows include command number and both names. The catalog stays at the owner. Each worker needs only the indices and scalar rules. Audit borrows the names while reporting, so it never clones catalog strings.

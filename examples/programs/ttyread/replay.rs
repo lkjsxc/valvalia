@@ -13,7 +13,8 @@ fn values(out: &mut String, bytes: impl IntoIterator<Item=Byte>) {
 
 pub fn run(script: &Script) -> String {
     let mut out = String::new();
-    let rules = script.profiles[script.first].rules;
+    let mut current = Some(&script.profiles[script.first]);
+    let mut previous = None;
     let mut log = std::collections::BTreeMap::<usize, (u8, String)>::new();
     let mut queue: VecDeque<Byte> = VecDeque::new();
     let mut lines: VecDeque<VecDeque<Byte>> = VecDeque::new();
@@ -22,6 +23,7 @@ pub fn run(script: &Script) -> String {
     let mut timer = None;
     for e in &script.events {
         let t = e.tick;
+        let rules = current.unwrap().rules;
         if let Some(deadline) = timer {
             if deadline <= t {
                 let (id, start, n) = waiting.take().unwrap();
@@ -66,6 +68,25 @@ pub fn run(script: &Script) -> String {
                 }
             }
             Action::Read(_) => writeln!(out, "refuse {} busy", e.number).unwrap(),
+            Action::Back | Action::Select(..) => {
+                let problem = if waiting.is_some() {
+                    Some("pending")
+                } else if !queue.is_empty() || !lines.is_empty() || !edit.is_empty() {
+                    Some("buffered")
+                } else if matches!(e.action, Action::Back) && previous.is_none() {
+                    Some("no-previous")
+                } else { None };
+                if let Some(why) = problem {
+                    writeln!(out, "refuse {} {why}", e.number).unwrap();
+                } else {
+                    match e.action {
+                        Action::Select(id, _) => previous = current.replace(&script.profiles[id]),
+                        _ => std::mem::swap(&mut previous, &mut current),
+                    }
+                    writeln!(out, "switch {} {} {}", e.number,
+                             previous.unwrap().name, current.unwrap().name).unwrap();
+                }
+            }
             Action::Advance => (),
         }
         let Some((id, start, size)) = waiting else { continue };
@@ -94,6 +115,7 @@ pub fn run(script: &Script) -> String {
         waiting = None;
         timer = None;
     }
+    let rules = current.unwrap().rules;
     out.push_str("left");
     if rules.line {
         values(&mut out, lines.iter().flatten().copied());

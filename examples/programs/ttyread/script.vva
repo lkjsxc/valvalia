@@ -16,6 +16,8 @@ pub struct Profile {
 pub enum Action {
     Read(usize),
     Byte(u8),
+    Select(usize, Rules),
+    Back,
     Advance,
 }
 
@@ -75,6 +77,8 @@ pub fn dump(script: &Script) -> String {
         match event.action {
             Action::Read(size) => out.push_str(&format!("read {}\n", size)),
             Action::Byte(value) => out.push_str(&format!("byte {}\n", value)),
+            Action::Select(id, _) => out.push_str(&format!("select {}\n", script.profiles[id].name)),
+            Action::Back => out.push_str("back\n"),
             Action::Advance => out.push_str("advance\n"),
         }
     }
