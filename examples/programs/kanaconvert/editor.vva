@@ -1,0 +1,278 @@
+use crate::catalog::Catalog;
+use crate::learning;
+use crate::delivery;
+use crate::batch::Range;
+use crate::owner::{self, Owner};
+use crate::index::{self, Index};
+use crate::lattice::{self, Table};
+use crate::tape::{self, Tape};
+use crate::wire::{fault, Fault, Fields};
+
+struct Confirmation {
+    reading: Tape,
+    counts: Vec<usize>,
+}
+
+pub struct Editor {
+    workers: Owner,
+    history: Vec<Confirmation>,
+    pub tape: Tape,
+    pub table: Table,
+    pub counts: Vec<usize>,
+    pub revision: usize,
+    pub version: usize,
+    trie: Index,
+    remaining: usize,
+}
+
+pub fn new(book: &Catalog, width: usize) -> Editor {
+    Editor {
+        workers: owner::new(book, width),
+        history: Vec::new(),
+        tape: tape::empty(),
+        table: lattice::new(),
+        counts: vec![0usize; book.words.len()],
+        revision: 0,
+        version: 0,
+        trie: index::build(book, 0, 1),
+        remaining: 65536,
+    }
+}
+
+impl Editor {
+    fn spend(&mut self, ends: usize) -> Result<(), Fault> {
+        let amount = ends * (self.counts.len() + 1);
+        if amount > self.remaining {
+            return Err(fault("work", 0));
+        }
+        self.remaining -= amount;
+        Ok(())
+    }
+
+    fn update(&mut self, book: &Catalog, fresh: bool) -> Result<(), Fault> {
+        if fresh {
+            self.spend(self.tape.len())?;
+            self.table = lattice::fresh(book, &self.tape, &self.counts)?;
+        } else {
+            self.spend(self.tape.len() - self.table.len())?;
+            while self.table.len() < self.tape.len() {
+                let end = self.table.len() + 1;
+                let edges = self.trie.ending(book, &self.tape.units, end, 0, &self.counts);
+                self.table.advance(book, &edges)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn append(&mut self, book: &Catalog, text: &str, field: usize, fresh: bool)
+        -> Result<(), Fault>
+    {
+        if self.workers.active() {
+            let mut proposal = self.tape.clone();
+            proposal.append(text, field)?;
+            let range = Range {
+                revision: self.revision + 1, version: self.version,
+                prefix: self.tape.len(), limit: proposal.len(),
+            };
+            self.spend(range.limit - range.prefix)?;
+            self.workers.update(book, &proposal, &self.counts, &mut self.table, range)?;
+            self.tape = proposal;
+        } else {
+            self.tape.append(text, field)?;
+            self.update(book, fresh)?;
+        }
+        self.revision += 1;
+        Ok(())
+    }
+
+    fn erase(&mut self, book: &Catalog, amount: usize, fresh: bool)
+        -> Result<bool, Fault>
+    {
+        if amount > self.tape.len() {
+            return Ok(false);
+        }
+        let keep = self.tape.len() - amount;
+        if self.workers.active() {
+            let range = Range {
+                revision: self.revision + 1, version: self.version,
+                prefix: keep, limit: keep,
+            };
+            self.workers.update(book, &self.tape, &self.counts, &mut self.table, range)?;
+            self.tape.truncate(keep);
+        } else {
+            self.tape.truncate(keep);
+            self.table.truncate(keep);
+            self.update(book, fresh)?;
+        }
+        self.revision += 1;
+        Ok(true)
+    }
+
+    fn confirm(&mut self, book: &Catalog, rank: usize, revision: usize, out: &mut String) -> Result<(), Fault> {
+        if revision != self.revision {
+            out.push_str("reject stale\n");
+            return Ok(());
+        }
+        let answers = self.table.answers();
+        if rank == 0 || rank > answers.len() {
+            out.push_str("reject rank\n");
+            return Ok(());
+        }
+        let path = &answers[rank - 1];
+        let text = path.text(book, &self.tape);
+        let delta = learning::occurrences(path, self.counts.len());
+        // Prices lose information once the count reaches the base.
+        // Save the actual counters and move the reading into history.
+        let mut updated = self.counts.clone();
+        let names = learning::apply(book, &mut updated, &delta);
+        let empty = tape::empty();
+        if self.workers.active() {
+            let range = Range {
+                revision: self.revision + 1, version: self.version + 1,
+                prefix: 0, limit: 0,
+            };
+            self.workers.update(book, &empty, &updated, &mut self.table, range)?;
+        } else {
+            self.table.truncate(0);
+        }
+        let reading = std::mem::replace(&mut self.tape, empty);
+        let counts = std::mem::replace(&mut self.counts, updated);
+        self.history.push(Confirmation { reading, counts });
+        learning::report(text, &names, out);
+        self.version += 1;
+        self.revision += 1;
+        Ok(())
+    }
+
+    fn undo(&mut self, book: &Catalog, fresh: bool, out: &mut String) -> Result<(), Fault> {
+        if self.tape.len() != 0 {
+            out.push_str("reject busy\n");
+            return Ok(());
+        }
+        if self.history.is_empty() {
+            out.push_str("reject history\n");
+            return Ok(());
+        }
+        if self.workers.active() {
+            let len = self.history.last().unwrap().reading.len();
+            self.spend(len)?;
+            let old = self.history.last().unwrap();
+            let range = Range {
+                revision: self.revision + 1, version: self.version + 1,
+                prefix: 0, limit: len,
+            };
+            self.workers.update(book, &old.reading, &old.counts, &mut self.table, range)?;
+        }
+        let saved = self.history.pop().unwrap();
+        self.tape = saved.reading;
+        self.counts = saved.counts;
+        if !self.workers.active() {
+            self.update(book, fresh)?;
+        }
+        self.version += 1;
+        self.revision += 1;
+        out.push_str("undo\n");
+        Ok(())
+    }
+
+    fn display(&self, book: &Catalog, out: &mut String) {
+        out.push_str(&format!("state {} {} {}\n", self.revision, self.tape.len(), self.version));
+        learning::totals(&self.counts, out);
+        self.table.show(book, &self.tape, out);
+    }
+}
+
+// Check one paste against appending one scalar at a time. A fresh scan
+// computes the entire prefix table. Compare even the nonwinning links,
+// so this also checks the two answers after every intermediate edit.
+pub fn verify(book: &Catalog, fields: &mut Fields<'_>, out: &mut String) -> Result<(), Fault> {
+    let mut edit = new(book, 0);
+    let mut n = 0usize;
+    while !fields.empty() {
+        n += 1;
+        if n > 128 {
+            return Err(fault("commands", fields.pos + 1));
+        }
+        let text = fields.take()?;
+        let whole = tape::read(text, fields.pos)?;
+        edit.spend(whole.len())?;
+        let clean = lattice::fresh(book, &whole, &edit.counts)?;
+        let mut keep = 0usize;
+        while keep < whole.len() && keep < edit.tape.len()
+            && edit.tape.units[keep] == whole.units[keep] {
+            keep += 1;
+        }
+        let remove = edit.tape.len() - keep;
+        if remove > 0 {
+            edit.erase(book, remove, false)?;
+        }
+        for i in 0..whole.len() {
+            if i >= keep {
+                let mut piece = String::new();
+                piece.push(whole.units[i]);
+                edit.append(book, &piece, fields.pos, false)?;
+            }
+            let end = i + 1;
+            if edit.tape.offsets[end] != whole.offsets[end] || !clean.same_row(&edit.table, end) {
+                return Err(fault("prefix", end));
+            }
+        }
+        edit.table.show(book, &edit.tape, out);
+        if out.len() > 1048576 {
+            return Err(fault("output", 0));
+        }
+    }
+    if n == 0 {
+        return Err(fault("missing", fields.pos + 1));
+    }
+    Ok(())
+}
+
+pub fn script(book: &Catalog, fields: &mut Fields<'_>, fresh: bool, width: usize,
+              schedule: crate::dispatch::Schedule, out: &mut String)
+    -> Result<(), Fault>
+{
+    let mut edit = new(book, width);
+    edit.workers.schedule = schedule;
+    let mut commands = 0usize;
+    while !fields.empty() {
+        commands += 1;
+        if commands > 128 {
+            return Err(fault("commands", fields.pos + 1));
+        }
+        let mut op = fields.take()?;
+        if op == "X" && width > 0 {
+            let kind = fields.take()?;
+            edit.workers.inject = delivery::parse(kind, fields.pos)?;
+            op = fields.take()?;
+        } else {
+            edit.workers.inject = delivery::FaultKind::Clean;
+        }
+        if op == "+" {
+            let text = fields.take()?;
+            edit.append(book, text, fields.pos, fresh)?;
+        } else if op == "-" {
+            let n = fields.number(1000000)?;
+            if !edit.erase(book, n, fresh)? {
+                out.push_str("reject erase\n");
+            }
+        } else if op == "!" {
+            let rank = fields.number(1000000)?;
+            let revision = fields.number(1000000)?;
+            edit.confirm(book, rank, revision, out)?;
+        } else if op == "~" {
+            edit.undo(book, fresh, out)?;
+        } else if op != "?" {
+            return Err(fault("command", fields.pos));
+        }
+        edit.workers.drain(out);
+        edit.display(book, out);
+        if out.len() > 1048576 {
+            return Err(fault("output", 0));
+        }
+    }
+    if commands == 0 {
+        return Err(fault("missing", fields.pos + 1));
+    }
+    Ok(())
+}

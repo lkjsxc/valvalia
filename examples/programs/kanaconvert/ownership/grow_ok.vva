@@ -1,0 +1,9 @@
+// expect: value true
+fn learned(words: &[String]) -> &str { words[0].as_str() }
+fn main() -> bool {
+    let mut words = vec![String::from("a")];
+    let name = learned(&words);
+    let n = name.len();
+    words.push(String::from("b"));
+    n == 1 && words.len() == 2
+}

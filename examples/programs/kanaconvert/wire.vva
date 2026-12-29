@@ -1,0 +1,111 @@
+// Tab-separated fields. Only the owner reads bytes or emits a response.
+pub struct Fault {
+    pub kind: &'static str,
+    pub field: usize,
+}
+
+pub fn fault(kind: &'static str, field: usize) -> Fault {
+    Fault { kind, field }
+}
+
+pub struct Fields<'a> {
+    pub cells: Vec<&'a str>,
+    pub pos: usize,
+}
+
+pub fn split(line: &str) -> Fields<'_> {
+    Fields { cells: line.split('\t').collect(), pos: 0 }
+}
+
+impl<'a> Fields<'a> {
+    pub fn empty(&self) -> bool {
+        self.pos == self.cells.len()
+    }
+
+    pub fn take(&mut self) -> Result<&'a str, Fault> {
+        if self.empty() {
+            return Err(fault("missing", self.pos + 1));
+        }
+        self.pos += 1;
+        Ok(self.cells[self.pos - 1])
+    }
+
+    pub fn number(&mut self, limit: usize) -> Result<usize, Fault> {
+        let text = self.take()?;
+        if text.is_empty() {
+            return Err(fault("number", self.pos));
+        }
+        let mut value = 0usize;
+        for byte in text.bytes() {
+            if byte < 48 || byte > 57 {
+                return Err(fault("number", self.pos));
+            }
+            // The preceding value is at most a million.
+            value = value * 10 + (byte - 48) as usize;
+            if value > limit {
+                return Err(fault("range", self.pos));
+            }
+        }
+        Ok(value)
+    }
+
+    pub fn word(&mut self, limit: usize) -> Result<String, Fault> {
+        let text = self.take()?;
+        let len = text.chars().count();
+        if len == 0 || len > limit {
+            return Err(fault("word", self.pos));
+        }
+        Ok(String::from(text))
+    }
+
+    pub fn finish(&self) -> Result<(), Fault> {
+        if self.empty() {
+            Ok(())
+        } else {
+            Err(fault("extra", self.pos + 1))
+        }
+    }
+}
+
+pub fn read_batch(input: &mut Stdin) -> Result<Vec<u8>, Fault> {
+    let mut data = Vec::new();
+    let mut block = [0u8; 4096];
+    loop {
+        let Ok(n) = input.read(&mut block) else {
+            return Err(fault("input", 0));
+        };
+        if n == 0 {
+            return Ok(data);
+        }
+        if data.len() + n > 2097152 {
+            return Err(fault("bytes", 0));
+        }
+        data.extend_from_slice(&block[..n]);
+    }
+}
+
+// Small positions and IDs dominate the trace. Append a digit directly
+// without allocating an intermediate formatted string for each word.
+pub fn number(out: &mut String, value: usize) {
+    if value >= 10 {
+        number(out, value / 10);
+    }
+    out.push((48u8 + (value % 10) as u8) as char);
+}
+pub fn column(out: &mut String, value: usize) {
+    if value == 0 {
+        out.push_str(" 0");
+    } else if value < 1000 {
+        out.push(' ');
+        if value >= 100 {
+            out.push((48u8 + (value / 100) as u8) as char);
+        }
+        if value >= 10 {
+            out.push((48u8 + (value / 10 % 10) as u8) as char);
+        }
+        out.push((48u8 + (value % 10) as u8) as char);
+    } else {
+        out.push(' ');
+        number(out, value);
+    }
+}
