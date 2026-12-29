@@ -55,6 +55,14 @@ def cases(n):
                 yield fixture(name).replace("replay", f"slots {count}", 1)
 
 
+    if n >= 9:
+        yield fixture("opposite")
+        yield fixture("old")
+        yield fixture("opposite")
+        for header in ("capture 9", "probe 9"):
+            yield fixture("multi").replace("slots 2", header, 1)
+
+
 def reader_pair():
     writer = fixture("reader") + "\nresolve"
     return writer, writer.replace("3 X W", "3 X R")
@@ -75,7 +83,8 @@ def compare(label, actual, want):
 def check(engine, n):
     blocks = list(cases(n))
     data = ("\n--\n".join(blocks) + "\n").encode()
-    want = "".join(map(expected, blocks)).encode()
+    history = set()
+    want = "".join(expected(block, history) for block in blocks).encode()
     assert 0 < len(data) <= 262144 and 0 < len(want) <= 8388608
     WORK.mkdir(parents=True, exist_ok=True)
     (WORK / "input").write_bytes(data)
@@ -96,7 +105,7 @@ def check(engine, n):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 9))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 10))
     args = parser.parse_args()
     try:
         check(args.engine, args.through)

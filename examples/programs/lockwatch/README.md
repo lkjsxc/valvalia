@@ -9,8 +9,8 @@ P=examples/programs/lockwatch
 mkdir -p target
 rustc --edition=2021 "$P/model.rs" -o target/watch
 target/watch < "$P/fixtures/trace.txt"
-python3 -B "$P/check.py" interpreter --through 8
-python3 -B "$P/check.py" native --through 8
+python3 -B "$P/check.py" interpreter --through 9
+python3 -B "$P/check.py" native --through 9
 ~~~
 
 Separate runs by a line containing two hyphens. Start with the header
@@ -91,3 +91,21 @@ The accepted rows stay in the owner's table. A slot keeps its keys and
 revision across rounds. A job includes its run, command, slot and revision
 plus a prior version for each changed key. Even an idle slot replies.
 The program records grants in key order regardless of slot order.
+
+## One committed instant
+
+The header capture K saves the two owned replies at command K for later
+testing in this input batch. Use probe K in a following run. On a valid
+command the owner withholds a reply, duplicates one, substitutes an old
+one and alters fields and payloads one at a time. The reject line lists
+the checks exercised. Missing prior evidence reports error prior.
+Finally the owner inspects the real pair in reverse order, then commits.
+For example, concatenate fixtures/old.txt and fixtures/opposite.txt with
+a separator between them. One has 2 waiting for 1 and the other has 1
+waiting for 2. No instant contains both edges.
+
+Tags alone cannot establish this. The owner checks all slots once, the
+exact key list and previous versions, surviving requests in order, the
+compatible prefix, grant times, newly admitted requests and every conflict.
+Only then does it install the rows and search the graph. No proposal writes
+through a shared reference. A failed check therefore leaves no writes to undo.

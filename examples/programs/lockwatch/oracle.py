@@ -1,5 +1,7 @@
 """Expected records from accepted requests in arrival order."""
 import re
+from copy import deepcopy
+from reference import challenge
 from reference import Model, edges
 from collections import Counter
 
@@ -43,10 +45,17 @@ def record(ids, op, who, name, mode):
     return f"{op} {who}"
 
 
-def expected(block):
+def expected(block, history=None):
+    if history is None:
+        history = set()
     lines = block.removesuffix("\n").split("\n")
     model = Model()
-    if lines[0] not in ("trace", "replay", "verify", "slots 1", "slots 2", "slots 3", "slots 4"):
+    special = re.fullmatch(r"(probe|capture) ([0-9]+)", lines[0])
+    if special and 1 <= int(special[2]) <= 96:
+        mode, target = special[1], int(special[2])
+    else:
+        mode, target = "", 0
+    if not mode and lines[0] not in ("trace", "replay", "verify", "slots 1", "slots 2", "slots 3", "slots 4"):
         return "error header\n--\n"
     ids, log = [], []
     for at, line in enumerate(lines[1:], 1):
@@ -55,7 +64,17 @@ def expected(block):
             break
         try:
             cmd = parse(line)
-            result = record(ids, *cmd) if lines[0] == "trace" else model.apply(at, *cmd)
+            if mode == "probe" and target == at:
+                old = deepcopy(model)
+                result = model.apply(at, *cmd)
+                if not history:
+                    model = old
+                    raise ValueError("prior")
+                log.append(challenge(old.requests, model))
+            else:
+                result = record(ids, *cmd) if lines[0] == "trace" else model.apply(at, *cmd)
+                if mode == "capture" and target == at:
+                    history.add(at)
         except ValueError as e:
             result = f"error {e}"
         log.append(f"{at} {result}\n")

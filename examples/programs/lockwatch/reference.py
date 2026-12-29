@@ -135,3 +135,20 @@ def group_lines(graph, labels):
         yield "cycle " + " ".join(map(str, path)) + "\n"
         for e in proof:
             yield f"via {evidence(labels, e)}\n"
+
+
+def challenge(before, model):
+    changed = [k for k, q in sorted(model.requests.items()) if before.get(k) != q]
+    text = "reject partial duplicate stale command revision slot idle"
+    if changed:
+        key = min(changed, key=lambda k: sum(k.encode()) % 2)
+        queue = model.requests[key]
+        text += " keys key version"
+        if queue:
+            text += " queue"
+        text += " prefix"
+        if len(granted(queue)) < len(queue):
+            text += " edges"
+        if set(granted(queue)) - model.prior:
+            text += " grants"
+    return text + "\n"

@@ -8,6 +8,7 @@ pub struct Request {
     pub at: usize,
 }
 
+#[derive(Clone)]
 pub struct Row {
     pub label: String,
     pub q: Vec<Request>,
@@ -23,7 +24,7 @@ impl Row {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Model {
     pub order: Vec<usize>,
     pub live: Vec<usize>,
@@ -31,6 +32,10 @@ pub struct Model {
 }
 
 impl Model {
+    pub fn check(&self, c: Command) -> Result<(), &'static str> {
+        self.clone().apply(c, 1).map(|_| ())
+    }
+
     pub fn apply(&mut self, c: Command, at: usize) -> Result<String, &'static str> {
         let id = c.id;
         match c.verb {

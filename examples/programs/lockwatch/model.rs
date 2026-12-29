@@ -1,5 +1,6 @@
 // Independent, executable comparison. Keep the wire format identical.
 mod locks;
+mod probes;
 mod groups;
 use std::io::{self, Read};
 use std::fmt::Write;
@@ -51,11 +52,13 @@ fn record(c: Command, ids: &mut Vec<usize>) -> Result<String, &'static str> {
     })
 }
 
-fn run(block: &str, out: &mut String) {
+fn run(block: &str, out: &mut String, captured: &mut bool) {
     let mut lines = block.lines();
     let mut model = locks::Model::default();
     let header = lines.next().unwrap_or("");
-    if !matches!(header, "trace" | "replay" | "verify" | "slots 1" | "slots 2" | "slots 3" | "slots 4") {
+    let capture = probes::line(header, "capture");
+    let probe = probes::line(header, "probe");
+    if capture.is_none() && probe.is_none() && !matches!(header, "trace" | "replay" | "verify" | "slots 1" | "slots 2" | "slots 3" | "slots 4") {
         out.push_str("error header\n");
         return;
     }
@@ -66,10 +69,21 @@ fn run(block: &str, out: &mut String) {
             out.push_str("97 error commands\n");
             break;
         }
+        let old = if probe == Some(at) { Some(probes::rows(&model)) } else { None };
         let r = parse(line).and_then(|c| match header {
             "trace" => record(c, &mut ids),
+            _ if probe == Some(at) && !*captured => {
+                model.check(c)?;
+                Err("prior")
+            }
             _ => model.apply(c, at),
         });
+        if r.is_ok() {
+            if capture == Some(at) { *captured = true; }
+            if let Some(old) = old {
+                writeln!(out, "{}", probes::evidence(&old, &model, &prior)).unwrap();
+            }
+        }
         writeln!(out, "{at} {}", r.unwrap_or_else(|e| format!("error {e}"))).unwrap();
         if header != "trace" { model.report(&mut prior, out); }
         if header == "verify" {
@@ -93,8 +107,9 @@ fn main() {
     if bytes.len() > 262144 { return println!("input limit"); }
     let Ok(text) = String::from_utf8(bytes) else { return println!("input encoding") };
     let mut out = String::new();
+    let mut captured = false;
     for block in text.split("\n--\n") {
-        run(block, &mut out);
+        run(block, &mut out, &mut captured);
         out.push_str("--\n");
         if out.len() > 8388608 { return println!("output limit"); }
     }

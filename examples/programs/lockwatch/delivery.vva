@@ -1,0 +1,85 @@
+// Exercise the same acceptance predicate as an ordinary delivery. Delay
+// the second reply, then present invalid sets, then retry the complete pair.
+use crate::batch::Reply;
+use crate::owner::Owner;
+use crate::plan::{Action, Job};
+use crate::validate;
+
+pub struct Round<'a> {
+    pub old: &'a Owner,
+    pub action: &'a Action,
+    pub jobs: &'a [Job],
+}
+
+impl<'a> Round<'a> {
+    fn rejected(&self, set: &[Reply], reason: &str) -> bool {
+        let state = self.old;
+        match validate::all(&state.table, &state.slots, state.run, self.action, self.jobs, set) {
+            Ok(()) => false,
+            Err(why) => why == reason,
+        }
+    }
+}
+
+fn corrupt(reply: &mut Reply, reason: &str) {
+    match reason {
+        "command" => reply.tag.at += 1,
+        "revision" => reply.tag.revision += 1,
+        "slot" => reply.tag.slot = 4,
+        "idle" => reply.idle = !reply.idle,
+        "keys" => reply.changes.clear(),
+        "key" => reply.changes[0].touch.key.push('x'),
+        "version" => reply.changes[0].touch.previous += 1,
+        "queue" => reply.changes[0].row.queue[0].id = 0,
+        "prefix" => reply.changes[0].row.held += 1,
+        "edges" => reply.changes[0].edges.clear(),
+        "grants" => reply.changes[0].grants.clear(),
+        _ => {}
+    }
+}
+
+pub fn challenge(round: &Round, pair: &[Reply], previous: &[Reply]) -> Result<String, &'static str> {
+    if previous.len() != 2 || pair.len() != 2 {
+        return Err("prior");
+    }
+    let mut trial = vec![pair[0].clone()];
+    if !round.rejected(&trial, "partial") {
+        return Err("partial");
+    }
+    trial.push(pair[0].clone());
+    if !round.rejected(&trial, "duplicate") {
+        return Err("duplicate");
+    }
+    trial[0] = previous[0].clone();
+    if !round.rejected(&trial, "stale") {
+        return Err("stale");
+    }
+    let mut line = String::from("reject partial duplicate stale");
+    let target = if pair[0].idle { 1usize } else { 0usize };
+    for reason in ["command", "revision", "slot", "idle", "keys", "key", "version",
+                   "queue", "prefix", "edges", "grants"] {
+        if pair[target].idle && reason == "keys" {
+            break;
+        }
+        if !pair[target].idle {
+            let change = &pair[target].changes[0];
+            if reason == "queue" && change.row.queue.is_empty() {
+                continue;
+            }
+            if reason == "edges" && change.edges.is_empty() {
+                continue;
+            }
+            if reason == "grants" && change.grants.is_empty() {
+                continue;
+            }
+        }
+        let mut bad = pair.to_vec();
+        corrupt(&mut bad[target], reason);
+        if !round.rejected(&bad, reason) {
+            return Err("challenge");
+        }
+        line.push(' ');
+        line.push_str(reason);
+    }
+    Ok(line)
+}

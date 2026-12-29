@@ -3,6 +3,7 @@ use crate::edges::{dependencies, Edge};
 use crate::trace::Op;
 use crate::plan::{Job, Tag, Action, Touch, Slot};
 
+#[derive(Clone)]
 pub struct Replacement {
     pub touch: Touch,
     pub row: Row,
@@ -10,6 +11,7 @@ pub struct Replacement {
     pub edges: Vec<Edge>,
 }
 
+#[derive(Clone)]
 pub struct Reply {
     pub tag: Tag,
     pub idle: bool,
