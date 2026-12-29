@@ -1,3 +1,4 @@
+use crate::ownership::Live;
 use crate::geometry::Summary;
 
 pub struct Totals {
@@ -17,7 +18,7 @@ impl Totals {
             self.count += 1;
             self.area += group.area;
             self.perimeter += group.perimeter;
-            group.write(out);
+            Live::hold(group).emit(out);
         }
     }
 

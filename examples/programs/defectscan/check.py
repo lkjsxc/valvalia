@@ -78,7 +78,7 @@ def rows(check):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 7), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 8), required=True)
     args = parser.parse_args()
     Path("target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir="target") as folder:
@@ -110,9 +110,16 @@ def main():
                                 (["#.#", "###", "#.#", "###"], "3 3 4")]:
                 result = oracle.replies(roll, 4)
                 result.insert(-1, f"peaks {peaks}\n")
+                runs_count = sum(len(re.findall("#+", row)) for row in roll)
+                groups = len(list(oracle.components(roll)))
+                result.insert(-1, f"balance {runs_count} {runs_count-groups} {groups} 0\n")
                 header = f"{len(roll[0])} 4 stats"
                 data = "\n".join([header, *roll, "end", ""]).encode()
                 check.expect("reuse", data, "".join(result).encode())
+        if args.through >= 7:
+            check.expect("abandon", b"5 4 stats\n#.#.#\n###..\n..x..\nend\n",
+                         b"row 0 0\ngroup 0 4 1 0 4 1 5 4\nrow 1 1\n"
+                         b"balance 4 2 1 1\nerror 2 2 byte\n")
         print(f"complete {args.engine} stages 1..{args.through} PASS {check.count} cases")
 
 

@@ -1,12 +1,13 @@
 use crate::contact::overlap;
 use crate::storage::{Peaks, dense};
+use crate::ownership::Balance;
 use crate::forest::Forest;
 use crate::geometry::Summary;
 use crate::runs::{Run, scan};
 
 pub struct Front {
     pub peaks: Peaks,
-    groups: Vec<Summary>,
+    pub balance: Balance,
     runs: Vec<Run>,
     labels: Vec<usize>,
     rule: usize,
@@ -14,11 +15,11 @@ pub struct Front {
 
 impl Front {
     pub fn new(rule: usize) -> Front {
-        Front { peaks: Peaks::new(), groups: Vec::new(), runs: Vec::new(), labels: Vec::new(), rule }
+        Front { peaks: Peaks::new(), balance: Balance::new(), runs: Vec::new(), labels: Vec::new(), rule }
     }
 
-    pub fn advance(&mut self, row: usize, marks: &[u8]) -> Vec<Summary> {
-        let groups = std::mem::take(&mut self.groups);
+    pub fn advance(&mut self, row: usize, marks: &[u8],
+                   groups: Vec<Summary>) -> (Vec<Summary>, Vec<Summary>) {
         let old = groups.len();
         let mut forest = Forest::new(groups);
         let mut runs = Vec::new();
@@ -27,6 +28,7 @@ impl Front {
         // no later current run needs to look at that old run.
         let mut start = 0usize;
         for current in scan(marks, 0, marks.len()) {
+            self.balance.runs += 1;
             let id = forest.insert(row, current);
             while start < self.runs.len() && self.runs[start].right < current.left {
                 start += 1;
@@ -34,7 +36,7 @@ impl Front {
             let mut previous = start;
             while previous < self.runs.len() && self.runs[previous].left <= current.right {
                 if let Some(n) = overlap(self.runs[previous], current, self.rule) {
-                    forest.connect(self.labels[previous], id, n);
+                    forest.connect(self.labels[previous], id, n, &mut self.balance);
                 }
                 previous += 1;
             }
@@ -44,13 +46,9 @@ impl Front {
         let (live, closed) = forest.finish(&mut labels);
         self.peaks.observe(self.runs.len(), runs.len(), old, live.len() + closed.len(), marks.len());
         assert!(dense(&labels, live.len()));
-        self.groups = live;
         self.runs = runs;
         self.labels = labels;
-        closed
-    }
-
-    pub fn flush(self) -> Vec<Summary> {
-        self.groups
+        self.balance.emitted += closed.len();
+        (live, closed)
     }
 }

@@ -7,7 +7,7 @@ with its library alongside. Put rustc and Python 3 on PATH.
 V=$VALVALIA_COMPILER
 "$V" run examples/programs/defectscan/main.vva --no-store --library-dir "${V%/*}/library" --engine native --grant input --grant out < examples/programs/defectscan/fixtures/bad.in
 for engine in interpreter native; do
-    python3 -B examples/programs/defectscan/check.py "$engine" --through 6
+    python3 -B examples/programs/defectscan/check.py "$engine" --through 7
 done
 ```
 
@@ -23,5 +23,8 @@ With `4 stats` or `8 stats` a peaks line before the end reply counts
 two rows of runs, forest nodes and combined forest plus result summary slots.
 For width W the counts are at most 2W, 2W and 4W. These exclude spare capacity.
 Every current run receives a dense group number before the old links disappear.
+The balance line gives runs, successful unions, emitted groups and abandoned
+live groups. Each pending summary is linear between rows. The indexed forest
+uses ordinary optional records and verifies that every slot is drained.
 Errors terminate the stream with the zero-based row, column and reason.
 The 80-byte header has its own column numbers at row zero.

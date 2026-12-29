@@ -6,7 +6,6 @@ pub struct Key {
     pub column: usize,
 }
 
-#[derive(Copy, Clone)]
 pub struct Summary {
     pub key: Key,
     pub area: usize,

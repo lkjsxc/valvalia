@@ -7,6 +7,8 @@ mod front;
 mod output;
 mod storage;
 mod plan;
+mod ownership;
+use ownership::Live;
 
 use input::{Fault, Reader};
 use front::Front;
@@ -21,6 +23,7 @@ fn roll(reader: &mut Reader, out: &mut Stdout, size: plan::Plan) -> bool {
     let rule = size.rule;
     let mut state = Front::new(rule);
     let mut row = 0usize;
+    let mut pending: Vec<Live> = Vec::new();
     let mut totals = Totals::new();
     loop {
         match reader.row(width, row) {
@@ -28,22 +31,46 @@ fn roll(reader: &mut Reader, out: &mut Stdout, size: plan::Plan) -> bool {
                 if rule == 0 {
                     runs::describe(row, &marks, out);
                 } else {
-                    totals.row(row, state.advance(row, &marks), out);
+                    let mut groups = Vec::new();
+                    while let Some(item) = pending.pop() {
+                        groups.push(item.open());
+                    }
+                    let (mut live, closed) = state.advance(row, &marks, groups);
+                    while let Some(summary) = live.pop() {
+                        pending.push(Live::hold(summary));
+                    }
+                    state.balance.reconcile(pending.len());
+                    totals.row(row, closed, out);
                 }
                 row += 1;
             }
             Ok(None) => {
+                let mut last = Vec::new();
+                while let Some(item) = pending.pop() {
+                    last.push(item.open());
+                }
+                state.balance.emitted += last.len();
+                state.balance.reconcile(0);
                 if rule == 0 {
                     out.write(b"end\n");
                 } else {
                     if size.stats {
                         state.peaks.write(out);
+                        state.balance.write(out);
                     }
-                    totals.end(state.flush(), out);
+                    totals.end(last, out);
                 }
                 return true;
             }
             Err(error) => {
+                while let Some(item) = pending.pop() {
+                    item.abandon();
+                    state.balance.abandoned += 1;
+                }
+                state.balance.reconcile(0);
+                if size.stats {
+                    state.balance.write(out);
+                }
                 report(out, row, error);
                 return false;
             }

@@ -2,16 +2,21 @@
 // Parent links are private to one transition. Keys never depend on these ids.
 use crate::geometry::Summary;
 use crate::runs::Run;
+use crate::ownership::{Live, unite, Balance};
 
 pub struct Forest {
     parent: Vec<usize>,
     size: Vec<usize>,
-    values: Vec<Summary>,
+    values: Vec<Option<Summary>>,
 }
 
 impl Forest {
-    pub fn new(values: Vec<Summary>) -> Forest {
+    pub fn new(initial: Vec<Summary>) -> Forest {
         let mut parent = Vec::new();
+        let mut values = Vec::new();
+        for summary in initial {
+            values.push(Some(summary));
+        }
         for i in 0..values.len() {
             parent.push(i);
         }
@@ -23,7 +28,7 @@ impl Forest {
         let index = self.values.len();
         self.parent.push(index);
         self.size.push(1);
-        self.values.push(Summary::new(row, run));
+        self.values.push(Some(Summary::new(row, run)));
         index
     }
 
@@ -40,7 +45,7 @@ impl Forest {
         }
     }
 
-    pub fn connect(&mut self, first: usize, second: usize, shared: usize) {
+    pub fn connect(&mut self, first: usize, second: usize, shared: usize, balance: &mut Balance) {
         let a = self.root(first);
         let b = self.root(second);
         let (keep, lose) = if self.size[a] >= self.size[b] {
@@ -49,19 +54,18 @@ impl Forest {
             (b, a)
         };
         if keep != lose {
-            let mut summary = self.values[keep];
-            let other = self.values[lose];
-            if other.key.before(summary.key) {
-                summary.key = other.key;
-            }
-            summary.include(other);
-            self.values[keep] = summary;
+            let summary = self.values[keep].take().unwrap();
+            let other = self.values[lose].take().unwrap();
+            let reversed = other.key.before(summary.key);
+            let result = unite(Live::hold(summary), Live::hold(other), reversed);
+            self.values[keep] = Some(result.open());
+            balance.merges += 1;
             let more = self.size[lose];
             self.size[keep] += more;
             self.parent[lose] = keep;
         }
         // Shared sides belong to the pixels, even in an existing group.
-        self.values[keep].perimeter -= 2 * shared;
+        self.values[keep].as_mut().unwrap().perimeter -= 2 * shared;
     }
 
     pub fn finish(mut self, labels: &mut [usize]) -> (Vec<Summary>, Vec<Summary>) {
@@ -73,14 +77,17 @@ impl Forest {
             let root = self.root(*label);
             if new_id[root] == missing {
                 new_id[root] = active.len();
-                active.push(self.values[root]);
+                active.push(self.values[root].take().unwrap());
             }
             *label = new_id[root];
         }
         for id in 0..missing {
             if self.parent[id] == id && new_id[id] == missing {
-                closed.push(self.values[id]);
+                closed.push(self.values[id].take().unwrap());
             }
+        }
+        for entry in self.values {
+            assert!(entry.is_none());
         }
         (active, closed)
     }
