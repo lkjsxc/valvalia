@@ -171,3 +171,23 @@ def streams():
     yield "8 0 2 2 0 0 1 6", "error 8 chunks\n"
     yield "8 0 2 2 0 0 1 1 3", "error 9 chunk\n"
     yield "8 0 2 2 0 0 1 2 1 2", "error 10 rows\n"
+
+
+def bands():
+    # At left x=3 the first two shifts belong to distinct slots (d=0,2)
+    # or to the same slot (d=0,1). Losing the second can change confidence.
+    yield Scene(4, 1, 3, 0, 1, [5]*4, [8, 5, 9, 5])
+    yield Scene(4, 1, 3, 0, 2, [5]*4, [8, 6, 9, 5])
+    yield Scene(4, 1, 3, 0, 2, [5]*4, [8, 9, 6, 5])
+    yield textured(4, 4, 0, 1)
+    yield textured(6, 7, 4, 1)
+    yield textured(6, 6, 5, 2)
+
+
+def split_cases():
+    for p in bands():
+        for slots in range(1, 5):
+            sizes = [1]*p.h if slots == 2 else [p.h//2, 0, p.h-p.h//2]
+            yield stream(p, sizes, 9, [slots])
+    yield "9 0 2 2 0 0 1 0", "error 8 slots\n"
+    yield "9 0 2 2 0 0 1 5", "error 8 slots\n"

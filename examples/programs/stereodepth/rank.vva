@@ -59,3 +59,16 @@ fn write_hit(hit: Option<Hit>, out: &mut String) {
         None => out.push('-'),
     }
 }
+
+impl Top {
+    // An omitted local hit has at least two better distinct shifts from
+    // its own range, so it cannot be needed in the global top two.
+    pub fn merge(&mut self, part: Top) {
+        if let Some(first) = part.first {
+            self.add(first);
+        }
+        if let Some(second) = part.second {
+            self.add(second);
+        }
+    }
+}

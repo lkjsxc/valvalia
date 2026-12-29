@@ -176,7 +176,7 @@ impl Pair {
 fn solve(line: &str) -> Reply<String> {
     if line.len() > 65536 { return Err((0, "bytes")); }
     let mut fields = Fields { values: line.split(' ').filter(|x| !x.is_empty()).collect(), pos: 0 };
-    let mode = fields.get(1, 8, "mode")?;
+    let mode = fields.get(1, 9, "mode")?;
     let id = fields.get(0, 999999999, "id")?;
     let w = fields.get(1, 256, "width")?;
     let h = fields.get(1, 256, "height")?;
@@ -189,6 +189,10 @@ fn solve(line: &str) -> Reply<String> {
         (fields.get(0, 1, "direction")?, fields.get(0, w-1, "x")?, fields.get(0, h-1, "y")?)
     } else { (0, 0, 0) };
     let mut p = Pair { w, h, d, r, margin, images: [vec![], vec![]] };
+    if mode == 9 {
+        fields.get(1,4,"slots")?;
+        return stream::read(&mut fields, &mut p);
+    }
     if mode == 8 { return stream::read(&mut fields, &mut p); }
     for _ in 0..h {
         for row in &mut p.images {

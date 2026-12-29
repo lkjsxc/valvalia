@@ -1,0 +1,32 @@
+use crate::chunks::{self, Schedule};
+use crate::input::{Fields, Fault, Shape};
+use crate::merge;
+use crate::partition;
+use crate::proposal;
+use crate::release;
+
+fn consume(
+    f: &mut Fields, s: Shape, schedule: Schedule, slots: usize, out: &mut String,
+) -> Result<(), Fault> {
+    let mut book = release::new(s);
+    let mut state = partition::initial(s, slots);
+    for size in schedule.lengths {
+        let chunk = chunks::read(f, s, book.accepted, size)?;
+        let replies = proposal::serial(&state, &chunk);
+        let rows = merge::combine(s, &replies);
+        proposal::install(&mut state, replies);
+        book.commit(chunk.end, rows, out);
+    }
+    chunks::finish(f, s, book.accepted)?;
+    book.finish(out);
+    Ok(())
+}
+
+pub fn request(f: &mut Fields, s: Shape, out: &mut String) -> Result<(), Fault> {
+    let slots = f.read(1, partition::MAX_SLOTS, "slots")?;
+    let schedule = chunks::schedule(f, s)?;
+    if let Err(e) = consume(f, s, schedule, slots, out) {
+        out.push_str(&format!("incomplete {} {}\n", e.at, e.kind));
+    }
+    Ok(())
+}

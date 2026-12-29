@@ -10,13 +10,18 @@ mod rolling;
 mod chunks;
 mod release;
 mod stream;
+mod ranges;
+mod partition;
+mod merge;
+mod proposal;
 mod input;
 
 fn request(line: &[u8], out: &mut String) -> Result<(), input::Fault> {
     let mut fields = input::Fields::new(line);
-    let mode = fields.read(1, 8, "mode")?;
+    let mode = fields.read(1, 9, "mode")?;
     let shape = input::header(&mut fields)?;
     if mode == 8 { return stream::request(&mut fields, shape, out); }
+    if mode == 9 { return ranges::request(&mut fields, shape, out); }
     let point = if mode >= 2 && mode <= 4 {
         geometry::query(&mut fields, shape)?
     } else {

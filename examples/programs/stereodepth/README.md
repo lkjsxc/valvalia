@@ -5,8 +5,8 @@ Run from the repository root with a valvalia compiler and its adjacent library.
 ```sh
 P=examples/programs/stereodepth
 "$VALVALIA_COMPILER" run "$P/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter --grant input --grant out < "$P/fixtures/pair.txt"
-python3 -B "$P/check.py" interpreter --through 8
-python3 -B "$P/check.py" native --through 8
+python3 -B "$P/check.py" interpreter --through 9
+python3 -B "$P/check.py" native --through 9
 ```
 
 One line per request, unsigned decimals separated by spaces. Start with
@@ -88,3 +88,12 @@ No sample rows are synthesized. For example,
 ```text
 8 42 3 1 1 0 1 2 0 1 1 2 7 1 9 7
 ```
+
+Mode 9 adds `slots` (1 to 4) before the mode 8 chunk count. Consecutive
+ranges divide D+1 shifts evenly, giving any remainder to the first slots.
+Each slot keeps its ring between chunks. The owner merges two distinct
+candidates per direction and center, then applies confidence. A second
+candidate can be tied with the winner in the *same* range, so one local
+winner could incorrectly turn ambiguity into acceptance. The owner checks
+the merged rankings against the complete diagnostic costs. Output matches
+mode 8 independent of the partition.

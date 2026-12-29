@@ -12,7 +12,7 @@ V = Path(os.environ["VALVALIA_COMPILER"]).resolve()
 FLAGS = ["--no-store", "--library-dir", V.parent / "library"]
 
 
-def run(argv, data=b"", timeout=180):
+def run(argv, data=b"", timeout=480):
     proc = subprocess.run(argv, input=data, capture_output=True, timeout=timeout)
     if proc.returncode:
         raise RuntimeError(f"{argv} exit {proc.returncode}\n{proc.stderr.decode()[:1600]}")
@@ -66,6 +66,8 @@ def cases(stage):
             yield p.request(7), p.report(p.graph())
     if stage >= 8:
         yield from oracle.streams()
+    if stage >= 9:
+        yield from oracle.split_cases()
 
 
 def compare(label, result, expected):

@@ -1,0 +1,32 @@
+// A proposal owns scratch sums. The owner still has every accepted band.
+use crate::chunks::Chunk;
+use crate::costs::Row;
+use crate::partition::State;
+use crate::rolling::Band;
+use crate::stream;
+
+pub struct Reply {
+    pub slot: usize,
+    pub next: Band,
+    pub rows: Vec<Row>,
+}
+
+pub fn propose(state: &State, chunk: &Chunk, slot: usize) -> Reply {
+    let mut next = state.bands[slot].clone();
+    let rows = stream::feed(&mut next, chunk);
+    Reply { slot, next, rows }
+}
+
+pub fn serial(state: &State, chunk: &Chunk) -> Vec<Reply> {
+    let mut replies = Vec::with_capacity(state.bands.len());
+    for slot in 0..state.bands.len() {
+        replies.push(propose(state, chunk, slot));
+    }
+    replies
+}
+
+pub fn install(state: &mut State, replies: Vec<Reply>) {
+    for reply in replies {
+        state.bands[reply.slot] = reply.next;
+    }
+}
