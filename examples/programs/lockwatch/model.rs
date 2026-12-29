@@ -2,6 +2,7 @@
 mod locks;
 mod probes;
 mod audit;
+mod speed;
 mod groups;
 use std::io::{self, Read};
 use std::fmt::Write;
@@ -111,6 +112,9 @@ fn main() {
     io::stdin().take(262145).read_to_end(&mut bytes).unwrap();
     if bytes.len() > 262144 { return println!("input limit"); }
     let Ok(text) = String::from_utf8(bytes) else { return println!("input encoding") };
+    if std::env::args().nth(1).as_deref() == Some("--profile") {
+        return speed::run(&text);
+    }
     let mut out = String::new();
     let mut captured = false;
     for block in text.split("\n--\n") {

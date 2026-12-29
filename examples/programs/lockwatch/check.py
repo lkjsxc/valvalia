@@ -7,6 +7,7 @@ import subprocess
 from oracle import expected
 from histories import histories
 from mutation import omission
+from speed import measurements
 
 HERE = Path(__file__).resolve().parent
 WORK = Path("target/lockwatch")
@@ -91,6 +92,15 @@ def compare(label, actual, want):
         raise AssertionError(f"{label} line {index+1} got {a[index:index+2]} expected {b[index:index+2]}")
 
 
+def profile(engine, rust):
+    blocks = [fixture(name) for name in ("hot", "sparse", "churn")]
+    data = ("\n--\n".join(blocks) + "\n").encode()
+    (WORK / "profile.input").write_bytes(data)
+    cmd = [V, "run", HERE / "profile.vva", *FLAGS, "--engine", engine, *GRANTS, "--grant", "clock"]
+    outputs = [("rust", run([rust, "--profile"], data)), (engine, run(cmd, data))]
+    measurements(engine, blocks, outputs, WORK, compare)
+
+
 def check(engine, n):
     blocks = list(cases(n))
     data = ("\n--\n".join(blocks) + "\n").encode()
@@ -101,7 +111,7 @@ def check(engine, n):
     (WORK / "input").write_bytes(data)
     (WORK / "expected").write_bytes(want)
     rust = WORK / "model"
-    run(["rustc", "--edition=2021", HERE / "model.rs", "-o", rust])
+    run(["rustc", "-O", "--edition=2021", HERE / "model.rs", "-o", rust])
     compare("rust", run([rust], data), want)
     cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
     compare(engine, run(cmd, data), want)
@@ -109,6 +119,8 @@ def check(engine, n):
         def execute(path, batch):
             return run([V, "run", path, *FLAGS, "--engine", engine, *GRANTS], batch)
         omission(HERE, WORK, reader_pair(), execute, compare)
+    if n >= 11:
+        profile(engine, rust)
     print(f"complete through {n} {engine} and Rust: {len(blocks)}/{len(blocks)} traces, "
           f"{len(want.splitlines())} lines each")
 
@@ -116,7 +128,7 @@ def check(engine, n):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 11))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 12))
     args = parser.parse_args()
     try:
         check(args.engine, args.through)

@@ -9,8 +9,8 @@ P=examples/programs/lockwatch
 mkdir -p target
 rustc --edition=2021 "$P/model.rs" -o target/watch
 target/watch < "$P/fixtures/trace.txt"
-python3 -B "$P/check.py" interpreter --through 10
-python3 -B "$P/check.py" native --through 10
+python3 -B "$P/check.py" interpreter --through 11
+python3 -B "$P/check.py" native --through 11
 ~~~
 
 Separate runs by a line containing two hyphens. Start with the header
@@ -120,3 +120,65 @@ and every reader it needs. See fixtures/history.txt. At line 9 transaction
 2 is fourth on Shelf. Writer 3 needs readers 1 and 9 to leave. At line
 11 resolution removes 3, so 2 joins them. The final replay starts from
 an empty table and checks its observation against the original one.
+
+## Graph maintenance measurements
+
+The separate profile entry has a clock grant. Feed only the fixed, valid
+workloads below, in the given order. It expects at most 8 KiB of input,
+no resolve and at most 96 commands per case. A malformed workload may
+trap. The cumulative check compares every decision, ordered dependency
+(ticket positions and holder status), live count, group, path and work
+counter with Python before reporting times.
+
+~~~sh
+{ cat "$P/fixtures/hot.txt"; echo --; cat "$P/fixtures/sparse.txt"; echo --; cat "$P/fixtures/churn.txt"; } > target/watch.input
+rustc -O --edition=2021 "$P/model.rs" -o target/watch
+target/watch --profile < target/watch.input
+for engine in interpreter native; do
+  "$VALVALIA_COMPILER" run "$P/profile.vva" --engine "$engine" --no-store --library-dir "$(dirname "$VALVALIA_COMPILER")/library" --grant input --grant out --grant clock < target/watch.input
+done
+~~~
+
+The harness first produces a common post-command state outside the timed
+region. Each strategy maintains a separate graph from those states.
+
+* Rebuild refreshes all lists and counts from scratch.
+* Replace copies only touched queues and replaces their whole edge lists.
+* Prefix is the program's update. It also skips equal leading edges when
+  subtracting old and adding new incoming counts.
+
+The three work numbers count inspected tickets (one waiter and all its
+predecessors per scan), edge removals plus insertions charged to counts,
+and copied queue entries. The two ns fields sum elapsed nanoseconds for
+maintenance including the queue copies, then for group and cycle search.
+Compilation, parsing, the common replay, verification and printing are
+outside both intervals. Rust uses ordered maps and a reachability search.
+These are single short runs on a shared machine. Clock overhead, allocation
+and scheduling can dominate, especially for the smallest native intervals.
+
+### Example measurement
+
+One run on a shared Linux x86-64 AMD Ryzen 9 9955HX with rustc 1.97.0
+and valvalia at 68b1964e6. Each time is maintenance / search in microseconds.
+The final column divides total interpreter time by total native time.
+The Rust times come from the interpreter comparison run.
+
+| Workload | Method | Visits / changes / copies | Interpreter | Native | Rust | Ratio |
+| --- | --- | --- | --- | --- | --- | --- |
+| hot | rebuild | 352 / 506 / 78 | 537,034.7 / 672,891.9 | 50.4 / 104.6 | 25.4 / 152.1 | 7,805× |
+| hot | replace | 352 / 506 / 78 | 432,433.4 / 560,966.8 | 34.6 / 93.0 | 13.2 / 132.1 | 7,784× |
+| hot | prefix | 352 / 66 / 78 | 170,020.8 / 654,706.6 | 19.0 / 92.4 | 34.3 / 126.7 | 7,402× |
+| sparse | rebuild | 13 / 10 / 300 | 262,572.8 / 72,627.4 | 56.1 / 13.6 | 27.3 / 7.2 | 4,807× |
+| sparse | replace | 9 / 6 / 28 | 89,098.7 / 68,230.5 | 13.7 / 11.8 | 6.1 / 4.5 | 6,151× |
+| sparse | prefix | 9 / 4 / 28 | 61,915.7 / 49,842.2 | 13.4 / 11.3 | 5.8 / 3.9 | 4,513× |
+| churn | rebuild | 60 / 68 / 81 | 167,820.5 / 129,466.4 | 21.1 / 27.4 | 6.4 / 10.6 | 6,129× |
+| churn | replace | 46 / 48 / 57 | 90,951.4 / 101,453.0 | 12.8 / 26.2 | 5.2 / 7.3 | 4,924× |
+| churn | prefix | 46 / 28 / 57 | 87,154.0 / 134,882.5 | 11.7 / 25.7 | 5.9 / 6.8 | 5,937× |
+
+On the long queue, replacing the unchanged prefix used to remove then
+restore incoming counts for the same dependencies. Skipping that prefix
+reduced maintenance from 432 to 170 ms in the interpreter and from 34.6
+to 19.0 µs natively. Rust took longer with the prefix check on that input.
+The longest single interval was the interpreter's 673 ms group search
+on the long queue after rebuilding. That queue has no cycle and reaches
+66 dependencies. The [25-line input](fixtures/hot.txt) reproduces the case.

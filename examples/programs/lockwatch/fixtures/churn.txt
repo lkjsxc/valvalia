@@ -1,0 +1,28 @@
+churn
+begin 1
+request 1 Log R
+begin 2
+request 2 Log W
+begin 3
+request 3 Log R
+cancel 2
+begin 4
+request 4 Log W
+begin 5
+request 5 Log R
+cancel 4
+begin 6
+request 6 Log W
+begin 7
+request 7 Log R
+cancel 6
+begin 8
+request 8 Log W
+begin 9
+request 9 Log R
+cancel 8
+cancel 9
+cancel 7
+cancel 5
+cancel 3
+cancel 1

@@ -14,13 +14,28 @@ fn adjust(entry: hash_map::Entry<'_, usize, usize, RandomState>, add: bool) {
 }
 
 pub fn install(graph: &mut Graph, index: usize, edges: Vec<Edge>) {
-    for edge in &graph.lists[index] {
-        adjust(graph.incoming.entry(edge.blocker.id), false);
+    replace(graph, index, edges, true);
+}
+
+// Appending a waiter cannot alter any earlier wait. During removals stop
+// the skip at the first difference, including holder and grant transitions.
+pub fn replace(graph: &mut Graph, index: usize, edges: Vec<Edge>, skip: bool) -> usize {
+    let previous = &graph.lists[index];
+    let mut shared = 0;
+    if skip {
+        while shared < previous.len() && shared < edges.len() && previous[shared] == edges[shared] {
+            shared += 1;
+        }
     }
-    for edge in &edges {
-        adjust(graph.incoming.entry(edge.blocker.id), true);
+    let changes = previous.len() + edges.len() - 2 * shared;
+    for i in shared..previous.len() {
+        adjust(graph.incoming.entry(previous[i].blocker.id), false);
+    }
+    for i in shared..edges.len() {
+        adjust(graph.incoming.entry(edges[i].blocker.id), true);
     }
     graph.lists[index] = edges;
+    changes
 }
 
 pub fn empty() -> Graph {

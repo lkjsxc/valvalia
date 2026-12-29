@@ -114,7 +114,7 @@ impl Model {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Edge<'a> {
     pub label: &'a str,
     pub src: Request,

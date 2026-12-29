@@ -1,0 +1,57 @@
+// A separate entry so ordinary replay needs no clock. Feed trusted
+// benchmark fixtures only. No resolve commands occur in this workload.
+mod locks;
+mod trace;
+mod report;
+mod labels;
+mod incoming;
+mod edges;
+mod cycles;
+mod measure;
+
+use crate::measure::{Stats, Strategy};
+
+fn measure_run(block: &str, strategy: Strategy, clock: &mut Clock, log: &mut String) {
+    let mut table = locks::Table::new();
+    let mut graph = incoming::empty();
+    let mut stats = Stats::zero();
+    let mut lines = block.lines();
+    let name = lines.next().unwrap();
+    log.push_str(&format!("case {} {}\n", name, strategy.name()));
+    for (i, line) in lines.enumerate() {
+        let at = i + 1;
+        assert!(at <= trace::COMMANDS);
+        let c = match trace::decode(line, at) {
+            Ok(c) => c,
+            Err(_) => {
+                log.push_str("invalid workload\n");
+                return;
+            }
+        };
+        assert!(c.op != trace::Op::Resolve);
+        let decision = table.apply(&c).unwrap();
+        let start = clock.nanoseconds().unwrap();
+        measure::refresh(&table, &mut graph, &c, strategy, &mut stats);
+        let ready = clock.nanoseconds().unwrap();
+        let groups = cycles::search(&table.live, &graph);
+        let done = clock.nanoseconds().unwrap();
+        stats.maintenance += ready - start;
+        stats.search += done - ready;
+        assert!(incoming::same(&graph, &table.graph));
+        measure::receipt(&table, &graph, &groups, &decision, log);
+    }
+    stats.report(log);
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, mut clock: Clock) {
+    let bytes = input.read_to_end().unwrap();
+    assert!(bytes.len() <= 8192);
+    let text = String::from_utf8(bytes).unwrap();
+    for block in text.split("\n--\n") {
+        for strategy in [Strategy::Rebuild, Strategy::Replace, Strategy::Prefix] {
+            let mut log = String::new();
+            measure_run(block, strategy, &mut clock, &mut log);
+            out.write(log.as_bytes());
+        }
+    }
+}
