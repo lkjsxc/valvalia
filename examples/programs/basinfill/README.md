@@ -7,8 +7,8 @@ valvalia executable with an adjacent library directory and Rust on PATH.
 export VALVALIA_COMPILER="$PWD/target/valvalia"
 P=examples/programs/basinfill
 "$VALVALIA_COMPILER" run "$P/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$P/fixtures/map.txt"
-python3 -B "$P/check.py" interpreter --through 4
-python3 -B "$P/check.py" native --through 4
+python3 -B "$P/check.py" interpreter --through 5
+python3 -B "$P/check.py" native --through 5
 rustc --edition=2021 -O "$P/witness.rs" -o target/basin-rust
 target/basin-rust < "$P/fixtures/map.txt"
 ```
@@ -37,6 +37,11 @@ already have put a cheaper frontier cell on the queue. A value of 256
 means unknown internally.
 
 `fill` adds depth rows, checked volume and the first deepest index. Run
-`--through 4` to also run a scratch diagonal-step mutation. The corner hole
+`--through 5` to also run a scratch diagonal-step mutation. The corner hole
 in [the control pair](fixtures/diagonal.txt) must have no effect on the
 center. A hole directly above it drains the center.
+
+`route` answers each ask with name, spill, steps, lower-height test and
+the route including both ends. `blocked` means the search one unit lower
+failed. `floor` means zero. Breadth-first expansion in ascending neighbor
+order gives the shortest path and then the lexicographically first one.

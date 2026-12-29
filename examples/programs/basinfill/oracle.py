@@ -47,3 +47,39 @@ def fill(grid, area, extra=()):
     return (matrix("spill", levels, len(grid[0])) +
             matrix("depth", depths, len(grid[0])) +
             f"volume {sum(depths)*area} deepest {depths.index(max(depths))}\n")
+
+
+def escape(grid, start, extra=()):
+    w, h = len(grid[0]), len(grid)
+    ground = sum(grid, [])
+    exits = edges(w, h).union(extra)
+    if w*h <= 16:
+        def paths(path):
+            if path[-1] in exits:
+                yield (max(ground[i] for i in path), len(path), path)
+            else:
+                for v in adjacent(w, h, path[-1]):
+                    if v not in path:
+                        yield from paths(path + [v])
+        height, _, cells = min(paths([start]))
+        return height, cells
+    height = threshold(grid, extra)[start]
+    # Build distances from all eligible goals, then descend greedily.
+    dist = {i: 0 for i in exits if ground[i] <= height}
+    todo = list(dist)
+    for i in todo:
+        for j in adjacent(w, h, i):
+            if j not in dist and ground[j] <= height:
+                dist[j] = dist[i] + 1
+                todo.append(j)
+    cells = [start]
+    while cells[-1] not in exits:
+        i = cells[-1]
+        cells.append(min(j for j in adjacent(w, h, i) if dist.get(j) == dist[i]-1))
+    return height, cells
+
+
+def route(grid, name, cell, extra=(), tag="route"):
+    height, cells = escape(grid, cell, extra)
+    proof = "blocked" if height else "floor"
+    return f"{tag} {name} {height} {len(cells)-1} {proof} {cells}\n"

@@ -18,7 +18,8 @@ fn number(word: &str, line: usize, field: usize, limit: usize,
 fn header(line: &str) -> Result<Plan, Fault> {
     let fields: Vec<&str> = line.split_ascii_whitespace().collect();
     if fields.len() != 4 { return Err(fault(1, 0, "header")); }
-    if fields[0] != "map" && fields[0] != "near" && fields[0] != "spill" && fields[0] != "fill" {
+    if fields[0] != "map" && fields[0] != "near" && fields[0] != "spill" && fields[0] != "fill"
+        && fields[0] != "route" {
         return Err(fault(1, 1, "mode"));
     }
     let width = number(fields[1], 1, 2, 4096, "width")?;

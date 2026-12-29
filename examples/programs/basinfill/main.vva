@@ -1,3 +1,4 @@
+mod route;
 mod volume;
 mod queue;
 mod flood;
@@ -8,6 +9,12 @@ mod parse;
 use crate::terrain::{Plan, Fault};
 
 fn run(plan: &Plan, out: &mut String) -> Result<(), Fault> {
+    if plan.mode == "route" {
+        let g = &plan.grid;
+        let open = flood::outlets(g);
+        let s = flood::fresh(g, &open, &mut flood::zero());
+        return route::queries(g, &open, &s, &plan.commands, out);
+    }
     if plan.mode == "spill" || plan.mode == "fill" {
         let g = &plan.grid;
         let surface = flood::fresh(g, &flood::outlets(g), &mut flood::zero());

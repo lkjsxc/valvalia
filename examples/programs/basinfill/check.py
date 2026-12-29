@@ -12,7 +12,7 @@ V = Path(os.environ["VALVALIA_COMPILER"]).resolve()
 FLAGS = ["--no-store", "--library-dir", V.parent / "library"]
 GRANTS = ["--grant", "input", "--grant", "out"]
 FIX = HERE / "fixtures"
-LATEST = 4
+LATEST = 5
 
 
 def call(argv, data=b"", limit=120):
@@ -67,6 +67,15 @@ def examples(stage):
         for grid in terrain_cases():
             for area in (1, 4):
                 yield request("fill", grid, area), oracle.fill(grid, area), False
+
+
+    if stage >= 5:
+        for grid in [*terrain_cases(), [[0]*3 for _ in range(3)]]:
+            w = len(grid[0])
+            cells = range(w*len(grid))
+            queries = [f"ask c{i} {i//w} {i%w}" for i in cells]
+            expected = "".join(oracle.route(grid, f"c{i}", i) for i in cells)
+            yield request("route", grid, 1, queries), expected, False
 
 
 def terrain_cases():
