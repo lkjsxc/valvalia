@@ -1,0 +1,62 @@
+mod wire;
+mod catalog;
+
+use wire::{Error, fail};
+
+fn request(raw: &str) -> Result<String, Error> {
+    let mut reader = wire::open(raw);
+    let mode = reader.tag()?;
+    let sources = catalog::read(&mut reader)?;
+    let input = catalog::input(&mut reader)?;
+    reader.end()?;
+    if mode == b'I' {
+        return Ok(catalog::describe(&sources, &input));
+    }
+    Err(fail("mode", 0))
+}
+
+fn answer(bytes: &[u8]) -> Result<String, Error> {
+    if bytes.len() > wire::FRAME {
+        return Err(fail("frame", wire::FRAME));
+    }
+    for i in 0..bytes.len() {
+        if bytes[i] < 32 || bytes[i] > 126 {
+            return Err(fail("byte", i));
+        }
+    }
+    let raw = std::str::from_utf8(bytes).unwrap();
+    let text = request(raw)?;
+    if text.len() > wire::OUTPUT {
+        return Err(fail("output", wire::OUTPUT));
+    }
+    Ok(text)
+}
+
+fn send(out: &mut Stdout, bytes: &[u8]) {
+    match answer(bytes) {
+        Ok(text) => out.write(text.as_bytes()),
+        Err(e) => out.write(format!("error {} {}\n", e.kind, e.at).as_bytes()),
+    }
+    out.write(b".\n");
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let mut record = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        let n = input.read(&mut buf).unwrap();
+        if n == 0 { break; }
+        for i in 0..n {
+            let byte = buf[i];
+            if byte == b'\n' {
+                send(&mut out, &record);
+                record.clear();
+            } else if record.len() <= wire::FRAME {
+                record.push(byte);
+            }
+        }
+    }
+    if !record.is_empty() {
+        send(&mut out, &record);
+    }
+}

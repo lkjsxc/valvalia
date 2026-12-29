@@ -1,0 +1,110 @@
+use std::fmt::Write;
+use std::io::{self, BufRead};
+
+type Failure = (&'static str, usize);
+type Answer<T> = Result<T, Failure>;
+
+struct Reader<'a> {
+    data: &'a str,
+    at: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn tag(&mut self) -> Answer<u8> {
+        let b = *self.data.as_bytes().get(self.at).ok_or(("short", self.at))?;
+        self.at += 1;
+        Ok(b)
+    }
+    fn num(&mut self, bound: usize) -> Answer<usize> {
+        let start = self.at;
+        let mut value = 0;
+        loop {
+            match self.tag()? {
+                b':' if self.at > start + 1 => return Ok(value),
+                d @ b'0'..=b'9' => value = value * 10 + usize::from(d - b'0'),
+                _ => return Err(("digit", self.at - 1)),
+            }
+            if value > bound { return Err(("limit", start)); }
+        }
+    }
+    fn text(&mut self, limit: usize, empty: bool) -> Answer<&'a str> {
+        let start = self.at;
+        let n = self.num(limit)?;
+        if !empty && n == 0 { return Err(("empty", start)); }
+        let s = self.data.get(self.at..self.at+n).ok_or(("short", self.at))?;
+        self.at += n;
+        Ok(s)
+    }
+}
+
+#[derive(Clone)]
+struct Row<'a> {
+    cmd: &'a str,
+    arg: usize,
+    name: &'a str,
+}
+
+struct Source<'a> {
+    id: usize,
+    label: &'a str,
+    rows: Vec<Row<'a>>,
+}
+
+fn source<'a>(r: &mut Reader<'a>) -> Answer<Source<'a>> {
+    let id = r.num(1000000)?;
+    let label = r.text(128, false)?;
+    let mut rows = vec![];
+    for _ in 0..r.num(128)? {
+        let at = r.at;
+        let cmd = r.text(128, true)?;
+        let arg = r.num(512)?;
+        if cmd.is_empty() != (arg == 0) { return Err(("route", at)); }
+        rows.push(Row { cmd, arg, name: r.text(128, false)? });
+    }
+    Ok(Source { id, label, rows })
+}
+
+fn field(s: &str) -> String { format!("{}:{s}", s.len()) }
+
+fn run(line: &[u8]) -> Answer<String> {
+    if line.len() > 65536 { return Err(("frame", 65536)); }
+    if let Some(i) = line.iter().position(|c| !(32..=126).contains(c)) {
+        return Err(("byte", i));
+    }
+    let mut r = Reader { data: std::str::from_utf8(line).unwrap(), at: 0 };
+    let mode = r.tag()?;
+    let mut sources: Vec<Source> = vec![];
+    for _ in 0..r.num(8)? {
+        let at = r.at;
+        let cat = source(&mut r)?;
+        if sources.iter().any(|old| old.id == cat.id) { return Err(("duplicate", at)); }
+        sources.push(cat);
+    }
+    let cursor = r.num(1000000)?;
+    let line = r.text(512, true)?;
+    if cursor > line.len() { return Err(("cursor", cursor)); }
+    if r.at != r.data.len() { return Err(("tail", r.at)); }
+    let mut out = String::new();
+    if mode == b'I' {
+        writeln!(out, "line {cursor} {}", field(line)).unwrap();
+        for src in sources {
+            writeln!(out, "provider {} {}", src.id, field(src.label)).unwrap();
+            for row in src.rows {
+                writeln!(out, "row {} {} {}", field(row.cmd), row.arg, field(row.name)).unwrap();
+            }
+        }
+        return Ok(out);
+    }
+    Err(("mode", 0))
+}
+
+fn main() {
+    for frame in io::stdin().lock().split(b'\n') {
+        match run(&frame.unwrap()) {
+            Ok(s) if s.len() <= 262144 => print!("{s}"),
+            Ok(_) => println!("error output 262144"),
+            Err((kind, at)) => println!("error {kind} {at}"),
+        }
+        println!(".");
+    }
+}

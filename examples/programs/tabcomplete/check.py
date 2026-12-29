@@ -1,0 +1,93 @@
+"""Compare complete replies from one engine and an independent Rust reader."""
+import argparse
+import difflib
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+HERE = Path(__file__).resolve().parent
+TMP = Path("target/tabcomplete")
+COMPILER = Path(os.environ["VALVALIA_COMPILER"]).resolve()
+LIB = ["--no-store", "--library-dir", str(COMPILER.parent / "library")]
+
+
+def n(x):
+    return f"{x}:"
+
+
+def field(s):
+    return n(len(s)) + s
+
+
+def provider(src):
+    key, label, rows = src
+    body = "".join(field(cmd) + n(arg) + field(name) for cmd, arg, name in rows)
+    return n(key) + field(label) + n(len(rows)) + body
+
+
+def frame(mode, line="", pos=0, sources=()):
+    return mode + n(len(sources)) + "".join(map(provider, sources)) + n(pos) + field(line)
+
+
+def inputs():
+    yield (HERE / "sample.in").read_text().rstrip("\n"), (HERE / "sample.out").read_text()
+    yield "I0:0:0:", "line 0 0:\n"
+    yield frame("I", " a  ", 4), "line 4 4: a  \n"
+    yield frame("I", "a", 2), "error cursor 2\n"
+    yield frame("I", "a\t", 0), "error byte 8\n"
+    yield b"I0:1:1:\xff", "error byte 7\n"
+    yield "I0:0:3:ab", "error short 7\n"
+    yield "I0:0:0: ", "error tail 7\n"
+    yield "I0:x:0:", "error digit 3\n"
+    yield "I9:", "error limit 1\n"
+    yield "I0:0:513:", "error limit 5\n"
+    yield "I1:4:1:x129:", "error limit 8\n"
+    yield "I1:4:0:", "error empty 5\n"
+    yield "I1:4:1:x1:0:0:0:", "error empty 14\n"
+    yield "I1:4:1:x1:0:1:1:x", "error route 10\n"
+    yield "I2:4:1:x0:4:1:y0:", "error duplicate 10\n"
+
+
+def cases(stage):
+    yield from inputs()
+
+
+def command(engine, path):
+    return [COMPILER, "run", path, *LIB, "--engine", engine, "--grant", "input", "--grant", "out"]
+
+
+def execute(cmd, data=b""):
+    return subprocess.run(cmd, input=data, stdout=subprocess.PIPE, check=True, timeout=50).stdout
+
+
+def compare(label, actual, expected):
+    if actual != expected:
+        diff = difflib.unified_diff(expected.decode().splitlines(True),
+                                    actual.decode().splitlines(True), "expected", label, n=2)
+        raise AssertionError("".join(diff)[:1500])
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("engine", choices=("native", "interpreter"))
+    parser.add_argument("--through", type=int, choices=range(1, 2), required=True)
+    args = parser.parse_args()
+    TMP.mkdir(parents=True, exist_ok=True)
+    tests = list(cases(args.through))
+    data = b"".join((s if isinstance(s, bytes) else s.encode()) + b"\n" for s, _ in tests)
+    expected = "".join(s + ".\n" for _, s in tests).encode()
+    (TMP / "cases.in").write_bytes(data)
+    (TMP / "expected").write_bytes(expected)
+    rust = TMP / "comparison"
+    execute(["rustc", "--edition=2021", "-O", HERE / "witness.rs", "-o", rust])
+    compare("rust", execute([rust], data), expected)
+    compare(args.engine, execute(command(args.engine, HERE / "main.vva"), data), expected)
+    print(f"complete through {args.through} {args.engine} and Rust {len(tests)}/{len(tests)} records")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as error:
+        sys.exit(f"failed {error}")

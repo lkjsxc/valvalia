@@ -1,0 +1,72 @@
+use crate::wire::{Error, Reader, fail, field, LINE, NAME, PROVIDERS, ROWS};
+
+pub struct Row {
+    pub command: String,
+    pub arg: usize,
+    pub name: String,
+}
+
+pub struct Catalog {
+    pub id: usize,
+    pub label: String,
+    pub rows: Vec<Row>,
+}
+
+pub struct Input {
+    pub line: String,
+    pub cursor: usize,
+}
+
+pub fn input(r: &mut Reader<'_>) -> Result<Input, Error> {
+    let cursor = r.number(1000000)?;
+    let line = r.text(LINE, true)?;
+    if cursor > line.len() {
+        return Err(fail("cursor", cursor));
+    }
+    Ok(Input { line, cursor })
+}
+
+pub fn provider(r: &mut Reader<'_>) -> Result<Catalog, Error> {
+    let id = r.number(1000000)?;
+    let label = r.text(NAME, false)?;
+    let size = r.number(ROWS)?;
+    let mut rows = Vec::new();
+    for _ in 0..size {
+        let at = r.at;
+        let command = r.text(NAME, true)?;
+        let arg = r.number(LINE)?;
+        if (arg == 0) != command.is_empty() {
+            return Err(fail("route", at));
+        }
+        let name = r.text(NAME, false)?;
+        rows.push(Row { command, arg, name });
+    }
+    Ok(Catalog { id, label, rows })
+}
+
+pub fn read(r: &mut Reader<'_>) -> Result<Vec<Catalog>, Error> {
+    let count = r.number(PROVIDERS)?;
+    let mut sources: Vec<Catalog> = Vec::new();
+    for _ in 0..count {
+        let at = r.at;
+        let cat = provider(r)?;
+        for old in &sources {
+            if old.id == cat.id {
+                return Err(fail("duplicate", at));
+            }
+        }
+        sources.push(cat);
+    }
+    Ok(sources)
+}
+
+pub fn describe(sources: &[Catalog], input: &Input) -> String {
+    let mut text = format!("line {} {}\n", input.cursor, field(&input.line));
+    for cat in sources {
+        text.push_str(&format!("provider {} {}\n", cat.id, field(&cat.label)));
+        for row in &cat.rows {
+            text.push_str(&format!("row {} {} {}\n", field(&row.command), row.arg, field(&row.name)));
+        }
+    }
+    text
+}
