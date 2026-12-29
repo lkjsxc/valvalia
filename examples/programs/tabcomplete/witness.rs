@@ -66,6 +66,45 @@ fn source<'a>(r: &mut Reader<'a>) -> Answer<Source<'a>> {
 
 fn field(s: &str) -> String { format!("{}:{s}", s.len()) }
 
+#[derive(Default)]
+struct Word {
+    start: usize,
+    end: usize,
+    ends: Vec<usize>,
+    forbidden: Vec<usize>,
+    text: String,
+}
+
+fn scan(line: &str) -> Answer<Vec<Word>> {
+    let mut raw = line.char_indices().peekable();
+    let mut words = vec![];
+    while let Some((start, c)) = raw.next() {
+        if c == ' ' { continue; }
+        let mut word = Word { start, ..Word::default() };
+        let mut quote = None;
+        let mut next = Some((start, c));
+        while let Some((i, ch)) = next {
+            match ch {
+                ' ' if quote.is_none() => break,
+                '"' => quote = if quote.is_some() { None } else { Some(i) },
+                _ => {
+                    let (pos, value) = if ch == '\\' {
+                        word.forbidden.push(i + 1);
+                        raw.next().ok_or(("escape", i))?
+                    } else { (i, ch) };
+                    word.text.push(value);
+                    word.ends.push(pos + 1);
+                }
+            }
+            word.end = raw.peek().map_or(line.len(), |p| p.0);
+            next = raw.next();
+        }
+        if let Some(at) = quote { return Err(("quote", at)); }
+        words.push(word);
+    }
+    Ok(words)
+}
+
 fn run(line: &[u8]) -> Answer<String> {
     if line.len() > 65536 { return Err(("frame", 65536)); }
     if let Some(i) = line.iter().position(|c| !(32..=126).contains(c)) {
@@ -92,6 +131,15 @@ fn run(line: &[u8]) -> Answer<String> {
             for row in src.rows {
                 writeln!(out, "row {} {} {}", field(row.cmd), row.arg, field(row.name)).unwrap();
             }
+        }
+        return Ok(out);
+    }
+    let words = scan(line)?;
+    if mode == b'W' {
+        for word in &words {
+            write!(out, "word {} {} {}", word.start, word.end, field(&word.text)).unwrap();
+            for end in &word.ends { write!(out, " {end}").unwrap(); }
+            out.push('\n');
         }
         return Ok(out);
     }

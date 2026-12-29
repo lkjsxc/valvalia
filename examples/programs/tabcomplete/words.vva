@@ -1,0 +1,89 @@
+use crate::wire::{Error, fail, field};
+
+// Store coordinates only. Both plain and escaped tokens retain a precise
+// correspondence to the input, including a closing quote after the last byte.
+pub struct Word {
+    pub start: usize,
+    pub end: usize,
+    pub ends: Vec<usize>,
+    pub escapes: Vec<usize>,
+    pub plain: bool,
+}
+
+fn scan(line: &[u8], start: usize) -> Result<Word, Error> {
+    let mut at = start;
+    let mut ends = Vec::new();
+    let mut escapes = Vec::new();
+    let mut quoted = false;
+    let mut opening = start;
+    let mut plain = true;
+    while at < line.len() {
+        let b = line[at];
+        if b == b' ' && !quoted { break; }
+        if b == b'"' {
+            plain = false;
+            if !quoted { opening = at; }
+            quoted = !quoted;
+            at += 1;
+            continue;
+        }
+        if b == b'\\' {
+            plain = false;
+            at += 1;
+            if at == line.len() {
+                return Err(fail("escape", at - 1));
+            }
+            escapes.push(at);
+        }
+        at += 1;
+        ends.push(at);
+    }
+    if quoted {
+        return Err(fail("quote", opening));
+    }
+    Ok(Word { start, end: at, ends, escapes, plain })
+}
+
+pub fn parse(line: &str) -> Result<Vec<Word>, Error> {
+    let mut at = 0usize;
+    let mut result = Vec::new();
+    let bytes = line.as_bytes();
+    while at < bytes.len() {
+        if bytes[at] == b' ' {
+            at += 1;
+        } else {
+            let word = scan(bytes, at)?;
+            at = word.end;
+            result.push(word);
+        }
+    }
+    Ok(result)
+}
+
+impl Word {
+    // The byte immediately before each end is exactly the decoded byte.
+    // No other input bytes need copying. Plain words use the original slice.
+    pub fn spelling<'a>(&self, line: &'a str, decoded: &'a mut String) -> &'a str {
+        if self.plain {
+            return &line[self.start..self.end];
+        }
+        for &end in &self.ends {
+            decoded.push(line.as_bytes()[end - 1] as char);
+        }
+        decoded.as_str()
+    }
+}
+
+pub fn report(line: &str, words: &[Word]) -> String {
+    let mut out = String::new();
+    for word in words {
+        let mut scratch = String::new();
+        let text = word.spelling(line, &mut scratch);
+        out.push_str(&format!("word {} {} {}", word.start, word.end, field(text)));
+        for &end in &word.ends {
+            out.push_str(&format!(" {}", end));
+        }
+        out.push('\n');
+    }
+    out
+}

@@ -49,8 +49,67 @@ def inputs():
     yield "I2:4:1:x0:4:1:y0:", "error duplicate 10\n"
 
 
+class Line:
+    """Write known pieces forwards. No parsing of the assembled line."""
+
+    def __init__(self):
+        self.raw = ""
+        self.words = []
+        self.forbidden = set()
+
+    def spaces(self, count):
+        self.raw += " " * count
+        return self
+
+    def word(self, *pieces):
+        start = len(self.raw)
+        ends = []
+        text = ""
+        for kind, value in pieces:
+            if kind == "q":
+                self.raw += '"'
+            for c in value:
+                if kind == "e" or (kind == "q" and c in '"\\'):
+                    self.raw += "\\"
+                    self.forbidden.add(len(self.raw))
+                text += c
+                self.raw += c
+                ends.append(len(self.raw))
+            if kind == "q":
+                self.raw += '"'
+        assert len(self.raw) > start
+        self.words.append((start, len(self.raw), text, ends))
+        return self
+
+
+def mixed():
+    yield Line()
+    yield Line().spaces(3)
+    yield Line().word(("q", ""))
+    yield Line().spaces(2).word(("p", "go")).spaces(2).word(("q", "a b")).spaces(2)
+    yield Line().word(("p", "a"), ("q", "b c"), ("e", ' "\\'), ("p", "d"))
+    yield Line().word(("q", 'a"\\'), ("q", ""), ("p", "b")).spaces(1).word(("e", " "))
+    yield Line().word(("e", "\\"), ("q", " "), ("e", '"'))
+    yield Line().word(("p", "run")).spaces(1).word(("q", "x"), ("p", "y")).spaces(1)
+
+
+def words():
+    for line in mixed():
+        report = ""
+        for start, end, text, ends in line.words:
+            report += f"word {start} {end} {field(text)}"
+            report += "".join(f" {p}" for p in ends) + "\n"
+        yield frame("W", line.raw), report
+    yield frame("W", 'x "abc'), "error quote 2\n"
+    yield frame("W", '""x"'), "error quote 3\n"
+    yield frame("W", 'x\\'), "error escape 1\n"
+    yield frame("W", '"x\\'), "error escape 2\n"
+
+
 def cases(stage):
     yield from inputs()
+    if stage >= 2:
+        yield from words()
 
 
 def command(engine, path):
@@ -71,7 +130,7 @@ def compare(label, actual, expected):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("native", "interpreter"))
-    parser.add_argument("--through", type=int, choices=range(1, 2), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 3), required=True)
     args = parser.parse_args()
     TMP.mkdir(parents=True, exist_ok=True)
     tests = list(cases(args.through))
