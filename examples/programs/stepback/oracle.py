@@ -192,11 +192,34 @@ def batches(raw, commands, uninterrupted):
     head, config, *lines = raw.splitlines()
     identity = config.split()[1]
     accepted, report, seq = [], "", 1
+    generation, pending = 1, None
     while lines:
-        _, tag, n = lines.pop(0).split()
+        if lines[0] == "reopen":
+            lines.pop(0)
+            seq, accepted = 1, []
+            generation += 1
+            report += "reopened\n"
+            continue
+        if lines[0] == "deliver":
+            lines.pop(0)
+            if pending is None:
+                report += "no delivery\n"
+                continue
+            epoch, n, group, error, offset = pending
+            pending = None
+            if epoch != generation or n != seq:
+                report += f"rejected {n} {len(accepted)+1} reply\n"
+            elif error:
+                report += f"rejected {n} {offset} {error}\n"
+            else:
+                seq += 1
+                accepted.extend(group)
+                report += f"accepted {n} {len(accepted)}\n"
+            continue
+        action, tag, n = lines.pop(0).split()
         n = int(n)
         group = []
-        while lines and not lines[0].startswith("batch "):
+        while lines and lines[0].split()[0] not in {"batch", "hold", "deliver", "reopen"}:
             group.append(lines.pop(0))
         offset = len(accepted)+1
         error = None
@@ -215,7 +238,13 @@ def batches(raw, commands, uninterrupted):
                 except IndexError:
                     error, offset = "empty", offset+i
                     break
-        if error:
+        if action == "hold" and error in (None, "empty"):
+            if pending is None:
+                pending = generation, n, group, error, offset
+                report += f"held {n}\n"
+            else:
+                report += "busy\n"
+        elif error:
             report += f"rejected {n} {offset} {error}\n"
         else:
             accepted.extend(group)

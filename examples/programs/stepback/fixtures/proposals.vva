@@ -1,0 +1,79 @@
+// Test the owner's checks after the real join. These mutations cannot be
+// supplied in a trace. A rejected proposal must permit the same retry.
+mod trace;
+mod stack;
+mod batch;
+mod audit;
+mod snapshot;
+mod decode;
+mod timeline;
+mod journal;
+mod dispatch;
+mod merge;
+
+use crate::trace::{Event, Action};
+use crate::dispatch::Order;
+
+fn event(pos: usize, t: usize, action: Action, symbol: usize, value: i64) -> Event {
+    Event { pos, thread: t, line: pos, action, symbol, value }
+}
+
+fn rows() -> Vec<Event> {
+    vec![
+        event(1, 0, Action::Enter, 0, 0),
+        event(2, 1, Action::Enter, 0, 0),
+        event(3, 0, Action::Set, 1, 42),
+        event(4, 1, Action::Set, 1, 11),
+        event(5, 0, Action::Return, 0, 0),
+    ]
+}
+
+fn attempt(index: usize) {
+    let mut store = journal::new(vec!["f".to_string(), "x".to_string()], 4, Order::Paired);
+    let mut group = store.propose(rows());
+    if index == 0 {
+        group.answers[0].stamp.generation += 1;
+    } else if index == 1 {
+        group.answers[1].slot = 0;
+    } else if index == 2 {
+        group.answers[0].rows.pop();
+    } else if index == 3 {
+        group.answers[1].rows[1].change.old = Some(0);
+    } else if index == 4 {
+        group.answers[0].rows[1].change.new = Some(0);
+    } else if index == 5 {
+        group.answers[1].stacks[1].last = 2;
+    } else if index == 6 {
+        let frame = group.answers[1].stacks[1].top.as_mut().unwrap();
+        frame.locals[0].value = 99;
+    } else if index == 7 {
+        let frame = group.answers[0].rows[2].popped.as_mut().unwrap();
+        frame.locals[0].value = 99;
+    } else if index == 8 {
+        group.answers[1].rows[1].change.id = 1;
+    } else if index == 9 {
+        group.answers[0].rows[1].change.event.line += 1;
+    } else if index == 10 {
+        group.answers[0].error = Some(batch::failure(5, batch::Reason::Empty));
+    } else {
+        group.answers[0].rows[1].change.previous = 2;
+    }
+    let result = store.publish(group);
+    assert!(result == Err(batch::failure(1, batch::Reason::Reply)));
+    assert!(store.next.start == 1 && store.next.number == 1);
+    assert!(store.view.log.events.is_empty());
+    assert!(store.view.history.changes.is_empty());
+    assert!(store.states[0].last == 0 && store.states[1].top.is_none());
+    let retry = store.propose(rows());
+    store.publish(retry).unwrap();
+    assert!(store.next.start == 6 && store.next.number == 2);
+    assert!(store.view.history.changes[2].new == Some(42));
+    assert!(store.states[0].last == 5 && store.states[1].last == 4);
+}
+
+pub fn main(mut out: Stdout, threads: Threads) {
+    for index in 0..12 {
+        attempt(index);
+    }
+    out.write(b"12 rejected, 12 accepted\n");
+}

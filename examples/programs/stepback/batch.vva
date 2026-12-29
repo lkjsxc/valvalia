@@ -2,7 +2,7 @@
 // a request or response borrows a line of the input or the symbol table.
 use crate::trace::{Action, Event};
 use crate::stack::{Stack, Transition};
-use crate::snapshot;
+
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct Stamp {
@@ -64,11 +64,6 @@ pub struct Reply {
     pub stacks: Vec<Stack>,
     pub rows: Vec<Transition>,
     pub error: Option<Failure>,
-}
-
-pub fn prepare(stamp: Stamp, slot: usize, states: &[Stack], events: Vec<Event>) -> Request {
-    let copy = snapshot::save(states);
-    Request { stamp, slot, stacks: snapshot::load(&copy), events }
 }
 
 pub fn process(request: Request) -> Reply {

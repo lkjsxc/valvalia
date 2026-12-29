@@ -1,5 +1,6 @@
 use crate::batch::{Failure, Reason, failure};
 use crate::decode::{self, Fault, fault, natural};
+use crate::dispatch::{Envelope, Order};
 use crate::journal::{self, Journal, RecordingView};
 use crate::timeline;
 
@@ -7,8 +8,8 @@ fn field(word: &str, row: usize, column: usize) -> Result<usize, Fault> {
     natural(word).ok_or(fault(row, column, "number"))
 }
 
-fn append(journal: &mut Journal, id: usize, number: usize, lines: &[&str],
-          row: usize) -> Result<(), Failure> {
+fn proposal(journal: &mut Journal, id: usize, number: usize, lines: &[&str],
+            row: usize) -> Result<Envelope, Failure> {
     journal.header(id, number, lines.len())?;
     let mut decoded = Vec::new();
     for i in 0..lines.len() {
@@ -17,43 +18,97 @@ fn append(journal: &mut Journal, id: usize, number: usize, lines: &[&str],
         match item {
             Ok(e) => decoded.push(e),
             Err(_) => {
-                // A malformed row cannot hide a stack fault in the
-                // already decoded part. Neither proposal is committed.
-                let prefix = journal.propose(&decoded);
-                if let Some(error) = prefix.error {
-                    return Err(error);
-                }
+                // An earlier stack error takes precedence. Neither
+                // proposal can publish a partial batch.
+                let prefix = journal.propose(decoded);
+                journal.check(&prefix)?;
                 return Err(failure(pos, Reason::Event));
             }
         }
     }
-    let proposal = journal.propose(&decoded);
-    journal.publish(&decoded, proposal)
+    Ok(journal.propose(decoded))
+}
+
+fn config(line: &str) -> Result<(usize, Order), Fault> {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    if words.len() < 2 || words.len() > 3 {
+        return Err(fault(2, 2, "record"));
+    }
+    let id = field(words[1], 2, 2)?;
+    if words.len() == 2 || words[2] == "serial" {
+        return Ok((id, Order::Serial));
+    }
+    if words[2] == "paired" {
+        return Ok((id, Order::Paired));
+    }
+    if words[2] == "reverse" {
+        return Ok((id, Order::Reversed));
+    }
+    Err(fault(2, 3, "order"))
+}
+
+// Delayed delivery is at the owner. Even for hold, the spawned work
+// has finished and the worker result has been joined.
+struct Pending {
+    number: usize,
+    proposal: Envelope,
+}
+
+fn header(line: &str) -> bool {
+    line.starts_with("batch ") || line.starts_with("hold ") ||
+        line == "reopen" || line == "deliver"
 }
 
 fn batches(lines: &[&str]) -> Result<RecordingView, Fault> {
     let first = decode::read(&lines[..1])?;
-    let config: Vec<&str> = lines[1].split_whitespace().collect();
-    if config.len() != 2 {
-        return Err(fault(2, 2, "record"));
-    }
-    let id = field(config[1], 2, 2)?;
-    let mut journal = journal::new(first.names, id);
+    let (id, order) = config(lines[1])?;
+    let mut journal = journal::new(first.names, id, order);
+    let mut pending: Option<Pending> = None;
     let mut at = 2usize;
     while at < lines.len() {
-        let header: Vec<&str> = lines[at].split_whitespace().collect();
-        if header.len() != 3 || header[0] != "batch" {
+        if lines[at] == "reopen" {
+            journal.reopen();
+            at += 1;
+            continue;
+        }
+        if lines[at] == "deliver" {
+            if let Some(delivery) = pending.take() {
+                let outcome = journal.publish(delivery.proposal);
+                journal.report(delivery.number, outcome);
+            } else {
+                journal.view.reports.push_str("no delivery\n");
+            }
+            at += 1;
+            continue;
+        }
+        let words: Vec<&str> = lines[at].split_whitespace().collect();
+        if words.len() != 3 || (words[0] != "batch" && words[0] != "hold") {
             return Err(fault(at + 1, 1, "batch"));
         }
-        let stamp = field(header[1], at + 1, 2)?;
-        let number = field(header[2], at + 1, 3)?;
+        let stamp = field(words[1], at + 1, 2)?;
+        let number = field(words[2], at + 1, 3)?;
         at += 1;
         let start = at;
-        while at < lines.len() && !lines[at].starts_with("batch ") {
+        while at < lines.len() && !header(lines[at]) {
             at += 1;
         }
-        let result = append(&mut journal, stamp, number, &lines[start..at], start + 1);
-        journal.report(number, result);
+        let outcome = proposal(&mut journal, stamp, number, &lines[start..at], start + 1);
+        match outcome {
+            Ok(group) => {
+                if words[0] == "hold" {
+                    if pending.is_some() {
+                        journal.view.reports.push_str("busy\n");
+                    } else {
+                        pending = Some(Pending { number, proposal: group });
+                        journal.view.reports.push_str(&format!("held {}\n", number));
+                    }
+                } else {
+                    let result = journal.publish(group);
+                    journal.report(number, result);
+                }
+            }
+            Err(e) => journal.report(number, Err(e)),
+        }
     }
     Ok(journal.view)
 }

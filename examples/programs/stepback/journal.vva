@@ -1,4 +1,6 @@
-use crate::batch::{self, Failure, Reason, Stamp, Reply, failure};
+use crate::dispatch::{self, Envelope, Order};
+use crate::{audit, merge};
+use crate::batch::{Failure, Reason, Stamp, failure};
 use crate::stack::{Stack, empty};
 use crate::timeline::Timeline;
 use crate::trace::{Recording, Event, EVENTS};
@@ -13,14 +15,15 @@ pub struct Journal {
     pub view: RecordingView,
     pub states: Vec<Stack>,
     pub next: Stamp,
+    pub order: Order,
 }
 
-pub fn new(names: Vec<String>, id: usize) -> Journal {
+pub fn new(names: Vec<String>, id: usize, order: Order) -> Journal {
     let log = Recording { names, events: Vec::new() };
     let history = Timeline { changes: Vec::new(), exits: Vec::new() };
     let view = RecordingView { log, history, reports: String::new() };
     let next = Stamp { recording: id, number: 1, start: 1, generation: 1 };
-    Journal { view, states: empty(), next }
+    Journal { view, states: empty(), next, order }
 }
 
 impl Journal {
@@ -38,55 +41,34 @@ impl Journal {
         Ok(())
     }
 
-    // Check all metadata and the entire ordered reply before moving even
-    // one record into the public prefix.
-    fn check(&self, events: &[Event], reply: &Reply) -> Result<(), Failure> {
-        let bad = failure(self.next.start, Reason::Reply);
-        if reply.stamp != self.next || reply.slot != 0 {
-            return Err(bad);
-        }
-        if let Some(err) = reply.error {
-            return Err(err);
-        }
-        if reply.rows.len() != events.len() || reply.stacks.len() != self.states.len() {
-            return Err(bad);
-        }
-        let mut last = Vec::new();
-        for state in &self.states {
-            last.push(state.last);
-        }
-        for i in 0..events.len() {
-            let event = events[i];
-            let change = reply.rows[i].change;
-            if change.event != event || change.previous != last[event.thread] {
-                return Err(failure(event.pos, Reason::Reply));
-            }
-            last[event.thread] = event.pos;
-        }
-        for t in 0..last.len() {
-            if reply.stacks[t].last != last[t] {
-                return Err(bad);
-            }
-        }
-        Ok(())
+    pub fn propose(&mut self, events: Vec<Event>) -> Envelope {
+        dispatch::issue(self.next, self.order, &mut self.states, events)
     }
 
-    pub fn propose(&self, events: &[Event]) -> Reply {
-        let request = batch::prepare(self.next, 0, &self.states, events.to_vec());
-        batch::process(request)
+    pub fn check(&self, proposal: &Envelope) -> Result<(), Failure> {
+        audit::inspect(&self.states, &proposal.events, &proposal.answers,
+                       self.next, dispatch::slots(self.order))
     }
 
-    pub fn publish(&mut self, events: &[Event], reply: Reply) -> Result<(), Failure> {
-        self.check(events, &reply)?;
-        for row in reply.rows {
-            self.view.log.events.push(row.change.event);
-            self.view.history.changes.push(row.change);
-            self.view.history.exits.push(row.popped);
-        }
-        self.states = reply.stacks;
-        self.next.start += events.len();
+    pub fn publish(&mut self, proposal: Envelope) -> Result<(), Failure> {
+        self.check(&proposal)?;
+        let size = proposal.events.len();
+        let prefix = merge::arrange(proposal.answers, self.next.start, size);
+        self.states = merge::install(prefix, &mut self.view.log, &mut self.view.history);
+        self.next.start += size;
         self.next.number += 1;
         Ok(())
+    }
+
+    pub fn reopen(&mut self) {
+        self.states = empty();
+        self.view.log.events.clear();
+        self.view.history.changes.clear();
+        self.view.history.exits.clear();
+        self.next.start = 1;
+        self.next.number = 1;
+        self.next.generation += 1;
+        self.view.reports.push_str("reopened\n");
     }
 
     pub fn report(&mut self, number: usize, outcome: Result<(), Failure>) {

@@ -1,3 +1,6 @@
+mod audit;
+mod merge;
+mod dispatch;
 mod batch;
 mod journal;
 mod ingest;
@@ -18,18 +21,19 @@ mod decode;
 use trace::{Recording, OUTPUT, QUERIES};
 use decode::{Fault, fault};
 
-fn command(rules: &mut breaks::Rules, cur: &mut cursor::Cursor, log: &Recording, history: &timeline::Timeline, line: &str, output: &mut String) {
-    if line == "rows" {
+fn command(rules: &mut breaks::Rules, cur: &mut cursor::Cursor, log: &Recording,
+           history: &timeline::Timeline, line: &str, output: &mut String) {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    if words.len() == 1 && words[0] == "rows" {
         for e in &log.events {
             output.push_str(&e.decode_text(&log.names));
             output.push('\n');
         }
-    } else if line == "changes" {
+    } else if words.len() == 1 && words[0] == "changes" {
         for change in &history.changes {
             output.push_str(&change.describe());
         }
     } else {
-        let words: Vec<&str> = line.split_whitespace().collect();
         if forest::command(&words, log, output)
             || rules.command(cur, &words, log, history, output)
             || watch::command(cur, &words, log, history, output)
@@ -92,7 +96,7 @@ fn read_input(input: &mut Stdin) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-pub fn main(mut input: Stdin, mut out: Stdout) {
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
     let Some(text) = read_input(&mut input) else {
         out.write(b"error 0 0 input\n");
         return;

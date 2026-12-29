@@ -1,13 +1,15 @@
 """Compare complete transcripts, one compiler invocation for a suite of sessions."""
-import mistakes
-from oracle import session, batches
-import speed
-import shutil
 import argparse
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
+
+import mistakes
+from oracle import session, batches
+import speed
+import threaded
 
 HERE = Path(__file__).resolve().parent
 FIX = HERE / "fixtures"
@@ -37,6 +39,11 @@ def short_traces():
         for name in ["x", "y"]:
             for final in ["", f"{t} 3 return\n"]:
                 yield HEAD + f"{t} 1 enter f\n{t} 2 set {name} 0\n{1-t} 1 enter g\n" + final
+            other = "y" if name == "x" else "x"
+            paired = (HEAD + f"{t} 1 enter f\n{1-t} 1 enter g\n"
+                      f"{t} 2 set {name} 0\n{1-t} 2 set {other} -3\n")
+            yield paired
+            yield paired + f"{1-t} 3 return\n{t} 3 return\n"
 
 
 def every_stop(trace):
@@ -57,7 +64,6 @@ def cases(n):
         yield loc, source + "\nscript\nrows\n", f"error {loc}\n"
     yield "queries", HEAD + "script\n" + "\n"*513, "error 515 1 queries\n"
 
-
     if n >= 2:
         for trace in (RECUR, MIXED):
             yield session("calls", trace, ["changes"])
@@ -67,12 +73,10 @@ def cases(n):
         group = "0 1 enter f\n0 2 set x 0\n0 3 set y 4\n0 4 set g 3\n"
         yield "live", HEAD + group*43+"script\n", "error 173 1 live\n"
 
-
     if n >= 3:
         for trace in [MIXED, RECUR, *short_traces()]:
             yield session("every stop", trace, every_stop(trace))
         yield session("bad seek", RECUR, ["seek 5", "seek 9", "where", "seek -1", "show 0", "show 8"])
-
 
     if n >= 4:
         for trace in [MIXED, RECUR, *short_traces()]:
@@ -82,11 +86,9 @@ def cases(n):
         yield session("turns", RECUR, ["seek 5", "back", "show 0", "back", "show 0", "next",
                                        "next", "back", "back", "next", "show 0"])
 
-
     if n >= 5:
         for trace in (MIXED, RECUR, (FIX/"tree.trace").read_text()):
             yield session("trees", trace, [f"{op} {t}" for t in range(3) for op in ["tree", "names"]])
-
 
     if n >= 6:
         for trace in [MIXED, RECUR, *short_traces()]:
@@ -99,7 +101,6 @@ def cases(n):
         yield session("through return", MIXED, ["seek 4", "over +", "show 1", "seek 7",
                        "out -", "thread 1", "step +", "out +", "where", "thread 8"])
 
-
     if n >= 7:
         yield session("conditions", RECUR, ["break f 1 x 0", "continue +", "break f 3 x 9",
                       "continue +", "show 0", "break f 2 x 4", "continue -", "continue -",
@@ -110,7 +111,6 @@ def cases(n):
                           "continue +", "continue +", "thread 1", "continue +", "continue -",
                           "thread 0", "continue -", "where"])
 
-
     if n >= 8:
         yield regression()
         for trace in [RECUR, MIXED, *short_traces()]:
@@ -120,7 +120,6 @@ def cases(n):
             yield session("watch", trace, cmds)
         yield session("unchanged", MIXED, ["seek 3", "thread 1", "watch 3 x", "find +",
                       "find +", "seek 11", "find -", "last 3 x", "watch 1 x", "find -"])
-
 
     if n >= 9:
         for trace in [RECUR, MIXED]:
@@ -133,7 +132,6 @@ def cases(n):
                       "seek 1 2", "restart", "where", "watch 3 x", "find +", "show 0"])
         yield session("same value", MIXED, ["index 3", "thread 1", "seek 9", "last 3 x",
                       "watch 3 x", "find -", "find +", "last 3 x", "show 0"])
-
 
     if n >= 10:
         commands = ["changes", "index 4", *every_stop(MIXED), "back", "show 0",
@@ -201,9 +199,12 @@ def verify(which, suite, actual):
 
 def check(engine, n, tmp):
     suite = list(cases(n))
+    scoped = list(threaded.suite(MIXED, RECUR, chunk)) if n >= 13 else []
+    total = len(suite) + len(scoped)*len(threaded.WIDTHS)
     completed = 0
+    success = False
     try:
-        if not suite:
+        if not suite or (n >= 13 and not scoped):
             raise ValueError("no cases")
         data = "".join(src+"%%\n" for _, src, _ in suite).encode()
         expected = "".join(out+".\n" for _, _, out in suite).encode()
@@ -213,7 +214,15 @@ def check(engine, n, tmp):
         verify("Rust", suite, run([model], data))
         command = [COMPILER, "run", HERE/"main.vva", *FLAGS, "--engine", engine,
                    "--grant", "input", "--grant", "out"]
-        verify(engine, suite, run(command, data))
+        if n >= 13:
+            command.extend(["--grant", "threads=1"])
+        serial = command.copy()
+        if n >= 13:
+            ir = threaded.paired_ir(COMPILER, FLAGS, HERE/"main.vva", tmp, run)
+            serial[2] = ir
+        verify(engine, suite, run(serial, data))
+        completed += len(suite)
+        print(f"Rust and {engine} matched {len(expected)} bytes across {len(suite)} sessions")
         if n >= 8:
             mutant(command, tmp)
         if n >= 11:
@@ -222,18 +231,32 @@ def check(engine, n, tmp):
             speed.measure(engine, model, timed, run)
         if n >= 12:
             mistakes.compare(COMPILER, FLAGS, engine, tmp, run)
-        completed = len(suite)
-        print(f"Rust and {engine} matched {len(expected)} bytes")
+        if n >= 13:
+            threaded.corruption(COMPILER, FLAGS, engine, tmp, run)
+            source = "".join(case+"%%\n" for _, case, _ in scoped).encode()
+            expected = "".join(out+".\n" for _, _, out in scoped).encode()
+            (tmp / "deliveries.expected").write_bytes(expected)
+            verify("scoped Rust", scoped, run([model], source))
+            for width in threaded.WIDTHS:
+                cmd = serial[:-1] + [f"threads={width}"]
+                verify(f"{engine} threads={width}", scoped, run(cmd, source))
+                print(f"{engine} grant {width} matches scoped Rust and Python "
+                      f"{len(scoped)}/{len(scoped)} sessions, {len(expected)} bytes")
+                completed += len(scoped)
+                if engine == "native":
+                    sample = next(c for c in scoped if "71 paired" in c[1])
+                    threaded.sample(COMPILER, FLAGS, ir, width, sample, tmp, run)
+        success = True
     finally:
-        state = "complete" if completed and completed == len(suite) else "failed (see exception)"
-        print(f"through {n} {engine} expected {len(suite)} completed {completed} results {completed} "
-              f"missing {len(suite)-completed} {state}", flush=True)
+        state = "complete" if success and completed and completed == total else "failed (see exception)"
+        print(f"through {n} {engine} expected {total} completed {completed} results {completed} "
+              f"missing {total-completed} {state}", flush=True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 13))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 14))
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT/"target") as name:

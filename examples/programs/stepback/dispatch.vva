@@ -1,0 +1,82 @@
+// Slot identity is derived from the recorded thread, independent of the
+// execution thread chosen by the runtime for any particular invocation.
+use crate::batch::{self, Stamp, Reply, Request};
+use crate::stack::{self, Stack};
+use crate::trace::Event;
+use crate::snapshot;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Order {
+    Serial,
+    Paired,
+    Reversed,
+}
+
+pub fn slots(order: Order) -> usize {
+    if order == Order::Serial { 1 } else { 2 }
+}
+
+pub struct Envelope {
+    pub events: Vec<Event>,
+    pub answers: Vec<Reply>,
+}
+
+fn request(stamp: Stamp, slot: usize) -> Request {
+    Request {
+        stamp,
+        slot,
+        stacks: stack::empty(),
+        events: Vec::new(),
+    }
+}
+
+fn distribute(stamp: Stamp, states: Vec<Stack>, events: &[Event]) -> (Request, Request) {
+    let mut left = request(stamp, 0);
+    let mut right = request(stamp, 1);
+    let mut t = 0usize;
+    for stack in states {
+        if t % 2 == 0 {
+            left.stacks[t] = stack;
+        } else {
+            right.stacks[t] = stack;
+        }
+        t += 1;
+    }
+    for event in events {
+        if event.thread % 2 == 0 {
+            left.events.push(*event);
+        } else {
+            right.events.push(*event);
+        }
+    }
+    (left, right)
+}
+
+pub fn issue(stamp: Stamp, order: Order, states: &mut Vec<Stack>,
+             events: Vec<Event>) -> Envelope {
+    // Retain an independent, recoverable copy. Move each actual stack
+    // into exactly one job, never through an exclusive closure capture.
+    let image = snapshot::save(states);
+    let backup = snapshot::load(&image);
+    let original = std::mem::replace(states, backup);
+    let mut answers = Vec::new();
+    if order == Order::Serial {
+        let job = Request { stamp, slot: 0, stacks: original, events: events.clone() };
+        answers.push(batch::process(job));
+    } else {
+        let (first, second) = distribute(stamp, original, &events);
+        let (worker, local) = std::task::spawn(
+            move || batch::process(first),
+            move || batch::process(second),
+        );
+        let remote = worker.join();
+        if order == Order::Reversed {
+            answers.push(local);
+            answers.push(remote);
+        } else {
+            answers.push(remote);
+            answers.push(local);
+        }
+    }
+    Envelope { events, answers }
+}
