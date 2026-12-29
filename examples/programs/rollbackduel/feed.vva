@@ -1,0 +1,60 @@
+//! The official record advances only across a common, fully observed prefix.
+use crate::arena::{Pair, Player};
+use crate::client::Frame;
+use crate::score::{State, initial};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Point {
+    pub tick: usize,
+    pub player: Player,
+}
+
+pub struct Feed {
+    pub through: usize,
+    pub state: State,
+    pub published: Vec<Point>,
+}
+
+pub fn empty() -> Feed {
+    Feed {
+        through: 0,
+        state: initial(),
+        published: Vec::new(),
+    }
+}
+
+impl Feed {
+    fn publish(&mut self, tick: usize, player: Player, out: &mut Stdout) {
+        self.published.push(Point { tick, player });
+        out.write(format!("point {tick} {}\n", player.name()).as_bytes());
+    }
+
+    pub fn confirm(&mut self, plays: &[Pair], a: &[Frame], b: &[Frame], out: &mut Stdout) {
+        assert!(a.len() == b.len());
+        for i in 0..a.len() {
+            let left = a[i];
+            let right = b[i];
+            if left.tick <= self.through {
+                continue;
+            }
+            assert!(left.tick == self.through + 1 && right.tick == left.tick);
+            if !left.known || !right.known {
+                break;
+            }
+            assert!(left.moves == right.moves && left.moves == plays[left.tick - 1]);
+            assert!(left.before == self.state && right.before == self.state);
+            assert!(left.row == right.row);
+            self.through = left.tick;
+            self.state = left.row.state;
+            if left.row.points.a {
+                self.publish(left.tick, Player::A, out);
+            }
+            if left.row.points.b {
+                self.publish(left.tick, Player::B, out);
+            }
+        }
+        let score = self.state.score;
+        assert!(self.published.len() == score.a + score.b);
+        out.write(format!("official {} {} {}\n", self.through, score.a, score.b).as_bytes());
+    }
+}

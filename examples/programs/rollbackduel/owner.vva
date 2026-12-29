@@ -3,9 +3,11 @@ use crate::arena::{Pair, Player};
 use crate::client::{Client, new_client};
 use crate::script::{Fault, MAX_TICKS, fault};
 use crate::trace;
+use crate::feed;
 
 pub struct Match {
     plays: Vec<Pair>,
+    feed: feed::Feed,
     a: Client,
     b: Client,
 }
@@ -13,6 +15,7 @@ pub struct Match {
 pub fn start(reference: bool) -> Match {
     Match {
         plays: Vec::new(),
+        feed: feed::empty(),
         a: new_client(Player::A, reference),
         b: new_client(Player::B, reference),
     }
@@ -44,9 +47,10 @@ impl Match {
         Ok(())
     }
 
-    fn show(&self, out: &mut Stdout) {
+    fn show(&mut self, out: &mut Stdout) {
         out.write(format!("view {}\n", self.plays.len()).as_bytes());
         trace::window(Player::A, &self.a.frames, out);
         trace::window(Player::B, &self.b.frames, out);
+        self.feed.confirm(&self.plays, &self.a.frames, &self.b.frames, out);
     }
 }

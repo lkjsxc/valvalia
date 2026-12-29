@@ -105,7 +105,7 @@ def delayed(data, offset):
     for line_no, line in enumerate(data.splitlines(), offset+1):
         op, *args = line.split()
         if op in ("history", "saved"):
-            plays, known = [], set()
+            plays, known, through = [], set(), 0
             continue
         if op == "play":
             plays.append(args)
@@ -126,6 +126,16 @@ def delayed(data, offset):
         yield f"view {len(plays)}\n"
         for side in range(2):
             yield from view(side, project(plays, known, side))
+        state = (2, 3, 0, 0)
+        for t, moves in enumerate(plays, 1):
+            if not {(0, t), (1, t)} <= known:
+                break
+            state, events = simulate(state, moves)
+            if t > through:
+                for player in events.strip("-"):
+                    yield f"point {t} {player}\n"
+                through = t
+        yield f"official {through} {state[2]} {state[3]}\n"
 
 
 def fixture(name):
@@ -148,6 +158,8 @@ def check(args, work):
         if args.through >= 4:
             text += fixture("corrections")
             text += fixture("history").replace("history", "saved")
+        if args.through >= 5:
+            text += fixture("official")
         rows += "".join(delayed(text, data.count("\n")))
         data += text
     compare("duel", run(cmd, data), rows)
@@ -157,7 +169,7 @@ def check(args, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 5), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 6), required=True)
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as temp:
