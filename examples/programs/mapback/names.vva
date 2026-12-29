@@ -1,0 +1,61 @@
+use crate::error::Fault;
+use crate::forward::{self, Map};
+use crate::input::Reader;
+use crate::reverse::{self, Span};
+use crate::index;
+
+pub struct Name<'a> {
+    pub index: usize,
+    pub spelling: &'a str,
+}
+
+fn first(index: usize, spelling: &str) -> Vec<Name<'_>> {
+    let create = move || vec![Name { index, spelling }];
+    create()
+}
+
+// Only the table must survive a returned list. Dropping the temporary spans
+// or the closure that built the first entry must leave all names readable.
+pub fn unique<'a>(map: &'a Map, spans: &[Span<'_>]) -> Vec<Name<'a>> {
+    let mut seen = [false; 256];
+    let mut result = Vec::new();
+    for span in spans {
+        if let Some(i) = span.marker.name {
+            if !seen[i] {
+                let spelling = map.bundle.names[i].as_str();
+                if result.is_empty() {
+                    result = first(i, spelling);
+                } else {
+                    result.push(Name { index: i, spelling });
+                }
+                seen[i] = true;
+            }
+        }
+    }
+    result
+}
+
+pub fn render(list: Vec<Name<'_>>, text: &mut String) {
+    text.push_str(&format!("names {}\n", list.len()));
+    for item in list {
+        text.push_str(&format!("{} {}\n", item.index, item.spelling));
+    }
+}
+
+pub fn lookup(r: &mut Reader<'_>) -> Result<String, Fault> {
+    let map = forward::prepare(r.bundle()?)?;
+    let requests = reverse::queries(r)?;
+    r.end()?;
+    let mut text = String::new();
+    let mut count = 0usize;
+    for q in requests {
+        let mut visits = 0usize;
+        let list = unique(&map, &index::reverse(&map, q, &mut visits));
+        count += list.len();
+        if count > 16384 {
+            return Err(crate::error::fail("names", count));
+        }
+        render(list, &mut text);
+    }
+    Ok(text)
+}

@@ -1,0 +1,110 @@
+use crate::input::{Bundle, Reader, POSITION};
+use crate::segments::{self, Fields};
+use crate::error::{fail, Fault};
+
+#[derive(Clone, Copy)]
+pub struct Origin {
+    pub source: usize,
+    pub line: usize,
+    pub column: usize,
+}
+
+impl Origin {
+    pub fn key(&self) -> (usize, usize, usize) {
+        (self.source, self.line, self.column)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Segment {
+    pub at: usize,
+    pub line: usize,
+    pub column: usize,
+    pub origin: Option<Origin>,
+    pub name: Option<usize>,
+}
+
+pub struct Counters {
+    positions: [usize; 5],
+    previous_line: Option<usize>,
+}
+
+pub fn reset() -> Counters {
+    Counters { positions: [0; 5], previous_line: None }
+}
+
+impl Counters {
+    pub fn apply(&mut self, b: &Bundle, fields: Fields) -> Result<Segment, Fault> {
+        let same = self.previous_line == Some(fields.line);
+        if !same {
+            self.positions[0] = 0;
+        }
+        let before = self.positions[0];
+        for i in 0..fields.count {
+            // Both operands are bounded by POSITION. Check in signed space
+            // before any unsigned conversion or table lookup.
+            let v = self.positions[i] as i64 + fields.values[i];
+            if v < 0 || v > POSITION as i64 {
+                return Err(fail("position", fields.at));
+            }
+            self.positions[i] = v as usize;
+        }
+        let column = self.positions[0];
+        if same && column <= before {
+            return Err(fail("order", fields.at));
+        }
+        if column >= b.lengths[fields.line] {
+            return Err(fail("column", fields.at));
+        }
+        self.previous_line = Some(fields.line);
+        let mut origin = None;
+        let mut name = None;
+        if fields.count >= 4 {
+            if self.positions[1] >= b.sources.len() {
+                return Err(fail("source", fields.at));
+            }
+            origin = Some(Origin {
+                source: self.positions[1],
+                line: self.positions[2],
+                column: self.positions[3],
+            });
+        }
+        if fields.count == 5 {
+            if self.positions[4] >= b.names.len() {
+                return Err(fail("name", fields.at));
+            }
+            name = Some(self.positions[4]);
+        }
+        Ok(Segment { at: fields.at, line: fields.line, column, origin, name })
+    }
+}
+
+pub fn decode(b: &Bundle) -> Result<Vec<Segment>, Fault> {
+    let mut counters = reset();
+    let mut rows = Vec::new();
+    for fields in segments::scan(&b.mappings, b.lengths.len())? {
+        rows.push(counters.apply(b, fields)?);
+    }
+    Ok(rows)
+}
+
+pub fn describe(rows: &[Segment]) -> String {
+    let mut text = format!("absolute {}\n", rows.len());
+    for row in rows {
+        text.push_str(&format!("{} {} {}", row.at, row.line, row.column));
+        if let Some(p) = row.origin {
+            text.push_str(&format!(" {} {} {}", p.source, p.line, p.column));
+            if let Some(n) = row.name {
+                text.push_str(&format!(" {}", n));
+            }
+        }
+        text.push_str("\n");
+    }
+    text
+}
+
+pub fn inspect(r: &mut Reader<'_>) -> Result<String, Fault> {
+    let b = r.bundle()?;
+    r.end()?;
+    Ok(describe(&decode(&b)?))
+}

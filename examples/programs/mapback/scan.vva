@@ -1,0 +1,24 @@
+// Reduced many-short-lines traversal. Input construction is outside the timer.
+struct Row { line: usize }
+fn scan(lines: &[Vec<Row>]) -> usize {
+    let mut sum = 0usize;
+    for target in 0..48 {
+        for line in lines {
+            for row in line {
+                if row.line == target { sum += row.line; }
+            }
+        }
+    }
+    sum
+}
+
+pub fn main(mut clock: Clock, mut out: Stdout) {
+    let mut lines = Vec::new();
+    for i in 0..48 {
+        lines.push(vec![Row { line: i }]);
+    }
+    let start = clock.nanoseconds().unwrap();
+    let answer = scan(&lines);
+    let elapsed = clock.nanoseconds().unwrap() - start;
+    out.write(format!("{} {}\n", answer, elapsed).as_bytes());
+}

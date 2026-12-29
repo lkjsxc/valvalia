@@ -1,0 +1,123 @@
+use crate::number::{self, Digits};
+use crate::input::Reader;
+use crate::error::{fail, Fault};
+
+#[derive(Clone, Copy)]
+pub struct Fields {
+    pub at: usize,
+    pub line: usize,
+    pub count: usize,
+    pub values: [i64; 5],
+}
+
+fn fresh(at: usize, line: usize) -> Fields {
+    Fields { at, line, count: 0, values: [0; 5] }
+}
+
+pub struct Scanner {
+    pub offset: usize,
+    digits: Digits,
+    current: Fields,
+    after_comma: bool,
+    lines: usize,
+    emitted: usize,
+}
+
+pub fn start(lines: usize) -> Scanner {
+    Scanner {
+        offset: 0,
+        digits: number::empty(),
+        current: fresh(0, 0),
+        after_comma: false,
+        lines,
+        emitted: 0,
+    }
+}
+
+impl Scanner {
+    fn close(&mut self, comma: bool) -> Result<Option<Fields>, Fault> {
+        if self.digits.pending() {
+            return Err(fail("unfinished", self.offset));
+        }
+        let n = self.current.count;
+        if n == 0 {
+            if comma || self.after_comma {
+                return Err(fail("empty-segment", self.offset));
+            }
+            return Ok(None);
+        }
+        if n != 1 && n != 4 && n != 5 {
+            return Err(fail("arity", self.current.at));
+        }
+        if self.emitted >= 8192 {
+            return Err(fail("segments", self.current.at));
+        }
+        self.emitted += 1;
+        Ok(Some(self.current))
+    }
+
+    pub fn byte(&mut self, c: u8) -> Result<Option<Fields>, Fault> {
+        if c == b';' || c == b',' {
+            let item = self.close(c == b',')?;
+            let mut line = self.current.line;
+            if c == b';' {
+                line += 1;
+                if line >= self.lines {
+                    return Err(fail("lines", self.offset));
+                }
+            }
+            self.after_comma = c == b',';
+            self.offset += 1;
+            self.current = fresh(self.offset, line);
+            return Ok(item);
+        }
+        if let Some(value) = self.digits.push(c, self.offset)? {
+            let n = self.current.count;
+            if n == 5 {
+                return Err(fail("arity", self.current.at));
+            }
+            self.current.values[n] = value;
+            self.current.count += 1;
+        }
+        self.offset += 1;
+        Ok(None)
+    }
+
+    // A chunk boundary never calls this. Only the bundle owner knows EOF.
+    pub fn finish(&mut self) -> Result<Option<Fields>, Fault> {
+        let last = self.close(false)?;
+        if self.current.line + 1 != self.lines {
+            return Err(fail("lines", self.offset));
+        }
+        Ok(last)
+    }
+}
+
+pub fn scan(s: &str, lines: usize) -> Result<Vec<Fields>, Fault> {
+    let mut state = start(lines);
+    let mut rows = Vec::new();
+    for &byte in s.as_bytes() {
+        if let Some(row) = state.byte(byte)? {
+            rows.push(row);
+        }
+    }
+    if let Some(last) = state.finish()? {
+        rows.push(last);
+    }
+    Ok(rows)
+}
+
+pub fn inspect(r: &mut Reader<'_>) -> Result<String, Fault> {
+    let b = r.bundle()?;
+    r.end()?;
+    let rows = scan(&b.mappings, b.lengths.len())?;
+    let mut text = format!("segments {}\n", rows.len());
+    for row in rows {
+        text.push_str(&format!("{} {}", row.line, row.at));
+        for i in 0..row.count {
+            text.push_str(&format!(" {}", row.values[i]));
+        }
+        text.push_str("\n");
+    }
+    Ok(text)
+}
