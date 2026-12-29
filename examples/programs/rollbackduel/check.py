@@ -307,6 +307,11 @@ def check(args, work):
     run(["rustc", "--edition=2021", "-O", HERE / "witness.rs", "-o", rust])
     cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", args.engine,
            "--grant", "out", "--grant", "input"]
+    if args.safety or (args.through >= 12 and not (args.functional or args.timings or args.mutation)):
+        import safety
+        safety.check(run, compare, V, FLAGS, args.engine, work)
+        if args.safety:
+            return
     if args.timings or (args.through >= 11 and not args.functional and not args.mutation):
         import timings
         ir = work / "duel.vvair"
@@ -368,11 +373,12 @@ def check(args, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 12), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 13), required=True)
     parser.add_argument("--mutation", action="store_true")
     parser.add_argument("--half", type=int, choices=(1, 2))
     parser.add_argument("--timings", action="store_true")
     parser.add_argument("--functional", action="store_true")
+    parser.add_argument("--safety", action="store_true")
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as temp:

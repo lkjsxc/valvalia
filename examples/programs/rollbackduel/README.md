@@ -4,8 +4,8 @@ From the repository root, set `VALVALIA_COMPILER` to the absolute path of a
 valvalia binary with its accompanying `library` directory. Put rustc on PATH.
 
 ```sh
-python3 -B examples/programs/rollbackduel/check.py interpreter --through 11
-python3 -B examples/programs/rollbackduel/check.py native --through 11
+python3 -B examples/programs/rollbackduel/check.py interpreter --through 12
+python3 -B examples/programs/rollbackduel/check.py native --through 12
 ```
 
 The arena table prints the resulting A and B cells for every initial
@@ -108,3 +108,14 @@ fresh IR. Native and Rust times exclude compilation. The Rust witness
 creates two scoped workers for each request and retains their owned
 histories. Its benchmark uses adjacent positions since none of the
 schedules contains movement. Timings are observations on a shared machine.
+
+## Ownership controls
+
+`--safety` checks the exact source sites and error codes of the six
+[negative programs](fixtures/safety/) and runs each passing variant.
+[safety.py](safety.py) gives the single repair per case. Rust checks
+the same bodies with an ordinary ticket and scoped threads for the two
+parallel arms. Both reject overwriting a borrowed tick, returning a
+reference into a local buffer, reusing a consumed ticket or sent reply,
+and mutating one history from both workers. Rust permits implicit drop
+on early return. A valvalia linear ticket requires explicit settlement.

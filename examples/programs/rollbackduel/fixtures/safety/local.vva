@@ -1,0 +1,8 @@
+fn checkpoint(base: &usize) -> &usize {
+    let replay = vec![*base + 1];
+    &replay[0]
+}
+pub fn probe() -> usize {
+    let base = 3usize;
+    *checkpoint(&base)
+}
