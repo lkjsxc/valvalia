@@ -1,0 +1,129 @@
+use crate::header::{self, Header, MAX_DEPTH, MAX_PARTS};
+use crate::delimiter::{self, Mark};
+use crate::problem::{at, Fault};
+
+// Preorder arena. Each subtree occupies [id, next). Leaves have next = id+1.
+pub struct Node<'a> {
+    pub path: String,
+    pub head: Header,
+    pub body: &'a [u8],
+    pub end: usize,
+    pub next: usize,
+}
+
+struct Frame<'a> {
+    label: &'a [u8],
+    id: usize,
+    children: usize,
+}
+
+fn scan(mail: &[u8], start: usize, stack: &[Frame]) -> Result<Mark, Fault> {
+    let mut pos = start;
+    while pos < mail.len() {
+        let end = delimiter::line_end(mail, pos);
+        let line = &mail[pos..end];
+        if line.starts_with(b"--") {
+            let mut level = stack.len();
+            while level > 0 {
+                level -= 1;
+                if let Some(closing) = delimiter::classify(line, stack[level].label) {
+                    if level + 1 != stack.len() {
+                        return Err(at("parent", pos));
+                    }
+                    if !closing && end == mail.len() {
+                        return Err(at("open", pos));
+                    }
+                    let after = if end == mail.len() { end } else { end + 2 };
+                    return Ok(Mark { start: pos, closing, after });
+                }
+            }
+        }
+        pos = end + 2;
+    }
+    Err(at("close", mail.len()))
+}
+
+fn insert<'a>(mail: &'a [u8], nodes: &mut Vec<Node<'a>>, path: String,
+              head: Header, end: usize) {
+    let body = &mail[head.body..end];
+    let next = nodes.len() + 1;
+    nodes.push(Node { path, head, body, end, next });
+}
+
+pub fn parse<'a>(mail: &'a [u8], root: Header) -> Result<Vec<Node<'a>>, Fault> {
+    let mut nodes = Vec::new();
+    let mut stack: Vec<Frame> = Vec::new();
+    let mut start = 0;
+    let mut path = String::from("1");
+    let mut pending = Some(root);
+    let mut pos = 0;
+    loop {
+        // Enter once per header. After closing a nested group, resume directly
+        // at the parent's next delimiter without consuming another header.
+        if let Some(head) = pending.take() {
+            pos = head.body;
+            if !head.boundary.is_empty() {
+                let label = &mail[head.label..head.label + head.boundary.len()];
+                if stack.len() >= MAX_DEPTH {
+                    return Err(at("depth", start));
+                }
+                for frame in &stack {
+                    if frame.label == label {
+                        return Err(at("boundary-reuse", start));
+                    }
+                }
+                let id = nodes.len();
+                insert(mail, &mut nodes, path.clone(), head, pos);
+                stack.push(Frame { label, id, children: 0 });
+            } else {
+                if stack.is_empty() {
+                    insert(mail, &mut nodes, path.clone(), head, mail.len());
+                    return Ok(nodes);
+                }
+                let mark = scan(mail, pos, &stack)?;
+                let end = delimiter::body_end(mail, pos, mark.start);
+                insert(mail, &mut nodes, path.clone(), head, end);
+                pos = mark.start;
+            }
+        }
+
+        let index = stack.len() - 1;
+        let count = stack[index].children;
+        let mark = match scan(mail, pos, &stack) {
+            Ok(mark) => mark,
+            Err(error) => {
+                if count == 0 && error.code == "close" {
+                    return Err(at("open", pos));
+                }
+                return Err(error);
+            }
+        };
+        if mark.start != pos || (mark.closing && count == 0) {
+            if count == 0 {
+                return Err(at("open", pos));
+            }
+            return Err(at("epilogue", pos));
+        }
+        if mark.closing {
+            let frame = stack.pop().unwrap();
+            let limit = nodes.len();
+            nodes[frame.id].next = limit;
+            pos = mark.after;
+            if stack.is_empty() {
+                if pos != mail.len() {
+                    return Err(at("epilogue", pos));
+                }
+                return Ok(nodes);
+            }
+            continue;
+        }
+        if nodes.len() >= MAX_PARTS {
+            return Err(at("parts", mark.after));
+        }
+        stack[index].children += 1;
+        let parent = stack[index].id;
+        path = format!("{}.{}", nodes[parent].path, count + 1);
+        start = mark.after;
+        pending = Some(header::parse(mail, start)?);
+    }
+}

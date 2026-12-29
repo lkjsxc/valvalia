@@ -1,0 +1,41 @@
+use crate::tree::Node;
+
+pub trait Visitor<'a> {
+    fn visit(&mut self, id: usize, node: &Node<'a>);
+}
+
+// A node's successor skips all descendants when returning to its parent.
+pub fn walk<'a, V: Visitor<'a>>(nodes: &[Node<'a>], id: usize, visitor: &mut V) {
+    let node = &nodes[id];
+    visitor.visit(id, node);
+    let mut child = id + 1;
+    while child < node.next {
+        walk(nodes, child, visitor);
+        child = nodes[child].next;
+    }
+}
+
+pub struct Listing {
+    pub leaves: Vec<usize>,
+}
+
+impl<'a> Visitor<'a> for Listing {
+    fn visit(&mut self, id: usize, node: &Node<'a>) {
+        if node.head.boundary.is_empty() {
+            self.leaves.push(id);
+        }
+    }
+}
+
+pub struct Find {
+    pub path: String,
+    pub hit: Option<usize>,
+}
+
+impl<'a> Visitor<'a> for Find {
+    fn visit(&mut self, id: usize, node: &Node<'a>) {
+        if node.path == self.path {
+            self.hit = Some(id);
+        }
+    }
+}

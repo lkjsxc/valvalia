@@ -1,0 +1,9 @@
+struct Invalid<'a> { token: &'a [u8] }
+fn report<'a>(source: &'a [u8]) -> Invalid<'a> {
+    let copy = source.to_vec();
+    Invalid { token: &source[..] }
+}
+pub fn main() -> usize {
+    let mail = vec![61u8, 81];
+    report(&mail).token.len()
+}

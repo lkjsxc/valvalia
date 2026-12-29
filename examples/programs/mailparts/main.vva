@@ -1,0 +1,106 @@
+mod header;
+mod delimiter;
+mod tree;
+mod mailbox;
+mod evidence;
+mod measure;
+mod metrics;
+mod delivery;
+mod worker;
+mod pool;
+mod join;
+mod routes;
+mod journal;
+mod schedule;
+mod visit;
+mod wire;
+mod render;
+mod output;
+mod base64;
+mod decode;
+mod bulk;
+mod quoted;
+mod token;
+mod problem;
+
+use problem::Fault;
+
+fn process(session: &mut pool::Session, mail: &[u8], command: &str) -> Result<String, Fault> {
+    if mail.len() > wire::MAX_MESSAGE {
+        return Err(problem::at("message-size", wire::MAX_MESSAGE));
+    }
+    if !command.contains('|') {
+        session.discard();
+    }
+    let head = header::parse(mail, 0)?;
+    if command == "headers" {
+        return Ok(format!("headers 0..{} {} {}\n", head.body, head.media, head.transfer));
+    }
+    let (command, spec) = command.split_once('|').unwrap_or((command, ""));
+    let (command, cuts) = command.split_once('@').unwrap_or((command, ""));
+    let nodes = tree::parse(mail, head)?;
+    let mut listing = visit::Listing { leaves: Vec::new() };
+    visit::walk(&nodes, 0, &mut listing);
+    let all = if spec.is_empty() {
+        decode::validate(mail, &nodes, &listing.leaves, cuts)?
+    } else {
+        let Some(plan) = schedule::configure(spec) else {
+            return Err(problem::at("plan", 0));
+        };
+        if command == "steps" {
+            return session.steps(mail, &nodes, &listing.leaves, plan);
+        }
+        session.decode(mail, &nodes, &listing.leaves, plan)?
+    };
+    output::publish(&nodes, &listing.leaves, all, command)
+}
+
+fn reply(session: &mut pool::Session, mail: &[u8], command: &str) -> String {
+    match process(session, mail, command) {
+        Ok(text) => text,
+        Err(fault) => {
+            session.discard();
+            fault.describe()
+        }
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, mut args: Arguments, threads: Threads) {
+    let mut session = pool::session();
+    let options = args.args();
+    let command = if options.is_empty() {
+        "list"
+    } else {
+        std::str::from_utf8(&options[0]).unwrap_or("")
+    };
+    let cap = if command == "batch" { wire::MAX_BATCH } else { wire::MAX_MESSAGE };
+    let bytes = match wire::read(&mut input, cap) {
+        Err(error) => {
+            out.write(error.describe().as_bytes());
+            return;
+        }
+        Ok(data) => data,
+    };
+    if command != "batch" {
+        out.write(reply(&mut session, &bytes, command).as_bytes());
+        return;
+    }
+    let mut offset = 0;
+    while offset < bytes.len() {
+        let Some(frame) = wire::frame(&bytes, offset) else {
+            out.write(b"error framing 0\n");
+            return;
+        };
+        let response = reply(&mut session, &bytes[frame.start..frame.end], frame.command);
+        out.write(response.as_bytes());
+        out.write(b".\n");
+        offset = frame.end;
+    }
+}
+
+// This separate entry alone receives time authority.
+pub fn timing(mut input: Stdin, mut out: Stdout, mut clock: Clock) {
+    if let Err(fault) = measure::run(&mut input, &mut out, &mut clock) {
+        out.write(fault.describe().as_bytes());
+    }
+}

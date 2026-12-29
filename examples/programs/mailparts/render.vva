@@ -1,0 +1,32 @@
+use crate::header::Header;
+
+pub fn quoted(name: &str) -> String {
+    if name.is_empty() {
+        return String::from("-");
+    }
+    let mut text = String::from("\"");
+    for c in name.chars() {
+        if c == '\\' || c == '"' {
+            text.push('\\');
+        }
+        text.push(c);
+    }
+    text.push('"');
+    text
+}
+
+pub fn row(path: &str, head: &Header, end: usize, size: usize) -> String {
+    let name = quoted(&head.name);
+    format!("{} {} {} {}..{} {}\n", path, head.media, name, head.body, end, size)
+}
+
+pub fn hex(data: &[u8]) -> String {
+    let digits = b"0123456789abcdef";
+    let mut result = String::with_capacity(data.len() * 2 + 1);
+    for &byte in data {
+        result.push(digits[(byte / 16) as usize] as char);
+        result.push(digits[(byte % 16) as usize] as char);
+    }
+    result.push('\n');
+    result
+}

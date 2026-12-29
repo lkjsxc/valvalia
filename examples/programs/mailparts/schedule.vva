@@ -1,0 +1,104 @@
+use crate::problem::{at, Fault};
+use crate::worker::{Slot, Request};
+
+// Manual plans are finite, with one action per physical slot per pass.
+// Automatic plans issue Finish on a separate pass after consuming the body.
+pub enum Action {
+    Give(usize),
+    Finish,
+}
+
+pub struct Round {
+    pub actions: Vec<Action>,
+}
+
+pub struct Plan {
+    pub width: usize,
+    pub policy: crate::delivery::Policy,
+    pub budget: usize,
+    pub steps: Vec<Round>,
+}
+
+const MAX_PASSES: usize = 4096;
+
+fn parse_round(line: &str, width: usize) -> Option<Round> {
+    let mut actions = Vec::new();
+    for word in line.split(',') {
+        if actions.len() == width {
+            return None;
+        }
+        if word == "F" {
+            actions.push(Action::Finish);
+        } else {
+            let n = word.parse::<usize>().ok()?;
+            actions.push(Action::Give(n));
+        }
+    }
+    if actions.len() != width {
+        return None;
+    }
+    Some(Round { actions })
+}
+
+pub fn configure(spec: &str) -> Option<Plan> {
+    let (slots, rest) = spec.split_once('|')?;
+    let (chunk, options) = rest.split_once('|').unwrap_or((rest, ""));
+    let (script, flags) = options.split_once('|').unwrap_or((options, ""));
+    let policy = crate::delivery::parse(flags)?;
+    let width = slots.parse::<usize>().ok()?;
+    let budget = chunk.parse::<usize>().ok()?;
+    if width == 0 || width > 4 || budget == 0 {
+        return None;
+    }
+    let mut steps = Vec::new();
+    if !script.is_empty() {
+        for line in script.split('/') {
+            if steps.len() == MAX_PASSES {
+                return None;
+            }
+            steps.push(parse_round(line, width)?);
+        }
+    }
+    Some(Plan { width, budget, steps, policy })
+}
+
+fn manual(slot: &mut Slot, action: &Action, pass: usize) -> Result<(), Fault> {
+    slot.request = Request::Wait;
+    let Some(task) = &slot.task else {
+        return Ok(());
+    };
+    match action {
+        Action::Give(n) => {
+            let count = (*n).min(task.end - task.cursor);
+            if count > 0 {
+                slot.request = Request::Read(count);
+            }
+        }
+        Action::Finish => {
+            if task.cursor != task.end {
+                return Err(at("early-finish", pass));
+            }
+            slot.request = Request::Finish;
+        }
+    }
+    Ok(())
+}
+
+impl Plan {
+    pub fn prepare(&self, slots: &mut [Slot], pass: usize) -> Result<(), Fault> {
+        if self.steps.is_empty() {
+            for slot in slots {
+                slot.prepare(self.budget);
+            }
+            return Ok(());
+        }
+        if pass >= self.steps.len() {
+            return Err(at("incomplete", pass));
+        }
+        let row = &self.steps[pass];
+        for i in 0..slots.len() {
+            manual(&mut slots[i], &row.actions[i], pass)?;
+        }
+        Ok(())
+    }
+}

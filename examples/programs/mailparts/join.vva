@@ -1,0 +1,206 @@
+// The owner keeps one independent expectation for each physical slot.
+// No references into the slots survive the exclusive loan to the workers.
+use crate::mailbox::{Ticket, Payload, Receipt, Reply};
+use crate::worker::{Slot, Task, Request};
+use crate::problem::{at, Fault};
+use crate::tree::Node;
+
+enum Operation {
+    Pause,
+    Read(usize),
+    Finish,
+}
+
+struct Pending {
+    leaf: usize,
+    ticket: Ticket,
+    operation: Operation,
+    cursor: usize,
+    start: usize,
+    end: usize,
+    buffered: usize,
+}
+
+pub struct Pass {
+    pending: Vec<Option<Pending>>,
+}
+
+fn capture(task: &Task, action: &Request, receipt: &Receipt, source: &Node)
+    -> Result<Pending, Fault> {
+    if receipt.done || !task.ticket.matches(&receipt.expected) || task.ticket.path != source.path {
+        return Err(at("request-id", source.head.body));
+    }
+    let start = source.head.body;
+    let end = source.end;
+    let cursor = task.cursor;
+    if task.start != start || task.end != end || cursor < start || cursor > end {
+        return Err(at("request-range", start));
+    }
+    let operation = match action {
+        Request::Wait => Operation::Pause,
+        Request::Finish => {
+            if cursor != end {
+                return Err(at("request-finish", cursor));
+            }
+            Operation::Finish
+        }
+        Request::Read(n) => {
+            if *n == 0 || *n > end - cursor {
+                return Err(at("request-count", cursor));
+            }
+            Operation::Read(*n)
+        }
+    };
+    Ok(Pending {
+        leaf: task.leaf,
+        ticket: receipt.expected.copy_id(),
+        operation,
+        start,
+        end,
+        cursor,
+        buffered: receipt.body.len(),
+    })
+}
+
+pub fn prepare(slots: &[Slot], records: &[Receipt], ids: &[usize], nodes: &[Node])
+    -> Result<Pass, Fault> {
+    let mut pending: Vec<Option<Pending>> = Vec::new();
+    for slot in slots {
+        if slot.reply.is_some() {
+            return Err(at("undelivered", pending.len()));
+        }
+        if let Some(task) = &slot.task {
+            if task.leaf >= ids.len() {
+                return Err(at("unknown-leaf", task.leaf));
+            }
+            for earlier in &pending {
+                if let Some(first) = earlier {
+                    if first.leaf == task.leaf {
+                        return Err(at("double-assignment", task.start));
+                    }
+                }
+            }
+            let node = &nodes[ids[task.leaf]];
+            let item = capture(task, &slot.request, &records[task.leaf], node)?;
+            pending.push(Some(item));
+        } else {
+            if !matches!(slot.request, Request::Wait) {
+                return Err(at("unassigned", pending.len()));
+            }
+            pending.push(None);
+        }
+    }
+    Ok(Pass { pending })
+}
+
+impl Pending {
+    fn after(&self) -> usize {
+        match self.operation {
+            Operation::Read(n) => self.cursor + n,
+            _ => self.cursor,
+        }
+    }
+
+    fn check_reply(&self, reply: &Reply) -> Result<(), Fault> {
+        if !self.ticket.matches(&reply.ticket) {
+            return Err(at("reply-id", self.cursor));
+        }
+        match &reply.payload {
+            Payload::Failed(error) => {
+                // A pending token can point into any earlier dispatch of
+                // this leaf, including one that produced an empty batch.
+                if error.offset < self.start || error.offset >= self.after() {
+                    return Err(at("reply-offset", error.offset));
+                }
+            }
+            Payload::Finished => {
+                if !matches!(self.operation, Operation::Finish) {
+                    return Err(at("spurious-finish", self.cursor));
+                }
+            }
+            Payload::Bytes(bytes) => {
+                let Operation::Read(n) = self.operation else {
+                    return Err(at("spurious-data", self.cursor));
+                };
+                // One closing byte can complete either a three-byte
+                // base64 output or a two-byte hard line break.
+                if bytes.len() > n + 2 || self.buffered + bytes.len() > crate::header::MAX_DECODED {
+                    return Err(at("reply-size", self.cursor));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn verify(&self, slot: &Slot) -> Result<(), Fault> {
+        let Some(task) = &slot.task else {
+            return Err(at("lost-task", self.cursor));
+        };
+        if task.start != self.start || task.end != self.end || task.leaf != self.leaf
+            || task.cursor != self.after() {
+            return Err(at("reply-range", self.cursor));
+        }
+        let mut next = self.ticket.copy_id();
+        if matches!(self.operation, Operation::Pause) {
+            if slot.reply.is_some() {
+                return Err(at("reply-during-pause", self.cursor));
+            }
+        } else {
+            let Some(reply) = &slot.reply else {
+                return Err(at("lost-reply", self.cursor));
+            };
+            self.check_reply(reply)?;
+            next.chunk += 1;
+        }
+        if !task.ticket.matches(&next) {
+            return Err(at("next-chunk", self.cursor));
+        }
+        Ok(())
+    }
+}
+
+impl Pass {
+    pub fn verify(&self, slots: &[Slot]) -> Result<(), Fault> {
+        if slots.len() != self.pending.len() {
+            return Err(at("join-width", slots.len()));
+        }
+        for i in 0..slots.len() {
+            let slot = &slots[i];
+            if !matches!(slot.request, Request::Wait) {
+                return Err(at("unconsumed-request", i));
+            }
+            if let Some(item) = &self.pending[i] {
+                item.verify(slot)?;
+            } else if slot.task.is_some() || slot.reply.is_some() {
+                return Err(at("unexpected-worker", i));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Pass {
+    // Call only after verify. Use body-relative positions in the journal
+    // so two messages with different header lengths can share a script.
+    pub fn describe(&self, pass: usize, index: usize, slot: &Slot) -> String {
+        let Some(item) = &self.pending[index] else {
+            return format!("{} {} idle\n", pass, index);
+        };
+        let ticket = &item.ticket;
+        let prefix = format!("{} {} {} {}", pass, index, ticket.path, ticket.chunk);
+        let before = item.cursor - item.start;
+        let Some(reply) = &slot.reply else {
+            return format!("{} pause {}\n", prefix, before);
+        };
+        match &reply.payload {
+            Payload::Bytes(data) => {
+                let after = item.after() - item.start;
+                format!("{} read {}..{} {}\n", prefix, before, after, data.len())
+            }
+            Payload::Finished => format!("{} finish {}\n", prefix, before),
+            // The owner will report the first failure in file order and
+            // discard all events. No failed content enters the journal.
+            Payload::Failed(_) => String::new(),
+        }
+    }
+}

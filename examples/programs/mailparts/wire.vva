@@ -1,0 +1,47 @@
+use crate::problem::{at, Fault};
+
+pub const MAX_MESSAGE: usize = 65536;
+pub const MAX_BATCH: usize = 1048576;
+
+pub fn read(input: &mut Stdin, cap: usize) -> Result<Vec<u8>, Fault> {
+    let mut block = [0u8; 4096];
+    let mut bytes = Vec::new();
+    loop {
+        let count = match input.read(&mut block) {
+            Ok(count) => count,
+            Err(_) => return Err(at("read", bytes.len())),
+        };
+        if count == 0 {
+            return Ok(bytes);
+        }
+        if bytes.len() + count > cap {
+            return Err(at("message-size", cap));
+        }
+        bytes.extend_from_slice(&block[..count]);
+    }
+}
+
+// Test transport. A decimal byte count avoids reserving sentinel bytes in mail.
+pub struct Frame<'a> {
+    pub command: &'a str,
+    pub start: usize,
+    pub end: usize,
+}
+
+pub fn frame(data: &[u8], offset: usize) -> Option<Frame> {
+    let mut newline = offset;
+    while newline < data.len() && data[newline] != 10 {
+        newline += 1;
+    }
+    if newline == data.len() {
+        return None;
+    }
+    let line = std::str::from_utf8(&data[offset..newline]).ok()?;
+    let (length, command) = line.split_once(' ')?;
+    let count = length.parse::<usize>().ok()?;
+    let start = newline + 1;
+    if count > data.len() - start {
+        return None;
+    }
+    Some(Frame { command, start, end: start + count })
+}

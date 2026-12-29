@@ -1,0 +1,65 @@
+// Logical output is counted once as ownership passes from a slot to a
+// receipt. Allocation capacity, scratch space and rendered text are excluded.
+use crate::mailbox::Payload;
+use crate::worker::{Slot, Request};
+
+pub struct Metrics {
+    pub input: usize,
+    pub output: usize,
+    pub passes: usize,
+    pub batches: usize,
+    pub empty: usize,
+    pub finishes: usize,
+    pub peak: usize,
+}
+
+pub fn zero() -> Metrics {
+    Metrics {
+        input: 0,
+        output: 0,
+        passes: 0,
+        batches: 0,
+        empty: 0,
+        finishes: 0,
+        peak: 0,
+    }
+}
+
+impl Metrics {
+    pub fn issue(&mut self, slots: &[Slot]) {
+        self.passes += 1;
+        for slot in slots {
+            if let Request::Read(n) = slot.request {
+                self.input += n;
+            }
+        }
+    }
+
+    pub fn joined(&mut self, slots: &[Slot]) {
+        for slot in slots {
+            if let Some(reply) = &slot.reply {
+                match &reply.payload {
+                    Payload::Bytes(bytes) => {
+                        self.batches += 1;
+                        self.output += bytes.len();
+                        if bytes.is_empty() {
+                            self.empty += 1;
+                        }
+                    }
+                    Payload::Finished => {
+                        self.finishes += 1;
+                    }
+                    Payload::Failed(_) => {}
+                }
+            }
+        }
+        // Output is withheld through the last finish. A successful message
+        // retains all decoded bytes, even when extracting a single leaf.
+        self.peak = self.peak.max(self.output);
+    }
+
+    pub fn describe(&self) -> String {
+        format!("{} {} {} {} {} {} {}", self.input, self.output, self.passes,
+                self.batches, self.empty, self.finishes, self.peak)
+    }
+}

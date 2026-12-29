@@ -1,0 +1,90 @@
+use crate::decode::{self, Decoder};
+use crate::mailbox::{Ticket, Reply, Payload};
+
+pub enum Request {
+    Wait,
+    Read(usize),
+    Finish,
+}
+
+pub struct Task {
+    pub leaf: usize,
+    pub ticket: Ticket,
+    pub start: usize,
+    pub end: usize,
+    pub cursor: usize,
+    decoder: Decoder,
+}
+
+pub struct Slot {
+    pub task: Option<Task>,
+    pub request: Request,
+    pub reply: Option<Reply>,
+}
+
+pub fn idle() -> Slot {
+    Slot { task: None, request: Request::Wait, reply: None }
+}
+
+impl Slot {
+    pub fn assign(&mut self, leaf: usize, ticket: Ticket, start: usize, end: usize, transfer: &str) {
+        self.task = Some(Task {
+            leaf,
+            ticket,
+            start,
+            end,
+            cursor: start,
+            decoder: decode::start(transfer),
+        });
+        self.request = Request::Wait;
+        self.reply = None;
+    }
+
+    pub fn prepare(&mut self, budget: usize) {
+        self.request = Request::Wait;
+        if let Some(task) = &self.task {
+            if task.cursor == task.end {
+                self.request = Request::Finish;
+            } else if budget > 0 {
+                self.request = Request::Read(budget.min(task.end - task.cursor));
+            }
+        }
+    }
+
+    // Exactly one request is executed. A chunk containing just a CR or
+    // a nonfinal base64 symbol has a real reply with zero bytes.
+    pub fn run(&mut self, mail: &[u8]) {
+        let Some(task) = &mut self.task else {
+            return;
+        };
+        let payload = match self.request {
+            Request::Wait => return,
+            Request::Read(count) => task.read(mail, count),
+            Request::Finish => task.finish(),
+        };
+        let ticket = task.ticket.copy_id();
+        task.ticket.chunk += 1;
+        self.reply = Some(Reply { ticket, payload });
+        self.request = Request::Wait;
+    }
+}
+
+impl Task {
+    fn read(&mut self, mail: &[u8], count: usize) -> Payload {
+        let stop = self.cursor + count;
+        let mut bytes = Vec::with_capacity(count + 3);
+        let result = self.decoder.feed(mail, self.cursor, stop, &mut bytes);
+        self.cursor = stop;
+        match result {
+            Ok(()) => Payload::Bytes(bytes),
+            Err(fault) => Payload::Failed(fault),
+        }
+    }
+
+    fn finish(&self) -> Payload {
+        match self.decoder.finish() {
+            Ok(()) => Payload::Finished,
+            Err(fault) => Payload::Failed(fault),
+        }
+    }
+}

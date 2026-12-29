@@ -1,0 +1,79 @@
+use crate::header;
+use crate::tree;
+use crate::visit;
+use crate::pool;
+use crate::schedule;
+use crate::problem::{at, Fault};
+use crate::wire;
+use crate::output::Checked;
+
+// Compare every byte with the first measurement. Keep the checks, digest,
+// formatting, parser and stream operations outside the measured interval.
+fn fingerprint(data: &Checked) -> usize {
+    let mut value = 0usize;
+    for body in &data.bodies {
+        for &b in body {
+            value = (value * 131 + b as usize) % 1000000007;
+        }
+    }
+    value
+}
+
+fn compare(left: &Checked, right: &Checked) -> bool {
+    if left.bodies.len() != right.bodies.len() {
+        return false;
+    }
+    for i in 0..left.bodies.len() {
+        if left.bodies[i] != right.bodies[i] {
+            return false;
+        }
+    }
+    true
+}
+
+fn sample(mail: &[u8], label: &str, clock: &mut Clock) -> Result<String, Fault> {
+    let root = header::parse(mail, 0)?;
+    let nodes = tree::parse(mail, root)?;
+    let mut listing = visit::Listing { leaves: Vec::new() };
+    visit::walk(&nodes, 0, &mut listing);
+    let mut session = pool::session();
+    let mut first: Option<Checked> = None;
+    let mut text = String::new();
+    for budget in [65536usize, 64, 4096] {
+        let spec = format!("1|{}", budget);
+        let Some(plan) = schedule::configure(&spec) else {
+            return Err(at("plan", 0));
+        };
+        let before = clock.nanoseconds().unwrap();
+        let data = session.decode(mail, &nodes, &listing.leaves, plan)?;
+        let elapsed = clock.nanoseconds().unwrap() - before;
+        let values = session.metrics.describe();
+        let digest = fingerprint(&data);
+        text.push_str(&format!("{} {} {} {} {}\n", label, budget, values, digest, elapsed));
+        if let Some(reference) = &first {
+            if !compare(reference, &data) {
+                return Err(at("mismatch", budget));
+            }
+        } else {
+            first = Some(data);
+        }
+    }
+    Ok(text)
+}
+
+pub fn run(input: &mut Stdin, out: &mut Stdout, clock: &mut Clock) -> Result<(), Fault> {
+    let bytes = wire::read(input, wire::MAX_BATCH)?;
+    let mut pos = 0;
+    while pos < bytes.len() {
+        let Some(frame) = wire::frame(&bytes, pos) else {
+            return Err(at("framing", pos));
+        };
+        if frame.end - frame.start > wire::MAX_MESSAGE {
+            return Err(at("message-size", wire::MAX_MESSAGE));
+        }
+        let result = sample(&bytes[frame.start..frame.end], frame.command, clock)?;
+        out.write(result.as_bytes());
+        pos = frame.end;
+    }
+    Ok(())
+}
