@@ -40,13 +40,17 @@ impl Owner {
         }
         self.dispatch();
         let mut low = MAX_TIME + 1;
-        let mut failure = None;
-        for job in 0..self.slots.len() {
+        let mut failure: Option<Error> = None;
+        // Deliver in descending job order. The diagnostic order is independent
+        // of delivery, and the owner always collects every progress reply.
+        for index in 0..self.slots.len() {
+            let job = self.slots.len() - index - 1;
             let reply = self.slots[job].receive(job, step, READ);
             let Answer::Advanced(report) = reply else { panic!("expected progress"); };
             if let Some(fault) = report.failure {
-                if failure.is_none() {
-                    failure = Some(Error { job, fault });
+                let error = Error { job, fault };
+                if error.precedes(&failure) {
+                    failure = Some(error);
                 }
             }
             if !report.ended && report.mark < low {

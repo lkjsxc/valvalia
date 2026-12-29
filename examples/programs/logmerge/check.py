@@ -59,6 +59,52 @@ def cases(stage):
         for i, steps in enumerate(schedules()):
             yield f"trace {i}", script(steps, "trace", 2), replay(steps, 2, True)
 
+    if stage >= 9:
+        for name, steps in errors():
+            for mode in ("sort", "heap", "trace"):
+                yield f"{mode} {name}", script(steps, mode, 2), replay(steps, 2, mode == "trace")
+        yield "bad hex", b"heap 1 2 2\n+gg !\n", b"script hex\n"
+        yield "odd hex", b"heap 1 2 2\n! +0\n", b"script hex\n"
+        yield "arity", b"sort 1 2 2\n!\n", b"script arity\n"
+        yield "garbage", b"trace 1 2 2\n! bad\n", b"script command\n"
+        yield "strict", script(STRICT, "heap", 2), replay(STRICT, 2)
+
+
+STRICT = [(b"@ 7\n", b"7 E b\n@ 7\n"), (b"7 E a\n@ 8\n", b"@ 8\n"), (None, None)]
+
+
+def errors():
+    yield "bad end", [(b"1 E hold\n@ 2\n", b"@ 0\n2 I frag"), (b"@ 3\n", None)]
+    yield "reverse", [(b"1 E ok\n@ 2\n", b"@ 2\n"), (b"2 I valid\n3 X z\n\n", b"\n")]
+    yield "data after end", [(None, b"3 W x\n"), (b"0 E invalid\n", None)]
+    yield "end twice", [(None, "-"), (None, None)]
+    yield "missing end", [(b"1 E x\n@ 2\n", None)]
+    yield "abort before publish", [(b"@ 1\n", b"3 W x\n@ 4\n"), (b"@ 4\n", b"2 E late\n")]
+
+
+def mutation(engine):
+    import shutil
+    scratch = TARGET / "inclusive"
+    scratch.mkdir(exist_ok=True)
+    for src in HERE.glob("*.vva"):
+        shutil.copy(src, scratch)
+    path = scratch / "queue.vva"
+    old = path.read_text()
+    assert old.count("if row.tick < low {") == 1
+    path.write_text(old.replace("if row.tick < low {", "if row.tick <= low {"))
+    data = script(STRICT, "heap", 2)
+    expected = replay(STRICT, 2)
+    for folder in (HERE, scratch):
+        actual = run([V, "run", folder / "main.vva", *FLAGS, "--engine", engine, *GRANTS], data)
+        print(folder.name, engine, actual.decode().strip(), sep="\n")
+        if folder == HERE:
+            assert actual == expected
+        else:
+            assert actual != expected
+            assert actual == (b"7 1 0 37204520620a\nstep 0 1\n7 0 0 37204520610a\n"
+                              b"step 1 1\nstep 2 0\ndone\n")
+    print("strict control and exact early b rejection 2/2 complete")
+
 
 def pipe_test(binary):
     import select
@@ -106,9 +152,12 @@ def compare(command, tests):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 9), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 10), required=True)
+    parser.add_argument("--mutation", action="store_true")
     args = parser.parse_args()
     TARGET.mkdir(exist_ok=True, parents=True)
+    if args.mutation:
+        return mutation(args.engine)
     tests = list(cases(args.through))
     rust = TARGET / "witness"
     run(["rustc", "--edition=2021", "-O", HERE / "witness.rs", "-o", rust])

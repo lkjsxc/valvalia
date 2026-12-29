@@ -6,8 +6,8 @@ beside its library. The comparison needs Python 3 and Rust 2021.
 ~~~sh
 P=examples/programs/logmerge
 "$VALVALIA_COMPILER" run "$P/main.vva" --no-store --library-dir "$(dirname "$VALVALIA_COMPILER")/library" --engine native --grant input --grant out < "$P/fixtures/raw.in"
-python3 -B "$P/check.py" interpreter --through 8
-python3 -B "$P/check.py" native --through 8
+python3 -B "$P/check.py" interpreter --through 9
+python3 -B "$P/check.py" native --through 9
 ~~~
 
 A session starts with `raw N` and LF followed by N lines (0 to 16384).
@@ -44,3 +44,13 @@ entry IDs in next-first order before the step count. It checks the
 partition of completed IDs after every transfer. A request and reply
 carry the step, job and phase. The owner returns each unused batch
 suffix before reading the next step. Only keys are copied during merge.
+
+Errors end the affected session. The owner consumes any remaining
+frames in that session for alignment. No row or count from a failing
+step is published. Progress replies arrive in descending job order.
+The smallest (job, byte offset) error wins. Script errors report a
+reason such as hex, arity or end separately from log offsets.
+
+Add --mutation to a stage 9 or later check to test the strict boundary
+in a scratch copy. At mark 7, a later job 0 row at 7 must precede
+job 1's already waiting row at 7.

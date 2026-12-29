@@ -10,6 +10,15 @@ pub struct Error {
     pub fault: Fault,
 }
 
+impl Error {
+    pub fn precedes(&self, other: &Option<Error>) -> bool {
+        match other {
+            Some(e) => (self.job, self.fault.offset) < (e.job, e.fault.offset),
+            None => true,
+        }
+    }
+}
+
 pub fn play(config: Config, input: &mut Stdin, out: &mut Stdout) {
     let mut owner = Owner::new(&config);
     let mut reference = Reference::new(config.jobs);
