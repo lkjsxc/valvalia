@@ -16,7 +16,7 @@ const CAPTURES: u8 = 2u8;
 const KEEPS: u8 = 3u8;
 
 /// Locals that an operation reads, borrows, writes through or consumes.
-fn mentions(op: &Op, out: &mut Vec<usize>) {
+pub(super) fn mentions(op: &Op, out: &mut Vec<usize>) {
     if let Some(place) = place(op) {
         if !matches!(op, Op::Assign { .. }) || !place.projections.is_empty() { out.push(place.local); }
         for projection in &place.projections {

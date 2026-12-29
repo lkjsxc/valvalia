@@ -1708,8 +1708,13 @@ can leave the loop through `?` even when an associated type hides the field.
 A [borrowed sibling](../tests/conformance/static_fields/reject_iterator_error.vva)
 still needs its own lifetime proof.
 [Assignment through a mutable owner](../tests/conformance/static_fields/assignment_through_owner.vva)
-checks the incoming reference. A separate mutable borrow of the slot
-is still unsupported.
+checks the incoming reference, including [writes in a loop](../tests/conformance/static_fields/reject_slot_loop.vva).
+A [local mutable borrow of the field](../tests/conformance/static_fields/slot_loans.vva)
+can read or replace the stored reference. Each [replacement through a reborrow](../tests/conformance/static_fields/reject_slot_match.vva)
+must also supply a static reference. The address must have a [single source](../tests/conformance/static_fields/reject_slot_join.vva)
+and cannot [shorten the stored lifetime](../tests/conformance/static_fields/reject_slot_invariant.vva)
+even when used only to read. Passing the [slot itself to a helper](../tests/conformance/static_fields/reject_slot_call.vva)
+or storing it in a tuple remains unsupported.
 A [local annotation](../tests/conformance/static_fields/locals.vva) checks the
 initializer and every later write, including a [call through a mutable alias](../tests/conformance/static_fields/reject_local_alias.vva).
 Static aliases and promises behind another reference remain unsupported. `&[]` of bytes is static data, as `b""` is.

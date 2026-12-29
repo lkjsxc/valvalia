@@ -1,0 +1,30 @@
+// expect: value 0
+// witness: {}
+struct Row { tag: &'static str }
+enum Status { Cancel(&'static str) }
+
+fn length(s: &mut Status) -> usize {
+    match s { Status::Cancel(text) => text.len() }
+}
+
+fn update(s: &mut Status) {
+    match s {
+        Status::Cancel(text) => {
+            let alias = &mut *text;
+            *alias = "pause";
+        }
+    }
+}
+
+pub fn probe() -> usize {
+    let mut rows = vec![Row { tag: "x" }, Row { tag: "y" }];
+    for row in rows.iter_mut() { row.tag = "two"; }
+    if rows[0].tag != "two" || rows[1].tag != "two" { return 1; }
+    if let Some(row) = rows.get_mut(1) { row.tag = "last"; }
+    if rows[0].tag != "two" || rows[1].tag != "last" { return 2; }
+    let mut status = Status::Cancel("no");
+    if length(&mut status) != 2 { return 3; }
+    update(&mut status);
+    if length(&mut status) != 5 { return 4; }
+    0
+}

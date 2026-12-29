@@ -1,0 +1,11 @@
+// expect: reject E_UNSUPPORTED 7
+// witness: {}
+struct Row { tag: &'static str }
+fn write<'a>(slot: &mut &'a str, value: &'a str) { *slot = value; }
+fn update(short: &str) -> usize {
+    let mut row = Row { tag: "x" };
+    let slot = &mut row.tag;
+    write(slot, short);
+    row.tag.len()
+}
+pub fn probe() -> usize { update("ok") }
