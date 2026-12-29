@@ -2,6 +2,7 @@
 mod wire;
 mod agreement;
 mod recover;
+mod resume;
 mod lines;
 mod offers;
 mod parse;
@@ -10,35 +11,58 @@ mod grid;
 
 use wire::{fields, error, fault, Fault};
 
-fn request(line: &[u8], out: &mut Vec<u8>) -> Result<(), Fault> {
+fn request(saved: &mut Option<recover::Session>, line: &[u8], out: &mut Vec<u8>) -> Result<(), Fault> {
     let p = fields(line, 1);
     if p.words[0] == b"P" {
         let g = grid::pack(&p)?;
         g.print(out);
         return Ok(());
     }
+    if p.words[0] == b"Q" {
+        p.count(1)?;
+        if saved.take().is_none() { return Err(fault(1, b"inactive")); }
+        out.extend_from_slice(b"abandoned\n");
+        return Ok(());
+    }
+    if p.words[0] == b"U" {
+        let Some(mut session) = saved.take() else {
+            return Err(fault(1, b"inactive"));
+        };
+        match resume::supplied(&p, &session.grid) {
+            Ok(block) => {
+                if session.supply(block, out) { *saved = Some(session); }
+                return Ok(());
+            }
+            Err(why) => {
+                *saved = Some(session);
+                return Err(why.located());
+            }
+        }
+    }
     Err(fault(1, b"command"))
 }
 
 struct Frame {
     lines: Vec<Vec<u8>>,
+    saved: Option<recover::Session>,
 }
 
 impl Frame {
     fn accept(&mut self, line: Vec<u8>, reply: &mut Vec<u8>) -> bool {
         let active = self.lines.len() != 0;
         if !active && (line.len() == 0 || line[0] != 71) {
-            if let Err(e) = request(&line, reply) { error(reply, e); }
+            if let Err(e) = request(&mut self.saved, &line, reply) { error(reply, e); }
             return true;
         }
         if active && line.as_slice() == b"." {
+            self.saved = None;
             match parse::read(&self.lines) {
                 Ok(archive) => {
                     if archive.mode == parse::Mode::List {
                         archive.grid.print(reply);
                     } else {
                         let mut session = recover::start(archive);
-                        session.advance(reply);
+                        if session.advance(reply) { self.saved = Some(session); }
                     }
                 }
                 Err(e) => error(reply, e),
@@ -56,7 +80,7 @@ impl Frame {
 }
 
 pub fn main(mut input: Stdin, mut out: Stdout) {
-    let mut frame = Frame { lines: Vec::new() };
+    let mut frame = Frame { lines: Vec::new(), saved: None };
     let mut chunk = [0u8; 4096];
     let mut line: Vec<u8> = Vec::new();
     let mut reply: Vec<u8> = Vec::new();

@@ -7,8 +7,8 @@ beside its library, run the sample or the cumulative checks.
 p=examples/programs/partrescue
 V=$VALVALIA_COMPILER
 "$V" run "$p/main.vva" --no-store --library-dir "${V%/*}/library" --engine native --grant input --grant out < "$p/fixtures/pack.txt"
-python3 -B "$p/check.py" interpreter --through 6
-python3 -B "$p/check.py" native --through 6
+python3 -B "$p/check.py" interpreter --through 7
+python3 -B "$p/check.py" native --through 7
 rustc --edition=2021 -O "$p/witness.rs" -o target/comparison
 target/comparison < "$p/fixtures/pack.txt"
 ```
@@ -45,3 +45,14 @@ the program prints `missing r c ...` in row order or, only after all lines
 check and every position is known, `file hex` with padding removed.
 Use `trace` to see all offers and installations, including the final round
 without offers. Diagnostic modes reveal block bytes. They are for testing.
+
+After `missing`, send `U row column hex` for any listed block. Try any
+one first. A bad coordinate, size, hex or supplied padding leaves the
+current round unchanged. Send another block if still stalled. `Q`
+abandons the session. A new archive or EOF also drops it.
+
+Assume surviving records and supplied bytes are intact. In a 2×2
+rectangle a common XOR change to all four corners cancels on both axes.
+For example, erase all of `ABCD` and supply `40` at (0,0). The checks
+admit `40434245`. With `ABC` and a zero pad, that change would make the
+pad 01 and is rejected. See [the input](fixtures/resume.txt).

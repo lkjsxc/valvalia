@@ -35,6 +35,11 @@ impl Session {
         agreement::install(&mut self.grid, writes);
     }
 
+    pub fn supply(&mut self, block: Proposal, out: &mut Vec<u8>) -> bool {
+        self.update(&[block]);
+        self.advance(out)
+    }
+
     fn finish(&self, out: &mut Vec<u8>) -> bool {
         let mut stalled = false;
         for pos in 0..self.grid.cells() {

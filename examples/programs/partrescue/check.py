@@ -144,7 +144,41 @@ def mutant(engine, work, cmd):
         raise SystemExit("discarded matching offers escaped")
 
 
+def resumes():
+    for data in [b"ABCD", b"ABC"]:
+        frame = archive(data, 2, 1, range(4))
+        padded = data.ljust(4, b"\0")
+        for pos, value in list(enumerate(padded)) + [(0, 64)]:
+            m = Model(frame)
+            m.restore()
+            coord = divmod(pos, 2)
+            m.cells[coord] = bytes([value])
+            result = m.restore()
+            yield request(frame, "trace") + f"U {coord[0]} {coord[1]} {value:02x}\n", result
+            if pos == 0 and value == 64:
+                if len(data) == 3:
+                    assert result.endswith("padding 1 1\n")
+                    assert (HERE / "fixtures/resume.txt").read_text() == frame + "U 0 0 40\n"
+                else:
+                    assert result.endswith("file 40434245\n")
+    frame = archive(b"ABCDE", 3, 1, [0, 1, 3, 4])
+    m = Model(frame)
+    m.restore()
+    retry = ""
+    for supply, reason in [("0 2 43", "known"), ("1 0 0041", "size"),
+                           ("0 1 G0", "hex"), ("2 0 01", "coordinate")]:
+        retry += "U " + supply + "\n"
+        m.log.append("error 1 " + reason)
+    m.cells[0, 0] = b"A"
+    yield request(frame, "trace") + retry + "U 0 0 41\n", m.restore()
+    yield frame + "Q\nU 0 0 41\n", Model(frame).restore(False) + "abandoned\nerror 1 inactive\n"
+    pad = archive(b"ABC", 2, 1, range(4))
+    yield pad + "U 1 1 01\nQ\n", Model(pad).restore(False) + "error 1 padding\nabandoned\n"
+
+
 def cases(n):
+    if n >= 7:
+        yield from resumes()
     if n >= 6:
         yield control()
         yield from rounds()
@@ -187,7 +221,7 @@ def check(engine, stage, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 7))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 8))
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
