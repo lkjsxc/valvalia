@@ -97,6 +97,10 @@ def cases(stage):
                 yield f"rounds:{width}|{case}", oracle.rehearsal(rows, roots, width)
         yield "rounds:0|t:A|A", "error 0 0 slots"
         yield "rounds:5|t:A|A", "error 0 0 slots"
+    if stage >= 9:
+        for case, rows, roots in inputs("groups"):
+            for width in range(1, 5):
+                yield f"groups:{width}|{case}", preview(rows, roots)
 
 
 def claims():

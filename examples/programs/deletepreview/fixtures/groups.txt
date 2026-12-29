@@ -1,0 +1,7 @@
+t:A;t:C,p:cascade:A;t:D,w:clear:C;t:B,lock:block:A|A
+t:A;t:C,p:cascade:A;t:D,w:clear:C;t:B,lock:block:A,p:cascade:C|A
+t:Y;t:X;t:Z,f:cascade:Y,g:cascade:X;t:B,x:clear:Z,y:clear:X;t:A,z:clear:Y|Y,X
+t:A;t:B,r:block:A,s:clear:A|A
+t:A;t:B,p:cascade:A|B,A
+t:A;t:B,p:cascade:A|
+|

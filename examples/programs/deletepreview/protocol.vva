@@ -26,3 +26,11 @@ pub trait Producer {
     type Reply;
     fn produce(&self, wave: &Wave) -> Self::Reply;
 }
+
+// A different result type keeps final edits out of a cascade proposal list.
+pub struct FinalBatch {
+    pub slot: usize,
+    pub depth: usize,
+    pub next: usize,
+    pub result: Result<crate::survivors::Actions, crate::model::Problem>,
+}

@@ -1,0 +1,123 @@
+use crate::cascade::UNSEEN;
+use crate::model::{Export, Problem, Rule, problem};
+use crate::protocol::FinalBatch;
+use crate::reasons::Plan;
+use crate::slot::Slot;
+use crate::survivors::{self, Action, Actions};
+use crate::{slot, rounds, trial};
+
+// Closure has ended. Every slot now reads the same completed deletion set.
+// Even an empty set has this phase, with depth zero and one reply per slot.
+pub fn final_depth(plan: &Plan) -> usize {
+    if let Some(&last) = plan.ordered.last() {
+        plan.marks.depth[last] + 1
+    } else {
+        0
+    }
+}
+
+fn inspect(slot: &Slot, data: &Export<'_>, plan: &Plan) -> Result<Actions, Problem> {
+    let depth = &plan.marks.depth;
+    let mut answer = survivors::empty();
+    for &child in &slot.children {
+        if depth[child] != UNSEEN { continue; }
+        for (field, link) in data.rows[child].fields.iter().enumerate() {
+            if link.target.is_none() || depth[link.to] == UNSEEN { continue; }
+            let action = Action { child, field, parent: link.to };
+            match link.rule {
+                Rule::Clear => answer.clear.push(action),
+                Rule::Block => answer.block.push(action),
+                _ => return Err(problem(child + 1, field + 1, "closure")),
+            }
+        }
+    }
+    Ok(answer)
+}
+
+pub fn produce(slot: &Slot, data: &Export<'_>, plan: &Plan) -> FinalBatch {
+    FinalBatch {
+        slot: slot.number,
+        depth: final_depth(plan),
+        next: slot.next + 1,
+        result: inspect(slot, data, plan),
+    }
+}
+
+fn collect(slots: &[Slot], data: &Export<'_>, plan: &Plan) -> Vec<FinalBatch> {
+    let mut batches = Vec::new();
+    for slot in slots { batches.push(produce(slot, data, plan)); }
+    batches
+}
+
+fn close(slots: &[Slot], plan: &Plan, replies: &[FinalBatch]) -> Result<(), Problem> {
+    let mut seen = vec![false; slots.len()];
+    let depth = final_depth(plan);
+    for batch in replies {
+        if batch.slot >= slots.len() { return Err(problem(0, 0, "slot")); }
+        if seen[batch.slot] { return Err(problem(0, 0, "duplicate")); }
+        if batch.depth != depth { return Err(problem(0, 0, "depth")); }
+        if slots[batch.slot].next != depth || batch.next != depth + 1 {
+            return Err(problem(0, 0, "cursor"));
+        }
+        seen[batch.slot] = true;
+    }
+    if seen.contains(&false) { return Err(problem(0, 0, "missing")); }
+    Ok(())
+}
+
+fn combine(data: &Export<'_>, plan: &Plan, slots: &[Slot], replies: Vec<FinalBatch>)
+           -> Result<Actions, Problem> {
+    let mut result = survivors::empty();
+    let mut seen = vec![false; data.rows.len() * 2];
+    for batch in replies {
+        let actions = batch.result?;
+        for (list, kind) in [(actions.clear, Rule::Clear), (actions.block, Rule::Block)] {
+            for edit in list {
+                let child = edit.child;
+                if child >= data.rows.len() || child % slots.len() != batch.slot
+                    || edit.field >= data.rows[child].fields.len() {
+                    return Err(problem(0, 0, "bad-field"));
+                }
+                let key = 2 * child + edit.field;
+                if seen[key] { return Err(problem(0, 0, "repeated-field")); }
+                seen[key] = true;
+                let edge = data.rows[child].fields[edit.field];
+                if edge.rule != kind || edge.to != edit.parent
+                    || plan.marks.depth[child] != UNSEEN
+                    || plan.marks.depth[edge.to] == UNSEEN {
+                    return Err(problem(0, 0, "bad-edit"));
+                }
+                if kind == Rule::Block {
+                    result.block.push(edit);
+                } else {
+                    result.clear.push(edit);
+                }
+            }
+        }
+    }
+    // Encode byte order as a numeric rank once. Sorting on row number
+    // would depend on the input permutation.
+    let mut rank = vec![0usize; data.rows.len()];
+    for (position, &id) in data.order.iter().enumerate() { rank[id] = position; }
+    result.clear.sort_by_key(|a| 2 * rank[a.child] + a.field);
+    result.block.sort_by_key(|a| 2 * rank[a.child] + a.field);
+    Ok(result)
+}
+
+pub fn gather(slots: &mut Vec<Slot>, data: &Export<'_>, plan: &Plan)
+              -> Result<Actions, Problem> {
+    let replies = collect(slots, data, plan);
+    close(slots, plan, &replies)?;
+    let actions = combine(data, plan, slots, replies)?;
+    for slot in slots { slot.next += 1; }
+    Ok(actions)
+}
+
+pub fn preview(data: &Export<'_>, width: usize) -> Result<String, Problem> {
+    let mut slots = slot::partition(data, width);
+    let mut log = String::new();
+    let plan = rounds::layers(data, &mut slots, &mut log)?;
+    let actions = gather(&mut slots, data, &plan)?;
+    let mut work = trial::copy(data);
+    trial::apply(data, &mut work, &plan, &actions)
+}

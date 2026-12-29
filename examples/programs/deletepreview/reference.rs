@@ -94,6 +94,7 @@ fn solve(line: &str) -> Result<String, String> {
     let rows = parse(source)?;
     let roots = request(&rows, ids)?;
     match mode {
+        m if m.starts_with("groups:") => Ok(grouped(&rows, &roots, width(&m[7..])?)),
         m if m.starts_with("rounds:") => Ok(rehearsal(&rows, source, &causes(&rows, &roots), width(&m[7..])?)),
         "validate" => Ok(format!("valid {} {}", rows.len(), roots.len())),
         "verify" => {
@@ -270,4 +271,36 @@ fn rehearsal(rows: &Rows, source: &str, plan: &Causes, width: usize) -> String {
         }
     }
     log + &reasons(plan, None)
+}
+
+fn grouped(rows: &Rows, roots: &Roots, width: usize) -> String {
+    let plan = causes(rows, roots);
+    let mut actions = std::thread::scope(|scope| {
+        let mut jobs = vec![];
+        for slot in 0..width {
+            let plan = &plan;
+            jobs.push(scope.spawn(move || {
+                let mut todo = vec![];
+                for (&id, row) in rows.iter().skip(slot).step_by(width) {
+                    if plan.contains_key(id) { continue; }
+                    for (&key, &(kind, target)) in &row.fields {
+                        if plan.contains_key(target) {
+                            assert_ne!(kind, "cascade");
+                            todo.push((kind == "block", id, key, target));
+                        }
+                    }
+                }
+                todo
+            }));
+        }
+        jobs.into_iter().flat_map(|job| job.join().unwrap()).collect::<Vec<_>>()
+    });
+    actions.sort_unstable();
+    let result = trial(&mut rows.clone(), &plan);
+    let claimed: Vec<_> = result.lines().filter(|s| s.starts_with("block ") || s.starts_with("clear ")).collect();
+    let expected: Vec<_> = actions.iter().map(|(block, id, key, target)| {
+        format!("{} {id} {key} {target}", if *block { "block" } else { "clear" })
+    }).collect();
+    assert_eq!(expected, claimed);
+    result
 }

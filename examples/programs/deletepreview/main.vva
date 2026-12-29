@@ -1,3 +1,4 @@
+mod finish;
 mod protocol;
 mod slot;
 mod rounds;
@@ -24,6 +25,7 @@ fn execute(line: &str) -> Result<String, Problem> {
     if parts.next().is_some() { return Err(problem(0, 0, "syntax")); }
     let data = parse::export(source, request)?;
     match mode {
+        _ if mode.starts_with("groups:") => finish::preview(&data, rounds::width(&mode[7..])?),
         _ if mode.starts_with("rounds:") => rounds::rehearse(&data, rounds::width(&mode[7..])?),
         "verify" => verify::check(&data, argument.unwrap()),
         "again" => verify::again(&data, parse::request(&data, argument.unwrap())?),
