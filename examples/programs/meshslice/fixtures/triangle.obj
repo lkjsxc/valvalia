@@ -1,0 +1,6 @@
+# negative and boundary values
+
+v -64 0 1
+v 64 0 +2
+v 0 2 -1 # vertex
+f 3 2 1
