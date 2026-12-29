@@ -1,0 +1,129 @@
+// One connection, at most one active collection of provider slots.
+// Each call consumes an entire owned event before returning a reply.
+// Other independent records on stdin do not mutate this connection.
+use crate::catalog::{self, Catalog, Input};
+use crate::script::{self, Action};
+use crate::session::{self, Session};
+use crate::wire::{self, fail, Error};
+
+enum Message {
+    Open(Vec<Catalog>, Input),
+    Event(Action),
+    Inspect,
+    Close,
+}
+
+pub struct Connection {
+    owner: Option<Session>,
+    issued: usize,
+    attempts: usize,
+}
+
+pub fn connect() -> Connection {
+    Connection {
+        owner: None,
+        issued: 0,
+        attempts: 0,
+    }
+}
+
+fn decode(raw: &str, slots: usize) -> Result<Message, Error> {
+    let mut r = wire::open(raw);
+    let kind = r.tag()?;
+    let message = if kind == b'L' {
+        let sources = catalog::read(&mut r)?;
+        let first = catalog::input(&mut r)?;
+        Message::Open(sources, first)
+    } else {
+        let op = r.tag()?;
+        match op {
+            b'z' => Message::Close,
+            b'?' => Message::Inspect,
+            _ => Message::Event(script::action(op, &mut r, slots)?),
+        }
+    };
+    r.end()?;
+    Ok(message)
+}
+
+impl Connection {
+    fn start(&mut self, sources: Vec<Catalog>, first: Input) -> Result<String, Error> {
+        if self.owner.is_some() {
+            return Err(fail("open", 0));
+        }
+        let next = self.issued + 1;
+        let owner = session::open(sources, first, true, next)?;
+        self.issued = next;
+        self.owner = Some(owner);
+        self.attempts = 0;
+        Ok(format!("request {}\n", next))
+    }
+
+    fn event(&mut self, action: Action) -> Result<String, Error> {
+        // A closed connection can always be reopened. It will never reuse
+        // an issued number. Bound passes, discarded counts and revisions
+        // within one session even when its cursor never changes.
+        if self.attempts == 128 {
+            return Err(fail("steps", self.attempts));
+        }
+        let Some(mut owner) = self.owner.take() else {
+            return Err(fail("closed", 0));
+        };
+        self.attempts += 1;
+        let mut out = String::new();
+        let result = owner.step(action, &mut out);
+        self.issued = owner.number();
+        if let Err(problem) = result {
+            // Input refusals happen before changing state. An internal
+            // verification failure or an unpublishable result instead
+            // retires this session and all of its pending replies.
+            if recoverable(problem.kind) {
+                self.owner = Some(owner);
+            }
+            return Err(problem);
+        }
+        self.owner = Some(owner);
+        Ok(out)
+    }
+
+    fn inspect(&self) -> Result<String, Error> {
+        let Some(owner) = &self.owner else {
+            return Err(fail("closed", 0));
+        };
+        Ok(owner.inspect())
+    }
+
+    fn close(&mut self) -> Result<String, Error> {
+        let Some(owner) = self.owner.take() else {
+            return Err(fail("closed", 0));
+        };
+        let mut out = String::new();
+        owner.close(&mut out);
+        Ok(out)
+    }
+
+    pub fn handle(&mut self, raw: String) -> Result<String, Error> {
+        let count = match &self.owner {
+            Some(owner) => owner.providers(),
+            None => 0,
+        };
+        let message = decode(&raw, count)?;
+        drop(raw);
+        match message {
+            Message::Open(sources, first) => self.start(sources, first),
+            Message::Event(action) => self.event(action),
+            Message::Inspect => self.inspect(),
+            Message::Close => self.close(),
+        }
+    }
+}
+
+fn recoverable(kind: &str) -> bool {
+    kind == "quote"
+        || kind == "escape"
+        || kind == "split"
+        || kind == "provider"
+        || kind == "fault"
+        || kind == "missing"
+        || kind == "exhausted"
+}

@@ -1,0 +1,104 @@
+use crate::catalog::Input;
+use crate::publication::Publication;
+use crate::request::Request;
+use crate::wire::field;
+use crate::worker::Slot;
+
+// Selection uses the original request number and zero-based rank.
+// An old packet cannot silently refer to a newer identical publication.
+pub struct History {
+    recent: Vec<Publication>,
+}
+
+pub fn empty() -> History {
+    History { recent: Vec::new() }
+}
+
+fn context(
+    published: &Publication,
+    current: &Request,
+    observed: &Input,
+    jobs: &[Slot],
+) -> Result<(), &'static str> {
+    if published.versions.len() != jobs.len() {
+        return Err("versions");
+    }
+    for i in 0..jobs.len() {
+        let issued = &published.versions[i];
+        if jobs[i].catalog.id != issued.id || jobs[i].version != issued.revision {
+            return Err("versions");
+        }
+    }
+    if published.number != current.number {
+        return Err("request");
+    }
+    let original = &published.original;
+    if original.line != current.original.line || original.line != observed.line {
+        return Err("line");
+    }
+    if original.cursor != current.original.cursor || original.cursor != observed.cursor {
+        return Err("cursor");
+    }
+    Ok(())
+}
+
+impl History {
+    pub fn push(&mut self, publication: Publication) {
+        if self.recent.len() == 2 {
+            self.recent.remove(0);
+        }
+        self.recent.push(publication);
+    }
+
+    pub fn describe(&self, req: &Request, jobs: &[Slot], active: bool, out: &mut String) {
+        for entry in &self.recent {
+            let status = if !active {
+                "inactive"
+            } else {
+                match context(entry, req, &req.original, jobs) {
+                    Ok(()) => "applicable",
+                    Err(reason) => reason,
+                }
+            };
+            out.push_str(&format!(
+                "choices {} {} {}\n",
+                entry.number,
+                entry.edits.len(),
+                status
+            ));
+        }
+    }
+
+    pub fn select(
+        &self,
+        number: usize,
+        rank: usize,
+        observed: &Input,
+        req: &Request,
+        jobs: &[Slot],
+    ) -> Result<Input, &'static str> {
+        for publication in &self.recent {
+            if publication.number == number {
+                context(publication, req, observed, jobs)?;
+                if rank >= publication.edits.len() {
+                    return Err("rank");
+                }
+                let change = &publication.edits[rank];
+                return Ok(Input {
+                    line: change.line.clone(),
+                    cursor: change.cursor,
+                });
+            }
+        }
+        Err("unpublished")
+    }
+}
+
+pub fn applied(number: usize, value: &Input) -> String {
+    format!(
+        "applied {} {} {}\n",
+        number,
+        value.cursor,
+        field(&value.line)
+    )
+}

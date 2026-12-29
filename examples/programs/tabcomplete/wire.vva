@@ -1,0 +1,79 @@
+pub const FRAME: usize = 65536;
+pub const OUTPUT: usize = 262144;
+pub const LINE: usize = 512;
+pub const PROVIDERS: usize = 8;
+pub const ROWS: usize = 128;
+pub const NAME: usize = 128;
+
+pub struct Error {
+    pub kind: &'static str,
+    pub at: usize,
+}
+
+pub fn fail(kind: &'static str, at: usize) -> Error {
+    Error { kind, at }
+}
+
+pub struct Reader<'a> {
+    pub raw: &'a str,
+    pub at: usize,
+}
+
+pub fn open(raw: &str) -> Reader<'_> {
+    Reader { raw, at: 0 }
+}
+
+impl<'a> Reader<'a> {
+    pub fn tag(&mut self) -> Result<u8, Error> {
+        if self.at == self.raw.len() {
+            return Err(fail("short", self.at));
+        }
+        let c = self.raw.as_bytes()[self.at];
+        self.at += 1;
+        Ok(c)
+    }
+
+    pub fn number(&mut self, limit: usize) -> Result<usize, Error> {
+        let start = self.at;
+        let mut n = 0usize;
+        loop {
+            let b = self.tag()?;
+            if b == b':' && self.at > start + 1 {
+                return Ok(n);
+            }
+            if b < b'0' || b > b'9' {
+                return Err(fail("digit", self.at - 1));
+            }
+            // Every limit in the grammar is at most a million.
+            n = n * 10 + (b - b'0') as usize;
+            if n > limit {
+                return Err(fail("limit", start));
+            }
+        }
+    }
+
+    pub fn text(&mut self, limit: usize, empty: bool) -> Result<String, Error> {
+        let start = self.at;
+        let n = self.number(limit)?;
+        if n == 0 && !empty {
+            return Err(fail("empty", start));
+        }
+        if n > self.raw.len() - self.at {
+            return Err(fail("short", self.at));
+        }
+        let pos = self.at;
+        self.at += n;
+        Ok(self.raw[pos..self.at].to_string())
+    }
+
+    pub fn end(&self) -> Result<(), Error> {
+        if self.at != self.raw.len() {
+            return Err(fail("tail", self.at));
+        }
+        Ok(())
+    }
+}
+
+pub fn field(text: &str) -> String {
+    format!("{}:{}", text.len(), text)
+}

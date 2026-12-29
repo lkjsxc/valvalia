@@ -1,0 +1,98 @@
+use crate::search::Hit;
+use crate::worker::Page;
+
+// Retain exactly one bounded batch. Replaying a batch creates new owners
+// just as receiving a second copy of a packet would.
+pub struct Saved {
+    pages: Vec<Page>,
+}
+
+pub fn empty() -> Saved {
+    Saved { pages: Vec::new() }
+}
+
+fn duplicate(page: &Page) -> Page {
+    let mut hits = Vec::new();
+    for original in &page.hits {
+        hits.push(Hit {
+            name: original.name.clone(),
+            row: original.row,
+            id: original.id,
+        });
+    }
+    Page {
+        number: page.number,
+        id: page.id,
+        version: page.version,
+        pass: page.pass,
+        start: page.start,
+        end: page.end,
+        done: page.done,
+        hits,
+    }
+}
+
+impl Saved {
+    pub fn hold(&mut self, pages: Vec<Page>, out: &mut String) {
+        out.push_str(&format!("held {}\n", pages.len()));
+        self.pages = pages;
+    }
+
+    // Disturb just one header in a duplicate of the first packet. The
+    // following delivery can still use the original saved batch.
+    pub fn altered(&self, tag: u8, at: usize) -> Result<Page, crate::wire::Error> {
+        if self.pages.is_empty() {
+            return Err(crate::wire::fail("missing", at));
+        }
+        let mut page = duplicate(&self.pages[0]);
+        match tag {
+            b'i' => page.id = 1000001,
+            b'v' => page.version += 1,
+            b'p' => page.pass += 1,
+            b's' => page.start += 1,
+            b'e' => page.end += 1,
+            b'd' => page.done = !page.done,
+            b'r' => page.number += 1,
+            b'h' => {
+                if page.hits.is_empty() {
+                    return Err(crate::wire::fail("missing", at));
+                }
+                page.hits[0].id = 1000001;
+            }
+            _ => return Err(crate::wire::fail("fault", at)),
+        }
+        Ok(page)
+    }
+
+    pub fn one(&self, id: usize) -> Option<Page> {
+        for page in &self.pages {
+            if page.id == id {
+                return Some(duplicate(page));
+            }
+        }
+        None
+    }
+
+    pub fn describe(&self, out: &mut String) {
+        for page in &self.pages {
+            out.push_str(&format!(
+                "saved {} {} {} {} {} {} {}\n",
+                page.number,
+                page.id,
+                page.version,
+                page.pass,
+                page.start,
+                page.end,
+                page.hits.len()
+            ));
+        }
+    }
+
+    pub fn replay(&self) -> Vec<Page> {
+        let mut copy = Vec::new();
+        for page in &self.pages {
+            copy.push(duplicate(page));
+        }
+        copy
+    }
+}

@@ -1,0 +1,115 @@
+use crate::catalog::Catalog;
+use crate::index::{self, Index};
+use crate::request::{self, Pattern, Request};
+use crate::search::{self, Hit};
+
+pub struct Slot {
+    pub catalog: Catalog,
+    pub version: usize,
+    index: Index,
+    number: usize,
+    next: usize,
+    pass: usize,
+    done: bool,
+}
+
+pub struct Batch {
+    pub number: usize,
+    pub budget: usize,
+    pub pattern: Pattern,
+}
+
+pub struct Page {
+    pub number: usize,
+    pub id: usize,
+    pub version: usize,
+    pub pass: usize,
+    pub start: usize,
+    pub end: usize,
+    pub done: bool,
+    pub hits: Vec<Hit>,
+}
+
+pub fn create(catalog: Catalog, version: usize) -> Slot {
+    let index = index::build(&catalog);
+    Slot {
+        catalog,
+        version,
+        index,
+        number: 0,
+        next: 0,
+        pass: 0,
+        done: false,
+    }
+}
+
+pub fn batch(req: &Request, budget: usize) -> Batch {
+    let q = req.pattern.query();
+    Batch {
+        number: req.number,
+        budget,
+        pattern: request::own(&q),
+    }
+}
+
+impl Slot {
+    pub fn restart(&mut self, number: usize) {
+        self.number = number;
+        self.next = 0;
+        self.pass = 0;
+        self.done = false;
+    }
+
+    pub fn reached(&self, number: usize, pass: usize, next: usize, done: bool) -> bool {
+        self.number == number && self.pass == pass && self.next == next && self.done == done
+    }
+
+    pub fn position(&self) -> usize {
+        self.next
+    }
+
+    pub fn run(&mut self, input: Batch) -> Option<Page> {
+        if self.done || self.number != input.number {
+            return None;
+        }
+        // Advance in source coordinates, including nonmatching rows. The
+        // index only narrows the candidates within this particular interval.
+        let start = self.next;
+        let total = self.catalog.rows.len();
+        let end = (start + input.budget).min(total);
+        let q = input.pattern.query();
+        let ids = self.index.rows(q.left, start, end);
+        let hits = search::collect(&self.catalog, &ids, &q);
+        self.pass += 1;
+        self.next = end;
+        self.done = end == total;
+        Some(Page {
+            number: input.number,
+            id: self.catalog.id,
+            version: self.version,
+            pass: self.pass,
+            start,
+            end,
+            done: self.done,
+            hits,
+        })
+    }
+}
+
+pub fn slots(sources: Vec<Catalog>) -> Vec<Slot> {
+    let mut jobs = Vec::new();
+    for catalog in sources {
+        jobs.push(create(catalog, 1));
+    }
+    jobs
+}
+
+pub fn serial(jobs: &mut [Slot], request: &Request, budgets: &[usize]) -> Vec<Page> {
+    let mut replies = Vec::new();
+    for i in 0..jobs.len() {
+        if let Some(page) = jobs[i].run(batch(request, budgets[i])) {
+            replies.push(page);
+        }
+    }
+    replies
+}

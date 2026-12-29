@@ -1,0 +1,139 @@
+use crate::inbox::Inbox;
+use crate::parallel;
+use crate::request::Request;
+use crate::wire::{fail, Error};
+use crate::worker::{self, Page, Slot};
+
+pub struct Schedule {
+    threaded: bool,
+    swap: bool,
+    reverse: bool,
+}
+
+pub fn new(threaded: bool) -> Schedule {
+    Schedule {
+        threaded,
+        swap: false,
+        reverse: false,
+    }
+}
+
+// A job returns its updated worker even when there is no page. Verify
+// that the worker is back in the original position before using any of
+// the replies. Receipt validation is separate and may happen later.
+struct Expected {
+    id: usize,
+    version: usize,
+    first: usize,
+    limit: usize,
+    total: usize,
+    pass: usize,
+    retired: bool,
+}
+
+fn predict(slots: &[Slot], inbox: &Inbox, budgets: &[usize]) -> Result<Vec<Expected>, Error> {
+    if slots.len() != budgets.len() || slots.len() != inbox.receipts.len() {
+        return Err(fail("slots", slots.len()));
+    }
+    let mut expected = Vec::new();
+    for i in 0..slots.len() {
+        let slot = &slots[i];
+        let ack = &inbox.receipts[i];
+        if slot.catalog.id != ack.id || slot.version != ack.version || slot.position() != ack.next {
+            return Err(fail("desync", i));
+        }
+        let total = slot.catalog.rows.len();
+        let limit = total.min(ack.next + budgets[i]);
+        let pass = if ack.done { ack.pass } else { ack.pass + 1 };
+        expected.push(Expected {
+            id: ack.id,
+            version: ack.version,
+            first: ack.next,
+            limit,
+            total,
+            pass,
+            retired: ack.done,
+        });
+    }
+    Ok(expected)
+}
+
+fn returned(
+    slots: &[Slot],
+    pages: &[Page],
+    expected: &[Expected],
+    number: usize,
+) -> Result<(), Error> {
+    if slots.len() != expected.len() {
+        return Err(fail("slots", slots.len()));
+    }
+    let mut cursor = 0usize;
+    for i in 0..slots.len() {
+        let slot = &slots[i];
+        let goal = &expected[i];
+        if slot.catalog.id != goal.id
+            || slot.version != goal.version
+            || slot.catalog.rows.len() != goal.total
+        {
+            return Err(fail("position", i));
+        }
+        if !slot.reached(number, goal.pass, goal.limit, goal.limit == goal.total) {
+            return Err(fail("worker", i));
+        }
+        if goal.retired {
+            continue;
+        }
+        if cursor == pages.len() {
+            return Err(fail("missing-page", i));
+        }
+        let page = &pages[cursor];
+        if page.number != number || page.id != goal.id || page.version != goal.version {
+            return Err(fail("identity", i));
+        }
+        if page.pass != goal.pass
+            || page.start != goal.first
+            || page.end != goal.limit
+            || page.done != (goal.limit == goal.total)
+        {
+            return Err(fail("coverage", i));
+        }
+        cursor += 1;
+    }
+    if cursor != pages.len() {
+        return Err(fail("extra-page", cursor));
+    }
+    Ok(())
+}
+
+impl Schedule {
+    pub fn swap(&mut self) {
+        self.swap = !self.swap;
+    }
+
+    pub fn reverse(&mut self) {
+        self.reverse = !self.reverse;
+    }
+
+    pub fn order(&self, pages: &mut Vec<Page>) {
+        if self.reverse {
+            pages.reverse();
+        }
+    }
+
+    pub fn run(
+        &self,
+        slots: &mut Vec<Slot>,
+        req: &Request,
+        inbox: &Inbox,
+        budgets: &[usize],
+    ) -> Result<Vec<Page>, Error> {
+        let expected = predict(slots, inbox, budgets)?;
+        let pages = if self.threaded {
+            parallel::dispatch(slots, req, budgets, self.swap)
+        } else {
+            worker::serial(slots, req, budgets)
+        };
+        returned(slots, &pages, &expected, req.number)?;
+        Ok(pages)
+    }
+}

@@ -1,0 +1,217 @@
+request 1
+.
+error open 0
+.
+error quote 0
+.
+error budgets 2
+.
+error op 1
+.
+status 1 searching 2 4:"ab"
+provider 8 1 0 0 0 2 ready
+provider 2 1 0 0 0 2 ready
+discarded 0
+.
+held 2
+slot 8 2 0 0 0
+slot 2 2 0 0 0
+partial 0
+.
+page 1 8 1 1 0 2 1 2
+slot 8 2 2 1 1
+slot 2 2 0 0 0
+partial 2
+hit 3:a b 8 1 1:  0 4
+hit 2:ab 8 0 0: 0 4
+.
+status 1 searching 2 4:"ab"
+provider 8 1 1 2 2 2 done
+provider 2 1 0 0 2 2 waiting
+discarded 0
+saved 1 8 1 1 0 2 2
+saved 1 2 1 1 0 2 2
+.
+reject pending
+slot 8 2 2 1 1
+slot 2 2 0 0 0
+partial 2
+hit 3:a b 8 1 1:  0 4
+hit 2:ab 8 0 0: 0 4
+.
+page 1 2 1 1 0 2 1 2
+slot 8 2 2 1 1
+slot 2 2 2 1 1
+partial 3
+hit 3:a b 2 0 1:  0 4
+hit 3:a\b 2 1 1:\ 0 4
+hit 2:ab 8 0 0: 0 4
+final 1 3
+edit 5 5:"a b"
+edit 6 6:"a\\b"
+edit 4 4:"ab"
+.
+status 1 published 2 4:"ab"
+provider 8 1 1 2 2 2 done
+provider 2 1 1 2 2 2 done
+discarded 0
+saved 1 8 1 1 0 2 2
+saved 1 2 1 1 0 2 2
+choices 1 3 applicable
+.
+request 2
+slot 8 0 0 0 0
+slot 2 0 0 0 0
+partial 0
+.
+reject request 1 8
+reject request 1 2
+slot 8 0 0 0 0
+slot 2 0 0 0 0
+partial 0
+.
+status 2 searching 1 1:a
+provider 8 1 0 0 0 2 ready
+provider 2 1 0 0 0 2 ready
+discarded 4
+saved 1 8 1 1 0 2 2
+saved 1 2 1 1 0 2 2
+choices 1 3 request
+.
+page 2 8 1 1 0 2 1 2
+page 2 2 1 1 0 2 1 2
+slot 8 2 2 1 1
+slot 2 2 2 1 1
+partial 3
+hit 3:a b 2 0 2: b 0 1
+hit 3:a\b 2 1 2:\b 0 1
+hit 2:ab 8 0 1:b 0 1
+final 2 3
+edit 5 5:"a b"
+edit 6 6:"a\\b"
+edit 4 4:"ab"
+.
+reject request
+slot 8 2 2 1 1
+slot 2 2 2 1 1
+partial 3
+hit 3:a b 2 0 2: b 0 1
+hit 3:a\b 2 1 2:\b 0 1
+hit 2:ab 8 0 1:b 0 1
+.
+status 2 published 1 1:a
+provider 8 1 1 2 2 2 done
+provider 2 1 1 2 2 2 done
+discarded 4
+saved 1 8 1 1 0 2 2
+saved 1 2 1 1 0 2 2
+choices 1 3 request
+choices 2 3 applicable
+.
+catalog 8 2
+request 3
+slot 8 0 0 0 0
+slot 2 0 0 0 0
+partial 0
+.
+page 3 8 2 1 0 2 1 2
+page 3 2 1 1 0 2 1 2
+slot 8 2 2 1 1
+slot 2 2 2 1 1
+partial 3
+hit 3:a b 2 0 2: b 0 1
+hit 3:a\b 2 1 2:\b 0 1
+hit 2:ab 8 0 1:b 0 1
+final 3 3
+edit 5 5:"a b"
+edit 6 6:"a\\b"
+edit 4 4:"ab"
+.
+status 3 published 1 1:a
+provider 8 2 1 2 2 2 done
+provider 2 1 1 2 2 2 done
+discarded 0
+saved 1 8 1 1 0 2 2
+saved 1 2 1 1 0 2 2
+choices 2 3 versions
+choices 3 3 applicable
+.
+reject versions
+slot 8 2 2 1 1
+slot 2 2 2 1 1
+partial 3
+hit 3:a b 2 0 2: b 0 1
+hit 3:a\b 2 1 2:\b 0 1
+hit 2:ab 8 0 1:b 0 1
+.
+applied 3 5 5:"a b"
+slot 8 2 2 1 1
+slot 2 2 2 1 1
+partial 3
+hit 3:a b 2 0 2: b 0 1
+hit 3:a\b 2 1 2:\b 0 1
+hit 2:ab 8 0 1:b 0 1
+.
+status 3 applied 1 1:a
+provider 8 2 1 2 2 2 done
+provider 2 1 1 2 2 2 done
+discarded 0
+saved 1 8 1 1 0 2 2
+saved 1 2 1 1 0 2 2
+choices 2 3 inactive
+choices 3 3 inactive
+edit 5 5:"a b"
+.
+request 4
+slot 8 0 0 0 0
+slot 2 0 0 0 0
+partial 0
+.
+page 4 8 2 1 0 2 1 1
+page 4 2 1 1 0 2 1 1
+slot 8 2 2 1 1
+slot 2 2 2 1 1
+partial 1
+hit 3:a b 2 0 0: 0 5
+final 4 1
+edit 5 5:"a b"
+.
+status 4 published 5 5:"a b"
+provider 8 2 1 2 2 2 done
+provider 2 1 1 2 2 2 done
+discarded 0
+saved 1 8 1 1 0 2 2
+saved 1 2 1 1 0 2 2
+choices 3 3 request
+choices 4 1 applicable
+.
+cancelled 4
+slot 8 2 2 1 1
+slot 2 2 2 1 1
+partial 1
+hit 3:a b 2 0 0: 0 5
+.
+status 4 cancelled 5 5:"a b"
+provider 8 2 1 2 2 2 done
+provider 2 1 1 2 2 2 done
+discarded 0
+saved 1 8 1 1 0 2 2
+saved 1 2 1 1 0 2 2
+choices 3 3 inactive
+choices 4 1 inactive
+.
+closed 4
+.
+error closed 0
+.
+error closed 0
+.
+request 5
+.
+status 5 searching 2 4:"ab"
+provider 8 1 0 0 0 2 ready
+provider 2 1 0 0 0 2 ready
+discarded 0
+.
+closed 5
+.

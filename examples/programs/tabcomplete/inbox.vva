@@ -1,0 +1,185 @@
+use crate::request::Request;
+use crate::search::{self, Hit};
+use crate::worker::{Page, Slot};
+
+// A worker can be ahead of the last received page. Only the owner
+// advances this separate cursor, and only after accepting a whole page.
+pub struct Receipt {
+    pub id: usize,
+    pub version: usize,
+    pub pass: usize,
+    pub next: usize,
+    pub done: bool,
+    total: usize,
+    awaiting: bool,
+    expected_end: usize,
+}
+
+pub struct Inbox {
+    pub receipts: Vec<Receipt>,
+    pub winners: Vec<Hit>,
+    pub published: bool,
+    pub discarded: usize,
+}
+
+pub fn begin(jobs: &mut [Slot], number: usize) -> Inbox {
+    let mut receipts = Vec::new();
+    for job in jobs {
+        job.restart(number);
+        receipts.push(Receipt {
+            id: job.catalog.id,
+            version: job.version,
+            pass: 0,
+            next: 0,
+            done: false,
+            total: job.catalog.rows.len(),
+            awaiting: false,
+            expected_end: 0,
+        });
+    }
+    Inbox {
+        receipts,
+        winners: Vec::new(),
+        published: false,
+        discarded: 0,
+    }
+}
+
+impl Receipt {
+    fn expect(&mut self, budget: usize) {
+        if !self.done {
+            self.awaiting = true;
+            self.expected_end = self.total.min(self.next + budget);
+        }
+    }
+
+    fn check(&self, page: &Page) -> Result<(), &'static str> {
+        if page.version != self.version {
+            return Err("version");
+        }
+        if !self.awaiting || self.done || page.pass != self.pass + 1 {
+            return Err("pass");
+        }
+        if page.start != self.next || page.end != self.expected_end {
+            return Err("range");
+        }
+        if page.done != (page.end == self.total) {
+            return Err("done");
+        }
+        // The only possible producer is our checked slot. Keep the
+        // ownership and row order checks local to the receiving boundary.
+        let mut lower = self.next;
+        for hit in &page.hits {
+            if hit.id != self.id || hit.row < lower || hit.row >= page.end {
+                return Err("source");
+            }
+            lower = hit.row + 1;
+        }
+        Ok(())
+    }
+
+    fn record(&mut self, page: &Page) {
+        self.awaiting = false;
+        self.next = page.end;
+        self.pass = page.pass;
+        self.done = page.done;
+    }
+}
+
+impl Inbox {
+    pub fn describe(&self, out: &mut String) {
+        for ack in &self.receipts {
+            let state = if ack.done {
+                "done"
+            } else if ack.awaiting {
+                "waiting"
+            } else {
+                "ready"
+            };
+            out.push_str(&format!(
+                "provider {} {} {} {} {} {} {}\n",
+                ack.id, ack.version, ack.pass, ack.next, ack.expected_end, ack.total, state
+            ));
+        }
+        out.push_str(&format!("discarded {}\n", self.discarded));
+    }
+
+    pub fn ready(&self) -> bool {
+        for ack in &self.receipts {
+            if !ack.done {
+                return false;
+            }
+        }
+        true
+    }
+
+    pub fn prepare(&mut self, budgets: &[usize]) -> bool {
+        // No second outstanding pass. Keep a rejected envelope retryable.
+        for ack in &self.receipts {
+            if ack.awaiting {
+                return false;
+            }
+        }
+        for i in 0..self.receipts.len() {
+            self.receipts[i].expect(budgets[i]);
+        }
+        true
+    }
+
+    fn check(&self, number: usize, page: &Page) -> Result<usize, &'static str> {
+        if page.number != number {
+            return Err("request");
+        }
+        for i in 0..self.receipts.len() {
+            let ack = &self.receipts[i];
+            if ack.id == page.id {
+                ack.check(page)?;
+                return Ok(i);
+            }
+        }
+        Err("provider")
+    }
+
+    pub fn accept(&mut self, number: usize, page: Page, out: &mut String) {
+        match self.check(number, &page) {
+            Err(reason) => {
+                out.push_str(&format!("reject {} {} {}\n", reason, page.number, page.id));
+                self.discarded += page.hits.len();
+            }
+            Ok(i) => {
+                self.receipts[i].record(&page);
+                out.push_str(&format!(
+                    "page {} {} {} {} {} {} {} {}\n",
+                    page.number,
+                    page.id,
+                    page.version,
+                    page.pass,
+                    page.start,
+                    page.end,
+                    page.done as usize,
+                    page.hits.len()
+                ));
+                search::merge(&mut self.winners, page.hits);
+            }
+        }
+    }
+
+    pub fn report(&self, jobs: &[Slot], request: &Request, out: &mut String) {
+        for i in 0..jobs.len() {
+            let ack = &self.receipts[i];
+            out.push_str(&format!(
+                "slot {} {} {} {} {}\n",
+                ack.id,
+                jobs[i].position(),
+                ack.next,
+                ack.pass,
+                ack.done as usize
+            ));
+        }
+        let q = request.pattern.query();
+        out.push_str(&format!("partial {}\n", self.winners.len()));
+        for hit in &self.winners {
+            out.push_str(&search::describe(hit, &request.focus, &q));
+        }
+    }
+}

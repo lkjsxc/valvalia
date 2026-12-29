@@ -1,0 +1,5 @@
+fn decoded() -> &'static str {
+    let word = String::from("go");
+    word.as_str()
+}
+fn main() -> usize { decoded().len() }

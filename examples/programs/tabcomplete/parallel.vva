@@ -1,0 +1,101 @@
+use crate::request::Request;
+use crate::worker::{self, Batch, Page, Slot};
+
+// These are the only values transferred into a task. Neither a view
+// of the editable input nor an output capability is part of the job.
+struct Job {
+    slot: Slot,
+    input: Batch,
+}
+
+struct Completed {
+    slot: Slot,
+    page: Option<Page>,
+}
+
+fn run(job: Job) -> Completed {
+    let Job { mut slot, input } = job;
+    let page = slot.run(input);
+    Completed { slot, page }
+}
+
+fn pair(worker: Job, local: Job) -> (Completed, Completed) {
+    let (handle, here) = std::task::spawn(move || run(worker), move || run(local));
+    let there = handle.join();
+    (there, here)
+}
+
+fn restore(slots: &mut Vec<Slot>, pages: &mut Vec<Page>, reply: Completed) {
+    let Completed { slot, page } = reply;
+    slots.push(slot);
+    if let Some(value) = page {
+        pages.push(value);
+    }
+}
+
+fn two(slots: &mut Vec<Slot>, req: &Request, budgets: &[usize], swap: bool) -> Vec<Page> {
+    let right = Job {
+        slot: slots.pop().unwrap(),
+        input: worker::batch(req, budgets[1]),
+    };
+    let left = Job {
+        slot: slots.pop().unwrap(),
+        input: worker::batch(req, budgets[0]),
+    };
+    let (first, second) = if swap {
+        let (b, a) = pair(right, left);
+        (a, b)
+    } else {
+        pair(left, right)
+    };
+    // Physical job order is independent of provider order. No delivery,
+    // including cancellation, is possible before both slots are back.
+    let mut pages = Vec::new();
+    restore(slots, &mut pages, first);
+    restore(slots, &mut pages, second);
+    pages
+}
+
+// For other widths a record changes from Pending to Finished exactly
+// once. Each invocation owns an exclusive loan of just one record.
+struct Lane {
+    pending: Option<Job>,
+    finished: Option<Completed>,
+}
+
+fn visit(_index: usize, lane: &mut Lane) {
+    let job = lane.pending.take().unwrap();
+    lane.finished = Some(run(job));
+}
+
+fn many(slots: &mut Vec<Slot>, req: &Request, budgets: &[usize], swap: bool) -> Vec<Page> {
+    let mut lanes = Vec::new();
+    while let Some(slot) = slots.pop() {
+        let position = slots.len();
+        let input = worker::batch(req, budgets[position]);
+        lanes.push(Lane {
+            pending: Some(Job { slot, input }),
+            finished: None,
+        });
+    }
+    if swap {
+        lanes.reverse();
+    }
+    std::slice::par_for_each(&mut lanes, visit);
+    if swap {
+        lanes.reverse();
+    }
+    let mut pages = Vec::new();
+    while let Some(mut lane) = lanes.pop() {
+        restore(slots, &mut pages, lane.finished.take().unwrap());
+    }
+    pages
+}
+
+pub fn dispatch(slots: &mut Vec<Slot>, req: &Request, budgets: &[usize], swap: bool) -> Vec<Page> {
+    if slots.len() == 2 {
+        two(slots, req, budgets, swap)
+    } else {
+        many(slots, req, budgets, swap)
+    }
+}

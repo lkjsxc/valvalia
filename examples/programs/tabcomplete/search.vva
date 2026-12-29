@@ -1,0 +1,127 @@
+use crate::catalog::{self, Catalog};
+use crate::cursor::{self, Focus, Query};
+use crate::index::{self, Index};
+use crate::route::Fits;
+use crate::wire::{fail, field, Error, Reader, OUTPUT};
+use crate::words;
+
+pub struct Hit {
+    pub name: String,
+    pub id: usize,
+    pub row: usize,
+}
+
+pub fn fits(name: &str, q: &Query<'_>) -> bool {
+    name.len() >= q.left.len() + q.right.len() && name.ends_with(q.right)
+}
+
+pub fn collect(source: &Catalog, rows: &[usize], q: &Query<'_>) -> Vec<Hit> {
+    let mut hits = Vec::new();
+    for &i in rows {
+        let row = &source.rows[i];
+        if row.fits(q) && fits(&row.name, q) {
+            hits.push(Hit {
+                name: row.name.clone(),
+                id: source.id,
+                row: i,
+            });
+        }
+    }
+    hits
+}
+
+pub fn merge(winners: &mut Vec<Hit>, incoming: Vec<Hit>) {
+    for hit in incoming {
+        let mut lo = 0usize;
+        let mut hi = winners.len();
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            if winners[mid].name.as_str() < hit.name.as_str() {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        if lo == winners.len() || winners[lo].name != hit.name {
+            winners.insert(lo, hit);
+        } else if hit.id < winners[lo].id || (hit.id == winners[lo].id && hit.row < winners[lo].row)
+        {
+            winners[lo] = hit;
+        }
+    }
+}
+
+pub fn find(sources: &[Catalog], indexes: &[Index], q: &Query<'_>) -> Vec<Hit> {
+    let mut result = Vec::new();
+    for i in 0..sources.len() {
+        let cat = &sources[i];
+        let rows = if indexes.is_empty() {
+            (0..cat.rows.len()).collect::<Vec<usize>>()
+        } else {
+            indexes[i].rows(q.left, 0, cat.rows.len())
+        };
+        merge(&mut result, collect(cat, &rows, q));
+    }
+    result
+}
+
+pub fn describe(hit: &Hit, f: &Focus, q: &Query<'_>) -> String {
+    let from = q.left.len();
+    let to = (hit.name.len() - q.right.len()).max(from);
+    format!(
+        "hit {} {} {} {} {} {}\n",
+        field(&hit.name),
+        hit.id,
+        hit.row,
+        field(&hit.name[from..to]),
+        f.start,
+        f.end
+    )
+}
+
+fn equal(a: &[Hit], b: &[Hit]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    for i in 0..a.len() {
+        if a[i].id != b[i].id || a[i].row != b[i].row || a[i].name != b[i].name {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn batch(r: &mut Reader<'_>, sources: &[Catalog], edits: bool) -> Result<String, Error> {
+    let mut indexes = Vec::new();
+    for source in sources {
+        indexes.push(index::build(source));
+    }
+    let count = r.number(256)?;
+    let mut out = String::new();
+    for i in 0..count {
+        let input = catalog::input(r)?;
+        let words = words::parse(&input.line)?;
+        let f = cursor::locate(&words, input.cursor)?;
+        let mut cmd = String::new();
+        let mut text = String::new();
+        let q = f.query(&words, &input.line, &mut cmd, &mut text);
+        let hits = find(sources, &indexes, &q);
+        let scanned = find(sources, &[], &q);
+        if !equal(&hits, &scanned) {
+            return Err(fail("index", i));
+        }
+        out.push_str(&format!("matches {}\n", hits.len()));
+        for hit in &hits {
+            out.push_str(&describe(hit, &f, &q));
+            if edits {
+                let next = crate::edit::replace(&input.line, &words, &f, &hit.name)?;
+                out.push_str(&crate::edit::describe(&next));
+            }
+            if out.len() > OUTPUT {
+                return Err(fail("output", OUTPUT));
+            }
+        }
+    }
+    r.end()?;
+    Ok(out)
+}
