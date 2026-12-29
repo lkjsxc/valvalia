@@ -645,9 +645,19 @@ fn referent(types: &[Type], function: &Function, address: &Origin) -> SourceBoun
 }
 
 pub(super) fn join(left: &mut Loan, right: &Loan) {
+    join_all(left, right);
+    normalize_sources(&mut left.sources);
+}
+/// The join for a view that leaves its class: an exact name that leads on stays
+/// beside a bound (`normalize_names`). `join` is for loans that have only bounds
+/// or parameter storage.
+fn join_names(types: &[Type], function: &Function, left: &mut Loan, right: &Loan) {
+    join_all(left, right);
+    normalize_names(types, function, &mut left.sources);
+}
+fn join_all(left: &mut Loan, right: &Loan) {
     join_parents(&mut left.parents, &left.sources, &right.parents, &right.sources);
     left.sources.extend_from_slice(&right.sources);
-    normalize_sources(&mut left.sources);
     left.created.extend_from_slice(&right.created);
     left.created.sort();
     dedup_adjacent(&mut left.created);
@@ -716,7 +726,7 @@ pub(super) fn read(
                 mutable: false, parents: Vec::new(), effects: BTreeSet::new() }
         };
         next.holder = holder.clone();
-        if let Some(old) = &result { join(&mut next, old); }
+        if let Some(old) = &result { join_names(types, function, &mut next, old); }
         result = Some(next);
     }
     // Where no path has stored a view yet, an optional one is absent. A plain one
@@ -737,8 +747,8 @@ pub(super) fn read(
                 next.sources.extend_from_slice(permitted);
             }
         }
-        normalize_sources(&mut next.sources);
-        if let Some(old) = &result { join(&mut next, old); }
+        normalize_names(types, function, &mut next.sources);
+        if let Some(old) = &result { join_names(types, function, &mut next, old); }
         result = Some(next);
     }
     Ok(result)
@@ -974,7 +984,7 @@ fn transfers(
                         Some(heir) => inherit_parent(&mut loan.parents, &heir),
                         None => retire_exclusive(&mut loan, &from, instruction),
                     }
-                    if let Some(old) = &selected { join(&mut loan, old); }
+                    if let Some(old) = &selected { join_names(types, function, &mut loan, old); }
                     selected = Some(loan);
                 }
             }

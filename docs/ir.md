@@ -1126,9 +1126,8 @@ keeps both, and an access through its holder has to pass the checks of each.
 is refused while the first lives and accepted
 [after it ended](../tests/conformance/loan_ancestry/exact_or_bound_ended.vva). A bound
 covers every other exact name of its storage.
-A view copied out through such a holder is an open gap: `let r = j.r` joins the loans of
-every place that `j` may name, and there a bound still replaces an exact name beside it.
-An access through the copy can then miss what was lent through the exact name.
+A view [copied out through such a holder](../tests/conformance/loan_ancestry/reject_exact_or_bound_copy_sibling.vva)
+joins the loans of every place that the holder may name, and keeps both names as well.
 
 A call's result has a bound for its source, which names no field of the
 referent. A link to an exclusive holder with such a bound therefore also keeps
