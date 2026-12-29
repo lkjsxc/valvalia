@@ -73,6 +73,8 @@ class Search:
             return " ".join(["rank", *map(self.detail, sorted(self.scores(2)))])
         if cmd == "singles":
             return " ".join(["tests", *map(self.detail, self.scores(1))])
+        if cmd in ("plan 1", "plan 2"):
+            return self.plan(int(cmd[-1]))
         if cmd == "state":
             return self.state()
         fields = cmd.split()
@@ -105,3 +107,22 @@ class Search:
         worst, squares, _, ids = score
         text = "|".join(",".join(self.names[i] for i in group) for group in self.groups(ids))
         return f"{self.label(ids)}={worst},{squares}[{text}]"
+
+    def plan(self, budget):
+        scores = self.scores(budget)
+        if len(self.live) == 1:
+            return "cause " + self.names[self.live[0]]
+        if not scores:
+            reasons = []
+            for i in range(1, self.tip):
+                if i in self.closed:
+                    why = "closed"
+                else:
+                    passed, failed = self.groups((i,))
+                    assert not passed or not failed
+                    why = "all-pass" if passed else "all-fail"
+                reasons.append(self.names[i] + "=" + why)
+            return " ".join(["ambiguous", *(self.names[c] for c in self.live), "tests", *reasons])
+        records = [self.label(s[-1]) for i, s in enumerate(scores) if s == min(scores[:i+1])]
+        return ("choose " + " next ".join(map(self.detail, sorted(scores)[:2]))
+                + " winners " + " ".join(records))

@@ -74,6 +74,7 @@ fn request(line: &str) -> String {
             ["causes"] => g.explain(&e.live),
             ["rank"] => e.ranked(&g),
             ["state"] => e.state(&g),
+            ["plan", b @ ("1"|"2")] => e.advice(&g,b.parse().unwrap()),
             ["singles"] => e.tests(&g),
             [v @ ("pass"|"fail"|"skip"),name] => e.report(&g,name,v),
             _ => format!("reject {} command", i+1),
@@ -229,5 +230,34 @@ impl Evidence {
         let mut s = "tests".to_string();
         for score in self.scores(g,1) { write!(s," {}",score.detail(g)).unwrap(); }
         s
+    }
+}
+
+impl Evidence {
+    fn advice(&self,g: &Graph,budget:usize) -> String {
+        let mut scores = self.scores(g,budget);
+        if self.live.len() == 1 {return format!("cause {}",g.names[self.live[0]])}
+        if scores.is_empty() {
+            let mut s = String::from("ambiguous");
+            for &i in &self.live { write!(s," {}",g.names[i]).unwrap(); }
+            s.push_str(" tests");
+            for i in 1..g.names.len()-1 {
+                let why = if self.closed[i] {"closed"} else if g.fails(i,self.live[0]) {"all-fail"} else {"all-pass"};
+                write!(s," {}={why}",g.names[i]).unwrap();
+            }
+            return s;
+        }
+        let mut changes = vec![];
+        let mut best = None;
+        for s in &scores {
+            if best.as_ref().is_none_or(|key| s.key() < *key) {
+                best = Some(s.key());
+                changes.push(s.name(g));
+            }
+        }
+        scores.sort_by_key(Score::key);
+        let mut text = format!("choose {}",scores[0].detail(g));
+        if let Some(next) = scores.get(1) { write!(text," next {}",next.detail(g)).unwrap(); }
+        format!("{text} winners {}",changes.join(" "))
     }
 }

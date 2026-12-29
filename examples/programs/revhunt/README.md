@@ -13,8 +13,8 @@ From the repository root with VALVALIA_COMPILER pointing at the binary beside li
 ```sh
 p=examples/programs/revhunt
 echo 'R A:R B:R T:B,A | graph' | "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter --grant input --grant out
-python3 -B "$p/check.py" interpreter --through 5
-python3 -B "$p/check.py" native --through 5
+python3 -B "$p/check.py" interpreter --through 6
+python3 -B "$p/check.py" native --through 6
 ```
 
 The check also builds the independent witness with rustc and saves input and
@@ -34,3 +34,8 @@ largest group, sum of squared sizes and [pass|fail] groups in cause order.
 The rank command scores singles and every distinct pair of useful tests.
 Pair buckets are pass/pass, pass/fail, fail/pass, fail/fail. Smaller worst
 case wins, then smaller sum of squares, fewer tests, then lower IDs.
+
+Use plan 1 or plan 2 to limit the test budget. The recommendation gives the
+top two scores when available and the successive winners in visit order,
+singles before pairs. With no useful test it identifies a sole cause or
+reports why each interior test cannot help.

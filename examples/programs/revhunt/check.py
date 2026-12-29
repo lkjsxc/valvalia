@@ -62,6 +62,14 @@ def cases(stage):
         for graph in [*graphs(), chain(8)]:
             yield Search(graph).case("rank;skip " + graph.split()[1].split(":")[0] + ";rank")
 
+    if stage >= 6:
+        for graph in graphs():
+            yield Search(graph).case("plan 1;plan 2;skip A;plan 2;skip B;skip C;plan 1")
+        yield Search("R A:R B:A T:B").case("skip A;fail B;plan 2")
+        yield Search("R A:R B:A T:B").case("pass A;fail B;plan 2")
+        yield Search("R A:R B:R C:A,B D:R T:C,D").case("fail C;skip A;skip B;plan 2")
+        yield Search(chain(12)).case("plan 1;plan 2")
+
 def run(cmd, data=b"", timeout=50):
     result = subprocess.run(cmd, cwd=ROOT, input=data, stdout=subprocess.PIPE,
                             timeout=timeout, check=True)

@@ -1,0 +1,8 @@
+fn main() {
+    let mut second: Option<usize> = None;
+    let mut visit = |n: usize| {
+        second = Some(n);
+    };
+    visit(3);
+    assert!(second.unwrap() == 3);
+}
