@@ -53,3 +53,11 @@ pub fn coordinates(s: Shape, p: Point, out: &mut String) {
         out.push_str(&format!("{} {} {}\n", d, q.x, q.y));
     }
 }
+
+impl crate::search::Search for Point {
+    type Shifts = crate::search::Cursor;
+
+    fn shifts(&self, s: Shape) -> Self::Shifts {
+        crate::search::Cursor::new(self.length(s))
+    }
+}

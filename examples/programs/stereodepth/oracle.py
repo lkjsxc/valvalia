@@ -32,6 +32,10 @@ class Scene:
 
     def query(self, mode, side, x, y):
         edges = self.graph()[side][y*self.w+x]
+        if mode == 3:
+            n = len(edges)
+            reply = "".join(f"{i} {n-i} {n-i}\n" for i in range(n+1))
+            return self.request(mode, side, x, y), reply
         result = "".join(f"{d} {other} {y}\n" for d, other in edges)
         return self.request(mode, side, x, y), result or "border\n"
 

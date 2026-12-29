@@ -47,7 +47,7 @@ impl Pair {
 fn solve(line: &str) -> Reply<String> {
     if line.len() > 65536 { return Err((0, "bytes")); }
     let mut fields = Fields { values: line.split(' ').filter(|x| !x.is_empty()).collect(), pos: 0 };
-    let mode = fields.get(1, 2, "mode")?;
+    let mode = fields.get(1, 3, "mode")?;
     let id = fields.get(0, 999999999, "id")?;
     let w = fields.get(1, 256, "width")?;
     let h = fields.get(1, 256, "height")?;
@@ -56,7 +56,7 @@ fn solve(line: &str) -> Reply<String> {
     if w*h*(d+1) > 32768 { return Err((5, "cells")); }
     let r = fields.get(0, 7.min((w.min(h)-1)/2), "radius")?;
     let margin = fields.get(1, 999999999, "margin")?;
-    let (side, x, y) = if mode == 2 {
+    let (side, x, y) = if mode == 2 || mode == 3 {
         (fields.get(0, 1, "direction")?, fields.get(0, w-1, "x")?, fields.get(0, h-1, "y")?)
     } else { (0, 0, 0) };
     let mut p = Pair { w, h, d, r, margin, images: [vec![], vec![]] };
@@ -76,6 +76,13 @@ fn solve(line: &str) -> Reply<String> {
         let legal = p.centers(side, x, y);
         if legal.is_empty() { out.push_str("border\n"); }
         for (d,q) in legal { writeln!(out, "{d} {q} {y}").unwrap(); }
+    }
+    if mode == 3 {
+        let legal = p.centers(side, x, y);
+        for n in 0..=legal.len() {
+            let tail = legal.iter().skip(n);
+            writeln!(out, "{n} {} {}", tail.len(), tail.count()).unwrap();
+        }
     }
     Ok(out)
 }

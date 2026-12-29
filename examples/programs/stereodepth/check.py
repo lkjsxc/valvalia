@@ -40,6 +40,8 @@ def cases(stage):
         yield "2 1 2 1 1 0 5 2", "error 8 direction\n"
         yield "2 1 2 1 1 0 5 1 2", "error 9 x\n"
         yield "2 1 2 1 1 0 5 0 0 1", "error 10 y\n"
+    if stage >= 3:
+        yield from oracle.points(3)
 
 
 def compare(label, result, expected):

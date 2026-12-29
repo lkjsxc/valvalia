@@ -1,11 +1,12 @@
 mod geometry;
+mod search;
 mod input;
 
 fn request(line: &[u8], out: &mut String) -> Result<(), input::Fault> {
     let mut fields = input::Fields::new(line);
-    let mode = fields.read(1, 2, "mode")?;
+    let mode = fields.read(1, 3, "mode")?;
     let shape = input::header(&mut fields)?;
-    let point = if mode == 2 {
+    let point = if mode == 2 || mode == 3 {
         geometry::query(&mut fields, shape)?
     } else {
         geometry::Point { back: false, x: 0, y: 0 }
@@ -15,6 +16,7 @@ fn request(line: &[u8], out: &mut String) -> Result<(), input::Fault> {
         input::describe(&pair, out);
     }
     if mode == 2 { geometry::coordinates(shape, point, out); }
+    if mode == 3 { search::prefixes(point, shape, out); }
     Ok(())
 }
 
