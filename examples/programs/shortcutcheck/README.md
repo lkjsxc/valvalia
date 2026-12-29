@@ -12,8 +12,8 @@ p=examples/programs/shortcutcheck
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store \
   --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native \
   --grant source="$p/fixtures" --grant out
-python3 -B "$p/check.py" interpreter --through 7
-python3 -B "$p/check.py" native --through 7
+python3 -B "$p/check.py" interpreter --through 8
+python3 -B "$p/check.py" native --through 8
 ```
 
 ## Scripts
@@ -93,3 +93,20 @@ zero with a 2 ms wait and ending 3 ms after the last key.
 "$HOME/.cargo/bin/rustc" --edition=2024 "$p/witness.rs" -o target/shortcut-rust
 target/shortcut-rust "$p/fixtures/tie"
 ```
+
+## Serial batches
+
+Start with `show batches` and give two maps. A line containing `pass`
+sends the keys since the last pass, even if there are none. A line
+`advance TIME` first sends any unsent keys, then advances time without
+adding a key. `end TIME` sends any unsent keys before the final flush.
+The same chronological order applies to keys, advances and end. At most
+64 keys fit in a batch, with 128 passes per script including implicit ones.
+
+For each pass, each map reports the first undecided key (`next`), the
+last delivered key (`seen`) and the expiry time or `-`. The pending
+range is next through seen, empty when next is one beyond seen. The
+decisions that follow are new for that pass. A slot retains its tree,
+current node, best binding index, pending numbered keys and deadline.
+The packet owns its keys and is consumed at each call. No row or
+spelling is borrowed from a packet.

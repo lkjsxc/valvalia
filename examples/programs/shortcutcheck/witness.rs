@@ -25,7 +25,7 @@ fn number(word: &str, line: usize, col: usize) -> Checked<usize> {
 #[derive(PartialEq, PartialOrd)]
 enum Event { Key=2, Timeout=1, End=3 }
 
-fn trace(map: &Map, keys: &[(usize, &str)], end: usize) -> String {
+fn trace(map: &Map, keys: &[(usize, &str)], end: usize, closed: bool) -> String {
     let mut out = String::new();
     let mut start = 0;
     let mut settle = |stop: usize, now: usize, forced: Option<&str>| {
@@ -56,7 +56,7 @@ fn trace(map: &Map, keys: &[(usize, &str)], end: usize) -> String {
             settle(i, keys[i-1].0 + map.wait, Some("timeout"));
         }
         if i == keys.len() {
-            settle(i, now, Some("end"));
+            if closed { settle(i, now, Some("end")); }
         } else {
             settle(i+1, now, None);
         }
@@ -90,12 +90,40 @@ fn compare(left: &str, right: &str, n: usize) -> String {
     format!("first {}\n{changes}", first.map_or("none".into(), |i| (i+1).to_string()))
 }
 
+type Pass = (&'static str, usize, usize);
+
+fn batches(maps: &[Map], keys: &[(usize, &str)], passes: &[Pass]) -> String {
+    let mut out = String::new();
+    let mut logs = [String::new(), String::new()];
+    for (step, &(kind, seen, now)) in passes.iter().enumerate() {
+        out += &format!("pass {} {kind} {now}\n", step+1);
+        let fresh = std::thread::scope(|scope| {
+            let left = scope.spawn(|| trace(&maps[0], &keys[..seen], now, kind == "end"));
+            let right = trace(&maps[1], &keys[..seen], now, kind == "end");
+            [left.join().unwrap(), right]
+        });
+        for (i, map) in maps.iter().enumerate() {
+            let next = fresh[i].lines().last().map_or(1, |s|
+                s.split_whitespace().nth(4).unwrap().parse::<usize>().unwrap() + 1);
+            let expiry = if next <= seen { (keys[seen-1].0 + map.wait).to_string() }
+                         else { "-".into() };
+            out += &format!("{} next {next} seen {seen} expiry {expiry}\n", map.name);
+            out += fresh[i].strip_prefix(&logs[i]).unwrap();
+        }
+        logs = fresh;
+    }
+    out + &compare(&logs[0], &logs[1], keys.len())
+}
+
 fn evaluate(text: &str) -> Checked<String> {
     let mut maps: Vec<Map> = Vec::new();
     let mut keys = vec![];
     let mut clock = 0;
     let mut ended = false;
     let mut mode = "compare";
+    let mut passes: Vec<Pass> = vec![];
+    let mut issued = 0;
+    let mut playing = false;
     for (i, raw) in text.lines().enumerate() {
         let n = i + 1;
         if raw.len() > 1024 { return Err((n, 1, "line")); }
@@ -110,9 +138,9 @@ fn evaluate(text: &str) -> Checked<String> {
             "show" if i == 0 => {
                 fields(2)?;
                 mode = words[1];
-                if mode != "pairs" && mode != "lookup" && mode != "trace" && mode != "compare" && mode != "parse" { return Err((n, 2, "mode")); }
+                if mode != "pairs" && mode != "lookup" && mode != "trace" && mode != "compare" && mode != "batches" && mode != "parse" { return Err((n, 2, "mode")); }
             }
-            "map" if keys.is_empty() => {
+            "map" if !playing => {
                 fields(3)?;
                 if maps.len() == 2 { return Err((n, 1, "maps")); }
                 name(words[1], n, 2)?;
@@ -121,7 +149,7 @@ fn evaluate(text: &str) -> Checked<String> {
                 if wait == 0 { return Err((n, 3, "wait")); }
                 maps.push(Map { name: words[1], wait, rows: vec![] });
             }
-            "bind" if !maps.is_empty() && keys.is_empty() => {
+            "bind" if !maps.is_empty() && !playing => {
                 if words.len() < 3 { fields(3)?; }
                 name(words[1], n, 2)?;
                 let map = maps.last_mut().unwrap();
@@ -140,11 +168,35 @@ fn evaluate(text: &str) -> Checked<String> {
                     start += alias.len() + 1;
                 }
             }
-            cmd @ ("key" | "end") if !maps.is_empty() => {
+            "pass" if mode == "batches" && maps.len() == 2 => {
+                playing = true;
+                fields(1)?;
+                if passes.len() == 128 { return Err((n, 1, "passes")); }
+                if keys.len() - issued > 64 { return Err((n, 1, "batch")); }
+                passes.push(("keys", keys.len(), clock));
+                issued = keys.len();
+            }
+            cmd @ ("key" | "end" | "advance") if !maps.is_empty()
+                && (cmd != "advance" || mode == "batches") => {
+                playing = true;
                 fields(if cmd == "key" { 3 } else { 2 })?;
                 let at = number(words[1], n, 2)?;
                 if at < clock { return Err((n, 2, "order")); }
+                if mode == "batches" {
+                    if maps.len() != 2 { return Err((n, 1, "two-maps")); }
+                    if cmd != "key" {
+                        if passes.len() == 128 { return Err((n, 1, "passes")); }
+                        if keys.len() - issued > 64 { return Err((n, 1, "batch")); }
+                        if issued != keys.len() {
+                            passes.push(("keys", keys.len(), clock));
+                            issued = keys.len();
+                        }
+                        if passes.len() == 128 { return Err((n, 1, "passes")); }
+                        passes.push((if cmd == "end" { "end" } else { "advance" }, issued, at));
+                    }
+                }
                 clock = at;
+                if cmd == "advance" { continue; }
                 if cmd == "end" { ended = true; }
                 else {
                     if keys.len() == 4096 { return Err((n, 1, "keys")); }
@@ -156,11 +208,14 @@ fn evaluate(text: &str) -> Checked<String> {
         }
     }
     if !ended { return Err((text.lines().count() + 1, 1, "missing-end")); }
+    if mode == "batches" {
+        return Ok(batches(&maps, &keys, &passes));
+    }
     if mode == "trace" || mode == "compare" {
-        if maps.len() == 1 { return Ok(trace(&maps[0], &keys, clock)); }
+        if maps.len() == 1 { return Ok(trace(&maps[0], &keys, clock, true)); }
         return Ok(std::thread::scope(|scope| {
-            let old = scope.spawn(|| trace(&maps[0], &keys, clock));
-            let b = trace(&maps[1], &keys, clock);
+            let old = scope.spawn(|| trace(&maps[0], &keys, clock, true));
+            let b = trace(&maps[1], &keys, clock, true);
             let a = old.join().unwrap();
             let diff = if mode == "trace" { String::new() } else { compare(&a, &b, keys.len()) };
             a + &b + &diff

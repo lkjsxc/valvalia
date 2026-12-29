@@ -24,6 +24,7 @@ pub struct Script<'a> {
     pub maps: Vec<Map<'a>>,
     pub keys: Vec<Key>,
     pub end: usize,
+    pub plan: Vec<crate::schedule::Pass>,
     pub mode: &'a str,
 }
 
@@ -33,6 +34,7 @@ pub fn empty<'a>() -> Script<'a> {
         maps: Vec::new(),
         keys: Vec::new(),
         end: 0,
+        plan: Vec::new(),
         mode: "compare",
     }
 }

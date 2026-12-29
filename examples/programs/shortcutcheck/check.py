@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import shutil
-from oracle import answers, paired, exhaustive, OLD
+from oracle import answers, paired, exhaustive, OLD, batched, splits
 
 HERE = Path(__file__).resolve().parent
 V = Path(os.environ["VALVALIA_COMPILER"])
@@ -103,6 +103,15 @@ def cases(stage):
             ("a", 2, {("g",): "g"}), ("b", 2, {})))
         yield from exhaustive()
 
+    if stage >= 8:
+        yield from splits()
+        yield batched([(0, "x"), "pass", (1, "g"), "pass", 2, (4, "g")], 6)
+        yield batched([(0, "g"), "pass", (1, "g"), "pass", (2, "g")], 4)
+        yield "show batches\nmap a 1\nend 0", "error 3 1 two-maps\n"
+        header = "show batches\nmap a 1\nmap b 1\n"
+        yield header + "key 1 a\n" * 65 + "end 2", "error 69 1 batch\n"
+        yield header + "pass\n" * 128 + "end 2", "error 132 1 passes\n"
+
 
 def run(cmd, timeout=360):
     result = subprocess.run(cmd, stdout=subprocess.PIPE, timeout=timeout, check=True)
@@ -157,7 +166,7 @@ def check(engine, stage, root):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 8), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 9), required=True)
     args = parser.parse_args()
     Path("target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir="target") as work:

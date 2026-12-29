@@ -1,0 +1,73 @@
+use crate::clock::Event;
+use crate::decision::Decision;
+use crate::model::{Key, Map};
+use crate::replay::{Slot, empty};
+use crate::schedule::{Kind, Pass};
+use crate::tree::{Tree, build};
+
+pub struct Worker {
+    pub state: Slot,
+    tree: Tree,
+    pub seen: usize,
+}
+
+pub fn open(map: &Map) -> Worker {
+    Worker {
+        state: empty(),
+        tree: build(map),
+        seen: 0,
+    }
+}
+
+pub struct Batch {
+    pub pass: Pass,
+    pub keys: Vec<Key>,
+}
+
+pub fn pack(input: &[Key], pass: Pass) -> Batch {
+    Batch {
+        pass,
+        keys: input[pass.start..pass.stop].to_vec(),
+    }
+}
+
+pub struct Reply {
+    pub decisions: Vec<Decision>,
+    pub next: usize,
+    pub seen: usize,
+    pub expiry: Option<usize>,
+}
+
+pub struct Return {
+    pub worker: Worker,
+    pub reply: Reply,
+}
+
+// The only data kept from a batch are copies of small, numbered Key
+// records. The best row ID is meaningful in this worker's map only.
+pub fn process(mut worker: Worker, map: &Map, batch: Batch) -> Return {
+    let mut decisions = Vec::new();
+    let pass = batch.pass;
+    match pass.kind {
+        Kind::Keys => {
+            for key in &batch.keys {
+                worker.state.key(map, &worker.tree, *key, &mut decisions);
+                worker.seen += 1;
+            }
+        }
+        Kind::Advance => {
+            worker.state.advance(map, &worker.tree, pass.at, Event::End, &mut decisions);
+        }
+        Kind::End => {
+            worker.state.finish(map, &worker.tree, pass.at, &mut decisions);
+        }
+    }
+    let next = worker.state.first_open(worker.seen);
+    let reply = Reply {
+        decisions,
+        next,
+        seen: worker.seen,
+        expiry: worker.state.expiry,
+    };
+    Return { worker, reply }
+}

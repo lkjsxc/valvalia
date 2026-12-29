@@ -1,0 +1,47 @@
+use crate::batch::{Worker, Reply, Return, open, pack, process};
+use crate::compare::{compare, covered, report};
+use crate::decision::{Decision, write};
+use crate::model::{Map, Script};
+use crate::schedule::{Pass, label};
+
+fn dispatch(script: &Script, pass: Pass, left: Worker, right: Worker) -> (Return, Return) {
+    let a = pack(&script.keys, pass);
+    let b = pack(&script.keys, pass);
+    let first = process(left, &script.maps[0], a);
+    let second = process(right, &script.maps[1], b);
+    (first, second)
+}
+
+fn publish(script: &Script, map: &Map, reply: &Reply, log: &mut Vec<Decision>, out: &mut String) {
+    let expiry = match reply.expiry {
+        Some(ms) => ms.to_string(),
+        None => "-".to_string(),
+    };
+    out.push_str(&format!("{} next {} seen {} expiry {}\n",
+                           map.name, reply.next, reply.seen, expiry));
+    write(script, map, &reply.decisions, out);
+    log.extend_from_slice(&reply.decisions);
+}
+
+pub fn play(script: &Script) -> String {
+    let mut left = open(&script.maps[0]);
+    let mut right = open(&script.maps[1]);
+    let mut before = Vec::new();
+    let mut after = Vec::new();
+    let mut out = String::new();
+    for i in 0..script.plan.len() {
+        let pass = script.plan[i];
+        let (a, b) = dispatch(script, pass, left, right);
+        out.push_str(&format!("pass {} {} {}\n", i + 1, label(pass.kind), pass.at));
+        publish(script, &script.maps[0], &a.reply, &mut before, &mut out);
+        publish(script, &script.maps[1], &b.reply, &mut after, &mut out);
+        left = a.worker;
+        right = b.worker;
+    }
+    let n = script.keys.len();
+    if !covered(&before, n) || !covered(&after, n) {
+        return "error coverage\n".to_string();
+    }
+    report(&compare(script, &before, &after, n), &mut out);
+    out
+}

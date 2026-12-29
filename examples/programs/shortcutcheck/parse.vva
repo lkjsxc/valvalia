@@ -71,6 +71,7 @@ pub fn read<'a>(text: &'a str) -> Result<Script<'a>, Fault> {
     let mut ended = false;
     let mut playing = false;
     let mut clock = 0usize;
+    let mut batches = false;
     for raw in text.lines() {
         line += 1;
         if raw.len() > 1024 {
@@ -86,21 +87,35 @@ pub fn read<'a>(text: &'a str) -> Result<Script<'a>, Fault> {
         let cmd = fields[0];
         if cmd == "show" && line == 1 {
             exact(line, fields.len(), 2)?;
-            if fields[1] != "pairs" && fields[1] != "lookup" && fields[1] != "trace" && fields[1] != "compare" && fields[1] != "parse" {
+            if fields[1] != "pairs" && fields[1] != "lookup" && fields[1] != "trace" && fields[1] != "compare" && fields[1] != "batches" && fields[1] != "parse" {
                 return Err(fault(line, 2, "mode"));
             }
             script.mode = fields[1];
+            batches = script.mode == "batches";
         } else if cmd == "map" && !playing {
             header(&mut script.maps, &fields, line)?;
         } else if cmd == "bind" && !playing && !script.maps.is_empty() {
             let i = script.maps.len() - 1;
             crate::bindings::insert(&mut script.maps[i], &mut script.words, &fields, line)?;
-        } else if (cmd == "key" || cmd == "end") && !script.maps.is_empty() {
+        } else if cmd == "pass" && batches && script.maps.len() == 2 {
+            playing = true;
+            exact(line, fields.len(), 1)?;
+            crate::schedule::cut(&mut script.plan, script.keys.len(), clock, true, line)?;
+        } else if (cmd == "key" || cmd == "end" || (cmd == "advance" && batches)) && !script.maps.is_empty() {
             playing = true;
             exact(line, fields.len(), if cmd == "key" { 3 } else { 2 })?;
             let at = time(fields[1], line, 2)?;
             if at < clock {
                 return Err(fault(line, 2, "order"));
+            }
+            if batches {
+                if script.maps.len() != 2 {
+                    return Err(fault(line, 1, "two-maps"));
+                }
+                if cmd != "key" {
+                    crate::schedule::tick(&mut script.plan, script.keys.len(), clock, at,
+                                          cmd == "end", line)?;
+                }
             }
             clock = at;
             if cmd == "key" {
@@ -111,7 +126,7 @@ pub fn read<'a>(text: &'a str) -> Result<Script<'a>, Fault> {
                 let id = intern(&mut script.words, fields[2]);
                 let number = script.keys.len() + 1;
                 script.keys.push(Key { number, time: at, id });
-            } else {
+            } else if cmd == "end" {
                 script.end = at;
                 ended = true;
             }

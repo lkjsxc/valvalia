@@ -26,6 +26,14 @@ pub fn empty() -> Slot {
 }
 
 impl Slot {
+    pub fn first_open(&self, seen: usize) -> usize {
+        if self.pending.is_empty() {
+            seen + 1
+        } else {
+            self.pending[0].number
+        }
+    }
+
     fn flush(&mut self, map: &Map, tree: &Tree, now: usize, why: Reason,
              out: &mut Vec<Decision>) {
         self.expiry = None;
