@@ -1,0 +1,30 @@
+use crate::model::Outcome;
+
+fn differs(a: &Outcome, b: &Outcome) -> bool {
+    assert!(a.number == b.number);
+    if a.hit != b.hit || a.source != b.source || a.victims.len() != b.victims.len() {
+        return true;
+    }
+    // A loss includes the evidence given to the reader. In particular the
+    // last touch on the line can change while the class stays true.
+    for i in 0..a.victims.len() {
+        let x = a.victims[i];
+        let y = b.victims[i];
+        if x.core != y.core || x.shared != y.shared || x.same != y.same
+            || x.last.event != y.last.event || x.last.field != y.last.field {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn differences(given: &[Outcome], padded: &[Outcome]) -> Vec<usize> {
+    assert!(given.len() == padded.len());
+    let mut ids = Vec::new();
+    for i in 0..given.len() {
+        if differs(&given[i], &padded[i]) {
+            ids.push(i);
+        }
+    }
+    ids
+}

@@ -1,0 +1,11 @@
+// expect: value 2
+struct Slot { items: Vec<usize> }
+fn run(s: Slot) -> usize { s.items.len() }
+fn main() -> usize {
+    let slot = Slot { items: vec![1usize] };
+    let (worker, local) = std::task::spawn(
+        move || run(slot),
+        move || run(Slot { items: vec![1usize] }),
+    );
+    worker.join() + local
+}

@@ -1,0 +1,8 @@
+// expect: reject E_BORROW 6
+struct Run { count: usize }
+fn main() -> usize {
+    let mut runs = vec![Run { count: 2usize }];
+    let tail = runs.last().unwrap();
+    runs.push(Run { count: 1usize });
+    tail.count
+}

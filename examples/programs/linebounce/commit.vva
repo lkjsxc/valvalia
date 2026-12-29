@@ -1,0 +1,122 @@
+//! A proposal can be dropped without rolling anything back. All edits live
+//! inside it until this module accepts every slot in the same batch.
+use crate::groups::Session;
+use crate::trace::Trace;
+use crate::worker::{Message, Proposal};
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Fault {
+    Trace,
+    Batch,
+    Slot,
+    Range,
+    Line,
+    Duplicate,
+    Order,
+    Victims,
+    Missing,
+    Table,
+    History,
+    Evidence,
+    Transfer,
+    Fill,
+}
+
+fn check_losses(t: &Trace, item: &Message) -> Result<(), Fault> {
+    let row = &item.outcome;
+    let event = t.events[row.number];
+    if item.retired.len() != row.victims.len() {
+        return Err(Fault::Victims);
+    }
+    for k in 0..item.retired.len() {
+        let retired = &item.retired[k];
+        let victim = row.victims[k];
+        if !event.write || victim.core == event.core || victim.core >= t.cores {
+            return Err(Fault::Victims);
+        }
+        if k > 0 && row.victims[k - 1].core >= victim.core {
+            return Err(Fault::Victims);
+        }
+        if retired.core != victim.core || retired.line != row.line
+            || retired.end != Some(row.number) || retired.log.is_empty() {
+            return Err(Fault::Victims);
+        }
+        if retired.last() != victim.last.event {
+            return Err(Fault::Victims);
+        }
+    }
+    Ok(())
+}
+
+fn validate(state: &Session, t: &Trace, end: usize, replies: &[Proposal]) -> Result<(), Fault> {
+    let mut slots = vec![false; state.slots.len()];
+    let mut seen = vec![false; 2 * (end - state.cursor)];
+    for reply in replies {
+        let stamp = reply.stamp;
+        if stamp.trace != state.trace {
+            return Err(Fault::Trace);
+        }
+        if stamp.batch != state.batch {
+            return Err(Fault::Batch);
+        }
+        let slot = stamp.slot;
+        if slot >= slots.len() || slots[slot] || reply.next.id != slot {
+            return Err(Fault::Slot);
+        }
+        slots[slot] = true;
+        let mut floor = 0usize;
+        for message in &reply.messages {
+            let layout = message.layout;
+            let event = message.outcome.number;
+            if event < state.cursor || event >= end || layout >= 2 {
+                return Err(Fault::Range);
+            }
+            let line = t.line(t.events[event].field, layout);
+            if message.outcome.line != line || state.plan.destination(layout, line) != slot {
+                return Err(Fault::Line);
+            }
+            let key = 2 * (event - state.cursor) + layout;
+            if seen[key] {
+                return Err(Fault::Duplicate);
+            }
+            if key < floor {
+                return Err(Fault::Order);
+            }
+            floor = key + 1;
+            seen[key] = true;
+            check_losses(t, message)?;
+        }
+    }
+    for replied in slots {
+        if !replied {
+            return Err(Fault::Slot);
+        }
+    }
+    for included in seen {
+        if !included {
+            return Err(Fault::Missing);
+        }
+    }
+    for reply in replies {
+        crate::snapshot::inspect(state, t, end, reply)?;
+    }
+    Ok(())
+}
+
+pub fn accept(state: &mut Session, t: &Trace, end: usize, replies: Vec<Proposal>) -> Result<(), Fault> {
+    validate(state, t, end, &replies)?;
+    state.merge(replies, end);
+    Ok(())
+}
+
+pub fn ready_to_close(state: &Session, expected: usize) -> Result<(), Fault> {
+    if state.cursor != expected {
+        return Err(Fault::Missing);
+    }
+    for log in &state.logs {
+        if log.results.len() != expected {
+            return Err(Fault::Missing);
+        }
+    }
+    Ok(())
+}

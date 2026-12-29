@@ -1,0 +1,50 @@
+//! The two-job path lets the library own the join. Its commit callback
+//! receives both proposals in argument order after both readers finish.
+use crate::groups::Session;
+use crate::route::Request;
+use crate::trace::Trace;
+use crate::worker::{propose, Proposal, Slot};
+
+fn pair(session: &mut Session, t: &Trace, end: usize, mut requests: Vec<Request>) {
+    let second = requests.pop().unwrap();
+    let first = requests.pop().unwrap();
+    std::task::update(session,
+        move |snapshot| propose(&snapshot.slots, first),
+        move |snapshot| propose(&snapshot.slots, second),
+        |owner, left, right| {
+            owner.receive(t, end, vec![left, right]);
+        });
+}
+
+// Only a temporary mailbox is borrowed exclusively by a job. The original
+// slot lives in the session and remains readable until every job returns.
+struct Mailbox {
+    request: Option<Request>,
+    answer: Option<Proposal>,
+}
+
+fn many(slots: &[Slot], requests: Vec<Request>) -> Vec<Proposal> {
+    let mut boxes = Vec::new();
+    for request in requests {
+        boxes.push(Mailbox { request: Some(request), answer: None });
+    }
+    std::slice::par_for_each(&mut boxes, |id, mailbox| {
+        let request = mailbox.request.take().unwrap();
+        assert!(request.stamp.slot == id);
+        mailbox.answer = Some(propose(slots, request));
+    });
+    let mut replies = Vec::new();
+    for mailbox in boxes {
+        replies.push(mailbox.answer.unwrap());
+    }
+    replies
+}
+
+pub fn deliver(session: &mut Session, t: &Trace, end: usize, requests: Vec<Request>) {
+    if requests.len() == 2 {
+        pair(session, t, end, requests);
+    } else {
+        let replies = many(&session.slots, requests);
+        session.receive(t, end, replies);
+    }
+}

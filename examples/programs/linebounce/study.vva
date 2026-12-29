@@ -1,0 +1,136 @@
+//! Count work across all cuts, then check the final observations outside
+//! the timed interval. A lookup is one event routed to one line table.
+use crate::groups::{Session, begin};
+use crate::replay::Replay;
+use crate::trace::Trace;
+use crate::route::Plan;
+
+struct Work {
+    lookups: usize,
+    invalidations: usize,
+    returned: usize,
+}
+
+struct Observation {
+    live: usize,
+    records: usize,
+    runs: usize,
+    hits: usize,
+    transfers: usize,
+    true_losses: usize,
+    false_losses: usize,
+}
+
+fn start(t: &Trace, compact: bool) -> Session {
+    let mut state = begin(t, 0, Plan::standard());
+    for slot in &mut state.slots {
+        slot.compact = compact;
+    }
+    state
+}
+
+fn step(state: &mut Session, t: &Trace, end: usize, work: &mut Work) {
+    let old = state.cursor;
+    state.round(t, end);
+    for log in &state.logs {
+        for index in old..end {
+            let victims = log.results[index].victims.len();
+            work.lookups += 1;
+            work.invalidations += victims;
+            // Each event returns an outcome and one retirement per loss.
+            work.returned += 1 + victims;
+        }
+    }
+}
+
+fn sample(t: &Trace, compact: bool, fresh: bool) -> (Work, Vec<Replay>) {
+    let mut work = Work { lookups: 0, invalidations: 0, returned: 0 };
+    let mut state = start(t, compact);
+    for stop in 1..t.events.len() + 1 {
+        if fresh && stop > 1 {
+            state = start(t, compact);
+        }
+        // Use identical one-event batches in both strategies.
+        for end in state.cursor + 1..stop + 1 {
+            step(&mut state, t, end, &mut work);
+        }
+    }
+    (work, state.finish())
+}
+
+fn inspect(t: &Trace, logs: &[Replay], compact: bool) -> Observation {
+    let mut metrics = Observation {
+        live: 0,
+        records: 0,
+        runs: 0,
+        hits: 0,
+        transfers: 0,
+        true_losses: 0,
+        false_losses: 0,
+    };
+    for layout in 0..2 {
+        let reference = crate::replay::serial(t, layout);
+        let actual = &logs[layout];
+        assert!(actual.results == reference.results);
+        let groups = crate::account::verify(t, layout, &reference);
+        assert!(actual.closed.len() == groups.len());
+        for event in &actual.results {
+            if event.hit {
+                metrics.hits += 1;
+            }
+            if event.source.is_some() {
+                metrics.transfers += 1;
+            }
+            for loss in &event.victims {
+                if loss.shared {
+                    metrics.true_losses += 1;
+                } else {
+                    metrics.false_losses += 1;
+                }
+            }
+        }
+        for i in 0..actual.closed.len() {
+            let copy = &actual.closed[i];
+            let expected = &reference.closed[i];
+            assert!(copy.core == expected.core && copy.line == expected.line);
+            assert!(copy.end == expected.end);
+            if copy.end.is_none() {
+                metrics.live += 1;
+            }
+            metrics.records += copy.log.len();
+            metrics.runs += groups[i].len();
+            if compact {
+                assert!(copy.log.len() == groups[i].len());
+                for j in 0..copy.log.len() {
+                    let run = groups[i][j];
+                    let record = copy.log[j];
+                    assert!(record.first == run.first && record.event == run.last);
+                    assert!(record.field == run.field && record.count == run.count);
+                }
+            } else {
+                assert!(copy.log == expected.log);
+            }
+        }
+    }
+    metrics
+}
+
+pub fn measure(clock: &mut Clock, out: &mut Stdout) {
+    let mut id = 0usize;
+    for line in include_str!("fixtures/speed.in").lines() {
+        let t = crate::trace::parse(line).unwrap();
+        for variant in 0..4 {
+            let compact = variant % 2 == 1;
+            let fresh = variant >= 2;
+            let start = clock.nanoseconds().unwrap();
+            let (work, logs) = sample(&t, compact, fresh);
+            let elapsed = clock.nanoseconds().unwrap() - start;
+            let result = inspect(&t, &logs, compact);
+            out.write(format!("{} {} {} {} {} {} {} {} {} {} {} {} {}\n", id, variant,
+                work.lookups, work.invalidations, work.returned, result.live, result.records,
+                result.runs, result.hits, result.transfers, result.true_losses, result.false_losses,
+                elapsed).as_bytes());
+        }
+        id += 1;
+    }
+}

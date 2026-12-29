@@ -1,0 +1,54 @@
+//! A pause can be resumed once. To test ending instead, finish a private
+//! copy at exactly the same cursor and audit it against a truncated trace.
+use crate::groups::Session;
+use crate::trace::Trace;
+use crate::replay::Replay;
+
+struct Paused {
+    state: Session,
+}
+
+impl Paused {
+    fn hold(state: Session) -> Self {
+        Self { state }
+    }
+
+    fn close_snapshot(&self, t: &Trace) {
+        let cut = self.state.cursor;
+        let mut prefix = t.clone();
+        prefix.events.truncate(cut);
+        let finished = finish(self.state.clone(), &prefix);
+        for layout in 0..2 {
+            let groups = crate::account::verify(&prefix, layout, &finished[layout]);
+            assert!(groups.len() == finished[layout].closed.len());
+        }
+    }
+
+    fn resume(self, trace: usize, cursor: usize) -> Session {
+        assert!(self.state.trace == trace);
+        assert!(self.state.cursor == cursor);
+        self.state
+    }
+}
+
+pub fn pause(mut current: Session, t: &Trace, trace: usize, cut: usize) -> Session {
+    current.advance(t, cut);
+    let pending = Paused::hold(current);
+    pending.close_snapshot(t);
+    let mut resumed = pending.resume(trace, cut);
+    // Even at a live dirty boundary an empty round is a no-op on copies.
+    let slots = resumed.slots.clone();
+    resumed.round(t, cut);
+    assert!(slots == resumed.slots);
+    resumed
+}
+
+pub fn finish(state: Session, t: &Trace) -> Vec<Replay> {
+    assert!(crate::commit::ready_to_close(&state, t.events.len()).is_ok());
+    let logs = state.finish();
+    for layout in 0..2 {
+        let reference = crate::replay::serial(t, layout);
+        assert!(logs[layout] == reference);
+    }
+    logs
+}

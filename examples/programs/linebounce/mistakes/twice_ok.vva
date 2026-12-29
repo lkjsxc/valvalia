@@ -1,0 +1,11 @@
+// expect: value 2
+linear struct History { log: Vec<usize> }
+impl History {
+    fn new() -> Self { Self { log: vec![2usize] } }
+    fn retire(self) -> usize { let log = self.log; log[0] }
+}
+fn main() -> usize {
+    let h = History::new();
+    let n = h.retire();
+    n
+}

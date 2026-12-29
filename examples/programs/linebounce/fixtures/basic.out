@@ -1,0 +1,62 @@
+trace 1 2 2 3 3
+field 0 x 0 0
+field 1 y 1 0
+field 2 z 2 1
+access 0 0 R 0
+access 1 1 W 1
+access 2 0 R 2
+event 0 0 0 miss -
+fill 0 0 first
+event 0 1 0 miss -
+fill 0 1 first
+lost 0 1 0 1 0 1 false - 0 0
+event 0 2 1 miss -
+fill 0 2 first
+retire 0 0 0 0 1 0 1
+run 0 0 0 0 0 1
+retire 0 1 1 0 - 1 1
+run 0 1 1 1 1 1
+retire 0 2 0 1 - 2 1
+run 0 2 2 2 2 1
+core 0 0 0 2 0 0 0
+core 0 1 0 1 0 0 1
+word 0 0 0 1 0 0 0
+word 0 1 0 1 0 0 1
+word 0 2 0 1 0 0 0
+pair 0 0 1 0 0 0
+pair 0 1 0 0 0 1
+event 1 0 0 miss -
+fill 1 0 first
+event 1 1 1 miss -
+fill 1 1 first
+event 1 2 2 miss -
+fill 1 2 first
+retire 1 0 0 0 - 0 1
+run 1 0 0 0 0 1
+retire 1 1 1 1 - 1 1
+run 1 1 1 1 1 1
+retire 1 2 0 2 - 2 1
+run 1 2 2 2 2 1
+core 1 0 0 2 0 0 0
+core 1 1 0 1 0 0 0
+word 1 0 0 1 0 0 0
+word 1 1 0 1 0 0 0
+word 1 2 0 1 0 0 0
+pair 1 0 1 0 0 0
+pair 1 1 0 0 0 0
+changes 1 1
+changed 1
+trace 2 1 1 1 0
+field 0 a 1000000 1000000
+core 0 0 0 0 0 0 0
+word 0 0 0 0 0 0 0
+core 1 0 0 0 0 0 0
+word 1 0 0 0 0 0 0
+changes 0 -
+error 3 1 width
+error 4 9 offset
+error 5 9 duplicate-offset
+error 6 9 duplicate-name
+error 7 11 core
+error 8 11 operation
+error 9 11 unknown

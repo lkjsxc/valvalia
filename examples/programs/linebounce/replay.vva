@@ -1,0 +1,50 @@
+use crate::model::{Line, Outcome};
+use crate::trace::Trace;
+
+use crate::history::Retirement;
+
+#[derive(Clone, PartialEq)]
+pub struct Replay {
+    pub results: Vec<Outcome>,
+    pub closed: Vec<Retirement>,
+}
+
+pub fn serial(t: &Trace, layout: usize) -> Replay {
+    let mut lines: Vec<Line> = Vec::new();
+    let mut results = Vec::new();
+    let mut closed = Vec::new();
+    for i in 0..t.events.len() {
+        let event = t.events[i];
+        let id = t.line(event.field, layout);
+        let mut k = 0usize;
+        while k < lines.len() && lines[k].id != id {
+            k += 1;
+        }
+        if k == lines.len() {
+            lines.push(Line::cold(id, t.cores));
+        }
+        let outcome = lines[k].step(i, event, false, &mut closed);
+        results.push(outcome);
+    }
+    close(lines, &mut closed);
+    Replay { results, closed }
+}
+
+pub fn close(lines: Vec<Line>, closed: &mut Vec<Retirement>) {
+    for line in lines {
+        let mut core = 0usize;
+        for resident in line.copies {
+            if !resident.touches.is_empty() {
+                closed.push(Retirement { core, line: line.id, end: None, log: resident.touches });
+            }
+            core += 1;
+        }
+    }
+    closed.sort_by_key(|r| r.start());
+}
+
+impl Replay {
+    pub fn empty() -> Self {
+        Self { results: Vec::new(), closed: Vec::new() }
+    }
+}
