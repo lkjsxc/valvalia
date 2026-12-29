@@ -1,0 +1,68 @@
+use crate::job::Job;
+
+// Use one-based labels on paper and zero-based indices into the job.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Key {
+    pub copy: usize,
+    pub section: usize,
+    pub depth: usize,
+}
+
+#[derive(Clone, Copy)]
+pub struct Section {
+    pub copy: usize,
+    pub number: usize,
+    pub start: usize,
+    pub count: usize,
+    pub first: usize,
+    pub pages: usize,
+}
+
+impl Section {
+    pub fn key(&self, offset: usize) -> Key {
+        Key {
+            copy: self.copy,
+            section: self.number,
+            depth: offset + 1,
+        }
+    }
+}
+
+pub fn sections(job: Job) -> Vec<Section> {
+    let mut result = Vec::new();
+    for copy in 1..job.copies + 1 {
+        let mut taken = 0usize;
+        let mut number = 1usize;
+        while taken < job.sheets {
+            let count = job.section.min(job.sheets - taken);
+            let first = taken * 4 + 1;
+            let pages = (count * 4).min(job.pages - taken * 4);
+            result.push(Section {
+                copy,
+                number,
+                start: (copy - 1) * job.sheets + taken,
+                count,
+                first,
+                pages,
+            });
+            number += 1;
+            taken += count;
+        }
+    }
+    result
+}
+
+pub fn describe(job: Job) -> String {
+    let mut text = String::new();
+    for part in sections(job) {
+        text.push_str(&format!("section {} {} {} {} {} {}\n",
+            part.copy, part.number, part.first, part.pages,
+            part.count, part.count * 4 - part.pages));
+        for i in 0..part.count {
+            let k = part.key(i);
+            text.push_str(&format!("key {} {} {} {}\n",
+                part.start + i, k.copy, k.section, k.depth));
+        }
+    }
+    text
+}

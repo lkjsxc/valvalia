@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import time
+import oracle
 
 HERE = Path(__file__).resolve().parent
 FIX = HERE / "fixtures"
@@ -37,6 +38,10 @@ def check(engine, stage):
     headers = (FIX / "job.out").read_bytes()
     compare("Rust headers", headers, run([rust], jobs))
     data, expected = jobs, headers
+    if stage >= 2:
+        batch, result = oracle.boundaries()
+        data += batch
+        expected += result
     cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
     compare(engine, expected, run(cmd, data))
     n = len(data.splitlines())
@@ -47,6 +52,6 @@ def check(engine, stage):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=["interpreter", "native"])
-    p.add_argument("--through", type=int, required=True, choices=range(1, 2))
+    p.add_argument("--through", type=int, required=True, choices=range(1, 3))
     args = p.parse_args()
     check(args.engine, args.through)

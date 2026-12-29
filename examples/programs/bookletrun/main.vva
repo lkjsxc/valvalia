@@ -1,9 +1,13 @@
+mod layout;
 mod job;
 
 fn process(line: &str, row: usize) -> String {
     let words: Vec<&str> = line.split_whitespace().collect();
     match job::parse(&words) {
-        Ok(j) => job::header(j),
+        Ok(j) => match j.mode {
+            job::Mode::Sections => layout::describe(j),
+            _ => job::header(j),
+        },
         Err(e) => format!("error {} {} {}\n", row, e.field, e.reason),
     }
 }
