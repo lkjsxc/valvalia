@@ -439,7 +439,12 @@ fn run(raw: &[u8], cmd: &str) -> Answer<String> {
             return fail("plan", 0);
         }
         if let Some(script) = spec.split('|').nth(2) {
-            schedule(&parts, width, script)?
+            if !script.is_empty() {
+                schedule(&parts, width, script)?
+            }
+        }
+        if spec.split('|').nth(3).unwrap_or("").split(',').any(|x|x=="cancel") {
+            return fail("cancelled",2);
         }
         workers(raw, &parts, width)
     };

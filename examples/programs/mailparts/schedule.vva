@@ -14,6 +14,7 @@ pub struct Round {
 
 pub struct Plan {
     pub width: usize,
+    pub policy: crate::delivery::Policy,
     pub budget: usize,
     pub steps: Vec<Round>,
 }
@@ -41,7 +42,9 @@ fn parse_round(line: &str, width: usize) -> Option<Round> {
 
 pub fn configure(spec: &str) -> Option<Plan> {
     let (slots, rest) = spec.split_once('|')?;
-    let (chunk, script) = rest.split_once('|').unwrap_or((rest, ""));
+    let (chunk, options) = rest.split_once('|').unwrap_or((rest, ""));
+    let (script, flags) = options.split_once('|').unwrap_or((options, ""));
+    let policy = crate::delivery::parse(flags)?;
     let width = slots.parse::<usize>().ok()?;
     let budget = chunk.parse::<usize>().ok()?;
     if width == 0 || width > 4 || budget == 0 {
@@ -56,7 +59,7 @@ pub fn configure(spec: &str) -> Option<Plan> {
             steps.push(parse_round(line, width)?);
         }
     }
-    Some(Plan { width, budget, steps })
+    Some(Plan { width, budget, steps, policy })
 }
 
 fn manual(slot: &mut Slot, action: &Action, pass: usize) -> Result<(), Fault> {

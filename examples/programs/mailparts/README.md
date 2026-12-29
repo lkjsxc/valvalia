@@ -7,7 +7,7 @@ Run from the repository root with the prebuilt compiler and its adjacent library
 V=$VALVALIA_COMPILER
 printf 'Subject: Example\r\n\r\nOne' | "$V" run examples/programs/mailparts/main.vva --no-store --library-dir "${V%/*}/library" --engine native --grant args --grant input --grant out -- headers
 for e in interpreter native; do
-    python3 -B examples/programs/mailparts/check.py "$e" --through 9
+    python3 -B examples/programs/mailparts/check.py "$e" --through 10
 done
 ```
 
@@ -96,3 +96,12 @@ Use commas between slot actions and / between passes. Zero waits, numbers
 are maximum byte counts, F finishes a fully read leaf. Even empty leaves
 need F. Passing the end without F leaves the schedule incomplete. Early
 finish and incomplete errors give the zero-based pass in place of an offset.
+
+A fourth field selects delivery controls. For example list|2|64||reverse,audit
+delivers in reverse slot order and offers a future chunk and a wrong path
+before each correct reply, then offers its ticket again. The owner checks
+rejection counts and unchanged receipts. In consecutive batch frames retain
+saves the first batch and replay offers it before a new one with matching
+path and chunk. The old message number must be refused. Use cancel to abort
+after join two, before delivery. Release every assigned slot on all exits.
+A failed or cancelled request publishes no accumulated output.

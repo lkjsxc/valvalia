@@ -5,32 +5,17 @@ use crate::output::Checked;
 use crate::problem::{at, Fault};
 
 use crate::schedule::Plan;
+use crate::delivery::{self, Counts};
+use crate::mailbox::Reply;
 
 pub struct Session {
     sequence: usize,
+    delayed: Option<Reply>,
     slots: Vec<Slot>,
 }
 
 pub fn session() -> Session {
-    Session { sequence: 0, slots: Vec::new() }
-}
-
-fn receive(mail: &[u8], slot: &mut Slot, records: &mut [Receipt]) -> Result<bool, Fault> {
-    let Some(reply) = slot.reply.take() else {
-        return Ok(false);
-    };
-    let Some(task) = &slot.task else {
-        return Err(at("orphan", 0));
-    };
-    let record = &mut records[task.leaf];
-    if !record.accept(mail, task.start, task.end, reply)? {
-        return Err(at("delivery", task.start));
-    }
-    if record.done {
-        slot.task = None;
-        return Ok(true);
-    }
-    Ok(false)
+    Session { sequence: 0, delayed: None, slots: Vec::new() }
 }
 
 // Search errors after the last join. Traversing the receipts in their
@@ -61,29 +46,45 @@ impl Session {
         -> Result<Checked, Fault> {
         self.sequence += 1;
         self.resize(plan.width);
-        let result = self.execute(mail, nodes, ids, &plan);
+        let mut stats = delivery::counts();
+        let result = self.execute(mail, nodes, ids, &plan, &mut stats);
+        // This is also the abort path. Every active leaf must belong to
+        // one of these slots, even if it has a reply awaiting delivery.
+        let mut active = 0;
+        let mut idle = 0;
         for slot in &mut self.slots {
+            if slot.task.is_some() {
+                active += 1;
+            } else {
+                idle += 1;
+            }
             *slot = worker::idle();
+        }
+        if result.is_err() || !plan.policy.retain {
+            self.delayed = None;
+        }
+        if active + idle != plan.width || stats.reserved != active + stats.retired {
+            return Err(at("accounting", stats.reserved));
         }
         result
     }
 
-    fn execute(&mut self, mail: &[u8], nodes: &[Node], ids: &[usize], plan: &Plan)
+    fn execute(&mut self, mail: &[u8], nodes: &[Node], ids: &[usize], plan: &Plan, stats: &mut Counts)
         -> Result<Checked, Fault> {
         let mut records = Vec::new();
         for &id in ids {
             records.push(mailbox::begin(self.sequence, &nodes[id].path));
         }
         let mut next = 0;
-        let mut done = 0;
         let mut pass = 0;
-        while done < ids.len() {
+        while stats.retired < ids.len() {
             for slot in &mut self.slots {
                 if slot.task.is_none() && next < ids.len() {
                     let node = &nodes[ids[next]];
                     let ticket = records[next].expected.copy_id();
                     slot.assign(next, ticket, node.head.body, node.end, &node.head.transfer);
                     next += 1;
+                    stats.reserved += 1;
                 }
             }
             plan.prepare(&mut self.slots, pass)?;
@@ -91,12 +92,18 @@ impl Session {
             for slot in &mut self.slots {
                 slot.run(mail);
             }
-            for slot in &mut self.slots {
-                if receive(mail, slot, &mut records)? {
-                    done += 1;
-                }
+            // Cancellation after the second join exercises both previously
+            // accepted data and new, still private replies.
+            if plan.policy.cancel && pass == 2 {
+                return Err(at("cancelled", pass));
+            }
+            for n in 0..plan.width {
+                let i = if plan.policy.reverse { plan.width - 1 - n } else { n };
+                delivery::receive(mail, &mut self.slots[i], &mut records,
+                                  &plan.policy, &mut self.delayed, stats)?;
             }
         }
+        stats.verify(&plan.policy, ids.len())?;
         collect(records)
     }
 }

@@ -65,6 +65,8 @@ def cases(stage):
         yield from stage8()
     if stage >= 9:
         yield from stage9()
+    if stage >= 10:
+        yield from stage10()
 
 
 def cases_end():
@@ -283,6 +285,25 @@ def stage9():
     fixture = (HERE/"fixtures/two-reports.txt").read_bytes().replace(b"\n",NL)
     yield "1.1.1|2|1", fixture, "414200\n"
     yield "1.2|2|1", fixture, "4200\n"
+
+
+def stage10():
+    # Same path and chunk in two messages, different message ID and bytes.
+    for text, flag in [(b"old", "retain"), (b"new", "replay")]:
+        yield f"1|1|1||{flag},audit", named("retry")+NL+text, text.hex()+"\n"
+    mail, listing, plain = build([("a", b"12345", b"7bit"),("b", b"B\0", b"base64"),
+                                  ("a", b"Z\xff", b"quoted-printable")])
+    for path, (_, _, data) in plain.items():
+        yield path+"|2|1||reverse,audit", mail, data.hex()+"\n"
+    yield "1.1|4|1||cancel", mail, "error cancelled 2\n"
+    yield "list|4|2||audit", mail, listing
+    bad = mixed()+b"--b"+NL+encoded(b"quoted-printable")+b"abcdefgh="
+    both = bad+b"Z"+NL+b"--b"+NL+encoded(b"base64")+b"%"+NL+b"--b--"
+    # On one-byte chunks the second fails first. On whole bodies both fail
+    # on pass one but the later file is delivered first.
+    for n in (1, 64):
+        yield f"list|2|{n}||reverse,audit", both, f"error hex {len(bad)}\n"
+        yield "list|2|1", mail, listing
 
 
 def frame(cmd, mail):
