@@ -6,6 +6,8 @@ mod resume;
 mod lines;
 mod ledger;
 mod dispatch;
+mod delivery;
+mod retry;
 mod protocol;
 mod worker;
 mod offers;
@@ -48,6 +50,7 @@ fn request(saved: &mut Option<recover::Session>, line: &[u8], out: &mut Vec<u8>)
 
 struct Frame {
     archive: usize,
+    previous: Option<protocol::Update>,
     lines: Vec<Vec<u8>>,
     saved: Option<recover::Session>,
 }
@@ -62,13 +65,20 @@ impl Frame {
         if active && line.as_slice() == b"." {
             self.saved = None;
             self.archive += 1;
+            let previous = self.previous.take();
             match parse::read(&self.lines) {
                 Ok(archive) => {
                     if archive.mode == parse::Mode::List {
                         archive.grid.print(reply);
                     } else {
+                        let archive_mode = archive.mode;
                         let mut session = recover::start(archive, self.archive);
-                        if session.advance(reply) { self.saved = Some(session); }
+                        if archive_mode == parse::Mode::Retry { session.previous = previous; }
+                        if session.advance(reply) {
+                            self.saved = Some(session);
+                        } else if archive_mode == parse::Mode::Retry {
+                            self.previous = session.previous;
+                        }
                     }
                 }
                 Err(e) => error(reply, e),
@@ -86,7 +96,7 @@ impl Frame {
 }
 
 pub fn main(mut input: Stdin, mut out: Stdout) {
-    let mut frame = Frame { archive: 0, lines: Vec::new(), saved: None };
+    let mut frame = Frame { archive: 0, previous: None, lines: Vec::new(), saved: None };
     let mut chunk = [0u8; 4096];
     let mut line: Vec<u8> = Vec::new();
     let mut reply: Vec<u8> = Vec::new();

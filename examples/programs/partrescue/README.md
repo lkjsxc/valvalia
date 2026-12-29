@@ -7,8 +7,8 @@ beside its library, run the sample or the cumulative checks.
 p=examples/programs/partrescue
 V=$VALVALIA_COMPILER
 "$V" run "$p/main.vva" --no-store --library-dir "${V%/*}/library" --engine native --grant input --grant out < "$p/fixtures/pack.txt"
-python3 -B "$p/check.py" interpreter --through 9
-python3 -B "$p/check.py" native --through 9
+python3 -B "$p/check.py" interpreter --through 10
+python3 -B "$p/check.py" native --through 10
 rustc --edition=2021 -O "$p/witness.rs" -o target/comparison
 target/comparison < "$p/fixtures/pack.txt"
 ```
@@ -71,3 +71,12 @@ all line IDs congruent to `i` modulo the count. Workers retain separate
 line records across requests, including while stalled. A request names
 the archive and round. Each installation sends one update for each
 incident line, even if the same worker owns both.
+
+The owner validates every parcel before dispatch. It requires one parcel
+per worker, both axes exactly once per accepted coordinate, matching
+request, destination and bytes, and no prior installation. `retry`
+rehearses duplicate, stale, missing, altered and misdirected messages before
+resending the complete step. Two adjacent completed `retry` archives can
+also replay the last update of the first against the second. No other
+mode keeps an old update. A fresh round must confirm each line complete
+and clean before a file can leave the owner.

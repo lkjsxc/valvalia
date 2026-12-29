@@ -199,7 +199,32 @@ def serial():
         yield request(frames[0], f"audit {invalid}"), "error 1 workers\n"
 
 
+def deliveries():
+    a = archive(b"ABCD", 2, 1, [0])
+    b = archive(b"1234", 2, 1, [0])
+    failures = "".join("refused " + why + "\n" for why in
+                       ["duplicate", "stale", "missing", "value", "coordinate", "missing"])
+    for workers in (1, 2, 4):
+        yield a, Model(a).restore(False)
+        first = Model(a).restore().replace("round 2", failures + "retry\nround 2")
+        again = Model(b).restore().replace("round 2", failures + "replay refused stale\nretry\nround 2")
+        mode = f"retry {workers}"
+        yield request(a, mode) + request(b, mode), first + again
+    yield a, Model(a).restore(False)
+    damaged = archive(b"ABCD", 2, 1, [0, 1, 2])
+    want = Model(damaged).restore()
+    for i in (2, 3):
+        want = want.replace(f"round {i}", failures + f"retry\nround {i}")
+    yield request(damaged, "retry 3"), want
+    # Two initially incomplete lines can become contradictory only on recheck.
+    late = archive(b"ABCD", 2, 1, [0, 1]).replace("R 0 03", "R 0 00")
+    yield late, "bad R 0\n"
+    yield request(late, "audit 4"), Model(late).restore(audit=True)
+
+
 def cases(n):
+    if n >= 10:
+        yield from deliveries()
     if n >= 9:
         yield from serial()
     if n >= 8:
@@ -220,6 +245,9 @@ def cases(n):
                          ("P 33 1 -", "dimensions"), ("P 1 1 " + "ff"*33, "length"),
                          ("P 1 1 a", "size"), ("P 1 1 fg", "hex")]:
         yield command + "\n", f"error 1 {why}\n"
+    if n >= 10:
+        stalled = archive(b"ABCD", 2, 1, range(4))
+        yield stalled, Model(stalled).restore(False)
 
 
 def stream(items):
@@ -248,7 +276,7 @@ def check(engine, stage, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 10))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 11))
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:

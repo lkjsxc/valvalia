@@ -1,5 +1,6 @@
 //! One proposal join followed by one update join per accepted batch.
 use crate::grid::Grid;
+use crate::delivery::Checked;
 use crate::offers::{self, Proposal, Report};
 use crate::protocol::{self, Layout, Parcel, Reply, Request};
 use crate::worker::{self, Slot};
@@ -81,8 +82,8 @@ impl Workers {
         report
     }
 
-    pub fn apply(&mut self, id: Request, writes: &[Proposal]) {
-        let parcels = route(id, self.layout, writes);
+    pub fn apply(&mut self, id: Request, checked: Checked, count: usize) {
+        let parcels = checked.take();
         for parcel in parcels {
             let worker = parcel.worker;
             self.slots[worker].parcel = Some(parcel);
@@ -95,6 +96,6 @@ impl Workers {
             assert!(receipt.worker == slot.index);
             delivered += receipt.applied;
         }
-        assert!(delivered == writes.len() * 2);
+        assert!(delivered == count * 2);
     }
 }

@@ -2,7 +2,8 @@
 use crate::agreement;
 use crate::grid::Grid;
 use crate::dispatch::{self, Workers};
-use crate::protocol::Request;
+use crate::protocol::{Request, Update};
+use crate::{delivery, retry};
 use crate::offers::{self, Proposal};
 use crate::parse::{Archive, Mode};
 use crate::wire::hex;
@@ -12,6 +13,7 @@ pub struct Session {
     workers: Workers,
     id: Request,
     mode: Mode,
+    pub previous: Option<Update>,
 }
 
 pub fn start(archive: Archive, number: usize) -> Session {
@@ -21,17 +23,35 @@ pub fn start(archive: Archive, number: usize) -> Session {
         workers,
         id: Request { archive: number, step: 0 },
         mode: archive.mode,
+        previous: None,
     }
 }
 
 impl Session {
-    fn update(&mut self, writes: &[Proposal]) {
-        self.workers.apply(self.id, writes);
-        agreement::install(&mut self.grid, writes);
+    fn update(&mut self, writes: &[Proposal], out: &mut Vec<u8>) -> bool {
+        if writes.len() == 0 { return true; }
+        let layout = self.workers.layout;
+        if self.mode == Mode::Retry {
+            retry::exercise(self.id, layout, &self.grid, writes, &mut self.previous, out);
+        }
+        let parcels = dispatch::route(self.id, layout, writes);
+        match delivery::validate(self.id, layout, &self.grid, writes, parcels) {
+            Err(why) => {
+                out.extend_from_slice(b"delivery ");
+                out.extend_from_slice(why.name());
+                out.push(10);
+                false
+            }
+            Ok(checked) => {
+                self.workers.apply(self.id, checked, writes.len());
+                agreement::install(&mut self.grid, writes);
+                true
+            }
+        }
     }
 
     pub fn supply(&mut self, block: Proposal, out: &mut Vec<u8>) -> bool {
-        self.update(&[block]);
+        if !self.update(&[block], out) { return false; }
         self.advance(out)
     }
 
@@ -45,6 +65,10 @@ impl Session {
             }
         }
         if !stalled {
+            if self.workers.complete != self.workers.layout.lines() {
+                out.extend_from_slice(b"incomplete\n");
+                return false;
+            }
             out.extend_from_slice(b"file");
             hex(out, &self.grid.data[..self.grid.length]);
         }
@@ -68,11 +92,11 @@ impl Session {
             };
             if trace { agreement::trace(out, &self.grid, &writes); }
             if self.mode == Mode::Step {
-                self.update(&writes);
+                if !self.update(&writes, out) { return false; }
                 return false;
             }
             if writes.len() == 0 { return self.finish(out); }
-            self.update(&writes);
+            if !self.update(&writes, out) { return false; }
         }
     }
 }

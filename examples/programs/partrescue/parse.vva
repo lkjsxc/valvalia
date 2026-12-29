@@ -11,6 +11,7 @@ pub enum Mode {
     Restore,
     Trace,
     Audit,
+    Retry,
 }
 
 pub struct Archive {
@@ -85,6 +86,7 @@ pub fn read(lines: &[Vec<u8>]) -> Result<Archive, Fault> {
         else if name == b"scan" { mode = Mode::Scan; }
         else if name == b"step" { mode = Mode::Step; }
         else if name == b"list" { mode = Mode::List; }
+        else if name == b"retry" { mode = Mode::Retry; }
         else if name == b"audit" { mode = Mode::Audit; }
         else if name == b"trace" { mode = Mode::Trace; }
         else { return Err(fault(1, b"mode")); }
