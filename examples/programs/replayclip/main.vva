@@ -1,5 +1,6 @@
 //! One script can contain several independent captures.
 mod clip;
+mod pending;
 mod parse;
 mod pixels;
 mod recorder;
@@ -38,6 +39,7 @@ fn execute(line: &str, rec: &mut Recorder, out: &mut Stdout) -> Result<(), Fault
             match command {
                 "end" => {
                     fields.done()?;
+                    rec.finish(true, out);
                     rec.open = false;
                 }
                 "live" | "flat" => {
@@ -47,8 +49,9 @@ fn execute(line: &str, rec: &mut Recorder, out: &mut Stdout) -> Result<(), Fault
                 "save" => {
                     let name = fields.positive(4095)?;
                     let past = fields.positive(rec.window)?;
+                    let future = if fields.more() { fields.number(32)? } else { 0 };
                     fields.done()?;
-                    rec.save(name, past, out)?;
+                    rec.save(name, past, future, out)?;
                 }
                 "get" => {
                     let id = fields.number(4095)?;
@@ -57,7 +60,7 @@ fn execute(line: &str, rec: &mut Recorder, out: &mut Stdout) -> Result<(), Fault
                 }
                 _ => {
                     let raw = pixels::decode(line.as_bytes(), rec.width * rec.height)?;
-                    rec.capture(raw)?;
+                    rec.capture(raw, out)?;
                 }
             }
         }

@@ -40,6 +40,11 @@ def cases(stage):
         yield "sample", script, oracle.simulate(script)
 
 
+    if stage >= 4:
+        script = b"video 1 1 12 1\n01\nsave 7 1 3\n02\nsave 8 1 2\n03\n04\nsave 9 1 2\nend\n"
+        yield "future", script, oracle.simulate(script)
+
+
 def check(engine, stage, work):
     batch = list(cases(stage))
     data = b"".join(script for _, script, _ in batch)
@@ -67,7 +72,7 @@ def check(engine, stage, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 4), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 5), required=True)
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with TemporaryDirectory(dir=ROOT / "target") as directory:

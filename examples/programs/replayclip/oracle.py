@@ -7,6 +7,7 @@ class Save:
     name: int
     at: int
     past: int
+    future: int = 0
 
     @property
     def first(self):
@@ -15,6 +16,18 @@ class Save:
 
 def simulate(script):
     rows = []
+    def complete(end=False):
+        for save in pending[:]:
+            stop = save.at + save.future
+            if not end and len(frames) < stop:
+                continue
+            pending.remove(save)
+            selected = frames[save.first:stop]
+            last = save.first + len(selected) - 1
+            flag = int(stop > len(frames))
+            rows.append(f"clip {save.name} {save.first} {last} {w} {h} {fps} {len(selected)} {flag}")
+            rows.extend(raw.hex() for raw in selected)
+
     for line_no, line in enumerate(script.decode().splitlines(), 1):
         cmd, *fields = line.split()
         args = list(map(int, fields))
@@ -22,18 +35,20 @@ def simulate(script):
             w, h, fps, window = args
             frames = []
             seen = set()
+            pending = []
         elif cmd == "save":
-            name, past = args
+            name, past, *future = args
             assert 0 < past <= window and frames and name not in seen
             seen.add(name)
-            save = Save(name, len(frames), past)
-            selected = frames[save.first:save.at]
-            rows.append(f"clip {name} {save.first} {save.at-1} {w} {h} {fps} {len(selected)} 0")
-            rows.extend(raw.hex() for raw in selected)
-        elif cmd != "end":
+            pending.append(Save(name, len(frames), past, *future))
+            complete()
+        elif cmd == "end":
+            complete(True)
+        else:
             raw = bytes.fromhex(line)
             assert len(raw) == w*h
             frames.append(raw)
+            complete()
     return "".join(row + "\n" for row in rows).encode()
 
 

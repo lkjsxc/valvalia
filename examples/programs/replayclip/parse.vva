@@ -49,6 +49,10 @@ impl<'a> Fields<'a> {
         Ok(value)
     }
 
+    pub fn more(&self) -> bool {
+        self.at <= self.text.len()
+    }
+
     pub fn done(&self) -> Result<(), Fault> {
         if self.at <= self.text.len() {
             return Err(fault(self.at + 1, "extra"));

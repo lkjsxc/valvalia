@@ -14,6 +14,7 @@ pub struct Recorder {
     pub height: usize,
     pub fps: usize,
     pub window: usize,
+    pending: crate::pending::Pending,
     used: Vec<usize>,
     next: usize,
     live: VecDeque<usize>,
@@ -25,6 +26,7 @@ impl Recorder {
         Recorder {
             open: width != 0,
             width, height, fps, window,
+            pending: crate::pending::Pending::new(),
             used: Vec::new(),
             next: 0,
             live: VecDeque::with_capacity(window),
@@ -32,21 +34,26 @@ impl Recorder {
         }
     }
 
-    pub fn capture(&mut self, raw: Vec<u8>) -> Result<(), Fault> {
+    pub fn capture(&mut self, raw: Vec<u8>, out: &mut Stdout) -> Result<(), Fault> {
         if self.next == 4096 {
             return Err(fault(1, "limit"));
         }
         if self.live.len() == self.window {
             self.live.pop_front();
-            self.frames.remove(0);
         }
         self.frames.push(Frame { id: self.next, raw });
         self.live.push_back(self.next);
+        self.pending.advance(self.next);
         self.next += 1;
+        self.finish(false, out);
+        let first = self.pending.oldest(self.next - self.live.len());
+        while self.frames[0].id < first {
+            self.frames.remove(0);
+        }
         Ok(())
     }
 
-    pub fn save(&mut self, name: usize, past: usize, out: &mut Stdout) -> Result<(), Fault> {
+    pub fn save(&mut self, name: usize, past: usize, future: usize, out: &mut Stdout) -> Result<(), Fault> {
         if self.next == 0 { return Err(fault(1, "empty")); }
         if self.used.contains(&name) { return Err(fault(6, "name")); }
         let clip = Clip {
@@ -56,8 +63,15 @@ impl Recorder {
             truncated: false,
         };
         self.used.push(name);
-        clip.export(self, out);
+        self.pending.insert(clip, future);
+        self.finish(false, out);
         Ok(())
+    }
+
+    pub fn finish(&mut self, end: bool, out: &mut Stdout) {
+        for clip in self.pending.take_ready(end) {
+            clip.export(self, out);
+        }
     }
 
     pub fn raw(&self, id: usize) -> &[u8] {

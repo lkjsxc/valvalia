@@ -1,0 +1,48 @@
+//! Only accepted frames advance the clock. Pending saves leave the
+//! queue in trigger order when more than one countdown reaches zero.
+use std::collections::VecDeque;
+use crate::clip::Clip;
+
+pub struct Pending {
+    queue: VecDeque<(Clip, usize)>,
+}
+
+impl Pending {
+    pub fn new() -> Self {
+        Pending { queue: VecDeque::new() }
+    }
+
+    pub fn insert(&mut self, clip: Clip, future: usize) {
+        self.queue.push_back((clip, future));
+    }
+
+    pub fn oldest(&self, live: usize) -> usize {
+        let mut first = live;
+        for item in self.queue.iter() {
+            first = first.min(item.0.first);
+        }
+        first
+    }
+
+    pub fn advance(&mut self, id: usize) {
+        for (request, left) in &mut self.queue {
+            request.last = id;
+            *left -= 1;
+        }
+    }
+
+    pub fn take_ready(&mut self, end: bool) -> Vec<Clip> {
+        let mut done = Vec::new();
+        let count = self.queue.len();
+        for _ in 0..count {
+            let (mut request, left) = self.queue.pop_front().unwrap();
+            if end || left == 0 {
+                request.truncated = left != 0;
+                done.push(request);
+            } else {
+                self.queue.push_back((request, left));
+            }
+        }
+        done
+    }
+}

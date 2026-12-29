@@ -43,15 +43,34 @@ fn hex(bytes: &[u8]) -> String {
     s
 }
 
+struct Request {
+    name: usize,
+    left: usize,
+    frames: VecDeque<(usize, Vec<u8>)>,
+}
+
 #[derive(Default)]
 struct Capture {
     w: usize, h: usize, fps: usize, window: usize,
     used: std::collections::HashSet<usize>,
+    pending: Vec<Request>,
     next: usize,
     frames: VecDeque<(usize, Vec<u8>)>,
 }
 
 impl Capture {
+    fn finish(&mut self, end: bool) {
+        let (ready, rest) = self.pending.drain(..).partition::<Vec<_>,_>(|r| end || r.left == 0);
+        self.pending = rest;
+        for r in ready {
+            let first = r.frames.front().unwrap().0;
+            let last = r.frames.back().unwrap().0;
+            println!("clip {} {first} {last} {} {} {} {} {}",
+                     r.name, self.w, self.h, self.fps, r.frames.len(), (r.left != 0) as u8);
+            for (_, raw) in r.frames { println!("{}", hex(&raw)); }
+        }
+    }
+
     fn line(&mut self, line: &str) -> Answer<()> {
         let mut f = Fields { words: line.split(' '), column: 1 };
         let cmd = f.word();
@@ -67,7 +86,7 @@ impl Capture {
         }
         if self.w == 0 { return Err((1, "closed")); }
         match cmd {
-            "end" => { f.done()?; self.w = 0; }
+            "end" => { f.done()?; self.finish(true); self.w = 0; }
             "live" | "flat" => {
                 f.done()?;
                 let (a, b) = if cmd == "flat" {
@@ -78,14 +97,14 @@ impl Capture {
             "save" => {
                 let name = f.num(1,4095)?;
                 let past = f.num(1,self.window)?;
+                let left = if f.words.clone().next().is_some() { f.num(0,32)? } else { 0 };
                 f.done()?;
                 if self.next == 0 { return Err((1,"empty")); }
                 if !self.used.insert(name) { return Err((6,"name")); }
                 let take = past.min(self.frames.len());
                 let frames: VecDeque<_> = self.frames.iter().skip(self.frames.len()-take).cloned().collect();
-                println!("clip {name} {} {} {} {} {} {take} 0",
-                    self.next-take, self.next-1, self.w, self.h, self.fps);
-                for (_, raw) in frames { println!("{}", hex(&raw)); }
+                self.pending.push(Request { name, left, frames });
+                self.finish(false);
             }
             "get" => {
                 let id = f.num(0,4095)?;
@@ -99,11 +118,16 @@ impl Capture {
                 if let Some(i) = line.bytes().position(|b| !b.is_ascii_hexdigit()) {
                     return Err((i+1, "digit"));
                 }
-                let raw = (0..size).step_by(2)
+                let raw: Vec<u8> = (0..size).step_by(2)
                     .map(|i| u8::from_str_radix(&line[i..i+2], 16).unwrap()).collect();
                 if self.next == 4096 { return Err((1,"limit")); }
                 if self.frames.len() == self.window { self.frames.pop_front(); }
+                for r in &mut self.pending {
+                    r.frames.push_back((self.next, raw.clone()));
+                    r.left -= 1;
+                }
                 self.frames.push_back((self.next, raw));
+                self.finish(false);
                 self.next += 1;
             }
         }
