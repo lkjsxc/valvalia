@@ -5,8 +5,8 @@ Run from the repository root with a valvalia compiler and its adjacent library.
 ```sh
 P=examples/programs/stereodepth
 "$VALVALIA_COMPILER" run "$P/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter --grant input --grant out < "$P/fixtures/pair.txt"
-python3 -B "$P/check.py" interpreter --through 10
-python3 -B "$P/check.py" native --through 10
+python3 -B "$P/check.py" interpreter --through 11
+python3 -B "$P/check.py" native --through 11
 ```
 
 One line per request, unsigned decimals separated by spaces. Start with
@@ -114,3 +114,40 @@ validation costs time and is separate from the running sum kernel. Rejection
 prints `retry round reason acceptedRows oldestRetainedRow` and the still
 accepted counters. A single retry uses the same input and a fresh round.
 No row or ring update from the rejected attempt is released.
+
+## Work and time
+
+Mode 11 inserts `variant` after the margin. 0 visits each pair of squares
+once, adding every difference to a fresh sum. 1 uses the rolling kernel.
+2 forces the general rolling path, even at radius zero. A single-sample
+window can copy the difference directly into its history and column sum.
+The general kernel also counts subtracting an old row or column. Integer
+operations on addresses and loop counters are excluded.
+
+- `work` gives sample differences, sum additions and sum subtractions.
+- `bytes` gives retained ring and column payload, reserved top-two payload
+  (two directions × two hits × two 8-byte integers per pixel), and dense
+  audit payload (8 bytes per pixel and shift). These are logical payloads.
+  Tags, allocation overhead, spare capacity, input and transient copies
+  are excluded. Rust retains all incident edges for verification.
+- `scores` gives eligible edge count, sum of costs, and sum of
+  `(1 + cost) × (1 + leftIndex × (D + 1) + shift)`. All fit usize on x86-64.
+  Timing checks also compare the complete tables.
+
+Run the cumulative checks above for timings. They require a monotonic
+clock only for the separate profiling programs. For an individual request,
+
+```sh
+printf '11 42 3 1 1 0 1 1 1 2 7 1 9 7\n' > target/stereodepth/one
+"$VALVALIA_COMPILER" run "$P/profile.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out --grant clock < target/stereodepth/one
+target/stereodepth/reference --profile < target/stereodepth/one
+```
+
+For 9×7 stripes, constant and shifted texture, D=3 and radii 0 to 2,
+each profile reports three intervals in nanoseconds after an untimed
+pass. The interval covers computing a full product in memory, including
+allocation and ranking in valvalia. Decoding, compilation, printing and
+checking are outside. Rust builds incident lists and ranks after timing.
+The harness reports medians only after comparing every timed product with
+the warm-up and the warm-up with Python. Treat these tiny shared-host
+samples as observations, without a speed threshold.

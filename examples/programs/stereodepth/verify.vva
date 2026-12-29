@@ -137,8 +137,10 @@ fn storage(chunk: &Chunk, reply: &Reply, old: &Band) -> Result<(), Refusal> {
         }
         if n > 0 {
             expected.differences += count * (s.w - d);
-            expected.additions += count * (s.w - d + n);
-            expected.removals += count * (n - 1) + evictions * n;
+            if s.r > 0 {
+                expected.additions += count * (s.w - d + n);
+                expected.removals += count * (n - 1) + evictions * n;
+            }
         }
         for k in 0..n {
             column(chunk, &reply.rows, before, after, k)?;

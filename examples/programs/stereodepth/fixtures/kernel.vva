@@ -1,0 +1,21 @@
+// One center and repeated 5x5 sample differences, no input or allocation.
+fn main(mut clock: Clock, mut out: Stdout) {
+    let mut image = [0usize; 64];
+    for i in 0..64 {
+        image[i] = (i * 37) % 256;
+    }
+    let start = clock.nanoseconds().unwrap();
+    let mut total = 0usize;
+    for k in 0..1000 {
+        for y in 0..5 {
+            for x in 0..5 {
+                let i = y * 8 + x;
+                let a = image[i + (k % 3)];
+                let b = image[i + 1];
+                total += if a >= b { a - b } else { b - a };
+            }
+        }
+    }
+    let elapsed = clock.nanoseconds().unwrap() - start;
+    out.write(format!("{} {}\n", total, elapsed).as_bytes());
+}

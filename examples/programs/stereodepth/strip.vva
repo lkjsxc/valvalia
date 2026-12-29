@@ -75,6 +75,22 @@ fn horizontal(
 
 impl Strip {
     pub fn advance(&mut self, s: Shape, left: &[u8], right: &[u8], work: &mut Work) {
+        if s.r == 0 {
+            // A single-sample window needs neither an intermediate row
+            // nor any additions. Preserve the same retained state for retry.
+            for k in 0..self.vertical.len() {
+                let cost = difference(left[k + self.d], right[k]);
+                self.vertical[k] = cost;
+                self.history[k] = cost;
+            }
+            self.rows += 1;
+            work.differences += self.vertical.len();
+        } else {
+            self.general(s, left, right, work);
+        }
+    }
+
+    pub fn general(&mut self, s: Shape, left: &[u8], right: &[u8], work: &mut Work) {
         let n = self.vertical.len();
         if n > 0 {
             let row = horizontal(s, self.d, left, right, work);

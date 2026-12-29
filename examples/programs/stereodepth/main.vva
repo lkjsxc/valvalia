@@ -17,11 +17,12 @@ mod proposal;
 mod retry;
 mod protocol;
 mod verify;
+mod measure;
 mod input;
 
 fn request(line: &[u8], out: &mut String) -> Result<(), input::Fault> {
     let mut fields = input::Fields::new(line);
-    let mode = fields.read(1, 10, "mode")?;
+    let mode = fields.read(1, 11, "mode")?;
     let shape = input::header(&mut fields)?;
     if mode == 8 { return stream::request(&mut fields, shape, out); }
     if mode == 9 || mode == 10 { return ranges::request(&mut fields, shape, mode, out); }
@@ -30,6 +31,7 @@ fn request(line: &[u8], out: &mut String) -> Result<(), input::Fault> {
     } else {
         geometry::Point { back: false, x: 0, y: 0 }
     };
+    let variant = if mode == 11 { fields.read(0, 2, "variant")? } else { 0 };
     let pair = input::images(&mut fields, shape)?;
     if mode == 1 {
         input::describe(&pair, out);
@@ -46,6 +48,10 @@ fn request(line: &[u8], out: &mut String) -> Result<(), input::Fault> {
         mutual::table(shape, &winners, out);
     }
     if mode == 7 { rolling::audit(&pair, out); }
+    if mode == 11 {
+        let product = measure::compute(&pair, variant);
+        measure::describe(&product, shape, out);
+    }
     Ok(())
 }
 

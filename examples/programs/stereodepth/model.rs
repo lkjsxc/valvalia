@@ -1,4 +1,5 @@
 // Independent scoped Rust witness. Geometry and samples use row-major indexing.
+mod bench;
 mod stream;
 use std::io::{self, BufRead};
 use std::fmt::Write;
@@ -176,7 +177,7 @@ impl Pair {
 fn solve(line: &str) -> Reply<String> {
     if line.len() > 65536 { return Err((0, "bytes")); }
     let mut fields = Fields { values: line.split(' ').filter(|x| !x.is_empty()).collect(), pos: 0 };
-    let mode = fields.get(1, 10, "mode")?;
+    let mode = fields.get(1, 11, "mode")?;
     let id = fields.get(0, 999999999, "id")?;
     let w = fields.get(1, 256, "width")?;
     let h = fields.get(1, 256, "height")?;
@@ -188,6 +189,7 @@ fn solve(line: &str) -> Reply<String> {
     let (side, x, y) = if mode >= 2 && mode <= 4 {
         (fields.get(0, 1, "direction")?, fields.get(0, w-1, "x")?, fields.get(0, h-1, "y")?)
     } else { (0, 0, 0) };
+    let variant = if mode == 11 { fields.get(0,2,"variant")? } else { 0 };
     let mut p = Pair { w, h, d, r, margin, images: [vec![], vec![]] };
     if mode >= 8 && mode <= 10 { return stream::read(&mut fields, &mut p, mode); }
     for _ in 0..h {
@@ -218,6 +220,7 @@ fn solve(line: &str) -> Reply<String> {
     if mode == 5 { p.winners(&p.scan(), &mut out); }
     if mode == 6 { p.mutual(&p.scan(), &mut out); }
     if mode == 7 { p.report(&p.scan(), &mut out); }
+    if mode == 11 { bench::describe(&p, variant, &mut out, std::env::args().nth(1).as_deref()==Some("--profile")); }
     Ok(out)
 }
 

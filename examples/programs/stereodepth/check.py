@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 
+import timings
 import oracle
 
 HERE = Path(__file__).resolve().parent
@@ -70,6 +71,8 @@ def cases(stage):
         yield from oracle.split_cases()
     if stage >= 10:
         yield from oracle.retries()
+    if stage >= 11:
+        yield from timings.cases()
 
 
 def compare(label, result, expected):
@@ -131,6 +134,18 @@ def check(engine, stage):
         compare(engine, run(command, data), expected)
         if stage >= 6:
             mutation(command, engine)
+        if stage >= 11:
+            profile = [*command[:2], HERE / "profile.vva", *command[3:]]
+            timings.benchmark(run, profile, engine, rust, WORK)
+            kernel = [V, "run", HERE / "fixtures/kernel.vva", *FLAGS, "--engine", engine,
+                      "--grant", "clock", "--grant", "out"]
+            value, ns = map(int, run(kernel).split())
+            a = [(i*37)%256 for i in range(64)]
+            wanted = sum(abs(a[i+k%3]-a[i+1]) for k in range(1000)
+                         for i in range(40) if i%8 < 5)
+            if value != wanted or ns <= 0:
+                raise ValueError("reduced kernel result")
+            print(f"kernel expected=1 completed=1 value={value} ns={ns}")
         done = total
     except Exception as e:
         print(f"failed {engine} through={stage} expected={total} completed={done} results={done} reason={e}")

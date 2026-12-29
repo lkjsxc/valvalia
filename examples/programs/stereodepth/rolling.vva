@@ -23,12 +23,20 @@ pub fn begin(s: Shape, lo: usize, hi: usize) -> Band {
 
 impl Band {
     pub fn advance(&mut self, s: Shape, left: &[u8], right: &[u8]) -> Option<Row> {
+        self.step(s, left, right, false)
+    }
+
+    fn step(&mut self, s: Shape, left: &[u8], right: &[u8], baseline: bool) -> Option<Row> {
         assert!(self.next < s.h);
         assert_eq!(left.len(), s.w);
         assert_eq!(right.len(), s.w);
         let mut counts = strip::zero();
         for strip in &mut self.strips {
-            strip.advance(s, left, right, &mut counts);
+            if baseline {
+                strip.general(s, left, right, &mut counts);
+            } else {
+                strip.advance(s, left, right, &mut counts);
+            }
         }
         self.work.include(counts);
         self.next += 1;
@@ -56,7 +64,7 @@ pub fn border(s: Shape, y: usize) -> Row {
     costs::blank(s, y, 0, s.d + 1)
 }
 
-pub fn complete(pair: &Pair, band: &mut Band) -> Vec<Row> {
+pub fn complete(pair: &Pair, band: &mut Band, baseline: bool) -> Vec<Row> {
     let s = pair.shape;
     let mut rows = Vec::with_capacity(s.h);
     for y in 0..s.r {
@@ -66,7 +74,7 @@ pub fn complete(pair: &Pair, band: &mut Band) -> Vec<Row> {
         let i = y * s.w;
         let left = &pair.left[i..i + s.w];
         let right = &pair.right[i..i + s.w];
-        if let Some(row) = band.advance(s, left, right) {
+        if let Some(row) = band.step(s, left, right, baseline) {
             rows.push(row);
         }
     }
@@ -92,7 +100,7 @@ fn compare(pair: &Pair, row: &Row, p: Point) {
 pub fn audit(pair: &Pair, out: &mut String) {
     let s = pair.shape;
     let mut band = begin(s, 0, s.d + 1);
-    let rows = complete(pair, &mut band);
+    let rows = complete(pair, &mut band, false);
     for y in 0..s.h {
         for x in 0..s.w {
             compare(pair, &rows[y], Point { back: false, x, y });

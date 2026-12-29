@@ -1,0 +1,122 @@
+// Both kernels construct identical tables. Share a score with its reverse
+// endpoint even in the fresh reference so the work counts are comparable.
+use crate::costs::{self, Row};
+use crate::geometry::Point;
+use crate::input::{Pair, Shape};
+use crate::rank::Hit;
+use crate::rolling;
+use crate::search::Search;
+use crate::square;
+use crate::strip::{self, Work};
+
+pub struct Product {
+    pub rows: Vec<Row>,
+    pub work: Work,
+    pub retained: usize,
+}
+
+fn fresh_row(pair: &Pair, y: usize, work: &mut Work) -> Row {
+    let s = pair.shape;
+    let mut row = costs::blank(s, y, 0, s.d + 1);
+    let area = s.side() * s.side();
+    for x in 0..s.w {
+        let p = Point { x, y, back: false };
+        for d in p.shifts(s) {
+            let target = Point { x: x - d, y, back: true };
+            let cost = square::score(pair, p, target);
+            row.add(x, Hit { d, cost });
+            work.differences += area;
+            work.additions += area;
+        }
+    }
+    row
+}
+
+fn fresh(pair: &Pair) -> Product {
+    let mut work = strip::zero();
+    let mut rows = Vec::with_capacity(pair.shape.h);
+    for y in 0..pair.shape.h {
+        rows.push(fresh_row(pair, y, &mut work));
+    }
+    Product { rows, work, retained: 0 }
+}
+
+fn running(pair: &Pair, baseline: bool) -> Product {
+    let mut band = rolling::begin(pair.shape, 0, pair.shape.d + 1);
+    let rows = rolling::complete(pair, &mut band, baseline);
+    let retained = band.retained();
+    Product { rows, work: band.work, retained }
+}
+
+pub fn compute(pair: &Pair, variant: usize) -> Product {
+    if variant == 0 {
+        fresh(pair)
+    } else {
+        running(pair, variant == 2)
+    }
+}
+
+// Count the reserved candidate payload separately from the dense audit
+// matrix. Each center reserves two pairs of usize in each direction.
+pub fn candidate_bytes(s: Shape) -> usize {
+    let hits = s.area() * 2 * 2;
+    hits * 2 * std::mem::size_of::<usize>()
+}
+
+fn audit_bytes(s: Shape) -> usize {
+    s.area() * (s.d + 1) * std::mem::size_of::<usize>()
+}
+
+// Two moments to catch dropped and permuted edges in the compact report.
+// The full timing check additionally compares every cell, including absence.
+pub struct Summary {
+    pub edges: usize,
+    pub total: usize,
+    pub weighted: usize,
+}
+
+fn summarize(s: Shape, rows: &[Row]) -> Summary {
+    let mut summary = Summary { edges: 0, total: 0, weighted: 0 };
+    for row in rows {
+        for x in 0..s.w {
+            for d in 0..s.d + 1 {
+                let value = row.read(x, d, false);
+                if value != costs::ABSENT {
+                    let i = (row.y * s.w + x) * (s.d + 1) + d;
+                    summary.edges += 1;
+                    summary.total += value;
+                    summary.weighted += (i + 1) * (value + 1);
+                }
+            }
+        }
+    }
+    summary
+}
+
+pub fn describe(product: &Product, s: Shape, out: &mut String) {
+    let work = product.work;
+    out.push_str(&format!("work {} {} {}\n",
+        work.differences, work.additions, work.removals));
+    out.push_str(&format!("bytes {} {} {}\n",
+        product.retained, candidate_bytes(s), audit_bytes(s)));
+    let summary = summarize(s, &product.rows);
+    out.push_str(&format!("scores {} {} {}\n",
+        summary.edges, summary.total, summary.weighted));
+}
+
+pub fn same(a: &Product, b: &Product) -> bool {
+    if a.rows.len() != b.rows.len() || a.work != b.work || a.retained != b.retained {
+        return false;
+    }
+    for i in 0..a.rows.len() {
+        let left = &a.rows[i];
+        let right = &b.rows[i];
+        if left.y != right.y || left.values != right.values {
+            return false;
+        }
+        if left.left != right.left || left.right != right.right {
+            return false;
+        }
+    }
+    true
+}
