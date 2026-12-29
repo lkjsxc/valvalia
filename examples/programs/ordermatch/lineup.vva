@@ -1,0 +1,79 @@
+// How much work was in front of one ID, and whose place changed?
+// Rank against same-side orders only. Matching the opposite side cannot
+// change the other orders in this comparison.
+use crate::book::Order;
+
+pub struct Line {
+    rows: Vec<Order>,
+    better: usize,
+    earlier: usize,
+}
+
+fn beats(a: Order, b: Order) -> bool {
+    if a.price == b.price { return a.priority < b.priority; }
+    if a.side == b'B' { a.price > b.price } else { a.price < b.price }
+}
+
+impl Line {
+    pub fn before(active: &[Order], target: Order) -> Line {
+        let mut line = Line { rows: Vec::new(), better: 0, earlier: 0 };
+        if target.left == 0 { return line; }
+        for &other in active {
+            if other.side != target.side || other.left == 0 || other.id == target.id {
+                continue;
+            }
+            if !beats(other, target) { continue; }
+            let mut i = 0usize;
+            while i < line.rows.len() && beats(line.rows[i], other) {
+                i += 1;
+            }
+            line.rows.insert(i, other);
+            if other.price == target.price {
+                line.earlier += other.left;
+            } else {
+                line.better += other.left;
+            }
+        }
+        line
+    }
+
+    fn contains(&self, id: u8) -> bool {
+        self.rows.iter().any(|o| o.id == id)
+    }
+
+    pub fn show(&self, target: Order, out: &mut String) {
+        for &other in &self.rows {
+            let cause = if other.price == target.price { "time" } else { "price" };
+            out.push_str(&format!("ahead {} {} {} {} {}\n",
+                other.id as char, other.price, other.priority, other.left, cause));
+        }
+    }
+
+    // Net quantity alone can hide a change in who stands ahead. List
+    // the actual IDs on each side of the change, in their queue order.
+    fn difference(&self, other: &Line, event: &'static str,
+                  n: usize, out: &mut String) {
+        for row in &self.rows {
+            if !other.contains(row.id) {
+                out.push_str(&format!("{} {} {} {} {} {}\n",
+                    event, n, row.id as char, row.price, row.priority, row.left));
+            }
+        }
+    }
+}
+
+fn cause(before: Order, after: Order) -> &'static str {
+    if before.price != after.price { return "reprice"; }
+    if before.left < after.left { return "grow"; }
+    if before.left > after.left { return "reduce"; }
+    "same"
+}
+
+pub fn compare(n: usize, rows: &[Order], from: Order, to: Order, out: &mut String) {
+    let prior = Line::before(rows, from);
+    let requested = Line::before(rows, to);
+    out.push_str(&format!("place {} {} {} {} {} {}\n", n,
+        cause(from, to), prior.better, prior.earlier, requested.better, requested.earlier));
+    requested.difference(&prior, "lost", n, out);
+    prior.difference(&requested, "gained", n, out);
+}

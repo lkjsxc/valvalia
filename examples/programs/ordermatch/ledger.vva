@@ -1,0 +1,178 @@
+// Rebuild balances solely from accepted commands and executions. The
+// exchange never uses these balances to decide which order to match.
+use crate::book::{Book, better};
+use crate::history::Entry;
+use crate::feed::Command;
+use crate::trade::Trade;
+
+#[derive(Clone, Copy)]
+struct Account {
+    id: u8,
+    side: u8,
+    price: usize,
+    priority: usize,
+    submitted: usize,
+    increases: usize,
+    decreases: usize,
+    filled: usize,
+    cancelled: usize,
+    remaining: usize,
+}
+
+impl Account {
+    fn open(c: Command) -> Account {
+        Account {
+            id: c.id,
+            side: c.side,
+            price: c.price,
+            priority: c.n,
+            submitted: c.qty,
+            increases: 0,
+            decreases: 0,
+            filled: 0,
+            cancelled: 0,
+            remaining: c.qty,
+        }
+    }
+
+    fn change(&mut self, c: Command) {
+        if c.op == b'C' {
+            self.cancelled = self.remaining;
+        } else {
+            if c.price != self.price || c.qty > self.remaining {
+                self.priority = c.n;
+            }
+            if c.qty > self.remaining {
+                self.increases += c.qty - self.remaining;
+            } else {
+                self.decreases += self.remaining - c.qty;
+            }
+            self.price = c.price;
+        }
+        self.remaining = c.qty;
+    }
+
+    fn accept(&mut self, qty: usize, left: usize) -> bool {
+        if qty > self.remaining { return false; }
+        self.filled += qty;
+        self.remaining -= qty;
+        self.remaining == left
+    }
+
+    fn balanced(&self) -> bool {
+        self.submitted + self.increases ==
+            self.decreases + self.filled + self.cancelled + self.remaining
+    }
+
+    fn show(&self, sym: u8, out: &mut String) {
+        out.push_str(&format!("account {} {} {} {} {} {} {} {}\n",
+            sym as char, self.id as char, self.submitted, self.increases,
+            self.decreases, self.filled, self.cancelled, self.remaining));
+    }
+}
+
+fn eligible(incoming: Account, other: Account) -> bool {
+    other.remaining != 0 && other.side != incoming.side &&
+        !better(incoming.side, other.price, incoming.price)
+}
+
+fn outranks(a: Account, b: Account) -> bool {
+    if a.price == b.price { a.priority < b.priority }
+    else { better(a.side, a.price, b.price) }
+}
+
+// Choose the first two by scanning accounts. This check never reads a queue.
+fn leaders(rows: &[Account], taker: Account) -> (Option<usize>, u8) {
+    let mut first = None;
+    let mut second = None;
+    for (index, &row) in rows.iter().enumerate() {
+        if !eligible(taker, row) { continue; }
+        if let Some(i) = first {
+            if outranks(row, rows[i]) {
+                second = first;
+                first = Some(index);
+            } else if let Some(j) = second {
+                if outranks(row, rows[j]) { second = Some(index); }
+            } else {
+                second = Some(index);
+            }
+        } else {
+            first = Some(index);
+        }
+    }
+    let next = if let Some(j) = second { rows[j].id } else { b'-' };
+    (first, next)
+}
+
+fn settle(rows: &mut [Account], i: usize, t: Trade) -> bool {
+    let incoming = rows[i];
+    let (winner, next) = leaders(rows, incoming);
+    let Some(j) = winner else { return false; };
+    let maker = rows[j];
+    if t.price != maker.price || t.resting != maker.side ||
+        t.priority != maker.priority || t.next != next { return false; }
+    if t.qty == 0 || t.qty != maker.remaining.min(incoming.remaining) { return false; }
+    let (buy, sell) = if incoming.side == b'B' { (i, j) } else { (j, i) };
+    if rows[buy].id != t.buyer || rows[sell].id != t.seller { return false; }
+    rows[buy].accept(t.qty, t.buy_left) && rows[sell].accept(t.qty, t.sell_left)
+}
+
+fn apply(rows: &mut Vec<Account>, entry: &Entry) -> bool {
+    let c = entry.result.command;
+    let found = rows.iter().position(|a| a.id == c.id);
+    let i = if let Some(index) = found {
+        let old = rows[index];
+        if c.op == b'N' || old.remaining == 0 ||
+            old.remaining != entry.before || old.priority != entry.prior {
+            return false;
+        }
+        rows[index].change(c);
+        index
+    } else {
+        if c.op != b'N' || entry.before != 0 || entry.prior != 0 { return false; }
+        let index = rows.len();
+        rows.push(Account::open(c));
+        index
+    };
+    if rows[i].priority != entry.priority { return false; }
+    for (k, &t) in entry.result.trades.iter().enumerate() {
+        if t.n != c.n || t.sym != c.sym || t.seq != k + 1 { return false; }
+        if !settle(rows, i, t) { return false; }
+    }
+    if rows[i].remaining > 0 {
+        let (winner, _) = leaders(rows, rows[i]);
+        if winner.is_some() { return false; }
+    }
+    true
+}
+
+fn reconstruct(book: &Book) -> Option<Vec<Account>> {
+    let mut rows = Vec::new();
+    let mut last = 0usize;
+    for entry in &book.history {
+        let c = entry.result.command;
+        if c.n <= last || c.sym != book.sym || entry.result.status != 0 { return None; }
+        if !apply(&mut rows, entry) { return None; }
+        last = c.n;
+    }
+    if rows.len() != book.orders.len() { return None; }
+    for (i, a) in rows.iter().enumerate() {
+        let o = book.orders[i];
+        if !a.balanced() || a.id != o.id || a.side != o.side ||
+            a.price != o.price || a.remaining != o.left || a.priority != o.priority {
+            return None;
+        }
+    }
+    Some(rows)
+}
+
+pub fn verify(book: &Book) -> bool {
+    crate::integrity::valid(book) && reconstruct(book).is_some()
+}
+
+pub fn report(book: &Book, out: &mut String) {
+    let rows = reconstruct(book).unwrap();
+    for a in &rows {
+        a.show(book.sym, out);
+    }
+}

@@ -1,0 +1,2 @@
+3 X 1 8 0 0|1 N X A S 12 3|2 N X B S 10 4|3 N X C S 10 2|4 N X D B 10 1|5 N X E B 13 6|6 N X F B 12 5|7 N X G S 9 5
+3 XY 1 4 0 0|1 N Y A B 5 8|2 N X B B 8 2|3 N Y B S 2 5|4 N Y C S 4 3|5 N X A S 8 2

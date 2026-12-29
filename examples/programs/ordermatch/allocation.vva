@@ -1,0 +1,85 @@
+// Check a reported allocation against a flat list of balances. The verifier
+// has no price levels and never asks the execution engine to select an order.
+use crate::book::Order;
+use crate::trade::Outcome;
+use crate::ranking::Work;
+use crate::accept::{Reason, require};
+
+fn crosses(taker: Order, maker: Order) -> bool {
+    if maker.left == 0 || maker.side == taker.side { return false; }
+    if taker.side == b'B' {
+        maker.price <= taker.price
+    } else {
+        maker.price >= taker.price
+    }
+}
+
+// Price 1..10000 and priority 1..128 make this key injective. Earlier
+// commands win a tie regardless of the position of a row in the ID table.
+fn key(order: Order) -> usize {
+    let price = if order.side == b'B' { 10000 - order.price } else { order.price };
+    price * 129 + order.priority
+}
+
+fn eligible(rows: &[Order], taker: Order) -> Vec<(usize, usize)> {
+    let mut ranked = Vec::new();
+    for (i, &other) in rows.iter().enumerate() {
+        if crosses(taker, other) {
+            ranked.push((key(other), i));
+        }
+    }
+    ranked.sort();
+    ranked
+}
+
+fn count(rows: &[Order], ranked: &[(usize, usize)], mut need: usize) -> usize {
+    let mut fills = 0usize;
+    for &(_, index) in ranked {
+        if need == 0 { break; }
+        need -= rows[index].left.min(need);
+        fills += 1;
+    }
+    fills
+}
+
+pub fn verify(rows: &mut [Order], index: usize, result: &Outcome,
+              work: &mut Work) -> Result<(), Reason> {
+    let c = result.command;
+    let ranked = eligible(rows, rows[index]);
+    let expected = count(rows, &ranked, rows[index].left);
+    require(result.trades.len() == expected, "trade-count")?;
+    // A single incoming order visits this prefix in order. Every maker
+    // except possibly the last is exhausted. A partial maker remains first.
+    for (i, &fill) in result.trades.iter().enumerate() {
+        require(fill.sym == c.sym, "symbol")?;
+        require(fill.n == c.n && fill.seq == i + 1, "trade-order")?;
+        let (_, resting) = ranked[i];
+        let maker = rows[resting];
+        let (buyer, seller) = if maker.side == b'B' {
+            (resting, index)
+        } else {
+            (index, resting)
+        };
+        require(fill.seller == rows[seller].id, "seller")?;
+        require(fill.buyer == rows[buyer].id, "buyer")?;
+        require(fill.resting == maker.side && fill.price == maker.price, "terms")?;
+        let quantity = maker.left.min(rows[index].left);
+        require(quantity > 0 && fill.qty == quantity, "terms")?;
+        require(fill.priority == maker.priority, "priority")?;
+        let mut next = b'-';
+        work.candidates += 1;
+        if i + 1 < ranked.len() {
+            let (_, runner) = ranked[i + 1];
+            next = rows[runner].id;
+            work.candidates += 1;
+        }
+        require(fill.next == next, "runner-up")?;
+        rows[resting].left -= quantity;
+        rows[index].left -= quantity;
+        if rows[resting].left == 0 { work.edits += 1; }
+        require(fill.buy_left == rows[buyer].left, "remainder")?;
+        require(fill.sell_left == rows[seller].left, "remainder")?;
+    }
+    if rows[index].left > 0 { work.edits += 1; }
+    Ok(())
+}

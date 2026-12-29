@@ -1,0 +1,93 @@
+// Measure one-symbol replays without parsing, rendering or the owner's
+// independent ledger reconstruction inside the measured interval.
+use crate::book::Book;
+use crate::feed::Feed;
+use crate::trade::Outcome;
+use crate::{amend, receipts};
+
+pub struct Trial {
+    pub book: Book,
+    pub results: Vec<Outcome>,
+    pub copied: usize,
+    pub issued: usize,
+}
+
+// Logical bytes of occupied scalar fields in a book snapshot. One byte
+// per tag, side and ID, eight per quantity, price, sequence or index.
+// Exclude Vec headers, capacity, diagnostic counters and allocator traffic.
+pub fn payload(book: &Book) -> usize {
+    let mut bytes = 1usize;
+    if !book.work.linear_ids { bytes += book.by_id.len(); }
+    bytes += book.orders.len() * (2 + 3 * 8);
+    for side in [b'B', b'S'] {
+        for level in book.levels(side) {
+            bytes += 8 + level.queue.len() * 8;
+        }
+    }
+    for entry in &book.history {
+        // Four command tags, number, price, quantity, status, three
+        // amendment fields and every recorded trade including runner-up.
+        bytes += 4 + 3 * 8 + 1 + 3 * 8;
+        bytes += entry.result.trades.len() * (5 + 7 * 8);
+    }
+    bytes
+}
+
+fn checkpoint(book: &Book) -> (Book, usize) {
+    let bytes = payload(book);
+    (book.clone(), bytes)
+}
+
+pub fn play(feed: &Feed, strategy: usize) -> Trial {
+    let mut book = Book::empty(feed.symbols[0]);
+    book.work.scan = strategy == 0;
+    book.work.linear_ids = strategy == 1;
+    let mut copied = 0usize;
+    let mut issued = 0usize;
+    let mut results = Vec::new();
+    for (i, &c) in feed.commands.iter().enumerate() {
+        if i != 0 && i % feed.span == 0 {
+            let (staged, bytes) = checkpoint(&book);
+            copied += bytes;
+            book = staged;
+        }
+        let step = amend::apply(&mut book, c);
+        issued += receipts::count(&step);
+        results.push(step);
+    }
+    Trial { book, results, copied, issued }
+}
+
+// Only the queue variant maintains a depth index. Rebuild one after the
+// scan run in priority order for a complete final-state check.
+fn rebuild(book: &mut Book) {
+    if !book.work.scan { return; }
+    book.work.scan = false;
+    let mut live = Vec::new();
+    for (index, o) in book.orders.iter().enumerate() {
+        if o.left != 0 { live.push((o.priority, index)); }
+    }
+    live.sort();
+    for (_, index) in live { book.rest(index); }
+}
+
+impl Trial {
+    pub fn render(&mut self, elapsed: usize, name: &str, out: &mut String) {
+        let work = self.book.work;
+        out.push_str(&format!("stats {} {} {} {} {} {} {}\n", name,
+            work.id_reads, work.candidates, work.edits, self.copied, self.issued, elapsed));
+        let mut trades = 0usize;
+        for step in &self.results {
+            step.show(out);
+            trades += step.trades.len();
+        }
+        rebuild(&mut self.book);
+        if trades * 2 != self.issued || !crate::ledger::verify(&self.book) {
+            out.push_str("invalid trial\n");
+            return;
+        }
+        self.book.show(out);
+        crate::history::report(&self.book, &[], out);
+        crate::ledger::report(&self.book, out);
+    }
+}

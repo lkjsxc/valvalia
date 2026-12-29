@@ -1,0 +1,11 @@
+mod source {
+    pub sealed struct Pair { pub buyer: usize, pub seller: usize }
+    impl Pair {
+        pub fn issue() -> Self { Self { buyer: 8, seller: 3 } }
+        pub fn sum(self) -> usize { self.buyer + self.seller }
+    }
+}
+pub fn main() -> bool {
+    let pair = source::Pair::issue();
+    pair.sum() == 11
+}

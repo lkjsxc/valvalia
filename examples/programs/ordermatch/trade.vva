@@ -1,0 +1,125 @@
+use crate::book::{Book, Order, Level, better};
+use crate::feed::Command;
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct Trade {
+    pub n: usize,
+    pub seq: usize,
+    pub sym: u8,
+    pub buyer: u8,
+    pub seller: u8,
+    pub resting: u8,
+    pub price: usize,
+    pub qty: usize,
+    pub buy_left: usize,
+    pub sell_left: usize,
+    pub priority: usize,
+    pub next: u8,
+}
+
+#[derive(Clone, PartialEq)]
+pub struct Outcome {
+    pub command: Command,
+    pub status: u8,
+    pub trades: Vec<Trade>,
+}
+
+impl Outcome {
+    pub fn new(c: Command) -> Outcome {
+        Outcome { command: c, status: 0, trades: Vec::new() }
+    }
+
+    pub fn show(&self, out: &mut String) {
+        out.push_str(&format!("step {} {}\n", self.command.n, crate::amend::status(self.status)));
+        for t in &self.trades {
+            out.push_str(&format!("trade {}.{} {} {} {} {} {} {} {} {}\n",
+                t.n, t.seq, t.sym as char, t.buyer as char, t.seller as char,
+                t.resting as char, t.price, t.qty, t.buy_left, t.sell_left));
+        }
+    }
+}
+
+pub fn opposite(side: u8) -> u8 {
+    if side == b'B' { b'S' } else { b'B' }
+}
+
+// Before taking any quantity, record the next *different* eligible ID.
+// An order one level down may lie outside this aggressor's limit.
+pub struct Indexed;
+
+impl crate::ranking::Search for Indexed {
+    type Answer = crate::ranking::Selection;
+
+    fn choose(book: &Book, taker: Order) -> crate::ranking::Selection {
+        let winner = pick(book, taker);
+        let inspected = if let Some((_, next)) = winner {
+            if next == b'-' { 1usize } else { 2usize }
+        } else { 0usize };
+        crate::ranking::Selection { winner, inspected }
+    }
+}
+
+fn pick(book: &Book, incoming: Order) -> Option<(usize, u8)> {
+    let levels = book.levels(opposite(incoming.side));
+    if levels.is_empty() || better(incoming.side, levels[0].price, incoming.price) {
+        return None;
+    }
+    let queue = &levels[0].queue;
+    let mut next = b'-';
+    if queue.len() > 1 {
+        next = book.orders[queue[1]].id;
+    } else if levels.len() > 1 && !better(incoming.side, levels[1].price, incoming.price) {
+        next = book.orders[levels[1].queue[0]].id;
+    }
+    Some((queue[0], next))
+}
+
+fn pop_head(levels: &mut Vec<Level>) {
+    levels[0].queue.remove(0);
+    if levels[0].queue.is_empty() {
+        levels.remove(0);
+    }
+}
+
+fn execution(c: Command, seq: usize, maker: Order, taker: Order,
+             qty: usize, next: u8) -> Trade {
+    let (buy, sell) = if maker.side == b'B' { (maker, taker) } else { (taker, maker) };
+    Trade {
+        n: c.n,
+        seq,
+        sym: c.sym,
+        buyer: buy.id,
+        seller: sell.id,
+        resting: maker.side,
+        price: maker.price,
+        qty,
+        buy_left: buy.left,
+        sell_left: sell.left,
+        priority: maker.priority,
+        next,
+    }
+}
+
+pub fn cross(book: &mut Book, incoming: usize, outcome: &mut Outcome) {
+    while book.orders[incoming].left != 0 {
+        let Some((index, next)) = crate::ranking::select(book, incoming) else { break; };
+        let qty = book.orders[index].left.min(book.orders[incoming].left);
+        book.orders[incoming].left -= qty;
+        book.orders[index].left -= qty;
+        let maker = book.orders[index];
+        let taker = book.orders[incoming];
+        let seq = outcome.trades.len() + 1;
+        outcome.trades.push(execution(outcome.command, seq, maker, taker, qty, next));
+        if maker.left == 0 && !book.work.scan {
+            book.work.edits += 1;
+            if maker.side == b'B' {
+                pop_head(&mut book.bids);
+            } else {
+                pop_head(&mut book.asks);
+            }
+        }
+    }
+    if book.orders[incoming].left != 0 {
+        book.rest(incoming);
+    }
+}

@@ -1,0 +1,52 @@
+// The owner's rows include closed IDs. A transmitted picture describes
+// only live orders. Prove exact membership and price-time order without
+// rebuilding the worker's queue or dereferencing its indices.
+use crate::book::Order;
+use crate::depth::{Depth, Row};
+use crate::accept::{require, Reason};
+
+fn side(rows: &[Order], levels: &[Row], direction: u8,
+        visited: &mut [bool]) -> Result<(), Reason> {
+    let mut previous = if direction == b'B' { 10001usize } else { 0usize };
+    for level in levels {
+        require(!level.positions.is_empty(), "depth")?;
+        if direction == b'B' {
+            require(level.price < previous, "depth")?;
+        } else {
+            require(level.price > previous, "depth")?;
+        }
+        previous = level.price;
+        let mut total = 0usize;
+        let mut priority = 0usize;
+        for place in &level.positions {
+            let Some(i) = rows.iter().position(|o| o.id == place.id) else {
+                return Err(Reason { name: "depth" });
+            };
+            require(!visited[i], "membership")?;
+            visited[i] = true;
+            let order = rows[i];
+            require(order.side == direction, "depth")?;
+            require(order.price == level.price, "depth")?;
+            require(order.left > 0 && place.left == order.left, "depth")?;
+            require(order.priority == place.priority, "priority")?;
+            require(place.priority > priority, "queue-order")?;
+            priority = place.priority;
+            total += order.left;
+        }
+        require(total == level.total, "depth")?;
+    }
+    Ok(())
+}
+
+pub fn verify(rows: &[Order], image: &Depth) -> Result<(), Reason> {
+    let mut visited = vec![false; rows.len()];
+    side(rows, &image.bids, b'B', &mut visited)?;
+    side(rows, &image.asks, b'S', &mut visited)?;
+    for (i, order) in rows.iter().enumerate() {
+        require(visited[i] == (order.left != 0), "membership")?;
+    }
+    if !image.bids.is_empty() && !image.asks.is_empty() {
+        require(image.bids[0].price < image.asks[0].price, "crossed")?;
+    }
+    Ok(())
+}
