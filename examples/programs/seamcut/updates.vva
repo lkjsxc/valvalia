@@ -1,0 +1,15 @@
+use crate::path::Path;
+use crate::raster::Raster;
+
+// A policy reports complete contrast evaluations. Neither policy counts
+// cells visited during search, nor the left half-difference set on a cut.
+pub trait Update {
+    fn refresh(&self, image: &mut Raster, path: &Path) -> usize;
+}
+
+pub struct Full;
+pub struct Local;
+
+pub fn apply(policy: &dyn Update, image: &mut Raster, path: &Path) -> usize {
+    policy.refresh(image, path)
+}

@@ -47,7 +47,7 @@ def check(engine, stage, work):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=('interpreter', 'native'))
-    parser.add_argument('--through', type=int, choices=range(1, 9), default=8)
+    parser.add_argument('--through', type=int, choices=range(1, 10), default=9)
     args = parser.parse_args()
     Path('target').mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir='target') as folder:

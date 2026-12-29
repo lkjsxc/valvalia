@@ -116,7 +116,11 @@ fn process(packet: &[u8]) -> Answer<String> {
         return Err(("extra", reader.start));
     }
     if let Some(plan) = cmd.strip_prefix("resize ") {
-        return edit(s, plan, Vec::new(), a[0].len(), a.len());
+        return edit(s, plan, Vec::new(), a[0].len(), a.len(), "");
+    }
+    if let Some(tail) = cmd.strip_prefix("audit ") {
+        let (mode, plan) = tail.split_once(' ').ok_or(("command", 0))?;
+        return edit(s, plan, Vec::new(), a[0].len(), a.len(), mode);
     }
     let seam = trace(&solve(&energy(&s)));
     match cmd {
@@ -300,7 +304,29 @@ fn save(s: &State, w: usize, h: usize, log: &[Cut], blocked: bool) -> String {
     }
     text
 }
-fn edit(mut s: State, cmd: &str, mut log: Vec<Cut>, w: usize, h: usize) -> Answer<String> {
+fn cell(s: &State, x: usize, y: usize) -> usize {
+    let (w, h) = (s[0].len(), s.len());
+    s[y][x.saturating_sub(1)]
+        .value
+        .abs_diff(s[y][(x + 1).min(w - 1)].value) as usize
+        + s[y.saturating_sub(1)][x]
+            .value
+            .abs_diff(s[(y + 1).min(h - 1)][x].value) as usize
+}
+fn edit(
+    mut s: State,
+    cmd: &str,
+    mut log: Vec<Cut>,
+    w: usize,
+    h: usize,
+    mode: &str,
+) -> Answer<String> {
+    let mut previous = ' ';
+    let mut cached: Vec<Vec<usize>> = Vec::new();
+    let mut output = String::new();
+    let mut evaluations = 0;
+    let mut entries = 0;
+    let mut blocked = false;
     for (i, token) in cmd.split_whitespace().enumerate() {
         let axis = if token.starts_with('h') { 'H' } else { 'V' };
         let token = token.strip_prefix('h').unwrap_or(token);
@@ -311,12 +337,22 @@ fn edit(mut s: State, cmd: &str, mut log: Vec<Cut>, w: usize, h: usize) -> Answe
         if n == 0 || n > s[0].len() {
             return Err(("target", i));
         }
+        if previous != axis {
+            cached = costs(&values(&s));
+            evaluations += s.len() * s[0].len();
+            previous = axis;
+        }
         while s[0].len() > n {
-            let Some((cost, path)) = trace(&solve(&energy(&s))) else {
-                if axis == 'H' {
-                    s = transpose(&s)
+            let mut c = cached.clone();
+            for (p, e) in s.iter().flatten().zip(c.iter_mut().flatten()) {
+                if p.mask != 0 {
+                    *e = INF
                 }
-                return Ok(save(&s, w, h, &log, true));
+            }
+            entries += s.len() * s[0].len();
+            let Some((cost, path)) = trace(&solve(&c)) else {
+                blocked = true;
+                break;
             };
             let drops = path.iter().zip(&s).map(|(&x, r)| (x, r[x])).collect();
             log.push(Cut {
@@ -327,12 +363,43 @@ fn edit(mut s: State, cmd: &str, mut log: Vec<Cut>, w: usize, h: usize) -> Answe
                 drops,
             });
             s = remove(&s, &path);
+            let mut changed = 0;
+            cached = (0..s.len())
+                .map(|y| {
+                    (0..s[0].len())
+                        .map(|x| {
+                            let k = path[y];
+                            if mode == "full" || mode.is_empty() || x == k || x + 1 == k {
+                                changed += 1;
+                                cell(&s, x, y)
+                            } else {
+                                cached[y][x + usize::from(x >= k)]
+                            }
+                        })
+                        .collect()
+                })
+                .collect();
+            evaluations += changed;
+            if !mode.is_empty() {
+                output += &format!(
+                    "grid {axis} {} {} {changed}\n{}",
+                    s[0].len(),
+                    s.len(),
+                    grid(&cached)
+                )
+            }
         }
         if axis == 'H' {
             s = transpose(&s)
         }
+        if blocked {
+            break;
+        }
     }
-    Ok(save(&s, w, h, &log, false))
+    if !mode.is_empty() {
+        output += &format!("work {evaluations} {entries} 0\n")
+    }
+    Ok(output + &save(&s, w, h, &log, blocked))
 }
 
 fn resume(mut s: State, data: &[u8], text: &str) -> Answer<String> {
@@ -461,7 +528,7 @@ fn resume(mut s: State, data: &[u8], text: &str) -> Answer<String> {
         }
     }
     log.truncate(log.len() - n);
-    edit(selected, plan, log, w, h)
+    edit(selected, plan, log, w, h, "")
 }
 
 fn transpose(s: &State) -> State {

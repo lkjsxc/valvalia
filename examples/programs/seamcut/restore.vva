@@ -150,7 +150,7 @@ pub fn resume(mut image: Raster, data: &[u8], text: &str) -> Result<String, Faul
         let cut = journal.cuts.pop().unwrap();
         expand(&mut image, &cut);
     }
-    let mut editor = Editor { image, journal, blocked: false };
+    let mut editor = Editor { image, journal, blocked: false, audit: crate::audit::Audit::new() };
     if !next.is_empty() {
         editor.resize(next)?;
     }

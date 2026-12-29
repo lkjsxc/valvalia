@@ -56,6 +56,10 @@ def cases(stage):
         yield from axes()
 
 
+    if stage >= 9:
+        yield from audits()
+
+
 def scenes():
     yield [[255]]
     yield [[0, 13, 155, 254, 255]]
@@ -159,17 +163,30 @@ def save(s, original, log, blocked=False):
     return out + ''.join(f'# keep {x} {y} {m}\n' for row in s for x, y, _, m in row)
 
 
-def edit(a, mask, plan):
+def edit(a, mask, plan, mode=None):
     s = state(a, mask)
     original = (len(a[0]), len(a))
     log = []
+    prefix = ''
+    previous = None
+    evaluations = entries = edges = 0
+
+    def finish(blocked):
+        header = prefix + f'work {evaluations} {entries} {edges}\n' if mode else ''
+        return header + save(s, original, log, blocked)
+
     for token in plan.split():
         horizontal = token.startswith("h")
         n = int(token.removeprefix("h"))
+        if horizontal != previous:
+            evaluations += len(s)*len(s[0])
+            previous = horizontal
         while (len(s) if horizontal else len(s[0])) > n:
+            before = neighbors(s)
+            entries += len(s)*len(s[0])
             result = best(field(s), field(s, 3), horizontal)
             if not result:
-                return save(s, original, log, True)
+                return finish(True)
             cost, path = result
             width, height = len(s[0]), len(s)
             if horizontal:
@@ -180,7 +197,17 @@ def edit(a, mask, plan):
                 removed = erase(s, path)
             drops = list(zip(path, removed))
             log.append((width, height, cost, drops, 'H' if horizontal else 'V'))
-    return save(s, original, log)
+            if mode:
+                after = neighbors(s)
+                changed = sum(before[key] != value for key, value in after.items())
+                if mode == 'full':
+                    changed = len(after)
+                evaluations += changed
+                c = costs(field(s))
+                if horizontal:
+                    c = list(zip(*c))
+                prefix += f'grid {log[-1][-1]} {width-1} {height} {changed}\n'+grid(c)
+    return finish(False)
 
 
 def subject():
@@ -270,3 +297,22 @@ def axes():
         restored = replay(archive, n)
         assert restored == save(state(photo, mask), (len(photo[0]), len(photo)), [])
         yield f'restore-axes-{i}', f'resume {n}\n'+archive, restored
+
+
+def neighbors(s):
+    def ids(x, y):
+        return s[y][x][:2]
+    return {p[:2]: (ids(max(0, x-1), y), ids(min(len(row)-1, x+1), y),
+                    ids(x, max(0, y-1)), ids(x, min(len(s)-1, y+1)))
+            for y, row in enumerate(s) for x, p in enumerate(row)}
+
+
+def audits():
+    a, m = subject()
+    for i, (photo, mask, plan) in enumerate([
+            (a, m, '4 h3 2 h2'), (a, None, '2'),
+            ([[0, 0, 0], [0, 1, 1], [2, 0, 1]], None, '1'),
+            ([[0, 9, 4, 7], [1, 2, 4, 8], [4, 0, 3, 9], [8, 3, 8, 0]], None, '1')]):
+        data = ('+\n' if mask else '\n') + pgm(photo) + (pgm(mask) if mask else '')
+        for mode in ('full', 'local'):
+            yield f'audit-{i}-{mode}', f'audit {mode} {plan}'+data, edit(photo, mask, plan, mode)

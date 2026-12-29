@@ -1,3 +1,5 @@
+mod audit;
+mod updates;
 mod axis;
 mod records;
 mod restore;
@@ -34,8 +36,9 @@ fn request(command: &str, data: &[u8]) -> Result<String, Fault> {
         contrast::rebuild(&mut image);
         return Ok(image.inspect());
     }
-    if let Some(text) = op.strip_prefix("resize ") {
+    if op.starts_with("resize ") || op.starts_with("audit ") {
         let mut editor = edit::Editor::new(image);
+        let text = editor.audit.select(op)?;
         editor.resize(text)?;
         return Ok(editor.save());
     }

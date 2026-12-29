@@ -1,0 +1,58 @@
+use crate::axis::Axis;
+use crate::raster::Raster;
+use crate::scan::Fault;
+
+pub struct Audit {
+    pub enabled: bool,
+    pub local: bool,
+    pub costs: usize,
+    pub entries: usize,
+    pub edges: usize,
+    pub output: String,
+}
+
+impl Audit {
+    pub fn new() -> Self {
+        Self {
+            enabled: false,
+            local: false,
+            costs: 0,
+            entries: 0,
+            edges: 0,
+            output: String::new(),
+        }
+    }
+
+    pub fn select<'a>(&mut self, command: &'a str) -> Result<&'a str, Fault> {
+        if let Some(plan) = command.strip_prefix("resize ") {
+            return Ok(plan);
+        }
+        self.enabled = true;
+        if let Some(plan) = command.strip_prefix("audit full ") {
+            return Ok(plan);
+        }
+        if let Some(plan) = command.strip_prefix("audit local ") {
+            self.local = true;
+            return Ok(plan);
+        }
+        Err(Fault::new("command", 0))
+    }
+
+    pub fn after(&mut self, image: &Raster, axis: Axis, changed: usize) {
+        self.costs += changed;
+        if self.enabled {
+            self.output.push_str(&format!(
+                "grid {} {} {} {}\n", axis.name(), image.width, image.height, changed
+            ));
+            self.output.push_str(&image.grid());
+        }
+    }
+
+    pub fn finish(&self, archive: String) -> String {
+        if self.enabled {
+            format!("{}work {} {} {}\n{}", self.output, self.costs, self.entries, self.edges, archive)
+        } else {
+            archive
+        }
+    }
+}

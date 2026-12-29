@@ -1,3 +1,5 @@
+use crate::audit::Audit;
+use crate::updates;
 use crate::axis::Axis;
 use crate::contrast;
 use crate::cut;
@@ -11,15 +13,17 @@ pub struct Editor {
     pub image: Raster,
     pub journal: Journal,
     pub blocked: bool,
+    pub audit: Audit,
 }
 
 impl Editor {
     pub fn new(image: Raster) -> Self {
         let journal = Journal::new(&image);
-        Self { image, journal, blocked: false }
+        Self { image, journal, blocked: false, audit: Audit::new() }
     }
 
     fn step(&mut self, axis: Axis) -> bool {
+        self.audit.entries += self.image.pixels.len();
         let mut table = path::solve(&self.image);
         let Some(seam) = table.trace() else {
             return false;
@@ -27,7 +31,12 @@ impl Editor {
         let record = Cut::capture(&self.image, &seam, axis);
         cut::compact(&mut self.image, &seam);
         self.journal.cuts.push(record);
-        contrast::rebuild(&mut self.image);
+        let changed = if self.audit.local {
+            updates::apply(&updates::Local, &mut self.image, &seam)
+        } else {
+            updates::apply(&updates::Full, &mut self.image, &seam)
+        };
+        self.audit.after(&self.image, axis, changed);
         true
     }
 
@@ -37,12 +46,12 @@ impl Editor {
         if axis == Axis::Horizontal {
             self.image.transpose();
         }
-        contrast::rebuild(&mut self.image);
+        self.audit.costs += contrast::rebuild(&mut self.image);
         for (index, target) in targets.iter().enumerate() {
             if axis != target.axis {
                 self.image.transpose();
                 axis = target.axis;
-                contrast::rebuild(&mut self.image);
+                self.audit.costs += contrast::rebuild(&mut self.image);
             }
             if target.size > self.image.width {
                 return Err(Fault::new("target", index));
@@ -62,6 +71,6 @@ impl Editor {
     }
 
     pub fn save(&self) -> String {
-        self.journal.save(&self.image, self.blocked)
+        self.audit.finish(self.journal.save(&self.image, self.blocked))
     }
 }

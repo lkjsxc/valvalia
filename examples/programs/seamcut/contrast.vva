@@ -23,3 +23,38 @@ pub fn rebuild(image: &mut Raster) -> usize {
     }
     image.pixels.len()
 }
+
+use crate::updates::{Full, Local, Update};
+use crate::path::Path;
+
+impl Update for Full {
+    fn refresh(&self, image: &mut Raster, path: &Path) -> usize {
+        rebuild(image)
+    }
+}
+
+impl Update for Local {
+    fn refresh(&self, image: &mut Raster, path: &Path) -> usize {
+        let mut count = 0;
+        for (y, &cut) in path.columns.iter().enumerate() {
+            // At x < cut a survivor used to be at x, otherwise x+1.
+            // Adjacent cuts differ by at most one. Above or below can
+            // therefore change identity only at cut-1 or cut. Each of
+            // those that exists also has a new horizontal neighbor.
+            if cut != 0 {
+                let x = cut - 1;
+                let above = image.at(x, y.saturating_sub(1));
+                let below = image.at(x, (y + 1).min(image.height - 1));
+                let p = &mut image.pixels[y * image.width + x];
+                // close already updated this half of the sum.
+                p.cost = p.horizontal + difference(above.value, below.value);
+                count += 1;
+            }
+            if cut < image.width {
+                measure(image, cut, y);
+                count += 1;
+            }
+        }
+        count
+    }
+}
