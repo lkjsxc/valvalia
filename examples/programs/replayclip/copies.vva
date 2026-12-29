@@ -60,6 +60,21 @@ impl Copies {
         self.queues[slot].next(id)
     }
 
+    pub fn verify(&self, spans: &[crate::inspection::Span], size: usize) {
+        let mut total = 0usize;
+        for span in spans {
+            let frames = &self.queues[span.slot].frames;
+            assert!(frames.len() == span.len());
+            for offset in 0..frames.len() {
+                let frame = &frames[offset];
+                assert!(frame.id == span.start + offset);
+                assert!(frame.raw.len() == size);
+            }
+            total += frames.len();
+        }
+        assert!(self.count == total);
+    }
+
     pub fn release(&mut self, slot: usize, id: usize) {
         self.queues[slot].release(id);
         self.count -= 1;

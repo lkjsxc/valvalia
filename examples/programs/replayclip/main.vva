@@ -7,6 +7,9 @@ mod input;
 mod copies;
 mod account;
 mod worker;
+mod team;
+mod inspection;
+mod replies;
 mod delivery;
 mod stream;
 mod store;
@@ -14,135 +17,17 @@ mod pending;
 mod parse;
 mod pixels;
 mod recorder;
+mod owner;
+mod script;
 
-use parse::{Fault, Fields};
 use recorder::Recorder;
 
-
-fn read_packet(fields: &mut Fields, size: usize, alphabet: &pixels::Alphabet) -> Result<packet::Packet, Fault> {
-    let name = fields.positive(4095)?;
-    let id = fields.number(4095)?;
-    let kind = fields.column();
-    let delta = match fields.word() {
-        "raw" => false,
-        "xor" => true,
-        _ => return Err(parse::fault(kind, "kind")),
-    };
-    let offset = fields.column() - 1;
-    let word = fields.word();
-    fields.done()?;
-    let bytes = alphabet.decode(word.as_bytes(), size, offset)?;
-    Ok(packet::Packet { name, id, delta, bytes })
+fn execute(line: &str, alphabet: &pixels::Alphabet, rec: &mut Recorder, out: &mut Stdout) -> Result<(), parse::Fault> {
+    let command = script::parse(line, alphabet, rec)?;
+    owner::apply(rec, command, out)
 }
 
-fn execute(line: &str, alphabet: &pixels::Alphabet, rec: &mut Recorder, out: &mut Stdout) -> Result<(), Fault> {
-    let mut fields = Fields::new(line);
-    let command = fields.command();
-    match command {
-        "video" => {
-            if rec.open { return Err(parse::fault(1, "open")); }
-            let width = fields.positive(64)?;
-            let height = fields.positive(64)?;
-            let fps = fields.positive(240)?;
-            let window = fields.positive(32)?;
-            fields.done()?;
-            *rec = Recorder::new(width, height, fps, window);
-        }
-        _ => {
-            if !rec.open { return Err(parse::fault(1, "closed")); }
-            match command {
-                "end" => {
-                    fields.done()?;
-                    rec.finish(true, out);
-                    rec.drain(out);
-                    rec.open = false;
-                }
-                "layout" => {
-                    let col = fields.column();
-                    let copy = match fields.word() {
-                        "copy" => true,
-                        "shared" => false,
-                        _ => return Err(parse::fault(col, "layout")),
-                    };
-                    fields.done()?;
-                    if !rec.streaming || rec.store.next != 0 { return Err(parse::fault(1, "mode")); }
-                    rec.store.copy = copy;
-                }
-                "stats" => {
-                    fields.done()?;
-                    if !rec.streaming || rec.store.next != 0 { return Err(parse::fault(1, "mode")); }
-                    rec.totals.enabled = true;
-                }
-                "stream" => {
-                    fields.done()?;
-                    rec.streaming = true;
-                }
-                "step" | "race" => {
-                    let mask = fields.number(15)?;
-                    let cancel = if command == "race" { fields.positive(4095)? } else { 0 };
-                    fields.done()?;
-                    delivery::step(rec, mask, cancel, out)?;
-                }
-                "cancel" => {
-                    let name = fields.positive(4095)?;
-                    fields.done()?;
-                    rec.cancel(name, out)?;
-                }
-                "inject" => {
-                    let slot = fields.number(3)?;
-                    let generation = fields.positive(4095)?;
-                    let packet = read_packet(&mut fields, rec.width * rec.height, alphabet)?;
-                    rec.validate(slot, generation, &packet)?;
-                    // An unsolicited packet lacks a live worker request.
-                    return Err(parse::fault(1, "unsolicited"));
-                }
-                "trace" => {
-                    fields.done()?;
-                    rec.trace = true;
-                }
-                "audit" => {
-                    let name = fields.positive(4095)?;
-                    let first = fields.number(4095)?;
-                    fields.done()?;
-                    rec.audit = decoder::Decoder::new(name, first, rec.width * rec.height);
-                }
-                "packet" => {
-                    let packet = read_packet(&mut fields, rec.width * rec.height, alphabet)?;
-                    rec.audit.accept(packet)?;
-                    rec.audit.write(true, out);
-                }
-                "live" | "flat" => {
-                    fields.done()?;
-                    rec.store.rewind(command == "flat", out);
-                }
-                "save" => {
-                    let name = fields.positive(4095)?;
-                    let past = fields.positive(rec.window)?;
-                    let future = if fields.more() { fields.number(32)? } else { 0 };
-                    fields.done()?;
-                    rec.save(name, past, future, out)?;
-                }
-                "held" => {
-                    fields.done()?;
-                    rec.store.list(out);
-                }
-                "get" => {
-                    let id = fields.number(4095)?;
-                    fields.done()?;
-                    if !rec.store.visible(id) { return Err(parse::fault(5, "missing")); }
-                    rec.store.show(id, out);
-                }
-                _ => {
-                    let raw = alphabet.decode(line.as_bytes(), rec.width * rec.height, 0)?;
-                    rec.capture(raw, out)?;
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
-pub fn main(mut input: Stdin, mut out: Stdout) {
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
     let bytes = match input::read(&mut input) {
         Ok(data) => data,
         Err(_) => { out.write(b"error 0 0 read\n"); return; }
@@ -159,6 +44,7 @@ pub fn main(mut input: Stdin, mut out: Stdout) {
             Ok(line) => execute(line, &alphabet, &mut rec, &mut out),
             Err(problem) => Err(problem),
         };
+        inspection::verify(&rec);
         if let Err(problem) = action {
             out.write(format!("error {} {} {}\n", lines.row, problem.col, problem.why).as_bytes());
         }

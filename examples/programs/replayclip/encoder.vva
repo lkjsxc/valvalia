@@ -5,6 +5,10 @@ pub struct Encoder {
 }
 
 impl Encoder {
+    pub fn history(&self) -> &[u8] {
+        &self.previous
+    }
+
     pub fn history_bytes(&self) -> usize {
         self.previous.len()
     }

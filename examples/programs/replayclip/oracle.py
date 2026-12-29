@@ -58,6 +58,14 @@ def simulate(script):
         held = retained()
         rows.append("held" + "".join(f" {i}" for i in sorted(held)))
 
+    def release(name, i):
+        if not ledger:
+            return
+        live = name != 0 and not draining and max(0, len(frames)-window) <= i < len(frames)
+        count = sum(req.first + req.cursor <= i < min(req.at + req.future, len(frames))
+                    for req in active.values())
+        rows.append(f"release {name} {i} {count + int(live)}")
+
     def cancel(name):
         nonlocal cancelled
         cancelled += 1
@@ -65,6 +73,8 @@ def simulate(script):
         if req in pending:
             pending.remove(req)
         del active[req.slot]
+        for i in range(req.first + req.cursor, min(req.at + req.future, len(frames))):
+            release(name, i)
         rows.append(f"cancelled {req.name} {req.cursor}")
 
     def step(mask, remove=0):
@@ -101,6 +111,7 @@ def simulate(script):
                 rows.append(f"packet {req.name} {i} {tag} {delta.hex()}")
                 rows.append(f"row {req.name} {i} {frames[i].hex()}")
                 req.cursor += 1
+                release(req.name, i)
                 accepted += 1
                 encoders.discard(slot)
                 peak_history = max(peak_history, sample())
@@ -108,11 +119,11 @@ def simulate(script):
 
     for line_no, line in enumerate(script.decode().splitlines(), 1):
         cmd, *fields = line.split()
-        args = list(map(int, fields)) if cmd != "layout" else fields
+        args = list(map(int, fields)) if cmd not in ("layout", "workers") else fields
         if cmd == "video":
             w, h, fps, window = args
             frames = []
-            trace = False
+            ledger = trace = False
             seen = set()
             pending = []
             active = {}
@@ -143,6 +154,10 @@ def simulate(script):
             trace = True
         elif cmd == "held":
             remaining()
+        elif cmd == "ledger":
+            ledger = True
+        elif cmd == "workers":
+            assert args[0] in ("serial", "forward", "reverse")
         elif cmd == "layout":
             copy = args == ["copy"]
         elif cmd == "stats":
@@ -155,6 +170,8 @@ def simulate(script):
             complete(True)
             before = steps
             draining = True
+            for i in range(max(0, len(frames)-window), len(frames)):
+                release(0, i)
             while active:
                 step(15)
             if stats:
@@ -164,6 +181,8 @@ def simulate(script):
         else:
             raw = bytes.fromhex(line)
             assert len(raw) == w*h
+            if len(frames) >= window:
+                release(0, len(frames)-window)
             frames.append(raw)
             copied += len(pending) if copy else 0
             peak_store = max(peak_store, storage())

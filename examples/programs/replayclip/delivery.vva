@@ -34,7 +34,8 @@ fn deliver(rec: &mut Recorder, slot: usize, reply: Reply, out: &mut Stdout) {
         Message::Data(packet) => {
             rec.validate(slot, request.generation, &packet).unwrap();
             rec.totals.accepted += 1;
-            rec.streams[slot].deliver(slot, packet, &mut rec.store, out);
+            rec.streams[slot].deliver(packet, out);
+            rec.release(slot, request.frame, out);
         }
         Message::Finished => {
             assert!(rec.streams[slot].ready);
@@ -43,7 +44,7 @@ fn deliver(rec: &mut Recorder, slot: usize, reply: Reply, out: &mut Stdout) {
             out.write(format!("finish {} {}\n", request.name, count).as_bytes());
             rec.streams[slot] = Stream::idle();
             rec.slots[slot] = Clip::idle();
-            rec.workers[slot].reset();
+            rec.team.reset(slot);
             rec.totals.completed += 1;
         }
     }
@@ -60,9 +61,10 @@ pub fn step(rec: &mut Recorder, mask: usize, cancel: usize, out: &mut Stdout) ->
             rec.steps, slot, rec.generation[slot],
             &rec.slots[slot], &rec.streams[slot], permitted(mask, slot),
         );
-        rec.workers[slot].assign(cmd);
+        rec.team.assign(cmd);
     }
-    let replies = worker::join(&mut rec.workers, &rec.store);
+    let replies = rec.team.join(&rec.store);
+    crate::replies::verify(rec, mask, &replies);
     crate::account::joined(rec, &replies);
     if rec.trace {
         out.write(format!("joined {} {}\n", rec.steps, replies.len()).as_bytes());
@@ -75,6 +77,7 @@ pub fn step(rec: &mut Recorder, mask: usize, cancel: usize, out: &mut Stdout) ->
         slot += 1;
     }
     assert!(slot == 4);
+    crate::inspection::verify(rec);
     rec.store.list(out);
     Ok(())
 }

@@ -2,7 +2,7 @@ use crate::parse::{fault, Fault};
 use crate::clip::Clip;
 use crate::packet::Packet;
 use crate::stream::Stream;
-use crate::worker::Worker;
+use crate::team::Team;
 use crate::store::Store;
 use crate::pending::Pending;
 
@@ -15,36 +15,37 @@ pub struct Recorder {
     pub store: Store,
     pub totals: crate::account::Totals,
     pub trace: bool,
+    pub ledger: bool,
     pub audit: crate::decoder::Decoder,
     pub slots: Vec<Clip>,
     pub steps: usize,
-    pub workers: Vec<Worker>,
+    pub team: Team,
     pub generation: [usize; 4],
     pub streaming: bool,
     pub streams: Vec<Stream>,
-    pending: Pending,
+    pub pending: Pending,
     used: Vec<usize>,
 }
 
 impl Recorder {
     pub fn new(width: usize, height: usize, fps: usize, window: usize) -> Self {
-        let mut workers = Vec::new();
         let mut slots = Vec::new();
         let mut streams = Vec::new();
         for _ in 0..4 {
-            workers.push(Worker::new());
             slots.push(Clip::idle());
             streams.push(Stream::idle());
         }
         Recorder {
             open: width != 0,
             width, height, fps, window,
-            slots, streams, workers,
+            slots, streams,
+            team: Team::new(),
             steps: 0,
             generation: [0; 4],
             streaming: false,
             totals: crate::account::Totals::default(),
             trace: false,
+            ledger: false,
             audit: crate::decoder::Decoder::new(0, 0, 0),
             pending: Pending::new(),
             used: Vec::new(),
@@ -52,10 +53,27 @@ impl Recorder {
         }
     }
 
+    pub fn save_count(&self) -> usize {
+        self.used.len()
+    }
+
+    fn evict(&mut self, out: &mut Stdout) {
+        let (id, remaining) = self.store.evict();
+        if self.ledger { crate::inspection::release(0, id, remaining, out); }
+    }
+
+    pub fn release(&mut self, slot: usize, id: usize, out: &mut Stdout) {
+        let remaining = self.store.release(slot, id);
+        if self.ledger {
+            crate::inspection::release(self.slots[slot].name, id, remaining, out);
+        }
+    }
+
     pub fn capture(&mut self, raw: Vec<u8>, out: &mut Stdout) -> Result<(), Fault> {
         if self.store.next == 4096 {
             return Err(fault(1, "limit"));
         }
+        if self.store.available() == self.window { self.evict(out); }
         let id = self.store.next;
         if self.store.copy { self.pending.copy_future(&mut self.store, &raw); }
         self.store.push(raw, self.pending.len());
@@ -99,11 +117,10 @@ impl Recorder {
                 self.pending.remove(slot);
                 first
             };
-            let stop = self.slots[slot].last + 1;
-            for id in start..stop { self.store.release(slot, id); }
+            for id in self.slots[slot].ids_from(start) { self.release(slot, id, out); }
             self.slots[slot] = Clip::idle();
             self.streams[slot] = Stream::idle();
-            self.workers[slot].reset();
+            self.team.reset(slot);
             self.totals.cancelled += 1;
             out.write(format!("cancelled {} {}\n", name, start - first).as_bytes());
             return Ok(());
@@ -126,9 +143,11 @@ impl Recorder {
         stream.check(packet)
     }
 
-
     pub fn drain(&mut self, out: &mut Stdout) {
-        self.store.close();
+        while self.store.available() > 0 {
+            self.evict(out);
+        }
+        crate::inspection::verify(self);
         let before = self.steps;
         while self.streams.iter().any(|s| s.ready) {
             crate::delivery::step(self, 15, 0, out).unwrap();
@@ -147,8 +166,7 @@ impl Recorder {
             }
             self.slots[slot].export(self, out);
             let start = self.slots[slot].first;
-            let stop = self.slots[slot].last + 1;
-            for id in start..stop { self.store.release(slot, id); }
+            for id in self.slots[slot].ids_from(start) { self.release(slot, id, out); }
             self.slots[slot] = Clip::idle();
         }
     }

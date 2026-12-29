@@ -39,6 +39,8 @@ def command(engine, work, source=HERE / 'main.vva'):
     v = Path(os.environ["VALVALIA_COMPILER"]).resolve()
     options = ["--no-store", "--library-dir", v.parent / "library"]
     grants = ["--grant", "input", "--grant", "out"]
+    if source == HERE / "main.vva":
+        grants.extend(["--grant", "threads=1"])
     ir = work / "clip.vvair"
     run([v, "ir", source, *options, "-o", ir])
     if engine == "interpreter":

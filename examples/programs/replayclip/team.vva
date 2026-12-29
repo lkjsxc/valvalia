@@ -1,0 +1,102 @@
+//! Physical worker positions are stable for the lifetime of a capture.
+//! A slot is a value in this vector, independent of Linux thread identity.
+use crate::worker::{Command, Worker, Reply};
+use crate::store::Store;
+use crate::parse::{fault, Fault};
+
+#[derive(Clone, Copy)]
+pub enum Order {
+    Serial,
+    Forward,
+    Reverse,
+}
+
+pub fn parse(word: &str, col: usize) -> Result<Order, Fault> {
+    match word {
+        "serial" => Ok(Order::Serial),
+        "forward" => Ok(Order::Forward),
+        "reverse" => Ok(Order::Reverse),
+        _ => Err(fault(col, "workers")),
+    }
+}
+
+pub struct Team {
+    workers: Vec<Worker>,
+    order: Order,
+    step: usize,
+}
+
+impl Team {
+    pub fn new() -> Self {
+        let mut workers = Vec::with_capacity(4);
+        for _ in 0..4 {
+            workers.push(Worker::new());
+        }
+        Team { workers, order: Order::Serial, step: 0 }
+    }
+
+    pub fn configure(&mut self, order: Order) {
+        assert!(self.step == 0);
+        self.order = order;
+    }
+
+    fn physical(&self, logical: usize) -> usize {
+        assert!(logical < self.workers.len());
+        match self.order {
+            Order::Reverse => self.workers.len() - 1 - logical,
+            _ => logical,
+        }
+    }
+
+    pub fn worker(&self, slot: usize) -> &Worker {
+        &self.workers[self.physical(slot)]
+    }
+
+    pub fn reset(&mut self, slot: usize) {
+        let at = self.physical(slot);
+        self.workers[at].reset();
+    }
+
+    pub fn assign(&mut self, cmd: Command) {
+        assert!(cmd.request.step == self.step + 1);
+        let at = self.physical(cmd.request.slot);
+        self.workers[at].assign(cmd);
+    }
+
+    pub fn join(&mut self, store: &Store) -> Vec<Reply> {
+        self.step += 1;
+        match self.order {
+            Order::Serial => {
+                for worker in self.workers.iter_mut() {
+                    worker.run(store);
+                }
+            }
+            Order::Forward | Order::Reverse => {
+                std::slice::par_for_each(&mut self.workers, |index, worker| {
+                    worker.run(store);
+                });
+            }
+        }
+
+        // All calls have joined. Read in logical order even for a
+        // reversed vector. No output or cancellation happened in an arm.
+        let mut replies = Vec::with_capacity(self.workers.len());
+        for slot in 0..self.workers.len() {
+            let at = self.physical(slot);
+            let reply = self.workers[at].collect();
+            assert!(reply.request.slot == slot);
+            assert!(reply.request.step == self.step);
+            replies.push(reply);
+        }
+        replies
+    }
+
+    pub fn shutdown(&self, last: usize) {
+        assert!(self.step == last);
+        assert!(self.workers.len() == 4);
+        for worker in &self.workers {
+            assert!(worker.empty());
+            assert!(worker.history_bytes() == 0);
+        }
+    }
+}

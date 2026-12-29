@@ -12,12 +12,20 @@ pub struct Decoder {
 }
 
 impl Decoder {
+    pub fn history(&self) -> &[u8] {
+        &self.previous
+    }
+
     pub fn history_bytes(&self) -> usize {
         self.previous.len()
     }
 
     pub fn new(name: usize, first: usize, size: usize) -> Self {
         Decoder { name, next: first, size, previous: Vec::new() }
+    }
+
+    pub fn verify(&self, name: usize, next: usize) {
+        assert!(self.name == name && self.next == next);
     }
 
     pub fn check(&self, packet: &Packet) -> Result<(), Fault> {

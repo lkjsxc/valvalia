@@ -1,5 +1,9 @@
 # Replay Clip storage and conversion measurements
 
+The serial measurements are from stage 11, before the stage 13 worker
+assignment and diagnostic options. The benchmark uses the same input
+workloads on the current program.
+
 Measured on devmain with idle CPU and I/O priority. Times are median milliseconds
 over three complete process launches per case. The Rust comparator and native
 binaries were built once per run. The interpreter loads fresh checked IR on
@@ -31,3 +35,23 @@ overlap and 9,216 for disjoint clips. All runs used 21 steps including 13 to
 drain, with peak histories of 1,536 bytes and peak packets of 768 bytes.
 
 See the [storage experiment](README.md#storage-experiment) to rerun the workloads.
+
+## Worker samples
+
+In stage 13 each native executable processed 96 captures. Four exporters
+read the same sequence of eight frames per capture, with 64 pixels per
+frame. The harness sampled Linux thread
+counts for that executable, including the main thread, and verified the
+complete output independently. A number in the table counts observations.
+
+| Grant | 1 thread | 2 threads | 3 threads | 4 threads |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 54 | 0 | 0 | 0 |
+| 2 | 92 | 11 | 0 | 0 |
+| 4 | 96 | 45 | 16 | 11 |
+
+At each grant, [the joined checks](joined.py) compared 12 schedules
+including forward, reversed and serial assignment on each engine. The
+[rounds fixture](fixtures/13-rounds.out) ended after ten steps including
+three to drain. It accepted 12 packets and discarded one after the join.
+Five clips completed and two were cancelled.

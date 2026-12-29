@@ -36,7 +36,7 @@ impl Totals {
 
 pub fn history_bytes(rec: &Recorder) -> usize {
     let mut live = 0usize;
-    for worker in &rec.workers { live += worker.history_bytes(); }
+    for slot in 0..4 { live += rec.team.worker(slot).history_bytes(); }
     for stream in &rec.streams { live += stream.history_bytes(); }
     live
 }
@@ -66,8 +66,9 @@ pub fn shutdown(rec: &Recorder, before: usize, out: &mut Stdout) {
     assert!(history_bytes(rec) == 0);
     for slot in 0..4 {
         assert!(rec.slots[slot].name == 0);
-        assert!(rec.workers[slot].empty());
+        assert!(rec.team.worker(slot).empty());
     }
+    rec.team.shutdown(rec.steps);
     if rec.totals.enabled {
         let t = &rec.totals;
         assert!(t.coded == 2 * (t.accepted + t.discarded) * rec.width * rec.height);

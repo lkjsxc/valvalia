@@ -2,7 +2,6 @@
 use crate::clip::Clip;
 use crate::decoder::Decoder;
 use crate::packet::Packet;
-use crate::store::Store;
 
 pub struct Stream {
     pub ready: bool,
@@ -27,6 +26,10 @@ impl Stream {
         }
     }
 
+    pub fn history(&self) -> &[u8] {
+        self.decoder.history()
+    }
+
     pub fn history_bytes(&self) -> usize {
         self.decoder.history_bytes()
     }
@@ -35,11 +38,14 @@ impl Stream {
         self.decoder.check(packet)
     }
 
-    pub fn deliver(&mut self, slot: usize, packet: Packet, store: &mut Store, out: &mut Stdout) {
+    pub fn verify(&self, name: usize, next: usize) {
+        self.decoder.verify(name, next);
+    }
+
+    pub fn deliver(&mut self, packet: Packet, out: &mut Stdout) {
         packet.write(out);
         self.decoder.accept(packet).unwrap();
         self.decoder.write(true, out);
-        store.release(slot, self.next);
         self.next += 1;
     }
 }

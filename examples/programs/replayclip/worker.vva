@@ -91,6 +91,10 @@ impl Worker {
         self.incoming.is_none() && self.outgoing.is_none()
     }
 
+    pub fn history(&self) -> &[u8] {
+        self.encoder.history()
+    }
+
     pub fn history_bytes(&self) -> usize {
         self.encoder.history_bytes()
     }
@@ -123,15 +127,4 @@ pub fn command(
         Action::Complete
     };
     Command { request, action }
-}
-
-pub fn join(workers: &mut [Worker], store: &Store) -> Vec<Reply> {
-    for worker in workers.iter_mut() {
-        worker.run(store);
-    }
-    let mut replies = Vec::with_capacity(workers.len());
-    for worker in workers.iter_mut() {
-        replies.push(worker.collect());
-    }
-    replies
 }

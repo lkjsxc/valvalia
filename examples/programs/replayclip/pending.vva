@@ -30,6 +30,20 @@ impl Pending {
         }
     }
 
+    pub fn verify(&self, slots: &[Clip], streams: &[crate::stream::Stream]) {
+        let mut seen = [false; 4];
+        for pair in self.queue.iter() {
+            let slot = pair.0;
+            assert!(slot < 4 && !seen[slot]);
+            assert!(pair.1 > 0 && pair.1 <= 32);
+            seen[slot] = true;
+        }
+        for slot in 0..4 {
+            let waiting = slots[slot].name != 0 && !streams[slot].ready;
+            assert!(seen[slot] == waiting);
+        }
+    }
+
     pub fn advance(&mut self, id: usize, slots: &mut [Clip]) {
         for (request, left) in &mut self.queue {
             slots[*request].last = id;

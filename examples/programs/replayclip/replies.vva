@@ -1,0 +1,95 @@
+//! Check a joined batch before cancellation can destroy its inputs.
+//! The decoder still contains the previous frame, even when the worker
+//! has advanced to the next one. No borrowed view leaves this module.
+use crate::recorder::Recorder;
+use crate::worker::{Message, Reply};
+use crate::packet::Packet;
+use crate::stream::permitted;
+
+fn sources<'a>(rec: &'a Recorder) -> Vec<Option<&'a [u8]>> {
+    let mut inputs = Vec::with_capacity(4);
+    for slot in 0..4 {
+        let stream = &rec.streams[slot];
+        if stream.ready && stream.next <= rec.slots[slot].last {
+            inputs.push(Some(rec.store.source(slot, stream.next)));
+        } else {
+            inputs.push(None);
+        }
+    }
+    inputs
+}
+
+fn compare_sources(rec: &Recorder, views: &[Option<&[u8]>]) {
+    for slot in 0..4 {
+        if let Some(raw) = views[slot] {
+            assert!(raw.len() == rec.width * rec.height);
+            let id = rec.streams[slot].next;
+            if rec.store.visible(id) {
+                assert!(raw == rec.store.raw(id));
+            }
+            for other in 0..slot {
+                if rec.streams[other].next == id {
+                    if let Some(shared) = views[other] {
+                        // The private queue layout can have independent
+                        // copies of the same frame even after a wrap.
+                        assert!(shared == raw);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn verify_packet(rec: &Recorder, slot: usize, raw: &[u8], packet: &Packet) {
+    let previous = rec.streams[slot].history();
+    let id = rec.streams[slot].next;
+    assert!(packet.name == rec.slots[slot].name);
+    assert!(packet.id == id);
+    assert!(packet.bytes.len() == raw.len());
+    assert!(rec.team.worker(slot).history() == raw);
+    if id == rec.slots[slot].first {
+        assert!(previous.is_empty());
+        assert!(!packet.delta);
+        assert!(packet.bytes.as_slice() == raw);
+    } else {
+        assert!(previous.len() == raw.len());
+        assert!(packet.delta);
+        for i in 0..raw.len() {
+            assert!((packet.bytes[i] ^ previous[i]) == raw[i]);
+        }
+    }
+}
+
+pub fn verify(rec: &Recorder, mask: usize, replies: &[Reply]) {
+    if !rec.ledger { return; }
+    assert!(replies.len() == 4);
+    let views = sources(rec);
+    compare_sources(rec, &views);
+    for slot in 0..4 {
+        let stream = &rec.streams[slot];
+        let reply = &replies[slot];
+        let clip = &rec.slots[slot];
+        let request = reply.request;
+        assert!(request.step == rec.steps && request.slot == slot);
+        assert!(request.name == clip.name);
+        assert!(request.generation == rec.generation[slot]);
+        assert!(request.frame == stream.next);
+        assert!(rec.team.worker(slot).empty());
+
+        let active = stream.ready && permitted(mask, slot);
+        match &reply.message {
+            Message::Data(packet) => {
+                assert!(active && stream.next <= clip.last);
+                verify_packet(rec, slot, views[slot].unwrap(), packet);
+            }
+            Message::Waiting => {
+                assert!(!active);
+                assert!(rec.team.worker(slot).history() == stream.history());
+            }
+            Message::Finished => {
+                assert!(active && stream.next == clip.last + 1);
+                assert!(rec.team.worker(slot).history() == stream.history());
+            }
+        }
+    }
+}

@@ -20,6 +20,11 @@ impl Clip {
         self.last - self.first + 1
     }
 
+    pub fn ids_from(&self, start: usize) -> impl Iterator<Item=usize> {
+        assert!(self.first <= start && start <= self.last + 1);
+        start..self.last + 1
+    }
+
     pub fn header(&self, rec: &Recorder, out: &mut Stdout) {
         let flag = if self.truncated { 1 } else { 0 };
         let text = format!("clip {} {} {} {} {} {} {} {}\n",
@@ -40,7 +45,7 @@ impl Clip {
         self.header(rec, out);
         let mut encoder = Encoder::new();
         let mut decoder = Decoder::new(self.name, self.first, rec.width * rec.height);
-        for id in self.first..self.last + 1 {
+        for id in self.ids_from(self.first) {
             let raw = rec.store.raw(id);
             let packet = encoder.encode(self.name, id, raw);
             if rec.trace { packet.write(out); }
