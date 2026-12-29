@@ -3,6 +3,7 @@ use crate::stock::Inventory;
 
 pub struct Shop {
     stock: Inventory,
+    readers: crate::readers::Readers,
     revision: usize,
     proposal: Option<Inventory>,
     failed: usize,
@@ -37,6 +38,7 @@ impl Shop {
     pub fn new() -> Self {
         Self {
             stock: Inventory::empty(),
+            readers: crate::readers::Readers::new(),
             revision: 0,
             proposal: None,
             failed: 0,
@@ -117,6 +119,18 @@ impl Shop {
         }
         if row[0] == "?audit" && row.len() == 1 {
             return crate::audit::inventory(&self.stock);
+        }
+        if row[0] == "?open" && row.len() >= 4 {
+            return self.readers.open(&self.stock, sheet, row, line, self.revision);
+        }
+        if row[0] == "?next" && row.len() == 4 {
+            return self.readers.next(sheet, row);
+        }
+        if row[0] == "?cancel" && row.len() == 4 {
+            return self.readers.cancel(row);
+        }
+        if row[0] == "?pins" && row.len() == 1 {
+            return Ok(self.readers.pins());
         }
         change(&mut self.stock, sheet, row, line)?;
         self.revision += 1;

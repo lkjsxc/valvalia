@@ -1,0 +1,117 @@
+//! The owner keeps a single saved revision for both slots. The working
+//! inventory may change arbitrarily while readers drain this copy.
+use crate::stock::Inventory;
+use crate::manifest::{Sheet, number};
+use crate::page::{Cursor, Page};
+
+pub struct Snapshot {
+    pub revision: usize,
+    pub stock: Inventory,
+}
+
+pub struct Readers {
+    pub saved: Vec<Snapshot>,
+    pub slots: Vec<Option<Cursor>>,
+}
+
+impl Readers {
+    pub fn new() -> Self {
+        Self {
+            saved: Vec::new(),
+            slots: vec![None, None],
+        }
+    }
+
+    pub fn snapshot(&self, revision: usize) -> Option<&Inventory> {
+        for saved in &self.saved {
+            if saved.revision == revision {
+                return Some(&saved.stock);
+            }
+        }
+        None
+    }
+
+    pub fn count(&self, revision: usize) -> usize {
+        let mut n = 0usize;
+        for slot in &self.slots {
+            if let Some(c) = slot {
+                if c.revision == revision { n += 1; }
+            }
+        }
+        n
+    }
+
+    pub fn pins(&self) -> String {
+        let mut text = String::from("pins");
+        for item in &self.saved {
+            text.push_str(&format!(" {}={}", item.revision, self.count(item.revision)));
+        }
+        text
+    }
+
+    pub fn release(&mut self) {
+        let mut i = 0usize;
+        while i < self.saved.len() {
+            if self.count(self.saved[i].revision) == 0 {
+                self.saved.remove(i);
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    fn reserve(&mut self, stock: &Inventory, c: Cursor) -> Result<(), &'static str> {
+        if self.slots[c.slot].is_some() { return Err("busy"); }
+        if self.snapshot(c.revision).is_none() {
+            if !self.saved.is_empty() { return Err("retained"); }
+            self.saved.push(Snapshot { revision: c.revision, stock: stock.clone() });
+        }
+        Ok(())
+    }
+
+    pub fn checked(&self, row: &[&str]) -> Result<Cursor, &'static str> {
+        let slot = crate::page::slot(row[1])?;
+        let reader = number(row[2])?;
+        let position = number(row[3])?;
+        let Some(c) = self.slots[slot] else { return Err("stale") };
+        if c.reader != reader || position != c.position() { return Err("stale"); }
+        Ok(c)
+    }
+
+    pub fn advance(&mut self, answer: &Page) {
+        let after = answer.after;
+        self.slots[after.slot] = if after.finished() { None } else { Some(after) };
+    }
+
+    fn deliver(&mut self, sheet: &Sheet, c: Cursor) -> Result<String, &'static str> {
+        let answer = crate::page::read(self.snapshot(c.revision).unwrap(), c);
+        let stock = self.snapshot(c.revision).unwrap();
+        if !answer.valid(stock, c) {
+            self.release();
+            return Err("reply");
+        }
+        let text = answer.describe(stock, sheet);
+        self.advance(&answer);
+        self.release();
+        Ok(text)
+    }
+
+    pub fn open(&mut self, stock: &Inventory, sheet: &Sheet, row: &[&str],
+        line: usize, revision: usize) -> Result<String, &'static str> {
+        let c = crate::page::open(stock, sheet, row, line, revision)?;
+        self.reserve(stock, c)?;
+        self.deliver(sheet, c)
+    }
+
+    pub fn next(&mut self, sheet: &Sheet, row: &[&str]) -> Result<String, &'static str> {
+        let c = self.checked(row)?;
+        self.deliver(sheet, c)
+    }
+
+    pub fn cancel(&mut self, row: &[&str]) -> Result<String, &'static str> {
+        let c = self.checked(row)?;
+        self.slots[c.slot] = None;
+        self.release();
+        Ok(format!("cancel {}/{}@{}", c.slot, c.reader, c.revision))
+    }
+}

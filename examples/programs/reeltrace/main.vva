@@ -4,6 +4,8 @@ mod shop;
 mod stock;
 mod destination;
 mod trace;
+mod page;
+mod readers;
 mod recall;
 mod index;
 mod audit;

@@ -318,8 +318,57 @@ impl Shop {
     }
 }
 
+#[derive(Clone)]
+struct Reader {
+    slot: usize,
+    id: usize,
+    width: usize,
+    position: usize,
+    saved: std::sync::Arc<Shop>,
+    query: Vec<String>,
+}
+
+fn slot(s: &str) -> Result<usize, &'static str> {
+    let id = number(s)?;
+    if id > 1 { return Err("slot"); }
+    Ok(id)
+}
+
+impl Reader {
+    fn parts(&self) -> Result<Vec<Piece>, &'static str> {
+        let row: Vec<_> = self.query.iter().map(String::as_str).collect();
+        let shop = &self.saved;
+        match row.as_slice() {
+            ["find", key, a, b] => {
+                let n = shop.masters.get(name(key)?).ok_or("unknown")?;
+                let (_, y) = interval(a,b,*n)?;
+                Ok(shop.find(key,self.position,y))
+            }
+            ["back",kind,key,a,b] => {
+                let (label,seq) = shop.locate(kind,key)?;
+                let n = seq.iter().map(|r| shop.rolls[r].size).sum();
+                let (_,y) = interval(a,b,n)?;
+                Ok(shop.pieces(&label,&seq,self.position,y))
+            }
+            _ => Err("syntax")
+        }
+    }
+
+    fn page(&mut self) -> Result<(String, bool), &'static str> {
+        let mut parts = self.parts()?;
+        let more = parts.len() > self.width;
+        parts.truncate(self.width);
+        let start = self.position;
+        self.position += parts.iter().map(|p| p.end - p.start).sum::<usize>();
+        let next = if more { self.position.to_string() } else { "end".into() };
+        let text = parts.iter().map(Piece::text).collect::<Vec<_>>().join(" ");
+        Ok((format!("page {}/{}@{}:{start}->{next} {text}", self.slot,self.id,self.saved.revision),more))
+    }
+}
+
 #[derive(Default)]
 struct Session {
+    readers: [Option<Reader>; 2],
     shop: Shop,
     draft: Option<Shop>,
     failed: usize,
@@ -348,6 +397,44 @@ impl Session {
             self.draft = Some(self.shop.clone());
             self.failed = 0;
             return Ok(format!("begin {}", self.shop.revision));
+        }
+        match row {
+            ["?pins"] => {
+                let readers: Vec<_> = self.readers.iter().flatten().collect();
+                if readers.is_empty() { return Ok("pins".into()); }
+                return Ok(format!("pins {}={}",readers[0].saved.revision,readers.len()));
+            }
+            ["?open", raw, w, way, rest @ ..] => {
+                let s = slot(raw)?;
+                let width = number(w)?;
+                if !(1..=32).contains(&width) { return Err("width"); }
+                if !matches!((*way,rest.len()), ("find",3) | ("back",4)) { return Err("syntax"); }
+                let prior = self.readers.iter().flatten().next().map(|r| r.saved.clone());
+                let saved = prior.clone().filter(|old| old.revision == self.shop.revision)
+                    .unwrap_or_else(|| std::sync::Arc::new(self.shop.clone()));
+                let mut reader = Reader { slot:s, id:i, width, saved, position:number(row[row.len()-2])?,
+                    query:row[3..].iter().map(|s| s.to_string()).collect() };
+                let (text, more) = reader.page()?;
+                if self.readers[s].is_some() { return Err("busy"); }
+                if prior.is_some_and(|old|old.revision!=self.shop.revision) { return Err("retained"); }
+                if more { self.readers[s]=Some(reader); }
+                return Ok(text);
+            }
+            [op @ ("?next" | "?cancel"), raw, id, pos] => {
+                let s = slot(raw)?;
+                let (id,pos) = (number(id)?,number(pos)?);
+                let r = self.readers[s].as_mut().ok_or("stale")?;
+                if r.id != id || r.position != pos { return Err("stale"); }
+                if *op == "?cancel" {
+                    let v = r.saved.revision;
+                    self.readers[s]=None;
+                    return Ok(format!("cancel {s}/{id}@{v}"));
+                }
+                let (text, more) = r.page()?;
+                if !more { self.readers[s]=None; }
+                return Ok(text);
+            }
+            _ => ()
         }
         self.shop.execute(row,i)
     }

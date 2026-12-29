@@ -217,9 +217,40 @@ class Shop:
         return f'ok {self.revision}'
 
 
+class Reader:
+    def __init__(self, shop, line, row):
+        _, slot, width, way, *rest = row
+        self.slot = number(slot)
+        if self.slot > 1:
+            raise ValueError('slot')
+        self.width = number(width)
+        if not 1 <= self.width <= 32:
+            raise ValueError('width')
+        if (way, len(row)) not in [('back', 8), ('find', 7)]:
+            raise ValueError('syntax')
+        self.reader = line
+        self.version = shop.revision
+        text = shop.execute(line, ['?' + way] + rest)
+        self.parts = [s for s in text.split() if '@' in s]
+        self.position = number(rest[-2])
+
+    def page(self):
+        chunks = self.parts[:self.width]
+        del self.parts[:self.width]
+        begin = self.position
+        for chunk in chunks:
+            bounds = chunk.split('=')[0].split('@')[1]
+            x, y = map(int, bounds.split('-'))
+            self.position += y-x
+        token = self.position if self.parts else 'end'
+        return (f'page {self.slot}/{self.reader}@{self.version}:{begin}->{token} '
+                + ' '.join(chunks))
+
+
 class Session:
     def __init__(self):
         self.shop = Shop()
+        self.active = {}
         self.draft = None
         self.failed = 0
 
@@ -251,6 +282,35 @@ class Session:
             self.draft = deepcopy(self.shop)
             self.failed = 0
             return f'begin {self.shop.revision}'
+        if words == ['?pins']:
+            if not self.active:
+                return 'pins'
+            v = next(iter(self.active.values())).version
+            return f'pins {v}={len(self.active)}'
+        if len(words) >= 4 and words[0] == '?open':
+            r = Reader(self.shop, i, words)
+            if r.slot in self.active:
+                raise ValueError('busy')
+            if any(q.version != r.version for q in self.active.values()):
+                raise ValueError('retained')
+            result = r.page()
+            if r.parts:
+                self.active[r.slot] = r
+            return result
+        if len(words) == 4 and words[0] in ('?next', '?cancel'):
+            slot, reader, pos = map(number, words[1:])
+            if slot > 1:
+                raise ValueError('slot')
+            r = self.active.get(slot)
+            if not r or (reader, pos) != (r.reader, r.position):
+                raise ValueError('stale')
+            if words[0] == '?cancel':
+                del self.active[slot]
+                return f'cancel {slot}/{reader}@{r.version}'
+            result = r.page()
+            if not r.parts:
+                del self.active[slot]
+            return result
         return self.shop.execute(i, words)
 
 
@@ -311,6 +371,11 @@ def logs(stage):
     if stage >= 9:
         yield fixture('batch')
         yield 'commit\nbegin\ncommit\nbegin\nnew A 1\n'
+    if stage >= 10:
+        yield fixture('readers')
+        for a, b in [(0, 1), (1, 0)]:
+            yield (fixture('pair') + f'?next {a} {6+a} 2\n?next {a} {6+a} 4\n?pins\n'
+                   f'?next {b} {6+b} 2\n?next {b} {6+b} 4\n?pins\n')
 
 
 def tiny():

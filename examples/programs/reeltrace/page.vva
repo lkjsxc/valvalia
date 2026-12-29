@@ -1,0 +1,165 @@
+//! A cursor is the next coordinate in a single, immutable revision.
+//! Slot numbers select readers. Opening records supply fresh reader IDs.
+use crate::stock::Inventory;
+use crate::trace::{Request, Window, Hit};
+use crate::manifest::{number, Sheet};
+
+#[derive(Clone, Copy)]
+pub struct Cursor {
+    pub slot: usize,
+    pub reader: usize,
+    pub revision: usize,
+    pub width: usize,
+    pub forward: bool,
+    pub query: Request,
+}
+
+impl Cursor {
+    pub fn position(&self) -> usize { self.query.window.start }
+
+    pub fn finished(&self) -> bool { self.position() == self.query.window.end }
+
+    pub fn advanced(&self, next: usize) -> Cursor {
+        let mut c = *self;
+        c.query.window.start = next;
+        c
+    }
+
+    pub fn same(&self, other: Cursor) -> bool {
+        self.slot == other.slot
+            && self.reader == other.reader
+            && self.revision == other.revision
+            && self.width == other.width
+            && self.forward == other.forward
+            && self.query.key == other.query.key
+            && self.position() == other.position()
+            && self.query.window.end == other.query.window.end
+    }
+}
+
+pub fn slot(s: &str) -> Result<usize, &'static str> {
+    let n = number(s)?;
+    if n > 1 { return Err("slot"); }
+    Ok(n)
+}
+
+pub fn open(stock: &Inventory, sheet: &Sheet, row: &[&str], line: usize, revision: usize)
+    -> Result<Cursor, &'static str> {
+    let slot = slot(row[1])?;
+    let width = number(row[2])?;
+    if width == 0 || width > 32 { return Err("width"); }
+    let forward = row[3] == "find";
+    let query = if forward && row.len() == 7 {
+        crate::recall::request(stock, sheet, &row[3..])?
+    } else if row[3] == "back" && row.len() == 8 {
+        crate::trace::back_request(stock, sheet, &row[3..])?
+    } else {
+        return Err("syntax");
+    };
+    Ok(Cursor { slot, reader: line, revision, width, forward, query })
+}
+
+pub struct Page {
+    pub before: Cursor,
+    pub after: Cursor,
+    pub hits: Vec<Hit>,
+}
+
+// Read just one page. In particular the caller never copies an unbounded
+// remainder into a cursor. A forward page may cross destinations.
+fn from_source(stock: &Inventory, query: Request, width: usize) -> Vec<Hit> {
+    let mut hits = Vec::new();
+    let mut i = stock.sources.seek(query.key, query.window.start);
+    while i < stock.sources.len() && hits.len() < width {
+        let whole = stock.sources.at(i);
+        if whole.source.master != query.key || whole.source.low >= query.window.end {
+            break;
+        }
+        if let Some(hit) = whole.clip_source(query.window) {
+            hits.push(hit);
+        }
+        i += 1;
+    }
+    hits
+}
+
+fn from_destination(stock: &Inventory, query: Request, width: usize) -> Vec<Hit> {
+    let bin = &stock.bins[query.key];
+    let mut hits = Vec::new();
+    let mut i = crate::index::seek_offset(&bin.offsets, query.window.start);
+    while i < bin.runs.len() && hits.len() < width {
+        if bin.offsets[i] >= query.window.end { break; }
+        let whole = Hit::whole(query.key, bin.offsets[i], bin.runs[i]);
+        if let Some(hit) = whole.clip_destination(query.window) {
+            hits.push(hit);
+        }
+        i += 1;
+    }
+    hits
+}
+
+pub fn read(stock: &Inventory, cursor: Cursor) -> Page {
+    let hits = if cursor.forward {
+        from_source(stock, cursor.query, cursor.width)
+    } else {
+        from_destination(stock, cursor.query, cursor.width)
+    };
+    let mut next = cursor.position();
+    for hit in &hits { next += hit.range.length(); }
+    let after = cursor.advanced(next);
+    Page { before: cursor, after, hits }
+}
+
+impl Page {
+    pub fn describe(&self, stock: &Inventory, sheet: &Sheet) -> String {
+        let c = self.before;
+        let next = if self.after.finished() {
+            String::from("end")
+        } else {
+            format!("{}", self.after.position())
+        };
+        let prefix = format!("page {}/{}@{}:{}->{}", c.slot, c.reader, c.revision,
+            c.position(), next);
+        crate::trace::render(stock, sheet, &self.hits, &prefix)
+    }
+
+    pub fn valid(&self, stock: &Inventory, expected: Cursor) -> bool {
+        if !self.before.same(expected) || self.hits.is_empty()
+            || self.hits.len() > expected.width {
+            return false;
+        }
+        let mut next = expected.position();
+        for hit in &self.hits {
+            if hit.slot >= stock.bins.len() || hit.range.start >= hit.range.end
+                || hit.source.low >= hit.source.high || hit.source.length() != hit.range.length() {
+                return false;
+            }
+            if expected.forward {
+                if hit.source.master != expected.query.key || hit.source.low != next {
+                    return false;
+                }
+                next = hit.source.high;
+            } else {
+                if hit.slot != expected.query.key || hit.range.start != next {
+                    return false;
+                }
+                next = hit.range.end;
+            }
+            if next > expected.query.window.end { return false; }
+        }
+        if !self.after.same(expected.advanced(next)) { return false; }
+        if !self.after.finished() && self.hits.len() != expected.width { return false; }
+        // Bind both the page boundary and every position and direction to
+        // the selected inventory. Do not rely on the message's own counts.
+        let query = Request {
+            key: expected.query.key,
+            window: Window { start: expected.position(), end: next },
+        };
+        let check = if expected.forward {
+            stock.sources.find(query)
+        } else {
+            crate::index::back(stock, query)
+        };
+        crate::audit::agree(&self.hits, &check.hits)
+    }
+}

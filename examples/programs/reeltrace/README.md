@@ -9,7 +9,7 @@ p=examples/programs/reeltrace
 mkdir -p target/reeltrace
 rustc --edition 2024 -O "$p/witness.rs" -o target/reeltrace/witness
 for engine in interpreter native rust; do
-    python3 -B "$p/check.py" "$engine" --through 9
+    python3 -B "$p/check.py" "$engine" --through 10
 done
 ```
 
@@ -51,3 +51,12 @@ Between `begin` and `commit` submit changes only. The first failure
 discards the group, later lines are skipped until commit and rollback
 identifies the failed record and unchanged revision. An uncommitted draft
 dies at the end of its log.
+
+`?open SLOT WIDTH find MASTER START END` or
+`?open SLOT WIDTH back KIND ID START END` returns the first 1–32 runs.
+The reply shows `SLOT/OPEN_LINE@REVISION:FROM->NEXT`. Use
+`?next SLOT OPEN_LINE NEXT` or `?cancel SLOT OPEN_LINE NEXT` exactly once.
+Coordinates follow the query's direction of lookup and increase even for
+reversed runs. `end` closes the slot. Slots 0 and 1 can share one saved
+revision while the working copy changes. A second distinct saved revision
+is refused until the last pin goes away. `?pins` lists retained counts.
