@@ -53,3 +53,25 @@ def effects(rows, best):
         lines.extend(" ".join((rule, *item)) for item in items)
     lines.append("blocked" if edits["block"] else "allowed")
     return lines
+
+
+def preview(rows, best, cancel=False):
+    lines = effects(rows, best)
+    if cancel:
+        lines.append("cancelled")
+    deleted = set(best) if not cancel and lines[-1] == "allowed" else set()
+    for child in sorted(deleted, key=lambda c: (best[c][0], c)):
+        lines.append(f"removed {rows[child][0]} {child}")
+    for child, (table, fields) in sorted(rows.items()):
+        if child in deleted:
+            continue
+        changed = 0
+        shown = []
+        for key, edge in sorted(fields.items()):
+            if edge and edge[1] in deleted:
+                assert edge[0] == "clear"
+                edge = None
+                changed += 1
+            shown.append(key + ":" + (":".join(edge) if edge else "-"))
+        lines.append(" ".join(["row", table, child, str(changed), *shown]))
+    return lines

@@ -91,6 +91,7 @@ fn solve(line: &str) -> Result<String, String> {
     let roots = request(&rows, ids)?;
     match mode {
         "validate" => Ok(format!("valid {} {}", rows.len(), roots.len())),
+        "preview" => Ok(trial(&mut rows.clone(), &causes(&rows, &roots))),
         "effects" => Ok(effects(&rows, &causes(&rows, &roots))),
         "reasons" => Ok(reasons(&causes(&rows, &roots), None)),
         m if m.starts_with("why:") => {
@@ -180,4 +181,36 @@ fn effects(rows: &Rows, plan: &Causes) -> String {
         }
     }
     result + if blocked { "\nblocked" } else { "\nallowed" }
+}
+
+fn trial<'a>(rows: &mut Rows<'a>, plan: &Causes<'a>) -> String {
+    let mut text = effects(rows, plan);
+    if text.ends_with("\nallowed") {
+        let mut removed: Vec<_> = plan.iter().map(|(&id, &(d, _, _))| (d, id)).collect();
+        removed.sort_unstable();
+        for (_, id) in removed {
+            let row = rows.remove(id).unwrap();
+            text += &format!("\nremoved {} {id}", row.table);
+        }
+        for row in rows.values_mut() {
+            for edge in row.fields.values_mut() {
+                if plan.contains_key(edge.1) {
+                    assert_eq!(edge.0, "clear");
+                    *edge = ("-", "");
+                    row.edits += 1;
+                }
+            }
+        }
+    }
+    for (id, row) in rows.iter() {
+        text += &format!("\nrow {} {id} {}", row.table, row.edits);
+        for (key, (rule, target)) in &row.fields {
+            text += &format!(" {key}:{rule}");
+            if !target.is_empty() {
+                assert!(rows.contains_key(target));
+                text += &format!(":{target}");
+            }
+        }
+    }
+    text
 }

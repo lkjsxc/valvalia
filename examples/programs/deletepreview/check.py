@@ -1,4 +1,5 @@
 """Compare one valvalia engine and Rust with written answers and a Python oracle."""
+from itertools import product
 import oracle
 import argparse
 import os
@@ -82,6 +83,27 @@ def cases(stage):
         for case, rows, roots in inputs("effects"):
             yield f"effects|{case}", "\n".join(oracle.effects(rows, oracle.paths(rows, roots)))
 
+    if stage >= 6:
+        for name in ("graph", "cascade", "reasons", "effects"):
+            for case, rows, roots in inputs(name):
+                yield f"preview|{case}", preview(rows, roots)
+
+
+def preview(rows, roots):
+    best = oracle.paths(rows, roots)
+    assert set(best) == least(rows, roots)
+    return "\n".join(oracle.preview(rows, best))
+
+
+def exhaustive():
+    choices = ["-"] + [rule + ":" + name for rule in ("cascade", "clear", "block")
+                       for name in "ABC"]
+    for triple in product(choices, repeat=3):
+        source = ";".join(f"t:{name},f:{value}" for name, value in zip("ABC", triple))
+        rows = graph(source)
+        for ids in ("A", "A,B"):
+            yield f"preview|{source}|{ids}", preview(rows, set(ids.split(",")))
+
 
 def boundary_cases():
     rows = ";".join(f"x:R{i}" for i in range(256))
@@ -104,7 +126,7 @@ def compare(label, result, wanted):
         raise AssertionError(f"{label} case {i+1} got {a[i:i+1]!r} expected {b[i:i+1]!r}")
 
 
-def mutation(command):
+def mutation(command, stage):
     scratch = OUT / "early"
     scratch.mkdir(exist_ok=True)
     for module in HERE.glob("*.vva"):
@@ -117,22 +139,31 @@ def mutation(command):
     path.write_text(before.replace(guard, "if depth[child] != UNSEEN && "
                     "!(link.rule == Rule::Block && depth[link.to] < depth[child]) { continue; }"))
     pair = list(inputs("effects"))[:2]
-    data = "".join(f"effects|{case}\n" for case, _, _ in pair).encode()
-    expected = ["\n".join(oracle.effects(rows, oracle.paths(rows, roots))) + "\n"
+    mode = "preview" if stage >= 6 else "effects"
+    answer = oracle.preview if stage >= 6 else oracle.effects
+    data = "".join(f"{mode}|{case}\n" for case, _, _ in pair).encode()
+    expected = ["\n".join(answer(rows, oracle.paths(rows, roots))) + "\n"
                 for _, rows, roots in pair]
     wrong = run([*command[:2], scratch / "main.vva", *command[3:]], data)
     bad, control, end = wrong.decode().split(".\n")
     assert not end and control == expected[1] and bad != expected[0]
-    assert bad == expected[0].replace("allowed\n", "block B lock A\nblocked\n")
+    before, after = expected[0].split("allowed\n")
+    if stage >= 6:
+        assert after == "removed t A\nremoved t C\nremoved t B\n"
+        after = "row t A 0\nrow t B 0 lock:block:A p:cascade:C\nrow t C 0 p:cascade:A\n"
+    assert bad == before + "block B lock A\nblocked\n" + after
+    (OUT / "mutant").write_bytes(wrong)
     print("Early block mutant differs only by B.lock and denied status, control unchanged")
 
 
-def check(engine, stage, limits):
+def check(engine, stage, limits, full):
     OUT.mkdir(parents=True, exist_ok=True)
     rust = OUT / "reference"
     run(["rustc", "--edition=2024", "-Awarnings", HERE / "reference.rs", "-o", rust])
     command = [COMPILER, "run", HERE / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
-    examples = list(cases(stage))
+    examples = list(exhaustive() if full else cases(stage))
+    if full:
+        assert len(examples) == 2000
     if limits:
         examples.extend(boundary_cases())
     data = "".join(line + "\n" for line, _ in examples).encode()
@@ -140,11 +171,11 @@ def check(engine, stage, limits):
     (OUT / "input").write_bytes(data)
     (OUT / "expected").write_bytes(expected)
     for label, argv in [("Rust", [rust]), (engine, command)]:
-        got = run(argv, data)
+        got = run(argv, data, timeout=2400 if full or limits else 180)
         (OUT / label).write_bytes(got)
         compare(label, got, expected)
-    if stage >= 5:
-        mutation(command)
+    if stage >= 5 and not full:
+        mutation(command, stage)
     print(f"PASS {engine} through {stage}, {len(examples)} replies match Rust and Python")
 
 
@@ -153,5 +184,6 @@ if __name__ == "__main__":
     parser.add_argument("engine", choices=["interpreter", "native"])
     parser.add_argument("--through", type=int, required=True, choices=range(1, 14))
     parser.add_argument("--limits", action="store_true")
+    parser.add_argument("--exhaustive", action="store_true")
     args = parser.parse_args()
-    check(args.engine, args.through, args.limits)
+    check(args.engine, args.through, args.limits, args.exhaustive)
