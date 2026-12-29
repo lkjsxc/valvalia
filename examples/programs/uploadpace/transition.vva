@@ -1,0 +1,244 @@
+use crate::arbitrate::Book;
+use crate::model::{Action, Plan};
+use crate::queue::Client;
+use crate::read::Fault;
+use crate::slots::{Layout, Slot};
+use crate::workers::{Reply, Status};
+
+fn invalid() -> Fault {
+    Fault { kind: "protocol", at: 0 }
+}
+
+// Check the entire envelope set before reading a status or a proposed
+// balance. The worker id and the owned slot must agree, in either order.
+fn identities(replies: &[Reply], layout: &Layout, tick: usize, paid: bool) -> bool {
+    if replies.len() != layout.sizes.len() {
+        return false;
+    }
+    let mut seen = vec![false; replies.len()];
+    let closing = if paid { tick + 1 } else { tick };
+    for reply in replies {
+        let id = reply.source;
+        if id >= seen.len() || seen[id] || reply.tick != tick {
+            return false;
+        }
+        seen[id] = true;
+        let slot = &reply.state;
+        if slot.id != id || slot.tick != closing || slot.members.len() != layout.sizes[id] {
+            return false;
+        }
+        for j in 0..slot.members.len() {
+            let client = slot.members[j].id;
+            if client >= layout.places.len() {
+                return false;
+            }
+            let place = layout.places[client];
+            if place.slot != id || place.index != j {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+// Use arrival numbers as keys, independently of queue operations. There
+// can be at most 64 jobs. An active job maps to its first unsent byte.
+struct Inventory {
+    offsets: Vec<Option<usize>>,
+    closed: usize,
+}
+
+impl Inventory {
+    fn opening(plan: &Plan, slot: &Slot, layout: &Layout) -> Inventory {
+        let mut offsets = vec![None; plan.uploads.len()];
+        for member in &slot.members {
+            for head in &member.state.queue {
+                offsets[head.upload] = Some(head.offset);
+            }
+        }
+        let mut closed = 0usize;
+        for event in &plan.events {
+            if event.tick != slot.tick {
+                continue;
+            }
+            match event.action {
+                Action::Start(i) => {
+                    if layout.places[plan.uploads[i].client].slot == slot.id {
+                        offsets[i] = Some(0);
+                    }
+                }
+                Action::Cancel(i) => {
+                    if layout.places[plan.uploads[i].client].slot == slot.id {
+                        if offsets[i].is_none() {
+                            closed = event.at + 1;
+                            break;
+                        }
+                        offsets[i] = None;
+                    }
+                }
+                _ => {}
+            }
+        }
+        Inventory { offsets, closed }
+    }
+
+    fn matches(&self, plan: &Plan, slot: &Slot) -> bool {
+        let mut found = 0usize;
+        for member in &slot.members {
+            let mut floor = 0usize;
+            for head in &member.state.queue {
+                let i = head.upload;
+                if i >= plan.uploads.len() || i < floor {
+                    return false;
+                }
+                let spec = &plan.uploads[i];
+                if spec.client != member.id || spec.length != head.length ||
+                    head.offset >= head.length || self.offsets[i] != Some(head.offset) {
+                    return false;
+                }
+                floor = i + 1;
+                found += 1;
+            }
+        }
+        for offset in &self.offsets {
+            if offset.is_some() {
+                if found == 0 {
+                    return false;
+                }
+                found -= 1;
+            }
+        }
+        found == 0
+    }
+}
+
+// The smallest intervening capacity bounds the retained opening balance.
+// The last replacement alone determines the single refill and overflow.
+fn refilled(plan: &Plan, tick: usize, id: usize, before: &Client, after: &Client) -> bool {
+    let opening = before.meter.available();
+    let mut retained = opening;
+    let mut limit = before.meter.limit();
+    for event in &plan.events {
+        if event.tick == tick {
+            if let Action::Client(client, edit) = event.action {
+                if client == id {
+                    retained = retained.min(edit.capacity);
+                    limit = edit;
+                }
+            }
+        }
+    }
+    let account = after.meter.account();
+    let full = retained + limit.rate;
+    let closing = full.min(limit.capacity);
+    after.meter.limit().capacity == limit.capacity &&
+        account.opening == opening && account.added == limit.rate &&
+        account.cut == opening - retained && account.overflow == full - closing &&
+        account.spent == 0 && account.closing == closing
+}
+
+fn ordered(replies: Vec<Reply>) -> Vec<Slot> {
+    let mut indexed: Vec<Option<Slot>> = Vec::new();
+    for _ in 0..replies.len() {
+        indexed.push(None);
+    }
+    for reply in replies {
+        indexed[reply.source] = Some(reply.state);
+    }
+    let mut slots = Vec::new();
+    for slot in indexed {
+        slots.push(slot.unwrap());
+    }
+    slots
+}
+
+pub fn proposals(plan: &Plan, layout: &Layout, tick: usize, saved: &[Slot],
+                 replies: Vec<Reply>) -> Result<Vec<Slot>, Fault> {
+    if !identities(&replies, layout, tick, false) {
+        return Err(invalid());
+    }
+    let mut earliest = 0usize;
+    for reply in &replies {
+        let id = reply.source;
+        let old = &saved[id];
+        let check = Inventory::opening(plan, old, layout);
+        if let Status::Closed(at) = reply.status {
+            if check.closed != at || at == 0 {
+                return Err(invalid());
+            }
+            if earliest == 0 || at < earliest {
+                earliest = at;
+            }
+            continue;
+        }
+        let slot = &reply.state;
+        if !matches!(reply.status, Status::Offered) || check.closed != 0 ||
+            !check.matches(plan, slot) || !slot.verify(plan, layout, id, tick) {
+            return Err(invalid());
+        }
+        for j in 0..slot.members.len() {
+            let member = &slot.members[j];
+            if !refilled(plan, tick, member.id, &old.members[j].state, &member.state) {
+                return Err(invalid());
+            }
+        }
+    }
+    if earliest != 0 {
+        return Err(Fault { kind: "closed", at: earliest });
+    }
+    Ok(ordered(replies))
+}
+
+// Skip exactly the authorized byte prefix in the old queue. This includes
+// any number of complete heads and at most one partially consumed head.
+fn suffix(before: &Client, after: &Client, mut bytes: usize) -> bool {
+    let mut i = 0usize;
+    for old in &before.queue {
+        if bytes >= old.remaining() {
+            bytes -= old.remaining();
+            continue;
+        }
+        if i == after.queue.len() {
+            return false;
+        }
+        let head = after.queue[i];
+        if head.upload != old.upload || head.offset != old.offset + bytes ||
+            head.length != old.length {
+            return false;
+        }
+        bytes = 0;
+        i += 1;
+    }
+    bytes == 0 && i == after.queue.len()
+}
+
+fn paid(before: &Client, after: &Client, bytes: usize) -> bool {
+    let a = before.meter.account();
+    let b = after.meter.account();
+    before.meter.limit().capacity == after.meter.limit().capacity &&
+        a.opening == b.opening && a.added == b.added &&
+        a.cut == b.cut && a.overflow == b.overflow &&
+        a.spent == 0 && b.spent == bytes && a.closing == b.closing + bytes &&
+        suffix(before, after, bytes)
+}
+
+pub fn receipts(layout: &Layout, tick: usize, offered: &[Slot], book: &Book,
+                replies: Vec<Reply>) -> Result<Vec<Slot>, Fault> {
+    if !identities(&replies, layout, tick, true) {
+        return Err(invalid());
+    }
+    for reply in &replies {
+        if !matches!(reply.status, Status::Paid) {
+            return Err(invalid());
+        }
+        let old = &offered[reply.source];
+        for i in 0..old.members.len() {
+            let member = &old.members[i];
+            let bytes = book.cursors[member.id].total;
+            if !paid(&member.state, &reply.state.members[i].state, bytes) {
+                return Err(invalid());
+            }
+        }
+    }
+    Ok(ordered(replies))
+}

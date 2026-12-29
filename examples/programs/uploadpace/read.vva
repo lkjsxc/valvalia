@@ -1,4 +1,4 @@
-use crate::model::{Action, Event, Limit, Plan, Upload};
+use crate::model::{Action, Event, Limit, Plan, Settings, Upload};
 use crate::model::{MAX_BYTES, MAX_CREDIT, MAX_CLIENTS, MAX_EVENTS, MAX_TICKS};
 
 pub struct Fault {
@@ -52,6 +52,21 @@ impl<'a> Words<'a> {
             return Err(self.error("range"));
         }
         Ok(n)
+    }
+
+    fn settings(&mut self) -> Result<Settings, Fault> {
+        let count = self.number(1, 4)?;
+        let blocks = match self.next()? {
+            "striped" => false,
+            "block" => true,
+            _ => return Err(self.error("layout")),
+        };
+        let reverse = match self.next()? {
+            "forward" => false,
+            "reverse" => true,
+            _ => return Err(self.error("order")),
+        };
+        Ok(Settings { count, blocks, reverse })
     }
 
     fn limit(&mut self) -> Result<Limit, Fault> {
@@ -129,6 +144,11 @@ pub fn parse(line: &str) -> Result<(String, Plan), Fault> {
     let parts: Vec<&str> = line.split_whitespace().collect();
     let mut w = Words { parts, pos: 0 };
     let mode = w.next()?;
+    let settings = if mode == "team" {
+        w.settings()?
+    } else {
+        Settings { count: 2, blocks: false, reverse: false }
+    };
     let ticks = w.number(1, MAX_TICKS)?;
     let count = w.number(1, MAX_CLIENTS)?;
     let link = w.limit()?;
@@ -138,7 +158,7 @@ pub fn parse(line: &str) -> Result<(String, Plan), Fault> {
         clients.push(w.limit()?);
     }
     let mut plan = Plan {
-        ticks, link, clients,
+        settings, ticks, link, clients,
         uploads: Vec::new(), events: Vec::new(), bytes: 0,
     };
     w.events(&mut plan)?;

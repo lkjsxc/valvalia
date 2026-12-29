@@ -51,6 +51,17 @@ impl Meter {
         }
     }
 
+    pub fn limit(&self) -> Limit {
+        Limit { capacity: self.capacity, rate: self.rate }
+    }
+
+    pub fn snapshot(&self) -> Meter {
+        Meter {
+            capacity: self.capacity, rate: self.rate, credit: self.credit,
+            opening: self.opening, cut: self.cut, overflow: self.overflow, spent: self.spent,
+        }
+    }
+
     pub fn available(&self) -> usize {
         self.credit
     }

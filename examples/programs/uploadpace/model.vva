@@ -31,7 +31,15 @@ pub struct Event {
     pub action: Action,
 }
 
+#[derive(Clone, Copy)]
+pub struct Settings {
+    pub count: usize,
+    pub blocks: bool,
+    pub reverse: bool,
+}
+
 pub struct Plan {
+    pub settings: Settings,
     pub ticks: usize,
     pub link: Limit,
     pub clients: Vec<Limit>,

@@ -1,4 +1,8 @@
 mod model;
+mod team;
+mod review;
+mod transition;
+mod workers;
 mod slots;
 mod offer;
 mod arbitrate;
@@ -20,6 +24,7 @@ fn request(line: &str) -> Result<String, Fault> {
     let (mode, plan) = read::parse(line)?;
     match mode.as_str() {
         "offer" | "retry" | "fast" | "compact" => session::run(&plan, mode.as_str()),
+        "team" => team::run(&plan),
         "ledger" => serial::schedule(&plan, true, "ledger"),
         "loan" | "copy" => serial::schedule(&plan, true, mode.as_str()),
         "send" => serial::schedule(&plan, false, "send"),

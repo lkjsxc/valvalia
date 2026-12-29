@@ -1,5 +1,5 @@
 use crate::model::{Action, Plan};
-use crate::queue::Client;
+use crate::queue::{Client, Head};
 use crate::meter::Account;
 use crate::trace::Trace;
 
@@ -102,6 +102,21 @@ impl Audit {
         }
         assert!(next < plan.clients.len());
         self.text.push_str(&format!("next {} {}\n", tick, next));
+    }
+
+    pub fn recover(&self, plan: &Plan, pending: &[Head]) {
+        let mut index = 0usize;
+        for i in 0..self.jobs.len() {
+            let job = &self.jobs[i];
+            let length = plan.uploads[i].length;
+            if job.active(length) {
+                assert!(index < pending.len());
+                let head = pending[index];
+                assert!(head.upload == i && head.length == length && head.offset == job.sent);
+                index += 1;
+            }
+        }
+        assert!(index == pending.len());
     }
 
     pub fn finish(&mut self, plan: &Plan) {

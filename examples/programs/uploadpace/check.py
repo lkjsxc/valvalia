@@ -10,6 +10,7 @@ import tempfile
 import benchmark
 import oracle
 import ownership
+import thread_checks
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -71,16 +72,12 @@ def cases(stage):
                 yield "offer " + row.split(" ", 1)[1], expected
     if stage >= 8:
         yield from oracle.workloads(HERE / "fixtures/retry.txt")
-
-
     if stage >= 9:
         yield from oracle.workloads(HERE / "fixtures/fast.txt")
         for fixture in ("ledger", "changes", "retry", "sharing", "offers"):
             for row, _ in oracle.workloads(HERE / f"fixtures/{fixture}.txt"):
                 fast = "fast " + row.split(" ", 1)[1]
                 yield fast, oracle.answer(fast)
-
-
     if stage >= 10:
         for row, expected in oracle.workloads(HERE / "fixtures/ledger.txt"):
             for mode in ("loan", "copy"):
@@ -205,13 +202,15 @@ def verify(engine, stage, work):
         benchmark.verify(engine, model, V, FLAGS, run)
     if stage >= 12:
         ownership.verify(engine, work, V, FLAGS, run)
+    if stage >= 13:
+        thread_checks.verify(engine, model, V, FLAGS, run, compare, work)
     return len(samples)
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 13))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 14))
     args = parser.parse_args()
     target = ROOT / "target" / "uploadpace"
     target.mkdir(parents=True, exist_ok=True)

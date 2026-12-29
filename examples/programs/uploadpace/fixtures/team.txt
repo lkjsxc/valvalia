@@ -1,0 +1,4 @@
+ledger 5 5 4 3 0 8 5 1 0 0 2 5 5 3 7 5 4 5 2 0 start 0 A 1 0 start 0 B 5 0 start 1 idle 4 0 start 2 C 4 0 start 3 D 5 1 cancel C 1 start 4 E 9 2 client 0 1 0 2 client 0 6 3 2 link 0 0 3 client 1 2 1 4 link 7 7
+ledger 4 2 2 2 0 6 4 1 8 8 0 start 0 pieces 7 0 start 1 other 6 1 link 0 0 1 start 0 behind 2 1 start 0 tail 3 2 cancel behind 3 start 1 late 1
+ledger 3 1 0 0 0 4 2 0 start 0 locked 8 1 start 0 more 2 2 client 0 0 3
+ledger 4 2 1 1 0 1 1 1 1 1 0 start 0 A 2 0 start 1 B 2

@@ -16,11 +16,15 @@ pub struct Layout {
 
 impl Layout {
     pub fn striped(clients: usize, count: usize) -> Layout {
+        Layout::grouped(clients, count, false)
+    }
+
+    pub fn grouped(clients: usize, count: usize, blocks: bool) -> Layout {
         assert!(count >= 1 && count <= 4);
         let mut places = Vec::new();
         let mut sizes = vec![0usize; count];
         for id in 0..clients {
-            let slot = id % count;
+            let slot = if blocks { id * count / clients } else { id % count };
             places.push(Place { slot, index: sizes[slot] });
             sizes[slot] += 1;
         }

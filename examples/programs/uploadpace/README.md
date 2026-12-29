@@ -94,6 +94,56 @@ borrowed credit field directly or returns a bounded value to install after
 the join. Both leave the link refill with the owner. The thread grant is
 an upper bound and a width of one runs the calls in order.
 
+## Parallel planning
+
+Replace `ledger` with `team slots layout order` to plan the same workload
+using persistent client groups. For example, the two-client case below
+finishes A at tick 2 and B at tick 3.
+
+```text
+team 2 striped reverse 4 2 1 1 0 1 1 1 1 1 0 start 0 A 2 0 start 1 B 2
+```
+
+Choose 1–4 slots. In `striped` layout client i goes to i modulo slots. In
+`block` layout it goes to floor(i × slots / N). Empty slots participate.
+Use `forward` or `reverse` to select the order in which the owner receives
+the joined replies in **both** passes. Delivery order has no effect on the
+order of clients in a circuit.
+
+1. The [workers](workers.vva) keep their state by slot number across calls.
+   For two slots, `std::task::update` gives both jobs the same snapshot and
+   delivers two owned proposals to the owner. Other widths use
+   `std::slice::par_for_each` with one private result per slot. Each job
+   copies only its own clients. No worker has an I/O grant.
+2. The [receiver](transition.vva) checks a complete set of identities and
+   ticks before reading the payloads. It checks queues by upload number,
+   credit by the smallest intervening capacity, and offers by exact prefix.
+   If several cancellations fail, the earliest input word wins.
+3. The [owner](team.vva) tentatively refills the link and chooses winners
+   over all slots. A [second pass](review.vva) replays the expanded runs
+   against the queues, removing exhausted clients from a ring. It checks the
+   last winner's successor, link debit and grant totals.
+4. Each worker tries the previous tick's saved grant first, including empty
+   batches. It must refuse it. It then spends the current grant on a copy
+   of its proposed state. The owner compares each receipt with the authorized
+   suffix and closing credit before installing the new state. At shutdown it
+   takes back every queued suffix in arrival order and checks it against the
+   final ledger, even if the link never reopened.
+
+A malformed internal reply gives `error protocol 0`. The [protocol
+checks](protocol.vva) damage replies after the join, then deliver correct
+ones from the same saved state. The [parallel driver](thread_checks.py)
+checks paired calls in the emitted valvalia IR. It compares serial and team
+ledgers against the token oracle and Rust scoped workers for grants of 1, 2
+and 4 threads. On Linux it also samples the native process's task directory
+during repeated plans. Sampling can miss short-lived tasks. Slot counts
+are independent of Linux thread counts.
+
+A future worker pool could keep slot state and reject replies from stale
+rounds. This program uses only the scoped and slice calls above. The owner
+would still have to validate each upload prefix, award the last link credit
+and move the circular pointer.
+
 ## Timing the owner
 
 [The speed fixtures](fixtures/speed.txt) name a full link, uneven demand and
@@ -138,9 +188,20 @@ p=examples/programs/uploadpace
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out --grant threads=2 < "$p/fixtures/bounds.txt"
 awk '{$1="byte"; print; $1="rounds"; print}' "$p/fixtures/speed.txt" |
   "$VALVALIA_COMPILER" run "$p/profile.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out --grant clock
-python3 -B "$p/check.py" interpreter --through 12
-python3 -B "$p/check.py" native --through 12
+sed 's/^ledger /team 2 striped reverse /' "$p/fixtures/team.txt" |
+  "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter --grant input --grant out --grant threads=2
+mkdir -p target/uploadpace
+rustc --edition=2021 -O "$p/witness.rs" -o target/uploadpace/witness
+sed 's/^ledger /team 2 striped reverse /' "$p/fixtures/team.txt" | target/uploadpace/witness
+python3 -B "$p/check.py" interpreter --through 13
+python3 -B "$p/check.py" native --through 13
 ```
+
+Choose a cumulative stage from 1 to 13 with `--through`. The full driver
+uses Python 3.10 or later, rustc and a Linux host with procfs. It runs
+one engine per invocation and writes temporary files under
+`target/uploadpace/`. The main entry takes only input, output and threads.
+Only the timing entries need a clock.
 
 In the first case of [pointer.txt](fixtures/pointer.txt) each meter has one
 credit per tick. Both uploads arrive at tick 0 and need two bytes. The

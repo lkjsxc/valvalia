@@ -1,4 +1,5 @@
 mod timing;
+mod threaded;
 use std::collections::VecDeque;
 use std::fmt::Write;
 use std::io::{self, Read};
@@ -58,7 +59,7 @@ enum Event {
 }
 
 fn simulate(mut link: (usize, usize), mut clients: Vec<(usize, usize)>,
-            jobs: &[Job], calendar: &[Vec<Event>], mode: &str) -> Check<String> {
+            jobs: &[Job], calendar: &[Vec<Event>], mode: &str, team: Option<&threaded::Team>) -> Check<String> {
     let mut stats = timing::Stats::default();
     let timing = matches!(mode, "byte" | "rounds");
     let details = mode != "send" && mode != "inspect";
@@ -104,7 +105,10 @@ fn simulate(mut link: (usize, usize), mut clients: Vec<(usize, usize)>,
         let timed = timing.then(|| stats.measure(jobs, &ready, &remaining, &credit, shared,
                                                  circle.clone(), mode == "rounds"));
         let mut sends: Vec<(usize, usize, usize)> = vec![];
-        while shared > 0 {
+        if let Some(workers) = team {
+            sends = workers.decide(jobs, &mut ready, &mut credit, &mut remaining, &mut circle, &mut shared);
+        }
+        while team.is_none() && shared > 0 {
             let Some(skip) = circle.iter().position(|&i| !ready[i].is_empty() && credit[i] > 0)
                 else { break; };
             circle.rotate_left(skip);
@@ -118,7 +122,6 @@ fn simulate(mut link: (usize, usize), mut clients: Vec<(usize, usize)>,
             }
             shared -= 1;
             credit[winner] -= 1;
-            last[job] = t;
             remaining[job] -= 1;
             if remaining[job] == 0 {
                 ready[winner].pop_front();
@@ -128,6 +131,7 @@ fn simulate(mut link: (usize, usize), mut clients: Vec<(usize, usize)>,
             answer.verify(circle[0], &sends);
         }
         for (id, start, len) in sends {
+            last[id] = t;
             writeln!(output, "send {t} {} {start} {len}", jobs[id].name).unwrap();
         }
         if details {
@@ -176,6 +180,7 @@ fn request(line: &str) -> Check<String> {
     }
     let mut input = Tokens { words: line.split_whitespace(), offset: 0 };
     let mode = input.take()?;
+    let team = if mode == "team" { Some(threaded::Team::parse(&mut input)?) } else { None };
     let ticks = input.integer(1, 128)?;
     let n = input.integer(1, 16)?;
     let link = input.pair()?;
@@ -228,11 +233,11 @@ fn request(line: &str) -> Check<String> {
         jobs.push(Job { client, name, size });
     }
     match mode {
-        "send" | "ledger" | "offer" | "retry" | "fast" | "loan" | "copy" | "byte" | "rounds" =>
-            simulate(link, clients, &jobs, &calendar, mode),
+        "send" | "ledger" | "offer" | "retry" | "fast" | "loan" | "copy" | "byte" | "rounds" | "team" =>
+            simulate(link, clients, &jobs, &calendar, mode, team.as_ref()),
         "inspect" => {
             if cancellation {
-                simulate(link, clients, &jobs, &calendar, mode)?;
+                simulate(link, clients, &jobs, &calendar, mode, team.as_ref())?;
             }
             Ok(format!("valid {ticks} {n} {events} {total}\n"))
         }
