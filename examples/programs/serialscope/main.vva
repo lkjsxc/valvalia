@@ -1,3 +1,4 @@
+mod data;
 mod decoder;
 mod sampling;
 mod levels;
@@ -13,6 +14,7 @@ fn dispatch(line: &str, c: &capture::Capture) -> String {
     let command = line.split_ascii_whitespace().next().unwrap();
     match command {
         "votes" => decoder::describe(c),
+        "data" => data::describe(c),
         "runs" => capture::describe(c),
         "levels" => levels::describe(c),
         _ => String::from("error 0 1 command\n"),

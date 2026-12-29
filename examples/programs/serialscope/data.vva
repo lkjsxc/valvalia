@@ -1,0 +1,48 @@
+use crate::capture::Capture;
+use crate::decoder::{scan, Events};
+use crate::sampling::Vote;
+
+#[derive(Clone, Copy)]
+pub struct Byte {
+    pub value: usize,
+    pub known: usize,
+}
+
+impl Byte {
+    pub fn empty() -> Self {
+        Self { value: 0, known: 0 }
+    }
+
+    pub fn receive(&mut self, vote: Vote) {
+        if vote.high {
+            self.value |= 1usize << self.known;
+        }
+        self.known += 1;
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Reading {
+    pub trial: usize,
+    pub start: usize,
+    pub tick: usize,
+    pub data: Byte,
+}
+
+fn write(out: &mut String, side: usize, events: &Events) {
+    for r in &events.readings {
+        if r.data.known == 0 {
+            out.push_str(&format!("false {} {} {} {}\n", side, r.trial, r.start, r.tick));
+        } else {
+            out.push_str(&format!("data {} {} {} {} {}\n",
+                side, r.trial, r.start, r.tick, r.data.value));
+        }
+    }
+}
+
+pub fn describe(c: &Capture) -> String {
+    let mut out = String::new();
+    write(&mut out, 1, &scan(c, &c.tx));
+    write(&mut out, 2, &scan(c, &c.rx));
+    out
+}

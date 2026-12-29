@@ -88,6 +88,7 @@ fn describe(c: &Capture) -> String {
 fn analyze(cmd: &str, c: &Capture) -> String {
     match cmd {
         "votes" => votes(c),
+        "data" => data(c),
         "runs" => describe(c),
         "levels" => levels(c),
         _ => "error 0 1 command\n".into(),
@@ -158,6 +159,7 @@ struct Vote {
 #[derive(Default)]
 struct Events {
     votes: Vec<Vote>,
+    readings: Vec<(usize, usize, usize, Option<usize>)>,
 }
 
 fn scan(c: &Capture, w: &[Run]) -> Events {
@@ -166,9 +168,11 @@ fn scan(c: &Capture, w: &[Run]) -> Events {
     let mut trial = 0;
     let mut start = None;
     let mut mask = 0;
+    let mut data = 0;
     for (i,t) in ticks.iter().enumerate() {
         if t.fall && start.is_none() {
             start = Some(i);
+            data = 0;
             trial += 1;
         }
         let Some(s) = start else {continue};
@@ -180,7 +184,18 @@ fn scan(c: &Capture, w: &[Run]) -> Events {
             let high = matches!(mask, 3 | 5 | 6 | 7);
             result.votes.push(Vote { trial, bit, center, mask, high });
             mask = 0;
-            if bit == 10 { start = None; }
+            match bit {
+                0 if high => {
+                    result.readings.push((trial, s, i, None));
+                    start = None;
+                }
+                1..=8 => {
+                    data += (high as usize) << (bit-1);
+                    if bit == 8 { result.readings.push((trial, s, i, Some(data))); }
+                }
+                10 => start = None,
+                _ => (),
+            }
         }
     }
     result
@@ -192,6 +207,21 @@ fn votes(c: &Capture) -> String {
         for v in scan(c, w).votes {
             let m = v.center;
             writeln!(out, "vote {} {} {} {} {m} {} {} {}", i+1, v.trial, v.bit, m-1, m+1, v.mask, v.high).unwrap();
+        }
+    }
+    out
+}
+
+fn data(c: &Capture) -> String {
+    let mut out = String::new();
+    for (i, wire) in c.wires.iter().enumerate() {
+        let side = i+1;
+        for (trial, s, tick, value) in scan(c, wire).readings {
+            if let Some(v) = value {
+                writeln!(out, "data {side} {trial} {s} {tick} {v}").unwrap();
+            } else {
+                writeln!(out, "false {side} {trial} {s} {tick}").unwrap();
+            }
         }
     }
     out

@@ -81,6 +81,8 @@ def trials(sweep, preset):
             mask = sum(count_high(sweep, m+j-1, m+j) << j for j in range(3))
             votes.append((k, m, mask, high))
             busy = m+1
+            if k == 0 and high:
+                break
         yield start, votes
 
 
@@ -107,3 +109,29 @@ def sampling():
         yield c.line("votes"), "@1\n" + "".join(
             row for side, runs in enumerate((c.tx, c.rx), 1)
             for row in vote_rows(side, Sweep(runs), c.preset))
+
+def value(votes):
+    return sum(high << (k-1) for k, _, _, high in votes[1:9])
+
+
+def data_rows(side, sweep, preset):
+    for trial, (s, votes) in enumerate(trials(sweep, preset), 1):
+        if votes and votes[0][3]:
+            yield f"false {side} {trial} {s} {votes[0][1]+1}\n"
+        elif len(votes) >= 9:
+            yield f"data {side} {trial} {s} {votes[8][1]+1} {value(votes)}\n"
+
+
+def start_cases():
+    yield Case([(1, 100), (3, 900)] + frame(129), [(100, 100)])
+    # Falling on tick three must be ignored even though this vote rejects.
+    yield Case([(1, 100), (2, 900), (50, 100)], frame(85)+frame(170))
+    yield Case(frame(255, "O8"), frame(0, "O8"), "O8")
+    yield Case(frame(1) + [(1, 100)], [(35, 100)])
+
+
+def starts():
+    for c in start_cases():
+        yield c.line("data"), "@1\n" + "".join(
+            row for side, runs in enumerate((c.tx, c.rx), 1)
+            for row in data_rows(side, Sweep(runs), c.preset))

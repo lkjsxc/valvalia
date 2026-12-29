@@ -1,3 +1,4 @@
+use crate::data::{Byte, Reading};
 use crate::capture::{Capture, Wire};
 use crate::levels::Signal;
 use crate::sampling::{Vote, Window};
@@ -9,16 +10,18 @@ pub struct Decoder {
     pub active: bool,
     pub trials: usize,
     pub start: usize,
+    pub data: Byte,
     pub window: Window,
 }
 
 pub struct Events {
+    pub readings: Vec<Reading>,
     pub votes: Vec<Vote>,
 }
 
 impl Events {
     pub fn empty() -> Self {
-        Self { votes: Vec::new() }
+        Self { readings: Vec::new(), votes: Vec::new() }
     }
 }
 
@@ -30,6 +33,7 @@ impl Decoder {
             active: false,
             trials: 0,
             start: 0,
+            data: Byte::empty(),
             window: Window::at(0, width),
         }
     }
@@ -38,12 +42,25 @@ impl Decoder {
         self.active = true;
         self.trials += 1;
         self.start = self.tick;
+        self.data = Byte::empty();
         self.window = Window::at(self.tick, width);
     }
 
     fn decide(&mut self, vote: Vote, events: &mut Events) {
         events.votes.push(vote);
-        if vote.bit == 10 {
+        let rejected = vote.bit == 0 && vote.high;
+        if vote.bit >= 1 && vote.bit <= 8 {
+            self.data.receive(vote);
+        }
+        if rejected || vote.bit == 8 {
+            events.readings.push(Reading {
+                trial: self.trials,
+                start: self.start,
+                tick: self.tick,
+                data: self.data,
+            });
+        }
+        if rejected || vote.bit == 10 {
             self.active = false;
         }
     }
