@@ -84,3 +84,14 @@ def replay(added, events, pct, defaults):
                 action = "accepted"
         out += f"{job} {version} {action}\n" + summary(added, jobs, pct, defaults)
     return out
+
+
+def one_record_peak(delays, sizes):
+    """The first nonempty block holds one complete record. EOF follows."""
+    head = peak = 0
+    for now in range(max(delays) + 2):
+        staged = sum(size for i, size in enumerate(sizes) if i >= head and delays[i] <= now)
+        peak = max(peak, staged)
+        while head < len(delays) and delays[head] < now:
+            head += 1
+    return peak

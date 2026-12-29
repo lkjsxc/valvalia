@@ -1,8 +1,9 @@
 """Generate complete expected output before invoking either reader."""
 import argparse
+from itertools import permutations
 import difflib
 import edits
-from oracle import lcov, summary, replay
+from oracle import lcov, summary, replay, one_record_peak
 import os
 from pathlib import Path
 import subprocess
@@ -176,13 +177,28 @@ def cases(t, n):
         events = [("A", 1, "0 cancel"), ("B", 1, "0 cancel"), ("A", 2, "0 sequence"),
                   ("B", 2, "0 sequence"), ("A", 1, pair(0, 0)), ("B", 1, pair(0, 1))]
         t.case(f"serial 100 retry.diff retry.jobs {t.put(plan)}",
-               replay([("f", 4), ("f", 5)], events, 100, {}) + "stale 1\n")
+               replay([("f", 4), ("f", 5)], events, 100, {}) + "stale 1 peak 98\n")
+    if n >= 10:
+        events = [("A", 1, pair(1, 0)), ("B", 1, pair(0, 1)), ("A", 2, pair(0, 0))]
+        headers = ["A 1 a.info", "B 1 b.info", "A 2 retry.info"]
+        for delays in [*permutations((0, 2, 4)), (0, 0, 0)]:
+            plan = t.put("".join(f"{h} | 64 {d} normal\n" for h, d in zip(headers, delays)))
+            peak = one_record_peak(delays, [49]*3)
+            answer = replay([("f", 4), ("f", 5)], events, 100, {}) + f"stale 0 peak {peak}\n"
+            for op in ["serial", "reverse"]:
+                t.case(f"{op} 100 retry.diff retry.jobs {plan}", answer)
+        many = t.put(lcov([("x"*180 + str(i), "f", {}) for i in range(21)]))
+        plan = t.put(f"A 1 {many} | 4096 0 normal\n")
+        # 20 records stage, then the 21st breaks the per-attempt bound.
+        t.case(f"serial 100 retry.diff retry.jobs {plan}",
+               replay([("f", 4), ("f", 5)], [("A", 1, "102 pending")], 100, {})
+               + "stale 0 peak 3970\n")
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=("interpreter", "native"))
-    p.add_argument("--through", type=int, choices=range(1, 10), required=True)
+    p.add_argument("--through", type=int, choices=range(1, 11), required=True)
     args = p.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:

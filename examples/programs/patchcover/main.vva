@@ -1,5 +1,6 @@
 //! Patch Cover. One request per line, one dot after each response.
 mod text;
+mod publication;
 mod worker;
 mod pending;
 mod schedule;
@@ -21,7 +22,7 @@ fn execute(files: &mut ReadDirectory, cmd: &str) -> Result<String, Fault> {
     let name = words.next().ok_or(bad(0, "command"))?;
     let mut out = String::new();
     match op {
-        "jobs" | "retry" | "blocks" | "serial" => {
+        "jobs" | "retry" | "blocks" | "serial" | "reverse" => {
             let gate = summary::Gate::new(text::number(name, 0, 100)?);
             let diff = read(files, words.next().ok_or(bad(0, "command"))?)?;
             let source = read(files, words.next().ok_or(bad(0, "command"))?)?;
@@ -33,8 +34,8 @@ fn execute(files: &mut ReadDirectory, cmd: &str) -> Result<String, Fault> {
             } else {
                 let book = book::Book::new(&patch, names.ids.len());
                 let mut owner = retry::Owner { patch: &patch, names: &names, gate: &gate, book };
-                if op == "serial" {
-                    dispatch::execute(files, &mut owner, &plan, &mut out)?;
+                if op == "serial" || op == "reverse" {
+                    dispatch::execute(op == "reverse", files, &mut owner, &plan, &mut out)?;
                 } else {
                     owner.replay(op == "blocks", files, &plan, &mut out)?;
                 }

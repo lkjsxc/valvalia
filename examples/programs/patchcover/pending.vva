@@ -1,5 +1,6 @@
 //! The owner accepts messages only for a live ticket, in exact sequence.
 //! Records never become visible on their own.
+use crate::publication::{cost, BUDGET};
 use crate::lcov::Report;
 use crate::text::{bad, Fault};
 use crate::worker::{Body, Message, Ticket};
@@ -10,15 +11,17 @@ pub struct Pending {
     report: Report,
     failure: Option<Fault>,
     pub done: bool,
+    pub bytes: usize,
 }
 
 impl Pending {
     pub fn new(ticket: Ticket) -> Pending {
-        Pending { ticket, next: 0, report: Report::new(), failure: None, done: false }
+        Pending { ticket, next: 0, report: Report::new(), failure: None, done: false, bytes: 0 }
     }
 
     pub fn reject(&mut self, error: Fault) {
         self.failure = Some(error);
+        self.bytes = 0;
         self.done = true;
         self.report = Report::new();
     }
@@ -36,6 +39,12 @@ impl Pending {
         self.next += 1;
         match message.body {
             Body::Record(record) => {
+                let size = cost(&record);
+                if size > BUDGET - self.bytes {
+                    self.reject(bad(record.at, "pending"));
+                    return true;
+                }
+                self.bytes += size;
                 if let Err(e) = self.report.stage(record, default) {
                     self.reject(e);
                 }
@@ -50,6 +59,7 @@ impl Pending {
         if !self.done {
             return Err(bad(0, "unfinished"));
         }
+        self.bytes = 0;
         if let Some(error) = self.failure.take() {
             return Err(error);
         }
