@@ -81,6 +81,9 @@ fn request(block: &str) -> Result<String, Error> {
         return Err((0, "layers"));
     }
     let (p, f) = parse(source)?;
+    if *mode == "route" {
+        return Ok((k..k + count).map(|z| route(&p, &f, z)).collect());
+    }
     if *mode == "segments" {
         return Ok(sections(&p, &f, k..k + count));
     }
@@ -155,4 +158,90 @@ fn sections(p: &[P], f: &[(usize, Tri)], heights: std::ops::Range<i64>) -> Strin
         out += &rows;
     }
     out
+}
+
+impl Ord for Q {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        (self.0 * other.1).cmp(&(self.1 * other.0))
+    }
+}
+impl PartialOrd for Q {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl std::ops::Sub for Q {
+    type Output = Self;
+    fn sub(self, b: Self) -> Self {
+        Self::new(self.0 * b.1 - self.1 * b.0, self.1 * b.1)
+    }
+}
+fn lerp(a: Point, b: Point, y: Q) -> Q {
+    let dx = b.0 - a.0;
+    let dy = b.1 - a.1;
+    let m = y - a.1;
+    let delta = Q::new(dx.0 * m.0 * dy.1, dx.1 * m.1 * dy.0);
+    let a = a.0;
+    Q::new(a.0 * delta.1 + delta.0 * a.1, a.1 * delta.1)
+}
+
+fn route(p: &[P], faces: &[(usize, Tri)], k: i64) -> String {
+    use std::collections::BTreeMap;
+    let mut graph: BTreeMap<Point, Vec<Point>> = BTreeMap::new();
+    let mut rows: BTreeMap<i64, Vec<Q>> = BTreeMap::new();
+    for (_, face) in faces {
+        if let Some([a, b]) = cut(p, *face, k) {
+            graph.entry(a).or_default().push(b);
+            graph.entry(b).or_default().push(a);
+            for j in -64..64 {
+                let y = Q(2 * j + 1, 2);
+                if (a.1 <= y) != (b.1 <= y) {
+                    rows.entry(j).or_default().push(lerp(a, b, y));
+                }
+            }
+        }
+    }
+    let mut text = format!("layer {k}\n");
+    while let Some((a, adj)) = graph.pop_first() {
+        let mut next = *adj.iter().min().unwrap();
+        let mut prev = a;
+        write!(text, "loop {},{}", a.0, a.1).unwrap();
+        while next != a {
+            write!(text, " {},{}", next.0, next.1).unwrap();
+            let pair = graph.remove(&next).unwrap();
+            (prev, next) = (next, *pair.iter().find(|x| **x != prev).unwrap());
+        }
+        writeln!(text, " {},{}", a.0, a.1).unwrap();
+    }
+    let mut end = None;
+    for (j, mut xs) in rows {
+        xs.sort();
+        assert_eq!(xs.len() % 2, 0);
+        let y = Q(j * 2 + 1, 2);
+        if j % 2 != 0 {
+            xs.reverse()
+        }
+        let mut spans: Vec<(Q, Q)> = vec![];
+        for pair in xs.chunks_exact(2) {
+            let (a, b) = (pair[0], pair[1]);
+            if a == b {
+                continue;
+            }
+            if let Some(last) = spans.last_mut() {
+                if last.1 == a {
+                    last.1 = b;
+                    continue;
+                }
+            }
+            spans.push((a, b));
+        }
+        for (a, b) in spans {
+            if let Some((x, h)) = end {
+                writeln!(text, "travel {x},{h} {a},{y}").unwrap()
+            }
+            writeln!(text, "fill {a},{y} {b},{y}").unwrap();
+            end = Some((b, y));
+        }
+    }
+    text
 }

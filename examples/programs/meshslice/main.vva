@@ -1,3 +1,5 @@
+mod layer;
+mod route;
 mod fill;
 mod contour;
 mod stitch;
@@ -23,23 +25,20 @@ fn dispatch(block: &str, out: &mut Stdout) -> Result<(), Issue> {
     match request.mode {
         "model" => out.write(model::describe(&mesh).as_bytes()),
         "edges" => out.write(edges::inspect(&edges::index(&mesh)).as_bytes()),
-        "segments" | "loops" | "fill" => {
+        "segments" | "loops" | "fill" | "route" => {
+            let detail = match request.mode {
+                "segments" => layer::Detail::Segments,
+                "loops" => layer::Detail::Loops,
+                "fill" => layer::Detail::Spans,
+                _ => layer::Detail::Route,
+            };
             let table = edges::index(&mesh);
             edges::closed(&table)?;
             for i in 0..request.count {
                 let k = request.first + i as i64;
                 let layer = section::scan(&mesh, &table, k)?;
-                if request.mode == "segments" {
-                    out.write(section::describe(&layer, k).as_bytes());
-                } else {
-                    let rings = contour::contours(&layer)?;
-                    let mut text = contour::describe(&rings, k);
-                    if request.mode == "fill" {
-                        let runs = fill::hatch(&rings)?;
-                        text.push_str(&fill::describe(&runs));
-                    }
-                    out.write(text.as_bytes());
-                }
+                let data = layer::render(&layer, k, detail)?;
+                out.write(data.as_bytes());
             }
         }
         "closed" => {

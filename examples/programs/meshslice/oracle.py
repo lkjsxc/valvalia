@@ -143,3 +143,27 @@ def fills():
         yield "fill 0 2\n"+obj(shape), "".join(filled(shape, range(2)))
     yield "crossings 0 1\n0 2 5", "error 0 odd-crossings 0\n"
     yield "crossings 0 1\n0 2 2 3 4 4", "span 0 0 3\n"
+
+
+def route(shape, k):
+    from itertools import groupby
+    loops = list(rings(shape, k))
+    yield from describe(k, loops)
+    end = None
+    for j, group in groupby(spans(loops), key=lambda t:t[0]):
+        intervals = [(l,r) for _,l,r in group]
+        directed = [(r,l) for l,r in reversed(intervals)] if j%2 else intervals
+        assert sorted(tuple(sorted(pair)) for pair in directed) == intervals
+        y = j + Q(1,2)
+        for a,b in directed:
+            start = (a,y)
+            if end:
+                yield f"travel {point(end)} {point(start)}\n"
+            end = (b,y)
+            yield f"fill {point(start)} {point(end)}\n"
+
+
+def routes():
+    for shape in samples() + [box(-2,-3,0,4,0,2)]:
+        expected = "".join(line for k in range(2) for line in route(shape,k))
+        yield "route 0 2\n" + obj(shape), expected

@@ -56,3 +56,10 @@ numerator is 2(Xa Yb - Xb Ya) + r(Xb Da - Xa Db), denominator
 2(Yb Da - Ya Db). With |r| <= 127 these magnitudes are at most 2^31 and
 2^24, respectively. The denominator is positive on a crossing. Even a
 difference of two cross products in a ratio comparison fits in 2^56.
+
+The route mode prints the loops followed by the ordered path within each
+layer. A fill line joins two exact x,y endpoints. A travel line is the
+jump from the end of one run to the start of the next, including across a
+hole. Such a jump never deposits material. On odd j (including negative odd
+rows), print the rightmost interval first and fill towards decreasing x.
+Layers are independent. There is no movement between layers in this format.

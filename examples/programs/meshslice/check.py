@@ -61,6 +61,8 @@ def check(engine, through, tmp):
     cases = list(models())
     if through >= 3:
         cases.extend(oracle.sections())
+    if through >= 7:
+        cases.extend(oracle.routes())
     compare([rust], cases)
     if through >= 2:
         cases.extend(shapes.faults())
@@ -81,7 +83,7 @@ def check(engine, through, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 7))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 8))
     args = parser.parse_args()
     started = monotonic()
     Path("target").mkdir(exist_ok=True)
