@@ -1,0 +1,118 @@
+// A control commits at most one owner transition. Publish a typed result
+// so ticket transfer never depends on a printed word or a job count change.
+use crate::log::{self, Command};
+use crate::{explain, members, terminal, workers};
+
+pub struct Shell {
+    pub team: workers::Team,
+    pub reports: usize,
+    pub book: Vec<explain::Trace>,
+    pub tty: terminal::TerminalState,
+    pub jobs: Vec<members::Job>,
+    pub serial: usize,
+}
+
+pub enum Refusal {
+    Busy,
+    Full,
+    Serial,
+    Occupied,
+    Unknown,
+    Stale,
+    Pending,
+    Finished,
+    Active,
+}
+
+pub enum Decision {
+    Launched(usize),
+    Waited(usize),
+    Delivery(Vec<usize>),
+    Resumed(Vec<usize>),
+}
+
+fn launch(s: &mut Shell, c: &Command) -> Result<Decision, Refusal> {
+    if members::find(&s.jobs, c.job).is_some() {
+        return Err(Refusal::Busy);
+    }
+    if s.jobs.len() == 2 {
+        return Err(Refusal::Full);
+    }
+    if s.serial == 64 {
+        return Err(Refusal::Serial);
+    }
+    if c.front && s.tty.owner != 0 {
+        return Err(Refusal::Occupied);
+    }
+
+    s.serial += 1;
+    if c.front {
+        terminal::give(&mut s.tty, s.serial, c.line);
+    }
+    s.book.push(explain::begin(c, s.serial));
+    let job = members::start(c, s.serial);
+    workers::launch(&mut s.team, &job);
+    s.jobs.push(job);
+    Ok(Decision::Launched(s.serial))
+}
+
+fn wait(s: &mut Shell, index: usize) -> Result<Decision, Refusal> {
+    if s.jobs[index].tally.live != 0 {
+        return Err(Refusal::Pending);
+    }
+
+    let job = s.jobs.remove(index);
+    workers::retire(&mut s.team, job.serial);
+    let last = job.pipeline[job.pipeline.len() - 1];
+    assert!(last.state < members::RUN);
+    Ok(Decision::Waited(last.state))
+}
+
+fn resume(s: &mut Shell, c: &Command, index: usize) -> Result<Decision, Refusal> {
+    let job = &mut s.jobs[index];
+    if job.tally.live == 0 {
+        return Err(Refusal::Finished);
+    }
+    if c.op == log::FG {
+        if s.tty.owner != 0 {
+            return Err(Refusal::Occupied);
+        }
+    } else if job.tally.running != 0 {
+        return Err(Refusal::Active);
+    }
+
+    let resumed = crate::resume::all(job, c.line);
+    if c.op == log::FG {
+        terminal::give(&mut s.tty, job.serial, c.line);
+    }
+    if !resumed.is_empty() {
+        workers::resume(&mut s.team, job);
+        explain::remember(&mut s.book[c.serial - 1], job, c.line);
+    }
+    Ok(Decision::Resumed(resumed))
+}
+
+fn target(s: &Shell, c: &Command) -> Result<usize, Refusal> {
+    let Some(index) = members::find(&s.jobs, c.job) else {
+        return Err(Refusal::Unknown);
+    };
+    if s.jobs[index].serial != c.serial {
+        return Err(Refusal::Stale);
+    }
+    Ok(index)
+}
+
+pub fn decide(s: &mut Shell, c: &Command) -> Result<Decision, Refusal> {
+    if c.op == log::LAUNCH {
+        return launch(s, c);
+    }
+    if c.op == log::INTERRUPT {
+        return Ok(Decision::Delivery(terminal::deliver(&s.tty, &s.jobs)));
+    }
+    let index = target(s, c)?;
+    if c.op == log::WAIT {
+        return wait(s, index);
+    }
+    assert!(c.op == log::FG || c.op == log::BG);
+    resume(s, c, index)
+}

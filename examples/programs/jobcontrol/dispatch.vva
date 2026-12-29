@@ -1,0 +1,79 @@
+// All scheduling takes place after the owner has finished constructing
+// owned inputs. Only fully joined owned replies leave this module.
+use crate::lane::{self, Work, Reply};
+use crate::batch;
+
+#[derive(Clone, Copy)]
+pub struct Plan {
+    pub width: usize,
+    pub reverse: bool,
+    pub parallel: bool,
+}
+
+pub fn reference() -> Plan {
+    Plan { width: 2, reverse: false, parallel: false }
+}
+
+pub fn header(text: &str) -> Option<Plan> {
+    let width = match text {
+        "@1" | "@1r" => 1usize,
+        "@2" | "@2r" => 2,
+        "@3" | "@3r" => 3,
+        "@4" | "@4r" => 4,
+        _ => return None,
+    };
+    Some(Plan { width, reverse: text.ends_with("r"), parallel: true })
+}
+
+fn pair(mut requests: Vec<Work>) -> Vec<Reply> {
+    let right = requests.pop().unwrap();
+    let left = requests.pop().unwrap();
+    let (handle, local) = std::task::spawn(
+        move || lane::run(left),
+        move || lane::run(right),
+    );
+    let remote = handle.join();
+    vec![remote, local]
+}
+
+struct Transfer {
+    input: Option<Work>,
+    output: Option<Reply>,
+}
+
+fn many(requests: Vec<Work>) -> Vec<Reply> {
+    let mut transfers = Vec::new();
+    for work in requests {
+        transfers.push(Transfer { input: Some(work), output: None });
+    }
+    std::slice::par_for_each(&mut transfers, |i, transfer| {
+        let work = transfer.input.take().unwrap();
+        assert!(work.slot == i);
+        transfer.output = Some(lane::run(work));
+    });
+    let mut replies = Vec::new();
+    for transfer in transfers {
+        replies.push(transfer.output.unwrap());
+    }
+    replies
+}
+
+pub fn collect(requests: Vec<Work>, plan: Plan) -> Vec<Reply> {
+    assert!(requests.len() == plan.width);
+    let mut replies = if !plan.parallel || plan.width == 1 {
+        batch::serial(requests)
+    } else if plan.width == 2 {
+        pair(requests)
+    } else {
+        many(requests)
+    };
+    // This changes the owner's inspection order, never execution order.
+    if plan.reverse {
+        let mut reversed = Vec::new();
+        while let Some(reply) = replies.pop() {
+            reversed.push(reply);
+        }
+        return reversed;
+    }
+    replies
+}

@@ -1,0 +1,128 @@
+use crate::counts::{self, Counts};
+use crate::members::{self, Member, RUN};
+use crate::workload::{Report, Scenario};
+use crate::explain;
+
+pub struct ResultRow {
+    pub queries: Vec<usize>,
+    pub visits: usize,
+    pub saved: usize,
+    pub bytes: usize,
+}
+
+pub fn empty() -> ResultRow {
+    ResultRow { queries: Vec::new(), visits: 0, saved: 0, bytes: 0 }
+}
+
+// Seven-byte compact reply, before any transport framing. The request
+// position recovers identity from a retained immutable input. This is a
+// measurement of an explicit projection, not the host size of a Delta.
+fn word(out: &mut Vec<u8>, n: usize) {
+    out.push((n % 256) as u8);
+    out.push((n / 256) as u8);
+}
+
+fn reply(out: &mut Vec<u8>, at: usize, old: usize, new: usize) {
+    word(out, at);
+    word(out, old);
+    word(out, new);
+    out.push(if old == new { 1u8 } else { 0u8 });
+}
+
+fn rescan(pipeline: &[Member], previous: &Counts, at: usize) -> Counts {
+    let mut found = counts::initial(0, previous.changed);
+    for m in pipeline {
+        if m.state >= RUN {
+            found.live += 1;
+        }
+        if m.state == RUN {
+            found.running += 1;
+        }
+    }
+    if counts::state(previous) != counts::state(&found) {
+        found.changed = at;
+    }
+    found
+}
+
+fn job(input: &Scenario) -> members::Job {
+    let mut pipeline = Vec::new();
+    for &id in &input.ids {
+        pipeline.push(Member { id, state: RUN });
+    }
+    members::Job {
+        number: 1,
+        serial: 1,
+        pipeline,
+        tally: counts::initial(input.ids.len(), 1),
+    }
+}
+
+struct Evidence {
+    retained: Vec<Report>,
+    first: usize,
+    released: usize,
+    replies: Vec<u8>,
+}
+
+fn query(row: &mut ResultRow, job: &members::Job, evidence: &Evidence, right: usize) {
+    row.queries.push(job.tally.running);
+    row.queries.push(job.tally.live);
+    row.queries.push(job.tally.changed);
+    row.queries.push(evidence.released);
+    row.queries.push(evidence.first);
+    row.queries.push(right);
+}
+
+fn play(input: &Scenario, incremental: bool, row: &mut ResultRow) {
+    let mut current = job(input);
+    let mut evidence = Evidence {
+        retained: Vec::with_capacity(input.reports.len()),
+        first: 0,
+        released: 0,
+        replies: Vec::with_capacity(7 * input.reports.len()),
+    };
+    for &report in &input.reports {
+        let old = current.pipeline[report.index].state;
+        let after = members::transition(old, report.op, report.status).unwrap_or(old);
+        row.visits += 1;
+        reply(&mut evidence.replies, report.at, old, after);
+        if old != after {
+            current.pipeline[report.index].state = after;
+            if incremental {
+                counts::change(&mut current.tally, old, after, report.at);
+            }
+        }
+        if !incremental {
+            current.tally = rescan(&current.pipeline, &current.tally, report.at);
+            row.visits += current.pipeline.len();
+        }
+        if !incremental || old != after {
+            evidence.retained.push(report);
+        }
+        if evidence.released == 0 && current.tally.running == 0 {
+            evidence.released = report.at;
+        }
+        if evidence.first == 0 {
+            row.visits += 1;
+            if explain::disagrees(&current) {
+                evidence.first = report.at;
+            }
+        }
+        if (report.at - 1) % 16 == 0 || report.at == input.reports.len() + 1 {
+            row.visits += 1;
+            let right = current.pipeline[current.pipeline.len() - 1].state;
+            query(row, &current, &evidence, right);
+        }
+    }
+    row.saved += evidence.retained.len();
+    row.bytes += evidence.replies.len();
+}
+
+pub fn run(inputs: &[Scenario], incremental: bool) -> ResultRow {
+    let mut totals = empty();
+    for input in inputs {
+        play(input, incremental, &mut totals);
+    }
+    totals
+}

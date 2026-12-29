@@ -1,0 +1,28 @@
+mod basis;
+// Only this measurement entry needs a clock. Input construction and result
+// formatting lie outside each timed interval.
+mod counts;
+mod explain;
+mod lane;
+mod log;
+mod measure;
+mod members;
+mod terminal;
+mod workload;
+
+fn sample(inputs: &[workload::Scenario], mode: usize, clock: &mut Clock, out: &mut Stdout) {
+    let start = clock.nanoseconds().unwrap();
+    let row = measure::run(inputs, mode == 1);
+    let elapsed = clock.nanoseconds().unwrap() - start;
+    let text = format!("{} {} {} {} {:?} {}\n",
+        mode, row.visits, row.saved, row.bytes, row.queries, elapsed);
+    out.write(text.as_bytes());
+}
+
+pub fn main(mut clock: Clock, mut out: Stdout) {
+    for kind in 0..4 {
+        let inputs = workload::build(kind);
+        sample(&inputs, 0, &mut clock, &mut out);
+        sample(&inputs, 1, &mut clock, &mut out);
+    }
+}

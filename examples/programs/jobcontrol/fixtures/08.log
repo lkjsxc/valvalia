@@ -1,0 +1,21 @@
+launch 7 three fg 6 3 2
+launch 8 two bg 3 6
+stop 7 1 6
+stop 7 1 6
+exit 8 2 3 3
+stop 7 1 3
+stop 7 1 2
+continue 7 1 3
+stop 8 1 6
+interrupt
+exit 7 1 2 7
+unknown
+stop 7 1 3
+bg 7 1
+stop 8 2 6
+fg 8 2
+interrupt
+exit 8 2 6 9
+wait 8 2
+exit 8 2 3 11
+exit 7 1 3 8

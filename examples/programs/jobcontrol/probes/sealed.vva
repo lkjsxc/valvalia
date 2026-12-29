@@ -1,0 +1,8 @@
+use std::marker::Invariant;
+sealed struct Job { live: usize, size: usize }
+impl Invariant for Job { fn holds(&self) -> bool { self.live <= self.size } }
+impl Job {
+    fn new() -> Self { Self { live: 1, size: 2 } }
+    fn close(self) -> usize { let Job { live, size } = self; live + size }
+}
+pub fn main() { assert!(Job::new().close() == 3); }

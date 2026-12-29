@@ -1,0 +1,16 @@
+use crate::members::{Job, RUN, STOPPED};
+use crate::counts;
+
+// A single accepted resume updates all stopped members at the same event.
+// Finished members remain in their original positions and keep their status.
+pub fn all(job: &mut Job, at: usize) -> Vec<usize> {
+    let mut resumed = Vec::new();
+    for i in 0..job.pipeline.len() {
+        if job.pipeline[i].state == STOPPED {
+            job.pipeline[i].state = RUN;
+            counts::change(&mut job.tally, STOPPED, RUN, at);
+            resumed.push(job.pipeline[i].id);
+        }
+    }
+    resumed
+}

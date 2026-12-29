@@ -1,0 +1,49 @@
+use crate::members::{self, Job};
+use crate::counts;
+use crate::lane::{self, Cell, Delta, Event, Launch, Reply, Work};
+
+pub fn split(jobs: &[Job], events: &[Event], width: usize, round: usize) -> Vec<Work> {
+    let mut requests = Vec::new();
+    for slot in 0..width {
+        let mut launches = Vec::new();
+        let mut prior = Vec::new();
+        for job in jobs {
+            launches.push(Launch { number: job.number, serial: job.serial });
+            for m in &job.pipeline {
+                if m.id % width == slot {
+                    prior.push(Cell {
+                        job: job.number,
+                        serial: job.serial,
+                        id: m.id,
+                        state: m.state,
+                    });
+                }
+            }
+        }
+        requests.push(Work { round, slot, launches, prior, events: Vec::new() });
+    }
+    for &e in events {
+        requests[e.id % width].events.push(e);
+    }
+    requests
+}
+
+pub fn serial(requests: Vec<Work>) -> Vec<Reply> {
+    let mut replies = Vec::new();
+    for work in requests {
+        replies.push(lane::run(work));
+    }
+    replies
+}
+
+pub fn commit(jobs: &mut [Job], d: Delta) -> usize {
+    assert!(d.reason == lane::ACCEPT);
+    let e = d.event;
+    let j = members::find(jobs, e.job).unwrap();
+    let i = members::index(&jobs[j], e.id).unwrap();
+    assert!(jobs[j].serial == e.serial);
+    assert!(jobs[j].pipeline[i].state == d.before);
+    jobs[j].pipeline[i].state = d.after;
+    counts::change(&mut jobs[j].tally, d.before, d.after, e.line);
+    j
+}

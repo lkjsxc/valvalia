@@ -1,0 +1,232 @@
+// Verify an inspection against the original log. The event list is a
+// compact index. Re-read the cited commands, including effective resumes,
+// rather than trusting their stored rendering or the job's counts.
+use crate::explain::Trace;
+use crate::log::{self, Command};
+use crate::members::{Job, RUN, STOPPED};
+use crate::terminal::TerminalState;
+use std::marker::Invariant;
+
+pub struct Fault {
+    pub line: usize,
+    pub what: &'static str,
+}
+
+impl From<log::Fault> for Fault {
+    fn from(e: log::Fault) -> Self {
+        Fault { line: 0, what: e.reason }
+    }
+}
+
+fn bad(line: usize, what: &'static str) -> Fault {
+    Fault { line, what }
+}
+
+// Count remaining members independently. This sealed counter lives beside
+// the replay projection. Ownership of the name stays in its linear ticket.
+sealed struct Limit {
+    live: usize,
+    launched: usize,
+}
+
+impl Invariant for Limit {
+    fn holds(&self) -> bool {
+        self.live <= self.launched
+    }
+}
+
+impl Limit {
+    fn new(n: usize) -> Self {
+        Self { live: n, launched: n }
+    }
+
+    fn finish(&mut self) {
+        self.live -= 1;
+    }
+
+    fn unfinished(&self) -> usize {
+        self.live
+    }
+}
+
+pub struct Observation {
+    pub id: usize,
+    pub cause: usize,
+    pub state: usize,
+}
+
+pub struct Proof {
+    pub members: Vec<Observation>,
+    pub first: usize,
+    pub released: usize,
+}
+
+struct Replay {
+    proof: Proof,
+    limit: Limit,
+    previous: usize,
+}
+
+fn read(lines: &[&str], line: usize) -> Result<Command, Fault> {
+    if line == 0 || line > lines.len() {
+        return Err(bad(line, "position"));
+    }
+    let event = log::decode(line, lines[line - 1])?;
+    Ok(event)
+}
+
+fn initial(trace: &Trace, lines: &[&str]) -> Result<Replay, Fault> {
+    let start = read(lines, trace.start)?;
+    if start.op != log::LAUNCH || start.job != trace.number {
+        return Err(bad(trace.start, "launch"));
+    }
+    let mut members = Vec::new();
+    for &id in &start.ids {
+        members.push(Observation { id, cause: trace.start, state: RUN });
+    }
+    let limit = Limit::new(members.len());
+    Ok(Replay {
+        proof: Proof { members, first: 0, released: 0 },
+        limit,
+        previous: trace.start,
+    })
+}
+
+fn report(member: &mut Observation, c: &Command, limit: &mut Limit) -> Result<(), Fault> {
+    if c.op == log::EXIT && member.state >= RUN {
+        member.state = c.status;
+        limit.finish();
+    } else if c.op == log::STOP && member.state == RUN {
+        member.state = STOPPED;
+    } else if c.op == log::CONT && member.state == STOPPED {
+        member.state = RUN;
+    } else {
+        return Err(bad(c.line, "transition"));
+    }
+    member.cause = c.line;
+    Ok(())
+}
+
+fn apply(view: &mut Replay, c: &Command) -> Result<(), Fault> {
+    if c.line <= view.previous {
+        return Err(bad(c.line, "order"));
+    }
+    view.previous = c.line;
+    let mut matched = false;
+    for i in 0..view.proof.members.len() {
+        let member = &mut view.proof.members[i];
+        if c.op == log::FG || c.op == log::BG {
+            if member.state == STOPPED {
+                member.state = RUN;
+                member.cause = c.line;
+                matched = true;
+            }
+        } else if c.id == member.id {
+            report(member, c, &mut view.limit)?;
+            matched = true;
+        }
+    }
+    if !matched {
+        return Err(bad(c.line, "unchanged"));
+    }
+    Ok(())
+}
+
+// Derive the aggregate from the observed members. For this comparison all
+// finished statuses represent the single state done.
+fn classify(state: usize) -> usize {
+    if state < RUN { 0 } else { state }
+}
+
+fn summarize(view: &mut Replay, given: usize) -> Result<(), Fault> {
+    let mut running = 0usize;
+    let mut stopped = 0usize;
+    for member in &view.proof.members {
+        if member.state == RUN {
+            running += 1;
+        } else if member.state == STOPPED {
+            stopped += 1;
+        }
+    }
+    if running + stopped != view.limit.unfinished() {
+        return Err(bad(view.previous, "count"));
+    }
+    let whole = if running != 0 {
+        RUN
+    } else if stopped != 0 {
+        STOPPED
+    } else {
+        0
+    };
+    let last = view.proof.members.len() - 1;
+    if view.proof.first == 0 && whole != classify(view.proof.members[last].state) {
+        view.proof.first = view.previous;
+    }
+    if given > 0 && view.previous > given && view.proof.released == 0 && running == 0 {
+        view.proof.released = view.previous;
+    }
+    Ok(())
+}
+
+fn verify_grant(tty: &TerminalState, trace: &Trace, lines: &[&str]) -> Result<usize, Fault> {
+    if trace.serial != tty.last {
+        return Ok(0);
+    }
+    let grant = read(lines, tty.given)?;
+    if grant.line == trace.start && grant.front && grant.job == trace.number {
+        return Ok(grant.line);
+    }
+    if grant.op == log::FG && grant.job == trace.number && grant.serial == trace.serial {
+        return Ok(grant.line);
+    }
+    Err(bad(grant.line, "takeover"))
+}
+
+pub fn replay(trace: &Trace, lines: &[&str], through: usize,
+              tty: &TerminalState) -> Result<Proof, Fault> {
+    let mut view = initial(trace, lines)?;
+    let given = verify_grant(tty, trace, lines)?;
+    for &line in &trace.changes {
+        if line > through {
+            break;
+        }
+        let c = read(lines, line)?;
+        if c.serial != trace.serial || c.job != trace.number {
+            return Err(bad(line, "identity"));
+        }
+        apply(&mut view, &c)?;
+        summarize(&mut view, given)?;
+    }
+    let claimed = if trace.first > through { 0 } else { trace.first };
+    if claimed != view.proof.first {
+        return Err(bad(claimed, "divergence"));
+    }
+    if given != 0 {
+        let release = if tty.owner == 0 { tty.changed } else { 0 };
+        if release != view.proof.released {
+            return Err(bad(release, "release"));
+        }
+    }
+    Ok(view.proof)
+}
+
+pub fn matches_job(proof: &Proof, job: &Job) -> bool {
+    if proof.members.len() != job.pipeline.len() {
+        return false;
+    }
+    for i in 0..job.pipeline.len() {
+        let member = &proof.members[i];
+        if member.id != job.pipeline[i].id || member.state != job.pipeline[i].state {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn positions(proof: &Proof) -> Vec<usize> {
+    let mut causes = Vec::new();
+    for member in &proof.members {
+        causes.push(member.cause);
+    }
+    causes
+}

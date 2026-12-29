@@ -1,0 +1,84 @@
+use crate::counts;
+use crate::log;
+
+// Exit values occupy 0..=255. Other codes can never reach wait as statuses.
+pub const RUN: usize = 256;
+pub const STOPPED: usize = 257;
+
+#[derive(Clone, Copy)]
+pub struct Member {
+    pub id: usize,
+    pub state: usize,
+}
+
+pub struct Job {
+    pub number: usize,
+    pub serial: usize,
+    pub pipeline: Vec<Member>,
+    pub tally: counts::Counts,
+}
+
+pub fn start(c: &log::Command, serial: usize) -> Job {
+    let mut pipeline = Vec::new();
+    for &id in &c.ids {
+        pipeline.push(Member { id, state: RUN });
+    }
+    Job { number: c.job, serial, pipeline, tally: counts::initial(c.ids.len(), c.line) }
+}
+
+pub fn find(jobs: &[Job], number: usize) -> Option<usize> {
+    for i in 0..jobs.len() {
+        if jobs[i].number == number {
+            return Some(i);
+        }
+    }
+    None
+}
+
+pub fn index(job: &Job, id: usize) -> Option<usize> {
+    for i in 0..job.pipeline.len() {
+        if job.pipeline[i].id == id {
+            return Some(i);
+        }
+    }
+    None
+}
+
+pub fn transition(old: usize, op: usize, status: usize) -> Option<usize> {
+    if old == RUN && op == log::STOP {
+        return Some(STOPPED);
+    }
+    if old == STOPPED && op == log::CONT {
+        return Some(RUN);
+    }
+    if old >= RUN && op == log::EXIT {
+        return Some(status);
+    }
+    None
+}
+
+pub fn describe(jobs: &[Job], out: &mut String) {
+    for job in jobs {
+        out.push_str(&format!(" | {}@{}", job.number, job.serial));
+        // Cross-check counts during the already required display pass.
+        let mut running = 0usize;
+        let mut stopped = 0usize;
+        out.push_str(&format!(" {}:{} {}/{}", counts::state(&job.tally),
+            job.tally.changed, job.tally.running, job.tally.live));
+        for member in &job.pipeline {
+            out.push_str(&format!(" {}:", member.id));
+            if member.state == RUN {
+                running += 1;
+                out.push_str("R");
+            } else if member.state == STOPPED {
+                stopped += 1;
+                out.push_str("S");
+            } else {
+                out.push_str(&format!("{}", member.state));
+            }
+        }
+        assert!(job.tally.running == running);
+        assert!(job.tally.live == running + stopped);
+        assert!(job.tally.live <= job.pipeline.len());
+    }
+}
