@@ -42,6 +42,9 @@ pub enum Fault {
 }
 
 pub struct Run {
+    pub scan: bool,
+    pub trace: bool,
+    pub counts: crate::metrics::Counts,
     pub session: Session,
     pub reverse: bool,
     pub fault: Fault,
@@ -51,6 +54,9 @@ pub struct Run {
 
 pub fn ordinary() -> Run {
     Run {
+        scan: false,
+        trace: false,
+        counts: crate::metrics::zero(),
         session: Session { export: 1, request: 1 },
         reverse: false,
         fault: Fault::None,

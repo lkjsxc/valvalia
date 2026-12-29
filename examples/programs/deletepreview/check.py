@@ -1,6 +1,7 @@
 """Compare one valvalia engine and Rust with written answers and a Python oracle."""
 from itertools import product
 import oracle
+import speed
 import argparse
 import os
 from pathlib import Path
@@ -232,11 +233,14 @@ def mutation(command, stage):
     print("Early block mutant differs only by B.lock and denied status, control unchanged")
 
 
-def check(engine, stage, limits, full):
+def check(engine, stage, limits, full, size):
     OUT.mkdir(parents=True, exist_ok=True)
     rust = OUT / "reference"
-    run(["rustc", "--edition=2024", "-Awarnings", HERE / "reference.rs", "-o", rust])
+    run(["rustc", *(["-O"] if size else []), "--edition=2024", "-Awarnings", HERE / "reference.rs", "-o", rust])
     command = [COMPILER, "run", HERE / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
+    if size:
+        timed = [*command, "--entry", "timed", "--grant", "clock"]
+        return speed.compare(engine, size, 2, timed, rust, graph, run, OUT)
     examples = list(exhaustive() if full else cases(stage))
     if full:
         assert len(examples) == 2000
@@ -252,6 +256,9 @@ def check(engine, stage, limits, full):
         compare(label, got, expected)
     if stage >= 5 and not full:
         mutation(command, stage)
+    if stage >= 11 and not full:
+        timed = [*command, "--entry", "timed", "--grant", "clock"]
+        speed.compare(engine, 4, 2, timed, rust, graph, run, OUT)
     print(f"PASS {engine} through {stage}, {len(examples)} replies match Rust and Python")
 
 
@@ -261,5 +268,6 @@ if __name__ == "__main__":
     parser.add_argument("--through", type=int, required=True, choices=range(1, 14))
     parser.add_argument("--limits", action="store_true")
     parser.add_argument("--exhaustive", action="store_true")
+    parser.add_argument("--speed", type=int, choices=range(3, 257), metavar="ROWS")
     args = parser.parse_args()
-    check(args.engine, args.through, args.limits, args.exhaustive)
+    check(args.engine, args.through, args.limits, args.exhaustive, args.speed)

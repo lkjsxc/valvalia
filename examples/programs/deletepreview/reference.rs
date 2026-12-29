@@ -1,3 +1,4 @@
+mod benchmark;
 // Independent implementation using a sorted dictionary of IDs.
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read};
@@ -156,6 +157,7 @@ fn main() {
     io::stdin().take(524289).read_to_end(&mut bytes).unwrap();
     if bytes.len() > 524288 { return println!("error 0 0 input"); }
     let Ok(input) = String::from_utf8(bytes) else { return println!("error 0 0 encoding"); };
+    if std::env::args().nth(1).as_deref() == Some("timed") { return benchmark::run(&input); }
     let mut result = String::new();
     for (i, line) in input.lines().enumerate() {
         if i == 2048 { return println!("error 0 0 batch"); }

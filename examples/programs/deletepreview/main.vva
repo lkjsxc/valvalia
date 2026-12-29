@@ -1,3 +1,5 @@
+mod metrics;
+mod measure;
 mod refresh;
 mod retry;
 mod delivery;
@@ -86,23 +88,39 @@ fn run(text: &str) -> String {
     body
 }
 
-pub fn main(mut input: Stdin, mut out: Stdout) {
+fn bounded(input: &mut Stdin) -> Result<String, Problem> {
     let mut bytes = Vec::new();
     let mut block = [0u8; 4096];
     loop {
         let Ok(n) = input.read(&mut block) else {
-            out.write(b"error 0 0 read\n");
-            return;
+            return Err(problem(0, 0, "read"));
         };
         if n == 0 { break; }
         if bytes.len() + n > INPUT_LIMIT {
-            out.write(b"error 0 0 input\n");
-            return;
+            return Err(problem(0, 0, "input"));
         }
         bytes.extend_from_slice(&block[..n]);
     }
     match String::from_utf8(bytes) {
+        Ok(text) => Ok(text),
+        Err(_) => Err(problem(0, 0, "encoding")),
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    match bounded(&mut input) {
         Ok(text) => out.write(run(&text).as_bytes()),
-        Err(_) => out.write(b"error 0 0 encoding\n"),
+        Err(p) => out.write(format!("error 0 0 {}\n", p.code).as_bytes()),
+    }
+}
+
+pub fn timed(mut input: Stdin, mut out: Stdout, mut clock: Clock) {
+    let result = match bounded(&mut input) {
+        Ok(text) => measure::batch(&text, &mut clock),
+        Err(p) => Err(p),
+    };
+    match result {
+        Ok(text) => out.write(text.as_bytes()),
+        Err(p) => out.write(format!("error {} {} {}\n", p.row, p.item, p.code).as_bytes()),
     }
 }

@@ -17,6 +17,7 @@ pub struct Wave {
 }
 
 pub struct Batch {
+    pub visits: usize,
     pub header: Header,
     pub proposals: Vec<Proposal>,
 }

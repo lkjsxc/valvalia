@@ -39,10 +39,12 @@ impl Producer for Slot {
 
     fn produce(&self, wave: &Wave) -> Batch {
         let mut proposals = Vec::new();
+        let mut visits = 0;
         // The queue suffix is frozen at this depth. In particular no
         // earlier slot can suppress an equal-depth proposal in a later one.
         for &parent in &wave.marks.queue[wave.start..] {
             for &edge in &self.incoming[parent] {
+                visits += 1;
                 if wave.marks.depth[edge.child] == UNSEEN {
                     proposals.push(edge);
                 }
@@ -50,6 +52,7 @@ impl Producer for Slot {
         }
         Batch {
             header: delivery::header(self, Phase::Cascade, wave.depth),
+            visits,
             proposals,
         }
     }
@@ -59,5 +62,26 @@ pub fn reset(slots: &mut Vec<Slot>, session: Session) {
     for slot in slots {
         slot.session = session;
         slot.next = 0;
+    }
+}
+
+// Cost comparison using the same frozen wave and the same owner. Visit
+// every field, even when a child has already been marked.
+pub fn scan(slot: &Slot, wave: &Wave, data: &Export<'_>) -> Batch {
+    let mut proposals = Vec::new();
+    let mut visits = 0;
+    for &child in &slot.children {
+        for (field, link) in data.rows[child].fields.iter().enumerate() {
+            visits += 1;
+            if link.rule == Rule::Cascade && wave.marks.depth[link.to] == wave.depth
+                && wave.marks.depth[child] == UNSEEN {
+                proposals.push(Proposal { child, parent: link.to, field });
+            }
+        }
+    }
+    Batch {
+        header: delivery::header(slot, Phase::Cascade, wave.depth),
+        visits,
+        proposals,
     }
 }

@@ -6,8 +6,8 @@ Run from the repository root with the compiler and adjacent library.
 V=$VALVALIA_COMPILER
 printf '%s\n' 'validate|project:A;task:B,project:cascade:A|A' |
   "$V" run examples/programs/deletepreview/main.vva --no-store --library-dir "${V%/*}/library" --engine native --grant input --grant out
-python3 -B examples/programs/deletepreview/check.py interpreter --through 10
-python3 -B examples/programs/deletepreview/check.py native --through 10
+python3 -B examples/programs/deletepreview/check.py interpreter --through 11
+python3 -B examples/programs/deletepreview/check.py native --through 11
 ```
 
 Each stdin line has `validate|export|roots`. Separate rows by semicolons.
@@ -79,3 +79,52 @@ cancels after the final barrier and starts a new request on the same slots.
 After an allowed trial in these modes, surviving indexed edges migrate to
 their compacted numbers. The program compares the refreshed slots with a
 rebuild and checks the full borrowed index against a scan.
+
+## Measuring discovery
+
+The separate `timed` entry also requires `--grant clock`. It reads up to
+16 lines of `scan|repeats|export|roots` or `index|repeats|export|roots`.
+Use 1 to 32 repeats. The ordinary stdin, record and output byte limits
+still apply. The program measures only the serial cascade rounds for one
+slot, including delivery checks, choosing reasons and sorting. Setup,
+parsing, index construction, clearing, printing and compilation are outside
+the interval. Every repeat checks the complete trial for stability.
+
+The `counts` line gives field visits, proposals, equal-depth alternatives,
+borrowed names retained by the export and logical reply bytes. An empty
+field has a name but no target name. The export is retained once across
+repeats. Count eight 64-bit words for each cascade reply and three per
+proposal. The program passes owned records in memory. No wire or allocator
+traffic is measured. The Rust clock covers the analogous depth algorithm
+and sorting on integer row and field numbers. Rust uses a local vector of
+proposals and checks measured causes against its queue after timing.
+
+```sh
+python3 -B examples/programs/deletepreview/check.py interpreter --through 11 --speed 24
+python3 -B examples/programs/deletepreview/check.py native --through 11 --speed 24
+"$V" run examples/programs/deletepreview/fixtures/reduced.vva --no-store --library-dir "${V%/*}/library" --engine interpreter --grant clock --grant out
+```
+
+One run on host `cw-3230e6f51d9e4388b92118f0`, valvalia 68b1964e6,
+Rust 1.101.0 with `-O`. These are sums for two previews at 24 rows.
+The ratio divides interpreter by native time after skipping unused depth
+log formatting outside `rounds`. Rust times come from the native comparison
+run. Each workload checks all preview bytes and counts before comparison.
+
+| Graph | Method | Interpreter before / after ns | Native before / after ns | Rust ns | After ratio |
+| --- | --- | ---: | ---: | ---: | ---: |
+| chain | scan | 495859775 / 369646615 | 105978 / 82405 | 5060 | 4,486× |
+| chain | index | 190970560 / 111222169 | 42289 / 25197 | 1964 | 4,414× |
+| fan | scan | 95774092 / 112387334 | 14757 / 13275 | 2384 | 8,466× |
+| fan | index | 84991733 / 72534785 | 11972 / 10580 | 2004 | 6,856× |
+| cross | scan | 498126325 / 458381206 | 57988 / 48531 | 3136 | 9,445× |
+| cross | index | 350687935 / 336950155 | 28903 / 19526 | 1682 | 17,256× |
+
+The chain visited 1,104 fields by scanning and 46 by index. On the ring
+with two incoming steps per row the totals were 1,248 and 96, with 68
+proposals including 22 ties. This was the slowest interpreted scan.
+The [small loop](fixtures/reduced.vva) visited those 1,248 fields in
+94,903,288 ns interpreted and 6,582 ns native, with 68 proposals each.
+That loop isolates the scan, without delivery, sorting or trial work.
+One shared-host observation cannot establish a stable speedup. The fan
+scan took longer on the interpreter after the formatting change.
