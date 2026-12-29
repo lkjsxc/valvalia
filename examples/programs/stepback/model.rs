@@ -132,6 +132,12 @@ fn session(lines: &[&str]) -> Result<String,String> {
         if i-cut > 512 { return Err(format!("error {} 1 queries",i+1)) }
         let words: Vec<_> = line.split_whitespace().collect();
         match words.as_slice() {
+            ["back"] | ["next"] => {
+                if words[0] == "back" && stop > 0 { stop -= 1; }
+                else if words[0] == "next" && stop < events.len() { stop += 1; }
+                else {out.push_str("miss\n"); continue;}
+                out.push_str(&position(&events,stop));
+            }
             ["where"] => out.push_str(&position(&events,stop)),
             ["seek",n] => match number(n).filter(|i| *i <= events.len()) {
                 Some(i) => {stop = i; out.push_str(&position(&events,stop));}

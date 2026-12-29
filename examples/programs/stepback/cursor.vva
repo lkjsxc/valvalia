@@ -37,9 +37,7 @@ impl Cursor {
         self.stacks = empty();
         self.stop = 0;
         while self.stop < goal {
-            let e = log.events[self.stop];
-            self.stacks[e.thread].apply(e).unwrap();
-            self.stop += 1;
+            self.advance(log);
         }
     }
 
@@ -62,8 +60,33 @@ impl Cursor {
         }
     }
 
-    pub fn navigate(&mut self, words: &[&str], log: &Recording, changes: &[Change],
+    pub fn advance(&mut self, log: &Recording) {
+        let e = log.events[self.stop];
+        self.stacks[e.thread].apply(e).unwrap();
+        self.stop += 1;
+    }
+
+    pub fn back(&mut self, history: &crate::timeline::Timeline) {
+        self.stop -= 1;
+        let c = history.changes[self.stop];
+        crate::reverse::undo(&mut self.stacks[c.event.thread], c, &history.exits[self.stop]);
+    }
+
+    pub fn navigate(&mut self, words: &[&str], log: &Recording, history: &crate::timeline::Timeline,
                     out: &mut String) -> bool {
+        let changes = &history.changes;
+        if words.len() == 1 && (words[0] == "back" || words[0] == "next") {
+            if words[0] == "back" && self.stop > 0 {
+                self.back(history);
+            } else if words[0] == "next" && self.stop < changes.len() {
+                self.advance(log);
+            } else {
+                out.push_str("miss\n");
+                return true;
+            }
+            self.position(changes, out);
+            return true;
+        }
         if words.len() == 1 && words[0] == "where" {
             self.position(changes, out);
             return true;

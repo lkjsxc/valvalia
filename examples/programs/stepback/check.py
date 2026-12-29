@@ -71,6 +71,15 @@ def cases(n):
         yield session("bad seek", RECUR, ["seek 5", "seek 9", "where", "seek -1", "show 0", "show 8"])
 
 
+    if n >= 4:
+        for trace in [MIXED, RECUR, *short_traces()]:
+            count = len(trace.splitlines())
+            ops = ["next"]*count + ["back"]*count
+            yield session("undo", trace, [c for op in ops for c in [op, "show 0", "show 1"]])
+        yield session("turns", RECUR, ["seek 5", "back", "show 0", "back", "show 0", "next",
+                                       "next", "back", "back", "next", "show 0"])
+
+
 def run(cmd, data=b"", timeout=45):
     return subprocess.run(cmd, input=data, stdout=subprocess.PIPE, check=True, timeout=timeout).stdout
 
@@ -112,7 +121,7 @@ def check(engine, n, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 4))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 5))
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT/"target") as name:

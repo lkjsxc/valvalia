@@ -29,3 +29,6 @@ take a set or return. Ending with a live frame is valid.
 `seek K` moves to the state after event K (zero for the empty prefix).
 `where` identifies its actor, even if that frame just returned.
 `show THREAD` lists live frames from top to bottom with locals in name order.
+
+`next` and `back` move one global event. A miss preserves the stop. Undo
+uses a detached image for a return, and the prior value for a set.

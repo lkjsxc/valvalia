@@ -57,6 +57,13 @@ class Snapshot:
                     text += self.position(k)
                 else:
                     text += "bad seek\n"
+            elif op in ("back", "next"):
+                candidate = k + (1 if op == "next" else -1)
+                if 0 <= candidate < len(self.states):
+                    k = candidate
+                    text += self.position(k)
+                else:
+                    text += "miss\n"
             elif op == "where":
                 text += self.position(k)
             elif op == "show":

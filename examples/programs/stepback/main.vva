@@ -1,3 +1,4 @@
+mod reverse;
 mod cursor;
 mod trace;
 mod stack;
@@ -7,19 +8,19 @@ mod decode;
 use trace::{Recording, OUTPUT, QUERIES};
 use decode::{Fault, fault};
 
-fn command(cur: &mut cursor::Cursor, log: &Recording, changes: &[stack::Change], line: &str, output: &mut String) {
+fn command(cur: &mut cursor::Cursor, log: &Recording, history: &timeline::Timeline, line: &str, output: &mut String) {
     if line == "rows" {
         for e in &log.events {
             output.push_str(&e.decode_text(&log.names));
             output.push('\n');
         }
     } else if line == "changes" {
-        for change in changes {
+        for change in &history.changes {
             output.push_str(&change.describe());
         }
     } else {
         let words: Vec<&str> = line.split_whitespace().collect();
-        if !cur.navigate(&words, log, changes, output) {
+        if !cur.navigate(&words, log, history, output) {
             output.push_str("bad command\n");
         }
     }

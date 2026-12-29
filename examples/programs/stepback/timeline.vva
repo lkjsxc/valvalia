@@ -1,16 +1,23 @@
 use crate::decode::{Fault, fault};
-use crate::stack::{Change, empty};
+use crate::stack::{Change, Frame, empty};
 use crate::trace::Event;
 
-pub fn validate(events: &[Event]) -> Result<Vec<Change>, Fault> {
+pub struct Timeline {
+    pub changes: Vec<Change>,
+    pub exits: Vec<Option<Box<Frame>>>,
+}
+
+pub fn validate(events: &[Event]) -> Result<Timeline, Fault> {
     let mut states = empty();
     let mut changes = Vec::new();
+    let mut exits = Vec::new();
     for event in events {
         let step = match states[event.thread].apply(*event) {
             Ok(ok) => ok,
             Err(why) => return Err(fault(event.pos + 1, 1, why)),
         };
         changes.push(step.change);
+        exits.push(step.popped);
     }
-    Ok(changes)
+    Ok(Timeline { changes, exits })
 }
