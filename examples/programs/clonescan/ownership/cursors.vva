@@ -1,0 +1,10 @@
+fn step(c: &mut usize) -> usize {
+    *c += 1;
+    *c
+}
+fn main() {
+    let mut a = 0usize;
+    let mut b = 0usize;
+    let (answer, local) = std::task::spawn(move || step(&mut a), move || step(&mut b));
+    assert!(answer.join() + local == 2);
+}

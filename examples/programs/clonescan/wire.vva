@@ -1,0 +1,95 @@
+// Every size on the wire is little-endian and measured in bytes.
+pub const BATCH: usize = 2097152;
+pub const FILE: usize = 16384;
+pub const TOKENS: usize = 1024;
+pub const PAIRS: usize = 65536;
+pub const WORK: usize = 500000;
+pub const OUTPUT: usize = 65536;
+
+pub struct Fault {
+    pub reason: &'static str,
+    pub side: &'static str,
+    pub at: usize,
+}
+
+pub fn fault(reason: &'static str, side: &'static str, at: usize) -> Fault {
+    Fault { reason, side, at }
+}
+
+pub struct Short {
+    pub at: usize,
+}
+
+impl From<Short> for Fault {
+    fn from(e: Short) -> Fault {
+        fault("short", "request", e.at)
+    }
+}
+
+pub fn word(raw: &[u8], pos: &mut usize) -> Result<usize, Short> {
+    let i = *pos;
+    if raw.len() - i < 4 {
+        return Err(Short { at: raw.len() });
+    }
+    *pos += 4;
+    Ok(raw[i] as usize + raw[i + 1] as usize * 256
+        + raw[i + 2] as usize * 65536 + raw[i + 3] as usize * 16777216)
+}
+
+pub fn frame<'a>(raw: &'a [u8], pos: &mut usize) -> Result<&'a [u8], Short> {
+    let n = word(raw, pos)?;
+    let start = *pos;
+    if n > raw.len() - start {
+        return Err(Short { at: raw.len() });
+    }
+    *pos += n;
+    Ok(&raw[start..start + n])
+}
+
+pub fn file<'a>(raw: &'a [u8], pos: &mut usize, side: &'static str) -> Result<&'a str, Fault> {
+    let n = word(raw, pos)?;
+    let i = *pos;
+    if n > FILE {
+        return Err(fault("bytes", side, FILE));
+    }
+    if n > raw.len() - i {
+        return Err(fault("short", side, raw.len() - i));
+    }
+    let bytes = &raw[i..i + n];
+    for k in 0..n {
+        if bytes[k] > 127 {
+            return Err(fault("ascii", side, k));
+        }
+    }
+    *pos += n;
+    Ok(std::str::from_utf8(bytes).unwrap())
+}
+
+pub struct Request<'a> {
+    pub mode: u8,
+    pub minimum: usize,
+    pub left: &'a str,
+    pub right: &'a str,
+    pub extra: &'a [u8],
+}
+
+pub fn request(raw: &[u8]) -> Result<Request<'_>, Fault> {
+    if raw.is_empty() {
+        return Err(fault("short", "request", 0));
+    }
+    let mut pos = 1usize;
+    let minimum = word(raw, &mut pos)?;
+    if minimum == 0 {
+        return Err(fault("minimum", "request", 1));
+    }
+    let left = file(raw, &mut pos, "left")?;
+    let right = file(raw, &mut pos, "right")?;
+    Ok(Request { mode: raw[0], minimum, left, right, extra: &raw[pos..] })
+}
+
+pub fn bounded(text: String) -> Result<String, Fault> {
+    if text.len() > OUTPUT {
+        return Err(fault("output", "report", OUTPUT));
+    }
+    Ok(text)
+}

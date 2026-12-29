@@ -1,0 +1,4 @@
+renamed	3	let a=b+a;return a	let x=y+x;return x
+repeat	3	+++++++++	+++++++++
+unrelated	2	if(01){return 0;}	let v=x*y+w;
+crowded	3	a a b a b c a a	x y x z x z x x

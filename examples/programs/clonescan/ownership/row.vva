@@ -1,0 +1,7 @@
+fn main() {
+    let mut pairs = vec![("a", "x")];
+    let row = &pairs[0];
+    assert!(row.1 == "x");
+    pairs.push(("b", "y"));
+    assert!(pairs.len() == 2);
+}

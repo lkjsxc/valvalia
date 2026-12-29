@@ -1,0 +1,251 @@
+use crate::coverage::{self, Coverage};
+use crate::cursor::{self, Cursor, Phase};
+use crate::progress;
+use crate::repeat::View;
+use crate::report;
+use crate::schedule::{self, Owner, Plan};
+use crate::wire::{self, Fault, fault, word};
+use crate::worker::{self, Job, Reply};
+
+struct Options {
+    plan: Plan,
+    reverse: bool,
+    limit: usize,
+    detail: bool,
+    parallel: bool,
+    trace: bool,
+}
+
+fn options(extra: &[u8], mode: u8) -> Result<Options, Fault> {
+    if extra.len() < 16 {
+        return Err(fault("short", "plan", extra.len()));
+    }
+    let plan = schedule::parse(&extra[..12])?;
+    let mut pos = 12usize;
+    let order = word(extra, &mut pos)?;
+    if order > 1 {
+        return Err(fault("delivery", "plan", 12));
+    }
+    let limit = crate::search::allowance(&extra[pos..])?;
+    Ok(Options {
+        plan,
+        reverse: order == 1,
+        limit,
+        detail: mode == 33 || mode == 43,
+        parallel: mode == 13 || mode == 33 || mode == 53,
+        trace: mode == 53 || mode == 63,
+    })
+}
+
+// Allocate the remaining work before dispatch. Even if a slot finishes
+// early the unused part of its reservation is only borrowed for this
+// round. The owner charges the work actually returned by the page.
+fn assign(owner: &Owner, config: &Options) -> Result<Vec<Job>, Fault> {
+    let mut jobs = Vec::new();
+    let mut remaining = config.limit - owner.work;
+    if remaining == 0 {
+        return Err(fault("exhausted", "work", config.limit));
+    }
+    for cursor in &owner.states {
+        let budget = if cursor.phase == Phase::Done {
+            0
+        } else {
+            remaining.min(config.plan.budget)
+        };
+        remaining -= budget;
+        jobs.push(Job { state: *cursor, budget, detail: config.detail });
+    }
+    Ok(jobs)
+}
+
+fn identity(before: Cursor, after: Cursor) -> Result<(), Fault> {
+    if !before.version.same(after.version) {
+        return Err(fault("stale", "slot", before.slot));
+    }
+    if after.slot != before.slot || after.pass != before.pass + 1 {
+        return Err(fault("pass", "slot", before.slot));
+    }
+    if after.stride != before.stride || after.end != before.end || after.row < before.row
+        || (after.row - before.row) % before.stride != 0 {
+        return Err(fault("partition", "slot", before.slot));
+    }
+    Ok(())
+}
+
+// Verify the full set before updating any live cursor. One positional
+// check per job suffices here because dispatch returns a dense vector
+// in job order. Delivery can be reversed after this check.
+fn validate(view: &View<'_>, jobs: &[Job], replies: &[Reply]) -> Result<(), Fault> {
+    if replies.len() != jobs.len() {
+        return Err(fault("count", "replies", replies.len()));
+    }
+    for k in 0..jobs.len() {
+        let job = jobs[k];
+        let reply = &replies[k];
+        let page = &reply.page;
+        identity(job.state, page.state)?;
+        crate::account::check(view, job.state, page)?;
+        if page.work > job.budget || (page.work < job.budget && page.state.phase != Phase::Done) {
+            return Err(fault("budget", "slot", k));
+        }
+        if !reply.valid || (job.detail && reply.checked != page.hits.len()) {
+            return Err(fault("evidence", "slot", k));
+        }
+        if page.opened + job.state.pending() as usize
+            != page.closed + page.state.pending() as usize {
+            return Err(fault("balance", "slot", k));
+        }
+    }
+    Ok(())
+}
+
+fn collect(
+    view: &View<'_>,
+    owner: &mut Owner,
+    coverage: &mut Coverage,
+    replies: &[Reply],
+    reverse: bool,
+) -> Result<(), Fault> {
+    for k in 0..replies.len() {
+        let slot = if reverse { replies.len() - k - 1 } else { k };
+        let reply = &replies[slot];
+        owner.receive(&reply.page)?;
+        coverage.append(view, &reply.page)?;
+        coverage.checks += reply.checked;
+        coverage.bindings += reply.bindings;
+    }
+    progress::check(owner)
+}
+
+// The joined group is retained as a unit. It contains no tokens, file
+// slices or pointers into the index. A retry can therefore name a
+// previous generation even after both token vectors have been dropped.
+struct Round {
+    replies: Vec<Reply>,
+}
+
+fn propose(view: &View<'_>, owner: &Owner, config: &Options) -> Result<Round, Fault> {
+    let jobs = assign(owner, config)?;
+    let replies = worker::dispatch(view, &jobs, config.parallel);
+    validate(view, &jobs, &replies)?;
+    Ok(Round { replies })
+}
+
+impl Round {
+    fn record(&self, text: &mut String) -> Result<(), Fault> {
+        for reply in &self.replies {
+            progress::record(text, &reply.page)?;
+        }
+        Ok(())
+    }
+
+    // Dispatch already checked the pages against the jobs. Validate
+    // against the current owner again *before* reading offsets or
+    // committing any slot. A replacement can shorten either file.
+    fn current(&self, owner: &Owner) -> Result<(), Fault> {
+        if self.replies.len() != owner.states.len() {
+            return Err(fault("count", "replies", self.replies.len()));
+        }
+        for k in 0..self.replies.len() {
+            identity(owner.states[k], self.replies[k].page.state)?;
+        }
+        Ok(())
+    }
+
+    fn receipt(&self, event: &str, log: &mut String) {
+        let first = self.replies[0].page.state;
+        let v = first.version;
+        log.push_str(&format!("{} group {} {} {} {} {} {}\n",
+            event, v.left, v.right, v.minimum, v.generation, first.pass, self.replies.len()));
+    }
+}
+
+fn complete(
+    view: &View<'_>,
+    owner: &mut Owner,
+    coverage: &mut Coverage,
+    config: &Options,
+    text: &mut String,
+) -> Result<(), Fault> {
+    while !owner.done() {
+        let group = propose(view, owner, config)?;
+        if config.trace {
+            group.record(text)?;
+        }
+        collect(view, owner, coverage, &group.replies, config.reverse)?;
+    }
+    owner.finish()?;
+    coverage.finish(view, owner.closed)?;
+    coverage.write(owner.work, owner.compared, text)?;
+    text.push_str(&report::render(view.left, view.right, &owner.hits)?);
+    Ok(())
+}
+
+pub fn run(view: &View<'_>, mode: u8, extra: &[u8]) -> Result<String, Fault> {
+    let config = options(extra, mode)?;
+    let version = cursor::initial(view.index.minimum);
+    let mut owner = schedule::begin(view.sums.len(), config.plan, version);
+    let mut coverage = coverage::start(view, config.plan, config.detail)?;
+    let mut text = String::new();
+    complete(view, &mut owner, &mut coverage, &config, &mut text)?;
+    wire::bounded(text)
+}
+
+pub struct Session {
+    config: Options,
+    held: Option<Round>,
+    audit: Option<Coverage>,
+}
+
+pub fn session(mode: u8, extra: &[u8]) -> Result<Session, Fault> {
+    let grouped = if mode == 20 { 13u8 } else { 23u8 };
+    let config = options(extra, grouped)?;
+    Ok(Session { config, held: None, audit: None })
+}
+
+impl Session {
+    pub fn edit(&mut self) {
+        // Keeping the proposal permits a late retry. Its original
+        // coverage belongs to the retired search and is discarded.
+        self.audit = None;
+    }
+
+    pub fn command(
+        &mut self,
+        view: &View<'_>,
+        owner: &mut Owner,
+        op: u8,
+        at: usize,
+        log: &mut String,
+    ) -> Result<(), Fault> {
+        if op == b'H' {
+            if owner.done() {
+                return Err(fault("finished", "session", at));
+            }
+            let round = propose(view, owner, &self.config)?;
+            round.receipt("held", log);
+            self.held = Some(round);
+            return Ok(());
+        }
+        if self.audit.is_none() {
+            self.audit = Some(coverage::start(view, self.config.plan, false)?);
+        }
+        let audit = self.audit.as_mut().unwrap();
+        if op == b'F' {
+            return complete(view, owner, audit, &self.config, log);
+        }
+        let Some(group) = self.held.as_ref() else {
+            return Err(fault("empty", "session", at));
+        };
+        if let Err(e) = group.current(owner) {
+            if e.reason == "stale" || e.reason == "pass" {
+                group.receipt(e.reason, log);
+                return Ok(());
+            }
+            return Err(e);
+        }
+        collect(view, owner, audit, &group.replies, self.config.reverse)?;
+        group.receipt("accepted", log);
+        Ok(())
+    }
+}
