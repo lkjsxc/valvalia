@@ -172,9 +172,11 @@ scope. The number can also come through a
 valvalia also accepts `const X: S = S::B;` with
 `enum S { A = 3, B, C = X as isize + 10 }`. Here `C` is 14. Rust 1.101 reports
 a layout cycle (E0391) for this enum-valued constant.
-When a cast or derived comparison needs the numbers, a
-[cycle in their values](../tests/conformance/enum_casts/reject_cycle.vva) gives
-`E_CONST_EVAL`. An unused enum can leave a cycle undiagnosed.
+valvalia checks explicit discriminants when checking the enum declaration.
+A [cycle in their values](../tests/conformance/enum_casts/reject_cycle.vva) gives
+`E_CONST_EVAL` even for an [unused enum](../tests/conformance/enum_casts/reject_unused_cycle.vva).
+A cast of a known variant depends on that variant's number, including when the
+[reference crosses enums](../tests/conformance/enum_casts/cross_enum.vva).
 An enum with a field or with a Drop implementation has no such cast
 ([refusal](../tests/conformance/enum_casts/reject_fields.vva)).
 

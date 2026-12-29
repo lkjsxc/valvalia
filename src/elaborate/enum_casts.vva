@@ -19,11 +19,12 @@ impl Builder<'_, '_> {
         if self.compiler.has_destructor(from) {
             return Err(err(span, "E_TYPE", &format!("{name} does not cast to an integer, because it implements Drop")));
         }
-        // Use the tag of the constructor just lowered, including through
-        // aliases and named constants. A dynamic operand needs the full table.
+        // In a discriminant, a known constructor depends only on its own
+        // number, even across enums. Reading the whole other enum here can
+        // introduce a dependency back to this one through an unrelated variant.
         let owner = self.enum_definition(from, span)?;
         let mut selected = None;
-        if self.compiler.discriminants.iter().any(|frame| frame.owner == owner) {
+        if !self.compiler.discriminants.is_empty() {
             if let Some(last) = self.function.body.last() {
                 if let ir::Op::Variant { dst, variant, .. } = last.op {
                     if dst == source { selected = Some(variant); }

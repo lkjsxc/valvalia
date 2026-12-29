@@ -1,0 +1,6 @@
+// expect: reject E_CONST_EVAL
+// witness: {"rustAccept":false,"rustCode":"E0391"}
+enum Slot { A = Slot::B as isize, B = Slot::A as isize }
+
+pub fn probe() -> usize { 5usize }
+// exact: $SOURCE:3:13: E_CONST_EVAL cycle in enum discriminants

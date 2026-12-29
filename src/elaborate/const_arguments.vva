@@ -768,7 +768,7 @@ impl Compiler<'_> {
 // The synthetic entry function index changes on each nested evaluation.
 #[derive(Clone)]
 pub(super) struct DiscriminantFrame {
-    pub(super) owner: usize,
+    owner: usize,
     first: usize,
     values: Vec<(u64, u64)>,
 }
@@ -776,6 +776,18 @@ pub(super) struct DiscriminantFrame {
 // Numeric discriminants are a property of the declaration. IR tags stay dense
 // variant indices so matches, field projections and layouts are unchanged.
 impl Compiler<'_> {
+    // Validate the declaration even when no cast or derive requests its numbers.
+    // Nested const arenas follow dependencies without restarting this walk.
+    pub(super) fn check_enum_discriminants(&self, all_library: bool) -> Result<()> {
+        for (index, definition) in self.source.enums.iter().enumerate() {
+            if !all_library && super::library_file(self.source, definition.span.file) { continue; }
+            if definition.variants.iter().any(|variant| variant.discriminant.is_some()) {
+                self.enum_numbers(index, None)?;
+            }
+        }
+        Ok(())
+    }
+
     // Like integer_bits, the pair is (high, low), sign extended to 128 bits.
     pub(super) fn enum_discriminants(&self, ty: usize, span: a::Span) -> Result<(usize, Vec<(u64, u64)>)> {
         let Some(declaration) = self.nominal_declaration(ty) else {
@@ -787,7 +799,7 @@ impl Compiler<'_> {
         self.enum_numbers(index, None)
     }
 
-    // A cast of a known sibling depends only on its nearest explicit
+    // A cast of a known variant depends only on its nearest explicit
     // predecessor and the following implicit increments. The outer walk
     // still checks every variant for overflow and duplicate numbers.
     pub(super) fn enum_numbers(&self, index: usize, selected: Option<usize>) -> Result<(usize, Vec<(u64, u64)>)> {

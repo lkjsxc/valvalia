@@ -1,0 +1,8 @@
+// expect: value 23
+// witness: {}
+enum Left { A = Right::B as isize }
+enum Right { A = Left::A as isize + 1, B = 2 }
+
+pub fn probe() -> usize {
+    Left::A as usize * 10 + Right::A as usize
+}

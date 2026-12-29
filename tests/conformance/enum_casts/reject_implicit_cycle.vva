@@ -1,0 +1,7 @@
+// expect: reject E_CONST_EVAL
+// witness: {"rustAccept":false,"rustCode":"E0391"}
+const OFFSET: isize = Slot::Next as isize;
+enum Slot { First = OFFSET, Next }
+
+pub fn probe() -> usize { 5usize }
+// exact: $SOURCE:4:13: E_CONST_EVAL cycle in enum discriminants

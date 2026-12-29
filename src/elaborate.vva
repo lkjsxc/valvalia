@@ -469,6 +469,9 @@ pub(crate) fn infer_resolved_report_with_source_paths<'source>(
     if let std::result::Result::Err(error) = compiler.check_associated_constants(all_library) {
         return std::result::Result::Err(vec![error]);
     }
+    if let std::result::Result::Err(error) = compiler.check_enum_discriminants(all_library) {
+        return std::result::Result::Err(vec![error]);
+    }
     if let std::result::Result::Err(error) = compiler.check_image_statics(all_library) {
         return std::result::Result::Err(vec![error]);
     }

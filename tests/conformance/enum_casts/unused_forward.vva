@@ -1,0 +1,5 @@
+// expect: value 5
+// witness: {}
+enum Slot { New = Slot::Next as isize + 10, Old = 3, Next }
+
+pub fn probe() -> usize { 5usize }
