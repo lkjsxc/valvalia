@@ -177,6 +177,7 @@ fn simulate(t: &Trace, layout: usize) -> (String, Vec<Outcome>) {
     let mut pairs = vec![vec![[0usize; 3]; t.cores]; t.cores];
     let mut report = String::new();
     let mut outcomes = vec![];
+    let mut closed = BTreeMap::new();
     for (i, &(c, write, f)) in t.events.iter().enumerate() {
         let line = if layout == 0 {
             t.fields[f].1 / t.width
@@ -204,7 +205,8 @@ fn simulate(t: &Trace, layout: usize) -> (String, Vec<Outcome>) {
                         .map(|p| p.0);
                     victims.push((v, last, same));
                     pairs[c][v][if same.is_some() { 1 } else { 2 }] += 1;
-                    table.remove(&line);
+                    let log = table.remove(&line).unwrap().touches;
+                    closed.insert(log[0].0, (v, line, Some(i), log));
                 }
             }
         }
@@ -237,6 +239,32 @@ fn simulate(t: &Trace, layout: usize) -> (String, Vec<Outcome>) {
             source,
             victims,
         });
+    }
+    for (v, table) in tables.into_iter().enumerate() {
+        for (line, copy) in table {
+            closed.insert(copy.touches[0].0, (v, line, None, copy.touches));
+        }
+    }
+    for (start, (core, line, end, log)) in closed {
+        writeln!(
+            report,
+            "retire {layout} {start} {core} {line} {} {} {}",
+            tag(end),
+            log.last().unwrap().0,
+            log.len()
+        )
+        .unwrap();
+        for run in log.chunk_by(|a, b| a.1 == b.1) {
+            writeln!(
+                report,
+                "run {layout} {start} {} {} {} {}",
+                run[0].1,
+                run[0].0,
+                run.last().unwrap().0,
+                run.len()
+            )
+            .unwrap();
+        }
     }
     for (key, group) in [("core", cores), ("word", fields)] {
         for (j, [a, b, c, d, e]) in group.into_iter().enumerate() {

@@ -82,6 +82,20 @@ class Trace:
                 for _, kind, *_ in victims:
                     counts[3 if kind == "true" else 4] += 1
             outcomes.append((hit, source, victims))
+        from itertools import groupby
+        for start, (hit, _, _) in enumerate(outcomes):
+            if hit:
+                continue
+            core = self.events[start][0]
+            line = lines[start]
+            end = next((j for j in range(start + 1, len(lines)) if lines[j] == line
+                        and self.events[j][0] != core and self.events[j][1] == "W"), None)
+            log = [j for j in range(start, end or len(lines))
+                   if lines[j] == line and self.events[j][0] == core]
+            rows.append(f"retire {layout} {start} {core} {line} {end or '-'} {log[-1]} {len(log)}")
+            for word, group in groupby(log, lambda j: self.events[j][2]):
+                run = list(group)
+                rows.append(f"run {layout} {start} {word} {run[0]} {run[-1]} {len(run)}")
         for key, group in (("core", cores), ("word", fields)):
             for i, items in enumerate(group):
                 rows.append(f"{key} {layout} {i} " + " ".join(map(str, items)))

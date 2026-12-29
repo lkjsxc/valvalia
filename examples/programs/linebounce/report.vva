@@ -16,7 +16,7 @@ pub fn render(t: &Trace, number: usize) -> String {
     let padded = crate::replay::serial(t, 1);
     layout(&mut text, t, 0, &given);
     layout(&mut text, t, 1, &padded);
-    let changes = crate::compare::differences(&given, &padded);
+    let changes = crate::compare::differences(&given.results, &padded.results);
     let first = if changes.is_empty() { String::from("-") } else { changes[0].to_string() };
     text.push_str(&format!("changes {} {}\n", changes.len(), first));
     for number in changes {
@@ -32,7 +32,8 @@ fn optional(id: Option<usize>) -> String {
     }
 }
 
-fn layout(text: &mut String, t: &Trace, id: usize, results: &[crate::model::Outcome]) {
+fn layout(text: &mut String, t: &Trace, id: usize, replay: &crate::replay::Replay) {
+    let results = &replay.results;
     for result in results {
         let state = if result.hit { "hit" } else { "miss" };
         let source = optional(result.source);
@@ -45,6 +46,16 @@ fn layout(text: &mut String, t: &Trace, id: usize, results: &[crate::model::Outc
             text.push_str(&format!("lost {} {} {} {} {} {} {} {} {} {}\n",
                 id, result.number, result.line, e.core, loss.core, word, class, same,
                 loss.last.event, t.fields[loss.last.field].offset));
+        }
+    }
+    for retired in &replay.closed {
+        let end = optional(retired.end);
+        text.push_str(&format!("retire {} {} {} {} {} {} {}\n", id, retired.start(),
+            retired.core, retired.line, end, retired.last(), retired.log.len()));
+        let runs = retired.compress(t, id);
+        for run in runs {
+            text.push_str(&format!("run {} {} {} {} {} {}\n", id, retired.start(),
+                run.field, run.first, run.last, run.count));
         }
     }
     let totals = crate::totals::count(t, results);

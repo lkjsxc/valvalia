@@ -43,7 +43,7 @@ impl Line {
         assert!(dirty == 0 || dirty == 1 && live == 1);
     }
 
-    pub fn step(&mut self, number: usize, event: Event) -> Outcome {
+    pub fn step(&mut self, number: usize, event: Event, closed: &mut Vec<crate::history::Retirement>) -> Outcome {
         let hit = !self.copies[event.core].touches.is_empty();
         let mut source = None;
         let mut victims = Vec::new();
@@ -56,7 +56,8 @@ impl Line {
                 }
                 if event.write && !other.touches.is_empty() {
                     victims.push(crate::sharing::classify(core, event.field, &other.touches));
-                    other.touches.clear();
+                    let log = std::mem::take(&mut other.touches);
+                    closed.push(crate::history::Retirement { core, line: self.id, end: Some(number), log });
                 }
             }
         }

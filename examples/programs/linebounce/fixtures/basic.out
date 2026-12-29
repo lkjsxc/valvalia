@@ -9,6 +9,12 @@ event 0 0 0 miss -
 event 0 1 0 miss -
 lost 0 1 0 1 0 1 false - 0 0
 event 0 2 1 miss -
+retire 0 0 0 0 1 0 1
+run 0 0 0 0 0 1
+retire 0 1 1 0 - 1 1
+run 0 1 1 1 1 1
+retire 0 2 0 1 - 2 1
+run 0 2 2 2 2 1
 core 0 0 0 2 0 0 0
 core 0 1 0 1 0 0 1
 word 0 0 0 1 0 0 0
@@ -19,6 +25,12 @@ pair 0 1 0 0 0 1
 event 1 0 0 miss -
 event 1 1 1 miss -
 event 1 2 2 miss -
+retire 1 0 0 0 - 0 1
+run 1 0 0 0 0 1
+retire 1 1 1 1 - 1 1
+run 1 1 1 1 1 1
+retire 1 2 0 2 - 2 1
+run 1 2 2 2 2 1
 core 1 0 0 2 0 0 0
 core 1 1 0 1 0 0 0
 word 1 0 0 1 0 0 0

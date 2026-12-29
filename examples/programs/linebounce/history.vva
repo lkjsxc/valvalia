@@ -1,0 +1,121 @@
+//! The owner follows a single fill to its retirement. This is separate
+//! from ordinary records which can be copied to propose a batch.
+use crate::model::Touch;
+use crate::trace::Trace;
+
+#[derive(Clone, Copy)]
+pub struct Run {
+    pub field: usize,
+    pub first: usize,
+    pub last: usize,
+    pub count: usize,
+}
+
+linear struct History {
+    runs: Vec<Run>,
+}
+
+impl History {
+    fn open() -> Self {
+        Self { runs: Vec::new() }
+    }
+
+    fn append(&mut self, item: Touch) {
+        let n = self.runs.len();
+        if n > 0 && self.runs[n - 1].field == item.field {
+            self.runs[n - 1].last = item.event;
+            self.runs[n - 1].count += 1;
+        } else {
+            self.runs.push(Run {
+                field: item.field,
+                first: item.event,
+                last: item.event,
+                count: 1,
+            });
+        }
+    }
+
+    fn retire(self) -> Vec<Run> {
+        self.runs
+    }
+}
+
+enum State {
+    Absent,
+    Clean(History),
+    Dirty(History),
+}
+
+fn touch(state: State, item: Touch, write: bool) -> State {
+    match state {
+        State::Absent => {
+            let mut history = History::open();
+            history.append(item);
+            if write { State::Dirty(history) } else { State::Clean(history) }
+        }
+        State::Clean(mut history) => {
+            history.append(item);
+            if write { State::Dirty(history) } else { State::Clean(history) }
+        }
+        State::Dirty(mut history) => {
+            history.append(item);
+            State::Dirty(history)
+        }
+    }
+}
+
+fn share(state: State) -> State {
+    match state {
+        State::Absent => State::Absent,
+        State::Clean(history) => State::Clean(history),
+        State::Dirty(history) => State::Clean(history),
+    }
+}
+
+fn finish(state: State) -> Vec<Run> {
+    match state {
+        State::Absent => Vec::new(),
+        State::Clean(history) => history.retire(),
+        State::Dirty(history) => history.retire(),
+    }
+}
+
+pub struct Retirement {
+    pub core: usize,
+    pub line: usize,
+    pub end: Option<usize>,
+    pub log: Vec<Touch>,
+}
+
+impl Retirement {
+    pub fn start(&self) -> usize {
+        self.log[0].event
+    }
+
+    pub fn last(&self) -> usize {
+        self.log[self.log.len() - 1].event
+    }
+
+    pub fn compress(&self, t: &Trace, layout: usize) -> Vec<Run> {
+        let mut state = State::Absent;
+        let until = self.end.unwrap_or(t.events.len());
+        let mut item = 0usize;
+        for i in self.start()..until {
+            let event = t.events[i];
+            if t.line(event.field, layout) == self.line {
+                if event.core == self.core {
+                    let next = self.log[item];
+                    assert!(next.event == i && next.field == event.field);
+                    state = touch(state, next, event.write);
+                    item += 1;
+                } else {
+                    assert!(!event.write);
+                    state = share(state);
+                }
+            }
+        }
+        let runs = finish(state);
+        assert!(item == self.log.len());
+        runs
+    }
+}
