@@ -1,0 +1,112 @@
+// The owner holds exactly the pages that have arrived but cannot yet be
+// written. Store results in descending height order so the minimum pops first.
+use crate::model::{issue, Issue};
+use crate::protocol::Page;
+
+pub struct Arrival {
+    pub k: i64,
+    pub result: Result<Page, Issue>,
+}
+
+impl Arrival {
+    fn bytes(&self) -> usize {
+        match &self.result {
+            Ok(page) => page.body.len(),
+            Err(_) => 0,
+        }
+    }
+}
+
+pub struct Pending {
+    buffer: Vec<Arrival>,
+    capacity: usize,
+    next: i64,
+    stop: i64,
+    failed: bool,
+    bytes: usize,
+    written: usize,
+    pub peak: usize,
+    pub peak_bytes: usize,
+}
+
+pub fn begin(first: i64, count: usize, capacity: usize) -> Pending {
+    Pending {
+        buffer: Vec::new(),
+        capacity,
+        next: first,
+        stop: first + count as i64,
+        failed: false,
+        bytes: 0,
+        written: 0,
+        peak: 0,
+        peak_bytes: 0,
+    }
+}
+
+impl Pending {
+    pub fn receive(&mut self, arrival: Arrival) -> Result<(), Issue> {
+        if arrival.k < self.next || arrival.k >= self.stop {
+            return Err(issue(0, "unexpected-height"));
+        }
+        if self.buffer.len() >= self.capacity {
+            return Err(issue(0, "pending-limit"));
+        }
+        let mut position = 0usize;
+        while position < self.buffer.len() && self.buffer[position].k > arrival.k {
+            position += 1;
+        }
+        if position < self.buffer.len() && self.buffer[position].k == arrival.k {
+            return Err(issue(0, "repeated-height"));
+        }
+        self.bytes += arrival.bytes();
+        self.buffer.insert(position, arrival);
+        self.peak = self.peak.max(self.buffer.len());
+        self.peak_bytes = self.peak_bytes.max(self.bytes);
+        Ok(())
+    }
+
+    // Consume every consecutive arrival. A failed page marks the stream
+    // incomplete once. Continue draining later heights for the final audit.
+    pub fn flush(&mut self, out: &mut Stdout) -> Result<(), Issue> {
+        while !self.buffer.is_empty() {
+            let i = self.buffer.len() - 1;
+            if self.buffer[i].k != self.next {
+                break;
+            }
+            let arrival = self.buffer.pop().unwrap();
+            self.bytes -= arrival.bytes();
+            self.next += 1;
+            if self.failed {
+                continue;
+            }
+            match arrival.result {
+                Ok(page) => {
+                    out.write(page.body.as_bytes());
+                    self.written += 1;
+                }
+                Err(problem) => {
+                    self.failed = true;
+                    let text = format!(
+                        "error layer {} line {} {}\n",
+                        arrival.k, problem.line, problem.cause
+                    );
+                    out.write(text.as_bytes());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn finish(&self, out: &mut Stdout) -> Result<(), Issue> {
+        if !self.buffer.is_empty() || self.next != self.stop || self.bytes != 0 {
+            return Err(issue(0, "missing-height"));
+        }
+        let status = if self.failed {
+            "incomplete"
+        } else {
+            "complete"
+        };
+        out.write(format!("{} {}\n", status, self.written).as_bytes());
+        Ok(())
+    }
+}

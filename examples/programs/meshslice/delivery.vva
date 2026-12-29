@@ -1,0 +1,125 @@
+// The owner accepts a worker's end only after all its expected heights.
+// Per-position accounting is independent of the worker's mutable cursor.
+use crate::model::{issue, Issue};
+use crate::pending::{Arrival, Pending};
+use crate::protocol::{End, Message};
+use crate::worker::Worker;
+
+pub struct Receiver {
+    accepted: usize,
+    end: Option<End>,
+}
+
+pub struct Audit {
+    receivers: Vec<Receiver>,
+    pub remaining: usize,
+    pub visits: usize,
+    pub max_active: usize,
+    pub rounds: usize,
+}
+
+pub fn begin(size: usize) -> Audit {
+    let mut receivers = Vec::new();
+    for _ in 0..size {
+        receivers.push(Receiver {
+            accepted: 0,
+            end: None,
+        });
+    }
+    Audit {
+        receivers,
+        remaining: size,
+        visits: 0,
+        max_active: 0,
+        rounds: 0,
+    }
+}
+
+impl Receiver {
+    fn arrive(
+        &mut self,
+        state: &Worker,
+        pending: &mut Pending,
+        arrival: Arrival,
+    ) -> Result<(), Issue> {
+        if self.end.is_some()
+            || self.accepted >= state.assigned.count
+            || state.assigned.at(self.accepted) != arrival.k
+        {
+            return Err(issue(0, "delivery-order"));
+        }
+        pending.receive(arrival)?;
+        self.accepted += 1;
+        Ok(())
+    }
+
+    fn accept(&mut self, state: &mut Worker, pending: &mut Pending) -> Result<bool, Issue> {
+        let reply = state.reply.take();
+        match reply {
+            Some(Message::Data(page)) => {
+                let k = page.k;
+                self.arrive(
+                    state,
+                    pending,
+                    Arrival {
+                        k,
+                        result: Ok(page),
+                    },
+                )?;
+            }
+            Some(Message::Failed(k, problem)) => {
+                self.arrive(
+                    state,
+                    pending,
+                    Arrival {
+                        k,
+                        result: Err(problem),
+                    },
+                )?;
+            }
+            Some(Message::Finished(receipt)) => {
+                if self.end.is_some() || self.accepted != receipt.sent {
+                    return Err(issue(0, "bad-end"));
+                }
+                state.check_end(receipt)?;
+                self.end = Some(receipt);
+                return Ok(true);
+            }
+            None => {
+                if self.end.is_none() || !state.retired {
+                    return Err(issue(0, "missing-reply"));
+                }
+            }
+        }
+        Ok(false)
+    }
+}
+
+impl Audit {
+    pub fn collect(&mut self, workers: &mut [Worker], pending: &mut Pending) -> Result<(), Issue> {
+        self.rounds += 1;
+        let mut active = 0usize;
+        for i in 0..workers.len() {
+            let state = &mut workers[i];
+            if i != state.id {
+                return Err(issue(0, "worker-order"));
+            }
+            if self.receivers[i].accept(state, pending)? {
+                self.remaining -= 1;
+                self.visits += state.cursor.visits;
+            }
+            active += state.cursor.active.used;
+        }
+        self.max_active = self.max_active.max(active);
+        Ok(())
+    }
+
+    pub fn shutdown(&self, workers: &[Worker], out: &mut Stdout) -> Result<(), Issue> {
+        for i in 0..workers.len() {
+            let receipt = self.receivers[i].end.ok_or(issue(0, "missing-end"))?;
+            workers[i].check_end(receipt)?;
+            out.write(receipt.text().as_bytes());
+        }
+        Ok(())
+    }
+}

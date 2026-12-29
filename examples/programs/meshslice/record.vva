@@ -1,0 +1,40 @@
+// Wavefront records usually contain only decimal ASCII. Scan to the first
+// comment or fifth word, whichever comes first. Preserve the full whitespace
+// rule when a non-ASCII byte appears outside a comment.
+fn space(b: u8) -> bool {
+    b == 32 || (b >= 9 && b <= 13)
+}
+
+fn unicode(line: &str) -> Vec<&str> {
+    let data = line.split('#').next().unwrap();
+    data.split_whitespace().take(5).collect()
+}
+
+pub fn words(line: &str) -> Vec<&str> {
+    let bytes = line.as_bytes();
+    let mut fields = Vec::new();
+    let mut pos = 0usize;
+    while pos < bytes.len() && fields.len() < 5 {
+        let c = bytes[pos];
+        if c == b'#' {
+            break;
+        }
+        if space(c) {
+            pos += 1;
+            continue;
+        }
+        let begin = pos;
+        while pos < bytes.len() {
+            let b = bytes[pos];
+            if b >= 128 {
+                return unicode(line);
+            }
+            if b == b'#' || space(b) {
+                break;
+            }
+            pos += 1;
+        }
+        fields.push(&line[begin..pos]);
+    }
+    fields
+}

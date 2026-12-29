@@ -1,0 +1,86 @@
+// Dense prefix with a reverse index. Zero in slot means absent.
+// Removing a face relocates just the old tail and updates its reverse index.
+use crate::edges::Topology;
+use crate::model::{issue, Issue, Mesh};
+use crate::section::{self, Cutter, Section};
+
+pub struct Active {
+    ids: Vec<usize>,
+    slot: Vec<usize>,
+    pub used: usize,
+}
+
+pub fn empty(count: usize) -> Active {
+    Active {
+        ids: vec![0usize; count],
+        slot: vec![0usize; count],
+        used: 0,
+    }
+}
+
+impl Active {
+    pub fn insert(&mut self, id: usize) -> Result<(), Issue> {
+        if self.slot[id] != 0 || self.used >= self.ids.len() {
+            return Err(issue(0, "sweep-insert"));
+        }
+        self.ids[self.used] = id;
+        self.used += 1;
+        self.slot[id] = self.used;
+        Ok(())
+    }
+
+    pub fn remove(&mut self, id: usize) -> Result<(), Issue> {
+        let old = self.slot[id];
+        if old == 0 || old > self.used {
+            return Err(issue(0, "sweep-remove"));
+        }
+        let position = old - 1;
+        self.used -= 1;
+        let tail = self.ids[self.used];
+        self.ids[position] = tail;
+        self.slot[tail] = old;
+        self.slot[id] = 0;
+        Ok(())
+    }
+
+    pub fn section(&self, mesh: &Mesh, table: &Topology, k: i64) -> Result<Section, Issue> {
+        let values = self.ids.as_slice();
+        let n = self.used;
+        if n <= values.len() {
+            cut_prefix(values, n, mesh, table, k)
+        } else {
+            Err(issue(0, "active-length"))
+        }
+    }
+}
+
+#[requires(n <= ids.len())]
+fn cut_prefix(
+    ids: &[usize],
+    n: usize,
+    mesh: &Mesh,
+    table: &Topology,
+    k: i64,
+) -> Result<Section, Issue> {
+    let mut cutter = section::start(k, table.edges.len());
+    add_all(ids, n, &mut cutter, mesh, table)?;
+    Ok(cutter.section)
+}
+
+#[requires(n <= ids.len())]
+fn add_all(
+    ids: &[usize],
+    n: usize,
+    cutter: &mut Cutter,
+    mesh: &Mesh,
+    table: &Topology,
+) -> Result<(), Issue> {
+    for i in 0..n {
+        let face = ids[i];
+        if face >= mesh.faces.len() {
+            return Err(issue(0, "active-face"));
+        }
+        cutter.add(mesh, table, face)?;
+    }
+    Ok(())
+}

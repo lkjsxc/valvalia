@@ -1,0 +1,87 @@
+// Partition the requested k values, including empty layers. Worker IDs name
+// positions in the state vector, independent of any operating system thread.
+use crate::model::{issue, Issue, Request};
+
+pub const WIDTH: usize = 4;
+
+#[derive(Clone, Copy)]
+pub struct Assignment {
+    pub first: i64,
+    pub count: usize,
+    pub step: usize,
+}
+
+impl Assignment {
+    pub fn at(&self, index: usize) -> i64 {
+        self.first + (index * self.step) as i64
+    }
+}
+
+fn heights(part: Assignment) -> impl Iterator<Item = i64> {
+    (0..part.count).map(move |i| part.at(i))
+}
+
+pub fn bands(request: &Request) -> Vec<Assignment> {
+    let mut parts = Vec::new();
+    let short = request.count / WIDTH;
+    let extra = request.count % WIDTH;
+    let mut first = request.first;
+    for worker in 0..WIDTH {
+        let count = if worker < extra { short + 1 } else { short };
+        parts.push(Assignment {
+            first,
+            count,
+            step: 1,
+        });
+        first += count as i64;
+    }
+    parts
+}
+
+// Validate once, before any layer reaches the output. This also checks
+// producer progress: no worker may be assigned a zero stride.
+pub fn validate(parts: &[Assignment], request: &Request) -> Result<(), Issue> {
+    let mut seen = vec![false; request.count];
+    for part in parts {
+        if part.step == 0 {
+            return Err(issue(0, "stride"));
+        }
+        for k in heights(*part) {
+            let offset = k - request.first;
+            if offset < 0 || offset as usize >= request.count {
+                return Err(issue(0, "outside-request"));
+            }
+            if seen[offset as usize] {
+                return Err(issue(0, "overlap"));
+            }
+            seen[offset as usize] = true;
+        }
+    }
+    for flag in seen {
+        if !flag {
+            return Err(issue(0, "unassigned"));
+        }
+    }
+    Ok(())
+}
+
+pub fn serial(request: &Request) -> Vec<Assignment> {
+    vec![Assignment {
+        first: request.first,
+        count: request.count,
+        step: 1,
+    }]
+}
+
+pub fn interleaved(request: &Request) -> Vec<Assignment> {
+    let mut parts = Vec::new();
+    for offset in 0..WIDTH {
+        let count = (request.count + WIDTH - 1 - offset) / WIDTH;
+        parts.push(Assignment {
+            first: request.first + offset as i64,
+            count,
+            step: WIDTH,
+        });
+    }
+    parts
+}

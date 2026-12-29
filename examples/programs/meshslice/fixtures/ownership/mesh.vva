@@ -1,0 +1,10 @@
+fn change(mesh: &mut [usize]) -> usize {
+    mesh[0] += 1;
+    mesh[0]
+}
+fn read(mesh: &[usize]) -> usize { mesh[0] }
+pub fn main() -> usize {
+    let mut mesh = vec![2usize, 3];
+    let (a, b) = par { change(&mut mesh), read(&mesh) };
+    a + b
+}
