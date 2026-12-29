@@ -101,3 +101,39 @@ def yard_cases():
         parts = [f"piece {name} {fmt(a)} {fmt(b)}" for name, rects in MAP.items()
                  for a, b in allowed(rects, points, 6)]
         yield spec("yards", MAP) + samples(points) + " finish", "|".join(parts) or "empty"
+
+
+def trace(mode, yards, points, gap=6, dwell=3, bins=()):
+    gaps = [(p[0], q[0]) for p, q in zip(points, points[1:]) if q[0] - p[0] > gap]
+    out = [f"gap {p} {q}" for p, q in gaps]
+    for name, rects in yards.items():
+        for a, b in allowed(rects, points, gap):
+            reason = "left"
+            if b == points[-1][0]:
+                reason = "finish"
+            if b in dict(gaps):
+                reason = "gap"
+            out.append(f"visit {name} {fmt(a)} {fmt(b)} {fmt(b-a)} {reason}")
+    return "|".join(out) or "empty"
+
+
+def example(mode, yards, points, gap=6, dwell=3, bins=()):
+    return (spec(mode, yards, gap, dwell, bins) + samples(points) + " finish",
+            trace(mode, yards, points, gap, dwell, bins))
+
+
+def visit_cases(full=False):
+    for points in [[], [(3, 1, 1)], [(0, 1, 1), (1, 0, 1), (8, 1, 1), (10, 1, 1)],
+                   [(1, 1, 1), (2, 1, 1), (10, 1, 1), (17, 1, 1)],
+                   [(0, -1, 1), (3, 1, 1), (4, 2, 1), (6, 1, 1), (9, 0, 1)]]:
+        yield example("visits", BAY, points)
+    start, mid, end = (0, -1, 1), (3, 1, 1), (6, 3, 1)
+    a = example("visits", BAY, [start, mid, end])
+    b = example("visits", BAY, [start, end])
+    assert a[1] == b[1]
+    yield a
+    yield b
+    yield example("visits", MAP, [start, mid, end, (11, 7, 1), (21, 0, 1)])
+    grid = list(product((-1, 1, 3), repeat=2)) if full else [(-1, 1), (1, 1), (2, 1)]
+    for a, b, c in product(grid, repeat=3):
+        yield example("visits", BAY, [(0, *a), (2, *b), (5, *c)])

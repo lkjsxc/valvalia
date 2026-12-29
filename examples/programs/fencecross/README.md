@@ -12,7 +12,7 @@ p=examples/programs/fencecross
 mkdir -p target/fencecross
 rustc --edition=2021 -O "$p/reference.rs" -o target/fencecross/reference
 for engine in interpreter native rust; do
-    python3 -B "$p/check.py" "$engine" --through 4
+    python3 -B "$p/check.py" "$engine" --through 5
 done
 ```
 
@@ -44,3 +44,9 @@ around the open square, including motion exactly along a side.
 Records are separated by `|`. Responses exceeding 1 MiB return `error 1 output`.
 Overlapping inclusions count once. Exclusions remove their edges as well as
 their interiors. A missing instant has no duration and does not split a piece.
+
+`visits` lists each `gap FROM TO` in ticks, then
+`visit NAME START END DURATION REASON` per zone in map order. A known
+absence closes the visit with `left`. A gap or the end of input closes a
+visit reaching that sample with `gap` or `finish`, even at a rectangle edge.
+A single sample contributes no time. No interpolation crosses a gap.

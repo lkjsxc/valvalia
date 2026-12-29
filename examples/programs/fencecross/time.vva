@@ -55,3 +55,10 @@ impl At<i64> for Time {
 pub fn coincides<T: At<U>, U>(time: &T, value: U) -> bool {
     time.at(value)
 }
+
+impl Time {
+    // Both operands are absolute event times.
+    pub fn since(self, start: Time) -> Time {
+        fraction(self.n * start.d - start.n * self.d, self.d * start.d)
+    }
+}

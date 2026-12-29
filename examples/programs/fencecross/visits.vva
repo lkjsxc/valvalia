@@ -1,0 +1,109 @@
+use crate::clip::Segment;
+use crate::model::{Point, Route};
+use crate::time::{At, Span, Time, tick};
+use crate::yard;
+
+#[derive(Clone, Copy)]
+pub enum Reason {
+    Left,
+    Gap,
+    Finish,
+}
+
+#[derive(Clone, Copy)]
+pub struct Stay {
+    pub start: Time,
+    pub end: Time,
+    pub reason: Reason,
+}
+
+impl Stay {
+    pub fn duration(&self) -> Time { self.end.since(self.start) }
+}
+
+#[derive(Clone, Copy)]
+pub struct Open {
+    pub start: Time,
+}
+
+pub struct Track {
+    pub open: Option<Open>,
+    pub stays: Vec<Stay>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Gap {
+    pub from: i64,
+    pub to: i64,
+}
+
+pub struct Run {
+    pub tracks: Vec<Track>,
+    pub gaps: Vec<Gap>,
+    pub last: Option<Point>,
+}
+
+pub fn empty(zones: usize) -> Run {
+    let mut tracks = Vec::new();
+    for _ in 0..zones {
+        tracks.push(Track { open: None, stays: Vec::new() });
+    }
+    Run { tracks, gaps: Vec::new(), last: None }
+}
+
+impl Track {
+    pub fn close(&mut self, end: Time, reason: Reason) {
+        if let Some(open) = self.open {
+            self.stays.push(Stay { start: open.start, end, reason });
+            self.open = None;
+        }
+    }
+
+    // An interval ending at b remains undecided. Even an empty next
+    // segment must call this method in order to settle the pending exit.
+    pub fn follow(&mut self, seg: &Segment, parts: &[Span]) {
+        if parts.is_empty() || !parts[0].start.at(seg.a.t) {
+            self.close(tick(seg.a.t), Reason::Left);
+        }
+        for part in parts {
+            if self.open.is_none() {
+                self.open = Some(Open { start: part.start });
+            }
+            if !part.end.at(seg.b.t) {
+                self.close(part.end, Reason::Left);
+            }
+        }
+    }
+}
+
+impl Run {
+    fn close_all(&mut self, t: i64, why: Reason) {
+        for track in &mut self.tracks {
+            track.close(tick(t), why);
+        }
+    }
+
+    pub fn advance(&mut self, route: &Route, points: &[Point]) {
+        for &b in points {
+            if let Some(a) = self.last {
+                if b.t - a.t > route.gap {
+                    self.close_all(a.t, Reason::Gap);
+                    self.gaps.push(Gap { from: a.t, to: b.t });
+                } else {
+                    let segment = Segment { a, b };
+                    for i in 0..self.tracks.len() {
+                        let parts = yard::pieces(&route.zones[i], &segment);
+                        self.tracks[i].follow(&segment, &parts);
+                    }
+                }
+            }
+            self.last = Some(b);
+        }
+    }
+
+    pub fn finish(&mut self) {
+        if let Some(p) = self.last {
+            self.close_all(p.t, Reason::Finish);
+        }
+    }
+}

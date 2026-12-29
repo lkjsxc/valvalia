@@ -29,3 +29,33 @@ impl Report {
         Ok(self.text)
     }
 }
+
+use crate::model::Route;
+use crate::visits::{self, Run, Reason};
+
+pub fn visits(out: &mut Report, route: &Route, run: &Run) {
+    for g in &run.gaps {
+        out.add(&format!("gap {} {}", g.from, g.to));
+    }
+    for i in 0..run.tracks.len() {
+        let zone = &route.zones[i];
+        for stay in &run.tracks[i].stays {
+            let reason = match stay.reason {
+                Reason::Left => "left",
+                Reason::Gap => "gap",
+                Reason::Finish => "finish",
+            };
+            out.add(&format!("visit {} {} {} {} {}", zone.name,
+                stay.start.text(), stay.end.text(), stay.duration().text(), reason));
+        }
+    }
+}
+
+pub fn complete(route: &Route) -> Result<String, Problem> {
+    let mut run = visits::empty(route.zones.len());
+    run.advance(route, &route.points);
+    run.finish();
+    let mut out = report();
+    visits(&mut out, route, &run);
+    out.finish()
+}

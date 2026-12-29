@@ -1,3 +1,4 @@
+mod visits;
 mod yard;
 mod report;
 mod clip;
@@ -9,7 +10,8 @@ fn analyze(line: &str) -> Result<String, model::Problem> {
     let route = parse::parse(line)?;
     if route.mode == "yards" { return yard::inspect(&route); }
     if route.mode == "clip" || route.mode == "edges" { return Ok(clip::single(&route)); }
-    Ok(model::records(&route))
+    if route.mode == "parse" { return Ok(model::records(&route)); }
+    report::complete(&route)
 }
 
 fn respond(line: &[u8], out: &mut Stdout) {
