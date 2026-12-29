@@ -1,0 +1,7 @@
+refuse 2 busy
+read 1 0 2 line 65@4
+read 11 3 3 line 10@7
+read 12 3 3 record
+left 67@9 99@15 10@18
+records 1 1 0 1
+edit 101@19

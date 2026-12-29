@@ -1,0 +1,5 @@
+// expect: reject E_AUTHORITY
+fn main(mut out: Stdout) {
+    let (reply, ()) = std::task::spawn(move || out.write(b"ok"), || ());
+    reply.join();
+}

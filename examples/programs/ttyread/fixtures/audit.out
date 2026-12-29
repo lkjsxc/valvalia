@@ -1,0 +1,16 @@
+read 10 5 5 line 10@6
+read 11 6 6 record
+read 12 6 6 line 69@8
+left 10@9
+records 1
+edit 99@13
+byte 1 65 erased 2
+byte 2 127 control
+byte 3 67 erased 5
+byte 4 68 erased 5
+byte 5 21 control
+byte 6 10 returned 10
+byte 7 4 control
+byte 8 69 returned 12
+byte 9 10 queued
+byte 13 99 queued

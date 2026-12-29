@@ -1,0 +1,168 @@
+// Reconstruct read lifetimes from the accepted history. The observed span
+// stops at expiry even if a much later command first notices that expiry.
+// Catalog names are borrowed throughout, including across profile changes.
+use crate::history::History;
+use crate::report::reason;
+use crate::schedule;
+use crate::script::{Script, Action, Event};
+use crate::settings::Refusal;
+use crate::terminal::{Step, Completion, Reason};
+
+struct Span<'a> {
+    name: &'a str,
+    number: usize,
+    size: usize,
+    start: usize,
+    end: usize,
+    first_armed: Option<usize>,
+    restarts: usize,
+    outcome: &'static str,
+    busy: Vec<usize>,
+}
+
+impl<'a> Span<'a> {
+    fn new(name: &'a str, command: Event, size: usize) -> Span<'a> {
+        Span {
+            name,
+            number: command.number,
+            size,
+            start: command.tick,
+            end: command.tick,
+            first_armed: None,
+            restarts: 0,
+            outcome: "pending",
+            busy: Vec::new(),
+        }
+    }
+
+    fn complete(&mut self, result: &Completion) -> Result<(), &'static str> {
+        if self.number != result.request || self.start != result.start {
+            return Err("wrong-read");
+        }
+        if self.end > result.end {
+            return Err("backdated");
+        }
+        self.end = result.end;
+        self.outcome = reason(result.reason);
+        Ok(())
+    }
+
+    fn observe(&mut self, event: Event, timed: bool) {
+        self.end = event.tick;
+        if timed {
+            if self.first_armed.is_none() {
+                self.first_armed = Some(event.tick);
+            } else if let Action::Byte(_) = event.action {
+                // Equal-tick arrivals still restart the inter-byte timer.
+                self.restarts += 1;
+            }
+        }
+    }
+
+    fn write(&self, out: &mut String, role: &str) {
+        let elapsed = self.end - self.start;
+        let timed = if let Some(at) = self.first_armed {
+            self.end - at
+        } else {
+            0
+        };
+        out.push_str(&format!("span {} {} {} size {} elapsed {} timed {}",
+            role, self.number, self.name, self.size, elapsed, timed));
+        out.push_str(&format!(" restarts {} {}", self.restarts, self.outcome));
+        if !self.busy.is_empty() {
+            out.push_str(" blocked");
+            for number in &self.busy {
+                out.push_str(&format!(" {}", number));
+            }
+        }
+        out.push_str("\n");
+    }
+}
+
+// Completed requests remain in submission order. Only the final row can
+// still be pending. Expiry releases that row before processing a new read.
+struct Journal<'a> {
+    rows: Vec<Span<'a>>,
+    active: Option<usize>,
+    profile: usize,
+}
+
+impl<'a> Journal<'a> {
+    fn finish(&mut self, result: &Completion) -> Result<(), &'static str> {
+        let Some(index) = self.active else {
+            return Err("no-active-read");
+        };
+        self.rows[index].complete(result)?;
+        self.active = None;
+        Ok(())
+    }
+
+    fn submit(&mut self, script: &'a Script, event: Event, size: usize, step: &Step) -> Result<(), &'static str> {
+        if let Some(index) = self.active {
+            let Some(Refusal::Busy) = step.refusal else {
+                return Err("overlap");
+            };
+            self.rows[index].busy.push(event.number);
+            return Ok(());
+        }
+        if step.refusal.is_some() {
+            return Err("spurious-busy");
+        }
+        let name = script.profiles[self.profile].name.as_str();
+        self.active = Some(self.rows.len());
+        self.rows.push(Span::new(name, event, size));
+        Ok(())
+    }
+
+    fn record(&mut self, script: &'a Script, event: Event, step: &Step) -> Result<(), &'static str> {
+        for done in &step.completed {
+            if let Reason::Expiry = done.reason {
+                self.finish(done)?;
+            }
+        }
+        if let Action::Read(size) = event.action {
+            self.submit(script, event, size, step)?;
+        }
+        if let Some(change) = step.change {
+            if change.before != self.profile || self.active.is_some() {
+                return Err("switch-in-read");
+            }
+            self.profile = change.after;
+        }
+        for done in &step.completed {
+            if let Reason::Expiry = done.reason {
+                continue;
+            }
+            self.finish(done)?;
+        }
+        if let Some(index) = self.active {
+            let Some(pending) = step.pending else {
+                return Err("lost-read");
+            };
+            if pending.number != self.rows[index].number {
+                return Err("changed-read");
+            }
+            self.rows[index].observe(event, pending.deadline.is_some());
+        } else if step.pending.is_some() {
+            return Err("unrequested-wait");
+        }
+        Ok(())
+    }
+}
+
+pub fn describe(out: &mut String, script: &Script, all: &[History]) -> Result<(), String> {
+    for index in 0..all.len() {
+        let history = &all[index];
+        let mut journal = Journal { profile: history.start, active: None, rows: Vec::new() };
+        for i in 0..history.steps.len() {
+            let event = schedule::event(index, script.events[i]);
+            if let Err(problem) = journal.record(script, event, &history.steps[i]) {
+                return Err(format!("span mismatch {} {} {}\n", index, event.number, problem));
+            }
+        }
+        for row in &journal.rows {
+            row.write(out, schedule::role(index));
+        }
+    }
+    Ok(())
+}

@@ -1,0 +1,4 @@
+explain line typed cr start typed
+0 byte 65 0 byte 127 1 byte 67 2 byte 68 2 byte 21
+3 byte 13 3 byte 4 4 byte 69 4 byte 10 5 read 5
+6 read 1 6 read 1 7 byte 99

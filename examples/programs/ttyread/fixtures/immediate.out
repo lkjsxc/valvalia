@@ -1,0 +1,5 @@
+read 1 0 0 empty
+read 5 1 1 immediate 0@2
+read 6 2 2 immediate 13@3 255@4
+read 7 2 2 empty
+left 4@8

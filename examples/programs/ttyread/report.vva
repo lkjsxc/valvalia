@@ -1,0 +1,86 @@
+use crate::audit::Ledger;
+use crate::terminal::{Terminal, Reason, Step};
+use crate::translate::Byte;
+use crate::script::Script;
+
+pub fn reason(r: Reason) -> &'static str {
+    match r {
+        Reason::Immediate => "immediate",
+        Reason::First => "first",
+        Reason::Expiry => "expiry",
+        Reason::Minimum => "minimum",
+        Reason::Line => "line",
+        Reason::Record => "record",
+        Reason::Empty => "empty",
+    }
+}
+
+fn list(out: &mut String, bytes: &[Byte]) {
+    for b in bytes {
+        out.push_str(&format!(" {}@{}", b.value, b.origin));
+    }
+    out.push_str("\n");
+}
+
+pub fn show(out: &mut String, step: &Step, script: &Script) {
+    for c in &step.completed {
+        out.push_str(&format!("read {} {} {} {}", c.request, c.start, c.end, reason(c.reason)));
+        list(out, &c.bytes);
+    }
+    if let Some(refusal) = step.refusal {
+        out.push_str(&format!("refuse {} {}\n", step.command, refusal.label()));
+    }
+    if let Some(change) = step.change {
+        let audit = crate::settings::resolve(&script.profiles, step.command, change);
+        audit.write(out);
+    }
+}
+
+pub fn finish(out: &mut String, terminal: &Terminal) {
+    out.push_str("left");
+    list(out, terminal.queue.remaining());
+    if terminal.current.rules.line {
+        out.push_str("records");
+        for n in terminal.lines.sizes() {
+            out.push_str(&format!(" {}", n));
+        }
+        out.push_str("\nedit");
+        list(out, &terminal.lines.edit);
+    }
+    if let Some(req) = terminal.pending {
+        wait(out, req);
+    }
+}
+
+pub fn wait(out: &mut String, req: crate::request::Request) {
+    out.push_str(&format!("wait {} {} {} ", req.number, req.start, req.size));
+    if req.target == 0 && req.deadline.is_none() {
+        out.push_str("line\n");
+    } else {
+        if req.target == 0 {
+            out.push_str("first");
+        } else {
+            out.push_str(&format!("minimum {}", req.target));
+        }
+        if let Some(at) = req.deadline {
+            out.push_str(&format!(" by {}", at));
+        }
+        out.push_str("\n");
+    }
+}
+
+pub fn replay(script: &Script) -> String {
+    let mut terminal = Terminal::new(script.first, script.profiles[script.first].rules);
+    let mut out = String::new();
+    let mut ledger = Ledger::new(script.events.len());
+    for e in &script.events {
+        let step = terminal.step(*e);
+        show(&mut out, &step, script);
+        ledger.apply(&step.changes);
+    }
+    finish(&mut out, &terminal);
+    if script.op.as_str() == "explain" {
+        ledger.describe(&mut out);
+    }
+    out
+}

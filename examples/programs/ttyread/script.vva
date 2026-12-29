@@ -1,0 +1,104 @@
+// The catalog owns spellings. Jobs receive only indices and these scalar rules.
+#[derive(Clone, Copy)]
+pub struct Rules {
+    pub line: bool,
+    pub cr: bool,
+    pub min: usize,
+    pub timeout: usize,
+}
+
+pub struct Profile {
+    pub name: String,
+    pub rules: Rules,
+}
+
+#[derive(Clone, Copy)]
+pub enum Action {
+    Read(usize),
+    Byte(u8),
+    Select(usize, Rules),
+    Back,
+    Advance,
+}
+
+#[derive(Clone, Copy)]
+pub struct Event {
+    pub number: usize,
+    pub tick: usize,
+    pub action: Action,
+}
+
+#[derive(Clone, Copy)]
+pub struct Plan {
+    pub slots: usize,
+    pub reverse: bool,
+    pub width: usize,
+    pub quiet: usize,
+}
+
+impl Plan {
+    pub fn serial() -> Plan {
+        Plan { slots: 1, reverse: false, width: MAX_SIZE, quiet: 0 }
+    }
+}
+
+pub struct Script {
+    pub plan: Plan,
+    pub op: String,
+    pub profiles: Vec<Profile>,
+    pub first: usize,
+    pub second: usize,
+    pub cut: usize,
+    pub alternative: Vec<Event>,
+    pub events: Vec<Event>,
+}
+
+pub struct Fault {
+    pub token: usize,
+    pub reason: &'static str,
+}
+
+impl Fault {
+    pub fn message(&self) -> String {
+        format!("error {} {}\n", self.token, self.reason)
+    }
+}
+
+pub const MAX_SIZE: usize = 512;
+pub const MAX_TICK: usize = 1000000;
+pub const MAX_INPUT: usize = 8192;
+pub const MAX_OUTPUT: usize = 8388608;
+
+pub fn find(profiles: &[Profile], name: &str) -> Option<usize> {
+    for i in 0..profiles.len() {
+        if profiles[i].name.as_str() == name {
+            return Some(i);
+        }
+    }
+    None
+}
+
+pub fn dump(script: &Script) -> String {
+    let mut out = String::new();
+    for profile in &script.profiles {
+        let r = profile.rules;
+        let map = if r.cr { "cr" } else { "keep" };
+        if r.line {
+            out.push_str(&format!("line {} {}\n", profile.name, map));
+        } else {
+            out.push_str(&format!("byte {} {} {} {}\n", profile.name, map, r.min, r.timeout));
+        }
+    }
+    out.push_str(&format!("start {}\n", script.profiles[script.first].name));
+    for event in &script.events {
+        out.push_str(&format!("{} {} ", event.number, event.tick));
+        match event.action {
+            Action::Read(size) => out.push_str(&format!("read {}\n", size)),
+            Action::Byte(value) => out.push_str(&format!("byte {}\n", value)),
+            Action::Select(id, _) => out.push_str(&format!("select {}\n", script.profiles[id].name)),
+            Action::Back => out.push_str("back\n"),
+            Action::Advance => out.push_str("advance\n"),
+        }
+    }
+    out
+}

@@ -1,0 +1,55 @@
+reject batch
+run 1
+difference 2
+profile timed
+read 2 0 0 minimum 10@1
+after 3 wait 3 1 3 minimum 3
+after 4 wait 3 1 3 minimum 3 by 5
+after 5 wait 3 1 3 minimum 3 by 6
+read 3 1 4 minimum 65@4 66@5 10@6
+left
+byte 1 10 returned 2
+byte 4 65 returned 3
+byte 5 66 returned 3
+byte 6 10 returned 3
+profile text
+read 2 0 0 line 10@1
+after 3 wait 3 1 3 line
+after 4 wait 3 1 3 line
+after 5 wait 3 1 3 line
+read 3 1 4 line 65@4 66@5 10@6
+left
+records
+edit
+byte 1 10 returned 2
+byte 4 65 returned 3
+byte 5 66 returned 3
+byte 6 10 returned 3
+reject run
+reject missing
+reject duplicate
+run 2
+difference 2
+profile timed
+read 2 0 0 minimum 10@1
+after 3 wait 3 1 3 minimum 3
+after 4 wait 3 1 3 minimum 3 by 5
+read 3 1 5 expiry 65@4
+left 66@5 4@6
+byte 1 10 returned 2
+byte 4 65 returned 3
+byte 5 66 queued
+byte 6 4 queued
+profile text
+read 2 0 0 line 10@1
+after 3 wait 3 1 3 line
+after 4 wait 3 1 3 line
+after 5 wait 3 1 3 line
+read 3 1 6 line 65@4 66@5
+left
+records
+edit
+byte 1 10 returned 2
+byte 4 65 returned 3
+byte 5 66 returned 3
+byte 6 4 control

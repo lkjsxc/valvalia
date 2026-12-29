@@ -1,0 +1,6 @@
+// expect: value 3
+fn main() -> usize {
+    let queue = vec![10u8, 4, 13];
+    let sent = queue;
+    sent.len()
+}

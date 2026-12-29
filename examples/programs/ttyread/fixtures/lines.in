@@ -1,0 +1,4 @@
+trace line l cr start l
+0 read 1 0 read 2 0 byte 127 1 byte 65 1 byte 66 2 byte 127
+2 byte 13 2 byte 4 3 byte 67 3 byte 4 3 read 8 3 read 8
+4 byte 88 4 byte 21 5 byte 99 5 byte 4 5 byte 4 6 byte 13 6 byte 101

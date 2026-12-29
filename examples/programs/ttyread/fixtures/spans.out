@@ -1,0 +1,58 @@
+batch 1 at 0 count 11 tick 12
+left edit previous timed queued 0 records 0 edit 0 waiting 10 age 1 need terminator
+right edit previous timed queued 0 records 0 edit 0 waiting 10 age 1 need terminator
+total left reads 3 refusals 2 bytes 4 returned 3 erased 0 controls 1 retained 0
+total right reads 3 refusals 2 bytes 4 returned 3 erased 0 controls 1 retained 0
+span left 1 timed size 4 elapsed 4 timed 2 restarts 1 expiry blocked 4
+span left 5 timed size 1 elapsed 1 timed 0 restarts 0 minimum
+span left 9 edit size 2 elapsed 0 timed 0 restarts 0 record
+span left 10 edit size 3 elapsed 1 timed 0 restarts 0 pending blocked 11
+span right 1 timed size 4 elapsed 4 timed 2 restarts 1 expiry blocked 4
+span right 5 timed size 1 elapsed 1 timed 0 restarts 0 minimum
+span right 9 edit size 2 elapsed 0 timed 0 restarts 0 record
+span right 10 edit size 3 elapsed 1 timed 0 restarts 0 pending blocked 11
+difference none
+profile timed
+after 1 wait 1 0 4 minimum 4
+after 2 wait 1 0 4 minimum 4 by 4
+after 3 wait 1 0 4 minimum 4 by 4
+refuse 4 busy
+after 4 wait 1 0 4 minimum 4 by 4
+read 1 0 4 expiry 65@2 66@3
+after 5 wait 5 8 1 minimum 1
+read 5 8 9 minimum 67@6
+switch 7 timed edit
+read 9 11 11 record
+after 10 wait 10 11 3 line
+refuse 11 busy
+after 11 wait 10 11 3 line
+left
+records
+edit
+wait 10 11 3 line
+byte 2 65 returned 1
+byte 3 66 returned 1
+byte 6 67 returned 5
+byte 8 4 control
+profile timed
+after 1 wait 1 0 4 minimum 4
+after 2 wait 1 0 4 minimum 4 by 4
+after 3 wait 1 0 4 minimum 4 by 4
+refuse 4 busy
+after 4 wait 1 0 4 minimum 4 by 4
+read 1 0 4 expiry 65@2 66@3
+after 5 wait 5 8 1 minimum 1
+read 5 8 9 minimum 67@6
+switch 7 timed edit
+read 9 11 11 record
+after 10 wait 10 11 3 line
+refuse 11 busy
+after 11 wait 10 11 3 line
+left
+records
+edit
+wait 10 11 3 line
+byte 2 65 returned 1
+byte 3 66 returned 1
+byte 6 67 returned 5
+byte 8 4 control

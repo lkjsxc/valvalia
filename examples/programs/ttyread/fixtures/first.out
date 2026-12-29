@@ -1,0 +1,7 @@
+refuse 2 busy
+read 1 0 3 expiry
+read 4 4 4 first 66@3
+read 5 4 5 first 78@6
+read 7 6 9 expiry
+left
+wait 8 20 2 first by 23

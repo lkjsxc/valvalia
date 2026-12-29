@@ -1,0 +1,172 @@
+use crate::settings::{Setting, Change, Refusal};
+use crate::audit::{Mark, received, returned};
+use crate::request::Request;
+use crate::lines::Lines;
+use crate::script::{Rules, Event, Action};
+use crate::buffer::Queue;
+use crate::translate::{Byte, translate};
+
+#[derive(Clone)]
+pub struct Terminal {
+    pub current: Setting,
+    pub previous: Option<Setting>,
+    pub queue: Queue,
+    pub lines: Lines,
+    pub pending: Option<Request>,
+}
+
+#[derive(Clone, Copy)]
+pub enum Reason {
+    Minimum,
+    First,
+    Expiry,
+    Immediate,
+    Empty,
+    Line,
+    Record,
+}
+
+pub struct Completion {
+    pub request: usize,
+    pub start: usize,
+    pub end: usize,
+    pub reason: Reason,
+    pub bytes: Vec<Byte>,
+}
+
+pub struct Step {
+    pub command: usize,
+    pub refusal: Option<Refusal>,
+    pub change: Option<Change>,
+    pub changes: Vec<Mark>,
+    pub pending: Option<Request>,
+    pub completed: Vec<Completion>,
+}
+
+impl Terminal {
+    pub fn new(id: usize, rules: Rules) -> Terminal {
+        Terminal {
+            current: Setting { id, rules },
+            previous: None,
+            queue: Queue::new(),
+            lines: Lines::new(),
+            pending: None,
+        }
+    }
+
+    fn switch(&mut self, selected: Option<Setting>) -> Result<Change, Refusal> {
+        if self.pending.is_some() {
+            return Err(Refusal::Pending);
+        }
+        if self.queue.available() != 0 || self.lines.ready() || !self.lines.edit.is_empty() {
+            return Err(Refusal::Buffered);
+        }
+        let next = match selected {
+            Some(setting) => setting,
+            None => match self.previous {
+                Some(old) => old,
+                None => return Err(Refusal::NoPrevious),
+            },
+        };
+        let old = self.current;
+        self.previous = Some(old);
+        self.current = next;
+        Ok(Change { before: old.id, after: next.id })
+    }
+
+    fn ready(&mut self, req: Request, now: usize) -> Option<Completion> {
+        let mut size = req.size;
+        let reason = if self.current.rules.line {
+            if !self.lines.ready() {
+                return None;
+            }
+            size = self.lines.limit(size);
+            if size == 0 { Reason::Record } else { Reason::Line }
+        } else if req.target > 0 {
+            if self.queue.available() < req.target {
+                return None;
+            }
+            Reason::Minimum
+        } else if self.current.rules.timeout > 0 {
+            if self.queue.available() == 0 {
+                return None;
+            }
+            Reason::First
+        } else if self.queue.available() == 0 {
+            Reason::Empty
+        } else {
+            Reason::Immediate
+        };
+        Some(self.complete(req, now, size, reason))
+    }
+
+    fn complete(&mut self, req: Request, now: usize, size: usize, reason: Reason) -> Completion {
+        self.pending = None;
+        Completion {
+            request: req.number,
+            start: req.start,
+            end: now,
+            reason,
+            bytes: self.queue.take(size),
+        }
+    }
+
+    pub fn step(&mut self, event: Event) -> Step {
+        let command = event.number;
+        let mut completed = Vec::new();
+        let mut refusal = None;
+        let mut change = None;
+        let mut changes = Vec::new();
+        // One command can observe an expiry and submit a new read.
+        if let Some(req) = self.pending {
+            if let Some(at) = req.expired(event.tick) {
+                completed.push(self.complete(req, at, req.size, Reason::Expiry));
+            }
+        }
+        match event.action {
+            Action::Read(size) => {
+                if self.pending.is_some() {
+                    refusal = Some(Refusal::Busy);
+                } else {
+                    let req = Request::start(command, event.tick, size, self.current.rules, self.queue.available());
+                    self.pending = Some(req);
+                }
+            }
+            Action::Byte(value) => {
+                let byte = translate(self.current.rules.cr, command, value);
+                received(&mut changes, byte, self.current.rules.line);
+                if self.current.rules.line {
+                    self.lines.accept(&mut self.queue, byte, &mut changes);
+                } else {
+                    self.queue.put(byte);
+                    if let Some(mut req) = self.pending {
+                        req.arrival(event.tick, self.current.rules.timeout);
+                        self.pending = Some(req);
+                    }
+                }
+            }
+            Action::Select(id, rules) => {
+                match self.switch(Some(Setting { id, rules })) {
+                    Ok(record) => change = Some(record),
+                    Err(error) => refusal = Some(error),
+                }
+            }
+            Action::Back => {
+                match self.switch(None) {
+                    Ok(record) => change = Some(record),
+                    Err(error) => refusal = Some(error),
+                }
+            }
+            Action::Advance => {}
+        }
+        if let Some(req) = self.pending {
+            if let Some(done) = self.ready(req, event.tick) {
+                completed.push(done);
+            }
+        }
+        for done in &completed {
+            returned(&mut changes, &done.bytes, done.request);
+        }
+        Step { command, completed, refusal, change, changes, pending: self.pending }
+    }
+}

@@ -1,0 +1,86 @@
+use crate::batch::Round;
+use crate::script::{Script, Action, Event, Plan};
+
+// Slot count is a scheduling choice. Comparing two profiles always needs
+// two histories, even if one slot executes the two jobs sequentially.
+pub fn histories(plan: Plan) -> usize {
+    plan.slots.max(2)
+}
+
+pub fn start(script: &Script, index: usize) -> usize {
+    match index {
+        0 | 3 => script.first,
+        _ => script.second,
+    }
+}
+
+pub fn role(index: usize) -> &'static str {
+    match index {
+        0 => "left",
+        1 => "right",
+        2 => "silent",
+        _ => "idle",
+    }
+}
+
+// Keep every original command number and tick. The silent terminal receives
+// the same read and switch requests as the right one, with no arrivals.
+// A fourth record is completely idle except for the advance of time.
+pub fn event(index: usize, source: Event) -> Event {
+    let advance = Event {
+        number: source.number,
+        tick: source.tick,
+        action: Action::Advance,
+    };
+    match index {
+        0 | 1 => source,
+        2 => match source.action {
+            Action::Byte(_) => advance,
+            _ => source,
+        },
+        _ => advance,
+    }
+}
+
+pub struct Schedule {
+    plan: Plan,
+    total: usize,
+    position: usize,
+    batch: usize,
+    quiet_left: usize,
+}
+
+impl Schedule {
+    pub fn new(script: &Script) -> Schedule {
+        Schedule {
+            plan: script.plan,
+            total: script.events.len(),
+            position: 0,
+            batch: 0,
+            quiet_left: 0,
+        }
+    }
+
+    pub fn next(&mut self) -> Option<Round> {
+        // Even an empty script exercises one complete hand-off.
+        if self.position == self.total && self.batch != 0 {
+            return None;
+        }
+        let position = self.position;
+        let mut count = 0usize;
+        if self.quiet_left > 0 {
+            self.quiet_left -= 1;
+        } else {
+            count = self.plan.width.min(self.total - self.position);
+            self.position += count;
+            self.quiet_left = self.plan.quiet;
+        }
+        self.batch += 1;
+        Some(Round { run: 1, batch: self.batch, position, count })
+    }
+}
+
+pub fn tick(events: &[Event], round: Round) -> usize {
+    let end = round.position + round.count;
+    if end == 0 { 0 } else { events[end - 1].tick }
+}

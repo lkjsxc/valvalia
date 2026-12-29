@@ -1,0 +1,60 @@
+mod script;
+mod parse;
+mod translate;
+mod audit;
+mod buffer;
+mod lines;
+mod request;
+mod terminal;
+mod settings;
+mod report;
+mod history;
+mod batch;
+mod session;
+mod resume;
+mod schedule;
+mod dispatch;
+mod accept;
+mod inspect;
+mod balance;
+mod waits;
+mod monitor;
+mod spans;
+mod records;
+mod parallel;
+
+fn execute(input: &[u8]) -> String {
+    match parse::decode(input) {
+        Err(fault) => fault.message(),
+        Ok(script) => if script.op.as_str() == "decode" {
+            script::dump(&script)
+        } else if script.op.as_str() == "compare" {
+            history::compare(&script)
+        } else if script.op.as_str() == "batch" {
+            session::split(&script)
+        } else if script.op.as_str() == "resume" {
+            resume::run(&script)
+        } else if script.op.as_str() == "parallel" || script.op.as_str() == "rounds" {
+            parallel::run(&script)
+        } else {
+            report::replay(&script)
+        },
+    }
+}
+
+pub fn main(mut args: Arguments, mut out: Stdout, threads: Threads) {
+    let scripts = args.args();
+    if scripts.is_empty() || scripts.len() > 1024 {
+        out.write(b"error 0 count\n");
+        return;
+    }
+    for bytes in &scripts {
+        let text = execute(bytes);
+        if text.len() > script::MAX_OUTPUT {
+            out.write(b"error 0 output\n");
+        } else {
+            out.write(text.as_bytes());
+        }
+        out.write(b".\n");
+    }
+}
