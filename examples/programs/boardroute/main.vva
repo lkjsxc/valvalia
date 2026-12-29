@@ -1,3 +1,9 @@
+mod claims;
+mod faults;
+mod slots;
+mod dispatch;
+mod receive;
+mod workers;
 mod pads;
 mod tracks;
 mod search;
@@ -48,6 +54,7 @@ fn request(line: &str) -> Result<String, String> {
 fn command(board: &board::Board, plan: &pads::Plan, mode: &str, args: &[&str])
     -> Result<String, String>
 {
+    if mode == "workers" { return workers::history(board, plan, args); }
     if mode == "track" { return tracks::supplied(board, plan, args); }
     if mode == "find" && args.is_empty() { return Ok(search::single(board, plan)); }
     if mode == "explain" && args.is_empty() { return Ok(failure::first(board, plan)); }
@@ -59,7 +66,7 @@ fn command(board: &board::Board, plan: &pads::Plan, mode: &str, args: &[&str])
     Err("syntax".to_string())
 }
 
-pub fn main(mut input: Stdin, mut out: Stdout) {
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
     let mut data = vec![0u8; 65537];
     let mut used = 0usize;
     loop {

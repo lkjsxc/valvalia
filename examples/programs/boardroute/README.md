@@ -1,12 +1,20 @@
 # Board Route
 
-From the repository root with a compiler and its sibling library, Rust 1.97
-and Python 3.11 on PATH, run the cumulative checks.
+Join pairs of pads on a two-layer grid. The router minimizes total cost,
+then via count, then the complete sequence of visited cells in numeric
+order, with shorter prefixes first. File order determines which net gets
+first choice.
+
+From the repository root, select a compiler with its matching sibling
+`library/`. The commands below use the tested build from 68b1964e6, Rust
+1.97 and Python 3.11. Set the executable path for your installation.
+Run the checks one engine at a time. The native sampling check uses Linux
+`/proc`.
 
 ```sh
 export VALVALIA_COMPILER=/home/coder/workspace/vva-compilers/main-68b1964e6/valvalia
 for engine in interpreter native; do
-    python3 -B examples/programs/boardroute/check.py "$engine" --through 12
+    python3 -B examples/programs/boardroute/check.py "$engine" --through 13
 done
 ```
 
@@ -15,7 +23,26 @@ rows of dots and hashes. A dash denotes an empty row and a tilde no rows.
 `cell TOP BOTTOM LAYER ROW COLUMN` prints the zero-based layer-major, row-major
 index and tile. Each dimension is at most 16, each layer at most 64 cells.
 Input is bounded at 64 KiB per run and 4096 bytes per line. Replies share
-a 1 MiB budget plus a final error line. Only input and out are granted.
+a 1 MiB budget plus a final error line. The entry needs `input` and `out`.
+The optional `threads` grant defaults to one.
+
+```sh
+P=examples/programs/boardroute
+L=${VALVALIA_COMPILER%/*}/library
+"$VALVALIA_COMPILER" run "$P/main.vva" --no-store --library-dir "$L" \
+    --engine native --grant input --grant out --grant threads=2 < "$P/fixtures/13.txt"
+"$VALVALIA_COMPILER" run "$P/profile.vva" --no-store --library-dir "$L" \
+    --engine interpreter --grant input --grant out --grant clock < "$P/fixtures/11.txt"
+mkdir -p target/boardroute
+rustc --edition=2021 -O "$P/model.rs" -o target/boardroute/model
+target/boardroute/model < "$P/fixtures/13.txt"
+```
+
+Replace `13` in `--through 13` with a stage number from 1 through 12 to
+run a prefix. The driver writes the input and independently calculated
+answers in `target/boardroute/`. It compares every line with Rust and the
+selected valvalia engine. The Rust program is a comparison for the defined
+fixtures. The clock entry expects valid measurement fixtures.
 
 ## Grid and input
 
@@ -46,6 +73,7 @@ it, even when the owner failed to route.
 | `reuse` | Same as `edit` | Same states, using cached winners when safe |
 | `propose` | none | Independent claims, conflicts and priority result |
 | `recover` | One fault and one valid edit batch | Rejection, preserved state and fresh retry |
+| `workers` | Slot count, delivery order, up to eight events | States, slot counters, initial proposals and collision cells |
 
 `cost/vias:path` marks unit moves with `-` and layer changes with `v`. Each
 via costs three. Every visited cell, including both cells of a via, is
@@ -58,7 +86,7 @@ survive independently of this map.
 `#` marks an obstacle, `pA` a pad and `tA` a track owned by A. A pad takes
 precedence where both labels apply. The explanation fixes earlier placements.
 A different order might work. Each search settles at most 128 cells. It
-removes at most one initial and five incoming entries per cell, with a
+removes at most one initial entry plus five entries per cell, with a
 tighter bound in practice. Since weights are positive, all predecessors of
 a winning prefix settle first. Full prefixes break ties after cost and via
 count. Among incoming unit moves only the first settled predecessor can win.
@@ -131,3 +159,73 @@ A fallback of `&Tile::Empty` was refused with E_BORROW. A named static
 supports the same lookup on short and long rows. An explicit `for<'a>`
 binder on a returned pad selector was refused with E_UNSUPPORTED. Eliding
 the lifetimes on `impl Fn(&Net) -> &Pad` works for different loans.
+
+## Scoped workers
+
+Try `workers ../.. ../.. A:0:7,B:4:3 2 reverse open:+1 -1`. A and B
+initially want the same via in opposite directions. The first layout gives
+A the via at cells 1 and 5. B uses 6 and 2 instead. The two entries
+`1[A@1v,B@2v]=A/5[A@2v,B@1v]=A` identify the zero-based step in each
+proposal. The suffix `v` marks a step touching a via. The right side
+names the final owner or a dot for unused copper.
+
+Choose 1, 2 or 4 slots and `forward` or `reverse`. Each ordinary event is
+an edit batch. An `open:` prefix opens another board with the given change,
+tests a late reply from the old instance and retries at revision zero.
+The `fault:` events in [13.txt](fixtures/13.txt) damage one field after
+join and expose the rejection with the unchanged state. Each state ends
+with `@rounds/searches/hits` per slot in slot order, a tilde, each net's
+independent proposal, another tilde and contested cells in cell order.
+
+For two slots [dispatch.vva](dispatch.vva) uses `std::task::update`.
+Both jobs read one snapshot. The owner examines the tagged deliveries
+in either order after the implicit join. The other widths use
+`std::slice::par_for_each` with separate mailboxes. The slot for priority
+i is i modulo width. A slot with no nets still returns an empty batch
+and advances its round. The slot holds its own search buffer and cached
+proposals across edits. Each request takes a private copy so a rejected
+round cannot change the accepted state. Thread identity never enters
+the protocol.
+
+The owner checks the instance, revision, net list, slot permutation,
+priority partition, reuse decisions, counters, answers and complete replay.
+It restores priority order before placing any copper. The accepted layout
+must also equal a serial run. Only the owner does I/O. This comparison
+intentionally includes extra validation work and makes no speedup claim.
+
+The pinned library provides scoped tasks. Three possible message orders
+illustrate which checks would still belong to the application.
+
+* A phase groups messages by producer in input order and preserves send
+  order within each producer. Put proposal j from slot s back at priority
+  `j * width + s` and check for gaps and duplicates.
+* A pool could reject a late reply after its slots had already changed.
+  Keep speculative writes separate until the entire tagged round passes.
+  Shut the pool down once to recover the per-slot buffers, counters and
+  caches in slot order. Recover the last published layout from the owner.
+* A stream could send at most one proposal per slot at each step.
+  Deliver in step order then slot order and check the priority tag.
+  An empty batch is a completed round with no work. Returning `None`
+  retires a producer for the stream.
+
+No phase, pool or stream API is called. The checks inspect both paired
+calls in freshly emitted valvalia IR and run the worker cases at thread
+grants 1, 2 and 4. Native samples count visible task entries during 256
+repetitions. A directory scan may span thread starts and exits. The grant,
+slot count and observed peak are separate numbers.
+
+## Independent comparisons
+
+Python enumerates simple paths for boards of up to eight cells, including
+all 64 obstacle masks outside pads 0 and 7 on two two-by-two layers.
+It relaxes edges repeatedly on larger boards and expands sets for failure
+boundaries. Rust computes distances from the destination and chooses the
+smallest tight neighbor at each step. Its scoped threads generate
+proposals separately from the serial placement reference. The references
+predict the rejection of each named damaged message. Actual message
+mutation and rejection run in valvalia.
+
+The cumulative check also edits a scratch copy to remove only the cache
+guard for newly opened cells. It requires the same shortcut fixture to
+return the exact cost-four detour instead of the expected cost-two route.
+A compiler refusal, crash, timeout or different mismatch fails this control.

@@ -141,6 +141,9 @@ struct Net {
 }
 #[allow(unused_variables)]
 fn command(b: &Board, nets: &[Net], owner: &[usize], mode: &str, args: &[&str]) -> Answer<String> {
+    if mode == "workers" {
+        return workers(b, nets, owner, args);
+    }
     if mode == "profile" && args.len() == 1 {
         return Ok(profile(b, nets, owner, args[0]));
     }
@@ -566,4 +569,198 @@ fn profile(b: &Board, nets: &[Net], pads: &[usize], batch: &str) -> String {
         "{t} {r} {} {} {} {} {redo} {bytes} {messages} {serial}",
         full.pops, reuse.pops, full.searches, reuse.searches
     )
+}
+
+#[derive(Default, Clone)]
+struct Slot {
+    round: usize,
+    searches: usize,
+    hits: usize,
+    proposals: Vec<(usize, Vec<usize>)>,
+}
+
+fn scoped(
+    b: &Board,
+    old: &Board,
+    nets: &[Net],
+    pads: &[usize],
+    states: &[Slot],
+    reverse: bool,
+) -> Vec<Slot> {
+    let width = states.len();
+    let cleared = old.walls.iter().zip(&b.walls).any(|(&a, &z)| a && !z);
+    let mut deliveries = std::thread::scope(|scope| {
+        let mut tasks = vec![];
+        for (slot, prior) in states.iter().enumerate() {
+            tasks.push(scope.spawn(move || {
+                let mut current = prior.clone();
+                current.round += 1;
+                current.proposals.clear();
+                for (j, i) in (slot..nets.len()).step_by(width).enumerate() {
+                    let cached =
+                        prior.proposals.get(j).map(|(_, p)| p).filter(|p| {
+                            !cleared && !p.is_empty() && p.iter().all(|&x| !b.walls[x])
+                        });
+                    let path = if let Some(p) = cached {
+                        current.hits += 1;
+                        p.clone()
+                    } else {
+                        current.searches += 1;
+                        b.shortest(&nets[i], pads, i + 1).0
+                    };
+                    current.proposals.push((i, path));
+                }
+                (slot, current)
+            }))
+        }
+        tasks
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    if reverse {
+        deliveries.reverse()
+    }
+    let mut slots = vec![None; width];
+    for (i, result) in deliveries {
+        assert_eq!(result.round, states[i].round + 1);
+        assert!(slots[i].replace(result).is_none());
+    }
+    slots.into_iter().map(Option::unwrap).collect()
+}
+
+fn worker_result(
+    b: &Board,
+    nets: &[Net],
+    pads: &[usize],
+    slots: &[Slot],
+    revision: usize,
+) -> String {
+    let (text, expected) = b.serial(nets, pads);
+    let mut occ = pads.to_vec();
+    let mut rows = vec![];
+    for (i, n) in nets.iter().enumerate() {
+        let (j, p) = &slots[i % slots.len()].proposals[i / slots.len()];
+        assert_eq!(i, *j);
+        assert_eq!(p, &b.shortest(n, pads, i + 1).0);
+        let settled = if p.is_empty() || p.iter().any(|&x| occ[x] != 0 && occ[x] != i + 1) {
+            b.shortest(n, &occ, i + 1).0
+        } else {
+            p.clone()
+        };
+        assert_eq!(settled, expected[i]);
+        rows.push(format!(
+            "{}={}",
+            n.name,
+            b.report(nets, pads, &occ, i, &settled)
+        ));
+        for x in settled {
+            occ[x] = i + 1
+        }
+    }
+    assert_eq!(text.split('|').next().unwrap(), rows.join(" "));
+    let stats = slots
+        .iter()
+        .map(|s| format!("{}/{}/{}", s.round, s.searches, s.hits))
+        .collect::<Vec<_>>()
+        .join(",");
+    let mut raw = vec![];
+    let mut entries = std::collections::BTreeMap::<usize, Vec<String>>::new();
+    for (i, n) in nets.iter().enumerate() {
+        let (_, p) = &slots[i % slots.len()].proposals[i / slots.len()];
+        raw.push(format!("{}={}", n.name, b.report(nets, pads, pads, i, p)));
+        let mut via = vec![false; p.len()];
+        for (j, pair) in p.windows(2).enumerate() {
+            if b.weight(pair[0], pair[1]).1 > 0 {
+                via[j] = true;
+                via[j + 1] = true;
+            }
+        }
+        for (step, &x) in p.iter().enumerate() {
+            let suffix = if via[step] { "v" } else { "" };
+            entries
+                .entry(x)
+                .or_default()
+                .push(format!("{}@{step}{suffix}", n.name));
+        }
+    }
+    let mut cells = vec![];
+    for (x, claimants) in entries {
+        if claimants.len() < 2 {
+            continue;
+        }
+        let winner = expected
+            .iter()
+            .position(|p| p.contains(&x))
+            .map(|i| nets[i].name.as_str())
+            .unwrap_or(".");
+        cells.push(format!("{x}[{}]={winner}", claimants.join(",")));
+    }
+    format!(
+        "{}@{stats}~{}~{}",
+        snapshot(b, revision, &text),
+        raw.join(" "),
+        cells.join("/")
+    )
+}
+
+fn workers(b: &Board, nets: &[Net], pads: &[usize], args: &[&str]) -> Answer<String> {
+    if !(2..=10).contains(&args.len()) {
+        return Err("batches");
+    }
+    let width = num(args[0])?;
+    if ![1, 2, 4].contains(&width) {
+        return Err("slots");
+    }
+    let reverse = match args[1] {
+        "forward" => false,
+        "reverse" => true,
+        _ => return Err("order"),
+    };
+    let empty = vec![Slot::default(); width];
+    let mut slots = scoped(b, b, nets, pads, &empty, reverse);
+    let mut board = b.clone();
+    let mut revision = 0;
+    let mut text = worker_result(b, nets, pads, &slots, revision);
+    for &word in &args[2..] {
+        text.push(';');
+        if let Some(why) = word.strip_prefix("fault:") {
+            let candidate = scoped(&board, &board, nets, pads, &slots, reverse);
+            let chosen = if reverse {
+                nets.len().min(width) - 1
+            } else {
+                0
+            };
+            let reason = if why == "content" && !candidate[chosen].proposals[0].1.is_empty() {
+                "cache"
+            } else {
+                why
+            };
+            text.push_str(&format!("!{reason}:"));
+        } else {
+            let open = word.starts_with("open:");
+            let batch = word.strip_prefix("open:").unwrap_or(word);
+            match changed(&board, pads, batch) {
+                Ok(next) => {
+                    if open {
+                        text.push_str("!instance:retry:");
+                        revision = 0;
+                        slots = scoped(&next, &next, nets, pads, &empty, reverse);
+                    } else {
+                        revision += 1;
+                        slots = scoped(&next, &board, nets, pads, &slots, reverse);
+                    }
+                    board = next;
+                }
+                Err(why) => {
+                    if open {
+                        return Ok(format!("error {why}"));
+                    }
+                    text.push_str(&format!("!{why}:"))
+                }
+            }
+        }
+        text.push_str(&worker_result(&board, nets, pads, &slots, revision));
+    }
+    Ok(text)
 }

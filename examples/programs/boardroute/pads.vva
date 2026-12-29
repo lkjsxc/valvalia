@@ -1,16 +1,19 @@
 use crate::board::Board;
 use crate::decimal::number;
 
+#[derive(Clone)]
 pub struct Pad {
     pub cell: usize,
 }
 
+#[derive(Clone)]
 pub struct Net {
     pub name: String,
     pub source: Pad,
     pub destination: Pad,
 }
 
+#[derive(Clone)]
 pub struct Plan {
     pub nets: Vec<Net>,
     // Zero means free, otherwise priority plus one.

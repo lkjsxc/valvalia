@@ -72,6 +72,8 @@ def solve(line):
 
 
 def command(b, mode, args):
+    if mode == "workers":
+        return worker_history(b, args)
     if mode == "track":
         require(len(args) == len(b.nets), "count")
         used = set()
@@ -297,3 +299,79 @@ def profile(line):
         previous.update(p)
         current.update(winning[i])
     return [len(paths), searches, redone, cache, messages], text
+
+
+def worker_history(b, args):
+    require(2 <= len(args) <= 10, "batches")
+    width = number(args[0])
+    require(width in (1, 2, 4), "slots")
+    require(args[1] in ("forward", "reverse"), "order")
+    totals = [[0, 0, 0] for _ in range(width)]
+    revision = 0
+
+    def describe():
+        counters = ",".join("/".join(map(str, item)) for item in totals)
+        return f"{revision}:{b.cells}:{serial(b)[0]}@{counters}~{conflicts(b)}"
+
+    def step(old):
+        # Always recompute, including successful proposals which the tested
+        # implementation is expected to retain across monotone restrictions.
+        for row in totals:
+            row[0] += 1
+        clear = any(x == "#" and y == "." for x, y in zip(old, b.cells))
+        for i in range(len(b.nets)):
+            current = shortest(b, i, {})
+            b.cells, new = old, b.cells
+            previous = shortest(b, i, {}) if old else ()
+            b.cells = new
+            retained = previous and not clear and all(new[x] == "." for x in previous)
+            if retained:
+                assert previous == current
+            totals[i % width][2 if retained else 1] += 1
+
+    step("")
+    text = describe()
+    for token in args[2:]:
+        text += ";"
+        if token.startswith("fault:"):
+            reason = token[6:]
+            if reason == "content":
+                path = shortest(b, min(len(b.nets), width) - 1 if args[1] == "reverse" else 0, {})
+                reason = "cache" if path else "content"
+            text += f"!{reason}:"
+        else:
+            reopen = token.startswith("open:")
+            old = b.cells
+            try:
+                b.cells = change(b, token.removeprefix("open:"))
+            except ValueError as e:
+                if reopen:
+                    raise
+                text += f"!{e}:"
+            else:
+                if reopen:
+                    totals = [[0, 0, 0] for _ in range(width)]
+                    revision = 0
+                    text += "!instance:retry:"
+                    step("")
+                else:
+                    revision += 1
+                    step(old)
+        text += describe()
+    return text
+
+
+def conflicts(b):
+    claims = {}
+    raw = []
+    _, settled = serial(b)
+    owners = {x: b.nets[i][0] for i, p in enumerate(settled) for x in p}
+    for i, (name, _, _) in enumerate(b.nets):
+        p = shortest(b, i, {})
+        raw.append(name + "=" + report(b, i, {}, p))
+        for step, x in enumerate(p):
+            via = any(abs(j-step) == 1 and abs(x-y) == b.w*b.h for j, y in enumerate(p))
+            claims.setdefault(x, []).append(f"{name}@{step}" + ("v" if via else ""))
+    cells = [f"{x}[{','.join(names)}]={owners.get(x, '.')}"
+             for x, names in sorted(claims.items()) if len(names) > 1]
+    return " ".join(raw) + "~" + "/".join(cells)

@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 
 import oracle
+import scheduling
 
 HERE = Path(__file__).resolve().parent
 WORK = Path("target/boardroute")
@@ -16,7 +17,7 @@ GRANTS = ["--grant", "input", "--grant", "out"]
 
 def run(argv, data=b""):
     return subprocess.run(argv, input=data, stdout=subprocess.PIPE,
-                          check=True, timeout=45).stdout
+                          check=True, timeout=120).stdout
 
 
 def cases(stage):
@@ -25,6 +26,8 @@ def cases(stage):
         if not group:
             raise AssertionError(f"empty stage {i}")
         yield from group
+        if i == 13:
+            yield from scheduling.matrix()
         if i == 4:
             for mask in range(64):
                 cells = "." + "".join("#" if mask >> bit & 1 else "." for bit in range(6)) + "."
@@ -91,7 +94,7 @@ def measure(engine, model):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 13))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 14))
     args = parser.parse_args()
     WORK.mkdir(exist_ok=True, parents=True)
     rows = list(cases(args.through))
@@ -104,6 +107,12 @@ def main():
         total += 8
     if args.through >= 12:
         total += 22
+    if args.through >= 13:
+        group = (HERE / "fixtures/13.txt").read_text().splitlines()
+        extra = 2 + 3 * (len(group) + len(list(scheduling.matrix())))
+        if args.engine == "native":
+            extra += 9
+        total += extra
     done = 0
     try:
         model = WORK / "model"
@@ -111,6 +120,8 @@ def main():
         compare("rust", data, run([model], data), expected)
         done += len(rows)
         cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", args.engine, *GRANTS]
+        if args.through >= 13:
+            cmd.extend(["--grant", "threads=1"])
         compare(args.engine, data, run(cmd, data), expected)
         done += len(rows)
         if args.through >= 8:
@@ -123,6 +134,9 @@ def main():
             import mistakes
             mistakes.check(args.engine, V, FLAGS, WORK, run)
             done += 22
+        if args.through >= 13:
+            scheduling.verify(args.engine, V, FLAGS, GRANTS, WORK, HERE, run, compare, lines, oracle)
+            done += extra
         if not total or done != total:
             raise AssertionError("incomplete")
     finally:
