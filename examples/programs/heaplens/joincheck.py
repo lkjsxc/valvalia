@@ -1,4 +1,5 @@
 """Compare three assignments, including joins after empty worker replies."""
+from contextlib import ExitStack
 import os
 from pathlib import Path
 import re
@@ -45,6 +46,30 @@ def matrix(fixture):
     return "\n---\n".join(blocks), "".join(answers), count
 
 
+def live_tasks(tasks, tids):
+    # A scan can span successive siblings. Open all stat files first so
+    # the tasks still live when read necessarily overlapped at the last
+    # open, even if Linux reuses a TID. PF_EXITING precedes CHILD_CLEARTID,
+    # which lets the caller join and start its next sibling.
+    with ExitStack() as stack:
+        stats = []
+        for tid in tids:
+            try:
+                stats.append(stack.enter_context((tasks / tid / "stat").open("rb")))
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+        live = 0
+        for stat in stats:
+            try:
+                # Field 9 (flags), after the parenthesized command in field 2.
+                flags = int(stat.read().rsplit(b")", 1)[1].split()[6])
+            except ProcessLookupError:
+                continue
+            if not flags & 0x4:  # PF_EXITING
+                live += 1
+        return live
+
+
 def sample(exe, width, fixture):
     # Avoid blocking behind a full output pipe while sampling.
     text = fixture("join")
@@ -58,16 +83,26 @@ def sample(exe, width, fixture):
         with subprocess.Popen([exe], stdin=src, stdout=out, stderr=subprocess.PIPE) as p:
             peak = 0
             samples = 0
+            excess = 0
             deadline = time.monotonic() + 25
             try:
                 tasks = Path("/proc") / str(p.pid) / "task"
-                while p.poll() is None:
+                while True:
                     if time.monotonic() > deadline:
                         raise TimeoutError("sampling")
                     try:
-                        peak = max(peak, len(os.listdir(tasks)))
-                        samples += 1
-                    except FileNotFoundError:
+                        tids = os.listdir(tasks)
+                    except (FileNotFoundError, ProcessLookupError):
+                        break
+                    peak = max(peak, len(tids))
+                    samples += 1
+                    if len(tids) > width:
+                        excess += 1
+                        # A serial grant cannot start even a short-lived sibling.
+                        live = len(tids) if width == 1 else live_tasks(tasks, tids)
+                        if live > width:
+                            raise AssertionError(f"grant {width} exceeded by {live} live tasks")
+                    if p.poll() is not None:
                         break
                     time.sleep(0.0001)
             finally:
@@ -75,9 +110,12 @@ def sample(exe, width, fixture):
                     p.kill()
                 _, errors = p.communicate(timeout=5)
         out.seek(0)
-        if p.returncode or errors or out.read() != answer.encode() or not 1 <= peak <= width:
+        if p.returncode or errors or not peak:
             raise AssertionError((width, peak, p.returncode, errors))
-    print(f"native grant {width} observed peak {peak} samples {samples} repeats {repetitions}", flush=True)
+        if out.read() != answer.encode():
+            raise AssertionError(f"grant {width} sampled output mismatch")
+    print(f"native grant {width} observed peak {peak} samples {samples} "
+          f"above grant {excess} repeats {repetitions}", flush=True)
 
 
 def verify_ir(ir):
