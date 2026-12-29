@@ -187,6 +187,8 @@ def edit(a, mask, plan, mode=None):
             evaluations += len(s)*len(s[0])
             previous = horizontal
         while (len(s) if horizontal else len(s[0])) > n:
+            if mode and mode.startswith('measure-'):
+                edges += 2*len(s)*min(4, len(s[0]))
             if mode == 'strips':
                 sent, text = table(s, horizontal)
                 edges += sent
@@ -209,9 +211,11 @@ def edit(a, mask, plan, mode=None):
             if mode:
                 after = neighbors(s)
                 changed = sum(before[key] != value for key, value in after.items())
-                if mode == 'full':
+                if mode.endswith('full'):
                     changed = len(after)
                 evaluations += changed
+                if mode.startswith("measure-"):
+                    continue
                 c = costs(field(s))
                 if horizontal:
                     c = list(zip(*c))

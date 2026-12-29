@@ -41,7 +41,7 @@ fn request(command: &str, data: &[u8]) -> Result<String, Fault> {
         contrast::rebuild(&mut image);
         return Ok(image.inspect());
     }
-    if op.starts_with("resize ") || op.starts_with("audit ") {
+    if op.starts_with("resize ") || op.starts_with("audit ") || op.starts_with("measure ") {
         let mut editor = edit::Editor::new(image);
         let text = editor.audit.select(op)?;
         editor.resize(text)?;

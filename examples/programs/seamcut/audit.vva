@@ -4,6 +4,7 @@ use crate::scan::Fault;
 
 pub struct Audit {
     pub enabled: bool,
+    pub summary: bool,
     pub local: bool,
     pub strips: bool,
     pub costs: usize,
@@ -16,6 +17,7 @@ impl Audit {
     pub fn new() -> Self {
         Self {
             enabled: false,
+            summary: false,
             local: false,
             strips: false,
             costs: 0,
@@ -28,6 +30,18 @@ impl Audit {
     pub fn select<'a>(&mut self, command: &'a str) -> Result<&'a str, Fault> {
         if let Some(plan) = command.strip_prefix("resize ") {
             return Ok(plan);
+        }
+        if let Some(text) = command.strip_prefix("measure ") {
+            self.summary = true;
+            self.strips = true;
+            if let Some(plan) = text.strip_prefix("local ") {
+                self.local = true;
+                return Ok(plan);
+            }
+            if let Some(plan) = text.strip_prefix("full ") {
+                return Ok(plan);
+            }
+            return Err(Fault::new("command", 0));
         }
         self.enabled = true;
         if let Some(plan) = command.strip_prefix("audit strips ") {
@@ -56,7 +70,7 @@ impl Audit {
     }
 
     pub fn finish(&self, archive: String) -> String {
-        if self.enabled {
+        if self.enabled || self.summary {
             format!("{}work {} {} {}\n{}", self.output, self.costs, self.entries, self.edges, archive)
         } else {
             archive
@@ -67,6 +81,7 @@ impl Audit {
 impl Audit {
     pub fn table(&mut self, report: &crate::rounds::Report) {
         self.edges += report.sent;
+        if !self.enabled { return; }
         self.output.push_str(&format!(
             "edges {} {} rows {} pending {}\n",
             report.sent, report.forwarded, report.retained, report.pending

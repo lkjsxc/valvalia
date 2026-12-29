@@ -8,6 +8,7 @@ import time
 
 import oracle
 import mutation
+import speed
 
 HERE = Path(__file__).resolve().parent
 COMPILER = Path(os.environ['VALVALIA_COMPILER']).resolve()
@@ -16,7 +17,7 @@ FLAGS = ['--no-store', '--library-dir', COMPILER.parent / 'library']
 
 def run(argv, data=b''):
     return subprocess.run(argv, input=data, capture_output=False, stdout=subprocess.PIPE,
-                          check=True, timeout=120).stdout
+                          check=True, timeout=300).stdout
 
 
 def compare(who, names, expected, actual):
@@ -31,7 +32,7 @@ def compare(who, names, expected, actual):
 
 def check(engine, stage, work):
     rust = work / 'reference'
-    run(['rustc', '--edition=2021', HERE / 'model.rs', '-o', rust])
+    run(['rustc', '-O', '--edition=2021', HERE / 'model.rs', '-o', rust])
     names, inputs, answers = zip(*oracle.cases(stage))
     data = '\0'.join(inputs).encode()
     expected = work / 'expected'
@@ -39,11 +40,21 @@ def check(engine, stage, work):
     compare('Rust', names, expected.read_bytes(), run([rust], data))
     command = [COMPILER, 'run', HERE / 'main.vva', *FLAGS, '--engine', engine,
                '--grant', 'input', '--grant', 'out']
+    ir = work / 'seam.vvair'
+    run([COMPILER, 'ir', command[2], *FLAGS, '-o', ir])
+    command[2] = ir
     start = time.monotonic()
     result = run(command, data)
     compare(engine, names, expected.read_bytes(), result)
     if stage >= 10:
         mutation.verify(command, work, run, compare, result.split(b"\0")[names.index("cross")])
+    if stage >= 11:
+        program = command
+        if engine == 'native':
+            binary = work / 'seam'
+            run([COMPILER, 'build', ir, *FLAGS, '--grant', 'input', '--grant', 'out', '-o', binary])
+            program = [binary]
+        speed.measure(engine, program, rust, work, run, compare)
     print(f'{engine} through {stage} complete {len(names)}/{len(names)} cases, '
           f'{expected.stat().st_size} bytes, {time.monotonic()-start:.3f}s')
 
@@ -51,7 +62,7 @@ def check(engine, stage, work):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=('interpreter', 'native'))
-    parser.add_argument('--through', type=int, choices=range(1, 11), default=10)
+    parser.add_argument('--through', type=int, choices=range(1, 12), default=11)
     args = parser.parse_args()
     Path('target').mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir='target') as folder:

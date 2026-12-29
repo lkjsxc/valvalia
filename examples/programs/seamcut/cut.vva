@@ -11,9 +11,7 @@ fn close(row: &mut [Pixel], x: usize) {
     for pixel in left.iter_mut() {
         last = Some(pixel);
     }
-    for i in 1..tail.len() {
-        tail[i - 1] = tail[i];
-    }
+    tail.copy_within(1.., 0);
     if let Some(pixel) = last {
         let next = if tail.len() == 1 { pixel.value } else { tail[0].value };
         pixel.horizontal = contrast::difference(previous, next);
@@ -29,9 +27,7 @@ pub fn compact(image: &mut Raster, seam: &Path) {
         let start = y * width;
         close(&mut image.pixels[start..start + width], x);
         if y != 0 {
-            for i in 0..stride {
-                image.pixels[y * stride + i] = image.pixels[start + i];
-            }
+            image.pixels.copy_within(start..start + stride, y * stride);
         }
     }
     image.width = stride;

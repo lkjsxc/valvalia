@@ -121,6 +121,12 @@ fn process(packet: &[u8]) -> Answer<String> {
     if let Some(plan) = cmd.strip_prefix("resize ") {
         return edit(s, plan, Vec::new(), a[0].len(), a.len(), "");
     }
+    if let Some(plan) = cmd.strip_prefix("measure full ") {
+        return edit(s, plan, Vec::new(), a[0].len(), a.len(), "measure-full");
+    }
+    if let Some(plan) = cmd.strip_prefix("measure local ") {
+        return edit(s, plan, Vec::new(), a[0].len(), a.len(), "measure-local");
+    }
     if let Some(tail) = cmd.strip_prefix("audit ") {
         let (mode, plan) = tail.split_once(' ').ok_or(("command", 0))?;
         return edit(s, plan, Vec::new(), a[0].len(), a.len(), mode);
@@ -355,6 +361,9 @@ fn edit(
             }
             entries += s.len() * s[0].len();
             let t = solve(&c);
+            if mode.starts_with("measure-") {
+                edges += 2 * s.len() * s[0].len().min(4)
+            }
             if mode == "strips" {
                 edges += 2 * s.len() * s[0].len().min(4);
                 output += &table_text(&t);
@@ -378,7 +387,7 @@ fn edit(
                     (0..s[0].len())
                         .map(|x| {
                             let k = path[y];
-                            if mode == "full" || mode.is_empty() || x == k || x + 1 == k {
+                            if mode.ends_with("full") || mode.is_empty() || x == k || x + 1 == k {
                                 changed += 1;
                                 cell(&s, x, y)
                             } else {
@@ -389,7 +398,7 @@ fn edit(
                 })
                 .collect();
             evaluations += changed;
-            if !mode.is_empty() {
+            if !mode.is_empty() && !mode.starts_with("measure-") {
                 output += &format!(
                     "grid {axis} {} {} {changed}\n{}",
                     s[0].len(),
