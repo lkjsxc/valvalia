@@ -28,10 +28,26 @@ struct Pair {
     images: [Vec<u8>; 2],
 }
 
+impl Pair {
+    fn centers(&self, side: usize, x: usize, y: usize) -> Vec<(usize, usize)> {
+        let inside = |i: usize, n: usize| i >= self.r && i + self.r < n;
+        let mut legal = vec![];
+        if inside(x, self.w) && inside(y, self.h) {
+            for shift in 0..=self.d {
+                let j = if side == 1 { Some(x + shift) } else { x.checked_sub(shift) };
+                if let Some(q) = j.filter(|&q| inside(q, self.w)) {
+                    legal.push((shift, q));
+                }
+            }
+        }
+        legal
+    }
+}
+
 fn solve(line: &str) -> Reply<String> {
     if line.len() > 65536 { return Err((0, "bytes")); }
     let mut fields = Fields { values: line.split(' ').filter(|x| !x.is_empty()).collect(), pos: 0 };
-    let mode = fields.get(1, 1, "mode")?;
+    let mode = fields.get(1, 2, "mode")?;
     let id = fields.get(0, 999999999, "id")?;
     let w = fields.get(1, 256, "width")?;
     let h = fields.get(1, 256, "height")?;
@@ -40,6 +56,9 @@ fn solve(line: &str) -> Reply<String> {
     if w*h*(d+1) > 32768 { return Err((5, "cells")); }
     let r = fields.get(0, 7.min((w.min(h)-1)/2), "radius")?;
     let margin = fields.get(1, 999999999, "margin")?;
+    let (side, x, y) = if mode == 2 {
+        (fields.get(0, 1, "direction")?, fields.get(0, w-1, "x")?, fields.get(0, h-1, "y")?)
+    } else { (0, 0, 0) };
     let mut p = Pair { w, h, d, r, margin, images: [vec![], vec![]] };
     for _ in 0..h {
         for row in &mut p.images {
@@ -52,6 +71,11 @@ fn solve(line: &str) -> Reply<String> {
     let mut out = String::new();
     if mode == 1 {
         writeln!(out, "pair {id} {w} {h} {d} {r} {margin}\nL {:?}\nR {:?}", p.images[0], p.images[1]).unwrap();
+    }
+    if mode == 2 {
+        let legal = p.centers(side, x, y);
+        if legal.is_empty() { out.push_str("border\n"); }
+        for (d,q) in legal { writeln!(out, "{d} {q} {y}").unwrap(); }
     }
     Ok(out)
 }

@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 import subprocess
 
+import oracle
+
 HERE = Path(__file__).resolve().parent
 WORK = HERE.parents[2] / "target" / "stereodepth"
 V = Path(os.environ["VALVALIA_COMPILER"]).resolve()
@@ -33,6 +35,11 @@ def cases(stage):
         ("1 2 1 1 0 0 1 0 0 0", "10 extra"), (" " * 65537, "0 bytes")
     ]:
         yield line, f"error {fault}\n"
+    if stage >= 2:
+        yield from oracle.points(2)
+        yield "2 1 2 1 1 0 5 2", "error 8 direction\n"
+        yield "2 1 2 1 1 0 5 1 2", "error 9 x\n"
+        yield "2 1 2 1 1 0 5 0 0 1", "error 10 y\n"
 
 
 def compare(label, result, expected):

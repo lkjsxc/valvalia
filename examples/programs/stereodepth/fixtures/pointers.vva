@@ -1,0 +1,9 @@
+fn left(x: usize, d: usize) -> usize { x - d }
+fn right(x: usize, d: usize) -> usize { x + d }
+fn center(back: bool) -> usize {
+    let a: fn(usize, usize) -> usize = right;
+    let b: fn(usize, usize) -> usize = left;
+    let step = if back { a } else { b };
+    step(3, 1)
+}
+fn main() { assert_eq!(center(true) + center(false), 6); }

@@ -1,13 +1,20 @@
+mod geometry;
 mod input;
 
 fn request(line: &[u8], out: &mut String) -> Result<(), input::Fault> {
     let mut fields = input::Fields::new(line);
-    let mode = fields.read(1, 1, "mode")?;
+    let mode = fields.read(1, 2, "mode")?;
     let shape = input::header(&mut fields)?;
+    let point = if mode == 2 {
+        geometry::query(&mut fields, shape)?
+    } else {
+        geometry::Point { back: false, x: 0, y: 0 }
+    };
     let pair = input::images(&mut fields, shape)?;
     if mode == 1 {
         input::describe(&pair, out);
     }
+    if mode == 2 { geometry::coordinates(shape, point, out); }
     Ok(())
 }
 

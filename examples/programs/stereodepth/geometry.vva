@@ -1,0 +1,55 @@
+use crate::input::{Fields, Fault, Shape};
+
+#[derive(Clone, Copy)]
+pub struct Point {
+    pub back: bool,
+    pub x: usize,
+    pub y: usize,
+}
+
+pub fn query(f: &mut Fields, shape: Shape) -> Result<Point, Fault> {
+    let side = f.read(0, 1, "direction")?;
+    let x = f.read(0, shape.w - 1, "x")?;
+    let y = f.read(0, shape.h - 1, "y")?;
+    Ok(Point { back: side == 1, x, y })
+}
+
+fn left(x: usize, d: usize) -> usize { x - d }
+fn right(x: usize, d: usize) -> usize { x + d }
+
+impl Point {
+    pub fn inside(&self, s: Shape) -> bool {
+        self.x >= s.r && self.x < s.w - s.r &&
+        self.y >= s.r && self.y < s.h - s.r
+    }
+
+    pub fn offset(&self, s: Shape) -> usize {
+        self.y * s.w + self.x
+    }
+
+    // Legal shifts form a prefix. Zero always fits for an interior source.
+    pub fn length(&self, s: Shape) -> usize {
+        if !self.inside(s) { return 0; }
+        let room = if self.back { s.w - s.r - 1 - self.x } else { self.x - s.r };
+        room.min(s.d) + 1
+    }
+
+    pub fn opposite(&self, s: Shape, d: usize) -> Point {
+        assert!(d < self.length(s));
+        let add: &dyn Fn(usize, usize) -> usize = &right;
+        let sub: &dyn Fn(usize, usize) -> usize = &left;
+        let step = if self.back { add } else { sub };
+        Point { x: step(self.x, d), y: self.y, back: !self.back }
+    }
+}
+
+pub fn coordinates(s: Shape, p: Point, out: &mut String) {
+    if !p.inside(s) {
+        out.push_str("border\n");
+        return;
+    }
+    for d in 0..p.length(s) {
+        let q = p.opposite(s, d);
+        out.push_str(&format!("{} {} {}\n", d, q.x, q.y));
+    }
+}
