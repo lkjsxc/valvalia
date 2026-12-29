@@ -1,0 +1,149 @@
+use crate::model::{Export, Field, Problem, ROW_LIMIT, Row, Rule, problem};
+use std::collections::BTreeMap;
+
+// A location is (row, field) in input order. Row zero addresses the
+// request, where item one means its first ID. Zero means the whole item.
+fn identifier(s: &str) -> bool {
+    if s.is_empty() || s.len() > 16 {
+        return false;
+    }
+    for (i, c) in s.bytes().enumerate() {
+        if c != b'_' && !c.is_ascii_alphabetic() && !(i > 0 && c.is_ascii_digit()) {
+            return false;
+        }
+    }
+    true
+}
+
+fn field(text: &str, row: usize, item: usize) -> Result<Field<'_>, Problem> {
+    let Some((name, spec)) = text.split_once(":") else {
+        return Err(problem(row, item, "field"));
+    };
+    if !identifier(name) {
+        return Err(problem(row, item, "name"));
+    }
+    if spec == "-" {
+        return Ok(Field {
+            name,
+            rule: Rule::Empty,
+            target: None,
+            to: 0,
+        });
+    }
+    let Some((action, id)) = spec.split_once(":") else {
+        return Err(problem(row, item, "field"));
+    };
+    let rule = match action {
+        "cascade" => Rule::Cascade,
+        "clear" => Rule::Clear,
+        "block" => Rule::Block,
+        _ => return Err(problem(row, item, "rule")),
+    };
+    if !identifier(id) {
+        return Err(problem(row, item, "target"));
+    }
+    Ok(Field {
+        name,
+        rule,
+        target: Some(id),
+        to: 0,
+    })
+}
+
+fn row(text: &str, at: usize) -> Result<Row<'_>, Problem> {
+    let mut parts = text.split(",");
+    let head = parts.next().unwrap();
+    let Some((table, id)) = head.split_once(":") else {
+        return Err(problem(at, 0, "row"));
+    };
+    if !identifier(table) {
+        return Err(problem(at, 0, "table"));
+    }
+    if !identifier(id) {
+        return Err(problem(at, 0, "id"));
+    }
+    let mut fields: Vec<Field<'_>> = Vec::new();
+    for part in parts {
+        let item = fields.len() + 1;
+        if item > 2 {
+            return Err(problem(at, item, "fields"));
+        }
+        let next = field(part, at, item)?;
+        if item == 2 && fields[0].name == next.name {
+            return Err(problem(at, item, "duplicate-field"));
+        }
+        fields.push(next);
+    }
+    Ok(Row {
+        table,
+        id,
+        fields,
+        edits: 0,
+    })
+}
+
+pub fn roots(text: &str, ids: &BTreeMap<&str, usize>) -> Result<Vec<usize>, Problem> {
+    let mut found = Vec::new();
+    if text.is_empty() {
+        return Ok(found);
+    }
+    for id in text.split(",") {
+        let position = found.len() + 1;
+        if !identifier(id) {
+            return Err(problem(0, position, "root"));
+        }
+        let Some(&number) = ids.get(&id) else {
+            return Err(problem(0, position, "unknown-root"));
+        };
+        if found.contains(&number) {
+            return Err(problem(0, position, "duplicate-root"));
+        }
+        found.push(number);
+    }
+    Ok(found)
+}
+
+pub fn export<'a>(text: &'a str, request: &str) -> Result<Export<'a>, Problem> {
+    let mut rows = Vec::new();
+    let mut ids: BTreeMap<&str, usize> = BTreeMap::new();
+    if !text.is_empty() {
+        for entry in text.split(";") {
+            let i = rows.len();
+            if i == ROW_LIMIT {
+                return Err(problem(i + 1, 0, "rows"));
+            }
+            let record = row(entry, i + 1)?;
+            if ids.insert(record.id, i).is_some() {
+                return Err(problem(i + 1, 0, "duplicate-id"));
+            }
+            rows.push(record);
+        }
+    }
+    // Resolve forward references before sorting fields, so a bad target
+    // still points at its original position.
+    for i in 0..rows.len() {
+        let fields = &mut rows[i].fields;
+        for j in 0..fields.len() {
+            if let Some(id) = fields[j].target {
+                let Some(&number) = ids.get(&id) else {
+                    return Err(problem(i + 1, j + 1, "missing-target"));
+                };
+                fields[j].to = number;
+            }
+        }
+        if fields.len() == 2 && fields[0].name > fields[1].name {
+            fields.swap(0, 1);
+        }
+    }
+    let roots = roots(request, &ids)?;
+    let order: Vec<usize> = ids.values().copied().collect();
+    Ok(Export { rows, roots, order })
+}
+
+pub fn request(data: &Export<'_>, request: &str) -> Result<Vec<usize>, Problem> {
+    let mut ids = BTreeMap::new();
+    for (i, row) in data.rows.iter().enumerate() {
+        ids.insert(row.id, i);
+    }
+    roots(request, &ids)
+}

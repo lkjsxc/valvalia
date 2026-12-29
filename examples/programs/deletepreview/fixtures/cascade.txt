@@ -1,0 +1,6 @@
+t:A,p:cascade:B;t:B,p:cascade:A;t:C,p:cascade:B|A
+t:A,p:cascade:B;t:B,p:cascade:A;t:C,p:cascade:B|
+t:A;t:B,p:cascade:C;t:C,p:cascade:B|A
+t:A,p:cascade:A;t:B,a:cascade:A,b:cascade:A;t:C,a:clear:B|A,B
+t:A;t:B,r:block:A;t:C,r:clear:A|A
+|

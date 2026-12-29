@@ -1,0 +1,151 @@
+use crate::delivery::{self, Fault, Phase, Run, Session};
+use crate::model::{Export, Problem, problem};
+use crate::reasons::Plan;
+use crate::slot::Slot;
+use crate::survivors::Actions;
+use crate::{corrupt, finish, refresh, rounds, slot, survivors, trial};
+
+fn fault(text: &str) -> Result<Fault, Problem> {
+    match text {
+        "missing" => Ok(Fault::Missing),
+        "duplicate" => Ok(Fault::Duplicate),
+        "depth" => Ok(Fault::Depth),
+        "export" => Ok(Fault::Export),
+        "request" => Ok(Fault::Request),
+        "phase" => Ok(Fault::Phase),
+        "progress" => Ok(Fault::Progress),
+        "slot" => Ok(Fault::Slot),
+        _ => Err(problem(0, 0, "fault")),
+    }
+}
+
+fn plan(
+    data: &Export<'_>,
+    slots: &mut Vec<Slot>,
+    run: &mut Run,
+) -> Result<(Plan, Actions), Problem> {
+    let mut log = String::new();
+    let result = rounds::layers(data, slots, &mut log, run)?;
+    let actions = finish::gather(run, slots, data, &result)?;
+    Ok((result, actions))
+}
+
+fn apply(
+    data: &Export<'_>,
+    work: &mut Export<'_>,
+    slots: &mut Vec<Slot>,
+    run: &mut Run,
+    plan: &Plan,
+    actions: &Actions,
+) -> Result<String, Problem> {
+    let previous = crate::index::build(data);
+    let mut out = trial::apply(data, work, plan, actions)?;
+    if actions.block.is_empty() {
+        run.session.export += 1;
+        run.session.request = 1;
+        refresh::checked(slots, plan, previous, data, work, run.session)?;
+        out.push_str("refreshed\n");
+    }
+    Ok(out)
+}
+
+pub fn exercise(data: &Export<'_>, options: &str, mut run: Run) -> Result<String, Problem> {
+    let Some((count, issue)) = options.split_once(":") else {
+        return Err(problem(0, 0, "fault"));
+    };
+    let mut slots = slot::partition(data, rounds::width(count)?);
+    if issue == "late" {
+        run.replay = true;
+    } else if let Some(name) = issue.strip_prefix("step-") {
+        run.inject_at = Phase::Cascade;
+        run.damage = corrupt::select(name);
+        if run.damage == corrupt::Damage::None {
+            run.fault = fault(name)?;
+        }
+        if data.roots.is_empty() {
+            return Err(problem(0, 0, "no-depth"));
+        }
+    } else {
+        run.damage = corrupt::select(issue);
+        if run.damage == corrupt::Damage::None {
+            run.fault = fault(issue)?;
+        }
+    }
+    run.session = Session {
+        export: 2,
+        request: 2,
+    };
+    slot::reset(&mut slots, run.session);
+    let (result, actions) = plan(data, &mut slots, &mut run)?;
+    if run.fault != Fault::None || run.damage != corrupt::Damage::None {
+        return Err(problem(0, 0, "not-injected"));
+    }
+    let mut work = trial::copy(data);
+    let answer = apply(data, &mut work, &mut slots, &mut run, &result, &actions)?;
+    run.report.push_str(&answer);
+    Ok(run.report)
+}
+
+// Use a real final reply computed for a previous export. Keep its payload
+// opaque. Reject it even if the version is the only observable difference.
+pub fn replace(
+    data: &Export<'_>,
+    old: &Export<'_>,
+    width: usize,
+    mut run: Run,
+) -> Result<String, Problem> {
+    let mut slots = slot::partition(old, width);
+    let mut log = String::new();
+    let prior = rounds::layers(old, &mut slots, &mut log, &mut run)?;
+    let stale = finish::produce(&slots[0], old, &prior);
+    run.session.export += 1;
+    slots = slot::partition(data, width);
+    slot::reset(&mut slots, run.session);
+    let result = rounds::layers(data, &mut slots, &mut log, &mut run)?;
+    let depth = finish::final_depth(&result);
+    match delivery::close(&mut run, &slots, Phase::Final, depth, &[stale]) {
+        Err(p) if p.code == "export" => {}
+        _ => return Err(problem(0, 0, "accepted-export")),
+    }
+    let actions = finish::gather(&mut run, &mut slots, data, &result)?;
+    let mut work = trial::copy(data);
+    let mut reply = String::from("reject export\nretry\n");
+    reply.push_str(&apply(
+        data, &mut work, &mut slots, &mut run, &result, &actions,
+    )?);
+    Ok(reply)
+}
+
+pub fn cancel(
+    data: &Export<'_>,
+    second: Vec<usize>,
+    width: usize,
+    mut run: Run,
+) -> Result<String, Problem> {
+    let mut work = trial::copy(data);
+    let mut slots = slot::partition(data, width);
+    let mut log = String::new();
+    let first = rounds::layers(data, &mut slots, &mut log, &mut run)?;
+    let stale = finish::produce(&slots[0], data, &first);
+    let discard = finish::gather(&mut run, &mut slots, data, &first)?;
+    let mut answer = survivors::render(data, &first, &discard);
+    answer.push_str("cancelled\n");
+    answer.push_str(&trial::rows(&work));
+    answer.push_str("next\n");
+    run.session.request += 1;
+    work.roots = second;
+    slot::reset(&mut slots, run.session);
+    let next = rounds::layers(&work, &mut slots, &mut log, &mut run)?;
+    // The previous export number still matches. Even if the two requests
+    // finish at the same depth, the request number must retire the reply.
+    let depth = finish::final_depth(&next);
+    match delivery::close(&mut run, &slots, Phase::Final, depth, &[stale]) {
+        Err(p) if p.code == "request" => {}
+        _ => return Err(problem(0, 0, "accepted-request")),
+    }
+    let edits = finish::gather(&mut run, &mut slots, &work, &next)?;
+    answer.push_str(&apply(
+        data, &mut work, &mut slots, &mut run, &next, &edits,
+    )?);
+    Ok(answer)
+}

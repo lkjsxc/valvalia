@@ -1,0 +1,169 @@
+mod audit;
+mod cascade;
+mod certificate;
+mod corrupt;
+mod delivery;
+mod finish;
+mod index;
+mod measure;
+mod metrics;
+mod model;
+mod parse;
+mod pending;
+mod protocol;
+mod reasons;
+mod refresh;
+mod reindex;
+mod retry;
+mod rounds;
+mod slot;
+mod survivors;
+mod trial;
+mod verify;
+mod workers;
+use model::{BATCH_LIMIT, INPUT_LIMIT, OUTPUT_LIMIT, Problem, RECORD_LIMIT, problem};
+
+fn execute(line: &str) -> Result<String, Problem> {
+    if line.len() > RECORD_LIMIT {
+        return Err(problem(0, 0, "record"));
+    }
+    let mut parts = line.split("|");
+    let verb = parts.next().unwrap();
+    let mut run = delivery::ordinary();
+    let mode = if let Some(rest) = verb.strip_prefix("jobs:") {
+        run.parallel = true;
+        rest
+    } else if let Some(rest) = verb.strip_prefix("reverse:") {
+        run.parallel = true;
+        run.reverse = true;
+        rest
+    } else {
+        verb
+    };
+    let Some(source) = parts.next() else {
+        return Err(problem(0, 0, "syntax"));
+    };
+    let Some(request) = parts.next() else {
+        return Err(problem(0, 0, "syntax"));
+    };
+    let argument = parts.next();
+    let extra = matches!(mode, "verify" | "again")
+        || mode.starts_with("cancel:")
+        || mode.starts_with("replace:");
+    if extra != argument.is_some() {
+        return Err(problem(0, 0, "syntax"));
+    }
+    if parts.next().is_some() {
+        return Err(problem(0, 0, "syntax"));
+    }
+    let data = parse::export(source, request)?;
+    if run.parallel
+        && !mode.starts_with("groups:")
+        && !mode.starts_with("split:")
+        && !mode.starts_with("retry:")
+        && !mode.starts_with("cancel:")
+        && !mode.starts_with("replace:")
+    {
+        return Err(problem(0, 0, "mode"));
+    }
+    match mode {
+        _ if mode.starts_with("split:") => {
+            run.split = true;
+            finish::preview(&data, rounds::width(&mode[6..])?, run)
+        }
+        _ if mode.starts_with("groups:") => finish::preview(&data, rounds::width(&mode[7..])?, run),
+        _ if mode.starts_with("retry:") => retry::exercise(&data, &mode[6..], run),
+        _ if mode.starts_with("cancel:") => {
+            let roots = parse::request(&data, argument.unwrap())?;
+            retry::cancel(&data, roots, rounds::width(&mode[7..])?, run)
+        }
+        _ if mode.starts_with("replace:") => {
+            let old = parse::export(argument.unwrap(), request)?;
+            retry::replace(&data, &old, rounds::width(&mode[8..])?, run)
+        }
+        _ if mode.starts_with("rounds:") => rounds::rehearse(&data, rounds::width(&mode[7..])?),
+        "verify" => verify::check(&data, argument.unwrap()),
+        "again" => verify::again(&data, parse::request(&data, argument.unwrap())?),
+        "validate" => Ok(format!("valid {} {}\n", data.rows.len(), data.roots.len())),
+        "index" => index::inspect(&data),
+        "cascade" => Ok(cascade::members(&data)),
+        "preview" => {
+            let plan = reasons::explain_all(&data, cascade::close(&data))?;
+            let actions = survivors::collect(&data, &plan)?;
+            let mut work = trial::copy(&data);
+            trial::apply(&data, &mut work, &plan, &actions)
+        }
+        "effects" => {
+            let plan = reasons::explain_all(&data, cascade::close(&data))?;
+            let actions = survivors::collect(&data, &plan)?;
+            Ok(survivors::render(&data, &plan, &actions))
+        }
+        "reasons" => {
+            let plan = reasons::explain_all(&data, cascade::close(&data))?;
+            Ok(reasons::render(&data, &plan))
+        }
+        _ if mode.starts_with("why:") => {
+            let plan = reasons::explain_all(&data, cascade::close(&data))?;
+            reasons::path(&data, &plan, &mode[4..])
+        }
+        _ => Err(problem(0, 0, "mode")),
+    }
+}
+
+fn run(text: &str) -> String {
+    let mut body = String::new();
+    for (i, line) in text.lines().enumerate() {
+        if i == BATCH_LIMIT {
+            return String::from("error 0 0 batch\n");
+        }
+        let response = match execute(line) {
+            Ok(answer) => answer,
+            Err(p) => format!("error {} {} {}\n", p.row, p.item, p.code),
+        };
+        if body.len() + response.len() + 2 > OUTPUT_LIMIT {
+            return String::from("error 0 0 output\n");
+        }
+        body.push_str(&response);
+        body.push_str(".\n");
+    }
+    body
+}
+
+fn bounded(input: &mut Stdin) -> Result<String, Problem> {
+    let mut bytes = Vec::new();
+    let mut block = [0u8; 4096];
+    loop {
+        let Ok(n) = input.read(&mut block) else {
+            return Err(problem(0, 0, "read"));
+        };
+        if n == 0 {
+            break;
+        }
+        if bytes.len() + n > INPUT_LIMIT {
+            return Err(problem(0, 0, "input"));
+        }
+        bytes.extend_from_slice(&block[..n]);
+    }
+    match String::from_utf8(bytes) {
+        Ok(text) => Ok(text),
+        Err(_) => Err(problem(0, 0, "encoding")),
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    match bounded(&mut input) {
+        Ok(text) => out.write(run(&text).as_bytes()),
+        Err(p) => out.write(format!("error 0 0 {}\n", p.code).as_bytes()),
+    }
+}
+
+pub fn timed(mut input: Stdin, mut out: Stdout, mut clock: Clock) {
+    let result = match bounded(&mut input) {
+        Ok(text) => measure::batch(&text, &mut clock),
+        Err(p) => Err(p),
+    };
+    match result {
+        Ok(text) => out.write(text.as_bytes()),
+        Err(p) => out.write(format!("error {} {} {}\n", p.row, p.item, p.code).as_bytes()),
+    }
+}

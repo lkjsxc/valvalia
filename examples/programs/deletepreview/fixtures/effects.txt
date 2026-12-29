@@ -1,0 +1,11 @@
+t:A;t:C,p:cascade:A;t:B,lock:block:A,p:cascade:C|A
+t:A;t:C,p:cascade:A;t:B,lock:block:A|A
+t:A;t:B,z:clear:A,a:block:A|A
+t:A;t:B,z:clear:A,a:clear:A;t:C,z:block:A,x:block:A|A
+t:C,p:cascade:A;t:B,w:clear:C,x:block:A;t:A;t:D,f:block:C,g:clear:A|A
+t:A;t:B,z:cascade:A,a:block:A|A
+t:A;t:B,p:clear:A|
+|
+p:A;t:B,z:clear:A,a:clear:A;t:C,x:block:B,e:-|A
+p:A;t:B,z:clear:A,a:clear:A;t:C,x:block:A,e:-|A
+t:R;t:S,a:cascade:R;t:W,e:-,w:cascade:W|R

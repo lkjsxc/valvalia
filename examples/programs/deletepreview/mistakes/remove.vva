@@ -1,0 +1,9 @@
+use std::collections::BTreeMap;
+fn main() {
+    let mut rows = BTreeMap::new();
+    rows.insert(1usize, String::from("A"));
+    let row = rows.get(&1usize).unwrap();
+    let _size = rows.len();
+    assert_eq!(row.as_str(), "A");
+    rows.remove(&1usize);
+}

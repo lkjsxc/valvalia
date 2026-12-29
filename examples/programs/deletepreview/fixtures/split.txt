@@ -1,0 +1,4 @@
+t:Y;t:X;t:Z,f:cascade:Y,g:cascade:X;t:B,x:clear:Z,y:clear:X;t:A,z:clear:Y|Y,X
+t:A;t:B,z:cascade:A,a:cascade:A;t:C,early:block:A,p:cascade:B;t:K,k:block:C|A
+t:R;t:X,p:cascade:R;t:Y,p:cascade:R;t:W,w:clear:R;t:Z,a:cascade:Y,z:cascade:X|R
+t:R;t:X,p:cascade:R;t:Y,p:cascade:R;t:W,w:clear:R;t:S;t:Z,a:cascade:Y,z:cascade:X|S,R

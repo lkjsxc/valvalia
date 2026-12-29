@@ -1,0 +1,204 @@
+// Admission is separate from dispatch. Nothing in this module writes a
+// slot, a cause, the deletion set or the private working rows.
+use crate::model::{Problem, problem};
+use crate::slot::Slot;
+
+#[derive(Clone, Copy)]
+pub struct Session {
+    pub export: usize,
+    pub request: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    Cascade,
+    Final,
+}
+
+#[derive(Clone, Copy)]
+pub struct Header {
+    pub session: Session,
+    pub phase: Phase,
+    pub slot: usize,
+    pub depth: usize,
+    pub next: usize,
+}
+
+pub trait Tagged {
+    fn header(&self) -> Header;
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Fault {
+    None,
+    Missing,
+    Duplicate,
+    Depth,
+    Export,
+    Request,
+    Phase,
+    Progress,
+    Slot,
+}
+
+pub struct Run {
+    pub scan: bool,
+    pub trace: bool,
+    pub counts: crate::metrics::Counts,
+    pub session: Session,
+    pub parallel: bool,
+    pub reverse: bool,
+    pub split: bool,
+    pub replay: bool,
+    pub fault: Fault,
+    pub damage: crate::corrupt::Damage,
+    pub inject_at: Phase,
+    pub report: String,
+}
+
+pub fn ordinary() -> Run {
+    Run {
+        scan: false,
+        trace: false,
+        counts: crate::metrics::zero(),
+        session: Session {
+            export: 1,
+            request: 1,
+        },
+        parallel: false,
+        reverse: false,
+        split: false,
+        replay: false,
+        fault: Fault::None,
+        damage: crate::corrupt::Damage::None,
+        inject_at: Phase::Final,
+        report: String::new(),
+    }
+}
+
+pub fn header(slot: &Slot, phase: Phase, depth: usize) -> Header {
+    Header {
+        session: slot.session,
+        slot: slot.number,
+        phase,
+        depth,
+        next: slot.next + 1,
+    }
+}
+
+// A pending cursor per slot. The caller may install these only after
+// it accepts the payloads as well as the headers.
+pub struct Progress {
+    next: Vec<usize>,
+}
+
+impl Progress {
+    pub fn install(self, slots: &mut Vec<Slot>) {
+        for (i, next) in self.next.into_iter().enumerate() {
+            slots[i].next = next;
+        }
+    }
+}
+
+fn admit(
+    run: &Run,
+    slots: &[Slot],
+    phase: Phase,
+    depth: usize,
+    messages: &[Header],
+) -> Result<Progress, Problem> {
+    // Proposed progress is always positive, so zero denotes no reply.
+    let mut next = vec![0usize; slots.len()];
+    for message in messages {
+        if message.session.export != run.session.export {
+            return Err(problem(0, 0, "export"));
+        }
+        if message.session.request != run.session.request {
+            return Err(problem(0, 0, "request"));
+        }
+        if message.phase != phase {
+            return Err(problem(0, 0, "phase"));
+        }
+        if message.depth != depth {
+            return Err(problem(0, 0, "depth"));
+        }
+        let i = message.slot;
+        if i >= slots.len() || slots[i].number != i {
+            return Err(problem(0, 0, "slot"));
+        }
+        if slots[i].session.export != run.session.export
+            || slots[i].session.request != run.session.request
+        {
+            return Err(problem(0, 0, "session"));
+        }
+        if next[i] != 0 {
+            return Err(problem(0, 0, "duplicate"));
+        }
+        if slots[i].next != depth || message.next != depth + 1 {
+            return Err(problem(0, 0, "progress"));
+        }
+        next[i] = message.next;
+    }
+    if next.contains(&0) {
+        return Err(problem(0, 0, "missing"));
+    }
+    Ok(Progress { next })
+}
+
+// Inject one delivery fault after the join. Only the envelopes are copied.
+// Keep every original owned reply until a complete delivery succeeds.
+fn disrupt(mut attempt: Vec<Header>, fault: Fault) -> Vec<Header> {
+    let last = attempt.len() - 1;
+    let mut old = attempt[last];
+    match fault {
+        Fault::Missing => {
+            attempt.pop();
+            return attempt;
+        }
+        Fault::Duplicate => {
+            attempt.push(old);
+            return attempt;
+        }
+        Fault::Depth => {
+            old.depth = if old.depth == 0 { 1 } else { old.depth - 1 };
+        }
+        Fault::Export => old.session.export -= 1,
+        Fault::Request => old.session.request -= 1,
+        Fault::Phase => {
+            old.phase = match old.phase {
+                Phase::Final => Phase::Cascade,
+                Phase::Cascade => Phase::Final,
+            }
+        }
+        Fault::Progress => old.next += 1,
+        Fault::Slot => old.slot = attempt.len(),
+        Fault::None => {}
+    }
+    attempt[last] = old;
+    attempt
+}
+
+pub fn close<T: Tagged>(
+    run: &mut Run,
+    slots: &[Slot],
+    phase: Phase,
+    depth: usize,
+    replies: &[T],
+) -> Result<Progress, Problem> {
+    let mut headers = Vec::new();
+    for reply in replies {
+        headers.push(reply.header());
+    }
+    if run.fault != Fault::None && run.inject_at == phase {
+        let attempt = disrupt(headers.clone(), run.fault);
+        match admit(run, slots, phase, depth, &attempt) {
+            Ok(_) => return Err(problem(0, 0, "accepted-fault")),
+            Err(error) => {
+                run.report
+                    .push_str(&format!("reject {}\nretry\n", error.code));
+            }
+        }
+        run.fault = Fault::None;
+    }
+    admit(run, slots, phase, depth, &headers)
+}

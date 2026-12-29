@@ -1,0 +1,11 @@
+fn main(threads: Threads) {
+    let mut depth = vec![0usize];
+    std::task::update(&mut depth,
+        |shared| {
+            let proposed = shared[0] + 1;
+            proposed
+        },
+        |shared| shared[0],
+        |owner, a, b| { owner[0] = a + b; });
+    assert_eq!(depth[0], 1);
+}

@@ -1,0 +1,160 @@
+// The tail of a proposed preview has its own grammar. Check it directly
+// against the original fields and the proved depths. Do not apply a
+// trial or call the serializer to decide whether its own output is valid.
+use crate::cascade::UNSEEN;
+use crate::model::{Export, Field, Rule};
+use crate::reasons::Plan;
+
+// Clear and block lines are ordered by child and field. Requiring the
+// next matching source field consumes each occurrence exactly once,
+// including parallel references to the same target.
+fn effects(
+    data: &Export<'_>,
+    plan: &Plan,
+    lines: &[&str],
+    cursor: &mut usize,
+    rule: Rule,
+    keyword: &str,
+) -> bool {
+    for &child in &data.order {
+        if plan.marks.depth[child] != UNSEEN {
+            continue;
+        }
+        let row = &data.rows[child];
+        for field in &row.fields {
+            if field.rule != rule || plan.marks.depth[field.to] == UNSEEN {
+                continue;
+            }
+            if *cursor >= lines.len() {
+                return false;
+            }
+            let mut words = lines[*cursor].split(" ");
+            if words.next() != Some(keyword)
+                || words.next() != Some(row.id)
+                || words.next() != Some(field.name)
+                || words.next() != field.target
+                || words.next().is_some()
+            {
+                return false;
+            }
+            *cursor += 1;
+        }
+    }
+    true
+}
+
+fn removed(data: &Export<'_>, plan: &Plan, lines: &[&str], cursor: &mut usize) -> bool {
+    for &child in &plan.ordered {
+        if *cursor >= lines.len() {
+            return false;
+        }
+        let row = &data.rows[child];
+        let mut words = lines[*cursor].split(" ");
+        if words.next() != Some("removed")
+            || words.next() != Some(row.table)
+            || words.next() != Some(row.id)
+            || words.next().is_some()
+        {
+            return false;
+        }
+        *cursor += 1;
+    }
+    true
+}
+
+fn original(value: &str, field: Field<'_>) -> bool {
+    let Some(target) = field.target else {
+        return value == "-";
+    };
+    let Some((rule, id)) = value.split_once(":") else {
+        return false;
+    };
+    if id != target {
+        return false;
+    }
+    match field.rule {
+        Rule::Cascade => rule == "cascade",
+        Rule::Block => rule == "block",
+        Rule::Clear => rule == "clear",
+        Rule::Empty => false,
+    }
+}
+
+// Empty fields still need an explicit name. Each lost target adds one
+// edit to the row. A denied trial must preserve even the references
+// listed for clearing, including those pointing at a requested root.
+fn survivor(data: &Export<'_>, plan: &Plan, child: usize, line: &str, allowed: bool) -> bool {
+    let row = &data.rows[child];
+    let mut words = line.split(" ");
+    if words.next() != Some("row")
+        || words.next() != Some(row.table)
+        || words.next() != Some(row.id)
+    {
+        return false;
+    }
+    let Some(count) = words.next() else {
+        return false;
+    };
+    let mut edits = 0;
+    for &field in &row.fields {
+        let Some(entry) = words.next() else {
+            return false;
+        };
+        let Some((name, value)) = entry.split_once(":") else {
+            return false;
+        };
+        if name != field.name {
+            return false;
+        }
+        if allowed && field.target.is_some() && plan.marks.depth[field.to] != UNSEEN {
+            if field.rule != Rule::Clear || value != "-" {
+                return false;
+            }
+            edits += 1;
+        } else if !original(value, field) {
+            return false;
+        }
+    }
+    if words.next().is_some() {
+        return false;
+    }
+    match edits {
+        0 => count == "0",
+        1 => count == "1",
+        2 => count == "2",
+        _ => false,
+    }
+}
+
+pub fn tail(data: &Export<'_>, plan: &Plan, lines: &[&str]) -> bool {
+    let mut cursor = 0;
+    if !effects(data, plan, lines, &mut cursor, Rule::Clear, "clear") {
+        return false;
+    }
+    let start = cursor;
+    if !effects(data, plan, lines, &mut cursor, Rule::Block, "block") {
+        return false;
+    }
+    if cursor >= lines.len() {
+        return false;
+    }
+    let allowed = start == cursor;
+    let wanted = if allowed { "allowed" } else { "blocked" };
+    if lines[cursor] != wanted {
+        return false;
+    }
+    cursor += 1;
+    if allowed && !removed(data, plan, lines, &mut cursor) {
+        return false;
+    }
+    for &child in &data.order {
+        if allowed && plan.marks.depth[child] != UNSEEN {
+            continue;
+        }
+        if cursor >= lines.len() || !survivor(data, plan, child, lines[cursor], allowed) {
+            return false;
+        }
+        cursor += 1;
+    }
+    cursor == lines.len()
+}

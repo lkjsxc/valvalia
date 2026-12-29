@@ -1,0 +1,102 @@
+use crate::delivery::{self, Phase, Run};
+use crate::model::{Export, Problem, problem};
+use crate::protocol::{Batch, Producer, Wave};
+use crate::reasons::{self, Plan};
+use crate::slot::{self, Slot};
+use crate::{cascade, corrupt, pending};
+
+pub fn width(text: &str) -> Result<usize, Problem> {
+    match text {
+        "1" => Ok(1),
+        "2" => Ok(2),
+        "3" => Ok(3),
+        "4" => Ok(4),
+        _ => Err(problem(0, 0, "slots")),
+    }
+}
+
+fn dispatch(slots: &[Slot], wave: &Wave, data: &Export<'_>, scan: bool) -> Vec<Batch> {
+    let mut replies = Vec::new();
+    for slot in slots {
+        if scan {
+            replies.push(slot::scan(slot, wave, data));
+        } else {
+            replies.push(slot.produce(wave));
+        }
+    }
+    replies
+}
+
+pub fn layers(
+    data: &Export<'_>,
+    slots: &mut Vec<Slot>,
+    log: &mut String,
+    run: &mut Run,
+) -> Result<Plan, Problem> {
+    let marks = cascade::start(data.rows.len(), &data.roots);
+    let mut wave = Wave {
+        marks,
+        depth: 0,
+        start: 0,
+    };
+    let mut causes = vec![None; data.rows.len()];
+    // Keep one complete set only for a deliberate replay of the first
+    // depth. The next depth must be able to retry its already joined
+    // batches after a real reply from the previous layer arrives late.
+    let mut delayed: Vec<Batch> = Vec::new();
+    while wave.start < wave.marks.queue.len() {
+        let mut replies = if run.parallel {
+            crate::workers::cascade(slots, &wave)
+        } else {
+            dispatch(slots, &wave, data, run.scan)
+        };
+        if run.reverse {
+            replies.reverse();
+        }
+        if !delayed.is_empty() {
+            match delivery::close(run, slots, Phase::Cascade, wave.depth, &delayed) {
+                Err(error) if error.code == "depth" => {
+                    run.report.push_str("reject depth\nretry\n");
+                }
+                _ => return Err(problem(0, 0, "accepted-depth")),
+            }
+            delayed.clear();
+            run.replay = false;
+        }
+        let progress = delivery::close(run, slots, Phase::Cascade, wave.depth, &replies)?;
+        if run.inject_at == Phase::Cascade && run.damage != corrupt::Damage::None {
+            let bad = corrupt::cascade(&replies, run.damage)?;
+            match pending::inspect(data, &wave, slots, &bad, run.split) {
+                Ok(_) => return Err(problem(0, 0, "accepted-payload")),
+                Err(error) => corrupt::rejected(run, error, "source")?,
+            }
+        }
+        let layer = pending::inspect(data, &wave, slots, &replies, run.split)?;
+        if run.trace {
+            log.push_str(&format!("depth {}", wave.depth));
+            for batch in &replies {
+                log.push_str(&format!(" {}", batch.proposals.len()));
+            }
+            log.push('\n');
+        }
+        layer.install(&mut wave, &mut causes, run);
+        progress.install(slots);
+        if run.replay {
+            delayed = replies;
+        }
+    }
+    if run.replay {
+        return Err(problem(0, 0, "no-next-depth"));
+    }
+    Ok(reasons::arrange(data, wave.marks, causes))
+}
+
+pub fn rehearse(data: &Export<'_>, count: usize) -> Result<String, Problem> {
+    let mut slots = slot::partition(data, count);
+    let mut log = String::new();
+    let mut run = delivery::ordinary();
+    run.trace = true;
+    let plan = layers(data, &mut slots, &mut log, &mut run)?;
+    log.push_str(&reasons::render(data, &plan));
+    Ok(log)
+}
