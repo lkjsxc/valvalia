@@ -11,7 +11,7 @@ fn f<'a>(w: &mut H<'a>) -> i64 {
             z += *s;
             // Keep k live through the read of s. Otherwise its last use is
             // the borrow, so reading s would query the retired footprint.
-            let _ = k;
+            z += k.x;
         }
     }
     let y = w.r.a;
