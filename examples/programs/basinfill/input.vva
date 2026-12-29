@@ -1,0 +1,11 @@
+// Bound the read before allocating a line index or solving any request.
+pub fn read_batch(input: &mut Stdin) -> Option<Vec<u8>> {
+    let mut block = [0u8; 4096];
+    let mut data = Vec::new();
+    loop {
+        let count = input.read(&mut block).ok()?;
+        if count == 0 { return Some(data); }
+        if data.len() + count > 1048576 { return None; }
+        data.extend_from_slice(&block[..count]);
+    }
+}

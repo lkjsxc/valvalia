@@ -1,0 +1,65 @@
+use crate::change;
+use crate::history::{State, OPEN};
+use crate::route::{self, Escape};
+use crate::terrain::{Command, Plan, Fault, fault};
+
+// Even when height and step count are tied an extra exit can change
+// which of two paths is first. Keep these four cases separate.
+fn impact(old: &Escape, new: &Escape) -> &'static str {
+    if old.cost != new.cost { return "spill"; }
+    if old.cells.len() != new.cells.len() { return "steps"; }
+    for j in 0..old.cells.len() {
+        if old.cells[j] != new.cells[j] { return "order"; }
+    }
+    "same"
+}
+
+// A strict improvement of the selected route must use the new drain.
+// Otherwise it was already eligible for the previous search. The
+// converse applies on a close, with the two states exchanged.
+fn verify_endpoint(old: &Escape, new: &Escape, edit: &Command) -> bool {
+    if impact(old, new) == "same" { return true; }
+    if edit.action == OPEN {
+        new.cells[new.cells.len() - 1] == edit.cell
+    } else {
+        old.cells[old.cells.len() - 1] == edit.cell
+    }
+}
+
+fn crosses(path: &Escape, width: usize, slots: usize) -> Vec<usize> {
+    let mut cuts = Vec::new();
+    for j in 1..path.cells.len() {
+        let x = path.cells[j - 1] % width;
+        let y = path.cells[j] % width;
+        for slot in 1..slots {
+            let boundary = slot * width / slots;
+            if x.min(y) < boundary && x.max(y) >= boundary {
+                cuts.push(boundary);
+            }
+        }
+    }
+    cuts
+}
+
+pub fn explain(plan: &Plan, old: &State, new: &State, edit: &Command,
+               watch: usize, out: &mut String) -> Result<(), Fault> {
+    let g = &plan.grid;
+    let balance = change::reconcile(g, old, new, edit)?;
+    if watch < plan.commands.len() {
+        let interest = &plan.commands[watch];
+        let i = interest.cell;
+        let before = route::find(g, &old.open, &old.surface, i)?;
+        let after = route::find(g, &new.open, &new.surface, i)?;
+        if !verify_endpoint(&before, &after, edit) {
+            return Err(fault(edit.line, 1, "endpoint"));
+        }
+        route::show("before", &interest.name, &before, out);
+        route::show("after", &interest.name, &after, out);
+        let old_cuts = crosses(&before, g.width, plan.slots);
+        let new_cuts = crosses(&after, g.width, plan.slots);
+        out.push_str(&format!("impact {} cuts {:?} {:?}\n",
+            impact(&before, &after), old_cuts, new_cuts));
+    }
+    change::show(&balance, out);
+    Ok(())
+}

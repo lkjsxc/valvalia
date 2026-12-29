@@ -1,0 +1,54 @@
+// Each event remembers the offered level at insertion time. Ties use the
+// global cell number so queue statistics can be replayed exactly.
+pub struct Event {
+    pub cell: usize,
+    pub level: usize,
+}
+
+pub struct Queue {
+    keys: Vec<usize>,
+}
+
+const BASE: usize = 4096;
+
+pub fn empty() -> Queue {
+    Queue { keys: Vec::new() }
+}
+
+impl Queue {
+    pub fn add(&mut self, cell: usize, level: usize) {
+        let key = level * BASE + cell;
+        let mut child = self.keys.len();
+        self.keys.push(key);
+        while child != 0 {
+            let parent = (child - 1) / 2;
+            if self.keys[parent] <= key { break; }
+            self.keys.swap(parent, child);
+            child = parent;
+        }
+    }
+
+    pub fn take(&mut self) -> Option<Event> {
+        if self.keys.is_empty() { return None; }
+        let key = self.keys.swap_remove(0);
+        let mut parent = 0usize;
+        let n = self.keys.len();
+        loop {
+            let left = 2 * parent + 1;
+            if left >= n { break; }
+            let right = left + 1;
+            let mut next = left;
+            if right < n && self.keys[right] < self.keys[left] {
+                next = right;
+            }
+            if self.keys[parent] <= self.keys[next] { break; }
+            self.keys.swap(parent, next);
+            parent = next;
+        }
+        Some(Event { cell: key % BASE, level: key / BASE })
+    }
+
+    pub fn idle(&self) -> bool {
+        self.keys.is_empty()
+    }
+}

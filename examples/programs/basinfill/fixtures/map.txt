@@ -1,0 +1,5 @@
+map 3 2 4
+1 2 3
+255 0 7
+ask west 1 0
+ask last 1 2

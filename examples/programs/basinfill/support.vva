@@ -1,0 +1,106 @@
+// A complete message set can still describe an impossible strip. Check
+// proposed heights from the inputs alone, without the worker's heap.
+// First check that the result bounds every available offer. Then show
+// that every value has a path of tight steps back to a real seed.
+use crate::border::{Batch, Board};
+use crate::flood::{Surface, UNKNOWN};
+use crate::terrain::{Grid, Fault, fault};
+
+struct Search {
+    seen: Vec<bool>,
+    pending: Vec<usize>,
+}
+
+fn accept(search: &mut Search, offset: usize) {
+    if !search.seen[offset] {
+        search.seen[offset] = true;
+        search.pending.push(offset);
+    }
+}
+
+fn roots(g: &Grid, snapshot: &Board, reply: &Batch) -> Result<Search, Fault> {
+    let strip = &reply.surface;
+    let old = &snapshot.strips[reply.sender];
+    let width = strip.right - strip.left;
+    let mut seed = vec![UNKNOWN; strip.levels.len()];
+
+    // Old heights remain witnessed when no outlet has been removed.
+    // Even a quiet strip can therefore return a supported local field.
+    for y in 0..g.height {
+        let line = crate::border::segment(g, y, strip.left, strip.right);
+        for x in 0..line.len() {
+            let k = y * width + x;
+            let i = g.index(y, x + strip.left);
+            if snapshot.open[i] {
+                seed[k] = line[x] as usize;
+            } else if !snapshot.reset {
+                seed[k] = old.levels[k];
+            }
+        }
+    }
+    for message in &snapshot.incoming {
+        let i = message.dst;
+        if strip.owns(g, i) {
+            let k = strip.offset(g, i);
+            let offer = message.cost.max(g.ground[i] as usize);
+            seed[k] = seed[k].min(offer);
+        }
+    }
+    let mut search = Search {
+        seen: vec![false; seed.len()],
+        pending: Vec::new(),
+    };
+    for k in 0..seed.len() {
+        if strip.levels[k] > seed[k] {
+            return Err(fault(0, 0, "ignored"));
+        }
+        if strip.levels[k] == seed[k] {
+            accept(&mut search, k);
+        }
+    }
+    Ok(search)
+}
+
+// The validator uses local coordinates and visits each source once.
+// If a neighbor is already seen, the upper bound must still hold.
+fn extend(g: &Grid, s: &Surface, search: &mut Search,
+          from: usize, into: usize) -> Result<(), Fault> {
+    let width = s.right - s.left;
+    let cell = g.index(into / width, s.left + into % width);
+    let attainable = s.levels[from].max(g.ground[cell] as usize);
+    if s.levels[into] > attainable {
+        return Err(fault(0, 0, "unsettled"));
+    }
+    if s.levels[into] == attainable {
+        accept(search, into);
+    }
+    Ok(())
+}
+
+pub fn verify(g: &Grid, board: &Board, reply: &Batch) -> Result<(), Fault> {
+    let mut search = roots(g, board, reply)?;
+    let s = &reply.surface;
+    let w = s.right - s.left;
+    let mut reached = 0usize;
+    while let Some(i) = search.pending.pop() {
+        reached += 1;
+        if i >= w {
+            extend(g, s, &mut search, i, i - w)?;
+        }
+        if i + w < s.levels.len() {
+            extend(g, s, &mut search, i, i + w)?;
+        }
+        if i % w > 0 {
+            extend(g, s, &mut search, i, i - 1)?;
+        }
+        if i % w + 1 < w {
+            extend(g, s, &mut search, i, i + 1)?;
+        }
+    }
+    // Equal-height cycles pass a test that considers only neighboring
+    // pairs. Requiring a tight path to a seed also rules out such cycles.
+    if reached != s.levels.len() {
+        return Err(fault(0, 0, "unsupported"));
+    }
+    Ok(())
+}

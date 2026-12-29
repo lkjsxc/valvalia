@@ -1,0 +1,110 @@
+use crate::terrain::Grid;
+use crate::queue::{self, Queue};
+use crate::compass;
+
+// Every real spill, including 255, is strictly below this marker.
+pub const UNKNOWN: usize = 256;
+
+#[derive(Clone)]
+pub struct Surface {
+    pub left: usize,
+    pub right: usize,
+    pub levels: Vec<usize>,
+}
+
+impl Surface {
+    pub fn owns(&self, g: &Grid, i: usize) -> bool {
+        let x = g.column(i);
+        self.left <= x && x < self.right
+    }
+
+    pub fn offset(&self, g: &Grid, i: usize) -> usize {
+        g.row(i) * (self.right - self.left) + g.column(i) - self.left
+    }
+
+    pub fn at(&self, g: &Grid, i: usize) -> usize {
+        self.levels[self.offset(g, i)]
+    }
+}
+
+#[derive(Clone)]
+pub struct Work {
+    pub removed: usize,
+    pub visited: usize,
+}
+
+pub fn zero() -> Work {
+    Work { removed: 0, visited: 0 }
+}
+
+pub fn blank(g: &Grid, left: usize, right: usize) -> Surface {
+    let n = g.height * (right - left);
+    Surface { left, right, levels: vec![UNKNOWN; n] }
+}
+
+pub fn outlets(g: &Grid) -> Vec<bool> {
+    let mut open = Vec::new();
+    for cell in 0..g.ground.len() {
+        open.push(compass::edge(g, cell));
+    }
+    open
+}
+
+// If the route through a neighbor costs h then appending this cell
+// costs max(h, ground). A seed uses h = 0, even on a high rim.
+pub fn lower(g: &Grid, s: &mut Surface, q: &mut Queue, cell: usize, h: usize) {
+    let index = s.offset(g, cell);
+    let cost = h.max(g.ground[cell] as usize);
+    if cost < s.levels[index] {
+        s.levels[index] = cost;
+        q.add(cell, cost);
+    }
+}
+
+pub fn seed(g: &Grid, open: &[bool], s: &mut Surface, q: &mut Queue) {
+    for y in 0..g.height {
+        for x in s.left..s.right {
+            let i = g.index(y, x);
+            if open[i] {
+                lower(g, s, q, i, 0);
+            }
+        }
+    }
+}
+
+pub fn settle(g: &Grid, s: &mut Surface, q: &mut Queue, work: &mut Work) {
+    while let Some(event) = q.take() {
+        work.removed += 1;
+        if s.at(g, event.cell) != event.level {
+            continue;
+        }
+        work.visited += 1;
+        for dir in compass::directions() {
+            if let Some(next) = compass::step(g, event.cell, dir) {
+                if s.owns(g, next) {
+                    lower(g, s, q, next, event.level);
+                }
+            }
+        }
+    }
+}
+
+pub fn fresh(g: &Grid, open: &[bool], work: &mut Work) -> Surface {
+    let mut s = blank(g, 0, g.width);
+    let mut q = queue::empty();
+    seed(g, open, &mut s, &mut q);
+    settle(g, &mut s, &mut q, work);
+    s
+}
+
+pub fn describe(g: &Grid, s: &Surface, out: &mut String) {
+    for row in 0..g.height {
+        let start = g.index(row, 0);
+        let values = &s.levels[start..start + g.width];
+        out.push_str(&format!("spill {:?}\n", values));
+    }
+}
+
+pub fn copy(s: &Surface) -> Surface {
+    Surface { left: s.left, right: s.right, levels: s.levels.clone() }
+}

@@ -1,0 +1,158 @@
+// A message carries the cost at the source, before paying for the step
+// into the receiving strip. Both endpoints are global cell numbers.
+use crate::compass::{WEST, EAST};
+use crate::flood::{self, Surface, Work};
+use crate::queue;
+use crate::terrain::{self, Grid};
+
+#[derive(Clone, Copy)]
+pub struct Offer {
+    pub edit: usize,
+    pub round: usize,
+    pub sender: usize,
+    pub side: usize,
+    pub src: usize,
+    pub dst: usize,
+    pub cost: usize,
+}
+
+#[derive(Clone)]
+pub struct Batch {
+    pub edit: usize,
+    pub round: usize,
+    pub sender: usize,
+    pub settled: bool,
+    pub surface: Surface,
+    pub offers: Vec<Offer>,
+    pub work: Work,
+}
+
+// The owner retains the prior surfaces and input messages until all
+// proposals have been inspected. Revisions restart round numbering.
+pub struct Board {
+    pub parallel: bool,
+    pub reverse: bool,
+    pub completed: Vec<Batch>,
+    pub audit: bool,
+    pub detail: bool,
+    pub saved: Option<Offer>,
+    pub edit: usize,
+    pub round: usize,
+    pub reset: bool,
+    pub opened: usize,
+    pub open: Vec<bool>,
+    pub strips: Vec<Surface>,
+    pub incoming: Vec<Offer>,
+}
+
+pub fn cut(width: usize, slots: usize, j: usize) -> usize {
+    j * width / slots
+}
+
+pub fn start(g: &Grid, slots: usize) -> Board {
+    let mut strips = Vec::new();
+    for j in 0..slots {
+        let left = cut(g.width, slots, j);
+        let right = cut(g.width, slots, j + 1);
+        strips.push(flood::blank(g, left, right));
+    }
+    Board {
+        parallel: false,
+        reverse: false,
+        completed: Vec::new(),
+        audit: false,
+        detail: false,
+        saved: None,
+        edit: 0,
+        round: 0,
+        reset: true,
+        opened: g.ground.len(),
+        open: flood::outlets(g),
+        strips,
+        incoming: Vec::new(),
+    }
+}
+
+pub fn restart(board: &mut Board, cell: usize, adding: bool) {
+    board.edit += 1;
+    board.round = 0;
+    board.reset = !adding;
+    board.opened = cell;
+    board.open[cell] = adding;
+    board.incoming.clear();
+}
+
+// Use the same checked prefix operation for a strip, including width one.
+// The returned bytes are shared, and the only mutable data is local.
+pub fn segment<'a>(g: &'a Grid, row: usize, left: usize, right: usize) -> &'a [u8] {
+    let whole = g.line(row);
+    let remaining = &whole[left..];
+    let width = right - left;
+    if width > remaining.len() { panic!("bad cut"); }
+    terrain::first(remaining, width)
+}
+
+fn boundary(g: &Grid, board: &Board, batch: &mut Batch, row: usize, side: usize) {
+    let left = batch.surface.left;
+    let right = batch.surface.right;
+    let west = side == WEST;
+    if (west && left == 0) || (!west && right == g.width) { return; }
+    let x = if west { left } else { right - 1 };
+    let src = g.index(row, x);
+    let dst = if west { src - 1 } else { src + 1 };
+    let cost = batch.surface.at(g, src);
+    if cost == flood::UNKNOWN { return; }
+
+    let previous = &board.strips[batch.sender];
+    if !board.reset && cost >= previous.at(g, src) { return; }
+    batch.offers.push(Offer {
+        edit: batch.edit,
+        round: batch.round,
+        sender: batch.sender,
+        side, src, dst, cost,
+    });
+}
+
+pub fn propose(g: &Grid, board: &Board, slot: usize) -> Batch {
+    let prior = &board.strips[slot];
+    let mut s = if board.reset {
+        flood::blank(g, prior.left, prior.right)
+    } else {
+        flood::copy(prior)
+    };
+    let mut pending = queue::empty();
+    if board.reset {
+        flood::seed(g, &board.open, &mut s, &mut pending);
+    } else if board.round == 0 && s.owns(g, board.opened) {
+        flood::lower(g, &mut s, &mut pending, board.opened, 0);
+    }
+    for offer in &board.incoming {
+        if s.owns(g, offer.dst) {
+            flood::lower(g, &mut s, &mut pending, offer.dst, offer.cost);
+        }
+    }
+    let mut work = flood::zero();
+    flood::settle(g, &mut s, &mut pending, &mut work);
+    let mut batch = Batch {
+        edit: board.edit,
+        round: board.round,
+        sender: slot,
+        settled: pending.idle(),
+        surface: s,
+        offers: Vec::new(),
+        work,
+    };
+    for row in 0..g.height {
+        boundary(g, board, &mut batch, row, WEST);
+        boundary(g, board, &mut batch, row, EAST);
+    }
+    batch
+}
+
+pub fn serial(g: &Grid, board: &Board) -> Vec<Batch> {
+    let mut replies = Vec::new();
+    for slot in 0..board.strips.len() {
+        replies.push(propose(g, board, slot));
+    }
+    replies
+}

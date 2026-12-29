@@ -1,0 +1,70 @@
+// The owner can discard the entire result set and repeat the jobs on
+// the same snapshot. Compare deterministic data, including offer order.
+// Thread identity and completion time have no place in the comparison.
+use crate::border::{Board, Batch, Offer};
+use crate::terrain::{Grid, Fault, fault};
+use crate::{dispatch, validate};
+
+fn equal_offer(a: &Offer, b: &Offer) -> bool {
+    a.edit == b.edit && a.round == b.round && a.sender == b.sender &&
+        a.src == b.src && a.dst == b.dst && a.side == b.side && a.cost == b.cost
+}
+
+fn compare(g: &Grid, a: &Batch, b: &Batch) -> Result<(), Fault> {
+    if a.sender != b.sender || a.edit != b.edit || a.round != b.round ||
+       a.settled != b.settled || a.work.removed != b.work.removed ||
+       a.work.visited != b.work.visited {
+        return Err(fault(0, 0, "different-job"));
+    }
+    if a.offers.len() != b.offers.len() {
+        return Err(fault(0, 0, "different-count"));
+    }
+    for k in 0..a.offers.len() {
+        if !equal_offer(&a.offers[k], &b.offers[k]) {
+            return Err(fault(0, 0, "different-offer"));
+        }
+    }
+    // validate::all already matched both rectangles to the same slot.
+    for y in 0..g.height {
+        for x in a.surface.left..a.surface.right {
+            let i = g.index(y, x);
+            if a.surface.at(g, i) != b.surface.at(g, i) {
+                return Err(fault(y + 2, x + 1, "different-level"));
+            }
+        }
+    }
+    Ok(())
+}
+
+// Swapping *job results* differs from inspecting the completed jobs in
+// reverse. The former must fail even with complete, individually valid
+// packets. Check this separately from the unordered coverage test.
+pub fn switched(g: &Grid, board: &Board, replies: &[Batch],
+                out: &mut String) -> Result<(), Fault> {
+    if replies.len() < 2 {
+        return Ok(());
+    }
+    let mut wrong = replies.to_vec();
+    wrong.swap(0, 1);
+    validate::all(g, board, &wrong)?;
+    if board.reverse { wrong.reverse(); }
+    if let Err(reason) = dispatch::assigned(board, &wrong) {
+        if reason.kind == "identity" {
+            out.push_str(&format!("reject {} identity\n", board.edit));
+            return Ok(());
+        }
+    }
+    Err(fault(0, 0, "switched"))
+}
+
+pub fn again(g: &Grid, board: &mut Board, replies: &[Batch],
+             out: &mut String) -> Result<Vec<Batch>, Fault> {
+    let mut replacement = dispatch::gather(g, board)?;
+    validate::all(g, board, &replacement)?;
+    if board.reverse { replacement.reverse(); }
+    for slot in 0..replies.len() {
+        compare(g, &replies[slot], &replacement[slot])?;
+    }
+    out.push_str(&format!("retry {} {} {}\n", board.edit, board.round, replacement.len()));
+    Ok(replacement)
+}

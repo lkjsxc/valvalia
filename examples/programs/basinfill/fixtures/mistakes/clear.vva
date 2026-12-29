@@ -1,0 +1,7 @@
+fn main() -> usize {
+    let mut grid = vec![7u8, 8];
+    let line = &grid[..1];
+    grid.clear();
+    let height = line[0] as usize;
+    height
+}

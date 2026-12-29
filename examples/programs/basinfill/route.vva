@@ -1,0 +1,105 @@
+// A priority flood proves the threshold. Its predecessor tree need not
+// minimize steps at that threshold, so search the original ground again.
+use crate::compass;
+use crate::flood::Surface;
+use crate::terrain::{Command, Fault, Grid, fault};
+
+pub struct Escape {
+    pub cost: usize,
+    pub cells: Vec<usize>,
+}
+
+fn unwind(parent: &[usize], mut last: usize) -> Vec<usize> {
+    let mut path = Vec::new();
+    loop {
+        path.push(last);
+        if parent[last] == last { break; }
+        last = parent[last];
+    }
+    path.reverse();
+    path
+}
+
+fn search(g: &Grid, open: &[bool], start: usize, cap: usize) -> Option<Vec<usize>> {
+    if g.ground[start] as usize > cap { return None; }
+    if open[start] { return Some(vec![start]); }
+    let n = g.ground.len();
+    let mut parent = vec![n; n];
+    let mut todo = vec![start];
+    parent[start] = start;
+    let mut head = 0usize;
+
+    // Parents at each distance are dequeued by the entire path prefix.
+    // A later visit to an already-discovered vertex cannot improve it.
+    while head < todo.len() {
+        let cell = todo[head];
+        head += 1;
+        for dir in compass::directions() {
+            let Some(next) = compass::step(g, cell, dir) else { continue; };
+            if parent[next] != n || g.ground[next] as usize > cap {
+                continue;
+            }
+            parent[next] = cell;
+            if open[next] {
+                return Some(unwind(&parent, next));
+            }
+            todo.push(next);
+        }
+    }
+    None
+}
+
+// Check adjacency using coordinate differences, independent of step().
+fn connected(g: &Grid, a: usize, b: usize) -> bool {
+    let y1 = g.row(a);
+    let y2 = g.row(b);
+    let x1 = g.column(a);
+    let x2 = g.column(b);
+    let dx = x1.max(x2) - x1.min(x2);
+    let dy = y1.max(y2) - y1.min(y2);
+    dx + dy == 1
+}
+
+fn verify(g: &Grid, open: &[bool], start: usize, route: &Escape) -> bool {
+    let cells = &route.cells;
+    if cells.is_empty() || cells[0] != start { return false; }
+    let mut peak = 0usize;
+    for j in 0..cells.len() {
+        let i = cells[j];
+        if i >= g.ground.len() { return false; }
+        if j > 0 && !connected(g, cells[j - 1], i) {
+            return false;
+        }
+        if open[i] != (j + 1 == cells.len()) { return false; }
+        peak = peak.max(g.ground[i] as usize);
+    }
+    if peak != route.cost { return false; }
+    peak == 0 || search(g, open, start, peak - 1).is_none()
+}
+
+pub fn find(g: &Grid, open: &[bool], s: &Surface, start: usize) -> Result<Escape, Fault> {
+    let cost = s.levels[start];
+    let error = fault(g.row(start) + 2, g.column(start) + 1, "route");
+    let Some(cells) = search(g, open, start, cost) else { return Err(error); };
+    let route = Escape { cost, cells };
+    if !verify(g, open, start, &route) {
+        return Err(error);
+    }
+    Ok(route)
+}
+
+pub fn show(tag: &str, name: &str, route: &Escape, out: &mut String) {
+    let steps = route.cells.len() - 1;
+    let lower = if route.cost == 0 { "floor" } else { "blocked" };
+    out.push_str(&format!("{} {} {} {} {} {:?}\n",
+        tag, name, route.cost, steps, lower, route.cells));
+}
+
+pub fn queries(g: &Grid, open: &[bool], s: &Surface, commands: &[Command],
+               out: &mut String) -> Result<(), Fault> {
+    for command in commands {
+        let route = find(g, open, s, command.cell)?;
+        show("route", &command.name, &route, out);
+    }
+    Ok(())
+}

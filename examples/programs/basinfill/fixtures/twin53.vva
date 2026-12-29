@@ -1,0 +1,9 @@
+trait Scale { const AREA: usize; }
+struct Square {}
+impl Scale for Square { const AREA: usize = 4; }
+fn volume<T: Scale>(depth: usize) -> usize {
+    let area: usize = <T as Scale>::AREA;
+    let measure = |d: usize| -> usize { d * area };
+    measure(depth)
+}
+fn main() -> usize { volume::<Square>(2) }
