@@ -1,0 +1,12 @@
+report
+release app 1 lib 1 2 lib 1 2
+release lib 1
+release lib 2
+project app app 1 1 lib 1 1
+old lib 1
+why lib
+project lib app 1 1 lib 2 2
+project bad app 1 1 lib 3 3
+old lib 2
+project none
+.

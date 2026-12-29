@@ -1,3 +1,5 @@
+#[path="writer.vva"] mod writer;
+#[path="report.vva"] mod report;
 #[path="why.vva"] mod why;
 #[path="rank.vva"] mod rank;
 #[path="output.vva"] mod output;

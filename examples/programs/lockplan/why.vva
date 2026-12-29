@@ -2,7 +2,7 @@
 // The path bound limits work independently of the solver trial budget.
 use crate::model::{Catalogue, Key, Lock, Project, Range};
 
-const VISITS: usize = 4096;
+const VISITS: usize = 512;
 
 struct Notes<'a> {
     best: Vec<&'a str>,

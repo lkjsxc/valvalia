@@ -7,16 +7,20 @@ pub fn dispatch(batch: Batch) -> String {
     }
     let list = crate::search::index(&batch.book);
     let mut out = String::new();
-    for p in &batch.projects {
+    let mut saved = Vec::new();
+    for p in batch.projects {
         out.push_str(&format!("project {}\n", p.name));
         if batch.command != "check" {
-            let answer = crate::search::solve(&batch.book, &list, p, batch.budget, batch.command != "solve");
+            let answer = crate::search::solve(&batch.book, &list, &p, batch.budget, batch.command != "solve");
             crate::output::result(&mut out, &batch.book, &answer);
             if batch.command != "solve" && answer.found && !answer.limit {
                 crate::output::changes(&mut out, &batch.book, &p.old, &answer.lock);
             }
             if answer.found && !answer.limit && !p.why.is_empty() {
-                crate::why::explain(&mut out, &batch.book, p, &answer.lock);
+                crate::why::explain(&mut out, &batch.book, &p, &answer.lock);
+            }
+            if batch.command == "report" && answer.found && !answer.limit {
+                saved.push(crate::report::collect(&batch.book, &p.name, &answer.lock, &mut out));
             }
             continue;
         }
@@ -24,6 +28,10 @@ pub fn dispatch(batch: Batch) -> String {
             Ok(()) => out.push_str("valid\n"),
             Err(e) => out.push_str(&format!("invalid {}\n", e)),
         }
+    }
+    // The project owners and every temporary writer are gone.
+    if batch.command == "report" {
+        crate::report::counts(&batch.book, &saved, &mut out);
     }
     out
 }

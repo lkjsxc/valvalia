@@ -1,3 +1,5 @@
+mod writer;
+mod report;
 mod why;
 mod rank;
 mod output;

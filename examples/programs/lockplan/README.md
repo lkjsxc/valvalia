@@ -42,7 +42,7 @@ selected name and version. The first step uses the project as its parent.
 Equally short paths are compared by their complete sequence of names.
 `loops` lists distinct names hit a second time on a simple path from any
 root, including paths that continue past the target. Duplicate edges share
-a visit. Beyond 4096 visits, including repeated names at cycle boundaries,
+a visit. Beyond 512 visits, including repeated names at cycle boundaries,
 `limit paths` replaces both explanation lines. This leaves the lock intact.
 
 ## Limits
@@ -54,3 +54,10 @@ Versions and explicit budgets are decimal 1 through 9999. Each batch can
 contain 12 package names including old or missing packages, 24 releases,
 32 distinct projects, and 96 requirement triples including all roots.
 Diagnostics on fields give a one-based line and byte column in the batch.
+
+`report` updates every project and emits one `uses` row per selected
+name. An impossible or incomplete search contributes nothing. The
+`count` lines reuse borrowed catalogue names after the owner drops
+the project strings and temporary rows. The two-lifetime writer receives
+both names through a generic method. The owner projects the package by
+checking the index and reading the field explicitly.

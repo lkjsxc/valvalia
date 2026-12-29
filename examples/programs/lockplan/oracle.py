@@ -116,7 +116,7 @@ def explanation(book, roots, lock, target):
         path = stack.pop()
         for child in children(path):
             visits += 1
-            if visits > 4096:
+            if visits > 512:
                 return "limit paths\n"
             if child in path:
                 loops.add(child)
@@ -142,3 +142,35 @@ def paths():
         data = "update\n" + catalogue(book) + f"project demo{edges(roots)}\nwhy c\n.\n"
         expected = result("demo", {}, lock) + explanation(book, roots, lock, "c") + ".\n"
         yield "dense-" + names, data, expected
+
+
+def report(book, projects):
+    counts = {}
+    expected = ""
+    for name, roots, old, target in projects:
+        lock = best(book, roots, old)
+        expected += result(name, old, lock)
+        if lock is not None:
+            if target:
+                expected += explanation(book, roots, lock, target)
+            for package in sorted(lock):
+                expected += f"uses {name} {package}\n"
+                counts[package] = counts.get(package, 0) + 1
+    return expected + "".join(f"count {k} {counts[k]}\n" for k in sorted(counts))
+
+
+def batch(command, book, projects):
+    data = command + "\n" + catalogue(book)
+    for name, roots, old, target in projects:
+        data += f"project {name}{edges(roots)}\nold{pairs(old)}\n"
+        if target:
+            data += f"why {target}\n"
+    return data + ".\n"
+
+
+def mixed():
+    book = {("app", 1): [("lib", 1, 2)] * 2, ("lib", 1): [], ("lib", 2): []}
+    projects = [(name, [("app", 1, 1), ("lib", i, i)], {}, "lib")
+                for i, name in enumerate(["app", "lib", "bad"], 1)]
+    projects.append(("none", [], {}, "lib"))
+    return book, projects
