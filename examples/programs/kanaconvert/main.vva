@@ -6,6 +6,7 @@ mod paths;
 mod lattice;
 mod index;
 mod candidates;
+mod editor;
 
 use crate::wire::{Fault, fault};
 
@@ -21,6 +22,10 @@ fn request(data: &[u8], out: &mut String) -> Result<(), Fault> {
     let book = catalog::read(&mut fields)?;
     if mode == "D" {
         catalog::describe(&book, out);
+    } else if mode == "E" || mode == "F" {
+        editor::script(&book, &mut fields, mode == "F", out)?;
+    } else if mode == "V" {
+        editor::verify(&book, &mut fields, out)?;
     } else if mode == "M" || mode == "P" || mode == "A" || mode == "I" {
         let text = fields.take()?;
         let tape = tape::read(text, fields.pos)?;

@@ -1,0 +1,158 @@
+use crate::catalog::Catalog;
+use crate::index::{self, Index};
+use crate::lattice::{self, Table};
+use crate::tape::{self, Tape};
+use crate::wire::{fault, Fault, Fields};
+
+pub struct Editor {
+    pub tape: Tape,
+    pub table: Table,
+    pub counts: Vec<usize>,
+    pub revision: usize,
+    trie: Index,
+    remaining: usize,
+}
+
+pub fn new(book: &Catalog) -> Editor {
+    Editor {
+        tape: tape::empty(),
+        table: lattice::new(),
+        counts: vec![0usize; book.words.len()],
+        revision: 0,
+        trie: index::build(book, 0, 1),
+        remaining: 65536,
+    }
+}
+
+impl Editor {
+    fn spend(&mut self, ends: usize) -> Result<(), Fault> {
+        let amount = ends * (self.counts.len() + 1);
+        if amount > self.remaining {
+            return Err(fault("work", 0));
+        }
+        self.remaining -= amount;
+        Ok(())
+    }
+
+    fn update(&mut self, book: &Catalog, fresh: bool) -> Result<(), Fault> {
+        if fresh {
+            self.spend(self.tape.len())?;
+            self.table = lattice::fresh(book, &self.tape, &self.counts)?;
+        } else {
+            self.spend(self.tape.len() - self.table.len())?;
+            while self.table.len() < self.tape.len() {
+                let end = self.table.len() + 1;
+                let edges = self.trie.ending(book, &self.tape.units, end, 0, &self.counts);
+                self.table.advance(book, &edges)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn append(&mut self, book: &Catalog, text: &str, field: usize, fresh: bool)
+        -> Result<(), Fault>
+    {
+        self.tape.append(text, field)?;
+        self.update(book, fresh)?;
+        self.revision += 1;
+        Ok(())
+    }
+
+    fn erase(&mut self, book: &Catalog, amount: usize, fresh: bool)
+        -> Result<bool, Fault>
+    {
+        if amount > self.tape.len() {
+            return Ok(false);
+        }
+        let keep = self.tape.len() - amount;
+        self.tape.truncate(keep);
+        self.table.truncate(keep);
+        self.update(book, fresh)?;
+        self.revision += 1;
+        Ok(true)
+    }
+
+    fn display(&self, book: &Catalog, out: &mut String) {
+        out.push_str(&format!("state {} {}\n", self.revision, self.tape.len()));
+        self.table.show(book, &self.tape, out);
+    }
+}
+
+// Check one paste against appending one scalar at a time. A fresh scan
+// computes the entire prefix table. Compare even the nonwinning links,
+// so this also checks the two answers after every intermediate edit.
+pub fn verify(book: &Catalog, fields: &mut Fields<'_>, out: &mut String) -> Result<(), Fault> {
+    let mut edit = new(book);
+    let mut n = 0usize;
+    while !fields.empty() {
+        n += 1;
+        if n > 128 {
+            return Err(fault("commands", fields.pos + 1));
+        }
+        let text = fields.take()?;
+        let whole = tape::read(text, fields.pos)?;
+        edit.spend(whole.len())?;
+        let clean = lattice::fresh(book, &whole, &edit.counts)?;
+        let mut keep = 0usize;
+        while keep < whole.len() && keep < edit.tape.len()
+            && edit.tape.units[keep] == whole.units[keep] {
+            keep += 1;
+        }
+        let remove = edit.tape.len() - keep;
+        if remove > 0 {
+            edit.erase(book, remove, false)?;
+        }
+        for i in 0..whole.len() {
+            if i >= keep {
+                let mut piece = String::new();
+                piece.push(whole.units[i]);
+                edit.append(book, &piece, fields.pos, false)?;
+            }
+            let end = i + 1;
+            if edit.tape.offsets[end] != whole.offsets[end] || !clean.same_row(&edit.table, end) {
+                return Err(fault("prefix", end));
+            }
+        }
+        edit.table.show(book, &edit.tape, out);
+        if out.len() > 1048576 {
+            return Err(fault("output", 0));
+        }
+    }
+    if n == 0 {
+        return Err(fault("missing", fields.pos + 1));
+    }
+    Ok(())
+}
+
+pub fn script(book: &Catalog, fields: &mut Fields<'_>, fresh: bool, out: &mut String)
+    -> Result<(), Fault>
+{
+    let mut edit = new(book);
+    let mut commands = 0usize;
+    while !fields.empty() {
+        commands += 1;
+        if commands > 128 {
+            return Err(fault("commands", fields.pos + 1));
+        }
+        let op = fields.take()?;
+        if op == "+" {
+            let text = fields.take()?;
+            edit.append(book, text, fields.pos, fresh)?;
+        } else if op == "-" {
+            let n = fields.number(1000000)?;
+            if !edit.erase(book, n, fresh)? {
+                out.push_str("reject erase\n");
+            }
+        } else if op != "?" {
+            return Err(fault("command", fields.pos));
+        }
+        edit.display(book, out);
+        if out.len() > 1048576 {
+            return Err(fault("output", 0));
+        }
+    }
+    if commands == 0 {
+        return Err(fault("missing", fields.pos + 1));
+    }
+    Ok(())
+}

@@ -18,7 +18,7 @@ v="$VALVALIA_COMPILER"
 rustc --edition=2021 -O "$p/model.rs" -o target/kana-model
 target/kana-model < "$p/fixtures/kami.tsv"
 for engine in interpreter native; do
-    python3 -B "$p/check.py" "$engine" --through 4
+    python3 -B "$p/check.py" "$engine" --through 6
     python3 -B "$p/wrong.py" "$engine"
 done
 ```
@@ -42,6 +42,10 @@ mode's arguments. Numbers are unsigned decimal. A class is 0 or 1.
 | M | reading | All matches by start then ID, followed by `end` |
 | P | reading | Best two paths by bounded full enumeration |
 | A | reading | Best two paths from a fresh scan and path table |
+| I | reading | Check the index against a scan, print hits by end and ID, then paths |
+| V | one or more readings | Compare every prefix row for a paste and successive scalar appends, then print paths for each reading |
+| E | command fields | Incremental edits |
+| F | command fields | Same edits with a fresh scan after each change |
 
 A reply ends with a line containing a dot. A malformed record gives
 `error KIND FIELD`, with fields counted from one and zero for a whole
@@ -51,6 +55,21 @@ end, class, word cost, transition cost, reading and spelling. Both ranges
 are zero-based and half open. In M there is no preceding word. Literal ID
 is dictionary size plus the scalar position, in class zero at cost nine.
 Empty input has one path with no choices.
+
+## Editing
+
+In E and F, each command is a field. Follow `+` with a text field and `-`
+with a scalar count. Use `?` alone to read the current result. Each step
+prints `state REVISION LENGTH` and the paths. Revisions start at zero and
+advance even on a successful empty append or zero erase. Removing too many
+scalars prints `reject erase` and keeps the old state.
+
+Each input position in the incremental editor has an immutable row. An
+erase drops later rows, scalars and byte offsets together. To extend one
+position, follow the new text backward in the trie, visiting each terminal
+along the way. The index stores IDs, so the price can change without
+rebuilding it. In I, a separate candidate list borrows names from a
+longer-lived catalog. The catalog owns the strings, even after a list moves.
 
 ## Why keep two per class?
 
@@ -72,7 +91,12 @@ select 紙を at four.
 The Rust model searches right to left, keeping two continuations per
 preceding class. The Python oracle recursively generates full segmentations,
 scores only leaves and sorts them. It covers all 16 subsets of four words,
-31 readings of length zero to four and two fee tables.
+31 readings of length zero to four and two fee tables. From checkpoint 6
+onward each V record shares a dictionary and table across 31 readings.
+Between them, V erases to the common prefix and appends one scalar at a
+time. For each reading it scans a fresh paste and checks every retained and
+new row against that result. The 128-command, work and output limits for
+scripts also apply here, counting each reading as one command.
 
 ## Bounds
 
@@ -81,5 +105,9 @@ data plus a possible final error. Each record has at most 32,768 bytes
 before LF. Each dictionary has at most 96 entries with 1–32 reading and
 1–64 spelling scalars. The input reading holds at most 256 scalars.
 Individual costs stop at 1,000,000. Checked path sums stop at 512,000,000.
-P stops after 4,096 attempted extensions. The ordinary table extends at
-most four links per match and one literal per position.
+P stops after 4,096 attempted extensions. The ordinary table extends up
+to four paths for each match, including the literal at each position.
+Scripts allow 128 commands and 1 MiB of accumulated output. The work
+budget is 65,536 units, charging each recomputed position the dictionary
+size plus one. F spends more on preserved prefixes. A script that exceeds
+a limit ends with a single error in place of its entire reply.

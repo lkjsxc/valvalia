@@ -83,6 +83,36 @@ def controls():
         yield line("A", book, COSTS, s), show(exhaustive(book, s, COSTS), s, COSTS)
 
 
+def edit_cases(stage):
+    yield KAMI, ["?", "+", "か", "+", "み", "+", "を", "-", 2, "+", "き", "-", 8, "-", 2]
+    yield KAMI, ["+", "かみを", "-", 1, "+", "が", "-", 1, "+", "を", "-", 0]
+    yield [], ["+", "a😀か", "-", 2, "+", "ん🍵", "+", ""]
+    yield [("かみを", "全文", 0, 1)], ["+", "か", "+", "み", "+", "を"]
+
+
+def session(book, ops, t=COSTS):
+    s = out = ""
+    rev = 0
+    counts = [0]*len(book)
+    commands = iter(ops)
+    for op in commands:
+        if op == "+":
+            s += next(commands)
+            rev += 1
+        elif op == "-":
+            n = next(commands)
+            if n > len(s):
+                out += "reject erase\n"
+            else:
+                s = s[:len(s)-n]
+                rev += 1
+        else:
+            assert op == "?"
+        out += f"state {rev} {len(s)}\n"
+        out += show(exhaustive(book, s, t, counts), s, t)
+    return out
+
+
 def fixtures(stage):
     yield (HERE / "fixtures/kami.tsv").read_bytes().rstrip(b"\n"), dump(KAMI)
     yield line("D"), dump([])
@@ -123,8 +153,19 @@ def fixtures(stage):
         yield line("A", twins, ZERO, "かか"), show(exhaustive(twins, "かか", ZERO), "かか", ZERO)
         matrix = list(grid())
         assert len(matrix) == 992
-        for book, s, t in matrix:
-            yield line("A", book, t, s), show(exhaustive(book, s, t), s, t)
+        if stage < 6:
+            for book, s, t in matrix:
+                yield line("A", book, t, s), show(exhaustive(book, s, t), s, t)
+        else:
+            groups = {}
+            for book, s, t in matrix:
+                groups.setdefault((tuple(book), t), []).append(s)
+            assert len(groups) == 32
+            for (book, t), texts in groups.items():
+                ordered = sorted(texts)
+                assert len(set(ordered)) == 31
+                yield line("V", book, t, *ordered), "".join(
+                    show(exhaustive(book, s, t), s, t) for s in ordered)
 
     if stage >= 5:
         for book, s in [(KAMI + [("み", "実", 0, 0)], "かみを"), ([], ""),
@@ -134,6 +175,14 @@ def fixtures(stage):
             text = "".join(f"hit {end} {j} {start}\t{word}\n"
                            for end, j, start, word in matches)
             yield line("I", book, COSTS, s), text + show(exhaustive(book, s, COSTS), s, COSTS)
+
+    if stage >= 6:
+        for book, ops in edit_cases(stage):
+            for mode in ("E", "F"):
+                yield line(mode, book, COSTS, *ops), session(book, ops)
+        yield line("E", [], ZERO, "?", "+", "x"*257), "error length 9\n"
+        yield line("E", [], ZERO, *(["?"]*129)), "error commands 135\n"
+        yield line("E", [], ZERO, "+") + b"\t\xff", "error utf8 0\n"
 
 
 def run(cmd, data=b"", timeout=300):
@@ -150,6 +199,7 @@ def command(action, source, *args):
 def check(args):
     cases = list(fixtures(args.through))
     assert cases
+    total = len(cases) + (32 * 30 if args.through >= 6 else 0)
     data = b"".join(x + b"\n" for x, _ in cases)
     expected = b"".join(y.encode() + b".\n" for _, y in cases)
     (WORK / "cases.tsv").write_bytes(data)
@@ -168,16 +218,16 @@ def check(args):
                 if i >= len(got) or got[i] != y.encode()[:-1]:
                     raise AssertionError((who, i, x[:250], y[:450], got[i:i+1][0][:450] if i < len(got) else None))
             raise AssertionError(f"{who} extra data or bad terminator")
-        print(f"{who} {len(cases)}/{len(cases)} exact, {len(actual)} bytes, "
+        print(f"{who} {total}/{total} exact in {len(cases)} records, {len(actual)} bytes, "
               f"{time.monotonic()-start:.3f}s including startup", flush=True)
-    print(f"through {args.through} expected {len(cases)} completed {len(cases)} "
-          f"results {2*len(cases)} missing 0 complete")
+    print(f"through {args.through} expected {total} completed {total} "
+          f"results {2*total} missing 0 complete")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", type=int, choices=range(1, 6), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 7), required=True)
     options = parser.parse_args()
     try:
         check(options)

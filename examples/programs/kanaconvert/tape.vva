@@ -21,6 +21,11 @@ impl Tape {
         self.units.len()
     }
 
+    pub fn truncate(&mut self, len: usize) {
+        self.units.truncate(len);
+        self.offsets.truncate(len + 1);
+    }
+
     pub fn append(&mut self, text: &str, field: usize) -> Result<(), Fault> {
         if self.len() + text.chars().count() > 256 {
             return Err(fault("length", field));

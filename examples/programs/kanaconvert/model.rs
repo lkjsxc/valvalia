@@ -201,11 +201,47 @@ fn request(raw: &[u8]) -> Answer<String> {
     let book = Book { entries, trans };
     let mut out = String::new();
     match mode {
+        "E" | "F" => script(&book, &mut r, &mut out, mode)?,
         "D" => {
             let [a, b, c, d] = book.trans;
             writeln!(out, "costs {a} {b} {c} {d}").unwrap();
             for (i, w) in book.entries.iter().enumerate() {
                 writeln!(out, "id {i} {} {}\t{}\t{}", w.class, w.base, w.key, w.value).unwrap();
+            }
+        }
+        "V" => {
+            let mut old = String::new();
+            let mut work = 0;
+            let mut num = 0;
+            while let Some((_, s)) = r.cells.next() {
+                r.n += 1;
+                num += 1;
+                if num > 128 {
+                    return Err(format!("commands {}", r.n));
+                }
+                let n = s.chars().count();
+                if n > 256 {
+                    return Err(format!("length {}", r.n));
+                }
+                let keep = s
+                    .chars()
+                    .zip(old.chars())
+                    .take_while(|(a, b)| a == b)
+                    .count();
+                work += (n * 2 - keep) * (1 + book.entries.len());
+                if work > 65536 {
+                    return Err("work 0".into());
+                }
+                old = s.into();
+                for p in routes(&book, &search(&book, s, &vec![0; book.entries.len()])) {
+                    p.show(&book, &mut out)
+                }
+                if out.len() > 1048576 {
+                    return Err("output 0".into());
+                }
+            }
+            if num == 0 {
+                return Err(format!("missing {}", r.n + 1));
             }
         }
         "P" | "A" | "I" => {
@@ -292,4 +328,64 @@ fn main() {
         budget -= s.len() + 2;
         println!("{s}.");
     }
+}
+
+fn script(b: &Book, r: &mut Reader<'_>, out: &mut String, mode: &str) -> Answer<()> {
+    let mut revision = 0;
+    let mut reading = String::new();
+    let counts = vec![0; b.entries.len()];
+    let mut steps = 0;
+    let mut work = 0;
+    while let Some((_, op)) = r.cells.next() {
+        r.n += 1;
+        steps += 1;
+        if steps > 128 {
+            return Err(format!("commands {}", r.n));
+        }
+        match op {
+            "+" => {
+                let add = r.take()?;
+                reading += add;
+                if reading.chars().count() > 256 {
+                    return Err(format!("length {}", r.n));
+                }
+                work += if mode == "F" {
+                    reading.chars().count()
+                } else {
+                    add.chars().count()
+                };
+                revision += 1;
+            }
+            "-" => {
+                let n = r.int(1000000)?;
+                if n > reading.chars().count() {
+                    out.push_str("reject erase\n")
+                } else {
+                    for _ in 0..n {
+                        reading.pop();
+                    }
+                    if mode == "F" {
+                        work += reading.chars().count()
+                    }
+                    revision += 1;
+                }
+            }
+            "?" => (),
+            _ => return Err(format!("command {}", r.n)),
+        }
+        if work * (counts.len() + 1) > 65536 {
+            return Err("work 0".into());
+        }
+        writeln!(out, "state {revision} {}", reading.chars().count()).unwrap();
+        for route in routes(b, &search(b, &reading, &counts)) {
+            route.show(b, out)
+        }
+        if out.len() > 1048576 {
+            return Err("output 0".into());
+        }
+    }
+    if steps == 0 {
+        return Err(format!("missing {}", r.n + 1));
+    }
+    Ok(())
 }

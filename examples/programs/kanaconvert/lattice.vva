@@ -122,6 +122,29 @@ impl Table {
         Ok(())
     }
 
+    pub fn truncate(&mut self, len: usize) {
+        self.rows.truncate(len + 1);
+    }
+
+    pub fn same_row(&self, other: &Table, end: usize) -> bool {
+        let a = &self.rows[end];
+        let b = &other.rows[end];
+        if a.len() != b.len() {
+            return false;
+        }
+        for i in 0..a.len() {
+            let x = a[i];
+            let y = b[i];
+            if x.score != y.score || x.prev != y.prev || x.depth != y.depth
+                || x.edge.id != y.edge.id || x.edge.start != y.edge.start
+                || x.edge.end != y.edge.end || x.edge.class != y.edge.class
+                || x.edge.price != y.edge.price {
+                return false;
+            }
+        }
+        true
+    }
+
     fn restore(&self, rank: usize) -> Path {
         let mut at = self.len();
         let mut index = rank;
