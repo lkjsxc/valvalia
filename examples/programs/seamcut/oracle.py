@@ -31,6 +31,15 @@ def cases(stage):
             yield f"path-{i}", "path\n" + pgm(a), describe(best(a))
 
 
+    if stage >= 4:
+        for i, a in enumerate(paths()):
+            s = state(a)
+            if len(a[0]) > 1:
+                erase(s, best(a)[1])
+            answer = inspect(s) if len(a[0]) > 1 else "error last 0\n"
+            yield f"cut-{i}", "cut\n" + pgm(a), answer
+
+
 def scenes():
     yield [[255]]
     yield [[0, 13, 155, 254, 255]]
@@ -85,3 +94,23 @@ def describe(answer):
         return 'impossible\n'
     cost, path = answer
     return f'path {cost} ' + ' '.join(map(str, path)) + '\n'
+
+
+def state(a, mask=None):
+    return [[(x, y, v, mask[y][x] if mask else 0) for x, v in enumerate(row)]
+            for y, row in enumerate(a)]
+
+
+def field(s, k=2):
+    return [[p[k] for p in row] for row in s]
+
+
+def erase(s, path):
+    return [r.pop(x) for r, x in zip(s, path)]
+
+
+def inspect(s):
+    a = field(s)
+    return pgm(a) + ''.join(f'# pixel {x} {y} {m} {c}\n'
+                            for row, cc in zip(s, costs(a))
+                            for (x, y, _, m), c in zip(row, cc))

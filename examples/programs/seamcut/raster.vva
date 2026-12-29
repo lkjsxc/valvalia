@@ -47,3 +47,21 @@ impl Raster {
         text
     }
 }
+
+impl Raster {
+    pub fn export(&self) -> Image {
+        let mut samples = Vec::with_capacity(self.pixels.len());
+        for p in &self.pixels {
+            samples.push(p.value);
+        }
+        Image { width: self.width, height: self.height, samples }
+    }
+
+    pub fn inspect(&self) -> String {
+        let mut text = crate::pgm::write(&self.export());
+        for p in &self.pixels {
+            text.push_str(&format!("# pixel {} {} 0 {}\n", p.x, p.y, p.cost));
+        }
+        text
+    }
+}

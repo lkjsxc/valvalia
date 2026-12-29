@@ -93,6 +93,13 @@ fn process(packet: &[u8]) -> Answer<String> {
     }
     match cmd {
         "copy" => Ok(pgm(&a)),
+        "cut" => {
+            if a[0].len() == 1 {
+                return Err(("last", 0));
+            }
+            let (_, path) = trace(&solve(&costs(&a))).unwrap();
+            Ok(inspect(&remove(&state(&a), &path)))
+        }
         "cost" => Ok(grid(&costs(&a))),
         "path" => Ok(describe(trace(&solve(&costs(&a))))),
         _ => Err(("command", 0)),
@@ -174,4 +181,48 @@ fn describe(seam: Option<(usize, Vec<usize>)>) -> String {
         ),
         None => "impossible\n".into(),
     }
+}
+
+#[derive(Clone, Copy)]
+struct Pixel {
+    x: usize,
+    y: usize,
+    value: u8,
+    mask: u8,
+}
+type State = Vec<Vec<Pixel>>;
+fn state(a: &Grid) -> State {
+    a.iter()
+        .enumerate()
+        .map(|(y, r)| {
+            r.iter()
+                .enumerate()
+                .map(|(x, &value)| Pixel {
+                    x,
+                    y,
+                    value,
+                    mask: 0,
+                })
+                .collect()
+        })
+        .collect()
+}
+fn values(s: &State) -> Grid {
+    s.iter()
+        .map(|r| r.iter().map(|p| p.value).collect())
+        .collect()
+}
+fn remove(s: &State, path: &[usize]) -> State {
+    s.iter()
+        .zip(path)
+        .map(|(r, &x)| r[..x].iter().chain(&r[x + 1..]).copied().collect())
+        .collect()
+}
+fn inspect(s: &State) -> String {
+    let a = values(s);
+    let mut text = pgm(&a);
+    for (p, c) in s.iter().flatten().zip(costs(&a).into_iter().flatten()) {
+        text += &format!("# pixel {} {} {} {}\n", p.x, p.y, p.mask, c)
+    }
+    text
 }
