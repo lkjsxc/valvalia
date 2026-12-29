@@ -1,0 +1,10 @@
+sealed struct Pair { buyer: usize, seller: usize }
+impl Pair {
+    fn issue() -> Self { Self { buyer: 8, seller: 3 } }
+    fn unpack(self) -> (usize, usize) { (self.buyer, self.seller) }
+}
+pub fn main() -> bool {
+    let pair = Pair::issue();
+    let (a,b) = pair.unpack();
+    (a,b) == (8,3)
+}

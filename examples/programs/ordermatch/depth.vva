@@ -1,0 +1,64 @@
+// A step transports a typed picture of the changed symbol. The owner
+// combines it with the last pictures of other symbols in global feed order.
+use crate::book::Book;
+
+#[derive(Clone, PartialEq)]
+pub struct Position {
+    pub id: u8,
+    pub left: usize,
+    pub priority: usize,
+}
+
+#[derive(Clone, PartialEq)]
+pub struct Row {
+    pub price: usize,
+    pub total: usize,
+    pub positions: Vec<Position>,
+}
+
+#[derive(Clone, PartialEq)]
+pub struct Depth {
+    pub sym: u8,
+    pub bids: Vec<Row>,
+    pub asks: Vec<Row>,
+}
+
+fn side(book: &Book, direction: u8) -> Vec<Row> {
+    let mut rows = Vec::new();
+    for level in book.levels(direction) {
+        let mut positions = Vec::new();
+        let mut total = 0usize;
+        for &i in &level.queue {
+            let order = book.orders[i];
+            total += order.left;
+            positions.push(Position {
+                id: order.id, left: order.left, priority: order.priority,
+            });
+        }
+        rows.push(Row { price: level.price, total, positions });
+    }
+    rows
+}
+
+pub fn snapshot(book: &Book) -> Depth {
+    Depth { sym: book.sym, bids: side(book, b'B'), asks: side(book, b'S') }
+}
+
+fn show_side(sym: u8, side: u8, levels: &[Row], out: &mut String) {
+    let best = if levels.is_empty() { 0usize } else { levels[0].price };
+    out.push_str(&format!("book {} {} {}", sym as char, side as char, best));
+    for level in levels {
+        out.push_str(&format!(" {}={}", level.price, level.total));
+        for order in &level.positions {
+            out.push_str(&format!("/{}:{}@{}", order.id as char, order.left, order.priority));
+        }
+    }
+    out.push('\n');
+}
+
+impl Depth {
+    pub fn show(&self, out: &mut String) {
+        show_side(self.sym, b'B', &self.bids, out);
+        show_side(self.sym, b'S', &self.asks, out);
+    }
+}

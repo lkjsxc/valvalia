@@ -1,0 +1,37 @@
+use crate::book::{Book, better};
+
+fn check_side(book: &Book, side: u8, seen: &mut [bool]) -> bool {
+    let mut previous = 0usize;
+    for level in book.levels(side) {
+        if level.queue.is_empty() || level.price == 0 { return false; }
+        if previous != 0 && !better(side, previous, level.price) { return false; }
+        previous = level.price;
+        let mut prior = 0usize;
+        for &i in &level.queue {
+            if i >= book.orders.len() || seen[i] { return false; }
+            let order = book.orders[i];
+            if order.side != side || order.price != level.price { return false; }
+            if order.left == 0 || order.priority <= prior { return false; }
+            seen[i] = true;
+            prior = order.priority;
+        }
+    }
+    true
+}
+
+pub fn valid(book: &Book) -> bool {
+    if !book.bids.is_empty() && !book.asks.is_empty() &&
+        book.bids[0].price >= book.asks[0].price {
+        return false;
+    }
+    let mut seen = vec![false; book.orders.len()];
+    if !check_side(book, b'B', &mut seen) { return false; }
+    if !check_side(book, b'S', &mut seen) { return false; }
+    for (i, order) in book.orders.iter().enumerate() {
+        if seen[i] != (order.left > 0) { return false; }
+        if !book.work.linear_ids && book.by_id[(order.id - b'A') as usize] as usize != i + 1 {
+            return false;
+        }
+    }
+    true
+}

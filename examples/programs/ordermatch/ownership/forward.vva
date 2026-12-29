@@ -1,0 +1,12 @@
+linear struct Slip { value: usize }
+impl Slip { fn new(value: usize) -> Slip { Slip { value } } fn settle(self) -> usize { let Slip { value } = self; value } }
+sealed struct Pair<T: ?Drop> { first: T, second: T }
+impl<T: ?Drop> Pair<T> {
+    fn pack(first: T, second: T) -> Self { Self { first, second } }
+    fn unpack(self) -> (T,T) { let Self { first, second } = self; (first, second) }
+    fn reverse(self) -> Self { let (a,b) = self.unpack(); Self::pack(b,a) }
+}
+pub fn main() -> bool {
+    let (b,s) = Pair::pack(Slip::new(8), Slip::new(3)).reverse().unpack();
+    b.settle() * 10 + s.settle() == 38
+}

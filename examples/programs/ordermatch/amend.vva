@@ -1,0 +1,70 @@
+use crate::book::{Book, Level};
+use crate::feed::Command;
+use crate::trade::{Outcome, cross};
+
+pub fn status(code: u8) -> &'static str {
+    match code {
+        0 => "ok",
+        1 => "duplicate",
+        2 => "absent",
+        _ => "closed",
+    }
+}
+
+fn unlink(levels: &mut Vec<Level>, price: usize, index: usize) {
+    let i = levels.iter().position(|l| l.price == price).unwrap();
+    let j = levels[i].queue.iter().position(|p| *p == index).unwrap();
+    levels[i].queue.remove(j);
+    if levels[i].queue.is_empty() {
+        levels.remove(i);
+    }
+}
+
+// Keep the table slot even on cancellation. Only a queue position expires.
+fn revise(book: &mut Book, i: usize, c: Command, result: &mut Outcome) {
+    let old = book.orders[i];
+    if old.left == 0 {
+        result.status = 3;
+        return;
+    }
+    if c.op == b'U' && c.price == old.price && c.qty <= old.left {
+        book.orders[i].left = c.qty;
+        return;
+    }
+    if !book.work.scan {
+        book.work.edits += 1;
+        if old.side == b'B' {
+            unlink(&mut book.bids, old.price, i);
+        } else {
+            unlink(&mut book.asks, old.price, i);
+        }
+    }
+    book.orders[i].left = c.qty;
+    if c.op == b'U' {
+        book.orders[i].priority = c.n;
+        book.orders[i].price = c.price;
+        cross(book, i, result);
+    }
+}
+
+pub fn apply(book: &mut Book, c: Command) -> Outcome {
+    let mut result = Outcome::new(c);
+    let position = crate::ranking::lookup(book, c.id);
+    let (before, prior) = if let Some(i) = position {
+        (book.orders[i].left, book.orders[i].priority)
+    } else { (0usize, 0usize) };
+    if c.op == b'N' {
+        if position.is_some() {
+            result.status = 1;
+        } else {
+            let i = book.submit(c);
+            cross(book, i, &mut result);
+        }
+    } else if let Some(i) = position {
+        revise(book, i, c, &mut result);
+    } else {
+        result.status = 2;
+    }
+    crate::history::record(book, &result, before, prior);
+    result
+}

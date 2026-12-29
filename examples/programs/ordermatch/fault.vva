@@ -1,0 +1,114 @@
+// Test transport. Damage an actual completed reply after all workers have
+// returned. The detector in accept has no access to the selected fault.
+use crate::batch::{Reply, Exchange};
+use crate::trade::Outcome;
+
+fn alter_trade(result: &mut Outcome, fault: usize) -> bool {
+    if result.trades.is_empty() { return false; }
+    let first = result.trades[0];
+    if fault == 5 {
+        result.trades.push(first);
+    } else if fault == 7 {
+        result.trades[0].seller = if first.seller == b'Z' { b'Y' } else { b'Z' };
+    } else if fault == 10 {
+        if result.trades.len() < 2 { return false; }
+        result.trades.swap(0, 1);
+    } else if fault == 14 {
+        result.trades[0].qty += 1;
+    } else if fault == 18 {
+        if first.next == b'-' { return false; }
+        result.trades[0].next = b'-';
+    } else if fault == 19 {
+        result.trades[0].buy_left += 1;
+    } else {
+        return false;
+    }
+    true
+}
+
+fn alter_steps(reply: &mut Reply, fault: usize) -> bool {
+    for i in 0..reply.steps.len() {
+        if fault == 6 && reply.steps[i].result.trades.is_empty() {
+            reply.steps.remove(i);
+            return true;
+        }
+        let step = &mut reply.steps[i];
+        if fault == 9 {
+            step.depth.sym = b'-';
+            return true;
+        }
+        if fault == 13 && !step.depth.bids.is_empty() {
+            step.depth.bids[0].total += 1;
+            return true;
+        }
+        if fault == 16 {
+            step.result.command.price += 1;
+            return true;
+        }
+        if fault == 21 {
+            step.result.status = if step.result.status == 0 { 1u8 } else { 0u8 };
+            return true;
+        }
+        if !step.depth.bids.is_empty() {
+            let queue = &mut step.depth.bids[0].positions;
+            if fault == 22 {
+                let first = queue[0].clone();
+                queue.push(first);
+                return true;
+            }
+            if fault == 23 {
+                queue[0].priority += 1;
+                return true;
+            }
+            if fault == 24 && queue.len() >= 2 {
+                queue.swap(0, 1);
+                return true;
+            }
+        }
+        if alter_trade(&mut step.result, fault) { return true; }
+    }
+    false
+}
+
+pub fn inject(exchange: &mut Exchange, replies: &mut Vec<Reply>, fault: usize) -> bool {
+    if fault == 4 {
+        // Keep the old reply, restart the request from the same persisted books.
+        exchange.run += 1;
+        return true;
+    }
+    if fault == 8 {
+        replies[0].stamp.round += 1;
+        return true;
+    }
+    if fault == 12 {
+        replies.pop();
+        return true;
+    }
+    if fault == 17 && replies.len() > 1 {
+        replies[1] = replies[0].clone();
+        return true;
+    }
+    for reply in replies {
+        for book in &mut reply.proposed.books {
+            if fault == 20 && book.by_id[25] == 0 && !book.orders.is_empty() {
+                book.by_id[25] = 1;
+                return true;
+            }
+            if fault == 25 && !book.history.is_empty() &&
+                book.history[0].result.command.n <= exchange.received {
+                book.history[0].prior += 1;
+                return true;
+            }
+        }
+        if fault == 15 {
+            for book in &mut reply.proposed.books {
+                if !book.history.is_empty() {
+                    book.history.pop();
+                    return true;
+                }
+            }
+        }
+        if alter_steps(reply, fault) { return true; }
+    }
+    false
+}

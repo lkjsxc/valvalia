@@ -1,0 +1,1 @@
+13 XYZW 4 12 1 0|1 N X A B 3 4|2 N Y A S 3 4|3 N Z A B 3 4|4 N W A S 3 4|5 N X B S 3 2|6 N W B B 3 2|7 N Y B B 3 2|8 N Z B S 3 2|9 N X C S 1 3|10 N Y C B 8 3|11 N W C B 8 3|12 N Z C S 1 3

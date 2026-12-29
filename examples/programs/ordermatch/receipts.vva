@@ -1,0 +1,115 @@
+use crate::trade::{Trade, Outcome, opposite};
+
+sealed struct Pair<T: ?Drop> {
+    first: T,
+    second: T,
+}
+
+impl<T: ?Drop> Pair<T> {
+    fn pack(first: T, second: T) -> Self {
+        Self { first, second }
+    }
+
+    fn unpack(self) -> (T, T) {
+        let Self { first, second } = self;
+        (first, second)
+    }
+}
+
+#[derive(Clone)]
+pub struct Signed {
+    trade: Trade,
+    side: u8,
+}
+
+impl Signed {
+    pub fn side(&self) -> u8 { self.side }
+
+    pub fn trade(&self) -> Trade { self.trade }
+}
+
+linear struct Receipt { signed: Signed }
+
+impl Receipt {
+    fn issue(trade: Trade, side: u8) -> Self {
+        Self { signed: Signed { trade, side } }
+    }
+
+    fn settle(self, audit: &mut Vec<Signed>) {
+        let Self { signed } = self;
+        audit.push(signed);
+    }
+}
+
+// Opaque ?Drop values cannot cross another call inside the generic body.
+// Here the compiler can see the two concrete Receipt obligations.
+fn buyer_first(pair: Pair<Receipt>, resting: u8) -> Pair<Receipt> {
+    if resting == b'S' {
+        let (maker, incoming) = pair.unpack();
+        Pair::pack(incoming, maker)
+    } else {
+        pair
+    }
+}
+
+fn issue(t: Trade, audit: &mut Vec<Signed>) {
+    let first = Receipt::issue(t, t.resting);
+    let second = Receipt::issue(t, opposite(t.resting));
+    let pair = Pair::pack(first, second);
+    let (buy, sell) = buyer_first(pair, t.resting).unpack();
+    buy.settle(audit);
+    sell.settle(audit);
+}
+
+fn valid(trades: &[Trade], audit: &[Signed]) -> bool {
+    if trades.len() * 2 != audit.len() { return false; }
+    for (i, &expected) in trades.iter().enumerate() {
+        let b = &audit[i * 2];
+        let s = &audit[i * 2 + 1];
+        if b.side != b'B' || s.side != b'S' { return false; }
+        if b.trade != expected || s.trade != expected { return false; }
+        if expected.qty == 0 || expected.buyer == expected.seller { return false; }
+        if expected.seq != i + 1 { return false; }
+    }
+    true
+}
+
+fn perturb(audit: &mut Vec<Signed>, fault: usize) {
+    if audit.is_empty() { return; }
+    // Only corrupt the non-linear audit after both owners were discharged.
+    if fault == 1 {
+        audit.pop();
+    } else if fault == 2 {
+        audit[1].trade.qty += 1;
+    } else if fault == 3 {
+        audit[1] = audit[0].clone();
+    }
+}
+
+pub fn count(result: &Outcome) -> usize {
+    let mut audit = Vec::new();
+    for &t in &result.trades {
+        issue(t, &mut audit);
+    }
+    if !valid(&result.trades, &audit) { return 0; }
+    audit.len()
+}
+
+pub fn publish(result: &Outcome, fault: usize, out: &mut String) -> Vec<Signed> {
+    let mut audit = Vec::new();
+    for &t in &result.trades {
+        issue(t, &mut audit);
+    }
+    perturb(&mut audit, fault);
+    if !valid(&result.trades, &audit) {
+        out.push_str(&format!("invalid receipts {}\n", result.command.n));
+        return Vec::new();
+    }
+    for record in &audit {
+        let t = record.trade;
+        let id = if record.side == b'B' { t.buyer } else { t.seller };
+        out.push_str(&format!("receipt {}.{} {} {} {} {} {}\n",
+            t.n, t.seq, t.sym as char, record.side as char, id as char, t.price, t.qty));
+    }
+    audit
+}
