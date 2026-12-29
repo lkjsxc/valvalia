@@ -89,12 +89,12 @@ pub fn parse(text: &str) -> Result<Batch, Error> {
         }
         let op = fields.word()?;
         if command.is_empty() {
-            if op != "list" && op != "check" && op != "solve" && op != "update" && op != "report" && op != "ask" {
+            if op != "list" && op != "check" && op != "solve" && op != "update" && op != "report" && op != "ask" && op != "share" {
                 return Err(fields.bad("command"));
             }
             command = op.to_string();
             fields.finish()?;
-        } else if op == "budget" && (command == "solve" || command == "update" || command == "report" || command == "ask") && projects.is_empty() {
+        } else if op == "budget" && command != "list" && command != "check" && projects.is_empty() {
             budget = fields.number()?;
             fields.finish()?;
         } else if op == "project" && command != "list" {

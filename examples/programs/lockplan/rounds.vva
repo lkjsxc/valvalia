@@ -1,7 +1,8 @@
-use crate::model::{Catalogue, Range};
+use crate::model::Catalogue;
+use crate::cache::Cache;
 use crate::parse::Batch;
 use crate::search::{Answer, Index};
-use crate::worker::{Message, Reply, Slot, Ticket};
+use crate::worker::{Message, Slot, Ticket};
 
 fn trace(out: &mut String, book: &Catalogue, op: &str, t: Ticket) {
     out.push_str(&format!("{} {} {} {} {}\n", op, t.project, t.sequence,
@@ -15,15 +16,13 @@ pub fn run(batch: &Batch, list: &Index, out: &mut String) -> Vec<Answer> {
         slots.push(Slot::new(i, &batch.projects[i], batch.budget));
         finished.push(None);
     }
-    let mut table: Vec<Vec<Range>> = Vec::new();
-    for _ in &list.keys {
-        table.push(Vec::new());
-    }
+    let mut cache = Cache::new(list.keys.len());
+    let shared = batch.command != "ask";
     let mut remaining = slots.len();
     while remaining != 0 {
         // No manifest or output capability crosses this boundary.
         for slot in &mut slots {
-            slot.advance(list, &table);
+            slot.advance(list, &cache.table);
         }
         for slot in &mut slots {
             for d in &slot.decisions {
@@ -33,11 +32,8 @@ pub fn run(batch: &Batch, list: &Index, out: &mut String) -> Vec<Answer> {
             if let Some(message) = slot.sent.take() {
                 match message {
                     Message::Ask(request) => {
-                        let index = request.index;
-                        let ticket = request.ticket;
-                        trace(out, &batch.book, "ask", ticket);
-                        table[index] = batch.book.releases[index].needs.clone();
-                        slot.inbox.push(Reply { ticket, index });
+                        trace(out, &batch.book, "ask", request.ticket);
+                        cache.enqueue(request);
                     }
                     Message::Finished(answer) => {
                         finished[slot.id] = Some(answer);
@@ -47,6 +43,13 @@ pub fn run(batch: &Batch, list: &Index, out: &mut String) -> Vec<Answer> {
                 }
             }
         }
+        for reply in cache.serve(&batch.book, shared, out) {
+            let destination = reply.ticket.project;
+            slots[destination].inbox.push(reply);
+        }
+    }
+    if shared {
+        out.push_str(&format!("reads {}\n", cache.reads));
     }
     let mut answers = Vec::new();
     for answer in finished {

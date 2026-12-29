@@ -1,0 +1,35 @@
+ask 0 1 app 1
+ask 1 1 app 1
+read app 1 2
+accept 0 1 app 1
+ask 0 2 lib 1
+accept 1 1 app 1
+ask 1 2 lib 2
+read lib 1 1
+read lib 2 1
+accept 0 2 lib 1
+done 0
+accept 1 2 lib 2
+done 1
+reads 3
+project old
+lock app 1 lib 1
+changes 0 added 2
+delta app 0 1
+delta lib 0 1
+why lib [1,1] lib@1
+loops
+uses old app
+uses old lib
+project new
+lock app 1 lib 2
+changes 0 added 2
+delta app 0 1
+delta lib 0 2
+why lib [2,2] lib@2
+loops
+uses new app
+uses new lib
+count app 2
+count lib 2
+.

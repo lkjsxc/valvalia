@@ -1,0 +1,45 @@
+"""Reconstruct waiters and grouped cache requests from observed trace lines."""
+from collections import Counter
+
+
+def audit(text):
+    for batch in text.split(".\n"):
+        if batch.startswith(("ask ", "done ")):
+            trace(batch.split("project ", 1)[0].splitlines())
+
+
+def trace(lines):
+    live, numbers, pending = {}, Counter(), Counter()
+    loaded, finished = set(), set()
+    shared = any(line.startswith("reads ") for line in lines)
+    for line in lines:
+        op, *args = line.split()
+        if op in ("ask", "accept"):
+            pid, seq, name, version = args
+            key = (name, int(version))
+            assert pid not in finished
+            if op == "ask":
+                assert pid not in live
+                numbers[pid] += 1
+                assert int(seq) == numbers[pid]
+                live[pid] = (seq, key)
+                if shared:
+                    pending[key] += 1
+            else:
+                assert live.pop(pid) == (seq, key)
+                assert not shared or key in loaded
+        elif op in ("read", "hit"):
+            name, v, count = args
+            key = name, int(v)
+            assert pending.pop(key) == int(count)
+            assert (key in loaded) == (op == "hit")
+            loaded.add(key)
+        elif op == "done":
+            pid, = args
+            assert pid not in live and pid not in finished
+            finished.add(pid)
+        elif op == "reads":
+            assert int(args[0]) == len(loaded)
+        else:
+            raise AssertionError(line)
+    assert not pending and not live

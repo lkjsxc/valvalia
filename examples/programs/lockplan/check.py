@@ -1,5 +1,6 @@
 """Run one engine against the same batches as the Rust comparison."""
 import oracle
+import audit
 import argparse
 import difflib
 import os
@@ -24,6 +25,12 @@ def cases(through):
         book, projects = oracle.rehearsal()
         yield "eager", oracle.batch("report", book, projects), oracle.report(book, projects) + ".\n"
         assert (FIX / "07.out").read_text().endswith(oracle.report(book, projects) + ".\n")
+    if through >= 8:
+        book = {("app", 1): [("lib", 1, 2)], ("lib", 1): [], ("lib", 2): []}
+        projects = [(n, [("app", 1, 1), ("lib", i, i)], {}, "lib")
+                    for i, n in enumerate(("old", "new"), 1)]
+        yield "independent", oracle.batch("report", book, projects), oracle.report(book, projects) + ".\n"
+        assert (FIX / "08.out").read_text().endswith(oracle.report(book, projects) + ".\n")
     for n in range(1, through + 1):
         base = FIX / f"{n:02}"
         yield base.name, base.with_suffix(".in").read_text(), base.with_suffix(".out").read_text()
@@ -56,7 +63,9 @@ def run(engine, through, work):
     data = "".join(x for _, x, _ in batches)
     expected = "".join(x for _, _, x in batches)
     compare("Rust", execute([witness], data), expected)
-    compare(engine, execute(program, data), expected)
+    observed = execute(program, data)
+    compare(engine, observed, expected)
+    audit.audit(observed)
     print(f"complete through={through} engine={engine} Rust=match sets={len(batches)} "
           f"batches={expected.splitlines().count('.')} bytes={len(expected)}")
 
@@ -64,7 +73,7 @@ def run(engine, through, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 8))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 9))
     args = parser.parse_args()
     target = ROOT / "target"
     target.mkdir(exist_ok=True)

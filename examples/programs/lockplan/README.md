@@ -75,3 +75,9 @@ In the trace, projects are numbered from zero in input order and requests
 from one within each project. An `ask` or `accept` line contains project ID,
 request number, package name and version. A `done` line names the finished
 project ID. The final project sections are always in input order.
+
+`share` groups requests by the exact release key after every pass.
+`read NAME VERSION WAITERS` marks the first load. `hit` marks reuse
+in a later pass. The `reads` total excludes parsing and final checks.
+Two releases of one package occupy separate cache entries. Empty
+manifests have an explicit loaded bit, so a leaf is loaded just once.

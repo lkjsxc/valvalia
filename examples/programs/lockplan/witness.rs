@@ -1,3 +1,4 @@
+#[path="cache.vva"] mod cache;
 #[path="rounds.vva"] mod rounds;
 #[path="worker.vva"] mod worker;
 #[path="writer.vva"] mod writer;
