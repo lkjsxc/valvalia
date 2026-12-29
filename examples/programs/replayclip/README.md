@@ -1,0 +1,21 @@
+# Replay Clip
+
+Run from the repository root with VALVALIA_COMPILER set to a valvalia binary
+with its library beside it. Rust and Python 3 are required for the comparison.
+
+```sh
+P=examples/programs/replayclip
+"$VALVALIA_COMPILER" run "$P/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$P/fixtures/01-capture.in"
+python3 -B "$P/check.py" interpreter --through 1
+python3 -B "$P/check.py" native --through 1
+rustc --edition=2021 -O "$P/witness.rs" -o target/replay-rust
+target/replay-rust < "$P/fixtures/01-capture.in"
+```
+
+Each ASCII capture begins with `video WIDTH HEIGHT FPS WINDOW` and closes with
+`end`. Use LF and one space per separator. Width and height are each 1–64,
+rate 1–240 frames per second, window 1–32. Supply a complete frame per line
+as two hex digits per row-major gray8 pixel. `get ID` prints the numbered frame.
+Accepted IDs run from 0 to 4095. Errors report one-based line and column
+then a reason. The whole script is limited to 131072 bytes. Size and input
+failures use line zero. Only the owner reads stdin and writes stdout.

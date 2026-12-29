@@ -1,0 +1,13 @@
+error 1 7 range
+error 2 9 range
+error 3 11 range
+error 4 13 range
+error 8 2 length
+error 9 2 digit
+error 10 3 length
+frame 0 0a
+frame 1 0a
+error 13 5 missing
+frame 2 ff
+error 16 7 extra
+frame 0 01234567

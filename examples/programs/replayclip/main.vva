@@ -1,0 +1,85 @@
+//! One script can contain several independent captures.
+mod parse;
+mod pixels;
+mod recorder;
+
+use parse::{Fault, Fields};
+use recorder::Recorder;
+
+const LIMIT: usize = 131072;
+
+fn script(input: &mut Stdin) -> Result<Vec<u8>, i64> {
+    let mut bytes = Vec::new();
+    let mut chunk = [0u8; 4096];
+    while bytes.len() <= LIMIT {
+        let n = input.read(&mut chunk)?;
+        if n == 0 { break; }
+        bytes.extend_from_slice(&chunk[..n]);
+    }
+    Ok(bytes)
+}
+
+fn execute(line: &str, rec: &mut Recorder, out: &mut Stdout) -> Result<(), Fault> {
+    let mut fields = Fields::new(line);
+    let command = fields.word();
+    match command {
+        "video" => {
+            if rec.open { return Err(parse::fault(1, "open")); }
+            let width = fields.positive(64)?;
+            let height = fields.positive(64)?;
+            let fps = fields.positive(240)?;
+            let window = fields.positive(32)?;
+            fields.done()?;
+            *rec = Recorder::new(width, height, fps, window);
+        }
+        _ => {
+            if !rec.open { return Err(parse::fault(1, "closed")); }
+            match command {
+                "end" => {
+                    fields.done()?;
+                    rec.open = false;
+                }
+                "get" => {
+                    let id = fields.number(4095)?;
+                    fields.done()?;
+                    rec.show(id, out)?;
+                }
+                _ => {
+                    let raw = pixels::decode(line.as_bytes(), rec.width * rec.height)?;
+                    rec.capture(raw)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let bytes = match script(&mut input) {
+        Ok(data) => data,
+        Err(_) => { out.write(b"error 0 0 read\n"); return; }
+    };
+    if bytes.len() > LIMIT {
+        out.write(b"error 0 131073 size\n");
+        return;
+    }
+    let mut rec = Recorder::new(0, 0, 0, 0);
+    let mut row = 0usize;
+    let mut consumed = 0usize;
+    for bytes_line in bytes.split(|b| *b == b'\n') {
+        if consumed >= bytes.len() { break; }
+        consumed += bytes_line.len() + 1;
+        row += 1;
+        if let Some(column) = bytes_line.iter().position(|b| *b > 127) {
+            out.write(format!("error {} {} ascii\n", row, column + 1).as_bytes());
+            continue;
+        }
+        let line = std::str::from_utf8(bytes_line).unwrap();
+        if let Err(problem) = execute(line, &mut rec, &mut out) {
+            out.write(format!("error {} {} {}\n", row, problem.col, problem.why).as_bytes());
+        }
+    }
+    if rec.open {
+        out.write(format!("error {} 1 end\n", row + 1).as_bytes());
+    }
+}

@@ -1,0 +1,58 @@
+"""Check complete scripts against expected output on one engine and in Rust."""
+import argparse
+import difflib
+import os
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+V = Path(os.environ["VALVALIA_COMPILER"]).resolve()
+OPTIONS = ["--no-store", "--library-dir", V.parent / "library"]
+GRANTS = ["--grant", "input", "--grant", "out"]
+
+
+def run(command, data=b""):
+    result = subprocess.run(command, input=data, capture_output=True, timeout=45)
+    if result.returncode:
+        raise RuntimeError(f"{command}: {result.returncode}\n{result.stderr.decode(errors='replace')}")
+    return result.stdout
+
+
+def compare(name, expected, got):
+    if got != expected:
+        diff = difflib.unified_diff(expected.decode().splitlines(True),
+                                    got.decode().splitlines(True), "expected", name)
+        raise AssertionError("".join(diff)[:1600] or repr(got[:160]))
+
+
+def cases(stage):
+    for path in sorted((HERE / "fixtures").glob("*.in")):
+        if int(path.name[:2]) <= stage:
+            yield path.stem, path.read_bytes(), path.with_suffix(".out").read_bytes()
+
+
+def check(engine, stage, work):
+    batch = list(cases(stage))
+    data = b"".join(script for _, script, _ in batch)
+    expected = b"".join(output for _, _, output in batch)
+    assert batch and len(data) <= 131072
+    rust = work / "rust"
+    run(["rustc", "--edition=2021", "-O", HERE / "witness.rs", "-o", rust])
+    compare("rust", expected, run([rust], data))
+    command = [V, "run", HERE / "main.vva", *OPTIONS, "--engine", engine, *GRANTS]
+    got = run(command, data)
+    compare(engine, expected, got)
+    print(f"PASS {engine} through {stage} + Rust, {len(batch)}/{len(batch)} scripts, "
+          f"{len(got.splitlines())} lines complete")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("engine", choices=["interpreter", "native"])
+    parser.add_argument("--through", type=int, choices=range(1, 2), required=True)
+    args = parser.parse_args()
+    (ROOT / "target").mkdir(exist_ok=True)
+    with TemporaryDirectory(dir=ROOT / "target") as directory:
+        check(args.engine, args.through, Path(directory))
