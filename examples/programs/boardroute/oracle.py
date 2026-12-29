@@ -101,6 +101,16 @@ def command(b, mode, args):
         return history(b, args, mode)
     if mode == "propose" and not args:
         return speculate(b)
+    if mode == "recover" and len(args) == 2:
+        fault, batch = args
+        reason = {"pad": "list", "reopen": "instance", "detour": "order", "tie": "order"}
+        reason.update(dict.fromkeys("source move end cost vias report".split(), "content"))
+        old = f"0:{b.cells}:{serial(b)[0]}"
+        b.cells = change(b, batch)
+        new = f"{int(fault != 'reopen')}:{b.cells}:{serial(b)[0]}"
+        if fault == "reopen":
+            old = new
+        return f"!{reason.get(fault, fault)}:{old};retry:{new}"
     raise ValueError("syntax")
 
 

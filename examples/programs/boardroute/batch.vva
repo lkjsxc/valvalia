@@ -1,0 +1,127 @@
+use crate::board::Board;
+use crate::optimal;
+use crate::pads::Plan;
+use crate::proposal::{self, Proposal, Settlement};
+use crate::routing;
+
+// A tag belongs to the whole ordered request, not just the changed net.
+// Instance numbers are allocated by the owner within one request history.
+#[derive(Clone)]
+pub struct Identity {
+    pub instance: usize,
+    pub revision: usize,
+    pub first: usize,
+    pub names: Vec<String>,
+    pub sources: Vec<usize>,
+    pub destinations: Vec<usize>,
+}
+
+pub fn identity(plan: &Plan, instance: usize, revision: usize) -> Identity {
+    let mut id = Identity {
+        instance,
+        revision,
+        first: 0,
+        names: Vec::new(),
+        sources: Vec::new(),
+        destinations: Vec::new(),
+    };
+    for n in &plan.nets {
+        id.names.push(n.name.clone());
+        id.sources.push(n.source.cell);
+        id.destinations.push(n.destination.cell);
+    }
+    id
+}
+
+impl Identity {
+    pub fn check(&self, expected: &Identity) -> Result<(), String> {
+        if self.instance != expected.instance {
+            return Err("instance".to_string());
+        }
+        if self.revision != expected.revision {
+            return Err("revision".to_string());
+        }
+        if self.first != expected.first {
+            return Err("first".to_string());
+        }
+        if self.names != expected.names || self.sources != expected.sources
+            || self.destinations != expected.destinations
+        {
+            return Err("list".to_string());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone)]
+pub struct Batch {
+    pub id: Identity,
+    pub replies: Vec<Proposal>,
+}
+
+pub fn dispatch(board: &Board, plan: &Plan, id: &Identity) -> Batch {
+    Batch { id: id.clone(), replies: proposal::gather(board, plan) }
+}
+
+fn order(replies: &[Proposal], count: usize) -> Result<Vec<usize>, String> {
+    let mut offsets = vec![count; count];
+    if replies.len() > count {
+        return Err("extra".to_string());
+    }
+    for j in 0..replies.len() {
+        let priority = replies[j].priority;
+        if priority >= count {
+            return Err("foreign".to_string());
+        }
+        if offsets[priority] != count {
+            return Err("repeated".to_string());
+        }
+        offsets[priority] = j;
+    }
+    for &offset in &offsets {
+        if offset == count {
+            return Err("missing".to_string());
+        }
+    }
+    Ok(offsets)
+}
+
+pub fn inspect(board: &Board, plan: &Plan, reply: &Proposal, empty: &[usize])
+    -> Result<(), String>
+{
+    let i = reply.priority;
+    if i >= plan.nets.len() {
+        return Err("foreign".to_string());
+    }
+    if reply.pops == 0 || reply.pops > empty.len() * 5 + 1 {
+        return Err("work".to_string());
+    }
+    // Check every original reply, including one about to be replaced.
+    if !routing::valid(board, plan, empty, i, &reply.answer) {
+        return Err("content".to_string());
+    }
+    let path = &reply.answer.route;
+    if !path.cells.is_empty() && !optimal::canonical(board, plan, i, empty, path) {
+        return Err("order".to_string());
+    }
+    Ok(())
+}
+
+pub fn accept(board: &Board, plan: &Plan, expected: &Identity, batch: &Batch)
+    -> Result<Settlement, String>
+{
+    batch.id.check(expected)?;
+    let offsets = order(&batch.replies, plan.nets.len())?;
+    let empty = vec![0usize; board.walls.len()];
+    let mut ordered = Vec::new();
+    for offset in offsets {
+        let reply = &batch.replies[offset];
+        inspect(board, plan, reply, &empty)?;
+        ordered.push(reply.clone());
+    }
+    let result = proposal::settle(board, plan, &ordered);
+    if !result.layout.replay(board, plan) {
+        return Err("replay".to_string());
+    }
+    Ok(result)
+}

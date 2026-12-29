@@ -120,6 +120,17 @@ fn command(b:&Board,nets:&[Net],owner:&[usize],mode:&str,args:&[&str])->Answer<S
     if mode=="edit" {return history(b,nets,owner,args,mode)}
     if mode=="reuse" {return history(b,nets,owner,args,mode)}
     if mode=="propose" && args.is_empty(){return Ok(speculate(b,nets,owner))}
+    if mode=="recover" && args.len()==2 {
+        let next=changed(b,owner,args[1]).unwrap();
+        let reason=match args[0] {
+            "source"|"move"|"end"|"cost"|"vias"|"report"=>"content",
+            "pad"=>"list", "reopen"=>"instance", "detour"|"tie"=>"order", other=>other
+        };
+        let reopen=args[0]=="reopen";
+        let old=if reopen{&next}else{b};
+        return Ok(format!("!{reason}:{};retry:{}",snapshot(old,0,&old.serial(nets,owner).0),
+            snapshot(&next,usize::from(!reopen),&next.serial(nets,owner).0)))
+    }
     Err("syntax")
 }
 fn main() {

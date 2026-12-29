@@ -1,0 +1,100 @@
+// Independent owner check for a geometrically legal path. The distance
+// label encodes cost first, via count second. A simple path uses fewer
+// vias than the radix, so ties cannot carry into the primary score.
+use crate::board::Board;
+use crate::pads::Plan;
+use crate::search;
+use crate::tracks::{self, Route};
+
+struct Labels {
+    distance: Vec<usize>,
+    active: Vec<bool>,
+    pending: Vec<usize>,
+    radix: usize,
+    infinity: usize,
+}
+
+fn start(size: usize, end: usize) -> Labels {
+    let radix = size + 1;
+    let infinity = (3 * size + 1) * radix;
+    let mut distance = vec![infinity; size];
+    let mut active = vec![false; size];
+    distance[end] = 0;
+    active[end] = true;
+    Labels {
+        distance,
+        active,
+        pending: vec![end],
+        radix,
+        infinity,
+    }
+}
+
+impl Labels {
+    fn edge(&self, board: &Board, from: usize, to: usize) -> usize {
+        if tracks::step(board, from, to) == 3 {
+            return self.radix * 3 + 1;
+        }
+        self.radix
+    }
+
+    fn relax(&mut self, board: &Board, from: usize, to: usize) {
+        let score = self.distance[from] + self.edge(board, from, to);
+        if score >= self.distance[to] {
+            return;
+        }
+        self.distance[to] = score;
+        if !self.active[to] {
+            self.active[to] = true;
+            self.pending.push(to);
+        }
+    }
+
+    fn compute(&mut self, board: &Board, plan: &Plan, i: usize, occupancy: &[usize]) {
+        // Each phase processes every currently dirty label once. After k
+        // phases every suffix of at most k edges has been considered.
+        let mut round = 0usize;
+        while !self.pending.is_empty() {
+            round += 1;
+            assert!(round <= occupancy.len());
+            let dirty = std::mem::take(&mut self.pending);
+            for x in dirty {
+                self.active[x] = false;
+                for y in search::neighbors(board, x) {
+                    if tracks::available(board, plan, occupancy, i, y) {
+                        self.relax(board, x, y);
+                    }
+                }
+            }
+        }
+    }
+
+    fn successor(&self, board: &Board, from: usize) -> usize {
+        let mut best = self.infinity;
+        for y in search::neighbors(board, from) {
+            let score = self.distance[y] + self.edge(board, from, y);
+            if score == self.distance[from] && y < best {
+                best = y;
+            }
+        }
+        best
+    }
+}
+
+pub fn canonical(board: &Board, plan: &Plan, i: usize, occupancy: &[usize], path: &Route)
+    -> bool
+{
+    let mut labels = start(occupancy.len(), plan.nets[i].destination.cell);
+    labels.compute(board, plan, i, occupancy);
+    if labels.distance[path.cells[0]] != path.cost * labels.radix + path.vias {
+        return false;
+    }
+    // For equal scores the first differing cell decides. A tight edge
+    // always decreases the remaining score and therefore reaches the goal.
+    for j in 1..path.cells.len() {
+        if labels.successor(board, path.cells[j-1]) != path.cells[j] {
+            return false;
+        }
+    }
+    true
+}
