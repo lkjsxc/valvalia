@@ -133,16 +133,22 @@ fn visit(job: &Job, state: State, fuel: &mut usize, table: &mut Table) -> Option
 
 pub fn plain(job: &Job, limit: usize) -> String {
     let mut fuel = limit;
-    let mut table = Table::new(false);
+    let mut table = Table::new(false, job.bars.len());
     match visit(job, initial(job), &mut fuel, &mut table) {
         Some(plan) => plan.show(job.parts.len()),
         None => "limit".to_string(),
     }
 }
 
+pub fn solve(job: &Job, limit: usize) -> Option<Plan> {
+    let mut fuel = limit;
+    let mut table = Table::new(true, job.bars.len());
+    visit(job, initial(job), &mut fuel, &mut table)
+}
+
 pub fn saved(job: &Job, limit: usize, stats: bool) -> String {
     let mut fuel = limit;
-    let mut table = Table::new(true);
+    let mut table = Table::new(true, job.bars.len());
     let mut text = match visit(job, initial(job), &mut fuel, &mut table) {
         Some(plan) => plan.show(job.parts.len()),
         None => "limit".to_string(),

@@ -16,8 +16,9 @@ VALVALIA_COMPILER set to the compiler beside the library.
 B=examples/programs/barcut
 V=$VALVALIA_COMPILER
 "$V" run "$B/main.vva" --no-store --library-dir "${V%/*}/library" --engine native --grant input --grant out < "$B/stock.txt"
-python3 -B "$B/check.py" interpreter --through 1
-python3 -B "$B/check.py" native --through 1
+stage=6
+python3 -B "$B/check.py" interpreter --through "$stage"
+python3 -B "$B/check.py" native --through "$stage"
 rustc --edition=2021 -O "$B/witness.rs" -o target/barcut-rust
 target/barcut-rust < "$B/stock.txt"
 ```
@@ -60,3 +61,16 @@ failures, enter the table. The full key is the order position and every
 remaining length in bar number order. Thus a bar is still chargeable
 exactly when its length equals its initial length for this job. Keeping
 the vector in numeric order also preserves the last tie between equal bars.
+
+`plan` takes the same limit and prints the winning list after a linear
+replay. A private `Segment` moves through a sealed clamp by value. The
+displaced segment goes into a local vector. A consuming loop saves each
+offcut at the end. Its identity and endpoints must agree with the replay.
+The checker enforces consumption on normal paths. Geometric coverage and
+correct issuance still require checks on the values.
+
+For cumulative checks set `stage` to the last desired checkpoint. The first
+six cover stock, one bar, proposed lists, exhaustive search, saved answers
+and linear delivery. The matrix uses [a typed fixture](tests/matrix.vva)
+to construct jobs without tokenizing a second copy of every input. The
+ordinary fixtures and changed planner use the text entry.

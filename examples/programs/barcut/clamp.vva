@@ -1,0 +1,159 @@
+use crate::cut::{take, Span, Step};
+use crate::model::{Bar, Job};
+use crate::replay::Record;
+use crate::search::{solve, Plan};
+
+// Only this module can issue stock. Planning deals in lengths and IDs.
+// One segment represents the *current* uncut suffix of an opened bar.
+linear struct Segment {
+    bar: Box<Bar>,
+}
+
+impl Segment {
+    fn issue(bar: Bar) -> Self {
+        Self { bar: Box::new(bar) }
+    }
+
+    fn source(&self) -> usize {
+        self.bar.id
+    }
+
+    // The record is a description. Only the returned segment can be
+    // mounted again. An exact fit and a full-width final cut both end it.
+    fn split(self, size: usize, saw: usize) -> (Step, Option<Segment>) {
+        let Segment { bar } = self;
+        let step = take(*bar, size, saw).unwrap();
+        let tail = step.rest;
+        if tail.low == tail.high {
+            return (step, None);
+        }
+        let stock = Bar { id: tail.id, start: tail.low, end: tail.high };
+        (step, Some(Self { bar: Box::new(stock) }))
+    }
+
+    fn save(self) -> Span {
+        let Segment { bar } = self;
+        Span { id: bar.id, low: bar.start, high: bar.end }
+    }
+}
+
+sealed struct Clamp {
+    slot: Option<Segment>,
+}
+
+impl Clamp {
+    fn empty() -> Self {
+        Self { slot: None }
+    }
+
+    fn exchange(self, incoming: Segment) -> (Self, Option<Segment>) {
+        (Self { slot: Some(incoming) }, self.slot)
+    }
+
+    fn cut(self, size: usize, saw: usize) -> (Self, Step) {
+        let (step, slot) = self.slot.unwrap().split(size, saw);
+        (Self { slot }, step)
+    }
+
+    fn release(self) -> Option<Segment> {
+        self.slot
+    }
+}
+
+// The selected bar has already been opened and is off the clamp.
+// At most seven other segments can be in front of it.
+fn retrieve(mut rack: Vec<Segment>, id: usize) -> (Vec<Segment>, Segment) {
+    let first = rack.pop().unwrap();
+    if first.source() == id {
+        return (rack, first);
+    }
+    let (mut rest, found) = retrieve(rack, id);
+    rest.push(first);
+    (rest, found)
+}
+
+pub struct Delivery {
+    pub trace: Record,
+    pub saved: Vec<Span>,
+}
+
+impl Delivery {
+    // Check the inventory handed back by the linear path, including
+    // multiplicity. A total length alone could hide two identical tails.
+    pub fn reconciles(&self, job: &Job) -> bool {
+        let mut count = 0usize;
+        for i in 0..job.bars.len() {
+            let bar = job.bars[i];
+            let low = self.trace.next[i];
+            if low != bar.start && low != bar.end {
+                let mut matched = 0usize;
+                for offcut in &self.saved {
+                    if offcut.id == bar.id && offcut.low == low && offcut.high == bar.end {
+                        matched += 1;
+                    }
+                }
+                if matched != 1 {
+                    return false;
+                }
+                count += 1;
+            }
+        }
+        count == self.saved.len()
+    }
+}
+
+// Only a proved feasible plan enters the linear path. Each original
+// length is issued on first use. Switching bars transfers the old occupant
+// back to the rack before the new piece is split.
+pub fn deliver(job: &Job, plan: Plan, count: usize) -> Delivery {
+    let mut trace = Record::empty(job);
+    let mut rack: Vec<Segment> = Vec::new();
+    let mut clamp = Clamp::empty();
+    let mut mounted = 0usize;
+    for order in 0..count {
+        let id = plan.ids[order];
+        let index = job.position(id).unwrap();
+        let bar = job.bars[index];
+        if mounted != id {
+            let incoming = if trace.next[index] == bar.start {
+                Segment::issue(bar)
+            } else {
+                let (remaining, found) = retrieve(rack, id);
+                rack = remaining;
+                found
+            };
+            let (loaded, previous) = clamp.exchange(incoming);
+            clamp = loaded;
+            if let Some(old) = previous {
+                rack.push(old);
+            }
+        }
+        let size = job.parts[order].size;
+        let (after, step) = clamp.cut(size, job.saw);
+        clamp = after;
+        mounted = if step.rest.low == bar.end { 0usize } else { id };
+        trace.add(job, index, step);
+    }
+    if let Some(last) = clamp.release() {
+        rack.push(last);
+    }
+    let mut saved = Vec::new();
+    for segment in rack {
+        saved.push(segment.save());
+    }
+    Delivery { trace, saved }
+}
+
+pub fn plan(job: &Job, limit: usize) -> String {
+    let Some(best) = solve(job, limit) else {
+        return "limit".to_string();
+    };
+    if !best.possible {
+        return "none".to_string();
+    }
+    let result = deliver(job, best, job.parts.len());
+    if !result.reconciles(job) || result.trace.taken != best.cost || result.trace.cuts != best.cuts {
+        return "inventory-error".to_string();
+    }
+    result.trace.report(job)
+}

@@ -14,7 +14,7 @@ ROOT = HERE.parents[2]
 V = Path(os.environ["VALVALIA_COMPILER"]).resolve()
 FLAGS = ["--no-store", "--library-dir", V.parent / "library"]
 GRANTS = ["--grant", "input", "--grant", "out"]
-STAGES = 5
+STAGES = 6
 
 
 def execute(cmd, data="", timeout=180):
@@ -94,6 +94,8 @@ def check(engine, stage, work):
         cases.extend(fixture("exact"))
     if stage >= 5:
         cases.extend(fixture("memo"))
+    if stage >= 6:
+        cases.extend(fixture("clamp"))
     cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
     compare(engine, execute(cmd, batch(cases)), cases)
     if stage >= 4:

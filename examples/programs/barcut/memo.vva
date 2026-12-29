@@ -13,15 +13,18 @@ struct Entry {
 // to one job, including its saw width, bar offsets and ordered requests.
 pub struct Table {
     active: bool,
+    bars: usize,
     heads: [usize; BUCKETS],
     entries: Vec<Entry>,
     pub hits: usize,
 }
 
-fn bucket(key: State) -> usize {
+fn bucket(key: State, bars: usize) -> usize {
     let mut hash = key.depth;
-    for length in key.left {
-        hash = (hash * 31 + length) % BUCKETS;
+    let mut i = 0usize;
+    while i < bars {
+        hash = (hash * 31 + key.left[i]) % BUCKETS;
+        i += 1;
     }
     hash
 }
@@ -39,9 +42,10 @@ fn same(first: State, second: State) -> bool {
 }
 
 impl Table {
-    pub fn new(active: bool) -> Self {
+    pub fn new(active: bool, bars: usize) -> Self {
         Self {
             active,
+            bars,
             heads: [0usize; BUCKETS],
             entries: Vec::new(),
             hits: 0,
@@ -52,7 +56,7 @@ impl Table {
         if !self.active {
             return None;
         }
-        let mut at = self.heads[bucket(key)];
+        let mut at = self.heads[bucket(key, self.bars)];
         while at != 0 {
             let index = at - 1;
             if same(self.entries[index].key, key) {
@@ -69,7 +73,7 @@ impl Table {
         if !self.active || self.entries.len() >= CAPACITY {
             return;
         }
-        let slot = bucket(key);
+        let slot = bucket(key, self.bars);
         let previous = self.heads[slot];
         self.entries.push(Entry { key, answer, previous });
         self.heads[slot] = self.entries.len();
