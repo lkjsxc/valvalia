@@ -1,0 +1,9 @@
+// expect: reject E_BORROW 2
+fn spelling<'a>(catalog: &'a Vec<String>) -> &'a str {
+    let local = vec![String::from("a")];
+    local[0].as_str()
+}
+fn main() -> bool {
+    let words = vec![String::from("b")];
+    spelling(&words) == "b"
+}

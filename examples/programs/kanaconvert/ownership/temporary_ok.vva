@@ -1,0 +1,11 @@
+// expect: value true
+struct Pending<'a> { key: &'a str }
+fn main() -> bool {
+    let outer = String::from("a");
+    let saved;
+    {
+        let inner = String::from("b");
+        saved = Pending { key: outer.as_str() };
+    }
+    saved.key.len() == 1
+}

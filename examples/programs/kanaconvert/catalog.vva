@@ -1,0 +1,41 @@
+use crate::wire::{Fields, Fault};
+
+pub struct Entry {
+    pub reading: String,
+    pub spelling: String,
+    pub class: usize,
+    pub base: usize,
+    pub units: Vec<char>,
+}
+
+pub struct Catalog {
+    pub words: Vec<Entry>,
+    pub costs: [usize; 4],
+}
+
+pub fn read(fields: &mut Fields<'_>) -> Result<Catalog, Fault> {
+    let mut costs = [0usize; 4];
+    for i in 0..4 {
+        costs[i] = fields.number(1000000)?;
+    }
+    let size = fields.number(96)?;
+    let mut words = Vec::with_capacity(size);
+    for _ in 0..size {
+        let reading = fields.word(32)?;
+        let spelling = fields.word(64)?;
+        let class = fields.number(1)?;
+        let base = fields.number(1000000)?;
+        let units = reading.chars().collect::<Vec<char>>();
+        words.push(Entry { reading, spelling, class, base, units });
+    }
+    Ok(Catalog { words, costs })
+}
+
+pub fn describe(book: &Catalog, out: &mut String) {
+    let t = &book.costs;
+    out.push_str(&format!("costs {} {} {} {}\n", t[0], t[1], t[2], t[3]));
+    for (id, word) in book.words.iter().enumerate() {
+        out.push_str(&format!("id {} {} {}\t{}\t{}\n",
+            id, word.class, word.base, word.reading, word.spelling));
+    }
+}

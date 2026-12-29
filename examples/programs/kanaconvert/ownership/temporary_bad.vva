@@ -1,0 +1,11 @@
+// expect: reject E_BORROW 6
+struct Pending<'a> { key: &'a str }
+fn main() -> bool {
+    let outer = String::from("a");
+    let saved;
+    {
+        let inner = String::from("b");
+        saved = Pending { key: inner.as_str() };
+    }
+    saved.key.len() == 1
+}

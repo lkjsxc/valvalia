@@ -1,0 +1,143 @@
+use crate::batch::{self, Batch, Range, Reply, Request, Slot};
+use crate::catalog::Catalog;
+use crate::lattice::Table;
+use crate::matches::Choice;
+use crate::tape::Tape;
+use crate::wire::{self, Fault, fault};
+use crate::delivery::{self, FaultKind};
+use crate::validate;
+use crate::dispatch::{self, Schedule};
+
+// The cursor for each slot only goes forward. Partitioning by ID modulo
+// width means the owner must merge even within a single ending.
+struct Merge {
+    cursors: Vec<usize>,
+}
+
+fn begin(width: usize) -> Merge {
+    Merge { cursors: vec![0usize; width] }
+}
+
+impl Merge {
+    fn next(&self, replies: &[Reply], end: usize) -> Option<usize> {
+        let mut best = None;
+        let mut id = usize::MAX;
+        for i in 0..replies.len() {
+            let hits = &replies[i].batch.hits;
+            let pos = self.cursors[i];
+            if pos < hits.len() && hits[pos].end == end && hits[pos].id < id {
+                id = hits[pos].id;
+                best = Some(i);
+            }
+        }
+        best
+    }
+
+    fn at(&mut self, replies: &[Reply], end: usize) -> Vec<Choice> {
+        let mut edges = Vec::new();
+        while let Some(slot) = self.next(replies, end) {
+            let pos = self.cursors[slot];
+            edges.push(replies[slot].batch.hits[pos]);
+            self.cursors[slot] += 1;
+        }
+        edges
+    }
+}
+
+fn describe(batch: &Batch, tail: &[char], out: &mut String) {
+    out.push_str("batch");
+    wire::column(out, batch.slot);
+    wire::column(out, batch.range.revision);
+    wire::column(out, batch.range.version);
+    wire::column(out, batch.range.prefix);
+    wire::column(out, batch.range.limit);
+    wire::column(out, batch.hits.len());
+    out.push('\t');
+    for unit in tail {
+        out.push(*unit);
+    }
+    out.push('\n');
+    for edge in &batch.hits {
+        out.push_str("match");
+        wire::column(out, edge.end);
+        wire::column(out, edge.id);
+        wire::column(out, edge.start);
+        wire::column(out, edge.price);
+        out.push('\n');
+    }
+}
+
+pub struct Owner {
+    pub slots: Vec<Slot>,
+    pub schedule: Schedule,
+    trace: String,
+    saved: Option<Batch>,
+    pub inject: FaultKind,
+}
+
+pub fn new(book: &Catalog, width: usize) -> Owner {
+    Owner {
+        slots: batch::partition(book, width),
+        schedule: dispatch::serial(),
+        trace: String::new(),
+        saved: None,
+        inject: FaultKind::Clean,
+    }
+}
+
+impl Owner {
+    pub fn active(&self) -> bool {
+        !self.slots.is_empty()
+    }
+
+    pub fn drain(&mut self, out: &mut String) {
+        out.push_str(&self.trace);
+        self.trace.clear();
+    }
+
+    fn install(&mut self, replies: Vec<Reply>) {
+        for reply in replies {
+            let slot = reply.batch.slot;
+            if slot == 0 && reply.batch.range.limit > 0 && reply.batch.range.prefix == 0 {
+                self.saved = Some(delivery::copy_batch(&reply.batch));
+            }
+            describe(&reply.batch, &reply.next.tail, &mut self.trace);
+            self.slots[slot].state = reply.next;
+        }
+    }
+
+    fn checked(&mut self, request: &Request<'_>) -> Result<Vec<Reply>, Fault> {
+        let mut replies = dispatch::run(self.schedule, &self.slots, request)?;
+        if !matches!(&self.inject, FaultKind::Clean) {
+            delivery::change(&self.inject, &mut replies, &self.saved)?;
+            match validate::all(&self.slots, request, &replies) {
+                Ok(()) => return Err(fault("undetected", 0)),
+                Err(e) => {
+                    self.trace.push_str("reject batch ");
+                    self.trace.push_str(e.kind);
+                    self.trace.push('\n');
+                }
+            }
+            self.inject = FaultKind::Clean;
+            // The failed round has no authority to change the inputs to retry.
+            replies = dispatch::run(self.schedule, &self.slots, request)?;
+        }
+        validate::all(&self.slots, request, &replies)?;
+        replies.sort_by_key(|reply: &Reply| reply.batch.slot);
+        Ok(replies)
+    }
+
+    pub fn update(&mut self, book: &Catalog, tape: &Tape, counts: &[usize],
+                  table: &mut Table, range: Range) -> Result<(), Fault> {
+        let request = Request { book, tape, counts, range };
+        let replies = self.checked(&request)?;
+        table.truncate(range.prefix);
+        let mut merge = begin(replies.len());
+        for pos in range.prefix..range.limit {
+            let edges = merge.at(&replies, pos + 1);
+            table.advance(book, &edges)?;
+        }
+        self.install(replies);
+        Ok(())
+    }
+}

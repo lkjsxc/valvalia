@@ -1,0 +1,5 @@
+// expect: value true
+fn main() -> bool {
+    let (answer, local) = std::task::spawn(|| 7usize, || 2usize);
+    answer.join() + local == 9
+}

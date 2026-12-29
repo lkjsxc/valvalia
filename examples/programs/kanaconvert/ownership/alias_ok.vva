@@ -1,0 +1,10 @@
+// expect: value true
+struct Row { uses: usize }
+fn main() -> bool {
+    let mut row = Row { uses: 0 };
+    let first = &mut row;
+    first.uses += 1;
+    let second = &mut row;
+    second.uses += 1;
+    row.uses == 2
+}

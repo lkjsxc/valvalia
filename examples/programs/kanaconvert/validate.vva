@@ -1,0 +1,92 @@
+use crate::batch::{Batch, Reply, Request, Slot};
+use crate::matches;
+use crate::wire::{fault, Fault};
+
+// Administrative tags are necessary but cannot establish that a worker
+// actually used the advertised snapshot. Check the application data too.
+fn tags(request: &Request<'_>, batch: &Batch) -> Result<(), Fault> {
+    if batch.range.revision != request.range.revision {
+        return Err(fault("revision", 0));
+    }
+    if batch.range.version != request.range.version {
+        return Err(fault("version", 0));
+    }
+    if batch.range.prefix != request.range.prefix || batch.range.limit != request.range.limit {
+        return Err(fault("range", 0));
+    }
+    Ok(())
+}
+
+fn suffix(slot: &Slot, request: &Request<'_>, reply: &Reply) -> Result<(), Fault> {
+    let state = &reply.next;
+    let end = request.range.limit;
+    let keep = end.min(slot.index.longest);
+    if state.consumed != end || state.tail.len() != keep {
+        return Err(fault("tail", 0));
+    }
+    for i in 0..keep {
+        if state.tail[i] != request.tape.units[end - keep + i] {
+            return Err(fault("tail", 0));
+        }
+    }
+    Ok(())
+}
+
+// Independent direct membership check, including omissions, order and
+// duplicate IDs. This intentionally costs one full scan per ending for
+// the checked batch modes. Plain incremental conversion skips this scan.
+fn content(request: &Request<'_>, batch: &Batch, width: usize) -> Result<(), Fault> {
+    let mut pos = 0usize;
+    for offset in request.range.prefix..request.range.limit {
+        let end = offset + 1;
+        let mut id = batch.slot;
+        while id < request.book.words.len() {
+            let word = &request.book.words[id];
+            let n = word.units.len();
+            if n <= end && matches::fits(&request.tape.units, end - n, &word.units) {
+                if pos >= batch.hits.len() {
+                    return Err(fault("omission", 0));
+                }
+                let hit = batch.hits[pos];
+                if hit.id != id || hit.start != end - n || hit.end != end
+                    || hit.class != word.class {
+                    return Err(fault("hit", 0));
+                }
+                let expected = word.base.saturating_sub(request.counts[id]);
+                if hit.price != expected {
+                    return Err(fault("price", 0));
+                }
+                pos += 1;
+            }
+            id += width;
+        }
+    }
+    if pos != batch.hits.len() {
+        return Err(fault("extra", 0));
+    }
+    Ok(())
+}
+
+pub fn all(slots: &[Slot], request: &Request<'_>, replies: &[Reply]) -> Result<(), Fault> {
+    let mut seen = vec![false; slots.len()];
+    for reply in replies {
+        let id = reply.batch.slot;
+        if id >= slots.len() {
+            return Err(fault("slot", 0));
+        }
+        if seen[id] {
+            return Err(fault("duplicate", 0));
+        }
+        seen[id] = true;
+    }
+    if replies.len() != slots.len() {
+        return Err(fault("missing", 0));
+    }
+    for reply in replies {
+        let id = reply.batch.slot;
+        tags(request, &reply.batch)?;
+        suffix(&slots[id], request, reply)?;
+        content(request, &reply.batch, slots.len())?;
+    }
+    Ok(())
+}

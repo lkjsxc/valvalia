@@ -1,0 +1,8 @@
+// expect: value true
+struct Index { ids: Vec<usize> }
+fn move_index(index: Index) -> Index { index }
+fn main() -> bool {
+    let old = Index { ids: vec![7usize] };
+    let new = move_index(old);
+    new.ids[0] == 7
+}

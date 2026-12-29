@@ -1,0 +1,207 @@
+use crate::catalog::Catalog;
+use crate::matches::{self, Choice};
+use crate::paths::{self, Path};
+use crate::wire::Fault;
+use crate::tape::Tape;
+
+// A completed row is immutable. The last choice determines both the previous
+// row (edge.start) and the class charged by the next choice.
+#[derive(Copy, Clone)]
+struct Link {
+    score: usize,
+    depth: usize,
+    edge: Choice,
+    prev: usize,
+}
+
+pub struct Table {
+    rows: Vec<Vec<Link>>,
+    pub extensions: usize,
+}
+
+pub fn new() -> Table {
+    // The empty path has no final class. Handle it explicitly, outside row 0.
+    let mut rows: Vec<Vec<Link>> = Vec::new();
+    rows.push(Vec::new());
+    Table { rows, extensions: 0 }
+}
+
+impl Table {
+    pub fn len(&self) -> usize {
+        self.rows.len() - 1
+    }
+
+    // Only called at equal depth. Follow both chains to the first unequal
+    // ID, skipping their common prefix as soon as the back pointers meet.
+    fn lex(&self, a: Link, b: Link) -> i32 {
+        if a.depth > 1 && (a.edge.start != b.edge.start || a.prev != b.prev) {
+            let earlier = self.lex(
+                self.rows[a.edge.start][a.prev],
+                self.rows[b.edge.start][b.prev],
+            );
+            if earlier != 0 {
+                return earlier;
+            }
+        }
+        if a.edge.id < b.edge.id {
+            -1
+        } else if a.edge.id > b.edge.id {
+            1
+        } else {
+            0
+        }
+    }
+
+    fn order(&self, a: Link, b: Link) -> i32 {
+        if a.score != b.score {
+            return if a.score < b.score { -1 } else { 1 };
+        }
+        if a.depth != b.depth {
+            return if a.depth < b.depth { -1 } else { 1 };
+        }
+        self.lex(a, b)
+    }
+
+    // Sorted across classes, but prune only within the candidate's class.
+    // Every continuation charges the same additional cost in that class.
+    fn offer(&self, row: &mut Vec<Link>, candidate: Link) {
+        let mut position = row.len();
+        let mut same = 0usize;
+        let mut last = 0usize;
+        for i in 0..row.len() {
+            if position == row.len() {
+                let cmp = self.order(candidate, row[i]);
+                if cmp == 0 {
+                    return;
+                }
+                if cmp < 0 {
+                    position = i;
+                }
+            }
+            if row[i].edge.class == candidate.edge.class {
+                same += 1;
+                last = i;
+            }
+        }
+        if same == 2 {
+            if position > last {
+                return;
+            }
+            row.remove(last);
+        }
+        row.insert(position, candidate);
+    }
+
+    fn extend(&mut self, book: &Catalog, row: &mut Vec<Link>, edge: Choice)
+        -> Result<(), Fault>
+    {
+        if edge.start == 0 {
+            self.extensions += 1;
+            let score = paths::add(0, edge.price, 0)?;
+            self.offer(row, Link { score, depth: 1, edge, prev: 0 });
+        } else {
+            for prev in 0..self.rows[edge.start].len() {
+                let old = self.rows[edge.start][prev];
+                let fee = paths::charge(book, old.edge.class, edge.class);
+                let score = paths::add(old.score, edge.price, fee)?;
+                self.extensions += 1;
+                self.offer(row, Link { score, depth: old.depth + 1, edge, prev });
+            }
+        }
+        Ok(())
+    }
+
+    pub fn advance(&mut self, book: &Catalog, words: &[Choice]) -> Result<(), Fault> {
+        let mut row = Vec::with_capacity(4);
+        for edge in words {
+            self.extend(book, &mut row, *edge)?;
+        }
+        let fallback = matches::literal(book.words.len(), self.len());
+        self.extend(book, &mut row, fallback)?;
+        self.rows.push(row);
+        Ok(())
+    }
+
+    pub fn truncate(&mut self, len: usize) {
+        self.rows.truncate(len + 1);
+    }
+
+    pub fn same_row(&self, other: &Table, end: usize) -> bool {
+        let a = &self.rows[end];
+        let b = &other.rows[end];
+        if a.len() != b.len() {
+            return false;
+        }
+        for i in 0..a.len() {
+            let x = a[i];
+            let y = b[i];
+            if x.score != y.score || x.prev != y.prev || x.depth != y.depth
+                || x.edge.id != y.edge.id || x.edge.start != y.edge.start
+                || x.edge.end != y.edge.end || x.edge.class != y.edge.class
+                || x.edge.price != y.edge.price {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn restore(&self, rank: usize) -> Path {
+        let mut at = self.len();
+        let mut index = rank;
+        let score = self.rows[at][rank].score;
+        let mut edges = Vec::new();
+        while at != 0 {
+            let link = self.rows[at][index];
+            edges.push(link.edge);
+            index = link.prev;
+            at = link.edge.start;
+        }
+        edges.reverse();
+        Path { score, edges }
+    }
+
+    pub fn answers(&self) -> Vec<Path> {
+        let mut best = Vec::new();
+        if self.len() == 0 {
+            best.push(Path { score: 0, edges: Vec::new() });
+        } else {
+            let n = self.rows[self.len()].len().min(2);
+            for rank in 0..n {
+                best.push(self.restore(rank));
+            }
+        }
+        best
+    }
+
+    pub fn show(&self, book: &Catalog, tape: &Tape, out: &mut String) {
+        for path in self.answers() {
+            path.describe(book, tape, out);
+        }
+    }
+}
+
+pub fn scan(book: &Catalog, tape: &Tape, counts: &[usize], end: usize) -> Vec<Choice> {
+    let mut ignored = 0usize;
+    measured_scan(book, tape, counts, end, &mut ignored)
+}
+
+pub fn measured_scan(book: &Catalog, tape: &Tape, counts: &[usize], end: usize,
+                     work: &mut usize) -> Vec<Choice> {
+    let mut found = Vec::new();
+    for (id, entry) in book.words.iter().enumerate() {
+        let size = entry.units.len();
+        if size <= end && matches::compare(&tape.units, end - size, &entry.units, work) {
+            found.push(matches::word(book, id, end - size, counts[id]));
+        }
+    }
+    found
+}
+
+pub fn fresh(book: &Catalog, tape: &Tape, counts: &[usize]) -> Result<Table, Fault> {
+    let mut table = new();
+    for end in 1..=tape.len() {
+        let found = scan(book, tape, counts, end);
+        table.advance(book, &found)?;
+    }
+    Ok(table)
+}

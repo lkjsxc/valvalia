@@ -1,0 +1,10 @@
+// expect: reject E_BORROW 6
+struct Row { uses: usize }
+fn main() -> bool {
+    let mut row = Row { uses: 0 };
+    let first = &mut row;
+    let second = &mut row;
+    first.uses += 1;
+    second.uses += 1;
+    row.uses == 2
+}

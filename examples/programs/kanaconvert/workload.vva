@@ -1,0 +1,156 @@
+use crate::catalog::{self, Catalog};
+use crate::index::{self, Index};
+use crate::lattice::{self, Table};
+use crate::tape::{self, Tape};
+use crate::wire::{self, fault, Fault, Fields};
+
+pub struct Totals {
+    pub compared: usize,
+    pub extensions: usize,
+    pub retained: usize,
+    pub bytes: usize,
+}
+
+pub fn zero() -> Totals {
+    Totals { compared: 0, extensions: 0, retained: 0, bytes: 0 }
+}
+
+pub enum Edit {
+    Append(String),
+    Erase(usize),
+}
+
+pub struct Script {
+    book: Catalog,
+    edits: Vec<Edit>,
+}
+
+fn edits(fields: &mut Fields<'_>) -> Result<Vec<Edit>, Fault> {
+    let mut result = Vec::new();
+    let mut len = 0usize;
+    while !fields.empty() {
+        if result.len() >= 128 {
+            return Err(fault("commands", fields.pos + 1));
+        }
+        let action = fields.take()?;
+        if action == "+" {
+            let text = fields.take()?;
+            len += text.chars().count();
+            if len > 256 {
+                return Err(fault("length", fields.pos));
+            }
+            result.push(Edit::Append(String::from(text)));
+        } else if action == "-" {
+            let n = fields.number(256)?;
+            if n > len {
+                return Err(fault("erase", fields.pos));
+            }
+            len -= n;
+            result.push(Edit::Erase(n));
+        } else {
+            return Err(fault("command", fields.pos));
+        }
+    }
+    if result.is_empty() {
+        return Err(fault("missing", fields.pos + 1));
+    }
+    Ok(result)
+}
+
+pub fn parse(line: &str) -> Result<Script, Fault> {
+    if line.len() > 32768 {
+        return Err(fault("line", 0));
+    }
+    let mut fields = wire::split(line);
+    let book = catalog::read(&mut fields)?;
+    let edits = edits(&mut fields)?;
+    Ok(Script { book, edits })
+}
+
+struct Trial {
+    table: Table,
+    tape: Tape,
+    counts: Vec<usize>,
+    trie: Option<Index>,
+    totals: Totals,
+    budget: usize,
+}
+
+fn begin(book: &Catalog, indexed: bool) -> Trial {
+    let trie = if indexed {
+        Some(index::build(book, 0, 1))
+    } else {
+        None
+    };
+    Trial {
+        tape: tape::empty(),
+        table: lattice::new(),
+        counts: vec![0usize; book.words.len()],
+        totals: zero(),
+        trie,
+        budget: 65536,
+    }
+}
+
+impl Trial {
+    fn edit(&mut self, edit: &Edit) -> Result<(), Fault> {
+        match edit {
+            Edit::Append(text) => {
+                self.tape.append(text.as_str(), 0)?;
+            }
+            Edit::Erase(n) => {
+                let keep = self.tape.len() - *n;
+                self.tape.truncate(keep);
+                self.table.truncate(keep);
+            }
+        }
+        Ok(())
+    }
+
+    fn fill(&mut self, book: &Catalog) -> Result<(), Fault> {
+        if self.trie.is_none() {
+            self.table.truncate(0);
+        }
+        let prefix = self.table.len();
+        let work = (self.tape.len() - prefix) * (book.words.len() + 1);
+        if work > self.budget {
+            return Err(fault("work", 0));
+        }
+        self.budget -= work;
+        self.totals.retained += prefix;
+        for i in prefix..self.tape.len() {
+            let end = i + 1;
+            let edges = match &self.trie {
+                None => lattice::measured_scan(
+                    book, &self.tape, &self.counts, end, &mut self.totals.compared,
+                ),
+                Some(index) => index.measured(
+                    book, &self.tape.units, end, 0, &self.counts, &mut self.totals.compared,
+                ),
+            };
+            self.table.advance(book, &edges)?;
+        }
+        Ok(())
+    }
+
+    fn report(&mut self, book: &Catalog, out: &mut String) -> Result<(), Fault> {
+        self.table.show(book, &self.tape, out);
+        out.push_str("end\n");
+        if out.len() > 1048576 {
+            return Err(fault("output", 0));
+        }
+        self.totals.extensions = self.table.extensions;
+        self.totals.bytes = out.len();
+        Ok(())
+    }
+}
+
+pub fn run(script: &Script, indexed: bool, out: &mut String) -> Result<Totals, Fault> {
+    let mut trial = begin(&script.book, indexed);
+    for step in &script.edits {
+        trial.edit(step)?;
+        trial.fill(&script.book)?;
+        trial.report(&script.book, out)?;
+    }
+    Ok(trial.totals)
+}

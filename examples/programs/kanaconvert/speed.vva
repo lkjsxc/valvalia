@@ -1,0 +1,57 @@
+mod wire;
+mod catalog;
+mod tape;
+mod matches;
+mod paths;
+mod lattice;
+mod index;
+mod workload;
+
+use crate::wire::{Fault, fault};
+
+// Both trials start from the same parsed, immutable script. Include index
+// construction, answers and cleanup. Exclude I/O, compilation and parsing.
+fn measure(line: &str, clock: &mut Clock, out: &mut Stdout) -> Result<(), Fault> {
+    let script = workload::parse(line)?;
+    let mut scan = String::new();
+    let mut retained = String::new();
+
+    let start = clock.nanoseconds().unwrap();
+    let a = workload::run(&script, false, &mut scan)?;
+    let mid = clock.nanoseconds().unwrap();
+    let b = workload::run(&script, true, &mut retained)?;
+    let stop = clock.nanoseconds().unwrap();
+
+    if scan != retained {
+        return Err(fault("different", 0));
+    }
+    out.write(scan.as_bytes());
+    out.write(format!("scan {} {} {} {} {}\n",
+        a.compared, a.extensions, a.retained, a.bytes, mid - start).as_bytes());
+    out.write(format!("index {} {} {} {} {}\n",
+        b.compared, b.extensions, b.retained, b.bytes, stop - mid).as_bytes());
+    Ok(())
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, mut clock: Clock) {
+    let Ok(bytes) = wire::read_batch(&mut input) else {
+        out.write(b"error bytes\n");
+        return;
+    };
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        out.write(b"error utf8\n");
+        return;
+    };
+    let mut n = 0usize;
+    for line in text.lines() {
+        if n == 8 {
+            out.write(b"error trials\n");
+            return;
+        }
+        if let Err(e) = measure(line, &mut clock, &mut out) {
+            out.write(format!("error {} {}\n", e.kind, e.field).as_bytes());
+            return;
+        }
+        n += 1;
+    }
+}

@@ -1,0 +1,62 @@
+use crate::batch::{self, Reply, Request, Slot};
+use crate::wire::{fault, Fault};
+
+// Scheduling permission and logical partition count are independent.
+// Slot numbers determine state identity even if a different thread runs
+// the next search. No job takes an exclusive reference to accepted state.
+#[derive(Copy, Clone)]
+pub struct Schedule {
+    pub parallel: bool,
+    pub reverse: bool,
+}
+
+pub fn serial() -> Schedule {
+    Schedule { parallel: false, reverse: false }
+}
+
+fn pair(slots: &[Slot], request: &Request<'_>) -> Vec<Reply> {
+    let (worker, local) = std::task::spawn(
+        || batch::search(&slots[0], request),
+        || batch::search(&slots[1], request),
+    );
+    let remote = worker.join();
+    vec![remote, local]
+}
+
+// Each visitor owns one proposal slot. A slot without any matches returns
+// Some(Reply) with an empty hits vector. None indicates a missing answer.
+fn many(slots: &[Slot], request: &Request<'_>) -> Result<Vec<Reply>, Fault> {
+    let mut incoming: Vec<Option<Reply>> = Vec::new();
+    for _ in 0..slots.len() {
+        incoming.push(None);
+    }
+    std::slice::par_for_each(&mut incoming, |id: usize, cell: &mut Option<Reply>| {
+        *cell = Some(batch::search(&slots[id], request));
+    });
+    let mut replies = Vec::with_capacity(slots.len());
+    for item in incoming {
+        let Some(reply) = item else {
+            return Err(fault("missing", 0));
+        };
+        replies.push(reply);
+    }
+    Ok(replies)
+}
+
+pub fn run(schedule: Schedule, slots: &[Slot], request: &Request<'_>)
+    -> Result<Vec<Reply>, Fault>
+{
+    let mut replies = if !schedule.parallel {
+        batch::serial(slots, request)
+    } else if slots.len() == 2 {
+        pair(slots, request)
+    } else {
+        many(slots, request)?
+    };
+    // Examine a different order only after all producers have returned.
+    // The owner checks the tags in this order before canonicalizing.
+    if schedule.reverse {
+        replies.reverse();
+    }
+    Ok(replies)
+}

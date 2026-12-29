@@ -1,0 +1,116 @@
+mod wire;
+mod catalog;
+mod tape;
+mod matches;
+mod paths;
+mod lattice;
+mod index;
+mod candidates;
+mod editor;
+mod learning;
+mod batch;
+mod owner;
+mod delivery;
+mod validate;
+mod dispatch;
+
+use crate::wire::{Fault, fault};
+
+fn request(data: &[u8], out: &mut String) -> Result<(), Fault> {
+    if data.len() > 32768 {
+        return Err(fault("line", 0));
+    }
+    let line = match std::str::from_utf8(data) {
+        Ok(text) => text,
+        Err(e) => {
+            let mut field = 1usize;
+            for byte in &data[..e.valid_up_to()] {
+                if *byte == 9 {
+                    field += 1;
+                }
+            }
+            return Err(fault("utf8", field));
+        }
+    };
+    let mut fields = wire::split(line);
+    let mode = fields.take()?;
+    let book = catalog::read(&mut fields)?;
+    if mode == "D" {
+        catalog::describe(&book, out);
+    } else if mode == "E" || mode == "F" || mode == "B" || mode == "T" {
+        let mut width = 0usize;
+        let mut schedule = dispatch::serial();
+        if mode == "B" || mode == "T" {
+            width = fields.number(4)?;
+            if width == 0 {
+                return Err(fault("range", fields.pos));
+            }
+        }
+        if mode == "T" {
+            schedule.parallel = true;
+            schedule.reverse = fields.number(1)? == 1;
+        }
+        editor::script(&book, &mut fields, mode == "F", width, schedule, out)?;
+    } else if mode == "V" {
+        editor::verify(&book, &mut fields, out)?;
+    } else if mode == "M" || mode == "P" || mode == "A" || mode == "I" {
+        let text = fields.take()?;
+        let tape = tape::read(text, fields.pos)?;
+        if mode == "M" {
+            matches::list(&book, &tape, out);
+        } else if mode == "P" {
+            paths::exhaustive(&book, &tape, out)?;
+        } else if mode == "I" {
+            candidates::compare(&book, &tape, out)?;
+        } else {
+            let counts = vec![0usize; book.words.len()];
+            let table = lattice::fresh(&book, &tape, &counts)?;
+            table.show(&book, &tape, out);
+        }
+    } else {
+        return Err(fault("mode", 1));
+    }
+    fields.finish()
+}
+
+fn reply(data: &[u8]) -> String {
+    let mut text = String::new();
+    if let Err(e) = request(data, &mut text) {
+        return format!("error {} {}\n", e.kind, e.field);
+    }
+    text
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let data = match wire::read_batch(&mut input) {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            out.write(format!("error {} 0\n.\n", e.kind).as_bytes());
+            return;
+        }
+    };
+    let mut start = 0usize;
+    let mut remaining = 16777216usize;
+    let mut lines = 0usize;
+    for pos in 0..=data.len() {
+        if pos == data.len() && pos == start {
+            break;
+        }
+        if pos == data.len() || data[pos] == 10 {
+            lines += 1;
+            if lines > 8192 {
+                out.write(b"error lines 0\n.\n");
+                return;
+            }
+            let answer = reply(&data[start..pos]);
+            if answer.len() + 2 > remaining {
+                out.write(b"error output 0\n.\n");
+                return;
+            }
+            remaining -= answer.len() + 2;
+            out.write(answer.as_bytes());
+            out.write(b".\n");
+            start = pos + 1;
+        }
+    }
+}

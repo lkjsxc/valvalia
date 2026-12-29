@@ -1,0 +1,24 @@
+// Isolate the numeric columns of two detailed paths after a 256-scalar paste.
+fn number(out: &mut String, n: usize) {
+    if n >= 10 { number(out, n / 10); }
+    out.push((48u8 + (n % 10) as u8) as char);
+}
+pub fn main(mut clock: Clock, mut out: Stdout) {
+    let mut text = String::new();
+    let start = clock.nanoseconds().unwrap();
+    for rank in 0..2 {
+        for i in 0..256 {
+            let id = if rank == 0 && i == 127 { 0 } else { 16 + i };
+            let first = if i < 128 { i * 3 } else { 382 + 4 * (i - 128) };
+            let width = if i < 127 { 3 } else if i == 127 { 1 } else { 4 };
+            let price = if id == 0 { 0 } else { 9 };
+            for value in [id, i, i + 1, first, first + width, 0, price, 0] {
+                text.push(' ');
+                number(&mut text, value);
+            }
+            text.push('\n');
+        }
+    }
+    let ns = clock.nanoseconds().unwrap() - start;
+    out.write(format!("{} {}\n", text.len(), ns).as_bytes());
+}

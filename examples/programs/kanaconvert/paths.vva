@@ -1,0 +1,124 @@
+use crate::catalog::Catalog;
+use crate::matches::{self, Choice};
+use crate::tape::Tape;
+use crate::wire::{fault, Fault};
+
+pub fn add(score: usize, price: usize, fee: usize) -> Result<usize, Fault> {
+    // Even 256 words at both maxima fit. Guard the sum independently.
+    let limit = 512000000usize;
+    if price > limit || score > limit - price {
+        return Err(fault("score", 0));
+    }
+    let subtotal = score + price;
+    if fee > limit - subtotal {
+        return Err(fault("score", 0));
+    }
+    Ok(subtotal + fee)
+}
+
+pub fn charge(book: &Catalog, left: usize, right: usize) -> usize {
+    book.costs[2 * left + right]
+}
+
+pub struct Path {
+    pub score: usize,
+    pub edges: Vec<Choice>,
+}
+
+impl Path {
+    pub fn text(&self, book: &Catalog, tape: &Tape) -> String {
+        let mut text = String::new();
+        for edge in &self.edges {
+            matches::emit(book, tape, *edge, &mut text);
+        }
+        text
+    }
+
+    pub fn describe(&self, book: &Catalog, tape: &Tape, out: &mut String) {
+        out.push_str("path");
+        crate::wire::column(out, self.score);
+        crate::wire::column(out, self.edges.len());
+        out.push('\t');
+        for edge in &self.edges {
+            matches::emit(book, tape, *edge, out);
+        }
+        out.push('\n');
+        let mut fee = 0usize;
+        for (i, edge) in self.edges.iter().enumerate() {
+            if i > 0 {
+                fee = charge(book, self.edges[i - 1].class, edge.class);
+            }
+            matches::describe(book, tape, *edge, fee, out);
+        }
+    }
+}
+
+fn before(score: usize, edges: &[Choice], other: &Path) -> bool {
+    if score != other.score {
+        return score < other.score;
+    }
+    if edges.len() != other.edges.len() {
+        return edges.len() < other.edges.len();
+    }
+    for i in 0..edges.len() {
+        if edges[i].id != other.edges[i].id {
+            return edges[i].id < other.edges[i].id;
+        }
+    }
+    false
+}
+
+// A small, bounded reference search. Each leaf is reached in exactly one way.
+struct Search {
+    prefix: Vec<Choice>,
+    winners: Vec<Path>,
+    left: usize,
+}
+
+impl Search {
+    fn complete(&mut self, score: usize) {
+        let mut at = 0usize;
+        while at < self.winners.len() && !before(score, &self.prefix, &self.winners[at]) {
+            at += 1;
+        }
+        if at < 2 {
+            self.winners.insert(at, Path { score, edges: self.prefix.clone() });
+            if self.winners.len() > 2 {
+                self.winners.pop();
+            }
+        }
+    }
+
+    fn visit(&mut self, book: &Catalog, tape: &Tape, pos: usize, score: usize)
+        -> Result<(), Fault>
+    {
+        if pos == tape.len() {
+            self.complete(score);
+            return Ok(());
+        }
+        for edge in matches::at(book, tape, pos) {
+            if self.left == 0 {
+                return Err(fault("work", 0));
+            }
+            self.left -= 1;
+            let mut fee = 0usize;
+            if let Some(prev) = self.prefix.last() {
+                fee = charge(book, prev.class, edge.class);
+            }
+            let total = add(score, edge.price, fee)?;
+            self.prefix.push(edge);
+            self.visit(book, tape, edge.end, total)?;
+            self.prefix.pop();
+        }
+        Ok(())
+    }
+}
+
+pub fn exhaustive(book: &Catalog, tape: &Tape, out: &mut String) -> Result<(), Fault> {
+    let mut search = Search { prefix: Vec::new(), winners: Vec::new(), left: 4096 };
+    search.visit(book, tape, 0, 0)?;
+    for path in &search.winners {
+        path.describe(book, tape, out);
+    }
+    Ok(())
+}

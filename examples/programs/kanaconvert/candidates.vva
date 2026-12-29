@@ -1,0 +1,61 @@
+use crate::catalog::Catalog;
+use crate::index;
+use crate::lattice;
+use crate::matches::Choice;
+use crate::tape::Tape;
+use crate::wire::{fault, Fault};
+
+struct Candidate<'a> {
+    edge: Choice,
+    spelling: &'a str,
+}
+
+struct Lists<'a> {
+    names: Vec<&'a str>,
+    by_end: Vec<Vec<Candidate<'a>>>,
+}
+
+// Keep the catalog outside the lists. Build the borrowed fields locally
+// so the compiler sees every possible origin of the resulting names.
+fn collect<'a>(book: &'a Catalog, tape: &Tape) -> Lists<'a> {
+    let names = book.words.iter().map(|w: &crate::catalog::Entry| w.spelling.as_str())
+        .collect::<Vec<&str>>();
+    let mut lists = Lists { names, by_end: Vec::new() };
+    let trie = index::build(book, 0, 1);
+    let counts = vec![0usize; book.words.len()];
+    for end in 1..=tape.len() {
+        let mut row = Vec::new();
+        for edge in trie.ending(book, &tape.units, end, 0, &counts) {
+            row.push(Candidate { edge, spelling: lists.names[edge.id] });
+        }
+        lists.by_end.push(row);
+    }
+    lists
+}
+
+pub fn compare(book: &Catalog, tape: &Tape, out: &mut String) -> Result<(), Fault> {
+    let lists = collect(book, tape);
+    let counts = vec![0usize; book.words.len()];
+    let mut table = lattice::new();
+    for (i, row) in lists.by_end.iter().enumerate() {
+        let direct = lattice::scan(book, tape, &counts, i + 1);
+        if direct.len() != row.len() {
+            return Err(fault("index", i + 1));
+        }
+        let mut edges = Vec::new();
+        for (j, entry) in row.iter().enumerate() {
+            let edge = entry.edge;
+            if edge.id != direct[j].id || edge.start != direct[j].start
+                || edge.end != i + 1 || edge.price != direct[j].price
+                || edge.class != direct[j].class {
+                return Err(fault("index", i + 1));
+            }
+            out.push_str(&format!("hit {} {} {}\t{}\n",
+                i + 1, edge.id, edge.start, entry.spelling));
+            edges.push(edge);
+        }
+        table.advance(book, &edges)?;
+    }
+    table.show(book, tape, out);
+    Ok(())
+}
