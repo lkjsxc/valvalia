@@ -6,7 +6,7 @@ and Python 3.11 on PATH, run the cumulative checks.
 ```sh
 export VALVALIA_COMPILER=/home/coder/workspace/vva-compilers/main-68b1964e6/valvalia
 for engine in interpreter native; do
-    python3 -B examples/programs/boardroute/check.py "$engine" --through 10
+    python3 -B examples/programs/boardroute/check.py "$engine" --through 11
 done
 ```
 

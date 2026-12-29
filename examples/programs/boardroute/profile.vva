@@ -1,0 +1,76 @@
+// Only the measurement entry receives Clock.
+mod decimal;
+mod pads;
+mod tracks;
+mod board;
+mod failure;
+mod queue;
+mod routing;
+mod search;
+mod edits;
+mod reuse;
+mod proposal;
+mod sizes;
+
+use crate::board::Board;
+use crate::edits::Published;
+use crate::pads::Plan;
+use crate::routing::Layout;
+
+fn describe(layout: &Layout, next: &Board, plan: &Plan) -> String {
+    assert!(layout.replay(next, plan));
+    layout.describe(next, plan)
+}
+
+fn measure(old: &Published, next: &Board, plan: &Plan, clock: &mut Clock) -> String {
+    let start = clock.nanoseconds().unwrap();
+    let full = routing::full(next, plan);
+    let mid = clock.nanoseconds().unwrap();
+    let cached = reuse::revise(old, next, plan);
+    let end = clock.nanoseconds().unwrap();
+
+    let result = describe(&full, next, plan);
+    assert!(describe(&cached, next, plan) == result);
+    let proposed = proposal::gather(next, plan);
+    let settled = proposal::settle(next, plan, &proposed);
+    assert!(describe(&settled.layout, next, plan) == result);
+
+    let cache_bytes = sizes::cache(plan, &old.board, &old.layout);
+    let proposal_bytes = sizes::batch(plan, &proposed);
+    let mut text = format!("{} {} {} {}", mid - start, end - mid, full.pops, cached.pops);
+    text.push_str(&format!(" {} {} {}", full.searches, cached.searches, settled.redone));
+    text.push_str(&format!(" {} {} {}", cache_bytes, proposal_bytes, result));
+    text
+}
+
+fn sample(line: &str, clock: &mut Clock) -> Result<String, String> {
+    let f: Vec<&str> = line.split_ascii_whitespace().collect();
+    if f.len() != 5 || f[0] != "reuse" {
+        return Err("syntax".to_string());
+    }
+    let old = board::read(f[1], f[2])?;
+    let plan = pads::read(&old, f[3])?;
+    let state = edits::initial(&old, &plan);
+    let next = edits::prepare(&old, &plan, f[4])?;
+    Ok(measure(&state, &next, &plan, clock))
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, mut clock: Clock) {
+    let mut data = vec![0u8; 4097];
+    let mut n = 0usize;
+    while n < data.len() {
+        let count = input.read(&mut data[n..]).unwrap();
+        if count == 0 { break; }
+        n += count;
+    }
+    if n == data.len() { return; }
+    let text = std::str::from_utf8(&data[..n]).unwrap();
+    let mut samples = 0usize;
+    for line in text.lines() {
+        if samples == 32 { return; }
+        let row = sample(line, &mut clock).unwrap();
+        out.write(row.as_bytes());
+        out.write(b"\n");
+        samples += 1;
+    }
+}

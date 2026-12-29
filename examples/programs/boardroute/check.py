@@ -66,10 +66,32 @@ def wrong_version(engine):
     print("shortcut correct", expected.decode().strip(), "mutant", got.decode().strip())
 
 
+def measure(engine, model):
+    import socket
+    jobs = (HERE / "fixtures/11.txt").read_text().splitlines()
+    wanted = [oracle.profile(line) for line in jobs]
+    data = lines(jobs)
+    cmd = [V, "run", HERE / "profile.vva", *FLAGS, "--engine", engine,
+           *GRANTS, "--grant", "clock"]
+    results = [(engine, run(cmd, data)), ("Rust", run([model], data.replace(b"reuse ", b"profile ")))]
+    print("timers", socket.gethostname(), "ns full reuse | pops full reuse | searches full reuse | redo cacheB proposalsB")
+    for name, output in results:
+        samples = output.decode().splitlines()
+        assert len(samples) == len(jobs) == 4
+        for i, (reply, (counts, text)) in enumerate(zip(samples, wanted)):
+            *fields, result = reply.split(" ", 9)
+            metrics = list(map(int, fields))
+            assert result == text and metrics[4:] == counts, (name, reply, counts, text)
+            for pops, searches in zip(metrics[2:4], counts[:2]):
+                assert searches <= pops <= searches * 251
+            assert min(metrics[:2]) > 0
+            print(name, i, *metrics)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 11))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 12))
     args = parser.parse_args()
     WORK.mkdir(exist_ok=True, parents=True)
     rows = list(cases(args.through))
@@ -78,6 +100,8 @@ def main():
     (WORK / "expected.txt").write_bytes(expected)
     (WORK / "input.txt").write_bytes(data)
     total = len(rows) * 2 + int(args.through >= 8)
+    if args.through >= 11:
+        total += 8
     done = 0
     try:
         model = WORK / "model"
@@ -90,6 +114,9 @@ def main():
         if args.through >= 8:
             wrong_version(args.engine)
             done += 1
+        if args.through >= 11:
+            measure(args.engine, model)
+            done += 8
         if not total or done != total:
             raise AssertionError("incomplete")
     finally:

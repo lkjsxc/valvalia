@@ -40,6 +40,7 @@ pub fn revise(old: &Published, next: &Board, plan: &Plan) -> Layout {
         } else {
             let answer = routing::solve(next, plan, &result.copper, i, &mut work);
             result.pops += work.pops;
+            result.searches += 1;
             result.commit(answer);
         }
     }

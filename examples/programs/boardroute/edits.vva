@@ -1,7 +1,7 @@
 use crate::board::Board;
 use crate::pads::Plan;
 use crate::routing::{self, Layout};
-use crate::number;
+use crate::decimal::number;
 
 pub struct Change {
     pub cell: usize,

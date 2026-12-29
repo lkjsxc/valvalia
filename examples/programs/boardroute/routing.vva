@@ -40,6 +40,7 @@ pub struct Layout {
     pub answers: Vec<Answer>,
     pub copper: Vec<usize>,
     pub pops: usize,
+    pub searches: usize,
 }
 
 pub fn empty(board: &Board) -> Layout {
@@ -47,6 +48,7 @@ pub fn empty(board: &Board) -> Layout {
         answers: Vec::new(),
         copper: vec![0usize; board.walls.len()],
         pops: 0,
+        searches: 0,
     }
 }
 
@@ -104,6 +106,7 @@ pub fn full(board: &Board, plan: &Plan) -> Layout {
     for i in 0..plan.nets.len() {
         let answer = solve(board, plan, &result.copper, i, &mut work);
         result.pops += work.pops;
+        result.searches += 1;
         result.commit(answer);
     }
     result

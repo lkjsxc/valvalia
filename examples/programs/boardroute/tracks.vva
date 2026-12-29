@@ -1,6 +1,6 @@
 use crate::board::Board;
 use crate::pads::Plan;
-use crate::number;
+use crate::decimal::number;
 
 #[derive(Clone)]
 pub struct Route {

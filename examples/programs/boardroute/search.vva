@@ -24,6 +24,7 @@ pub fn neighbors(board: &Board, id: usize) -> Vec<usize> {
 pub struct Buffer {
     frontier: queue::Queue,
     pub settled: Vec<bool>,
+    track_queued: Vec<bool>,
     pub pops: usize,
 }
 
@@ -31,6 +32,7 @@ pub fn buffer() -> Buffer {
     Buffer {
         frontier: queue::new(),
         settled: Vec::new(),
+        track_queued: Vec::new(),
         pops: 0,
     }
 }
@@ -40,11 +42,21 @@ impl Buffer {
         self.frontier.reset();
         self.settled.clear();
         self.settled.resize(size, false);
+        self.track_queued.clear();
+        self.track_queued.resize(size, false);
         self.pops = 0;
         self.frontier.push(Route { cells: vec![start], cost: 0, vias: 0 });
     }
 
     fn extend(&mut self, prefix: &Route, next: usize, weight: usize) {
+        // All incoming unit moves append the same id and the same cost.
+        // The first settled predecessor among them has the best prefix.
+        // A via competes separately because its weight differs. There is
+        // only one incoming via per cell.
+        if weight == 1 {
+            if self.track_queued[next] { return; }
+            self.track_queued[next] = true;
+        }
         let mut cells = prefix.cells.clone();
         cells.push(next);
         let cost = prefix.cost.checked_add(weight).unwrap();

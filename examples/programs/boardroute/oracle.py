@@ -266,3 +266,34 @@ def speculate(b):
         claims.append(name + "=" + show(b, p) + conflicts)
         copper.update(dict.fromkeys(paths[i], name))
     return " ".join(claims) + f" redo={redo} " + result
+
+
+def profile(line):
+    _, a, lower, nets, batch = line.split()
+    b = Board(a, lower)
+    b.nets = [(n, int(x), int(y)) for n, x, y in (s.split(":") for s in nets.split(","))]
+    b.pads = {p: n for n, x, y in b.nets for p in (x, y)}
+    old = b.cells
+    _, paths = serial(b)
+    header = 6 + sum(len(n) + 4 for n, _, _ in b.nets)
+    cache = header + 2 + 2*len(old)
+    prior = {}
+    for i, p in enumerate(paths):
+        cache += 6 + (len(p) if p else len(report(b, i, prior, ())))
+        prior.update(dict.fromkeys(p, b.nets[i][0]))
+    b.cells = change(b, batch)
+    text, winning = serial(b)
+    messages = header
+    redone = searches = 0
+    previous, current = set(), set()
+    for i, p in enumerate(paths):
+        proposal = shortest(b, i, {})
+        messages += 9 + (len(proposal) if proposal else len(report(b, i, {}, ())))
+        redone += bool((not proposal and i) or current.intersection(proposal))
+        opened = any((old[x] == "#" or x in previous) and c == "." and
+                     x not in current for x, c in enumerate(b.cells))
+        searches += bool(not p or opened or current.intersection(p) or
+                         any(b.cells[x] == "#" for x in p))
+        previous.update(p)
+        current.update(winning[i])
+    return [len(paths), searches, redone, cache, messages], text
