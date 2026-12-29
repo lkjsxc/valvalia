@@ -789,19 +789,20 @@ pub(super) fn bound(source: &mut SourceBound) {
     source.origin.projections.truncate(length);
 }
 
-/// The use that turns the exact names of a shared view into bounds. A later read
+/// The use that turns the exact names of a view into bounds. A later read
 /// through a bound stops at the storage. It does not meet what an exclusive reference
 /// stored there lent before, so all of that is used here, as by a call. While the
 /// bound lives, nothing new can be lent from there.
 pub(super) fn use_lent(
-    state: &mut State, types: &[Type], function: &Function, sources: &[SourceBound], parents: &[Parent], line: usize,
+    state: &mut State, types: &[Type], function: &Function, sources: &[SourceBound], parents: &[Parent], mutable: bool,
+    line: usize,
 ) -> Result<(), Diagnostic> {
     let mut lent = Vec::new();
     for source in sources {
         if !leads_on(types, function, source) { continue; }
         let mut links = Vec::new();
         for parent in parents { inherit_parent(&mut links, &parent.along(source)); }
-        lent.push((source.origin.clone(), false, links));
+        lent.push((source.origin.clone(), mutable, links));
     }
     use_reachable(state, types, function, lent, line)
 }
@@ -813,7 +814,7 @@ pub(super) fn install(state: &mut State, mut loan: Loan, types: &[Type], functio
     let root = function.locals[loan.holder.local].ty;
     loan.holder.projections = class_path(types, root, &loan.holder.projections)
         .ok_or_else(|| error(line, "E_BORROW", "invalid stored view class"))?;
-    use_lent(state, types, function, &loan.sources, &loan.parents, line)?;
+    use_lent(state, types, function, &loan.sources, &loan.parents, false, line)?;
     normal(&mut loan, types, function, line)?;
     if let Some(old) = state.loans.get(&loan.holder) { join(&mut loan, old); }
     state.loans.push(loan);

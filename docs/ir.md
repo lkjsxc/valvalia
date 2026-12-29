@@ -1116,7 +1116,7 @@ a view lent before the shared borrow stays. From a bound it stops at the storage
 The loan of a view stored in a container names only bounds, so a walk ends there
 from either name, and [a cursor over a list](../tests/conformance/loan_ancestry/exact_or_bound_list.vva)
 of such views needs no exact name.
-A store into a container, and a shared slice of one value, turns the exact names of
+A store into a container, and a slice of one value, turns the exact names of
 the view into bounds. It therefore uses, as a call does, everything that the named
 storage reaches. [A view lent before it](../tests/conformance/container_views/store_lent_box.vva)
 through a reference stored there has to [end first](../tests/conformance/container_views/store_after_lent.vva).
