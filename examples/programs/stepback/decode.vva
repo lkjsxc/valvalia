@@ -1,0 +1,109 @@
+use crate::trace::{Action, Event, Recording, lookup, THREADS, EVENTS};
+
+pub struct Fault {
+    pub row: usize,
+    pub field: usize,
+    pub reason: &'static str,
+}
+
+pub fn fault(row: usize, field: usize, reason: &'static str) -> Fault {
+    Fault { row, field, reason }
+}
+
+struct BadNumber {
+    row: usize,
+    field: usize,
+}
+
+impl From<BadNumber> for Fault {
+    fn from(e: BadNumber) -> Fault {
+        fault(e.row, e.field, "number")
+    }
+}
+
+pub fn natural(s: &str) -> Option<usize> {
+    if s.is_empty() || s.as_bytes().iter().any(|b| !b.is_ascii_digit()) {
+        return None;
+    }
+    s.parse::<usize>().ok()
+}
+
+fn number(row: usize, field: usize, word: &str) -> Result<usize, BadNumber> {
+    natural(word).ok_or(BadNumber { row, field })
+}
+
+fn valid_name(s: &str) -> bool {
+    if s.is_empty() || s.len() > 32 {
+        return false;
+    }
+    for i in 0..s.len() {
+        let c = s.as_bytes()[i];
+        if c != b'_' && !c.is_ascii_alphabetic() && !(i > 0 && c.is_ascii_digit()) {
+            return false;
+        }
+    }
+    true
+}
+
+fn table(line: &str) -> Result<Vec<String>, Fault> {
+    let mut words = line.split_whitespace();
+    if words.next() != Some("symbols") {
+        return Err(fault(1, 1, "symbols"));
+    }
+    let mut names: Vec<String> = Vec::new();
+    for word in words {
+        if names.len() == 128 || !valid_name(word) || lookup(&names, word).is_some() {
+            return Err(fault(1, names.len() + 2, "name"));
+        }
+        names.push(word.to_string());
+    }
+    Ok(names)
+}
+
+pub fn event(line: &str, names: &[String], pos: usize, row: usize) -> Result<Event, Fault> {
+    let w: Vec<&str> = line.split_whitespace().collect();
+    if w.len() < 3 {
+        return Err(fault(row, w.len() + 1, "event"));
+    }
+    let thread = number(row, 1, w[0])?;
+    if thread >= THREADS {
+        return Err(fault(row, 1, "thread"));
+    }
+    let source = number(row, 2, w[1])?;
+    if source == 0 || source > 999999 {
+        return Err(fault(row, 2, "line"));
+    }
+    let mut e = Event {
+        pos, thread, line: source, action: Action::Return, symbol: 0, value: 0,
+    };
+    if w[2] == "return" && w.len() == 3 {
+        return Ok(e);
+    }
+    if w[2] == "enter" && w.len() == 4 {
+        e.action = Action::Enter;
+    } else if w[2] == "set" && w.len() == 5 {
+        e.action = Action::Set;
+    } else {
+        return Err(fault(row, 3, "event"));
+    }
+    e.symbol = lookup(names, w[3]).ok_or(fault(row, 4, "name"))?;
+    if e.action == Action::Set {
+        e.value = w[4].parse::<i64>().map_err(|_| fault(row, 5, "number"))?;
+    }
+    Ok(e)
+}
+
+pub fn read(lines: &[&str]) -> Result<Recording, Fault> {
+    if lines.is_empty() {
+        return Err(fault(1, 1, "symbols"));
+    }
+    let names = table(lines[0])?;
+    let mut events = Vec::new();
+    for i in 1..lines.len() {
+        if i > EVENTS {
+            return Err(fault(i + 1, 1, "events"));
+        }
+        events.push(event(lines[i], &names, i, i + 1)?);
+    }
+    Ok(Recording { names, events })
+}

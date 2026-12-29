@@ -1,0 +1,22 @@
+symbols f g x
+0 1 enter f
+0 2 enter g
+0 1 enter f
+0 3 return
+1 1 enter g
+0 3 return
+0 2 enter g
+0 3 return
+0 2 enter f
+0 3 return
+0 2 enter g
+0 3 return
+0 2 enter f
+0 3 return
+0 2 enter g
+0 3 return
+0 2 enter g
+0 3 return
+0 4 return
+0 1 enter f
+0 2 enter g

@@ -1,0 +1,2 @@
+stop 5 thread 0 line 3 actor 3
+event 2 frame 1 - -> 4

@@ -1,0 +1,49 @@
+// Candidates are event positions. Zero is a valid cursor but never an
+// event, so a backwards search at stop one has no candidates.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Direction {
+    Forward,
+    Backward,
+}
+
+pub fn direction(token: &str) -> Option<Direction> {
+    if token == "+" {
+        Some(Direction::Forward)
+    } else if token == "-" {
+        Some(Direction::Backward)
+    } else {
+        None
+    }
+}
+
+pub struct Path {
+    at: usize,
+    end: usize,
+    way: Direction,
+}
+
+pub fn from(at: usize, end: usize, way: Direction) -> Path {
+    Path { at, end, way }
+}
+
+impl Iterator for Path {
+    type Item = usize;
+
+    fn next(&mut self) -> Option<usize> {
+        match self.way {
+            Direction::Forward => {
+                if self.at >= self.end {
+                    return None;
+                }
+                self.at += 1;
+            }
+            Direction::Backward => {
+                if self.at <= 1 {
+                    return None;
+                }
+                self.at -= 1;
+            }
+        }
+        Some(self.at)
+    }
+}

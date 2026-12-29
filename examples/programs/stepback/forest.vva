@@ -1,0 +1,123 @@
+use crate::trace::{Recording, Action, THREADS};
+use crate::decode::natural;
+use std::collections::VecDeque;
+
+struct Call<'a> {
+    name: &'a str,
+    enter: usize,
+    exit: Option<usize>,
+    parent: usize,
+    children: Vec<Call<'a>>,
+}
+
+// The log is already validated. Each recursive descent consumes one enter
+// through its matching return, or the rest of an unfinished recording.
+fn read_call<'a>(log: &'a Recording, at: &mut usize, parent: usize) -> Call<'a> {
+    let head = log.events[*at];
+    *at += 1;
+    let mut children = Vec::new();
+    let mut exit = None;
+    while *at < log.events.len() {
+        let e = log.events[*at];
+        if e.thread != head.thread || e.action == Action::Set {
+            *at += 1;
+        } else if e.action == Action::Return {
+            exit = Some(e.pos);
+            *at += 1;
+            break;
+        } else {
+            children.push(read_call(log, at, head.pos));
+        }
+    }
+    Call {
+        name: log.names[head.symbol].as_str(),
+        enter: head.pos, exit, parent, children,
+    }
+}
+
+fn walk(log: &Recording, thread: usize, out: &mut String) {
+    let mut fringe = VecDeque::with_capacity(3);
+    let mut at = 0usize;
+    while at < log.events.len() {
+        if log.events[at].thread == thread {
+            fringe.push_back(read_call(log, &mut at, 0));
+        } else {
+            at += 1;
+        }
+    }
+    out.push_str(&format!("roots {}\n", fringe.len()));
+    while let Some(node) = fringe.pop_front() {
+        let end = match node.exit {
+            Some(p) => p.to_string(),
+            None => "-".to_string(),
+        };
+        out.push_str(&format!("call {} {} {} parent {}\n",
+                              node.enter, node.name, end, node.parent));
+        for child in node.children {
+            fringe.push_back(child);
+        }
+    }
+}
+
+struct Hit<'a> {
+    name: &'a str,
+    thread: usize,
+}
+
+struct Index<'a> {
+    hits: Vec<Hit<'a>>,
+}
+
+impl<'a> Index<'a> {
+    fn matching(&self, thread: usize) -> impl Iterator<Item=&Hit<'a>> + '_ {
+        self.hits.iter().filter(move |h| h.thread == thread)
+    }
+}
+
+// Collect through a loop. Returning map(...).collect() on the same
+// opaque iterator loses the table origin on the pinned compiler.
+fn collect<'a>(index: &Index<'a>, thread: usize) -> Vec<&'a str> {
+    let mut names = Vec::new();
+    for hit in index.matching(thread) {
+        names.push(hit.name);
+    }
+    names
+}
+
+fn names(log: &Recording, thread: usize, out: &mut String) {
+    let selected;
+    {
+        let mut hits = Vec::new();
+        for e in &log.events {
+            if e.action == Action::Enter {
+                hits.push(Hit { name: log.names[e.symbol].as_str(), thread: e.thread });
+            }
+        }
+        let index = Index { hits };
+        selected = collect(&index, thread);
+    }
+    out.push_str("names");
+    for name in selected {
+        out.push(' ');
+        out.push_str(name);
+    }
+    out.push('\n');
+}
+
+pub fn command(words: &[&str], log: &Recording, out: &mut String) -> bool {
+    if words.len() != 2 || (words[0] != "tree" && words[0] != "names") {
+        return false;
+    }
+    if let Some(t) = natural(words[1]) {
+        if t < THREADS {
+            if words[0] == "tree" {
+                walk(log, t, out);
+            } else {
+                names(log, t, out);
+            }
+            return true;
+        }
+    }
+    out.push_str("bad thread\n");
+    true
+}

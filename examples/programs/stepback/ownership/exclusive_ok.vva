@@ -1,0 +1,11 @@
+use std::task;
+fn edit(stack: &mut Vec<usize>) -> usize {
+    stack.push(3);
+    stack.len()
+}
+pub fn main() {
+    let mut stack = vec![1usize];
+    let mut other = vec![2usize];
+    let (job, n) = task::spawn(move || edit(&mut stack), move || edit(&mut other));
+    assert!(job.join() + n == 4);
+}

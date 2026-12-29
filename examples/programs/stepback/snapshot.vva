@@ -1,0 +1,61 @@
+// Fixed-width words make the checkpoint payload directly countable.
+// Only small nonnegative IDs and lengths are cast. Local values stay i64.
+use crate::stack::{Frame, Local, Stack, empty};
+
+fn pack(frame: &Frame, words: &mut Vec<i64>) {
+    if let Some(parent) = frame.caller.as_ref() {
+        pack(parent, words);
+    }
+    words.push(frame.id as i64);
+    words.push(frame.function as i64);
+    words.push(frame.locals.len() as i64);
+    for item in &frame.locals {
+        words.push(item.key as i64);
+        words.push(item.value);
+    }
+}
+
+pub fn save(stacks: &[Stack]) -> Vec<i64> {
+    let mut words = Vec::new();
+    for state in stacks {
+        words.push(state.last as i64);
+        words.push(state.depth as i64);
+        if let Some(top) = state.top.as_ref() {
+            pack(top, &mut words);
+        }
+    }
+    words
+}
+
+fn unpack(words: &[i64], at: &mut usize, state: &mut Stack) {
+    let id = words[*at] as usize;
+    let function = words[*at + 1] as usize;
+    let count = words[*at + 2] as usize;
+    *at += 3;
+    let mut locals = Vec::with_capacity(count);
+    for _ in 0..count {
+        let key = words[*at] as usize;
+        let value = words[*at + 1];
+        locals.push(Local { key, value });
+        *at += 2;
+    }
+    let caller = state.top.take();
+    state.top = Some(Box::new(Frame { id, function, locals, caller }));
+    state.live += count;
+    state.depth += 1;
+}
+
+// Private in-memory encoding, only produced by save on validated state.
+pub fn load(words: &[i64]) -> Vec<Stack> {
+    let mut states = empty();
+    let mut at = 0usize;
+    for i in 0..states.len() {
+        states[i].last = words[at] as usize;
+        let depth = words[at + 1] as usize;
+        at += 2;
+        for _ in 0..depth {
+            unpack(words, &mut at, &mut states[i]);
+        }
+    }
+    states
+}

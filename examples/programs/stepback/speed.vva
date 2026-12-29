@@ -1,0 +1,116 @@
+// Time just the query loop. Input, validation, checkpoint construction,
+// comparison and printing happen outside the two clock reads.
+mod trace;
+mod decode;
+mod timeline;
+mod stack;
+mod reverse;
+mod cursor;
+mod snapshot;
+mod index;
+mod route;
+mod watch;
+
+use crate::trace::Recording;
+use crate::timeline::Timeline;
+use crate::route::Direction;
+use crate::watch::Key;
+
+struct Answer {
+    stop: usize,
+    depth: usize,
+    other_depth: usize,
+    top: usize,
+    hit: usize,
+    before: Option<i64>,
+    after: Option<i64>,
+}
+
+struct Sample {
+    duration: usize,
+    replayed: usize,
+    examined: usize,
+    bytes: usize,
+    answers: Vec<Answer>,
+}
+
+fn run(log: &Recording, history: &Timeline, goals: &[usize],
+       spacing: usize, clock: &mut Clock) -> Sample {
+    let mut cur = cursor::start();
+    let mut bytes = 0usize;
+    if spacing > 0 {
+        let table = index::build(history, spacing).unwrap();
+        bytes = table.bytes;
+        cur.index = Some(table);
+    }
+    let key = Key {
+        frame: 1,
+        function: history.changes[0].function,
+        thread: 0,
+        name: trace::lookup(&log.names, "x").unwrap(),
+    };
+    let mut examined = 0usize;
+    let mut answers = Vec::with_capacity(goals.len());
+    let begin = clock.nanoseconds().unwrap();
+    for goal in goals {
+        cur.seek(log, *goal);
+        let (hit, count) = watch::search(&cur, history, key, Direction::Backward, true);
+        examined += count;
+        let mut answer = Answer {
+            stop: cur.stop,
+            depth: cur.stacks[0].depth,
+            other_depth: cur.stacks[1].depth,
+            top: 0,
+            hit: 0,
+            before: None,
+            after: None,
+        };
+        if let Some(frame) = cur.stacks[0].top.as_ref() {
+            answer.top = frame.id;
+        }
+        if let Some(c) = hit {
+            answer.hit = c.event.pos;
+            answer.before = c.old;
+            answer.after = c.new;
+        }
+        answers.push(answer);
+    }
+    let end = clock.nanoseconds().unwrap();
+    Sample { duration: end - begin, replayed: cur.replayed, examined, bytes, answers }
+}
+
+fn describe(sample: &Sample, out: &mut Stdout) {
+    let mut text = format!("{} {} {} {}\n",
+        sample.replayed, sample.bytes, sample.examined, sample.duration);
+    for answer in &sample.answers {
+        text.push_str(&format!("{} {} {} {} {} {} {}\n",
+            answer.stop, answer.depth, answer.other_depth, answer.top,
+            answer.hit, stack::value(answer.before), stack::value(answer.after)));
+    }
+    out.write(text.as_bytes());
+}
+
+// Benchmark fixtures consist of a normal trace followed by one probes
+// line of valid targets. This entry only accepts the harness input.
+pub fn main(mut input: Stdin, mut out: Stdout, mut clock: Clock) {
+    let bytes = input.read_to_end().unwrap();
+    let text = std::str::from_utf8(&bytes).unwrap();
+    let mut lines = Vec::new();
+    for line in text.lines() {
+        if line.starts_with("probes ") {
+            let log = decode::read(&lines).unwrap();
+            let history = timeline::validate(&log.events).unwrap();
+            let mut goals = Vec::new();
+            for token in line.split_whitespace().skip(1) {
+                goals.push(token.parse::<usize>().unwrap());
+            }
+            let base = run(&log, &history, &goals, 0, &mut clock);
+            describe(&base, &mut out);
+            let indexed = run(&log, &history, &goals, 8, &mut clock);
+            describe(&indexed, &mut out);
+            lines.clear();
+        } else {
+            lines.push(line);
+        }
+    }
+}

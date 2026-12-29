@@ -1,0 +1,7 @@
+use std::task;
+pub fn main() {
+    let (job, n) = task::spawn(|| 2usize, || 3usize);
+    let size = job.join();
+    assert!(job.join() + n == 5);
+    assert!(size + n == 5);
+}
