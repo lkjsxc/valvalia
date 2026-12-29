@@ -177,6 +177,17 @@ fn edit<'a>(rules: &mut Rules<'a>, w: &[&'a str], names: &[&str]) -> Option<&'st
     Some("set")
 }
 
+fn watch_hit(events: &[Event], k: usize, key: (usize,usize,&str)) -> Option<String> {
+    let (t,id,name) = key;
+    let e = events[k-1];
+    if e.t != t || e.op != "set" || e.name != name {return None;}
+    let s = replay(events,k-1);
+    let frame = s[t].last()?;
+    let old = frame.vars.get(name).copied();
+    if id != frame.id || old == Some(e.value) {return None;}
+    Some(format!("event {k} frame {id} {} -> {}\n",val(old),e.value))
+}
+
 fn session(lines: &[&str]) -> Result<String,String> {
     let cut = lines.iter().position(|s| *s == "script")
         .ok_or_else(|| format!("error {} 1 script",lines.len()+1))?;
@@ -184,6 +195,7 @@ fn session(lines: &[&str]) -> Result<String,String> {
     let mut stacks: Stacks = Default::default();
     let mut changes = String::new();
     for &e in &events { changes.push_str(&apply(&mut stacks, e)?); }
+    let mut watch: Option<(usize, usize, &str)> = None;
     let mut rules = Rules::new();
     let mut selected = 0;
     let mut stop = 0usize;
@@ -214,6 +226,30 @@ fn session(lines: &[&str]) -> Result<String,String> {
                     }
                 });
                 land(&events,&mut stop,goal,&mut out);
+            }
+            [op @ ("last"|"watch"), id, name] => {
+                if let Some(num) = number(id).filter(|n| names.contains(name) &&
+                    replay(&events,stop)[selected].iter().any(|f| f.id==*n)) {
+                    let key = (selected,num,*name);
+                    if *op == "watch" {
+                        watch = Some(key);
+                        writeln!(out,"watch {num} {name}").unwrap();
+                    } else {
+                        let hit = (1..=stop).rev().find_map(|p| watch_hit(&events,p,key));
+                        out.push_str(&hit.unwrap_or_else(|| "miss\n".into()));
+                    }
+                } else {out.push_str("bad watch\n");}
+            }
+            ["find", dir @ ("+" | "-")] => {
+                if let Some(key) = watch.filter(|k| k.0 == selected) {
+                    let hit = positions(stop,events.len(),dir).into_iter().find_map(|p|
+                        watch_hit(&events,p,key).map(|desc| (p,desc)));
+                    if let Some((k,result)) = hit {
+                        stop=k;
+                        out.push_str(&position(&events,k));
+                        out.push_str(&result);
+                    } else {out.push_str("miss\n");}
+                } else {out.push_str("bad watch\n");}
             }
             ["thread",n] => match number(n).filter(|t| *t < 8) {
                 Some(t) => {selected = t; writeln!(out,"selected {t}").unwrap();}

@@ -48,3 +48,10 @@ way. `over` requires the resulting depth to be at most the starting depth,
 nearest selected-thread hit strictly beyond the cursor. Conditions use
 the acting frame after enter or set and just before return. Missing locals
 fail equality even for zero.
+
+`watch FRAME LOCAL` chooses a live frame on the selected thread by its
+enter event. The local may still be absent. `find +` or `find -` moves
+strictly to a change, printing its stop, actor, old and new value. A watch
+retains that identity across returns, and only works on its own thread.
+`last FRAME LOCAL` reports the most recent change **including** the cursor
+without moving. Repeated writes of the same value and returns do not count.

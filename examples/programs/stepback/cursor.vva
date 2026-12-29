@@ -3,13 +3,14 @@ use crate::trace::{Recording, THREADS};
 use crate::decode::natural;
 
 pub struct Cursor {
+    pub watch: Option<crate::watch::Key>,
     pub selected: usize,
     pub stop: usize,
     pub stacks: Vec<Stack>,
 }
 
 pub fn start() -> Cursor {
-    Cursor { selected: 0, stop: 0, stacks: empty() }
+    Cursor { watch: None, selected: 0, stop: 0, stacks: empty() }
 }
 
 fn frame_text(frame: &Frame, names: &[String], out: &mut String) {

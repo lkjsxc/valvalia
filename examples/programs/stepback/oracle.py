@@ -78,7 +78,17 @@ class Snapshot:
         cond = rules[name, line]
         return not cond or values.get(cond[0]) == int(cond[1])
 
+    def writes(self, key):
+        thread, frame, name = key
+        hits = []
+        for i, e in enumerate(self.events[1:], 1):
+            if e[0] == thread and e[2:4] == ("set", name) and self.actors[i][0] == frame:
+                if self.states[i-1][thread][-1][2] != self.states[i][thread][-1][2]:
+                    hits.append(i)
+        return hits
+
     def execute(self, commands):
+        watch = None
         rules = {}
         t = 0
         k = 0
@@ -133,6 +143,27 @@ class Snapshot:
                     text += self.position(k)
                 else:
                     text += "miss\n"
+            elif op in ("watch", "last"):
+                fid, name = int(args[0]), args[1]
+                if name not in self.names or fid not in [f[0] for f in self.states[k][t]]:
+                    text += "bad watch\n"
+                elif op == "watch":
+                    watch = t, fid, name
+                    text += f"watch {fid} {name}\n"
+                else:
+                    hits = [i for i in self.writes((t, fid, name)) if i <= k]
+                    text += self.changes[hits[-1]] if hits else "miss\n"
+            elif op == "find":
+                if watch is None or watch[0] != t:
+                    text += "bad watch\n"
+                else:
+                    forward = args[0] == "+"
+                    hits = [i for i in self.writes(watch) if (i > k if forward else i < k)]
+                    if hits:
+                        k = hits[0] if forward else hits[-1]
+                        text += self.position(k) + self.changes[k]
+                    else:
+                        text += "miss\n"
             elif op == "where":
                 text += self.position(k)
             elif op in ("names", "tree"):

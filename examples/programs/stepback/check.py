@@ -1,5 +1,6 @@
 """Compare complete transcripts, one compiler invocation for a suite of sessions."""
 from oracle import session
+import shutil
 import argparse
 import os
 from pathlib import Path
@@ -108,6 +109,49 @@ def cases(n):
                           "thread 0", "continue -", "where"])
 
 
+    if n >= 8:
+        yield regression()
+        for trace in [RECUR, MIXED, *short_traces()]:
+            t = trace.splitlines()[1].split()[0]
+            cmds = [f"thread {t}", "watch 1 x", "seek 1", "watch 1 x", "last 1 x", "find +",
+                    "last 1 x", "find +", "find -", "last 1 y", "thread 7", "find -"]
+            yield session("watch", trace, cmds)
+        yield session("unchanged", MIXED, ["seek 3", "thread 1", "watch 3 x", "find +",
+                      "find +", "seek 11", "find -", "last 3 x", "watch 1 x", "find -"])
+
+
+def regression():
+    case = session("recursive writer", RECUR, (FIX/"last.script").read_text().splitlines())
+    if case[2] != (FIX/"last.out").read_text():
+        raise ValueError("recursive fixture and oracle disagree")
+    return case
+
+
+def mutant(command, tmp):
+    _, source, want = regression()
+    scratch = tmp / "wrong"
+    scratch.mkdir()
+    for path in HERE.glob("*.vva"):
+        shutil.copy(path, scratch)
+    path = scratch/"watch.vva"
+    text = path.read_text()
+    if text.count("c.id == key.frame") != 1:
+        raise ValueError("mutation site")
+    path.write_text(text.replace("c.id == key.frame", "c.function == key.function"))
+    changed = command.copy()
+    changed[2] = scratch/"main.vva"
+    got = run(changed, source.encode())
+    wrong = want.replace("event 2 frame 1 - -> 4", "event 4 frame 3 - -> 9")
+    if got != (wrong+".\n").encode() or wrong == want:
+        raise ValueError(f"unexpected mutation outcome {got!r}")
+    try:
+        verify("mutant", [regression()], got)
+    except ValueError:
+        print(f"mutation rejected: expected {want.splitlines()[-1]}, observed {wrong.splitlines()[-1]}")
+        return
+    raise ValueError("mutation survived")
+
+
 def run(cmd, data=b"", timeout=45):
     return subprocess.run(cmd, input=data, stdout=subprocess.PIPE, check=True, timeout=timeout).stdout
 
@@ -138,6 +182,8 @@ def check(engine, n, tmp):
         command = [COMPILER, "run", HERE/"main.vva", *FLAGS, "--engine", engine,
                    "--grant", "input", "--grant", "out"]
         verify(engine, suite, run(command, data))
+        if n >= 8:
+            mutant(command, tmp)
         completed = len(suite)
         print(f"Rust and {engine} matched {len(expected)} bytes")
     finally:
@@ -149,7 +195,7 @@ def check(engine, n, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 8))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 9))
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT/"target") as name:

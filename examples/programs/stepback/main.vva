@@ -1,3 +1,4 @@
+mod watch;
 mod breaks;
 mod route;
 mod stepping;
@@ -26,6 +27,7 @@ fn command(rules: &mut breaks::Rules, cur: &mut cursor::Cursor, log: &Recording,
         let words: Vec<&str> = line.split_whitespace().collect();
         if forest::command(&words, log, output)
             || rules.command(cur, &words, log, history, output)
+            || watch::command(cur, &words, log, history, output)
             || stepping::command(cur, &words, log, history, output)
             || cur.navigate(&words, log, history, output) {
             return;
