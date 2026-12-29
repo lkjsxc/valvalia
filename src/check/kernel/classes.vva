@@ -39,6 +39,35 @@ pub(super) fn unnamed_views(types: &[Type], root: usize) -> bool {
     false
 }
 
+/// Whether owned storage of this type can hold an exclusive reference, by itself
+/// or in a guard. A path can go on through it, and something can be lent there.
+fn lends(types: &[Type], root: usize) -> bool {
+    let mut pending = vec![root];
+    let mut seen = BTreeSet::new();
+    while let Some(ty) = pending.pop() {
+        if !seen.insert(ty) { continue; }
+        match &types[ty].kind {
+            TypeKind::Ref { mutable: true, .. } => return true,
+            TypeKind::Ref { .. } => {}
+            TypeKind::Guard { reference, .. } => pending.push(*reference),
+            kind => pending.extend_from_slice(&children(kind)),
+        }
+    }
+    false
+}
+/// An exact name of local storage from which a walk can go on through a stored
+/// exclusive reference to what it lent. A bound over that storage stops there.
+pub(super) fn leads_on(types: &[Type], function: &Function, source: &SourceBound) -> bool {
+    if !source.exact { return false; }
+    let Root::Local(local) = source.origin.root else { return false; };
+    let mut ty = function.locals[local].ty;
+    for step in &source.origin.projections {
+        let Some(next) = concrete_step(types, ty, step) else { return true; };
+        ty = next;
+    }
+    lends(types, ty)
+}
+
 pub(super) fn forbidden(types: &[Type], root: usize) -> Option<String> {
     let mut pending = vec![root];
     let mut seen = BTreeSet::new();
