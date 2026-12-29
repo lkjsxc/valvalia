@@ -78,7 +78,7 @@ def rows(check):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 6), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 7), required=True)
     args = parser.parse_args()
     Path("target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir="target") as folder:
@@ -104,6 +104,15 @@ def main():
                 from pipe_test import interactive
                 interactive(check.command, oracle.SCRATCH)
                 check.count += 1
+        if args.through >= 6:
+            for roll, peaks in [(["#", "."] * 201, "1 1 2"),
+                                (["#.#.#.#"] * 300 + ["#######"], "8 8 12"),
+                                (["#.#", "###", "#.#", "###"], "3 3 4")]:
+                result = oracle.replies(roll, 4)
+                result.insert(-1, f"peaks {peaks}\n")
+                header = f"{len(roll[0])} 4 stats"
+                data = "\n".join([header, *roll, "end", ""]).encode()
+                check.expect("reuse", data, "".join(result).encode())
         print(f"complete {args.engine} stages 1..{args.through} PASS {check.count} cases")
 
 

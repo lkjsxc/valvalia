@@ -1,9 +1,11 @@
 use crate::contact::overlap;
+use crate::storage::{Peaks, dense};
 use crate::forest::Forest;
 use crate::geometry::Summary;
 use crate::runs::{Run, scan};
 
 pub struct Front {
+    pub peaks: Peaks,
     groups: Vec<Summary>,
     runs: Vec<Run>,
     labels: Vec<usize>,
@@ -12,11 +14,12 @@ pub struct Front {
 
 impl Front {
     pub fn new(rule: usize) -> Front {
-        Front { groups: Vec::new(), runs: Vec::new(), labels: Vec::new(), rule }
+        Front { peaks: Peaks::new(), groups: Vec::new(), runs: Vec::new(), labels: Vec::new(), rule }
     }
 
     pub fn advance(&mut self, row: usize, marks: &[u8]) -> Vec<Summary> {
         let groups = std::mem::take(&mut self.groups);
+        let old = groups.len();
         let mut forest = Forest::new(groups);
         let mut runs = Vec::new();
         let mut labels = Vec::new();
@@ -39,6 +42,8 @@ impl Front {
             labels.push(id);
         }
         let (live, closed) = forest.finish(&mut labels);
+        self.peaks.observe(self.runs.len(), runs.len(), old, live.len() + closed.len(), marks.len());
+        assert!(dense(&labels, live.len()));
         self.groups = live;
         self.runs = runs;
         self.labels = labels;

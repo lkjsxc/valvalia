@@ -5,6 +5,8 @@ mod contact;
 mod forest;
 mod front;
 mod output;
+mod storage;
+mod plan;
 
 use input::{Fault, Reader};
 use front::Front;
@@ -14,8 +16,9 @@ fn report(out: &mut Stdout, row: usize, error: Fault) {
     out.write(format!("error {} {} {}\n", row, error.column, error.reason).as_bytes());
 }
 
-fn roll(reader: &mut Reader, out: &mut Stdout, size: (usize, usize)) -> bool {
-    let (width, rule) = size;
+fn roll(reader: &mut Reader, out: &mut Stdout, size: plan::Plan) -> bool {
+    let width = size.width;
+    let rule = size.rule;
     let mut state = Front::new(rule);
     let mut row = 0usize;
     let mut totals = Totals::new();
@@ -33,6 +36,9 @@ fn roll(reader: &mut Reader, out: &mut Stdout, size: (usize, usize)) -> bool {
                 if rule == 0 {
                     out.write(b"end\n");
                 } else {
+                    if size.stats {
+                        state.peaks.write(out);
+                    }
                     totals.end(state.flush(), out);
                 }
                 return true;
@@ -45,26 +51,10 @@ fn roll(reader: &mut Reader, out: &mut Stdout, size: (usize, usize)) -> bool {
     }
 }
 
-fn next(reader: &mut Reader) -> Result<Option<(usize, usize)>, Fault> {
-    let Some(line) = reader.header()? else {
-        return Ok(None);
-    };
-    if line.ends_with(b" 8") {
-        return Ok(Some((input::width(&line[..line.len() - 2])?, 8)));
-    }
-    if line.ends_with(b" 4") {
-        return Ok(Some((input::width(&line[..line.len() - 2])?, 4)));
-    }
-    if line.ends_with(b" runs") {
-        return Ok(Some((input::width(&line[..line.len() - 5])?, 0)));
-    }
-    Ok(Some((input::width(&line)?, 4)))
-}
-
 pub fn main(input: Stdin, mut out: Stdout) {
     let mut reader = Reader::new(input);
     loop {
-        match next(&mut reader) {
+        match plan::next(&mut reader) {
             Ok(Some(width)) => {
                 if !roll(&mut reader, &mut out, width) {
                     return;

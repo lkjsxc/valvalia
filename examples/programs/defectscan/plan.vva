@@ -1,0 +1,36 @@
+use crate::input::{Reader, Fault, width, fault};
+
+pub struct Plan {
+    pub width: usize,
+    pub rule: usize,
+    pub stats: bool,
+}
+
+fn parse(header: &[u8]) -> Result<Plan, Fault> {
+    let mut stop = 0usize;
+    while stop < header.len() && header[stop] != b' ' {
+        stop += 1;
+    }
+    let columns = width(&header[..stop])?;
+    let suffix = &header[stop..];
+    let mut rule = 4usize;
+    let mut stats = false;
+    if suffix == b" runs" {
+        rule = 0;
+    } else if suffix == b" 8" || suffix == b" 8 stats" {
+        rule = 8;
+        stats = suffix.ends_with(b" stats");
+    } else if suffix == b" 4 stats" {
+        stats = true;
+    } else if !suffix.is_empty() && suffix != b" 4" {
+        return Err(fault(stop, "header"));
+    }
+    Ok(Plan { width: columns, rule, stats })
+}
+
+pub fn next(reader: &mut Reader) -> Result<Option<Plan>, Fault> {
+    let Some(line) = reader.header()? else {
+        return Ok(None);
+    };
+    Ok(Some(parse(&line)?))
+}
