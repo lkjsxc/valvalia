@@ -105,6 +105,9 @@ def check(engine, n, work, exhaustive):
         timer = [V, "run", HERE / "speed.vva", *FLAGS, "--engine", engine,
                  "--grant", "out", "--grant", "clock"]
         timings.check(run(timer), run([fast]), engine)
+    if n >= 12:
+        import mistakes
+        mistakes.check(engine, work, V, FLAGS, run)
     print(f"PASS {engine} through {n}, Rust + Python, {len(logs)} logs, "
           f"{sum(map(len, logs))} events, {len(answer)} bytes")
 

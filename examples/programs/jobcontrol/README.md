@@ -9,8 +9,8 @@ its library and put rustc (edition 2021) on PATH.
 ```sh
 p=examples/programs/jobcontrol
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter --grant input --grant out < "$p/fixtures/01.log"
-python3 -B "$p/check.py" interpreter --through 11
-python3 -B "$p/check.py" native --through 11
+python3 -B "$p/check.py" interpreter --through 12
+python3 -B "$p/check.py" native --through 12
 rustc --edition=2021 "$p/model.rs" -o target/job-model
 target/job-model < "$p/fixtures/01.log"
 ```
@@ -107,3 +107,14 @@ done
 rustc --edition=2021 -O "$p/speed.rs" -o target/job-speed
 target/job-speed
 ```
+
+## Compiler controls
+
+The checker runs mistakes/good.vva, then makes six independent one-use
+changes in scratch files. It checks location, code and reason. Settling
+twice and joining twice must give E_MOVE. Leaving before settlement must
+give E_OBLIGATION. Keeping the name after settlement and editing a borrowed
+member must give E_BORROW. Sending Stdout to a worker must give E_AUTHORITY
+at the paired call. The Rust projection rejects double use and the two loan
+errors. Ordinary Rust allows the early drop and moving a writer to a scoped
+worker. Only the passing control needs out and threads=2.
