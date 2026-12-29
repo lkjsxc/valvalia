@@ -9,6 +9,7 @@ pub struct Worker {
 }
 
 pub struct Team {
+    pub version: usize,
     pub members: Vec<Worker>,
     pub interests: Vec<usize>,
 }
@@ -34,7 +35,7 @@ pub fn prepare(h: &Heap) -> Team {
             }
         }
     }
-    Team { members, interests }
+    Team { version: 0, members, interests }
 }
 
 fn route(interests: &[usize], owner: usize, round: &Round) -> Vec<usize> {
@@ -54,12 +55,15 @@ pub fn visit(worker: &mut Worker, interests: &[usize], round: &Round) {
     let mut proposals = Vec::new();
     for hit in &hits {
         proposals.push(Proposal {
+            query: round.query,
             target: hit.target,
             rule: hit.rule,
             depth: round.depth,
         });
     }
     worker.reply = Some(Batch {
+        query: round.query,
+        step: round.depth,
         worker: worker.owner,
         proposals,
         received: inbox.len(),
@@ -88,4 +92,14 @@ pub fn visits(team: &Team) -> usize {
         count += worker.index.visits;
     }
     count
+}
+
+// A query starts only between joins. Invalidate every receipt,
+// including those held by the owner, before reusing any slot.
+pub fn restart(team: &mut Team) {
+    team.version += 1;
+    for member in team.members.iter_mut() {
+        waiting::reset(&mut member.index);
+        member.reply = None;
+    }
 }

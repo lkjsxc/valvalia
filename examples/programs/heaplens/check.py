@@ -145,6 +145,16 @@ def cases(n):
         yield text + "\n?serial?reverse", Graph(text).workers() * 2
 
 
+    if n >= 9:
+        for text in [fixture("weak"), fixture("weak") + "\nobject 4 1 Extra\nedge 7 1 x 4"]:
+            g = Graph(text)
+            for a, b in [("doc", "cache"), ("cache", "doc")]:
+                yield text + f"\n?switch {a} {b}", (
+                    "rejected query\nrejected step\n" + g.workers([b])
+                    + "restored\n" + g.workers())
+        yield fixture("weak") + "\n?switch doc absent", "error unknown-root\n"
+
+
 def compare(label, actual, expected):
     if actual != expected:
         diff = difflib.unified_diff(expected.splitlines(True), actual.splitlines(True),
@@ -200,7 +210,7 @@ def check(engine, n):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", type=int, choices=range(1, 9), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 10), required=True)
     parser.add_argument("--mutant", action="store_true")
     args = parser.parse_args()
     try:

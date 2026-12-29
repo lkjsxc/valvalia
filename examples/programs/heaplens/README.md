@@ -7,8 +7,8 @@ and Python 3 on PATH for comparisons.
 ```sh
 p=examples/programs/heaplens
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$p/fixtures/document.heap"
-python3 -B "$p/check.py" interpreter --through 8
-python3 -B "$p/check.py" native --through 8
+python3 -B "$p/check.py" interpreter --through 9
+python3 -B "$p/check.py" native --through 9
 ```
 
 Use one record per line with whitespace between words. Blank lines are ignored.
@@ -62,3 +62,8 @@ own rules by ID modulo four. Each batches row gives the round and one
 `partition=unique-inputs/proposals` pair per worker. Reverse consumes the
 same batches in reverse order, including their contents, after recording
 them in partition order.
+
+`?switch A B` stops the query omitting A after its first join. A new query
+omitting B rejects the old replies and a future step before applying either.
+It finishes on the reused index, then reruns all roots and compares with a
+fresh team. Query versions belong to one team within one snapshot.

@@ -10,9 +10,10 @@ pub struct Session {
     pub log: String,
 }
 
-pub fn start(h: &Heap, omitted: &[bool]) -> Session {
+pub fn start(h: &Heap, team: &mut Team, omitted: &[bool]) -> Session {
+    workers::restart(team);
     let answer = mark::start(h, omitted);
-    let round = messages::initial(h, &answer);
+    let round = messages::initial(h, &answer, team.version);
     Session { answer, round, log: String::new() }
 }
 
@@ -32,12 +33,21 @@ fn apply(s: &mut Session, replies: Vec<Batch>) {
             indexed::accept(&mut s.answer, &mut next, proposal.target, proposal.rule);
         }
     }
-    s.round = Round { frontier: next, depth: s.answer.rounds + 1 };
+    s.round = Round { query: s.round.query, frontier: next, depth: s.answer.rounds + 1 };
 }
 
 pub fn receive(s: &mut Session, mut replies: Vec<Batch>, reverse: bool) -> Result<(), &'static str> {
     for reply in &replies {
+        if reply.query != s.round.query {
+            return Err("query");
+        }
+        if reply.step != s.round.depth {
+            return Err("step");
+        }
         for p in &reply.proposals {
+            if p.query != s.round.query {
+                return Err("query");
+            }
             if p.depth != s.round.depth {
                 return Err("depth");
             }
@@ -63,15 +73,19 @@ pub fn finish(h: &Heap, s: &mut Session, team: &Team) -> String {
 }
 
 pub fn run(h: &Heap, team: &mut Team, omitted: &[bool], reverse: bool) -> String {
-    let mut s = start(h, omitted);
+    let mut s = start(h, team, omitted);
+    resume(h, team, &mut s, reverse)
+}
+
+pub fn resume(h: &Heap, team: &mut Team, s: &mut Session, reverse: bool) -> String {
     loop {
         workers::serial(team, &s.round);
         let replies = workers::collect(team);
-        if let Err(code) = receive(&mut s, replies, reverse) {
+        if let Err(code) = receive(s, replies, reverse) {
             return format!("error {code}\n");
         }
         if s.round.frontier.is_empty() {
-            return finish(h, &mut s, team);
+            return finish(h, s, team);
         }
     }
 }

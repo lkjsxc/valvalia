@@ -10,6 +10,7 @@ mod indexed;
 mod messages;
 mod workers;
 mod session;
+mod restart;
 
 fn read(input: &mut Stdin) -> Result<String, &'static str> {
     let mut bytes = Vec::new();
@@ -41,6 +42,9 @@ fn query(h: &dump::Heap, command: &str) -> String {
     let words: Vec<&str> = lines[0].split_whitespace().collect();
     if words.len() == 2 && (words[0] == "why" || words[0] == "replay") {
         return proof::query(h, &words, &lines[1..]);
+    }
+    if words.len() == 3 && words[0] == "switch" {
+        return restart::switch(h, &words);
     }
     if words[0] == "serial" || words[0] == "reverse" {
         return session::query(h, &words);
