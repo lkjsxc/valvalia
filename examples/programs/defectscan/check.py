@@ -14,7 +14,7 @@ FLAGS = ["--no-store", "--library-dir", V.parent / "library"]
 GRANTS = ["--grant", "input", "--grant", "out"]
 
 
-def call(argv, data=b"", timeout=40):
+def call(argv, data=b"", timeout=440):
     return subprocess.run(argv, input=data, stdout=subprocess.PIPE,
                           timeout=timeout, check=True).stdout
 
@@ -56,7 +56,7 @@ class Check:
 def rows(check):
     data = []
     expected = []
-    for width in range(1, 9):
+    for width in range(1, 10):
         data.append(f"{width} runs\n")
         for y, digits in enumerate(itertools.product(".#", repeat=width)):
             line = "".join(digits)
@@ -78,7 +78,7 @@ def rows(check):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 9), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 10), required=True)
     args = parser.parse_args()
     Path("target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir="target") as folder:
@@ -127,6 +127,10 @@ def main():
                 oracle.whole(check, [[".##...#", ".#....#", "..#...."]], rule, "3,5")
             for cuts, pos in [("0", 4), ("2,2", 6), ("4", 4), ("2,1", 6)]:
                 check.expect("cut", f"4 4 {cuts}\n".encode(), f"error 0 {pos} cut\n".encode())
+        if args.through >= 9:
+            import cross_check
+            cross_check.square(check, HERE, call, same)
+            cross_check.exhaustive(check)
         print(f"complete {args.engine} stages 1..{args.through} PASS {check.count} cases")
 
 

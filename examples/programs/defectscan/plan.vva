@@ -5,6 +5,7 @@ pub struct Plan {
     pub width: usize,
     pub rule: usize,
     pub stats: bool,
+    pub trace: bool,
     pub layout: Layout,
 }
 
@@ -49,11 +50,16 @@ fn parse(header: &[u8]) -> Result<Plan, Fault> {
             return Err(fault(at, "header"));
         }
     }
+    let mut trace = false;
     let mut stats = false;
     let mut count = parts.len();
     if count >= 3 && parts[count - 1] == b"stats" {
         stats = true;
         count -= 1;
+    }
+    if count >= 3 && parts[count - 1] == b"trace" {
+        count -= 1;
+        trace = true;
     }
     if count > 3 {
         return Err(fault(at + 3 + parts[2].len(), "header"));
@@ -63,7 +69,7 @@ fn parse(header: &[u8]) -> Result<Plan, Fault> {
     } else {
         cuts(b"-", 0, columns)?
     };
-    Ok(Plan { width: columns, rule, stats, layout })
+    Ok(Plan { width: columns, rule, stats, trace, layout })
 }
 
 pub fn next(reader: &mut Reader) -> Result<Option<Plan>, Fault> {

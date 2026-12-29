@@ -4,6 +4,8 @@ mod geometry;
 mod contact;
 mod forest;
 mod front;
+mod boundary;
+mod trace;
 mod strips;
 mod messages;
 mod edges;
@@ -40,6 +42,9 @@ fn roll(reader: &mut Reader, out: &mut Stdout, size: plan::Plan) -> bool {
                         groups.push(item.open());
                     }
                     let (mut live, closed) = state.advance(row, &marks, groups);
+                    if size.trace {
+                        trace::write(&state.workers, &live, row, out);
+                    }
                     while let Some(summary) = live.pop() {
                         pending.push(Live::hold(summary));
                     }

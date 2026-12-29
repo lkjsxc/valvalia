@@ -9,7 +9,7 @@ use crate::plan::Plan;
 pub struct Front {
     pub peaks: Peaks,
     pub balance: Balance,
-    workers: Vec<Worker>,
+    pub workers: Vec<Worker>,
     rule: usize,
 }
 
@@ -59,6 +59,7 @@ impl Front {
             }
         }
         offsets.push(labels.len());
+        crate::boundary::join(&mut forest, &batches, &offsets, &labels, self.rule, &mut self.balance);
         let (live, closed) = forest.finish(&mut labels);
         self.peaks.observe(previous, labels.len(), old, live.len() + closed.len(), marks.len());
         assert!(dense(&labels, live.len()));

@@ -1,0 +1,53 @@
+use crate::geometry::{Key, Summary};
+use crate::worker::Worker;
+
+// Audit the labels actually installed in the workers. Keys are prefix
+// answers and may move to an earlier pixel when a future bridge arrives.
+pub struct Record {
+    pub row: usize,
+    pub strip: usize,
+    pub local: usize,
+    pub left: usize,
+    pub right: usize,
+    pub key: Key,
+}
+
+pub trait Render {
+    type Item;
+    fn append(&self, value: &Self::Item, line: &mut String);
+}
+
+pub struct Keys {}
+
+impl Render for Keys {
+    type Item = Record;
+
+    fn append(&self, value: &Record, line: &mut String) {
+        line.push_str(&format!("key {} {} {} {} {} {} {}\n", value.row, value.strip,
+                               value.local, value.left, value.right,
+                               value.key.row, value.key.column));
+    }
+}
+
+pub fn write(workers: &[Worker], live: &[Summary], row: usize, out: &mut Stdout) {
+    let mut text = String::new();
+    let printer = Keys {};
+    for worker in workers {
+        assert!(worker.epoch == row + 1);
+        for local in 0..worker.installed.len() {
+            let item = &worker.installed[local];
+            let record = Record {
+                row,
+                strip: worker.strip.id,
+                local,
+                left: item.span.left,
+                right: item.span.right,
+                key: live[item.label].key,
+            };
+            printer.append(&record, &mut text);
+        }
+    }
+    if !text.is_empty() {
+        out.write(text.as_bytes());
+    }
+}

@@ -45,6 +45,10 @@ impl Forest {
         }
     }
 
+    pub fn connected(&mut self, a: usize, b: usize) -> bool {
+        self.root(a) == self.root(b)
+    }
+
     pub fn connect(&mut self, first: usize, second: usize, shared: usize, balance: &mut Balance) {
         let a = self.root(first);
         let b = self.root(second);
