@@ -1,0 +1,87 @@
+//! Reel Trace. A period closes an independent shop log.
+mod manifest;
+mod shop;
+
+use manifest::Sheet;
+
+fn process(text: &str, out: &mut String) {
+    let sheet = Sheet::read(text);
+    let mut state = shop::Shop::new();
+    let mut line = 0usize;
+    let mut commands = 0usize;
+    let mut queries = 0usize;
+    for row in &sheet.rows {
+        line += 1;
+        if row.len() > 0 && row[0].starts_with("?") {
+            queries += 1;
+        } else {
+            commands += 1;
+        }
+        if commands > 256 || queries > 2048 {
+            out.push_str(&format!("{} error records\n", line));
+            break;
+        }
+        let reply = if row.len() == 0 {
+            Err("syntax")
+        } else {
+            state.execute(&sheet, row, line)
+        };
+        let answer = match reply {
+            Ok(value) => value,
+            Err(message) => format!("error {}", message),
+        };
+        out.push_str(&format!("{} {}\n", line, answer));
+        if out.len() > 4000000 { return; }
+    }
+    out.push_str(".\n");
+}
+
+fn run(text: &str) -> String {
+    let mut result = String::new();
+    let mut start = 0usize;
+    let mut pos = 0usize;
+    for line in text.lines() {
+        if line == "." {
+            let log = &text[start..pos];
+            let source = if log.starts_with("+\n") {
+                let mut copies = Vec::new();
+                for part in log[2..].lines() { copies.push(String::from(part)); }
+                manifest::read(copies.into_iter())
+            } else {
+                manifest::read(log.lines())
+            };
+            process(&source, &mut result);
+            if result.len() > 4000000 { return String::from("error output\n"); }
+            start = pos + line.len() + 1;
+        }
+        pos += line.len() + 1;
+    }
+    if start < text.len() { result.push_str("error terminator\n"); }
+    result
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let mut bytes = Vec::new();
+    let mut block = [0u8; 4096];
+    loop {
+        let Ok(n) = input.read(&mut block) else {
+            out.write(b"error read\n");
+            return;
+        };
+        if n == 0 { break; }
+        if bytes.len() + n > 1000000 {
+            out.write(b"error input\n");
+            return;
+        }
+        bytes.extend_from_slice(&block[..n]);
+    }
+    for b in &bytes {
+        if *b != 10 && (*b < 32 || *b > 126) {
+            out.write(b"error ascii\n");
+            return;
+        }
+    }
+    let text = std::str::from_utf8(&bytes).unwrap();
+    let answer = run(text);
+    out.write(answer.as_bytes());
+}

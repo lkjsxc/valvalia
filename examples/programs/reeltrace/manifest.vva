@@ -1,0 +1,66 @@
+//! Canonical text belongs to the caller. Identifiers borrow it.
+pub fn read<T: AsRef<str>>(mut lines: impl Iterator<Item = T>) -> String {
+    let mut text = String::new();
+    while let Some(line) = lines.next() {
+        text.push_str(line.as_ref());
+        text.push_str("\n");
+    }
+    text
+}
+
+pub fn identifier(s: &str) -> bool {
+    if s.len() == 0 || s.len() > 16 { return false; }
+    for b in s.as_bytes() {
+        if !b.is_ascii_alphanumeric() && *b != b'_' { return false; }
+    }
+    true
+}
+
+pub fn number(s: &str) -> Result<usize, &'static str> {
+    if s.len() == 0 { return Err("number"); }
+    let mut n = 0usize;
+    for b in s.as_bytes() {
+        if !b.is_ascii_digit() { return Err("number"); }
+        n = n * 10 + (*b - b'0') as usize;
+        if n > 1000000000000 { return Err("number"); }
+    }
+    Ok(n)
+}
+
+pub struct Sheet<'a> {
+    pub rows: Vec<Vec<&'a str>>,
+    names: Vec<&'a str>,
+}
+
+impl<'a> Sheet<'a> {
+    pub fn read(text: &'a str) -> Self {
+        let mut rows = Vec::new();
+        let mut names = Vec::new();
+        for line in text.lines() {
+            let mut row = Vec::new();
+            for word in line.split(' ') {
+                if word.len() != 0 {
+                    if row.len() < 12 && identifier(word) && !names.contains(&word) {
+                        names.push(word);
+                    }
+                    row.push(word);
+                    if row.len() == 13 { break; }
+                }
+            }
+            rows.push(row);
+            if rows.len() > 2304 { break; }
+        }
+        Self { rows, names }
+    }
+
+    pub fn id(&self, name: &str) -> Result<usize, &'static str> {
+        if identifier(name) {
+            for i in 0..self.names.len() {
+                if self.names[i] == name { return Ok(i); }
+            }
+        }
+        Err("name")
+    }
+
+    pub fn name(&self, id: usize) -> &str { self.names[id] }
+}

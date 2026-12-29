@@ -1,0 +1,13 @@
+new Red 8
+?master Red
+new Blue 0003
+new Red 3
+new ink! 8
+new bad 0
+new huge 1000000000001
+new plus +7
+new missing
+?master ink
+new toolongidentifier 1
+?
+.

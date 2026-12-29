@@ -1,0 +1,65 @@
+"""Run a cumulative corpus as one bounded stdin exchange per engine."""
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+from oracle import expected, logs
+
+HERE = Path(__file__).resolve().parent
+WORK = Path('target/reeltrace')
+
+
+def command(engine):
+    if engine == 'rust':
+        return [str(WORK / 'witness')]
+    compiler = Path(os.environ['VALVALIA_COMPILER'])
+    return [str(compiler), 'run', str(HERE / 'main.vva'), '--no-store',
+            '--library-dir', str(compiler.parent / 'library'), '--engine', engine,
+            '--grant', 'input', '--grant', 'out']
+
+
+def check(engine, stage):
+    cases = list(logs(stage))
+    answers = [expected(log) for log in cases]
+    payload = ''.join(log + '.\n' for log in cases)
+    WORK.mkdir(parents=True, exist_ok=True)
+    (WORK / 'requests.txt').write_text(payload)
+    (WORK / 'answers.txt').write_text(''.join(answers))
+    passed = 0
+    reason = 'failed'
+    try:
+        if not answers or len(payload) > 1000000 or sum(map(len, answers)) > 4000000:
+            raise ValueError('empty or oversize test corpus')
+        data = subprocess.run(command(engine), input=payload.encode(),
+                              stdout=subprocess.PIPE, timeout=180, check=True).stdout
+        (WORK / f'{engine}.out').write_bytes(data)
+        actual = data.decode().split('.\n')
+        for i, answer in enumerate(answers):
+            got = actual[i] + '.\n' if i < len(actual) - 1 else ''
+            if answer != got:
+                print(f'case {i+1}\n{cases[i][:600]}')
+                for a, b in zip(answer.splitlines(), got.splitlines()):
+                    if a != b:
+                        print(f'expected {a!r}\nreceived {b!r}')
+                        break
+                raise ValueError('answer mismatch')
+            passed += 1
+        if len(actual) != passed + 1 or actual[-1]:
+            raise ValueError('trailing output')
+        reason = 'complete'
+    except Exception as error:
+        reason = f'failed {error}'
+        raise
+    finally:
+        print(f'{engine} through {stage} expected {len(answers)} completed {passed} '
+              f'missing {len(answers)-passed} results {sum(a.count(chr(10))-1 for a in answers[:passed])} {reason}')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('engine', choices=['native', 'interpreter', 'rust'])
+    parser.add_argument('--through', type=int, choices=range(1, 14), required=True)
+    args = parser.parse_args()
+    check(args.engine, args.through)
