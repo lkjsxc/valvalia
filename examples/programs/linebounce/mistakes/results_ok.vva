@@ -1,0 +1,7 @@
+// expect: value 2
+fn accept(results: Vec<usize>) -> usize { results.len() }
+fn main() -> usize {
+    let results = vec![0usize, 1usize];
+    let n = accept(results);
+    n
+}

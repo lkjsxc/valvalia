@@ -159,13 +159,19 @@ def check(engine, stage):
     compare("rust", run([rust], data), expected)
     command = [V, "run", ROOT / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
     compare(engine, run(command, data), expected)
+    if stage >= 12:
+        from witness import check_rust
+        check_rust(ROOT, WORK)
+        verdict = run([V, "test", ROOT / "mistakes", "--jobs", "1", "--engine", engine, *FLAGS])
+        assert b"12 cases, 12 route checks, 0 pending" in verdict, verdict
+        print(verdict.decode().strip())
     print(f"complete through {stage} {engine} + Rust {count}/{count} traces {len(expected)} bytes")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 12), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 13), required=True)
     parser.add_argument("--mutation", action="store_true")
     args = parser.parse_args()
     if args.mutation:

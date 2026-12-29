@@ -7,8 +7,8 @@ Feed synthetic traces on stdin. From the repository root, set
 p=examples/programs/linebounce
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" \
     --engine interpreter --grant input --grant out < "$p/fixtures/basic.in"
-python3 -B "$p/check.py" interpreter --through 11
-python3 -B "$p/check.py" native --through 11
+python3 -B "$p/check.py" interpreter --through 12
+python3 -B "$p/check.py" native --through 12
 rustc --edition=2021 "$p/reference.rs" -o target/linebounce-rust
 target/linebounce-rust < "$p/fixtures/basic.in"
 ```
@@ -113,3 +113,14 @@ replay including final close. Compilation, parsing, checks against the serial
 reference and output are outside that interval. Python checks the counters
 before reporting times in workload and variant order. Rust includes scoped
 thread creation and uses per-core maps. The clocks measure tool work only.
+
+## Compiler controls
+
+The [six mistakes](mistakes) each have a passing file ending in `_ok`.
+The expected diagnostic and line are in the first comment. The checks
+also compile each adapted source with Rust, replacing the linear and
+sealed modifiers with ordinary structs and using a scoped pair of jobs.
+Rust accepts the early return because a live vector can be dropped, while
+valvalia requires discharge on every normal path. Both reject retiring
+twice, appending under a live view, assigning a private endpoint, sending
+one slot twice, and using a moved output vector.
