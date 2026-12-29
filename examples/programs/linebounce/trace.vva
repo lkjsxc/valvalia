@@ -173,3 +173,13 @@ pub fn parse(line: &str) -> Result<Trace, Problem> {
     }
     Ok(trace)
 }
+
+impl Trace {
+    pub fn line(&self, field: usize, layout: usize) -> usize {
+        if layout == 0 {
+            self.fields[field].line
+        } else {
+            field
+        }
+    }
+}

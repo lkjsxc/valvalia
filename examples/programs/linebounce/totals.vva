@@ -1,0 +1,75 @@
+use crate::model::Outcome;
+use crate::pair::Pair;
+use crate::trace::Trace;
+
+#[derive(Clone, Copy)]
+pub struct Counts {
+    pub hits: usize,
+    pub misses: usize,
+    pub received: usize,
+    pub true_losses: usize,
+    pub false_losses: usize,
+}
+
+impl Counts {
+    fn zero() -> Self {
+        Self { hits: 0, misses: 0, received: 0, true_losses: 0, false_losses: 0 }
+    }
+
+    fn add(&mut self, event: &Outcome) {
+        if event.hit {
+            self.hits += 1;
+        } else {
+            self.misses += 1;
+        }
+        if event.source.is_some() {
+            self.received += 1;
+        }
+        for loss in &event.victims {
+            if loss.shared {
+                self.true_losses += 1;
+            } else {
+                self.false_losses += 1;
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Traffic {
+    pub data: usize,
+    pub real: usize,
+    pub unrelated: usize,
+}
+
+pub struct Totals {
+    pub cores: Vec<Counts>,
+    pub fields: Vec<Counts>,
+    pub pairs: Vec<Traffic>,
+}
+
+pub fn count(t: &Trace, outcomes: &[Outcome]) -> Totals {
+    let mut cores = vec![Counts::zero(); t.cores];
+    let mut fields = vec![Counts::zero(); t.fields.len()];
+    let zero = Traffic { data: 0, real: 0, unrelated: 0 };
+    let mut pairs = vec![zero; t.cores * t.cores];
+    for outcome in outcomes {
+        let access = t.events[outcome.number];
+        cores[access.core].add(outcome);
+        fields[access.field].add(outcome);
+        if let Some(source) = outcome.source {
+            let link = Pair::new(source, access.core);
+            pairs[link.index(t.cores)].data += 1;
+        }
+        for loss in &outcome.victims {
+            let link = Pair::new(access.core, loss.core);
+            let traffic = &mut pairs[link.index(t.cores)];
+            if loss.shared {
+                traffic.real += 1;
+            } else {
+                traffic.unrelated += 1;
+            }
+        }
+    }
+    Totals { cores, fields, pairs }
+}

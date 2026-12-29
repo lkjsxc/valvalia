@@ -7,8 +7,8 @@ Feed synthetic traces on stdin. From the repository root, set
 p=examples/programs/linebounce
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" \
     --engine interpreter --grant input --grant out < "$p/fixtures/basic.in"
-python3 -B "$p/check.py" interpreter --through 4
-python3 -B "$p/check.py" native --through 4
+python3 -B "$p/check.py" interpreter --through 5
+python3 -B "$p/check.py" native --through 5
 rustc --edition=2021 "$p/reference.rs" -o target/linebounce-rust
 target/linebounce-rust < "$p/fixtures/basic.in"
 ```
@@ -41,3 +41,13 @@ Append `--mutation` to either check command to test just the class decision
 with [the three controls](fixtures/sharing.in). The scratch version forgets
 all but the last word when classifying the victim. Only the first trace's
 original line should change, from true to false.
+
+Layout 0 uses the given offsets. Layout 1 assigns one line per field in
+declaration order. Original word offsets and field IDs remain stable.
+Core and word rows give layout, core or field ID, hits, misses, dirty
+data received, true and false invalidations caused. Pair rows give layout,
+sender, recipient, dirty transfers, true and false invalidations in that
+direction. Changes gives the count and first affected event (`-` for none).
+Changed rows identify every difference in hit status, transfer source or
+ordered losses including the evidence, ignoring line renumbering.
+The separate exhaustive.py ENGINE check covers the 585 traces of lengths 0 through 3 over two fields, two cores and two operations.

@@ -1,12 +1,12 @@
 use crate::model::{Line, Outcome};
 use crate::trace::Trace;
 
-pub fn serial(t: &Trace) -> Vec<Outcome> {
+pub fn serial(t: &Trace, layout: usize) -> Vec<Outcome> {
     let mut lines: Vec<Line> = Vec::new();
     let mut results = Vec::new();
     for i in 0..t.events.len() {
         let event = t.events[i];
-        let id = t.fields[event.field].line;
+        let id = t.line(event.field, layout);
         let mut k = 0usize;
         while k < lines.len() && lines[k].id != id {
             k += 1;

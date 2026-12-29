@@ -96,7 +96,23 @@ fn render(t: &Trace, id: usize) -> String {
     for (i, &(c, w, f)) in t.events.iter().enumerate() {
         writeln!(s, "access {i} {c} {} {f}", if w { 'W' } else { 'R' }).unwrap();
     }
-    s.push_str(&simulate(t));
+    let ((left, a), (right, b)) = std::thread::scope(|scope| {
+        let worker = scope.spawn(|| simulate(t, 1));
+        (simulate(t, 0), worker.join().unwrap())
+    });
+    s.push_str(&left);
+    s.push_str(&right);
+    let changes: Vec<_> = a
+        .iter()
+        .zip(&b)
+        .enumerate()
+        .filter_map(|(i, (x, y))| (x != y).then_some(i))
+        .collect();
+    let first = changes.first().map(|i| i.to_string()).unwrap_or("-".into());
+    writeln!(s, "changes {} {first}", changes.len()).unwrap();
+    for i in changes {
+        writeln!(s, "changed {i}").unwrap();
+    }
     s
 }
 
@@ -141,14 +157,33 @@ struct CopyState {
     touches: Vec<(usize, usize)>,
 }
 
-fn simulate(t: &Trace) -> String {
+#[derive(PartialEq)]
+struct Outcome {
+    hit: bool,
+    source: Option<usize>,
+    victims: Vec<(usize, (usize, usize), Option<usize>)>,
+}
+
+fn tag(n: Option<usize>) -> String {
+    n.map_or_else(|| "-".into(), |v| v.to_string())
+}
+
+fn simulate(t: &Trace, layout: usize) -> (String, Vec<Outcome>) {
     use std::collections::BTreeMap;
     let mut tables: Vec<BTreeMap<usize, CopyState>> =
         (0..t.cores).map(|_| BTreeMap::new()).collect();
+    let mut cores = vec![[0usize; 5]; t.cores];
+    let mut fields = vec![[0usize; 5]; t.fields.len()];
+    let mut pairs = vec![vec![[0usize; 3]; t.cores]; t.cores];
     let mut report = String::new();
+    let mut outcomes = vec![];
     for (i, &(c, write, f)) in t.events.iter().enumerate() {
-        let line = t.fields[f].1 / t.width;
-        let mut source = "-".to_string();
+        let line = if layout == 0 {
+            t.fields[f].1 / t.width
+        } else {
+            f
+        };
+        let mut source = None;
         let mut victims = vec![];
         for (v, table) in tables.iter_mut().enumerate() {
             if v == c {
@@ -156,7 +191,8 @@ fn simulate(t: &Trace) -> String {
             }
             if let Some(old) = table.get_mut(&line) {
                 if std::mem::take(&mut old.dirty) {
-                    source = v.to_string();
+                    source = Some(v);
+                    pairs[v][c][0] += 1;
                 }
                 if write {
                     let last = *old.touches.last().unwrap();
@@ -167,30 +203,53 @@ fn simulate(t: &Trace) -> String {
                         .find(|(_, word)| *word == f)
                         .map(|p| p.0);
                     victims.push((v, last, same));
+                    pairs[c][v][if same.is_some() { 1 } else { 2 }] += 1;
                     table.remove(&line);
                 }
             }
         }
         let local = tables[c].entry(line).or_default();
-        let state = if local.touches.is_empty() {
-            "miss"
-        } else {
-            "hit"
-        };
+        let hit = !local.touches.is_empty();
+        let state = if hit { "hit" } else { "miss" };
         local.dirty |= write;
         local.touches.push((i, f));
-        writeln!(report, "event 0 {i} {line} {state} {source}").unwrap();
-        for (victim, (last, word), same) in victims {
-            let tag = same.map_or_else(|| "-".into(), |n| n.to_string());
+        writeln!(report, "event {layout} {i} {line} {state} {}", tag(source)).unwrap();
+        for &(victim, (last, word), same) in &victims {
             writeln!(
                 report,
-                "lost 0 {i} {line} {c} {victim} {} {} {tag} {last} {}",
+                "lost {layout} {i} {line} {c} {victim} {} {} {} {last} {}",
                 t.fields[f].1,
                 same.is_some(),
+                tag(same),
                 t.fields[word].1
             )
             .unwrap();
         }
+        for row in [&mut cores[c], &mut fields[f]] {
+            row[usize::from(!hit)] += 1;
+            row[2] += usize::from(source.is_some());
+            for (_, _, same) in &victims {
+                row[if same.is_some() { 3 } else { 4 }] += 1;
+            }
+        }
+        outcomes.push(Outcome {
+            hit,
+            source,
+            victims,
+        });
     }
-    report
+    for (key, group) in [("core", cores), ("word", fields)] {
+        for (j, [a, b, c, d, e]) in group.into_iter().enumerate() {
+            writeln!(report, "{key} {layout} {j} {a} {b} {c} {d} {e}").unwrap();
+        }
+    }
+    for i in 0..t.cores {
+        for j in i + 1..t.cores {
+            for (a, b) in [(i, j), (j, i)] {
+                let [d, e, f] = pairs[a][b];
+                writeln!(report, "pair {layout} {a} {b} {d} {e} {f}").unwrap();
+            }
+        }
+    }
+    (report, outcomes)
 }
