@@ -1,0 +1,59 @@
+//! The owner chooses a physical slot permutation once per archive and a
+//! delivery permutation per join. Neither affects which lines a worker owns.
+use crate::wire::{fault, Fault};
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Policy {
+    Serial,
+    Parallel,
+    Reverse,
+    Rotate,
+}
+
+pub fn parse(word: &[u8]) -> Result<Policy, Fault> {
+    if word == b"serial" { return Ok(Policy::Serial); }
+    if word == b"parallel" { return Ok(Policy::Parallel); }
+    if word == b"reverse" { return Ok(Policy::Reverse); }
+    if word == b"rotate" { return Ok(Policy::Rotate); }
+    Err(fault(1, b"schedule"))
+}
+
+pub struct Order {
+    pub policy: Policy,
+    pub count: usize,
+    // Erased dispatch stays on the owner side of each join.
+    position: Box<dyn Fn(usize) -> usize>,
+}
+
+pub fn arrange(policy: Policy, count: usize) -> Order {
+    let reverse = policy == Policy::Reverse || policy == Policy::Rotate;
+    let position: Box<dyn Fn(usize) -> usize> = Box::new(move |worker| {
+        if reverse { count - 1 - worker } else { worker }
+    });
+    Order { policy, count, position }
+}
+
+impl Order {
+    pub fn parallel(&self) -> bool {
+        self.policy != Policy::Serial
+    }
+
+    pub fn physical(&self, worker: usize) -> usize {
+        (self.position)(worker)
+    }
+
+    // A full cycle visits every worker exactly once. Advance the first
+    // worker after each step, and once more at the delivery join.
+    pub fn deliveries(&self, step: usize, second: bool) -> impl Iterator<Item = usize> {
+        let count = self.count;
+        let reverse = self.policy == Policy::Reverse;
+        let mut offset = 0usize;
+        if self.policy == Policy::Rotate {
+            offset = step % count;
+            if second { offset += 1; }
+        }
+        (0..count).map(move |i| {
+            if reverse { count - i - 1 } else { (offset + i) % count }
+        })
+    }
+}

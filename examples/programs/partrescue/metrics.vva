@@ -1,0 +1,75 @@
+//! Work counters for a successful or stalled recovery, before hex encoding.
+//! Count logical message fields rather than allocator capacity or pointers.
+use crate::grid::Grid;
+use crate::offers::Report;
+use crate::wire::number;
+
+pub struct Totals {
+    known: usize,
+    workers: usize,
+    width: usize,
+    pub xored: usize,
+    pub proposals: usize,
+    pub installs: usize,
+    pub rounds: usize,
+    pub traffic: usize,
+}
+
+pub fn initial(grid: &Grid, workers: usize) -> Totals {
+    let mut known = 0usize;
+    for present in &grid.known {
+        if *present { known += 1; }
+    }
+    Totals {
+        known,
+        workers,
+        width: grid.width,
+        xored: 2 * known * grid.width,
+        proposals: 0,
+        installs: 0,
+        rounds: 0,
+        traffic: 0,
+    }
+}
+
+// Two u64 words for archive and step. Every other integer field costs one
+// word. A proposal or update carries one fixed 16-byte payload.
+const REQUEST: usize = 16;
+const REPLY: usize = 40;
+const PROPOSAL: usize = 32;
+const ERROR: usize = 8;
+const PARCEL: usize = 24;
+const UPDATE: usize = 48;
+const RECEIPT: usize = 32;
+
+impl Totals {
+    pub fn inspect(&mut self, report: &Report) {
+        self.rounds += 1;
+        self.proposals += report.proposals.len();
+        self.traffic += self.workers * (REQUEST + REPLY);
+        self.traffic += report.proposals.len() * PROPOSAL;
+        self.traffic += report.errors.len() * ERROR;
+    }
+
+    pub fn apply(&mut self, count: usize, fresh: bool) {
+        self.installs += count;
+        self.known += count;
+        if fresh {
+            self.xored += 2 * self.known * self.width;
+        } else {
+            self.xored += 2 * count * self.width;
+            self.traffic += self.workers * (PARCEL + RECEIPT);
+            self.traffic += 2 * count * UPDATE;
+        }
+    }
+
+    pub fn show(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(b"work");
+        number(out, self.xored);
+        number(out, self.proposals);
+        number(out, self.installs);
+        number(out, self.rounds);
+        number(out, self.traffic);
+        out.push(10);
+    }
+}

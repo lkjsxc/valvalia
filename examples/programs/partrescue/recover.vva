@@ -1,0 +1,130 @@
+//! The owner inspects one snapshot at a time, including a final clean round.
+use crate::agreement;
+use crate::injection::Damage;
+use crate::metrics::{self, Totals};
+use crate::grid::Grid;
+use crate::dispatch::{self, Workers};
+use crate::protocol::{Request, Update};
+use crate::{delivery, retry};
+use crate::offers::{self, Proposal};
+use crate::parse::{Archive, Mode};
+use crate::wire::hex;
+
+pub struct Session {
+    pub grid: Grid,
+    pub totals: Totals,
+    workers: Workers,
+    id: Request,
+    mode: Mode,
+    pub previous: Option<Update>,
+}
+
+pub fn start(archive: Archive, number: usize) -> Session {
+    let totals = metrics::initial(&archive.grid, archive.workers);
+    let workers = dispatch::create(&archive.grid, archive.workers, archive.policy);
+    Session {
+        grid: archive.grid,
+        totals,
+        workers,
+        id: Request { archive: number, step: 0 },
+        mode: archive.mode,
+        previous: None,
+    }
+}
+
+impl Session {
+    fn update(&mut self, writes: &[Proposal], out: &mut Vec<u8>) -> bool {
+        if writes.len() == 0 { return true; }
+        let layout = self.workers.layout;
+        let fresh = self.mode == Mode::Fresh;
+        self.totals.apply(writes.len(), fresh);
+        if fresh {
+            agreement::install(&mut self.grid, writes);
+            self.workers = dispatch::create(&self.grid, layout.workers, self.workers.order.policy);
+            return true;
+        }
+        if self.mode == Mode::Retry {
+            retry::exercise(self.id, layout, &self.grid, writes, &mut self.previous, out);
+        }
+        let parcels = dispatch::route(self.id, layout, writes);
+        match delivery::validate(self.id, layout, &self.grid, writes, parcels) {
+            Err(why) => {
+                out.extend_from_slice(b"delivery ");
+                out.extend_from_slice(why.name());
+                out.push(10);
+                false
+            }
+            Ok(checked) => {
+                self.workers.apply(self.id, checked, writes.len());
+                agreement::install(&mut self.grid, writes);
+                true
+            }
+        }
+    }
+
+    pub fn supply(&mut self, block: Proposal, out: &mut Vec<u8>) -> bool {
+        if !self.update(&[block], out) { return false; }
+        self.advance(out)
+    }
+
+    pub fn finish(&self, out: &mut Vec<u8>) -> bool {
+        let mut stalled = false;
+        for pos in 0..self.grid.cells() {
+            if !self.grid.known[pos] {
+                if !stalled { out.extend_from_slice(b"missing"); }
+                offers::coordinate(out, &self.grid, pos);
+                stalled = true;
+            }
+        }
+        if !stalled {
+            if !self.workers.inventory.closed() {
+                out.extend_from_slice(b"incomplete\n");
+                return false;
+            }
+            out.extend_from_slice(b"file");
+            hex(out, &self.grid.data[..self.grid.length]);
+        }
+        out.push(10);
+        if stalled && self.mode == Mode::Ask {
+            crate::plan::request(out, &self.grid);
+        }
+        stalled
+    }
+
+    // True leaves the saved residuals available for a future supply.
+    pub fn advance(&mut self, out: &mut Vec<u8>) -> bool {
+        if self.solve(out) { return self.finish(out); }
+        false
+    }
+
+    // Only a quiescent, consistent snapshot may be passed to finish.
+    pub fn solve(&mut self, out: &mut Vec<u8>) -> bool {
+        loop {
+            self.id.step += 1;
+            let damage = match self.mode {
+                Mode::Damaged(d) => d,
+                _ => Damage::None,
+            };
+            let mut report = self.workers.inspect(self.id, damage);
+            self.totals.inspect(&report);
+            let trace = self.mode != Mode::Restore && self.mode != Mode::Fresh &&
+                self.mode != Mode::Keep && self.mode != Mode::Ask;
+            if trace && report.invalid.is_none() {
+                offers::show(out, &self.grid, self.id.step, &report);
+            }
+            let audit = self.mode == Mode::Audit || self.mode == Mode::Stop ||
+                damage != Damage::None;
+            let preview = self.mode == Mode::Scan || self.mode == Mode::Stop;
+            let Some(writes) = agreement::plan(&self.grid, &mut report, out, audit, preview) else {
+                return false;
+            };
+            if trace { agreement::trace(out, &self.grid, &writes); }
+            if self.mode == Mode::Step {
+                if !self.update(&writes, out) { return false; }
+                return false;
+            }
+            if writes.len() == 0 { return true; }
+            if !self.update(&writes, out) { return false; }
+        }
+    }
+}

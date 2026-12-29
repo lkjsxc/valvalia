@@ -1,0 +1,72 @@
+//! An optional request for the sender, computed only after a stall.
+//! Each unknown block joins its row and column. A forest peels by leaves.
+//! A cycle can never peel unless one of its blocks is supplied.
+use crate::grid::Grid;
+use crate::offers::coordinate;
+
+struct Forest {
+    parent: Vec<usize>,
+    size: Vec<usize>,
+}
+
+impl Forest {
+    fn new(lines: usize) -> Forest {
+        let mut parent = Vec::new();
+        for i in 0..lines { parent.push(i); }
+        Forest { parent, size: vec![1usize; lines] }
+    }
+
+    // Attach the smaller tree to the larger tree. With at most 64
+    // vertices, following these links takes at most six steps.
+    fn root(&self, mut vertex: usize) -> usize {
+        while self.parent[vertex] != vertex {
+            vertex = self.parent[vertex];
+        }
+        vertex
+    }
+
+    fn connect(&mut self, row: usize, column: usize) -> bool {
+        let a = self.root(row);
+        let b = self.root(column);
+        if a == b { return false; }
+        if self.size[a] < self.size[b] {
+            self.parent[a] = b;
+            self.size[b] += self.size[a];
+        } else {
+            self.parent[b] = a;
+            self.size[a] += self.size[b];
+        }
+        true
+    }
+}
+
+// Walk backwards so earlier coordinates win when the sender can choose
+// any corner of a rectangle. Skipped edges each close one independent
+// cycle. Their complement is a spanning forest of every component.
+fn choose(grid: &Grid) -> Vec<usize> {
+    let mut forest = Forest::new(grid.rows + grid.cols);
+    let mut result = Vec::new();
+    let mut pos = grid.cells();
+    while pos != 0 {
+        pos -= 1;
+        if grid.known[pos] { continue; }
+        let row = pos / grid.cols;
+        let col = grid.rows + pos % grid.cols;
+        if !forest.connect(row, col) {
+            result.push(pos);
+        }
+    }
+    result.reverse();
+    result
+}
+
+pub fn request(out: &mut Vec<u8>, grid: &Grid) {
+    let needed = choose(grid);
+    // A nonempty finite graph without leaves must contain a cycle.
+    assert!(needed.len() > 0);
+    out.extend_from_slice(b"ask");
+    for pos in needed {
+        coordinate(out, grid, pos);
+    }
+    out.push(10);
+}

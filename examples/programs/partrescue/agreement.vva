@@ -1,0 +1,105 @@
+//! Prepare a whole step before touching either the file or a line.
+use crate::grid::Grid;
+use crate::ledger::{self, Action, Held, Origin};
+use crate::offers::{coordinate, failed_line, Proposal, Report};
+use crate::wire::hex;
+
+fn reject(out: &mut Vec<u8>, g: &Grid, pos: usize, reason: &[u8]) {
+    out.extend_from_slice(reason);
+    coordinate(out, g, pos);
+    out.push(10);
+}
+
+// Each line reports at most once. Two offers for one cell must be from
+// opposite axes. A checked complete line has precedence over either offer.
+fn classify(g: &Grid, report: &Report, out: &mut Vec<u8>) -> Option<Vec<Action>> {
+    if failed_line(out, g, report) { return None; }
+    let mut actions = Vec::new();
+    let mut i = 0usize;
+    while i < report.proposals.len() {
+        let first = report.proposals[i];
+        let pos = first.pos;
+        i += 1;
+        let paired = i < report.proposals.len() && report.proposals[i].pos == pos;
+        if paired {
+            let second = report.proposals[i];
+            if first.bytes[..g.width] != second.bytes[..g.width] {
+                reject(out, g, pos, b"conflict");
+                return None;
+            }
+            i += 1;
+        }
+        if !g.valid(pos, &first.bytes[..g.width]) {
+            reject(out, g, pos, b"padding");
+            return None;
+        }
+        if paired {
+            actions.push(Action::Install);
+            actions.push(Action::Retire);
+        } else {
+            actions.push(Action::Install);
+        }
+    }
+    Some(actions)
+}
+
+pub fn plan(
+    g: &Grid,
+    report: &mut Report,
+    out: &mut Vec<u8>,
+    audit: bool,
+    preview: bool,
+) -> Option<Vec<Proposal>> {
+    report.proposals.sort_by_key(|p| p.pos);
+    let mut pending: Vec<Held> = Vec::new();
+    for p in &report.proposals {
+        pending.push(Held::new(p.bytes));
+    }
+    // Do not return early with a live queue, even if a complete line failed.
+    let choices = if preview {
+        failed_line(out, g, report);
+        None
+    } else {
+        classify(g, report, out)
+    };
+    let mut counts = ledger::begin();
+    let mut writes = Vec::new();
+    let mut i = 0usize;
+    for block in pending {
+        let p = &report.proposals[i];
+        let action = match &choices {
+            Some(actions) => actions[i],
+            None => Action::Discard,
+        };
+        let source = if p.line < g.rows {
+            Origin::Row(block)
+        } else {
+            Origin::Column(block)
+        };
+        ledger::consume(source, action, p, &mut writes, &mut counts);
+        i += 1;
+    }
+    assert!(counts.installs + counts.retired + counts.discarded == report.proposals.len());
+    if audit { counts.show(out); }
+    if choices.is_none() { return None; }
+    Some(writes)
+}
+
+pub fn install(g: &mut Grid, writes: &[Proposal]) {
+    for p in writes {
+        let start = p.pos * g.width;
+        for j in 0..g.width {
+            g.data[start + j] = p.bytes[j];
+        }
+        g.known[p.pos] = true;
+    }
+}
+
+pub fn trace(out: &mut Vec<u8>, g: &Grid, writes: &[Proposal]) {
+    for p in writes {
+        out.extend_from_slice(b"put");
+        coordinate(out, g, p.pos);
+        hex(out, &p.bytes[..g.width]);
+        out.push(10);
+    }
+}

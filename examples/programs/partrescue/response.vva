@@ -1,0 +1,52 @@
+//! Compare a joined worker response with the retained lines. The slots
+//! remain unchanged between inspection and acceptance. No data block in
+//! the original file needs to be read again for this check.
+use crate::inventory::{bit, Invalid};
+use crate::lines::zero;
+use crate::protocol::{Layout, Reply};
+use crate::worker::Slot;
+
+struct Summary {
+    complete: u64,
+    failed: u64,
+    offering: u64,
+}
+
+fn summary(slot: &Slot) -> Summary {
+    let mut s = Summary { complete: 0, failed: 0, offering: 0 };
+    for line in &slot.lines {
+        if line.missing == 0 {
+            s.complete |= bit(line.id);
+            if !zero(&line.residual) { s.failed |= bit(line.id); }
+        } else if line.missing == 1 {
+            s.offering |= bit(line.id);
+        }
+    }
+    s
+}
+
+// The inventory has already checked the indices and uniqueness of each
+// line. Check the actual position even if the coordinate lies on this line.
+pub fn matches(slot: &Slot, reply: &Reply, layout: Layout) -> Result<(), Invalid> {
+    let expected = summary(slot);
+    if reply.complete != expected.complete { return Err(Invalid::Missing); }
+    let mut failed = 0u64;
+    let mut offering = 0u64;
+    for line in &reply.report.errors {
+        failed |= bit(*line);
+    }
+    for p in &reply.report.proposals {
+        let source = &slot.lines[layout.local(p.line)];
+        if source.missing != 1 || source.only() != p.pos {
+            return Err(Invalid::Position);
+        }
+        if p.bytes[..layout.width] != source.residual[..layout.width] {
+            return Err(Invalid::Value);
+        }
+        offering |= bit(p.line);
+    }
+    if offering != expected.offering || failed != expected.failed {
+        return Err(Invalid::Missing);
+    }
+    Ok(())
+}

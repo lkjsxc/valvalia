@@ -1,0 +1,15 @@
+linear struct Offer { bytes: Box<usize> }
+impl Offer {
+    fn new(n: usize) -> Self { Self { bytes: Box::new(n) } }
+    fn consume(self) -> usize { let bytes = self.bytes; *bytes }
+}
+fn decide(row: Offer, col: Offer, agree: bool) -> usize {
+    if !agree {
+        row.consume();
+        col.consume();
+        return 42;
+    }
+    col.consume();
+    row.consume()
+}
+pub fn probe() -> usize { decide(Offer::new(1), Offer::new(2), false) }

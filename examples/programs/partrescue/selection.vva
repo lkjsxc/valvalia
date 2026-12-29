@@ -1,0 +1,60 @@
+//! Validate every requested coordinate before emitting any supply records.
+//! Preserve the sender's order, even when it differs from row order.
+use crate::grid::Grid;
+use crate::wire::{decimal, fault, hex, number, Fault};
+
+struct Corner {
+    row: usize,
+    col: usize,
+}
+
+pub struct Selection {
+    corners: Vec<Corner>,
+}
+
+pub fn parse(args: &[Vec<u8>]) -> Result<Selection, Fault> {
+    if args.len() % 2 != 0 || args.len() > 2 * 32 * 32 {
+        return Err(fault(1, b"arguments"));
+    }
+    let mut corners = Vec::new();
+    for i in 0..args.len() / 2 {
+        let row = decimal(&args[2 * i], i + 1)?;
+        let col = decimal(&args[2 * i + 1], i + 1)?;
+        corners.push(Corner { row, col });
+    }
+    Ok(Selection { corners })
+}
+
+impl Selection {
+    pub fn entire(&self) -> bool {
+        self.corners.len() == 0
+    }
+
+    fn positions(&self, grid: &Grid) -> Result<Vec<usize>, Fault> {
+        let mut seen = vec![false; grid.cells()];
+        let mut positions = Vec::new();
+        for pair in &self.corners {
+            let record = positions.len() + 1;
+            if pair.row >= grid.rows || pair.col >= grid.cols {
+                return Err(fault(record, b"coordinate"));
+            }
+            let pos = pair.row * grid.cols + pair.col;
+            if seen[pos] { return Err(fault(record, b"duplicate")); }
+            seen[pos] = true;
+            positions.push(pos);
+        }
+        Ok(positions)
+    }
+
+    pub fn supply(&self, grid: &Grid, out: &mut Vec<u8>) -> Result<(), Fault> {
+        let positions = self.positions(grid)?;
+        for pos in positions {
+            out.push(85);
+            number(out, pos / grid.cols);
+            number(out, pos % grid.cols);
+            hex(out, grid.block(pos));
+            out.push(10);
+        }
+        Ok(())
+    }
+}

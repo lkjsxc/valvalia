@@ -1,0 +1,84 @@
+//! A slot keeps its lines across joins. The two mailboxes make the points
+//! where the owner transfers or takes an owned batch explicit.
+use crate::inventory::bit;
+use crate::grid::Grid;
+use crate::lines::Line;
+use crate::offers;
+use crate::protocol::{Layout, Parcel, Receipt, Reply, Request};
+
+pub struct Slot {
+    pub index: usize,
+    pub lines: Vec<Line>,
+    pub reply: Option<Reply>,
+    pub parcel: Option<Parcel>,
+    pub receipt: Option<Receipt>,
+}
+
+pub fn assigned(grid: &Grid, layout: Layout, index: usize) -> Slot {
+    let mut lines = Vec::new();
+    let mut line = index;
+    while line < layout.lines() {
+        lines.push(Line::scan(grid, line));
+        line += layout.workers;
+    }
+    Slot {
+        index,
+        lines,
+        reply: None,
+        parcel: None,
+        receipt: None,
+    }
+}
+
+impl Slot {
+    pub fn inspect(&mut self, id: Request) {
+        assert!(self.reply.is_none());
+        let report = offers::gather(&self.lines);
+        let mut complete = 0u64;
+        let mut examined = 0u64;
+        for line in &self.lines {
+            examined |= bit(line.id);
+            if line.missing == 0 { complete |= bit(line.id); }
+        }
+        self.reply = Some(Reply {
+            id,
+            worker: self.index,
+            report,
+            examined,
+            complete,
+        });
+    }
+
+    pub fn deliver(&mut self, layout: Layout, id: Request) {
+        assert!(self.receipt.is_none());
+        let parcel = self.parcel.take().unwrap();
+        assert!(parcel.id.matches(id));
+        assert!(parcel.worker == self.index);
+        let applied = parcel.updates.len();
+        for update in parcel.updates {
+            assert!(update.id.matches(id));
+            let local = layout.local(update.line);
+            assert!(self.lines[local].id == update.line);
+            self.lines[local].accept(update.pos, &update.bytes[..layout.width]);
+        }
+        self.receipt = Some(Receipt { id, worker: self.index, applied });
+    }
+}
+
+use crate::join::{Gather, Scatter, Phase};
+
+impl Phase for Gather {
+    type Output = Reply;
+    fn second(&self) -> bool { false }
+    fn receive(&self, slot: &mut Slot) -> Reply {
+        slot.reply.take().unwrap()
+    }
+}
+
+impl Phase for Scatter {
+    type Output = Receipt;
+    fn second(&self) -> bool { true }
+    fn receive(&self, slot: &mut Slot) -> Receipt {
+        slot.receipt.take().unwrap()
+    }
+}

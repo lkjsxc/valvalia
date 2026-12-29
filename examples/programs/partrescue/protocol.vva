@@ -1,0 +1,105 @@
+//! All messages own their data. Archive IDs are local to this input stream.
+use crate::grid::Grid;
+use crate::lines::Block;
+use crate::offers::{Proposal, Report};
+
+#[derive(Clone, Copy)]
+pub struct Request {
+    pub archive: usize,
+    pub step: usize,
+}
+
+impl Request {
+    pub fn matches(&self, expected: Request) -> bool {
+        self.archive == expected.archive && self.step == expected.step
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Layout {
+    pub rows: usize,
+    pub cols: usize,
+    pub width: usize,
+    pub workers: usize,
+}
+
+pub fn layout(grid: &Grid, workers: usize) -> Layout {
+    Layout {
+        rows: grid.rows,
+        cols: grid.cols,
+        width: grid.width,
+        workers,
+    }
+}
+
+impl Layout {
+    pub fn lines(&self) -> usize {
+        self.rows + self.cols
+    }
+
+    pub fn owner(&self, line: usize) -> usize {
+        line % self.workers
+    }
+
+    pub fn local(&self, line: usize) -> usize {
+        line / self.workers
+    }
+
+    pub fn row(&self, pos: usize) -> usize {
+        pos / self.cols
+    }
+
+    pub fn column(&self, pos: usize) -> usize {
+        self.rows + pos % self.cols
+    }
+
+    pub fn contains(&self, line: usize, pos: usize) -> bool {
+        pos < self.rows * self.cols &&
+            (line == self.row(pos) || line == self.column(pos))
+    }
+}
+
+pub struct Reply {
+    pub id: Request,
+    pub worker: usize,
+    pub report: Report,
+    pub examined: u64,
+    pub complete: u64,
+}
+
+#[derive(Clone, Copy)]
+pub struct Update {
+    pub id: Request,
+    pub line: usize,
+    pub pos: usize,
+    pub bytes: Block,
+}
+
+pub fn update(id: Request, line: usize, p: &Proposal) -> Update {
+    Update { id, line, pos: p.pos, bytes: p.bytes }
+}
+
+// A parcel is addressed to one worker even when it has no updates.
+pub struct Parcel {
+    pub id: Request,
+    pub worker: usize,
+    pub updates: Vec<Update>,
+}
+
+pub struct Receipt {
+    pub id: Request,
+    pub worker: usize,
+    pub applied: usize,
+}
+
+use crate::join::Message;
+
+impl Message for Reply {
+    fn request(&self) -> Request { self.id }
+    fn sender(&self) -> usize { self.worker }
+}
+
+impl Message for Receipt {
+    fn request(&self) -> Request { self.id }
+    fn sender(&self) -> usize { self.worker }
+}
