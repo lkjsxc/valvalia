@@ -1,0 +1,8 @@
+linear struct Slip { value: usize }
+impl Slip { fn new(value: usize) -> Slip { Slip { value } } fn settle(self) -> usize { let Slip { value } = self; value } }
+pub fn main() -> bool {
+    let mut a = Slip::new(8);
+    let mut b = Slip::new(3);
+    std::mem::swap(&mut a, &mut b);
+    a.settle() * 10 + b.settle() == 38
+}

@@ -1,0 +1,4 @@
+6 X 1 8 0 0|1 N X A B 10 2|2 N X B S 10 3|3 N X C B 11 2|4 N X D B 9 2|5 N X E S 7 4
+6 X 1 4 0 1|1 N X A S 2 1|2 N X B B 2 1
+6 X 1 4 0 2|1 N X A B 2 1|2 N X B S 2 1
+6 X 1 4 0 3|1 N X A S 2 1|2 N X B B 2 1

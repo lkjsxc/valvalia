@@ -40,6 +40,9 @@ def exhaustive():
 
 
 def cases(stage):
+    if stage >= 6:
+        for line in fixture("receipts"):
+            yield line, answer(line)
     if stage >= 5:
         histories = list(exhaustive())
         assert len(set(histories)) == 1536

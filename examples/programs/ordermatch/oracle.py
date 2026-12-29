@@ -65,6 +65,7 @@ def answer(line):
         eligible = sorted((u for u in units if u[0] == s and u[1] != side
                            and direction * (u[2] - price) <= 0),
                           key=lambda u: (direction*u[2], u[3], u[4]))
+        slips = ""
         seq = 0
         while eligible and incoming:
             _, resting, p, t, _, j = eligible[0]
@@ -79,8 +80,11 @@ def answer(line):
             b = (i, len(incoming))
             (buy, bl), (sell, sl) = (a, b) if resting == "B" else (b, a)
             out += f"trade {n}.{seq} {s} {buy} {sell} {resting} {p} {taken} {bl} {sl}\n"
-            for party in buy, sell:
+            for role, party in zip("BS", [buy, sell]):
+                slips += f"receipt {n}.{seq} {s} {role} {party} {p} {taken}\n"
                 log[s, party] += f"fill {n}.{seq} {buy} {sell} {p} {taken} {j} {t} {runner}\n"
+        if int(mode) >= 6 and slips:
+            out += (f"invalid receipts {n}\n" if int(fault) in (1,2,3) else slips)
         units.extend(incoming)
         out += snapshot(units, symbols)
     if int(mode) >= 5:

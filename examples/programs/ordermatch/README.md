@@ -14,7 +14,7 @@ mkdir -p target
 rustc --edition=2021 "$D/model.rs" -o target/order-model
 target/order-model < "$D/fixtures/why.txt"
 for e in interpreter native; do
-  python3 -B "$D/check.py" "$e" --through 5 || exit 1
+  python3 -B "$D/check.py" "$e" --through 6 || exit 1
 done
 ```
 
@@ -79,3 +79,18 @@ unchanged result when A keeps size one. Rust scans a flat live list. Python
 matches individual units and groups consecutive fills for the same parties.
 The small exhaustive set uses the eight side, price and quantity combinations
 on each of three IDs and three possible endings, giving 1536 histories.
+
+Mode 6 adds two `receipt` lines per trade giving command.fill, symbol, side,
+ID, price and size. The owner issues resting then incoming, passes both
+linear values through a sealed generic pair and consumes buyer then seller.
+The compiler checks consumption on every normal path. The program checks
+cardinality, order, parties and every trade field after consumption.
+Faults 1, 2 and 3 remove a record, change size or duplicate the buyer in
+that audit. Each affected command reports `invalid receipts`.
+
+On compiler 68b1964e6 the [generic forwarding](ownership/forward.vva)
+and [linear swap](ownership/swap.vva) probes give E_OBLIGATION. Calling
+unpack and pack from a concrete function works. So do
+[destructuring in the generic](ownership/forward_ok.vva) and
+[a local temporary](ownership/swap_ok.vva). The linear swap limit is
+[documented](../../../docs/language.md#ownership-storage-and-views).

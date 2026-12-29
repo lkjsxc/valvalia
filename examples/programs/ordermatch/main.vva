@@ -3,6 +3,7 @@ mod book;
 mod trade;
 mod amend;
 mod history;
+mod receipts;
 
 fn replay(f: &feed::Feed, out: &mut String) {
     if f.mode == 1 {
@@ -17,6 +18,7 @@ fn replay(f: &feed::Feed, out: &mut String) {
         let i = f.symbols.iter().position(|s| *s == c.sym).unwrap();
         let result = amend::apply(&mut books[i], c);
         result.show(out);
+        if f.mode >= 6 { receipts::publish(&result, f.fault, out); }
         for b in &books { b.show(out); }
     }
     if f.mode >= 5 {

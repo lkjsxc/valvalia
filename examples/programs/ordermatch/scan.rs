@@ -56,7 +56,7 @@ impl Book {
         }
     }
 
-    fn apply(&mut self, c: Command, out: &mut String) {
+    fn apply(&mut self, c: Command, mode: usize, fault: usize, out: &mut String) {
         let pos = self.live.iter().position(|o| o.id == c.id);
         let status = match c.op {
             'N' if self.seen.contains(&c.id) => "duplicate",
@@ -86,6 +86,7 @@ impl Book {
         };
         writeln!(self.log.entry(c.id).or_default(), "action {} {} {} {before} {} {prior} {} {effect}",
             c.n, c.op, c.price, c.qty, incoming.priority).unwrap();
+        let mut slips = String::new();
         let mut seq = 0;
         while incoming.left > 0 {
             let eligible = self.live.iter().enumerate().filter(|(_,o)| {
@@ -104,12 +105,20 @@ impl Book {
             seq += 1;
             writeln!(out, "trade {}.{seq} {} {} {} {} {} {q} {} {}", c.n, c.sym,
                 buy.id, sell.id, maker.side, maker.price, buy.left, sell.left).unwrap();
+            for order in [buy,sell] {
+                writeln!(slips,"receipt {}.{seq} {} {} {} {} {q}",c.n,c.sym,order.side,
+                    order.id,maker.price).unwrap();
+            }
             for id in [buy.id, sell.id] {
                 writeln!(self.log.get_mut(&id).unwrap(), "fill {}.{seq} {} {} {} {q} {} {} {next}",
                     c.n, buy.id, sell.id, maker.price, maker.id, maker.priority).unwrap();
             }
             self.last.insert(maker.id, maker.clone());
             if maker.left == 0 { self.live.remove(pos); }
+        }
+        if mode >= 6 && seq > 0 {
+            if (1..=3).contains(&fault) { writeln!(out, "invalid receipts {}", c.n).unwrap(); }
+            else { out.push_str(&slips); }
         }
         self.last.insert(c.id, incoming.clone());
         if incoming.left > 0 { self.live.push(incoming); }
@@ -121,7 +130,7 @@ pub fn simulate(f: Feed) -> String {
     let mut out = String::new();
     for c in f.commands {
         let ix = f.symbols.iter().position(|s| *s == c.sym).unwrap();
-        books[ix].apply(c, &mut out);
+        books[ix].apply(c, f.mode, f.fault, &mut out);
         for (b, &s) in books.iter().zip(&f.symbols) { b.show(s, &mut out); }
     }
     if f.mode >= 5 {
