@@ -1,3 +1,5 @@
+mod revision;
+mod audit;
 mod prefix;
 mod batch;
 mod state;
@@ -39,10 +41,14 @@ fn execute(req: &Request, out: &mut String) -> Result<(), Fault> {
     Ok(())
 }
 
-fn reply(data: &[u8]) -> Result<String, Fault> {
+fn reply(data: &[u8], run: usize) -> Result<String, Fault> {
     let req = catalog::read(data)?;
     let mut text = String::new();
-    if req.mode.as_str() == "keep" {
+    if req.mode.as_str() == "edit" {
+        revision::run(&req, run, &mut text)?;
+    } else if req.mode.as_str() == "audit" {
+        audit::run(&req, run, &mut text)?;
+    } else if req.mode.as_str() == "keep" {
         retain::replace(req, &mut text)?;
     } else {
         execute(&req, &mut text)?;
@@ -65,7 +71,7 @@ fn batch(data: &[u8], out: &mut Stdout) {
                 return;
             }
             let end = if line == start { line } else { line - 1 };
-            let text = match reply(&data[start..end]) {
+            let text = match reply(&data[start..end], index) {
                 Ok(answer) => answer,
                 Err(e) => format!("error {} {} {} {}\n", e.catalog, e.line, e.byte, e.reason),
             };

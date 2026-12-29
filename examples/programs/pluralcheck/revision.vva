@@ -1,0 +1,159 @@
+// A cache entry is valid only in the same run, for the same source key,
+// exact input bytes on both sides, and inclusive upper bound. String
+// equality avoids treating a fingerprint match as evidence of identity.
+use crate::batch::{Batch, dispatch};
+use crate::catalog::{Fault, Request, Book, align, absent, command_error};
+use crate::cover::representatives;
+use crate::eval::{Plan, prepare};
+use crate::prefix::settled;
+use crate::schedule::{Policy, options, advance};
+use crate::search::{answer, scan, reserve};
+use crate::state::{State, begin, commit};
+use crate::tree::{Tree, compile};
+
+#[derive(Clone)]
+struct Entry {
+    key: String,
+    locale: String,
+    source: String,
+    translated: String,
+    max: usize,
+    counts: Vec<usize>,
+    state: State,
+}
+
+struct Retired {
+    key: usize,
+    version: usize,
+    replies: Vec<Batch>,
+}
+
+struct History {
+    run: usize,
+    current: Vec<Entry>,
+    retired: Vec<Retired>,
+}
+
+impl Entry {
+    fn matches(&self, plan: &Plan, max: usize, run: usize, key: usize, locale: &str) -> bool {
+        self.max == max && self.state.run == run && self.state.key == key &&
+            self.locale.as_str() == locale && self.source == plan.a.text &&
+            self.translated == plan.b.text
+    }
+}
+
+impl History {
+    fn lookup(&self, name: &str, id: usize, locale: &str,
+              plan: &Plan, max: usize) -> Option<Entry> {
+        for old in &self.current {
+            if old.key.as_str() == name && old.matches(plan, max, self.run, id, locale) {
+                return Some(old.clone());
+            }
+        }
+        None
+    }
+
+    // A stale response is deliberately delivered again after later edits,
+    // including a return to the exact bytes of its original translation.
+    fn try_late(&self, entry: &Entry, policy: Policy, out: &mut String) -> Result<(), Fault> {
+        for old in &self.retired {
+            if old.key != entry.state.key || old.version == entry.state.version { continue; }
+            let result = commit(&entry.state, &old.replies, &entry.counts, policy.limit);
+            match result {
+                Ok(_) => return Err(command_error("accepted-stale")),
+                Err(reason) => {
+                    if reason.reason.as_str() != "version" {
+                        return Err(command_error("wrong-rejection"));
+                    }
+                    out.push_str(&format!("reject v{} version\n", old.version));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn fresh(name: &str, locale: &str, plan: &Plan, max: usize, run: usize, id: usize,
+         version: usize, policy: Policy) -> Entry {
+    let counts = representatives(plan.a, plan.b, max);
+    let state = begin(run, id, version, policy.width, counts.len());
+    Entry {
+        key: name.to_string(),
+        locale: locale.to_string(),
+        source: plan.a.text.clone(),
+        translated: plan.b.text.clone(),
+        max,
+        counts,
+        state,
+    }
+}
+
+// Check the full answer for this revision without consuming the part-way
+// state to be offered to the next one. This also tests a cold reconstruction
+// of the candidate list against any reused one.
+fn preview(plan: &Plan, entry: &Entry, policy: Policy, out: &mut String) -> Result<(), Fault> {
+    let mut scratch = entry.state.clone();
+    let mut log = String::new();
+    while !settled(&scratch) {
+        scratch = advance(plan, &entry.counts, &scratch, policy, &mut log)?;
+        log.clear();
+    }
+    let points = representatives(plan.a, plan.b, entry.max);
+    if points != entry.counts { return Err(command_error("stale-counts")); }
+    let expected = scan(plan, &points);
+    if scratch.witness(&points) != expected.first {
+        return Err(command_error("fresh"));
+    }
+    out.push_str(&format!("preview {}/{} ", scratch.checked, points.len()));
+    answer(plan, expected.first, out);
+    Ok(())
+}
+
+fn apply(history: &mut History, req: &Request, source: &[Tree<String>], book: &Book,
+         version: usize, policy: Policy, work: &mut usize, out: &mut String) -> Result<(), Fault> {
+    let translated = compile(book)?;
+    let mut proposed = Vec::new();
+    let mut delayed = Vec::new();
+    out.push_str(&format!("revision {} {}\n", version, book.id));
+    for pair in align(&req.source, book) {
+        if absent(&req.source, book, &pair, out) { continue; }
+        let id = pair.left + 1;
+        let name = req.source.rows[pair.left].key.as_str();
+        let plan = prepare(&source[pair.left], &translated[pair.right]);
+        let mut entry = match history.lookup(name, id, &book.id, &plan, req.max) {
+            Some(cached) => cached,
+            None => fresh(name, &book.id, &plan, req.max, history.run, id, version, policy),
+        };
+        reserve(work, &plan, entry.counts.len() * 3)?;
+        let before = entry.state.checked;
+        out.push_str(&format!("{} v{} resume {}\n", name, entry.state.version, before));
+        history.try_late(&entry, policy, out)?;
+        if !settled(&entry.state) {
+            entry.state = advance(&plan, &entry.counts, &entry.state, policy, out)?;
+        }
+        preview(&plan, &entry, policy, out)?;
+        if !settled(&entry.state) {
+            let jobs = entry.state.assign(&entry.counts, policy.limit);
+            let replies = dispatch(&plan, jobs);
+            delayed.push(Retired { key: id, version: entry.state.version, replies });
+        }
+        if out.len() > 262144 { return Err(command_error("output")); }
+        proposed.push(entry);
+    }
+    // Retiring a key removes it from lookup even if a later revision
+    // reintroduces exactly the same bytes.
+    history.current = proposed;
+    for old in delayed { history.retired.push(old); }
+    Ok(())
+}
+
+pub fn run(req: &Request, run: usize, out: &mut String) -> Result<(), Fault> {
+    let policy = options(req)?;
+    let source = compile(&req.source)?;
+    let mut history = History { run, current: Vec::new(), retired: Vec::new() };
+    let mut work = 2000000usize;
+    for (i, book) in req.locales.iter().enumerate() {
+        apply(&mut history, req, &source, book, i + 1, policy, &mut work, out)?;
+    }
+    Ok(())
+}

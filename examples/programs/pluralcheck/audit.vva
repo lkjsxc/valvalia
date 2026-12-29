@@ -1,0 +1,112 @@
+// A diagnostic operation that delivers damaged replies through the real
+// commit path. No candidate is installed when an invariant fails.
+use crate::catalog::{Request, Fault, command_error};
+use crate::batch::{Batch, dispatch};
+use crate::state::{State, begin, commit};
+use crate::schedule::{options, Policy};
+use crate::tree::compile;
+use crate::eval::prepare;
+use crate::cover::representatives;
+
+struct Trial {
+    state: State,
+    counts: Vec<usize>,
+    policy: Policy,
+    replies: Vec<Batch>,
+}
+
+impl Trial {
+    fn reject(&self, changed: &[Batch], expected: &str, out: &mut String) -> Result<(), Fault> {
+        let attempt = commit(&self.state, changed, &self.counts, self.policy.limit);
+        match attempt {
+            Ok(_) => Err(command_error("accepted-corruption")),
+            Err(e) => {
+                if e.reason.as_str() != expected { return Err(e); }
+                out.push_str(&format!("reject {}\n", expected));
+                Ok(())
+            }
+        }
+    }
+
+    fn test_ids(&self, out: &mut String) -> Result<(), Fault> {
+        let mut set = self.replies.clone();
+        let tag = set[0].tag;
+        set[0].tag.run += 1;
+        self.reject(&set, "run", out)?;
+        set[0].tag = tag;
+        set[0].tag.key += 1;
+        self.reject(&set, "key", out)?;
+        set[0].tag = tag;
+        set[0].tag.version += 1;
+        self.reject(&set, "version", out)?;
+        set[0].tag = tag;
+        set[0].tag.round += 1;
+        self.reject(&set, "round", out)?;
+        set[0].tag = tag;
+        set[0].tag.slot = self.policy.width;
+        self.reject(&set, "slot", out)?;
+        Ok(())
+    }
+
+    fn test_coverage(&self, out: &mut String) -> Result<(), Fault> {
+        let mut set = self.replies.clone();
+        let first = set[0].clone();
+        if set.len() > 1 {
+            set[1] = first.clone();
+            self.reject(&set, "duplicate", out)?;
+            set[1] = self.replies[1].clone();
+        }
+        set[0].start += 1;
+        self.reject(&set, "assignment", out)?;
+        set[0] = first.clone();
+        set[0].checked[0].point.index += 1;
+        self.reject(&set, "position", out)?;
+        set[0] = first.clone();
+        set[0].checked[0].point.count += 1;
+        self.reject(&set, "position", out)?;
+        set[0] = first.clone();
+        set[0].checked.pop();
+        self.reject(&set, "short", out)?;
+        set[0] = first.clone();
+        set[0].more = !first.more;
+        self.reject(&set, "summary", out)?;
+        set[0] = first.clone();
+        set[0].next += 1;
+        self.reject(&set, "summary", out)?;
+        set[0] = first.clone();
+        set[0].first = Some(self.counts.len());
+        self.reject(&set, "summary", out)?;
+        set.pop();
+        self.reject(&set, "coverage", out)?;
+        Ok(())
+    }
+}
+
+pub fn run(req: &Request, run: usize, out: &mut String) -> Result<(), Fault> {
+    let policy = options(req)?;
+    if req.locales.len() != 1 || req.source.rows.len() != 1 || req.locales[0].rows.len() != 1 {
+        return Err(command_error("arguments"));
+    }
+    if req.source.rows[0].key != req.locales[0].rows[0].key {
+        return Err(command_error("key"));
+    }
+    let source = compile(&req.source)?;
+    let translation = compile(&req.locales[0])?;
+    let plan = prepare(&source[0], &translation[0]);
+    let counts = representatives(plan.a, plan.b, req.max);
+    let state = begin(run, 1, 1, policy.width, counts.len());
+    let jobs = state.assign(&counts, policy.limit);
+    let replies = dispatch(&plan, jobs);
+    let trial = Trial { state, counts, policy, replies };
+    trial.test_ids(out)?;
+    trial.test_coverage(out)?;
+    // The untampered reply still commits against the original snapshot.
+    let next = commit(&trial.state, &trial.replies, &trial.counts, policy.limit)?;
+    out.push_str(&format!("accepted {}\n", next.checked));
+    let replay = commit(&next, &trial.replies, &trial.counts, policy.limit);
+    match replay {
+        Err(e) if e.reason.as_str() == "round" => out.push_str("reject replay\n"),
+        _ => return Err(command_error("replay")),
+    }
+    Ok(())
+}

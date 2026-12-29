@@ -110,7 +110,7 @@ pub fn read(data: &[u8]) -> Result<Request, Fault> {
     }
     let mut source = empty("source");
     let mut locales: Vec<Book> = Vec::new();
-    let revising = mode.as_str() == "keep";
+    let revising = mode.as_str() == "keep" || mode.as_str() == "edit";
     let mut physical = 2usize;
     for raw in rows {
         physical += 1;

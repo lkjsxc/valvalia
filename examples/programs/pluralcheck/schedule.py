@@ -60,3 +60,69 @@ def schedules(stage):
             for order in ["forward", "reverse"]:
                 want = batches(a, b, m, w, step, order == "reverse", early=True)
                 yield f"first {m} {w} {step} {order}", a, b, "fr K\n" + want
+
+
+def revisions(sources, versions, m, w, step, reverse):
+    """Replay on fresh texts. Keep only the number of surviving rounds."""
+    def rows(data):
+        return "".join(f"{k}\t{v}\n" for k, v in data.items())
+
+    order = "reverse" if reverse else "forward"
+    request = f"edit {m} {w} {step} {order}\n@\n" + rows(sources)
+    logs, live, late = [], {}, []
+    for v, catalog in enumerate(versions, 1):
+        request += ("@" if v == 1 else "+") + "fr\n" + rows(catalog)
+        logs.append(f"revision {v} fr\n")
+        next_live = {}
+        for k in sorted(sources.keys() | catalog.keys()):
+            if k not in sources or k not in catalog:
+                logs.append(f"fr {k} {'extra' if k not in sources else 'missing'}\n")
+                continue
+            a, b = sources[k], catalog[k]
+            old, version, r = live.get(k, (None, v, 0))
+            if old != b:
+                version, r = v, 0
+            counts = representatives(a, b, m)
+            before = min(r*w*step, len(counts))
+            logs.append(f"{k} v{version} resume {before}\n")
+            for key, number in late:
+                if key == k and number != version:
+                    logs.append(f"reject v{number} version\n")
+            full = batches(a, b, m, w, step, reverse, True)
+            trace, preview = full.split("checked ")
+            selected = False
+            for line in trace.splitlines(True):
+                if line.startswith("round "):
+                    selected = int(line.split()[1]) == r
+                if selected:
+                    logs.append(line)
+            logs.append("preview " + preview)
+            if f"round {r} " in trace:
+                r += 1
+            if f"round {r} " in trace:
+                late.append((k, version))
+            next_live[k] = b, version, r
+        live = next_live
+    return request + ".\n", "".join(logs)
+
+
+def changes():
+    a = "[=61|$item|$file]"
+    b = "[=64|$x|$file]"
+    for reverse in (False, True):
+        yield revisions({"K": "$file", "B": "$z", "A": "$z"}, [
+            {"K": a, "A": "$z", "B": "$z"},
+            {"K": b, "B": "$z", "X": ""},
+            {"A": "$z", "K": a, "B": "$z"},
+        ], 70, 2, 4, reverse)
+        yield revisions({"K": "$a"}, [{"K": "$a"}, {"K": "$a"}, {"K": "$x"}],
+                        1, 4, 2, reverse)
+    for w in range(1, 5):
+        failures = ["run", "key", "version", "round", "slot"]
+        if w > 1:
+            failures.append("duplicate")
+        failures += ["assignment", "position", "position", "short",
+                     "summary", "summary", "summary", "coverage"]
+        want = "".join(f"reject {cause}\n" for cause in failures)
+        yield (f"audit 10 {w} 2 forward\n@\nK\t$a\n@fr\nK\t$a\n.\n",
+               want + f"accepted {2*w}\nreject replay\n")

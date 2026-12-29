@@ -5,8 +5,8 @@ Run from the repository root with `VALVALIA_COMPILER` set to the compiler beside
 ```sh
 p=examples/programs/pluralcheck
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$p/fixtures/keys.txt"
-python3 -B "$p/check.py" interpreter --through 9
-python3 -B "$p/check.py" native --through 9
+python3 -B "$p/check.py" interpreter --through 10
+python3 -B "$p/check.py" native --through 10
 ```
 
 Send LF lines. A request starts with `keys M`, where M is the inclusive maximum count
@@ -84,3 +84,17 @@ smaller representative. A pass needs complete coverage. All replies from
 an already issued round are inspected, then unnecessary rounds are skipped.
 With two slots and allowance two, slot zero can fail at position 2 while
 slot one has yet to deliver its failure at 1. Delivery order cannot decide it.
+
+`edit M S B forward` accepts one translation followed by up to seven whole
+replacements (`+ID`). Use reverse to change delivery order. One round advances
+the durable state for each common key per revision. A preview finishes on a
+copy and checks a fresh scan of a newly built cover. Reuse requires the same
+run, key, locale, source bytes, translation bytes and M. A changed or
+reintroduced key gets the revision number as its version. Delayed batches
+from earlier versions must fail even after restoring identical text.
+
+`audit M S B forward` takes one common key. It damages one field at a time
+before trying the genuine batch and replaying it. Validation covers identity,
+round, slot uniqueness, assignment, positions, candidate values, completeness
+and summary consistency. Workers are trusted to evaluate templates correctly.
+These checks cannot prove a consistent lie about a predicate.
