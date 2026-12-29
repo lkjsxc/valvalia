@@ -89,3 +89,24 @@ no further effect. With no cancel a short log pauses the job. The
 Fed always equals the sum of the remaining columns. A completed job checks
 each key has a distinct filed serial and reads all copies. Completed sheets
 survive cancellation.
+
+## Linear tickets
+
+A front proposal has no ticket. On the recorded outcome the owner issues
+a ticket with the serial, destination and front pair. Every successful
+front pushes the ticket and destination together. Filing a ticket
+recovers the actual front. Spoiling and pausing extract separate records.
+Even a stopped loop drains the linear stack. The local vector needs an
+observed empty pop before a normal return.
+
+The [tuple pop](probes/pop.vva) returns 7 on the tested compiler. The
+[holder](probes/holder.vva) and [mixed branch](probes/branch.vva) probes
+both report E_OBLIGATION. Their passing twins move the ticket to a local
+and put extraction inside a second consuming method. Ownership alone
+cannot prove which serial went on top, whether a reply belongs to that
+serial or how the pages will read.
+
+For shorter local checks use `--suite core` for the job, folding,
+two-pass, wrong version and replay fixtures, then `--suite one` and
+`--suite two` for 512 clean plans per copy count. Omitting the option
+runs the combined cases. Each suite compares the complete output.

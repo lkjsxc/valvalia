@@ -1,0 +1,10 @@
+linear struct Ticket { serial: usize }
+impl Ticket {
+    fn new(serial: usize) -> Self { Self { serial } }
+    fn file(self) -> usize { let Ticket { serial } = self; serial }
+    fn spoil(self) -> usize { let Ticket { serial } = self; serial + 1 }
+    fn close(self, good: bool) -> usize {
+        if good { self.file() } else { self.spoil() }
+    }
+}
+fn main() -> usize { Ticket::new(3).close(true) + Ticket::new(3).close(false) }

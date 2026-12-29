@@ -51,7 +51,7 @@ def mutant(cmd):
     print("tray 1 unchanged, tray 2 rejected 1 4 3 2 7 6 5 8 instead of 1 2 3 4 5 6 7 8")
 
 
-def check(engine, stage):
+def check(engine, stage, suite):
     start = time.monotonic()
     WORK.mkdir(parents=True, exist_ok=True)
     rust = WORK / "reference"
@@ -77,10 +77,8 @@ def check(engine, stage):
         data += batch
         expected += result
     if stage >= 4:
-        batch, result = oracle.plans()
-        compare("Rust plans", result, run([rust], batch))
-        data += batch + (FIX / "duplex.in").read_bytes()
-        expected += result + (FIX / "duplex.out").read_bytes()
+        data += (FIX / "duplex.in").read_bytes()
+        expected += (FIX / "duplex.out").read_bytes()
     if stage >= 5:
         batch, result = oracle.prefixes()
         data += batch
@@ -93,18 +91,34 @@ def check(engine, stage):
         batch, result = oracle.cancels()
         data += batch
         expected += result
+    if suite in ("one", "two"):
+        if stage < 4:
+            raise ValueError("matrix starts at stage 4")
+        data, expected = oracle.plans((1 if suite == "one" else 2,))
+        compare("Rust plans", expected, run([rust], data))
+    elif suite == "all" and stage >= 4:
+        batch, result = oracle.plans()
+        compare("Rust plans", result, run([rust], batch))
+        data += batch
+        expected += result
     cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
     compare(engine, expected, run(cmd, data))
-    if stage >= 4:
+    if stage >= 8 and suite in ("core", "all"):
+        malformed = (FIX / "errors.in").read_bytes()
+        errors = (FIX / "errors.out").read_bytes()
+        compare("bad records", errors, run(cmd, malformed))
+        print(f"located errors {len(errors.splitlines())}/{len(malformed.splitlines())}")
+    if stage >= 4 and suite in ("core", "all"):
         mutant(cmd)
     n = len(data.splitlines())
-    print(f"{engine} through {stage} complete {n}/{n} jobs, {len(expected)} bytes, "
+    print(f"{engine} through {stage} {suite} complete {n}/{n} jobs, {len(expected)} bytes, "
           f"{time.monotonic()-start:.3f}s")
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=["interpreter", "native"])
-    p.add_argument("--through", type=int, required=True, choices=range(1, 8))
+    p.add_argument("--through", type=int, required=True, choices=range(1, 9))
+    p.add_argument("--suite", default="all", choices=["all", "one", "two", "core"])
     args = p.parse_args()
-    check(args.engine, args.through)
+    check(args.engine, args.through, args.suite)

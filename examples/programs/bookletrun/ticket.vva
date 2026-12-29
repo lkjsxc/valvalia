@@ -1,0 +1,76 @@
+use crate::account::Paper;
+use crate::fold::Pair;
+use crate::printer::Feed;
+
+pub struct Stamp {
+    pub serial: usize,
+    pub slot: usize,
+    pub front: Pair,
+    pub back: bool,
+}
+
+// Only this module can manufacture an obligation or extract the stamp.
+pub linear struct Ticket {
+    stamp: Stamp,
+}
+
+pub sealed struct Holder {
+    sheet: Ticket,
+}
+
+impl Holder {
+    pub fn issue(feed: Feed, paper: &mut Paper) -> Self {
+        assert!(!feed.back);
+        paper.issue(feed.serial);
+        Self { sheet: Ticket::new(feed) }
+    }
+
+    pub fn printed(self, feed: Feed) -> Ticket {
+        let mut ticket = self.sheet;
+        ticket.mark(feed);
+        ticket
+    }
+}
+
+impl Ticket {
+    fn new(feed: Feed) -> Self {
+        Self {
+            stamp: Stamp {
+                serial: feed.serial,
+                slot: feed.slot,
+                front: feed.pair,
+                back: false,
+            },
+        }
+    }
+
+    pub fn serial(&self) -> usize {
+        self.stamp.serial
+    }
+
+    pub fn mark(&mut self, feed: Feed) {
+        assert_eq!(feed.serial, self.stamp.serial);
+        assert_eq!(feed.slot, self.stamp.slot);
+        assert!(!self.stamp.back);
+        self.stamp.back = feed.back;
+    }
+
+    pub fn file(self, paper: &mut Paper) -> Pair {
+        let stamp = self.stamp;
+        assert!(stamp.back);
+        paper.file(stamp.slot, stamp.serial);
+        stamp.front
+    }
+
+    pub fn spoil(self, paper: &mut Paper) {
+        let Ticket { stamp } = self;
+        paper.spoil();
+        paper.rejects.push(stamp);
+    }
+
+    pub fn pause(self, paper: &mut Paper) {
+        let Ticket { stamp } = self;
+        assert!(!stamp.back);
+        paper.paused.push(stamp);
+    }
+}

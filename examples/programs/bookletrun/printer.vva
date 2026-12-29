@@ -1,3 +1,4 @@
+use crate::ticket::{Ticket, Holder};
 use crate::account::Paper;
 use crate::fold::{self, Pair, Sheet};
 use crate::job::{self, Job};
@@ -84,8 +85,7 @@ impl Printer {
         selected
     }
 
-    fn spoil(&mut self, slot: usize) {
-        self.paper.spoil();
+    fn check_limit(&mut self, slot: usize) {
         if self.attempts[slot] == job::ATTEMPTS {
             self.exhausted = true;
         }
@@ -101,57 +101,76 @@ impl Printer {
         }
     }
 
+    fn park(&mut self, ticket: Ticket) {
+        if self.canceled {
+            ticket.spoil(&mut self.paper);
+        } else {
+            ticket.pause(&mut self.paper);
+        }
+    }
+
     fn tray(&mut self, selected: &[usize], log: &mut Log) -> bool {
         let mut stack = Vec::new();
+        let mut stopped = false;
         for &slot in selected {
             let sheet = self.book[slot];
             let serial = self.paper.fed + 1;
             let front = Feed { slot, serial, back: false, pair: sheet.front };
             let outcome = log.accept(self.job, front, &mut self.text);
-            if matches!(outcome, Outcome::Cancel) {
-                self.canceled = true;
-                return false;
+            if matches!(outcome, Outcome::Cancel | Outcome::Pause) {
+                self.canceled = matches!(outcome, Outcome::Cancel);
+                if !self.canceled {
+                    front.write(sheet.key, &mut self.text, "next");
+                }
+                stopped = true;
+                break;
             }
-            if matches!(outcome, Outcome::Pause) {
-                front.write(sheet.key, &mut self.text, "next");
-                return false;
-            }
-            self.paper.issue(serial);
+            let holder = Holder::issue(front, &mut self.paper);
+            let ticket = holder.printed(front);
             self.attempts[slot] += 1;
             if matches!(outcome, Outcome::Jam) {
                 front.write(sheet.key, &mut self.text, "jam");
-                self.spoil(slot);
+                ticket.spoil(&mut self.paper);
+                self.check_limit(slot);
             } else {
                 front.write(sheet.key, &mut self.text, "ok");
-                self.output[slot].front = front.pair;
-                stack.push((serial, slot));
+                stack.push((ticket, slot));
             }
         }
-        while let Some((serial, slot)) = stack.pop() {
-            let sheet = self.book[slot];
-            let pair = self.book[slot].back;
-            let back = Feed { slot, serial, back: true, pair };
-            match log.accept(self.job, back, &mut self.text) {
-                Outcome::Cancel => {
-                    self.canceled = true;
-                    return false;
-                },
-                Outcome::Pause => {
-                    back.write(sheet.key, &mut self.text, "next");
-                    return false;
-                },
-                Outcome::Jam => {
-                    back.write(sheet.key, &mut self.text, "jam");
-                    self.spoil(slot);
-                },
-                Outcome::Good => {
-                    back.write(sheet.key, &mut self.text, "ok");
-                    self.output[slot].back = back.pair;
-                    self.paper.file(slot, serial);
-                },
+        // Even the paused and canceled paths must observe an empty pop.
+        while let Some((ticket, slot)) = stack.pop() {
+            if stopped {
+                self.park(ticket);
+            } else {
+                let sheet = self.book[slot];
+                let pair = self.book[slot].back;
+                let serial = ticket.serial();
+                let back = Feed { slot, serial, back: true, pair };
+                let outcome = log.accept(self.job, back, &mut self.text);
+                if matches!(outcome, Outcome::Cancel | Outcome::Pause) {
+                    self.canceled = matches!(outcome, Outcome::Cancel);
+                    if !self.canceled {
+                        back.write(sheet.key, &mut self.text, "next");
+                    }
+                    stopped = true;
+                    self.park(ticket);
+                } else {
+                    let mut marked = ticket;
+                    marked.mark(back);
+                    if matches!(outcome, Outcome::Jam) {
+                        back.write(sheet.key, &mut self.text, "jam");
+                        marked.spoil(&mut self.paper);
+                        self.check_limit(slot);
+                    } else {
+                        back.write(sheet.key, &mut self.text, "ok");
+                        let front = marked.file(&mut self.paper);
+                        self.output[slot].front = front;
+                        self.output[slot].back = back.pair;
+                    }
+                }
             }
         }
-        true
+        !stopped
     }
 
     pub fn run(mut self, mut log: Log) -> String {
@@ -162,9 +181,6 @@ impl Printer {
             }
             if !self.tray(&selected, &mut log) {
                 if self.canceled {
-                    while self.paper.pending > 0 {
-                        self.paper.spoil();
-                    }
                     self.text.push_str("canceled\n");
                     self.unfinished();
                 }

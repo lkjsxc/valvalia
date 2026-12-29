@@ -196,13 +196,13 @@ def batch(pairs):
     return tuple("".join(items).encode() for items in zip(*pairs))
 
 
-def plans():
+def plans(copies=(1, 2)):
     from itertools import product
     data, expected = [], []
-    for args in product([4], range(1, 33), (1, 2), range(1, 5), range(1, 5)):
+    for args in product([4], range(1, 33), copies, range(1, 5), range(1, 5)):
         data.append(f"plan {numbers(args)}\n")
         expected.append(model(args)[0])
-    assert len(data) == 1024
+    assert len(data) == 512 * len(copies)
     return "".join(data).encode(), "".join(expected).encode()
 
 
