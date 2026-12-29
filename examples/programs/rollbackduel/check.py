@@ -170,7 +170,12 @@ def delayed(data, offset):
             width = limit
             plays, known, through = [], set(), 0
             continue
-        before = [project(plays, known, side) for side in range(2)]
+        split = op in ("old-first", "new-first")
+        cut = int(args.pop(0)) if split else 0
+        if split and not 0 < cut < len(args)//2:
+            yield f"error {line_no} 2 split\n"
+            continue
+        groups = [[]]
         if op == "play":
             if len(plays) - through >= width:
                 yield f"error {line_no} 1 window\n"
@@ -180,28 +185,41 @@ def delayed(data, offset):
             if len(args) % 2 or not args:
                 yield f"error {line_no} {len(args)+2} missing\n"
                 continue
-            facts = set()
+            facts = []
             error = None
             for i in range(0, len(args), 2):
                 who, t = args[i:i+2]
                 if who not in ("A", "B"):
-                    error = f"{i+2} player"
+                    error = f"{i+2+split} player"
                     break
                 if not t.isdecimal() or not 1 <= int(t) <= len(plays):
-                    error = f"{i+3} tick"
+                    error = f"{i+3+split} tick"
                     break
-                facts.add(("AB".index(who), int(t)))
+                facts.append(("AB".index(who), int(t)))
             if error:
                 yield f"error {line_no} {error}\n"
                 continue
+            groups = [facts[:cut], facts[cut:]] if split else [facts]
+        responses = []
+        for facts in groups:
+            before = [project(plays, known, side) for side in range(2)]
             known.update(facts)
-        version += 1
-        yield f"reply {version} accepted\n"
-        for side in range(2):
-            now = project(plays, known, side)
-            changed = [t for t in before[side] if before[side][t][0] != now[t][0]]
-            if changed:
-                yield f"replay {'AB'[side]} {min(changed)} {len(plays)}\n"
+            version += 1
+            now = [project(plays, known, side) for side in range(2)]
+            responses.append((version, before, now))
+        if op == "new-first":
+            responses.reverse()
+        for number, before, now in responses:
+            status = "accepted" if number == version else "stale"
+            yield f"reply {number} {status}\n"
+            for side in range(2):
+                changed = [t for t in before[side] if before[side][t][0] != now[side][t][0]]
+                if changed:
+                    yield f"replay {'AB'[side]} {min(changed)} {len(plays)}\n"
+            if number != version:
+                yield "held\n"
+                for side in range(2):
+                    yield from view(side, now[side], through)
         yield f"view {len(plays)}\n"
         for side in range(2):
             yield from view(side, project(plays, known, side), through)
@@ -293,6 +311,16 @@ def check(args, work):
             text += "".join(schedules)
         if args.through >= 8:
             text += fixture("batch")
+        if args.through >= 9:
+            text += fixture("split")
+            # The committed view and its effects must agree in all three runs.
+            cases = fixture("split").split("saved 3\n")[1:4]
+            tails = []
+            for case in cases:
+                case = case.split("batch B 3 A 3")[0]
+                trace = "".join(delayed("saved 3\n" + case, 0))
+                tails.append(trace.rsplit("view 3\n", 1)[-1])
+            assert len(set(tails)) == 1 and "cancel 1 1 A" in tails[0]
         rows += "".join(delayed(text, data.count("\n")))
         data += text
     compare("duel", run(cmd, data), rows)
@@ -302,7 +330,7 @@ def check(args, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 9), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 10), required=True)
     parser.add_argument("--mutation", action="store_true")
     parser.add_argument("--half", type=int, choices=(1, 2))
     args = parser.parse_args()

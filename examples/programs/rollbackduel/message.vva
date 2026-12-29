@@ -16,6 +16,19 @@ pub struct Fact {
     pub action: Action,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Order {
+    Together,
+    OlderFirst,
+    NewerFirst,
+}
+
+pub struct Batch {
+    pub order: Order,
+    pub cut: usize,
+    pub items: Vec<Delivery>,
+}
+
 pub struct Request {
     pub id: usize,
     pub through: usize,

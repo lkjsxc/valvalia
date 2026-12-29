@@ -4,8 +4,8 @@ From the repository root, set `VALVALIA_COMPILER` to the absolute path of a
 valvalia binary with its accompanying `library` directory. Put rustc on PATH.
 
 ```sh
-python3 -B examples/programs/rollbackduel/check.py interpreter --through 8
-python3 -B examples/programs/rollbackduel/check.py native --through 8
+python3 -B examples/programs/rollbackduel/check.py interpreter --through 9
+python3 -B examples/programs/rollbackduel/check.py native --through 9
 ```
 
 The arena table prints the resulting A and B cells for every initial
@@ -61,3 +61,14 @@ include every unconfirmed row, even when only one worker learned a move.
 
 Use `--half 1` and `--half 2` separately for the first and last 192 exhaustive
 schedules on hosts with short time limits. Both include all the other fixtures.
+
+`old-first N ...` and `new-first N ...` split the same list after N items,
+requiring two nonempty parts. Each request has its own join. The two pairs
+reach the owner only after both joins. The older pair gets `stale` and its
+snapshot follows `held` for inspection. Only the pair matching the current
+request ID reaches the ticket queue and feed.
+
+In [split](fixtures/split.txt), B's guard at tick 1 removes A's first
+point. Request 4 teaches A this fact. Request 5 only delivers A's inputs
+to B. Its reply must still include the guard in A's window. Discarding the
+state along with reply 4 would incorrectly publish A's first point.

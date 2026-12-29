@@ -1,5 +1,5 @@
 //! One-based field numbers include the command itself.
-use crate::message::Delivery;
+use crate::message::{Batch, Delivery, Order};
 use crate::arena::{Action, Pair, Player};
 
 pub const MAX_TICKS: usize = 256;
@@ -19,7 +19,7 @@ pub enum Command {
     Table,
     Exact,
     Delayed(bool, usize),
-    Deliver(Vec<Delivery>),
+    Deliver(Batch),
     Play(Pair),
 }
 
@@ -67,7 +67,18 @@ pub fn parse(line: &str) -> Result<Command, Fault> {
         }
         "deliver" | "batch" => {
             if words[0] == "deliver" { count(&words, 3)?; }
-            Ok(Command::Deliver(deliveries(&words, 1)?))
+            let items = deliveries(&words, 1)?;
+            Ok(Command::Deliver(Batch { order: Order::Together, cut: 0, items }))
+        }
+        "old-first" | "new-first" => {
+            if words.len() < 2 { return Err(fault(2, "missing")); }
+            let cut = words[1].parse::<usize>().unwrap_or(0);
+            let items = deliveries(&words, 2)?;
+            if cut == 0 || cut >= items.len() {
+                return Err(fault(2, "split"));
+            }
+            let order = if words[0] == "old-first" { Order::OlderFirst } else { Order::NewerFirst };
+            Ok(Command::Deliver(Batch { order, cut, items }))
         }
         "play" => {
             count(&words, 3)?;

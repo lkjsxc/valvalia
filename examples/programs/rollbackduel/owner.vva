@@ -1,7 +1,7 @@
 //! All validation, publication and I/O stay at the owner.
 use crate::arena::{Pair, Player};
 use crate::script::{Fault, MAX_TICKS, fault};
-use crate::message::{self, Delivery, Joined};
+use crate::message::{self, Batch, Joined, Order};
 use crate::trace;
 use crate::feed;
 use crate::tickets::{self, Ticket};
@@ -41,23 +41,45 @@ impl Match {
         Ok(())
     }
 
-    pub fn deliver(&mut self, items: &[Delivery], out: &mut Stdout) -> Result<(), Fault> {
-        message::validate(items, self.plays.len())?;
-        let pair = self.workers.dispatch(self.feed.through, None, items, &self.plays);
-        self.receive(pair, out);
+    pub fn deliver(&mut self, batch: &Batch, out: &mut Stdout) -> Result<(), Fault> {
+        message::validate(&batch.items, self.plays.len())?;
+        let base = self.feed.through;
+        if batch.order == Order::Together {
+            let pair = self.workers.dispatch(base, None, &batch.items, &self.plays);
+            self.receive(pair, out);
+        } else {
+            let (one, two) = batch.items.split_at(batch.cut);
+            let older = self.workers.dispatch(base, None, one, &self.plays);
+            // Preserve the updated histories but hold back both answers.
+            // Nothing has advanced the feed or changed the ticket queue.
+            let newer = self.workers.dispatch(base, None, two, &self.plays);
+            if batch.order == Order::OlderFirst {
+                self.receive(older, out);
+                self.receive(newer, out);
+            } else {
+                self.receive(newer, out);
+                self.receive(older, out);
+            }
+        }
         Ok(())
     }
 
     fn receive(&mut self, pair: Joined, out: &mut Stdout) {
         let mut line = crate::line::begin("reply");
         line.number(pair.a.id);
-        if !pair.current(self.workers.newest) {
-            line.word("stale");
-            line.end(out);
+        let current = pair.current(self.workers.newest);
+        line.word(if current { "accepted" } else { "stale" });
+        line.end(out);
+        let tick = self.plays.len();
+        trace::interval(Player::A, pair.a.first, tick, out);
+        trace::interval(Player::B, pair.b.first, tick, out);
+        if !current {
+            out.write(b"held\n");
+            trace::window(Player::A, &pair.a.frames, out);
+            trace::window(Player::B, &pair.b.frames, out);
             return;
         }
-        line.word("accepted");
-        line.end(out);
+
         assert!(self.accepted.is_none());
         self.accepted = Some(pair);
     }
@@ -65,8 +87,6 @@ impl Match {
     pub fn settle(&mut self, q: Vec<Ticket>, out: &mut Stdout) -> Vec<Ticket> {
         let pair = self.accepted.take().unwrap();
         let tick = self.plays.len();
-        trace::interval(Player::A, pair.a.first, tick, out);
-        trace::interval(Player::B, pair.b.first, tick, out);
         let mut line = crate::line::begin("view");
         line.number(tick);
         line.end(out);
