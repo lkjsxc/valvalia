@@ -18,7 +18,7 @@ v="$VALVALIA_COMPILER"
 rustc --edition=2021 -O "$p/model.rs" -o target/kana-model
 target/kana-model < "$p/fixtures/kami.tsv"
 for engine in interpreter native; do
-    python3 -B "$p/check.py" "$engine" --through 11
+    python3 -B "$p/check.py" "$engine" --through 12
     python3 -B "$p/wrong.py" "$engine"
     python3 -B "$p/speed.py" "$engine"
 done
@@ -150,6 +150,20 @@ Between them, V erases to the common prefix and appends one scalar at a
 time. For each reading it scans a fresh paste and checks every retained and
 new row against that result. The 128-command, work and output limits for
 scripts also apply here, counting each reading as one command.
+
+## Ownership checks
+
+Checkpoint 12 adds a compiler suite. Run `check.py ENGINE --through 12`
+for both suites, or add `--suite product` and `--suite ownership` in
+separate invocations for independent timings. The latter checks file
+inventory, expected valvalia code and line, positive values and Rust
+diagnostic codes. Rust calls the same boolean cases from an asserting main.
+
+The pairs cover returning a local spelling, growing a dictionary with a
+live spelling, storing a temporary, overlapping mutable row loans, reusing
+a moved index, abandoning a worker answer and borrowing into a saved reply.
+The worker pair uses Rust scoped threads in the Rust check. Rust implicitly
+joins the dropped scoped handle. Only valvalia requires the explicit join.
 
 ## Timed checks
 

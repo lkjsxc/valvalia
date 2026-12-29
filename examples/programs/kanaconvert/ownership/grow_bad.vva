@@ -1,0 +1,9 @@
+// expect: reject E_BORROW 6
+fn learned(words: &[String]) -> &str { words[0].as_str() }
+fn main() -> bool {
+    let mut words = vec![String::from("a")];
+    let name = learned(&words);
+    words.push(String::from("b"));
+    let n = name.len();
+    n == 1 && words.len() == 2
+}

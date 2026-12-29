@@ -304,6 +304,40 @@ def command(action, source, *args):
             COMPILER.parent / "library", *args]
 
 
+def ownership(args):
+    folder = HERE / "ownership"
+    codes = dict(alias="E0499", grow="E0502", index="E0382", local="E0515",
+                 reply="E0515", temporary="E0597", join=None)
+    files = {folder / f"{name}_{suffix}.vva" for name in codes for suffix in ("ok", "bad")}
+    assert files == set(folder.glob("*.vva"))
+    rust = WORK / "ownership.rs"
+    binary = WORK / "ownership"
+    for file in sorted(files):
+        name, suffix = file.stem.split("_")
+        body = file.read_text().replace("fn main() -> bool", "fn case() -> bool")
+        if name == "join":
+            # Rust's scope implicitly joins a dropped handle. Both variants pass.
+            body = body.replace(
+                "let (answer, local) = std::task::spawn(|| 7usize, || 2usize);",
+                "std::thread::scope(|scope| { let answer = scope.spawn(|| 7usize); let local = 2usize;")
+            body = body.replace("answer.join()", "answer.join().unwrap()").rstrip()[:-1] + "}) }\n"
+        rust.write_text(body + "\nfn main() { assert!(case()); }\n")
+        p = subprocess.run(["rustc", "--edition=2021", "-Awarnings", rust, "-o", binary],
+                           capture_output=True, timeout=20)
+        expected = codes[name] if suffix == "bad" else None
+        if expected:
+            assert p.returncode == 1 and f"error[{expected}]" in p.stderr.decode(), p.stderr
+        else:
+            p.check_returncode()
+            assert run([binary]) == b""
+        print(file.stem, "Rust", expected or "ran", flush=True)
+    selected = folder.relative_to(Path.cwd())
+    result = run(command("test", selected, "--engine", args.engine, "--jobs", "1")).decode()
+    print(result, end="")
+    assert "14 cases, 14 route checks, 0 pending" in result
+    print(f"through {args.through} ownership expected 14 completed 14 results 28 missing 0 complete")
+
+
 def check(args):
     cases = list(fixtures(args.through))
     assert cases
@@ -335,10 +369,16 @@ def check(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", type=int, choices=range(1, 12), required=True)
+    parser.add_argument("--suite", choices=("all", "product", "ownership"), default="all")
+    parser.add_argument("--through", type=int, choices=range(1, 13), required=True)
     options = parser.parse_args()
     try:
-        check(options)
+        if options.suite in ("all", "product"):
+            check(options)
+        if options.through >= 12 and options.suite in ("all", "ownership"):
+            ownership(options)
+        elif options.suite == "ownership":
+            parser.error("ownership starts at 12")
     except Exception:
         print(f"through {options.through} failed, incomplete comparison", flush=True)
         raise

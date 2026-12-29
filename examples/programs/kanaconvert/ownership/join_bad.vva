@@ -1,0 +1,5 @@
+// expect: reject E_OBLIGATION 2
+fn main() -> bool {
+    let (answer, local) = std::task::spawn(|| 7usize, || 2usize);
+    local == 2
+}

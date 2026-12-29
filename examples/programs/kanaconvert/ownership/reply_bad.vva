@@ -1,9 +1,10 @@
+// expect: reject E_BORROW 3
 struct Reply<'a> { names: Vec<&'a str> }
 fn save<'a>(_: &'a str) -> Reply<'a> {
     let learned = String::from("word");
     Reply { names: vec![learned.as_str()] }
 }
-fn main() {
+fn main() -> bool {
     let saved = save("catalog");
-    assert!(saved.names[0].len() == 4);
+    saved.names[0].len() == 4
 }
