@@ -26,7 +26,12 @@ class Model:
             self.active.add(who)
             return f"begin {who} {len(self.starts)}"
         if op == "resolve":
-            return "none"
+            cyclic = {v for members, _, _ in components(edges(self.requests)) for v in members}
+            if not cyclic:
+                return "none"
+            who = max(cyclic, key=self.starts.index)
+            self.apply(at, "cancel", who, "", "")
+            return f"victim {who}"
         if who not in self.active:
             raise ValueError("inactive")
         if op != "cancel":

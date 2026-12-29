@@ -116,6 +116,13 @@ impl Table {
             return Ok(format!("begin {} {}", c.id, self.starts.len()));
         }
         if c.op == Op::Resolve {
+            let graph = crate::edges::rebuild(self);
+            let groups = crate::cycles::search(&self.live, &graph);
+            if let Some(id) = crate::cycles::victim(&groups, &self.starts) {
+                let cancel = Command { op: Op::Cancel, id, name: "", write: false, at: c.at };
+                self.apply(&cancel)?;
+                return Ok(format!("victim {}", id));
+            }
             return Ok(String::from("none"));
         }
         if c.op == Op::Request {

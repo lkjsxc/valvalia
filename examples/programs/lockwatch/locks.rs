@@ -34,7 +34,15 @@ impl Model {
     pub fn apply(&mut self, c: Command, at: usize) -> Result<String, &'static str> {
         let id = c.id;
         match c.verb {
-            "resolve" => return Ok("none".into()),
+            "resolve" => {
+                let groups = crate::groups::groups(&self.edges());
+                let victim = self.order.iter().rev().find(|id| groups.iter().any(|g| g.contains(id))).copied();
+                if let Some(id) = victim {
+                    self.apply(Command { verb: "cancel", id, ..c }, at)?;
+                    return Ok(format!("victim {id}"));
+                }
+                return Ok("none".into());
+            }
             "begin" => {
                 let line = start(&mut self.order, id)?;
                 self.live.push(id);

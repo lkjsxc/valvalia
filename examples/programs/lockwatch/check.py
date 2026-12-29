@@ -5,6 +5,8 @@ from pathlib import Path
 import subprocess
 
 from oracle import expected
+from histories import histories
+from mutation import omission
 
 HERE = Path(__file__).resolve().parent
 WORK = Path("target/lockwatch")
@@ -42,7 +44,20 @@ def cases(n):
         yield fixture("reader")
 
 
-def run(cmd, data=b"", timeout=90):
+    if n >= 6:
+        yield fixture("two")
+        yield from reader_pair()
+        all_pairs = list(histories())
+        assert len(set(all_pairs)) == len(all_pairs) == 384
+        yield from all_pairs
+
+
+def reader_pair():
+    writer = fixture("reader") + "\nresolve"
+    return writer, writer.replace("3 X W", "3 X R")
+
+
+def run(cmd, data=b"", timeout=600):
     return subprocess.run(cmd, input=data, stdout=subprocess.PIPE, check=True, timeout=timeout).stdout
 
 
@@ -67,6 +82,10 @@ def check(engine, n):
     compare("rust", run([rust], data), want)
     cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
     compare(engine, run(cmd, data), want)
+    if n >= 6:
+        def execute(path, batch):
+            return run([V, "run", path, *FLAGS, "--engine", engine, *GRANTS], batch)
+        omission(HERE, WORK, reader_pair(), execute, compare)
     print(f"complete through {n} {engine} and Rust: {len(blocks)}/{len(blocks)} traces, "
           f"{len(want.splitlines())} lines each")
 
@@ -74,7 +93,7 @@ def check(engine, n):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 6))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 7))
     args = parser.parse_args()
     try:
         check(args.engine, args.through)

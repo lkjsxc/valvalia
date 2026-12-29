@@ -9,8 +9,8 @@ P=examples/programs/lockwatch
 mkdir -p target
 rustc --edition=2021 "$P/model.rs" -o target/watch
 target/watch < "$P/fixtures/trace.txt"
-python3 -B "$P/check.py" interpreter --through 5
-python3 -B "$P/check.py" native --through 5
+python3 -B "$P/check.py" interpreter --through 6
+python3 -B "$P/check.py" native --through 6
 ~~~
 
 Separate runs by a line containing two hyphens. Start with the header
@@ -55,3 +55,27 @@ A group lists all mutually reachable IDs in increasing order. The cycle
 starts and ends at the least ID. Among shortest routes, the least ID at
 the first difference wins. The via lines identify the exact dependencies.
 A waiter with only a path into a group is excluded.
+
+Resolve cancels only the newest start across all cyclic groups and reports
+victim ID, or none. The following state is after that single removal.
+Append resolve to fixtures/reader.txt to see the waiter behind a queued
+writer take a read lock when that writer is chosen.
+
+## Why a reader waits
+
+~~~sh
+{ cat "$P/fixtures/reader.txt"; echo resolve; } |
+  "$VALVALIA_COMPILER" run "$P/main.vva" --no-store --library-dir "$(dirname "$VALVALIA_COMPILER")/library" --engine native --grant input --grant out
+~~~
+
+Transaction 1 holds X for reading. Writer 3 has priority over the later read
+from 2. Transaction 2 already owns Y, which 1 wants. The path back to 1
+therefore goes through 2 and 3. Cancel 3 and the read from 2 can join 1.
+
+The Python oracle enumerates simple cycles on the tiny test graphs. Rust
+uses mutual reachability. Both reconstruct the holder prefix independently
+of the program. Stage 6 checks all 384 shuffles of two two-request traces
+over X and Y, counting key orders and mode choices. It also edits a scratch
+copy in target/lockwatch to remove dependencies on waiting requests. The
+test requires the missing cycle and lost grant above, then checks the
+control in which 3 asks to read. In that control 2 never waits for X.
