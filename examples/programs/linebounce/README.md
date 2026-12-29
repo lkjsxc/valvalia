@@ -7,8 +7,8 @@ Feed synthetic traces on stdin. From the repository root, set
 p=examples/programs/linebounce
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" \
     --engine interpreter --grant input --grant out < "$p/fixtures/basic.in"
-python3 -B "$p/check.py" interpreter --through 9
-python3 -B "$p/check.py" native --through 9
+python3 -B "$p/check.py" interpreter --through 10
+python3 -B "$p/check.py" native --through 10
 rustc --edition=2021 "$p/reference.rs" -o target/linebounce-rust
 target/linebounce-rust < "$p/fixtures/basic.in"
 ```
@@ -81,3 +81,8 @@ trace, batch, slot coverage, missing, duplicate, late and misrouted replies.
 The owner keeps its previous snapshot on refusal and accepts the complete
 batch once. Rust checks the settings and supplies the same serial answer
 within each layout. It does not inject delivery faults.
+
+Place `~N` after any replay settings and before the events to pause after N
+events. N ranges from zero to the number of events. The owner finishes a
+copy of the paused state against that prefix, checks an empty round on the
+retained slots and resumes them. Only the complete trace goes to stdout.

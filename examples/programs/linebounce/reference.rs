@@ -57,6 +57,7 @@ fn parse(s: &str) -> Result<Trace<'_>, Fault> {
     }
     let mut events = vec![];
     let mut configured = false;
+    let mut cut = None;
     for w in words {
         let c = column(w);
         if !configured && events.is_empty() && w.starts_with('@') {
@@ -70,6 +71,11 @@ fn parse(s: &str) -> Result<Trace<'_>, Fault> {
             {
                 return Err((c, "plan"));
             }
+            configured = true;
+            continue;
+        }
+        if events.is_empty() && cut.is_none() && w.starts_with('~') {
+            cut = Some((num(&w[1..], 1024).ok_or((c, "cut"))?, c));
             configured = true;
             continue;
         }
@@ -88,6 +94,11 @@ fn parse(s: &str) -> Result<Trace<'_>, Fault> {
             .position(|&(k, _)| k == &w[n + 1..])
             .ok_or((c, "unknown"))?;
         events.push((core, write, field));
+    }
+    if let Some((n, c)) = cut {
+        if n > events.len() {
+            return Err((c, "cut"));
+        }
     }
     Ok(Trace {
         width,

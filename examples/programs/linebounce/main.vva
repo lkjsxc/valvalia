@@ -2,6 +2,7 @@
 mod trace;
 mod model;
 mod groups;
+mod pause;
 mod commit;
 mod retry;
 mod route;

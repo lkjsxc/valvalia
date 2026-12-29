@@ -3,6 +3,7 @@ use crate::worker::{Proposal, Slot};
 use crate::trace::Trace;
 use crate::replay::Replay;
 
+#[derive(Clone)]
 pub struct Session {
     pub trace: usize,
     pub plan: Plan,
@@ -97,12 +98,9 @@ impl Session {
 pub fn both(t: &Trace, trace: usize, plan: Plan) -> Vec<Replay> {
     let mut session = begin(t, trace, plan);
     session.round(t, 0);
-    session.advance(t, t.events.len());
-    assert!(crate::commit::ready_to_close(&session, t.events.len()).is_ok());
-    let logs = session.finish();
-    for layout in 0..2 {
-        let reference = crate::replay::serial(t, layout);
-        assert!(logs[layout] == reference);
+    if let Some(cut) = t.cut {
+        session = crate::pause::pause(session, t, trace, cut);
     }
-    logs
+    session.advance(t, t.events.len());
+    crate::pause::finish(session, t)
 }

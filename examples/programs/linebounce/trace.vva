@@ -1,4 +1,5 @@
 //! The trace owns the names. Events carry compact declaration indices.
+#[derive(Clone)]
 pub struct Field {
     pub name: String,
     pub offset: usize,
@@ -12,7 +13,9 @@ pub struct Event {
     pub field: usize,
 }
 
+#[derive(Clone)]
 pub struct Trace {
+    pub cut: Option<usize>,
     pub plan: crate::route::Plan,
     pub width: usize,
     pub cores: usize,
@@ -152,13 +155,22 @@ pub fn parse(line: &str) -> Result<Trace, Problem> {
         return Err(Problem { column: end, reason: "cores" });
     }
     let cores = words[1].positive(8, "cores")?;
-    let mut trace = Trace { plan: crate::route::Plan::standard(), width, cores, fields: Vec::new(), events: Vec::new() };
+    let mut trace = Trace { cut: None, plan: crate::route::Plan::standard(), width, cores, fields: Vec::new(), events: Vec::new() };
     let mut in_events = false;
     let mut configured = false;
+    let mut cut_column = 0usize;
     for i in 2..words.len() {
         let word = words[i];
         if in_events && !configured && trace.events.is_empty() && word.text.starts_with('@') {
             trace.plan = plan(word)?;
+            configured = true;
+        } else if in_events && trace.events.is_empty() && trace.cut.is_none()
+            && word.text.starts_with('~') {
+            let Some(cut) = decimal(&word.text[1..], 1024) else {
+                return Err(word.error("cut"));
+            };
+            trace.cut = Some(cut);
+            cut_column = word.column;
             configured = true;
         } else if in_events {
             let event = access(word, &trace)?;
@@ -175,6 +187,9 @@ pub fn parse(line: &str) -> Result<Trace, Problem> {
     }
     if !in_events {
         return Err(Problem { column: end, reason: "separator" });
+    }
+    if trace.cut.unwrap_or(0) > trace.events.len() {
+        return Err(Problem { column: cut_column, reason: "cut" });
     }
     Ok(trace)
 }

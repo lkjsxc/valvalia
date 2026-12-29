@@ -35,6 +35,8 @@ def suite(stage):
     ]
     if stage >= 9:
         more.extend([("2 2 x=0 | @0,2,0,0,0", 11, "plan"), ("2 2 x=0 | @2,1,2,0,0", 11, "plan")])
+    if stage >= 10:
+        more.extend([("2 2 x=0 | ~2 0Rx", 11, "cut"), ("2 2 x=0 | ~-1", 11, "cut")])
     for line, column, error in more:
         number += 1
         data += line + "\n"
@@ -86,6 +88,15 @@ def cases(stage):
     if stage >= 9:
         for plan in [(2,1,1,1,1), (4,2,0,0,1)]:
             yield Trace(((0,"W",0),(1,"R",1),(2,"W",1),(0,"R",1)), cores=3, plan=plan)
+
+
+    if stage >= 10:
+        events = ((0,"W",0),(1,"R",1),(1,"R",0),(2,"W",0),(0,"R",1))
+        for cut in range(len(events) + 1):
+            yield Trace(events, cores=3, plan=(3,3,1,cut % 2,0), cut=cut)
+            yield Trace(events[:cut], cores=3, cut=cut)
+        yield Trace(((0,"W",0),))
+        yield Trace(((0,"R",0),))
 
 
 def controls():
@@ -149,7 +160,7 @@ def check(engine, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 10), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 11), required=True)
     parser.add_argument("--mutation", action="store_true")
     args = parser.parse_args()
     if args.mutation:

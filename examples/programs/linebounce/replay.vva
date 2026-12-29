@@ -3,7 +3,7 @@ use crate::trace::Trace;
 
 use crate::history::Retirement;
 
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Replay {
     pub results: Vec<Outcome>,
     pub closed: Vec<Retirement>,
