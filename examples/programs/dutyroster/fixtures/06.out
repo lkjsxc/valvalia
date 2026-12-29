@@ -1,0 +1,14 @@
+span 10080 10081 2.0=May
+span 10081 10083 -
+totals 2 1 0
+changed 1.0
+span 10080 10081 1.0=Eve 2.0=May
+span 10081 10083 -
+totals 2 0 1
+changed 2.0
+span 10080 10081 1.0=Eve
+span 10081 10083 -
+totals 2 1 0
+changed 1.0
+span 10080 10083 -
+totals 3 0 0

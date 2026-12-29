@@ -1,3 +1,4 @@
+use crate::index;
 use crate::edit;
 use crate::live::Live;
 use crate::coverage;
@@ -10,11 +11,12 @@ pub struct Book {
     series: Vec<Series>,
     teams: Vec<String>,
     live: Vec<Live>,
+    verify: bool,
 }
 
 impl Book {
     pub fn new() -> Book {
-        Book { zones: Vec::new(), series: Vec::new(), teams: Vec::new(), live: Vec::new() }
+        Book { zones: Vec::new(), series: Vec::new(), teams: Vec::new(), live: Vec::new(), verify: false }
     }
 
     pub fn command(&mut self, line: &str, row: usize) -> String {
@@ -25,6 +27,32 @@ impl Book {
         match result {
             Ok(text) => text,
             Err(e) => format!("error {row} {} {}\n", e.col, e.what),
+        }
+    }
+
+    fn fresh(&self, window: coverage::Window) -> Vec<series::Duty> {
+        let mut all = Vec::new();
+        for (i, s) in self.series.iter().enumerate() {
+            self.live[s.team].fresh(i, s, &self.zones, &mut all);
+        }
+        all.into_iter().filter(|d| window.overlaps(d)).collect()
+    }
+
+    fn indexed(&self, window: coverage::Window) -> Vec<series::Duty> {
+        let mut duties = Vec::new();
+        for team in &self.live {
+            team.starts.query(window, &mut duties);
+        }
+        if self.verify {
+            let mut scan = self.fresh(window);
+            index::compare(&mut duties, &mut scan);
+        }
+        duties
+    }
+
+    fn verify_all(&self) {
+        if self.verify {
+            self.indexed(coverage::Window { lo: clock::FIRST, hi: clock::LAST });
         }
     }
 
@@ -51,14 +79,18 @@ impl Book {
                 };
                 let team = self.series[i].team;
                 self.live[team].update(request.key, change);
+                self.verify_all();
                 Ok(format!("changed {}\n", series::label(request.key)))
+            }
+            "verify" => {
+                f.expect(1)?;
+                self.verify = true;
+                self.verify_all();
+                Ok(String::new())
             }
             "show" => {
                 let window = coverage::window(f)?;
-                let mut duties = Vec::new();
-                for (i, s) in self.series.iter().enumerate() {
-                    self.live[s.team].fresh(i, s, &self.zones, &mut duties);
-                }
+                let duties = self.indexed(window);
                 Ok(coverage::show(window, &duties, &self.series))
             }
             "list" => {

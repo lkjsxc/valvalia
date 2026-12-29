@@ -1,4 +1,5 @@
 // Compile the shared parser and scheduling rules as Rust.
+#[path = "index.vva"] mod index;
 #[path = "live.vva"] mod live;
 #[path = "edit.vva"] mod edit;
 #[path = "coverage.vva"] mod coverage;
