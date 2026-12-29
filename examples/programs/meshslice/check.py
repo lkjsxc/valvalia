@@ -64,6 +64,8 @@ def check(engine, through, tmp):
     compare([rust], cases)
     if through >= 2:
         cases.extend(shapes.faults())
+    if through >= 4:
+        cases.extend(shapes.chains())
     program = [V, "run", MAIN, *FLAGS, "--engine", engine, *GRANTS]
     compare(program, cases)
     return len(cases)
@@ -72,7 +74,7 @@ def check(engine, through, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 4))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 5))
     args = parser.parse_args()
     started = monotonic()
     Path("target").mkdir(exist_ok=True)

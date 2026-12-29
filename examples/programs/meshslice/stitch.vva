@@ -1,0 +1,148 @@
+// Paths store unique mesh-edge IDs (compressed to local point indices).
+// owner is meaningful only when degree is one. Merged paths leave empty
+// slots so that neither endpoint map nor completed paths need renumbering.
+use crate::model::{Issue, issue, MAX_FACES};
+use crate::section::Segment;
+
+struct Paths {
+    lines: Vec<Vec<usize>>,
+    owner: Vec<usize>,
+    degree: Vec<usize>,
+}
+
+fn ends<T>(values: &mut [T], i: usize, j: usize) -> (&mut T, &mut T) {
+    values.disjoint_mut(i, j)
+}
+
+fn last(path: &[usize]) -> usize {
+    path[path.len()-1]
+}
+
+impl Paths {
+    fn start(&mut self, a: usize, b: usize) {
+        let index = self.lines.len();
+        self.lines.push(vec![a, b]);
+        self.owner[a] = index;
+        self.owner[b] = index;
+    }
+
+    fn extend(&mut self, old: usize, new: usize) {
+        let index = self.owner[old];
+        let path = &mut self.lines[index];
+        if path[0] == old {
+            path.reverse();
+        }
+        path.push(new);
+        self.owner[new] = index;
+    }
+
+    fn bridge(&mut self, a: usize, b: usize, line: usize) -> Result<(), Issue> {
+        let i = self.owner[a];
+        let j = self.owner[b];
+        if i == j {
+            // This final segment is implicit. Never borrow this path twice.
+            if self.lines[i].len() < 3 {
+                return Err(issue(line, "short-loop"));
+            }
+            return Ok(());
+        }
+        let (u, v) = ends(&mut self.lines, i, j);
+        // If the first path points outwards, put it on the right.
+        let flip = u[0] == a;
+        let (left, right) = if flip { (v, u) } else { (u, v) };
+        let (x, y, keep) = if flip { (b, a, j) } else { (a, b, i) };
+        if last(left) != x {
+            left.reverse();
+        }
+        if right[0] != y {
+            right.reverse();
+        }
+        left.append(right);
+        self.owner[left[0]] = keep;
+        self.owner[last(left)] = keep;
+        Ok(())
+    }
+
+    fn accept(&mut self, s: Segment) -> Result<(), Issue> {
+        let a = s.a;
+        let b = s.b;
+        let line = s.face + 1;
+        if a == b {
+            return Err(issue(line, "self-edge"));
+        }
+        let da = self.degree[a];
+        let db = self.degree[b];
+        if da == 2 || db == 2 {
+            return Err(issue(line, "branching-end"));
+        }
+        if da == 0 && db == 0 {
+            self.start(a, b);
+        } else if da == 0 {
+            self.extend(b, a);
+        } else if db == 0 {
+            self.extend(a, b);
+        } else {
+            self.bridge(a, b, line)?;
+        }
+        self.degree[a] += 1;
+        self.degree[b] += 1;
+        Ok(())
+    }
+}
+
+pub fn join(size: usize, segments: &[Segment]) -> Result<Vec<Vec<usize>>, Issue> {
+    let mut paths = Paths {
+        lines: Vec::new(),
+        owner: vec![0usize; size],
+        degree: vec![0usize; size],
+    };
+    for s in segments {
+        paths.accept(*s)?;
+    }
+    for s in segments {
+        if paths.degree[s.a] == 1 || paths.degree[s.b] == 1 {
+            return Err(issue(s.face+1, "unmatched-end"));
+        }
+    }
+    let mut loops = Vec::new();
+    for path in paths.lines {
+        if !path.is_empty() {
+            loops.push(path);
+        }
+    }
+    Ok(loops)
+}
+
+fn node(word: &str, line: usize) -> Result<usize, Issue> {
+    let n = word.parse::<usize>().map_err(|_| issue(line, "node"))?;
+    if n >= MAX_FACES {
+        return Err(issue(line, "node"));
+    }
+    Ok(n)
+}
+
+// Direct segment diagnostics work even when there is no valid surface.
+pub fn chains(source: &str) -> Result<String, Issue> {
+    let mut segments = Vec::new();
+    let mut size = 0usize;
+    for (i, line) in source.lines().enumerate() {
+        let words: Vec<&str> = line.split_whitespace().take(3).collect();
+        if words.len() != 2 || i >= MAX_FACES {
+            return Err(issue(i+1, "segment"));
+        }
+        let a = node(words[0], i+1)?;
+        let b = node(words[1], i+1)?;
+        size = size.max(a.max(b)+1);
+        segments.push(Segment { a, b, face: i });
+    }
+    let loops = join(size, &segments)?;
+    let mut out = String::new();
+    for path in &loops {
+        out.push_str("loop");
+        for id in path {
+            out.push_str(&format!(" {}", id));
+        }
+        out.push('\n');
+    }
+    Ok(out)
+}

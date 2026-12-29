@@ -35,3 +35,18 @@ def faults():
         "line 9 open 2 3 1\nline 9 open 1 3 1\nline 10 open 1 5 1\n"
         "line 10 open 2 5 1\nline 11 open 2 8 1\nline 11 open 1 8 1\n")
     yield "closed 0 1\n"+fork, "error 9 branch 1 2 3\n"
+
+
+def chains():
+    for a,b,result in [(0,2,"3 2 0 1"), (0,3,"2 3 0 1"),
+                       (1,2,"0 1 2 3"), (1,3,"0 1 3 2")]:
+        yield (f"chains 0 1\n0 1\n2 3\n{a} {b}\n{1-a} {5-b}", f"loop {result}\n")
+    for edges, expected in [
+        ("0 1\n1 2\n3 0\n2 3", "loop 2 1 0 3"),
+        ("1 2\n2 3", "error 1 unmatched-end"),
+        ("0 1\n1 2\n1 3", "error 3 branching-end"),
+        ("2 2", "error 1 self-edge"),
+        ("0 1\n1 0", "error 2 short-loop"),
+        ("0 1024", "error 1 node"),
+    ]:
+        yield "chains 0 1\n"+edges, expected+"\n"

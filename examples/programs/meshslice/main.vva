@@ -1,3 +1,4 @@
+mod stitch;
 mod section;
 mod exact;
 mod edges;
@@ -8,6 +9,10 @@ use model::{Issue, issue};
 fn dispatch(block: &str, out: &mut Stdout) -> Result<(), Issue> {
     let (command, source) = block.split_once('\n').ok_or(issue(0, "header"))?;
     let request = model::header(command)?;
+    if request.mode == "chains" {
+        out.write(stitch::chains(source)?.as_bytes());
+        return Ok(());
+    }
     let mesh = model::parse(source)?;
     match request.mode {
         "model" => out.write(model::describe(&mesh).as_bytes()),
