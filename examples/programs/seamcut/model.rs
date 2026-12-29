@@ -94,6 +94,7 @@ fn process(packet: &[u8]) -> Answer<String> {
     match cmd {
         "copy" => Ok(pgm(&a)),
         "cost" => Ok(grid(&costs(&a))),
+        "path" => Ok(describe(trace(&solve(&costs(&a))))),
         _ => Err(("command", 0)),
     }
 }
@@ -128,4 +129,49 @@ fn grid(c: &[Vec<usize>]) -> String {
     c.iter()
         .map(|r| r.iter().map(usize::to_string).collect::<Vec<_>>().join(" ") + "\n")
         .collect()
+}
+const INF: usize = usize::MAX;
+type Table = Vec<Vec<(usize, usize)>>;
+fn solve(c: &[Vec<usize>]) -> Table {
+    let w = c[0].len();
+    let mut t = vec![vec![(INF, INF); w]; c.len()];
+    for (y, row) in c.iter().enumerate() {
+        for (x, &cost) in row.iter().enumerate() {
+            if y == 0 {
+                t[y][x] = (cost, INF);
+                continue;
+            }
+            let (prev, p) = (0..w)
+                .filter(|&k| x.abs_diff(k) <= 1)
+                .map(|k| (t[y - 1][k].0, k))
+                .min()
+                .unwrap();
+            if prev != INF {
+                t[y][x] = (prev + cost, p)
+            }
+        }
+    }
+    t
+}
+fn trace(t: &Table) -> Option<(usize, Vec<usize>)> {
+    let (total, mut x) = t.last()?.iter().enumerate().map(|(x, e)| (e.0, x)).min()?;
+    if total == INF {
+        return None;
+    }
+    let mut path = Vec::new();
+    for row in t.iter().rev() {
+        path.push(x);
+        x = row[x].1
+    }
+    path.reverse();
+    Some((total, path))
+}
+fn describe(seam: Option<(usize, Vec<usize>)>) -> String {
+    match seam {
+        Some((cost, p)) => format!(
+            "path {cost} {}\n",
+            p.iter().map(usize::to_string).collect::<Vec<_>>().join(" ")
+        ),
+        None => "impossible\n".into(),
+    }
 }

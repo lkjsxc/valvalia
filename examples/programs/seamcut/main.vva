@@ -1,3 +1,4 @@
+mod path;
 mod raster;
 mod contrast;
 mod scan;
@@ -11,10 +12,15 @@ fn request(command: &str, data: &[u8]) -> Result<String, Fault> {
     source.finish()?;
     match command {
         "copy" => Ok(pgm::write(&photo)),
-        "cost" => {
+        "cost" | "path" => {
             let mut image = raster::Raster::new(&photo);
             contrast::rebuild(&mut image);
-            Ok(image.grid())
+            if command == "cost" { return Ok(image.grid()); }
+            let mut table = path::solve(&image);
+            match table.trace() {
+                Some(seam) => Ok(seam.describe()),
+                None => Ok("impossible\n".to_string()),
+            }
         },
         _ => Err(Fault::new("command", 0)),
     }

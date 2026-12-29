@@ -26,6 +26,11 @@ def cases(stage):
             yield f'cost-{i}', 'cost\n' + pgm(a), grid(costs(a))
 
 
+    if stage >= 3:
+        for i, a in enumerate(paths()):
+            yield f"path-{i}", "path\n" + pgm(a), describe(best(a))
+
+
 def scenes():
     yield [[255]]
     yield [[0, 13, 155, 254, 255]]
@@ -44,3 +49,39 @@ def costs(a):
         return [abs(r-l) for l, r in zip(row[:1]+row[:-1], row[1:]+row[-1:])]
     vertical = list(zip(*map(axis, zip(*a))))
     return [[x+y for x, y in zip(axis(row), dy)] for row, dy in zip(a, vertical)]
+
+
+def paths():
+    yield from scenes()
+    yield [[0, 0, 0], [0, 0, 0], [1, 1, 0]]  # greedy 000 costs 2, optimum 122 costs 1
+    yield [[8]*5 for _ in range(5)]
+
+
+def best(a, mask=None, horizontal=False):
+    c = costs(a)
+    if mask is None:
+        mask = [[0]*len(a[0]) for _ in a]
+    w, h = len(a[0]), len(a)
+    if horizontal:
+        w, h = h, w
+    options = [(0, ())]
+    for y in range(h):
+        step = []
+        for x in range(w):
+            i, j = (x, y) if horizontal else (y, x)
+            if mask[i][j]:
+                continue
+            choices = [(v+c[i][j], (x,)+p) for v, p in options if not p or abs(x-p[0]) <= 1]
+            if choices:
+                step.extend(choices if max(w, h) <= 5 else [min(choices)])
+        options = step
+    if options:
+        v, p = min(options)
+        return v, p[::-1]
+
+
+def describe(answer):
+    if answer is None:
+        return 'impossible\n'
+    cost, path = answer
+    return f'path {cost} ' + ' '.join(map(str, path)) + '\n'
