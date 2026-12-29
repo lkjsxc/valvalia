@@ -1,0 +1,23 @@
+# TTY Read
+
+Replay invented inputs passed as individual arguments. No terminal, command execution, stdin or file access. Run from the repository root with a prebuilt compiler beside its library and rustc on PATH.
+
+```sh
+p=examples/programs/ttyread
+"$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "$(dirname "$VALVALIA_COMPILER")/library" --engine interpreter --grant args --grant out -- "$(cat "$p/fixtures/decode.in")"
+python3 -B "$p/check.py" interpreter --through 1
+python3 -B "$p/check.py" native --through 1
+rustc --edition=2021 "$p/witness.rs" -o target/ttyread-rust
+target/ttyread-rust "$(cat "$p/fixtures/decode.in")"
+```
+
+Each argument holds one UTF-8 script with ASCII whitespace between fields. The grammar uses decimal numbers without signs.
+
+```text
+decode PROFILE... start NAME COMMAND...
+PROFILE = line NAME MAP | byte NAME MAP MIN TIMEOUT
+MAP = cr | keep
+COMMAND = TICK read SIZE | TICK byte VALUE | TICK advance
+```
+
+Use 1–16 unique names of 1–24 ASCII letters, digits or underscores. Ticks never decrease. Commands at a tick keep file order. Tick and timeout are at most 1,000,000, hence deadlines fit in 2,000,000. A script allows 512 commands, bounding buffered bytes and records by the same count. MIN is 0–512, SIZE 1–512 and VALUE 0–255. The decoder prints normalized commands with one-based numbers. Errors give the one-based token and cause, with token zero for frame errors. A dot on its own line ends each response. Limit each argument to 8,192 bytes and each response to 8 MiB. Pass 1–1,024 arguments within host command-line limits. An invalid argument count produces one unframed error.

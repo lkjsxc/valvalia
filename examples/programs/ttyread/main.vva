@@ -1,0 +1,26 @@
+mod script;
+mod parse;
+
+fn execute(input: &[u8]) -> String {
+    match parse::decode(input) {
+        Err(fault) => fault.message(),
+        Ok(script) => script::dump(&script),
+    }
+}
+
+pub fn main(mut args: Arguments, mut out: Stdout) {
+    let scripts = args.args();
+    if scripts.is_empty() || scripts.len() > 1024 {
+        out.write(b"error 0 count\n");
+        return;
+    }
+    for bytes in &scripts {
+        let text = execute(bytes);
+        if text.len() > script::MAX_OUTPUT {
+            out.write(b"error 0 output\n");
+        } else {
+            out.write(text.as_bytes());
+        }
+        out.write(b".\n");
+    }
+}

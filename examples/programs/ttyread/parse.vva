@@ -1,0 +1,128 @@
+use crate::script::{Action, Event, Script, Rules, Profile, Fault};
+use crate::script::{find, MAX_SIZE, MAX_TICK, MAX_INPUT};
+
+struct Words<'a> {
+    fields: Vec<&'a str>,
+    pos: usize,
+}
+
+impl<'a> Words<'a> {
+    fn fault(&self, reason: &'static str) -> Fault {
+        Fault { token: self.pos, reason }
+    }
+
+    fn take(&mut self) -> Result<&'a str, Fault> {
+        if self.pos == self.fields.len() {
+            return Err(Fault { token: self.pos + 1, reason: "missing" });
+        }
+        self.pos += 1;
+        Ok(self.fields[self.pos - 1])
+    }
+
+    fn number(&mut self, max: usize) -> Result<usize, Fault> {
+        let field = self.take()?;
+        let mut n = 0usize;
+        for b in field.bytes() {
+            if b < 48 || b > 57 {
+                return Err(self.fault("decimal"));
+            }
+            n = n * 10 + (b - 48) as usize;
+            if n > max {
+                return Err(self.fault("range"));
+            }
+        }
+        Ok(n)
+    }
+
+    fn lookup(&mut self, profiles: &[Profile]) -> Result<usize, Fault> {
+        let name = self.take()?;
+        match find(profiles, name) {
+            Some(i) => Ok(i),
+            None => Err(self.fault("unknown")),
+        }
+    }
+
+    fn catalog(&mut self) -> Result<Vec<Profile>, Fault> {
+        let mut profiles = Vec::new();
+        loop {
+            let mode = self.take()?;
+            if mode == "start" {
+                break;
+            }
+            let line = mode == "line";
+            if !line && mode != "byte" {
+                return Err(self.fault("profile"));
+            }
+            if profiles.len() == 16 {
+                return Err(self.fault("catalog"));
+            }
+            let name = self.take()?;
+            if name.len() > 24 || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == 95) {
+                return Err(self.fault("name"));
+            }
+            if find(&profiles, name).is_some() {
+                return Err(self.fault("duplicate"));
+            }
+            let map = self.take()?;
+            if map != "cr" && map != "keep" {
+                return Err(self.fault("translation"));
+            }
+            let min = if line { 0 } else { self.number(MAX_SIZE)? };
+            let timeout = if line { 0 } else { self.number(MAX_TICK)? };
+            let rules = Rules { line, cr: map == "cr", min, timeout };
+            profiles.push(Profile { name: String::from(name), rules });
+        }
+        Ok(profiles)
+    }
+
+    fn commands(&mut self) -> Result<Vec<Event>, Fault> {
+        let mut events = Vec::new();
+        let mut last = 0usize;
+        while self.pos < self.fields.len() {
+            let tick = self.number(MAX_TICK)?;
+            if events.len() == MAX_SIZE {
+                return Err(self.fault("commands"));
+            }
+            if tick < last {
+                return Err(self.fault("order"));
+            }
+            last = tick;
+            let verb = self.take()?;
+            let action = if verb == "read" {
+                let size = self.number(MAX_SIZE)?;
+                if size == 0 {
+                    return Err(self.fault("size"));
+                }
+                Action::Read(size)
+            } else if verb == "byte" {
+                Action::Byte(self.number(255)? as u8)
+            } else if verb == "advance" {
+                Action::Advance
+            } else {
+                return Err(self.fault("command"));
+            };
+            let number = events.len() + 1;
+            events.push(Event { number, tick, action });
+        }
+        Ok(events)
+    }
+}
+
+pub fn decode(bytes: &[u8]) -> Result<Script, Fault> {
+    if bytes.len() > MAX_INPUT {
+        return Err(Fault { token: 0, reason: "length" });
+    }
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return Err(Fault { token: 0, reason: "encoding" });
+    };
+    let fields: Vec<&str> = text.split_ascii_whitespace().collect();
+    let mut words = Words { fields, pos: 0 };
+    let op = words.take()?;
+    if op != "decode" {
+        return Err(words.fault("operation"));
+    }
+    let profiles = words.catalog()?;
+    let first = words.lookup(&profiles)?;
+    let events = words.commands()?;
+    Ok(Script { op: String::from(op), profiles, first, events })
+}

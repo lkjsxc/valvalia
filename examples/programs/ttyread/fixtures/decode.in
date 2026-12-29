@@ -1,0 +1,5 @@
+decode line cooked cr byte timed keep 3 2 start cooked
+0 read 3
+0 byte 13
+1 advance
+1 byte 255
