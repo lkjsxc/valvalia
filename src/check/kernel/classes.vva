@@ -401,6 +401,8 @@ fn shown(
 }
 
 struct Found {
+    // Length of the prefix ending at the last reference dereference.
+    through: usize,
     addresses: Vec<Origin>,
     // Each bound that has no class for the view, nor a reference that leads to one.
     unmatched: Vec<SourceBound>,
@@ -471,7 +473,7 @@ fn search(
             if !matched { unmatched.push(bound); }
         }
     }
-    Ok(Found { addresses: results, unmatched, complete })
+    Ok(Found { through, addresses: results, unmatched, complete })
 }
 fn below(types: &[Type], root: usize, owner: &Origin, path: &[Projection], line: usize)
     -> Result<Vec<Projection>, Diagnostic> {
@@ -881,6 +883,61 @@ fn declared(state: &State, slot: &Origin, source: &mut SourceBound) {
     }
 }
 
+// A shared lifetime can bound a container and a sequence of scalars.
+// The latter holds no reference descriptor, even behind another view.
+// Keep its bound on the copy alongside the loans found in the container.
+fn scalar_sequence(types: &[Type], function: &Function, bound: &SourceBound) -> bool {
+    let Some(mut ty) = base(types, function, &bound.origin.root) else { return false; };
+    for step in &bound.origin.projections {
+        let Some(next) = concrete_step(types, ty, step) else { return false; };
+        ty = next;
+    }
+    match types[ty].kind {
+        TypeKind::Str | TypeKind::Text => true,
+        TypeKind::Array { inner, .. } | TypeKind::Vec { inner } | TypeKind::Slice { inner, .. } =>
+            matches!(types[inner].kind, TypeKind::Int { .. } | TypeKind::Bool | TypeKind::Char
+                | TypeKind::F32 | TypeKind::F64),
+        _ => false,
+    }
+}
+
+// A shared slice in an inline local field can be copied before indexing
+// it. The copy keeps the slice loan's own links, including retired ones.
+// The path to that field is used only at the copy. Require precisely the
+// same bounds as the whole walk before using the stored loan this way.
+fn copy_slice_links(
+    state: &State, types: &[Type], function: &Function, place: &Place, through: usize, whole: &mut Loan, line: usize,
+) {
+    if through == 0usize
+        || !matches!(place.projections.get(through), Some(Projection::Each) | Some(Projection::Index(_))) {
+        return;
+    }
+    let field = Place { local: place.local, projections: place.projections[..through - 1usize].to_vec() };
+    // Checking this prefix can only dereference the root itself, so
+    // access cannot need another class read to reach the slice.
+    for (index, step) in field.projections.iter().enumerate() {
+        if matches!(step, Projection::Field(_)) { continue; }
+        if index != 0 || !matches!(step, Projection::Deref)
+            || !matches!(types[function.locals[field.local].ty].kind, TypeKind::Ref { .. }) { return; }
+    }
+    let Some(ty) = super::place_type(types, function, &field) else { return; };
+    let TypeKind::Ref { inner, mutable: false } = types[ty].kind else { return; };
+    if !matches!(types[inner].kind, TypeKind::Slice { mutable: false, .. }) { return; }
+    let storage = resolve_place(state, types, function, &field);
+    if !storage.exact() || storage.absent { return; }
+    let origin = &storage.sources[0].origin;
+    let Root::Local(local) = origin.root else { return; };
+    if origin.projections.is_empty() || !origin.projections.iter().all(|p| matches!(p, Projection::Field(_)))
+        || crosses(types, function.locals[local].ty, &origin.projections) { return; }
+    let slot = Place { local, projections: origin.projections.clone() };
+    if state.absent_references.contains(&slot) || super::place_type(types, function, &slot) != Some(ty) { return; }
+    let Some(stored) = state.loans.get(&slot) else { return; };
+    if stored.mutable || stored.sources.iter().any(|bound| bound.exact) || stored.sources != whole.sources { return; }
+    if access(state, types, function, &field, false, 0, line).is_err() { return; }
+    whole.parents = stored.parents.clone();
+    whole.effects = scoped::intersect_permissions(&whole.effects, &stored.effects);
+}
+
 pub(super) fn read(
     state: &State, types: &[Type], function: &Function, place: &Place, holder: &Place, line: usize,
 ) -> Result<Option<Loan>, Diagnostic> {
@@ -888,12 +945,18 @@ pub(super) fn read(
     let found = search(state, types, function, place, true, line)?;
     // A bound without such a class can still lead to the view, through a
     // reference stored in it. Then the whole bound is kept below.
-    let passed = passed_bounds(state, types, function, place, false, line)?;
+    let mut passed = passed_bounds(state, types, function, place, false, line)?;
     let mut inexact = Vec::new();
+    let only_sequences = passed.is_empty() && state.stores.is_empty();
+    let mut sequence = false;
     for bound in &found.unmatched {
         if passed.contains(bound) { continue; }
-        let address = selected_field(types, function, &found, bound).ok_or_else(|| no_class(line))?;
-        inexact.push(address);
+        if let Some(address) = selected_field(types, function, &found, bound) {
+            inexact.push(address);
+        } else if found.complete && scalar_sequence(types, function, bound) {
+            passed.push(bound.clone());
+            sequence = true;
+        } else { return Err(no_class(line)); }
     }
     let mut whole = Vec::new();
     let mut selected = found.addresses.clone();
@@ -905,6 +968,13 @@ pub(super) fn read(
             selected.push(other);
         }
     }
+    // Only a stored local loan or a parameter element class can supply
+    // this copy. Plain entry fields still require selected_field above.
+    if sequence && !selected.iter().all(|address| match address.root {
+        Root::Local(_) => true,
+        Root::Parameter(_) => address.projections.contains(&Projection::Each),
+        _ => false,
+    }) { return Err(no_class(line)); }
     for address in selected {
         let mut next = if let Root::Local(local) = address.root {
             let slot = Place { local, projections: address.projections };
@@ -948,6 +1018,7 @@ pub(super) fn read(
             normalize_sources(&mut loan.sources);
         }
     }
+    if sequence && result.is_none() { return Err(no_class(line)); }
     // Where no path has stored a view yet, an optional one is absent. A plain one
     // keeps the whole bound, as no value stands for its absence.
     let plain = !grouped(&holder.projections)
@@ -967,6 +1038,9 @@ pub(super) fn read(
             }
         }
         normalize_names(types, function, &mut next.sources);
+        if sequence && only_sequences && inexact.is_empty() && !resolved.absent {
+            copy_slice_links(state, types, function, place, found.through, &mut next, line);
+        }
         if let Some(old) = &result { join_names(types, function, &mut next, old); }
         result = Some(next);
     }

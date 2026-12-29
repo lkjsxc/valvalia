@@ -1,0 +1,21 @@
+// expect: value 1
+struct Pieces<'a> { left: &'a [u8], right: &'a [u8] }
+trait Judge { fn test(&mut self, pair: &Pieces) -> bool; }
+fn search<'a, J: Judge>(ops: &mut J, pair: &'a Pieces<'a>) -> bool { ops.test(pair) }
+struct Owner { data: Vec<u8> }
+impl Owner {
+    fn drive(&self) -> bool {
+        let pair = Pieces { left: &self.data[..1], right: &self.data[2..] };
+        let mut turn = suspend search(_, &pair);
+        loop {
+            turn = match turn {
+                Judge::test(p, k) => k.resume(p.left.len() == p.right.len()),
+                Done(answer) => return answer,
+            };
+        }
+    }
+}
+fn main() -> usize {
+    let o = Owner { data: vec![65u8, 66, 67] };
+    if o.drive() { 1 } else { 0 }
+}

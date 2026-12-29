@@ -1,0 +1,20 @@
+// expect: value 6
+struct Row { name: &'static str }
+struct Iter<'a> { rows: &'a [Row], bytes: &'a [u8] }
+struct Window<'a> { name: &'a str, bytes: &'a [u8] }
+impl<'a> Iterator for Iter<'a> {
+    type Item = Window<'a>;
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.bytes.is_empty() { return None; }
+        let bytes = self.bytes;
+        self.bytes = &bytes[1..];
+        Some(Window { name: self.rows[0].name, bytes })
+    }
+}
+fn stream<'a>(rows: &'a [Row], bytes: &'a [u8]) -> Iter<'a> { Iter { rows, bytes } }
+fn visit(rows: &[Row]) -> usize {
+    let bytes = [1u8];
+    for v in stream(rows, &bytes) { return v.name.len() + v.bytes.len(); }
+    0
+}
+pub fn probe() -> usize { visit(&[Row { name: "parse" }]) }

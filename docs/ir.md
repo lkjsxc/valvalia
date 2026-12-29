@@ -1035,6 +1035,23 @@ views. A [copy of the slice](../tests/conformance/own_stores/row_copy.vva)
 keeps the field's entry name as a bound, with the original cut. A store from
 another input [still ties its lifetime to the slice](../tests/conformance/own_stores/reject_row_argument.vva).
 
+A shared copy can also have an extra bound on text or on an array, vector
+or slice of scalar values. Such storage holds no reference descriptors.
+The search must be complete and find only local slots or parameter element
+classes, with at least one loan to copy. The copy joins the whole bound
+and its links with the matched loans and declared stores. An empty class
+alone cannot justify this rule. For an element read through a shared
+slice stored in one exact local field, the copy can use that slice's own
+links when its inexact source bounds agree in full with the walk. The
+path to the slice starts with at most one dereference and then follows
+inline fields. The checker verifies read access at the copy and intersects
+the permissions of the two loans. An absent alternative, a declared store
+or another bound reached through a stored reference disables this rule.
+See the [iterator](../tests/conformance/container_views/bound_sequence.vva),
+[live bound](../tests/conformance/container_views/bound_sequence_live.vva),
+[indexed copy](../tests/conformance/container_views/bound_sequence_field.vva)
+and [write to its source](../tests/conformance/container_views/bound_sequence_field_live.vva).
+
 Direct calls can declare writes behind exclusive parameters. A vector setter
 with destination parameter zero and source parameter one uses
 

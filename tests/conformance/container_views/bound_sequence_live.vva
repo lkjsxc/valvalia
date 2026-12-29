@@ -1,0 +1,12 @@
+// expect: reject E_BORROW 9
+// The name is copied from a row. The lifetime still includes the byte array.
+struct Row<'a> { name: &'a str }
+struct Pair<'a> { rows: &'a [Row<'a>], bytes: &'a [u8] }
+fn pair<'a>(rows: &'a [Row<'a>], bytes: &'a [u8]) -> Pair<'a> { Pair { rows, bytes } }
+fn visit(rows: &[Row]) -> usize {
+    let mut bytes = [1u8];
+    let saved = pair(rows, &bytes).rows[0].name;
+    bytes[0] = 2;
+    saved.len()
+}
+pub fn probe() -> usize { visit(&[Row { name: "parse" }]) }
