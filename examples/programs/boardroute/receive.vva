@@ -1,0 +1,110 @@
+use crate::batch::{self, Batch, Identity};
+use crate::board::Board;
+use crate::pads::Plan;
+use crate::proposal::Proposal;
+use crate::routing::Layout;
+use crate::slots::{Delivery, State};
+
+pub struct Accepted {
+    pub layout: Layout,
+    pub states: Vec<State>,
+}
+
+fn equal(a: &Proposal, b: &Proposal) -> bool {
+    a.priority == b.priority
+        && a.pops == b.pops
+        && a.answer.route.cost == b.answer.route.cost
+        && a.answer.route.vias == b.answer.route.vias
+        && a.answer.route.cells == b.answer.route.cells
+        && a.answer.report == b.answer.report
+}
+
+// Validate the reuse decision independently. A previously empty obstacle
+// cell becoming blocked is monotone. Even one clear requires new searches.
+fn reusable(previous: &State, index: usize, old: &Board, next: &Board) -> bool {
+    if index >= previous.cache.len() { return false; }
+    let path = &previous.cache[index].answer.route.cells;
+    if path.is_empty() { return false; }
+    for x in 0..next.walls.len() {
+        if old.walls[x] && !next.walls[x] { return false; }
+        if next.walls[x] && path.contains(&x) { return false; }
+    }
+    true
+}
+
+fn inventory(width: usize, expected: &Identity, deliveries: &[Delivery])
+    -> Result<Vec<usize>, String>
+{
+    if deliveries.len() != width {
+        return Err("count".to_string());
+    }
+    let mut slots = vec![width; width];
+    for offset in 0..deliveries.len() {
+        let d = &deliveries[offset];
+        d.identity.check(expected)?;
+        let id = d.state.slot;
+        if id >= width { return Err("slot".to_string()); }
+        if slots[id] != width { return Err("repeated".to_string()); }
+        slots[id] = offset;
+    }
+    Ok(slots)
+}
+
+fn verify_delivery(previous: &State, old: &Board, next: &Board, d: &Delivery,
+                   stride: usize, count: usize) -> Result<(), String> {
+    let state = &d.state;
+    if state.rounds != previous.rounds + 1 {
+        return Err("round".to_string());
+    }
+    if state.cache.len() != d.hits.len() {
+        return Err("flags".to_string());
+    }
+    let mut priority = previous.slot;
+    let mut hits = 0usize;
+    let mut searches = 0usize;
+    for j in 0..state.cache.len() {
+        let reply = &state.cache[j];
+        if priority >= count || reply.priority != priority {
+            return Err("partition".to_string());
+        }
+        if d.hits[j] != reusable(previous, j, old, next) {
+            return Err("reuse".to_string());
+        }
+        if d.hits[j] {
+            if !equal(reply, &previous.cache[j]) {
+                return Err("cache".to_string());
+            }
+            hits += 1;
+        } else {
+            searches += 1;
+        }
+        priority += stride;
+    }
+    if priority < count {
+        return Err("missing".to_string());
+    }
+    if state.searches != previous.searches + searches || state.reused != previous.reused + hits {
+        return Err("totals".to_string());
+    }
+    Ok(())
+}
+
+pub fn check(old: &Board, next: &Board, plan: &Plan, expected: &Identity,
+             previous: &[State], replies: &[Delivery]) -> Result<Accepted, String> {
+    let width = previous.len();
+    let offsets = inventory(width, expected, replies)?;
+    let mut states = Vec::new();
+    let mut batch = Batch { id: expected.clone(), replies: Vec::new() };
+    for i in 0..width {
+        let d = &replies[offsets[i]];
+        verify_delivery(&previous[i], old, next, d, width, plan.nets.len())?;
+        for reply in &d.state.cache {
+            batch.replies.push(reply.clone());
+        }
+        states.push(d.state.clone());
+    }
+    // Reorder by net, verify every proposal on the snapshot, reconcile
+    // conflicts, then replay the accepted answer with all pads reserved.
+    let settlement = batch::accept(next, plan, expected, &batch)?;
+    Ok(Accepted { layout: settlement.layout, states })
+}

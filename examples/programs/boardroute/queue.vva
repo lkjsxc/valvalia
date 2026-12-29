@@ -1,0 +1,70 @@
+use crate::tracks::Route;
+
+// Keep the complete prefix in each heap entry. With at most 128 cells,
+// comparing two tied prefixes directly costs at most 128 comparisons.
+pub fn before(a: &Route, b: &Route) -> bool {
+    if a.cost != b.cost {
+        return a.cost < b.cost;
+    }
+    if a.vias != b.vias {
+        return a.vias < b.vias;
+    }
+    for i in 0..a.cells.len().min(b.cells.len()) {
+        if a.cells[i] != b.cells[i] {
+            return a.cells[i] < b.cells[i];
+        }
+    }
+    a.cells.len() < b.cells.len()
+}
+
+#[derive(Clone)]
+pub struct Queue {
+    heap: Vec<Route>,
+}
+
+pub fn new() -> Queue {
+    Queue { heap: Vec::new() }
+}
+
+impl Queue {
+    pub fn reset(&mut self) {
+        self.heap.clear();
+    }
+
+    pub fn push(&mut self, value: Route) {
+        let mut child = self.heap.len();
+        self.heap.push(value);
+        while child != 0 {
+            let parent = (child - 1) / 2;
+            if !before(&self.heap[child], &self.heap[parent]) {
+                break;
+            }
+            self.heap.swap(parent, child);
+            child = parent;
+        }
+    }
+
+    pub fn pop(&mut self) -> Option<Route> {
+        if self.heap.is_empty() {
+            return None;
+        }
+        let top = self.heap.swap_remove(0);
+        let mut parent = 0usize;
+        loop {
+            let mut child = 2 * parent + 1;
+            if child >= self.heap.len() {
+                break;
+            }
+            let right = child + 1;
+            if right < self.heap.len() && before(&self.heap[right], &self.heap[child]) {
+                child = right;
+            }
+            if !before(&self.heap[child], &self.heap[parent]) {
+                break;
+            }
+            self.heap.swap(parent, child);
+            parent = child;
+        }
+        Some(top)
+    }
+}

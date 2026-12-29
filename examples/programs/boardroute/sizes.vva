@@ -1,0 +1,76 @@
+// Measure a concrete compact, uncompressed representation, independently
+// of allocator size classes and spare capacity. No output file is generated.
+use crate::board::Board;
+use crate::pads::Plan;
+use crate::proposal::Proposal;
+use crate::routing::{Answer, Layout};
+
+struct Record {
+    data: Vec<u8>,
+}
+
+impl Record {
+    fn byte(&mut self, n: usize) {
+        assert!(n <= 255);
+        self.data.push(n as u8);
+    }
+
+    fn word(&mut self, n: usize) {
+        assert!(n <= 65535);
+        self.byte(n % 256);
+        self.byte(n / 256);
+    }
+
+    fn text(&mut self, s: &str) {
+        self.word(s.len());
+        self.data.extend_from_slice(s.as_bytes());
+    }
+
+    fn answer(&mut self, answer: &Answer) {
+        self.word(answer.route.cost);
+        self.byte(answer.route.vias);
+        self.byte(answer.route.cells.len());
+        for &id in &answer.route.cells {
+            self.byte(id);
+        }
+        self.text(&answer.report);
+    }
+
+    fn header(&mut self, plan: &Plan, revision: usize) {
+        self.word(1); // instance
+        self.word(revision);
+        self.byte(0); // first priority
+        self.byte(plan.nets.len());
+        for n in &plan.nets {
+            self.text(&n.name);
+            self.byte(n.source.cell);
+            self.byte(n.destination.cell);
+        }
+    }
+}
+
+pub fn cache(plan: &Plan, board: &Board, result: &Layout) -> usize {
+    let mut record = Record { data: Vec::new() };
+    record.header(plan, 0);
+    record.byte(board.width);
+    record.byte(board.height);
+    for x in 0..board.walls.len() {
+        record.byte(if board.walls[x] { 1 } else { 0 });
+        record.byte(result.copper[x]);
+    }
+    for a in &result.answers {
+        record.answer(a);
+    }
+    record.data.len()
+}
+
+pub fn batch(plan: &Plan, replies: &[Proposal]) -> usize {
+    let mut record = Record { data: Vec::new() };
+    record.header(plan, 1);
+    for p in replies {
+        record.byte(p.priority);
+        record.word(p.pops);
+        record.answer(&p.answer);
+    }
+    record.data.len()
+}

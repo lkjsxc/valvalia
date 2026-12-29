@@ -1,0 +1,48 @@
+use crate::board::Board;
+use crate::edits::Published;
+use crate::pads::Plan;
+use crate::routing::{self, Layout};
+use crate::search;
+use crate::tracks;
+
+// The previous final layout is a compact record of every prefix. At priority
+// i only owners 1..=i have copper. Pads never change during an edit session.
+fn opened(old: &Published, next: &Board, now: &[usize], i: usize) -> bool {
+    for x in 0..now.len() {
+        let owner = old.layout.copper[x];
+        let removed = old.board.walls[x] || (owner != 0 && owner <= i);
+        if removed && !next.walls[x] && now[x] == 0 {
+            return true;
+        }
+    }
+    false
+}
+
+fn reusable(old: &Published, next: &Board, plan: &Plan, now: &[usize], i: usize) -> bool {
+    let path = &old.layout.answers[i].route;
+    if path.cells.is_empty() {
+        // Even when no route becomes possible, blockers can change.
+        return false;
+    }
+    if opened(old, next, now, i) { return false; }
+    for &x in &path.cells {
+        if !tracks::available(next, plan, now, i, x) { return false; }
+    }
+    true
+}
+
+pub fn revise(old: &Published, next: &Board, plan: &Plan) -> Layout {
+    let mut result = routing::empty(next);
+    let mut work = search::buffer();
+    for i in 0..plan.nets.len() {
+        if reusable(old, next, plan, &result.copper, i) {
+            result.commit(old.layout.answers[i].clone());
+        } else {
+            let answer = routing::solve(next, plan, &result.copper, i, &mut work);
+            result.pops += work.pops;
+            result.searches += 1;
+            result.commit(answer);
+        }
+    }
+    result
+}
