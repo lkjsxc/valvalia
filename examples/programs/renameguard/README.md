@@ -9,7 +9,7 @@ p=examples/programs/renameguard
 mkdir -p target
 rustc --edition 2021 -O "$p/reference.rs" -o target/rename-rust
 for engine in interpreter native rust; do
-    python3 -B "$p/check.py" "$engine" --through 2
+    python3 -B "$p/check.py" "$engine" --through 3
 done
 ```
 
@@ -34,3 +34,10 @@ has one name on the left. Use decimal integers, names, parentheses, addition
 and calls by name with positional arguments. No trailing commas. Nest
 expressions at most 16 levels. Syntax errors give the first unexpected token
 or the position after the last token on an incomplete line.
+
+`names` shows token number, line, column, role, spelling, identity, lookup
+path and byte offset. Each block binds a name throughout, including before
+its first assignment. Repeated sites share the first site's number. A miss
+is `?spelling`. Paths go from the innermost function's name token towards
+the module (0), stopping at the owner. A function binds in its parent.
+These are static results. A read can still fail at run time.

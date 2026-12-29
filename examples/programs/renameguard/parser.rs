@@ -115,3 +115,27 @@ impl Tree{
         Ok(pos)
     }
 }
+impl Tree {
+    pub fn address(&self,i:usize)->(usize,String){
+        let mut p=self.at[i];
+        let mut path=vec![];
+        loop{
+            let scope=&self.scopes[p];
+            path.push(scope.id.to_string());
+            if let Some(&b)=scope.bindings.iter().find(|&&j|self.t[j].w==self.t[i].w){
+                return (b+1,path.join("/"))
+            }
+            if p==0{return (0,path.join("/"))}
+            p=scope.parent;
+        }
+    }
+    pub fn identity(&self,i:usize)->String {
+        let id=self.address(i).0;
+        if id==0{format!("?{}",self.t[i].w)}else{id.to_string()}
+    }
+    pub fn row(&self,i:usize)->String{
+        let t=&self.t[i];
+        let role=if self.scopes[self.at[i]].bindings.contains(&i){"bind"}else{"read"};
+        format!("name {} {} {} {} {} {} {} {}\n",i+1,t.row,t.col,role,t.w,self.identity(i),self.address(i).1,t.start)
+    }
+}

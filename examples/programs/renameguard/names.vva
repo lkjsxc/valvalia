@@ -1,0 +1,77 @@
+//! A binding is the number of its earliest site. Zero denotes an external,
+//! distinguished from other externals by its token spelling.
+use crate::syntax::Tree;
+use crate::source::Kind;
+
+#[derive(Clone)]
+pub struct Address {
+    pub id: usize,
+    pub path: Vec<usize>,
+}
+
+impl Address {
+    pub fn empty() -> Self {
+        Address { id: 0, path: Vec::new() }
+    }
+
+    pub fn identity(&self, spelling: &str) -> String {
+        if self.id == 0 { format!("?{spelling}") } else { self.id.to_string() }
+    }
+
+    pub fn route(&self) -> String {
+        let mut out = String::new();
+        for (i, id) in self.path.iter().enumerate() {
+            if i > 0 { out.push('/'); }
+            out.push_str(&id.to_string());
+        }
+        out
+    }
+}
+
+pub fn local(tree: &Tree, text: &str, scope: usize, word: &str) -> usize {
+    for index in &tree.blocks[scope].bindings {
+        if tree.tokens[*index].word(text) == word { return *index + 1; }
+    }
+    0
+}
+
+pub fn resolve(tree: &Tree, text: &str, i: usize) -> Address {
+    let token = tree.tokens[i];
+    if token.kind != Kind::Name { return Address::empty(); }
+    let word = token.word(text);
+    let mut scope = tree.sites[i].scope;
+    let mut path = Vec::new();
+    loop {
+        let block = &tree.blocks[scope];
+        path.push(block.id);
+        let id = local(tree, text, scope, word);
+        if id != 0 || scope == 0 { return Address { id, path }; }
+        scope = block.parent;
+    }
+}
+
+pub fn cold(tree: &Tree, text: &str) -> Vec<Address> {
+    let mut result = Vec::with_capacity(tree.tokens.len());
+    for i in 0..tree.tokens.len() {
+        result.push(resolve(tree, text, i));
+    }
+    result
+}
+
+pub fn describe(tree: &Tree, text: &str, i: usize, address: &Address) -> String {
+    let tok = tree.tokens[i];
+    let role = if tree.sites[i].binds { "bind" } else { "read" };
+    let spelling = tok.word(text);
+    format!("name {} {} {} {} {} {} {} {}\n", i + 1, tok.line, tok.column,
+            role, spelling, address.identity(spelling), address.route(), tok.start)
+}
+
+pub fn all(tree: &Tree, text: &str, addresses: &[Address]) -> String {
+    let mut report = String::new();
+    for (i, address) in addresses.iter().enumerate() {
+        if !address.path.is_empty() {
+            report.push_str(&describe(tree, text, i, address));
+        }
+    }
+    report
+}

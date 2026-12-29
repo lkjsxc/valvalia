@@ -52,6 +52,11 @@ def cases(stage):
             yield name, text, "export", f"error {error}\n"
 
 
+    if stage >= 3:
+        yield "scopes", (FIX / "scopes.py").read_text(), "tokens\nnames", None
+        yield "repeat", "a=b\ndef b():\n    return a\nb=a\n", "names", None
+
+
 def compare(got, want, label):
     if got != want:
         diff = difflib.unified_diff(want.splitlines(True), got.splitlines(True),
@@ -94,7 +99,7 @@ def check(engine, stage, items):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native", "rust"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 3))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 4))
     args = parser.parse_args()
     items = list(cases(args.through))
     prefix = f"{args.engine} through={args.through} expected={len(items)}"

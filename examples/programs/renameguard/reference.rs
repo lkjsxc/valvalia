@@ -59,6 +59,7 @@ fn session(text:String,script:&str)->Answer<String>{
     for (n,cmd) in script.lines().filter(|s|!s.is_empty()).enumerate(){
         if n==128 {return Err("error commands\n".into())}
         match cmd {
+            "names"=>for (i,t) in tokens.iter().enumerate(){if t.name(){out.push_str(&tree.row(i));}},
             "tokens"=>for (i,t) in tokens.iter().enumerate(){
                 writeln!(out,"token {} {} {} {} {} {} {}",i+1,t.start,t.end,t.row,t.col,t.level,t.w).unwrap();
             },

@@ -42,6 +42,9 @@ def session(text, script):
     answer = ""
     tokens = scan(text)
     for line in script.splitlines():
+        if line == "names":
+            answer += "".join(a.row() for a in resolve(text).values())
+            continue
         if line == "tokens":
             answer += "".join(t.row() for t in tokens)
         elif line == "export":
@@ -49,3 +52,69 @@ def session(text, script):
         elif line:
             answer += "error command\n"
     return answer
+
+
+@dataclass
+class Address:
+    token: Token
+    role: str
+    identity: str
+    path: str
+
+    def row(self):
+        t = self.token
+        return (f"name {t.number} {t.line} {t.column} {self.role} {t.word} "
+                f"{self.identity} {self.path} {t.start}\n")
+
+
+def resolve(text):
+    """Associate AST occurrences with symbol tables by lexical position."""
+    import ast
+    import symtable
+    root = ast.parse(text)
+    table = symtable.symtable(text, "<test>", "exec")
+    tokens = scan(text)
+    positions = {(t.line, t.column - 1): t for t in tokens}
+    scopes = {0: table}
+    parent = {}
+    sites = {}
+    first = {}
+
+    def record(t, scope, bind):
+        sites[t.number] = (scope, bind)
+        if bind:
+            first.setdefault((scope, t.word), str(t.number))
+
+    def visit(node, scope):
+        if isinstance(node, ast.FunctionDef):
+            t = tokens[positions[node.lineno, node.col_offset].number]
+            record(t, scope, True)
+            children = [c for c in scopes[scope].get_children()
+                        if c.get_lineno() == t.line and c.get_name() == node.name]
+            assert len(children) == 1
+            scopes[t.number] = children[0]
+            parent[t.number] = scope
+            scope = t.number
+        if isinstance(node, (ast.Name, ast.arg)):
+            record(positions[node.lineno, node.col_offset], scope,
+                   isinstance(node, ast.arg) or isinstance(node.ctx, ast.Store))
+        for child in ast.iter_child_nodes(node):
+            visit(child, scope)
+
+    visit(root, 0)
+    result = {}
+    for t in tokens:
+        if t.number not in sites:
+            continue
+        scope, bind = sites[t.number]
+        path = [scope]
+        while scope:
+            owner = scopes[scope]
+            if t.word in owner.get_identifiers() and owner.lookup(t.word).is_local():
+                break
+            scope = parent[scope]
+            path.append(scope)
+        result[t.number] = Address(t, "bind" if bind else "read",
+                                   first.get((scope, t.word), "?" + t.word),
+                                   "/".join(map(str, path)))
+    return result
