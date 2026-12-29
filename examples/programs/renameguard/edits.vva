@@ -39,14 +39,20 @@ impl Draft {
 
 fn requests(tree: &Tree, addresses: &[Address], args: &str) -> Result<Vec<Rename>, String> {
     let mut words = args.split_whitespace();
-    let offset = words.next().ok_or("error command\n".to_string())?;
-    let target = words.next().ok_or("error command\n".to_string())?;
-    if words.next().is_some() { return Err("error command\n".to_string()); }
-    let i = select(tree, offset).ok_or("error selector\n".to_string())?;
-    let binding = addresses[i].id;
-    if binding == 0 { return Err("error external\n".to_string()); }
-    if !valid(target) { return Err("error target\n".to_string()); }
-    Ok(vec![Rename { binding, target: target.to_string() }])
+    let mut plans: Vec<Rename> = Vec::new();
+    while let Some(offset) = words.next() {
+        let target = words.next().ok_or("error command\n".to_string())?;
+        let i = select(tree, offset).ok_or("error selector\n".to_string())?;
+        let binding = addresses[i].id;
+        if binding == 0 { return Err("error external\n".to_string()); }
+        if !valid(target) { return Err("error target\n".to_string()); }
+        if plans.iter().any(|p| p.binding == binding) {
+            return Err("error repeated\n".to_string());
+        }
+        plans.push(Rename { binding, target: target.to_string() });
+    }
+    if plans.is_empty() { return Err("error command\n".to_string()); }
+    Ok(plans)
 }
 
 fn collect(tree: &Tree, text: &str, addresses: &[Address], plans: &[Rename])

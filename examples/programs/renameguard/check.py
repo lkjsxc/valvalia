@@ -7,7 +7,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from oracle import session
+from oracle import session, resolve
 
 HERE = Path(__file__).resolve().parent
 FIX = HERE / "fixtures"
@@ -81,6 +81,22 @@ def cases(stage):
         yield "miss", "def f(x):\n    return y+x", "preview 6 y", None
 
 
+    if stage >= 7:
+        import itertools
+        yield "rotate", "a=1\nb=2\nc=a+b\n", (
+            "preview 0 b\npreview 0 b 4 a\npreview 0 b 4 c 8 a\n"
+            "preview 0 b 10 x\npreview 4 a 0 c 8 b\n"), None
+        for n, (arg, local) in enumerate(itertools.product("abc", repeat=2)):
+            text = (f"a=1\ndef b({arg}):\n    def c():\n        {local}=a+b\n"
+                    f"        return a+b+c\n    return c()+{arg}\n")
+            bindings = [a.token for a in resolve(text).values()
+                        if a.identity == str(a.token.number)]
+            singles = [f"preview {t.start} {w}\n" for t in bindings for w in "abc"]
+            swaps = [f"preview {a.start} {b.word} {b.start} {a.word}\n"
+                     for a, b in itertools.combinations(bindings, 2)]
+            yield f"generated{n}", text, "".join(singles + swaps), None
+
+
 def compare(got, want, label):
     if got != want:
         diff = difflib.unified_diff(want.splitlines(True), got.splitlines(True),
@@ -123,7 +139,7 @@ def check(engine, stage, items):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native", "rust"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 7))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 8))
     args = parser.parse_args()
     items = list(cases(args.through))
     prefix = f"{args.engine} through={args.through} expected={len(items)}"

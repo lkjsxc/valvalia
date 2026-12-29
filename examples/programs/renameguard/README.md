@@ -9,7 +9,7 @@ p=examples/programs/renameguard
 mkdir -p target
 rustc --edition 2021 -O "$p/reference.rs" -o target/rename-rust
 for engine in interpreter native rust; do
-    python3 -B "$p/check.py" "$engine" --through 6
+    python3 -B "$p/check.py" "$engine" --through 7
 done
 ```
 
@@ -55,3 +55,7 @@ then the old identity and path followed by their replacements.
 Run `python3 -B "$p/mutant.py" interpreter edited` to check that skipping
 untouched names wrongly accepts the capture fixture. Use `correct` for the
 unmodified program and repeat with `native`.
+
+More `OFFSET TARGET` pairs on the same line select distinct bindings in
+the original document. Substitutions are simultaneous. Two bindings can
+swap names even if either substitution alone would merge them.
