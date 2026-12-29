@@ -1,3 +1,4 @@
+use crate::axis::Axis;
 use crate::path::Path;
 use crate::pgm;
 use crate::raster::{Pixel, Raster};
@@ -8,6 +9,7 @@ pub struct Removal {
 }
 
 pub struct Cut {
+    pub axis: Axis,
     pub width: usize,
     pub height: usize,
     pub cost: usize,
@@ -16,13 +18,14 @@ pub struct Cut {
 
 impl Cut {
     // The only data needed from the old image after compaction.
-    pub fn capture(image: &Raster, path: &Path) -> Self {
+    pub fn capture(image: &Raster, path: &Path, axis: Axis) -> Self {
         let mut removed = Vec::with_capacity(image.height);
         for (row, &column) in path.columns.iter().enumerate() {
             let pixel = image.at(column, row);
             removed.push(Removal { column, pixel });
         }
         Self {
+            axis,
             width: image.width,
             height: image.height,
             cost: path.cost,
@@ -32,8 +35,8 @@ impl Cut {
 
     fn write(&self, text: &mut String) {
         text.push_str(&format!(
-            "# cut {} {} {} {}\n",
-            self.width, self.height, self.cost, self.removed.len()
+            "# cut {} {} {} {} {}\n",
+            self.width, self.height, self.cost, self.removed.len(), self.axis.name()
         ));
         for item in &self.removed {
             let p = item.pixel;

@@ -120,6 +120,7 @@ fn process(packet: &[u8]) -> Answer<String> {
     }
     let seam = trace(&solve(&energy(&s)));
     match cmd {
+        "twice" => Ok(inspect(&transpose(&transpose(&s)))),
         "copy" => Ok(pgm(&a)),
         "cost" => Ok(grid(&costs(&a))),
         "cut" => {
@@ -271,6 +272,7 @@ fn energy(s: &State) -> Vec<Vec<usize>> {
 }
 
 struct Cut {
+    axis: char,
     w: usize,
     h: usize,
     cost: usize,
@@ -281,7 +283,14 @@ fn save(s: &State, w: usize, h: usize, log: &[Cut], blocked: bool) -> String {
     let status = if blocked { "impossible" } else { "ok" };
     text += &format!("# seamcut 1 {w} {h} {} {status}\n", log.len());
     for c in log {
-        text += &format!("# cut {} {} {} {}\n", c.w, c.h, c.cost, c.drops.len());
+        text += &format!(
+            "# cut {} {} {} {} {}\n",
+            c.w,
+            c.h,
+            c.cost,
+            c.drops.len(),
+            c.axis
+        );
         for (col, p) in &c.drops {
             text += &format!("# drop {col} {} {} {}\n", p.x, p.y, p.value)
         }
@@ -293,22 +302,34 @@ fn save(s: &State, w: usize, h: usize, log: &[Cut], blocked: bool) -> String {
 }
 fn edit(mut s: State, cmd: &str, mut log: Vec<Cut>, w: usize, h: usize) -> Answer<String> {
     for (i, token) in cmd.split_whitespace().enumerate() {
+        let axis = if token.starts_with('h') { 'H' } else { 'V' };
+        let token = token.strip_prefix('h').unwrap_or(token);
+        if axis == 'H' {
+            s = transpose(&s)
+        }
         let n = token.parse::<usize>().map_err(|_| ("target", i))?;
         if n == 0 || n > s[0].len() {
             return Err(("target", i));
         }
         while s[0].len() > n {
             let Some((cost, path)) = trace(&solve(&energy(&s))) else {
+                if axis == 'H' {
+                    s = transpose(&s)
+                }
                 return Ok(save(&s, w, h, &log, true));
             };
             let drops = path.iter().zip(&s).map(|(&x, r)| (x, r[x])).collect();
             log.push(Cut {
+                axis,
                 w: s[0].len(),
                 h: s.len(),
                 cost,
                 drops,
             });
             s = remove(&s, &path);
+        }
+        if axis == 'H' {
+            s = transpose(&s)
         }
     }
     Ok(save(&s, w, h, &log, false))
@@ -338,19 +359,24 @@ fn resume(mut s: State, data: &[u8], text: &str) -> Answer<String> {
         return Err(("dimensions", 1));
     }
     let mut width = w;
-    let height = h;
+    let mut height = h;
     let mut log = Vec::new();
     let mut line = 1;
     for _ in 0..count {
         line += 1;
-        let f = record("cut", 4, line)?;
+        let f = record("cut", 5, line)?;
+        let (axis, ew, eh) = match f[4] {
+            "V" => ('V', width, height),
+            "H" => ('H', height, width),
+            _ => return Err(("axis", line)),
+        };
         let (cw, ch, cost, len) = (
             num(f[0], line)?,
             num(f[1], line)?,
             num(f[2], line)?,
             num(f[3], line)?,
         );
-        if cw != width || ch != height || cw <= 1 {
+        if cw != ew || ch != eh || cw <= 1 {
             return Err(("dimensions", line));
         }
         if cost > 510 * ch {
@@ -381,12 +407,17 @@ fn resume(mut s: State, data: &[u8], text: &str) -> Answer<String> {
             ));
         }
         log.push(Cut {
+            axis,
             w: cw,
             h: ch,
             cost,
             drops,
         });
-        width -= 1;
+        if axis == 'H' {
+            height -= 1
+        } else {
+            width -= 1
+        }
     }
     if s.len() != height || s[0].len() != width {
         return Err(("dimensions", 1));
@@ -411,8 +442,14 @@ fn resume(mut s: State, data: &[u8], text: &str) -> Answer<String> {
     }
     let mut selected = s.clone();
     for (i, c) in log.iter().rev().enumerate() {
+        if c.axis == 'H' {
+            s = transpose(&s)
+        }
         for (r, &(x, p)) in s.iter_mut().zip(&c.drops) {
             r.insert(x, p)
+        }
+        if c.axis == 'H' {
+            s = transpose(&s)
         }
         if i + 1 == n {
             selected = s.clone()
@@ -425,4 +462,10 @@ fn resume(mut s: State, data: &[u8], text: &str) -> Answer<String> {
     }
     log.truncate(log.len() - n);
     edit(selected, plan, log, w, h)
+}
+
+fn transpose(s: &State) -> State {
+    (0..s[0].len())
+        .map(|x| s.iter().map(|row| row[x]).collect())
+        .collect()
 }

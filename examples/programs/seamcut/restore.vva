@@ -1,3 +1,4 @@
+use crate::axis::Axis;
 use crate::edit::Editor;
 use crate::journal::{Cut, Journal, Removal};
 use crate::pgm;
@@ -6,7 +7,12 @@ use crate::records::Records;
 use crate::scan::Fault;
 
 fn read_cut(records: &mut Records<'_>, width: usize, height: usize) -> Result<Cut, Fault> {
-    let fields = records.read("cut", 4)?;
+    let fields = records.read("cut", 5)?;
+    let (axis, width, height) = match fields.word(4) {
+        "V" => (Axis::Vertical, width, height),
+        "H" => (Axis::Horizontal, height, width),
+        _ => return Err(Fault::new("axis", records.line)),
+    };
     if width <= 1 || fields.number(0)? != width || fields.number(1)? != height {
         return Err(Fault::new("dimensions", records.line));
     }
@@ -43,7 +49,7 @@ fn read_cut(records: &mut Records<'_>, width: usize, height: usize) -> Result<Cu
         };
         removed.push(Removal { column, pixel });
     }
-    Ok(Cut { width, height, cost, removed })
+    Ok(Cut { axis, width, height, cost, removed })
 }
 
 fn load(image: &mut Raster, data: &[u8]) -> Result<Journal, Fault> {
@@ -62,11 +68,14 @@ fn load(image: &mut Raster, data: &[u8]) -> Result<Journal, Fault> {
         return Err(Fault::new("dimensions", 1));
     }
     let mut width = original_width;
-    let height = original_height;
+    let mut height = original_height;
     let mut cuts = Vec::with_capacity(count);
     for _ in 0..count {
         let cut = read_cut(&mut records, width, height)?;
-        width -= 1;
+        match cut.axis {
+            Axis::Horizontal => height -= 1,
+            Axis::Vertical => width -= 1,
+        }
         cuts.push(cut);
     }
     if width != image.width || height != image.height {
@@ -89,6 +98,7 @@ fn load(image: &mut Raster, data: &[u8]) -> Result<Journal, Fault> {
 // Widths, row counts and offsets have all been checked before we index.
 // Traversing backwards permits one expansion in place per cut.
 fn expand(image: &mut Raster, cut: &Cut) {
+    if cut.axis == Axis::Horizontal { image.transpose(); }
     for item in &cut.removed {
         image.pixels.push(item.pixel);
     }
@@ -107,6 +117,7 @@ fn expand(image: &mut Raster, cut: &Cut) {
         }
     }
     image.width = cut.width;
+    if cut.axis == Axis::Horizontal { image.transpose(); }
 }
 
 fn validate_origins(image: &Raster, journal: &Journal) -> Result<(), Fault> {

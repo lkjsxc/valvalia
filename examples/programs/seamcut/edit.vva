@@ -1,3 +1,4 @@
+use crate::axis::Axis;
 use crate::contrast;
 use crate::cut;
 use crate::journal::{Cut, Journal};
@@ -18,12 +19,12 @@ impl Editor {
         Self { image, journal, blocked: false }
     }
 
-    fn step(&mut self) -> bool {
+    fn step(&mut self, axis: Axis) -> bool {
         let mut table = path::solve(&self.image);
         let Some(seam) = table.trace() else {
             return false;
         };
-        let record = Cut::capture(&self.image, &seam);
+        let record = Cut::capture(&self.image, &seam, axis);
         cut::compact(&mut self.image, &seam);
         self.journal.cuts.push(record);
         contrast::rebuild(&mut self.image);
@@ -32,17 +33,30 @@ impl Editor {
 
     pub fn resize(&mut self, text: &str) -> Result<(), Fault> {
         let targets = plan::read(text)?;
+        let mut axis = targets[0].axis;
+        if axis == Axis::Horizontal {
+            self.image.transpose();
+        }
         contrast::rebuild(&mut self.image);
         for (index, target) in targets.iter().enumerate() {
+            if axis != target.axis {
+                self.image.transpose();
+                axis = target.axis;
+                contrast::rebuild(&mut self.image);
+            }
             if target.size > self.image.width {
                 return Err(Fault::new("target", index));
             }
             while self.image.width > target.size {
-                if !self.step() {
+                if !self.step(axis) {
                     self.blocked = true;
-                    return Ok(());
+                    break;
                 }
             }
+            if self.blocked { break; }
+        }
+        if axis == Axis::Horizontal {
+            self.image.transpose();
         }
         Ok(())
     }

@@ -1,6 +1,8 @@
+use crate::axis::Axis;
 use crate::scan::Fault;
 
 pub struct Target {
+    pub axis: Axis,
     pub size: usize,
 }
 
@@ -15,6 +17,11 @@ impl From<BadTarget> for Fault {
 }
 
 fn target(token: &str, index: usize) -> Result<Target, BadTarget> {
+    let (axis, token) = if let Some(h) = token.strip_prefix('h') {
+        (Axis::Horizontal, h)
+    } else {
+        (Axis::Vertical, token)
+    };
     if !token.bytes().all(|b| b.is_ascii_digit()) {
         return Err(BadTarget { index });
     }
@@ -22,7 +29,7 @@ fn target(token: &str, index: usize) -> Result<Target, BadTarget> {
     if size == 0 {
         return Err(BadTarget { index });
     }
-    Ok(Target { size })
+    Ok(Target { axis, size })
 }
 
 pub fn read(text: &str) -> Result<Vec<Target>, Fault> {

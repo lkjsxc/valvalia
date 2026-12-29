@@ -52,6 +52,10 @@ def cases(stage):
         yield from recovery()
 
 
+    if stage >= 8:
+        yield from axes()
+
+
 def scenes():
     yield [[255]]
     yield [[0, 13, 155, 254, 255]]
@@ -149,8 +153,8 @@ def save(s, original, log, blocked=False):
     w, h = original
     status = 'impossible' if blocked else 'ok'
     out = pgm(field(s)) + f'# seamcut 1 {w} {h} {len(log)} {status}\n'
-    for width, height, cost, drops in log:
-        out += f'# cut {width} {height} {cost} {len(drops)}\n'
+    for width, height, cost, drops, axis in log:
+        out += f'# cut {width} {height} {cost} {len(drops)} {axis}\n'
         out += ''.join(f'# drop {col} {x} {y} {v}\n' for col, (x, y, v, _) in drops)
     return out + ''.join(f'# keep {x} {y} {m}\n' for row in s for x, y, _, m in row)
 
@@ -160,14 +164,22 @@ def edit(a, mask, plan):
     original = (len(a[0]), len(a))
     log = []
     for token in plan.split():
-        while len(s[0]) > int(token):
-            result = best(field(s), field(s, 3))
+        horizontal = token.startswith("h")
+        n = int(token.removeprefix("h"))
+        while (len(s) if horizontal else len(s[0])) > n:
+            result = best(field(s), field(s, 3), horizontal)
             if not result:
                 return save(s, original, log, True)
             cost, path = result
             width, height = len(s[0]), len(s)
-            drops = list(zip(path, erase(s, path)))
-            log.append((width, height, cost, drops))
+            if horizontal:
+                removed = [s[y][x] for x, y in enumerate(path)]
+                s = [[s[y + (y >= path[x])][x] for x in range(width)] for y in range(height-1)]
+                width, height = height, width
+            else:
+                removed = erase(s, path)
+            drops = list(zip(path, removed))
+            log.append((width, height, cost, drops, 'H' if horizontal else 'V'))
     return save(s, original, log)
 
 
@@ -196,21 +208,25 @@ def replay(archive, count):
     records = iter(body)
     log = []
     for _ in range(int(n)):
-        _, width, height, cost, length = next(records).split()
+        _, width, height, cost, length, axis = next(records).split()
         drops = []
         for _ in range(int(length)):
             col, x, y, value = map(int, next(records).split()[1:])
             drops.append((col, (x, y, value, 0)))
-        log.append((int(width), int(height), int(cost), drops))
+        log.append((int(width), int(height), int(cost), drops, axis))
     pixels = []
     for sample in samples:
         x, y, mask = map(int, next(records).split()[1:])
         pixels.append((x, y, int(sample), mask))
     s = [pixels[i:i+w] for i in range(0, w*h, w)]
     for _ in range(count):
-        _, _, _, drops = log.pop()
+        _, _, _, drops, axis = log.pop()
+        if axis == 'H':
+            s = list(map(list, zip(*s)))
         for row, (col, pixel) in zip(s, drops):
             row.insert(col, pixel)
+        if axis == 'H':
+            s = list(map(list, zip(*s)))
     return save(s, (int(ow), int(oh)), log)
 
 
@@ -238,3 +254,19 @@ def recovery():
         lines[line-1] = ' '.join(fields)
         yield f'corrupt-{i}', 'resume 0\n'+archive[:j]+'\n'.join(lines), f'error {reason}\n'
     yield 'truncated', 'resume 0\n'+archive[:archive.rindex('#')], 'error record 24\n'
+
+
+def axes():
+    a, m = subject()
+    for i, (photo, plan, mask) in enumerate([
+            (a, '4 h3 2 h2', m), (a, 'h1', None),
+            ([[0, 0, 0], [0, 1, 1], [2, 0, 1]], 'h2 1', None),
+            ([[3, 7, 9]], 'h1 2', None), ([[1], [2], [4]], 'h1', None)]):
+        args = ('+\n' if mask else '\n') + pgm(photo) + (pgm(mask) if mask else '')
+        yield f'twice-{i}', 'twice'+args, inspect(state(photo, mask))
+        archive = edit(photo, mask, plan)
+        yield f'axes-{i}', 'resize '+plan+args, archive
+        n = archive.count('# cut')
+        restored = replay(archive, n)
+        assert restored == save(state(photo, mask), (len(photo[0]), len(photo)), [])
+        yield f'restore-axes-{i}', f'resume {n}\n'+archive, restored
