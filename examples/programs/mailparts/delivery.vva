@@ -5,7 +5,10 @@ use crate::worker::{Slot, Task};
 // Owner-side controls for deterministic delivery experiments. A retained
 // reply crosses an actual message boundary in batch mode.
 pub struct Policy {
+    pub parallel: bool,
+    pub backward: bool,
     pub reverse: bool,
+    pub rotate: bool,
     pub cancel: bool,
     pub audit: bool,
     pub retain: bool,
@@ -14,7 +17,10 @@ pub struct Policy {
 
 pub fn parse(words: &str) -> Option<Policy> {
     let mut policy = Policy {
+        parallel: false,
+        backward: false,
         reverse: false,
+        rotate: false,
         cancel: false,
         audit: false,
         retain: false,
@@ -23,7 +29,10 @@ pub fn parse(words: &str) -> Option<Policy> {
     if !words.is_empty() {
         for word in words.split(',') {
             match word {
+                "parallel" => policy.parallel = true,
+                "backward" => policy.backward = true,
                 "reverse" => policy.reverse = true,
+                "rotate" => policy.rotate = true,
                 "cancel" => policy.cancel = true,
                 "audit" => policy.audit = true,
                 "retain" => policy.retain = true,

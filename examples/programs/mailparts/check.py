@@ -69,6 +69,8 @@ def cases(stage):
         yield from stage10()
     if stage >= 11:
         yield from stage11()
+    if stage >= 13:
+        yield from edges()
 
 
 def stage2():
@@ -323,6 +325,94 @@ def stage11():
         yield "list", h+body, f"error {why} {len(h)+p}\n"
 
 
+def edges():
+    # A hard CRLF is committed at LF. The CR can itself be byte 8193.
+    h = encoded(b"7bit")
+    exact = (b"x"*510+NL)*16
+    for body in [exact[:-1]+b"x", exact+NL, exact[:-2]+b"x"+NL]:
+        if body.endswith(NL):
+            yield "list|1|4096", h+body+b"\0", f"error decoded-size {len(h+body)-1}\n"
+        else:
+            yield "list|1|4096", h+body, f"error 7bit {len(h+body)-2}\n"
+    # The first invalid symbol has priority over a later framing error.
+    for transfer, body, error, pos in [
+        (b"quoted-printable", b"abc\r\xff", "crlf", 3),
+        (b"base64", b"A!\r", "base64", 1),
+    ]:
+        h = encoded(transfer)
+        yield from splits(h, body, f"error {error} {len(h)+pos}\n")
+
+
+def stage13():
+    # A serial job and its joined twin run in separate consecutive groups
+    # of frames in one process. The job order and answers must agree.
+    tree = [[("report.txt", b"A\0\xff", b"base64")],
+            [("report.txt", b"\x00=\x93", b"quoted-printable")],
+            ("lines", b"hi\r\n", b"7bit"), ("empty", b"", b"7bit"),
+            ("end", b"last", b"base64")]
+    for cmd, msg, answer in generated(tree):
+        yield f"{cmd}|4|2||backward,reverse,audit", msg, answer
+    msg, rows, _ = build(tree)
+    for flags in ("", "reverse", "backward"):
+        yield "list|4|8||" + flags, msg, rows
+    for path, error in [("1.1", "group"), ("1.9", "missing")]:
+        yield f"{path}|3|5||backward", msg, f"error {error} 0\n"
+
+    for transfer, body in [(b"base64", b"QUIA"), (b"quoted-printable", b"A=\r\nB=00")]:
+        for split in range(1, len(body)):
+            script = f"0,{split}/0,0/0,{len(body)-split}/0,F"
+            yield f"1|2|1|{script}|backward", encoded(transfer)+body, "414200\n"
+
+    # Physical slots 0, 1 and 2 hold last, second and first respectively.
+    short, _, _ = build([("x", b"AB\0", b"base64"), ("x", b"\0", b"quoted-printable"),
+                         ("last", b"ok", b"7bit")])
+    plan = "3|1|2,2,2/F,0,0/0,1,2/0,F,F|backward,audit"
+    yield "1.1|"+plan, short, "414200\n"
+    yield "1.2|"+plan, short, "00\n"
+    yield "1.3|3|1|2,2,2/F,0,0|backward", short, "error incomplete 2\n"
+
+    # In each pair the same leaf must be first to deliver. Changing both
+    # assignment and delivery proves the new assignment hit the correct path.
+    yield "1.1|3|4||retain", short, "414200\n"
+    yield "1.1|3|4||replay,backward,reverse,audit", short, "414200\n"
+    yield "1.3|3|4||retain,reverse", short, "6f6b\n"
+    yield "1.3|3|4||replay,backward", short, "6f6b\n"
+    for flag, text in [("retain", b"old"), ("replay", b"new")]:
+        yield f"1|4|1||{flag},audit,backward", named("x")+NL+text, text.hex()+"\n"
+
+    yield "1.1|3|1||backward,cancel", short, "error cancelled 2\n"
+    yield "1.2|3|1||reverse", short, "00\n"
+    # Earlier file fails on the tenth byte. Second fails on byte one.
+    start = mixed()+b"--b"+NL+encoded(b"quoted-printable")+b"abcdefgh="
+    both = start+b"G"+NL+b"--b"+NL+encoded(b"base64")+b"%"+NL+b"--b--"
+    for spec in ("2|1||backward,audit", "2|32||reverse,audit"):
+        yield "list|"+spec, both, f"error hex {len(start)}\n"
+        yield "1.1|"+spec, short, "414200\n"
+    first, tail, close = damaged()
+    bad = first+tail+b"broken="
+    yield "1.1|4|1||backward,reverse", bad+close, f"error escape {len(bad)-1}\n"
+    for transfer, body, code, offset in [
+        (b"base64", b"QUJDQ\r\nU", "quartet", 4),
+        (b"quoted-printable", b"=0", "escape", 0),
+        (b"base64", b"AB==", "bits", 1),
+        (b"base64", b"AB\r\n==", "bits", 1),
+        (b"base64", b"QUJDAA=", "quartet", 4),
+        (b"base64", b"QU?D", "base64", 2),
+        (b"base64", b"Q?\n", "base64", 1),
+        (b"base64", b"QQ==\r\n1", "after-padding", 6),
+        (b"base64", b"QQ=X", "padding", 3),
+        (b"7bit", b"X\rY", "7bit", 1),
+        (b"quoted-printable", b"=0X", "hex", 2),
+        (b"quoted-printable", b"=\t", "printable", 1),
+        (b"quoted-printable", b"X\r\0", "crlf", 1),
+    ]:
+        h = encoded(transfer)
+        yield "1|4|1||reverse,audit", h+body, f"error {code} {len(h)+offset}\n"
+    h = encoded(b"quoted-printable")
+    yield "list|2|4096||reverse", h+b"x"*997+b"=41", f"error line {len(h)+998}\n"
+    yield "1.3|3|1||backward", short, "6f6b\n"
+
+
 def frame(cmd, mail):
     return f"{len(mail)} {cmd}\n".encode() + mail
 
@@ -332,7 +422,7 @@ def verify(argv, tests):
     want = b"".join(answer.encode() + b".\n" for _, _, answer in tests)
     assert len(data) <= 1048576
     got = subprocess.run([*argv, "batch"], input=data, stdout=subprocess.PIPE,
-                         check=True, timeout=40).stdout
+                         check=True, timeout=100).stdout
     if got != want:
         parts = got.split(b"\n.\n")
         for i, (cmd, mail, answer) in enumerate(tests):
@@ -341,15 +431,16 @@ def verify(argv, tests):
                 raise AssertionError((argv[0], i, cmd, mail[:180], answer[:180],
                                       actual and actual[:180]))
         raise AssertionError(("trailing output", got[-80:]))
+    return got
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 13))
-    parser.add_argument("--only", choices=["corpus", "speed", "mistakes"])
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 14))
+    parser.add_argument("--only", choices=["corpus", "speed", "mistakes", "threads"])
     opt = parser.parse_args()
-    first = {"speed": 11, "mistakes": 12}
+    first = {"speed": 11, "mistakes": 12, "threads": 13}
     if opt.through < first.get(opt.only, 1):
         parser.error("requested check is beyond --through")
     (ROOT / "target").mkdir(exist_ok=True)
@@ -374,6 +465,10 @@ def main():
         if opt.through >= 12 and opt.only in (None, "mistakes"):
             import mistakes
             mistakes.check(V, FLAGS, opt.engine, Path(work))
+        if opt.through >= 13 and opt.only in (None, "threads"):
+            import threadcheck
+            threadcheck.check(opt.engine, Path(work), rust, V, FLAGS, GRANTS,
+                              list(stage13()), verify, build, frame, HERE)
     print("PASS", opt.engine, opt.through, opt.only or "all")
 
 

@@ -163,6 +163,14 @@ fn read_tokens<'a>(
 ) -> Result<(), Invalid<'a>> {
     let mut pos = start;
     for item in (Tokens { mail, cursor: start, end, decoder }) {
+        // A bad second byte cannot hide the preceding unpaired CR,
+        // even if the alphabet rejects the second byte independently.
+        if let Some(first) = state.cr {
+            if mail[pos] != 10 {
+                let token = &mail[first..first + 1];
+                return Err(Invalid { fault: state.broken_line(first), token });
+            }
+        }
         let b = item?;
         let before = out.len();
         if let Err(fault) = state.accept(b, pos, out) {

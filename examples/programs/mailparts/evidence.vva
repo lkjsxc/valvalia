@@ -1,0 +1,144 @@
+// Rebuild borrowed evidence only after the owner has accepted the ticket.
+// A fault can name an earlier chunk. Never look for a token outside the
+// owning leaf, including when the following delimiter starts with CRLF.
+use crate::problem::{at, Fault};
+use crate::quoted;
+use crate::base64;
+
+pub struct Evidence<'a> {
+    pub token: &'a [u8],
+    pub blame: usize,
+}
+
+fn inconsistent(offset: usize) -> Fault {
+    at("bad-evidence", offset)
+}
+
+// After a short group the only possible suffix is a run of one to three
+// symbols, possibly broken up by complete, ignored CRLF pairs.
+fn quartet(tail: &[u8]) -> bool {
+    let mut pos = 0;
+    let mut count = 0;
+    while pos < tail.len() {
+        if tail[pos] == 13 && pos + 1 < tail.len() && tail[pos + 1] == 10 {
+            pos += 2;
+            continue;
+        }
+        if count == 3 {
+            return false;
+        }
+        if base64::value(tail[pos]).is_none() && !(count == 2 && tail[pos] == b'=') {
+            return false;
+        }
+        pos += 1;
+        count += 1;
+    }
+    count > 0 && base64::value(tail[0]).is_some()
+}
+
+fn escape(tail: &[u8]) -> bool {
+    if tail[0] != b'=' {
+        return false;
+    }
+    tail.len() == 1 || (tail.len() == 2 && quoted::digit(tail[1]).is_some())
+}
+
+// A non-canonical symbol is detected at a later padding character.
+// Preserve the intervening line breaks in the evidence.
+fn through_padding(tail: &[u8]) -> Option<usize> {
+    let value = base64::value(tail[0])?;
+    if value & 15 == 0 {
+        return None;
+    }
+    let mut n = 1;
+    while n + 1 < tail.len() && tail[n] == 13 && tail[n + 1] == 10 {
+        n += 2;
+    }
+    if n < tail.len() && tail[n] == b'=' {
+        return Some(n + 1);
+    }
+    None
+}
+
+fn bad_digit(mail: &[u8], start: usize, pos: usize) -> Option<usize> {
+    if quoted::digit(mail[pos]).is_some() {
+        return None;
+    }
+    if pos > start && mail[pos - 1] == b'=' {
+        return Some(pos - 1);
+    }
+    if pos >= start + 2 && mail[pos - 2] == b'=' && quoted::digit(mail[pos - 1]).is_some() {
+        return Some(pos - 2);
+    }
+    None
+}
+
+fn bad_break(mail: &[u8], start: usize, pos: usize, end: usize) -> bool {
+    match mail[pos] {
+        13 => pos + 1 == end || mail[pos + 1] != 10,
+        10 => pos == start || mail[pos - 1] != 13,
+        _ => false,
+    }
+}
+
+// Check local evidence, without re-decoding the leaf. Whether a group is
+// padded, the number of bytes produced and the line column are stateful.
+// For those faults only the triggering physical symbol is reconstructed.
+fn symbol(mail: &[u8], start: usize, end: usize, fault: &Fault) -> bool {
+    let pos = fault.offset;
+    let byte = mail[pos];
+    if fault.code == "crlf" {
+        return bad_break(mail, start, pos, end);
+    }
+    if fault.code == "7bit" {
+        return byte == 0 || byte > 127 || bad_break(mail, start, pos, end);
+    }
+    if fault.code == "base64" {
+        return byte != b'=' && base64::value(byte).is_none();
+    }
+    if fault.code == "printable" {
+        return byte != 13 && byte != 10 && (byte < 32 || byte > 126);
+    }
+    if fault.code == "after-padding" || fault.code == "padding" {
+        return byte != 13 && byte != 10;
+    }
+    if fault.code == "line" {
+        return pos - start >= crate::header::LINE && byte != 13 && byte != 10;
+    }
+    fault.code == "decoded-size"
+}
+
+pub fn locate<'a>(mail: &'a [u8], start: usize, end: usize, fault: &Fault)
+    -> Result<Evidence<'a>, Fault> {
+    let pos = fault.offset;
+    if pos < start || pos >= end || end > mail.len() {
+        return Err(at("bad-offset", pos));
+    }
+    let tail = &mail[pos..end];
+    let mut left = pos;
+    let mut right = pos + 1;
+    if fault.code == "quartet" {
+        if !quartet(tail) {
+            return Err(inconsistent(pos));
+        }
+        right = end;
+    } else if fault.code == "escape" {
+        if !escape(tail) {
+            return Err(inconsistent(pos));
+        }
+        right = end;
+    } else if fault.code == "hex" {
+        let Some(origin) = bad_digit(mail, start, pos) else {
+            return Err(inconsistent(pos));
+        };
+        left = origin;
+    } else if fault.code == "bits" {
+        let Some(length) = through_padding(tail) else {
+            return Err(inconsistent(pos));
+        };
+        right = pos + length;
+    } else if !symbol(mail, start, end, fault) {
+        return Err(inconsistent(pos));
+    }
+    Ok(Evidence { token: &mail[left..right], blame: pos - left })
+}

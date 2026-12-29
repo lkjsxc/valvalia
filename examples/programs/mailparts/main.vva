@@ -2,11 +2,15 @@ mod header;
 mod delimiter;
 mod tree;
 mod mailbox;
+mod evidence;
 mod measure;
 mod metrics;
 mod delivery;
 mod worker;
 mod pool;
+mod join;
+mod routes;
+mod journal;
 mod schedule;
 mod visit;
 mod wire;
@@ -25,6 +29,9 @@ fn process(session: &mut pool::Session, mail: &[u8], command: &str) -> Result<St
     if mail.len() > wire::MAX_MESSAGE {
         return Err(problem::at("message-size", wire::MAX_MESSAGE));
     }
+    if !command.contains('|') {
+        session.discard();
+    }
     let head = header::parse(mail, 0)?;
     if command == "headers" {
         return Ok(format!("headers 0..{} {} {}\n", head.body, head.media, head.transfer));
@@ -40,6 +47,9 @@ fn process(session: &mut pool::Session, mail: &[u8], command: &str) -> Result<St
         let Some(plan) = schedule::configure(spec) else {
             return Err(problem::at("plan", 0));
         };
+        if command == "steps" {
+            return session.steps(mail, &nodes, &listing.leaves, plan);
+        }
         session.decode(mail, &nodes, &listing.leaves, plan)?
     };
     output::publish(&nodes, &listing.leaves, all, command)
@@ -48,11 +58,14 @@ fn process(session: &mut pool::Session, mail: &[u8], command: &str) -> Result<St
 fn reply(session: &mut pool::Session, mail: &[u8], command: &str) -> String {
     match process(session, mail, command) {
         Ok(text) => text,
-        Err(fault) => fault.describe(),
+        Err(fault) => {
+            session.discard();
+            fault.describe()
+        }
     }
 }
 
-pub fn main(mut input: Stdin, mut out: Stdout, mut args: Arguments) {
+pub fn main(mut input: Stdin, mut out: Stdout, mut args: Arguments, threads: Threads) {
     let mut session = pool::session();
     let options = args.args();
     let command = if options.is_empty() {

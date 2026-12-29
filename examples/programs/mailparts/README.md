@@ -1,19 +1,23 @@
 # Mail Parts
 
-Read one invented email on stdin. Only arguments, input and output are granted.
+Read one invented email on stdin. List its leaves or extract one attachment
+as hex by its numbered path. Nothing opens a supplied filename or contacts
+a mail service. Grant arguments, input and stdout. The main entry also
+accepts a thread budget, which defaults to one.
 Run from the repository root with the prebuilt compiler and its adjacent library.
 
 ```sh
 V=$VALVALIA_COMPILER
 printf 'Subject: Example\r\n\r\nOne' | "$V" run examples/programs/mailparts/main.vva --no-store --library-dir "${V%/*}/library" --engine native --grant args --grant input --grant out -- headers
 for e in interpreter native; do
-    python3 -B examples/programs/mailparts/check.py "$e" --through 12
+    python3 -B examples/programs/mailparts/check.py "$e" --through 13
 done
 ```
 
-The check uses Python 3, rustc (edition 2021) and the compiler named by
-VALVALIA_COMPILER. The test-only batch transport accepts up to 1 MiB of
-frames. Each has a decimal byte count, space, command, LF and exactly that
+The check uses Python 3.9 or newer, rustc with edition 2021 and the compiler
+named by VALVALIA_COMPILER. Native thread sampling requires Linux /proc.
+The test-only batch transport accepts up to 1 MiB of frames. Each has
+a decimal byte count, space, command, LF and exactly that
 many bytes. Each response ends with an additional dot line.
 
 `headers` reports the zero-based half-open root header range including the
@@ -27,7 +31,7 @@ Use text/plain and 7bit by default. Also accept application/octet-stream.
 The limits for the tree are 64 parts including groups, eight groups on one
 path and 8,192 decoded bytes per leaf.
 
-Use list (the default) or pass 1 to extract the root attachment.
+Use `list` (the default) or pass `1` to extract the root attachment.
 A list row gives path, media type, name or dash, encoded body range and
 decoded byte count. Extraction prints lowercase hex and LF. For a name use
 Content-Disposition: attachment; filename="../x". A nonempty quoted
@@ -127,7 +131,8 @@ Compare the work of each implementation on identical bodies. A single
 interval is sensitive to host load and does not establish a throughput bound.
 
 A large run may be split into independent checks. Run each with the
-same engine and stage using `--only corpus` and `--only speed`.
+same engine and stage using `--only corpus`, `--only speed`, `--only mistakes`
+and `--only threads`. The last three start at stages 11, 12 and 13 respectively.
 This starts a fresh process for each check. The corpus always keeps
 its batch intact, including the two messages in the replay test.
 The speed run uses the timing entry and a separate batch.
@@ -157,3 +162,88 @@ in place of a paired call. Rust has no matching stdout capability rule.
 | Use a sent batch | E_MOVE | E0382 |
 | Share an exclusive decoder across arms | E_BORROW | E0499 |
 | Pass stdout to a worker | E_AUTHORITY | outside comparison |
+
+## Joined passes
+
+Use the `parallel` control to call `std::slice::par_for_each` once per
+pass on the persistent slot vector. Each worker receives an exclusive
+slot and the shared message. It handles at most one request and leaves
+the owned result in that slot. The next pass can run on another thread.
+The owner alone reads input and writes output. The Rust comparison runs
+the independent whole-body decoder with scoped workers.
+
+```sh
+for e in interpreter native; do
+    for n in 1 2 4; do
+        sed 's/$/\r/' examples/programs/mailparts/fixtures/two-reports.txt |
+          "$V" run examples/programs/mailparts/main.vva --no-store --library-dir "${V%/*}/library" --engine "$e" --grant args --grant input --grant out --grant threads="$n" -- '1.1.1|4|1||backward,rotate,parallel'
+    done
+done
+mkdir -p target
+rustc --edition=2021 -O examples/programs/mailparts/witness.rs -o target/mailparts-witness
+sed 's/$/\r/' examples/programs/mailparts/fixtures/two-reports.txt |
+  target/mailparts-witness '1.1.1|4|1||backward,rotate,parallel'
+```
+
+Each command above prints 414200. The `backward` flag assigns the next
+leaf to the highest free physical slot first. Delivery starts in ascending
+slot order unless `reverse` is set. With `rotate` the first delivery advances
+one place in that order after every join. Manual budgets always address
+physical slots in ascending order. A slot keeps its assignment through
+every pause, including pauses after consuming its last input byte.
+
+Before dispatch the owner records the message, path, expected chunk,
+body bounds, cursor and request. After each joined pass it checks the
+whole set of replies against these expectations. It then visits each
+slot exactly once and moves the reply to the matching receipt. Only
+matching tickets can change a receipt. An error can point back through
+earlier chunks. For joined reads the owner checks the consumed part of
+the leaf and rebuilds the borrowed token in the original message.
+For instance, a short quartet can include CRLF, and a bad second hex
+digit can point back to an equals sign in an earlier chunk. Error
+output discloses only the code and byte position.
+
+### Check a schedule
+
+Use the diagnostic command `steps|2|1||backward,rotate,parallel` in place of
+a path. The journal records up to 4,096 slot visits in delivery order.
+Each row gives zero-based pass and slot, then either idle or a path,
+zero-based chunk and action. Read rows include a half-open body-relative
+range and decoded byte count. Pause and finish rows give a body-relative
+position. A failed request discards the entire journal. The Python check
+has handwritten expected rows for pauses, empty reads, reuse and finishes.
+
+A wait has no reply. A read always consumes source bytes and advances
+the chunk number, even if it ends halfway through a quartet or escape,
+or produces only a soft line break. An empty batch therefore cannot end
+the stream. An explicit finish checks the remaining decoder state and
+either reports a truncated token or retires the leaf. Even an empty
+attachment needs that check.
+
+### What the grant establishes
+
+The thread check emits fresh valvalia IR, requires a paired call and the
+slice partitioner, then runs that IR on each engine at widths 1, 2 and 4.
+It compares every response with written expectations and the serial run.
+The native check builds a separate executable per grant. It samples the
+executable's Linux thread count roughly every half millisecond on 160
+repetitions of four 768-byte attachments and checks every output row.
+A grant limits executing work. Serial fallback is allowed. Sampling can
+miss short runs or include exiting tasks, as noted in the repository's
+[parallel runtime check](../../../tools/parallel-test.sh). Process counts
+alone cannot measure how many workers simultaneously ran user code.
+
+The final devmain sweep on 2026-12-29 observed peaks of 1, 2 and 5
+respectively across 31, 398 and 607 samples. The numbers of samples
+above one were 0, 108 and 327. An earlier sweep saw 3 at width 2.
+The samples do not establish whether any particular pair overlapped.
+
+The tested 8b827a09f library has no `std::task`. A future `phase` could
+collect one round of owned replies. A `Pool` could manage persistent slots,
+round identity, freshness and shutdown. A stream could deliver one
+result per live worker
+per join. Each would still need the application to distinguish paused,
+empty and finished replies, check paths, message and chunk order, validate
+offsets, pick errors in file order and withhold publication. On a normal
+abort the current owner clears each active assignment and any delayed
+reply. A trap or a process failure has no recovery guarantee.

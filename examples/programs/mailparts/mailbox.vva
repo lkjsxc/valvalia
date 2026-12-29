@@ -1,4 +1,4 @@
-use crate::problem::{at, Fault};
+use crate::problem::Fault;
 
 // All fields of a delivery are owned. In particular neither a path nor
 // the evidence for a rejected token points back into a worker's input.
@@ -49,22 +49,6 @@ pub fn begin(message: usize, path: &str) -> Receipt {
     }
 }
 
-pub struct Evidence<'a> {
-    pub offset: usize,
-    pub bytes: &'a [u8],
-}
-
-// Scope the view to the owner. A reply referring outside its own leaf is
-// invalid even if its offset is a valid position elsewhere in this mail.
-pub fn locate<'a>(mail: &'a [u8], start: usize, end: usize, fault: &Fault)
-    -> Result<Evidence<'a>, Fault> {
-    let offset = fault.offset;
-    if offset < start || offset >= end || end > mail.len() {
-        return Err(at("bad-offset", offset));
-    }
-    Ok(Evidence { offset, bytes: &mail[offset..offset + 1] })
-}
-
 impl Receipt {
     pub fn accept(&mut self, mail: &[u8], start: usize, end: usize, reply: Reply)
         -> Result<bool, Fault> {
@@ -76,8 +60,8 @@ impl Receipt {
                 self.body.extend_from_slice(&bytes);
             }
             Payload::Failed(error) => {
-                let evidence = locate(mail, start, end, &error)?;
-                assert_eq!(evidence.bytes[0], mail[evidence.offset]);
+                let evidence = crate::evidence::locate(mail, start, end, &error)?;
+                assert_eq!(evidence.token[evidence.blame], mail[error.offset]);
                 self.fault = Some(error);
                 self.done = true;
             }

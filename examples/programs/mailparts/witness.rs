@@ -99,7 +99,9 @@ fn header(raw: &[u8], mut pos: usize) -> Answer<Head> {
     }
 }
 
-fn symbols(data: &[u8], base: usize) -> Answer<Vec<(usize, u8)>> {
+// Keep framing errors in source order with the alphabet errors. An
+// illegal byte in an earlier quartet takes precedence over a later LF.
+fn symbols(data: &[u8], base: usize) -> Vec<(usize, u8, usize)> {
     let mut symbols = vec![];
     let mut i = 0;
     let mut col = 0;
@@ -109,28 +111,28 @@ fn symbols(data: &[u8], base: usize) -> Answer<Vec<(usize, u8)>> {
             i += 2;
             continue;
         }
-        if matches!(data[i], 10 | 13) {
-            return fail("crlf", base + i);
-        }
-        if col == 998 {
-            return fail("line", base + i);
-        }
-        symbols.push((base + i, data[i]));
+        symbols.push((base + i, data[i], col));
         i += 1;
         col += 1;
     }
-    Ok(symbols)
+    symbols
 }
 
 fn base64(data: &[u8], base: usize) -> Answer<Vec<u8>> {
     const ABC: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let symbols = symbols(data, base)?;
+    let symbols = symbols(data, base);
     let mut bytes = vec![];
     let mut ended = false;
     for group in symbols.chunks(4) {
         let mut n = 0;
         let mut v = [0u8; 4];
-        for (i, &(at, b)) in group.iter().enumerate() {
+        for (i, &(at, b, col)) in group.iter().enumerate() {
+            if matches!(b, 10 | 13) {
+                return fail("crlf", at);
+            }
+            if col == 998 {
+                return fail("line", at);
+            }
             if ended {
                 return fail("after-padding", at);
             }
@@ -190,6 +192,9 @@ fn quoted(data: &[u8], base: usize) -> Answer<Vec<u8>> {
             col = 0;
             out.extend(b"\r\n");
         } else if data[i] == 61 {
+            if col == 998 {
+                return fail("line", at);
+            }
             let mut value = 0;
             for j in 1..=2 {
                 let Some(&c) = data.get(i + j) else {
@@ -200,6 +205,9 @@ fn quoted(data: &[u8], base: usize) -> Answer<Vec<u8>> {
                 }
                 if c != 13 && !(32..=126).contains(&c) {
                     return fail("printable", at + j);
+                }
+                if c != 13 && col + j == 998 {
+                    return fail("line", at + j);
                 }
                 let Some(d) = (c as char).to_digit(16) else {
                     return fail("hex", at + j);
@@ -243,13 +251,14 @@ fn decode(raw: &[u8], h: &Head, end: usize) -> Answer<Vec<u8>> {
         match b {
             13 if bytes.get(i + 1) == Some(&10) => col = 0,
             10 if i > 0 && bytes[i - 1] == 13 => (),
-            0 | 10 | 13 | 128..=255 => return fail("7bit", h.body + i),
+            10 | 13 => return fail("7bit", h.body + i),
             _ if col == 998 => return fail("line", h.body + i),
+            0 | 128..=255 => return fail("7bit", h.body + i),
             _ => col += 1,
         }
-    }
-    if bytes.len() > 8192 {
-        return fail("decoded-size", h.body + 8192);
+        if i >= 8192 && b != 13 {
+            return fail("decoded-size", h.body + i);
+        }
     }
     Ok(bytes.into())
 }
@@ -363,14 +372,17 @@ fn descend(
 
 // The witness uses recursive descent and whole-body jobs, independent of
 // the number or placement of chunk boundaries in the tested implementation.
-fn schedule(parts: &[Part], width: usize, script: &str) -> Answer<()> {
+fn schedule(parts: &[Part], width: usize, script: &str, backward: bool) -> Answer<()> {
     let mut pending = parts.iter().map(|(_, h, end)| end - h.body);
     let mut slots = vec![None; width];
     for (pass, line) in script.split('/').enumerate() {
-        for (slot, action) in slots.iter_mut().zip(line.split(',')) {
-            if slot.is_none() {
-                *slot = pending.next()
+        for i in 0..width {
+            let slot = if backward { width - 1 - i } else { i };
+            if slots[slot].is_none() {
+                slots[slot] = pending.next();
             }
+        }
+        for (slot, action) in slots.iter_mut().zip(line.split(',')) {
             let Some(left) = slot else { continue };
             if action == "F" {
                 if *left != 0 {
@@ -439,18 +451,19 @@ fn run(raw: &[u8], cmd: &str) -> Answer<String> {
         if !(1..=4).contains(&width) {
             return fail("plan", 0);
         }
+        let flag = |word: &str| {
+            spec.split('|')
+                .nth(3)
+                .unwrap_or("")
+                .split(',')
+                .any(|x| x == word)
+        };
         if let Some(script) = spec.split('|').nth(2) {
             if !script.is_empty() {
-                schedule(&parts, width, script)?
+                schedule(&parts, width, script, flag("backward"))?
             }
         }
-        if spec
-            .split('|')
-            .nth(3)
-            .unwrap_or("")
-            .split(',')
-            .any(|x| x == "cancel")
-        {
+        if flag("cancel") {
             return fail("cancelled", 2);
         }
         workers(raw, &parts, width)

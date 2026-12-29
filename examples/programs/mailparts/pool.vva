@@ -7,6 +7,8 @@ use crate::problem::{at, Fault};
 use crate::schedule::Plan;
 use crate::delivery::{self, Counts};
 use crate::mailbox::Reply;
+use crate::journal::{self, Journal};
+use crate::routes;
 
 pub struct Session {
     pub metrics: crate::metrics::Metrics,
@@ -36,6 +38,10 @@ fn collect(records: Vec<Receipt>) -> Result<Checked, Fault> {
 }
 
 impl Session {
+    pub fn discard(&mut self) {
+        self.delayed = None;
+    }
+
     fn resize(&mut self, width: usize) {
         self.slots.truncate(width);
         while self.slots.len() < width {
@@ -45,11 +51,24 @@ impl Session {
 
     pub fn decode(&mut self, mail: &[u8], nodes: &[Node], ids: &[usize], plan: Plan)
         -> Result<Checked, Fault> {
+        let mut log = journal::new(false);
+        self.request(mail, nodes, ids, plan, &mut log)
+    }
+
+    pub fn steps(&mut self, mail: &[u8], nodes: &[Node], ids: &[usize], plan: Plan)
+        -> Result<String, Fault> {
+        let mut log = journal::new(true);
+        self.request(mail, nodes, ids, plan, &mut log)?;
+        Ok(log.finish())
+    }
+
+    fn request(&mut self, mail: &[u8], nodes: &[Node], ids: &[usize], plan: Plan,
+               log: &mut Journal) -> Result<Checked, Fault> {
         self.sequence += 1;
         self.metrics = crate::metrics::zero();
         self.resize(plan.width);
         let mut stats = delivery::counts();
-        let result = self.execute(mail, nodes, ids, &plan, &mut stats);
+        let result = self.execute(mail, nodes, ids, &plan, &mut stats, log);
         // This is also the abort path. Every active leaf must belong to
         // one of these slots, even if it has a reply awaiting delivery.
         let mut active = 0;
@@ -71,16 +90,18 @@ impl Session {
         result
     }
 
-    fn execute(&mut self, mail: &[u8], nodes: &[Node], ids: &[usize], plan: &Plan, stats: &mut Counts)
-        -> Result<Checked, Fault> {
+    fn execute(&mut self, mail: &[u8], nodes: &[Node], ids: &[usize], plan: &Plan,
+               stats: &mut Counts, log: &mut Journal) -> Result<Checked, Fault> {
         let mut records = Vec::new();
         for &id in ids {
             records.push(mailbox::begin(self.sequence, &nodes[id].path));
         }
+        let mut routes = routes::start(plan.width, &plan.policy);
         let mut next = 0;
         let mut pass = 0;
         while stats.retired < ids.len() {
-            for slot in &mut self.slots {
+            for &i in &routes.assign {
+                let slot = &mut self.slots[i];
                 if slot.task.is_none() && next < ids.len() {
                     let node = &nodes[ids[next]];
                     let ticket = records[next].expected.copy_id();
@@ -91,9 +112,23 @@ impl Session {
             }
             plan.prepare(&mut self.slots, pass)?;
             pass += 1;
+            let pending = if plan.policy.parallel || plan.policy.audit || log.enabled {
+                Some(crate::join::prepare(&self.slots, &records, ids, nodes)?)
+            } else {
+                None
+            };
             self.metrics.issue(&self.slots);
-            for slot in &mut self.slots {
-                slot.run(mail);
+            if plan.policy.parallel {
+                std::slice::par_for_each(&mut self.slots, |_, slot| {
+                    slot.run(mail);
+                });
+            } else {
+                for slot in &mut self.slots {
+                    slot.run(mail);
+                }
+            }
+            if let Some(expected) = &pending {
+                expected.verify(&self.slots)?;
             }
             self.metrics.joined(&self.slots);
             // Cancellation after the second join exercises both previously
@@ -101,11 +136,18 @@ impl Session {
             if plan.policy.cancel && pass == 2 {
                 return Err(at("cancelled", pass));
             }
+            let mut visits = routes::visits(plan.width);
             for n in 0..plan.width {
-                let i = if plan.policy.reverse { plan.width - 1 - n } else { n };
+                let i = routes.destination(n);
+                visits.record(i)?;
+                if let Some(expected) = &pending {
+                    log.record(pass - 1, i, expected, &self.slots[i])?;
+                }
                 delivery::receive(mail, &mut self.slots[i], &mut records,
                                   &plan.policy, &mut self.delayed, stats)?;
             }
+            visits.complete()?;
+            routes.advance();
         }
         stats.verify(&plan.policy, ids.len())?;
         collect(records)

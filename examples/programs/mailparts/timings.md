@@ -1,7 +1,8 @@
 # Decoder measurements
 
-One run on the shared devmain host, 2026-12-29. The compiler was built
-from 8b827a09f. Rust 1.97 used -O. Reproduce the final workload with the
+Stage 11 on the shared devmain host, 2026-12-29. These measurements
+precede the extra checks and routing options for joined workers. The
+compiler was built from 8b827a09f. Rust 1.97 used -O. Reproduce the final workload with the
 [check command](README.md#reproduce-the-timings). Each cell is one
 observation in nanoseconds. I/N divides the interpreter interval by the
 native interval. Use the Rust run paired with the native check.

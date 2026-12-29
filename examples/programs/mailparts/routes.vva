@@ -1,0 +1,74 @@
+// The two orders are independent. Opening a new leaf never changes which
+// physical slot owns a partially read leaf. Delivery can change every pass.
+use crate::problem::{at, Fault};
+use crate::delivery::Policy;
+
+pub struct Routes {
+    pub assign: Vec<usize>,
+    pub deliver: Vec<usize>,
+    rotate: bool,
+    offset: usize,
+}
+
+fn order(width: usize, descending: bool) -> Vec<usize> {
+    let mut result = Vec::with_capacity(width);
+    for i in 0..width {
+        let index = if descending { width - i - 1 } else { i };
+        result.push(index);
+    }
+    result
+}
+
+pub fn start(width: usize, policy: &Policy) -> Routes {
+    Routes {
+        assign: order(width, policy.backward),
+        deliver: order(width, policy.reverse),
+        rotate: policy.rotate,
+        offset: 0,
+    }
+}
+
+impl Routes {
+    pub fn destination(&self, turn: usize) -> usize {
+        let n = (self.offset + turn) % self.deliver.len();
+        self.deliver[n]
+    }
+
+    pub fn advance(&mut self) {
+        if self.rotate {
+            self.offset = (self.offset + 1) % self.deliver.len();
+        }
+    }
+}
+
+// Check visitation in a single join, before releasing the assignment.
+// An all-wait pass is still a complete visit to each physical slot.
+pub struct Visits {
+    width: usize,
+    seen: usize,
+}
+
+pub fn visits(width: usize) -> Visits {
+    Visits { width, seen: 0 }
+}
+
+impl Visits {
+    pub fn record(&mut self, index: usize) -> Result<(), Fault> {
+        if index >= self.width {
+            return Err(at("route", index));
+        }
+        let bit = 1usize << index;
+        if self.seen & bit != 0 {
+            return Err(at("duplicate-slot", index));
+        }
+        self.seen |= bit;
+        Ok(())
+    }
+
+    pub fn complete(&self) -> Result<(), Fault> {
+        if self.seen != (1usize << self.width) - 1 {
+            return Err(at("unvisited", self.seen));
+        }
+        Ok(())
+    }
+}
