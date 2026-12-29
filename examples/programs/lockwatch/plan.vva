@@ -58,6 +58,7 @@ pub struct Tag {
     pub revision: usize,
 }
 
+#[derive(Clone)]
 pub struct Job {
     pub tag: Tag,
     pub keys: Vec<Touch>,

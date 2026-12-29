@@ -1,7 +1,11 @@
 mod trace;
 mod owner;
+mod scheduling;
+mod parallel;
 mod validate;
 mod delivery;
+mod delay;
+mod coverage;
 mod audit;
 mod options;
 mod plan;
@@ -41,13 +45,19 @@ fn read(input: &mut Stdin) -> Result<String, &'static str> {
 
 fn run(run_id: usize, block: &str, prior: &mut Vec<batch::Reply>, log: &mut String) {
     let mut lines = block.lines();
-    let header = lines.next().unwrap_or("");
+    let Some(schedule) = scheduling::schedule(lines.next().unwrap_or("")) else {
+        log.push_str("error header\n");
+        return;
+    };
+    let header = schedule.header;
     let Some(config) = options::parse(header) else {
         log.push_str("error header\n");
         return;
     };
     let mut names: BTreeMap<String, &str> = BTreeMap::new();
-    let mut engine = owner::Owner::new(run_id, config.width);
+    let parallel = schedule.slots > 0;
+    let width = if parallel { schedule.slots } else { config.width };
+    let mut engine = owner::Owner::new(run_id, width, parallel, schedule.reverse);
     let mut observer = audit::new(config.id, config.target);
     let mut starts = Vec::new();
     for (i, line) in lines.enumerate() {
@@ -95,7 +105,7 @@ fn run(run_id: usize, block: &str, prior: &mut Vec<batch::Reply>, log: &mut Stri
     }
 }
 
-pub fn main(mut input: Stdin, mut out: Stdout) {
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
     let text = match read(&mut input) {
         Ok(s) => s,
         Err(e) => {

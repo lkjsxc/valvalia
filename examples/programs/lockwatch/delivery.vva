@@ -30,7 +30,10 @@ fn corrupt(reply: &mut Reply, reason: &str) {
         "keys" => reply.changes.clear(),
         "key" => reply.changes[0].touch.key.push('x'),
         "version" => reply.changes[0].touch.previous += 1,
+        "row" => reply.changes[0].row.version = 0,
+        "origin" => reply.changes[0].row.label.push('x'),
         "queue" => reply.changes[0].row.queue[0].id = 0,
+        "since" => reply.changes[0].row.queue[0].since = 0,
         "prefix" => reply.changes[0].row.held += 1,
         "edges" => reply.changes[0].edges.clear(),
         "grants" => reply.changes[0].grants.clear(),
@@ -57,13 +60,13 @@ pub fn challenge(round: &Round, pair: &[Reply], previous: &[Reply]) -> Result<St
     let mut line = String::from("reject partial duplicate stale");
     let target = if pair[0].idle { 1usize } else { 0usize };
     for reason in ["command", "revision", "slot", "idle", "keys", "key", "version",
-                   "queue", "prefix", "edges", "grants"] {
+                   "row", "origin", "queue", "since", "prefix", "edges", "grants"] {
         if pair[target].idle && reason == "keys" {
             break;
         }
         if !pair[target].idle {
             let change = &pair[target].changes[0];
-            if reason == "queue" && change.row.queue.is_empty() {
+            if (reason == "queue" || reason == "since") && change.row.queue.is_empty() {
                 continue;
             }
             if reason == "edges" && change.edges.is_empty() {
@@ -80,6 +83,20 @@ pub fn challenge(round: &Round, pair: &[Reply], previous: &[Reply]) -> Result<St
         }
         line.push(' ');
         line.push_str(reason);
+    }
+    if !pair[target].idle {
+        // Omit one key in both the dispatch and reply. A tag and payload
+        // check alone would accept this internally consistent omission.
+        let mut jobs = round.jobs.to_vec();
+        jobs[target].keys.pop();
+        let mut reduced = pair.to_vec();
+        reduced[target].changes.pop();
+        reduced[target].idle = reduced[target].changes.is_empty();
+        let mistaken = Round { jobs: &jobs, old: round.old, action: round.action };
+        if !mistaken.rejected(&reduced, "coverage") {
+            return Err("challenge");
+        }
+        line.push_str(" coverage");
     }
     Ok(line)
 }

@@ -1,7 +1,14 @@
 # Lock Watch
 
-Read invented transactions from standard input. Run from the repository root
-with VALVALIA_COMPILER set to the compiler beside its library.
+Replay invented transactions against an in-memory lock table. Suppose
+readers hold X and another reader wants X. It can still be blocked by a
+writer ahead of it. Lock Watch follows that writer back to its blockers,
+shows any cycle and lets you cancel a transaction or resolve one cycle.
+
+Run from the repository root with VALVALIA_COMPILER set to the compiler
+beside its library. The checks use Python 3, rustc and, for the native
+thread samples, Linux procfs. Run one check at a time. The harness writes
+generated inputs, expected output, executables and logs in target/lockwatch.
 
 ~~~sh
 P=examples/programs/lockwatch
@@ -9,11 +16,15 @@ P=examples/programs/lockwatch
 mkdir -p target
 rustc --edition=2021 "$P/model.rs" -o target/watch
 target/watch < "$P/fixtures/trace.txt"
-python3 -B "$P/check.py" interpreter --through 12
-python3 -B "$P/check.py" native --through 12
+python3 -B "$P/check.py" interpreter --through 13
+python3 -B "$P/check.py" native --through 13
 ~~~
 
-Separate runs by a line containing two hyphens. Start with the header
+## Trace format
+
+Separate runs by a line containing two hyphens. Start each run with a
+header. This example shows all five commands in trace mode.
+
 ~~~text
 trace
 begin 87
@@ -94,12 +105,14 @@ The program records grants in key order regardless of slot order.
 
 ## One committed instant
 
-The header capture K saves the two owned replies at command K for later
+The header `capture K` saves the two owned replies at command K for later
 testing in this input batch. Use probe K in a following run. On a valid
 command the owner withholds a reply, duplicates one, substitutes an old
 one and alters fields and payloads one at a time. The reject line lists
 the checks exercised. Missing prior evidence reports error prior.
-Finally the owner inspects the real pair in reverse order, then commits.
+After the challenge, the serial probe inspects the real pair in reverse
+order. The parallel probe uses the requested order. The owner commits
+only after validating both.
 For example, concatenate fixtures/old.txt and fixtures/opposite.txt with
 a separator between them. One has 2 waiting for 1 and the other has 1
 waiting for 2. No instant contains both edges.
@@ -109,6 +122,8 @@ exact key list and previous versions, surviving requests in order, the
 compatible prefix, grant times, newly admitted requests and every conflict.
 Only then does it install the rows and search the graph. No proposal writes
 through a shared reference. A failed check therefore leaves no writes to undo.
+The coverage check rescans the original requests so that even a dispatch
+and a reply that omit the same key cannot lose half of a cancellation.
 
 ## Transaction history
 
@@ -199,3 +214,107 @@ table test, a scoped implementation of the same read and commit boundary.
 | Replace borrowed row | E_BORROW 4:5 | E0502 | Keep an owned copy |
 | Read moved batch | E_MOVE 5:5 | E0382 | Use returned count |
 | Mutate shared table | E_BORROW 4:9 | E0596 | Read in the worker |
+
+## Scoped workers
+
+Prefix a replay, verify or audit header with `parallel N forward` or
+`parallel N reverse` for one to four logical slots. Capture and probe
+also work with exactly two slots. The unprefixed replay is the serial
+reference. Thread grants default to one. The owner reads input and
+writes output. All workers read a common committed table.
+
+~~~sh
+for engine in interpreter native; do
+  for width in 1 2 4; do
+    "$VALVALIA_COMPILER" run "$P/main.vva" --no-store --library-dir "$(dirname "$VALVALIA_COMPILER")/library" --engine "$engine" --grant input --grant out --grant threads="$width" < "$P/fixtures/parallel.txt"
+  done
+done
+target/watch < "$P/fixtures/parallel.txt"
+~~~
+
+With two slots the two arms of `std::task::update` return owned replies
+in argument order. The commit callback can inspect them in either order.
+Other widths use `std::slice::par_for_each` with a private result cell for
+each slot. An empty job must give an idle reply. A slot's keys, revision
+and update count remain in the owner across calls, even if the runtime
+chooses another thread. Empty rows keep the first spelling and version
+for later reuse. The Rust comparison scopes one worker per slot, checks
+its queue, grant and edge proposals against a serial successor and
+installs the proposed rows only after every join and check.
+
+### Losing half a cancellation
+
+In [the two-slot replay](fixtures/parallel.txt), 1 holds X and waits for
+Y, while 2 holds Y and waits for X. Reader 3 also waits for X. At command
+9 the owner cancels 1. To show the consequences of either reply arriving
+late, run the same cancellation once to save replies, then again to test
+their rejection.
+
+~~~sh
+{
+  sed '1c parallel 2 forward capture 9' "$P/fixtures/multi.txt"
+  echo --
+  sed '1c parallel 2 reverse probe 9' "$P/fixtures/multi.txt"
+} > target/watch-probe.input
+"$VALVALIA_COMPILER" run "$P/main.vva" --no-store --library-dir "$(dirname "$VALVALIA_COMPILER")/library" --engine native --grant input --grant out --grant threads=2 < target/watch-probe.input
+~~~
+
+The probe compares each accepted batch with the still intact old table.
+Late lines describe what would go wrong without that slot. The program
+never searches a graph containing a partial cancellation.
+
+~~~text
+late 0 missed grant X 3R@6
+late 0 missed grant X 2R@8
+late 0 stale edge X 3R@6 holder 1W@4
+late 0 stale edge X 2R@8 holder 1W@4
+late 1 stale edge Y 1W@7 holder 2W@5
+9 cancel 1
+grant X 3R@6
+grant X 2R@8
+~~~
+
+In [the wider case](fixtures/spread.txt), a single cancellation touches
+six keys. Even an edge with unchanged transaction IDs can require a new
+explanation when its blocker moves from waiter to holder.
+
+### Checks and scheduling
+
+Stage 13 checks the complete serial reports against Python and repeats
+ten workloads across all slot counts and reply orders, with additional
+probe and malformed-header cases. It compares every output byte with
+the same expected records in Rust and at each valvalia grant. The 384
+small histories run separately in the cumulative serial check. The
+harness checks both paired call sites in freshly emitted valvalia IR
+and runs that IR. It builds native executables for the task samples.
+
+The following peaks came from one Linux run on the same Ryzen host at
+68b1964e6. The sampler counted entries in /proc/PID/task, including the
+main thread, during 128 repetitions of the reversed cancellation at each
+setting. All repeated reports matched. These counts can miss short tasks
+or span a worker starting as another exits. A thread grant limits parallel
+work. It does not predict an instantaneous Linux task count.
+
+| Thread grant | Peak with 2 slots | Peak with 4 slots |
+| --- | --- | --- |
+| 1 | 1 | 1 |
+| 2 | 3 | 3 |
+| 4 | 3 | 4 |
+
+### Other protocols
+
+The pinned compiler has no phase, pool or stream calls. This comparison
+describes how those designs would apply to Lock Watch.
+
+* A phase could collect one reply per slot or a sequence of replacements
+  followed by an end record per slot. It would keep each producer's send
+  order and group producers in input order. Idle slots still need an
+  explicit acknowledgement.
+* A pool could retain slot membership, versions and committed rows between
+  rounds. A pool identity and version can reject an old reply. They cannot
+  check that removing 1 admitted both readers. Rejection would leave worker
+  writes in place, so keep tentative replacements separate until the owner
+  accepts the complete set. Shut down each pool once.
+* A stream could send one replacement per active slot per step. Returning
+  None would retire a producer for that stream. An idle slot that might be
+  needed in the next step would send an explicit idle record instead.

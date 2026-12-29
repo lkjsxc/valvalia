@@ -1,19 +1,21 @@
 use crate::locks::Table;
-use crate::plan::{self, Slot};
+use crate::plan::{self, Action, Job, Slot};
 use crate::trace::Command;
 use crate::batch::{self, Reply};
 use crate::delivery::{self, Round};
 use crate::validate;
 
 pub struct Owner {
+    pub parallel: bool,
+    pub reverse: bool,
     pub run: usize,
     pub table: Table,
     pub slots: Vec<Slot>,
 }
 
 impl Owner {
-    pub fn new(run: usize, width: usize) -> Owner {
-        Owner { run, table: Table::new(), slots: plan::workers(width) }
+    pub fn new(run: usize, width: usize, parallel: bool, reverse: bool) -> Owner {
+        Owner { run, parallel, reverse, table: Table::new(), slots: plan::workers(width) }
     }
 
     pub fn accept(&mut self, c: &Command, capture: bool, probe: bool,
@@ -23,19 +25,37 @@ impl Owner {
         }
         let action = plan::prepare(&self.table, c)?;
         let jobs = plan::dispatch(&self.table, &self.slots, self.run, &action);
-        let mut replies = batch::serial(&self.table, &jobs, &action);
+        if self.parallel && jobs.len() == 2 {
+            return crate::parallel::pair(self, &jobs, &action, capture, probe, prior, out);
+        }
+        let replies = if self.parallel {
+            crate::parallel::indexed(self, &jobs, &action)
+        } else {
+            batch::serial(&self.table, &jobs, &action)
+        };
+        self.receive(&action, &jobs, replies, capture, probe, prior, out)
+    }
+
+    pub fn receive(&mut self, action: &Action, jobs: &[Job], mut replies: Vec<Reply>,
+                   capture: bool, probe: bool, prior: &mut Vec<Reply>,
+                   out: &mut String) -> Result<String, &'static str> {
         if probe {
-            let round = Round { old: self, action: &action, jobs: &jobs };
+            let round = Round { old: self, action, jobs };
             let line = delivery::challenge(&round, &replies, prior)?;
             out.push_str(&line);
             out.push('\n');
+        }
+        if self.reverse || (probe && !self.parallel) {
             replies.reverse();
         }
-        validate::all(&self.table, &self.slots, self.run, &action, &jobs, &replies)?;
+        validate::all(&self.table, &self.slots, self.run, action, jobs, &replies)?;
+        if probe {
+            crate::delay::explain(&self.table, &replies, out);
+        }
         if capture {
             *prior = replies.clone();
         }
-        batch::commit(&mut self.table, &mut self.slots, &action, replies);
-        Ok(plan::decision(&self.table, &action))
+        batch::commit(&mut self.table, &mut self.slots, action, replies);
+        Ok(plan::decision(&self.table, action))
     }
 }

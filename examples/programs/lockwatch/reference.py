@@ -143,15 +143,27 @@ def challenge(before, model):
     if changed:
         key = min(changed, key=lambda k: sum(k.encode()) % 2)
         queue = model.requests[key]
-        text += " keys key version"
+        text += " keys key version row origin"
         if queue:
-            text += " queue"
+            text += " queue since"
         text += " prefix"
         if len(granted(queue)) < len(queue):
             text += " edges"
         if set(granted(queue)) - model.prior:
             text += " grants"
-    return text + "\n"
+        text += " coverage"
+    text += "\n"
+    old, new = list(edges(before)), list(edges(model.requests))
+    for key in sorted(changed, key=lambda k: sum(k.encode()) % 2):
+        slot = sum(key.encode()) % 2
+        for item in granted(model.requests[key]):
+            if item not in model.prior:
+                text += f"late {slot} missed grant {model.labels[key]} {ticket(item)}\n"
+        for kind, left, right in [("stale", old, new), ("missed", new, old)]:
+            for edge in left:
+                if edge[0] == key and edge not in right:
+                    text += f"late {slot} {kind} edge {evidence(model.labels, edge)}\n"
+    return text
 
 
 def watch(model, who, at, last):

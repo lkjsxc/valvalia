@@ -164,6 +164,9 @@ pub fn all(table: &Table, slots: &[Slot], run: usize, action: &Action, jobs: &[J
     if jobs.len() != slots.len() || replies.len() != slots.len() {
         return Err("partial");
     }
+    if !crate::coverage::complete(table, jobs, action) {
+        return Err("coverage");
+    }
     let mut seen = vec![false; slots.len()];
     for reply in replies {
         let tag = reply.tag;

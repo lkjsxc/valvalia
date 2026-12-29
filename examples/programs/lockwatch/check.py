@@ -9,6 +9,7 @@ from histories import histories
 from mutation import omission
 from speed import measurements
 import mistakes
+import threads
 
 HERE = Path(__file__).resolve().parent
 WORK = Path("target/lockwatch")
@@ -49,13 +50,11 @@ def cases(n):
         for name in ("fifo", "two", "blockers", "locks"):
             yield fixture(name).replace("replay", "verify", 1)
 
-
     if n >= 8:
         yield fixture("multi")
         for count in range(1, 5):
             for name in ("locks", "two", "fifo"):
                 yield fixture(name).replace("replay", f"slots {count}", 1)
-
 
     if n >= 9:
         yield fixture("opposite")
@@ -63,7 +62,6 @@ def cases(n):
         yield fixture("opposite")
         for header in ("capture 9", "probe 9"):
             yield fixture("multi").replace("slots 2", header, 1)
-
 
     if n >= 10:
         case = fixture("history")
@@ -124,6 +122,8 @@ def check(engine, n):
         profile(engine, rust)
     if n >= 12:
         mistakes.verify(HERE, WORK, V, FLAGS, engine)
+    if n >= 13:
+        threads.verify(engine, rust, V, FLAGS, GRANTS, HERE, WORK, fixture, run, compare)
     print(f"complete through {n} {engine} and Rust: {len(blocks)}/{len(blocks)} traces, "
           f"{len(want.splitlines())} lines each")
 
@@ -131,7 +131,7 @@ def check(engine, n):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 13))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 14))
     args = parser.parse_args()
     try:
         check(args.engine, args.through)

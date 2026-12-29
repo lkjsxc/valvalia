@@ -1,4 +1,4 @@
-use crate::{Command, start};
+use crate::{start, Command};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -8,7 +8,7 @@ pub struct Request {
     pub at: usize,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Row {
     pub label: String,
     pub q: Vec<Request>,
@@ -41,9 +41,21 @@ impl Model {
         match c.verb {
             "resolve" => {
                 let groups = crate::groups::groups(&self.edges());
-                let victim = self.order.iter().rev().find(|id| groups.iter().any(|g| g.contains(id))).copied();
+                let victim = self
+                    .order
+                    .iter()
+                    .rev()
+                    .find(|id| groups.iter().any(|g| g.contains(id)))
+                    .copied();
                 if let Some(id) = victim {
-                    self.apply(Command { verb: "cancel", id, ..c }, at)?;
+                    self.apply(
+                        Command {
+                            verb: "cancel",
+                            id,
+                            ..c
+                        },
+                        at,
+                    )?;
                     return Ok(format!("victim {id}"));
                 }
                 return Ok("none".into());
@@ -55,22 +67,43 @@ impl Model {
             }
             _ => {}
         }
-        if !self.live.contains(&id) { return Err("inactive"); }
-        if c.verb != "cancel" && self.rows.values().any(|row|
-            row.q[row.prefix()..].iter().any(|r| r.id == id)) {
+        if !self.live.contains(&id) {
+            return Err("inactive");
+        }
+        if c.verb != "cancel"
+            && self
+                .rows
+                .values()
+                .any(|row| row.q[row.prefix()..].iter().any(|r| r.id == id))
+        {
             return Err("waiting");
         }
         if c.verb == "request" {
             let key = c.name.to_ascii_lowercase();
             if let Some(row) = self.rows.get(&key) {
-                if row.q.iter().any(|r| r.id == id) { return Err("held"); }
-                if row.q.len() == 16 { return Err("queue"); }
+                if row.q.iter().any(|r| r.id == id) {
+                    return Err("held");
+                }
+                if row.q.len() == 16 {
+                    return Err("queue");
+                }
             } else if self.rows.len() == 32 {
                 return Err("resources");
             }
-            let row = self.rows.entry(key).or_insert_with(|| Row { label: c.name.into(), q: vec![] });
-            row.q.push(Request { id, mode: c.mode.chars().next().unwrap(), at });
-            let state = if row.prefix() == row.q.len() { "hold" } else { "wait" };
+            let row = self.rows.entry(key).or_insert_with(|| Row {
+                label: c.name.into(),
+                q: vec![],
+            });
+            row.q.push(Request {
+                id,
+                mode: c.mode.chars().next().unwrap(),
+                at,
+            });
+            let state = if row.prefix() == row.q.len() {
+                "hold"
+            } else {
+                "wait"
+            };
             return Ok(format!("{state} {id} {}", row.label));
         }
         self.live.retain(|x| *x != id);
@@ -125,7 +158,12 @@ pub struct Edge<'a> {
 impl Edge<'_> {
     pub fn evidence(&self) -> String {
         let state = if self.holder { "holder" } else { "waiter" };
-        format!("{} {} {state} {}", self.label, ticket(&self.src), ticket(&self.dst))
+        format!(
+            "{} {} {state} {}",
+            self.label,
+            ticket(&self.src),
+            ticket(&self.dst)
+        )
     }
 }
 
@@ -137,7 +175,12 @@ impl Model {
             for (i, r) in row.q.iter().enumerate().skip(first) {
                 for (j, earlier) in row.q[..i].iter().enumerate() {
                     if r.mode == 'W' || earlier.mode == 'W' {
-                        result.push(Edge { label: &row.label, src: *r, dst: *earlier, holder: j < first });
+                        result.push(Edge {
+                            label: &row.label,
+                            src: *r,
+                            dst: *earlier,
+                            holder: j < first,
+                        });
                     }
                 }
             }

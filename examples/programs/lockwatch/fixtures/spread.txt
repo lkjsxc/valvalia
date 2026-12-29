@@ -1,0 +1,27 @@
+verify
+begin 1
+begin 2
+begin 3
+begin 4
+begin 5
+begin 6
+request 1 A W
+request 1 B W
+request 1 C W
+request 1 D W
+request 1 E W
+request 2 F W
+request 3 E R
+request 4 A W
+request 5 a R
+request 6 b R
+request 1 f W
+request 2 d W
+cancel 1
+request 1 E R
+begin 1
+finish 4
+finish 3
+finish 2
+finish 5
+finish 6
