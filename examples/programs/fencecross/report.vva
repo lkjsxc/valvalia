@@ -1,0 +1,31 @@
+use crate::model::{Problem, error};
+
+const MAX_OUTPUT: usize = 1048576;
+
+pub struct Report {
+    text: String,
+    full: bool,
+}
+
+pub fn report() -> Report {
+    Report { text: String::new(), full: false }
+}
+
+impl Report {
+    pub fn add(&mut self, record: &str) {
+        if self.full { return; }
+        let sep = if self.text.is_empty() { 0usize } else { 1usize };
+        if record.len() + sep > MAX_OUTPUT - self.text.len() {
+            self.full = true;
+            return;
+        }
+        if sep != 0 { self.text.push_str("|"); }
+        self.text.push_str(record);
+    }
+
+    pub fn finish(self) -> Result<String, Problem> {
+        if self.full { return Err(error(1, "output")); }
+        if self.text.is_empty() { return Ok(String::from("empty")); }
+        Ok(self.text)
+    }
+}

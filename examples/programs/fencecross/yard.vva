@@ -1,0 +1,71 @@
+use crate::clip::{Clip, Segment};
+use crate::model::{Route, Zone, Problem};
+use crate::report::report;
+use crate::time::Span;
+
+fn union(mut parts: Vec<Span>) -> Vec<Span> {
+    parts.sort_by(|a, b| (a.start.n * b.start.d).cmp(&(b.start.n * a.start.d)));
+    let mut joined: Vec<Span> = Vec::new();
+    for span in parts {
+        let n = joined.len();
+        if n > 0 && !joined[n - 1].end.before(span.start) {
+            if joined[n - 1].end.before(span.end) {
+                joined[n - 1].end = span.end;
+            }
+        } else {
+            joined.push(span);
+        }
+    }
+    joined
+}
+
+// Both lists are disjoint and sorted. Keep a hole at the cursor when
+// it extends past the end of an inclusion. It can cover the next one too.
+fn subtract(yard: &[Span], holes: &[Span]) -> Vec<Span> {
+    let mut pieces = Vec::new();
+    let mut i = 0usize;
+    for s in yard {
+        let mut start = s.start;
+        while i < holes.len() && holes[i].start.before(s.end) {
+            let hole = holes[i];
+            if start.before(hole.start) {
+                pieces.push(Span { start, end: hole.start });
+            }
+            if start.before(hole.end) { start = hole.end; }
+            if !start.before(s.end) { break; }
+            i += 1;
+        }
+        if start.before(s.end) {
+            pieces.push(Span { start, end: s.end });
+        }
+    }
+    pieces
+}
+
+pub fn pieces(zone: &Zone, seg: &Segment) -> Vec<Span> {
+    let mut yard = Vec::new();
+    let mut holes = Vec::new();
+    for rect in &zone.rects {
+        if let Some(span) = rect.clip(seg) {
+            if rect.hole { holes.push(span); } else { yard.push(span); }
+        }
+    }
+    let inside = union(yard);
+    if holes.is_empty() { return inside; }
+    subtract(&inside, &union(holes))
+}
+
+pub fn inspect(route: &Route) -> Result<String, Problem> {
+    let mut out = report();
+    for i in 1..route.points.len() {
+        let seg = Segment { a: route.points[i - 1], b: route.points[i] };
+        if seg.b.t - seg.a.t <= route.gap {
+            for zone in &route.zones {
+                for span in pieces(zone, &seg) {
+                    out.add(&format!("piece {} {} {}", zone.name, span.start.text(), span.end.text()));
+                }
+            }
+        }
+    }
+    out.finish()
+}

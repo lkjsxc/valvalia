@@ -12,7 +12,7 @@ p=examples/programs/fencecross
 mkdir -p target/fencecross
 rustc --edition=2021 -O "$p/reference.rs" -o target/fencecross/reference
 for engine in interpreter native rust; do
-    python3 -B "$p/check.py" "$engine" --through 3
+    python3 -B "$p/check.py" "$engine" --through 4
 done
 ```
 
@@ -39,3 +39,8 @@ The rectangle is open. Endpoint samples may both lie outside it.
 `edges` adds two bits for equality with the report times (start with
 first, end with second). `--full` tests every pair on the 5 by 5 grid
 around the open square, including motion exactly along a side.
+
+`yards` prints pieces for each known link in travel order, then map order.
+Records are separated by `|`. Responses exceeding 1 MiB return `error 1 output`.
+Overlapping inclusions count once. Exclusions remove their edges as well as
+their interiors. A missing instant has no duration and does not split a piece.

@@ -23,6 +23,7 @@ def cases(through, full=False):
     yield from written("route")
     if through >= 2: yield from written("cross")
     if through >= 3: yield from oracle.edge_cases(full)
+    if through >= 4: yield from oracle.yard_cases()
 
 def limits():
     base = "parse 1 1 z a + 0 0 1 1"
@@ -65,7 +66,7 @@ def verify(label, args, rows):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=["interpreter", "native", "rust"])
-    p.add_argument("--through", required=True, type=int, choices=range(1, 4))
+    p.add_argument("--through", required=True, type=int, choices=range(1, 5))
     p.add_argument("--limits", action="store_true")
     p.add_argument("--full", action="store_true")
     args = p.parse_args()

@@ -49,7 +49,7 @@ fn parse(line: &str) -> Answer<Route> {
     if line.len() > 32768 { return Err("error 0 length".into()); }
     let mut r = Reader { fields: line.split_ascii_whitespace().peekable(), next: 1 };
     let mode = r.pop()?.to_owned();
-    if mode != "parse" && mode != "clip" && mode != "edges" { return Err("error 1 mode".into()); }
+    if mode != "parse" && mode != "clip" && mode != "edges" && mode != "yards" { return Err("error 1 mode".into()); }
     let gap = r.int(1, 1000000)?;
     let dwell = r.int(1, 1000000)?;
     let mut bins = vec![];
@@ -130,6 +130,15 @@ fn run(line: &str) -> Answer<String> {
                 Some((a,b))=>format!("piece {} {a} {b}",z.name),
                 None=>"empty".into(),
             })
+        }
+        "yards" => {
+            let mut out=vec![];
+            for w in r.points.windows(2).filter(|p| p[1][0]-p[0][0]<=r.gap) {
+                for z in &r.yards {
+                    for (a,b) in geometry::spans(z,w[0],w[1]) { out.push(format!("piece {} {a} {b}", z.name)); }
+                }
+            }
+            Ok(if out.is_empty() { "empty".into() } else { out.join("|") })
         }
         "parse" => Ok(records(&r)),
         _ => unreachable!(),

@@ -57,3 +57,47 @@ def edge_cases(full=False):
             l, r = part
             answer = f"piece bay {fmt(l)} {fmt(r)} {int(l == a[0])} {int(r == b[0])}"
         yield spec("edges", BAY) + samples([a, b]) + " finish", answer
+
+
+def union(intervals):
+    result = []
+    for a, b in sorted(intervals):
+        if result and a <= result[-1][1]:
+            prev, end = result.pop()
+            result.append((prev, max(end, b)))
+        else:
+            result.append((a, b))
+    return result
+
+
+def allowed(rects, points, gap):
+    sets = {"+": [], "-": []}
+    for rect in rects:
+        for a, b in zip(points, points[1:]):
+            if b[0] - a[0] <= gap and (part := rectangle(rect, a, b)):
+                sets[rect[0]].append(part)
+    result = union(sets["+"])
+    for lo, hi in union(sets["-"]):
+        after = []
+        for left, right in result:
+            if left < lo:
+                after.append((left, min(right, lo)))
+            if right > hi:
+                after.append((max(left, hi), right))
+        result = after
+    return result
+
+
+MAP = {
+    "west": [SQUARE, ("+", 2, 0, 6, 2), ("+", 4, 0, 7, 4), ("-", 1, 0, 3, 1)],
+    "east": [("+", 1, -1, 3, 3), ("+", 4, 0, 8, 4), ("-", 2, 0, 6, 2)],
+    "pond": [("+", 0, 1, 8, 3), ("-", 1, 2, 4, 3), ("-", 3, 1, 6, 3)],
+}
+
+
+def yard_cases():
+    for x, y, u, v in [(-1, t, 9, t) for t in range(5)] + [(8, 4, -1, -1), (3, -2, 3, 5)]:
+        points = [(0, x, y), (6, u, v)]
+        parts = [f"piece {name} {fmt(a)} {fmt(b)}" for name, rects in MAP.items()
+                 for a, b in allowed(rects, points, 6)]
+        yield spec("yards", MAP) + samples(points) + " finish", "|".join(parts) or "empty"
