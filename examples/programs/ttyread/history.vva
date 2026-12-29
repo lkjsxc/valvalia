@@ -40,7 +40,7 @@ impl History {
     }
 }
 
-fn same_request(a: Option<Request>, b: Option<Request>) -> bool {
+pub fn same_request(a: Option<Request>, b: Option<Request>) -> bool {
     let Some(left) = a else {
         return b.is_none();
     };

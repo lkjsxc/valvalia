@@ -1,0 +1,169 @@
+use crate::balance::Balance;
+use crate::waits;
+use crate::audit::{Fate, Mark};
+use crate::batch::{Round, Reply};
+use crate::history::{History, equivalent, same_request};
+use crate::script::Event;
+use crate::settings::{Setting, Change};
+use crate::terminal::{Terminal, Step};
+use crate::translate::Byte;
+use crate::schedule;
+
+// These checks are deliberately stronger than the observable difference
+// between two profiles. State private to a worker affects future commands.
+fn same_setting(a: Setting, b: Setting) -> bool {
+    let x = a.rules;
+    let y = b.rules;
+    a.id == b.id && x.line == y.line && x.cr == y.cr
+        && x.min == y.min && x.timeout == y.timeout
+}
+
+fn same_previous(a: Option<Setting>, b: Option<Setting>) -> bool {
+    let Some(left) = a else {
+        return b.is_none();
+    };
+    let Some(right) = b else {
+        return false;
+    };
+    same_setting(left, right)
+}
+
+fn same_change(a: Option<Change>, b: Option<Change>) -> bool {
+    let Some(left) = a else {
+        return b.is_none();
+    };
+    let Some(right) = b else {
+        return false;
+    };
+    left.before == right.before && left.after == right.after
+}
+
+fn same_byte(a: Byte, b: Byte) -> bool {
+    a.value == b.value && a.origin == b.origin
+}
+
+fn same_data(a: &[Byte], b: &[Byte]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    for i in 0..a.len() {
+        if !same_byte(a[i], b[i]) {
+            return false;
+        }
+    }
+    true
+}
+
+fn same_mark(a: Mark, b: Mark) -> bool {
+    if !same_byte(a.byte, b.byte) {
+        return false;
+    }
+    match (a.fate, b.fate) {
+        (Fate::Queued, Fate::Queued) => true,
+        (Fate::Control, Fate::Control) => true,
+        (Fate::Erased(i), Fate::Erased(j)) => i == j,
+        (Fate::Returned(i), Fate::Returned(j)) => i == j,
+        _ => false,
+    }
+}
+
+fn compare_step(a: &Step, b: &Step) -> Result<(), &'static str> {
+    if a.command != b.command {
+        return Err("command");
+    }
+    if !equivalent(a, b) {
+        return Err("read-or-refusal");
+    }
+    if !same_change(a.change, b.change) {
+        return Err("switch");
+    }
+    if a.changes.len() != b.changes.len() {
+        return Err("mark-count");
+    }
+    for i in 0..a.changes.len() {
+        if !same_mark(a.changes[i], b.changes[i]) {
+            return Err("disposition");
+        }
+    }
+    Ok(())
+}
+
+fn compare_state(a: &Terminal, b: &Terminal) -> Result<(), &'static str> {
+    if !same_setting(a.current, b.current) {
+        return Err("current");
+    }
+    if !same_previous(a.previous, b.previous) {
+        return Err("previous");
+    }
+    if !same_request(a.pending, b.pending) {
+        return Err("pending");
+    }
+    if !same_data(a.queue.remaining(), b.queue.remaining()) {
+        return Err("queue");
+    }
+    if !same_data(&a.lines.edit, &b.lines.edit) {
+        return Err("edit");
+    }
+    let left = a.lines.sizes();
+    let right = b.lines.sizes();
+    if left.len() != right.len() {
+        return Err("record-count");
+    }
+    for i in 0..left.len() {
+        if left[i] != right[i] {
+            return Err("record-length");
+        }
+    }
+    Ok(())
+}
+
+pub struct Mismatch {
+    pub index: usize,
+    pub command: usize,
+    pub field: &'static str,
+}
+
+// The reference path never dispatches a job or saves a snapshot. It advances
+// once per input and survives empty rounds unchanged. A mismatch ends the run
+// before committing any proposals. All reference records are then discarded.
+pub fn check(
+    reference: &mut [History],
+    balances: &mut [Balance],
+    tick: usize,
+    round: Round,
+    replies: &[Reply],
+    events: &[Event],
+) -> Result<(), Mismatch> {
+    for index in 0..reference.len() {
+        let reply = &replies[index];
+        let serial = &mut reference[index];
+        for j in 0..round.count {
+            let event = schedule::event(index, events[j]);
+            let rules = serial.terminal.current.rules;
+            let old = serial.terminal.pending;
+            let actual = &reply.steps[j];
+            if let Err(field) = waits::check(event, rules, old, actual) {
+                return Err(Mismatch { index, command: event.number, field });
+            }
+            if let Err(field) = balances[index].apply(event, rules, actual) {
+                return Err(Mismatch { index, command: event.number, field });
+            }
+            let step = serial.terminal.step(event);
+            if let Err(field) = compare_step(&step, &reply.steps[j]) {
+                return Err(Mismatch { index, command: event.number, field });
+            }
+            serial.steps.push(step);
+        }
+        let command = round.position + round.count;
+        if let Err(field) = balances[index].reconcile(&reply.next) {
+            return Err(Mismatch { index, command, field });
+        }
+        if let Err(field) = waits::pending(&reply.next, tick) {
+            return Err(Mismatch { index, command, field });
+        }
+        if let Err(field) = compare_state(&serial.terminal, &reply.next) {
+            return Err(Mismatch { index, command, field });
+        }
+    }
+    Ok(())
+}

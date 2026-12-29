@@ -1,0 +1,86 @@
+// Describe one publication boundary. The history below these rows still
+// carries the exact bytes and every intermediate read and refusal.
+use crate::balance::Balance;
+use crate::batch::{Round, Reply};
+use crate::script::Script;
+use crate::schedule;
+use crate::terminal::Terminal;
+
+fn settings(out: &mut String, script: &Script, state: &Terminal) {
+    let current = state.current.id;
+    out.push_str(script.profiles[current].name.as_str());
+    out.push_str(" previous ");
+    if let Some(old) = state.previous {
+        out.push_str(script.profiles[old.id].name.as_str());
+    } else {
+        out.push_str("-");
+    }
+}
+
+fn retained(out: &mut String, state: &Terminal) {
+    out.push_str(&format!(" queued {}", state.queue.available()));
+    if state.current.rules.line {
+        let sizes = state.lines.sizes();
+        out.push_str(&format!(" records {} edit {}", sizes.len(), state.lines.edit.len()));
+        if !sizes.is_empty() {
+            // A zero at the front is a readable record, even with no bytes.
+            out.push_str(&format!(" front {}", sizes[0]));
+        }
+    }
+}
+
+fn condition(out: &mut String, state: &Terminal, tick: usize) {
+    let Some(pending) = state.pending else {
+        out.push_str(" free");
+        return;
+    };
+    let age = tick - pending.start;
+    out.push_str(&format!(" waiting {} age {}", pending.number, age));
+    let rules = state.current.rules;
+    if rules.line {
+        out.push_str(" need terminator");
+        return;
+    }
+    if pending.target == 0 {
+        out.push_str(" need first");
+    } else {
+        let missing = pending.target - state.queue.available();
+        out.push_str(&format!(" need {}", missing));
+    }
+    if let Some(at) = pending.deadline {
+        out.push_str(&format!(" by {} remaining {}", at, at - tick));
+    } else if rules.timeout != 0 {
+        out.push_str(" timer unarmed");
+    } else {
+        out.push_str(" untimed");
+    }
+}
+
+fn slot(out: &mut String, script: &Script, index: usize, state: &Terminal, tick: usize) {
+    out.push_str(schedule::role(index));
+    out.push_str(" ");
+    settings(out, script, state);
+    retained(out, state);
+    condition(out, state, tick);
+    out.push_str("\n");
+}
+
+pub fn write(out: &mut String, script: &Script, round: Round, replies: &[Reply]) {
+    let tick = schedule::tick(&script.events, round);
+    out.push_str(&format!("batch {} at {} count {} tick {}\n",
+        round.batch, round.position, round.count, tick));
+    for i in 0..replies.len() {
+        slot(out, script, i, &replies[i].next, tick);
+    }
+}
+
+pub fn totals(out: &mut String, balances: &[Balance]) {
+    for i in 0..balances.len() {
+        let balance = &balances[i];
+        let left = balance.arrivals - balance.returned - balance.controls - balance.erased;
+        out.push_str(&format!("total {} reads {} refusals {} bytes {}",
+            schedule::role(i), balance.reads, balance.refusals, balance.arrivals));
+        out.push_str(&format!(" returned {} erased {} controls {} retained {}\n",
+            balance.returned, balance.erased, balance.controls, left));
+    }
+}

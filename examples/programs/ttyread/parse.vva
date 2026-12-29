@@ -1,4 +1,4 @@
-use crate::script::{Action, Event, Script, Rules, Profile, Fault};
+use crate::script::{Action, Event, Script, Plan, Rules, Profile, Fault};
 use crate::script::{find, MAX_SIZE, MAX_TICK, MAX_INPUT};
 
 struct Words<'a> {
@@ -40,6 +40,23 @@ impl<'a> Words<'a> {
             Some(i) => Ok(i),
             None => Err(self.fault("unknown")),
         }
+    }
+
+    fn plan(&mut self) -> Result<Plan, Fault> {
+        let slots = self.number(4)?;
+        if slots == 0 {
+            return Err(self.fault("slots"));
+        }
+        let order = self.take()?;
+        if order != "forward" && order != "reverse" {
+            return Err(self.fault("delivery"));
+        }
+        let width = self.number(MAX_SIZE)?;
+        if width == 0 {
+            return Err(self.fault("width"));
+        }
+        let quiet = self.number(8)?;
+        Ok(Plan { slots, reverse: order == "reverse", width, quiet })
     }
 
     fn catalog(&mut self) -> Result<Vec<Profile>, Fault> {
@@ -125,13 +142,16 @@ pub fn decode(bytes: &[u8]) -> Result<Script, Fault> {
     let fields: Vec<&str> = text.split_ascii_whitespace().collect();
     let mut words = Words { fields, pos: 0 };
     let op = words.take()?;
-    if op != "decode" && op != "trace" && op != "explain" && op != "compare" && op != "batch" && op != "resume" {
+    let parallel = op == "parallel" || op == "rounds";
+    let paired = parallel || op == "compare" || op == "batch" || op == "resume";
+    if !paired && op != "decode" && op != "trace" && op != "explain" {
         return Err(words.fault("operation"));
     }
+    let plan = if parallel { words.plan()? } else { Plan::serial() };
     let cut = if op == "batch" || op == "resume" { words.number(MAX_SIZE)? } else { 0 };
     let profiles = words.catalog()?;
     let first = words.lookup(&profiles)?;
-    let second = if op == "compare" || op == "batch" || op == "resume" { words.lookup(&profiles)? } else { first };
+    let second = if paired { words.lookup(&profiles)? } else { first };
     let events = words.commands(&profiles, 0, 0, op == "resume")?;
     if cut > events.len() {
         return Err(Fault { token: 2, reason: "cut" });
@@ -148,5 +168,5 @@ pub fn decode(bytes: &[u8]) -> Result<Script, Fault> {
             return Err(words.fault("suffix"));
         }
     }
-    Ok(Script { op: String::from(op), profiles, first, second, cut, events, alternative })
+    Ok(Script { plan, op: String::from(op), profiles, first, second, cut, events, alternative })
 }

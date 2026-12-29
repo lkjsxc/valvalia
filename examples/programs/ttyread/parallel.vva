@@ -1,0 +1,99 @@
+use crate::accept;
+use crate::balance::Balance;
+use crate::dispatch;
+use crate::batch::Round;
+use crate::history::{History, difference, pair};
+use crate::inspect;
+use crate::monitor;
+use crate::schedule::{self, Schedule};
+use crate::script::Script;
+use crate::session::{initial, publish};
+
+fn histories(script: &Script) -> Vec<History> {
+    let count = schedule::histories(script.plan);
+    let mut all = Vec::with_capacity(count);
+    for i in 0..count {
+        all.push(initial(script, schedule::start(script, i)));
+    }
+    all
+}
+
+struct Owner {
+    saved: Vec<History>,
+    balances: Vec<Balance>,
+    reference: Vec<History>,
+    report: String,
+}
+
+impl Owner {
+    fn advance(&mut self, script: &Script, round: Round) -> Result<(), String> {
+        let events = &script.events[round.position..round.position + round.count];
+        let answers = match dispatch::dispatch(script.plan, round, &self.saved, events) {
+            Ok(answers) => answers,
+            Err(problem) => return Err(format!("reject {} {}\n", round.batch, problem.name())),
+        };
+        let replies = match accept::collect(round, self.saved.len(), answers, script.plan.reverse) {
+            Ok(replies) => replies,
+            Err(problem) => return Err(format!("reject {} {}\n", round.batch, problem.name())),
+        };
+        let tick = schedule::tick(&script.events, round);
+        if let Err(problem) = inspect::check(
+            &mut self.reference, &mut self.balances, tick, round, &replies, events,
+        ) {
+            return Err(format!("mismatch {} {} {} {}\n", round.batch, problem.index, problem.command, problem.field));
+        }
+        if script.op.as_str() == "rounds" {
+            monitor::write(&mut self.report, script, round, &replies);
+        }
+        for reply in replies {
+            let index = reply.ticket.slot;
+            publish(&mut self.saved[index], reply);
+        }
+        Ok(())
+    }
+
+    fn finish(mut self, script: &Script) -> String {
+        if let Err(message) = crate::records::check(script, &self.saved) {
+            return message;
+        }
+        let actual = difference(&self.saved[0], &self.saved[1]);
+        let expected = difference(&self.reference[0], &self.reference[1]);
+        if actual != expected {
+            return String::from("mismatch difference\n");
+        }
+        if script.op.as_str() == "rounds" {
+            monitor::totals(&mut self.report, &self.balances);
+            if let Err(message) = crate::spans::describe(&mut self.report, script, &self.saved) {
+                return message;
+            }
+        }
+        self.report.push_str(&pair(script, &self.saved[0], &self.saved[1]));
+        if script.op.as_str() == "rounds" {
+            for i in 2..self.saved.len() {
+                self.report.push_str(&format!("replay {}\n", schedule::role(i)));
+                self.saved[i].describe(script, &mut self.report);
+            }
+        }
+        self.report
+    }
+}
+
+pub fn run(script: &Script) -> String {
+    let mut balances = Vec::new();
+    for _ in 0..schedule::histories(script.plan) {
+        balances.push(Balance::new());
+    }
+    let mut owner = Owner {
+        balances,
+        saved: histories(script),
+        reference: histories(script),
+        report: String::new(),
+    };
+    let mut schedule = Schedule::new(script);
+    while let Some(round) = schedule.next() {
+        if let Err(message) = owner.advance(script, round) {
+            return message;
+        }
+    }
+    owner.finish(script)
+}

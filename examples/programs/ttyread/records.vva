@@ -1,0 +1,176 @@
+// Verify that a delivery never borrows a byte from the following record.
+// A scan of the final edit dispositions gives an independent way to recover
+// the input records. Erased bytes cannot belong to a completed line. Drop
+// them before splitting, then match reads to the retained origins in order.
+use crate::audit::Fate;
+use crate::history::History;
+use crate::script::{Script, Action};
+use crate::terminal::{Completion, Reason, Step, Terminal};
+use crate::translate::Byte;
+use crate::schedule;
+
+fn erasures(history: &History) -> Vec<bool> {
+    let mut removed = Vec::with_capacity(history.steps.len() + 1);
+    for _ in 0..history.steps.len() + 1 {
+        removed.push(false);
+    }
+    for step in &history.steps {
+        for mark in &step.changes {
+            if let Fate::Erased(_) = mark.fate {
+                removed[mark.byte.origin] = true;
+            }
+        }
+    }
+    removed
+}
+
+// Flat origin list with absolute ends, including repeated ends for empty
+// records. The open suffix starts immediately after the last terminator.
+struct Boundaries {
+    origins: Vec<usize>,
+    ends: Vec<usize>,
+    next_record: usize,
+    next_byte: usize,
+}
+
+impl Boundaries {
+    fn new() -> Boundaries {
+        Boundaries {
+            origins: Vec::new(),
+            ends: Vec::new(),
+            next_record: 0,
+            next_byte: 0,
+        }
+    }
+
+    fn input(&mut self, number: usize, value: u8, removed: bool) -> Result<(), &'static str> {
+        if value == 127 || value == 21 {
+            return Ok(());
+        }
+        if value == 10 || value == 4 {
+            if removed {
+                return Err("erased-terminator");
+            }
+            if value == 10 {
+                self.origins.push(number);
+            }
+            self.ends.push(self.origins.len());
+        } else if !removed {
+            self.origins.push(number);
+        }
+        Ok(())
+    }
+
+    fn origins_match(&self, at: usize, actual: &[Byte]) -> bool {
+        if at + actual.len() > self.origins.len() {
+            return false;
+        }
+        for i in 0..actual.len() {
+            if self.origins[at + i] != actual[i].origin {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn take(&mut self, script: &Script, done: &Completion) -> Result<(), &'static str> {
+        if self.next_record == self.ends.len() {
+            return Err("before-terminator");
+        }
+        let Action::Read(size) = script.events[done.request - 1].action else {
+            return Err("not-read");
+        };
+        let end = self.ends[self.next_record];
+        let remaining = end - self.next_byte;
+        if done.bytes.len() != size.min(remaining) {
+            return Err("record-limit");
+        }
+        if !self.origins_match(self.next_byte, &done.bytes) {
+            return Err("record-origin");
+        }
+        self.next_byte += done.bytes.len();
+        if self.next_byte == end {
+            self.next_record += 1;
+        }
+        Ok(())
+    }
+
+    fn results(&mut self, script: &Script, step: &Step) -> Result<(), &'static str> {
+        for completion in &step.completed {
+            match completion.reason {
+                Reason::Line | Reason::Record => self.take(script, completion)?,
+                _ => return Err("line-reason"),
+            }
+        }
+        if step.pending.is_some() && self.next_record < self.ends.len() {
+            return Err("skipped-record");
+        }
+        if step.change.is_some() {
+            if self.next_record != self.ends.len() || self.next_byte != self.origins.len() {
+                return Err("abandoned-line");
+            }
+        }
+        Ok(())
+    }
+
+    fn remainder(&self, state: &Terminal) -> Result<(), &'static str> {
+        let sizes = state.lines.sizes();
+        if sizes.len() + self.next_record != self.ends.len() {
+            return Err("remaining-records");
+        }
+        let mut end = self.next_byte;
+        for i in 0..sizes.len() {
+            end += sizes[i];
+            if end != self.ends[self.next_record + i] {
+                return Err("remaining-boundary");
+            }
+        }
+        if state.current.rules.line {
+            let queue = state.queue.remaining();
+            if queue.len() != end - self.next_byte || !self.origins_match(self.next_byte, queue) {
+                return Err("remaining-line");
+            }
+        }
+        let edit = &state.lines.edit;
+        if edit.len() + end != self.origins.len() || !self.origins_match(end, edit) {
+            return Err("remaining-edit");
+        }
+        Ok(())
+    }
+}
+
+fn check_history(script: &Script, index: usize, history: &History) -> Result<(), String> {
+    let mut records = Boundaries::new();
+    let removed = erasures(history);
+    let mut id = history.start;
+    for step in &history.steps {
+        let number = step.command;
+        let event = schedule::event(index, script.events[number - 1]);
+        let rules = script.profiles[id].rules;
+        if rules.line {
+            if let Action::Byte(raw) = event.action {
+                let value = if raw == 13 && rules.cr { 10u8 } else { raw };
+                if let Err(reason) = records.input(number, value, removed[number]) {
+                    return Err(format!("record mismatch {} {} {}\n", index, number, reason));
+                }
+            }
+            if let Err(reason) = records.results(script, step) {
+                return Err(format!("record mismatch {} {} {}\n", index, number, reason));
+            }
+        }
+        if let Some(change) = step.change {
+            id = change.after;
+        }
+    }
+    if let Err(reason) = records.remainder(&history.terminal) {
+        return Err(format!("record mismatch {} end {}\n", index, reason));
+    }
+    Ok(())
+}
+
+pub fn check(script: &Script, histories: &[History]) -> Result<(), String> {
+    for i in 0..histories.len() {
+        check_history(script, i, &histories[i])?;
+    }
+    Ok(())
+}

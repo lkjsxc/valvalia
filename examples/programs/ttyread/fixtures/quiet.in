@@ -1,0 +1,2 @@
+compare byte gap keep 3 3 byte first keep 0 3 start gap first
+0 read 3 1 byte 65 2 select first 2 byte 66 5 advance 5 read 3

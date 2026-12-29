@@ -15,7 +15,7 @@ pub fn initial(script: &Script, start: usize) -> History {
     History { start, terminal, steps: Vec::new() }
 }
 
-fn publish(history: &mut History, reply: Reply) {
+pub fn publish(history: &mut History, reply: Reply) {
     history.terminal = reply.next;
     for step in reply.steps {
         history.steps.push(step);

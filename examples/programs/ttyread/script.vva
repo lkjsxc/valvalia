@@ -28,7 +28,22 @@ pub struct Event {
     pub action: Action,
 }
 
+#[derive(Clone, Copy)]
+pub struct Plan {
+    pub slots: usize,
+    pub reverse: bool,
+    pub width: usize,
+    pub quiet: usize,
+}
+
+impl Plan {
+    pub fn serial() -> Plan {
+        Plan { slots: 1, reverse: false, width: MAX_SIZE, quiet: 0 }
+    }
+}
+
 pub struct Script {
+    pub plan: Plan,
     pub op: String,
     pub profiles: Vec<Profile>,
     pub first: usize,

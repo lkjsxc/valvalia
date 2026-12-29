@@ -1,0 +1,29 @@
+use crate::batch::{Reply, Round, Fault, validate};
+
+// Collect without touching a terminal. Only a complete, unambiguous set
+// can be passed to the state inspector, in original replay order.
+pub fn collect(round: Round, count: usize, mut supplied: Vec<Reply>, reverse: bool) -> Result<Vec<Reply>, Fault> {
+    if reverse {
+        supplied.reverse();
+    }
+    let mut pending = Vec::with_capacity(count);
+    for _ in 0..count {
+        pending.push(None);
+    }
+    for reply in supplied {
+        validate(&reply, round, count)?;
+        let index = reply.ticket.slot;
+        if pending[index].is_some() {
+            return Err(Fault::Duplicate);
+        }
+        pending[index] = Some(reply);
+    }
+    let mut replies = Vec::with_capacity(count);
+    for entry in pending {
+        let Some(reply) = entry else {
+            return Err(Fault::Missing);
+        };
+        replies.push(reply);
+    }
+    Ok(replies)
+}

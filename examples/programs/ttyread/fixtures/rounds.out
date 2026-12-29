@@ -1,0 +1,71 @@
+batch 1 at 0 count 2 tick 1
+left edit previous - queued 0 records 0 edit 1 waiting 1 age 1 need terminator
+right gap previous - queued 1 waiting 1 age 1 need 2 by 4 remaining 3
+silent gap previous - queued 0 waiting 1 age 1 need 3 timer unarmed
+idle edit previous - queued 0 records 0 edit 0 free
+batch 2 at 2 count 0 tick 1
+left edit previous - queued 0 records 0 edit 1 waiting 1 age 1 need terminator
+right gap previous - queued 1 waiting 1 age 1 need 2 by 4 remaining 3
+silent gap previous - queued 0 waiting 1 age 1 need 3 timer unarmed
+idle edit previous - queued 0 records 0 edit 0 free
+batch 3 at 2 count 2 tick 2
+left edit previous - queued 0 records 0 edit 2 waiting 1 age 2 need terminator
+right gap previous - queued 2 waiting 1 age 2 need 1 by 5 remaining 3
+silent gap previous - queued 0 waiting 1 age 2 need 3 timer unarmed
+idle edit previous - queued 0 records 0 edit 0 free
+batch 4 at 4 count 0 tick 2
+left edit previous - queued 0 records 0 edit 2 waiting 1 age 2 need terminator
+right gap previous - queued 2 waiting 1 age 2 need 1 by 5 remaining 3
+silent gap previous - queued 0 waiting 1 age 2 need 3 timer unarmed
+idle edit previous - queued 0 records 0 edit 0 free
+batch 5 at 4 count 1 tick 5
+left edit previous - queued 0 records 0 edit 2 waiting 1 age 5 need terminator
+right gap previous - queued 0 free
+silent gap previous - queued 0 waiting 1 age 5 need 3 timer unarmed
+idle edit previous - queued 0 records 0 edit 0 free
+total left reads 0 refusals 1 bytes 2 returned 0 erased 0 controls 0 retained 2
+total right reads 1 refusals 1 bytes 2 returned 2 erased 0 controls 0 retained 0
+total silent reads 0 refusals 1 bytes 0 returned 0 erased 0 controls 0 retained 0
+total idle reads 0 refusals 0 bytes 0 returned 0 erased 0 controls 0 retained 0
+span left 1 edit size 3 elapsed 5 timed 0 restarts 0 pending
+span right 1 gap size 3 elapsed 5 timed 4 restarts 1 expiry
+span silent 1 gap size 3 elapsed 5 timed 0 restarts 0 pending
+difference 1
+profile edit
+after 1 wait 1 0 3 line
+after 2 wait 1 0 3 line
+after 3 wait 1 0 3 line
+refuse 4 pending
+after 4 wait 1 0 3 line
+after 5 wait 1 0 3 line
+left
+records
+edit 65@2 66@3
+wait 1 0 3 line
+byte 2 65 queued
+byte 3 66 queued
+profile gap
+after 1 wait 1 0 3 minimum 3
+after 2 wait 1 0 3 minimum 3 by 4
+after 3 wait 1 0 3 minimum 3 by 5
+refuse 4 pending
+after 4 wait 1 0 3 minimum 3 by 5
+read 1 0 5 expiry 65@2 66@3
+left
+byte 2 65 returned 1
+byte 3 66 returned 1
+replay silent
+profile gap
+after 1 wait 1 0 3 minimum 3
+after 2 wait 1 0 3 minimum 3
+after 3 wait 1 0 3 minimum 3
+refuse 4 pending
+after 4 wait 1 0 3 minimum 3
+after 5 wait 1 0 3 minimum 3
+left
+wait 1 0 3 minimum 3
+replay idle
+profile edit
+left
+records
+edit
