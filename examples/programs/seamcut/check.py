@@ -8,6 +8,7 @@ import time
 
 import oracle
 import mutation
+import ownership
 import speed
 
 HERE = Path(__file__).resolve().parent
@@ -48,6 +49,8 @@ def check(engine, stage, work):
     compare(engine, names, expected.read_bytes(), result)
     if stage >= 10:
         mutation.verify(command, work, run, compare, result.split(b"\0")[names.index("cross")])
+    if stage >= 12:
+        ownership.check(COMPILER, FLAGS, engine, work)
     if stage >= 11:
         program = command
         if engine == 'native':
@@ -62,7 +65,7 @@ def check(engine, stage, work):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=('interpreter', 'native'))
-    parser.add_argument('--through', type=int, choices=range(1, 12), default=11)
+    parser.add_argument('--through', type=int, choices=range(1, 13), default=12)
     args = parser.parse_args()
     Path('target').mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir='target') as folder:

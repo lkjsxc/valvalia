@@ -137,8 +137,8 @@ large histories. Host memory, stack and compiler limits still apply.
 ```sh
 rustc -O --edition=2021 "$D/model.rs" -o target/seam-model
 { echo path; cat "$D/fixtures/cross.pgm"; } | target/seam-model
-python3 -B "$D/check.py" interpreter --through 11
-python3 -B "$D/check.py" native --through 11
+python3 -B "$D/check.py" interpreter --through 12
+python3 -B "$D/check.py" native --through 12
 ```
 
 The comparison reads identical packets in Rust. It uses fresh output rows
@@ -155,3 +155,9 @@ using freshly emitted IR in the interpreter, a prebuilt native executable
 and a Rust executable compiled with optimization. Interpretation includes
 IR loading and checking. Each of the three 32 by 24 scenes loses eight
 columns with both cost policies. Timings have no pass threshold.
+
+Stage 12 checks six rejections with executable twins. Returning a row
+from a dropped image, compacting with a live row, double-lending a pixel,
+reading a moved log and sharing a writable cost row also have Rust
+comparisons. The last uses scoped Rust threads in place of a valvalia
+paired call. Giving a worker the output capability is specific to valvalia.
