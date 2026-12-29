@@ -144,8 +144,9 @@ and counters still agree with the last completed boundary.
 Validation checks coverage and shape before using a producer-supplied
 index to address a slot or channel. A shadow of each accepted slot checks
 message order and contents against the instruction list, including silent
-holds and the final proposed state. Only then does the owner merge by tick and priority, run the controls
-in file order, inspect and commit. Controls cannot affect a track's fade.
+holds and the final proposed state. Only then does the owner merge by
+tick and priority, run the controls in file order, inspect and commit.
+Controls cannot affect a track's fade.
 
 Both window modes allow one final `replace`. Here KEPT counts complete
 windows before the first affected block. At that boundary the owner asks
@@ -238,23 +239,34 @@ for case in holds busy black; do
 done
 ```
 
-One observation per cell on the shared devmain Linux host. The timer covers
+Medians of eight observations per cell on the shared devmain Linux host.
+The order alternates between scan first and active first. The timer covers
 window planning, execution, proposal checks, checkpoint encoding, mixing and
 trace formatting. It excludes compilation, parsing and writing stdout. Rust
 times expanding its desk tables and formatting its own mix, with checkpoint
 sizes computed from the table contents. It has no proposal validator.
-The ratio divides interpreter by native time. Both traces and all counters
-were checked before reporting. These small single runs illustrate costs,
-with no timing threshold.
+The ratio divides interpreter time by native time. Both traces and all counters
+were checked before reporting. The shared host adds scheduling variation.
+The test has no timing threshold.
 
 | Case | Mode | Interpreter ns | Native ns | Ratio | Rust ns | Evaluations | F rows | Checkpoint B | Message B |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| holds | scan | 736451782 | 92544 | 7957.9 | 107542 | 1140 | 14 | 393 | 316 |
-| holds | active | 222107536 | 32892 | 6752.6 | 213330 | 20 | 14 | 393 | 316 |
-| busy | scan | 1081756492 | 165170 | 6549.4 | 59401 | 372 | 123 | 273 | 1766 |
-| busy | active | 1135519046 | 135283 | 8393.7 | 49332 | 198 | 123 | 273 | 1766 |
-| black | scan | 685330712 | 127639 | 5369.3 | 88065 | 728 | 48 | 273 | 1162 |
-| black | active | 782474932 | 82675 | 9464.5 | 72085 | 208 | 48 | 273 | 1162 |
+| holds | scan | 582415825 | 58950 | 9879.8 | 68037 | 1140 | 14 | 393 | 316 |
+| holds | active | 217150360 | 28634 | 7583.7 | 66750 | 20 | 14 | 393 | 316 |
+| busy | scan | 849949532 | 125144 | 6791.8 | 40571 | 372 | 123 | 273 | 1766 |
+| busy | active | 930738630 | 124709 | 7463.3 | 41517 | 198 | 123 | 273 | 1766 |
+| black | scan | 766572588 | 89813 | 8535.2 | 64831 | 728 | 48 | 273 | 1162 |
+| black | active | 571664139 | 77074 | 7417.1 | 64911 | 208 | 48 | 273 | 1162 |
+
+The [interruption-heavy sheet](fixtures/busy.txt) still needs 123 frame
+rows in either mode. On the interpreter the scan was faster here. The
+active path saves 174 evaluations but maintains the moving set in both
+producer and validator. Previously they set a bit again on every visit.
+Clearing it only at completion and updating it on instructions changed
+the busy active median from 967,763,207 to 930,738,630 ns on the interpreter
+and from 123,887 to 124,709 ns on native. The run does not establish
+a consistent speedup from this change. The larger savings come from
+skipping long holds.
 
 ## Compiler controls
 
@@ -320,9 +332,9 @@ Observed on devmain with the checked executable for each grant.
 
 | Threads grant | Slots | Peak tasks | Samples |
 | ---: | ---: | ---: | ---: |
-| 1 | 2 | 1 | 22 |
-| 1 | 4 | 1 | 21 |
-| 2 | 2 | 2 | 87 |
-| 2 | 4 | 2 | 74 |
-| 4 | 2 | 2 | 99 |
-| 4 | 4 | 5 | 328 |
+| 1 | 2 | 1 | 19 |
+| 1 | 4 | 1 | 22 |
+| 2 | 2 | 3 | 127 |
+| 2 | 4 | 4 | 143 |
+| 4 | 2 | 2 | 98 |
+| 4 | 4 | 4 | 227 |

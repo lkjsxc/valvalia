@@ -56,7 +56,12 @@ pub fn produce(round: &Round, id: usize) -> Batch {
                 evaluated += 1;
                 advance(&mut proposed, i, tick, &mut messages);
                 if round.sparse {
-                    proposed.moving.track(i, proposed.cells[i].claim, tick);
+                    // A visit already implies membership. Until completion
+                    // only an instruction can change the pending set.
+                    let fade = proposed.cells[i].claim.fade;
+                    if tick == fade.since + fade.duration {
+                        proposed.moving.set(i, false);
+                    }
                 }
             }
         }

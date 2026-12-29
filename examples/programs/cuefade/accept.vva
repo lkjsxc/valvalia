@@ -97,7 +97,12 @@ fn contents(round: &Round, batch: &Batch) -> Result<(), Fault> {
             if shadow.cells[i].claim.active {
                 evaluated += 1;
                 if !advance(&mut shadow, i, tick, &mut stream) { return Err(Fault::Messages); }
-                if round.sparse { shadow.moving.track(i, shadow.cells[i].claim, tick); }
+                if round.sparse {
+                    let fade = shadow.cells[i].claim.fade;
+                    if tick - fade.since >= fade.duration {
+                        shadow.moving.set(i, false);
+                    }
+                }
             }
         }
         for step in plan.offsets[tick]..plan.offsets[tick + 1] {
