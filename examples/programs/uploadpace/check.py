@@ -7,6 +7,7 @@ import shutil
 from pathlib import Path
 import subprocess
 import tempfile
+import benchmark
 import oracle
 
 HERE = Path(__file__).resolve().parent
@@ -199,13 +200,15 @@ def verify(engine, stage, work):
     if stage >= 10:
         for name in ("refill", "copy"):
             probe(engine, name, grants=("--grant", "threads=2"))
+    if stage >= 11:
+        benchmark.verify(engine, model, V, FLAGS, run)
     return len(samples)
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 11))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 12))
     args = parser.parse_args()
     target = ROOT / "target" / "uploadpace"
     target.mkdir(parents=True, exist_ok=True)

@@ -1,0 +1,104 @@
+// Only this separate entry receives a clock. Use the production arbitration,
+// grant validation and audit paths. Charge only the decision and trace build.
+mod arbitrate;
+mod audit;
+mod circuit;
+mod grant;
+mod meter;
+mod model;
+mod offer;
+mod queue;
+mod read;
+mod refill;
+mod retry;
+mod serial;
+mod session;
+mod slots;
+mod trace;
+
+use arbitrate::{Book, refill_link};
+use audit::Audit;
+use circuit::Tape;
+use model::Plan;
+use read::Fault;
+use serial::Owner;
+use slots::Layout;
+
+struct Measurement {
+    elapsed: usize,
+    bytes: usize,
+    idle: usize,
+    skipped: usize,
+    ranges: usize,
+}
+
+impl Measurement {
+    fn new() -> Measurement {
+        Measurement { elapsed: 0, bytes: 0, idle: 0, skipped: 0, ranges: 0 }
+    }
+
+    fn header(&self) -> String {
+        format!("sample {} {} {} {} {}\n", self.elapsed, self.bytes, self.idle,
+                self.skipped, self.ranges)
+    }
+}
+
+fn measure(plan: &Plan, rounds: bool, clock: &mut Clock) -> Result<String, Fault> {
+    let layout = Layout::striped(plan.clients.len(), 2);
+    let mut slots = layout.assign(plan);
+    let mut owner = Owner::new(plan);
+    let mut audit = Audit::new(plan);
+    let mut sample = Measurement::new();
+    for tick in 0..plan.ticks {
+        slots::prepare(&mut slots, plan, &layout, tick)?;
+        refill_link(&mut owner, plan, tick);
+        for slot in &slots {
+            for member in &slot.members {
+                sample.ranges += member.ranges.len();
+            }
+        }
+        let mut book = Book::new(plan.clients.len());
+        let mut tape = Tape::empty();
+        let start = clock.nanoseconds().unwrap();
+        if rounds {
+            tape.decide(&mut owner, &mut book, &layout, &slots);
+        } else {
+            book.decide(&mut owner, &slots, &layout, tick);
+        }
+        let stop = clock.nanoseconds().unwrap();
+        sample.elapsed += stop - start;
+        sample.bytes += owner.link.account().spent;
+        sample.skipped += tape.skipped;
+        sample.idle += tape.idle + book.idle;
+        if rounds {
+            book.trace = tape.expand(tick);
+        }
+        let batches = grant::distribute(&slots, &book);
+        assert!(grant::settle(&mut slots, &book, batches));
+        session::record(&mut audit, plan, tick, &owner, &layout, &slots, &book);
+    }
+    audit.finish(plan);
+    let mut result = sample.header();
+    result.push_str(audit.text.as_str());
+    Ok(result)
+}
+
+fn request(line: &str, clock: &mut Clock) -> Result<String, Fault> {
+    let (mode, plan) = read::parse(line)?;
+    match mode.as_str() {
+        "byte" => measure(&plan, false, clock),
+        "rounds" => measure(&plan, true, clock),
+        _ => Err(Fault { at: 1, kind: "mode" }),
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, mut clock: Clock) {
+    let batch = String::from_utf8(input.read_to_end().unwrap()).unwrap();
+    for line in batch.lines() {
+        match request(line, &mut clock) {
+            Ok(reply) => out.write(reply.as_bytes()),
+            Err(e) => out.write(format!("error {} {}\n", e.kind, e.at).as_bytes()),
+        }
+        out.write(b".\n");
+    }
+}

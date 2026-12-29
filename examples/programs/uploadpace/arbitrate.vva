@@ -45,6 +45,7 @@ impl Cursor {
 pub struct Book {
     pub cursors: Vec<Cursor>,
     pub trace: Trace,
+    pub idle: usize,
 }
 
 impl Book {
@@ -53,34 +54,42 @@ impl Book {
         for _ in 0..n {
             cursors.push(Cursor::new());
         }
-        Book { cursors, trace: Trace::empty() }
-    }
-
-    fn choose(&self, slots: &[Slot], layout: &Layout, next: usize)
-        -> Option<(usize, Range)> {
-        let n = self.cursors.len();
-        for distance in 0..n {
-            let i = (next + distance) % n;
-            let member = layout.member(slots, i);
-            if let Some(range) = self.cursors[i].current(member) {
-                return Some((i, range));
-            }
-        }
-        None
+        Book { cursors, trace: Trace::empty(), idle: 0 }
     }
 
     pub fn decide(&mut self, owner: &mut Owner, slots: &[Slot], layout: &Layout, tick: usize) {
-        while owner.link.available() > 0 {
-            let Some((id, range)) = self.choose(slots, layout, owner.next) else {
-                break;
-            };
-            self.trace.send(tick, range.upload, range.offset, 1);
-            self.cursors[id].take(range, 1);
-            owner.link.spend(1);
-            owner.next = (id + 1) % self.cursors.len();
+        // Resolve the slot mapping once. Scanning a client now needs only
+        // its immutable range slice and the matching cursor.
+        let mut quotes: Vec<&[Range]> = Vec::new();
+        for i in 0..self.cursors.len() {
+            let member = layout.member(slots, i);
+            quotes.push(member.ranges.as_slice());
+        }
+        let n = quotes.len();
+        let mut i = owner.next;
+        let mut idle = 0usize;
+        while owner.link.available() > 0 && idle < n {
+            let cursor = &mut self.cursors[i];
+            let ranges = quotes[i];
+            if cursor.index == ranges.len() {
+                idle += 1;
+                self.idle += 1;
+            } else {
+                let item = ranges[cursor.index];
+                self.trace.send(tick, item.upload, item.offset + cursor.used, 1);
+                cursor.used += 1;
+                cursor.total += 1;
+                if cursor.used == item.count {
+                    cursor.used = 0;
+                    cursor.index += 1;
+                }
+                idle = 0;
+                owner.link.spend(1);
+                owner.next = (i + 1) % n;
+            }
+            i = (i + 1) % n;
         }
     }
-
 }
 
 pub fn refill_link(owner: &mut Owner, plan: &Plan, tick: usize) {

@@ -94,14 +94,33 @@ borrowed credit field directly or returns a bounded value to install after
 the join. Both leave the link refill with the owner. The thread grant is
 an upper bound and a width of one runs the calls in order.
 
+## Timing the owner
+
+[The speed fixtures](fixtures/speed.txt) name a full link, uneven demand and
+repeated stops. Replace the first word with `byte` or `rounds` for the
+[measuring entry](profile.vva). Each `sample` row gives decision time in
+nanoseconds, bytes sent, unsuccessful client visits, repeated circuits
+skipped and ranges offered. An unsuccessful visit is one check of a client
+without an available range, including a final fruitless search. Skipped
+circuits count repetitions after the first of each group.
+
+Times cover winner selection, advancing cursors, updating the owner and
+building the run or circuit records. Input, offering, grant settlement,
+trace expansion and ledger checks are outside the timer. The driver alternates
+order over three trials, prints raw times and medians, checks Rust counters
+and compares every expanded ledger with Python. Rust uses its own records
+and rotating queue. Durations include clock overhead on each tick.
+
 From the repository root, with the compiler path exported, its library beside
 it and Rust on PATH, run
 
 ```sh
 p=examples/programs/uploadpace
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out --grant threads=2 < "$p/fixtures/bounds.txt"
-python3 -B "$p/check.py" interpreter --through 10
-python3 -B "$p/check.py" native --through 10
+awk '{$1="byte"; print; $1="rounds"; print}' "$p/fixtures/speed.txt" |
+  "$VALVALIA_COMPILER" run "$p/profile.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out --grant clock
+python3 -B "$p/check.py" interpreter --through 11
+python3 -B "$p/check.py" native --through 11
 ```
 
 In the first case of [pointer.txt](fixtures/pointer.txt) each meter has one

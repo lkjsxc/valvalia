@@ -1,0 +1,28 @@
+// Reduced idle scan from the uneven workload. The single live client
+// follows five empty ones. Six scans per byte, 477 bytes.
+struct Slot { remaining: Vec<usize> }
+fn scan(slots: &[Slot], places: &[(usize, usize)]) -> usize {
+    let mut sent = 0usize;
+    let mut idle = 0usize;
+    let mut next = 0usize;
+    while sent < 477 {
+        let (slot, index) = places[next];
+        if slots[slot].remaining[index] > sent {
+            sent += 1;
+        } else {
+            idle += 1;
+        }
+        next = (next + 1) % places.len();
+    }
+    idle
+}
+pub fn main(mut clock: Clock, mut out: Stdout) {
+    let slots = vec![Slot { remaining: vec![0usize, 0, 0] },
+                     Slot { remaining: vec![0usize, 0, 477] }];
+    let places = [(0usize,0usize), (1,0), (0,1), (1,1), (0,2), (1,2)];
+    let start = clock.nanoseconds().unwrap();
+    let idle = scan(&slots, &places);
+    let elapsed = clock.nanoseconds().unwrap() - start;
+    assert!(idle == 2385);
+    out.write(format!("scan {} {}\n", idle, elapsed).as_bytes());
+}

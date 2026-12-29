@@ -1,3 +1,4 @@
+mod timing;
 use std::collections::VecDeque;
 use std::fmt::Write;
 use std::io::{self, Read};
@@ -57,7 +58,10 @@ enum Event {
 }
 
 fn simulate(mut link: (usize, usize), mut clients: Vec<(usize, usize)>,
-            jobs: &[Job], calendar: &[Vec<Event>], details: bool) -> Check<String> {
+            jobs: &[Job], calendar: &[Vec<Event>], mode: &str) -> Check<String> {
+    let mut stats = timing::Stats::default();
+    let timing = matches!(mode, "byte" | "rounds");
+    let details = mode != "send" && mode != "inspect";
     let mut circle: VecDeque<_> = (0..clients.len()).collect();
     let mut ready = vec![VecDeque::new(); clients.len()];
     let mut credit = vec![0; clients.len()];
@@ -97,6 +101,8 @@ fn simulate(mut link: (usize, usize), mut clients: Vec<(usize, usize)>,
         }
         let mut full = credit.clone();
         full.push(shared);
+        let timed = timing.then(|| stats.measure(jobs, &ready, &remaining, &credit, shared,
+                                                 circle.clone(), mode == "rounds"));
         let mut sends: Vec<(usize, usize, usize)> = vec![];
         while shared > 0 {
             let Some(skip) = circle.iter().position(|&i| !ready[i].is_empty() && credit[i] > 0)
@@ -117,6 +123,9 @@ fn simulate(mut link: (usize, usize), mut clients: Vec<(usize, usize)>,
             if remaining[job] == 0 {
                 ready[winner].pop_front();
             }
+        }
+        if let Some(answer) = timed {
+            answer.verify(circle[0], &sends);
         }
         for (id, start, len) in sends {
             writeln!(output, "send {t} {} {start} {len}", jobs[id].name).unwrap();
@@ -157,6 +166,7 @@ fn simulate(mut link: (usize, usize), mut clients: Vec<(usize, usize)>,
         }
         writeln!(output, "total {sent} {removed} {pending}").unwrap();
     }
+    if timing { output.insert_str(0, &stats.header()); }
     Ok(output)
 }
 
@@ -218,10 +228,11 @@ fn request(line: &str) -> Check<String> {
         jobs.push(Job { client, name, size });
     }
     match mode {
-        "send" | "ledger" | "offer" | "retry" | "fast" | "loan" | "copy" => simulate(link, clients, &jobs, &calendar, mode != "send"),
+        "send" | "ledger" | "offer" | "retry" | "fast" | "loan" | "copy" | "byte" | "rounds" =>
+            simulate(link, clients, &jobs, &calendar, mode),
         "inspect" => {
             if cancellation {
-                simulate(link, clients, &jobs, &calendar, false)?;
+                simulate(link, clients, &jobs, &calendar, mode)?;
             }
             Ok(format!("valid {ticks} {n} {events} {total}\n"))
         }
