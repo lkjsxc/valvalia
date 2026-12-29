@@ -1,12 +1,7 @@
 use crate::parse::{fault, Fault};
-use crate::pixels;
 use crate::clip::Clip;
-use std::collections::VecDeque;
-
-pub struct Frame {
-    pub id: usize,
-    pub raw: Vec<u8>,
-}
+use crate::store::Store;
+use crate::pending::Pending;
 
 pub struct Recorder {
     pub open: bool,
@@ -14,91 +9,62 @@ pub struct Recorder {
     pub height: usize,
     pub fps: usize,
     pub window: usize,
-    pending: crate::pending::Pending,
+    pub store: Store,
+    slots: Vec<Clip>,
+    pending: Pending,
     used: Vec<usize>,
-    next: usize,
-    live: VecDeque<usize>,
-    frames: Vec<Frame>,
 }
 
 impl Recorder {
     pub fn new(width: usize, height: usize, fps: usize, window: usize) -> Self {
+        let mut slots = Vec::new();
+        for _ in 0..4 { slots.push(Clip::idle()); }
         Recorder {
             open: width != 0,
             width, height, fps, window,
-            pending: crate::pending::Pending::new(),
+            slots,
+            pending: Pending::new(),
             used: Vec::new(),
-            next: 0,
-            live: VecDeque::with_capacity(window),
-            frames: Vec::new(),
+            store: Store::new(window),
         }
     }
 
     pub fn capture(&mut self, raw: Vec<u8>, out: &mut Stdout) -> Result<(), Fault> {
-        if self.next == 4096 {
+        if self.store.next == 4096 {
             return Err(fault(1, "limit"));
         }
-        if self.live.len() == self.window {
-            self.live.pop_front();
-        }
-        self.frames.push(Frame { id: self.next, raw });
-        self.live.push_back(self.next);
-        self.pending.advance(self.next);
-        self.next += 1;
+        let id = self.store.next;
+        self.store.push(raw, self.pending.len());
+        self.pending.advance(id, &mut self.slots);
         self.finish(false, out);
-        let first = self.pending.oldest(self.next - self.live.len());
-        while self.frames[0].id < first {
-            self.frames.remove(0);
-        }
         Ok(())
     }
 
     pub fn save(&mut self, name: usize, past: usize, future: usize, out: &mut Stdout) -> Result<(), Fault> {
-        if self.next == 0 { return Err(fault(1, "empty")); }
+        if self.store.available() == 0 { return Err(fault(1, "empty")); }
         if self.used.contains(&name) { return Err(fault(6, "name")); }
-        let clip = Clip {
-            name,
-            first: self.next - past.min(self.live.len()),
-            last: self.next - 1,
-            truncated: false,
-        };
+        let mut slot = 0usize;
+        while slot < 4 && self.slots[slot].name != 0 { slot += 1; }
+        if slot == 4 { return Err(fault(1, "full")); }
+
+        let first = self.store.next - past.min(self.store.available());
+        let last = self.store.next - 1;
+        self.store.retain(first, last);
+        self.slots[slot] = Clip { name, first, last, truncated: false };
         self.used.push(name);
-        self.pending.insert(clip, future);
+        self.pending.insert(slot, future);
         self.finish(false, out);
         Ok(())
     }
 
     pub fn finish(&mut self, end: bool, out: &mut Stdout) {
-        for clip in self.pending.take_ready(end) {
-            clip.export(self, out);
+        let ready = self.pending.take_ready(end, &mut self.slots);
+        for slot in ready {
+            self.slots[slot].export(self, out);
+            let start = self.slots[slot].first;
+            let stop = self.slots[slot].last + 1;
+            for id in start..stop { self.store.release(id); }
+            self.slots[slot] = Clip::idle();
         }
-    }
-
-    pub fn raw(&self, id: usize) -> &[u8] {
-        let index = id - self.frames[0].id;
-        &self.frames[index].raw
-    }
-
-    fn show_slice(&self, ids: &[usize], out: &mut Stdout) {
-        for id in ids { self.show(*id, out).unwrap(); }
-    }
-
-    pub fn rewind(&self, flat: bool, out: &mut Stdout) {
-        if flat {
-            let mut ids = Vec::with_capacity(self.live.len());
-            for id in self.live.iter() { ids.push(*id); }
-            self.show_slice(&ids, out);
-        } else {
-            for id in self.live.iter() { self.show(*id, out).unwrap(); }
-        }
-    }
-
-    pub fn show(&self, id: usize, out: &mut Stdout) -> Result<(), Fault> {
-        if id >= self.next || id < self.next - self.live.len() {
-            return Err(fault(5, "missing"));
-        }
-        let raw = self.raw(id);
-        out.write(format!("frame {} {}\n", id, pixels::hex(raw)).as_bytes());
-        Ok(())
     }
 }

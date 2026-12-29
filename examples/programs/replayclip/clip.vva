@@ -10,6 +10,10 @@ pub struct Clip {
 }
 
 impl Clip {
+    pub fn idle() -> Self {
+        Clip { name: 0, first: 0, last: 0, truncated: false }
+    }
+
     pub fn count(&self) -> usize {
         self.last - self.first + 1
     }
@@ -25,7 +29,7 @@ impl Clip {
     pub fn export(&self, rec: &Recorder, out: &mut Stdout) {
         self.header(rec, out);
         for id in self.first..self.last + 1 {
-            let raw = rec.raw(id);
+            let raw = rec.store.raw(id);
             out.write(pixels::hex(raw).as_bytes());
             out.write(b"\n");
         }

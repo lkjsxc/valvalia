@@ -1,5 +1,6 @@
 //! One script can contain several independent captures.
 mod clip;
+mod store;
 mod pending;
 mod parse;
 mod pixels;
@@ -44,7 +45,7 @@ fn execute(line: &str, rec: &mut Recorder, out: &mut Stdout) -> Result<(), Fault
                 }
                 "live" | "flat" => {
                     fields.done()?;
-                    rec.rewind(command == "flat", out);
+                    rec.store.rewind(command == "flat", out);
                 }
                 "save" => {
                     let name = fields.positive(4095)?;
@@ -53,10 +54,15 @@ fn execute(line: &str, rec: &mut Recorder, out: &mut Stdout) -> Result<(), Fault
                     fields.done()?;
                     rec.save(name, past, future, out)?;
                 }
+                "held" => {
+                    fields.done()?;
+                    rec.store.list(out);
+                }
                 "get" => {
                     let id = fields.number(4095)?;
                     fields.done()?;
-                    rec.show(id, out)?;
+                    if !rec.store.visible(id) { return Err(parse::fault(5, "missing")); }
+                    rec.store.show(id, out);
                 }
                 _ => {
                     let raw = pixels::decode(line.as_bytes(), rec.width * rec.height)?;

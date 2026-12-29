@@ -100,11 +100,24 @@ impl Capture {
                 let left = if f.words.clone().next().is_some() { f.num(0,32)? } else { 0 };
                 f.done()?;
                 if self.next == 0 { return Err((1,"empty")); }
-                if !self.used.insert(name) { return Err((6,"name")); }
+                if self.used.contains(&name) { return Err((6,"name")); }
+                if self.pending.len() == 4 { return Err((1,"full")); }
+                self.used.insert(name);
                 let take = past.min(self.frames.len());
                 let frames: VecDeque<_> = self.frames.iter().skip(self.frames.len()-take).cloned().collect();
                 self.pending.push(Request { name, left, frames });
                 self.finish(false);
+            }
+            "held" => {
+                f.done()?;
+                let mut held = std::collections::BTreeSet::new();
+                for (id, _) in &self.frames { held.insert(*id); }
+                for r in &self.pending {
+                    for (id, _) in &r.frames { held.insert(*id); }
+                }
+                print!("held");
+                for id in held { print!(" {id}"); }
+                println!();
             }
             "get" => {
                 let id = f.num(0,4095)?;

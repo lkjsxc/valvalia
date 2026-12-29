@@ -42,6 +42,11 @@ def simulate(script):
             seen.add(name)
             pending.append(Save(name, len(frames), past, *future))
             complete()
+        elif cmd == "held":
+            held = set(range(max(0, len(frames) - window), len(frames)))
+            for req in pending:
+                held.update(range(req.first, len(frames)))
+            rows.append("held" + "".join(f" {i}" for i in sorted(held)))
         elif cmd == "end":
             complete(True)
         else:

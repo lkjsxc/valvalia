@@ -6,8 +6,8 @@ with its library beside it. Rust and Python 3 are required for the comparison.
 ```sh
 P=examples/programs/replayclip
 "$VALVALIA_COMPILER" run "$P/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$P/fixtures/01-capture.in"
-python3 -B "$P/check.py" interpreter --through 4
-python3 -B "$P/check.py" native --through 4
+python3 -B "$P/check.py" interpreter --through 5
+python3 -B "$P/check.py" native --through 5
 rustc --edition=2021 -O "$P/witness.rs" -o target/replay-rust
 target/replay-rust < "$P/fixtures/01-capture.in"
 ```
@@ -34,3 +34,8 @@ hex rows, one complete gray8 frame each. FIRST and LAST are inclusive.
 An optional Q after P requests 0–32 future accepted frames. Q defaults
 to zero. Saves becoming ready together export in trigger order. An explicit
 `end` exports short intervals with TRUNCATED set to 1.
+
+There are four active slots. A fifth request fails without consuming its name.
+`held` lists stored IDs in order, including evicted frames still needed by a
+save. Each frame has at most five claims. At most WINDOW + 4 × (WINDOW + 32)
+frame payloads can be live, at most 288 × 4096 bytes. Eviction precedes insertion.

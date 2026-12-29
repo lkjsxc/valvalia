@@ -1,0 +1,110 @@
+//! The only long-lived capture payloads live here. Each ID has one claim
+//! for window membership and one for every outstanding export using it.
+use std::collections::VecDeque;
+
+struct Frame {
+    id: usize,
+    users: usize,
+    raw: Vec<u8>,
+}
+
+pub struct Store {
+    live: VecDeque<usize>,
+    frames: Vec<Frame>,
+    window: usize,
+    pub next: usize,
+}
+
+impl Store {
+    pub fn new(window: usize) -> Self {
+        Store {
+            live: VecDeque::with_capacity(window),
+            frames: Vec::new(),
+            window,
+            next: 0,
+        }
+    }
+
+    pub fn available(&self) -> usize {
+        self.live.len()
+    }
+
+    pub fn visible(&self, id: usize) -> bool {
+        id < self.next && id >= self.next - self.live.len()
+    }
+
+    pub fn push(&mut self, raw: Vec<u8>, waiting: usize) {
+        if self.live.len() == self.window {
+            let old = self.live.pop_front().unwrap();
+            self.release(old);
+        }
+        let id = self.next;
+        self.next += 1;
+        self.live.push_back(id);
+        self.frames.push(Frame { id, raw, users: 1 + waiting });
+        // At most four clips, each retaining W past and 32 future.
+        assert!(self.frames.len() <= self.window + 4 * (self.window + 32));
+    }
+
+    fn index(&self, id: usize) -> usize {
+        // Sorted by ID even when retired intervals leave holes.
+        let mut lo = 0usize;
+        let mut hi = self.frames.len();
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            if self.frames[mid].id < id { lo = mid + 1; }
+            else { hi = mid; }
+        }
+        assert!(lo < self.frames.len() && self.frames[lo].id == id);
+        lo
+    }
+
+    pub fn raw(&self, id: usize) -> &[u8] {
+        &self.frames[self.index(id)].raw
+    }
+
+    pub fn retain(&mut self, first: usize, last: usize) {
+        for id in first..last + 1 {
+            let at = self.index(id);
+            assert!(self.frames[at].users < 5);
+            self.frames[at].users += 1;
+        }
+    }
+
+    pub fn release(&mut self, id: usize) {
+        let at = self.index(id);
+        if self.frames[at].users == 1 {
+            self.frames.remove(at);
+        } else {
+            self.frames[at].users -= 1;
+        }
+    }
+
+    pub fn list(&self, out: &mut Stdout) {
+        let mut line = String::from("held");
+        for frame in &self.frames {
+            line.push_str(&format!(" {}", frame.id));
+        }
+        line.push('\n');
+        out.write(line.as_bytes());
+    }
+
+    pub fn rewind(&self, flat: bool, out: &mut Stdout) {
+        if flat {
+            let mut ids = Vec::with_capacity(self.live.len());
+            for id in self.live.iter() { ids.push(*id); }
+            self.show_slice(&ids, out);
+        } else {
+            for id in self.live.iter() { self.show(*id, out); }
+        }
+    }
+
+    fn show_slice(&self, ids: &[usize], out: &mut Stdout) {
+        for id in ids { self.show(*id, out); }
+    }
+
+    pub fn show(&self, id: usize, out: &mut Stdout) {
+        let hex = crate::pixels::hex(self.raw(id));
+        out.write(format!("frame {} {}\n", id, hex).as_bytes());
+    }
+}
