@@ -6,6 +6,7 @@ import subprocess
 import time
 import oracle
 import speed
+import ownership
 import shutil
 
 HERE = Path(__file__).resolve().parent
@@ -56,6 +57,13 @@ def check(engine, stage, suite):
     start = time.monotonic()
     WORK.mkdir(parents=True, exist_ok=True)
     cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
+    if suite == "ownership" or (stage >= 12 and suite == "all"):
+        if stage < 12:
+            raise ValueError("ownership starts at stage 12")
+        count = ownership.check(engine, V, FLAGS, WORK)
+        print(f"{engine} through {stage} {suite} complete {count}/12 ownership cases")
+        if suite == "ownership":
+            return
     if suite.startswith("speed-") or (stage >= 11 and suite == "all"):
         if stage < 11:
             raise ValueError("speed starts at stage 11")
@@ -136,8 +144,8 @@ def check(engine, stage, suite):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=["interpreter", "native"])
-    p.add_argument("--through", type=int, required=True, choices=range(1, 12))
-    p.add_argument("--suite", default="all", choices=["all", "one", "two", "two-odd", "two-even", "core", "speed-small", "speed-large",
+    p.add_argument("--through", type=int, required=True, choices=range(1, 13))
+    p.add_argument("--suite", default="all", choices=["all", "one", "two", "two-odd", "two-even", "core", "ownership", "speed-small", "speed-large",
         *[f"speed-{tag}-{kind}{policy}" for tag in ("small", "large")
           for kind in ("clean", "fifth") for policy in ("", "-retain", "-rebuild")]])
     args = p.parse_args()

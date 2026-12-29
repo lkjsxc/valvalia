@@ -12,8 +12,8 @@ D=examples/programs/bookletrun
 V="$VALVALIA_COMPILER"
 "$V" run "$D/main.vva" --no-store --library-dir "${V%/*}/library" --engine native \
     --grant input --grant out < "$D/fixtures/duplex.in"
-python3 -B "$D/check.py" interpreter --through 10
-python3 -B "$D/check.py" native --through 10
+python3 -B "$D/check.py" interpreter --through 12
+python3 -B "$D/check.py" native --through 12
 mkdir -p target
 rustc --edition=2021 -O "$D/reference.rs" -o target/booklet-reference
 target/booklet-reference < "$D/fixtures/duplex.in"
@@ -47,6 +47,14 @@ for a malformed line.
   fields, F or B, then the left and right page. Follow these lines in order.
   The last front on a tray is the first back. Keep each pair in its
   printed orientation. A new front batch starts after the last back.
+* `replay` takes zero or more acknowledgements after the header, each
+  `ok JOB SERIAL SIDE`. Use F or B for SIDE. Both numbers must be
+  between 1 and 1000000000. The limit is 4096 events including cancel.
+  Replay always starts at the beginning. A refused record gives its
+  one-based event index and reason. Only an acknowledgement for the
+  expected job, serial and side advances the run. A `next` line has the
+  same fields as `ok` and describes an uncharged proposal. Append another
+  record to the line and run again to continue.
 
 For example the second job in [duplex.in](fixtures/duplex.in) uses one
 tray. Feeding the backs in the order of the fronts would print page 4
@@ -55,13 +63,8 @@ The check makes that one change in a scratch copy and requires the exact
 wrong reading order. Python builds the pages by turning blank leaves and
 tracks physical serials on a separate stack. The Rust comparison uses
 scoped threads for independent sections and its own physical stack.
-* `replay` takes zero or more acknowledgements after the header, each
-  `ok JOB SERIAL SIDE`. Use F or B for SIDE. The limit is 4096 events.
-  Replay always starts at the beginning. A refused record gives its
-  one-based event index and reason. Only an acknowledgement for the
-  expected job, serial and side advances the run. A `next` line has the
-  same fields as `ok` and describes an uncharged proposal. Append another
-  record to the line and run again to continue.
+It checks job headers and clean plans. It accepts a replay header
+alone for the parser comparison. Python checks the replay event protocol.
 
 ## Jams and retry order
 
@@ -209,3 +212,25 @@ python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import speed; print(
     "$V" run "$D/probes/words.vva" --engine interpreter --no-store \
     --library-dir "${V%/*}/library" --grant input --grant clock --grant out
 ```
+
+## Ownership controls
+
+Run `--through 12 --suite ownership` on either engine to materialize
+[the paired examples](ownership.py) under `target/bookletrun/ownership`.
+Each pair changes one expression. The harness checks the successful
+value, the refusal code and the line of the mistake, then runs the
+corresponding Rust comparison with an ordinary non-Copy ticket.
+
+| Mistake | valvalia | Rust 1.97 |
+|---|---|---|
+| File a ticket twice | E_MOVE | E0382 |
+| Abandon a ticket on cancel | E_OBLIGATION | accepts |
+| Reuse a ticket after pushing it | E_MOVE | E0382 |
+| Push under a live view of the top | E_BORROW | E0502 |
+| Deliver one batch twice | E_MOVE | E0382 |
+| Give two workers the same mutable section | E_BORROW | E0499 |
+
+A token constrains normal exits after issue. It cannot prove that a
+physical feed was reported, that the printer loaded the proposed pages,
+or that the program issued the right ticket. The log, destination and
+fold checks address distinct parts of that problem.
