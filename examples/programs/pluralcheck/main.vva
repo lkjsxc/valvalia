@@ -1,3 +1,4 @@
+mod cover;
 mod grid;
 mod search;
 mod eval;
@@ -19,8 +20,8 @@ fn execute(req: &Request, out: &mut String) -> Result<(), Fault> {
         return Ok(());
     }
     if req.mode.as_str() == "at" { return eval::at(req, out); }
-    if req.mode.as_str() == "grid" { return grid::compare(req, out); }
-    if req.mode.as_str() == "scan" { return search::check(req, out); }
+    if req.mode.as_str() == "grid" || req.mode.as_str() == "regrid" { return grid::compare(req, out); }
+    if req.mode.as_str() == "scan" || req.mode.as_str() == "check" || req.mode.as_str() == "points" { return search::check(req, out); }
     if req.mode.as_str() != "keys" || !req.args.is_empty() {
         return Err(command_error("arguments"));
     }

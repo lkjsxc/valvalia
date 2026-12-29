@@ -1,5 +1,7 @@
 """Independent byte-for-byte checks. Run from the repository root."""
 import argparse
+from mutant import mutation
+from oracle import ranges, representatives
 import os
 from pathlib import Path
 import subprocess
@@ -86,6 +88,14 @@ def cases(stage):
                "de C extra\nz A pass\nz B missing\n")
 
 
+    if stage >= 6:
+        yield from matrix("regrid")
+        for a, b, m in ranges():
+            yield frame(f"points {m}", a, b), f"fr K {representatives(a, b, m)}\n"
+            if m <= 4095:
+                yield frame(f"scan {m}", a, b), "fr K " + report(a, b, range(m+1))
+
+
 def run(cmd, data=b"", timeout=600):
     result = subprocess.run(cmd, input=data, stdout=subprocess.PIPE, timeout=timeout)
     result.check_returncode()
@@ -119,12 +129,19 @@ def check(engine, stage):
         compare("rust", run([model], "".join(lines).encode()), answers, lines)
         print(f"Rust matched {len(twins)} replies")
     compare(engine, run(cmd, data), expected, requests)
+    if stage >= 6:
+        sample = (HERE / "fixtures/exception.txt").read_bytes()
+        start = data.index(sample)
+        i = data[:start].count(b".\n")
+        correct = "".join(s + ".\n" for s in outputs[i:i+2]).encode()
+        (WORK / f"original-{engine}").write_bytes(correct)
+        mutation(HERE, WORK, engine, cmd, run, correct)
     print(f"PASS {engine} through {stage}, complete {len(outputs)}/{len(requests)} replies")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 6))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 7))
     args = parser.parse_args()
     check(args.engine, args.through)

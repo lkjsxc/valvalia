@@ -5,8 +5,8 @@ Run from the repository root with `VALVALIA_COMPILER` set to the compiler beside
 ```sh
 p=examples/programs/pluralcheck
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$p/fixtures/keys.txt"
-python3 -B "$p/check.py" interpreter --through 5
-python3 -B "$p/check.py" native --through 5
+python3 -B "$p/check.py" interpreter --through 6
+python3 -B "$p/check.py" native --through 6
 ```
 
 Send LF lines. A request starts with `keys M`, where M is the inclusive maximum count
@@ -50,3 +50,15 @@ For a possible key rename, `grid M` compares all source keys with all keys in
 one translation. It prints both keys and the least mismatch or `pass` for each
 pair. It tabulates each template once per count. The 2000000 budget covers
 all nodes plus (keys + pairs) times (distinct names + 1) per count.
+
+Use `check M` for the full range. `points M` shows the tested counts and
+`regrid M` uses one joint cover for the whole grid. Collect exact constants
+from both trees, including nested, unselected arms. Keep every distinct one
+in range, then the least remaining count for each residue modulo 60, if any.
+Every other count fails all exact tests and has the same remainder as its
+representative for every permitted divisor, since each divides 60. Induction
+through the selected arms gives the same sequence of names. Sorting puts
+the smallest witness first. There are at most 60 plus the number of distinct
+in-range exact constants. The mutation check in `check.py` substitutes 0..59
+in a scratch copy and requires the precise failure in `fixtures/exception.txt`
+to disappear at 61 while the result through 60 stays unchanged.

@@ -49,7 +49,14 @@ pub fn compare(req: &Request, out: &mut String) -> Result<(), Fault> {
         collect(tree, &mut names);
         nodes += tree.nodes.len();
     }
-    let points = all(req.max)?;
+    let points = if req.mode.as_str() == "grid" {
+        all(req.max)?
+    } else {
+        let mut classes = crate::cover::empty();
+        for tree in &a { classes.include(tree, req.max); }
+        for tree in &b { classes.include(tree, req.max); }
+        classes.finish(req.max)
+    };
     // Charge both profile construction and all possible cell comparisons.
     let cells = a.len() * b.len() + a.len() + b.len();
     let per_count = nodes + cells * (names.len() + 1);

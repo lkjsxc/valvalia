@@ -47,12 +47,22 @@ pub fn check(req: &Request, out: &mut String) -> Result<(), Fault> {
     if !req.args.is_empty() { return Err(command_error("arguments")); }
     let mut work = 2000000usize;
     let left = compile(&req.source)?;
-    let points = all(req.max)?;
+    let exhaustive = req.mode.as_str() == "scan";
+    if exhaustive && req.max > 4095 { return Err(command_error("scan")); }
     for book in &req.locales {
         let right = compile(book)?;
         for p in align(&req.source, book) {
             if absent(&req.source, book, &p, out) { continue; }
             let plan = prepare(&left[p.left], &right[p.right]);
+            let points = if exhaustive {
+                all(req.max)?
+            } else {
+                crate::cover::representatives(plan.a, plan.b, req.max)
+            };
+            if req.mode.as_str() == "points" {
+                out.push_str(&format!("{} {} {:?}\n", book.id, req.source.rows[p.left].key, points));
+                continue;
+            }
             reserve(&mut work, &plan, points.len())?;
             let result = scan(&plan, &points);
             out.push_str(&format!("{} {} ", book.id, req.source.rows[p.left].key));

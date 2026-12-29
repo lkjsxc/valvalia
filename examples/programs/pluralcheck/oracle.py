@@ -23,6 +23,11 @@ def shared(stage):
             yield "tokens 0", a, b, lexical(a, b)
 
 
+    if stage >= 6:
+        for a, b, m in ranges():
+            yield f"check {m}", a, b, "fr K " + report(a, b, exact_or_scan(a, b, m))
+
+
 def evaluate(text, n):
     """Find the matching separators anew for each selected expression."""
     from collections import Counter
@@ -99,3 +104,33 @@ def matrix(mode):
         witness = min(failures) if failures else "pass"
         expected.append(f"{keys[i//36]} {keys[i%36]} {witness}\n")
     yield f"{mode} 65\n@\n{body}@fr\n{body}.\n", "".join(expected)
+
+
+def representatives(a, b, maximum):
+    exact = {int(x) for x in re.findall(r"\[=(\d+)\|", a+b) if int(x) <= maximum}
+    base = set()
+    for r in range(60):
+        for n in range(r, maximum+1, 60):
+            if n not in exact:
+                base.add(n)
+                break
+    return sorted(exact | base)
+
+
+def ranges():
+    yield "$file", "[=61|$item|$file]", 60
+    yield "$file", "[=61|$item|$file]", 120
+    yield "[=0|$zero|$n]", "$n", 0
+    yield "[=1000000000|$file|$n]", "$n", 10**9
+    yield "[=0|$a|[=60|$a|[=120|$a|$b]]]", "$a", 10**9
+    yield "[=61|[=61|$file|$x]|$n]", "[=61|$file|$n]", 10**9
+    yield "[%5=2|[=62|$z|$q]|$a]", "[%5=2|$q|$a]", 127
+    yield "[%4=2|$x|$y]", "[%6=2|$x|$y]", 90
+
+
+def exact_or_scan(a, b, maximum):
+    if maximum < 4096:
+        return range(maximum + 1)
+    assert "[%" not in a+b
+    exact = {int(x) for x in re.findall(r"\[=(\d+)\|", a+b) if int(x) <= maximum}
+    return sorted(exact | {next(n for n in range(maximum+1) if n not in exact)})
