@@ -1,4 +1,5 @@
 """Run one engine against the same batches as the Rust comparison."""
+import oracle
 import argparse
 import difflib
 import os
@@ -12,6 +13,8 @@ FIX = HERE / "fixtures"
 
 
 def cases(through):
+    if through >= 4:
+        yield from oracle.exhaustive()
     for n in range(1, through + 1):
         base = FIX / f"{n:02}"
         yield base.name, base.with_suffix(".in").read_text(), base.with_suffix(".out").read_text()
@@ -52,7 +55,7 @@ def run(engine, through, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 4))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 5))
     args = parser.parse_args()
     target = ROOT / "target"
     target.mkdir(exist_ok=True)

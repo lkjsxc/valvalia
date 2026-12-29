@@ -17,3 +17,13 @@ pub fn result(out: &mut String, book: &Catalogue, answer: &Answer) {
         out.push('\n');
     }
 }
+
+pub fn changes(out: &mut String, book: &Catalogue, old: &crate::model::Lock, new: &crate::model::Lock) {
+    let score = crate::rank::cost(old, new, &book.order);
+    out.push_str(&format!("changes {} added {}\n", score.changes, score.additions));
+    for &id in &book.order {
+        if old[id] != new[id] {
+            out.push_str(&format!("delta {} {} {}\n", book.name(id), old[id], new[id]));
+        }
+    }
+}

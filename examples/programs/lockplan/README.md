@@ -1,3 +1,37 @@
 # Lock Plan
 
 Read batches from standard input. A line containing just a dot ends a batch.
+
+Start each batch with one command, then give the releases and projects in
+that order. The last batch may end at EOF. Use LF and separate fields by
+spaces or tabs. Blank lines are skipped and still count toward line numbers.
+
+```text
+update
+release app 1 codec 1 2
+release app 2 codec 1 2
+release codec 1 io 1 1
+release codec 2 io 2 2
+release io 1
+release io 2
+project tools app 2 2
+old app 1 codec 1 io 1
+.
+```
+
+A release has a name and version. A project has just a name. Finish either
+line with zero or more triples of package, minimum, maximum. Both bounds
+are inclusive. Each old line adds name and version pairs to the preceding
+project. A name can occur only once in a project's lock.
+
+* `list` takes only releases. It sorts them by ASCII name and numeric version.
+* `check` checks the supplied lock against all reachable requirements.
+* `solve` returns the first solution, deciding names in ASCII order and
+  trying the newest matching release first.
+* `update` searches all solutions. It first minimizes old entries lost or
+  changed, then new entries. The greatest version vector in ASCII name
+  order wins ties. Absence is zero, including in the printed deltas.
+
+Use `budget N` before the first project to change the 4096 trial budget
+per search. A search stopped early prints `limit search` even if some
+candidate worked. An exhausted search without a solution prints `impossible`.

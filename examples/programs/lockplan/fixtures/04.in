@@ -1,0 +1,31 @@
+update
+release app 1 codec 1 2
+release app 2 codec 1 2
+release codec 1 io 1 1
+release codec 2 io 2 2
+release io 1
+release io 2
+project upgrade app 2 2
+old app 1 codec 1 io 1
+project forced app 2 2 codec 2 2
+old app 1 codec 1 io 1
+project unchanged app 2 2
+old app 2 codec 1 io 1
+project tie app 1 2
+old removed 9
+project removed
+old app 1 codec 1 io 1
+.
+update
+release x 1
+release x 2 y 1 1
+release y 1
+project fewer x 1 2
+.
+update
+budget 1
+release x 1
+release x 2
+project partial x 1 2
+old x 1
+.

@@ -1,3 +1,4 @@
+use crate::rank::{better, cost, Cost};
 use crate::model::{Catalogue, Key, Lock, Range, NAMES};
 
 // The worker sees the index in release order but has no way to look up
@@ -56,18 +57,24 @@ pub struct Search {
     log: Vec<Undo>,
     stack: Vec<Frame>,
     extend: bool,
+    old: Lock,
+    optimum: Cost,
+    exhaustive: bool,
     budget: usize,
     pub answer: Answer,
 }
 
 impl Search {
-    pub fn new(roots: &[Range], budget: usize) -> Self {
+    pub fn new(roots: &[Range], budget: usize, old: Lock, exhaustive: bool) -> Self {
         let mut search = Search {
             pending: [Bounds { low: 0, high: 0 }; NAMES],
             chosen: [0; NAMES],
             log: Vec::new(),
             stack: Vec::new(),
             extend: true,
+            old,
+            optimum: Cost { changes: 0, additions: 0 },
+            exhaustive,
             budget,
             answer: Answer {
                 found: false,
@@ -157,9 +164,15 @@ impl Search {
                     self.stack.push(Frame { id, mark: self.log.len(), next: list.end[id] });
                 }
                 None => {
-                    self.answer.found = true;
-                    self.answer.lock = self.chosen;
-                    return None;
+                    let score = cost(&self.old, &self.chosen, &list.order);
+                    if !self.answer.found || better(score, self.optimum, &self.chosen, &self.answer.lock, &list.order) {
+                        self.answer.found = true;
+                        self.answer.lock = self.chosen;
+                        self.optimum = score;
+                    }
+                    if !self.exhaustive {
+                        return None;
+                    }
                 }
             }
         }
@@ -167,8 +180,8 @@ impl Search {
     }
 }
 
-pub fn solve(book: &Catalogue, list: &Index, roots: &[Range], budget: usize) -> Answer {
-    let mut search = Search::new(roots, budget);
+pub fn solve(book: &Catalogue, list: &Index, p: &crate::model::Project, budget: usize, update: bool) -> Answer {
+    let mut search = Search::new(&p.roots, budget, p.old, update);
     while let Some(i) = search.advance(list) {
         search.apply(&book.releases[i].needs);
     }

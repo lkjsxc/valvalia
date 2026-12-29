@@ -1,3 +1,4 @@
+#[path="rank.vva"] mod rank;
 #[path="output.vva"] mod output;
 #[path="search.vva"] mod search;
 #[path="owner.vva"] mod owner;

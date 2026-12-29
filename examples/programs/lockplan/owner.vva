@@ -9,9 +9,12 @@ pub fn dispatch(batch: Batch) -> String {
     let mut out = String::new();
     for p in &batch.projects {
         out.push_str(&format!("project {}\n", p.name));
-        if batch.command == "solve" {
-            let answer = crate::search::solve(&batch.book, &list, &p.roots, batch.budget);
+        if batch.command != "check" {
+            let answer = crate::search::solve(&batch.book, &list, p, batch.budget, batch.command != "solve");
             crate::output::result(&mut out, &batch.book, &answer);
+            if batch.command != "solve" && answer.found && !answer.limit {
+                crate::output::changes(&mut out, &batch.book, &p.old, &answer.lock);
+            }
             continue;
         }
         match validate(&batch.book, &p.roots, &p.old) {

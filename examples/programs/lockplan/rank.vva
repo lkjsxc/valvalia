@@ -1,0 +1,37 @@
+use crate::model::Lock;
+
+#[derive(Clone, Copy)]
+pub struct Cost {
+    pub changes: usize,
+    pub additions: usize,
+}
+
+pub fn cost(old: &Lock, candidate: &Lock, order: &[usize]) -> Cost {
+    let mut changes = 0usize;
+    let mut additions = 0usize;
+    for &id in order {
+        if old[id] != candidate[id] {
+            if old[id] == 0 {
+                additions += 1;
+            } else {
+                changes += 1;
+            }
+        }
+    }
+    Cost { changes, additions }
+}
+
+pub fn better(a: Cost, b: Cost, new: &Lock, best: &Lock, order: &[usize]) -> bool {
+    if a.changes != b.changes {
+        return a.changes < b.changes;
+    }
+    if a.additions != b.additions {
+        return a.additions < b.additions;
+    }
+    for &id in order {
+        if new[id] != best[id] {
+            return new[id] > best[id];
+        }
+    }
+    false
+}
