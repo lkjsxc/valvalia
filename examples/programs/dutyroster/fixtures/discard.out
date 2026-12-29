@@ -1,0 +1,4 @@
+reject gap 0 30
+span 0 60 1.0=Ada
+span 60 120 2.0=Ben
+totals 0 120 0

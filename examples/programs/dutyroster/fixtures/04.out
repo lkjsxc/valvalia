@@ -1,0 +1,9 @@
+span -3 4 -
+totals 7 0 0
+span 15 30 9.0=Ali
+span 30 90 2.0=Ali 9.0=Ali 12.0=Gil
+span 90 100 3.0=Han 4.0=Pat
+span 100 105 4.0=Pat
+span 105 120 -
+totals 15 20 70
+error 55 9 interval

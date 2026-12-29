@@ -1,0 +1,62 @@
+use crate::inventory::Inventory;
+use crate::protocol::Proposal;
+
+// Logical payload bytes using fixed-width integer and tag fields.
+// Shared memory and allocator metadata are intentionally excluded.
+const DUTY_BYTES: usize = 32;
+const TASK_BYTES: usize = 42;
+const PROBLEM_BYTES: usize = 9;
+const ROW_BYTES: usize = 75;
+
+pub struct Counters {
+    pub fresh: bool,
+    pub expanded: usize,
+    pub examined: usize,
+    pub staged: usize,
+    pub bytes: usize,
+}
+
+impl Counters {
+    pub fn new(fresh: bool) -> Counters {
+        Counters {
+            fresh,
+            expanded: 0,
+            examined: 0,
+            staged: 0,
+            bytes: 0,
+        }
+    }
+
+    pub fn include(&mut self, part: &Counters) {
+        self.expanded += part.expanded;
+        self.examined += part.examined;
+        self.staged += part.staged;
+        self.bytes += part.bytes;
+    }
+
+    pub fn proposal(&mut self, tasks: usize, patches: usize, reply: &Proposal) {
+        self.staged += patches;
+        // Request ID, endpoints, task count, routed tasks.
+        self.bytes += 32 + TASK_BYTES * tasks;
+        // Reply ID, team and four vector lengths, then the vectors.
+        let n = reply.removed.len() + reply.added.len() + reply.unchanged.len();
+        self.bytes += 48 + n * DUTY_BYTES + reply.errors.len() * PROBLEM_BYTES;
+    }
+
+    pub fn decision(&mut self) {
+        // ID and outcome, then ID, team, outcome and application flag.
+        self.bytes += 9 + 18;
+    }
+
+    pub fn inventory(&mut self, report: &Inventory) {
+        // Request ID, reply ID and team, two vector lengths.
+        self.bytes += 40 + report.rows.len() * ROW_BYTES + report.starts.len() * DUTY_BYTES;
+    }
+
+    pub fn summary(&self) -> String {
+        format!(
+            "counts {} {} {} {}\n",
+            self.expanded, self.examined, self.staged, self.bytes
+        )
+    }
+}

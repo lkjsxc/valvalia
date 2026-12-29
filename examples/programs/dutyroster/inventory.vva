@@ -1,0 +1,116 @@
+// Both projections are requested directly from the live worker. Scanning
+// original rows alone could conceal a stale index entry after an undo.
+use crate::edit::Override;
+use crate::live::{Live, Row};
+use crate::series::{self, Duty};
+
+pub struct Record {
+    pub key: usize,
+    pub row: Row,
+}
+
+pub struct Inventory {
+    pub id: usize,
+    pub team: usize,
+    pub rows: Vec<Record>,
+    pub starts: Vec<Duty>,
+}
+
+pub fn capture(id: usize, team: usize, live: &Live) -> Inventory {
+    let mut rows = Vec::new();
+    for (key, row) in &live.rows {
+        rows.push(Record {
+            key: *key,
+            row: *row,
+        });
+    }
+    let starts = live.starts.ordered();
+    Inventory {
+        id,
+        team,
+        rows,
+        starts,
+    }
+}
+
+fn interval(d: Option<Duty>) -> String {
+    match d {
+        Some(value) => format!("{}..{}", value.start, value.end),
+        None => String::from("-"),
+    }
+}
+
+fn kind(change: Override) -> &'static str {
+    match change {
+        Override::Original => "base",
+        Override::Cancelled => "cancel",
+        Override::Moved(_) => "move",
+    }
+}
+
+pub fn describe(all: &[Inventory], transaction: usize) -> String {
+    let mut text = String::new();
+    for inv in all {
+        text.push_str(&format!("live {} {}\n", transaction, inv.team));
+        for item in &inv.rows {
+            let key = series::label(item.key);
+            let original = interval(item.row.original);
+            let status = kind(item.row.change);
+            let current = interval(item.row.current());
+            text.push_str(&format!("row {key} {original} {status} {current}\n"));
+        }
+        for d in &inv.starts {
+            let key = series::label(d.key);
+            text.push_str(&format!("start {} {} {}\n", d.start, d.end, key));
+        }
+    }
+    text
+}
+
+fn same_duty(a: Duty, b: Duty) -> bool {
+    a.key == b.key && a.series == b.series && a.start == b.start && a.end == b.end
+}
+
+pub fn same_entry(a: Option<Duty>, b: Option<Duty>) -> bool {
+    match (a, b) {
+        (Some(left), Some(right)) => same_duty(left, right),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+pub fn unchanged(before: &[Inventory], after: &[Inventory]) {
+    assert!(before.len() == after.len());
+    for n in 0..before.len() {
+        let a = &before[n];
+        let b = &after[n];
+        assert!(a.team == b.team);
+        assert!(a.rows.len() == b.rows.len());
+        assert!(a.starts.len() == b.starts.len());
+        for i in 0..a.rows.len() {
+            let old = &a.rows[i];
+            let new = &b.rows[i];
+            assert!(old.key == new.key);
+            same_row(&old.row, &new.row);
+        }
+        for i in 0..a.starts.len() {
+            assert!(same_duty(a.starts[i], b.starts[i]));
+        }
+    }
+}
+
+pub fn flatten(all: &[Inventory]) -> Vec<Duty> {
+    let mut out = Vec::new();
+    for inv in all {
+        for duty in &inv.starts {
+            out.push(*duty);
+        }
+    }
+    out
+}
+
+pub fn same_row(old: &Row, new: &Row) {
+    assert!(kind(old.change) == kind(new.change));
+    assert!(same_entry(old.original, new.original));
+    assert!(same_entry(old.current(), new.current()));
+}

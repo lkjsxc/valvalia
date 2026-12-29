@@ -1,0 +1,260 @@
+// Keep command framing separate from the live roster. In particular, a
+// damaged batch header cannot turn following edits into single commands.
+use crate::batch::{Batch, Reason};
+use crate::coverage;
+use crate::parse::{self, Fault, Fields};
+use crate::protocol::Decision;
+use crate::roster::Book;
+use crate::round;
+use crate::transaction::{self, Transaction};
+
+enum Phase {
+    Ready,
+    Collecting(Batch),
+    Rejecting,
+    Waiting(Transaction),
+    Closed,
+}
+
+enum End {
+    Publish,
+    Hold,
+    Lose,
+}
+
+fn terminator(fields: &Fields) -> Option<End> {
+    if fields.len() != 1 {
+        return None;
+    }
+    match fields.word(0) {
+        "end" => Some(End::Publish),
+        "hold" => Some(End::Hold),
+        "lose" => Some(End::Lose),
+        _ => None,
+    }
+}
+
+fn starts_batch(line: &str) -> bool {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() && (bytes[i] == b' ' || bytes[i] == b'\t') {
+        i += 1;
+    }
+    if !bytes[i..].starts_with(b"batch") {
+        return false;
+    }
+    let after = i + 5;
+    after == bytes.len() || bytes[after] == b' ' || bytes[after] == b'\t'
+}
+
+enum Resolution {
+    Preview,
+    Replay(usize),
+    Abort,
+    Decide,
+}
+
+fn resolution(f: &Fields, id: usize) -> Result<Resolution, Fault> {
+    match f.word(0) {
+        "preview" => {
+            f.expect(1)?;
+            Ok(Resolution::Preview)
+        }
+        "replay" => {
+            f.expect(2)?;
+            let earlier = f.number(1, 1, id as i64 - 1, "old-id")?;
+            Ok(Resolution::Replay(earlier as usize))
+        }
+        "abort" => {
+            f.expect(1)?;
+            Ok(Resolution::Abort)
+        }
+        "decide" => {
+            f.expect(1)?;
+            Ok(Resolution::Decide)
+        }
+        _ => Err(f.fault(0, "decision-pending")),
+    }
+}
+
+pub struct Session {
+    book: Book,
+    phase: Phase,
+}
+
+impl Session {
+    pub fn new() -> Session {
+        Session {
+            book: Book::new(),
+            phase: Phase::Ready,
+        }
+    }
+
+    pub fn command(&mut self, line: &str, row: usize) -> String {
+        let result = match parse::fields(line) {
+            Ok(fields) => self.dispatch(&fields),
+            Err(error) => self.bad_line(line, error),
+        };
+        match result {
+            Ok(text) => text,
+            Err(e) => format!("error {row} {} {}\n", e.col, e.what),
+        }
+    }
+
+    fn bad_line(&mut self, line: &str, e: Fault) -> Result<String, Fault> {
+        match &mut self.phase {
+            Phase::Collecting(batch) => {
+                batch.fail(Reason::Syntax);
+                return Ok(String::new());
+            }
+            Phase::Rejecting => return Ok(String::new()),
+            Phase::Ready => {
+                if starts_batch(line) {
+                    self.phase = Phase::Rejecting;
+                }
+            }
+            _ => {}
+        }
+        Err(e)
+    }
+
+    fn begin(&mut self, fields: &Fields) -> Result<String, Fault> {
+        self.phase = Phase::Rejecting;
+        let window = coverage::window(fields)?;
+        self.phase = Phase::Collecting(Batch::begin(window));
+        Ok(String::new())
+    }
+
+    fn submit(&mut self, batch: Batch, end: End) -> String {
+        // The byte limit on this session bounds the number of requests.
+        self.book.serial += 1;
+        let id = self.book.serial;
+        let mut answer = String::new();
+        let lose_replies = match &end {
+            End::Lose => true,
+            _ => false,
+        };
+        let options = transaction::Options {
+            trace: self.book.trace,
+            verify: self.book.verify,
+            lose_replies,
+        };
+        let pending = transaction::propose(
+            id,
+            batch,
+            &self.book.series,
+            &self.book.zones,
+            &mut self.book.workers,
+            options,
+            &mut answer,
+        );
+        match end {
+            End::Hold => {
+                self.phase = Phase::Waiting(pending);
+                answer.push_str(&format!("held {id}\n"));
+            }
+            _ => {
+                pending.settle(&mut self.book.workers, self.book.trace, &mut answer);
+                self.book.verify_all();
+            }
+        }
+        answer
+    }
+
+    fn resolve(&mut self, held: Transaction, action: Resolution) -> String {
+        let mut out = String::new();
+        match action {
+            Resolution::Preview => {
+                out = held.preview(&mut self.book.workers, &self.book.series);
+                self.phase = Phase::Waiting(held);
+            }
+            Resolution::Replay(id) => {
+                let old = Decision { id, commit: true };
+                round::broadcast(&mut self.book.workers, old, true, self.book.trace, &mut out);
+                held.check_pending(&mut self.book.workers);
+                self.phase = Phase::Waiting(held);
+                out.push_str(&format!("stale {id}\n"));
+            }
+            Resolution::Abort => {
+                held.cancel(&mut self.book.workers, self.book.trace, &mut out);
+                self.book.verify_all();
+            }
+            Resolution::Decide => {
+                held.settle(&mut self.book.workers, self.book.trace, &mut out);
+                self.book.verify_all();
+            }
+        }
+        out
+    }
+
+    fn dispatch(&mut self, fields: &Fields) -> Result<String, Fault> {
+        if fields.len() == 0 {
+            return Ok(String::new());
+        }
+        let word = fields.word(0);
+        if word == "close" && fields.len() == 1 {
+            return Ok(self.finish());
+        }
+        let previous = std::mem::replace(&mut self.phase, Phase::Ready);
+        match previous {
+            Phase::Waiting(held) => {
+                // A malformed decision leaves the same request outstanding.
+                match resolution(fields, self.book.serial) {
+                    Ok(action) => Ok(self.resolve(held, action)),
+                    Err(e) => {
+                        self.phase = Phase::Waiting(held);
+                        Err(e)
+                    }
+                }
+            }
+            Phase::Collecting(mut batch) => {
+                if let Some(end) = terminator(fields) {
+                    return Ok(self.submit(batch, end));
+                }
+                batch.append(fields);
+                self.phase = Phase::Collecting(batch);
+                Ok(String::new())
+            }
+            Phase::Rejecting => {
+                if terminator(fields).is_none() {
+                    self.phase = Phase::Rejecting;
+                }
+                Ok(String::new())
+            }
+            Phase::Closed => {
+                if word == "reset" && fields.len() == 1 {
+                    self.book = Book::new();
+                    return Ok(String::new());
+                }
+                self.phase = Phase::Closed;
+                Err(fields.fault(0, "closed"))
+            }
+            Phase::Ready => {
+                if word == "batch" {
+                    return self.begin(fields);
+                }
+                self.book.execute(fields)
+            }
+        }
+    }
+
+    pub fn finish(&mut self) -> String {
+        let previous = std::mem::replace(&mut self.phase, Phase::Closed);
+        let mut text = String::new();
+        match previous {
+            Phase::Closed => return text,
+            Phase::Collecting(_) | Phase::Rejecting => text.push_str("discard incomplete\n"),
+            Phase::Waiting(held) => {
+                held.cancel(&mut self.book.workers, self.book.trace, &mut text);
+            }
+            Phase::Ready => {}
+        }
+        self.book.workers.require_idle();
+        if self.book.trace {
+            text.push_str("closed pending 0\n");
+            text.push_str(&self.book.inventory());
+        }
+        self.book.workers.require_idle();
+        text
+    }
+}

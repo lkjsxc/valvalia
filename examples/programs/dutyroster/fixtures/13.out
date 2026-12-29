@@ -1,0 +1,49 @@
+error 6 9 ascii
+error 9 11 interval
+span 0 60 1.0=Ada
+span 60 120 2.0=Ben
+totals 0 120 0
+held 1
+error 17 8 old-id
+error 18 1 decision-pending
+current 1
+span 0 60 1.0=Ada
+span 60 120 2.0=Ben
+totals 0 120 0
+proposed 1
+span 0 60 2.0=Ben
+span 60 120 1.0=Ada
+totals 0 120 0
+would commit
+commit
+live 1 0
+row 1.0 0..60 move 60..120
+start 60 120 1.0
+live 1 1
+row 2.0 60..120 move 0..60
+start 0 60 2.0
+span 0 60 2.0=Ben
+span 60 120 1.0=Ada
+totals 0 120 0
+held 2
+current 2
+span 0 60 2.0=Ben
+span 60 120 1.0=Ada
+totals 0 120 0
+proposed 2
+span 0 60 -
+span 60 120 1.0=Ada
+totals 60 60 0
+would reject gap 0 60
+stale 1
+current 2
+span 0 60 2.0=Ben
+span 60 120 1.0=Ada
+totals 0 120 0
+proposed 2
+span 0 60 -
+span 60 120 1.0=Ada
+totals 60 60 0
+would reject gap 0 60
+cancelled 2
+shift 52596719 52606799

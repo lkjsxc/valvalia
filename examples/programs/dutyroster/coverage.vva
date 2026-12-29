@@ -1,0 +1,173 @@
+use crate::clock::{FIRST, LAST};
+use crate::parse::{Fault, Fields};
+use crate::series::{self, Duty, Series};
+
+#[derive(Clone, Copy)]
+pub struct Window {
+    pub lo: i64,
+    pub hi: i64,
+}
+
+pub fn window(f: &Fields) -> Result<Window, Fault> {
+    f.expect(3)?;
+    let lo = f.number(1, FIRST, LAST, "utc")?;
+    let hi = f.number(2, FIRST, LAST, "utc")?;
+    if hi <= lo {
+        return Err(f.fault(2, "interval"));
+    }
+    Ok(Window { lo, hi })
+}
+
+impl Window {
+    pub fn overlaps(&self, d: &Duty) -> bool {
+        d.start < self.hi && d.end > self.lo
+    }
+}
+
+enum Names<'a> {
+    One(&'a str),
+    Many(Vec<&'a str>),
+}
+
+fn add<'a>(names: Names<'a>, other: &'a str) -> Names<'a> {
+    match names {
+        Names::One(name) => Names::Many(vec![name, other]),
+        Names::Many(mut v) => {
+            v.push(other);
+            Names::Many(v)
+        }
+    }
+}
+
+// Names stay here, on the owner's side of the numeric duty list.
+fn write_active(out: &mut String, series: &[Series], active: &[Duty]) {
+    if active.is_empty() {
+        out.push_str(" -");
+        return;
+    }
+    let mut names = Names::One(&series[active[0].series].person);
+    for d in &active[1..] {
+        names = add(names, &series[d.series].person);
+    }
+    for (i, d) in active.iter().enumerate() {
+        let name = match &names {
+            Names::One(person) => *person,
+            Names::Many(people) => people[i],
+        };
+        out.push_str(&format!(" {}={}", series::label(d.key), name));
+    }
+}
+
+struct Edge {
+    at: i64,
+    enter: bool,
+    duty: Duty,
+}
+
+fn edges(window: Window, duties: &[Duty]) -> Vec<Edge> {
+    let mut events = Vec::new();
+    for d in duties {
+        if window.overlaps(d) {
+            events.push(Edge {
+                at: window.lo.max(d.start),
+                enter: true,
+                duty: *d,
+            });
+            events.push(Edge {
+                at: window.hi.min(d.end),
+                enter: false,
+                duty: *d,
+            });
+        }
+    }
+    events.sort_by_key(|event| event.at);
+    events
+}
+
+fn update(active: &mut Vec<Duty>, event: &Edge) {
+    let target = event.duty.key;
+    let i = active.partition_point(|d| d.key < target);
+    if event.enter {
+        active.insert(i, event.duty);
+    } else {
+        active.remove(i);
+    }
+}
+
+struct Totals {
+    empty: i64,
+    single: i64,
+    multiple: i64,
+}
+
+impl Totals {
+    fn count(&mut self, size: usize, minutes: i64) {
+        match size {
+            0 => self.empty += minutes,
+            1 => self.single += minutes,
+            _ => self.multiple += minutes,
+        }
+    }
+}
+
+// A duty has a single nonempty interval. Every interior event minute
+// therefore changes the key set, even if the cardinality stays constant.
+pub fn show(window: Window, duties: &[Duty], series: &[Series]) -> String {
+    let events = edges(window, duties);
+    let mut active: Vec<Duty> = Vec::new();
+    let mut totals = Totals {
+        empty: 0,
+        single: 0,
+        multiple: 0,
+    };
+    let mut text = String::new();
+    let mut cursor = window.lo;
+    let mut i = 0;
+    while cursor < window.hi {
+        while i < events.len() && events[i].at == cursor {
+            update(&mut active, &events[i]);
+            i += 1;
+        }
+        let end = if i == events.len() {
+            window.hi
+        } else {
+            events[i].at
+        };
+        text.push_str(&format!("span {cursor} {end}"));
+        write_active(&mut text, series, &active);
+        text.push('\n');
+        totals.count(active.len(), end - cursor);
+        cursor = end;
+    }
+    text.push_str(&format!(
+        "totals {} {} {}\n",
+        totals.empty, totals.single, totals.multiple
+    ));
+    text
+}
+
+// For validation only the rightmost covered endpoint matters. Keep
+// extending the connected component that meets the left boundary.
+pub fn first_gap(w: Window, duties: &mut Vec<Duty>) -> Option<Window> {
+    duties.sort_by_key(|d| d.start);
+    let mut until = w.lo;
+    for d in duties.iter() {
+        if until >= w.hi {
+            return None;
+        }
+        if d.start > until {
+            return Some(Window {
+                lo: until,
+                hi: d.start.min(w.hi),
+            });
+        }
+        until = until.max(d.end);
+    }
+    if until < w.hi {
+        return Some(Window {
+            lo: until,
+            hi: w.hi,
+        });
+    }
+    None
+}
