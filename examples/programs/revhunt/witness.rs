@@ -1,0 +1,87 @@
+// Standalone comparison, with no shared code or data structures.
+use std::fmt::Write;
+use std::io::{self, Read};
+
+struct Graph<'a> {
+    names: Vec<&'a str>,
+    parents: Vec<Vec<usize>>,
+}
+
+impl<'a> Graph<'a> {
+    fn find(&self, name: &str) -> Option<usize> {
+        self.names.iter().position(|&s| s == name)
+    }
+
+    fn parse(text: &'a str) -> Result<Self, (usize, &'static str)> {
+        let mut g = Graph { names: vec![], parents: vec![] };
+        for (i, word) in text.split_ascii_whitespace().enumerate() {
+            if i >= 32 { return Err((i, "size")); }
+            let (name, list) = match word.split_once(':') {
+                Some((n, s)) => (n, Some(s)),
+                None => (word, None),
+            };
+            if name.is_empty() || name.len() > 24 ||
+                !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) {
+                return Err((i, "name"));
+            }
+            if g.find(name).is_some() { return Err((i, "duplicate")); }
+            let mut parents = vec![];
+            if let Some(s) = list {
+                if s.contains(':') || s.is_empty() { return Err((i, "syntax")); }
+                for p in s.split(',') {
+                    if parents.len() == 12 { return Err((i, "fan-in")); }
+                    let x = g.find(p).ok_or((i, "parent"))?;
+                    if parents.contains(&x) { return Err((i, "repeated")); }
+                    parents.push(x);
+                }
+            } else if i != 0 { return Err((i, "root")); }
+            g.names.push(name);
+            g.parents.push(parents);
+        }
+        let n = g.names.len();
+        if n < 2 { return Err((n, "short")); }
+        for i in 0..n-1 {
+            if !g.parents.iter().any(|p| p.contains(&i)) { return Err((i, "sink")); }
+        }
+        Ok(g)
+    }
+    fn graph(&self) -> String {
+        let mut s = String::from("graph");
+        for (i, name) in self.names.iter().enumerate() {
+            write!(s, " {i}={name}(").unwrap();
+            for p in &self.parents[i] { write!(s, "{p} ").unwrap(); }
+            s.push(')');
+        }
+        s
+    }
+}
+
+fn request(line: &str) -> String {
+    if line.len() > 16384 { return "error 0 length".into(); }
+    let Some((text, script)) = line.split_once('|') else {
+        return "error 0 separator".into();
+    };
+    let g = match Graph::parse(text) {
+        Ok(g) => g, Err((i, why)) => return format!("error {i} {why}"),
+    };
+    let mut out = String::new();
+    for (i, command) in script.split(';').enumerate() {
+        if i == 96 { return "error 97 commands".into(); }
+        if i > 0 { out.push_str(" / "); }
+        out.push_str(&match command.trim() {
+            "graph" => g.graph(),
+            _ => format!("reject {} command", i+1),
+        });
+        if out.len() > 262144 { return format!("error {} output", i+1); }
+    }
+    out
+}
+
+fn main() {
+    let mut text = String::new();
+    if io::stdin().read_to_string(&mut text).is_err() {
+        println!("error 0 encoding");
+        return;
+    }
+    for line in text.lines() { println!("{}", request(line)); }
+}

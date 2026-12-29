@@ -1,0 +1,88 @@
+"""Batch independent expected transcripts before executing either candidate."""
+import argparse
+import os
+from pathlib import Path
+import subprocess
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+WORK = ROOT / "target" / "revhunt"
+V = Path(os.environ["VALVALIA_COMPILER"]).resolve()
+FLAGS = ["--no-store", "--library-dir", V.parent / "library"]
+GRANTS = ["--grant", "input", "--grant", "out"]
+
+
+def fixture(name):
+    return tuple((HERE / "fixtures" / f"{name}.txt").read_text().splitlines())
+
+
+def chain(n):
+    return "R" + "".join(f" {i}:{i-1 if i>1 else 'R'}" for i in range(1, n))
+
+
+def cases(stage):
+    yield fixture("graph")
+    yield "r tip:r|graph", "graph 0=r() 1=tip(0 )"
+    for text, error in [
+        ("", "0 short"), ("r", "1 short"), ("r t", "1 root"),
+        ("r t:r r:t", "2 duplicate"), ("r r:r", "1 duplicate"),
+        ("r a:b b:r t:a,b", "1 parent"), ("r t:t", "1 parent"),
+        ("r t:r,r", "1 repeated"), ("r a:r t:r", "1 sink"),
+        ("r t:r:", "1 syntax"), ("r t:", "1 syntax"),
+        ("r t:r,", "1 parent"), ("r $:r", "1 name"),
+        ("r " + "a"*25 + ":r", "1 name"), (chain(33), "32 size"),
+        (chain(13) + " t:R," + ",".join(map(str, range(1, 13))), "13 fan-in"),
+    ]:
+        yield text + "|graph", "error " + error
+    yield "r t:r", "error 0 separator"
+    yield "r t:r|" + "x"*16384, "error 0 length"
+    yield "r t:r|" + ";".join(["graph"]*97), "error 97 commands"
+    yield "r t:r|bad", "reject 1 command"
+
+
+def run(cmd, data=b"", timeout=50):
+    result = subprocess.run(cmd, cwd=ROOT, input=data, stdout=subprocess.PIPE,
+                            timeout=timeout, check=True)
+    return result.stdout
+
+
+def compare(name, data, expected, observed):
+    (WORK / f"{name}.out").write_bytes(observed)
+    rows = expected.splitlines(keepends=True)
+    actual = observed.splitlines(keepends=True)
+    for i, (want, got) in enumerate(zip(rows, actual)):
+        if want != got:
+            j = next((k for k, (a, b) in enumerate(zip(want, got)) if a != b),
+                     min(len(want), len(got)))
+            raise ValueError(f"{name} case {i+1} byte {j} {data.splitlines()[i][:300]!r}"
+                             f" expected {want[j:j+150]!r} got {got[j:j+150]!r}")
+    if not rows or expected != observed:
+        raise ValueError(f"{name} expected {len(rows)} rows got {len(actual)}")
+    print(f"{name} {len(rows)}/{len(rows)} matched", flush=True)
+
+
+def check(engine, stage):
+    WORK.mkdir(parents=True, exist_ok=True)
+    tests = list(cases(stage))
+    data, expected = (("".join(x + "\n" for x in column)).encode() for column in zip(*tests))
+    (WORK / "input.txt").write_bytes(data)
+    (WORK / "expected.txt").write_bytes(expected)
+    rust = WORK / "witness"
+    run(["rustc", "--edition=2021", "-O", HERE / "witness.rs", "-o", rust])
+    compare("Rust", data, expected, run([rust], data))
+    cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
+    compare(engine, data, expected, run(cmd, data))
+    return len(tests)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("engine", choices=("native", "interpreter"))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 14))
+    args = parser.parse_args()
+    try:
+        n = check(args.engine, args.through)
+    except Exception as err:
+        print(f"failed through {args.through} {err}", flush=True)
+        raise
+    print(f"complete {args.engine} through {args.through} expected={n} completed={n} mismatches=0")

@@ -1,0 +1,112 @@
+// A graph is immutable once checked. Parent lists stay in input order.
+pub const LIMIT: usize = 32;
+pub const FAN_IN: usize = 12;
+
+pub struct Revision {
+    pub id: usize,
+    pub name: String,
+    pub parents: Vec<usize>,
+}
+
+pub struct History {
+    pub rows: Vec<Revision>,
+}
+
+pub struct Error {
+    pub at: usize,
+    pub kind: &'static str,
+}
+
+fn problem(at: usize, kind: &'static str) -> Error {
+    Error { at, kind }
+}
+
+pub fn lookup(h: &History, name: &str) -> Option<usize> {
+    for row in &h.rows {
+        if row.name.as_str() == name {
+            return Some(row.id);
+        }
+    }
+    None
+}
+
+fn valid_name(name: &str) -> bool {
+    if name.len() == 0 || name.len() > 24 {
+        return false;
+    }
+    for b in name.bytes() {
+        if !b.is_ascii_alphanumeric() && b != b'_' && b != b'-' && b != b'.' {
+            return false;
+        }
+    }
+    true
+}
+
+fn revision(h: &History, word: &str) -> Result<Revision, Error> {
+    let id = h.rows.len();
+    if id == LIMIT {
+        return Err(problem(id, "size"));
+    }
+    let mut parts = word.split(':');
+    let name = parts.next().unwrap();
+    if !valid_name(name) {
+        return Err(problem(id, "name"));
+    }
+    if lookup(h, name).is_some() {
+        return Err(problem(id, "duplicate"));
+    }
+    let mut parents = Vec::new();
+    if let Some(list) = parts.next() {
+        if parts.next().is_some() || list.is_empty() {
+            return Err(problem(id, "syntax"));
+        }
+        for item in list.split(',') {
+            if parents.len() == FAN_IN {
+                return Err(problem(id, "fan-in"));
+            }
+            let parent = lookup(h, item).ok_or(problem(id, "parent"))?;
+            if parents.contains(&parent) {
+                return Err(problem(id, "repeated"));
+            }
+            parents.push(parent);
+        }
+    }
+    if id != 0 && parents.is_empty() {
+        return Err(problem(id, "root"));
+    }
+    Ok(Revision { id, name: name.to_string(), parents })
+}
+
+pub fn parse(text: &str) -> Result<History, Error> {
+    let mut h = History { rows: Vec::new() };
+    let mut used = [false; LIMIT];
+    for word in text.split_ascii_whitespace() {
+        let row = revision(&h, word)?;
+        for &p in &row.parents {
+            used[p] = true;
+        }
+        h.rows.push(row);
+    }
+    let n = h.rows.len();
+    if n < 2 {
+        return Err(problem(n, "short"));
+    }
+    // Every edge goes forward. A non-final node with no child would
+    // be a second sink. Otherwise following children must reach n-1.
+    for id in 0..n-1 {
+        if !used[id] {
+            return Err(problem(id, "sink"));
+        }
+    }
+    Ok(h)
+}
+
+pub fn graph(h: &History, out: &mut String) {
+    for row in &h.rows {
+        out.push_str(&format!(" {}={}(", row.id, row.name));
+        for &id in &row.parents {
+            out.push_str(&format!("{} ", id));
+        }
+        out.push(')');
+    }
+}

@@ -1,0 +1,49 @@
+mod history;
+
+fn request(line: &str) -> String {
+    if line.len() > 16384 {
+        return "error 0 length".to_string();
+    }
+    let Some((text, script)) = line.split_once('|') else {
+        return "error 0 separator".to_string();
+    };
+    let h = match history::parse(text) {
+        Ok(value) => value,
+        Err(e) => return format!("error {} {}", e.at, e.kind),
+    };
+    let mut out = String::new();
+    let mut count = 0usize;
+    for command in script.split(';') {
+        count += 1;
+        if count > 96 {
+            return "error 97 commands".to_string();
+        }
+        if count > 1 {
+            out.push_str(" / ");
+        }
+        let cmd = command.trim();
+        if cmd == "graph" {
+            out.push_str("graph");
+            history::graph(&h, &mut out);
+        } else {
+            out.push_str(&format!("reject {} command", count));
+        }
+        if out.len() > 262144 {
+            return format!("error {} output", count);
+        }
+    }
+    out
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let data = input.read_to_end().unwrap();
+    let Ok(text) = std::str::from_utf8(&data) else {
+        out.write(b"error 0 encoding\n");
+        return;
+    };
+    for line in text.lines() {
+        let answer = request(line);
+        out.write(answer.as_bytes());
+        out.write(b"\n");
+    }
+}
