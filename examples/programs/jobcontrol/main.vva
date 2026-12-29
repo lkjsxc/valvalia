@@ -1,3 +1,4 @@
+mod resume;
 mod terminal;
 mod counts;
 mod members;
@@ -25,11 +26,14 @@ fn execute(s: &mut Shell, c: Command) -> String {
     if c.op == log::INTERRUPT {
         return terminal::deliver(&s.tty, &s.jobs);
     }
-    if c.op >= log::STOP && c.op <= log::EXIT {
+    if c.op != log::WAIT {
         let Some(i) = members::find(&s.jobs, c.job) else {
             return String::from("unknown");
         };
         if s.jobs[i].serial != c.serial { return String::from("stale"); }
+        if c.op == log::FG || c.op == log::BG {
+            return resume::apply(&mut s.jobs[i], &mut s.tty, &c);
+        }
         let answer = members::report(&mut s.jobs[i], &c);
         terminal::release(&mut s.tty, &s.jobs[i], &c);
         return answer;

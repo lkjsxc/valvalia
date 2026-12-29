@@ -9,8 +9,8 @@ its library and put rustc (edition 2021) on PATH.
 ```sh
 p=examples/programs/jobcontrol
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter --grant input --grant out < "$p/fixtures/01.log"
-python3 -B "$p/check.py" interpreter --through 4
-python3 -B "$p/check.py" native --through 4
+python3 -B "$p/check.py" interpreter --through 5
+python3 -B "$p/check.py" native --through 5
 rustc --edition=2021 "$p/model.rs" -o target/job-model
 target/job-model < "$p/fixtures/01.log"
 ```
@@ -35,6 +35,10 @@ running/unfinished counts. A job stops only after its last running member
 stops or finishes, provided another member is still unfinished.
 
 The tty pair records the current serial (0 for free) and last transfer
-event. Only a foreground launch takes a free terminal. Release occurs when
+event. A foreground launch takes a free terminal. Release occurs when
 its running count reaches zero. Interrupt lists unfinished IDs, including
 stopped members, without changing them.
+
+`fg` requires a free terminal and an unfinished job. `bg` requires a stopped
+job. Both resume every stopped member. Only fg claims the terminal.
+An individual continue report never claims it.

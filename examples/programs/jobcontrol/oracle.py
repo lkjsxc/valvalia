@@ -102,12 +102,27 @@ class Model:
             ids = [pid for job in self.jobs.values() if job.serial == owner
                    for pid in job.history if job.state(pid) in ("R", "S")]
             return f"deliver {ids}"
-        if op in ("stop", "continue", "exit"):
+        if op != "wait":
             if j not in self.jobs:
                 return "unknown"
             job = self.jobs[j]
             if job.serial != s:
                 return "stale"
+            if op in ("fg", "bg"):
+                if job.kind() == "done":
+                    return "finished"
+                if op == "fg" and self.terminal(at)[0]:
+                    return "occupied"
+                if op == "bg" and job.kind() != "stopped":
+                    return "active"
+                stopped = [pid for pid in job.history if job.state(pid) == "S"]
+                if job.kind() == "stopped":
+                    job.changed = at
+                for pid in stopped:
+                    job.history[pid].append((at, "continue", 0))
+                if op == "fg":
+                    self.takeover = at, job
+                return f"resume {OPS.index(op)+1} {stopped}"
             if p not in job.history:
                 return "member"
             allowed = {"R": ["stop", "exit"], "S": ["continue", "exit"]}

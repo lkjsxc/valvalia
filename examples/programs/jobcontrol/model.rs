@@ -131,7 +131,7 @@ fn decode(
             .collect();
         return Ok(format!("deliver {delivery:?}"));
     }
-    if (2..=4).contains(&op) {
+    if op != 8 {
         let Some(job) = jobs.iter_mut().find(|job| job.j == j) else {
             return Ok("unknown".into());
         };
@@ -139,6 +139,31 @@ fn decode(
             return Ok("stale".into());
         }
         let old = job.summary().0;
+        if op == 6 || op == 7 {
+            if old == "done" {
+                return Ok("finished".into());
+            }
+            if op == 6 && tty.0 != 0 {
+                return Ok("occupied".into());
+            }
+            if op == 7 && old != "stopped" {
+                return Ok("active".into());
+            }
+            let mut resumed = Vec::new();
+            for (id, v) in &mut job.pipeline {
+                if v == "S" {
+                    resumed.push(*id);
+                    *v = "R".into();
+                }
+            }
+            if op == 6 {
+                *tty = (s, at);
+            }
+            if job.summary().0 != old {
+                job.changed = at;
+            }
+            return Ok(format!("resume {op} {resumed:?}"));
+        }
         let Some((_, state)) = job.pipeline.iter_mut().find(|(id, _)| *id == p) else {
             return Ok("member".into());
         };
