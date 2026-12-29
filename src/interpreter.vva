@@ -1917,7 +1917,13 @@ impl<H: Host> Interpreter<'_, H> {
         let destination = self.local_cell(frame, local)?;
         self.put(destination, value)
     }
+    fn copy_leaf(kind: &TypeKind) -> bool {
+        matches!(kind, TypeKind::Unit | TypeKind::Bool | TypeKind::Char | TypeKind::Int { .. }
+            | TypeKind::F32 | TypeKind::F64 | TypeKind::Ref { mutable: false, .. })
+    }
     fn is_copy(&self, ty: usize) -> Result<bool, RunError> {
+        // Leaves have no edges to visit and cannot be part of a cycle.
+        if Self::copy_leaf(self.kind(ty)?) { return Ok(true); }
         let mut pending = vec![ty];
         let mut seen = BTreeSet::new();
         while let Some(ty) = pending.pop() {
@@ -1925,12 +1931,7 @@ impl<H: Host> Interpreter<'_, H> {
                 continue;
             }
             match self.kind(ty)? {
-                TypeKind::Unit
-                | TypeKind::Bool
-                | TypeKind::Char
-                | TypeKind::Int { .. }
-                | TypeKind::F32 | TypeKind::F64 => {}
-                TypeKind::Ref { mutable: false, .. } => {}
+                kind if Self::copy_leaf(kind) => {}
                 TypeKind::Array { inner, .. } => pending.push(*inner),
                 TypeKind::Struct { fields, copy: true, .. } => {
                     for field in fields {
@@ -1958,7 +1959,22 @@ impl<H: Host> Interpreter<'_, H> {
         if !self.is_copy(access.ty)? {
             return Err(self.invalid("non-Copy value copied"));
         }
+        // Keep the scratch slot even for a scalar. Its occupant identity, the
+        // free list order and the peak cell count must match a structural copy.
         let destination = self.allocate(access.ty, None, false)?;
+        let scalar = {
+            let source = self.value(access.cell)?;
+            if matches!(source, Value::Bits(_) | Value::Wide(_) | Value::Unit) {
+                Some(source.clone())
+            } else { None }
+        };
+        if let Some(value) = scalar {
+            // The fresh slot is empty. A scalar has no children to reparent
+            // and no reference holder to retain, so put only validates it.
+            self.validate_value(access.ty, &value)?;
+            self.release(destination)?;
+            return Ok(value);
+        }
         let mut pending = vec![(access.cell, destination)];
         while let Some((source, destination)) = pending.pop() {
             let mut value = self.value(source)?.clone();
