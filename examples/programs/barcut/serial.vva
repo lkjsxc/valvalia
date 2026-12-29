@@ -26,6 +26,7 @@ pub struct Summary {
     pub count: usize,
     pub visits: usize,
     pub hits: usize,
+    pub pruned: usize,
 }
 
 impl Summary {
@@ -36,12 +37,14 @@ impl Summary {
             count: 0,
             visits: 0,
             hits: 0,
+            pruned: 0,
         }
     }
 
     pub fn add(&mut self, batch: Batch) {
         self.visits += batch.visits;
         self.hits += batch.hits;
+        self.pruned += batch.pruned;
         self.best.consider(batch.candidate);
         if batch.complete {
             self.complete[batch.branch] = true;
@@ -76,14 +79,14 @@ impl Summary {
     }
 }
 
-pub fn run(job: &Job, cfg: Settings) -> String {
+pub fn run(job: &Job, number: usize, cfg: Settings) -> String {
     let mut slots = open(job, cfg.width, true);
     let mut summary = Summary::new(job);
     for pass in 0..cfg.passes {
         if summary.finished(job) {
             break;
         }
-        sequential(job, &mut slots, Request { budget: cfg.budget, pass });
+        sequential(job, &mut slots, Request { job: number, revision: 0, bound: 0, budget: cfg.budget, pass });
         for reply in collect(&mut slots) {
             summary.add(reply);
         }

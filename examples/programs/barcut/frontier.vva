@@ -10,11 +10,12 @@ struct Frame {
     prefix: Plan,
     next: usize,
     suffix: Plan,
+    exact: bool,
 }
 
 impl Frame {
     fn start(incoming: Edge, prefix: Plan) -> Self {
-        Self { incoming, prefix, next: 0, suffix: blank(false) }
+        Self { incoming, prefix, next: 0, suffix: blank(false), exact: true }
     }
 
     // Advance before suspending. A later call will never take the
@@ -42,6 +43,7 @@ pub struct Branch {
     stack: Vec<Frame>,
     ready: Option<Choice>,
     pub visits: usize,
+    pub pruned: usize,
     pub best: Plan,
     pub done: bool,
 }
@@ -63,6 +65,7 @@ impl Branch {
             stack: Vec::new(),
             ready: None,
             visits: 0,
+            pruned: 0,
             best: blank(false),
             done: false,
         }
@@ -86,7 +89,17 @@ impl Branch {
         }
     }
 
-    fn enter(&mut self, job: &Job, table: &mut Table, choice: Choice) {
+    fn enter(&mut self, job: &Job, table: &mut Table, choice: Choice, bound: usize) {
+        // Future charges are nonnegative. Equality must survive both
+        // secondary tie breaks. An incomplete minimum cannot be cached,
+        // even when the remaining explored children all proved impossible.
+        if bound != 0 && choice.prefix.cost > bound {
+            self.pruned += 1;
+            for frame in self.stack.iter_mut() {
+                frame.exact = false;
+            }
+            return;
+        }
         let state = choice.edge.next;
         if let Some(hit) = table.find(state) {
             self.found(job, choice, hit);
@@ -110,13 +123,15 @@ impl Branch {
                 return;
             }
             let closed = self.stack.pop().unwrap();
-            table.save(closed.incoming.next, closed.suffix);
+            if closed.exact {
+                table.save(closed.incoming.next, closed.suffix);
+            }
             self.return_child(closed.incoming, closed.suffix);
         }
         self.done = true;
     }
 
-    fn visit(&mut self, job: &Job, table: &mut Table) {
+    fn visit(&mut self, job: &Job, table: &mut Table, bound: usize) {
         self.visits += 1;
         if self.visits == 1 {
             // Count the first choice even if the first piece cannot fit.
@@ -125,18 +140,18 @@ impl Branch {
                 return;
             };
             let prefix = blank(true).with_edge(edge);
-            self.enter(job, table, Choice { edge, prefix });
+            self.enter(job, table, Choice { edge, prefix }, bound);
         } else {
             let choice = self.ready.take().unwrap();
-            self.enter(job, table, choice);
+            self.enter(job, table, choice, bound);
         }
         self.prepare(job, table);
     }
 
-    pub fn advance(&mut self, job: &Job, table: &mut Table, budget: usize) -> usize {
+    pub fn advance(&mut self, job: &Job, table: &mut Table, budget: usize, bound: usize) -> usize {
         let start = self.visits;
         while !self.done && self.visits - start < budget {
-            self.visit(job, table);
+            self.visit(job, table, bound);
         }
         self.visits - start
     }

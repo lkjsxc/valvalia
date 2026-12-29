@@ -8,12 +8,15 @@ mod stop;
 mod serial;
 mod frontier;
 mod slots;
+mod finish;
+mod delivery;
+mod protocol;
 mod input;
 mod model;
 
 use input::{error, Fault, Words};
 
-fn answer(line: &str) -> Result<String, Fault> {
+fn answer(line: &str, number: usize) -> Result<String, Fault> {
     let mut words = Words::read(line);
     let mode = words.word()?;
     let job = words.job()?;
@@ -52,7 +55,13 @@ fn answer(line: &str) -> Result<String, Fault> {
         "serial" => {
             let settings = serial::settings(&mut words)?;
             words.finish()?;
-            Ok(serial::run(&job, settings))
+            Ok(serial::run(&job, number, settings))
+        }
+        "finish" => {
+            let cfg = serial::settings(&mut words)?;
+            let rule = delivery::read(&mut words)?;
+            words.finish()?;
+            Ok(finish::run(&job, number, cfg, rule))
         }
         _ => Err(error(1, "command")),
     }
@@ -64,8 +73,8 @@ pub fn main(mut input: Stdin, mut out: Stdout) {
         out.write(b"error 0 utf8\n");
         return;
     };
-    for line in batch.lines() {
-        let reply = match answer(line) {
+    for (index, line) in batch.lines().enumerate() {
+        let reply = match answer(line, index + 1) {
             Ok(text) => text,
             Err(fault) => fault.show(),
         };

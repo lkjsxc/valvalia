@@ -1,0 +1,94 @@
+// Change delivery only after joining. Rehearse damaged envelopes with
+// an otherwise valid branch result from the very same search.
+use crate::input::{error, Fault, Words};
+use crate::slots::Batch;
+
+#[derive(Clone, Copy)]
+pub enum Rule {
+    Normal,
+    Reverse,
+    ZeroFirst,
+    Duplicate,
+    Missing,
+    OtherJob,
+    OldRevision,
+    WrongPass,
+    WrongBranch,
+    WrongSlot,
+    OverBudget,
+}
+
+pub fn read(words: &mut Words) -> Result<Rule, Fault> {
+    match words.word()? {
+        "normal" => Ok(Rule::Normal),
+        "reverse" => Ok(Rule::Reverse),
+        "zero" => Ok(Rule::ZeroFirst),
+        "duplicate" => Ok(Rule::Duplicate),
+        "missing" => Ok(Rule::Missing),
+        "job" => Ok(Rule::OtherJob),
+        "stale" => Ok(Rule::OldRevision),
+        "pass" => Ok(Rule::WrongPass),
+        "branch" => Ok(Rule::WrongBranch),
+        "slot" => Ok(Rule::WrongSlot),
+        "over" => Ok(Rule::OverBudget),
+        _ => Err(error(words.pos, "delivery")),
+    }
+}
+
+pub fn allowance(rule: Rule, pass: usize, budget: usize) -> usize {
+    if matches!(rule, Rule::ZeroFirst) && pass == 0 {
+        return 0;
+    }
+    budget
+}
+
+fn duplicate(batch: &Batch) -> Batch {
+    Batch {
+        job: batch.job,
+        revision: batch.revision,
+        pass: batch.pass,
+        slot: batch.slot,
+        branch: batch.branch,
+        pruned: batch.pruned,
+        visits: batch.visits,
+        hits: batch.hits,
+        candidate: batch.candidate,
+        complete: batch.complete,
+    }
+}
+
+pub fn arrange(replies: &mut Vec<Batch>, rule: Rule, budget: usize) {
+    if replies.is_empty() {
+        return;
+    }
+    match rule {
+        Rule::Normal => {}
+        Rule::Reverse | Rule::ZeroFirst => {
+            replies.reverse();
+        }
+        Rule::Duplicate => {
+            let extra = duplicate(&replies[0]);
+            replies.push(extra);
+        }
+        Rule::Missing => {
+            replies.pop();
+        }
+        Rule::OtherJob => {
+            replies[0].job += 1;
+        }
+        // The old revision sends its own real batch. No tag rewrite.
+        Rule::OldRevision => {}
+        Rule::WrongPass => {
+            replies[0].pass += 1;
+        }
+        Rule::WrongBranch => {
+            replies[0].branch += 1;
+        }
+        Rule::WrongSlot => {
+            replies[0].slot = 4;
+        }
+        Rule::OverBudget => {
+            replies[0].visits = budget + 1;
+        }
+    }
+}

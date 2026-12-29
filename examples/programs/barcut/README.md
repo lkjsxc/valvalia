@@ -97,3 +97,14 @@ at most one first-bar branch per pass. The first attempt counts once
 even on an impossible bar, then each feasible child costs one visit.
 A paused search lists every pending first ID and may offer a provisional
 answer. No stock is issued on a pause.
+
+`finish` takes the three serial settings then a delivery rule. Use `normal`,
+`reverse`, or `zero` for a zero-node first pass followed by reverse delivery.
+To rehearse refusals use `duplicate`, `missing`, `job`, `stale`, `pass`,
+`branch`, `slot` or `over`. The owner checks the entire joined set against
+the input line, stock revision, pass and first choice expected at each
+slot before publishing any result. The stale case starts a new revision
+at a zero-piece stop and offers the old joined replies. Between passes
+the owner shares the lowest complete candidate cost. Only strictly
+more expensive prefixes can be discarded. Every affected ancestor stays
+out of the cache.

@@ -1,0 +1,30 @@
+use crate::delivery::{allowance, arrange, Rule};
+use crate::model::Job;
+use crate::protocol::Owner;
+use crate::serial::Settings;
+use crate::slots::{collect, open, sequential};
+
+// A stop invalidates the search even when it occurs before the first
+// cut and the returned stock has exactly the old lengths.
+pub fn run(job: &Job, number: usize, cfg: Settings, rule: Rule) -> String {
+    let mut owner = Owner::new(job, number, 0, cfg.width);
+    let mut slots = open(job, cfg.width, true);
+    for pass in 0..cfg.passes {
+        if owner.complete(job) {
+            break;
+        }
+        let budget = allowance(rule, pass, cfg.budget);
+        let request = owner.request(budget);
+        sequential(job, &mut slots, request);
+        let mut replies = collect(&mut slots);
+        if matches!(rule, Rule::OldRevision) {
+            owner = Owner::new(job, number, 1, cfg.width);
+        }
+        arrange(&mut replies, rule, budget);
+        if let Err(problem) = owner.commit(job, budget, replies) {
+            return format!("refuse {}", problem);
+        }
+    }
+    let summary = &owner.summary;
+    format!("closed {} pruned {} {}", summary.count, summary.pruned, owner.decision(job))
+}

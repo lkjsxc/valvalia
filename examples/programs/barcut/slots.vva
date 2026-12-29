@@ -7,13 +7,20 @@ use crate::search::Plan;
 
 #[derive(Clone, Copy)]
 pub struct Request {
+    pub job: usize,
+    pub revision: usize,
+    pub bound: usize,
     pub budget: usize,
     pub pass: usize,
 }
 
 pub struct Batch {
-    pub branch: usize,
+    pub job: usize,
+    pub revision: usize,
     pub pass: usize,
+    pub slot: usize,
+    pub branch: usize,
+    pub pruned: usize,
     pub visits: usize,
     pub hits: usize,
     pub candidate: Plan,
@@ -48,9 +55,14 @@ impl Slot {
             return;
         }
         let before = self.table.hits;
-        let visits = self.active.advance(job, &mut self.table, request.budget);
+        let skipped = self.active.pruned;
+        let visits = self.active.advance(job, &mut self.table, request.budget, request.bound);
         self.reply = Some(Batch {
+            job: request.job,
+            revision: request.revision,
+            slot: self.index,
             branch,
+            pruned: self.active.pruned - skipped,
             pass: request.pass,
             visits,
             hits: self.table.hits - before,
