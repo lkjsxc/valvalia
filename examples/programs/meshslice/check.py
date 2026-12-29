@@ -37,7 +37,7 @@ def models():
         yield "model " + args + "\n" + SMALL, "error 0 layers\n"
 
 
-def run(argv, data="", timeout=50):
+def run(argv, data="", timeout=180):
     result = subprocess.run(argv, input=data.encode(), capture_output=True, timeout=timeout)
     if result.returncode or result.stderr:
         raise RuntimeError((argv, result.returncode, result.stderr.decode()[:2000]))
@@ -72,6 +72,8 @@ def check(engine, through, tmp):
         cases.extend(oracle.contours())
     if through >= 6:
         cases.extend(oracle.fills())
+    if through >= 8:
+        cases.extend(oracle.sweeps())
     program = [V, "run", MAIN, *FLAGS, "--engine", engine, *GRANTS]
     compare(program, cases)
     if through >= 6:
@@ -83,7 +85,7 @@ def check(engine, through, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 8))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 9))
     args = parser.parse_args()
     started = monotonic()
     Path("target").mkdir(exist_ok=True)

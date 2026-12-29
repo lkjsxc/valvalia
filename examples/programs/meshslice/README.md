@@ -63,3 +63,10 @@ jump from the end of one run to the start of the next, including across a
 hole. Such a jump never deposits material. On odd j (including negative odd
 rows), print the rightmost interval first and fill towards decreasing x.
 Layers are independent. There is no movement between layers in this format.
+
+The sweep and scan modes print the sorted active face numbers before
+each layer of contours. Scan visits every triangle at every height. Sweep
+keeps a dense unsorted prefix, with one reverse index per face and two
+sorted event lists. Entry is inclusive and exit exclusive. The caller checks
+the prefix length before passing the slice through two length contracts.
+The event cursors and face indices are still checked during execution.

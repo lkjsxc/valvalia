@@ -1,3 +1,5 @@
+mod active;
+mod sweep;
 mod layer;
 mod route;
 mod fill;
@@ -38,6 +40,23 @@ fn dispatch(block: &str, out: &mut Stdout) -> Result<(), Issue> {
                 let k = request.first + i as i64;
                 let layer = section::scan(&mesh, &table, k)?;
                 let data = layer::render(&layer, k, detail)?;
+                out.write(data.as_bytes());
+            }
+        }
+        "sweep" | "scan" => {
+            let table = edges::index(&mesh);
+            edges::closed(&table)?;
+            let plan = sweep::calendar(&mesh);
+            let mut cursor = plan.begin();
+            for i in 0..request.count {
+                let k = request.first + i as i64;
+                let layer = if request.mode == "scan" {
+                    section::scan(&mesh, &table, k)?
+                } else {
+                    cursor.next(&mesh, &table, &plan, k)?
+                };
+                let data = layer::render(&layer, k, layer::Detail::Loops)?;
+                out.write(sweep::ids(&layer).as_bytes());
                 out.write(data.as_bytes());
             }
         }

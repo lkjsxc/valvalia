@@ -167,3 +167,19 @@ def routes():
     for shape in samples() + [box(-2,-3,0,4,0,2)]:
         expected = "".join(line for k in range(2) for line in route(shape,k))
         yield "route 0 2\n" + obj(shape), expected
+
+
+def active(shape, heights):
+    for k in heights:
+        ids = [i for i, _, _ in cuts(shape, k)]
+        yield "active" + "".join(f" {i}" for i in ids) + "\n"
+        yield from describe(k, rings(shape,k))
+
+
+def sweeps():
+    from shapes import union, permute
+    tied = union(*(box(4*i,0,-i,4*i+2,3,2) for i in range(4)))
+    for shape in [permute(tied), SLOPE]:
+        expected = "".join(active(shape,range(-3,4)))
+        for mode in ["scan","sweep"]:
+            yield f"{mode} -3 7\n"+obj(shape), expected
