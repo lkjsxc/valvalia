@@ -1,5 +1,5 @@
 valvalia-ir 1
-# expect: reject E_BORROW 15
+# expect: reject E_BORROW 78
 # One arm names the record exactly and lends its reference, the other bounds it.
 type "()" unit
 type "bool" bool
