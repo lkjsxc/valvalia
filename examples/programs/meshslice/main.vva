@@ -1,3 +1,4 @@
+mod contour;
 mod stitch;
 mod section;
 mod exact;
@@ -17,13 +18,18 @@ fn dispatch(block: &str, out: &mut Stdout) -> Result<(), Issue> {
     match request.mode {
         "model" => out.write(model::describe(&mesh).as_bytes()),
         "edges" => out.write(edges::inspect(&edges::index(&mesh)).as_bytes()),
-        "segments" => {
+        "segments" | "loops" => {
             let table = edges::index(&mesh);
             edges::closed(&table)?;
             for i in 0..request.count {
                 let k = request.first + i as i64;
                 let layer = section::scan(&mesh, &table, k)?;
-                out.write(section::describe(&layer, k).as_bytes());
+                if request.mode == "segments" {
+                    out.write(section::describe(&layer, k).as_bytes());
+                } else {
+                    let rings = contour::contours(&layer)?;
+                    out.write(contour::describe(&rings, k).as_bytes());
+                }
             }
         }
         "closed" => {

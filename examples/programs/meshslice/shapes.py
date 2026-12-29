@@ -50,3 +50,35 @@ def chains():
         ("0 1024", "error 1 node"),
     ]:
         yield "chains 0 1\n"+edges, expected+"\n"
+
+
+def union(*shapes):
+    points, faces = [], []
+    for p, f in shapes:
+        offset = len(points)
+        points.extend(p)
+        faces.extend(tuple(offset+v for v in t) for t in f)
+    return points, faces
+
+
+def tube():
+    # Open bore through both caps. Eight short quads join the two walls.
+    p, f = union(box(0,0,0,10,10,2), box(3,3,0,7,7,2))
+    sides = f[4:12]+f[16:]
+    for offset in (0,4):
+        for j in range(4):
+            a = offset+j
+            b = offset+(j+1)%4
+            sides.extend([(a,b,a+8), (b,b+8,a+8)])
+    return p, sides
+
+
+def permute(shape):
+    import random
+    rng = random.Random(799)
+    p, f = shape
+    order = list(range(len(p)))
+    rng.shuffle(order)
+    faces = [tuple(order.index(v) for v in reversed(t)) for t in f]
+    rng.shuffle(faces)
+    return [p[i] for i in order], faces

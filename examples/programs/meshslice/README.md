@@ -39,3 +39,8 @@ integer cross product components have magnitude at most 32768. All use i64.
 The chains diagnostic takes pairs of mesh-edge IDs (0 through 1023) in place
 of OBJ, one segment per line, up to 1024. It prints paths with an implicit
 closing edge or reports the offending segment line.
+
+The loops mode starts each layer with its k even if no face crosses it.
+Each loop line lists the least x,y sequence among all rotations and both
+directions, followed by the first point once more. Ordering is numeric.
+Collinear points mark triangle boundaries. Loops appear in sequence order.

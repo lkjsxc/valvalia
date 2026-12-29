@@ -66,6 +66,8 @@ def check(engine, through, tmp):
         cases.extend(shapes.faults())
     if through >= 4:
         cases.extend(shapes.chains())
+    if through >= 5:
+        cases.extend(oracle.contours())
     program = [V, "run", MAIN, *FLAGS, "--engine", engine, *GRANTS]
     compare(program, cases)
     return len(cases)
@@ -74,7 +76,7 @@ def check(engine, through, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 5))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 6))
     args = parser.parse_args()
     started = monotonic()
     Path("target").mkdir(exist_ok=True)
