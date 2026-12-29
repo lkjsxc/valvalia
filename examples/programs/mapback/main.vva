@@ -1,3 +1,5 @@
+mod delivery;
+mod traces;
 mod chunks;
 mod rounds;
 mod catalog;
@@ -30,7 +32,7 @@ fn request(state: &mut catalog::Catalog, data: &[u8]) -> Result<String, Fault> {
         b'B' => reverse::lookup(&mut reader, true),
         b'L' => names::lookup(&mut reader),
         b'+' => state.install(&mut reader),
-        b'>' => state.submit(&mut reader),
+        b'>' => state.submit(&mut reader, false),
         b'!' => state.finish(&mut reader, false),
         b'-' => state.finish(&mut reader, true),
         b'=' => {
@@ -38,6 +40,8 @@ fn request(state: &mut catalog::Catalog, data: &[u8]) -> Result<String, Fault> {
             Ok(state.stats())
         }
         b'C' => rounds::decode(&mut reader),
+        b'*' => state.submit(&mut reader, true),
+        b'T' => traces::advance(state, &mut reader),
         _ => Err(fail("command", 0)),
     }
 }

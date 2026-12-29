@@ -3,6 +3,7 @@ use crate::error::{Fault, fail};
 pub const POSITION: usize = 1000000;
 pub const MAP_BYTES: usize = 65536;
 
+#[derive(Clone)]
 pub struct Bundle {
     pub path: String,
     pub sources: Vec<String>,

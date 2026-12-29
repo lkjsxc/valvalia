@@ -3,6 +3,7 @@ use crate::mapping::{Origin, Segment};
 use crate::reverse::{Query, Span};
 
 // Positions, never spelling, identify both the original and generated records.
+#[derive(Clone)]
 pub struct Entry {
     point: Origin,
     line: usize,

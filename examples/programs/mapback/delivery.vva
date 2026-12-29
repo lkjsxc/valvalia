@@ -1,0 +1,166 @@
+use crate::catalog::{Build, Ticket};
+use crate::error::{fail, Fault};
+use crate::input::Frame;
+
+pub struct Answer {
+    pub number: usize,
+    pub text: String,
+}
+
+pub struct Batch {
+    pub trace: usize,
+    pub build: String,
+    pub slot: usize,
+    pub base: usize,
+    pub rows: Vec<Answer>,
+}
+
+pub struct Group {
+    pub slot: usize,
+    pub attempts: usize,
+    pub routed: Vec<usize>,
+    pub batch: Option<Batch>,
+}
+
+pub fn group(slot: usize) -> Group {
+    Group { slot, attempts: 0, routed: Vec::new(), batch: None }
+}
+
+pub fn route(build: &Build, frame: &Frame, width: usize) -> usize {
+    // All misses go to a deterministic slot too, so they remain visible.
+    build.find(&frame.path).unwrap_or(0) % width
+}
+
+pub fn plan(groups: &mut Vec<Group>, build: &Build, ticket: &Ticket, end: usize, width: usize) {
+    while groups.len() < width {
+        groups.push(group(groups.len()));
+    }
+    for g in groups.iter_mut() {
+        g.routed.clear();
+        g.batch = None;
+    }
+    for i in ticket.accepted.len()..end {
+        let slot = route(build, &ticket.frames[i], width);
+        groups[slot].routed.push(i);
+    }
+}
+
+impl Group {
+    pub fn resolve(&mut self, build: &Build, ticket: &Ticket) {
+        let mut rows = Vec::new();
+        for &number in &self.routed {
+            let text = build.lookup(&ticket.frames[number]);
+            rows.push(Answer { number, text });
+        }
+        self.attempts += 1;
+        self.batch = Some(Batch {
+            trace: ticket.number,
+            build: build.id.clone(),
+            slot: self.slot,
+            base: ticket.accepted.len(),
+            rows,
+        });
+    }
+}
+
+pub fn dispatch(groups: &mut Vec<Group>, build: &Build, ticket: &Ticket, width: usize) {
+    for i in 0..width {
+        groups[i].resolve(build, ticket);
+    }
+}
+
+// Apply transport faults after all jobs have returned, before reading replies.
+// A replay must fail even if the repeated message carried no rows.
+pub fn deliver(groups: &mut Vec<Group>, width: usize, mode: usize) -> Vec<Batch> {
+    let mut batches = Vec::new();
+    for i in 0..width {
+        let mut batch = groups[i].batch.take().unwrap();
+        if i == 0 {
+            if mode == 2 {
+                continue;
+            }
+            if mode == 3 {
+                batches.push(Batch {
+                    trace: batch.trace,
+                    build: batch.build.clone(),
+                    base: batch.base,
+                    slot: batch.slot,
+                    rows: Vec::new(),
+                });
+            }
+            if mode == 4 {
+                batch.build.push_str("!");
+            }
+            if mode == 5 {
+                batch.trace += 1;
+            }
+            if mode == 6 {
+                batch.base += 1;
+            }
+            if mode == 8 && !batch.rows.is_empty() {
+                batch.rows[0].number = 1024;
+            }
+            if mode == 9 && !batch.rows.is_empty() {
+                let number = batch.rows[0].number;
+                let text = batch.rows[0].text.clone();
+                batch.rows.push(Answer { number, text });
+            }
+        }
+        batches.push(batch);
+    }
+    if mode == 1 {
+        batches.reverse();
+    }
+    batches
+}
+
+pub fn check(build: &Build, ticket: &Ticket, width: usize, end: usize,
+             batches: Vec<Batch>) -> Result<Vec<String>, Fault> {
+    let base = ticket.accepted.len();
+    let mut received = [false; 4];
+    let mut ordered = Vec::new();
+    for _ in base..end {
+        ordered.push(None);
+    }
+    for batch in batches {
+        if batch.trace != ticket.number {
+            return Err(fail("reply-trace", base));
+        }
+        if batch.build != build.id || ticket.id != build.id {
+            return Err(fail("reply-build", base));
+        }
+        if batch.base != base {
+            return Err(fail("reply-round", base));
+        }
+        if batch.slot >= width || received[batch.slot] {
+            return Err(fail("repeat-slot", batch.slot));
+        }
+        received[batch.slot] = true;
+        for row in batch.rows {
+            let i = row.number;
+            if i < base || i >= end {
+                return Err(fail("reply-frame", i));
+            }
+            if route(build, &ticket.frames[i], width) != batch.slot {
+                return Err(fail("reply-slot", i));
+            }
+            if ordered[i - base].is_some() {
+                return Err(fail("repeat-frame", i));
+            }
+            ordered[i - base] = Some(row.text);
+        }
+    }
+    for i in 0..width {
+        if !received[i] {
+            return Err(fail("missing-slot", i));
+        }
+    }
+    let mut result = Vec::new();
+    for item in ordered {
+        let Some(text) = item else {
+            return Err(fail("missing-frame", base + result.len()));
+        };
+        result.push(text);
+    }
+    Ok(result)
+}

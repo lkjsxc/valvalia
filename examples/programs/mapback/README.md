@@ -7,8 +7,8 @@ its library beside it and rustc on PATH.
 "$VALVALIA_COMPILER" run examples/programs/mapback/main.vva --no-store \
   --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native \
   --grant input --grant out < examples/programs/mapback/sample.in
-python3 -B examples/programs/mapback/check.py interpreter --through 9
-python3 -B examples/programs/mapback/check.py native --through 9
+python3 -B examples/programs/mapback/check.py interpreter --through 10
+python3 -B examples/programs/mapback/check.py native --through 10
 ```
 
 Send one command per LF-delimited record. Each reply ends with a line containing
@@ -72,3 +72,12 @@ up to 1024 nondecreasing byte ends reaching its mapping length. Equal cuts
 supply empty chunks. Each slot reports round, start, consumed end, batch size
 and `more`, `end` or a mapping error. EOF gets a separate round. Successful
 slots also print `D` output. This command never changes the installed build.
+
+`*` submits like `>` but deep-copies its snapshot for comparison (262144
+serialized bytes total copy budget). `live` includes each copy separately.
+`T` takes a trace number, slot count (1–4), next frame count and delivery mode.
+It buffers checked answers in order until complete. Modes 0 and 1 deliver in
+slot or reverse order. Test modes 2–9 omit or repeat a slot, change the build,
+trace or round, cancel before acceptance, or change or repeat a frame.
+Rejected batches leave prior answers intact, except cancellation releases the
+whole trace. Reply errors locate the frame base, offending number or slot.

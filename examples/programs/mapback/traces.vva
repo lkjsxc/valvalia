@@ -1,0 +1,70 @@
+use crate::catalog::{Catalog, Ticket};
+use crate::delivery::{self, Group};
+use crate::error::{fail, Fault};
+use crate::input::Reader;
+
+fn report(ticket: &Ticket) -> String {
+    let mut out = format!("trace {} {}\n", ticket.number, ticket.id);
+    for i in 0..ticket.accepted.len() {
+        out.push_str(&format!("{} {}\n", i, ticket.accepted[i]));
+    }
+    out
+}
+
+struct Dispatch {
+    slot: usize,
+    width: usize,
+    end: usize,
+    mode: usize,
+}
+
+fn run(catalog: &Catalog, task: &Dispatch, groups: &mut Vec<Group>) -> Result<Vec<String>, Fault> {
+    let ticket = &catalog.waiting[task.slot];
+    let build = catalog.snapshot(task.slot)?;
+    delivery::plan(groups, build, ticket, task.end, task.width);
+    delivery::dispatch(groups, build, ticket, task.width);
+    let batches = delivery::deliver(groups, task.width, task.mode);
+    if task.mode == 7 {
+        return Err(fail("cancelled", ticket.number));
+    }
+    delivery::check(build, ticket, task.width, task.end, batches)
+}
+
+pub fn advance(catalog: &mut Catalog, r: &mut Reader<'_>) -> Result<String, Fault> {
+    let number = r.number(1000000)?;
+    let width = r.number(4)?;
+    let count = r.number(1024)?;
+    let mode = r.number(9)?;
+    r.end()?;
+    let slot = catalog.ticket(number)?;
+    if width == 0 {
+        return Err(fail("slots", 1));
+    }
+    let base = catalog.waiting[slot].accepted.len();
+    let end = base + count;
+    if end > catalog.waiting[slot].frames.len() {
+        return Err(fail("frame-count", end));
+    }
+    let task = Dispatch { slot, width, end, mode };
+    // Workers retain attempts even for a rejected delivery. Only a fully
+    // checked set of rows may advance the owner's trace cursor.
+    let mut groups = std::mem::take(&mut catalog.waiting[slot].groups);
+    let result = run(catalog, &task, &mut groups);
+    catalog.waiting[slot].groups = groups;
+    if mode == 7 {
+        catalog.release(slot)?;
+    }
+    let rows = result?;
+    for row in rows {
+        catalog.waiting[slot].accepted.push(row);
+    }
+    let mut text = String::new();
+    if end == catalog.waiting[slot].frames.len() {
+        text = report(&catalog.waiting[slot]);
+        catalog.release(slot)?;
+    } else {
+        text.push_str(&format!("pending {} {}\n", number, end));
+    }
+    text.push_str(&catalog.stats());
+    Ok(text)
+}

@@ -234,6 +234,38 @@ def decoding():
                "0 0 2 1 more\n1 2 3 0 more\n2 3 3 0 error order 2", False)
 
 
+def trace_rounds():
+    a = bundle("AAAA,E")
+    b = bundle("CAAAA", path="b.js")
+    new = bundle("AAAAA")
+    size = len(a + b)
+    items = frames(("a.js", 0, 0), ("b.js", 0, 1), ("a.js", 0, 3),
+                   ("a.js", 0, 0), ("c.js", 0, 0), ("b.js", 1, 0))
+    values = ["0 a.ts 0 0", "0 a.ts 0 0 0 add", "unmapped", "0 a.ts 0 0", "unknown", "outside"]
+    for k, mode in enumerate((">", "*")):
+        build, replacement = f"r{k}", f"s{k}"
+        first = 100 + 10 * k
+        copied = mode == "*"
+        yield Case(install(build, a, b), live(0, a+b), False)
+        for i in range(3):
+            prefix = f"copied {size}\n" if copied else ""
+            stats = live(i+1, *([a+b] * (i+2 if copied else 1)))
+            yield Case(mode + pack(first+i, build) + items, prefix + stats, False)
+        for bad, reason in [(2, "missing-slot 0"), (3, "repeat-slot 0"), (4, "reply-build 0"),
+                            (5, "reply-trace 0"), (6, "reply-round 0"), (8, "reply-frame 1024"),
+                            (9, "repeat-frame 0")]:
+            yield Case("T" + pack(first, 2, 2, bad), "error " + reason, False)
+        yield Case("T" + pack(first, 2, 2, 1), f"pending {first} 2\n" + stats, False)
+        yield Case(install(replacement, new), live(3, *([a+b]*(3 if copied else 1)), new), False)
+        yield Case("T" + pack(first+2, 1, 2, 7), f"error cancelled {first+2}", False)
+        yield Case("T" + pack(first+2, 1, 2, 0), "error not-pending 1", False)
+        yield Case("=", live(2, *([a+b]*(2 if copied else 1)), new), False)
+        for i, n in [(1, 6), (0, 4)]:
+            stats = live(1, a+b, new) if i else live(0, new)
+            yield Case("T" + pack(first+i, 4 if i else 2, n, 1),
+                       report(f"{first+i} {build}", values) + "\n" + stats, False)
+
+
 def cases(stage):
     sample = (HERE / "sample.in").read_text().rstrip("\n")
     yield Case(sample, "build v1 a.js 1 1 1 6 2\nframe a.js 0 1\nframe a.js 0 3")
@@ -334,6 +366,9 @@ def cases(stage):
     if stage >= 9:
         yield from decoding()
 
+    if stage >= 10:
+        yield from trace_rounds()
+
 
 def compare(cmd, tests, timeout=50):
     batch = "".join(t.line + "\n" for t in tests).encode()
@@ -361,7 +396,7 @@ def program(engine, main=HERE / "main.vva"):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 10))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 11))
     parser.add_argument("--mutation", action="store_true")
     args = parser.parse_args()
     WORK.mkdir(exist_ok=True, parents=True)

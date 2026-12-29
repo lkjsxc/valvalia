@@ -3,6 +3,7 @@ use crate::input::{Bundle, Frame, Reader};
 use crate::mapping::{self, Segment};
 use crate::error::Fault;
 
+#[derive(Clone)]
 pub struct Line {
     pub length: usize,
     pub rows: Vec<Segment>,
@@ -20,6 +21,7 @@ impl Line {
     }
 }
 
+#[derive(Clone)]
 pub struct Map {
     pub bundle: Bundle,
     pub lines: Vec<Line>,

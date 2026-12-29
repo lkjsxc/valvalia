@@ -2,6 +2,7 @@ use crate::error::{fail, Fault};
 use crate::input::{Frame, Reader};
 use crate::forward::{self, Map};
 
+#[derive(Clone)]
 pub struct Build {
     pub id: String,
     pub maps: Vec<Map>,
@@ -31,6 +32,9 @@ pub struct Ticket {
     pub number: usize,
     pub id: String,
     pub frames: Vec<Frame>,
+    pub accepted: Vec<String>,
+    pub groups: Vec<crate::delivery::Group>,
+    copy: Option<Build>,
 }
 
 pub struct Catalog {
@@ -77,7 +81,14 @@ impl Catalog {
         for build in &self.live {
             bytes += build.bytes;
         }
-        format!("live {} {} {}\n", self.live.len(), bytes, self.waiting.len())
+        let mut copies = 0usize;
+        for t in &self.waiting {
+            if let Some(b) = &t.copy {
+                bytes += b.bytes;
+                copies += 1;
+            }
+        }
+        format!("live {} {} {}\n", self.live.len() + copies, bytes, self.waiting.len())
     }
 
     pub fn install(&mut self, r: &mut Reader<'_>) -> Result<String, Fault> {
@@ -98,7 +109,7 @@ impl Catalog {
         Ok(self.stats())
     }
 
-    pub fn submit(&mut self, r: &mut Reader<'_>) -> Result<String, Fault> {
+    pub fn submit(&mut self, r: &mut Reader<'_>, duplicate: bool) -> Result<String, Fault> {
         let number = r.number(1000000)?;
         let at = r.at;
         let id = r.id()?;
@@ -114,10 +125,31 @@ impl Catalog {
         if n == 0 || self.live[n - 1].id != id {
             return Err(fail("inactive", at));
         }
-        self.live[n - 1].pins += 1;
+        let mut copy = None;
+        let mut out = String::new();
+        if duplicate {
+            let mut bytes = self.live[n - 1].bytes;
+            for t in &self.waiting {
+                if let Some(b) = &t.copy {
+                    bytes += b.bytes;
+                }
+            }
+            if bytes > 262144 {
+                return Err(fail("copy-budget", 1));
+            }
+            copy = Some(self.live[n - 1].clone());
+            out.push_str(&format!("copied {}\n", self.live[n - 1].bytes));
+        } else {
+            self.live[n - 1].pins += 1;
+        }
         self.submitted.push(number);
-        self.waiting.push(Ticket { number, id, frames });
-        Ok(self.stats())
+        self.waiting.push(Ticket {
+            number, id, frames, copy,
+            accepted: Vec::new(),
+            groups: Vec::new(),
+        });
+        out.push_str(&self.stats());
+        Ok(out)
     }
 
     pub fn ticket(&self, number: usize) -> Result<usize, Fault> {
@@ -138,31 +170,45 @@ impl Catalog {
         Err(fail("retired", 1))
     }
 
-    pub fn release(&mut self, slot: usize, version: usize) {
+    pub fn snapshot(&self, slot: usize) -> Result<&Build, Fault> {
+        let ticket = &self.waiting[slot];
+        if let Some(copy) = &ticket.copy {
+            return Ok(copy);
+        }
+        let version = self.version(&ticket.id)?;
+        Ok(&self.live[version])
+    }
+
+    pub fn release(&mut self, slot: usize) -> Result<(), Fault> {
+        if self.waiting[slot].copy.is_some() {
+            self.waiting.swap_remove(slot);
+            return Ok(());
+        }
+        let version = self.version(&self.waiting[slot].id)?;
         self.waiting.swap_remove(slot);
         self.live[version].pins -= 1;
         if version + 1 < self.live.len() && self.live[version].pins == 0 {
             // Preserve the current build at the end even on out-of-order exits.
             self.live.remove(version);
         }
+        Ok(())
     }
 
     pub fn finish(&mut self, r: &mut Reader<'_>, cancel: bool) -> Result<String, Fault> {
         let number = r.number(1000000)?;
         r.end()?;
         let slot = self.ticket(number)?;
-        let version = self.version(&self.waiting[slot].id)?;
         let mut text = String::new();
         if !cancel {
             let ticket = &self.waiting[slot];
-            let build = &self.live[version];
+            let build = self.snapshot(slot)?;
             text.push_str(&format!("trace {} {}\n", number, ticket.id));
             for i in 0..ticket.frames.len() {
                 let row = build.lookup(&ticket.frames[i]);
                 text.push_str(&format!("{} {}\n", i, row));
             }
         }
-        self.release(slot, version);
+        self.release(slot)?;
         text.push_str(&self.stats());
         Ok(text)
     }
