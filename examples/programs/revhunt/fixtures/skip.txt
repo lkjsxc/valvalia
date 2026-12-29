@@ -1,0 +1,2 @@
+R A:R B:A T:B|skip A;fail B;causes
+ok 1 / ok 2 / causes A>B>T B>T

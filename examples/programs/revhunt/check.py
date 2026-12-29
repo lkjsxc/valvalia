@@ -44,6 +44,15 @@ def cases(stage):
             yield Search(graph).case("causes")
 
 
+    if stage >= 3:
+        yield fixture("skip")
+        yield fixture("pass")
+        for graph in graphs():
+            for script in ["state;skip A;state;pass A;state;pass B;fail C;state;causes",
+                           "pass C;state;fail A;state;fail B;state",
+                           "fail A;fail B;state;skip B;state;fail R;pass T;pass Z;state"]:
+                yield Search(graph).case(script)
+
 def run(cmd, data=b"", timeout=50):
     result = subprocess.run(cmd, cwd=ROOT, input=data, stdout=subprocess.PIPE,
                             timeout=timeout, check=True)
@@ -76,6 +85,9 @@ def check(engine, stage):
     compare("Rust", data, expected, run([rust], data))
     cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
     compare(engine, data, expected, run(cmd, data))
+    if stage >= 3:
+        from mutation import check_skip
+        check_skip(run, cmd, WORK, HERE, fixture)
     return len(tests)
 
 

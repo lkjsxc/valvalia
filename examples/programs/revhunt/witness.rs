@@ -65,12 +65,15 @@ fn request(line: &str) -> String {
         Ok(g) => g, Err((i, why)) => return format!("error {i} {why}"),
     };
     let mut out = String::new();
+    let mut e = Evidence::start(&g, 1);
     for (i, command) in script.split(';').enumerate() {
         if i == 96 { return "error 97 commands".into(); }
         if i > 0 { out.push_str(" / "); }
-        out.push_str(&match command.trim() {
-            "graph" => g.graph(),
-            "causes" => g.explain(&(1..g.names.len()).collect::<Vec<_>>()),
+        out.push_str(&match command.split_ascii_whitespace().collect::<Vec<_>>().as_slice() {
+            ["graph"] => g.graph(),
+            ["causes"] => g.explain(&e.live),
+            ["state"] => e.state(&g),
+            [v @ ("pass"|"fail"|"skip"),name] => e.report(&g,name,v),
             _ => format!("reject {} command", i+1),
         });
         if out.len() > 262144 { return format!("error {} output", i+1); }
@@ -115,6 +118,43 @@ impl Graph<'_> {
             s.push(' ');
             s.push_str(&route.join(">"));
         }
+        s
+    }
+}
+
+struct Evidence {
+    run: usize,
+    live: Vec<usize>,
+    closed: Vec<bool>,
+    log: Vec<String>,
+}
+
+impl Evidence {
+    fn start(g: &Graph, run: usize) -> Self {
+        let n = g.names.len();
+        let mut closed = vec![false; n];
+        closed[0] = true;
+        closed[n-1] = true;
+        Self {run, live:(1..n).collect(), closed, log:vec![]}
+    }
+
+    fn report(&mut self, g: &Graph, name: &str, value: &str) -> String {
+        let Some(id) = g.find(name) else {return "reject unknown".into()};
+        if self.closed[id] {return "reject closed".into()}
+        let (keep, lost): (Vec<_>, Vec<_>) = self.live.iter().copied().partition(
+            |&c| value == "skip" || g.fails(id,c) == (value == "fail"));
+        if keep.is_empty() {return "reject conflict".into()}
+        self.live = keep;
+        self.closed[id] = true;
+        let why = lost.iter().map(|&x| g.names[x]).collect::<Vec<_>>().join(",");
+        self.log.push(format!("{value}-{name}[{why}]"));
+        format!("ok {}", self.log.len())
+    }
+
+    fn state(&self, g: &Graph) -> String {
+        let live = self.live.iter().map(|&x| g.names[x]).collect::<Vec<_>>().join(" ");
+        let mut s = format!("run {} v{} live {live} log", self.run, self.log.len());
+        for item in &self.log {write!(s, " {item}").unwrap();}
         s
     }
 }

@@ -30,7 +30,32 @@ class Search:
                     failed.update(children[i])
             assert self.tip in failed and 0 not in failed
             self.worlds[cause] = failed
+        self.reset(1)
+
+    def reset(self, run):
         self.live = list(self.worlds)
+        self.run = run
+        self.log = []
+        self.closed = {0, self.tip}
+
+    def report(self, value, name):
+        if name not in self.names:
+            return "reject unknown"
+        t = self.names.index(name)
+        if t in self.closed:
+            return "reject closed"
+        lost = [c for c in self.live if value != "skip"
+                and (t in self.worlds[c]) != (value == "fail")]
+        if len(lost) == len(self.live):
+            return "reject conflict"
+        self.live = [c for c in self.live if c not in lost]
+        self.closed.add(t)
+        self.log.append(f"{value}-{name}[" + ",".join(self.names[i] for i in lost) + "]")
+        return f"ok {len(self.log)}"
+
+    def state(self):
+        return " ".join([f"run {self.run} v{len(self.log)} live",
+                         *(self.names[i] for i in self.live), "log", *self.log])
 
     def causes(self):
         paths = []
@@ -44,6 +69,11 @@ class Search:
     def execute(self, cmd):
         if cmd == "causes":
             return self.causes()
+        if cmd == "state":
+            return self.state()
+        fields = cmd.split()
+        if len(fields) == 2 and fields[0] in ("pass", "fail", "skip"):
+            return self.report(*fields)
         raise ValueError(cmd)
 
     def case(self, script):

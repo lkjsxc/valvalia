@@ -13,8 +13,8 @@ From the repository root with VALVALIA_COMPILER pointing at the binary beside li
 ```sh
 p=examples/programs/revhunt
 echo 'R A:R B:R T:B,A | graph' | "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter --grant input --grant out
-python3 -B "$p/check.py" interpreter --through 2
-python3 -B "$p/check.py" native --through 2
+python3 -B "$p/check.py" interpreter --through 3
+python3 -B "$p/check.py" native --through 3
 ```
 
 The check also builds the independent witness with rustc and saves input and
@@ -23,3 +23,7 @@ expected and actual answers under target/revhunt.
 The causes command prints every possible introduction with a route to the
 tip. At each step back it chooses the smallest parent ID reachable from the
 cause. Failure propagates through either parent.
+
+Use pass NAME, fail NAME or skip NAME for an untested interior revision.
+A skip closes only that test. Each state command reports the run, evidence
+version, possible causes and ordered answers with the causes each excluded.

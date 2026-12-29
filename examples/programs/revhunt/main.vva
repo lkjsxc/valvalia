@@ -1,3 +1,4 @@
+mod evidence;
 mod ancestry;
 mod history;
 
@@ -14,6 +15,7 @@ fn request(line: &str) -> String {
     };
     let mut out = String::new();
     let sets = ancestry::build(&h);
+    let mut e = evidence::start(&sets, 1);
     let mut count = 0usize;
     for command in script.split(';') {
         count += 1;
@@ -24,11 +26,18 @@ fn request(line: &str) -> String {
             out.push_str(" / ");
         }
         let cmd = command.trim();
-        if cmd == "graph" {
+        let fields: Vec<&str> = cmd.split_ascii_whitespace().collect();
+        if cmd == "state" {
+            evidence::state(&h, &e, &mut out);
+        } else if fields.len() == 2 && evidence::parse(fields[0]).is_some() {
+            let value = evidence::parse(fields[0]).unwrap();
+            let answer = evidence::manual(&h, &sets, &mut e, fields[1], value);
+            evidence::result(answer, &mut out);
+        } else if cmd == "graph" {
             out.push_str("graph");
             history::graph(&h, &mut out);
         } else if cmd == "causes" {
-            ancestry::explain(&h, &sets, ancestry::initial(&sets), &mut out);
+            ancestry::explain(&h, &sets, e.possible, &mut out);
         } else {
             out.push_str(&format!("reject {} command", count));
         }
