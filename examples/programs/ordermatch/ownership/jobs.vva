@@ -1,0 +1,7 @@
+fn read(book: Vec<usize>) -> usize { book[0] }
+pub fn main(threads: Threads) -> bool {
+    let book = vec![4usize];
+    let other = book.clone();
+    let (worker, local) = std::task::spawn(move || read(book), move || read(other));
+    worker.join() + local == 8
+}

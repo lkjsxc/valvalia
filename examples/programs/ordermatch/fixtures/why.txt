@@ -1,0 +1,3 @@
+5 XY 1 6 0 0|1 N X A B 10 5|2 N X B B 10 2|3 N X C B 12 1|4 N X D B 10 3|5 N Y A S 2 4|6 N X E S 10 2|7 N X F S 9 2
+5 XY 1 5 0 0 XA|1 N X A S 4 3|2 N X B S 4 2|3 U X A 4 5|4 N Y A B 4 2|5 N X C B 4 4|6 U X A 3 2|7 C X A
+5 X 1 3 0 0|1 N X A S 1 5|2 N X B S 2 7|3 N X C B 1 1|4 N X D B 2 6|5 N X E S 2 2|6 N X F S 3 4|7 N X G S 3 3

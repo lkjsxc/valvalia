@@ -1,0 +1,115 @@
+use crate::batch::{Exchange, Reply};
+use crate::feed::{Command, Feed};
+use crate::{accept, fault, workers};
+
+// A round is pending until receive has classified its complete reply set.
+// Failure of a test transport can request exactly one clean retry.
+enum Decision {
+    Pending,
+    Retry,
+    Committed,
+    Failed,
+}
+
+pub struct Owner {
+    pub exchange: Exchange,
+    pub commands: Vec<Command>,
+    reverse: bool,
+    corrupt: usize,
+    audit_fault: usize,
+    decision: Decision,
+    report: String,
+}
+
+impl Owner {
+    pub fn new(f: &Feed) -> Owner {
+        Owner {
+            exchange: Exchange::new(f),
+            commands: Vec::new(),
+            reverse: f.reverse,
+            corrupt: 0,
+            audit_fault: if f.fault <= 3 { f.fault } else { 0usize },
+            decision: Decision::Pending,
+            report: String::new(),
+        }
+    }
+
+    fn reject_test(&mut self, replies: &mut Vec<Reply>) {
+        let issued = self.exchange.issued;
+        let count = self.exchange.received;
+        let records = self.exchange.journal.len();
+        let round = self.exchange.round;
+        let old = self.exchange.slots.clone();
+        if !fault::inject(&mut self.exchange, replies, self.corrupt) {
+            self.report.push_str("fault not applicable\n");
+            self.decision = Decision::Failed;
+            return;
+        }
+        match accept::verify(&self.exchange, replies, &self.commands) {
+            Ok(_) => {
+                self.report.push_str("accepted corruption\n");
+                self.decision = Decision::Failed;
+                return;
+            }
+            Err(reason) => {
+                self.report.push_str(&format!("reject {} {}\n", round, reason.name));
+            }
+        }
+        if issued != self.exchange.issued || count != self.exchange.received ||
+            self.exchange.round != round || self.exchange.slots != old ||
+            self.exchange.journal.len() != records {
+            self.report.push_str("rejected batch changed state\n");
+            self.decision = Decision::Failed;
+            return;
+        }
+        self.decision = Decision::Retry;
+    }
+
+    pub fn receive(&mut self, mut replies: Vec<Reply>) {
+        if self.reverse {
+            replies.reverse();
+        }
+        if self.corrupt >= 4 {
+            self.reject_test(&mut replies);
+            return;
+        }
+        let approved = match accept::Approved::check(&self.exchange, replies, &self.commands) {
+            Ok(round) => round,
+            Err(reason) => {
+                self.report.push_str(&format!("invalid {} {}\n",
+                    self.exchange.round, reason.name));
+                self.decision = Decision::Failed;
+                return;
+            }
+        };
+        if !approved.publish(&mut self.exchange, self.audit_fault, &mut self.report) {
+            self.report.push_str("receipt count\n");
+            self.decision = Decision::Failed;
+            return;
+        }
+        self.decision = Decision::Committed;
+    }
+
+    pub fn run(&mut self, commands: &[Command], f: &Feed, out: &mut String) -> bool {
+        self.commands.clear();
+        self.commands.extend_from_slice(commands);
+        self.corrupt = 0;
+        let target = if f.fault == 25 { 2usize } else { 1usize };
+        if self.exchange.round == target && f.mode >= 9 && f.fault != 11 {
+            self.corrupt = f.fault;
+        }
+        self.report.clear();
+        self.decision = Decision::Pending;
+        workers::dispatch(self, f.mode == 13);
+        if let Decision::Retry = self.decision {
+            self.corrupt = 0;
+            self.decision = Decision::Pending;
+            workers::dispatch(self, f.mode == 13);
+        }
+        out.push_str(&self.report);
+        match self.decision {
+            Decision::Committed => true,
+            _ => false,
+        }
+    }
+}

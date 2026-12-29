@@ -1,0 +1,171 @@
+// Reconstruct quantities from settled receipts and amendments, then
+// compare to the final books and each accepted history entry. This pass
+// never chooses a match, computes depth or consults a slot's ID index.
+use crate::book::Book;
+use crate::feed::Command;
+use crate::trade::Trade;
+use crate::accept::{require, Reason};
+use crate::receipts::Signed;
+
+struct Account {
+    id: u8,
+    side: u8,
+    supplied: usize,
+    withdrawn: usize,
+    traded: usize,
+    open: usize,
+}
+
+impl Account {
+    fn new(c: Command) -> Account {
+        Account {
+            id: c.id,
+            side: c.side,
+            supplied: c.qty,
+            withdrawn: 0,
+            traded: 0,
+            open: c.qty,
+        }
+    }
+
+    fn adjust(&mut self, desired: usize) {
+        if desired < self.open {
+            self.withdrawn += self.open - desired;
+        } else {
+            self.supplied += desired - self.open;
+        }
+        self.open = desired;
+    }
+
+    fn post(&mut self, qty: usize, remaining: usize) -> Result<(), Reason> {
+        require(qty > 0 && qty <= self.open, "overfill")?;
+        self.open -= qty;
+        self.traded += qty;
+        require(self.open == remaining, "post-balance")?;
+        Ok(())
+    }
+}
+
+struct Totals {
+    quantity: usize,
+    value: usize,
+}
+
+impl Totals {
+    fn zero() -> Totals {
+        Totals { quantity: 0, value: 0 }
+    }
+
+    fn add(&mut self, t: Trade) {
+        // Each execution consumes submitted quantity. Even including all
+        // replacements a side receives at most 128000 units at 10000 ticks.
+        self.quantity += t.qty;
+        self.value += t.qty * t.price;
+    }
+}
+
+pub struct Balances {
+    pub symbol: u8,
+    accepted: usize,
+    accounts: Vec<Account>,
+    buys: Totals,
+    sells: Totals,
+}
+
+impl Balances {
+    pub fn new(symbol: u8) -> Balances {
+        Balances {
+            symbol,
+            accepted: 0,
+            accounts: Vec::new(),
+            buys: Totals::zero(),
+            sells: Totals::zero(),
+        }
+    }
+
+    fn position(&self, id: u8) -> Option<usize> {
+        self.accounts.iter().position(|row| row.id == id)
+    }
+
+    fn refusal(&self, c: Command, status: u8) -> bool {
+        let old = self.position(c.id);
+        if c.op == b'N' { return status == 1 && old.is_some(); }
+        if let Some(i) = old {
+            return status == 3 && self.accounts[i].open == 0;
+        }
+        status == 2
+    }
+
+    fn amend(&mut self, c: Command, before: usize) -> Result<(), Reason> {
+        if c.op == b'N' {
+            require(before == 0 && self.position(c.id).is_none(), "reuse")?;
+            self.accounts.push(Account::new(c));
+            return Ok(());
+        }
+        let Some(i) = self.position(c.id) else {
+            return Err(Reason { name: "unknown-account" });
+        };
+        let row = &mut self.accounts[i];
+        require(row.open != 0 && row.open == before, "prior-balance")?;
+        row.adjust(c.qty);
+        Ok(())
+    }
+
+    fn post(&mut self, expected: Trade, side: u8,
+            record: &Signed) -> Result<(), Reason> {
+        require(record.side() == side, "posting-side")?;
+        let t = record.trade();
+        require(t.sym == self.symbol && t == expected, "posting-trade")?;
+        let (id, remaining) = if side == b'B' {
+            (t.buyer, t.buy_left)
+        } else {
+            (t.seller, t.sell_left)
+        };
+        let Some(i) = self.position(id) else {
+            return Err(Reason { name: "unknown-party" });
+        };
+        require(self.accounts[i].side == side, "posting-party")?;
+        self.accounts[i].post(t.qty, remaining)?;
+        if side == b'B' {
+            self.buys.add(t);
+        } else {
+            self.sells.add(t);
+        }
+        Ok(())
+    }
+
+    pub fn apply(&mut self, book: &Book, c: Command, status: u8,
+                 postings: &[Signed]) -> Result<(), Reason> {
+        if status != 0 {
+            require(postings.is_empty() && self.refusal(c, status), "refusal")?;
+            return Ok(());
+        }
+        require(self.accepted < book.history.len(), "missing-entry")?;
+        let entry = &book.history[self.accepted];
+        self.accepted += 1;
+        let step = &entry.result;
+        require(step.command == c && step.status == 0, "journal-history")?;
+        self.amend(c, entry.before)?;
+        require(postings.len() == step.trades.len() * 2, "posting-count")?;
+        for (i, &t) in step.trades.iter().enumerate() {
+            require(t.n == c.n && t.seq == i + 1, "posting-order")?;
+            self.post(t, b'B', &postings[i * 2])?;
+            self.post(t, b'S', &postings[i * 2 + 1])?;
+        }
+        Ok(())
+    }
+
+    pub fn finish(&self, book: &Book) -> Result<(), Reason> {
+        require(self.accepted == book.history.len(), "extra-entry")?;
+        require(self.accounts.len() == book.orders.len(), "accounts")?;
+        require(self.buys.quantity == self.sells.quantity, "net-quantity")?;
+        require(self.buys.value == self.sells.value, "net-value")?;
+        for (i, row) in self.accounts.iter().enumerate() {
+            let order = book.orders[i];
+            require(row.id == order.id && row.side == order.side, "account-id")?;
+            require(row.open == order.left, "open")?;
+            require(row.supplied == row.withdrawn + row.traded + row.open, "balance")?;
+        }
+        Ok(())
+    }
+}

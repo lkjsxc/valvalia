@@ -1,0 +1,102 @@
+// A reassignment is an owner operation between complete rounds. The
+// previous producer may have retained replies, never an authoritative book.
+use crate::batch::{Exchange, Reply};
+use crate::feed::{Feed, Command, Error};
+use crate::{accept, batch, ledger};
+
+#[derive(Clone, Copy)]
+pub struct Move {
+    pub after: usize,
+    pub sym: u8,
+    pub destination: usize,
+}
+
+pub fn parse(feed: &Feed, fields: &[&str]) -> Result<Move, Error> {
+    let after = feed.commands.len();
+    let n = after + 1;
+    if feed.mode < 10 || fields.len() != 3 || after == 0 ||
+        after % feed.span != 0 || feed.moves.len() == 128 {
+        return Err(Error { n, why: "boundary" });
+    }
+    let name = fields[1].as_bytes();
+    if name.len() != 1 || !feed.symbols.contains(&name[0]) {
+        return Err(Error { n, why: "symbol" });
+    }
+    let field = fields[2].as_bytes();
+    if field.len() != 1 || field[0] < b'0' || field[0] >= b'0' + feed.slots as u8 {
+        return Err(Error { n, why: "destination" });
+    }
+    let destination = (field[0] - b'0') as usize;
+    let symbol = name[0];
+    let index = feed.symbols.iter().position(|s| *s == symbol).unwrap();
+    let mut owner = index % feed.slots;
+    for relocation in &feed.moves {
+        if relocation.sym == symbol { owner = relocation.destination; }
+    }
+    if owner == destination {
+        return Err(Error { n, why: "unchanged" });
+    }
+    Ok(Move { after, sym: symbol, destination })
+}
+
+fn consistent(exchange: &Exchange) -> bool {
+    let mut visited = vec![false; exchange.symbols.len()];
+    for (i, slot) in exchange.slots.iter().enumerate() {
+        if i != slot.index { return false; }
+        for book in &slot.books {
+            let Some(n) = exchange.symbols.iter().position(|s| *s == book.sym) else {
+                return false;
+            };
+            if visited[n] || exchange.owners[n] != i { return false; }
+            visited[n] = true;
+        }
+    }
+    visited.iter().all(|v| *v)
+}
+
+fn transfer(exchange: &mut Exchange, movement: Move) -> bool {
+    if exchange.received != movement.after { return false; }
+    let sym = movement.sym;
+    let from = exchange.owner(sym);
+    let to = movement.destination;
+    if from == to || to >= exchange.slots.len() { return false; }
+    let i = exchange.slots[from].find(sym);
+    if !ledger::verify(&exchange.slots[from].books[i]) { return false; }
+    let index = exchange.symbols.iter().position(|s| *s == sym).unwrap();
+    let book = exchange.slots[from].books.remove(i);
+    exchange.slots[to].books.push(book);
+    exchange.owners[index] = to;
+    // At most 128 moves are admitted. Moving back still advances the epoch.
+    exchange.epoch += 1;
+    consistent(exchange) && ledger::verify(exchange.book(sym))
+}
+
+fn stale(exchange: &Exchange, old: &[Reply], commands: &[Command],
+         out: &mut String) -> bool {
+    match accept::verify(exchange, old, commands) {
+        Ok(_) => false,
+        Err(reason) => {
+            if reason.name != "assignment" { return false; }
+            out.push_str(&format!("reject {} assignment\n", exchange.round));
+            true
+        }
+    }
+}
+
+pub fn boundary(exchange: &mut Exchange, f: &Feed, commands: &[Command],
+                out: &mut String) -> bool {
+    let after = exchange.received;
+    let mut old = Vec::new();
+    if f.fault == 11 && f.moves.iter().any(|m| m.after == after) {
+        // A real reply to this very batch and run, under the old ownership.
+        old = batch::serial(exchange, exchange.route(commands));
+        if accept::verify(exchange, &old, commands).is_err() { return false; }
+    }
+    for &movement in &f.moves {
+        if movement.after == after && !transfer(exchange, movement) { return false; }
+    }
+    if !old.is_empty() {
+        return stale(exchange, &old, commands, out);
+    }
+    true
+}

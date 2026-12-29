@@ -1,0 +1,101 @@
+mod feed;
+mod book;
+mod ranking;
+mod trade;
+mod amend;
+mod history;
+mod lineup;
+mod contrast;
+mod receipts;
+mod journal;
+mod reconcile;
+mod ledger;
+mod integrity;
+mod batch;
+mod merge;
+mod allocation;
+mod positions;
+mod review;
+mod accept;
+mod fault;
+mod migration;
+mod workers;
+mod owner;
+mod depth;
+
+fn replay(f: &feed::Feed, out: &mut String) {
+    if f.mode == 1 {
+        feed::dump(f, out);
+        return;
+    }
+    if f.mode >= 8 {
+        merge::replay(f, out);
+        return;
+    }
+    let mut books = Vec::new();
+    for &s in &f.symbols {
+        books.push(book::Book::empty(s));
+    }
+    for &c in &f.commands {
+        let i = f.symbols.iter().position(|s| *s == c.sym).unwrap();
+        let result = amend::apply(&mut books[i], c);
+        if f.mode >= 7 && !ledger::verify(&books[i]) {
+            out.push_str(&format!("invalid book {}\n", c.n));
+            return;
+        }
+        result.show(out);
+        if f.mode >= 6 { receipts::publish(&result, f.fault, out); }
+        for b in &books { b.show(out); }
+    }
+    if f.mode >= 5 {
+        for b in &books {
+            history::report(b, &f.request, out);
+            if f.mode >= 7 { ledger::report(b, out); }
+        }
+    }
+}
+
+fn process(bytes: &[u8]) -> String {
+    if bytes.len() > 4096 { return String::from("error 0 length\n"); }
+    if bytes.iter().any(|b| *b < 32 || *b > 126) {
+        return String::from("error 0 ascii\n");
+    }
+    let line = std::str::from_utf8(bytes).unwrap();
+    let mut out = String::new();
+    match feed::parse(line) {
+        Ok(f) => replay(&f, &mut out),
+        Err(e) => out.push_str(&format!("error {} {}\n", e.n, e.why)),
+    }
+    out
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let mut line = Vec::new();
+    let mut page = [0u8; 4096];
+    let mut written = 0usize;
+    let mut count = 0usize;
+    loop {
+        let got = input.read(&mut page).unwrap();
+        if got == 0 && line.is_empty() { break; }
+        for i in 0..got + (got == 0) as usize {
+            if got == 0 || page[i] == 10 {
+                if count == 2048 {
+                    out.write(b"error 0 histories\n");
+                    return;
+                }
+                count += 1;
+                let response = process(&line);
+                written += response.len() + 2;
+                if written > 16777216 {
+                    out.write(b"error 0 output\n");
+                    return;
+                }
+                out.write(response.as_bytes());
+                out.write(b".\n");
+                line.clear();
+            } else if line.len() <= 4096 {
+                line.push(page[i]);
+            }
+        }
+    }
+}

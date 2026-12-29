@@ -1,0 +1,72 @@
+// A separate entry confines clock authority to the timing experiment.
+mod feed;
+mod book;
+mod ranking;
+mod trade;
+mod amend;
+mod history;
+mod lineup;
+mod contrast;
+mod receipts;
+mod journal;
+mod reconcile;
+mod ledger;
+mod integrity;
+mod batch;
+mod allocation;
+mod positions;
+mod review;
+mod accept;
+mod depth;
+mod migration;
+mod trial;
+
+fn measure(feed: &feed::Feed, clock: &mut Clock, out: &mut Stdout) {
+    for strategy in 0..3usize {
+        let name = match strategy {
+            0 => "scan",
+            1 => "linear",
+            _ => "queue",
+        };
+        let start = clock.nanoseconds().unwrap();
+        let mut result = trial::play(feed, strategy);
+        let elapsed = clock.nanoseconds().unwrap() - start;
+        let mut text = String::new();
+        result.render(elapsed, name, &mut text);
+        out.write(text.as_bytes());
+        out.write(b".\n");
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, mut clock: Clock) {
+    let mut data = [0u8; 65537];
+    let mut used = 0usize;
+    while used < data.len() {
+        let n = input.read(&mut data[used..]).unwrap();
+        if n == 0 { break; }
+        used += n;
+    }
+    if used == data.len() {
+        out.write(b"error size\n");
+        return;
+    }
+    let Ok(text) = std::str::from_utf8(&data[..used]) else {
+        out.write(b"error utf8\n");
+        return;
+    };
+    for (i, line) in text.lines().enumerate() {
+        if i >= 16 || line.len() > 4096 {
+            out.write(b"error limit\n");
+            return;
+        }
+        let Ok(feed) = feed::parse(line) else {
+            out.write(b"error feed\n");
+            return;
+        };
+        if feed.mode != 11 || feed.symbols.len() != 1 || !feed.moves.is_empty() {
+            out.write(b"error trial\n");
+            return;
+        }
+        measure(&feed, &mut clock, &mut out);
+    }
+}

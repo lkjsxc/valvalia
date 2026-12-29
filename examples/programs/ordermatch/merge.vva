@@ -1,0 +1,26 @@
+use crate::feed::Feed;
+use crate::batch;
+
+pub fn replay(f: &Feed, out: &mut String) {
+    let mut owner = crate::owner::Owner::new(f);
+    let mut start = 0usize;
+    while start < f.commands.len() {
+        let end = (start + f.span).min(f.commands.len());
+        let commands = &f.commands[start..end];
+        if !crate::migration::boundary(&mut owner.exchange, f, commands, out) {
+            out.push_str("migration failed\n");
+            return;
+        }
+        if !owner.run(commands, f, out) { return; }
+        start = end;
+    }
+    // Selectors 1..3 deliberately break the per-command receipt audit.
+    // Those transcripts already contain the affected command numbers.
+    if f.fault == 0 || f.fault > 3 {
+        if let Err(reason) = owner.exchange.journal.reconcile(&owner.exchange, f) {
+            out.push_str(&format!("invalid journal {}\n", reason.name));
+            return;
+        }
+    }
+    batch::complete(&owner.exchange, f, out);
+}

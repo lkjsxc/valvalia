@@ -1,0 +1,85 @@
+// The scan control uses the same crossing and amendment code as the
+// exchange. It never maintains price levels while it is matching.
+use crate::book::{Book, Order, better};
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct Work {
+    pub scan: bool,
+    pub linear_ids: bool,
+    pub id_reads: usize,
+    pub candidates: usize,
+    pub edits: usize,
+}
+
+pub fn initial() -> Work {
+    Work { scan: false, linear_ids: false, id_reads: 0, candidates: 0, edits: 0 }
+}
+
+pub struct Selection {
+    pub winner: Option<(usize, u8)>,
+    pub inspected: usize,
+}
+
+pub trait Search {
+    type Answer;
+    fn choose(book: &Book, taker: Order) -> Self::Answer;
+}
+
+pub struct Flat;
+
+fn earlier(a: Order, b: Order) -> bool {
+    if a.price == b.price { a.priority < b.priority }
+    else { better(a.side, a.price, b.price) }
+}
+
+impl Search for Flat {
+    type Answer = Selection;
+
+    fn choose(book: &Book, taker: Order) -> Selection {
+        let mut best = None;
+        let mut second = None;
+        for (i, &o) in book.orders.iter().enumerate() {
+            if o.side == taker.side || o.left == 0 { continue; }
+            if better(taker.side, o.price, taker.price) { continue; }
+            if let Some(j) = best {
+                if earlier(o, book.orders[j]) {
+                    second = best;
+                    best = Some(i);
+                } else if let Some(k) = second {
+                    if earlier(o, book.orders[k]) { second = Some(i); }
+                } else {
+                    second = Some(i);
+                }
+            } else {
+                best = Some(i);
+            }
+        }
+        let next = if let Some(k) = second { book.orders[k].id } else { b'-' };
+        let winner = if let Some(j) = best { Some((j, next)) } else { None };
+        Selection { winner, inspected: book.orders.len() }
+    }
+}
+
+pub fn select(book: &mut Book, incoming: usize) -> Option<(usize, u8)> {
+    let taker = book.orders[incoming];
+    let picked = if book.work.scan {
+        Flat::choose(book, taker)
+    } else {
+        crate::trade::Indexed::choose(book, taker)
+    };
+    book.work.candidates += picked.inspected;
+    picked.winner
+}
+
+pub fn lookup(book: &mut Book, id: u8) -> Option<usize> {
+    if book.work.linear_ids {
+        let index = book.orders.iter().position(|o| o.id == id);
+        book.work.id_reads += if let Some(i) = index { i + 1 } else { book.orders.len() };
+        index
+    } else {
+        let encoded = book.by_id[(id - b'A') as usize];
+        if encoded == 0 { return None; }
+        book.work.id_reads += 1;
+        Some(encoded as usize - 1)
+    }
+}
