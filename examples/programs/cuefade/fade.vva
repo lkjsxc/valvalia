@@ -1,6 +1,6 @@
 // Interpolate from the original endpoints every time. Rounding the increment
 // before multiplying would stall slow fades and bias descending ones.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Fade {
     pub start: usize,
     pub target: usize,

@@ -1,0 +1,88 @@
+use crate::playback::{Claim, idle};
+use crate::plan::{Plan, boundary};
+
+// A slot carries numeric names, so an owned reply cannot keep a borrow
+// into the producer's working storage.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Cell {
+    pub first: usize,
+    pub claim: Claim,
+}
+
+pub fn blank() -> Cell {
+    Cell { first: 0, claim: idle() }
+}
+
+pub struct Slot {
+    pub base: usize,
+    pub cells: Vec<Cell>,
+}
+
+impl Slot {
+    pub fn fork(&self) -> Slot {
+        Slot { base: self.base, cells: self.cells.clone() }
+    }
+
+    pub fn owns(&self, index: usize) -> bool {
+        index >= self.base && index < self.base + self.cells.len()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct Ticket {
+    pub revision: usize,
+    pub slot: usize,
+    pub begin: usize,
+    pub end: usize,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Change {
+    Claim(Cell),
+    Level(usize),
+    Release,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct Message {
+    pub tick: usize,
+    pub index: usize,
+    pub change: Change,
+}
+
+// The envelope completes a half-open range even for an empty message list.
+pub struct Batch {
+    pub ticket: Ticket,
+    pub messages: Vec<Message>,
+    pub proposed: Slot,
+}
+
+pub struct Round {
+    pub plan: Plan,
+    pub revision: usize,
+    pub next: usize,
+    pub end: usize,
+    pub slots: Vec<Slot>,
+}
+
+pub fn initial(plan: Plan, count: usize, revision: usize) -> Round {
+    let mut slots = Vec::new();
+    for id in 0..count {
+        let base = boundary(&plan, count, id);
+        let limit = boundary(&plan, count, id + 1);
+        let cells = vec![blank(); limit - base];
+        slots.push(Slot { base, cells });
+    }
+    Round { plan, revision, next: 0, end: 0, slots }
+}
+
+impl Round {
+    pub fn request(&self, id: usize) -> Ticket {
+        Ticket {
+            revision: self.revision,
+            slot: id,
+            begin: self.next,
+            end: self.end,
+        }
+    }
+}

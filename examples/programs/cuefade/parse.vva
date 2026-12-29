@@ -4,9 +4,14 @@ use crate::model::{Action, Cue, Event, Show, Target, Track};
 const MAX_FADE: usize = 1000000;
 
 fn header<'a>(row: &Row<'a>) -> Result<Show<'a>, Error> {
-    row.exact(3)?;
     let mode = row.fields[0];
-    if mode != "play" && mode != "trace" && mode != "jump" && mode != "edit" && mode != "decode" { return Err(row.fail(0, "mode")); }
+    let windows = if mode == "block" {
+        crate::windows::options(row)?
+    } else {
+        row.exact(3)?;
+        crate::windows::defaults()
+    };
+    if mode != "play" && mode != "trace" && mode != "jump" && mode != "edit" && mode != "block" && mode != "decode" { return Err(row.fail(0, "mode")); }
     let channels = row.number(1, 1, 16, "channels")?;
     let last = row.number(2, 0, 4095, "last")?;
     if (last + 1) * channels > 8192 { return Err(row.fail(2, "frames")); }
@@ -17,6 +22,7 @@ fn header<'a>(row: &Row<'a>) -> Result<Show<'a>, Error> {
         events: Vec::new(),
         jumps: Vec::new(),
         revision: None,
+        windows,
     })
 }
 

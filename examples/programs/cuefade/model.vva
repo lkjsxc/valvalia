@@ -39,6 +39,7 @@ pub struct Show<'a> {
     pub cues: Vec<Cue<'a>>,
     pub events: Vec<Event>,
     pub jumps: Vec<usize>,
+    pub windows: crate::windows::Options,
     pub revision: Option<Result<crate::edit::Change, crate::field::Error>>,
 }
 

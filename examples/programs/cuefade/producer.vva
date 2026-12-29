@@ -1,0 +1,71 @@
+// Worker code. Each proposal starts from one accepted slot. A release or
+// replacement affects the next instruction, even within a single tick.
+use crate::delivery::{Batch, Cell, Change, Message, Round, Slot, blank};
+use crate::fade::Fade;
+use crate::plan::{Instruction, Operation};
+use crate::playback::Claim;
+
+fn advance(slot: &mut Slot, offset: usize, tick: usize, messages: &mut Vec<Message>) {
+    let old = slot.cells[offset].claim;
+    if !old.active { return; }
+    let level = old.fade.level(tick);
+    if old.level != level {
+        slot.cells[offset].claim.level = level;
+        messages.push(Message {
+            tick,
+            index: slot.base + offset,
+            change: Change::Level(level),
+        });
+    }
+}
+
+fn execute(slot: &mut Slot, inst: Instruction, tick: usize, messages: &mut Vec<Message>) {
+    let index = inst.index;
+    let i = index - slot.base;
+    let old = slot.cells[i];
+    match inst.op {
+        Operation::Release => {
+            if old.claim.active {
+                slot.cells[i] = blank();
+                messages.push(Message { tick, index, change: Change::Release });
+            }
+        }
+        Operation::Start(cue, target, duration) => {
+            let first = if old.claim.active { old.first } else { cue };
+            let start = old.claim.level;
+            let fade = Fade { start, target, since: tick, duration };
+            let level = if duration == 0 { target } else { start };
+            let claim = Claim { active: true, cue, level, fade };
+            let next = Cell { first, claim };
+            slot.cells[i] = next;
+            messages.push(Message { tick, index, change: Change::Claim(next) });
+        }
+    }
+}
+
+pub fn produce(round: &Round, id: usize) -> Batch {
+    let mut proposed = round.slots[id].fork();
+    let ticket = round.request(id);
+    let mut messages = Vec::new();
+    let plan = &round.plan;
+    for tick in ticket.begin..ticket.end {
+        for i in 0..proposed.cells.len() {
+            advance(&mut proposed, i, tick, &mut messages);
+        }
+        for step in plan.offsets[tick]..plan.offsets[tick + 1] {
+            let inst = plan.steps[step];
+            if proposed.owns(inst.index) {
+                execute(&mut proposed, inst, tick, &mut messages);
+            }
+        }
+    }
+    Batch { ticket, messages, proposed }
+}
+
+pub fn serial(round: &Round) -> Vec<Batch> {
+    let mut replies = Vec::new();
+    for id in 0..round.slots.len() {
+        replies.push(produce(round, id));
+    }
+    replies
+}

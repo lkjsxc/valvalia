@@ -25,11 +25,12 @@ struct Sheet<'a> {
     log: Vec<(usize, Step)>,
     jumps: Vec<usize>,
     revision: String,
+    cut: usize, slots: usize, reverse: bool, retry: bool,
 }
 
 fn read(s: &str) -> Answer<Sheet<'_>> {
     let mut sheet = Sheet {
-        mode: "", width: 0, end: 0, desks: vec![], cues: vec![], log: vec![], jumps: vec![], revision: String::new(),
+        mode: "", width: 0, end: 0, desks: vec![], cues: vec![], log: vec![], jumps: vec![], revision: String::new(), cut: 8, slots: 2, reverse: false, retry: false,
     };
     let mut line = 0;
     for row in s.lines() {
@@ -53,9 +54,18 @@ fn read(s: &str) -> Answer<Sheet<'_>> {
         if a.is_empty() { return Err(err(1, "missing")); }
         if a.len() > 35 { return Err(err(36, "extra")); }
         if line == 1 {
-            exact(3)?;
             sheet.mode = a[0];
-            if !matches!(a[0], "play" | "trace" | "jump" | "edit" | "decode") { return Err(err(1, "mode")); }
+            if a[0] == "block" {
+                exact(7)?;
+                sheet.cut = num(3, 1, 64, "cut")?;
+                sheet.slots = num(4, 1, 4, "slots")?;
+                sheet.reverse = num(5, 0, 1, "flag")? == 1;
+                sheet.retry = num(6, 0, 1, "flag")? == 1;
+                if sheet.retry && sheet.slots < 2 { return Err(err(5, "retry")); }
+            } else {
+                exact(3)?;
+            }
+            if !matches!(a[0], "play" | "trace" | "jump" | "edit" | "block" | "decode") { return Err(err(1, "mode")); }
             sheet.width = num(1, 1, 16, "channels")?;
             sheet.end = num(2, 0, 4095, "last")?;
             if sheet.width * (sheet.end + 1) > 8192 { return Err(err(3, "frames")); }
@@ -235,6 +245,11 @@ fn simulate(s: &Sheet) -> String {
     let mut black = false;
     for t in 0..=s.end {
         let offset = output.len();
+        if s.retry && t == (if s.cut <= s.end { s.cut } else { 0 }) {
+            for fault in ["missing", "repeated", "range", "identity", "revision", "contents"] {
+                writeln!(output, "rejected {fault} {t} {}", (t+s.cut).min(s.end+1)).unwrap();
+            }
+        }
         for &(_, op) in s.log.iter().filter(|x| x.0 == t) {
             match op {
                 Step::Set(ch, value) => manual[ch] = value,

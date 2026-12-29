@@ -1,0 +1,85 @@
+use crate::accept::{Fault, check};
+use crate::delivery::{Batch, Change, Message, Round};
+use crate::history::Names;
+use crate::model::Show;
+use crate::output::Trace;
+use crate::playback::{Board, idle, start};
+
+pub struct Owner<'a> {
+    pub board: Board<'a>,
+    pub trace: Trace,
+}
+
+pub fn new<'a>(show: &Show<'a>) -> Owner<'a> {
+    Owner { board: start(show), trace: Trace::new(show) }
+}
+
+fn apply<'a>(board: &mut Board<'a>, show: &Show<'a>, message: Message) {
+    let i = message.index;
+    match message.change {
+        Change::Claim(cell) => {
+            board.claims[i] = cell.claim;
+            board.names[i] = Names {
+                first: show.cues[cell.first].name,
+                last: show.cues[cell.claim.cue].name,
+            };
+        }
+        Change::Level(value) => board.claims[i].level = value,
+        Change::Release => {
+            board.claims[i] = idle();
+            board.names[i] = Names { first: "", last: "" };
+        }
+    }
+}
+
+fn controls(board: &mut Board, show: &Show, tick: usize) {
+    while board.cursor < show.events.len() {
+        let event = show.events[board.cursor];
+        if event.tick != tick { break; }
+        board.controls.apply(event.action);
+        board.cursor += 1;
+    }
+}
+
+fn consume<'a>(
+    owner: &mut Owner<'a>,
+    show: &Show<'a>,
+    tick: usize,
+    batch: &Batch,
+    pos: &mut usize,
+) {
+    while *pos < batch.messages.len() {
+        let message = batch.messages[*pos];
+        if message.tick != tick { break; }
+        apply(&mut owner.board, show, message);
+        *pos += 1;
+    }
+}
+
+// Each slot owns contiguous tracks. Merging one head per slot per tick
+// preserves producer order and gives the same priority as serial playback.
+pub fn commit<'a>(
+    owner: &mut Owner<'a>,
+    show: &Show<'a>,
+    round: &mut Round,
+    batches: Vec<Batch>,
+    out: &mut String,
+) -> Result<(), Fault> {
+    let order = check(round, &batches)?;
+    let mut cursors = vec![0usize; order.len()];
+    for tick in round.next..round.end {
+        for slot in 0..order.len() {
+            let batch = &batches[order[slot]];
+            consume(owner, show, tick, batch, &mut cursors[slot]);
+        }
+        // A control never affects a claim. Projecting controls in file
+        // order after all playback messages is equivalent to interleaving.
+        controls(&mut owner.board, show, tick);
+        owner.trace.frame(&owner.board, show, tick, out);
+    }
+    for batch in batches {
+        round.slots[batch.ticket.slot] = batch.proposed;
+    }
+    round.next = round.end;
+    Ok(())
+}

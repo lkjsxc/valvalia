@@ -2,7 +2,7 @@ use crate::fade::{still, Fade};
 use crate::history::{Names, remember};
 use crate::model::{Action, Event, Show};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Claim {
     pub active: bool,
     pub cue: usize,

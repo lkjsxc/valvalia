@@ -11,11 +11,19 @@ mod output;
 mod checkpoint;
 mod jump;
 mod edit;
+mod plan;
+mod delivery;
+mod producer;
+mod accept;
+mod merge;
+mod windows;
 
 fn request(text: &str, out: &mut String) -> Result<(), field::Error> {
     let show = parse::read(text)?;
     if show.mode == "decode" {
         dump::decoded(&show, out);
+    } else if show.mode == "block" {
+        windows::run(&show, out)?;
     } else if show.mode == "edit" {
         edit::run(show, out);
     } else if show.mode == "jump" {

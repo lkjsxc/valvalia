@@ -57,6 +57,11 @@ def expected(source):
     if mode == "jump":
         ticks = [a[0] for a in actions if a[1] == "seek"]
     for t in ticks:
+        if mode == "block":
+            cut, slots, reverse, retry = map(int, source.splitlines()[0].split()[3:])
+            if retry and t == (cut if cut <= end else 0):
+                for kind in ("missing", "repeated", "range", "identity", "revision", "contents"):
+                    out.append(f"rejected {kind} {t} {min(end+1, t+cut)}\n")
         for ch in range(1, width + 1):
             active = [(desk, seg) for desk in tracks if (seg := at(lines.get((desk, ch), []), t))]
             desk, seg = max(active, key=lambda pair: level(pair[1], t), default=("-", None))

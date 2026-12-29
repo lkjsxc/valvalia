@@ -119,3 +119,27 @@ one tick after the last retained checkpoint, or from the beginning.
 A replacement with a bad assignment or changed track prints
 `rejected LINE FIELD REASON` followed by the unmodified trace. Syntax errors
 outside the replacement still fail the show.
+
+## Consecutive windows
+
+```text
+block CHANNELS LAST CUT SLOTS REVERSE RETRY
+```
+
+The log and output follow `trace`. CUT is 1–64 ticks and the final window
+may be shorter. SLOTS is 1–4. Each slot owns a contiguous span of tracks in
+priority order. It keeps its accepted claims between calls and proposes an
+updated state plus typed claim, level and release messages for the half-open
+window. It sends a completion even when it has no tracks or no changes.
+
+REVERSE and RETRY are 0 or 1. Reverse presents replies in reverse order.
+Retry needs at least two slots. On the second window (the only one for a
+short show), it deliberately drops a completion, repeats a slot, shifts a
+range, forges a slot ID, changes a revision and corrupts a proposed value.
+Each test prints `rejected REASON BEGIN END` before the normal retry.
+
+Validation checks coverage and shape before reading any producer-supplied
+index. A shadow of each accepted slot checks message order and contents
+against the instruction list, including silent holds and the final proposed
+state. Only then does the owner merge by tick and priority, run the controls
+in file order, inspect and commit. Controls cannot affect a track's fade.

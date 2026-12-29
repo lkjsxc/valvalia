@@ -114,6 +114,15 @@ def cases(stage):
             src = revision + "replace " + change
             yield src, expected(src)
 
+    if stage >= 10:
+        for cut, slots, reverse, retry in [(1, 2, 1, 1), (4, 4, 0, 0), (12, 1, 1, 0)]:
+            src = trace.replace("trace 2 9", f"block 2 9 {cut} {slots} {reverse} {retry}")
+            yield src, expected(src)
+        silent = ("block 2 9 2 2 1 1\ntrack l 0\ntrack r 0\ncue l h 1 55 2 44\n"
+                  "cue r b 2 88\ngo 0 h\ngo 0 b\nrelease 1 l 1\ngo 8 h\ninspect 9 1")
+        yield silent, expected(silent)
+        yield silent.replace("2 2 1 1", "0 2 1 1"), "error 1 4 cut\n"
+
 
 def run(cmd, data=b""):
     return subprocess.run(cmd, input=data, check=True, stdout=subprocess.PIPE,
@@ -145,7 +154,7 @@ def check(engine, stage, pairs):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=("interpreter", "native"))
-    p.add_argument("--through", type=int, required=True, choices=range(1, 10))
+    p.add_argument("--through", type=int, required=True, choices=range(1, 11))
     args = p.parse_args()
     tests = list(cases(args.through))
     try:
