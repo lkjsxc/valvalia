@@ -1,5 +1,5 @@
 //! Searches drawn values for a single question or walks bounded sequences
-//! of calls for `#[unnoticed_by(words(..) of ..)]`. The compiler supplies
+//! of calls for `words` and `callers`. The compiler supplies
 //! the operations. Everything here is ordinary checked source.
 //! It searches. It never proves.
 use crate::cell::Cell;
@@ -512,8 +512,8 @@ impl Words {
     pub fn tracing(&self) -> bool { self.trace.is_some() }
     pub fn telling(&self) -> bool { self.writing || self.tracing() }
 
-    // Print a standalone test in the declaring module. Both sides run every
-    // call once, in order, including those with no reply.
+    // Print a standalone test in the declaring module. Both sides run each
+    // shared call once, in order, including those with no reply.
     pub fn start(&mut self, target: &str) {
         self.args = format!("{target} {{ ");
     }
@@ -566,8 +566,20 @@ impl Words {
         if same { End::Unnoticed } else { End::Noticed }
     }
 
+    /// The old guard held and the new one failed. Replay both guards on
+    /// the states reached by the shared prefix, without executing the call.
+    pub fn lost(&mut self, predicate: &str, body: &str) -> End {
+        if self.writing {
+            let op = &self.operation;
+            let args = &self.args;
+            let values = args.strip_prefix(", ").unwrap_or("");
+            self.client = format!("  lost call: {op}({values})\n{}    {body}\n    assert!({predicate}(&before{args}));\n    assert!(!{predicate}(&after{args}));\n", self.client);
+        }
+        End::Noticed
+    }
+
     /// Keep the two states at each shared prefix and the end of its digits.
-    /// A branch runs on fresh copies. A reply is the only observation.
+    /// A branch runs on fresh copies.
     pub fn visit<T: Drawn, F: Fn(&mut Words, &T, &T) -> End>(&mut self, before: &T, after: &T, step: F) -> bool {
         self.edits += 1usize;
         // Once the copies coincide, no deterministic suffix can distinguish
@@ -617,7 +629,7 @@ impl Words {
 
 /// The outer loop is the word length, across every width and every edit.
 /// Finish the whole first distinguishing length, counting each edit once.
-pub fn words<F: Fn(&mut Words)>(depth: usize, vectors: bool, operations: &str, change: &str, edits: F,
+pub fn words<F: Fn(&mut Words)>(depth: usize, vectors: bool, clients: &str, change: &str, edits: F,
     mut out: Option<Stdout>, trace: bool) -> Verdict {
     let mut walk = Words {
         inputs: Digits::new(WIDTH), calls: Digits::new(WIDTH), length: 0usize, remaining: STEPS,
@@ -625,7 +637,7 @@ pub fn words<F: Fn(&mut Words)>(depth: usize, vectors: bool, operations: &str, c
         trace: if trace { out.take() } else { None }, client: String::new(), operation: String::new(),
         args: String::new(), writing: false,
     };
-    let mut text = format!("words of {operations} / {change} (a search)\n");
+    let mut text = format!("{clients} / {change} (a search)\n");
     let mut found = false;
     let mut short = false;
     while walk.length < depth {

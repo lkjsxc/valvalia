@@ -1,0 +1,15 @@
+use std::cell::Cell;
+
+#[valid(start)]
+struct Gate { ready: Cell<bool>, limit: usize }
+fn start(g: &Gate) -> bool { !g.ready.get() && g.limit == 1 }
+
+fn arm(g: &Gate) { g.ready.set(true); }
+
+#[asked_when(g.ready.get() && n <= g.limit)]
+fn take(g: &Gate, n: usize) {
+    assert!(g.ready.get() && n <= g.limit);
+}
+
+#[unnoticed_by(callers(2) of arm, take)]
+fn widen(g: &mut Gate) { g.limit = 2; }

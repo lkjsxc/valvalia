@@ -10,7 +10,10 @@ pub(super) fn unnoticed_attribute(name: &str) -> bool { name == "unnoticed_by" |
 
 /// One name of an attribute and the condition that covers it.
 struct Asked { function: usize, span: Span, condition: Option<usize> }
-struct Move { function: usize, target: usize, conditions: Vec<Vec<Token>>, asked: Vec<Asked>, depth: usize }
+struct Move {
+    function: usize, target: usize, conditions: Vec<Vec<Token>>, asked: Vec<Asked>,
+    depth: usize, callers: bool,
+}
 /// A question and, for each move that names it, the move and its condition.
 struct Question { function: usize, span: Span, target: usize, moves: Vec<(usize, Option<usize>)> }
 
@@ -118,19 +121,23 @@ impl Parser {
         let tokens = self.unnoticed_tokens(attribute)?;
         let mut at = 0usize;
         let mut open = change.asked.len();
-        // Keep a question named "words" usable in the ordinary list.
-        if tokens.len() > 1usize && tokens[0].text == "words" && symbol(&tokens[1], "(") {
+        // Bare words and callers are still ordinary question names.
+        let form = tokens[0].text.as_str();
+        if tokens.len() > 1usize && tokens[0].kind == TokenKind::Ident
+            && matches!(form, "words" | "callers") && symbol(&tokens[1], "(") {
             if open != 0usize || tokens.len() < 6usize || tokens[2].kind != TokenKind::Number
-                || !symbol(&tokens[3], ")") || tokens[4].text != "of" {
-                return Err(refusal(attribute.span, "expected one list: words(LENGTH) of OPERATION, ..."));
+                || !symbol(&tokens[3], ")") || tokens[4].kind != TokenKind::Ident || tokens[4].text != "of" {
+                return Err(refusal(attribute.span, &format!("expected one list: {form}(LENGTH) of OPERATION, ...")));
             }
+            change.callers = form == "callers";
             change.depth = tokens[2].text.parse::<usize>().unwrap_or(0usize);
             if change.depth == 0usize {
-                return Err(refusal(tokens[2].span, "words needs a positive decimal length"));
+                return Err(refusal(tokens[2].span, &format!("{form} needs a positive decimal length")));
             }
             at = 5usize;
         } else if change.depth != 0usize {
-            return Err(refusal(attribute.span, "words needs a single unnoticed_by list"));
+            let previous = if change.callers { "callers" } else { "words" };
+            return Err(refusal(attribute.span, &format!("{previous} needs a single unnoticed_by list")));
         }
         while at < tokens.len() {
             let token = &tokens[at];
@@ -205,7 +212,7 @@ impl Parser {
             }
         }
         self.unnoticed_drawable(target)?;
-        let mut change = Move { function: index, target, conditions: Vec::new(), asked: Vec::new(), depth: 0usize };
+        let mut change = Move { function: index, target, conditions: Vec::new(), asked: Vec::new(), depth: 0usize, callers: false };
         for attribute in &function.attrs {
             if attribute.name == "unnoticed_by" { self.unnoticed_list(items, attribute, &mut change)?; }
         }
@@ -243,19 +250,23 @@ impl Parser {
         Ok(index)
     }
 
-    /// `fn NAME(parameters of FUNCTION, all shared) -> bool { (CONDITION) }`
-    fn unnoticed_write_condition(&self, out: &mut Vec<Token>, name: &str, function: usize, condition: &[Token]) -> Result<(), Diagnostic> {
-        let span = condition[0].span;
+    /// The search and the printed test bind the same shared parameters.
+    fn unnoticed_condition_head(&self, name: &str, function: usize) -> String {
         let mut text = format!("fn {name}(");
-        for parameter in &self.program.functions[function].params {
+        for (at, parameter) in self.program.functions[function].params.iter().enumerate() {
+            if at != 0usize { text.push_str(", "); }
             text.push_str(&identifier_source(&parameter.name));
             match self.unnoticed_borrowed(parameter.ty, true) {
-                Some(target) => text.push_str(&format!(": &{}, ", path_source(&target))),
-                None => text.push_str(&format!(": {}, ", self.unnoticed_path(parameter.ty).unwrap().name)),
+                Some(target) => text.push_str(&format!(": &{}", path_source(&target))),
+                None => text.push_str(&format!(": {}", self.unnoticed_path(parameter.ty).unwrap().name)),
             }
         }
         text.push_str(") -> bool { (");
-        written(out, &text, span)?;
+        text
+    }
+    fn unnoticed_write_condition(&self, out: &mut Vec<Token>, name: &str, function: usize, condition: &[Token]) -> Result<(), Diagnostic> {
+        let span = condition[0].span;
+        written(out, &self.unnoticed_condition_head(name, function), span)?;
         for token in condition { out.push(token.clone()); }
         written(out, ") }", span)
     }
@@ -400,6 +411,23 @@ impl Parser {
         (draw, args, show)
     }
 
+    /// A local function preserves bindings even when a parameter is called
+    /// before or after. Keep the guard's own names, literals and token boundaries.
+    fn word_guard(&self, function: usize, condition: &[Token]) -> (String, String) {
+        let mut name = format!("may_{}", self.program.functions[function].name);
+        while condition.iter().any(|token: &Token| identifier_name(&token.text) == name.as_str()) { name.push('_'); }
+        let mut text = self.unnoticed_condition_head(&name, function);
+        let mut end = condition[0].span.start;
+        for token in condition {
+            if token.span.start != end { text.push(' '); }
+            if token.literal_spelling.is_empty() { text.push_str(&token.text); }
+            else { text.push_str(&token.literal_spelling); }
+            end = token.span.end;
+        }
+        text.push_str(") }");
+        (name, text)
+    }
+
     /// One dispatch over the operations, and one enumerator of initial edits.
     /// The library walks the tree, reusing the dispatch for witness playback.
     fn unnoticed_write_words(&self, out: &mut Vec<Token>, change: &Move, root: &str) -> Result<(), Diagnostic> {
@@ -421,9 +449,14 @@ impl Parser {
             list.push_str(&operation);
             text.push_str(&format!("if $op == {at}usize {{ {draw}
                 if $w.telling() {{ $w.call(\"{operation}\"); {show} }}"));
-            if self.unnoticed_condition(&function.attrs, "asked_when")?.is_some() {
+            if let Some(condition) = self.unnoticed_condition(&function.attrs, "asked_when")? {
                 let guard = &function.name;
-                text.push_str(&format!("if !{guard}$asked($a{args}) || !{guard}$asked($b{args}) {{ return {lib}::End::NotAsked; }}"));
+                let denied = if change.callers {
+                    let (predicate, body) = self.word_guard(asked.function, &condition);
+                    format!("$w.lost(\"{predicate}\", {body:?})")
+                } else { format!("{lib}::End::NotAsked") };
+                text.push_str(&format!("if !{guard}$asked($a{args}) {{ return {lib}::End::NotAsked; }}
+                    if !{guard}$asked($b{args}) {{ return {denied}; }}"));
             }
             if matches!(&self.program.types[function.result].kind, Type::Tuple(parts) if parts.is_empty()) {
                 text.push_str(&format!("{operation}($a{args}); {operation}($b{args}); return $w.unit(); }}"));
@@ -456,20 +489,21 @@ impl Parser {
         let exclusive = matches!(&self.program.types[edit.params[0].ty].kind, Type::Ref { mutable: true, .. });
         let borrow = if exclusive { "&mut " } else { "&" };
         let describe = format!("$w.start(\"{target}\"); {fields} $w.change(\"{call}\", {exclusive}); {show} $w.ready();");
+        let form = if change.callers { "callers" } else { "words" };
         let verdict = format!("{{ {lib}::Verdict::Unnoticed => {{}}
             {lib}::Verdict::Noticed => {{ panic!(\"a client notices {call}\"); }}
-            {lib}::Verdict::TooFew => {{ panic!(\"too few trials for words after {call}\"); }} }}");
-        let search = format!("{lib}::words({}usize, {vectors}, \"{list}\", \"{call}\", {name}$edits", change.depth);
+            {lib}::Verdict::TooFew => {{ panic!(\"too few trials for {form} after {call}\"); }} }}");
+        let search = format!("{lib}::words({}usize, {vectors}, \"{form} of {list}\", \"{call}\", {name}$edits", change.depth);
         written(out, &format!("{draw} {guard}
             let mut $b: {target} = {lib}::again(&$a);
             if $w.tracing() {{ {describe} }}
             {call}({borrow}$b{args});
             if $w.visit(&$a, &$b, {name}$step) {{ {describe} $w.client(&$a, &$b, {name}$step); }}
         }} }}
-        #[test] fn {name}$words$unnoticed() {{ match {search}, None, false) {verdict} }}
-        fn {name}$words$unnoticed$report($out: Stdout, $arguments: Arguments) {{
+        #[test] fn {name}${form}$unnoticed() {{ match {search}, None, false) {verdict} }}
+        fn {name}${form}$unnoticed$report($out: Stdout, $arguments: Arguments) {{
             match {search}, Some($out), false) {verdict} }}
-        fn {name}$words$unnoticed$trace($out: Stdout, $arguments: Arguments) {{
+        fn {name}${form}$unnoticed$trace($out: Stdout, $arguments: Arguments) {{
             {search}, Some($out), true); }}"), span)
     }
 

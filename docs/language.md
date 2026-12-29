@@ -5542,22 +5542,39 @@ fn detach(s: &Sets, x: usize) { s.parent[x].set(x); }
 fn compress(s: &Sets, x: usize) { find(s, x); }
 ```
 
-`words(k)` asks for clients of length 1 through `k`, shortest first. Use a
-positive decimal length and one list per move. An optional trailing `when`
-guards the single move. Each operation takes one `&T` first, then its own
-scalar arguments. Its `#[asked_when]` must hold on **both** current values.
-Conditions should only observe their inputs. A rejected call rules out that
-prefix. Only differing replies count as a notice. The search finishes the
-first length with a difference, counts each starting edit once and prints the
-first client as a `#[test]` to run in the same module.
+Both `words(k)` and `callers(k)` search clients of length 1 through `k`,
+shortest first. Use a positive decimal length and one list per move. An
+optional trailing `when` guards the single move. Each operation takes one
+`&T` first, then its own scalar arguments. At each step `#[asked_when]`
+determines whether the call is allowed on the current receiver. An absent
+guard allows every call. Conditions should only observe their inputs.
+
+- `words(k)` skips a call denied on either receiver and all its continuations.
+  Only differing replies count as a notice.
+- `callers(k)` skips a call denied on the original receiver. If the changed
+  receiver alone denies the call, the client notices the loss before either
+  operation body runs. When both allow it, both operations run and differing
+  replies count as usual. A call that returns `()` can still lose permission
+  or change what the next call sees.
+
+For example, `#[unnoticed_by(callers(2) of arm, take)]` catches a
+[tighter limit](../tests/unnoticed/callers-loss.vva). After `arm()`,
+`take(1)` still works but `take(2)` loses permission.
+[Widening the limit](../tests/unnoticed/callers-widen.vva) passes this search.
+
+The search finishes the first distinguishing length, counts each starting
+edit once and prints the first client as a `#[test]`. Run it in the same
+module with `#[unnoticed_by]` removed. For a lost call, the test replays the
+shared prefix and checks the guard on both receivers with the same arguments.
 
 Both engines enumerate the same small domains. At width `n`, every vector
 has length `n` and each `usize` ranges independently over `0..n`. The search
 tries widths 1 through 4, or just 4 for structs without vectors. It tries
 both Booleans and `i64` from −6 through 6. `#[valid]` filters initial states.
-For each length the trial count covers complete legal words actually run.
-Once one such word has run, the search skips suffixes on identical field
-values. It assumes deterministic operations whose only state is the receiver.
+For each length the trial count covers complete clients examined, including
+a final lost call in `callers`. Once one client has been examined, the search
+skips suffixes on identical field values. It assumes deterministic operations
+whose only state is the receiver.
 An empty search or the limit of 500,000 attempted inputs and calls gives
 too few trials unless a client already distinguished the values. A passing
 search makes no claim about other inputs, operations or longer clients.
