@@ -164,7 +164,7 @@ def compare(command, tests):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 11), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 12), required=True)
     parser.add_argument("--mutation", action="store_true")
     args = parser.parse_args()
     TARGET.mkdir(exist_ok=True, parents=True)
@@ -174,12 +174,20 @@ def main():
     rust = TARGET / "witness"
     run(["rustc", "--edition=2021", "-O", HERE / "witness.rs", "-o", rust])
     compare([rust], tests)
-    command = [V, "run", HERE / "main.vva", *FLAGS, "--engine", args.engine, *GRANTS]
+    ir = TARGET / "logmerge.vvair"
+    run([V, "ir", HERE / "main.vva", *FLAGS, "-o", ir])
+    command = [V, "run", ir, *FLAGS, "--engine", args.engine, *GRANTS]
     compare(command, tests)
     if args.through >= 5 and args.engine == "native":
         binary = TARGET / "native"
-        run([V, "build", HERE / "main.vva", *FLAGS, *GRANTS, "-o", binary])
+        run([V, "build", ir, *FLAGS, *GRANTS, "-o", binary])
         pipe_test(binary)
+        command = [binary]
+    if args.through >= 11:
+        from speed import measure
+        measure(command, args.engine)
+        if args.engine == "native":
+            measure([rust], "rust")
     print(f"through {args.through} {args.engine} + Rust {len(tests)}/{len(tests)} complete")
 
 

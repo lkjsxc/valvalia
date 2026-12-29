@@ -1,3 +1,6 @@
+use std::rc::Rc;
+use crate::cost::{Cost, Head};
+use std::cell::Cell;
 use std::collections::BinaryHeap;
 use crate::record::{Row, MAX_TIME, TOTAL};
 
@@ -10,16 +13,17 @@ fn key(row: &Row) -> Key {
     (MAX_TIME - row.tick, 4 - row.job, TOTAL - row.id)
 }
 
-pub fn select(offers: &mut [Vec<Row>], limit: usize) -> Vec<Row> {
+pub fn select(offers: &mut [Vec<Row>], limit: usize, cost: &mut Cost) -> Vec<Row> {
+    let calls = Rc::new(Cell::new(0usize));
     let mut heads = BinaryHeap::new();
     for batch in offers.iter() {
         if let Some(row) = batch.last() {
-            heads.push(key(row));
+            heads.push(Head { key: key(row), calls: calls.clone() });
         }
     }
     let mut winners = Vec::new();
     while winners.len() < limit && !heads.is_empty() {
-        let top = *heads.peek().unwrap();
+        let top = heads.peek().unwrap().key;
         let job = 4 - top.1;
         let batch = &mut offers[job];
         let row = batch.pop().unwrap();
@@ -27,10 +31,11 @@ pub fn select(offers: &mut [Vec<Row>], limit: usize) -> Vec<Row> {
         winners.push(row);
         if let Some(next) = batch.last() {
             let mut head = heads.peek_mut().unwrap();
-            *head = key(next);
+            *head = Head { key: key(next), calls: calls.clone() };
         } else {
             heads.pop();
         }
     }
+    cost.comparisons += calls.get();
     winners
 }

@@ -43,16 +43,18 @@ impl Worker {
 
     fn advance(&mut self, action: Action) -> Progress {
         let mut rows = Vec::new();
+        let before = self.parser.copied;
         let result = apply(&mut self.parser, action, &mut rows);
         let added = rows.len();
-        if added != 0 {
-            self.queue.rows.append(&mut rows);
-            self.queue.order();
-        }
+        let bytes = crate::memory::payload(&rows);
+        let comparisons = crate::ordering::enqueue(&mut self.queue.rows, rows);
         Progress {
             mark: self.parser.mark,
             ended: self.parser.ended,
             added,
+            bytes,
+            comparisons,
+            copies: self.parser.copied - before,
             failure: result.err(),
         }
     }

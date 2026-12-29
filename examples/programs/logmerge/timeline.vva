@@ -37,16 +37,16 @@ pub fn play(config: Config, input: &mut Stdin, out: &mut Stdout) {
                 out.write(b"script short\n");
                 return;
             };
-        if failed { i += 1; continue; }
-        actions = match script::step(&line, config.jobs) {
-            Ok(a) => a,
-            Err(why) => {
-                out.write(format!("script {why}\n").as_bytes());
-                failed = true;
-                i += 1;
-                continue;
-            }
-        };
+            if failed { i += 1; continue; }
+            actions = match script::step(&line, config.jobs) {
+                Ok(a) => a,
+                Err(why) => {
+                    out.write(format!("script {why}\n").as_bytes());
+                    failed = true;
+                    i += 1;
+                    continue;
+                }
+            };
         }
         let result = if config.heap {
             owner.run(i, actions, config.limit)
@@ -67,6 +67,10 @@ pub fn play(config: Config, input: &mut Stdin, out: &mut Stdout) {
         i += 1;
     }
     if config.stats { owner.peaks.emit(out); }
+    if config.work {
+        if config.heap { owner.cost.emit(out); }
+        else { reference.cost.emit(out); }
+    }
     owner.finish();
     out.write(b"done\n");
 }

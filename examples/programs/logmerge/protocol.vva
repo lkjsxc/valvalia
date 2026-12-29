@@ -47,6 +47,9 @@ pub struct Progress {
     pub mark: usize,
     pub ended: bool,
     pub added: usize,
+    pub bytes: usize,
+    pub copies: usize,
+    pub comparisons: usize,
     pub failure: Option<Fault>,
 }
 

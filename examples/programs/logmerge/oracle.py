@@ -1,5 +1,4 @@
 """Reconstruct completed entries from byte zero on every observation."""
-from dataclasses import dataclass
 
 
 class Bad(Exception):
@@ -97,7 +96,7 @@ def script(steps, mode="sort", limit=65536):
     return out
 
 
-def replay(steps, limit=65536, trace=False, stats=False):
+def replay(steps, limit=65536, trace=False, stats=False, transfers=None):
     jobs = len(steps[0])
     streams = [b""] * jobs
     ended = [False] * jobs
@@ -134,8 +133,11 @@ def replay(steps, limit=65536, trace=False, stats=False):
         if stats:
             waiting = sum(len(r[3]) for r in closed)
             sent = sum(len(a) for a in actions if isinstance(a, bytes))
-            offered = sum(sum(len(r[3]) for r in sorted(
-                r for r in closed if r[1] == j and r[0] < low)[:limit]) for j in range(jobs))
+            batches = [sorted(r for r in closed if r[1] == j and r[0] < low)[:limit]
+                       for j in range(jobs)]
+            offered = sum(len(r[3]) for batch in batches for r in batch)
+            if transfers is not None:
+                transfers.append(sum(map(len, batches)))
             peaks = list(map(max, peaks, [partial, opened, waiting, offered, sent]))
         published.extend(eligible)
         for row in eligible:

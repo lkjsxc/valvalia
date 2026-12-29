@@ -7,6 +7,7 @@ use crate::worker::apply;
 
 pub struct Reference {
     parsers: Vec<Parser>,
+    pub cost: crate::cost::Cost,
     pub waiting: Vec<Row>,
     pub low: usize,
 }
@@ -17,27 +18,32 @@ impl Reference {
         for job in 0..jobs {
             parsers.push(Parser::new(job));
         }
-        Self { parsers, waiting: Vec::new(), low: 0 }
+        Self { parsers, cost: crate::cost::Cost::new(), waiting: Vec::new(), low: 0 }
     }
 
     pub fn run(&mut self, mut actions: Vec<Action>, limit: usize) -> Result<Vec<Row>, Error> {
+        let first = self.waiting.len();
         self.low = MAX_TIME + 1;
         for job in 0..self.parsers.len() {
             let action = actions.remove(0);
             let parser = &mut self.parsers[job];
+            let before = parser.copied;
             if let Err(fault) = apply(parser, action, &mut self.waiting) {
                 return Err(Error { job, fault });
             }
+            self.cost.copies += parser.copied - before;
             if !parser.ended && parser.mark < self.low {
                 self.low = parser.mark;
             }
         }
-        self.waiting.sort_by_key(|r| (r.tick, r.job, r.id));
+        self.cost.add(crate::memory::payload(&self.waiting[first..]));
+        self.cost.comparisons += crate::ordering::full_sort(&mut self.waiting, first);
         let mut winners = Vec::new();
         while winners.len() < limit && !self.waiting.is_empty() {
             if self.waiting[0].tick >= self.low { break; }
             winners.push(self.waiting.remove(0));
         }
+        self.cost.remove(&winners);
         Ok(winners)
     }
 }

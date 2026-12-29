@@ -5,9 +5,12 @@ beside its library. The comparison needs Python 3 and Rust 2021.
 
 ~~~sh
 P=examples/programs/logmerge
+mkdir -p target/logmerge
+rustc --edition=2021 -O "$P/witness.rs" -o target/logmerge/witness
+target/logmerge/witness < "$P/fixtures/pipe.in"
 "$VALVALIA_COMPILER" run "$P/main.vva" --no-store --library-dir "$(dirname "$VALVALIA_COMPILER")/library" --engine native --grant input --grant out < "$P/fixtures/raw.in"
-python3 -B "$P/check.py" interpreter --through 10
-python3 -B "$P/check.py" native --through 10
+python3 -B "$P/check.py" interpreter --through 11
+python3 -B "$P/check.py" native --through 11
 ~~~
 
 A session starts with `raw N` and LF followed by N lines (0 to 16384).
@@ -62,3 +65,28 @@ logical peaks exclude allocation slack, metadata and hex expansion.
 The offer bound is J times K entries. A silent job at zero can block
 every publication while other jobs fill their queues up to the input
 limits. With one stalled job the twelve-row fixture retains all twelve.
+
+## Counting and timing
+
+Use sort-work or heap-work for a work line before done. Fields count
+key comparisons (ordering and heap maintenance), rows offered, rows
+returned, payload bytes copied into records and peak queued bytes.
+A split continuation can incur an extra carry copy. Moving a row or
+reallocating vector storage copies no payload by application code.
+The sort path transfers no batches. The heap comparison counter lives
+only in the owner. The cutoff checks and trace assertions are excluded.
+
+~~~sh
+python3 -B "$P/speed.py" interpreter
+python3 -B "$P/speed.py" native
+python3 -B "$P/speed.py" rust
+"$VALVALIA_COMPILER" run "$P/fixtures/repeated.vva" --engine interpreter --no-store --library-dir "$(dirname "$VALVALIA_COMPILER")/library"
+~~~
+
+Timing includes process launch, input and output. Interpreter runs start
+from fresh IR, including loading and checking it. Native and Rust runs
+use previously compiled binaries. The Rust comparison uses scoped
+threads to parse owned bytes and a serial owner to choose rows.
+A full sort follows any inversion in the new run or at its join with
+the sorted backlog. The reduced case shows the cost of sorting an
+unchanged backlog on every drain step.

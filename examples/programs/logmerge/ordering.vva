@@ -1,0 +1,58 @@
+// Comparisons here order complete keys. The cutoff check is independent
+// of that order and need not compare two entries.
+use std::cmp::Ordering;
+use crate::cost;
+use crate::record::Row;
+
+// Prefix [0, first) is already sorted. Check the join and the new run.
+// On any inversion, submit *all* waiting rows to the library sort.
+pub fn full_sort(rows: &mut Vec<Row>, first: usize) -> usize {
+    let mut calls = 0usize;
+    let mut i = if first == 0 { 1 } else { first };
+    while i < rows.len() {
+        calls += 1;
+        if cost::order(&rows[i - 1], &rows[i]) == Ordering::Greater {
+            rows.sort_by(|a, b| {
+                calls += 1;
+                cost::order(a, b)
+            });
+            break;
+        }
+        i += 1;
+    }
+    calls
+}
+
+// The worker stores descending keys. For one new row, locating its
+// insertion point avoids sorting an already ordered backlog at every
+// mark. Binary search is on borrowed rows. Insertion moves one owner.
+fn insert(rows: &mut Vec<Row>, row: Row) -> usize {
+    let mut calls = 0usize;
+    let mut lo = 0usize;
+    let mut hi = rows.len();
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        calls += 1;
+        if cost::order(&rows[mid], &row) == Ordering::Greater {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    rows.insert(lo, row);
+    calls
+}
+
+pub fn enqueue(rows: &mut Vec<Row>, mut incoming: Vec<Row>) -> usize {
+    if incoming.is_empty() { return 0; }
+    if incoming.len() == 1 {
+        return insert(rows, incoming.pop().unwrap());
+    }
+    rows.append(&mut incoming);
+    let mut calls = 0usize;
+    rows.sort_by(|a, b| {
+        calls += 1;
+        cost::order(b, a)
+    });
+    calls
+}

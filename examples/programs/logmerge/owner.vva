@@ -11,6 +11,7 @@ pub struct Owner {
     slots: Vec<Worker>,
     audit: Audit,
     stats: bool,
+    pub cost: crate::cost::Cost,
     pub peaks: Peaks,
     pub low: usize,
     pub pending: usize,
@@ -26,6 +27,7 @@ impl Owner {
             slots,
             audit: Audit::new(config.jobs, config.trace),
             stats: config.stats,
+            cost: crate::cost::Cost::new(),
             peaks: Peaks::new(),
             low: 0,
             pending: 0,
@@ -61,6 +63,9 @@ impl Owner {
             if !report.ended && report.mark < low {
                 low = report.mark;
             }
+            self.cost.add(report.bytes);
+            self.cost.comparisons += report.comparisons;
+            self.cost.copies += report.copies;
             self.audit.register(job, report.added);
             self.audit.check(&self.slots[job]);
         }
@@ -81,6 +86,7 @@ impl Owner {
             let Answer::Offered(rows) = reply else { panic!("expected batch"); };
             assert!(rows.len() <= limit);
             self.audit.offered(job, &rows, self.low);
+            self.cost.offered += rows.len();
             batches.push(rows);
         }
         batches
@@ -89,6 +95,7 @@ impl Owner {
     fn settle(&mut self, step: usize, mut batches: Vec<Vec<Row>>) {
         for job in 0..self.slots.len() {
             let suffix = batches.remove(0);
+            self.cost.returned += suffix.len();
             self.audit.returned(job, &suffix);
             self.slots[job].send(step, RETURN, Command::Restore(suffix));
         }
@@ -108,7 +115,8 @@ impl Owner {
         if self.stats { self.peaks.progress(&self.slots); }
         let mut offers = self.collect(step, limit);
         if self.stats { self.peaks.messages(&offers, limit); }
-        let winners = merge::select(&mut offers, limit);
+        let winners = merge::select(&mut offers, limit, &mut self.cost);
+        self.cost.remove(&winners);
         self.audit.printed(&winners);
         self.settle(step, offers);
         Ok(winners)

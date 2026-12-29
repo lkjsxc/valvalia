@@ -12,13 +12,14 @@ pub struct Parser {
     next: usize,
     carry: Vec<u8>,
     open: Option<Row>,
+    pub copied: usize,
     pub mark: usize,
     pub ended: bool,
 }
 
 impl Parser {
     pub fn new(job: usize) -> Self {
-        Self { job, offset: 0, next: 0, carry: Vec::new(), open: None, mark: 0, ended: false }
+        Self { job, offset: 0, next: 0, carry: Vec::new(), open: None, copied: 0, mark: 0, ended: false }
     }
 
     pub fn retained(&self) -> (usize, usize) {
@@ -47,6 +48,8 @@ impl Parser {
             if !record::printable(&bytes[..bytes.len()-1]) {
                 return Err(self.bad("text"));
             }
+            self.copied += bytes.len();
+            if let Cow::Owned(_) = &line { self.copied += bytes.len(); }
             self.open.as_mut().unwrap().bytes.extend_from_slice(bytes);
             return Ok(());
         }
@@ -66,6 +69,7 @@ impl Parser {
             Err(reason) => return Err(self.bad(reason)),
         };
         if tick < self.mark { return Err(self.bad("late")); }
+        self.copied += line.as_ref().len();
         self.open = Some(Row { tick, job: self.job, id: self.next, bytes: line.into_owned() });
         self.next += 1;
         Ok(())

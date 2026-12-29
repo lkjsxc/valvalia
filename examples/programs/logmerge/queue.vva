@@ -10,10 +10,6 @@ impl Queue {
         Self { rows: Vec::new() }
     }
 
-    pub fn order(&mut self) {
-        self.rows.sort_by_key(|r| (r.tick, r.id));
-        self.rows.reverse();
-    }
 
     pub fn offer(&mut self, low: usize, limit: usize) -> Vec<Row> {
         let mut batch = Vec::new();

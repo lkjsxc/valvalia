@@ -84,7 +84,10 @@ fn main() {
         }
         let parts: Vec<_> = line.split_whitespace().collect();
         let n: usize = parts[1].parse().unwrap();
-        if matches!(parts[0], "sort" | "heap" | "trace" | "stats") {
+        if matches!(
+            parts[0],
+            "sort" | "heap" | "trace" | "stats" | "heap-work" | "sort-work"
+        ) {
             timeline(&mut input, &parts, n);
             continue;
         }
@@ -232,11 +235,14 @@ fn timeline(input: &mut impl BufRead, parts: &[&str], n: usize) {
     let mut states: Vec<_> = (0..jobs).map(|_| Parser::default()).collect();
     let mut waiting = vec![];
     let mut failed = false;
+    let mut cost = Costs::default();
+    let use_heap = parts[0] == "heap-work";
+    let mut queues: Vec<Vec<Row>> = (0..jobs).map(|_| vec![]).collect();
     let mut peaks = [0usize; 5];
     for i in 0.. {
         let mut line = vec![];
         if i >= n {
-            if failed || waiting.is_empty() || states.iter().any(|p| !p.ended) {
+            if failed || cost.live == 0 || states.iter().any(|p| !p.ended) {
                 break;
             }
             line = (vec!["-"; jobs].join(" ") + "\n").into_bytes();
@@ -300,7 +306,17 @@ fn timeline(input: &mut impl BufRead, parts: &[&str], n: usize) {
         });
         for (j, result) in replies.into_iter().enumerate() {
             match result {
-                Ok(rows) => waiting.extend(rows),
+                Ok(rows) => {
+                    cost.add(&rows);
+                    if use_heap {
+                        if !rows.is_empty() {
+                            queues[j].extend(rows);
+                            queues[j].sort_by(|a, b| cost.order(b, a));
+                        }
+                    } else {
+                        waiting.extend(rows)
+                    }
+                }
                 Err(e) => {
                     println!("error {j} {} {e}", states[j].offset);
                     failed = true;
@@ -317,7 +333,16 @@ fn timeline(input: &mut impl BufRead, parts: &[&str], n: usize) {
             .map(|p| u64::from(p.mark))
             .min()
             .unwrap_or(u64::MAX);
-        waiting.sort_by_key(|r| (r.tick, r.job, r.id));
+        if use_heap {
+            let selected = merge(&mut queues, low, limit, &mut cost);
+            for row in &selected {
+                emit(row);
+                cost.live -= row.bytes.len();
+            }
+            println!("step {i} {}", selected.len());
+            continue;
+        }
+        waiting.sort_by(|a, b| cost.order(a, b));
         if parts[0] == "stats" {
             peaks[0] = peaks[0].max(states.iter().map(|s| s.pending.len()).sum());
             peaks[1] = peaks[1].max(
@@ -346,6 +371,7 @@ fn timeline(input: &mut impl BufRead, parts: &[&str], n: usize) {
             .take_while(|r| u64::from(r.tick) < low)
             .count();
         for row in waiting.drain(..count) {
+            cost.live -= row.bytes.len();
             emit(&row)
         }
         if parts[0] == "trace" {
@@ -362,6 +388,9 @@ fn timeline(input: &mut impl BufRead, parts: &[&str], n: usize) {
     if !failed {
         if states.iter().all(|s| s.ended) {
             assert!(waiting.is_empty());
+            if parts[0].ends_with("-work") {
+                cost.report();
+            }
             if parts[0] == "stats" {
                 let [a, b, c, d, e] = peaks;
                 println!("peaks {a} {b} {c} {d} {e}");
@@ -371,4 +400,102 @@ fn timeline(input: &mut impl BufRead, parts: &[&str], n: usize) {
             println!("script end")
         }
     }
+}
+
+use std::cell::Cell;
+use std::cmp::Ordering;
+use std::collections::BinaryHeap;
+type Key = (u32, usize, usize);
+impl Row {
+    fn key(&self) -> Key {
+        (self.tick, self.job, self.id)
+    }
+}
+struct Head<'a>(Key, &'a Cell<usize>);
+impl PartialEq for Head<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+impl Eq for Head<'_> {}
+impl PartialOrd for Head<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for Head<'_> {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.1.set(self.1.get() + 1);
+        other.0.cmp(&self.0)
+    }
+}
+
+#[derive(Default)]
+struct Costs {
+    comparisons: Cell<usize>,
+    offered: usize,
+    returned: usize,
+    copied: usize,
+    live: usize,
+    peak: usize,
+}
+impl Costs {
+    fn order(&self, a: &Row, b: &Row) -> Ordering {
+        self.comparisons.set(self.comparisons.get() + 1);
+        a.key().cmp(&b.key())
+    }
+    fn add(&mut self, rows: &[Row]) {
+        let len: usize = rows.iter().map(|r| r.bytes.len()).sum();
+        self.copied += len;
+        self.live += len;
+        self.peak = self.live.max(self.peak);
+    }
+    fn report(&self) {
+        assert_eq!(self.live, 0);
+        println!(
+            "work {} {} {} {} {}",
+            self.comparisons.get(),
+            self.offered,
+            self.returned,
+            self.copied,
+            self.peak
+        );
+    }
+}
+
+fn merge(queues: &mut [Vec<Row>], low: u64, limit: usize, cost: &mut Costs) -> Vec<Row> {
+    let mut batches = Vec::new();
+    let mut heap = BinaryHeap::new();
+    for queue in queues.iter_mut() {
+        let eligible = queue
+            .iter()
+            .rev()
+            .take(limit)
+            .take_while(|r| u64::from(r.tick) < low)
+            .count();
+        let batch = queue.split_off(queue.len() - eligible);
+        cost.offered += batch.len();
+        if let Some(row) = batch.last() {
+            heap.push(Head(row.key(), &cost.comparisons))
+        }
+        batches.push(batch);
+    }
+    let mut winners = vec![];
+    while winners.len() < limit {
+        let Some(mut head) = heap.peek_mut() else {
+            break;
+        };
+        let job = head.0 .1;
+        winners.push(batches[job].pop().unwrap());
+        if let Some(row) = batches[job].last() {
+            *head = Head(row.key(), &cost.comparisons)
+        } else {
+            std::collections::binary_heap::PeekMut::pop(head);
+        }
+    }
+    for (queue, mut batch) in queues.iter_mut().zip(batches) {
+        cost.returned += batch.len();
+        queue.append(&mut batch);
+    }
+    winners
 }
