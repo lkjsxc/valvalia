@@ -1,3 +1,4 @@
+use crate::counts;
 use crate::log;
 
 // Exit values occupy 0..=255. Other codes can never reach wait as statuses.
@@ -14,6 +15,7 @@ pub struct Job {
     pub number: usize,
     pub serial: usize,
     pub pipeline: Vec<Member>,
+    pub tally: counts::Counts,
 }
 
 pub fn start(c: &log::Command, serial: usize) -> Job {
@@ -21,7 +23,7 @@ pub fn start(c: &log::Command, serial: usize) -> Job {
     for &id in &c.ids {
         pipeline.push(Member { id, state: RUN });
     }
-    Job { number: c.job, serial, pipeline }
+    Job { number: c.job, serial, pipeline, tally: counts::initial(c.ids.len(), c.line) }
 }
 
 pub fn find(jobs: &[Job], number: usize) -> Option<usize> {
@@ -64,12 +66,16 @@ pub fn report(job: &mut Job, c: &log::Command) -> String {
         return String::from("transition");
     };
     job.pipeline[i].state = next;
+    counts::change(&mut job.tally, old, next, c.line);
     format!("report {} {}@{} {}", c.op, c.job, c.serial, c.id)
 }
 
 pub fn describe(jobs: &[Job], out: &mut String) {
     for job in jobs {
         out.push_str(&format!(" | {}@{}", job.number, job.serial));
+        counts::check(&job.tally, &job.pipeline);
+        out.push_str(&format!(" {}:{} {}/{}", counts::state(&job.tally),
+            job.tally.changed, job.tally.running, job.tally.live));
         for member in &job.pipeline {
             out.push_str(&format!(" {}:", member.id));
             if member.state == RUN {

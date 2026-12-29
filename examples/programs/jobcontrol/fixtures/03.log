@@ -1,0 +1,9 @@
+launch 5 right bg 90 4 1
+exit 5 1 1 7
+stop 5 1 90
+exit 5 1 4 0
+stop 5 1 1
+continue 5 1 90
+stop 5 1 90
+exit 5 1 90 3
+continue 5 1 90

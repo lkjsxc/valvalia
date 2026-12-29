@@ -40,7 +40,8 @@ def parse(line):
 
 
 class Job:
-    def __init__(self, serial, ids):
+    def __init__(self, serial, ids, at):
+        self.changed = at
         self.serial = serial
         self.history = {pid: [] for pid in ids}
 
@@ -51,8 +52,15 @@ class Job:
         at, op, status = past[-1]
         return {"stop": "S", "continue": "R", "exit": str(status)}[op]
 
+    def kind(self):
+        states = {self.state(pid) for pid in self.history}
+        return "running" if "R" in states else "stopped" if "S" in states else "done"
+
     def snapshot(self):
-        return "".join(f" {pid}:{self.state(pid)}" for pid in self.history)
+        states = [self.state(pid) for pid in self.history]
+        r = states.count("R")
+        prefix = f" {self.kind()}:{self.changed} {r}/{r+states.count('S')}"
+        return prefix + "".join(f" {pid}:{self.state(pid)}" for pid in self.history)
 
 
 class Model:
@@ -73,7 +81,7 @@ class Model:
             if self.serial == 64:
                 return "serial"
             self.serial += 1
-            self.jobs[j] = Job(self.serial, x)
+            self.jobs[j] = Job(self.serial, x, at)
             return f"launch {j}@{self.serial} {s} {p} {x}"
         if op in ("stop", "continue", "exit"):
             if j not in self.jobs:
@@ -86,7 +94,10 @@ class Model:
             allowed = {"R": ["stop", "exit"], "S": ["continue", "exit"]}
             if op not in allowed.get(job.state(p), []):
                 return "transition"
+            before = job.kind()
             job.history[p].append((at, op, x))
+            if job.kind() != before:
+                job.changed = at
             return f"report {OPS.index(op)+1} {j}@{s} {p}"
         return f"op {OPS.index(op)+1} {j}@{s} {p} {x}"
 

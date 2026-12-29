@@ -1,11 +1,33 @@
 use std::io::{self, Read};
 
+impl Job {
+    fn summary(&self) -> (&'static str, usize, usize) {
+        let running = self.pipeline.iter().filter(|(_, s)| s == "R").count();
+        let live = self
+            .pipeline
+            .iter()
+            .filter(|(_, s)| s == "S" || s == "R")
+            .count();
+        (
+            if running > 0 {
+                "running"
+            } else if live > 0 {
+                "stopped"
+            } else {
+                "done"
+            },
+            running,
+            live,
+        )
+    }
+}
 struct Job {
+    changed: usize,
     j: u32,
     serial: u32,
     pipeline: Vec<(u32, String)>,
 }
-fn decode(line: &str, jobs: &mut Vec<Job>, serial: &mut u32) -> Result<String, String> {
+fn decode(at: usize, line: &str, jobs: &mut Vec<Job>, serial: &mut u32) -> Result<String, String> {
     if line.len() > 256 {
         return Err("1 length".into());
     }
@@ -64,6 +86,7 @@ fn decode(line: &str, jobs: &mut Vec<Job>, serial: &mut u32) -> Result<String, S
             }
             *serial += 1;
             jobs.push(Job {
+                changed: at,
                 j,
                 serial: *serial,
                 pipeline: ids.iter().map(|&id| (id, "R".into())).collect(),
@@ -93,6 +116,7 @@ fn decode(line: &str, jobs: &mut Vec<Job>, serial: &mut u32) -> Result<String, S
         if job.serial != s {
             return Ok("stale".into());
         }
+        let old = job.summary().0;
         let Some((_, state)) = job.pipeline.iter_mut().find(|(id, _)| *id == p) else {
             return Ok("member".into());
         };
@@ -102,6 +126,9 @@ fn decode(line: &str, jobs: &mut Vec<Job>, serial: &mut u32) -> Result<String, S
             (4, "R" | "S") => x.to_string(),
             _ => return Ok("transition".into()),
         };
+        if job.summary().0 != old {
+            job.changed = at;
+        }
         return Ok(format!("report {op} {j}@{s} {p}"));
     }
     Ok(format!("op {op} {j}@{s} {p} {x}"))
@@ -114,11 +141,13 @@ fn main() {
         let mut serial = 0;
         let mut jobs = Vec::new();
         for (i, line) in log.lines().enumerate() {
-            let result =
-                decode(line, &mut jobs, &mut serial).unwrap_or_else(|e| format!("error {e}"));
+            let result = decode(i + 1, line, &mut jobs, &mut serial)
+                .unwrap_or_else(|e| format!("error {e}"));
             print!("{} {result}", i + 1);
             for job in &jobs {
                 print!(" | {}@{}", job.j, job.serial);
+                let (kind, r, l) = job.summary();
+                print!(" {kind}:{} {r}/{l}", job.changed);
                 for (id, state) in &job.pipeline {
                     print!(" {id}:{state}");
                 }

@@ -9,8 +9,8 @@ its library and put rustc (edition 2021) on PATH.
 ```sh
 p=examples/programs/jobcontrol
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter --grant input --grant out < "$p/fixtures/01.log"
-python3 -B "$p/check.py" interpreter --through 2
-python3 -B "$p/check.py" native --through 2
+python3 -B "$p/check.py" interpreter --through 3
+python3 -B "$p/check.py" native --through 3
 rustc --edition=2021 "$p/model.rs" -o target/job-model
 target/job-model < "$p/fixtures/01.log"
 ```
@@ -29,3 +29,7 @@ Bounded input is at most 1 MiB UTF-8, 16384 lines including separators,
 512 events per log and 256 bytes per command. Oversized input or a read
 failure stops the run. Member snapshots list R, S or final status in pipeline order. Each event fits within 1 KiB.
 The check writes expected bytes under target before comparing both readers.
+
+Snapshots include the aggregate state, the event that last changed it and
+running/unfinished counts. A job stops only after its last running member
+stops or finishes, provided another member is still unfinished.

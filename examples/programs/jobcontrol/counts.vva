@@ -1,0 +1,55 @@
+use crate::members::{Member, RUN, STOPPED};
+
+pub struct Counts {
+    pub running: usize,
+    pub live: usize,
+    pub changed: usize,
+}
+
+pub fn initial(size: usize, at: usize) -> Counts {
+    Counts { running: size, live: size, changed: at }
+}
+
+pub fn state(tally: &Counts) -> &'static str {
+    if tally.live == 0 {
+        "done"
+    } else if tally.running == 0 {
+        "stopped"
+    } else {
+        "running"
+    }
+}
+
+// Test the aggregate before and after a single accepted change. Leaving a
+// mixture of running and stopped members does not start a new job epoch.
+pub fn change(tally: &mut Counts, old: usize, next: usize, at: usize) {
+    let before = state(tally);
+    if old == RUN {
+        tally.running -= 1;
+    }
+    if next == RUN {
+        tally.running += 1;
+    }
+    if next < RUN {
+        tally.live -= 1;
+    }
+    if before != state(tally) {
+        tally.changed = at;
+    }
+}
+
+pub fn check(tally: &Counts, pipeline: &[Member]) {
+    let mut running = 0usize;
+    let mut stopped = 0usize;
+    for member in pipeline {
+        if member.state == RUN {
+            running += 1;
+        }
+        if member.state == STOPPED {
+            stopped += 1;
+        }
+    }
+    assert!(tally.running == running);
+    assert!(tally.live == running + stopped);
+    assert!(tally.live <= pipeline.len());
+}

@@ -1,3 +1,4 @@
+mod counts;
 mod members;
 mod log;
 use crate::log::Command;
