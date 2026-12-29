@@ -1,0 +1,93 @@
+use crate::dispatch::{self, Order};
+use crate::advice;
+use crate::history::History;
+use crate::scoring;
+use crate::layout::Layout;
+use crate::leaders::{self, Entry, Top};
+use crate::worker::{self, Batch, Reply};
+use crate::evidence::Evidence;
+use crate::tickets::{self, Desk};
+use crate::inspect;
+
+fn leader(h: &History, item: Entry, out: &mut String) {
+    let t = scoring::tests(item.score);
+    out.push(' ');
+    scoring::label(h, t, out);
+    out.push('=');
+    for i in 0..scoring::count(t) {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(&item.sizes[i].to_string());
+    }
+}
+
+fn slot(h: &History, r: &Reply, out: &mut String) {
+    out.push_str(&format!(" [{} {}", r.slot, r.examined));
+    for &item in &r.top.entries {
+        leader(h, item, out);
+    }
+    out.push(']');
+}
+
+pub fn audit(h: &History, batch: &Batch, out: &mut String) {
+    out.push_str(&format!("saved {}.{}", batch.tag.run, batch.tag.version));
+    for r in &batch.replies {
+        out.push_str(&format!(" [{} ", r.slot));
+        for cell in &r.cells {
+            scoring::label(h, cell.tests, out);
+            out.push('=');
+            for i in 0..scoring::count(cell.tests) {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push_str(&cell.groups[i].to_string());
+            }
+            out.push(' ');
+        }
+        out.push(']');
+    }
+}
+
+fn show(h: &History, sets: &[u64], e: &Evidence, d: &Desk, batch: &Batch,
+        top: &Top, out: &mut String) {
+    out.push_str(&format!("round {}.{}", batch.tag.run, batch.tag.version));
+    for reply in &batch.replies {
+        slot(h, reply, out);
+    }
+    out.push(' ');
+    if tickets::busy(d) {
+        tickets::pending(d, h, out);
+        out.push_str(" provisional ");
+    }
+    // Recover the record history in canonical order. The decision itself
+    // comes from merging the two leaders per slot.
+    let scan = scoring::scan(e, sets, batch.tag.layout.budget);
+    let mut decision = advice::choose(h, scan);
+    decision.winner = leaders::at(top, 0);
+    decision.runner = leaders::at(top, 1);
+    advice::explain(h, e, sets, &decision, out);
+}
+
+pub fn accept(h: &History, sets: &[u64], e: &Evidence, d: &Desk,
+              saved: &mut Batch, expected: inspect::Expected, mut batch: Batch, out: &mut String) {
+    match inspect::check(e, sets, expected, &batch) {
+        Ok(top) => {
+            dispatch::by_slot(&mut batch);
+            show(h, sets, e, d, &batch, &top, out);
+            *saved = batch;
+        }
+        Err(why) => {
+            out.push_str("reject ");
+            out.push_str(why);
+        }
+    }
+}
+
+pub fn run(h: &History, sets: &[u64], e: &Evidence, d: &Desk, saved: &mut Batch,
+           config: Layout, order: Order, out: &mut String) {
+    let s = worker::snapshot(e, config);
+    let batch = dispatch::launch(order, s, sets, saved);
+    let expected = inspect::expect(s, saved);
+    accept(h, sets, e, d, saved, expected, batch, out);
+}

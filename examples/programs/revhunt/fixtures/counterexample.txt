@@ -1,0 +1,2 @@
+R A:R B:R C:R D:R,B,C T:R,A,B,C,D|compare D A;compare B D
+pair A+D=3,11[T|B,C,D|A|] best B+D=2,9[A,T|C,D||B] by worst then A>D[pass=1,3* fail=1,0 skip=2,3*] then D>A[pass=1,1* fail=3,0 skip=4,1*] / pair B+D=2,9[A,T|C,D||B] best B+D=2,9[A,T|C,D||B] by optimal then B>D[pass=2,2* fail=0,1 skip=2,3*] then D>B[pass=2,0 fail=2,1* skip=4,1*]

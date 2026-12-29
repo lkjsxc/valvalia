@@ -1,0 +1,145 @@
+use crate::history::History;
+use crate::ancestry::has;
+use crate::evidence::Evidence;
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Score {
+    pub worst: usize,
+    pub squares: usize,
+    pub width: usize,
+    pub first: usize,
+    pub second: usize,
+}
+
+// Zero is the root and cannot be a test. It denotes an absent partner.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Tests {
+    pub first: usize,
+    pub second: usize,
+}
+
+pub fn tests(s: Score) -> Tests {
+    Tests { first: s.first, second: s.second }
+}
+
+pub fn distinct(t: Tests) -> usize {
+    if t.second == 0 { 1 } else { 2 }
+}
+
+pub fn count(t: Tests) -> usize {
+    if t.second == 0 { 2 } else { 4 }
+}
+
+pub fn useful(possible: u64, ancestors: u64) -> bool {
+    let failed = possible & ancestors;
+    failed != 0 && failed != possible
+}
+
+pub fn available(e: &Evidence, sets: &[u64], id: usize) -> bool {
+    !has(e.closed, id) && useful(e.possible, sets[id])
+}
+
+// The buckets are PP, PF, FP, FF, or just P and F. Each bit denotes
+// a cause. A merge belongs to all predictions implied by either parent.
+pub fn groups(possible: u64, sets: &[u64], t: Tests) -> [u64; 4] {
+    let pass = possible & !sets[t.first];
+    let fail = possible & sets[t.first];
+    if t.second == 0 {
+        return [pass, fail, 0, 0];
+    }
+    let b = sets[t.second];
+    [pass & !b, pass & b, fail & !b, fail & b]
+}
+
+pub fn sizes(groups: &[u64; 4]) -> [usize; 4] {
+    let mut result = [0usize; 4];
+    for i in 0..4 {
+        result[i] = groups[i].count_ones() as usize;
+    }
+    result
+}
+
+pub fn score(t: Tests, sizes: &[usize; 4]) -> Score {
+    let mut worst = 0usize;
+    let mut squares = 0usize;
+    for &n in sizes {
+        if n > worst {
+            worst = n;
+        }
+        squares += n * n;
+    }
+    Score {
+        worst,
+        squares,
+        width: distinct(t),
+        first: t.first,
+        second: t.second,
+    }
+}
+
+pub fn evaluate(e: &Evidence, sets: &[u64], t: Tests) -> Score {
+    let split = groups(e.possible, sets, t);
+    score(t, &sizes(&split))
+}
+
+pub fn scan(e: &Evidence, sets: &[u64], budget: usize) -> Vec<Score> {
+    let mut list = Vec::new();
+    let mut ids = Vec::new();
+    for first in 1..sets.len()-1 {
+        if available(e, sets, first) {
+            let t = Tests { first, second: 0 };
+            list.push(evaluate(e, sets, t));
+            ids.push(first);
+        }
+    }
+    if budget == 2 {
+        for i in 0..ids.len() {
+            for j in i+1..ids.len() {
+                let t = Tests { first: ids[i], second: ids[j] };
+                list.push(evaluate(e, sets, t));
+            }
+        }
+    }
+    list
+}
+
+pub fn label(h: &History, t: Tests, out: &mut String) {
+    out.push_str(&h.rows[t.first].name);
+    if t.second != 0 {
+        out.push('+');
+        out.push_str(&h.rows[t.second].name);
+    }
+}
+
+pub fn describe(h: &History, e: &Evidence, sets: &[u64], s: Score, out: &mut String) {
+    let t = tests(s);
+    let buckets = groups(e.possible, sets, t);
+    label(h, t, out);
+    out.push_str(&format!("={},{}[", s.worst, s.squares));
+    for i in 0..count(t) {
+        if i > 0 {
+            out.push('|');
+        }
+        let mut first = true;
+        for row in &h.rows {
+            if has(buckets[i], row.id) {
+                if !first {
+                    out.push(',');
+                }
+                first = false;
+                out.push_str(&row.name);
+            }
+        }
+    }
+    out.push(']');
+}
+
+pub fn ranked(h: &History, e: &Evidence, sets: &[u64], out: &mut String) {
+    let mut scores = scan(e, sets, 2);
+    scores.sort_by(Score::cmp);
+    out.push_str("rank");
+    for s in scores {
+        out.push(' ');
+        describe(h, e, sets, s, out);
+    }
+}

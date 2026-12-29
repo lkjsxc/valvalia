@@ -1,0 +1,115 @@
+use crate::dispatch::{self, Order};
+// A held proposal simulates a delayed result at the owner. No worker is
+// running in the interval. A restart invalidates its tag even at version 0.
+use crate::history::History;
+use crate::evidence::Evidence;
+use crate::tickets::Desk;
+use crate::worker::{self, Batch};
+use crate::layout::Layout;
+use crate::{rounds, inspect};
+
+pub struct Pending {
+    expected: inspect::Expected,
+    batch: Batch,
+}
+
+pub struct Inbox {
+    held: Vec<Pending>,
+}
+
+pub fn empty() -> Inbox {
+    Inbox { held: Vec::new() }
+}
+
+pub fn hold(inbox: &mut Inbox, e: &Evidence, sets: &[u64], saved: &Batch,
+            config: Layout, order: Order, out: &mut String) {
+    if !inbox.held.is_empty() {
+        out.push_str("reject occupied");
+        return;
+    }
+    let s = worker::snapshot(e, config);
+    let batch = dispatch::launch(order, s, sets, saved);
+    inbox.held.push(Pending { expected: inspect::expect(s, saved), batch });
+    out.push_str(&format!("held {}.{}", s.tag.run, s.tag.version));
+}
+
+pub enum Fault {
+    None,
+    Missing,
+    Duplicate,
+    Visits,
+    Slot,
+    Version,
+    Count,
+    Group,
+    Size,
+}
+
+pub fn parse(name: &str) -> Option<Fault> {
+    match name {
+        "ok" => Some(Fault::None),
+        "missing" => Some(Fault::Missing),
+        "duplicate" => Some(Fault::Duplicate),
+        "visits" => Some(Fault::Visits),
+        "slot" => Some(Fault::Slot),
+        "version" => Some(Fault::Version),
+        "count" => Some(Fault::Count),
+        "group" => Some(Fault::Group),
+        "size" => Some(Fault::Size),
+        _ => None,
+    }
+}
+
+// Damage only the last proposal, after a valid first slot. The tests
+// observe saved groups before and after rejecting the entire batch.
+fn inject(b: &mut Batch, fault: Fault) {
+    let last = b.replies.len() - 1;
+    match fault {
+        Fault::None => {}
+        Fault::Missing => {
+            b.replies.pop();
+        }
+        Fault::Duplicate => {
+            let duplicate = if last == 0 { 1 } else { b.replies[0].slot };
+            b.replies[last].slot = duplicate;
+        }
+        Fault::Visits => {
+            b.replies[last].visits += 1;
+        }
+        Fault::Slot => {
+            b.replies[last].slot = b.tag.layout.width;
+        }
+        Fault::Version => {
+            b.replies[last].tag.version += 1;
+        }
+        Fault::Count => {
+            b.replies[last].examined += 1;
+        }
+        Fault::Group => {
+            if b.replies[last].cells.is_empty() {
+                b.replies[last].examined += 1;
+            } else {
+                b.replies[last].cells[0].groups[0] ^= 1;
+            }
+        }
+        Fault::Size => {
+            if b.replies[last].top.entries.is_empty() {
+                b.replies[last].examined += 1;
+            } else {
+                b.replies[last].top.entries[0].sizes[0] += 1;
+            }
+        }
+    }
+}
+
+pub fn deliver(inbox: &mut Inbox, h: &History, sets: &[u64], e: &Evidence,
+               d: &Desk, saved: &mut Batch, fault: Fault, out: &mut String) {
+    let Some(pending) = inbox.held.pop() else {
+        out.push_str("reject empty");
+        return;
+    };
+    let expected = pending.expected;
+    let mut batch = pending.batch;
+    inject(&mut batch, fault);
+    rounds::accept(h, sets, e, d, saved, expected, batch, out);
+}

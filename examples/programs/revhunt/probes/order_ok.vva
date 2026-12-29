@@ -1,0 +1,7 @@
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct Score(usize);
+fn main() {
+    let mut v = vec![Score(2), Score(1)];
+    v.sort_by(Score::cmp);
+    assert!(v[0].0 == 1);
+}

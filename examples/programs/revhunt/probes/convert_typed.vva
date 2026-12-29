@@ -1,0 +1,7 @@
+enum Fault { Field(&'static str) }
+impl From<&'static str> for Fault {
+    fn from(why: &'static str) -> Fault { Fault::Field(why) }
+}
+fn number() -> Result<usize, &'static str> { Err("bad") }
+fn parse() -> Result<usize, Fault> { Ok(number().map_err(|s: &'static str| Fault::Field(s))?) }
+fn main() { assert!(parse().is_err()); }

@@ -1,0 +1,95 @@
+// Inspect a pending set without moving a Ticket, accepting a score batch or
+// modifying evidence. Each branch represents a complete set of reports.
+// A contradictory combination is never used to choose a follow-up.
+use crate::ancestry::has;
+use crate::history::History;
+use crate::evidence::{self, Evidence, Outcome};
+use crate::tickets::{self, Desk};
+use crate::{advice, scoring};
+
+#[derive(Clone, Copy)]
+struct Report {
+    id: usize,
+    answer: Outcome,
+}
+
+#[derive(Clone, Copy)]
+struct Scenario {
+    first: Report,
+    second: Option<Report>,
+}
+
+fn scenarios(d: &Desk) -> Vec<Scenario> {
+    let outcomes = [Outcome::Pass, Outcome::Fail, Outcome::Skip];
+    let (a, first_id) = tickets::next(d, false);
+    let (b, second_id) = tickets::next(d, true);
+    let mut cases = Vec::new();
+    for &value in &outcomes {
+        let first = Report { id: first_id, answer: value };
+        if a == b {
+            cases.push(Scenario { first, second: None });
+        } else {
+            for &other in &outcomes {
+                let second = Report { id: second_id, answer: other };
+                cases.push(Scenario { first, second: Some(second) });
+            }
+        }
+    }
+    cases
+}
+
+// Reconstruct from accepted answers only. Replaying at most 30 records
+// avoids making either tickets or retained batches copyable.
+fn project(e: &Evidence, sets: &[u64], branch: Scenario) -> Result<Evidence, &'static str> {
+    let mut trial = evidence::start(sets, e.run);
+    for answer in &e.answers {
+        evidence::record(&mut trial, sets, answer.id, answer.value)?;
+    }
+    assert!(trial.possible == e.possible && trial.closed == e.closed);
+    evidence::record(&mut trial, sets, branch.first.id, branch.first.answer)?;
+    if let Some(other) = branch.second {
+        evidence::record(&mut trial, sets, other.id, other.answer)?;
+    }
+    Ok(trial)
+}
+
+fn label(branch: Scenario, out: &mut String) {
+    out.push_str(" [");
+    out.push_str(evidence::label(branch.first.answer));
+    if let Some(other) = branch.second {
+        out.push('+');
+        out.push_str(evidence::label(other.answer));
+    }
+    out.push(' ');
+}
+
+fn after(h: &History, sets: &[u64], trial: &Evidence, budget: usize, out: &mut String) {
+    out.push_str("live");
+    for row in &h.rows {
+        if has(trial.possible, row.id) {
+            out.push(' ');
+            out.push_str(&row.name);
+        }
+    }
+    out.push_str(" -> ");
+    let decision = advice::choose(h, scoring::scan(trial, sets, budget));
+    advice::explain(h, trial, sets, &decision, out);
+}
+
+pub fn forecast(h: &History, sets: &[u64], e: &Evidence, d: &Desk,
+                budget: usize, out: &mut String) {
+    if !tickets::busy(d) {
+        out.push_str("reject empty");
+        return;
+    }
+    out.push_str("outlook ");
+    tickets::pending(d, h, out);
+    for branch in scenarios(d) {
+        label(branch, out);
+        match project(e, sets, branch) {
+            Ok(trial) => after(h, sets, &trial, budget, out),
+            Err(why) => out.push_str(why),
+        }
+        out.push(']');
+    }
+}

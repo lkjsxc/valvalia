@@ -1,0 +1,151 @@
+// Commands borrow only the input line. Nothing stored for a later request
+// refers to tokens or to this parser's temporary vector.
+use crate::layout::{self, Layout};
+use crate::evidence::{self, Outcome};
+use crate::dispatch::{self, Mode};
+use crate::delivery::{self, Fault};
+use crate::tickets;
+
+pub struct Report<'a> {
+    pub run: usize,
+    pub serial: usize,
+    pub name: &'a str,
+    pub value: &'a str,
+}
+
+pub enum Command<'a> {
+    Graph,
+    Causes,
+    Why(&'a str),
+    Compare(&'a str, &'a str),
+    State,
+    Report(Outcome, &'a str),
+    Singles,
+    Rank,
+    Plan(usize),
+    Outlook(usize),
+    Issue(usize),
+    Pending,
+    Reply(Report<'a>),
+    Restart,
+    Round(Layout),
+    Audit,
+    Cost,
+    Hold(Layout),
+    Deliver(Fault),
+    SetMode(Mode),
+    Play(usize, bool, &'a str),
+}
+
+pub enum Error {
+    Syntax,
+    Field(&'static str),
+}
+
+impl From<tickets::BadNumber> for Error {
+    fn from(_reason: tickets::BadNumber) -> Error {
+        Error::Field("number")
+    }
+}
+
+pub fn reject(error: Error, position: usize, out: &mut String) {
+    match error {
+        Error::Syntax => out.push_str(&format!("reject {} command", position)),
+        Error::Field(why) => out.push_str(&format!("reject {}", why)),
+    }
+}
+
+fn simple<'a>(word: &str) -> Result<Command<'a>, Error> {
+    match word {
+        "graph" => Ok(Command::Graph),
+        "causes" => Ok(Command::Causes),
+        "state" => Ok(Command::State),
+        "singles" => Ok(Command::Singles),
+        "rank" => Ok(Command::Rank),
+        "pending" => Ok(Command::Pending),
+        "restart" => Ok(Command::Restart),
+        "audit" => Ok(Command::Audit),
+        "cost" => Ok(Command::Cost),
+        _ => Err(Error::Syntax),
+    }
+}
+
+fn budget(value: &str) -> Result<usize, Error> {
+    match value {
+        "1" => Ok(1),
+        "2" => Ok(2),
+        _ => Err(Error::Syntax),
+    }
+}
+
+fn unary<'a>(verb: &str, arg: &'a str) -> Result<Command<'a>, Error> {
+    if let Some(outcome) = evidence::parse(verb) {
+        return Ok(Command::Report(outcome, arg));
+    }
+    match verb {
+        "why" => Ok(Command::Why(arg)),
+        "plan" => Ok(Command::Plan(budget(arg)?)),
+        "outlook" => Ok(Command::Outlook(budget(arg)?)),
+        "issue" => Ok(Command::Issue(budget(arg)?)),
+        "deliver" => {
+            let fault = delivery::parse(arg).ok_or(Error::Field("fault"))?;
+            Ok(Command::Deliver(fault))
+        }
+        _ => Err(Error::Syntax),
+    }
+}
+
+fn config<'a>(verb: &str, slots: &str, option: &str) -> Result<Command<'a>, Error> {
+    match verb {
+        "round" => {
+            let layout = layout::parse(slots, option).ok_or(Error::Field("layout"))?;
+            Ok(Command::Round(layout))
+        }
+        "hold" => {
+            let layout = layout::parse(slots, option).ok_or(Error::Field("layout"))?;
+            Ok(Command::Hold(layout))
+        }
+        "mode" => {
+            let layout = layout::parse(slots, "2").ok_or(Error::Field("layout"))?;
+            let order = dispatch::order(option).ok_or(Error::Field("order"))?;
+            Ok(Command::SetMode(Mode { slots: layout.width, order }))
+        }
+        _ => Err(Error::Syntax),
+    }
+}
+
+pub fn parse<'a>(text: &'a str) -> Result<Command<'a>, Error> {
+    let fields: Vec<&str> = text.split_ascii_whitespace().take(6).collect();
+    match fields.len() {
+        1 => simple(fields[0]),
+        2 => unary(fields[0], fields[1]),
+        3 if fields[0] == "compare" => Ok(Command::Compare(fields[1], fields[2])),
+        3 => config(fields[0], fields[1], fields[2]),
+        4 => {
+            if fields[0] != "play" {
+                return Err(Error::Syntax);
+            }
+            let count = budget(fields[1])?;
+            let reverse = match fields[2] {
+                "first" => false,
+                "last" => true,
+                _ => return Err(Error::Syntax),
+            };
+            Ok(Command::Play(count, reverse, fields[3]))
+        }
+        5 => {
+            if fields[0] != "reply" {
+                return Err(Error::Syntax);
+            }
+            let run = tickets::number(fields[1])?;
+            let serial = tickets::number(fields[2])?;
+            Ok(Command::Reply(Report {
+                run,
+                serial,
+                name: fields[3],
+                value: fields[4],
+            }))
+        }
+        _ => Err(Error::Syntax),
+    }
+}

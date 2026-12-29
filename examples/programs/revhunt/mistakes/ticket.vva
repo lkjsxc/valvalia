@@ -1,0 +1,8 @@
+struct Ticket { id: usize }
+fn close(ticket: Ticket) -> usize { ticket.id }
+fn main() {
+    let a = Ticket { id: 1 };
+    let b = Ticket { id: 2 };
+    let (job, local) = std::task::spawn(move || close(a), move || close(a));
+    assert!(job.join() + local == 3);
+}

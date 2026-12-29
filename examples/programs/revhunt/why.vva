@@ -1,0 +1,83 @@
+// Evidence can exclude a change in either direction. A passing descendant
+// contradicts an introduction above it. A failure outside the descendants
+// contradicts the assumption that this change alone introduced the failure.
+use crate::ancestry::{self, has};
+use crate::evidence::{self, Answer, Evidence, Outcome};
+use crate::history::{self, History};
+
+fn prediction(sets: &[u64], cause: usize, test: usize) -> Outcome {
+    if has(sets[test], cause) {
+        Outcome::Fail
+    } else {
+        Outcome::Pass
+    }
+}
+
+fn route(h: &History, sets: &[u64], cause: usize, test: usize, out: &mut String) {
+    for id in ancestry::path(h, sets, cause, test) {
+        if id != cause {
+            out.push('>');
+        }
+        out.push_str(&h.rows[id].name);
+    }
+}
+
+fn outside(h: &History, sets: &[u64], test: usize, out: &mut String) {
+    // List the inclusive ancestor set of the failed test as a certificate
+    // of absence. It is closed under every incoming parent edge.
+    out.push_str(" ancestors");
+    for row in &h.rows {
+        if has(sets[test], row.id) {
+            out.push(' ');
+            out.push_str(&row.name);
+        }
+    }
+}
+
+fn excluded(h: &History, sets: &[u64], cause: usize, answer: &Answer,
+            version: usize, out: &mut String) {
+    let test = answer.id;
+    let expected = prediction(sets, cause, test);
+    out.push_str(&format!("excluded {} v{} {} actual {} predicted {}",
+                          h.rows[cause].name, version, h.rows[test].name,
+                          evidence::label(answer.value), evidence::label(expected)));
+    if expected == Outcome::Fail {
+        out.push_str(" path ");
+        route(h, sets, cause, test, out);
+    } else {
+        outside(h, sets, test, out);
+    }
+}
+
+fn possible(h: &History, sets: &[u64], e: &Evidence, cause: usize, out: &mut String) {
+    out.push_str("possible ");
+    route(h, sets, cause, h.rows.len()-1, out);
+    out.push_str(" evidence");
+    for answer in &e.answers {
+        let expected = prediction(sets, cause, answer.id);
+        out.push_str(&format!(" {}={}", h.rows[answer.id].name, evidence::label(expected)));
+        if answer.value == Outcome::Skip {
+            // The hypothetical outcome explains why an unbuildable test
+            // cannot be used as a passing control.
+            out.push_str("(skipped)");
+        }
+    }
+}
+
+pub fn explain(h: &History, sets: &[u64], e: &Evidence, name: &str, out: &mut String) {
+    let Some(id) = history::lookup(h, name) else {
+        out.push_str("reject unknown");
+        return;
+    };
+    if id == 0 {
+        out.push_str(&format!("excluded {} root pass", name));
+        return;
+    }
+    for (index, answer) in e.answers.iter().enumerate() {
+        if has(answer.removed, id) {
+            excluded(h, sets, id, answer, index + 1, out);
+            return;
+        }
+    }
+    possible(h, sets, e, id, out);
+}

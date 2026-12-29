@@ -1,0 +1,7 @@
+fn main() {
+    let mut history = vec!["A".to_string()];
+    let mut pass = Vec::new();
+    for row in &history { pass.push(row); }
+    history.push("B".to_string());
+    assert!(pass[0].as_str() == "A");
+}
