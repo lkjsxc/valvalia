@@ -21,17 +21,32 @@ def written(name):
 
 def cases(through, full=False):
     yield from written("route")
-    if through >= 2: yield from written("cross")
-    if through >= 3: yield from oracle.edge_cases(full)
-    if through >= 4: yield from oracle.yard_cases()
-    if through >= 5: yield from oracle.visit_cases(full)
+    if through >= 2:
+        yield from written("cross")
+    if through >= 3:
+        yield from oracle.edge_cases(full)
+    if through >= 4:
+        yield from oracle.yard_cases()
+    if through >= 5:
+        yield from oracle.visit_cases(full)
     if through >= 6:
         yield from written("dwell")
         yield from oracle.dwell_cases()
-    if through >= 7: yield from oracle.questions()
-    if through >= 8: yield from oracle.index_cases()
-    if through >= 9: yield from oracle.live_cases()
-    if through >= 10: yield from oracle.correction_cases()
+    if through >= 7:
+        yield from oracle.questions()
+    if through >= 8:
+        yield from oracle.index_cases()
+    if through >= 9:
+        yield from oracle.live_cases()
+    if through >= 10:
+        yield from oracle.correction_cases()
+    if through >= 11:
+        for _, src, want in oracle.workloads():
+            yield src, want
+        yield from oracle.cover_cases()
+        if full:
+            yield from oracle.mixed_cases()
+
 
 def limits():
     base = "parse 1 1 z a + 0 0 1 1"
@@ -74,12 +89,15 @@ def verify(label, args, rows):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("engine", choices=["interpreter", "native", "rust"])
-    p.add_argument("--through", required=True, type=int, choices=range(1, 11))
+    p.add_argument("--through", required=True, type=int, choices=range(1, 12))
     p.add_argument("--limits", action="store_true")
     p.add_argument("--full", action="store_true")
     args = p.parse_args()
     TARGET.mkdir(parents=True, exist_ok=True)
-    verify(f"{args.engine} stage={args.through}", command(args.engine), list(cases(args.through, args.full)) + (list(limits()) if args.limits else []))
+    rows = list(cases(args.through, args.full))
+    if args.limits:
+        rows.extend(limits())
+    verify(f"{args.engine} stage={args.through}", command(args.engine), rows)
 
 
 if __name__ == "__main__":

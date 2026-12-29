@@ -41,6 +41,7 @@ pub struct Gap {
 }
 
 pub struct Run {
+    pub work: crate::work::Work,
     pub tracks: Vec<Track>,
     pub gaps: Vec<Gap>,
     pub last: Option<Point>,
@@ -51,7 +52,7 @@ pub fn empty(zones: usize) -> Run {
     for _ in 0..zones {
         tracks.push(Track { events: Vec::new(), open: None, stays: Vec::new() });
     }
-    Run { tracks, gaps: Vec::new(), last: None }
+    Run { work: crate::work::zero(), tracks, gaps: Vec::new(), last: None }
 }
 
 impl Track {
@@ -106,8 +107,9 @@ impl Run {
                     let segment = Segment { a, b };
                     index.select(&segment, &mut selection);
                     for i in 0..self.tracks.len() {
-                        let parts = yard::pieces(&route.zones[i], &segment, selection.for_zone(i));
+                        let parts = yard::pieces(&route.zones[i], &segment, selection.for_zone(i), &mut self.work);
                         self.tracks[i].follow(&segment, &parts, route.dwell);
+                        if self.tracks[i].open.is_some() { self.work.open += 1; }
                     }
                 }
             }

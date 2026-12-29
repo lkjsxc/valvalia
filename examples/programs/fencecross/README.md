@@ -12,7 +12,7 @@ p=examples/programs/fencecross
 mkdir -p target/fencecross
 rustc --edition=2021 -O "$p/reference.rs" -o target/fencecross/reference
 for engine in interpreter native rust; do
-    python3 -B "$p/check.py" "$engine" --through 10
+    python3 -B "$p/check.py" "$engine" --through 11
 done
 ```
 
@@ -85,3 +85,23 @@ An unseen time prints `rejected TIME` and leaves the route intact. Otherwise
 `replace TIME` supersedes the prior report with a corrected prefix. Replay
 starts just before the batch containing the changed point. Its predecessor
 is part of the checkpoint. Later batches resume incremental output.
+
+## Timing
+
+Run `python3 -B "$p/speed.py" ENGINE --repeat 3` with each engine.
+The valvalia entry `timed` adds the `clock` grant. Each interval starts
+after parsing, includes index construction and formatting, and ends before
+I/O. The harness checks every full answer before printing any times.
+
+Candidates count rectangles returned by the search or presented to the
+scan. Clips count rectangles taken through the exact intersection routine.
+After an inclusion covers the whole link, further inclusions cannot add
+time. A covering exclusion removes the whole link. Fraction comparisons
+count the three comparisons per moving axis requiring rational clipping.
+Carried counts open visits at the ends of known links, before finishing.
+
+Rust uses a left-edge index per zone and splits time at every edge line of
+its candidates, testing each interval at its midpoint. Its clips column
+counts rectangles entering this calculation. Its comparison column counts
+ordered comparisons of rational times across the analysis, a different
+scope from valvalia's axis counter. Rust timings are for this witness.

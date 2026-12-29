@@ -43,7 +43,7 @@ impl Checkpoint {
                 events: track.events[..mark.events].to_vec(),
             });
         }
-        Run { tracks, last: self.last, gaps: run.gaps[..self.gaps].to_vec() }
+        Run { work: crate::work::zero(), tracks, last: self.last, gaps: run.gaps[..self.gaps].to_vec() }
     }
 }
 

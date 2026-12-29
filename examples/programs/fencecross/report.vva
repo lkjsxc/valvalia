@@ -54,11 +54,12 @@ pub fn write_visits(out: &mut Report, route: &Route, run: &Run, sent: &mut crate
     }
 }
 
-pub fn complete(route: &Route) -> Result<String, Problem> {
+pub fn complete(route: &Route, work: &mut crate::work::Work) -> Result<String, Problem> {
     let mut run = visits::empty(route.zones.len());
     let index = crate::index::build(route, route.mode == "index");
     run.advance(route, &index, &route.points);
     run.finish();
+    *work = run.work;
     let mut out = report();
     let mut sent = crate::live::cursor(route.zones.len());
     write_visits(&mut out, route, &run, &mut sent);

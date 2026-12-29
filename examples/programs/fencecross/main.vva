@@ -1,3 +1,4 @@
+mod work;
 mod checkpoint;
 mod live;
 mod index;
@@ -18,7 +19,7 @@ fn analyze(line: &str) -> Result<String, model::Problem> {
     if route.mode == "yards" { return yard::inspect(&route); }
     if route.mode == "clip" || route.mode == "edges" { return Ok(clip::single(&route)); }
     if route.mode == "parse" { return Ok(model::records(&route)); }
-    report::complete(&route)
+    report::complete(&route, &mut work::zero())
 }
 
 fn respond(line: &[u8], out: &mut Stdout) {
@@ -57,4 +58,8 @@ pub fn main(mut input: Stdin, mut out: Stdout) {
         }
     }
     if !line.is_empty() { respond(&line, &mut out); }
+}
+
+pub fn timed(mut input: Stdin, mut out: Stdout, mut clock: Clock) {
+    work::measure(&mut input, &mut out, &mut clock);
 }

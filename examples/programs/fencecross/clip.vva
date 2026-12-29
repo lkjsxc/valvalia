@@ -1,3 +1,4 @@
+use crate::work::{Work, zero};
 use crate::time::{At, coincides};
 use crate::model::{Point, Rect, Route};
 use crate::time::{fraction, tick, Span, Time};
@@ -16,13 +17,16 @@ fn crossing(first: i64, last: i64, offset: i64, speed: i64) -> Time {
 // constant axis the choice of open or closed can decide the whole trip.
 fn narrow(
     window: &mut Span, seg: &Segment, from: i64, to: i64,
-    lo: i64, hi: i64, closed: bool,
+    lo: i64, hi: i64, closed: bool, work: &mut Work,
 ) -> bool {
     let delta = to - from;
     if delta == 0 {
         if closed { return lo <= from && from <= hi; }
         return lo < from && from < hi;
     }
+    if from.min(to) >= lo && from.max(to) <= hi { return true; }
+    if from.max(to) <= lo || from.min(to) >= hi { return false; }
+    work.comparisons += 3;
     let (near, far) = if delta > 0 { (lo, hi) } else { (hi, lo) };
     let enter = crossing(seg.a.t, seg.b.t, near - from, delta);
     let leave = crossing(seg.a.t, seg.b.t, far - from, delta);
@@ -32,24 +36,25 @@ fn narrow(
 }
 
 pub trait Clip<Q> {
-    fn clip(&self, segment: Q) -> Option<Span>;
+    fn clip(&self, segment: Q, work: &mut Work) -> Option<Span>;
     fn visits(&self, segment: Q) -> bool;
 }
 
 impl<'a> Clip<&'a Segment> for Rect {
-    fn clip(&self, s: &'a Segment) -> Option<Span> {
+    fn clip(&self, s: &'a Segment, work: &mut Work) -> Option<Span> {
+        work.clips += 1;
         let mut span = Span { start: tick(s.a.t), end: tick(s.b.t) };
-        if !narrow(&mut span, s, s.a.x, s.b.x, self.left, self.right, self.hole) {
+        if !narrow(&mut span, s, s.a.x, s.b.x, self.left, self.right, self.hole, work) {
             return None;
         }
-        if !narrow(&mut span, s, s.a.y, s.b.y, self.bottom, self.top, self.hole) {
+        if !narrow(&mut span, s, s.a.y, s.b.y, self.bottom, self.top, self.hole, work) {
             return None;
         }
         Some(span)
     }
 
     fn visits(&self, s: &'a Segment) -> bool {
-        self.clip(s).is_some()
+        self.clip(s, &mut zero()).is_some()
     }
 }
 
@@ -59,7 +64,7 @@ pub fn single(route: &Route) -> String {
     let segment = Segment { a: route.points[0], b: route.points[1] };
     if segment.b.t - segment.a.t > route.gap { return String::from("unknown"); }
     if !rect.visits(&segment) { return String::from("empty"); }
-    let span = rect.clip(&segment).unwrap();
+    let span = rect.clip(&segment, &mut zero()).unwrap();
     let mut out = format!("piece {} {} {}", zone.name, span.start.text(), span.end.text());
     if route.mode == "edges" {
         let first = span.start.at(segment.a.t);

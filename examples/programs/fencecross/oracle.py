@@ -248,3 +248,49 @@ def correction_cases(mode="live"):
     for edits in [{3: (0, -1, 1)}, {3: (3, 5, 1)}, {4: (8, 4, 1)},
                   {1: (8, 2, 2), 3: (1, 0, 0)}, {3: (3, 5, 1), 4: (6, -1, 1)}]:
         yield streaming(BAY, batches, mode, edits)
+
+
+def workloads():
+    diagonal = [(i, -480 + i*40, -480 + i*40) for i in range(25)]
+    strip = [(i, i*40-480, 0) for i in range(25)]
+    maps = [
+        ("diagonal", {"line": [("+", x, x, x+17, x+17) for x in range(-475, 475, 30)]}, diagonal),
+        ("small", {chr(97+i): [("+", -470+i*40, i%4-1, -465+i*40, 5)]
+                   for i in range(24)}, strip),
+        ("overlap", {"lane": [("+", -499+i, -19, 499-i, 19) for i in range(16)]}, strip),
+    ]
+    for name, yards, points in maps:
+        for mode in ("scan", "index"):
+            yield name, *example(mode, yards, points, bins=(1, 3))
+
+
+def cover_cases():
+    # Covering inclusions cannot eliminate a later exclusion, including
+    # motion along an edge. A covering exclusion suppresses every piece.
+    outer = ("+", -5, -5, 5, 5)
+    for hole in [("-", 1, 0, 2, 1), ("-", -4, 0, 4, 4)]:
+        for rects in ([outer, SQUARE, hole], [hole, SQUARE, outer]):
+            for mode in ("scan", "index"):
+                yield example(mode, {"gate": rects}, [(0, -3, 1), (6, 3, 1)])
+
+
+def mixed_cases():
+    """Deterministic paths through coincident edges and overlapping holes."""
+    from random import Random
+    rng = Random(314159)
+    for _ in range(24):
+        yards = {}
+        for name in ("north", "south", "both"):
+            rects = []
+            for i in range(rng.randrange(1, 10)):
+                l, r = sorted(rng.sample(range(-8, 9), 2))
+                b, t = sorted(rng.sample(range(-8, 9), 2))
+                rects.append(("-" if i and rng.randrange(3) == 0 else "+", l, b, r, t))
+            yards[name] = rects
+        t = 0
+        points = []
+        for i in range(8):
+            t += rng.randrange(1, 9)
+            points.append((t, rng.randrange(-10, 11), rng.randrange(-10, 11)))
+        for mode in ("scan", "index"):
+            yield example(mode, yards, points, bins=(1, 2, 3))

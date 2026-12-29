@@ -1,3 +1,4 @@
+use crate::time::At;
 use crate::clip::{Clip, Segment};
 use crate::model::{Route, Zone, Problem};
 use crate::report::report;
@@ -42,14 +43,24 @@ fn subtract(yard: &[Span], holes: &[Span]) -> Vec<Span> {
     pieces
 }
 
-pub fn pieces(zone: &Zone, seg: &Segment, selected: Option<&[usize]>) -> Vec<Span> {
+pub fn pieces(zone: &Zone, seg: &Segment, selected: Option<&[usize]>, work: &mut crate::work::Work) -> Vec<Span> {
     let mut yard = Vec::new();
     let mut holes = Vec::new();
     let count = match selected { Some(ids) => ids.len(), None => zone.rects.len() };
+    work.candidates += count;
+    // A single inclusion can already cover all of the link. Such a
+    // link still needs every exclusion. A full exclusion ends the search.
+    let mut covered = false;
     for i in 0..count {
         let j = match selected { Some(ids) => ids[i], None => i };
         let rect = &zone.rects[j];
-        if let Some(span) = rect.clip(seg) {
+        if covered && !rect.hole { continue; }
+        if let Some(span) = rect.clip(seg, work) {
+            if span.start.at(seg.a.t) && span.end.at(seg.b.t) {
+                if rect.hole { return Vec::new(); }
+                covered = true;
+                yard.clear();
+            }
             if rect.hole { holes.push(span); } else { yard.push(span); }
         }
     }
@@ -64,7 +75,7 @@ pub fn inspect(route: &Route) -> Result<String, Problem> {
         let seg = Segment { a: route.points[i - 1], b: route.points[i] };
         if seg.b.t - seg.a.t <= route.gap {
             for zone in &route.zones {
-                for span in pieces(zone, &seg, None) {
+                for span in pieces(zone, &seg, None, &mut crate::work::zero()) {
                     out.add(&format!("piece {} {} {}", zone.name, span.start.text(), span.end.text()));
                 }
             }
