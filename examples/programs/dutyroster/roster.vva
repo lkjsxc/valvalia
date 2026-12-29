@@ -1,3 +1,4 @@
+use crate::coverage;
 use crate::series::{self, Series};
 use crate::clock::{self, Zone};
 use crate::parse::{self, Fields, Fault};
@@ -30,6 +31,16 @@ impl Book {
             "shift" => parse::shift(f),
             "zone" | "change" if !self.series.is_empty() => Err(f.fault(0, "zones-closed")),
             "series" => series::add(&mut self.series, &mut self.teams, &self.zones, f),
+            "show" => {
+                let window = coverage::window(f)?;
+                let mut duties = Vec::new();
+                for (i, s) in self.series.iter().enumerate() {
+                    for entry in s.expand(i, &self.zones) {
+                        if let Some(d) = entry { duties.push(d); }
+                    }
+                }
+                Ok(coverage::show(window, &duties, &self.series))
+            },
             "list" => {
                 f.expect(1)?;
                 Ok(series::list(&self.series, &self.zones, &self.teams))
