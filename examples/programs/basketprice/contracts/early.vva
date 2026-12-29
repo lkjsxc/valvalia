@@ -1,0 +1,11 @@
+linear struct Hold { number: usize }
+impl Hold {
+    fn issue() -> Self { Self { number: 4 } }
+    fn settle(self) -> usize { let Hold { number } = self; number }
+}
+fn finish(cancel: bool) {
+    let ticket = Hold::issue();
+    if cancel { return; }
+    assert_eq!(ticket.settle(), 4);
+}
+pub fn main() { finish(true); finish(false); }

@@ -1,0 +1,68 @@
+//! Precompute eligible scan positions once per rule and revision. Adding
+//! a new offer cannot change an earlier rule's price or required items.
+use crate::basket::Basket;
+use crate::ledger::Count;
+use crate::offers::{choices, Hit, Offers};
+
+#[derive(Clone, Copy)]
+pub struct Candidate {
+    pub hit: Hit,
+    pub bits: usize,
+}
+
+pub struct RuleMatches {
+    pub amount: usize,
+    pub candidates: Vec<Candidate>,
+}
+
+pub struct Index {
+    pub by_rule: Vec<RuleMatches>,
+    order: Vec<usize>,
+}
+
+pub fn new() -> Index {
+    Index { by_rule: Vec::new(), order: Vec::new() }
+}
+
+impl Index {
+    pub fn clear(&mut self) {
+        self.by_rule.clear();
+        self.order.clear();
+    }
+
+    pub fn extend(&mut self, basket: &Basket, offers: &Offers) {
+        while self.by_rule.len() < offers.rules.len() {
+            let id = self.by_rule.len();
+            let rule = &offers.rules[id];
+            let mut candidates = Vec::new();
+            for hit in choices(rule, &basket.active) {
+                candidates.push(Candidate { hit, bits: hit.bits() });
+            }
+            self.by_rule.push(RuleMatches {
+                amount: rule.saving(),
+                candidates,
+            });
+            let mut pos = 0usize;
+            while pos < self.order.len() {
+                let other = self.order[pos];
+                if rule.name() < offers.rules[other].name() {
+                    break;
+                }
+                pos += 1;
+            }
+            self.order.insert(pos, id);
+        }
+    }
+
+    pub fn available(&self, counts: &[Count]) -> (Vec<usize>, usize) {
+        let mut ids = Vec::new();
+        let mut mask = 0usize;
+        for id in &self.order {
+            if counts[*id].free != 0 {
+                ids.push(*id);
+                mask |= 1usize << *id;
+            }
+        }
+        (ids, mask)
+    }
+}

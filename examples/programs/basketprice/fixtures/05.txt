@@ -1,0 +1,15 @@
+product tea 40
+product rice 130
+pair TeaRice tea rice 105
+scan 1 tea
+scan 1 rice
+price 1
+void 1 1
+price 1
+scan 1 tea
+price 1
+void 1 3
+price 1
+scan 1 tea
+void 1 2
+price 1

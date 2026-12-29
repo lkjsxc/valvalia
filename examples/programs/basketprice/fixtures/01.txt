@@ -1,0 +1,21 @@
+product apple 100
+product plum 83
+product apple 9
+product pear 0
+product pear 999999999999999999999999999999
+product a_b 2
+scan 1 apple
+scan 1 plum
+scan 1 apple
+scan 1 mango
+scan 1 apple extra
+list 1
+scan 1 apple
+scan 1 apple
+scan 1 apple
+scan 1 apple
+scan 1 apple
+scan 1 apple
+scan 1 apple
+scan 1 plum
+list 1

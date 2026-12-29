@@ -1,0 +1,170 @@
+//! Number the coupons of each offer starting at one. Keep the unissued
+//! suffix implicit. Only a cashier issuing or returning a hold can change
+//! ownership. No reservation or coupon serial enters a search worker.
+use crate::ledger::Count;
+use crate::offers::Offers;
+use crate::search::Plan;
+
+enum State {
+    Returned,
+    Reserved(usize),
+    Sold(usize),
+}
+
+struct Series {
+    initial: usize,
+    issued: Vec<State>,
+    available: Vec<usize>,
+}
+
+pub struct Voucher {
+    offer: usize,
+    serial: usize,
+}
+
+pub struct Book {
+    series: Vec<Series>,
+}
+
+pub fn new() -> Book {
+    Book { series: Vec::new() }
+}
+
+impl Series {
+    fn free(&self) -> usize {
+        self.initial - self.issued.len() + self.available.len()
+    }
+
+    fn reserve(&mut self, number: usize) -> usize {
+        if let Some(serial) = self.available.pop() {
+            match self.issued[serial - 1] {
+                State::Returned => {}
+                _ => panic!("coupon is already in use"),
+            }
+            self.issued[serial - 1] = State::Reserved(number);
+            serial
+        } else {
+            assert!(self.issued.len() < self.initial);
+            self.issued.push(State::Reserved(number));
+            self.issued.len()
+        }
+    }
+
+    fn settle(&mut self, number: usize, serial: usize, sale: bool) {
+        match self.issued[serial - 1] {
+            State::Reserved(owner) => assert_eq!(owner, number),
+            _ => panic!("coupon has no reservation"),
+        }
+        if sale {
+            self.issued[serial - 1] = State::Sold(number);
+        } else {
+            self.issued[serial - 1] = State::Returned;
+            self.available.push(serial);
+        }
+    }
+
+    fn verify(&self, count: &Count) {
+        assert_eq!(count.initial, self.initial);
+        assert_eq!(count.free, self.free());
+        let mut held = 0usize;
+        let mut sold = 0usize;
+        let mut returned = 0usize;
+        for state in &self.issued {
+            match state {
+                State::Reserved(_) => held += 1,
+                State::Sold(_) => sold += 1,
+                State::Returned => returned += 1,
+            }
+        }
+        assert_eq!(held, count.held);
+        assert_eq!(sold, count.sold);
+        assert_eq!(returned, self.available.len());
+        for (i, serial) in self.available.iter().enumerate() {
+            assert!(!self.available[..i].contains(serial));
+            match self.issued[*serial - 1] {
+                State::Returned => {}
+                _ => panic!("free list contains a spent coupon"),
+            }
+        }
+    }
+
+    fn write(&self, name: &str, out: &mut String) {
+        for (i, state) in self.issued.iter().enumerate() {
+            let serial = i + 1;
+            out.push_str(&format!("coupon {name} {serial} "));
+            match state {
+                State::Returned => out.push_str("free\n"),
+                State::Reserved(id) => out.push_str(&format!("held {id}\n")),
+                State::Sold(id) => out.push_str(&format!("sold {id}\n")),
+            }
+        }
+        if self.issued.len() < self.initial {
+            let start = self.issued.len() + 1;
+            out.push_str(&format!("unused {name} {start} {}\n", self.initial));
+        }
+    }
+}
+
+impl Book {
+    pub fn stock(&mut self, initial: usize) {
+        self.series.push(Series {
+            initial,
+            issued: Vec::new(),
+            available: Vec::new(),
+        });
+    }
+
+    pub fn allocate(&mut self, number: usize, plan: &Plan) -> Vec<Voucher> {
+        let mut vouchers = Vec::new();
+        for pick in &plan.picks {
+            let offer = pick.id;
+            let serial = self.series[offer].reserve(number);
+            vouchers.push(Voucher { offer, serial });
+        }
+        vouchers
+    }
+
+    pub fn resolve(&mut self, vouchers: &[Voucher], number: usize, sale: bool) {
+        for voucher in vouchers {
+            self.series[voucher.offer].settle(number, voucher.serial, sale);
+        }
+    }
+
+    pub fn verify_plan(
+        &self,
+        number: usize,
+        plan: &Plan,
+        vouchers: &[Voucher],
+        sold: bool,
+    ) {
+        assert_eq!(plan.picks.len(), vouchers.len());
+        for (i, voucher) in vouchers.iter().enumerate() {
+            assert_eq!(plan.picks[i].id, voucher.offer);
+            let series = &self.series[voucher.offer];
+            match series.issued[voucher.serial - 1] {
+                State::Reserved(ticket) => {
+                    assert!(!sold);
+                    assert_eq!(ticket, number);
+                }
+                State::Sold(ticket) => {
+                    assert!(sold);
+                    assert_eq!(ticket, number);
+                }
+                State::Returned => panic!("missing coupon"),
+            }
+        }
+    }
+
+    pub fn verify(&self, counts: &[Count]) {
+        assert_eq!(counts.len(), self.series.len());
+        for (i, series) in self.series.iter().enumerate() {
+            series.verify(&counts[i]);
+        }
+    }
+
+    pub fn write(&self, offers: &Offers, out: &mut String) {
+        for (i, series) in self.series.iter().enumerate() {
+            series.write(offers.rules[i].name(), out);
+        }
+    }
+}

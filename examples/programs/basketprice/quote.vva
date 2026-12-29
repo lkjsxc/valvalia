@@ -1,0 +1,78 @@
+//! Owned pricing output. Only IDs, scan numbers and amounts cross the
+//! join. A worker never needs to retain a catalogue or a product name.
+use crate::basket::{Basket, Catalogue};
+use crate::search::{Pick, Plan};
+
+pub struct Amount {
+    pub serial: usize,
+    pub item: usize,
+    pub original: usize,
+    pub offer: Option<usize>,
+    pub saving: usize,
+    pub net: usize,
+}
+
+pub struct Quote {
+    pub revision: usize,
+    pub plan: Plan,
+    pub amounts: Vec<Amount>,
+    pub gross: usize,
+    pub due: usize,
+}
+
+impl Amount {
+    fn apply(&mut self, offer: usize, cents: usize) -> usize {
+        assert!(self.offer.is_none());
+        self.offer = Some(offer);
+        self.saving = cents.min(self.original);
+        self.net -= self.saving;
+        cents - self.saving
+    }
+}
+
+fn distribute(amounts: &mut [Amount], pick: &Pick) {
+    let first = pick.hit.first;
+    let last = pick.hit.last;
+    let left = amounts[first].apply(pick.id, pick.amount);
+    if first == last {
+        assert_eq!(left, 0);
+    } else {
+        // A discounted pair always marks both scans. The saving may be
+        // exhausted by the first unit, leaving a zero share on the second.
+        assert!(first < last);
+        let excess = amounts[last].apply(pick.id, left);
+        assert_eq!(excess, 0);
+    }
+}
+
+pub fn price(basket: &Basket, cat: &Catalogue, plan: Plan) -> Quote {
+    let mut amounts = Vec::new();
+    let mut gross = 0usize;
+    for scan in &basket.active {
+        let original = cat.items[scan.item].cents;
+        gross += original;
+        amounts.push(Amount {
+            serial: scan.serial,
+            item: scan.item,
+            original,
+            offer: None,
+            saving: 0,
+            net: original,
+        });
+    }
+    for pick in &plan.picks {
+        distribute(&mut amounts, pick);
+    }
+    let mut due = 0usize;
+    for line in &amounts {
+        due += line.net;
+    }
+    assert_eq!(due + plan.saved, gross);
+    Quote {
+        revision: basket.revision,
+        plan,
+        amounts,
+        gross,
+        due,
+    }
+}
