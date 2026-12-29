@@ -1,0 +1,119 @@
+// The original index borrows the still-live export, even while the owner
+// compacts its working rows. Transfer surviving names and edge occurrences
+// from that index. The rebuild below reads the changed rows independently.
+use crate::cascade::UNSEEN;
+use crate::index::{self, Incoming, Index};
+use crate::model::{Export, Problem, Rule, problem};
+use std::collections::BTreeMap;
+
+fn cleared(
+    before: &Export<'_>,
+    after: &Export<'_>,
+    edge: Incoming<'_>,
+    child: usize,
+) -> Result<(), Problem> {
+    let field = edge.field;
+    let old = before.rows[edge.child].fields[field];
+    let new = after.rows[child].fields[field];
+    if old.rule != Rule::Clear || new.rule != Rule::Empty || new.target.is_some() {
+        return Err(problem(child + 1, field + 1, "retired-target"));
+    }
+    Ok(())
+}
+
+fn transfer<'a>(
+    previous: Index<'a>,
+    before: &Export<'_>,
+    after: &Export<'_>,
+    numbers: &[usize],
+) -> Result<Index<'a>, Problem> {
+    let mut names = BTreeMap::new();
+    let mut by_target = BTreeMap::new();
+    for &old in &before.order {
+        let Some(&identity) = previous.names.get(&old) else {
+            return Err(problem(old + 1, 0, "lost-name"));
+        };
+        let next = numbers[old];
+        if next != UNSEEN {
+            names.insert(next, identity);
+        }
+        let Some(edges) = previous.by_target.get(&identity.id) else {
+            continue;
+        };
+        let mut kept = Vec::new();
+        for &edge in edges {
+            let child = numbers[edge.child];
+            if child == UNSEEN {
+                continue;
+            }
+            if next == UNSEEN {
+                cleared(before, after, edge, child)?;
+            } else {
+                kept.push(Incoming {
+                    child,
+                    field: edge.field,
+                    id: edge.id,
+                    name: edge.name,
+                });
+            }
+        }
+        // A target that lost all its children has no bucket in a fresh
+        // index. Retained children are still in ID and field order.
+        if !kept.is_empty() {
+            by_target.insert(identity.id, kept);
+        }
+    }
+    Ok(Index { names, by_target })
+}
+
+fn bucket(left: &[Incoming<'_>], right: &[Incoming<'_>]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    for i in 0..left.len() {
+        let a = left[i];
+        let b = right[i];
+        if a.child != b.child || a.id != b.id || a.field != b.field || a.name != b.name {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn check(
+    previous: Index<'_>,
+    before: &Export<'_>,
+    after: &Export<'_>,
+    numbers: &[usize],
+) -> Result<(), Problem> {
+    let projected = transfer(previous, before, after, numbers)?;
+    let rebuilt = index::build(after);
+    if projected.names.len() != rebuilt.names.len()
+        || projected.by_target.len() != rebuilt.by_target.len()
+    {
+        return Err(problem(0, 0, "index-size"));
+    }
+    for &number in &after.order {
+        let wanted = rebuilt.names.get(&number).unwrap();
+        let Some(actual) = projected.names.get(&number) else {
+            return Err(problem(number + 1, 0, "missing-name"));
+        };
+        if actual.table != wanted.table || actual.id != wanted.id {
+            return Err(problem(number + 1, 0, "renamed"));
+        }
+        let left = projected.by_target.get(&wanted.id);
+        let right = rebuilt.by_target.get(&wanted.id);
+        let equal = match (left, right) {
+            (Some(a), Some(b)) => bucket(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        if !equal {
+            return Err(problem(number + 1, 0, "changed-bucket"));
+        }
+    }
+    // Rebuild and transfer could share a mistaken indexing convention.
+    // The last comparison uses target text and the original field order.
+    index::inspect(after)?;
+    Ok(())
+}

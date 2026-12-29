@@ -1,5 +1,5 @@
-use crate::model::{Export, Problem, problem, Rule};
 use crate::cascade::{Marks, UNSEEN};
+use crate::model::{Export, Problem, Rule, problem};
 
 #[derive(Clone, Copy)]
 pub struct Cause {
@@ -28,9 +28,14 @@ fn predecessor(data: &Export<'_>, marks: &Marks, child: usize) -> Option<Cause> 
         if link.rule != Rule::Cascade || marks.depth[link.to] + 1 != marks.depth[child] {
             continue;
         }
-        let candidate = Cause { parent: link.to, field };
+        let candidate = Cause {
+            parent: link.to,
+            field,
+        };
         if let Some(old) = best {
-            if !earlier(data, child, candidate, old) { continue; }
+            if !earlier(data, child, candidate, old) {
+                continue;
+            }
         }
         best = Some(candidate);
     }
@@ -40,17 +45,25 @@ fn predecessor(data: &Export<'_>, marks: &Marks, child: usize) -> Option<Cause> 
 pub fn arrange(data: &Export<'_>, marks: Marks, causes: Vec<Option<Cause>>) -> Plan {
     let mut ordered = Vec::new();
     for &child in &data.order {
-        if marks.depth[child] != UNSEEN { ordered.push(child); }
+        if marks.depth[child] != UNSEEN {
+            ordered.push(child);
+        }
     }
     // Stable sort retains the ID order within each layer.
     ordered.sort_by_key(|&i| marks.depth[i]);
-    Plan { marks, causes, ordered }
+    Plan {
+        marks,
+        causes,
+        ordered,
+    }
 }
 
 pub fn explain_all(data: &Export<'_>, marks: Marks) -> Result<Plan, Problem> {
     let mut causes = vec![None; data.rows.len()];
     for &child in &marks.queue {
-        if marks.depth[child] == 0 { continue; }
+        if marks.depth[child] == 0 {
+            continue;
+        }
         let Some(cause) = predecessor(data, &marks, child) else {
             return Err(problem(child + 1, 0, "no-predecessor"));
         };
@@ -64,14 +77,18 @@ fn line(data: &Export<'_>, plan: &Plan, child: usize) -> String {
     let depth = plan.marks.depth[child];
     match plan.causes[child] {
         None => format!("delete {} 0 - -\n", row.id),
-        Some(cause) => format!("delete {} {} {} {}\n", row.id, depth,
-            data.rows[cause.parent].id, row.fields[cause.field].name),
+        Some(cause) => format!(
+            "delete {} {} {} {}\n",
+            row.id, depth, data.rows[cause.parent].id, row.fields[cause.field].name
+        ),
     }
 }
 
 pub fn render(data: &Export<'_>, plan: &Plan) -> String {
     let mut result = String::from("plan\n");
-    for &i in &plan.ordered { result.push_str(&line(data, plan, i)); }
+    for &i in &plan.ordered {
+        result.push_str(&line(data, plan, i));
+    }
     result
 }
 
@@ -79,11 +96,15 @@ pub fn path(data: &Export<'_>, plan: &Plan, id: &str) -> Result<String, Problem>
     let Some(mut i) = data.rows.iter().position(|row| row.id == id) else {
         return Err(problem(0, 0, "unknown-row"));
     };
-    if plan.marks.depth[i] == UNSEEN { return Ok(format!("survives {}\n", id)); }
+    if plan.marks.depth[i] == UNSEEN {
+        return Ok(format!("survives {}\n", id));
+    }
     let mut answer = String::from("path\n");
     loop {
         answer.push_str(&line(data, plan, i));
-        let Some(edge) = plan.causes[i] else { break; };
+        let Some(edge) = plan.causes[i] else {
+            break;
+        };
         // This check also bounds the walk if a cause is ever miscomputed.
         if plan.marks.depth[edge.parent] + 1 != plan.marks.depth[i] {
             return Err(problem(i + 1, 0, "depth"));

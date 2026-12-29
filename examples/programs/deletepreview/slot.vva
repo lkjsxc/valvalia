@@ -1,6 +1,6 @@
+use crate::cascade::UNSEEN;
 use crate::delivery::{self, Phase, Session};
 use crate::model::{Export, Rule};
-use crate::cascade::UNSEEN;
 use crate::protocol::{Batch, Producer, Proposal, Wave};
 
 pub struct Slot {
@@ -12,25 +12,57 @@ pub struct Slot {
     pub incoming: Vec<Vec<Proposal>>,
 }
 
-fn local(data: &Export<'_>, number: usize, count: usize) -> Slot {
+// Final edits stay with the child. The split strategy distributes a
+// child's two cascade edges across neighbouring indexes so that even
+// a single child can require a decision spanning two worker replies.
+pub fn owner(child: usize, field: usize, count: usize, split: bool) -> usize {
+    let offset = if split { field } else { 0 };
+    (child + offset) % count
+}
+
+fn local(data: &Export<'_>, number: usize, count: usize, split: bool) -> Slot {
     let mut children = Vec::new();
     let mut incoming: Vec<Vec<Proposal>> = Vec::new();
-    for _ in 0..data.rows.len() { incoming.push(Vec::new()); }
+    for _ in 0..data.rows.len() {
+        incoming.push(Vec::new());
+    }
     for &child in &data.order {
-        if child % count != number { continue; }
-        children.push(child);
+        if child % count == number {
+            children.push(child);
+        } else if !split {
+            continue;
+        }
         for (field, link) in data.rows[child].fields.iter().enumerate() {
-            if link.rule == Rule::Cascade {
-                incoming[link.to].push(Proposal { child, parent: link.to, field });
+            if link.rule == Rule::Cascade && owner(child, field, count, split) == number {
+                incoming[link.to].push(Proposal {
+                    child,
+                    parent: link.to,
+                    field,
+                });
             }
         }
     }
-    Slot { number, session: Session { export: 1, request: 1 }, next: 0, children, incoming }
+    Slot {
+        number,
+        session: Session {
+            export: 1,
+            request: 1,
+        },
+        next: 0,
+        children,
+        incoming,
+    }
 }
 
 pub fn partition(data: &Export<'_>, count: usize) -> Vec<Slot> {
+    distribute(data, count, false)
+}
+
+pub fn distribute(data: &Export<'_>, count: usize, split: bool) -> Vec<Slot> {
     let mut slots = Vec::new();
-    for id in 0..count { slots.push(local(data, id, count)); }
+    for id in 0..count {
+        slots.push(local(data, id, count, split));
+    }
     slots
 }
 
@@ -73,9 +105,15 @@ pub fn scan(slot: &Slot, wave: &Wave, data: &Export<'_>) -> Batch {
     for &child in &slot.children {
         for (field, link) in data.rows[child].fields.iter().enumerate() {
             visits += 1;
-            if link.rule == Rule::Cascade && wave.marks.depth[link.to] == wave.depth
-                && wave.marks.depth[child] == UNSEEN {
-                proposals.push(Proposal { child, parent: link.to, field });
+            if link.rule == Rule::Cascade
+                && wave.marks.depth[link.to] == wave.depth
+                && wave.marks.depth[child] == UNSEEN
+            {
+                proposals.push(Proposal {
+                    child,
+                    parent: link.to,
+                    field,
+                });
             }
         }
     }

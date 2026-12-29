@@ -1,5 +1,5 @@
-use crate::model::{Export, Rule, Problem, problem};
 use crate::cascade::UNSEEN;
+use crate::model::{Export, Problem, Rule, problem};
 use crate::reasons::{self, Plan};
 
 #[derive(Clone, Copy)]
@@ -15,7 +15,10 @@ pub struct Actions {
 }
 
 pub fn empty() -> Actions {
-    Actions { clear: Vec::new(), block: Vec::new() }
+    Actions {
+        clear: Vec::new(),
+        block: Vec::new(),
+    }
 }
 
 pub fn collect(data: &Export<'_>, plan: &Plan) -> Result<Actions, Problem> {
@@ -24,10 +27,18 @@ pub fn collect(data: &Export<'_>, plan: &Plan) -> Result<Actions, Problem> {
     for &child in &data.order {
         let row = &data.rows[child];
         for (field, link) in row.fields.iter().enumerate() {
-            if link.target.is_none() || depth[link.to] == UNSEEN { continue; }
+            if link.target.is_none() || depth[link.to] == UNSEEN {
+                continue;
+            }
             // A block is meaningful only if this child survives closure.
-            if depth[child] != UNSEEN { continue; }
-            let action = Action { child, field, parent: link.to };
+            if depth[child] != UNSEEN {
+                continue;
+            }
+            let action = Action {
+                child,
+                field,
+                parent: link.to,
+            };
             match link.rule {
                 Rule::Clear => result.clear.push(action),
                 Rule::Block => result.block.push(action),
@@ -42,8 +53,10 @@ fn append(out: &mut String, data: &Export<'_>, header: &str, actions: &[Action])
     for action in actions {
         let row = &data.rows[action.child];
         let field = &row.fields[action.field];
-        out.push_str(&format!("{} {} {} {}\n", header, row.id,
-            field.name, data.rows[action.parent].id));
+        out.push_str(&format!(
+            "{} {} {} {}\n",
+            header, row.id, field.name, data.rows[action.parent].id
+        ));
     }
 }
 

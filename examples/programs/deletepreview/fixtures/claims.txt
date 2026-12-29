@@ -3,3 +3,8 @@ t:A;t:B,p:cascade:A;t:C,p:cascade:B,q:cascade:A|A
 t:A;t:B,z:clear:A,a:clear:A|A
 t:A;t:B,z:block:A,a:block:A|A
 t:A;t:B,z:cascade:A,a:cascade:A|A
+p:R;t:X,link:clear:R,w:-;t:Z,u:block:R;a:Q,b:cascade:R|R
+p:R;t:T,e:-;t:S,x:clear:T,y:block:T;t:Z,f:cascade:T|R
+|
+t:A;t:B,z:block:A,a:clear:A|A
+t:B,z:clear:A,a:clear:A;t:A;t:C,z:clear:A,a:clear:A|A

@@ -1,0 +1,116 @@
+// Tamper with one field in the first nonempty reply, even if a preceding
+// producer was idle. The owner always retries the original owned replies.
+// Neither a rejected copy nor a later reply can advance a slot cursor.
+use crate::delivery::Run;
+use crate::model::{Problem, problem};
+use crate::protocol::{Batch, FinalBatch};
+use crate::survivors::{Action, Actions};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Damage {
+    None,
+    Omit,
+    Repeat,
+    Redirect,
+}
+
+pub fn select(name: &str) -> Damage {
+    match name {
+        "omit" => Damage::Omit,
+        "repeat" => Damage::Repeat,
+        "redirect" => Damage::Redirect,
+        _ => Damage::None,
+    }
+}
+
+pub fn cascade(replies: &[Batch], damage: Damage) -> Result<Vec<Batch>, Problem> {
+    let mut changed = false;
+    let mut result = Vec::new();
+    for batch in replies {
+        let mut proposals = batch.proposals.clone();
+        if !changed && !proposals.is_empty() {
+            changed = true;
+            let mut edge = proposals.pop().unwrap();
+            match damage {
+                Damage::Repeat => {
+                    proposals.push(edge);
+                    proposals.push(edge);
+                }
+                Damage::Redirect => {
+                    edge.parent += 1;
+                    proposals.push(edge);
+                }
+                _ => {}
+            }
+        }
+        result.push(Batch {
+            header: batch.header,
+            visits: batch.visits,
+            proposals,
+        });
+    }
+    if !changed {
+        return Err(problem(0, 0, "no-payload"));
+    }
+    Ok(result)
+}
+
+fn alter(list: &mut Vec<Action>, damage: Damage) {
+    let mut edit = list.pop().unwrap();
+    match damage {
+        Damage::Repeat => {
+            list.push(edit);
+            list.push(edit);
+        }
+        Damage::Redirect => {
+            edit.parent += 1;
+            list.push(edit);
+        }
+        _ => {}
+    }
+}
+
+pub fn edits(replies: &[FinalBatch], damage: Damage) -> Result<Vec<FinalBatch>, Problem> {
+    let mut changed = false;
+    let mut batches = Vec::new();
+    for reply in replies {
+        let actions = match &reply.result {
+            Ok(answer) => answer,
+            Err(_) => return Err(problem(0, 0, "closure")),
+        };
+        let mut clear = actions.clear.clone();
+        let mut block = actions.block.clone();
+        if !changed && !block.is_empty() {
+            alter(&mut block, damage);
+            changed = true;
+        } else if !changed && !clear.is_empty() {
+            alter(&mut clear, damage);
+            changed = true;
+        }
+        batches.push(FinalBatch {
+            header: reply.header,
+            result: Ok(Actions { clear, block }),
+        });
+    }
+    if !changed {
+        return Err(problem(0, 0, "no-payload"));
+    }
+    Ok(batches)
+}
+
+// A refusal for some other reason is not a successful retry test.
+pub fn rejected(run: &mut Run, actual: Problem, source: &str) -> Result<(), Problem> {
+    let expected = match run.damage {
+        Damage::Omit => "missing-field",
+        Damage::Repeat => "repeated-field",
+        Damage::Redirect => source,
+        Damage::None => return Err(problem(0, 0, "unexpected-fault")),
+    };
+    if actual.code != expected {
+        return Err(actual);
+    }
+    run.report
+        .push_str(&format!("reject {}\nretry\n", actual.code));
+    run.damage = Damage::None;
+    Ok(())
+}

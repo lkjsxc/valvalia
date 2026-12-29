@@ -1,5 +1,5 @@
-use crate::model::{Export, Rule, ROW_LIMIT};
 use crate::index;
+use crate::model::{Export, ROW_LIMIT, Rule};
 
 // The longest simple path uses at most ROW_LIMIT - 1 edges.
 pub const UNSEEN: usize = ROW_LIMIT;

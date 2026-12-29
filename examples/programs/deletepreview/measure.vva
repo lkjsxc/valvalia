@@ -1,8 +1,8 @@
 // The clock belongs only to this entry's owner. Time the depth rounds
 // including admission, tie breaking and ordering. Reuse the same export
 // and indexes for each repeat. Check the whole trial outside the interval.
-use crate::model::{Problem, problem, Export, RECORD_LIMIT, OUTPUT_LIMIT};
-use crate::{parse, slot, rounds, delivery, finish, trial, metrics};
+use crate::model::{Export, OUTPUT_LIMIT, Problem, RECORD_LIMIT, problem};
+use crate::{delivery, finish, metrics, parse, rounds, slot, trial};
 
 fn now(clock: &mut Clock) -> Result<usize, Problem> {
     match clock.nanoseconds() {
@@ -11,8 +11,12 @@ fn now(clock: &mut Clock) -> Result<usize, Problem> {
     }
 }
 
-fn sample(data: &Export<'_>, scan: bool, count: usize, clock: &mut Clock)
-          -> Result<String, Problem> {
+fn sample(
+    data: &Export<'_>,
+    scan: bool,
+    count: usize,
+    clock: &mut Clock,
+) -> Result<String, Problem> {
     let mut run = delivery::ordinary();
     run.scan = scan;
     let mut slots = slot::partition(data, 1);
@@ -36,8 +40,10 @@ fn sample(data: &Export<'_>, scan: bool, count: usize, clock: &mut Clock)
     }
     let c = &run.counts;
     let names = metrics::names(data);
-    let mut reply = format!("ns {}\ncounts {} {} {} {} {}\n", elapsed,
-        c.visits, c.proposals, c.ties, names, c.bytes);
+    let mut reply = format!(
+        "ns {}\ncounts {} {} {} {} {}\n",
+        elapsed, c.visits, c.proposals, c.ties, names, c.bytes
+    );
     reply.push_str(&answer);
     Ok(reply)
 }
@@ -49,12 +55,24 @@ fn request(text: &str, clock: &mut Clock) -> Result<String, Problem> {
         Some("index") => false,
         _ => return Err(problem(0, 0, "variant")),
     };
-    let Some(amount) = parts.next() else { return Err(problem(0, 0, "repeat")); };
-    let Ok(repeats) = amount.parse::<usize>() else { return Err(problem(0, 0, "repeat")); };
-    if repeats == 0 || repeats > 32 { return Err(problem(0, 0, "repeat")); }
-    let Some(source) = parts.next() else { return Err(problem(0, 0, "syntax")); };
-    let Some(ids) = parts.next() else { return Err(problem(0, 0, "syntax")); };
-    if parts.next().is_some() { return Err(problem(0, 0, "syntax")); }
+    let Some(amount) = parts.next() else {
+        return Err(problem(0, 0, "repeat"));
+    };
+    let Ok(repeats) = amount.parse::<usize>() else {
+        return Err(problem(0, 0, "repeat"));
+    };
+    if repeats == 0 || repeats > 32 {
+        return Err(problem(0, 0, "repeat"));
+    }
+    let Some(source) = parts.next() else {
+        return Err(problem(0, 0, "syntax"));
+    };
+    let Some(ids) = parts.next() else {
+        return Err(problem(0, 0, "syntax"));
+    };
+    if parts.next().is_some() {
+        return Err(problem(0, 0, "syntax"));
+    }
     let data = parse::export(source, ids)?;
     sample(&data, scan, repeats, clock)
 }
@@ -62,8 +80,12 @@ fn request(text: &str, clock: &mut Clock) -> Result<String, Problem> {
 pub fn batch(text: &str, clock: &mut Clock) -> Result<String, Problem> {
     let mut result = String::new();
     for (i, line) in text.lines().enumerate() {
-        if i >= 16 { return Err(problem(0, 0, "batch")); }
-        if line.len() > RECORD_LIMIT { return Err(problem(0, 0, "record")); }
+        if i >= 16 {
+            return Err(problem(0, 0, "batch"));
+        }
+        if line.len() > RECORD_LIMIT {
+            return Err(problem(0, 0, "record"));
+        }
         let answer = request(line, clock)?;
         if result.len() + answer.len() + 2 > OUTPUT_LIMIT {
             return Err(problem(0, 0, "output"));

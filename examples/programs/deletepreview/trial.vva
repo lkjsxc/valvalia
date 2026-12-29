@@ -1,6 +1,6 @@
-use crate::model::{Export, Row, Rule, Problem, problem};
-use crate::index::{self, Name};
 use crate::cascade::UNSEEN;
+use crate::index::{self, Name};
+use crate::model::{Export, Problem, Row, Rule, problem};
 use crate::reasons::Plan;
 use crate::survivors::{self, Action, Actions};
 
@@ -8,12 +8,19 @@ pub fn copy<'a>(data: &'a Export<'_>) -> Export<'a> {
     let mut rows = Vec::new();
     for row in &data.rows {
         let mut fields = Vec::new();
-        for &field in &row.fields { fields.push(field); }
-        rows.push(Row { table: row.table, id: row.id, fields, edits: row.edits });
+        for &field in &row.fields {
+            fields.push(field);
+        }
+        rows.push(Row {
+            table: row.table,
+            id: row.id,
+            fields,
+            edits: row.edits,
+        });
     }
     Export {
         rows,
-        roots: Vec::new(),
+        roots: data.roots.clone(),
         order: data.order.clone(),
     }
 }
@@ -53,7 +60,9 @@ fn compact(work: &mut Export<'_>, plan: &Plan) -> Result<(), Problem> {
     }
     let mut order = Vec::new();
     for &old in &work.order {
-        if remap[old] != UNSEEN { order.push(remap[old]); }
+        if remap[old] != UNSEEN {
+            order.push(remap[old]);
+        }
     }
     let mut i = work.rows.len();
     while i > 0 {
@@ -64,27 +73,16 @@ fn compact(work: &mut Export<'_>, plan: &Plan) -> Result<(), Problem> {
             for (j, field) in work.rows[i].fields.iter_mut().enumerate() {
                 if field.target.is_some() {
                     let to = remap[field.to];
-                    if to == UNSEEN { return Err(problem(i + 1, j + 1, "dangling")); }
+                    if to == UNSEEN {
+                        return Err(problem(i + 1, j + 1, "dangling"));
+                    }
                     field.to = to;
                 }
             }
         }
     }
     work.order = order;
-    Ok(())
-}
-
-pub fn check(work: &Export<'_>) -> Result<(), Problem> {
-    for (i, row) in work.rows.iter().enumerate() {
-        for (j, field) in row.fields.iter().enumerate() {
-            let valid = match field.target {
-                None => field.rule == Rule::Empty,
-                Some(target) => field.rule != Rule::Empty
-                    && field.to < work.rows.len() && work.rows[field.to].id == target,
-            };
-            if !valid { return Err(problem(i + 1, j + 1, "reference")); }
-        }
-    }
+    work.roots.clear();
     Ok(())
 }
 
@@ -114,8 +112,12 @@ pub fn rows(work: &Export<'_>) -> String {
     result
 }
 
-pub fn apply(data: &Export<'_>, work: &mut Export<'_>, plan: &Plan,
-             actions: &Actions) -> Result<String, Problem> {
+pub fn apply(
+    data: &Export<'_>,
+    work: &mut Export<'_>,
+    plan: &Plan,
+    actions: &Actions,
+) -> Result<String, Problem> {
     let mut result = survivors::render(data, plan, actions);
     if actions.block.is_empty() {
         for &edit in &actions.clear {
@@ -124,12 +126,13 @@ pub fn apply(data: &Export<'_>, work: &mut Export<'_>, plan: &Plan,
             }
         }
         let audit = removed(data, plan);
+        crate::audit::names(data, plan, &audit)?;
         compact(work, plan)?;
         for name in audit {
             result.push_str(&format!("removed {} {}\n", name.table, name.id));
         }
     }
-    check(work)?;
+    crate::audit::check(data, work, plan, actions.block.is_empty())?;
     result.push_str(&rows(work));
     Ok(result)
 }

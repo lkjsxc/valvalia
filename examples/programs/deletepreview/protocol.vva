@@ -30,13 +30,17 @@ pub trait Producer {
 // A different result type keeps final edits out of a cascade proposal list.
 pub struct FinalBatch {
     pub header: Header,
-    pub result: Result<crate::survivors::Actions, crate::model::Problem>,
+    pub result: Result<crate::survivors::Actions, (usize, usize)>,
 }
 
 impl Tagged for Batch {
-    fn header(&self) -> Header { self.header }
+    fn header(&self) -> Header {
+        self.header
+    }
 }
 
 impl Tagged for FinalBatch {
-    fn header(&self) -> Header { self.header }
+    fn header(&self) -> Header {
+        self.header
+    }
 }

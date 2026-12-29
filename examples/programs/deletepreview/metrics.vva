@@ -12,7 +12,12 @@ pub struct Counts {
 }
 
 pub fn zero() -> Counts {
-    Counts { visits: 0, proposals: 0, ties: 0, bytes: 0 }
+    Counts {
+        visits: 0,
+        proposals: 0,
+        ties: 0,
+        bytes: 0,
+    }
 }
 
 impl Counts {
@@ -31,7 +36,9 @@ pub fn names(data: &Export<'_>) -> usize {
     for row in &data.rows {
         for field in &row.fields {
             kept += 1;
-            if field.target.is_some() { kept += 1; }
+            if field.target.is_some() {
+                kept += 1;
+            }
         }
     }
     kept
