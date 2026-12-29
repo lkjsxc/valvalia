@@ -1,0 +1,26 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0502"}
+// The token slice still borrows its text when the parser recurses.
+#[derive(Clone, Copy)]
+struct Token<'a> { text: &'a str }
+struct Parser<'a> { tokens: &'a [Token<'a>], index: usize, env: &'a usize }
+impl<'a> Parser<'a> {
+    fn current(&self) -> Token<'a> { self.tokens[self.index] }
+    fn call(&mut self, name: Token<'a>) -> usize {
+        self.expression() + name.text.len()
+    }
+    fn prefix(&mut self) -> usize {
+        let token = self.current();
+        self.index += 1;
+        if token.text == "(" { return self.call(token); }
+        *self.env
+    }
+    fn expression(&mut self) -> usize { self.prefix() }
+}
+pub fn probe() -> usize {
+    let mut text = String::from("(");
+    let tokens = [Token { text: text.as_str() }, Token { text: ")" }];
+    let mut parser = Parser { tokens: &tokens, index: 0, env: &2 };
+    text.push_str("x");
+    parser.expression()
+}
