@@ -1,3 +1,4 @@
+mod recovery;
 mod worker;
 mod message;
 mod line;
@@ -15,19 +16,24 @@ use script::{Command, Fault, MAX_BYTES, MAX_TICKS, fault};
 
 struct Game {
     delayed: Option<owner::Match>,
+    closed: bool,
     tick: usize,
     state: score::State,
 }
 
 fn new_game() -> Game {
-    Game { delayed: None, tick: 0, state: score::initial() }
+    Game { delayed: None, closed: false, tick: 0, state: score::initial() }
 }
 
 fn apply(game: &mut Game, cmd: Command, out: &mut Stdout) -> Result<(), Fault> {
     match cmd {
+        Command::Close(_) => return Err(fault(1, "mode")),
         Command::Table => arena::table(out),
         Command::Exact => *game = new_game(),
-        Command::Delayed(reference, width) => game.delayed = Some(owner::start(reference, width)),
+        Command::Delayed(reference, width) => {
+            game.closed = false;
+            game.delayed = Some(owner::start(reference, width));
+        }
         Command::Deliver(items) => {
             if let Some(delayed) = &mut game.delayed {
                 return delayed.deliver(&items, out);
@@ -84,15 +90,9 @@ pub fn main(mut input: Stdin, mut out: Stdout) {
 
 fn close(game: &mut Game, q: Vec<Ticket>, out: &mut Stdout) {
     if let Some(delayed) = &mut game.delayed {
-        tickets::abort(q, &mut delayed.totals, out);
+        delayed.close(q, false, out);
     } else {
-        assert!(q.is_empty());
-        let mut totals = tickets::zero();
-        for ticket in q {
-            let mut orphan = Vec::new();
-            orphan.push(ticket);
-            tickets::abort(orphan, &mut totals, out);
-        }
+        tickets::empty_queue(q, out);
     }
 }
 
@@ -108,6 +108,21 @@ fn command(game: &mut Game, q: Vec<Ticket>, n: usize, line: &str, out: &mut Stdo
         close(game, q, out);
         assert!(apply(game, cmd, out).is_ok());
         return Vec::new();
+    }
+    if game.closed {
+        out.write(format!("error {n} 1 closed\n").as_bytes());
+        return q;
+    }
+    if let Command::Close(finished) = &cmd {
+        if let Some(delayed) = &mut game.delayed {
+            if *finished && !delayed.ready(out) {
+                return q;
+            }
+            delayed.close(q, *finished, out);
+            game.closed = true;
+            game.delayed = None;
+            return Vec::new();
+        }
     }
     let update = matches!(&cmd, Command::Play(_) | Command::Deliver(_));
     if let Err(e) = apply(game, cmd, out) {

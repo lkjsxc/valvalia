@@ -102,3 +102,30 @@ impl Match {
         tickets::confirm(next, &self.feed, &mut self.totals, out)
     }
 }
+
+impl Match {
+    pub fn ready(&self, out: &mut Stdout) -> bool {
+        if self.feed.through == self.plays.len() {
+            return true;
+        }
+        self.workers.missing(self.feed.through, self.plays.len(), out);
+        out.write(b"open\n");
+        false
+    }
+
+    pub fn close(&mut self, q: Vec<Ticket>, finished: bool, out: &mut Stdout) {
+        assert!(self.accepted.is_none());
+        if finished {
+            assert!(self.plays.len() == self.feed.through);
+            assert!(q.is_empty());
+        }
+        tickets::abort(q, &mut self.totals, out);
+        self.workers.shutdown();
+        crate::recovery::verify(&self.plays, &self.feed);
+        let mut line = crate::line::begin(if finished { "finished" } else { "aborted" });
+        line.number(self.feed.through);
+        line.number(self.feed.state.score.a);
+        line.number(self.feed.state.score.b);
+        line.end(out);
+    }
+}

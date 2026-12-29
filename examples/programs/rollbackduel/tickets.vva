@@ -162,3 +162,12 @@ impl Ticket {
         record("pending", &self.notice, out);
     }
 }
+
+// In exact mode and after explicit shutdown there can be no live ticket.
+pub fn empty_queue(mut q: Vec<Ticket>, out: &mut Stdout) {
+    assert!(q.is_empty());
+    let mut totals = zero();
+    while let Some(t) = q.pop() {
+        cancel(t, &mut totals, out);
+    }
+}

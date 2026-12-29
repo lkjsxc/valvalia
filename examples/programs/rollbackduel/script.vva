@@ -17,6 +17,7 @@ pub fn fault(field: usize, reason: &'static str) -> Fault {
 
 pub enum Command {
     Table,
+    Close(bool),
     Exact,
     Delayed(bool, usize),
     Deliver(Batch),
@@ -46,6 +47,10 @@ pub fn parse(line: &str) -> Result<Command, Fault> {
         return Err(fault(1, "missing"));
     }
     match words[0] {
+        "finish" | "abort" => {
+            count(&words, 1)?;
+            Ok(Command::Close(words[0] == "finish"))
+        }
         "arena" => {
             count(&words, 1)?;
             Ok(Command::Table)

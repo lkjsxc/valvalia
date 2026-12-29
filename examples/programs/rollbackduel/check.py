@@ -151,11 +151,20 @@ def exhaustive():
              for who in "AB" for tick in "12"]
     for a, b, c, d in itertools.product(["guard", "hit"], repeat=4):
         for order in itertools.permutations(facts):
-            yield f"saved 2\nplay {a} {b}\nplay {c} {d}\n" + "".join(order)
+            yield f"saved 2\nplay {a} {b}\nplay {c} {d}\n" + "".join(order) + "finish\n"
 
 
 def delayed(data, offset):
     notices = None
+
+    def close(finished=False):
+        yield from notices.close()
+        state = (2, 3, 0, 0)
+        for moves in plays[:through]:
+            state, _ = simulate(state, moves)
+        assert state[2] + state[3] == notices.published
+        yield f"{'finished' if finished else 'aborted'} {through} {state[2]} {state[3]}\n"
+
     for line_no, line in enumerate(data.splitlines(), offset+1):
         op, *args = line.split()
         if op in ("history", "saved"):
@@ -164,11 +173,25 @@ def delayed(data, offset):
                 yield f"error {line_no} 2 width\n"
                 continue
             if notices:
-                yield from notices.close()
+                yield from close()
             notices = Notices()
             version = 0
             width = limit
             plays, known, through = [], set(), 0
+            continue
+        if notices is None:
+            yield f"error {line_no} 1 closed\n"
+            continue
+        if op in ("finish", "abort"):
+            if op == "finish" and through != len(plays):
+                for tick in range(1, len(plays)+1):
+                    for i, who in enumerate("AB"):
+                        if (i, tick) not in known:
+                            yield f"missing {who} {tick}\n"
+                yield "open\n"
+            else:
+                yield from close(op == "finish")
+                notices = None
             continue
         split = op in ("old-first", "new-first")
         cut = int(args.pop(0)) if split else 0
@@ -238,7 +261,7 @@ def delayed(data, offset):
         yield f"official {through} {state[2]} {state[3]}\n"
         yield from notices.settle(through)
     if notices:
-        yield from notices.close()
+        yield from close()
 
 
 def fixture(name):
@@ -321,6 +344,8 @@ def check(args, work):
                 trace = "".join(delayed("saved 3\n" + case, 0))
                 tails.append(trace.rsplit("view 3\n", 1)[-1])
             assert len(set(tails)) == 1 and "cancel 1 1 A" in tails[0]
+        if args.through >= 10:
+            text += fixture("shutdown")
         rows += "".join(delayed(text, data.count("\n")))
         data += text
     compare("duel", run(cmd, data), rows)
@@ -330,7 +355,7 @@ def check(args, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 10), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 11), required=True)
     parser.add_argument("--mutation", action="store_true")
     parser.add_argument("--half", type=int, choices=(1, 2))
     args = parser.parse_args()

@@ -4,8 +4,8 @@ From the repository root, set `VALVALIA_COMPILER` to the absolute path of a
 valvalia binary with its accompanying `library` directory. Put rustc on PATH.
 
 ```sh
-python3 -B examples/programs/rollbackduel/check.py interpreter --through 9
-python3 -B examples/programs/rollbackduel/check.py native --through 9
+python3 -B examples/programs/rollbackduel/check.py interpreter --through 10
+python3 -B examples/programs/rollbackduel/check.py native --through 10
 ```
 
 The arena table prints the resulting A and B cells for every initial
@@ -72,3 +72,11 @@ In [split](fixtures/split.txt), B's guard at tick 1 removes A's first
 point. Request 4 teaches A this fact. Request 5 only delivers A's inputs
 to B. Its reply must still include the guard in A's window. Discarding the
 state along with reply 4 would incorrectly publish A's first point.
+
+`finish` requires every move. `missing PLAYER TICK` lists the remaining
+deliveries in tick and player order, then `open` leaves the match playable.
+`abort`, EOF and a new match cancel pending tickets in reverse order.
+`finished` and `aborted` report the last confirmed tick and official scores.
+The owner clears the workers and replays the original confirmed prefix
+from the initial state against each published point and the final state.
+After explicit shutdown use a match header to begin another game.

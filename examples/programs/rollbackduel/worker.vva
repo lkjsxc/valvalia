@@ -81,3 +81,36 @@ impl Workers {
         }
     }
 }
+
+impl Workers {
+    pub fn missing(&self, through: usize, latest: usize, out: &mut Stdout) {
+        let mut count = 0;
+        for i in 0..latest - through {
+            for source in [Player::A, Player::B] {
+                for slot in &self.slots {
+                    if slot.client.side == source.other() {
+                        let frame = slot.client.active(through)[i];
+                        if !frame.known {
+                            let mut line = crate::line::begin("missing");
+                            line.word(source.name());
+                            line.number(frame.tick);
+                            line.end(out);
+                            count += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(count != 0);
+    }
+
+    pub fn shutdown(&mut self) {
+        assert!(self.slots.len() == 2);
+        for slot in &self.slots {
+            assert!(slot.version == self.newest);
+            assert!(slot.inbox.is_none() && slot.answer.is_none());
+        }
+        self.slots.clear();
+        assert!(self.slots.is_empty());
+    }
+}
