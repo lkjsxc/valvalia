@@ -57,14 +57,19 @@ enum Event {
 }
 
 fn simulate(mut link: (usize, usize), mut clients: Vec<(usize, usize)>,
-            jobs: &[Job], calendar: &[Vec<Event>]) -> Check<String> {
+            jobs: &[Job], calendar: &[Vec<Event>], details: bool) -> Check<String> {
     let mut circle: VecDeque<_> = (0..clients.len()).collect();
     let mut ready = vec![VecDeque::new(); clients.len()];
     let mut credit = vec![0; clients.len()];
     let mut remaining = jobs.iter().map(|j| j.size).collect::<Vec<_>>();
+    let n = clients.len();
+    let mut last = vec![0; jobs.len()];
+    let mut cancelled = vec![None; jobs.len()];
     let mut shared = 0;
     let mut output = String::new();
     for (t, events) in calendar.iter().enumerate() {
+        let mut open = credit.clone();
+        open.push(shared);
         for &event in events {
             match event {
                 Event::Add(id) => ready[jobs[id].client].push_back(id),
@@ -80,13 +85,18 @@ fn simulate(mut link: (usize, usize), mut clients: Vec<(usize, usize)>,
                     let q = &mut ready[jobs[id].client];
                     let index = q.iter().position(|&x| x == id).ok_or(("closed", pos))?;
                     q.remove(index);
+                    cancelled[id] = Some(t);
                 }
             }
         }
+        let mut retained = credit.clone();
+        retained.push(shared);
         shared = link.0.min(shared + link.1);
         for (c, (cap, rate)) in credit.iter_mut().zip(&clients) {
             *c = (*cap).min(*c + rate);
         }
+        let mut full = credit.clone();
+        full.push(shared);
         let mut sends: Vec<(usize, usize, usize)> = vec![];
         while shared > 0 {
             let Some(skip) = circle.iter().position(|&i| !ready[i].is_empty() && credit[i] > 0)
@@ -102,6 +112,7 @@ fn simulate(mut link: (usize, usize), mut clients: Vec<(usize, usize)>,
             }
             shared -= 1;
             credit[winner] -= 1;
+            last[job] = t;
             remaining[job] -= 1;
             if remaining[job] == 0 {
                 ready[winner].pop_front();
@@ -110,6 +121,41 @@ fn simulate(mut link: (usize, usize), mut clients: Vec<(usize, usize)>,
         for (id, start, len) in sends {
             writeln!(output, "send {t} {} {start} {len}", jobs[id].name).unwrap();
         }
+        if details {
+            for i in std::iter::once(n).chain(0..n) {
+                let (close, rate) = if i == n { (shared, link.1) } else { (credit[i], clients[i].1) };
+                let cut = open[i] - retained[i];
+                let loss = retained[i] + rate - full[i];
+                let debit = full[i] - close;
+                writeln!(output, "meter {t} {i} {} {rate} {cut} {loss} {debit} {close}", open[i]).unwrap();
+                if let Some(q) = ready.get(i) {
+                    for &id in q {
+                        let left = remaining[id];
+                        writeln!(output, "queue {t} {i} {} {} {left}", jobs[id].name, jobs[id].size-left).unwrap();
+                    }
+                }
+            }
+            writeln!(output, "next {t} {}", circle[0]).unwrap();
+        }
+    }
+    if details {
+        let (mut sent, mut removed, mut pending) = (0, 0, 0);
+        for (id, job) in jobs.iter().enumerate() {
+            let left = remaining[id];
+            let done = job.size - left;
+            sent += done;
+            let name = job.name;
+            if let Some(t) = cancelled[id] {
+                removed += left;
+                writeln!(output, "cancelled {name} {t} {done} {left}").unwrap();
+            } else if left == 0 {
+                writeln!(output, "done {name} {} {done}", last[id]).unwrap();
+            } else {
+                pending += left;
+                writeln!(output, "pending {name} {done} {left}").unwrap();
+            }
+        }
+        writeln!(output, "total {sent} {removed} {pending}").unwrap();
     }
     Ok(output)
 }
@@ -172,10 +218,10 @@ fn request(line: &str) -> Check<String> {
         jobs.push(Job { client, name, size });
     }
     match mode {
-        "send" => simulate(link, clients, &jobs, &calendar),
+        "send" | "ledger" => simulate(link, clients, &jobs, &calendar, mode == "ledger"),
         "inspect" => {
             if cancellation {
-                simulate(link, clients, &jobs, &calendar)?;
+                simulate(link, clients, &jobs, &calendar, false)?;
             }
             Ok(format!("valid {ticks} {n} {events} {total}\n"))
         }

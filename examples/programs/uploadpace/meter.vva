@@ -1,32 +1,83 @@
 use crate::model::Limit;
 
+#[derive(Clone, Copy)]
+pub struct Account {
+    pub opening: usize,
+    pub added: usize,
+    pub cut: usize,
+    pub overflow: usize,
+    pub spent: usize,
+    pub closing: usize,
+}
+
+impl Account {
+    pub fn check(&self) {
+        assert!(self.opening + self.added ==
+                self.cut + self.overflow + self.spent + self.closing);
+    }
+
+    pub fn write(&self, tick: usize, id: usize, text: &mut String) {
+        self.check();
+        text.push_str(&format!("meter {} {} {} {} {} {} {} {}\n",
+            tick, id, self.opening, self.added, self.cut,
+            self.overflow, self.spent, self.closing));
+    }
+}
+
 pub struct Meter {
-    limit: Limit,
+    capacity: usize,
+    rate: usize,
     credit: usize,
+    opening: usize,
+    cut: usize,
+    overflow: usize,
+    spent: usize,
 }
 
 impl Meter {
     pub fn empty(limit: Limit) -> Meter {
-        Meter { limit, credit: 0 }
+        Meter {
+            capacity: limit.capacity, rate: limit.rate, credit: 0,
+            opening: 0, cut: 0, overflow: 0, spent: 0,
+        }
     }
 
     pub fn available(&self) -> usize {
         self.credit
     }
 
+    pub fn begin(&mut self) {
+        self.opening = self.credit;
+        self.cut = 0;
+        self.overflow = 0;
+        self.spent = 0;
+    }
+
     // A second edit to this meter at the same tick sees the reduced credit.
     pub fn replace(&mut self, limit: Limit) {
-        self.limit = limit;
-        self.credit = self.credit.min(limit.capacity);
+        let kept = self.credit.min(limit.capacity);
+        self.cut += self.credit - kept;
+        self.credit = kept;
+        self.capacity = limit.capacity;
+        self.rate = limit.rate;
     }
 
     pub fn refill(&mut self) {
-        let added = self.credit + self.limit.rate;
-        self.credit = added.min(self.limit.capacity);
+        let added = self.credit + self.rate;
+        self.credit = added.min(self.capacity);
+        self.overflow = added - self.credit;
     }
 
     pub fn spend(&mut self, count: usize) {
         assert!(count <= self.credit);
         self.credit -= count;
+        self.spent += count;
+    }
+
+    pub fn account(&self) -> Account {
+        Account {
+            opening: self.opening, added: self.rate, cut: self.cut,
+            overflow: self.overflow, spent: self.spent, closing: self.credit,
+        }
     }
 }

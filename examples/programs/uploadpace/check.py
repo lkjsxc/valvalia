@@ -60,6 +60,14 @@ def cases(stage):
             yield prefix + text, f"error {expected}\n"
 
 
+    if stage >= 5:
+        yield from oracle.workloads(HERE / "fixtures/ledger.txt")
+        for fixture in ("changes", "pointer", "sharing", "fifo"):
+            for row, _ in oracle.workloads(HERE / f"fixtures/{fixture}.txt"):
+                ledger = row.replace("send", "ledger", 1)
+                yield ledger, oracle.answer(ledger)
+
+
 def command(engine, source):
     return [V, "run", source, *FLAGS, "--engine", engine, "--grant", "input", "--grant", "out"]
 
@@ -115,7 +123,7 @@ def verify(engine, stage, work):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 5))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 6))
     args = parser.parse_args()
     target = ROOT / "target" / "uploadpace"
     target.mkdir(parents=True, exist_ok=True)

@@ -3,6 +3,7 @@ mod meter;
 mod queue;
 mod trace;
 mod serial;
+mod audit;
 mod read;
 
 use read::Fault;
@@ -10,10 +11,11 @@ use read::Fault;
 fn request(line: &str) -> Result<String, Fault> {
     let (mode, plan) = read::parse(line)?;
     match mode.as_str() {
-        "send" => serial::schedule(&plan),
+        "ledger" => serial::schedule(&plan, true),
+        "send" => serial::schedule(&plan, false),
         "inspect" => {
             if plan.events.iter().any(|e| matches!(e.action, model::Action::Cancel(_))) {
-                serial::schedule(&plan)?;
+                serial::schedule(&plan, false)?;
             }
             Ok(plan.describe())
         }

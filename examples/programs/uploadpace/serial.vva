@@ -1,3 +1,4 @@
+use crate::audit::Audit;
 use crate::meter::Meter;
 use crate::model::{Plan, Action};
 use crate::queue::Client;
@@ -36,15 +37,19 @@ impl Owner {
     }
 }
 
-pub fn schedule(plan: &Plan) -> Result<String, Fault> {
+pub fn schedule(plan: &Plan, details: bool) -> Result<String, Fault> {
     let mut owner = Owner::new(plan);
     let mut clients = Vec::new();
     for limit in &plan.clients {
         clients.push(Client::new(*limit));
     }
-    let mut trace = Trace::empty();
+    let mut report = Audit::new(plan);
     let mut cursor = 0usize;
     for tick in 0..plan.ticks {
+        owner.link.begin();
+        for client in &mut clients {
+            client.meter.begin();
+        }
         while cursor < plan.events.len() && plan.events[cursor].tick == tick {
             let event = &plan.events[cursor];
             match event.action {
@@ -67,9 +72,20 @@ pub fn schedule(plan: &Plan) -> Result<String, Fault> {
         for client in &mut clients {
             client.meter.refill();
         }
+        let mut trace = Trace::empty();
         owner.serve(&mut clients, tick, &mut trace);
+        if details {
+            report.begin(plan, tick, &trace, owner.link.account());
+            for i in 0..clients.len() {
+                report.client(plan, tick, i, &clients[i]);
+            }
+            report.close(plan, tick, owner.next);
+        } else {
+            trace.write(plan, &mut report.text);
+        }
     }
-    let mut text = String::new();
-    trace.write(plan, &mut text);
-    Ok(text)
+    if details {
+        report.finish(plan);
+    }
+    Ok(report.text)
 }

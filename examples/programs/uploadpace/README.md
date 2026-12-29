@@ -34,14 +34,32 @@ open upload. All names stay reserved. Parsing and bounds checks precede
 simulation. A cancellation of a closed upload stops simulation at that event.
 On error, the response contains only the first error of the failing pass.
 
+Use `ledger` for a full plan. Each tick includes the runs, the link account
+(number N), each client account and its open suffixes in FIFO order, then
+the next client. Final rows are in arrival order.
+
+```text
+meter tick id opening added cut overflow spent closing
+queue tick client name offset remaining
+next tick client
+done name last_tick sent
+cancelled name tick sent discarded
+pending name sent remaining
+total sent discarded remaining
+```
+
+The planner checks opening + added = cut + overflow + spent + closing. It
+replays every run, compares spent bytes at both levels, checks the exact
+remaining suffixes and partitions the input bytes into the three totals.
+
 From the repository root, with the compiler path exported, its library beside
 it and Rust on PATH, run
 
 ```sh
 p=examples/programs/uploadpace
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$p/fixtures/bounds.txt"
-python3 -B "$p/check.py" interpreter --through 4
-python3 -B "$p/check.py" native --through 4
+python3 -B "$p/check.py" interpreter --through 5
+python3 -B "$p/check.py" native --through 5
 ```
 
 In the first case of [pointer.txt](fixtures/pointer.txt) each meter has one
