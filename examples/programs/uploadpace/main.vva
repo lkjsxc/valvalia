@@ -3,6 +3,7 @@ mod slots;
 mod offer;
 mod arbitrate;
 mod session;
+mod circuit;
 mod grant;
 mod retry;
 mod meter;
@@ -17,8 +18,7 @@ use read::Fault;
 fn request(line: &str) -> Result<String, Fault> {
     let (mode, plan) = read::parse(line)?;
     match mode.as_str() {
-        "offer" => session::run(&plan, false),
-        "retry" => session::run(&plan, true),
+        "offer" | "retry" | "fast" | "compact" => session::run(&plan, mode.as_str()),
         "ledger" => serial::schedule(&plan, true),
         "send" => serial::schedule(&plan, false),
         "inspect" => {

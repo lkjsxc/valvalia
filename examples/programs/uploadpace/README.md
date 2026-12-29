@@ -76,14 +76,26 @@ the last approved range per client can be partial.
 a second delivery after settlement. Each rejection leaves the good batch
 usable until the tick advances. The expected ledger is unchanged.
 
+Use `fast` for the same ledger with whole circuits. List eligible clients
+from the pointer. For width W, skip to the smaller of the shortest current
+offer range and floor(link credit / W) circuits. A final partial circuit
+visits only as many winners as can send. The pointer always follows the
+last actual winner, including when its successor is idle.
+
+`compact` emits only the circuit stream. Each line is
+`cycle tick repeats width (name offset)...`. For each repetition j from
+zero through repeats−1, read the pairs left to right and send byte offset+j.
+Ticks with no sends need no records. The valvalia reader expands the typed
+records before ledger checks and Python decodes the printed form separately.
+
 From the repository root, with the compiler path exported, its library beside
 it and Rust on PATH, run
 
 ```sh
 p=examples/programs/uploadpace
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$p/fixtures/bounds.txt"
-python3 -B "$p/check.py" interpreter --through 8
-python3 -B "$p/check.py" native --through 8
+python3 -B "$p/check.py" interpreter --through 9
+python3 -B "$p/check.py" native --through 9
 ```
 
 In the first case of [pointer.txt](fixtures/pointer.txt) each meter has one

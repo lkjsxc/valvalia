@@ -71,6 +71,51 @@ def cases(stage):
         yield from oracle.workloads(HERE / "fixtures/retry.txt")
 
 
+    if stage >= 9:
+        yield from oracle.workloads(HERE / "fixtures/fast.txt")
+        for fixture in ("ledger", "changes", "retry", "sharing", "offers"):
+            for row, _ in oracle.workloads(HERE / f"fixtures/{fixture}.txt"):
+                fast = "fast " + row.split(" ", 1)[1]
+                yield fast, oracle.answer(fast)
+
+
+def expand(text):
+    """Decode the published cycle format without looking at the workload."""
+    result = []
+    skipped = 0
+    for line in text.splitlines():
+        op, tick, repeats, width, *fields = line.split()
+        count, n = int(repeats), int(width)
+        assert op == "cycle" and 0 < n <= 16 and count > 0 and len(fields) == 2*n
+        skipped += count - 1
+        for j in range(count):
+            for name, start in zip(fields[::2], fields[1::2]):
+                result.append((int(tick), name, int(start) + j))
+    return result, skipped
+
+
+def bytes_sent(text):
+    result = []
+    for line in text.splitlines():
+        if line.startswith("send "):
+            _, tick, name, offset, length = line.split()
+            result.extend((int(tick), name, int(offset) + i) for i in range(int(length)))
+    return result
+
+
+def compact(engine, samples):
+    data = "".join(row.replace("fast ", "compact ", 1) + "\n" for row, _ in samples)
+    encoded = run(command(engine, HERE / "main.vva"), data.encode()).decode().split(".\n")
+    assert encoded.pop() == ""
+    skipped = 0
+    for text, (row, expected) in zip(encoded, samples, strict=True):
+        values, saved = expand(text)
+        assert values == bytes_sent(expected), row
+        skipped += saved
+    assert skipped > 0
+    print(engine, len(samples), "compact traces expanded,", skipped, "circuits skipped")
+
+
 def command(engine, source):
     return [V, "run", source, *FLAGS, "--engine", engine, "--grant", "input", "--grant", "out"]
 
@@ -142,13 +187,15 @@ def verify(engine, stage, work):
         mutation(engine, work)
     if stage >= 6:
         limits(engine)
+    if stage >= 9:
+        compact(engine, [s for s in samples if s[0].startswith("fast ")])
     return len(samples)
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 9))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 10))
     args = parser.parse_args()
     target = ROOT / "target" / "uploadpace"
     target.mkdir(parents=True, exist_ok=True)

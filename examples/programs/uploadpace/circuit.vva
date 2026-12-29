@@ -1,0 +1,109 @@
+use crate::arbitrate::Book;
+use crate::model::Plan;
+use crate::serial::Owner;
+use crate::slots::{Layout, Slot};
+use crate::trace::Trace;
+
+#[derive(Clone, Copy)]
+struct Lane {
+    client: usize,
+    upload: usize,
+    start: usize,
+}
+
+struct Circuit {
+    repeats: usize,
+    lanes: Vec<Lane>,
+}
+
+pub struct Tape {
+    records: Vec<Circuit>,
+    pub skipped: usize,
+    pub idle: usize,
+}
+
+impl Tape {
+    pub fn empty() -> Tape {
+        Tape { records: Vec::new(), skipped: 0, idle: 0 }
+    }
+
+    // Find the first circuit in winner order. A short final circuit consumes
+    // all remaining link credit, so scanning after the last winner is useless.
+    fn collect(&mut self, owner: &Owner, book: &Book, layout: &Layout,
+               slots: &[Slot]) -> Option<Circuit> {
+        let n = layout.places.len();
+        let mut lanes = Vec::new();
+        let budget = owner.link.available();
+        let mut repeats = budget;
+        for distance in 0..n {
+            let id = (owner.next + distance) % n;
+            let member = layout.member(slots, id);
+            if let Some(range) = book.cursors[id].current(member) {
+                repeats = repeats.min(range.count);
+                lanes.push(Lane { client: id, upload: range.upload, start: range.offset });
+                if lanes.len() == budget {
+                    break;
+                }
+            } else {
+                self.idle += 1;
+            }
+        }
+        if lanes.is_empty() {
+            return None;
+        }
+        repeats = repeats.min(budget / lanes.len());
+        assert!(repeats > 0);
+        Some(Circuit { repeats, lanes })
+    }
+
+    pub fn decide(&mut self, owner: &mut Owner, book: &mut Book,
+                  layout: &Layout, slots: &[Slot]) {
+        while owner.link.available() > 0 {
+            let Some(circuit) = self.collect(owner, book, layout, slots) else {
+                break;
+            };
+            for lane in &circuit.lanes {
+                let member = layout.member(slots, lane.client);
+                let cursor = &mut book.cursors[lane.client];
+                let range = cursor.current(member).unwrap();
+                cursor.take(range, circuit.repeats);
+            }
+            let width = circuit.lanes.len();
+            let last = circuit.lanes[width - 1].client;
+            owner.next = (last + 1) % layout.places.len();
+            owner.link.spend(circuit.repeats * width);
+            self.skipped += circuit.repeats - 1;
+            self.records.push(circuit);
+        }
+    }
+
+    pub fn write(&self, plan: &Plan, tick: usize, out: &mut String) {
+        for record in &self.records {
+            out.push_str(&format!("cycle {} {} {}", tick, record.repeats, record.lanes.len()));
+            for lane in &record.lanes {
+                let name = plan.uploads[lane.upload].name.as_str();
+                out.push_str(&format!(" {} {}", name, lane.start));
+            }
+            out.push('\n');
+        }
+    }
+
+    // A reader uses only the record stream. Adjacent bytes at the same upload
+    // coalesce even across a circuit boundary.
+    pub fn expand(&self, tick: usize) -> Trace {
+        let mut trace = Trace::empty();
+        for record in &self.records {
+            if record.lanes.len() == 1 {
+                let lane = record.lanes[0];
+                trace.send(tick, lane.upload, lane.start, record.repeats);
+            } else {
+                for iteration in 0..record.repeats {
+                    for lane in &record.lanes {
+                        trace.send(tick, lane.upload, lane.start + iteration, 1);
+                    }
+                }
+            }
+        }
+        trace
+    }
+}
