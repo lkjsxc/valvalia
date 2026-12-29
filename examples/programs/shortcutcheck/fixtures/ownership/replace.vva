@@ -1,0 +1,6 @@
+fn main() -> usize {
+    let mut map = vec!["go".to_string()];
+    let binding = map[0].clone();
+    map = vec!["top".to_string()];
+    binding.len() + map[0].len()
+}

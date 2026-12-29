@@ -1,0 +1,65 @@
+// A slot belongs to a map for the entire script. Its position in the
+// scoped call and the order in which replies arrive can both change.
+use crate::batch::{Worker, Batch, Return, pack, process};
+use crate::model::{Map, Script};
+use crate::schedule::Pass;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Route {
+    Serial,
+    Paired,
+    Reversed,
+}
+
+struct Job {
+    worker: Worker,
+    batch: Batch,
+}
+
+fn pair(first: Job, first_map: &Map, second: Job, second_map: &Map) -> (Return, Return) {
+    let (answer, local) = std::task::spawn(
+        move || process(first.worker, first_map, first.batch),
+        move || process(second.worker, second_map, second.batch),
+    );
+    // There is no comparison, cancellation or early return until both
+    // answers have been consumed. Each result owns the next worker.
+    (answer.join(), local)
+}
+
+pub fn dispatch(route: Route, script: &Script, pass: Pass, left: Worker, right: Worker)
+                -> (Return, Return) {
+    let a = pack(&script.keys, pass);
+    let b = pack(&script.keys, pass);
+    let old = &script.maps[0];
+    let new = &script.maps[1];
+    if route == Route::Serial {
+        return (process(left, old, a), process(right, new, b));
+    }
+    let even = left.ticket.pass % 2 == 0;
+    let first = Job { worker: left, batch: a };
+    let second = Job { worker: right, batch: b };
+    if even != (route == Route::Reversed) {
+        let (after, before) = pair(second, new, first, old);
+        return (before, after);
+    }
+    pair(first, old, second, new)
+}
+
+// Verify the relationship between a proposed next state and its message
+// before reading any row numbers or installing state for another pass.
+pub fn belongs(result: &Return, script: usize, pass: usize, map: usize,
+               input: &[crate::model::Key]) -> bool {
+    let sent = result.reply.ticket;
+    if sent.script != script || sent.pass != pass || sent.map != map {
+        return false;
+    }
+    let worker = &result.worker;
+    let next = worker.ticket;
+    if next.script != script || next.pass != pass + 1 || next.map != map {
+        return false;
+    }
+    result.reply.seen == worker.seen &&
+        result.reply.next == worker.state.first_open(worker.seen) &&
+        result.reply.expiry == worker.state.expiry &&
+        worker.holds(input, result.reply.next)
+}

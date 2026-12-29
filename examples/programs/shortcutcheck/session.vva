@@ -1,0 +1,133 @@
+use crate::batch::{Reply, open};
+use crate::execution::{Route, belongs, dispatch};
+use crate::compare::{covered, report};
+use crate::progress::start;
+use crate::decision::{Decision, write};
+use crate::model::{Map, Script};
+use crate::schedule::{Pass, label};
+
+fn incremental(script: &Script) -> bool {
+    script.mode == "batches" || script.mode == "delivery"
+}
+
+fn publish(script: &Script, map: &Map, reply: &Reply, log: &mut Vec<Decision>, out: &mut String) {
+    log.extend_from_slice(&reply.decisions);
+    if !incremental(script) {
+        return;
+    }
+    let expiry = match reply.expiry {
+        Some(ms) => ms.to_string(),
+        None => "-".to_string(),
+    };
+    out.push_str(&format!("{} next {} seen {} expiry {}\n",
+                           map.name, reply.next, reply.seen, expiry));
+    write(script, map, &reply.decisions, out);
+}
+
+fn commit(owner: &mut crate::delivery::Owner, script: &Script, pass: Pass,
+          a: &Reply, b: &Reply, out: &mut String) -> bool {
+    let Ok(swapped) = owner.inspect(script, pass, a, b) else {
+        return false;
+    };
+    if incremental(script) {
+        out.push_str(&format!("pass {} {} {}\n", owner.pass, label(pass.kind), pass.at));
+    }
+    if swapped {
+        publish(script, &script.maps[0], b, &mut owner.before, out);
+        publish(script, &script.maps[1], a, &mut owner.after, out);
+    } else {
+        publish(script, &script.maps[0], a, &mut owner.before, out);
+        publish(script, &script.maps[1], b, &mut owner.after, out);
+    }
+    owner.pass += 1;
+    true
+}
+
+// Submit a malformed second answer through the very same publication
+// path. Nothing may reach either log, pass counter or output on failure.
+fn unchanged(owner: &mut crate::delivery::Owner, script: &Script, pass: Pass,
+             a: &Reply, b: &Reply, out: &mut String) -> bool {
+    let count = owner.pass;
+    let old = owner.before.len();
+    let new = owner.after.len();
+    let written = out.len();
+    let mut bad = b.clone();
+    bad.seen += 1;
+    if commit(owner, script, pass, a, &bad, out) {
+        return false;
+    }
+    owner.pass == count && owner.before.len() == old &&
+        owner.after.len() == new && out.len() == written
+}
+
+pub fn play(script: &Script, id: usize, saved: &mut crate::audit::Saved, route: Route) -> String {
+    let mut left = open(&script.maps[0], id, 1);
+    let mut right = open(&script.maps[1], id, 2);
+    let mut owner = crate::delivery::begin(id);
+    let mut progress = start();
+    let mut out = String::new();
+    let audit = script.mode == "delivery";
+    let mut previous = None;
+    if audit {
+        previous = saved.cancelled.take();
+        out.push_str(&format!("script {} maps 1 {} 2 {}\n",
+                              id, script.maps[0].name, script.maps[1].name));
+    }
+    for i in 0..script.plan.len() {
+        let pass = script.plan[i];
+        let (old, new) = dispatch(route, script, pass, left, right);
+        if !belongs(&old, id, owner.pass, 1, &script.keys) ||
+           !belongs(&new, id, owner.pass, 2, &script.keys) {
+            return "error slot\n".to_string();
+        }
+        // The driver can deliver map 2 first. The saved worker states
+        // continue to belong to the original maps.
+        let (a, b) = if route == Route::Reversed {
+            (new.reply, old.reply)
+        } else {
+            (old.reply, new.reply)
+        };
+        if audit {
+            if !unchanged(&mut owner, script, pass, &a, &b, &mut out) {
+                return "error partial publication\n".to_string();
+            }
+            if !crate::audit::retry(&owner, script, pass, &a, &b, &previous, &mut out) {
+                return "error rejected-control\n".to_string();
+            }
+        }
+        if !commit(&mut owner, script, pass, &a, &b, &mut out) {
+            return "error delivery\n".to_string();
+        }
+        if audit {
+            if !crate::audit::repeated(&owner, script, pass, &a, &b) {
+                return "error duplicate\n".to_string();
+            }
+            out.push_str("reject published\n");
+            previous = Some(a);
+        }
+        if incremental(script) {
+            let Some(delta) = progress.compare(script, &owner.before, &owner.after) else {
+                return "error progress\n".to_string();
+            };
+            out.push_str(&format!("settled {}\n", progress.settled));
+            report(&delta, &mut out);
+        }
+        left = old.worker;
+        right = new.worker;
+    }
+    if script.cancelled {
+        // Discard both pending paths without an end event. Retain only
+        // one already delivered answer for the next script's stale test.
+        saved.cancelled = previous;
+        out.push_str("cancelled\n");
+        return out;
+    }
+    if !incremental(script) {
+        return crate::compare::render(script, &owner.before, &owner.after);
+    }
+    let n = script.keys.len();
+    if progress.settled != n || !covered(&owner.before, n) || !covered(&owner.after, n) {
+        return "error coverage\n".to_string();
+    }
+    out
+}

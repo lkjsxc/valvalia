@@ -1,0 +1,32 @@
+#[derive(Clone, Copy, PartialEq, PartialOrd)]
+pub enum Event {
+    Key = 2,
+    Timeout = 1,
+    End = 3,
+}
+
+fn rank(event: Event) -> usize {
+    match event {
+        Event::Key => 2,
+        Event::Timeout => 1,
+        Event::End => 3,
+    }
+}
+
+pub fn consistent() -> bool {
+    let kinds = [Event::Key, Event::Timeout, Event::End];
+    for x in &kinds {
+        for y in &kinds {
+            if (*x < *y) != (rank(*x) < rank(*y)) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+// Replacing the deadline discards the old timer. Input order breaks ties
+// within the Key class, so the only contested event here is a timeout.
+pub fn due(expiry: usize, now: usize, event: Event) -> bool {
+    expiry < now || (expiry == now && Event::Timeout < event)
+}

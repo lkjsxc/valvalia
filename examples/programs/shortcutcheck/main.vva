@@ -1,0 +1,125 @@
+mod execution;
+mod measure;
+mod model;
+mod delivery;
+mod audit;
+mod schedule;
+mod batch;
+mod session;
+mod compare;
+mod progress;
+mod clock;
+mod decision;
+mod replay;
+mod tree;
+mod lookup;
+mod bindings;
+mod parse;
+
+const INPUT: usize = 1048576;
+const OUTPUT: usize = 4194304;
+
+fn load(root: &mut ReadDirectory) -> Option<String> {
+    let mut file = root.open("scripts").ok()?;
+    let mut bytes = Vec::new();
+    let mut block = [0u8; 4096];
+    loop {
+        let n = file.read(&mut block).ok()?;
+        if n == 0 {
+            break;
+        }
+        if bytes.len() + n > INPUT {
+            return None;
+        }
+        bytes.extend_from_slice(&block[..n]);
+    }
+    String::from_utf8(bytes).ok()
+}
+
+fn evaluate(text: &str, id: usize, saved: &mut audit::Saved, route: execution::Route) -> String {
+    match parse::read(text) {
+        Ok(mut script) => {
+            if script.mode == "pairs" {
+                return bindings::pairs(&script);
+            }
+            if script.mode == "lookup" {
+                return lookup::inspect(&script);
+            }
+            if script.mode == "batches" || script.mode == "delivery" {
+                return session::play(&script, id, saved, route);
+            }
+            if script.mode == "parse" {
+                return model::describe(&script);
+            }
+            if route != execution::Route::Serial && script.maps.len() == 2 {
+                script.plan = schedule::whole(&script.keys, script.end);
+                return session::play(&script, id, saved, route);
+            }
+            compare::complete(&script)
+        }
+        Err(e) => format!("error {} {} {}\n", e.line, e.field, e.kind),
+    }
+}
+
+pub fn main(source: ReadDirectory, out: Stdout) {
+    serve(source, out, execution::Route::Serial);
+}
+
+pub fn paired(source: ReadDirectory, out: Stdout, threads: Threads) {
+    serve(source, out, execution::Route::Paired);
+}
+
+pub fn reversed(source: ReadDirectory, out: Stdout, threads: Threads) {
+    serve(source, out, execution::Route::Reversed);
+}
+
+fn serve(mut source: ReadDirectory, mut out: Stdout, route: execution::Route) {
+    if !clock::consistent() {
+        out.write(b"error order\n");
+        return;
+    }
+    let Some(text) = load(&mut source) else {
+        out.write(b"error input\n");
+        return;
+    };
+    let mut result = String::new();
+    let mut id = 0usize;
+    let mut saved = audit::empty();
+    for script in text.split("\n.\n") {
+        id += 1;
+        let answer = evaluate(script, id, &mut saved, route);
+        if result.len() + answer.len() + 2 > OUTPUT {
+            out.write(b"error output\n");
+            return;
+        }
+        result.push_str(&answer);
+        result.push_str(".\n");
+    }
+    out.write(result.as_bytes());
+}
+
+// The timed route uses the same file limit and frame parser as main.
+pub fn timed(mut source: ReadDirectory, mut out: Stdout, mut timer: Clock) {
+    let Some(text) = load(&mut source) else {
+        out.write(b"error input\n");
+        return;
+    };
+    let mut result = String::new();
+    for frame in text.split("\n.\n") {
+        let Ok(script) = parse::read(frame) else {
+            out.write(b"error benchmark script\n");
+            return;
+        };
+        let Some(answer) = measure::time(&script, &mut timer) else {
+            out.write(b"error benchmark\n");
+            return;
+        };
+        if result.len() + answer.len() + 2 > OUTPUT {
+            out.write(b"error output\n");
+            return;
+        }
+        result.push_str(&answer);
+        result.push_str(".\n");
+    }
+    out.write(result.as_bytes());
+}

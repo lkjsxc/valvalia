@@ -1,0 +1,9 @@
+map old 5
+bind go g
+bind top g g
+map new 3
+bind go g
+bind top g g
+key 0 g
+key 4 g
+end 10

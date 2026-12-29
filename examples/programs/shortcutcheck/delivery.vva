@@ -1,0 +1,142 @@
+// The owner issues a single numbered request per map and pass. The
+// workers advance their own counters. Acceptance is a separate operation
+// on the pair, so inspecting one reply cannot publish half a pass.
+use crate::batch::Reply;
+use crate::decision::{Decision, Reason};
+use crate::model::{Map, Script};
+use crate::progress::last;
+use crate::schedule::{Pass, Kind};
+
+#[derive(Clone, Copy)]
+pub struct Ticket {
+    pub script: usize,
+    pub map: usize,
+    pub pass: usize,
+}
+
+pub fn first(script: usize, map: usize) -> Ticket {
+    Ticket { script, map, pass: 1 }
+}
+
+pub struct Owner {
+    pub script: usize,
+    pub pass: usize,
+    pub before: Vec<Decision>,
+    pub after: Vec<Decision>,
+}
+
+pub fn begin(script: usize) -> Owner {
+    Owner {
+        script,
+        pass: 1,
+        before: Vec::new(),
+        after: Vec::new(),
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Refusal {
+    ScriptId,
+    PassId,
+    MapId,
+    Duplicate,
+    Range,
+    Deadline,
+    Decision,
+}
+
+fn names_match(script: &Script, map: &Map, d: &Decision) -> bool {
+    let start = d.first - 1;
+    match d.binding {
+        None => d.last == d.first && script.keys[start].id == d.literal,
+        Some(row) => {
+            if row >= map.rows.len() {
+                return false;
+            }
+            let keys = &map.rows[row].keys;
+            if keys.len() != d.last - start {
+                return false;
+            }
+            for i in 0..keys.len() {
+                if keys[i] != script.keys[start + i].id {
+                    return false;
+                }
+            }
+            true
+        }
+    }
+}
+
+// No reply-provided number is used as an index until the identity,
+// bounds and contiguity checks for it have succeeded.
+fn ranges(script: &Script, map: &Map, pass: Pass, log: &[Decision], reply: &Reply)
+          -> Result<(), Refusal> {
+    if reply.seen != pass.stop {
+        return Err(Refusal::Range);
+    }
+    let mut next = last(log) + 1;
+    let mut clock = if log.is_empty() { 0 } else { log[log.len() - 1].time };
+    for d in &reply.decisions {
+        if d.first != next || d.last < d.first || d.last > pass.stop {
+            return Err(Refusal::Range);
+        }
+        if d.time < clock || d.time > pass.at || d.time < script.keys[d.last - 1].time {
+            return Err(Refusal::Decision);
+        }
+        if d.reason == Reason::End && pass.kind != Kind::End {
+            return Err(Refusal::Decision);
+        }
+        if !names_match(script, map, d) {
+            return Err(Refusal::Decision);
+        }
+        next = d.last + 1;
+        clock = d.time;
+    }
+    if next != reply.next {
+        return Err(Refusal::Range);
+    }
+    if next <= pass.stop {
+        let expiry = script.keys[pass.stop - 1].time + map.wait;
+        if pass.kind == Kind::End || expiry <= pass.at || reply.expiry != Some(expiry) {
+            return Err(Refusal::Deadline);
+        }
+    } else if reply.expiry.is_some() {
+        return Err(Refusal::Deadline);
+    }
+    Ok(())
+}
+
+// The return value says whether the old map arrived second. Routing by
+// position in the mailbox would break when delivery order changes.
+impl Owner {
+    fn identity(&self, ticket: Ticket) -> Result<(), Refusal> {
+        if ticket.script != self.script {
+            return Err(Refusal::ScriptId);
+        }
+        if ticket.pass != self.pass {
+            return Err(Refusal::PassId);
+        }
+        if ticket.map != 1 && ticket.map != 2 {
+            return Err(Refusal::MapId);
+        }
+        Ok(())
+    }
+
+    pub fn inspect(&self, script: &Script, pass: Pass, a: &Reply, b: &Reply)
+                   -> Result<bool, Refusal> {
+        self.identity(a.ticket)?;
+        self.identity(b.ticket)?;
+        if a.ticket.map == b.ticket.map {
+            return Err(Refusal::Duplicate);
+        }
+        let swapped = a.ticket.map == 2;
+        if swapped {
+            ranges(script, &script.maps[0], pass, &self.before, b)?;
+            ranges(script, &script.maps[1], pass, &self.after, a)?;
+        } else {
+            ranges(script, &script.maps[0], pass, &self.before, a)?;
+            ranges(script, &script.maps[1], pass, &self.after, b)?;
+        }
+        Ok(swapped)
+    }
+}

@@ -1,0 +1,6 @@
+struct Reply { actions: Vec<usize> }
+fn main() -> usize {
+    let actions = vec![1usize, 2];
+    let answer = Reply { actions };
+    answer.actions.len()
+}

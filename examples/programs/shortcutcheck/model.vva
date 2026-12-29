@@ -1,0 +1,73 @@
+// All names in a script borrow from a single immutable source buffer.
+// The same numeric key always denotes the same spelling in both maps.
+pub struct Row<'a> {
+    pub action: &'a str,
+    pub line: usize,
+    pub keys: Vec<usize>,
+}
+
+pub struct Map<'a> {
+    pub name: &'a str,
+    pub wait: usize,
+    pub rows: Vec<Row<'a>>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Key {
+    pub number: usize,
+    pub time: usize,
+    pub id: usize,
+}
+
+impl crate::lookup::Symbol for Key {
+    type Id = usize;
+
+    fn symbol(&self) -> usize {
+        self.id
+    }
+}
+
+pub struct Script<'a> {
+    pub words: Vec<&'a str>,
+    pub maps: Vec<Map<'a>>,
+    pub keys: Vec<Key>,
+    pub end: usize,
+    pub cancelled: bool,
+    pub plan: Vec<crate::schedule::Pass>,
+    pub mode: &'a str,
+}
+
+pub fn empty<'a>() -> Script<'a> {
+    Script {
+        words: Vec::new(),
+        maps: Vec::new(),
+        keys: Vec::new(),
+        end: 0,
+        cancelled: false,
+        plan: Vec::new(),
+        mode: "compare",
+    }
+}
+
+pub fn intern<'a>(words: &mut Vec<&'a str>, name: &'a str) -> usize {
+    for i in 0..words.len() {
+        if words[i] == name {
+            return i;
+        }
+    }
+    let next = words.len();
+    words.push(name);
+    next
+}
+
+pub fn describe(script: &Script) -> String {
+    let mut out = String::new();
+    for map in &script.maps {
+        out.push_str(&format!("map {} {} {}\n", map.name, map.wait, map.rows.len()));
+    }
+    for key in &script.keys {
+        out.push_str(&format!("key {} {} {}\n", key.number, key.time, script.words[key.id]));
+    }
+    out.push_str(&format!("end {}\n", script.end));
+    out
+}

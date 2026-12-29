@@ -1,0 +1,113 @@
+use crate::tree::{Table, build};
+use crate::model::{Script, Row};
+use crate::bindings::{spell, order};
+
+struct Cursor<'a> {
+    table: Table<'a>,
+    action: &'a str,
+    line: usize,
+}
+
+impl<'a> Cursor<'a> {
+    fn record(&mut self, index: Option<usize>) {
+        if let Some(i) = index {
+            // Project the fields directly. Passing &self.table.list[i] to
+            // another &mut self method is refused on the pinned compiler.
+            self.action = self.table.list[i].action;
+            self.line = self.table.list[i].line;
+        } else {
+            self.action = "-";
+            self.line = 0;
+        }
+    }
+}
+
+// Both a row prefix and a live buffer support this read.
+pub trait Symbol {
+    type Id;
+    fn symbol(&self) -> Self::Id;
+}
+
+impl Symbol for usize {
+    type Id = usize;
+
+    fn symbol(&self) -> usize {
+        *self
+    }
+}
+
+pub fn scan<T: Symbol<Id = usize>>(rows: &[Row], prefix: &[T], comparisons: &mut usize)
+                                     -> (Option<usize>, bool) {
+    // A live path can grow only until the longest binding ends.
+    // Project once per key instead of once per candidate row.
+    let mut ids = [0usize; crate::parse::MAX_WIDTH];
+    let width = prefix.len();
+    for j in 0..width {
+        ids[j] = prefix[j].symbol();
+    }
+    let mut probes = 0usize;
+    let mut binding = None;
+    let mut longer = false;
+    for i in 0..rows.len() {
+        let keys = &rows[i].keys;
+        if keys.len() < width {
+            continue;
+        }
+        let mut matches = true;
+        for j in 0..width {
+            probes += 1;
+            if keys[j] != ids[j] {
+                matches = false;
+                break;
+            }
+        }
+        if matches {
+            if keys.len() == width {
+                binding = Some(i);
+            } else {
+                longer = true;
+            }
+        }
+    }
+    *comparisons += probes;
+    (binding, longer)
+}
+
+pub fn inspect(script: &Script) -> String {
+    let mut out = String::new();
+    for map in &script.maps {
+        let tree = build(map);
+        let mut cursor = Cursor {
+            table: Table { list: &map.rows },
+            action: "-",
+            line: 0,
+        };
+        let mut seen = Vec::new();
+        let mut count = 0usize;
+        let sorted = order(&script.words, map);
+        for i in sorted {
+            let keys = &map.rows[i].keys;
+            let mut node = 0usize;
+            for j in 0..=keys.len() {
+                if j > 0 {
+                    node = tree.step(node, keys[j - 1], &mut count).unwrap();
+                }
+                if seen.contains(&node) {
+                    continue;
+                }
+                seen.push(node);
+                let prefix = &keys[..j];
+                let (binding, longer) = scan(&map.rows, prefix, &mut count);
+                if tree.binding(node) != binding || tree.longer(node) != longer {
+                    return "error lookup\n".to_string();
+                }
+                cursor.record(binding);
+                let path = spell(&script.words, prefix);
+                let next = if longer { "+" } else { "." };
+                out.push_str(&format!("node {} {} {} {} [{}]\n", map.name,
+                                      cursor.line, cursor.action, next, path));
+            }
+        }
+    }
+    out
+}

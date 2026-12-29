@@ -1,0 +1,98 @@
+use crate::model::{Row, Map, Script, intern};
+use crate::parse::{Fault, fault, name, MAX_ROWS, MAX_WIDTH};
+
+pub fn insert<'a>(map: &mut Map<'a>, words: &mut Vec<&'a str>, fields: &[&'a str],
+                  line: usize) -> Result<(), Fault> {
+    if fields.len() < 3 {
+        return Err(fault(line, fields.len() + 1, "fields"));
+    }
+    let action = fields[1];
+    name(action, line, 2)?;
+    let mut start = 3usize;
+    let aliases = &fields[2..];
+    for alias in aliases.split(|s| *s == "|") {
+        if alias.is_empty() {
+            return Err(fault(line, start, "empty"));
+        }
+        if map.rows.len() == MAX_ROWS {
+            return Err(fault(line, 1, "rows"));
+        }
+        let mut keys = Vec::new();
+        for i in 0..alias.len() {
+            if i == MAX_WIDTH {
+                return Err(fault(line, start + i, "width"));
+            }
+            name(alias[i], line, start + i)?;
+            keys.push(intern(words, alias[i]));
+        }
+        for previous in &map.rows {
+            if previous.keys == keys {
+                return Err(fault(line, start, "duplicate"));
+            }
+        }
+        map.rows.push(Row { action, keys, line });
+        start += alias.len() + 1;
+    }
+    Ok(())
+}
+
+// IDs follow first occurrence. Compare spellings, including at the first
+// unequal key of two sequences, so input order cannot affect the listing.
+fn earlier(words: &[&str], a: &[usize], b: &[usize]) -> bool {
+    for i in 0..a.len().min(b.len()) {
+        if a[i] != b[i] {
+            return words[a[i]] < words[b[i]];
+        }
+    }
+    a.len() < b.len()
+}
+
+pub fn order(words: &[&str], map: &Map) -> Vec<usize> {
+    let mut indices = Vec::new();
+    for i in 0..map.rows.len() {
+        let mut j = indices.len();
+        indices.push(i);
+        while j > 0 {
+            let prior = indices[j - 1];
+            if !earlier(words, &map.rows[i].keys, &map.rows[prior].keys) {
+                break;
+            }
+            indices.swap(j - 1, j);
+            j -= 1;
+        }
+    }
+    indices
+}
+
+pub fn spell(words: &[&str], keys: &[usize]) -> String {
+    let mut text = String::new();
+    for id in keys {
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        text.push_str(words[*id]);
+    }
+    text
+}
+
+pub fn pairs(script: &Script) -> String {
+    let mut out = String::new();
+    for map in &script.maps {
+        let sorted = order(&script.words, map);
+        for i in 0..sorted.len() {
+            let short = &map.rows[sorted[i]];
+            for j in i + 1..sorted.len() {
+                let long = &map.rows[sorted[j]];
+                // Matching extensions are contiguous and duplicates were refused.
+                if !long.keys.starts_with(&short.keys) {
+                    break;
+                }
+                let a = spell(&script.words, &short.keys);
+                let b = spell(&script.words, &long.keys);
+                out.push_str(&format!("pair {} {} {} {} | {} {} {}\n",
+                    map.name, short.line, short.action, a, long.line, long.action, b));
+            }
+        }
+    }
+    out
+}

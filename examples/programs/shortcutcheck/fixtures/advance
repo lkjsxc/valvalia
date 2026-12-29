@@ -1,0 +1,11 @@
+show batches
+map old 5
+bind go g
+bind top g g
+map new 5
+bind go g
+key 0 g
+pass
+pass
+advance 5
+end 6

@@ -1,0 +1,74 @@
+// A pass describes the next piece of the script without borrowing it.
+// The owner materializes those keys only when handing them to a slot.
+use crate::parse::{Fault, fault};
+
+const MAX_PASSES: usize = 128;
+const MAX_BATCH: usize = 64;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Kind {
+    Keys,
+    Advance,
+    End,
+}
+
+#[derive(Clone, Copy)]
+pub struct Pass {
+    pub kind: Kind,
+    pub start: usize,
+    pub stop: usize,
+    pub at: usize,
+}
+
+pub fn label(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Keys => "keys",
+        Kind::Advance => "advance",
+        Kind::End => "end",
+    }
+}
+
+fn add(plan: &mut Vec<Pass>, pass: Pass, line: usize) -> Result<(), Fault> {
+    if plan.len() == MAX_PASSES {
+        return Err(fault(line, 1, "passes"));
+    }
+    if pass.stop - pass.start > MAX_BATCH {
+        return Err(fault(line, 1, "batch"));
+    }
+    plan.push(pass);
+    Ok(())
+}
+
+// A named boundary can ask for an empty batch. An implicit boundary
+// before an advance or end only sends keys if there actually are some.
+pub fn cut(plan: &mut Vec<Pass>, stop: usize, at: usize, explicit: bool,
+           line: usize) -> Result<(), Fault> {
+    let start = if plan.is_empty() { 0 } else { plan[plan.len() - 1].stop };
+    if explicit || start != stop {
+        add(plan, Pass { kind: Kind::Keys, start, stop, at }, line)?;
+    }
+    Ok(())
+}
+
+pub fn tick(plan: &mut Vec<Pass>, stop: usize, previous: usize, now: usize,
+            finish: bool, line: usize) -> Result<(), Fault> {
+    cut(plan, stop, previous, false, line)?;
+    let kind = if finish { Kind::End } else { Kind::Advance };
+    add(plan, Pass { kind, start: stop, stop, at: now }, line)
+}
+
+// A complete comparison can use the same bounded packets without
+// exposing pass boundaries or requiring extra commands in the file.
+// At MAX_KEYS this needs 64 key batches and a final time-only pass.
+pub fn whole(keys: &[crate::model::Key], end: usize) -> Vec<Pass> {
+    let mut passes = Vec::new();
+    let mut start = 0usize;
+    while start < keys.len() {
+        let stop = keys.len().min(start + MAX_BATCH);
+        let at = keys[stop - 1].time;
+        passes.push(Pass { kind: Kind::Keys, start, stop, at });
+        start = stop;
+    }
+    passes.push(Pass { kind: Kind::End, start, stop: start, at: end });
+    passes
+}
