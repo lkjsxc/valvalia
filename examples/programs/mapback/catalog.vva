@@ -1,0 +1,169 @@
+use crate::error::{fail, Fault};
+use crate::input::{Frame, Reader};
+use crate::forward::{self, Map};
+
+pub struct Build {
+    pub id: String,
+    pub maps: Vec<Map>,
+    pub bytes: usize,
+    pins: usize,
+}
+
+impl Build {
+    pub fn find(&self, path: &str) -> Option<usize> {
+        for i in 0..self.maps.len() {
+            if self.maps[i].bundle.path == path {
+                return Some(i);
+            }
+        }
+        None
+    }
+
+    pub fn lookup(&self, frame: &Frame) -> String {
+        if let Some(i) = self.find(&frame.path) {
+            return forward::resolve(&self.maps[i], frame, true);
+        }
+        "unknown".to_string()
+    }
+}
+
+pub struct Ticket {
+    pub number: usize,
+    pub id: String,
+    pub frames: Vec<Frame>,
+}
+
+pub struct Catalog {
+    // The last entry is current. Other entries have at least one pin.
+    pub live: Vec<Build>,
+    pub waiting: Vec<Ticket>,
+    versions: Vec<String>,
+    submitted: Vec<usize>,
+}
+
+pub fn empty() -> Catalog {
+    Catalog {
+        live: Vec::new(),
+        waiting: Vec::new(),
+        versions: Vec::new(),
+        submitted: Vec::new(),
+    }
+}
+
+fn candidate(r: &mut Reader<'_>) -> Result<Build, Fault> {
+    let id = r.id()?;
+    let count = r.number(16)?;
+    if count == 0 {
+        return Err(fail("no-bundles", r.at));
+    }
+    let start = r.at;
+    let mut next = Build { id, maps: Vec::new(), pins: 0, bytes: 0 };
+    for _ in 0..count {
+        let at = r.at;
+        let b = r.bundle()?;
+        if next.find(&b.path).is_some() {
+            return Err(fail("duplicate-path", at));
+        }
+        next.maps.push(forward::prepare(b)?);
+    }
+    r.end()?;
+    next.bytes = r.at - start;
+    Ok(next)
+}
+
+impl Catalog {
+    pub fn stats(&self) -> String {
+        let mut bytes = 0usize;
+        for build in &self.live {
+            bytes += build.bytes;
+        }
+        format!("live {} {} {}\n", self.live.len(), bytes, self.waiting.len())
+    }
+
+    pub fn install(&mut self, r: &mut Reader<'_>) -> Result<String, Fault> {
+        // Construct and check every map before touching the current version.
+        let next = candidate(r)?;
+        if self.versions.contains(&next.id) {
+            return Err(fail("build-used", 1));
+        }
+        if self.versions.len() >= 128 {
+            return Err(fail("build-limit", 1));
+        }
+        let n = self.live.len();
+        if n > 0 && self.live[n - 1].pins == 0 {
+            self.live.pop();
+        }
+        self.versions.push(next.id.clone());
+        self.live.push(next);
+        Ok(self.stats())
+    }
+
+    pub fn submit(&mut self, r: &mut Reader<'_>) -> Result<String, Fault> {
+        let number = r.number(1000000)?;
+        let at = r.at;
+        let id = r.id()?;
+        let frames = r.frames()?;
+        r.end()?;
+        if self.submitted.contains(&number) {
+            return Err(fail("trace-used", 1));
+        }
+        if self.submitted.len() >= 4096 || self.waiting.len() >= 128 {
+            return Err(fail("trace-limit", 1));
+        }
+        let n = self.live.len();
+        if n == 0 || self.live[n - 1].id != id {
+            return Err(fail("inactive", at));
+        }
+        self.live[n - 1].pins += 1;
+        self.submitted.push(number);
+        self.waiting.push(Ticket { number, id, frames });
+        Ok(self.stats())
+    }
+
+    pub fn ticket(&self, number: usize) -> Result<usize, Fault> {
+        for i in 0..self.waiting.len() {
+            if self.waiting[i].number == number {
+                return Ok(i);
+            }
+        }
+        Err(fail("not-pending", 1))
+    }
+
+    pub fn version(&self, id: &str) -> Result<usize, Fault> {
+        for i in 0..self.live.len() {
+            if self.live[i].id == id {
+                return Ok(i);
+            }
+        }
+        Err(fail("retired", 1))
+    }
+
+    pub fn release(&mut self, slot: usize, version: usize) {
+        self.waiting.swap_remove(slot);
+        self.live[version].pins -= 1;
+        if version + 1 < self.live.len() && self.live[version].pins == 0 {
+            // Preserve the current build at the end even on out-of-order exits.
+            self.live.remove(version);
+        }
+    }
+
+    pub fn finish(&mut self, r: &mut Reader<'_>, cancel: bool) -> Result<String, Fault> {
+        let number = r.number(1000000)?;
+        r.end()?;
+        let slot = self.ticket(number)?;
+        let version = self.version(&self.waiting[slot].id)?;
+        let mut text = String::new();
+        if !cancel {
+            let ticket = &self.waiting[slot];
+            let build = &self.live[version];
+            text.push_str(&format!("trace {} {}\n", number, ticket.id));
+            for i in 0..ticket.frames.len() {
+                let row = build.lookup(&ticket.frames[i]);
+                text.push_str(&format!("{} {}\n", i, row));
+            }
+        }
+        self.release(slot, version);
+        text.push_str(&self.stats());
+        Ok(text)
+    }
+}

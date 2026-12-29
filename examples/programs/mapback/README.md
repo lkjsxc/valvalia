@@ -7,8 +7,8 @@ its library beside it and rustc on PATH.
 "$VALVALIA_COMPILER" run examples/programs/mapback/main.vva --no-store \
   --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native \
   --grant input --grant out < examples/programs/mapback/sample.in
-python3 -B examples/programs/mapback/check.py interpreter --through 7
-python3 -B examples/programs/mapback/check.py native --through 7
+python3 -B examples/programs/mapback/check.py interpreter --through 8
+python3 -B examples/programs/mapback/check.py native --through 8
 ```
 
 Send one command per LF-delimited record. Each reply ends with a line containing
@@ -59,3 +59,10 @@ matches. A reply can contain up to 16384 ranges in total.
 `G` and `B` answer `F` and `R` with binary searches in generated and original
 order. `L` accepts `R` input and lists the distinct name indexes and spellings
 on those ranges in first-use order. Separate indexes may spell the same name.
+
+A session spans one invocation. `+` installs a build ID and list of 1–16
+bundles atomically. `>` submits a trace number, current build ID and frame list.
+`!` completes a number, `-` cancels it and `=` reports state. The `live` row
+counts resident builds, their total serialized bundle bytes and pending traces.
+Only pending traces retain superseded builds. Up to 128 build IDs and 4096
+trace numbers may be used once each, with at most 128 traces pending.

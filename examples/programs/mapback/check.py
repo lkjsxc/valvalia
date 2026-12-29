@@ -161,6 +161,43 @@ def breakpoint_case(lines, lengths, queries):
     return Case("R" + specimen(lines, lengths) + q, "\n".join(result))
 
 
+def install(build, *bundles):
+    return "+" + pack(build, len(bundles)) + "".join(bundles)
+
+
+def live(count, *bundles):
+    return f"live {len(bundles)} {sum(len(b.encode()) for b in bundles)} {count}"
+
+
+def lifecycle(old, new, first, cancel):
+    a = bundle("AAAA,E")
+    b = bundle("CAAAA")
+    trace = frames(("a.js", 0, 0), ("a.js", 0, 3))
+    yield Case(install(old, a), live(0, a), False)
+    yield Case(">" + pack(first, old) + trace, live(1, a), False)
+    yield Case(">" + pack(first, old) + trace, "error trace-used 1", False)
+    yield Case(">" + pack(first + 1, old) + trace, live(2, a), False)
+    yield Case(install(new, b, bundle("B", path="bad")), "error negative-zero 0", False)
+    yield Case("=", live(2, a), False)
+    yield Case(install(new, b), live(2, a, b), False)
+    yield Case(">" + pack(first + 2, old) + trace, f"error inactive {len(pack(first + 2))+1}", False)
+    yield Case(">" + pack(first + 2, new) + trace, live(3, a, b), False)
+    ids = [first, first + 1]
+    if cancel:
+        ids.reverse()
+    for i, no in enumerate(ids):
+        text = report(f"{no} {old}", ["0 a.ts 0 0", "unmapped"]) + "\n"
+        stats = live(2, a, b) if i == 0 else live(1, b)
+        if cancel and i == 0:
+            yield Case("-" + pack(no), stats, False)
+        else:
+            yield Case("!" + pack(no), text + stats, False)
+        yield Case("!" + pack(no), "error not-pending 1", False)
+    text = report(f"{first+2} {new}", ["unmapped", "0 a.ts 0 0 0 add"])
+    yield Case("!" + pack(first + 2), text + "\n" + live(0, b), False)
+    yield Case(install(old, a), "error build-used 1", False)
+
+
 def cases(stage):
     sample = (HERE / "sample.in").read_text().rstrip("\n")
     yield Case(sample, "build v1 a.js 1 1 1 6 2\nframe a.js 0 1\nframe a.js 0 3")
@@ -254,6 +291,10 @@ def cases(stage):
                     names.extend(f"{i} {NAMES[i]}" for i in ids)
                 yield Case("L" + ref.line[1:], "\n".join(names), False)
 
+    if stage >= 8:
+        yield from lifecycle("old", "new", 1, False)
+        yield from lifecycle("next", "last", 10, True)
+
 
 def compare(cmd, tests, timeout=50):
     batch = "".join(t.line + "\n" for t in tests).encode()
@@ -281,7 +322,7 @@ def program(engine, main=HERE / "main.vva"):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("interpreter", "native"))
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 8))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 9))
     parser.add_argument("--mutation", action="store_true")
     args = parser.parse_args()
     WORK.mkdir(exist_ok=True, parents=True)
