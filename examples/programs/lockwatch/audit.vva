@@ -1,0 +1,132 @@
+// A short-lived observation borrows the current table. Only tickets, owned
+// labels and rendered history leave this observation, never row references.
+use crate::cycles::{Group, search};
+use crate::locks::{Table, Request, Row};
+use crate::trace::decode;
+use crate::report::ticket;
+
+pub struct Possession {
+    pub label: String,
+    pub request: Request,
+}
+
+pub struct Audit {
+    pub id: usize,
+    pub target: usize,
+    pub at_target: Option<String>,
+    pub previous: Vec<Possession>,
+    selected: Box<dyn Fn(usize) -> bool>,
+}
+
+pub fn new(id: usize, target: usize) -> Audit {
+    Audit {
+        id,
+        target,
+        at_target: None,
+        previous: Vec::new(),
+        selected: Box::new(move |candidate| candidate == id),
+    }
+}
+
+fn position(row: &Row, r: Request, at: usize, place: usize, out: &mut String) {
+    let role = if place < row.held { "holds" } else { "waits" };
+    out.push_str(&format!("watch {} {} {} {} place {}\n",
+                         at, role, row.label, ticket(&r), place + 1));
+}
+
+// Look past earlier waiting reads too. The first writer behind the leading
+// readers is the queue barrier. It must acquire an exclusive lock and thus
+// depends on *all* current readers.
+fn explain(row: &Row, reader: Request, place: usize, at: usize, out: &mut String) {
+    if reader.write || row.held == 0 || row.queue[0].write || place < row.held {
+        return;
+    }
+    let mut first = row.held;
+    while first < place && !row.queue[first].write {
+        first += 1;
+    }
+    if first == place {
+        return;
+    }
+    let writer = row.queue[first];
+    out.push_str(&format!("behind {} {} {} writer {} needs",
+                         at, row.label, ticket(&reader), ticket(&writer)));
+    for i in 0..row.held {
+        out.push_str(&format!(" {}", ticket(&row.queue[i])));
+    }
+    out.push('\n');
+}
+
+fn membership(id: usize, groups: &[Group], at: usize, out: &mut String) {
+    for group in groups {
+        if let Some(rank) = group.members.iter().position(|member| *member == id) {
+            let step = match group.cycle.iter().position(|member| *member == id) {
+                Some(i) => i + 1,
+                None => 0,
+            };
+            out.push_str(&format!("member {} {} root {} rank {} step {}\n",
+                                  at, id, group.members[0], rank + 1, step));
+        }
+    }
+}
+
+fn released(previous: &[Possession], now: &[Possession], at: usize, out: &mut String) {
+    for old in previous {
+        let r = old.request;
+        if !now.iter().any(|item| item.request.at == r.at) {
+            let state = if r.since == 0 { "withdraw" } else { "release" };
+            out.push_str(&format!("watch {} {} {} {}\n", at, state, old.label, ticket(&r)));
+        }
+    }
+}
+
+impl Audit {
+    pub fn observe(&mut self, table: &Table, groups: &[Group], at: usize) -> String {
+        let mut now = Vec::new();
+        let mut out = String::new();
+        for row in &table.rows {
+            for i in 0..row.queue.len() {
+                let r = row.queue[i];
+                if (self.selected)(r.id) {
+                    position(row, r, at, i, &mut out);
+                    explain(row, r, i, at, &mut out);
+                    now.push(Possession { label: row.label.clone(), request: r });
+                }
+            }
+        }
+        released(&self.previous, &now, at, &mut out);
+        self.previous = now;
+        membership(self.id, groups, at, &mut out);
+        if self.target == at {
+            self.at_target = Some(out.clone());
+        }
+        out
+    }
+
+    pub fn replay(&self, block: &str, out: &mut String) {
+        let Some(expected) = &self.at_target else {
+            out.push_str("error audit line\n");
+            return;
+        };
+        let mut fresh = Table::new();
+        let mut observer = new(self.id, self.target);
+        let mut lines = block.lines();
+        lines.next();
+        for at in 1..=self.target {
+            let line = lines.next().unwrap();
+            if let Ok(c) = decode(line, at) {
+                let _ = fresh.apply(&c);
+            }
+            let groups = search(&fresh.live, &fresh.graph);
+            let result = observer.observe(&fresh, &groups, at);
+            if at == self.target {
+                if result.as_str() != expected.as_str() {
+                    out.push_str("inconsistent audit\n");
+                } else {
+                    out.push_str(&format!("replay {} {}\n", self.id, at));
+                    out.push_str(&result);
+                }
+            }
+        }
+    }
+}

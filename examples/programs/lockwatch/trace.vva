@@ -1,0 +1,120 @@
+// A position counts commands, including errors, from the beginning of a run.
+pub const COMMANDS: usize = 96;
+pub const TRANSACTIONS: usize = 24;
+pub const RESOURCES: usize = 32;
+pub const QUEUE: usize = 16;
+pub const NAME: usize = 20;
+pub const ID: usize = 999999;
+pub const LINE: usize = 128;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Op {
+    Begin,
+    Request,
+    Finish,
+    Cancel,
+    Resolve,
+}
+
+#[derive(Clone, Copy)]
+pub struct Command<'a> {
+    pub op: Op,
+    pub id: usize,
+    pub name: &'a str,
+    pub write: bool,
+    pub at: usize,
+}
+
+pub enum Error {
+    Syntax,
+    Range,
+    Name,
+    Mode,
+    Limit,
+}
+
+impl Error {
+    pub fn reason(&self) -> &'static str {
+        match self {
+            Error::Syntax => "syntax",
+            Error::Range => "id",
+            Error::Name => "name",
+            Error::Mode => "mode",
+            Error::Limit => "line",
+        }
+    }
+}
+
+impl From<std::num::ParseIntError> for Error {
+    fn from(_error: std::num::ParseIntError) -> Error {
+        Error::Range
+    }
+}
+
+pub fn number(word: &str) -> Result<usize, Error> {
+    if word.is_empty() || !word.bytes().all(|c| c.is_ascii_digit()) {
+        return Err(Error::Range);
+    }
+    let value = word.parse::<usize>()?;
+    if value == 0 || value > ID {
+        return Err(Error::Range);
+    }
+    Ok(value)
+}
+
+pub fn decode<'a>(line: &'a str, at: usize) -> Result<Command<'a>, Error> {
+    if line.len() > LINE {
+        return Err(Error::Limit);
+    }
+    let words: Vec<&str> = line.split_ascii_whitespace().collect();
+    if words.is_empty() {
+        return Err(Error::Syntax);
+    }
+    let op = match words[0] {
+        "begin" if words.len() == 2 => Op::Begin,
+        "request" if words.len() == 4 => Op::Request,
+        "finish" if words.len() == 2 => Op::Finish,
+        "cancel" if words.len() == 2 => Op::Cancel,
+        "resolve" if words.len() == 1 => Op::Resolve,
+        _ => return Err(Error::Syntax),
+    };
+    let id = if op == Op::Resolve { 0 } else { number(words[1])? };
+    let mut name = "";
+    let mut write = false;
+    if op == Op::Request {
+        name = words[2];
+        if name.len() > NAME || !name.bytes().all(|c| c.is_ascii_alphabetic()) {
+            return Err(Error::Name);
+        }
+        write = match words[3] {
+            "R" => false,
+            "W" => true,
+            _ => return Err(Error::Mode),
+        };
+    }
+    Ok(Command { op, id, name, write, at })
+}
+
+pub fn mode(write: bool) -> &'static str {
+    if write { "W" } else { "R" }
+}
+
+pub fn record(c: &Command, starts: &mut Vec<usize>) -> String {
+    match c.op {
+        Op::Begin => {
+            if starts.contains(&c.id) {
+                return String::from("error repeat");
+            }
+            if starts.len() == TRANSACTIONS {
+                return String::from("error transactions");
+            }
+            starts.push(c.id);
+            format!("begin {} {}", c.id, starts.len())
+        }
+        Op::Request => format!("request {} {} {} {}", c.id, c.name,
+                               c.name.to_ascii_lowercase(), mode(c.write)),
+        Op::Finish => format!("finish {}", c.id),
+        Op::Cancel => format!("cancel {}", c.id),
+        Op::Resolve => String::from("resolve"),
+    }
+}

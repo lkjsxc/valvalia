@@ -1,0 +1,65 @@
+use crate::locks::{Row, Request, Table};
+use crate::labels::Labels;
+use crate::report::ticket;
+
+// Each waiter can have at most 15 earlier requests. A request cannot be
+// waiting on two resources, so 24 live transactions imply <= 360 edges.
+pub const MAX_EDGES: usize = 360;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Edge {
+    pub waiter: Request,
+    pub blocker: Request,
+    pub holder: bool,
+}
+
+pub fn conflicts(waiter: Request, blocker: Request) -> bool {
+    waiter.write || blocker.write
+}
+
+pub fn dependencies(row: &Row) -> Vec<Edge> {
+    let mut edges = Vec::new();
+    for i in row.held..row.queue.len() {
+        let waiter = row.queue[i];
+        for j in 0..i {
+            let blocker = row.queue[j];
+            if conflicts(waiter, blocker) {
+                edges.push(Edge { waiter, blocker, holder: j < row.held });
+            }
+        }
+    }
+    edges
+}
+
+pub struct Graph {
+    pub incoming: std::collections::HashMap<usize, usize>,
+    pub lists: Vec<Vec<Edge>>,
+}
+
+pub fn rebuild(table: &Table) -> Graph {
+    let mut graph = crate::incoming::empty();
+    for id in &table.live {
+        graph.incoming.insert(*id, 0);
+    }
+    for row in &table.rows {
+        let list = dependencies(row);
+        for edge in &list {
+            *graph.incoming.get_mut(&edge.blocker.id).unwrap() += 1;
+        }
+        graph.lists.push(list);
+    }
+    graph
+}
+
+pub fn evidence(label: &str, edge: Edge) -> String {
+    let kind = if edge.holder { "holder" } else { "waiter" };
+    format!("{} {} {} {}", label, ticket(&edge.waiter), kind, ticket(&edge.blocker))
+}
+
+pub fn describe(graph: &Graph, labels: &Labels, out: &mut String) {
+    for i in 0..graph.lists.len() {
+        for edge in &graph.lists[i] {
+            out.push_str(&format!("edge {}\n", evidence(labels.ordered[i], *edge)));
+        }
+    }
+}

@@ -1,0 +1,14 @@
+audit 2 9
+begin 1
+begin 2
+begin 3
+begin 9
+request 1 Shelf R
+request 9 SHELF R
+request 2 Desk W
+request 3 shelf W
+request 2 sHELF R
+request 1 DESK W
+resolve
+finish 2
+finish 1

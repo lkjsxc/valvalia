@@ -1,0 +1,21 @@
+trace
+begin 87
+begin 0007
+request 7 Stock R
+request 87 STOCK W
+finish 7
+cancel 87
+resolve
+begin 7
+begin 0
+cancel -1
+request 1 X A
+begin 1000000
+request 5 3x R
+request 6 café W
+request 6 ABCDEFGHIJKLMNOPQRSTU R
+request 6 ABCDEFGHIJKLMNOPQRST R
+request
+resolve extra
+
+stop

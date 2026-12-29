@@ -1,0 +1,37 @@
+use std::collections::BTreeMap;
+
+// Only the input owns the text seen here. Edges need neither strings nor
+// references to rows that might move during the next transaction.
+pub struct Pair<'a> {
+    pub key: &'a str,
+    pub original: &'a str,
+}
+
+pub trait Observer<'a> {
+    fn see(&mut self, pair: &Pair<'a>);
+}
+
+pub struct Labels<'a> {
+    pub ordered: Vec<&'a str>,
+}
+
+impl<'a> Observer<'a> for Labels<'a> {
+    fn see(&mut self, pair: &Pair<'a>) {
+        if !pair.key.is_empty() {
+            self.ordered.push(pair.original);
+        }
+    }
+}
+
+fn visit<'a, O: Observer<'a>>(names: &'a BTreeMap<String, &'a str>, observer: &mut O) {
+    for key in names.keys() {
+        let pair = Pair { key: key.as_str(), original: *names.get(key).unwrap() };
+        observer.see(&pair);
+    }
+}
+
+pub fn collect<'a>(names: &'a BTreeMap<String, &'a str>) -> Labels<'a> {
+    let mut labels = Labels { ordered: Vec::new() };
+    visit(names, &mut labels);
+    labels
+}

@@ -1,0 +1,11 @@
+fn transfer(a: &mut Vec<usize>, b: &mut Vec<usize>) -> usize {
+    b.push(a.pop().unwrap());
+    b[0]
+}
+fn example() -> usize {
+    let mut queue = vec![1usize];
+    let mut other = Vec::new();
+    other.push(1usize);
+    transfer(&mut queue, &mut queue)
+}
+fn main() -> usize { example() }

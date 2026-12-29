@@ -1,0 +1,35 @@
+// Each callback sees the same old table and produces an owned proposal.
+// All decoding, output, validation and installation belong to the owner.
+use crate::batch::{self, Reply};
+use crate::owner::Owner;
+use crate::plan::{Action, Job};
+
+pub fn pair(owner: &mut Owner, jobs: &[Job], action: &Action, capture: bool, probe: bool,
+            prior: &mut Vec<Reply>, out: &mut String) -> Result<String, &'static str> {
+    let mut decisions = Vec::new();
+    std::task::update(owner,
+        |old| batch::propose(&old.table, &jobs[0], action),
+        |old| batch::propose(&old.table, &jobs[1], action),
+        |state, first, second| {
+            let set = vec![first, second];
+            decisions.push(state.receive(action, jobs, set, capture, probe, prior, out));
+        });
+    decisions.pop().unwrap()
+}
+
+// The ephemeral result cells are disjoint. The slot versions and queues
+// stay in the immutable owner until every response has been checked.
+pub fn indexed(owner: &Owner, jobs: &[Job], action: &Action) -> Vec<Reply> {
+    let mut cells: Vec<Option<Reply>> = Vec::new();
+    for _ in 0..jobs.len() {
+        cells.push(None);
+    }
+    std::slice::par_for_each(&mut cells, |i, cell| {
+        *cell = Some(batch::propose(&owner.table, &jobs[i], action));
+    });
+    let mut replies = Vec::new();
+    for cell in cells {
+        replies.push(cell.unwrap());
+    }
+    replies
+}

@@ -1,0 +1,12 @@
+replay
+begin 8
+begin 4
+begin 2
+begin 19
+request 2 a W
+request 8 b R
+request 4 b R
+request 2 b W
+request 8 a R
+request 4 a R
+request 19 b R

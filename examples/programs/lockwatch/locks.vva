@@ -1,0 +1,164 @@
+use crate::trace::{Command, Op, QUEUE, RESOURCES, TRANSACTIONS};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Request {
+    pub id: usize,
+    pub write: bool,
+    pub at: usize,
+    pub since: usize,
+}
+
+// The front interval [0, held) has already been granted.
+// All requests stay in arrival order, including the holders.
+#[derive(Clone)]
+pub struct Row {
+    pub version: usize,
+    pub key: String,
+    pub label: String,
+    pub queue: Vec<Request>,
+    pub held: usize,
+}
+
+impl Row {
+    pub fn new(name: &str) -> Row {
+        Row {
+            version: 0,
+            key: name.to_ascii_lowercase(),
+            label: name.to_string(),
+            queue: Vec::new(),
+            held: 0,
+        }
+    }
+
+    pub fn admit(&mut self, at: usize) {
+        self.version = at;
+        while self.held < self.queue.len() {
+            let next = self.queue[self.held];
+            if self.held > 0 && (self.queue[0].write || next.write) {
+                break;
+            }
+            let index = self.held;
+            self.queue[index].since = at;
+            self.held += 1;
+        }
+    }
+}
+
+pub struct Table {
+    pub graph: crate::edges::Graph,
+    pub starts: Vec<usize>,
+    pub live: Vec<usize>,
+    pub rows: Vec<Row>,
+}
+
+impl Table {
+    pub fn new() -> Table {
+        Table { graph: crate::incoming::empty(), starts: Vec::new(), live: Vec::new(), rows: Vec::new() }
+    }
+
+    pub fn find(&self, key: &str) -> usize {
+        let mut pos = 0;
+        while pos < self.rows.len() && self.rows[pos].key.as_str() < key {
+            pos += 1;
+        }
+        pos
+    }
+
+    pub fn waiting(&self, id: usize) -> bool {
+        for row in &self.rows {
+            for i in row.held..row.queue.len() {
+                if row.queue[i].id == id {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    // Validate before interning a spelling, incrementing a counter or appending.
+    pub fn check(&self, c: &Command) -> Result<(), &'static str> {
+        if c.op == Op::Begin {
+            if self.starts.contains(&c.id) {
+                return Err("repeat");
+            }
+            if self.starts.len() == TRANSACTIONS {
+                return Err("transactions");
+            }
+        } else if c.op != Op::Resolve {
+            if !self.live.contains(&c.id) {
+                return Err("inactive");
+            }
+            if c.op != Op::Cancel && self.waiting(c.id) {
+                return Err("waiting");
+            }
+        }
+        if c.op == Op::Request {
+            let key = c.name.to_ascii_lowercase();
+            let pos = self.find(&key);
+            if pos < self.rows.len() && self.rows[pos].key == key {
+                let row = &self.rows[pos];
+                for r in &row.queue {
+                    if r.id == c.id {
+                        return Err("held");
+                    }
+                }
+                if row.queue.len() == QUEUE {
+                    return Err("queue");
+                }
+            } else if self.rows.len() == RESOURCES {
+                return Err("resources");
+            }
+        }
+        Ok(())
+    }
+
+    pub fn apply(&mut self, c: &Command) -> Result<String, &'static str> {
+        self.check(c)?;
+        if c.op == Op::Begin {
+            self.starts.push(c.id);
+            self.live.push(c.id);
+            self.graph.incoming.insert(c.id, 0);
+            return Ok(format!("begin {} {}", c.id, self.starts.len()));
+        }
+        if c.op == Op::Resolve {
+            let groups = crate::cycles::search(&self.live, &self.graph);
+            if let Some(id) = crate::cycles::victim(&groups, &self.starts) {
+                let cancel = Command { op: Op::Cancel, id, name: "", write: false, at: c.at };
+                self.apply(&cancel)?;
+                return Ok(format!("victim {}", id));
+            }
+            return Ok(String::from("none"));
+        }
+        if c.op == Op::Request {
+            let key = c.name.to_ascii_lowercase();
+            let pos = self.find(&key);
+            if pos == self.rows.len() || self.rows[pos].key != key {
+                self.rows.insert(pos, Row::new(c.name));
+                self.graph.lists.insert(pos, Vec::new());
+            }
+            let row = &mut self.rows[pos];
+            row.queue.push(Request { id: c.id, write: c.write, at: c.at, since: 0 });
+            row.admit(c.at);
+            let next = crate::edges::dependencies(row);
+            crate::incoming::install(&mut self.graph, pos, next);
+            let state = if row.held == row.queue.len() { "hold" } else { "wait" };
+            return Ok(format!("{} {} {}", state, c.id, row.label));
+        }
+        self.live.retain(|id| *id != c.id);
+        for pos in 0..self.rows.len() {
+            let row = &mut self.rows[pos];
+            if let Some(i) = row.queue.iter().position(|r| r.id == c.id) {
+                row.queue.remove(i);
+                if i < row.held {
+                    row.held -= 1;
+                }
+                row.admit(c.at);
+                let next = crate::edges::dependencies(row);
+                crate::incoming::install(&mut self.graph, pos, next);
+            }
+        }
+        self.graph.incoming.remove(&c.id);
+        let action = if c.op == Op::Cancel { "cancel" } else { "finish" };
+        Ok(format!("{} {}", action, c.id))
+    }
+}
