@@ -162,6 +162,24 @@ fn audit(s: &Sheet, width: usize) -> String {
     text
 }
 
+fn wave(frames: &[[i64;2]]) -> String {
+    use std::fmt::Write;
+    let size = frames.len() as u32 * 4;
+    let mut bytes = b"RIFF".to_vec();
+    bytes.extend((size + 36).to_le_bytes());
+    bytes.extend(b"WAVEfmt ");
+    bytes.extend(16u32.to_le_bytes());
+    for field in [1u16,2] {bytes.extend(field.to_le_bytes())}
+    for field in [8000u32,32000] {bytes.extend(field.to_le_bytes())}
+    for field in [4u16,16] {bytes.extend(field.to_le_bytes())}
+    bytes.extend(b"data");
+    bytes.extend(size.to_le_bytes());
+    for &x in frames.iter().flatten() {bytes.extend(scale(x).0.to_le_bytes())}
+    let mut text = String::new();
+    for byte in bytes {write!(text,"{byte:02x}").unwrap()}
+    text + "\n"
+}
+
 fn request(src: &str) -> Answer<String> {
     if src.len() > 65536 {return Err((0, "sheet-size"))}
     let s = parse(src)?;
@@ -185,6 +203,7 @@ fn request(src: &str) -> Answer<String> {
         let prefix = if cmd.starts_with("audit ") {audit(&s, text.parse().unwrap())} else {String::new()};
         return Ok(prefix + &stereo(&mix(&s)));
     }
+    if cmd == "export" {return Ok(wave(&mix(&s)))}
     if cmd == "mix" {return Ok(stereo(&mix(&s)))}
     if cmd == "stereo" {
         if s.tracks.len() != 1 {return Err((1,"one-track"))}

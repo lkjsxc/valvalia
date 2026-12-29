@@ -1,3 +1,5 @@
+use crate::wave::{self, Encoder};
+
 // Even the most negative sample, inverted, contributes at most 2^23.
 // Per channel at most 64 inputs on each of eight tracks reach one instant.
 // Thus every partial sum has magnitude <= 2^32, including before cancellation.
@@ -35,13 +37,23 @@ pub type Frame = [i64; 2];
 // Serialize completed frames immediately. A block renderer never keeps
 // already consumed sums just to assemble a report.
 pub struct Output {
-    pub text: String,
+    text: String,
+    encoder: Option<Encoder>,
     pub frames: usize,
     pub clips: [usize; 2],
 }
 
 pub fn open() -> Output {
-    Output { text: String::new(), frames: 0, clips: Default::default() }
+    Output { encoder: None, text: String::new(), frames: 0, clips: Default::default() }
+}
+
+pub fn export(count: usize) -> Output {
+    Output {
+        text: String::new(),
+        encoder: Some(wave::start(count)),
+        frames: 0,
+        clips: Default::default(),
+    }
 }
 
 impl Output {
@@ -50,11 +62,18 @@ impl Output {
         let right = finish(frame[1]);
         if left.clipped { self.clips[0] += 1; }
         if right.clipped { self.clips[1] += 1; }
-        self.text.push_str(&format!("{} {} {} {}\n", frame[0], frame[1], left.pcm, right.pcm));
+        if let Some(encoder) = self.encoder.as_mut() {
+            encoder.frame(left.pcm, right.pcm);
+        } else {
+            self.text.push_str(&format!("{} {} {} {}\n", frame[0], frame[1], left.pcm, right.pcm));
+        }
         self.frames += 1;
     }
 
     pub fn close(mut self) -> String {
+        if let Some(encoder) = self.encoder.take() {
+            return encoder.close();
+        }
         self.text.push_str(&format!("frames {} clips {} {}\n", self.frames, self.clips[0], self.clips[1]));
         self.text
     }

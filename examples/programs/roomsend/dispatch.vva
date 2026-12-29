@@ -9,6 +9,7 @@ use crate::worker::{self, Worker};
 
 pub struct Mode {
     pub size: usize,
+    pub export: bool,
     pub reverse_delivery: bool,
     pub reverse_assignment: bool,
 }
@@ -31,7 +32,7 @@ fn start(sheet: &Sheet, plan: &Plan, mode: &Mode) -> Session {
     Session {
         workers,
         receiver: message::receiver(ends),
-        output: level::open(),
+        output: if mode.export { level::export(plan.output) } else { level::open() },
         rounds: 0,
     }
 }
@@ -96,6 +97,7 @@ pub fn run(sheet: Sheet, plan: &Plan, mode: Mode) -> Result<String, Fault> {
 pub fn serial(size: &str, reverse: bool) -> Result<Mode, Fault> {
     Ok(Mode {
         size: blocks::width(size)?,
+        export: false,
         reverse_delivery: reverse,
         reverse_assignment: false,
     })

@@ -62,3 +62,22 @@ def stereo(sums):
     clips = [sum(level(row[c])[1] for row in sums) for c in range(2)]
     return "".join(f"{l} {r} {level(l)[0]} {level(r)[0]}\n" for l, r in sums) + (
         f"frames {len(sums)} clips {clips[0]} {clips[1]}\n")
+
+
+def wav(sums):
+    import struct
+    data = b"".join(struct.pack("<hh", level(l)[0], level(r)[0]) for l, r in sums)
+    header = struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", len(data)+36, b"WAVE",
+                         b"fmt ", 16, 1, 2, 8000, 32000, 4, 16, b"data", len(data))
+    return (header + data).hex() + "\n"
+
+
+def decode(blob, expected):
+    import io
+    import wave
+    binary = bytes.fromhex(blob.decode())
+    with wave.open(io.BytesIO(binary), "rb") as sound:
+        assert sound.getparams()[:4] == (2, 2, 8000, (len(expected)-44)//4)
+        assert sound.getcomptype() == "NONE"
+        assert sound.readframes(sound.getnframes()+1) == expected[44:]
+    assert binary[:44] == expected[:44]

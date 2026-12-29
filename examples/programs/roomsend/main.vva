@@ -6,6 +6,7 @@ mod parse;
 mod inspect;
 mod direct;
 mod level;
+mod wave;
 mod history;
 mod blocks;
 mod table;
@@ -46,6 +47,11 @@ fn request(source: &str) -> Result<String, Fault> {
     }
     if let Some(size) = command.strip_prefix("audit ") {
         return borrowed::run(sheet, &plan, blocks::width(size)?, true);
+    }
+    if command == "export" {
+        let mut mode = dispatch::serial("32", false)?;
+        mode.export = true;
+        return dispatch::run(sheet, &plan, mode);
     }
     if let Some(size) = command.strip_prefix("workers ") {
         return dispatch::run(sheet, &plan, dispatch::serial(size, false)?);

@@ -1,5 +1,5 @@
 """Cumulative checks from the repository root. One compilation per request batch."""
-from oracle import Track, frames, stereo, gather, mono, sheet
+from oracle import Track, decode, wav, frames, stereo, gather, mono, sheet
 import argparse
 import shutil
 import itertools
@@ -146,6 +146,16 @@ def cases(stage):
             yield "probe " + probe, "error 0 " + why + "\n"
 
 
+    if stage >= 10:
+        for filters, tracks in [({}, []), workers(), next(tails()),
+                                ({"i": [-256], "d": [256]},
+                                 [Track("x", 0, "d", "i", [-32768, -1, 1])])]:
+            yield "export\n" + sheet(filters, tracks), wav(frames(filters, tracks))
+        yield (HERE / "fixtures/export.mix").read_text(), wav([(0, 25600), (25600, 0)])
+        yield "export\nfilter f 256\ntrack x 0 f f 0 1\nchange x 1 L z", "error 4 filter\n"
+        yield "export\nfilter f 0 1\ntrack x 4095 f f 0", "error 3 length\n"
+
+
 def workers():
     filters = {"d": [256], "i": [-256], "q": [128], "e": [0, 0, 0, 256, 0]}
     tracks = [Track("a", 0, "e", "d", [100, 0], [(1, 0, "q")]),
@@ -211,6 +221,16 @@ def batch(rows):
     return source, "".join(y for _, y in rows).encode()
 
 
+def verify_waves(rows, result):
+    offset = 0
+    for _, answer in rows:
+        length = len(answer.encode())
+        if answer.startswith("52494646"):
+            decode(result[offset:offset+length], bytes.fromhex(answer))
+        offset += length
+    assert offset == len(result)
+
+
 def verify(engine, stage, tmp):
     rust = tmp / "reference"
     process(["rustc", "--edition=2021", HERE / "reference.rs", "-O", "-o", rust])
@@ -223,7 +243,9 @@ def verify(engine, stage, tmp):
     if args.mutant:
         mutant(engine, tmp, cmd)
         return
-    equal(engine, process(cmd, data), expected)
+    result = process(cmd, data)
+    equal(engine, result, expected)
+    verify_waves(rows, result)
     print(f"{engine} + Rust through {stage} complete {len(rows)}/{len(rows)} requests "
           f"{len(expected)} bytes")
 
@@ -231,7 +253,7 @@ def verify(engine, stage, tmp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 10), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 11), required=True)
     parser.add_argument("--mutant", action="store_true")
     args = parser.parse_args()
     (ROOT / "target").mkdir(exist_ok=True)

@@ -6,8 +6,8 @@ Run from the repository root with the compiler and its sibling library.
 ```sh
 p=examples/programs/roomsend
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine interpreter --grant input --grant out < "$p/fixtures/click.mix"
-python3 -B "$p/check.py" interpreter --through 9
-python3 -B "$p/check.py" native --through 9
+python3 -B "$p/check.py" interpreter --through 10
+python3 -B "$p/check.py" native --through 10
 rustc --edition=2021 -O "$p/reference.rs" -o target/room-ref
 target/room-ref < "$p/fixtures/click.mix"
 ```
@@ -46,7 +46,7 @@ absolute input frame of a declared track. The first sample always uses the
 initial pair. Only later samples accept changes, at most one per channel
 and frame, 256 per track. Changes can appear out of order. The response of
 an earlier sample stays intact. Reproduce the deliberately erased echo with
-`python3 -B "$p/check.py" native --through 9 --mutant` or use interpreter.
+`python3 -B "$p/check.py" native --through 10 --mutant` or use interpreter.
 
 Every tap schedules a frame even for a zero gain or silent input. Each
 constant-response span contributes an exclusive end of last input position
@@ -79,3 +79,14 @@ and planned ends before publishing a round. The valvalia-only `probe`
 controls in controls.vva inject start, repeat, early, length, missing and
 retired errors. Python checks their exact codes separately from the shared
 Rust audio comparison.
+
+`export` returns one lowercase hex line, starting with a canonical 44-byte
+RIFF/WAVE header (PCM, 8000 Hz, two 16-bit channels, 32000 bytes/s).
+Each frame is a little-endian signed pair in left/right order. The owner
+validates the sheet and computes the final length before constructing the
+header. A rejected sheet produces only an error line.
+
+```sh
+"$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out < "$p/fixtures/export.mix" > target/click.hex
+python3 -c 'from pathlib import Path as P; P("target/click.wav").write_bytes(bytes.fromhex(P("target/click.hex").read_text()))'
+```
