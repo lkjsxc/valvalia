@@ -111,6 +111,10 @@ fn command(b:&Board,nets:&[Net],owner:&[usize],mode:&str,args:&[&str])->Answer<S
     if mode=="find" && args.is_empty() {
         return Ok(b.show(&b.shortest(&nets[0],owner,1).0))
     }
+    if mode=="explain" && args.is_empty() {
+        let path=b.shortest(&nets[0],owner,1).0;
+        return Ok(b.report(nets,owner,owner,0,&path))
+    }
     Err("syntax")
 }
 fn main() {
@@ -179,5 +183,31 @@ impl Board {
             path.push(x);
         }
         (path,pops)
+    }
+}
+
+impl Board {
+    fn report(&self,nets:&[Net],pads:&[usize],occ:&[usize],i:usize,p:&[usize])->String{
+        if !p.is_empty(){return self.show(p)}
+        use std::collections::BTreeSet;
+        let mut reach=BTreeSet::new();
+        let mut border=BTreeSet::new();
+        let mut stack=vec![nets[i].a];
+        while let Some(x)=stack.pop(){
+            if !reach.insert(x){continue}
+            for y in self.edges(x){
+                if self.walls[y]||occ[y]!=0&&occ[y]!=i+1{border.insert(y);}
+                else {stack.push(y)}
+            }
+        }
+        assert!(!reach.contains(&nets[i].d));
+        let cells=reach.iter().map(usize::to_string).collect::<Vec<_>>().join(",");
+        let reasons=border.into_iter().map(|y|{
+            let why=if self.walls[y]{"#".into()}
+                else if pads[y]!=0{format!("p{}",nets[pads[y]-1].name)}
+                else{format!("t{}",nets[occ[y]-1].name)};
+            format!("{y}={why}")
+        }).collect::<Vec<_>>().join(",");
+        format!("no[{cells}]({reasons})")
     }
 }

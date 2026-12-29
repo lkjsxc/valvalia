@@ -91,6 +91,8 @@ def command(b, mode, args):
         return " ".join(rendered)
     if mode == "find" and not args:
         return show(b, shortest(b, 0, {}))
+    if mode == "explain" and not args:
+        return report(b, 0, {}, shortest(b, 0, {}))
     raise ValueError("syntax")
 
 
@@ -156,3 +158,29 @@ def shortest(b, i, copper):
                 break
         result = best.get(end)
     return result[2] if result else ()
+
+
+def report(b, i, copper, path):
+    if path:
+        return show(b, path)
+    name, a, d = b.nets[i]
+    free = free_cells(b, name, copper)
+    reach = {a}
+    while True:
+        adjacent = {y for x in reach for y in neighbors(b, x)} - reach
+        more = adjacent & free
+        if not more:
+            break
+        reach |= more
+    assert d not in reach and not adjacent & free
+
+    def reason(x):
+        if b.cells[x] == "#":
+            return "#"
+        if x in b.pads:
+            return "p" + b.pads[x]
+        return "t" + copper[x]
+
+    seen = ",".join(map(str, sorted(reach)))
+    boundary = ",".join(f"{x}={reason(x)}" for x in sorted(adjacent))
+    return f"no[{seen}]({boundary})"
