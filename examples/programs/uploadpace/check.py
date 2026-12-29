@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import benchmark
 import oracle
+import ownership
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -202,13 +203,15 @@ def verify(engine, stage, work):
             probe(engine, name, grants=("--grant", "threads=2"))
     if stage >= 11:
         benchmark.verify(engine, model, V, FLAGS, run)
+    if stage >= 12:
+        ownership.verify(engine, work, V, FLAGS, run)
     return len(samples)
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 12))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 13))
     args = parser.parse_args()
     target = ROOT / "target" / "uploadpace"
     target.mkdir(parents=True, exist_ok=True)

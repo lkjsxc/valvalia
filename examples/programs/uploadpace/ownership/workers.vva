@@ -1,0 +1,11 @@
+struct Meter { credit: usize }
+fn refill(meter: &mut Meter) -> usize {
+    meter.credit += 1;
+    meter.credit
+}
+fn main() {
+    let mut a = Meter { credit: 0 };
+    let mut b = Meter { credit: 0 };
+    let (x, y) = par { refill(&mut a), refill(&mut b) };
+    assert!(x + y == 2);
+}

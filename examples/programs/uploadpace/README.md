@@ -111,6 +111,25 @@ order over three trials, prints raw times and medians, checks Rust counters
 and compares every expanded ledger with Python. Rust uses its own records
 and rotating queue. Durations include clock overhead on each tick.
 
+## Ownership controls
+
+[Six passing programs](ownership/) each have a single failing edit in
+[the driver](ownership.py). The driver runs the original, checks the
+location and reason for the edited valvalia refusal, and checks Rust's
+error code. Rust uses module privacy for the sealed field and a scoped
+thread for the paired call.
+
+| Mistake | valvalia | Rust |
+|---|---|---|
+| Write a private balance | E_PRIVACY | E0616 |
+| Return a queue loan from a local | E_BORROW | E0515 |
+| Cancel while the queue head is borrowed | E_BORROW | E0502 |
+| Spend a moved batch | E_MOVE | E0382 |
+| Lend the same meter to both workers | E_BORROW | E0499 |
+| Write the pointer through a shared loan | E_BORROW | E0594 |
+
+## Reproduce
+
 From the repository root, with the compiler path exported, its library beside
 it and Rust on PATH, run
 
@@ -119,8 +138,8 @@ p=examples/programs/uploadpace
 "$VALVALIA_COMPILER" run "$p/main.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out --grant threads=2 < "$p/fixtures/bounds.txt"
 awk '{$1="byte"; print; $1="rounds"; print}' "$p/fixtures/speed.txt" |
   "$VALVALIA_COMPILER" run "$p/profile.vva" --no-store --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native --grant input --grant out --grant clock
-python3 -B "$p/check.py" interpreter --through 11
-python3 -B "$p/check.py" native --through 11
+python3 -B "$p/check.py" interpreter --through 12
+python3 -B "$p/check.py" native --through 12
 ```
 
 In the first case of [pointer.txt](fixtures/pointer.txt) each meter has one

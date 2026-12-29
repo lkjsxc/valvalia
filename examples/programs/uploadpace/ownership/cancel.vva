@@ -1,0 +1,11 @@
+struct Planner { queue: Vec<usize> }
+impl Planner {
+    fn cancel(&mut self) { self.queue.remove(0); }
+}
+fn main() {
+    let mut p = Planner { queue: vec![4usize, 5] };
+    let head = &p.queue[0];
+    assert!(*head == 4);
+    p.cancel();
+    assert!(p.queue[0] == 5);
+}
