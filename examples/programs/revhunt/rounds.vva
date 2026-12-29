@@ -1,9 +1,10 @@
+use crate::dispatch::{self, Order};
 use crate::advice;
 use crate::history::History;
 use crate::scoring;
 use crate::layout::Layout;
 use crate::leaders::{self, Entry, Top};
-use crate::worker::{self, Batch, Reply, Tag};
+use crate::worker::{self, Batch, Reply};
 use crate::evidence::Evidence;
 use crate::tickets::{self, Desk};
 use crate::inspect;
@@ -69,9 +70,10 @@ fn show(h: &History, sets: &[u64], e: &Evidence, d: &Desk, batch: &Batch,
 }
 
 pub fn accept(h: &History, sets: &[u64], e: &Evidence, d: &Desk,
-              saved: &mut Batch, tag: Tag, batch: Batch, out: &mut String) {
-    match inspect::check(e, sets, tag, &batch) {
+              saved: &mut Batch, expected: inspect::Expected, mut batch: Batch, out: &mut String) {
+    match inspect::check(e, sets, expected, &batch) {
         Ok(top) => {
+            dispatch::by_slot(&mut batch);
             show(h, sets, e, d, &batch, &top, out);
             *saved = batch;
         }
@@ -83,8 +85,9 @@ pub fn accept(h: &History, sets: &[u64], e: &Evidence, d: &Desk,
 }
 
 pub fn run(h: &History, sets: &[u64], e: &Evidence, d: &Desk, saved: &mut Batch,
-           config: Layout, out: &mut String) {
+           config: Layout, order: Order, out: &mut String) {
     let s = worker::snapshot(e, config);
-    let batch = worker::serial(s, sets, saved);
-    accept(h, sets, e, d, saved, s.tag, batch, out);
+    let batch = dispatch::launch(order, s, sets, saved);
+    let expected = inspect::expect(s, saved);
+    accept(h, sets, e, d, saved, expected, batch, out);
 }

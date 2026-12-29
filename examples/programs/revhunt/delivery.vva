@@ -1,14 +1,15 @@
+use crate::dispatch::{self, Order};
 // A held proposal simulates a delayed result at the owner. No worker is
 // running in the interval. A restart invalidates its tag even at version 0.
 use crate::history::History;
 use crate::evidence::Evidence;
 use crate::tickets::Desk;
-use crate::worker::{self, Tag, Batch};
+use crate::worker::{self, Batch};
 use crate::layout::Layout;
-use crate::rounds;
+use crate::{rounds, inspect};
 
 pub struct Pending {
-    expected: Tag,
+    expected: inspect::Expected,
     batch: Batch,
 }
 
@@ -21,20 +22,22 @@ pub fn empty() -> Inbox {
 }
 
 pub fn hold(inbox: &mut Inbox, e: &Evidence, sets: &[u64], saved: &Batch,
-            config: Layout, out: &mut String) {
+            config: Layout, order: Order, out: &mut String) {
     if !inbox.held.is_empty() {
         out.push_str("reject occupied");
         return;
     }
     let s = worker::snapshot(e, config);
-    let batch = worker::serial(s, sets, saved);
-    inbox.held.push(Pending { expected: s.tag, batch });
+    let batch = dispatch::launch(order, s, sets, saved);
+    inbox.held.push(Pending { expected: inspect::expect(s, saved), batch });
     out.push_str(&format!("held {}.{}", s.tag.run, s.tag.version));
 }
 
 pub enum Fault {
     None,
     Missing,
+    Duplicate,
+    Visits,
     Slot,
     Version,
     Count,
@@ -46,6 +49,8 @@ pub fn parse(name: &str) -> Option<Fault> {
     match name {
         "ok" => Some(Fault::None),
         "missing" => Some(Fault::Missing),
+        "duplicate" => Some(Fault::Duplicate),
+        "visits" => Some(Fault::Visits),
         "slot" => Some(Fault::Slot),
         "version" => Some(Fault::Version),
         "count" => Some(Fault::Count),
@@ -63,6 +68,13 @@ fn inject(b: &mut Batch, fault: Fault) {
         Fault::None => {}
         Fault::Missing => {
             b.replies.pop();
+        }
+        Fault::Duplicate => {
+            let duplicate = if last == 0 { 1 } else { b.replies[0].slot };
+            b.replies[last].slot = duplicate;
+        }
+        Fault::Visits => {
+            b.replies[last].visits += 1;
         }
         Fault::Slot => {
             b.replies[last].slot = b.tag.layout.width;
@@ -96,8 +108,8 @@ pub fn deliver(inbox: &mut Inbox, h: &History, sets: &[u64], e: &Evidence,
         out.push_str("reject empty");
         return;
     };
-    let tag = pending.expected;
+    let expected = pending.expected;
     let mut batch = pending.batch;
     inject(&mut batch, fault);
-    rounds::accept(h, sets, e, d, saved, tag, batch, out);
+    rounds::accept(h, sets, e, d, saved, expected, batch, out);
 }

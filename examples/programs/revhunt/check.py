@@ -21,7 +21,12 @@ def chain(n):
     return "R" + "".join(f" {i}:{i-1 if i>1 else 'R'}" for i in range(1, n))
 
 
-def cases(stage):
+def cases(stage, part):
+    if part == "searches":
+        if stage >= 7:
+            from oracle import exhaustive
+            yield from exhaustive()
+        return
     yield fixture("graph")
     yield "r tip:r|graph", "graph 0=r() 1=tip(0 )"
     for text, error in [
@@ -70,8 +75,9 @@ def cases(stage):
         yield Search(chain(12)).case("plan 1;plan 2")
 
     if stage >= 7:
-        from oracle import exhaustive
-        yield from exhaustive()
+        if part != "scripts":
+            from oracle import exhaustive
+            yield from exhaustive()
         yield "R A:R T:A|play 2 first bad", "reject tape"
         yield "R A:R T:A|play 1 last x", "reject tape"
         for graph in graphs():
@@ -121,6 +127,31 @@ def cases(stage):
             yield Search(graph).case("cost;round 1 2;cost;pass A;hold 1 2;deliver ok;cost;"
                                      "pass B;round 1 2;cost;skip C;round 1 2;cost;restart;cost")
 
+    if stage >= 13:
+        from threads import COUNTEREXAMPLE
+        yield fixture("counterexample")
+        yield Search("R A:R B:A T:B").case(
+            "outlook 1;issue 2;outlook 1;pending;state;reply 1 2 B fail;outlook 2;pending;"
+            "reply 1 1 A skip;state;outlook 2;plan 2")
+        yield Search(COUNTEREXAMPLE).case(
+            "mode 2 last;issue 2;state;audit;outlook 2;state;audit;reply 1 1 B skip;"
+            "outlook 1;reply 1 2 D pass;state;plan 2")
+        yield Search("R A:R B:A C:A T:B,C").case("skip A;fail B;fail C;why A;plan 2")
+        yield Search(COUNTEREXAMPLE).case(
+            "why R;why C;why T;why Z;skip B;pass D;why D;why B;why A;why T;fail A;why T;state")
+        yield Search(COUNTEREXAMPLE).case(
+            "issue 2;compare B D;reply 1 2 D fail;why A;reply 1 1 B pass;why B;why C;"
+            "compare C D;compare C R;compare C T;compare A C;compare A A;compare A Z;state")
+        for graph in graphs():
+            yield Search(graph).case(
+                "compare A C;compare B C;skip A;why A;fail C;why A;why B;why C;why T;state")
+        yield Search("R A:R B:A C:A D:B,C T:D").case(
+            "why A;pass D;why A;why B;why C;why D;why T;compare A B;causes")
+        yield Search("R A:R B:R C:A,B D:R T:C,D").case(
+            "pass A;fail C;why A;why B;why D;why T;skip B;why B;plan 1;state")
+        yield "R T:R|graph x x x x x; ;reply 0 1234567890 x fail", (
+            "reject 1 command / reject 2 command / reject number")
+
 
 def run(cmd, data=b"", timeout=300):
     result = subprocess.run(cmd, cwd=ROOT, input=data, stdout=subprocess.PIPE,
@@ -143,31 +174,42 @@ def compare(name, data, expected, observed):
     print(f"{name} {len(rows)}/{len(rows)} matched", flush=True)
 
 
-def core(engine, stage):
+def core(engine, stage, rust, part):
     WORK.mkdir(parents=True, exist_ok=True)
-    tests = list(cases(stage))
+    tests = list(cases(stage, part))
+    if not tests:
+        raise ValueError("no transcript cases")
     data, expected = (("".join(x + "\n" for x in column)).encode() for column in zip(*tests))
     (WORK / "input.txt").write_bytes(data)
     (WORK / "expected.txt").write_bytes(expected)
-    rust = WORK / "witness"
-    run(["rustc", "--edition=2021", "-O", HERE / "witness.rs", "-o", rust])
     compare("Rust", data, expected, run([rust], data))
     cmd = [V, "run", HERE / "main.vva", *FLAGS, "--engine", engine, *GRANTS]
+    cmd.extend(["--grant", "threads=1"])
     compare(engine, data, expected, run(cmd, data))
-    if stage >= 3:
+    if stage >= 3 and part != "searches":
         from mutation import check_skip
         check_skip(run, cmd, WORK, HERE, fixture)
-    if stage >= 11:
-        from speed import measure
-        measure(engine, run, V, FLAGS, GRANTS, rust, WORK)
     return len(tests)
 
 
 def check(engine, stage, part):
     WORK.mkdir(parents=True, exist_ok=True)
     completed = 0
-    if part in ("all", "core"):
-        completed += core(engine, stage)
+    rust = WORK / "witness"
+    if part != "ownership":
+        run(["rustc", "--edition=2021", "-O", HERE / "witness.rs", "-o", rust])
+    if part in ("all", "core", "scripts", "searches"):
+        completed += core(engine, stage, rust, part)
+    if stage >= 11 and part in ("all", "speed"):
+        from speed import measure
+        completed += measure(engine, run, V, FLAGS, GRANTS, rust, WORK)
+    if stage >= 13 and part in ("all", "threads", "threads-1", "threads-2", "threads-4"):
+        import threads
+        grants = (int(part[-1]),) if part.startswith("threads-") else threads.GRANTS
+        completed += threads.check(engine, run, compare, V, FLAGS, GRANTS, HERE, WORK, rust, grants)
+    if stage >= 13 and part in ("all", "bounds", "batch", "records"):
+        import bounds
+        completed += bounds.check(engine, run, V, FLAGS, GRANTS, WORK, rust, part)
     if stage >= 12 and part in ("all", "ownership"):
         import mistakes
         completed += mistakes.check(engine, run, V, FLAGS, WORK)
@@ -180,7 +222,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=("native", "interpreter"))
     parser.add_argument("--through", type=int, required=True, choices=range(1, 14))
-    parser.add_argument("--part", choices=("all", "core", "ownership"), default="all")
+    parser.add_argument("--part", choices=("all", "core", "scripts", "searches",
+                                           "bounds", "batch", "records", "ownership", "speed",
+                                           "threads",
+                                           "threads-1", "threads-2", "threads-4"), default="all")
     args = parser.parse_args()
     try:
         n = check(args.engine, args.through, args.part)

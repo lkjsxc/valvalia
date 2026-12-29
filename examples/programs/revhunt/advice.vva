@@ -112,9 +112,3 @@ pub fn explain(h: &History, e: &Evidence, sets: &[u64], d: &Decision, out: &mut 
         write(c, out);
     }
 }
-
-pub fn advise(h: &History, e: &Evidence, sets: &[u64], budget: usize, out: &mut String) {
-    let scores = scoring::scan(e, sets, budget);
-    let decision = choose(h, scores);
-    explain(h, e, sets, &decision, out);
-}

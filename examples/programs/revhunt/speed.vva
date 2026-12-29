@@ -1,3 +1,4 @@
+mod input;
 // Measure the scoring kernel only. Parsing, validation, evidence changes,
 // formatting and compilation all lie outside the clock intervals.
 mod history;
@@ -34,7 +35,7 @@ fn sample(clock: &mut Clock, e: &Evidence, sets: &[u64], saved: &Batch,
     let result = worker::serial(s, sets, baseline);
     let elapsed = clock.nanoseconds().unwrap() - start;
     // Recheck all cells, membership, leaders and group sizes after timing.
-    assert!(inspect::check(e, sets, s.tag, &result).is_ok());
+    assert!(inspect::check(e, sets, inspect::expect(s, baseline), &result).is_ok());
     out.push_str(&format!("{} ", elapsed));
     counters::report(&result, out);
     report_top(&result, out);
@@ -56,9 +57,21 @@ fn series(clock: &mut Clock, sets: &[u64], retain: bool, out: &mut String) {
 }
 
 pub fn main(mut input: Stdin, mut out: Stdout, mut clock: Clock) {
-    let bytes = input.read_to_end().unwrap();
-    let text = std::str::from_utf8(&bytes).unwrap();
-    for graph in text.lines() {
+    let bytes = match input::read(&mut input) {
+        Ok(value) => value,
+        Err(why) => {
+            out.write(format!("error 0 {}\n", why).as_bytes());
+            return;
+        }
+    };
+    let lines = match input::decode(&bytes) {
+        Ok(value) => value,
+        Err(why) => {
+            out.write(format!("error 0 {}\n", why).as_bytes());
+            return;
+        }
+    };
+    for graph in lines {
         let h = history::parse(graph).ok().unwrap();
         assert!(h.rows.len() >= 5);
         let sets = ancestry::build(&h);

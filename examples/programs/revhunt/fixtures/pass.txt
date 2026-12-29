@@ -1,2 +1,2 @@
-R A:R B:A T:B|pass A;fail B;causes
-ok 1 / ok 2 / causes B>T
+R A:R B:A T:B|pass A;fail B;causes;plan 2
+ok 1 / ok 2 / causes B>T / cause B

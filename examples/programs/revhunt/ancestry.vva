@@ -37,8 +37,8 @@ fn predecessor(h: &History, sets: &[u64], cause: usize, child: usize) -> usize {
     selected
 }
 
-fn path(h: &History, sets: &[u64], cause: usize) -> Vec<usize> {
-    let mut node = h.rows.len() - 1;
+pub fn path(h: &History, sets: &[u64], cause: usize, test: usize) -> Vec<usize> {
+    let mut node = test;
     let mut route = vec![node];
     while node != cause {
         node = predecessor(h, sets, cause, node);
@@ -52,7 +52,7 @@ pub fn explain(h: &History, sets: &[u64], possible: u64, out: &mut String) {
     out.push_str("causes");
     for row in &h.rows {
         if has(possible, row.id) {
-            let route = path(h, sets, row.id);
+            let route = path(h, sets, row.id, h.rows.len() - 1);
             out.push(' ');
             for id in route {
                 if id != row.id {

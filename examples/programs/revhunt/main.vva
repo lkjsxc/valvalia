@@ -1,3 +1,10 @@
+mod outlook;
+mod comparison;
+mod why;
+mod input;
+mod commands;
+mod session;
+mod dispatch;
 mod counters;
 mod delivery;
 mod layout;
@@ -26,98 +33,41 @@ fn request(line: &str) -> String {
         Err(e) => return format!("error {} {}", e.at, e.kind),
     };
     let mut out = String::new();
-    let sets = ancestry::build(&h);
-    let mut e = evidence::start(&sets, 1);
-    let mut d = tickets::new();
-    let mut inbox = delivery::empty();
-    let mut saved = worker::empty();
-    let mut count = 0usize;
-    for command in script.split(';') {
-        count += 1;
-        if count > 96 {
+    let mut search = session::start(h);
+    for (index, text) in script.split(';').enumerate() {
+        if index == 96 {
             return "error 97 commands".to_string();
         }
-        if count > 1 {
+        if index != 0 {
             out.push_str(" / ");
         }
-        let cmd = command.trim();
-        let fields: Vec<&str> = cmd.split_ascii_whitespace().collect();
-        if fields.len() == 3 && fields[0] == "hold" {
-            if let Some(config) = layout::parse(fields[1], fields[2]) {
-                delivery::hold(&mut inbox, &e, &sets, &saved, config, &mut out);
-            } else {
-                out.push_str("reject layout");
-            }
-        } else if fields.len() == 2 && fields[0] == "deliver" {
-            if let Some(fault) = delivery::parse(fields[1]) {
-                delivery::deliver(&mut inbox, &h, &sets, &e, &d, &mut saved, fault, &mut out);
-            } else {
-                out.push_str("reject fault");
-            }
-        } else if fields.len() == 3 && fields[0] == "round" {
-            if let Some(config) = layout::parse(fields[1], fields[2]) {
-                rounds::run(&h, &sets, &e, &d, &mut saved, config, &mut out);
-            } else {
-                out.push_str("reject layout");
-            }
-        } else if cmd == "cost" {
-            counters::report(&saved, &mut out);
-        } else if cmd == "audit" {
-            rounds::audit(&h, &saved, &mut out);
-        } else if cmd == "restart" {
-            saved = worker::empty();
-            // Run IDs cannot wrap under the per-request command bound.
-            let run = e.run + 1;
-            d = tickets::new();
-            e = evidence::start(&sets, run);
-            out.push_str(&format!("restart {}", run));
-        } else if fields.len() == 4 && fields[0] == "play" && (fields[1] == "1" || fields[1] == "2")
-            && (fields[2] == "first" || fields[2] == "last") {
-            let budget = if fields[1] == "1" { 1usize } else { 2usize };
-            replay::play(&h, &sets, budget, fields[2] == "last", fields[3], &mut out);
-        } else if cmd == "pending" {
-            tickets::pending(&d, &h, &mut out);
-        } else if cmd == "issue 1" || cmd == "issue 2" {
-            let budget = if cmd == "issue 1" { 1usize } else { 2usize };
-            tickets::request(&mut d, &h, &e, &sets, budget, &mut out);
-        } else if fields.len() == 5 && fields[0] == "reply" {
-            let answer = tickets::reply(&mut d, &h, &sets, &mut e, &fields);
-            evidence::result(answer, &mut out);
-        } else if cmd == "plan 1" || cmd == "plan 2" {
-            let budget = if cmd == "plan 1" { 1usize } else { 2usize };
-            tickets::plan(&d, &h, &e, &sets, budget, &mut out);
-        } else if cmd == "rank" {
-            scoring::ranked(&h, &e, &sets, &mut out);
-        } else if cmd == "singles" {
-            partition::singles(&h, &sets, &e, &mut out);
-        } else if cmd == "state" {
-            evidence::state(&h, &e, &mut out);
-        } else if fields.len() == 2 && evidence::parse(fields[0]).is_some() {
-            let value = evidence::parse(fields[0]).unwrap();
-            let answer = tickets::manual(&d, &h, &sets, &mut e, fields[1], value);
-            evidence::result(answer, &mut out);
-        } else if cmd == "graph" {
-            out.push_str("graph");
-            history::graph(&h, &mut out);
-        } else if cmd == "causes" {
-            ancestry::explain(&h, &sets, e.possible, &mut out);
-        } else {
-            out.push_str(&format!("reject {} command", count));
+        match commands::parse(text) {
+            Ok(request) => session::apply(&mut search, request, &mut out),
+            Err(error) => commands::reject(error, index + 1, &mut out),
         }
         if out.len() > 262144 {
-            return format!("error {} output", count);
+            return format!("error {} output", index + 1);
         }
     }
     out
 }
 
-pub fn main(mut input: Stdin, mut out: Stdout) {
-    let data = input.read_to_end().unwrap();
-    let Ok(text) = std::str::from_utf8(&data) else {
-        out.write(b"error 0 encoding\n");
-        return;
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let bytes = match input::read(&mut input) {
+        Ok(value) => value,
+        Err(why) => {
+            out.write(format!("error 0 {}\n", why).as_bytes());
+            return;
+        }
     };
-    for line in text.lines() {
+    let lines = match input::decode(&bytes) {
+        Ok(value) => value,
+        Err(why) => {
+            out.write(format!("error 0 {}\n", why).as_bytes());
+            return;
+        }
+    };
+    for line in lines {
         let answer = request(line);
         out.write(answer.as_bytes());
         out.write(b"\n");

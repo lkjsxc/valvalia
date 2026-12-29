@@ -31,12 +31,14 @@ class Search:
             assert self.tip in failed and 0 not in failed
             self.worlds[cause] = failed
         self.held = None
+        self.slots = 0
         self.reset(1)
 
     def reset(self, run):
         self.live = list(self.worlds)
         self.run = run
         self.log = []
+        self.answers = []
         self.open = {}
         self.saved = "saved 0.0"
         self.previous = None
@@ -56,6 +58,7 @@ class Search:
             return "reject conflict"
         self.live = [c for c in self.live if c not in lost]
         self.closed.add(t)
+        self.answers.append((t, value))
         self.log.append(f"{value}-{name}[" + ",".join(self.names[i] for i in lost) + "]")
         return f"ok {len(self.log)}"
 
@@ -63,16 +66,92 @@ class Search:
         return " ".join([f"run {self.run} v{len(self.log)} live",
                          *(self.names[i] for i in self.live), "log", *self.log])
 
+    def path(self, cause, node):
+        path = [node]
+        while path[-1] != cause:
+            path.append(next(p for p in self.parents[path[-1]] if p in self.worlds[cause]))
+        return ">".join(self.names[i] for i in reversed(path))
+
     def causes(self):
-        paths = []
-        for cause in self.live:
-            path = [self.tip]
-            while path[-1] != cause:
-                path.append(next(p for p in self.parents[path[-1]] if p in self.worlds[cause]))
-            paths.append(">".join(self.names[i] for i in reversed(path)))
-        return "causes " + " ".join(paths)
+        return "causes " + " ".join(self.path(c, self.tip) for c in self.live)
+
+    def why(self, name):
+        if name not in self.names:
+            return "reject unknown"
+        c = self.names.index(name)
+        if c == 0:
+            return f"excluded {name} root pass"
+        witness = []
+        for step, (t, value) in enumerate(self.answers, 1):
+            expected = "fail" if t in self.worlds[c] else "pass"
+            if value not in ("skip", expected):
+                assert c not in self.live
+                prefix = f"excluded {name} v{step} {self.names[t]} actual {value} predicted {expected}"
+                if expected == "fail":
+                    return prefix + " path " + self.path(c, t)
+                parents = [self.names[i] for i, world in self.worlds.items() if t in world]
+                return prefix + " ancestors " + " ".join([self.names[0], *parents])
+            witness.append(f"{self.names[t]}={expected}" + ("(skipped)" if value == "skip" else ""))
+        assert c in self.live
+        return " ".join(["possible", self.path(c, self.tip), "evidence", *witness])
+
+    def compare(self, x, y):
+        if x not in self.names or y not in self.names:
+            return "reject unknown"
+        a, b = ids = tuple(sorted([self.names.index(x), self.names.index(y)]))
+        if a == b:
+            return "reject same"
+        if self.closed.intersection(ids):
+            return "reject closed"
+        pair = self.score(ids)
+        scores = self.scores(2)
+        if pair not in scores:
+            return "reject constant"
+        best = min(scores)
+        labels = ["worst", "squares", "width", "ids"]
+        by = next((labels[i] for i in range(4) if best[i] != pair[i]), "optimal")
+        text = self.pending() + " provisional " if self.open else ""
+        text += f"pair {self.detail(pair)} best {self.detail(best)} by {by}"
+        for tests in (ids, (b, a)):
+            pp, pf, fp, ff = map(len, self.groups(tests))
+            branches = [("pass", pp, pf), ("fail", fp, ff), ("skip", pp+fp, pf+ff)]
+            split = [f"{v}={p},{f}" + ("*" if p and f else "") for v, p, f in branches]
+            text += " then " + ">".join(self.names[t] for t in tests) + "[" + " ".join(split) + "]"
+        return text
 
     def execute(self, cmd):
+        if cmd.startswith("outlook "):
+            from itertools import product
+            if not self.open:
+                return "reject empty"
+            text = "outlook " + self.pending()
+            for branch in product(("pass", "fail", "skip"), repeat=len(self.open)):
+                trial = Search(self.text)
+                trial.closed = self.closed.union(self.open.values())
+                trial.live = [c for c in self.live if all(
+                    v == "skip" or (t in self.worlds[c]) == (v == "fail")
+                    for t, v in zip(self.open.values(), branch))]
+                text += " [" + "+".join(branch)
+                if trial.live:
+                    live = " ".join(self.names[c] for c in trial.live)
+                    text += f" live {live} -> {trial.plan(int(cmd[-1]))}]"
+                else:
+                    text += " conflict]"
+            return text
+        if cmd.startswith("why "):
+            return self.why(cmd.split()[1])
+        if cmd.startswith("compare "):
+            return self.compare(*cmd.split()[1:])
+        if cmd.startswith("mode "):
+            _, width, order = cmd.split()
+            if width not in ("1", "2", "3", "4"):
+                return "reject layout"
+            if order not in ("serial", "first", "last"):
+                return "reject order"
+            self.slots = int(width)
+            return "ready"
+        if self.slots and (cmd.startswith("plan ") or cmd.startswith("issue ") and not self.open):
+            _, self.saved = self.summary(self.slots, int(cmd[-1]))
         if cmd.startswith("hold "):
             _, width, budget = cmd.split()
             if width not in ("1", "2", "3", "4") or budget not in ("1", "2"):
@@ -83,7 +162,7 @@ class Search:
             return f"held {self.run}.{len(self.log)}"
         if cmd.startswith("deliver "):
             fault = cmd.split()[1]
-            if fault not in ("ok", "slot", "version", "missing", "count", "group", "size"):
+            if fault not in ("ok", "slot", "version", "missing", "duplicate", "count", "visits", "group", "size"):
                 return "reject fault"
             if self.held is None:
                 return "reject empty"
@@ -91,7 +170,7 @@ class Search:
             self.held = None
             if run != self.run or v != len(self.log):
                 return "reject stale"
-            if fault in ("slot", "version", "missing"):
+            if fault in ("slot", "version", "missing", "duplicate"):
                 return "reject identity"
             if fault != "ok":
                 return "reject contents"
@@ -232,7 +311,9 @@ class Search:
         self.previous = (width, budget)
         self.stats = (f"visits {visits} scores {n} groups {32*n} reply "
                       f"{64*width + 48*n + 72*leaders}")
-        return result + " " + self.execute(f"plan {budget}"), audit
+        if self.open:
+            result += " " + self.pending() + " provisional"
+        return result + " " + self.plan(budget), audit
 
     def hunt(self, cause, skips, budget, reverse):
         direction = "last" if reverse else "first"

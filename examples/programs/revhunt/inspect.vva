@@ -1,10 +1,27 @@
 // Check a complete ordered batch before replacing any saved cell. Neither
 // the number of examined choices nor their distribution is trusted.
 use crate::evidence::Evidence;
-use crate::worker::{self, Batch, Reply, Tag};
+use crate::worker::{self, Batch, Reply, Tag, Snapshot};
 use crate::layout;
 use crate::scoring::{self, Score};
 use crate::leaders::{self, Top};
+
+// The owner records the expected work when launching a batch. Another
+// round can change the baseline before a held batch arrives.
+#[derive(Clone, Copy)]
+pub struct Expected {
+    pub tag: Tag,
+    placements: usize,
+}
+
+pub fn expect(snapshot: Snapshot, saved: &Batch) -> Expected {
+    let placements = if worker::reusable(snapshot, saved) {
+        0
+    } else {
+        snapshot.possible.count_ones() as usize
+    };
+    Expected { tag: snapshot.tag, placements }
+}
 
 fn contents(e: &Evidence, sets: &[u64], r: &Reply, scan: &[Score]) -> bool {
     let mut at = 0usize;
@@ -57,18 +74,20 @@ fn identity(tag: Tag, batch: &Batch) -> bool {
     if batch.tag != tag || batch.replies.len() != tag.layout.width {
         return false;
     }
-    for i in 0..batch.replies.len() {
-        let r = &batch.replies[i];
-        if r.slot != i || r.tag != tag {
+    let mut seen = [false; 4];
+    for r in &batch.replies {
+        if r.tag != tag || r.slot >= tag.layout.width || seen[r.slot] {
             return false;
         }
+        seen[r.slot] = true;
     }
     true
 }
 
-pub fn check(e: &Evidence, sets: &[u64], tag: Tag, batch: &Batch)
+pub fn check(e: &Evidence, sets: &[u64], expected: Expected, batch: &Batch)
     -> Result<Top, &'static str>
 {
+    let tag = expected.tag;
     if tag != worker::tag(e, tag.layout) {
         return Err("stale");
     }
@@ -78,7 +97,7 @@ pub fn check(e: &Evidence, sets: &[u64], tag: Tag, batch: &Batch)
     let mut scan = scoring::scan(e, sets, tag.layout.budget);
     let mut combined = leaders::empty();
     for r in &batch.replies {
-        if !contents(e, sets, r, &scan) {
+        if !contents(e, sets, r, &scan) || r.visits != expected.placements * r.cells.len() {
             return Err("contents");
         }
         leaders::merge(&mut combined, &r.top);

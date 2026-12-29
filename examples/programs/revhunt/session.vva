@@ -1,0 +1,148 @@
+use crate::{comparison, outlook, why};
+// Only the owner handles commands. A single request line is a session.
+// Restart retains the graph, scheduling policy and any delayed proposal.
+// The latter is now stale and can be presented once for rejection.
+use crate::commands::Command;
+use crate::history::{self, History};
+use crate::evidence::{self, Evidence};
+use crate::tickets::{self, Desk};
+use crate::dispatch::{self, Mode};
+use crate::delivery::{self, Inbox};
+use crate::worker::{self, Batch};
+use crate::layout::Layout;
+use crate::{advice, ancestry, counters, inspect, leaders, partition, replay, rounds, scoring};
+
+pub struct Session {
+    pub graph: History,
+    pub sets: Vec<u64>,
+    evidence: Evidence,
+    desk: Desk,
+    saved: Batch,
+    inbox: Inbox,
+    mode: Mode,
+}
+
+pub fn start(graph: History) -> Session {
+    let sets = ancestry::build(&graph);
+    let evidence = evidence::start(&sets, 1);
+    Session {
+        graph,
+        sets,
+        evidence,
+        desk: tickets::new(),
+        saved: worker::empty(),
+        inbox: delivery::empty(),
+        mode: dispatch::default_mode(),
+    }
+}
+
+fn restart(s: &mut Session, out: &mut String) {
+    // At most one increment per command in the bounded script.
+    let run = s.evidence.run + 1;
+    s.desk = tickets::new();
+    s.evidence = evidence::start(&s.sets, run);
+    s.saved = worker::empty();
+    out.push_str(&format!("restart {}", run));
+}
+
+fn choose(s: &mut Session, budget: usize, issue: bool, out: &mut String) {
+    if issue && tickets::busy(&s.desk) {
+        out.push_str("reject busy");
+        return;
+    }
+    // Without a mode command use the ordinary serial reference. Selecting
+    // even one slot enables retained groups for planning and issuing.
+    let scan = scoring::scan(&s.evidence, &s.sets, budget);
+    let mut decision = advice::choose(&s.graph, scan);
+    if s.mode.slots != 0 {
+        let layout = Layout { width: s.mode.slots, budget };
+        let snapshot = worker::snapshot(&s.evidence, layout);
+        let mut batch = dispatch::launch(s.mode.order, snapshot, &s.sets, &s.saved);
+        let top = match inspect::check(&s.evidence, &s.sets, inspect::expect(snapshot, &s.saved), &batch) {
+            Ok(checked) => checked,
+            Err(why) => {
+                out.push_str(&format!("reject {}", why));
+                return;
+            }
+        };
+        decision.winner = leaders::at(&top, 0);
+        decision.runner = leaders::at(&top, 1);
+        dispatch::by_slot(&mut batch);
+        s.saved = batch;
+    }
+    if issue {
+        tickets::issue(&mut s.desk, &s.graph, s.evidence.run, decision.winner, out);
+    } else {
+        if tickets::busy(&s.desk) {
+            tickets::pending(&s.desk, &s.graph, out);
+            out.push_str(" provisional ");
+        }
+        advice::explain(&s.graph, &s.evidence, &s.sets, &decision, out);
+    }
+}
+
+pub fn apply(s: &mut Session, cmd: Command, out: &mut String) {
+    match cmd {
+        Command::Graph => {
+            out.push_str("graph");
+            history::graph(&s.graph, out);
+        }
+        Command::Causes => {
+            ancestry::explain(&s.graph, &s.sets, s.evidence.possible, out);
+        }
+        Command::Why(name) => why::explain(&s.graph, &s.sets, &s.evidence, name, out),
+        Command::Compare(a, b) => {
+            comparison::explain(&s.graph, &s.sets, &s.evidence, &s.desk, a, b, out);
+        }
+        Command::State => {
+            evidence::state(&s.graph, &s.evidence, out);
+        }
+        Command::Report(value, name) => {
+            let answer = tickets::manual(&s.desk, &s.graph, &s.sets, &mut s.evidence, name, value);
+            evidence::result(answer, out);
+        }
+        Command::Singles => partition::singles(&s.graph, &s.sets, &s.evidence, out),
+        Command::Rank => scoring::ranked(&s.graph, &s.evidence, &s.sets, out),
+        Command::Plan(budget) => choose(s, budget, false, out),
+        Command::Outlook(budget) => {
+            outlook::forecast(&s.graph, &s.sets, &s.evidence, &s.desk, budget, out);
+        }
+        Command::Issue(budget) => choose(s, budget, true, out),
+        Command::Pending => tickets::pending(&s.desk, &s.graph, out),
+        Command::Reply(reply) => {
+            let answer = tickets::accept(
+                &mut s.desk, &s.graph, &s.sets, &mut s.evidence,
+                reply.run, reply.serial, reply.name, reply.value,
+            );
+            evidence::result(answer, out);
+        }
+        Command::Restart => restart(s, out),
+        Command::Round(config) => {
+            rounds::run(
+                &s.graph, &s.sets, &s.evidence, &s.desk, &mut s.saved,
+                config, s.mode.order, out,
+            );
+        }
+        Command::Audit => rounds::audit(&s.graph, &s.saved, out),
+        Command::Cost => counters::report(&s.saved, out),
+        Command::Hold(config) => {
+            delivery::hold(
+                &mut s.inbox, &s.evidence, &s.sets, &s.saved,
+                config, s.mode.order, out,
+            );
+        }
+        Command::Deliver(fault) => {
+            delivery::deliver(
+                &mut s.inbox, &s.graph, &s.sets, &s.evidence,
+                &s.desk, &mut s.saved, fault, out,
+            );
+        }
+        Command::SetMode(mode) => {
+            s.mode = mode;
+            out.push_str("ready");
+        }
+        Command::Play(budget, reverse, tape) => {
+            replay::play(&s.graph, &s.sets, budget, reverse, tape, out);
+        }
+    }
+}
