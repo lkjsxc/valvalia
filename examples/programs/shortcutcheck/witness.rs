@@ -42,7 +42,7 @@ fn evaluate(text: &str) -> Checked<String> {
             "show" if i == 0 => {
                 fields(2)?;
                 mode = words[1];
-                if mode != "pairs" && mode != "parse" { return Err((n, 2, "mode")); }
+                if mode != "pairs" && mode != "lookup" && mode != "parse" { return Err((n, 2, "mode")); }
             }
             "map" if keys.is_empty() => {
                 fields(3)?;
@@ -88,6 +88,23 @@ fn evaluate(text: &str) -> Checked<String> {
         }
     }
     if !ended { return Err((text.lines().count() + 1, 1, "missing-end")); }
+    if mode == "lookup" {
+        let mut out = String::new();
+        for map in maps {
+            let mut paths = std::collections::BTreeSet::new();
+            for (_, keys, _) in &map.rows {
+                for j in 0..=keys.len() { paths.insert(&keys[..j]); }
+            }
+            for path in paths {
+                let (a, i) = map.rows.iter().find(|r| r.1 == path)
+                    .map(|r| (r.0, r.2)).unwrap_or(("-", 0));
+                let more = map.rows.iter().any(|r| r.1.len()>path.len() && r.1.starts_with(path));
+                out += &format!("node {} {i} {a} {} [{}]\n", map.name,
+                    if more { "+" } else { "." }, path.join(" "));
+            }
+        }
+        return Ok(out);
+    }
     if mode == "pairs" {
         let mut out = String::new();
         for mut map in maps {

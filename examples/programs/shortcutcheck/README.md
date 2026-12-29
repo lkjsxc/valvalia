@@ -1,0 +1,44 @@
+# Shortcut Check
+
+Read invented key maps and timed keys from a regular file called `scripts`.
+The program has no terminal input and never invokes an action.
+
+From the repository root, set `VALVALIA_COMPILER` to the compiler next to its
+`library` directory. Run the example or the comparisons with Rust 1.97 (rustup)
+and Python 3.
+
+```sh
+p=examples/programs/shortcutcheck
+"$VALVALIA_COMPILER" run "$p/main.vva" --no-store \
+  --library-dir "${VALVALIA_COMPILER%/*}/library" --engine native \
+  --grant source="$p/fixtures" --grant out
+python3 -B "$p/check.py" interpreter --through 3
+python3 -B "$p/check.py" native --through 3
+```
+
+## Scripts
+
+Separate independent scripts with a line containing one dot (LF on each side).
+Do not put a separator after the last one. A script may begin with `show parse`
+for normalized input, `show pairs` for all strict prefix pairs or `show lookup`
+for a tree walk checked against a full scan. In the walk, + means a longer
+choice exists and line 0 means there is no action here.
+
+1. Write `map NAME WAIT` once or twice. After each header write zero or more
+   `bind ACTION KEY ...` lines. Separate aliases on the same line with a
+   space-delimited `|`. Action names may repeat. Sequences must be unique
+   within a map. Pairs sort by the short sequence then the long one using
+   ASCII key names, with prefixes first.
+2. Write zero or more `key TIME KEY` lines. Key numbers start at 1 and follow
+   file order even at the same time. Finish with `end TIME`.
+3. Times are nondecreasing decimal milliseconds from 0 through 1,000,000,000.
+   Wait uses the same bound and must be positive. Names have 1–24 ASCII
+   letters, digits, underscores or hyphens. Empty lines do nothing.
+   Each map has at most 256 sequences of 1–16 keys, each script at most 4096
+   input keys. The line limit is 1024 bytes.
+
+The owner opens only `scripts` under the read-only directory grant `source`
+and writes to `out`. The UTF-8 input limit is 1 MiB and output limit is
+4 MiB for the whole file. A file error replaces all output. Each script is
+validated before replay. A script error gives a 1-based line, field and code.
+Each response ends with a dot line.

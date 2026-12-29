@@ -44,6 +44,13 @@ def cases(stage):
                              ("x y | z\nbind bar x y", "3 3 duplicate")]:
             yield f"map m 5\nbind foo {aliases}\nend 0", f"error {why}\n"
 
+    if stage >= 3:
+        yield ("show lookup\nmap a 1\nbind delta x | g x z\nbind go g\n"
+               "bind top g g\nmap b 2\nbind other g\nend 0"), (
+            "node a 0 - + []\nnode a 4 go + [g]\nnode a 5 top . [g g]\n"
+            "node a 0 - + [g x]\nnode a 3 delta . [g x z]\nnode a 3 delta . [x]\n"
+            "node b 0 - + []\nnode b 7 other . [g]\n")
+
 
 def run(cmd, timeout=45):
     result = subprocess.run(cmd, stdout=subprocess.PIPE, timeout=timeout, check=True)
@@ -77,7 +84,7 @@ def check(engine, stage, root):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 3), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 4), required=True)
     args = parser.parse_args()
     Path("target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir="target") as work:

@@ -1,0 +1,86 @@
+// Node zero is always the root. Children are kept in numeric order.
+// Bindings point back to their source rows, never to copies of names.
+use crate::model::{Map, Row};
+
+pub struct Table<'a> {
+    pub list: &'a [Row<'a>],
+}
+
+struct Edge {
+    key: usize,
+    target: usize,
+}
+
+struct Node {
+    row: Option<usize>,
+    edges: Vec<Edge>,
+}
+
+fn branch() -> Node {
+    Node { row: None, edges: Vec::new() }
+}
+
+pub struct Tree {
+    nodes: Vec<Node>,
+}
+
+// On a miss the insertion point tells the builder where to put the edge.
+fn search(edges: &[Edge], key: usize, comparisons: &mut usize) -> Result<usize, usize> {
+    let mut begin = 0usize;
+    let mut end = edges.len();
+    while begin < end {
+        let half = begin + (end - begin) / 2;
+        *comparisons += 1;
+        let candidate = edges[half].key;
+        if key == candidate {
+            return Ok(edges[half].target);
+        }
+        if key < candidate {
+            end = half;
+        } else {
+            begin = half + 1;
+        }
+    }
+    Err(begin)
+}
+
+impl Tree {
+    fn extend(&mut self, parent: usize, key: usize) -> usize {
+        let mut ignored = 0usize;
+        let result = search(&self.nodes[parent].edges, key, &mut ignored);
+        match result {
+            Ok(found) => found,
+            Err(at) => {
+                let target = self.nodes.len();
+                self.nodes.push(branch());
+                self.nodes[parent].edges.insert(at, Edge { key, target });
+                target
+            }
+        }
+    }
+
+    pub fn step(&self, node: usize, key: usize, comparisons: &mut usize) -> Option<usize> {
+        search(&self.nodes[node].edges, key, comparisons).ok()
+    }
+
+    pub fn binding(&self, node: usize) -> Option<usize> {
+        self.nodes[node].row
+    }
+
+    pub fn longer(&self, node: usize) -> bool {
+        !self.nodes[node].edges.is_empty()
+    }
+}
+
+pub fn build(map: &Map) -> Tree {
+    let mut tree = Tree { nodes: Vec::new() };
+    tree.nodes.push(branch());
+    for i in 0..map.rows.len() {
+        let mut node = 0usize;
+        for key in &map.rows[i].keys {
+            node = tree.extend(node, *key);
+        }
+        tree.nodes[node].row = Some(i);
+    }
+    tree
+}

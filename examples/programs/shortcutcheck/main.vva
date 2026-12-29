@@ -1,4 +1,6 @@
 mod model;
+mod tree;
+mod lookup;
 mod bindings;
 mod parse;
 
@@ -27,6 +29,9 @@ fn evaluate(text: &str) -> String {
         Ok(script) => {
             if script.mode == "pairs" {
                 return bindings::pairs(&script);
+            }
+            if script.mode == "lookup" {
+                return lookup::inspect(&script);
             }
             model::describe(&script)
         }
