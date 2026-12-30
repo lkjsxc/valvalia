@@ -9,8 +9,10 @@ type Path = Vec<Projection>;
 type Slot = (usize, Path);
 const SLOT_BORROW: &str = "keep a mutable borrow of a static reference slot local for reads or replacement";
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Promises {
+    // Optional requirements for closures whose inferred input is used as static.
+    inferred: BTreeMap<usize, Vec<Slot>>,
     // Each parameter index is relative to the selected function instance.
     inputs: BTreeMap<usize, Vec<Slot>>,
     // A named lifetime behind a mutable reference fixes that component,
@@ -144,6 +146,7 @@ impl Compiler<'_> {
             }
             if !named.is_empty() { promises.named.insert(*id, named); }
         }
+        self.closure_inputs(&mut promises)?;
         Ok(promises)
     }
 }
@@ -617,4 +620,189 @@ impl Builder<'_, '_> {
 
 pub(super) fn declared(source: &a::Program, ty: a::TypeId) -> bool {
     matches!(&source.types[ty].kind, a::Type::Ref { mutable: false, lifetime, .. } if lifetime == "'static")
+}
+
+// An inferred argument may never be used as static. First check without
+// strengthening any generic inputs. A second pass, when needed, checks
+// every caller and every write under the stronger requirements.
+pub(super) fn verify(program: &ir::Program, promises: Result<Promises>,
+    scopes: &mut BTreeMap<usize, crate::check::scoped::Scope>) -> Vec<a::Diagnostic> {
+    let mut promises = match promises {
+        Ok(promises) => promises,
+        Err(problem) => return vec![problem],
+    };
+    let inferred = std::mem::replace(&mut promises.inferred, BTreeMap::new());
+    if inferred.is_empty() { return problems(program, Ok(promises)); }
+    let original = problems(program, Ok(promises.clone()));
+    if original.is_empty() { return original; }
+    for (id, slots) in &inferred { require(&mut promises.inputs, *id, slots); }
+    let checked = problems(program, Ok(promises));
+    if !checked.is_empty() { return checked; }
+    // A call inside the closure may also ask the local region check for
+    // this fact. Supply it only after all corresponding inputs passed.
+    for id in inferred.keys() {
+        let Some(scope) = scopes.get_mut(id) else { continue; };
+        if scope.environment.is_none() { continue; }
+        let input = ir::InputLeaf { index: 1, projections: Vec::new() };
+        scope.parameters.insert(input, super::scoped_calls::region(0, "'static"));
+    }
+    checked
+}
+
+fn require(inputs: &mut BTreeMap<usize, Vec<Slot>>, id: usize, slots: &[Slot]) {
+    if !inputs.contains_key(&id) { inputs.insert(id, Vec::new()); }
+    let required = inputs.get_mut(&id).unwrap();
+    for slot in slots {
+        if !required.contains(slot) { required.push(slot.clone()); }
+    }
+}
+
+impl Compiler<'_> {
+    // For F: FnOnce(T) -> U, every occurrence of T in a value argument
+    // constrains the choice of T, even if the callee ignores that argument.
+    // A fresh reference in FnOnce(&str) supplies no such equation.
+    fn callable_slots(&self, source: usize, target: usize, at: usize, input: usize) -> Option<Vec<Slot>> {
+        let declaration = &self.source.functions[source];
+        let parameter = declaration.params.get(at)?;
+        let a::Type::Path(name) = &self.source.types[parameter.ty].kind else { return None; };
+        if name.declaration.is_some() || name.qualification.is_some() || !name.args.is_empty()
+            || !declaration.predicates.is_empty() { return None; }
+        for generic in &declaration.generics {
+            if generic.name != name.name || generic.bounds.len() != 1 { continue; }
+            let bound = generic.bounds[0];
+            if !self.is_callable_bound(bound) { continue; }
+            let a::Type::Path(formal) = &self.source.types[bound].kind else { continue; };
+            if formal.args.len() != 2 { continue; }
+            let a::Type::Tuple(args) = &self.source.types[formal.args[0]].kind else { continue; };
+            if args.len() != 1 { continue; }
+            let leaves = self.region_leaves(source, args[0], input);
+            if leaves.len() != 1 || !matches!(&leaves[0].label, Label::Parameter(_, path) if path.is_empty()) {
+                continue;
+            }
+            // A second bound can fix the same type independently of the
+            // value arguments, e.g. G: FnOnce() -> T. Require a single
+            // equation until those other obligations are checked too.
+            if self.families(source).determined(&leaves[0].label) { return None; }
+            for other in self.scoped_parameters(source) {
+                if other.name != generic.name && !other.bounds.is_empty() { return None; }
+            }
+            if let a::FunctionOwner::Implementation(owner) = self.source.function_owner(a::FunctionId { index: source }) {
+                if !self.source.impls[owner.index].predicates.is_empty() { return None; }
+            }
+            let mut slots = Vec::new();
+            for (index, argument) in declaration.params.iter().enumerate() {
+                if index == at { continue; }
+                let ty = self.functions[target].locals[index].ty;
+                for leaf in self.all_region_leaves(source, argument.ty, ty) {
+                    if leaf.label != leaves[0].label { continue; }
+                    if leaf.preserve || leaf.mutable_storage { return None; }
+                    for step in &leaf.path {
+                        if !matches!(step, Projection::Field(_) | Projection::VariantField(_, _)) { return None; }
+                    }
+                    slots.push((index, leaf.path));
+                }
+            }
+            if !slots.is_empty() { return Some(slots); }
+        }
+        None
+    }
+
+    // Start only from declared lifetimes or image data. A function returning
+    // a short borrow can happen to return a literal on every observed path.
+    // An inactive variant cannot establish a type argument either.
+    fn static_actual(&self, sources: &BTreeMap<usize, usize>, caller: usize,
+        flow: &store_flow::Flow<'_>, start: Slot) -> bool {
+        let function = &self.functions[caller];
+        let mut pending = vec![start];
+        let mut seen = BTreeSet::new();
+        while let Some((local, path)) = pending.pop() {
+            if !seen.insert(local) { return false; }
+            let ty = function.locals[local].ty;
+            if local < function.params {
+                let Some(source) = sources.get(&caller) else { return false; };
+                let syntax = self.source.functions[*source].params[local].ty;
+                return self.static_leaf(syntax, ty, &path);
+            }
+            let Some(defs) = flow.definitions.get(&local) else { return false; };
+            if defs.len() != 1 { return false; }
+            let op = &function.body[defs[0]].op;
+            match op {
+                Op::Text { .. } | Op::ImageRef { .. } => return path.is_empty(),
+                Op::Call { function: target, .. } => {
+                    let Some(source) = sources.get(target) else { return false; };
+                    return self.static_leaf(self.source.functions[*source].result, ty, &path);
+                }
+                Op::Read { .. } | Op::Struct { .. } | Op::Variant { .. } => flow.step(op, &path, &path, &mut pending),
+                _ => return false,
+            }
+        }
+        false
+    }
+
+    fn static_leaf(&self, syntax: usize, ty: usize, path: &[Projection]) -> bool {
+        for leaf in self.stored_regions(syntax, ty) {
+            if leaf.path.as_slice() == path && !leaf.preserve && leaf.label == Label::Static { return true; }
+        }
+        false
+    }
+
+    fn closure_inputs(&self, promises: &mut Promises) -> Result<()> {
+        let mut sources = BTreeMap::new();
+        for (source, id) in self.authored_bodies() { sources.insert(id, source); }
+        for (caller, body) in &self.scoped_bodies {
+            if body.constructions.is_empty() { continue; }
+            let function = &self.functions[*caller];
+            let mut entries = BTreeMap::new();
+            for constructions in body.constructions.values() {
+                for entry in constructions { entries.insert(entry.place.local, entry.function); }
+            }
+            let flow = store_flow::Flow::new(&self.types, &self.functions, function);
+            for instruction in &function.body {
+                let Op::Call { function: target, args, .. } = &instruction.op else { continue; };
+                let Some(source) = sources.get(target) else { continue; };
+                for (index, local) in args.iter().enumerate() {
+                    let Some(entry) = entries.get(local) else { continue; };
+                    let closure = &self.functions[*entry];
+                    if closure.params != 2 { continue; }
+                    let input = closure.locals[1].ty;
+                    if !matches!(self.types[input].kind, ir::TypeKind::Ref { mutable: false, .. }) { continue; }
+                    let bounds = self.callable_region_bounds(function.locals[*local].ty);
+                    if bounds.len() != 1 || bounds[0].arguments.len() != 1 { continue; }
+                    let syntax = bounds[0].arguments[0];
+                    let written = declared(self.source, syntax);
+                    match &self.source.types[syntax].kind {
+                        a::Type::Infer => {}
+                        a::Type::Ref { mutable: false, lifetime, .. }
+                            if written || lifetime.is_empty() || lifetime == "'_" => {}
+                        _ => continue,
+                    }
+                    let Some(slots) = self.callable_slots(*source, *target, index, input) else { continue; };
+                    let mut complete = true;
+                    for (arg, path) in &slots {
+                        if !self.static_actual(&sources, *caller, &flow, (args[*arg], path.clone())) { complete = false; }
+                    }
+                    if !complete { continue; }
+                    let inputs = if written { &mut promises.inputs } else { &mut promises.inferred };
+                    let argument = [(1usize, Vec::<Projection>::new())];
+                    require(inputs, *entry, &argument);
+                    for ((ty, _), wrapper) in &self.closures.wrappers {
+                        if *ty == function.locals[*local].ty { require(inputs, *wrapper, &argument); }
+                    }
+                    require(inputs, *target, &slots);
+                }
+            }
+        }
+        for (id, body) in &self.scoped_bodies {
+            if body.environment.is_none() || promises.inputs.contains_key(id) { continue; }
+            for parameter in &body.parameters {
+                if parameter.region.is_static() && parameter.place.projections.is_empty() {
+                    let span = a::Span { file: self.functions[*id].file, line: parameter.created.0,
+                        column: parameter.created.1, ..a::Span::default() };
+                    return Err(err(span, "E_UNSUPPORTED",
+                        "a static closure input requires a matching static argument at a generic call"));
+                }
+            }
+        }
+        Ok(())
+    }
 }

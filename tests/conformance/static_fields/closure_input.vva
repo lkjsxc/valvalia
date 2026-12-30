@@ -1,0 +1,22 @@
+// expect: value 22
+// witness: {}
+struct Failure { why: &'static str }
+fn raw(text: &str, ok: bool) -> Result<&str, &'static str> {
+    if ok { Ok(text) } else { Err("bad") }
+}
+fn size(text: &str, ok: bool) -> usize {
+    match raw(text, ok).map_err(|why| Failure { why }) {
+        Ok(value) => value.len(),
+        Err(error) => error.why.len(),
+    }
+}
+fn apply<T, U, F: FnOnce(T) -> U>(value: T, f: F) -> U { f(value) }
+fn invoke<T, U, F: FnMut(T) -> U>(value: T, mut f: F) -> U { f(value) }
+fn count(s: &'static str) -> usize { s.len() }
+pub fn probe() -> usize {
+    let s = String::from("apple");
+    let note = apply("orchard!", |why: &'static str| Failure { why });
+    let n = invoke("pear", |s: &str| count(s));
+    let tag = apply("hi", |why: &str| Failure { why });
+    n + tag.why.len() + size(&s, true) + size(&s, false) + note.why.len()
+}

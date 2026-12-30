@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+// witness: {}
+struct Failure { why: &'static str }
+fn raw(text: &str) -> Result<&'static str, &str> { Err(text) }
+fn convert(text: &str) -> Result<&'static str, Failure> {
+    raw(text).map_err(|why| Failure { why })
+}
+pub fn probe() -> usize { convert("bad").is_err() as usize }

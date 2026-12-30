@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {}
+struct Failure { why: &'static str }
+fn apply<T, U, F: FnOnce(T) -> U>(value: T, _other: T, f: F) -> U { f(value) }
+fn convert(text: &str) -> Failure { apply("bad", text, |why| Failure { why }) }
+pub fn probe() -> usize { convert("example").why.len() }

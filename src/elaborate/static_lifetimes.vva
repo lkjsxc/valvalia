@@ -118,6 +118,17 @@ pub(super) fn annotations(source: &a::Program) -> Result<()> {
         }
     }
     for expression in &source.exprs {
+        // A written input needs a corresponding call obligation. Only an
+        // inline argument is eligible, and static_values checks its binding.
+        match &expression.kind {
+            a::Expr::Call { args, .. } | a::Expr::Method { args, .. } => for arg in args {
+                let a::Expr::Closure { params, .. } = &source.exprs[*arg].kind else { continue; };
+                if params.len() == 1 && super::static_values::declared(source, params[0].ty) {
+                    outputs[params[0].ty] = true;
+                }
+            },
+            _ => {}
+        }
         if let a::Expr::Closure { result: Some(ty), .. } = &expression.kind {
             if super::static_values::declared(source, *ty) { outputs[*ty] = true; }
         }

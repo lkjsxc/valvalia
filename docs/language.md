@@ -3504,6 +3504,16 @@ captured reference origins, arguments or static storage, with per-leaf contracts
 A closure with a [written shared static result](../tests/conformance/closure_values/static_result.vva)
 must return a view of static storage on every path, including when the caller
 uses the result immediately.
+An [inline closure](../tests/conformance/static_fields/closure_input.vva) passed
+to a generic function with a single unary callable bound can store a shared
+input as static when every matching argument supplies a literal or a declared
+static view. The input can be inferred, elided or explicitly static. A
+[second producer](../tests/conformance/static_fields/reject_closure_producer.vva)
+can constrain the same type and falls outside this rule. The
+[other variant](../tests/conformance/static_fields/reject_closure_input.vva)
+cannot establish the input lifetime, and an
+[unused argument](../tests/conformance/static_fields/reject_closure_sibling.vva)
+of the same parameter type constrains it too.
 Checked body observations may narrow candidate origins, followed by full independent
 IR checking; they grant no authority. Disjoint mutable outputs stay disjoint, and
 shared results may outlive reference-only environments while owners live.

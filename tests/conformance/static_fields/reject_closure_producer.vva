@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {}
+struct Tag { text: &'static str }
+fn apply<T, U, F: FnOnce(T) -> U, G: FnOnce() -> T>(x: T, f: F, _g: G) -> U { f(x) }
+fn size(s: &str) -> usize { apply("bad", |text| Tag { text }, || s).text.len() }
+pub fn probe() -> usize { size("fruit") }
