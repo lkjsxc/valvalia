@@ -1280,7 +1280,9 @@ impl<I: Iterator> Iterator for StepBy<I> {
     fn next(&mut self) -> Option<I::Item> {
         if self.started { return self.iterator.__valvalia_nth(self.gap); }
         self.started = true;
-        self.iterator.next()
+        // Even the first step uses nth. On a reversed take with no steps
+        // left, nth(0) consumes the tail of a borrowed source.
+        self.iterator.__valvalia_nth(0)
     }
     fn size_hint(&self) -> (usize, Option<usize>) {
         let (lower, upper) = self.iterator.size_hint();

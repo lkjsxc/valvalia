@@ -1,0 +1,22 @@
+// expect: value 3423421
+// The skipped items 3 and 4 drop before 2. Hold item 1 until after the poll.
+use std::cell::Cell;
+struct Mark<'a> { id: usize, trace: &'a Cell<usize> }
+impl<'a> Drop for Mark<'a> {
+    fn drop(&mut self) { self.trace.set(self.trace.get() * 10 + self.id); }
+}
+pub fn probe() -> usize {
+    let trace = Cell::new(0usize);
+    let mut row = Vec::new();
+    for id in 1usize..5 { row.push(Mark { id, trace: &trace }); }
+    let mut source = row.into_iter();
+    let mut page = source.by_ref().take(1).rev().step_by(2);
+    let first = page.next_back().unwrap();
+    if first.id != 1 || trace.get() != 0 { return 1; }
+    if page.next().is_some() { return 2; }
+    let during = trace.get();
+    drop(page);
+    drop(first);
+    drop(source);
+    during * 10000 + trace.get()
+}
