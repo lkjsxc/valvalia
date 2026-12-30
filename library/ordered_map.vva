@@ -1127,3 +1127,12 @@ impl<'a, IR, V> crate::iter::DoubleEndedIterator for ValuesMut<'a, IR, V> {
 }
 impl<'a, IR, V> crate::iter::ExactSizeIterator for ValuesMut<'a, IR, V> { fn len(&self) -> usize { self.remaining } }
 impl<'a, IR, V> crate::iter::FusedIterator for ValuesMut<'a, IR, V> {}
+
+impl<'a, IR, V> crate::iter::FusedIterator for Range<'a, IR, V> {}
+impl<'a, IR: PartialOrd, V, F: FnMut(&IR, &mut V) -> bool> crate::iter::FusedIterator for ExtractIf<'a, IR, V, F> {}
+impl<'a, IR, V> crate::iter::FusedIterator for Iter<'a, IR, V> {}
+impl<'a, IR, V> crate::iter::FusedIterator for Keys<'a, IR, V> {}
+impl<'a, IR, V> crate::iter::FusedIterator for Values<'a, IR, V> {}
+impl<IR, V> crate::iter::FusedIterator for IntoIter<IR, V> {}
+impl<IR, V> crate::iter::FusedIterator for IntoKeys<IR, V> {}
+impl<IR, V> crate::iter::FusedIterator for IntoValues<IR, V> {}

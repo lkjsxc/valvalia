@@ -1,0 +1,31 @@
+// expect: value 4
+// witness: {}
+use std::collections::{BTreeSet, HashSet};
+use std::iter::FusedIterator;
+
+fn exhaust<I: FusedIterator>(mut i: I) -> usize {
+    let mut count = 0usize;
+    while i.next().is_some() { count += 1; }
+    assert!(i.next().is_none() && i.next().is_none());
+    count
+}
+
+pub fn probe() -> usize {
+    let mut a = BTreeSet::new();
+    let mut b = BTreeSet::new();
+    let mut c = HashSet::new();
+    let mut d = HashSet::new();
+    for k in 1usize..3 {
+        a.insert(k);
+        b.insert(k + 1);
+        c.insert(k);
+        d.insert(k + 1);
+    }
+    assert!(exhaust(a.iter()) == 2 && exhaust(c.iter()) == 2);
+    assert!(exhaust(a.difference(&b)) == 1 && exhaust(c.difference(&d)) == 1);
+    assert!(exhaust(a.intersection(&b)) == 1 && exhaust(c.intersection(&d)) == 1);
+    assert!(exhaust(a.union(&b)) == 3 && exhaust(c.union(&d)) == 3);
+    assert!(exhaust(a.symmetric_difference(&b)) == 2 && exhaust(c.symmetric_difference(&d)) == 2);
+    assert!(exhaust(d.drain()) == 2);
+    exhaust(a.into_iter()) + exhaust(c.into_iter())
+}

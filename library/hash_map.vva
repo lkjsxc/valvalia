@@ -532,3 +532,12 @@ impl<'a, K: Eq + Hash + Borrow<T>, V, S: BuildHasher, T: ?Sized + Hash + Eq> cra
         match self.get(index) { Some(value) => value, None => panic!("no entry found for key") }
     }
 }
+
+impl<'a, K, V> crate::iter::FusedIterator for Iter<'a, K, V> {}
+impl<'a, K, V> crate::iter::FusedIterator for Keys<'a, K, V> {}
+impl<'a, K, V> crate::iter::FusedIterator for Values<'a, K, V> {}
+impl<K, V> crate::iter::FusedIterator for IntoIter<K, V> {}
+impl<'a, K, V> crate::iter::FusedIterator for Drain<'a, K, V> {}
+impl<K, V> crate::iter::FusedIterator for IntoKeys<K, V> {}
+impl<K, V> crate::iter::FusedIterator for IntoValues<K, V> {}
+impl<'a, K, V, S, F: FnMut(&K, &mut V) -> bool> crate::iter::FusedIterator for ExtractIf<'a, K, V, S, F> {}

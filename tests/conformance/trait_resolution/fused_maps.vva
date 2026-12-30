@@ -1,0 +1,32 @@
+// expect: value 6
+// witness: {}
+use std::collections::{BTreeMap, HashMap};
+use std::iter::FusedIterator;
+
+fn exhaust<I: FusedIterator>(mut i: I) -> usize {
+    let mut count = 0usize;
+    while i.next().is_some() { count += 1; }
+    assert!(i.next().is_none() && i.next().is_none());
+    count
+}
+
+pub fn probe() -> usize {
+    let mut tree = BTreeMap::new();
+    let mut hash = HashMap::new();
+    for k in 0usize..12 {
+        tree.insert(k, k + 1);
+        hash.insert(k, k + 1);
+    }
+    tree.remove(&3);
+    hash.remove(&3);
+    assert!(exhaust(tree.range(2..6)) == 3);
+    assert!(exhaust(tree.iter()) == 11 && exhaust(hash.iter()) == 11);
+    assert!(exhaust(tree.keys()) == 11 && exhaust(hash.keys()) == 11);
+    assert!(exhaust(tree.values()) == 11 && exhaust(hash.values()) == 11);
+    assert!(exhaust(tree.extract_if(.., |k, _| *k < 9)) == 8);
+    assert!(exhaust(hash.extract_if(|k, _| *k < 9)) == 8);
+    assert!(exhaust(tree.clone().into_keys()) == 3 && exhaust(hash.clone().into_keys()) == 3);
+    assert!(exhaust(tree.clone().into_values()) == 3 && exhaust(hash.clone().into_values()) == 3);
+    assert!(exhaust(hash.clone().into_iter()) == 3);
+    exhaust(tree.into_iter()) + exhaust(hash.drain())
+}

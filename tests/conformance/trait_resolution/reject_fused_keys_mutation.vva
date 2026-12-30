@@ -1,0 +1,11 @@
+// expect: reject E_BORROW 9
+// witness: {"rustAccept":false,"rustCode":"E0502"}
+use std::collections::BTreeMap;
+fn count<I: std::iter::FusedIterator>(i: I) -> usize { i.count() }
+pub fn probe() -> usize {
+    let mut m = BTreeMap::new();
+    m.insert(1usize, 2usize);
+    let i = m.keys();
+    m.insert(3, 4);
+    count(i)
+}

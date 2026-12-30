@@ -1,0 +1,21 @@
+// expect: value 1
+// witness: {}
+// The exhausted iterator retains the predicate until the adapter drops.
+use std::collections::HashMap;
+use std::cell::Cell;
+use std::iter::FusedIterator;
+struct Token<'a>(&'a Cell<usize>);
+impl<'a> Drop for Token<'a> { fn drop(&mut self) { self.0.set(self.0.get() + 1); } }
+fn check<I: FusedIterator>(i: I, log: &Cell<usize>) {
+    let mut f = i.fuse();
+    assert!(f.next().is_none() && f.next().is_none());
+    assert!(log.get() == 0);
+}
+pub fn probe() -> usize {
+    let mut map = HashMap::new();
+    map.insert(1usize, 1usize);
+    let log = Cell::new(0usize);
+    let token = Token(&log);
+    check(map.extract_if(move |_, _| { let _keep = &token; false }), &log);
+    log.get()
+}

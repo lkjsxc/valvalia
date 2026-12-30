@@ -1,0 +1,12 @@
+// expect: reject E_TRAIT 12
+// witness: {"rustAccept":false,"rustCode":"E0277"}
+use std::iter::FusedIterator;
+struct Empty;
+impl Iterator for Empty {
+    type Item = usize;
+    fn next(&mut self) -> Option<usize> { None }
+    fn size_hint(&self) -> (usize, Option<usize>) { (0, Some(0)) }
+}
+impl ExactSizeIterator for Empty { fn len(&self) -> usize { 0 } }
+fn needs_end<I: FusedIterator>(i: I) -> usize { i.count() }
+pub fn probe() -> usize { needs_end(Empty) }

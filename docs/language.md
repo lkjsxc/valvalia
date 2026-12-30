@@ -3671,7 +3671,13 @@ is an ordinary marker trait extending `Iterator`. It promises that after `next`
 returns `None`, later calls return `None` too. The library implements it for
 Vec and array iterators, slice iterators, integer ranges, Option and Result
 iterators, [text iterators, empty, once_with and repeat_with](../tests/conformance/trait_resolution/fused_text_sources.vva),
-and adapters that preserve exhaustion. [`from_fn`](../tests/conformance/trait_resolution/reject_fused_from_fn.vva)
+and adapters that preserve exhaustion. It also covers the iterators of
+[ordered and hash maps](../tests/conformance/trait_resolution/fused_maps.vva),
+[sets and their set operations](../tests/conformance/trait_resolution/fused_sets.vva),
+[`VecDeque` and `LinkedList`](../tests/conformance/trait_resolution/fused_deque_list.vva).
+For a fused source, `fuse()` keeps the iterator after exhaustion, including
+[the predicate captured by `extract_if`](../tests/conformance/trait_resolution/fused_extract_drop.vva).
+[`from_fn`](../tests/conformance/trait_resolution/reject_fused_from_fn.vva)
 can resume after returning `None`. The `map` adapter requires
 a [fused source](../tests/conformance/trait_resolution/reject_unfused_iterator.vva).
 `fuse()` remembers exhaustion even if the source can resume.

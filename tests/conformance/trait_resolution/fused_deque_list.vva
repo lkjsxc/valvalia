@@ -1,0 +1,30 @@
+// expect: value 6
+// witness: {}
+use std::collections::{LinkedList, VecDeque};
+use std::iter::FusedIterator;
+
+fn ends<I: DoubleEndedIterator + FusedIterator>(mut i: I) -> usize {
+    let mut count = 0usize;
+    while i.next_back().is_some() {
+        count += 1;
+        if i.next().is_none() { break; }
+        count += 1;
+    }
+    assert!(i.next().is_none() && i.next_back().is_none() && i.next().is_none());
+    count
+}
+
+pub fn probe() -> usize {
+    let mut q = VecDeque::new();
+    let mut list = LinkedList::new();
+    assert!(ends(q.iter()) == 0 && ends(list.iter()) == 0);
+    for k in 1usize..3 {
+        q.push_back(k);
+        list.push_back(k);
+    }
+    q.push_front(3);
+    list.push_front(3);
+    assert!(ends(q.iter()) == 3 && ends(list.iter()) == 3);
+    assert!(ends(q.iter_mut()) == 3 && ends(list.iter_mut()) == 3);
+    ends(q.into_iter()) + ends(list.into_iter())
+}

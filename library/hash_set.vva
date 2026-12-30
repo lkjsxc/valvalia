@@ -152,3 +152,10 @@ impl<T: Eq + Hash, S: BuildHasher + crate::prelude::Default> HashSet<T, S> {
         <Self as crate::iter::FromIterator<T>>::from_iter(values)
     }
 }
+
+impl<T> crate::iter::FusedIterator for IntoIter<T> {}
+impl<'a, T> crate::iter::FusedIterator for Drain<'a, T> {}
+impl<'a, T: Hash + Eq, S: BuildHasher> crate::iter::FusedIterator for Difference<'a, T, S> {}
+impl<'a, T: Hash + Eq, S: BuildHasher> crate::iter::FusedIterator for Intersection<'a, T, S> {}
+impl<'a, T: Hash + Eq, S: BuildHasher> crate::iter::FusedIterator for Union<'a, T, S> {}
+impl<'a, T: Hash + Eq, S: BuildHasher> crate::iter::FusedIterator for SymmetricDifference<'a, T, S> {}

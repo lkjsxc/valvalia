@@ -407,3 +407,7 @@ impl<T: crate::hash::Hash> crate::hash::Hash for VecDeque<T> {
         for value in self.iter() { value.hash(&mut *state); }
     }
 }
+
+impl<'a, T> crate::iter::FusedIterator for Iter<'a, T> {}
+impl<'a, T> crate::iter::FusedIterator for IterMut<'a, T> {}
+impl<T> crate::iter::FusedIterator for IntoIter<T> {}
