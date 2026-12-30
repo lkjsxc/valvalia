@@ -1,0 +1,24 @@
+// expect: output 4243414445
+struct Mark { out: Stdout, byte: u8 }
+impl Drop for Mark {
+    fn drop(&mut self) { self.out.write(&[self.byte]); }
+}
+fn mark(world: &mut World, byte: u8) -> Mark {
+    Mark { out: world.stdout(), byte }
+}
+
+pub fn main(mut world: World) {
+    let mut v = vec![mark(&mut world, 65u8), mark(&mut world, 67u8),
+                     mark(&mut world, 68u8), mark(&mut world, 69u8)];
+    v.insert(1, mark(&mut world, 66u8));
+    drop(v.remove(1));
+    v.swap(0, 2);
+    drop(v.swap_remove(1));
+    assert_eq!(v.len(), 3usize);
+    assert_eq!(v[0].byte, 68u8);
+    assert_eq!(v[1].byte, 69u8);
+    assert_eq!(v[2].byte, 65u8);
+    drop(v.pop().unwrap());
+    drop(v.remove(0));
+    drop(v);
+}

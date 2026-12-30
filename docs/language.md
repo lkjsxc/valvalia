@@ -1691,7 +1691,16 @@ preserves existing order and shifts the suffix using owned replacements, in
 linear time. Both support affine elements without Copy, Clone or Default.
 Removal requires index < len; insertion permits index == len. Invalid indices
 panic before changing the vector. These are ordinary checked library methods
-over pop/replace/push; they add no ownership escape or runtime primitive.
+over pop, replace and push.
+
+`Vec::remove(index)` preserves the order of the remaining elements. It
+panics before mutation if the index is out of bounds. Like `swap_remove`,
+it returns the element with its stored views intact. A [name in a recursive
+record](../tests/conformance/container_views/recursive_vec_remove.vva)
+can outlive the vector when the text it refers to lives long enough.
+[Insertion and exchange](../tests/conformance/container_views/recursive_vec_permute.vva)
+preserve those views too. The [referent must outlive the
+view](../tests/conformance/container_views/reject_recursive_vec_remove.vva).
 
 On [`Vec`](../tests/conformance/std_collections/reservation_hints.vva) and
 [`String`](../tests/conformance/std_collections/string_reservation_hints.vva),
