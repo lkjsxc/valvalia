@@ -1,0 +1,9 @@
+// expect: reject E_UNSUPPORTED 9
+// witness: {"rustAccept":false,"rustCode":"E0599"}
+struct Plain;
+impl Iterator for Plain {
+    type Item = usize;
+    fn next(&mut self) -> Option<usize> { None }
+    fn size_hint(&self) -> (usize, Option<usize>) { (0, Some(0)) }
+}
+pub fn probe() -> usize { Plain.len() }

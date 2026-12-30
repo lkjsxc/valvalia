@@ -1,0 +1,9 @@
+// expect: trap R0005
+struct Inconsistent;
+impl Iterator for Inconsistent {
+    type Item = usize;
+    fn next(&mut self) -> Option<usize> { None }
+    fn size_hint(&self) -> (usize, Option<usize>) { (0, Some(1)) }
+}
+impl ExactSizeIterator for Inconsistent {}
+pub fn probe() -> usize { Inconsistent.len() }

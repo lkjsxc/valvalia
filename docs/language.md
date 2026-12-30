@@ -3658,7 +3658,11 @@ and [bounded integer ranges](../tests/conformance/pass/core_range_iteration.vva)
 Both ends of a range share one remaining interval. An inclusive singleton yields
 once from either end, even at the integer minimum or maximum.
 `enumerate().rev()` on slices retains original indices and element origins.
-`ExactSizeIterator::len` reports remaining elements. Owning iteration uses
+The [default `ExactSizeIterator::len`](../tests/conformance/library_slice4/exact_default_len.vva)
+calls `Iterator::size_hint` once and returns the lower bound. It
+[traps](../tests/conformance/library_slice4/exact_default_mismatch.vva) if
+the upper bound is absent or differs from the lower bound. An implementation
+can supply its own `len`. Owning iteration uses
 front/back cursors over ordinary optional slots; partially consumed iterators
 drop the remaining payloads in forward order.
 

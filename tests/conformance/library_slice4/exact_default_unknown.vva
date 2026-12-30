@@ -1,0 +1,8 @@
+// expect: trap R0005
+struct Unknown;
+impl Iterator for Unknown {
+    type Item = usize;
+    fn next(&mut self) -> Option<usize> { None }
+}
+impl ExactSizeIterator for Unknown {}
+pub fn probe() -> usize { Unknown.len() }

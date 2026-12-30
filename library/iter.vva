@@ -1804,7 +1804,12 @@ impl<'a, T: Clone, I: DoubleEndedIterator + Iterator<Item = &'a T>> DoubleEndedI
 
 /// Exact remaining length lets enumerate retain the original index at either end.
 pub trait ExactSizeIterator: Iterator {
-    fn len(&self) -> usize;
+    /// Both bounds must give the same number of remaining items.
+    fn len(&self) -> usize {
+        let (lower, upper) = Iterator::size_hint(self);
+        assert!(upper == Some(lower));
+        lower
+    }
 }
 impl<'a, T> ExactSizeIterator for Iter<'a, T> {
     fn len(&self) -> usize { self.end - self.index }

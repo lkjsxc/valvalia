@@ -1,0 +1,36 @@
+// expect: value 32104
+// witness: {}
+use std::cell::Cell;
+
+struct Pages<'a> { left: usize, reads: &'a Cell<usize> }
+impl<'a> Iterator for Pages<'a> {
+    type Item = usize;
+    fn next(&mut self) -> Option<usize> {
+        if self.left == 0 { return None; }
+        self.left -= 1;
+        Some(self.left)
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.reads.set(self.reads.get() + 1);
+        (self.left, Some(self.left))
+    }
+}
+impl<'a> ExactSizeIterator for Pages<'a> {}
+// A same-named inherent method must not supply the trait's bounds.
+impl<'a> Pages<'a> {
+    fn size_hint(&self) -> (usize, Option<usize>) { (9, Some(9)) }
+}
+fn remaining<I: ExactSizeIterator>(items: &I) -> usize { items.len() }
+pub fn probe() -> usize {
+    let reads = Cell::new(0usize);
+    let mut pages = Pages { left: 3, reads: &reads };
+    assert!(pages.size_hint().0 == 9);
+    let mut n = pages.len();
+    assert!(pages.next() == Some(2));
+    n = n * 10 + remaining(&pages);
+    assert!(pages.next() == Some(1));
+    n = n * 10 + ExactSizeIterator::len(&pages);
+    assert!(pages.next() == Some(0));
+    n = n * 10 + pages.len();
+    n * 10 + reads.get()
+}
