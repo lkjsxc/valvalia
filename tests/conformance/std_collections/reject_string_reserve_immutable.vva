@@ -1,0 +1,7 @@
+// expect: reject E_BORROW 5
+// witness: {"rustAccept":false}
+pub fn probe() -> usize {
+    let s = String::from("abc");
+    s.reserve_exact(1);
+    s.len()
+}

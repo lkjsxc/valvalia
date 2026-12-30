@@ -167,6 +167,13 @@ impl String {
         crate::sequence::reserve_hint(self.len(), additional);
     }
 
+    pub fn reserve_exact(&mut self, additional: usize) {
+        crate::sequence::reserve_hint(self.len(), additional);
+    }
+
+    // Retaining the current allocation satisfies the shrink hint.
+    pub fn shrink_to_fit(&mut self) {}
+
     pub fn clear(&mut self) {
         __valvalia_text_truncate(&mut self.text, 0);
     }

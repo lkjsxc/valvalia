@@ -6,5 +6,7 @@ pub fn probe() -> usize {
     v.reserve_exact(limit - 1);
     let mut s = String::from("日");
     s.reserve(limit - 3);
+    s.reserve_exact(limit - 3);
+    s.shrink_to_fit();
     v.len() + s.len()
 }
