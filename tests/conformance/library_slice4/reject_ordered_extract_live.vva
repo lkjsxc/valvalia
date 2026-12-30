@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+use std::collections::BTreeMap;
+pub fn probe() -> usize {
+    let mut map: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut iter = map.extract_if(1usize..3, |_, _| true);
+    map.insert(1, 2);
+    iter.next().unwrap().1
+}
