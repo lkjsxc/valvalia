@@ -1,0 +1,17 @@
+// expect: value 4
+// witness: {}
+use std::collections::BTreeSet;
+use std::ops::{Bound, RangeBounds};
+struct Text;
+impl RangeBounds<str> for Text {
+    fn start_bound(&self) -> Bound<&str> { Bound::Included("bb") }
+    fn end_bound(&self) -> Bound<&str> { Bound::Excluded("dd") }
+}
+pub fn probe() -> usize {
+    let mut s: BTreeSet<String> = BTreeSet::new();
+    for key in ["cc", "dd", "aa", "bb"] { s.insert(String::from(key)); }
+    let mut r = s.range::<str, _>(Text);
+    assert_eq!(r.next().unwrap().as_str(), "bb");
+    assert_eq!(r.next_back().unwrap().as_str(), "cc");
+    s.range::<str, _>(..).count()
+}

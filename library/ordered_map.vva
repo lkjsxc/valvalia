@@ -419,7 +419,7 @@ impl<IR: Ord, V> BTreeMap<IR, V> {
     // The first node whose key satisfies a lower bound, or 0. An inclusive
     // reading accepts equal keys for Included and rejects them for Excluded;
     // the end of a range reads its bound the other way round.
-    fn lower_node(&self, bound: crate::range::Bound<&IR>, inclusive_equal: bool) -> usize {
+    fn lower_node<Q: Ord + ?Sized>(&self, bound: crate::range::Bound<&Q>, inclusive_equal: bool) -> usize where IR: Borrow<Q> {
         let (limit, accept_equal) = match bound {
             crate::range::Bound::Included(limit) => (limit, inclusive_equal),
             crate::range::Bound::Excluded(limit) => (limit, !inclusive_equal),
@@ -428,8 +428,8 @@ impl<IR: Ord, V> BTreeMap<IR, V> {
         let mut index = self.root;
         let mut best = 0usize;
         while index != 0 {
-            let ordering = self.compare_key(index, limit);
-            let above = ordering < 0 || (accept_equal && ordering == 0);
+            let ordering = <IR as Borrow<Q>>::order_borrowed(self.key_at(index), limit);
+            let above = ordering > 0 || (accept_equal && ordering == 0);
             if above {
                 best = index;
                 index = self.nodes[index].left;
@@ -441,15 +441,22 @@ impl<IR: Ord, V> BTreeMap<IR, V> {
     }
     // The first node inside the range and the first past it, or 0 for none.
     fn range_nodes<R: crate::range::RangeBounds<IR>>(&self, range: &R) -> (usize, usize) {
-        let next = self.lower_node(range.start_bound(), true);
-        let end = match range.end_bound() {
+        self.bound_nodes(range.start_bound(), range.end_bound())
+    }
+    fn bound_nodes<Q: Ord + ?Sized>(&self, start: crate::range::Bound<&Q>, end: crate::range::Bound<&Q>) -> (usize, usize) where IR: Borrow<Q> {
+        let next = self.lower_node(start, true);
+        let end = match end {
             crate::range::Bound::Unbounded => 0usize,
             bound => self.lower_node(bound, false),
         };
         (next, end)
     }
-    fn checked_range_nodes<R: crate::range::RangeBounds<IR>>(&self, range: &R) -> (usize, usize) {
-        let invalid = match (range.start_bound(), range.end_bound()) {
+    fn checked_range_nodes<Q: Ord + ?Sized, R: crate::range::RangeBounds<Q>>(&self, range: &R) -> (usize, usize) where IR: Borrow<Q> {
+        // Bounds can have observable effects. Check and search with the same pair.
+        if self.root == 0 { return (0usize, 0usize); }
+        let start = range.start_bound();
+        let end = range.end_bound();
+        let invalid = match (start, end) {
             (crate::range::Bound::Excluded(start), crate::range::Bound::Excluded(end)) => *start >= *end,
             (crate::range::Bound::Included(start), crate::range::Bound::Included(end))
             | (crate::range::Bound::Included(start), crate::range::Bound::Excluded(end))
@@ -457,17 +464,20 @@ impl<IR: Ord, V> BTreeMap<IR, V> {
             _ => false,
         };
         if invalid { panic!("range start is greater than range end in BTreeMap"); }
-        self.range_nodes(range)
+        self.bound_nodes(start, end)
+    }
+    pub(crate) fn range_by<'a, Q: Ord + ?Sized, R: crate::range::RangeBounds<Q>>(&'a self, range: R) -> Range<'a, IR, V> where IR: Borrow<Q> {
+        let (next, end) = self.checked_range_nodes::<Q, R>(&range);
+        Range { map: self, next, end }
     }
     /// Entries with keys inside the range, in key order. Like Rust, a start
-    /// after the end, or equal excluded bounds, panics.
+    /// after the end, or equal excluded bounds, panics on a nonempty tree.
     pub fn range<'a, R: crate::range::RangeBounds<IR>>(&'a self, range: R) -> Range<'a, IR, V> {
-        let (next, end) = self.checked_range_nodes(&range);
-        Range { map: self, next, end }
+        self.range_by::<IR, R>(range)
     }
     /// The same entries with exclusive values, through for_each like iter_mut.
     pub fn range_mut<'a, R: crate::range::RangeBounds<IR>>(&'a mut self, range: R) -> RangeMut<'a, IR, V> {
-        let (next, end) = self.checked_range_nodes(&range);
+        let (next, end) = self.checked_range_nodes::<IR, R>(&range);
         RangeMut { map: self, next, end, backward: false }
     }
     /// Moves every entry out of `other`; its values replace those of equal keys.

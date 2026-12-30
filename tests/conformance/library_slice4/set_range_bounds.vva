@@ -1,0 +1,32 @@
+// expect: value 3123
+// witness: {}
+use std::cell::Cell;
+use std::collections::BTreeSet;
+use std::ops::{Bound, RangeBounds};
+use std::rc::Rc;
+
+struct Window { trace: Rc<Cell<usize>>, lo: usize, hi: usize }
+impl Window {
+    fn record(&self, event: usize) { self.trace.set(self.trace.get() * 10 + event); }
+}
+impl RangeBounds<usize> for Window {
+    fn start_bound(&self) -> Bound<&usize> { self.record(1); Bound::Included(&self.lo) }
+    fn end_bound(&self) -> Bound<&usize> { self.record(2); Bound::Excluded(&self.hi) }
+}
+impl Drop for Window {
+    fn drop(&mut self) { self.record(3); }
+}
+pub fn probe() -> usize {
+    let trace = Rc::new(Cell::new(0usize));
+    let mut set: BTreeSet<usize> = BTreeSet::new();
+    let empty = set.range(Window { trace: trace.clone(), lo: 2, hi: 4 });
+    assert_eq!(trace.get(), 3);
+    assert_eq!(empty.count(), 0);
+    for key in [5usize, 3, 2, 1, 4] { set.insert(key); }
+    let mut range = set.range(Window { trace: trace.clone(), lo: 2, hi: 4 });
+    assert_eq!(trace.get(), 3123);
+    assert_eq!(range.next_back(), Some(&3));
+    assert_eq!(range.next(), Some(&2));
+    assert_eq!(range.next(), None);
+    trace.get()
+}

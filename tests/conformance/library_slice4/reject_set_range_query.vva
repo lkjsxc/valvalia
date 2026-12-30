@@ -1,0 +1,8 @@
+// expect: reject E_TYPE 7
+// witness: {"rustAccept":false,"rustCode":"E0283"}
+use std::collections::BTreeSet;
+pub fn probe() -> usize {
+    let mut s: BTreeSet<String> = BTreeSet::new();
+    s.insert(String::from("a"));
+    s.range(..).count()
+}

@@ -1,0 +1,11 @@
+// expect: reject E_BORROW 9
+// witness: {"rustAccept":false,"rustCode":"E0502"}
+use std::collections::BTreeSet;
+
+pub fn probe() -> usize {
+    let mut set = BTreeSet::new();
+    set.insert(4usize);
+    let first = set.range(2..).next().unwrap();
+    set.clear();
+    *first
+}

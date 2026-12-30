@@ -107,7 +107,7 @@ pub mod collections {
         pub use crate::ordered_map::{Entry, ExtractIf, IntoIter, IntoKeys, IntoValues, Iter, IterMut, Keys, OccupiedEntry, Range, RangeMut, VacantEntry, Values, ValuesMut};
     }
     pub mod btree_set {
-        pub use crate::ordered_set::{IntoIter, Iter};
+        pub use crate::ordered_set::{IntoIter, Iter, Range};
     }
 }
 

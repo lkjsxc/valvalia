@@ -1,0 +1,9 @@
+// expect: trap R0004
+use std::collections::BTreeSet;
+use std::ops::Bound::Excluded;
+
+pub fn probe() -> usize {
+    let mut set = BTreeSet::new();
+    set.insert(4usize);
+    set.range((Excluded(4), Excluded(4))).count()
+}

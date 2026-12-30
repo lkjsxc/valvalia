@@ -60,6 +60,10 @@ impl<T: Ord> BTreeSet<T> {
     pub fn retain<F: FnMut(&T) -> bool>(&mut self, mut predicate: F) {
         self.entries.retain(|value, _| predicate(value));
     }
+    /// Borrow the values in the range in ascending order.
+    pub fn range<'a, Q: Ord + ?Sized, R: crate::range::RangeBounds<Q>>(&'a self, range: R) -> Range<'a, T> where T: Borrow<Q> {
+        Range { inner: self.entries.range_by::<Q, R>(range) }
+    }
     /// Values of this set that `other` lacks, in ascending order.
     pub fn difference<'a>(&'a self, other: &'a BTreeSet<T>) -> Difference<'a, T> {
         Difference { values: self.iter(), other }
@@ -87,6 +91,26 @@ impl<T: Ord> BTreeSet<T> {
     }
     pub fn is_superset(&self, other: &BTreeSet<T>) -> bool {
         other.is_subset(self)
+    }
+}
+
+/// A range shares the map cursor and yields just the stored keys.
+pub struct Range<'a, T> { inner: crate::ordered_map::Range<'a, T, ()> }
+impl<'a, T> crate::iter::Iterator for Range<'a, T> {
+    type Item = &'a T;
+    fn next(&mut self) -> crate::Option<&'a T> {
+        match self.inner.next() {
+            crate::Option::Some((key, _)) => crate::Option::Some(key),
+            crate::Option::None => crate::Option::None,
+        }
+    }
+}
+impl<'a, T> crate::iter::DoubleEndedIterator for Range<'a, T> {
+    fn next_back(&mut self) -> crate::Option<&'a T> {
+        match self.inner.next_back() {
+            crate::Option::Some((key, _)) => crate::Option::Some(key),
+            crate::Option::None => crate::Option::None,
+        }
     }
 }
 
