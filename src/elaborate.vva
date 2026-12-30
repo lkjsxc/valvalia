@@ -3430,7 +3430,7 @@ impl Builder<'_, '_> {
         self.expr_with_inference(id, expected, Some(result))
     }
     fn expr(&mut self, id: usize, expected: Option<usize>) -> Result<(usize, usize)> {
-        self.expr_with_inference(id, expected, None)
+        self.expr_with_annotation(id, expected, None, None)
     }
     fn expr_with_inference(
         &mut self,
@@ -3438,13 +3438,22 @@ impl Builder<'_, '_> {
         expected: Option<usize>,
         inferred: Option<usize>,
     ) -> Result<(usize, usize)> {
+        self.expr_with_annotation(id, expected, inferred, None)
+    }
+    fn expr_with_annotation(
+        &mut self,
+        id: usize,
+        expected: Option<usize>,
+        inferred: Option<usize>,
+        annotation: Option<a::TypeId>,
+    ) -> Result<(usize, usize)> {
         let previous = self.active_span;
         let previous_expression = self.active_expression;
         let previous_scope = self.scope;
         self.scope = self.compiler.source.exprs[id].scope;
         self.active_span = self.compiler.source.exprs[id].span;
         self.active_expression = Some(id);
-        let result = self.expr_with_inference_inner(id, expected, inferred);
+        let result = self.expr_with_inference_inner(id, expected, inferred, annotation);
         self.active_span = previous;
         self.active_expression = previous_expression;
         self.scope = previous_scope;
@@ -3455,6 +3464,7 @@ impl Builder<'_, '_> {
         id: usize,
         expected: Option<usize>,
         inferred: Option<usize>,
+        annotation: Option<a::TypeId>,
     ) -> Result<(usize, usize)> {
         // A solved type is not by itself a coercion site. In particular a bare
         // mutable reference binding moves its value; it must not acquire the
@@ -3500,6 +3510,14 @@ impl Builder<'_, '_> {
                 } else {
                     self.borrow(place, mutable, line)?
                 }
+            } else if expected == Some(source) && self.capture_locals.contains(&place.local)
+                && annotation.is_some_and(|ty| self.declared_reference_shape(ty, &BTreeMap::new()))
+            {
+                // A written reference binding reborrows the referent. Capture
+                // that place, leaving the shared reference slot free to change.
+                // Neither inference nor a generic substitution supplies the annotation.
+                place.projections.push(ir::Projection::Deref);
+                self.borrow(place, false, line)?
             } else {
                 self.read(place, line)?
             }

@@ -301,7 +301,7 @@ impl Builder<'_, '_> {
         ) && expected
             .is_some_and(|ty| matches!(self.compiler.types[ty].kind, ir::TypeKind::Ref { .. })))
         {
-            let value = self.expr(expression, expected).map_err(|problem| {
+            let value = self.expr_with_annotation(expression, expected, None, annotation).map_err(|problem| {
                 // A bare collection can acquire its element type from later
                 // uses. Only relocate a refusal after lowering also failed.
                 if expected.is_some() || self.inferred.bindings.contains_key(&pattern)

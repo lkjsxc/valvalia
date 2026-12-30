@@ -3693,6 +3693,15 @@ select captures by source binding identity/order, including disjoint fields.
 A use that only inspects its operand borrows the capture: comparison, `match`,
 destructuring and struct update move only what they bind or copy out
 ([cases](../tests/conformance/pass/closure_captures_inspected.vva)).
+When a closure binds a captured shared reference directly to a local with a
+[written reference type](../tests/conformance/closure_values/typed_reference.vva),
+it reborrows the referent. The outer binding can then point elsewhere. An
+[inferred copy](../tests/conformance/closure_values/reject_inferred_reference.vva)
+still reads the outer binding when the closure runs.
+A [static requirement](../tests/conformance/closure_values/static_capture.vva)
+on a captured shared reference follows that field to the closure's construction.
+A [shorter input](../tests/conformance/closure_values/reject_short_capture.vva)
+cannot satisfy it even when a particular caller supplies a literal.
 Owned captures move; shared/mutable captures use loans; unique immutable access to
 a captured mutable-reference descriptor retains exclusivity. Capture destruction
 uses capture order, with projections of one root in field order. Last-use cleanup

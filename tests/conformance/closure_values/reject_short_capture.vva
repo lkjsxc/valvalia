@@ -1,0 +1,10 @@
+// expect: reject E_BORROW
+fn measure(other: &str) -> usize {
+    let read = || {
+        let text: &'static str = other;
+        text.len()
+    };
+    read()
+}
+
+pub fn probe() -> usize { measure("apple") }

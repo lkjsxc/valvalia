@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+pub fn probe() -> usize {
+    let mut slot = "red";
+    let read = || { let text = slot; text.len() };
+    slot = "blue!";
+    read()
+}

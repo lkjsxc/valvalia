@@ -26,6 +26,8 @@ pub(super) struct Promises {
     invariant: BTreeSet<(usize, usize)>,
     // A field promise belongs to its nominal owner, including through borrows.
     fields: BTreeMap<usize, Vec<Path>>,
+    // Only a constructed closure can pass a demand back to its environment.
+    environments: BTreeMap<usize, usize>,
 }
 
 impl Compiler<'_> {
@@ -113,6 +115,14 @@ impl Compiler<'_> {
             if !inputs.is_empty() { promises.inputs.insert(id, inputs); }
         }
         for (id, body) in &self.scoped_bodies {
+            if !body.constructions.is_empty() {
+                let function = &self.functions[*id];
+                for instruction in &function.body {
+                    let Op::Struct { dst, .. } = instruction.op else { continue; };
+                    let ty = function.locals[dst].ty;
+                    if let Some(entry) = self.closures.body(ty) { promises.environments.insert(entry, ty); }
+                }
+            }
             let mut locals = Vec::new();
             for annotation in &body.annotations.bindings {
                 if !annotation.region.is_static() {
@@ -154,23 +164,34 @@ impl Compiler<'_> {
 // Refinement can change the input alternatives of a generic projection.
 // Check the same contracts that will be submitted to the independent checker.
 pub(super) fn problems(program: &ir::Program, promises: Result<Promises>) -> Vec<a::Diagnostic> {
-    let promises = match promises {
+    let mut promises = match promises {
         Ok(promises) => promises,
         Err(problem) => return vec![problem],
     };
     let mut problems = Vec::new();
     if promises.inputs.is_empty() && promises.fields.is_empty() && promises.locals.is_empty() { return problems; }
-    for (id, function) in program.functions.iter().enumerate() {
-        if function.body.is_empty() { continue; }
-        let mut trace = Trace {
-            program, function, promises: &promises, id,
-            flow: store_flow::Flow::new(&program.types, &program.functions, function),
-            writes: BTreeMap::new(), needed: Vec::new(),
-        };
-        if let Err(problem) = trace.check() { problems.push(problem); }
-        else if let Err(problem) = trace.invariant_borrows() { problems.push(problem); }
+    // A demand can reach an enclosing closure through its constructor.
+    // Each retry adds at least one previously unpromised field. Only a
+    // pass checking every construction and write with no new demands counts.
+    loop {
+        let mut captures = BTreeSet::new();
+        for (id, function) in program.functions.iter().enumerate() {
+            if function.body.is_empty() { continue; }
+            let mut trace = Trace {
+                program, function, promises: &promises, id,
+                flow: store_flow::Flow::new(&program.types, &program.functions, function),
+                writes: BTreeMap::new(), needed: Vec::new(),
+            };
+            if let Err(problem) = trace.check(&mut captures) { problems.push(problem); }
+            else if let Err(problem) = trace.invariant_borrows() { problems.push(problem); }
+        }
+        if captures.is_empty() { return problems; }
+        problems.clear();
+        for (ty, field) in &captures {
+            if !promises.fields.contains_key(ty) { promises.fields.insert(*ty, Vec::new()); }
+            promises.fields.get_mut(ty).unwrap().push(vec![Projection::Field(*field)]);
+        }
     }
-    problems
 }
 
 struct Trace<'t> {
@@ -417,7 +438,7 @@ impl Trace<'_> {
         Ok(())
     }
 
-    fn check(&mut self) -> Result<()> {
+    fn check(&mut self, captures: &mut BTreeSet<(usize, usize)>) -> Result<()> {
         let body = self.function;
         let mut slots = Vec::new();
         for instruction in &body.body {
@@ -477,7 +498,7 @@ impl Trace<'_> {
         }
         self.check_slot_loans(slots)?;
         for (slot, span) in &self.needed {
-            if !self.prove(slot.clone()) {
+            if !self.prove(slot.clone(), captures) {
                 return Err(err(*span, "E_BORROW",
                     "a value declared &'static must come from a literal, a static item or another &'static value"));
             }
@@ -548,9 +569,23 @@ impl Trace<'_> {
         if pending.len() == before { None } else { Some(false) }
     }
 
+    // Only the direct shared field of the matching environment can carry
+    // this obligation. Neither the receiver nor a closure argument is static.
+    fn capture(&self, local: usize, path: &[Projection]) -> Option<(usize, usize)> {
+        if local != 0 || path.len() != 2 || path[0] != Projection::Deref { return None; }
+        let Projection::Field(field) = path[1] else { return None; };
+        let owner = *self.promises.environments.get(&self.id)?;
+        let types = &self.program.types;
+        let ty = self.function.locals[local].ty;
+        if !matches!(types[ty].kind, ir::TypeKind::Ref { inner, mutable: false } if inner == owner) { return None; }
+        let leaf = crate::check::projected_type(types, ty, path)?;
+        if !matches!(types[leaf].kind, ir::TypeKind::Ref { mutable: false, .. }) { return None; }
+        Some((owner, field))
+    }
+
     // All definitions must qualify. Ground each reachable cycle in at least
     // one checked input, image, empty class or inactive alternative.
-    fn prove(&self, initial: Slot) -> bool {
+    fn prove(&self, initial: Slot, captures: &mut BTreeSet<(usize, usize)>) -> bool {
         let mut pending = vec![initial];
         let mut visited: BTreeSet<Slot> = BTreeSet::new();
         let mut grounded: BTreeSet<Slot> = BTreeSet::new();
@@ -563,7 +598,10 @@ impl Trace<'_> {
                 grounded.insert(slot.clone());
                 continue;
             }
-            if local < self.function.params { return false; }
+            if local < self.function.params {
+                if let Some(capture) = self.capture(local, path) { captures.insert(capture); }
+                return false;
+            }
             let ty = self.function.locals[local].ty;
             let Some(class) = crate::check::class_path(&self.program.types, ty, path) else { return false; };
             if class.iter().any(|step| matches!(step, Projection::Knot(_))) { return false; }

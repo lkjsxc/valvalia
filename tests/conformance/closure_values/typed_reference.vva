@@ -1,0 +1,22 @@
+// expect: value 335
+// witness: {}
+struct Row<'a> { label: &'a str }
+
+pub fn probe() -> usize {
+    let mut slot = "red";
+    let read = || { let text: &str = slot; text.len() };
+    slot = "blue!";
+    assert_eq!(slot.len(), 5);
+    let first = read();
+
+    let mut label = "oak";
+    let name = &mut label;
+    let length = || { let text: &str = *name; text.len() };
+    *name = "elm tree";
+    let second = length();
+
+    let mut row = Row { label: "peach" };
+    let count = || { let text: &str = row.label; text.len() };
+    row.label = "fig";
+    first * 100 + second * 10 + count()
+}

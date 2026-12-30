@@ -1,0 +1,16 @@
+// expect: value 35
+// witness: {}
+fn measure(other: &str) -> usize {
+    let mut slot = "red";
+    let read = || {
+        let text: &'static str = slot;
+        text.len() * 10 + other.len()
+    };
+    slot = "green";
+    read()
+}
+
+pub fn probe() -> usize {
+    let name = String::from("apple");
+    measure(&name)
+}
