@@ -1,0 +1,24 @@
+// expect: value 42
+// witness: {}
+pub fn probe() -> usize {
+    let mut a = 1u8..=3u8;
+    assert!(a.nth(3).is_none());
+    assert_eq!(format!("{:?}", a), "5..=3");
+    let mut b = 1u8..=3u8;
+    assert!(b.nth_back(3).is_none());
+    assert_eq!(format!("{:?}", b), "1..=255 (exhausted)");
+    let mut c = 1i8..=3i8;
+    assert!(c.nth(256).is_none());
+    assert_eq!(format!("{:?}", c), "2..=3 (exhausted)");
+    assert!(c.next().is_none());
+    let mut d = '\u{d7ff}'..='\u{e001}';
+    assert_eq!(d.nth(1), Some('\u{e000}'));
+    assert_eq!(d.next_back(), Some('\u{e001}'));
+    assert_eq!(*d.end(), '\u{e000}');
+    assert!(d.is_empty());
+    let mut e = 'a'..='c';
+    assert!(e.nth_back(usize::MAX).is_none());
+    assert_eq!(*e.end(), '\0');
+    assert!(e.next().is_none());
+    42
+}

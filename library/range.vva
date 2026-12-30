@@ -89,7 +89,7 @@ impl<T: PartialOrd + ?Sized> RangeBounds<T> for RangeFull {
 impl<T: PartialOrd> RangeBounds<T> for RangeInclusive<T> {
     fn start_bound(&self) -> Bound<&T> { Bound::Included(&self.start) }
     fn end_bound(&self) -> Bound<&T> {
-        if self.exhausted { Bound::Excluded(&self.end) } else { Bound::Included(&self.end) }
+        if self.exhausted { Bound::Excluded(&self.start) } else { Bound::Included(&self.end) }
     }
 }
 impl<T: PartialOrd> RangeBounds<T> for (Bound<T>, Bound<T>) {
@@ -115,6 +115,10 @@ trait IntegerRangeStep: Copy + PartialOrd {
     fn __range_indexed() -> bool { true }
     fn __range_advance(self) -> Self;
     fn __range_retreat(self) -> Self;
+    // Inclusive iteration keeps the position after a requested step, even
+    // for an out-of-range nth. The flag distinguishes wrap from a live range.
+    fn __range_after(self, count: usize) -> (Self, bool);
+    fn __range_before(self, count: usize) -> (Self, bool);
     // The distance to a later end, or None when usize cannot hold it.
     fn __range_distance(self, end: Self) -> Option<usize>;
 }
@@ -122,24 +126,56 @@ trait IntegerRangeStep: Copy + PartialOrd {
 impl IntegerRangeStep for u8 {
     fn __range_advance(self) -> u8 { self + 1u8 }
     fn __range_retreat(self) -> u8 { self - 1u8 }
+    fn __range_after(self, count: usize) -> (Self, bool) {
+        let next = self.wrapping_add(count as u8);
+        (next, count > u8::MAX as usize || next < self)
+    }
+    fn __range_before(self, count: usize) -> (Self, bool) {
+        let next = self.wrapping_sub(count as u8);
+        (next, count > u8::MAX as usize || next > self)
+    }
     fn __range_distance(self, end: u8) -> Option<usize> { Option::Some((end - self) as usize) }
 }
 
 impl IntegerRangeStep for u16 {
     fn __range_advance(self) -> u16 { self + 1u16 }
     fn __range_retreat(self) -> u16 { self - 1u16 }
+    fn __range_after(self, count: usize) -> (Self, bool) {
+        let next = self.wrapping_add(count as u16);
+        (next, count > u16::MAX as usize || next < self)
+    }
+    fn __range_before(self, count: usize) -> (Self, bool) {
+        let next = self.wrapping_sub(count as u16);
+        (next, count > u16::MAX as usize || next > self)
+    }
     fn __range_distance(self, end: u16) -> Option<usize> { Option::Some((end - self) as usize) }
 }
 
 impl IntegerRangeStep for u32 {
     fn __range_advance(self) -> u32 { self + 1u32 }
     fn __range_retreat(self) -> u32 { self - 1u32 }
+    fn __range_after(self, count: usize) -> (Self, bool) {
+        let next = self.wrapping_add(count as u32);
+        (next, count > u32::MAX as usize || next < self)
+    }
+    fn __range_before(self, count: usize) -> (Self, bool) {
+        let next = self.wrapping_sub(count as u32);
+        (next, count > u32::MAX as usize || next > self)
+    }
     fn __range_distance(self, end: u32) -> Option<usize> { Option::Some((end - self) as usize) }
 }
 
 impl IntegerRangeStep for u64 {
     fn __range_advance(self) -> u64 { self + 1u64 }
     fn __range_retreat(self) -> u64 { self - 1u64 }
+    fn __range_after(self, count: usize) -> (Self, bool) {
+        let next = self.wrapping_add(count as u64);
+        (next, next < self)
+    }
+    fn __range_before(self, count: usize) -> (Self, bool) {
+        let next = self.wrapping_sub(count as u64);
+        (next, next > self)
+    }
     fn __range_distance(self, end: u64) -> Option<usize> { Option::Some((end - self) as usize) }
 }
 
@@ -147,36 +183,84 @@ impl IntegerRangeStep for u128 {
     fn __range_indexed() -> bool { false }
     fn __range_advance(self) -> u128 { self + 1u128 }
     fn __range_retreat(self) -> u128 { self - 1u128 }
+    fn __range_after(self, count: usize) -> (Self, bool) {
+        let next = self.wrapping_add(count as u128);
+        (next, next < self)
+    }
+    fn __range_before(self, count: usize) -> (Self, bool) {
+        let next = self.wrapping_sub(count as u128);
+        (next, next > self)
+    }
     fn __range_distance(self, end: u128) -> Option<usize> { let distance = end - self; if distance > usize::MAX as u128 { Option::None } else { Option::Some(distance as usize) } }
 }
 
 impl IntegerRangeStep for usize {
     fn __range_advance(self) -> usize { self + 1usize }
     fn __range_retreat(self) -> usize { self - 1usize }
+    fn __range_after(self, count: usize) -> (Self, bool) {
+        let next = self.wrapping_add(count as usize);
+        (next, next < self)
+    }
+    fn __range_before(self, count: usize) -> (Self, bool) {
+        let next = self.wrapping_sub(count as usize);
+        (next, next > self)
+    }
     fn __range_distance(self, end: usize) -> Option<usize> { Option::Some(end - self) }
 }
 
 impl IntegerRangeStep for i8 {
     fn __range_advance(self) -> i8 { self + 1i8 }
     fn __range_retreat(self) -> i8 { self - 1i8 }
+    fn __range_after(self, count: usize) -> (Self, bool) {
+        let next = self.wrapping_add(count as i8);
+        (next, count > u8::MAX as usize || next < self)
+    }
+    fn __range_before(self, count: usize) -> (Self, bool) {
+        let next = self.wrapping_sub(count as i8);
+        (next, count > u8::MAX as usize || next > self)
+    }
     fn __range_distance(self, end: i8) -> Option<usize> { Option::Some((end as i64 - self as i64) as usize) }
 }
 
 impl IntegerRangeStep for i16 {
     fn __range_advance(self) -> i16 { self + 1i16 }
     fn __range_retreat(self) -> i16 { self - 1i16 }
+    fn __range_after(self, count: usize) -> (Self, bool) {
+        let next = self.wrapping_add(count as i16);
+        (next, count > u16::MAX as usize || next < self)
+    }
+    fn __range_before(self, count: usize) -> (Self, bool) {
+        let next = self.wrapping_sub(count as i16);
+        (next, count > u16::MAX as usize || next > self)
+    }
     fn __range_distance(self, end: i16) -> Option<usize> { Option::Some((end as i64 - self as i64) as usize) }
 }
 
 impl IntegerRangeStep for i32 {
     fn __range_advance(self) -> i32 { self + 1i32 }
     fn __range_retreat(self) -> i32 { self - 1i32 }
+    fn __range_after(self, count: usize) -> (Self, bool) {
+        let next = self.wrapping_add(count as i32);
+        (next, count > u32::MAX as usize || next < self)
+    }
+    fn __range_before(self, count: usize) -> (Self, bool) {
+        let next = self.wrapping_sub(count as i32);
+        (next, count > u32::MAX as usize || next > self)
+    }
     fn __range_distance(self, end: i32) -> Option<usize> { Option::Some((end as i64 - self as i64) as usize) }
 }
 
 impl IntegerRangeStep for i64 {
     fn __range_advance(self) -> i64 { self + 1i64 }
     fn __range_retreat(self) -> i64 { self - 1i64 }
+    fn __range_after(self, count: usize) -> (Self, bool) {
+        let next = self.wrapping_add(count as i64);
+        (next, next < self)
+    }
+    fn __range_before(self, count: usize) -> (Self, bool) {
+        let next = self.wrapping_sub(count as i64);
+        (next, next > self)
+    }
     fn __range_distance(self, end: i64) -> Option<usize> { Option::Some((end as i128 - self as i128) as usize) }
 }
 
@@ -184,12 +268,28 @@ impl IntegerRangeStep for i128 {
     fn __range_indexed() -> bool { false }
     fn __range_advance(self) -> i128 { self + 1i128 }
     fn __range_retreat(self) -> i128 { self - 1i128 }
+    fn __range_after(self, count: usize) -> (Self, bool) {
+        let next = self.wrapping_add(count as i128);
+        (next, next < self)
+    }
+    fn __range_before(self, count: usize) -> (Self, bool) {
+        let next = self.wrapping_sub(count as i128);
+        (next, next > self)
+    }
     fn __range_distance(self, end: i128) -> Option<usize> { let distance = (end as u128).wrapping_sub(self as u128); if distance > usize::MAX as u128 { Option::None } else { Option::Some(distance as usize) } }
 }
 
 impl IntegerRangeStep for isize {
     fn __range_advance(self) -> isize { self + 1isize }
     fn __range_retreat(self) -> isize { self - 1isize }
+    fn __range_after(self, count: usize) -> (Self, bool) {
+        let next = self.wrapping_add(count as isize);
+        (next, next < self)
+    }
+    fn __range_before(self, count: usize) -> (Self, bool) {
+        let next = self.wrapping_sub(count as isize);
+        (next, next > self)
+    }
     fn __range_distance(self, end: isize) -> Option<usize> { Option::Some((end as i128 - self as i128) as usize) }
 }
 
@@ -244,10 +344,20 @@ impl<T: IntegerRangeStep> crate::iter::FusedIterator for RangeInclusive<T> {}
 impl<T: IntegerRangeStep> Iterator for RangeInclusive<T> {
     type Item = T;
     fn next(&mut self) -> Option<T> {
-        if self.exhausted || self.start > self.end { self.exhausted = true; return Option::None; }
+        if self.exhausted || self.start > self.end { return Option::None; }
         let value = self.start;
-        if self.start == self.end { self.exhausted = true; } else { self.start = value.__range_advance(); }
+        let (next, wrapped) = value.__range_after(1);
+        self.start = next;
+        self.exhausted = wrapped;
         Option::Some(value)
+    }
+    fn __valvalia_nth(&mut self, index: usize) -> Option<T> {
+        if self.exhausted || self.start > self.end { return Option::None; }
+        let (value, skipped_past_limit) = self.start.__range_after(index);
+        let (next, wrapped) = value.__range_after(1);
+        self.start = next;
+        self.exhausted = skipped_past_limit || wrapped;
+        if skipped_past_limit || value > self.end { Option::None } else { Option::Some(value) }
     }
     fn size_hint(&self) -> (usize, Option<usize>) {
         if self.exhausted || self.start > self.end { return crate::iter::exact(0); }
@@ -259,10 +369,20 @@ impl<T: IntegerRangeStep> Iterator for RangeInclusive<T> {
 }
 impl<T: IntegerRangeStep> DoubleEndedIterator for RangeInclusive<T> {
     fn next_back(&mut self) -> Option<T> {
-        if self.exhausted || self.start > self.end { self.exhausted = true; return Option::None; }
+        if self.exhausted || self.start > self.end { return Option::None; }
         let value = self.end;
-        if self.start == self.end { self.exhausted = true; } else { self.end = value.__range_retreat(); }
+        let (next, wrapped) = value.__range_before(1);
+        self.end = next;
+        self.exhausted = wrapped;
         Option::Some(value)
+    }
+    fn __valvalia_nth_back(&mut self, index: usize) -> Option<T> {
+        if self.exhausted || self.start > self.end { return Option::None; }
+        let (value, skipped_past_limit) = self.end.__range_before(index);
+        let (next, wrapped) = value.__range_before(1);
+        self.end = next;
+        self.exhausted = skipped_past_limit || wrapped;
+        if skipped_past_limit || value < self.start { Option::None } else { Option::Some(value) }
     }
 }
 impl<T: IntegerRangeStep> crate::iter::FusedIterator for RangeFrom<T> {}
@@ -276,8 +396,16 @@ impl<T: IntegerRangeStep> Iterator for RangeFrom<T> {
     fn size_hint(&self) -> (usize, Option<usize>) { (usize::MAX, Option::None) }
 }
 
-// Debug shows the operator. RangeInclusive has neither Debug nor Hash yet: once it
-// is used up, Rust's holds other ends (`3..=2` after `1..=2`) than this one does.
+// Debug shows the operator and forwards the same flags to both endpoints.
+impl<T: crate::fmt::Debug> crate::fmt::Debug for RangeInclusive<T> {
+    fn fmt(&self, formatter: &mut crate::fmt::Formatter) -> crate::fmt::Result {
+        self.start.fmt(&mut *formatter)?;
+        formatter.write_str("..=")?;
+        self.end.fmt(&mut *formatter)?;
+        if self.exhausted { formatter.write_str(" (exhausted)")?; }
+        crate::Result::Ok(())
+    }
+}
 impl<T: crate::fmt::Debug> crate::fmt::Debug for Range<T> {
     fn fmt(&self, formatter: &mut crate::fmt::Formatter) -> crate::fmt::Result { self.start.fmt(&mut *formatter)?; formatter.write_str("..")?; self.end.fmt(formatter) }
 }
@@ -297,9 +425,27 @@ impl crate::fmt::Debug for RangeFull {
 impl IntegerRangeStep for char {
     fn __range_advance(self) -> char { if self == '\u{D7FF}' { '\u{E000}' } else { __char(self as u32 + 1) } }
     fn __range_retreat(self) -> char { if self == '\u{E000}' { '\u{D7FF}' } else { __char(self as u32 - 1) } }
-    fn __range_distance(self, end: char) -> Option<usize> {
-        let gap = if self <= '\u{D7FF}' && end >= '\u{E000}' { 2048u32 } else { 0u32 };
-        Option::Some((end as u32 - self as u32 - gap) as usize)
+    fn __range_after(self, count: usize) -> (Self, bool) {
+        let index = scalar_index(self);
+        if count > 0x10f7ffusize - index { return ('\u{10ffff}', true); }
+        (scalar_at(index + count), false)
     }
+    fn __range_before(self, count: usize) -> (Self, bool) {
+        let index = scalar_index(self);
+        if count > index { return ('\0', true); }
+        (scalar_at(index - count), false)
+    }
+    fn __range_distance(self, end: char) -> Option<usize> {
+        Option::Some(scalar_index(end) - scalar_index(self))
+    }
+}
+// Number Unicode scalar values contiguously across the surrogate gap.
+fn scalar_index(value: char) -> usize {
+    let code = value as u32 as usize;
+    if code < 0xd800usize { code } else { code - 0x800usize }
+}
+fn scalar_at(index: usize) -> char {
+    let code = if index < 0xd800usize { index } else { index + 0x800usize };
+    __char(code as u32)
 }
 fn __char(code: u32) -> char { char::from_u32(code).unwrap() }
