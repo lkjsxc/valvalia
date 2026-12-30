@@ -1,0 +1,63 @@
+use std::workers::packet;
+use std::foreign_session;
+
+fn text(root: &mut Directory, path: &str) -> String {
+    let mut file = root.open(path).unwrap();
+    String::from_utf8(file.read_to_end().unwrap()).unwrap()
+}
+pub fn main(mut image: Image, mut clock: Clock, mut root: Directory, mut stop: Stop,
+    mut launch: Process, mut tool: ForeignCommand, mut tree: ReadDirectory,
+    mut sink: NullDevice, mut output: Stdout) {
+    let deadline = clock.nanoseconds().unwrap() + 15_000_000_000usize;
+    let duration = 5_000_000_000usize;
+    let parent = stop.target().unwrap();
+    let children = format!("{parent}/task/{parent}/children");
+    assert!(text(&mut root, &children).trim().is_empty());
+    let args = vec![b"--exit"[..].to_vec()];
+    let mut a = image.spawn(deadline).unwrap();
+    let mut one = foreign_session::start(&mut tool, &mut tree, &mut sink, &args, duration).unwrap();
+    let mut b = image.spawn(deadline).unwrap();
+    let two = foreign_session::start(&mut tool, &mut tree, &mut sink, &args, duration).unwrap();
+    let mut c = image.spawn(deadline).unwrap();
+    let mut live = image.spawn(deadline).unwrap();
+    a.send(&packet(0u8, 0usize, 0u64), deadline).unwrap();
+    b.send(&packet(0u8, 0usize, 0u64), deadline).unwrap();
+    c.send(&packet(0u8, 0usize, 0u64), deadline).unwrap();
+    let owners = text(&mut root, &children);
+    let mut count = 0usize;
+    for pid in owners.split_whitespace() { count += 1usize; }
+    assert_eq!(count, 6usize);
+    loop {
+        assert!(clock.nanoseconds().unwrap() < deadline);
+        let mut zombies = 0usize;
+        for pid in owners.split_whitespace() {
+            let status = text(&mut root, &format!("{pid}/status"));
+            let line = status.lines().find(|line| line.starts_with("State:")).unwrap();
+            if line.contains("Z") { zombies += 1usize; }
+        }
+        if zombies == 5usize { break; }
+    }
+    assert!(launch.try_wait().unwrap().is_none());
+    let remaining = text(&mut root, &children);
+    let mut count = 0usize;
+    for pid in remaining.split_whitespace() { count += 1usize; }
+    assert_eq!(count, 1usize);
+    assert!(launch.try_wait().unwrap().is_none());
+    assert_eq!(a.wait(deadline).unwrap(), 0i64);
+    assert_eq!(a.wait(0usize).unwrap(), 0i64);
+    drop(a);
+    drop(two);
+    b.terminate().unwrap();
+    assert_eq!(b.wait(0usize).unwrap(), 0i64);
+    drop(b);
+    drop(c);
+    assert_eq!(foreign_session::finish(&mut one, duration).unwrap(), 1792usize);
+    assert_eq!(foreign_session::finish(&mut one, duration).unwrap(), 1792usize);
+    drop(one);
+    live.terminate().unwrap();
+    assert_eq!(live.wait(0usize).unwrap(), 137i64);
+    drop(live);
+    assert!(launch.try_wait().unwrap().is_none());
+    assert!(text(&mut root, &children).trim().is_empty());
+    output.write(b"managed 6 before 5 zombies 1 live after poll 0 at end\n");
+}

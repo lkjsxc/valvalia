@@ -403,6 +403,9 @@ pub(super) fn signature(
                 valid
             }
         }
+        IntrinsicOp::ProcessTryWait => {
+            args.len() == 1 && authority(types, args[0], &TypeKind::Process) && result == I64
+        }
         IntrinsicOp::ChildWait => {
             args.len() == 2
                 && authority(types, args[0], &TypeKind::Child)

@@ -44,8 +44,11 @@ fn kill_wait(a: &mut Assembler) {
     // DI is a record with pid at 0 and cached exit status at 24.
     enter(a, 32); a.store(BP, -8, DI); a.load(DI, DI, 0);
     let done = a.label(); a.test(DI, true); a.condition(4, done);
+    let collect = a.label(); a.condition(8, collect);
     a.immediate(SI, 9); call(a, 62); a.load(DI, BP, -8); a.load(DI, DI, 0);
-    a.lea(SI, BP, -16); a.immediate(D, 0); a.immediate(R10, 0); call(a, 61);
+    a.bind(collect);
+    a.lea(SI, BP, -16); a.immediate(D, 0); a.immediate(R10, 0);
+    let collected = super::process::cached(a); call(a, 61); a.bind(collected);
     a.test(A,true); let waited=a.label(); a.condition(9,waited); leave(a); a.bind(waited);
     a.load(DI, BP, -8); a.immediate(A, 0); a.store(DI, 0, A);
     a.load_width(A,BP,-16,4,false); a.mov(C,A); a.immediate(D,127); a.rr(0x21,C,D,true);
@@ -251,7 +254,9 @@ fn worker(a: &mut Assembler, p: WorkerCode, ready: Label) {
     let done=a.label(); let known=a.label(); let failed=a.label();
     a.load(A,DI,0); a.test(A,true); a.condition(4,known);
     a.mov(D,SI); a.load(DI,DI,32); a.immediate(SI,1); a.call(ready); a.test(A,true); a.condition(8,failed);
-    a.load(DI,BP,-8); a.load(DI,DI,0); a.lea(SI,BP,-24); a.immediate(D,0); a.immediate(R10,0); call(a,61); a.test(A,true); a.condition(8,failed);
+    a.load(DI,BP,-8); a.load(DI,DI,0); a.lea(SI,BP,-24); a.immediate(D,0); a.immediate(R10,0);
+    let collected = super::process::cached(a); call(a,61); a.bind(collected);
+    a.test(A,true); a.condition(8,failed);
     a.load(DI,BP,-8); a.immediate(A,0); a.store(DI,0,A);
     a.load_width(A,BP,-24,4,false); a.mov(C,A); a.immediate(D,127); a.rr(0x21,C,D,true);
     let normal=a.label(); a.test(C,true); a.condition(4,normal); a.lea(A,C,128); let status=a.label(); a.jump(status);
@@ -265,7 +270,7 @@ pub fn emit(a: &mut Assembler, p: WorkerCode) {
     byte_io(a,p,ready,false); byte_io(a,p,ready,true); file_io(a,p,ready,false); file_io(a,p,ready,true); worker(a,p,ready);
 }
 
-const HEAD: i64 = -248;
+pub(super) const HEAD: i64 = -248;
 const REQUEST: i64 = -128;
 fn empty(a: &mut Assembler, reply: Label) { a.immediate(R8,0); a.immediate(R9,0); a.jump(reply); }
 fn locate(a: &mut Assembler, bad: Label) {

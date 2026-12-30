@@ -1,4 +1,4 @@
-owner src/native.vva shared c9584df65dec0b3303f9d7a75295b26ee482bd76103e1b1fe35412dad2a3b5f3
+owner src/native.vva shared dfce9aa53e24f752641e5dfd9300baa9d5c68b9168624d5d511e055c44d25e48
 src/native.vva stack_available
   stack_check(a,p,bytes,Some(site))
 src/native.vva stack_check
@@ -292,7 +292,7 @@ src/native/foreign.vva emit
   .raw(&bytes)
   .raw(text.as_bytes())
   .raw(&[0])
-owner src/native/foreign_session.vva linux 3dbea43701278a40ff0befc5fe05cbc8dbe5af1a49b18bd20b22107b22d78003
+owner src/native/foreign_session.vva linux 95c22acaa4ad16701025f9aaf80119a609a354055a6f967fb00e62e72956b04e
 src/native/foreign_session.vva enter
   helper_frame(a,p,bytes)
 src/native/foreign_session.vva timer
@@ -334,7 +334,7 @@ src/native/image_data.vva value
 src/native/image_data.vva emit
   .bytes.push(0)
   .raw(&data.bytes)
-owner src/native/intrinsics.vva shared b9ffbf3fa5b7c170395ec161e32f1ab3bcfb7caad51154f3a151e54f363e9239
+owner src/native/intrinsics.vva shared 52532277f04fc6f3c0275746e00925305b30c8860686d38fcd1cf19a0b933538
 src/native/intrinsics.vva intrinsic_io
   helper_site(self.a,self.site)
   .call(ifname==IntrinsicOp::StdoutWrite{self.platform.stdout_write}else{self.platform.stderr_write})
@@ -393,6 +393,7 @@ src/native/intrinsics.vva intrinsic_io
   .call(self.platform.worker_terminate)
   .call(self.platform.file_readonly)
   .call(self.platform.process_spawn)
+  .call(self.platform.process_try_wait)
   .call(self.platform.child_wait)
   .call(self.platform.child_terminate)
   .call(self.platform.directory_open_directory)
@@ -426,7 +427,7 @@ src/native/intrinsics.vva intrinsic
   .call(self.runtime.text_truncate)
   .call(self.runtime.utf8_validate)
 owner src/native/layout.vva shared db2f44e4eb2df9a2a9ae2f2c07468519429045cca3139c1be90116a3d9fed53c
-owner src/native/lifecycle.vva linux 32a19347f9b71e9f64565924a6ed4de972d317d297bd887a03271913d659f881
+owner src/native/lifecycle.vva linux b6d56c14bce1003e71c53659721425c71678da4617db06cf167c444200471ef4
 src/native/lifecycle.vva entropy
   helper_frame(a,p,0)
 src/native/lifecycle.vva wall_time
@@ -470,7 +471,7 @@ src/native/parallel.vva emit
   .call_register(R11)
   .resume_join(FRAME)
   .call_register(R11)
-owner src/native/platform.vva shared 1c067dfcdc95c9773eb2e4244fe9c502b6ac400b0c8c37f1b3811c15455e8e61
+owner src/native/platform.vva shared 16068de8b8bcd986daef30bce9fc56508d38b6a56705175a4429074c283a795b
 src/native/platform.vva new
   .manage_stack()
 src/native/platform.vva emit
@@ -659,7 +660,7 @@ src/native/platform/darwin.vva remap
   a.bind(done);
   }
 owner src/native/preparation.vva shared 270f25ac26dc89966af45e04feebe7c8d3bbe9d4b10e08533bfc5029ba872c60
-owner src/native/process.vva linux 47cc392b3465c125f719b2f726c58255f1195970ac2f04d79e47e17298072c53
+owner src/native/process.vva linux 6252b9fcfc2e7e2f4cc912f05303d878688f593cb7c5269732fcb32e45bdafe3
 src/native/process.vva files
   helper_frame(a,p,160)
   .restore_frame()
@@ -672,6 +673,8 @@ src/native/process.vva directories
   helper_frame(a,p,48)
   helper_frame(a,p,40)
   helper_frame(a,p,160)
+src/native/process.vva poll
+  helper_frame(a,p,16)
 src/native/process.vva children
   helper_frame(a,p,32)
   helper_frame(a,p,16)
@@ -991,7 +994,7 @@ src/native/unix.vva receive
 src/native/unix.vva emit_pipe
   helper_frame(a,p,32)
 owner src/native/wide.vva shared ecd4775c2e3742ca1dff5d28de34a418d73837258dc48a9c0c3f3cad7e282a66
-owner src/native/workers.vva linux bd241487030fb4ed19230db348a44cd5b119e7df00ab874998a74c536c071bcb
+owner src/native/workers.vva linux d34aa841c513c5f3a85490896e25c0381ff136e74faf63e7fc047c4905d9ac92
 src/native/workers.vva kill_wait
   helper_frame(a,p,32)
 src/native/workers.vva image

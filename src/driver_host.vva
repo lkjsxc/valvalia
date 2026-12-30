@@ -954,6 +954,10 @@ impl interpreter::Host for Host<'_, '_> {
         self.insert_handle(Handle::RemoteChild(identity))
     }
 
+    fn try_wait_process(&mut self) -> Result<Option<i64>, i64> {
+        self.network.try_wait_process()
+    }
+
     fn wait_process(&mut self, child: u64, nonblocking: bool) -> Result<Option<i64>, i64> {
         let remote = match self.handles.get(&child) {
             Some(Handle::RemoteChild(identity)) => Some(*identity),

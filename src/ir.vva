@@ -501,6 +501,7 @@ pub enum IntrinsicOp {
     TerminalWait,
     ReadFileLen,
     ReadFileReadAt,
+    ProcessTryWait,
 }
 impl IntrinsicOp {
     /// Capability-free operations, including execution-local allocation/state.
@@ -606,6 +607,7 @@ impl IntrinsicOp {
             "world_file" => Some(IntrinsicOp::WorldFile),
             "clock_read" => Some(IntrinsicOp::ClockRead),
             "process_spawn" => Some(IntrinsicOp::ProcessSpawn),
+            "process_try_wait" => Some(IntrinsicOp::ProcessTryWait),
             "child_wait" => Some(IntrinsicOp::ChildWait),
             "child_terminate" => Some(IntrinsicOp::ChildTerminate),
             "directory_open_directory" => Some(IntrinsicOp::DirectoryOpenDirectory),
@@ -782,6 +784,7 @@ impl IntrinsicOp {
             IntrinsicOp::WorldFile => "world_file",
             IntrinsicOp::ClockRead => "clock_read",
             IntrinsicOp::ProcessSpawn => "process_spawn",
+            IntrinsicOp::ProcessTryWait => "process_try_wait",
             IntrinsicOp::ChildWait => "child_wait",
             IntrinsicOp::ChildTerminate => "child_terminate",
             IntrinsicOp::DirectoryOpenDirectory => "directory_open_directory",

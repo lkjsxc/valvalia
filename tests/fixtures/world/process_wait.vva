@@ -1,0 +1,42 @@
+// Linux x86-64. CLONE_PARENT gives the caller of spawn_file three
+// unowned children under either host, without requiring a PID namespace.
+pub fn main(mut world: World) {
+    let mut process = world.process();
+    assert!(process.try_wait().unwrap().is_none());
+    let mut clock = world.clock();
+    let shell = world.open_executable("/bin/sh").unwrap();
+    let perl = world.open_executable("/usr/bin/perl").unwrap();
+    let empty = world.temporary_file().unwrap();
+    let (read, write) = world.pipe().unwrap();
+    let args = vec!["-c".as_bytes().to_vec(), "read x || exit 23".as_bytes().to_vec()];
+    let mut live = process.spawn_file(&shell, &args, &read, &empty, &empty, &empty).unwrap();
+    assert!(process.try_wait().unwrap().is_none());
+    assert!(live.try_wait().unwrap().is_none());
+
+    let args = vec!["-c".as_bytes().to_vec(), "exit 17".as_bytes().to_vec()];
+    let mut first = process.spawn_file(&shell, &args, &empty, &empty, &empty, &empty).unwrap();
+    let helper = "for my $code (0, 42, 137) { my $pid = syscall(56, 0x8011, 0, 0, 0, 0); die if $pid < 0; if ($pid == 0) { if ($code == 137) { exec '/bin/sh', '-c', 'kill -KILL $$'; die; } exit $code; } } exit 57;";
+    let args = vec!["-e".as_bytes().to_vec(), helper.as_bytes().to_vec()];
+    let mut maker = process.spawn_file(&perl, &args, &empty, &empty, &empty, &empty).unwrap();
+    let deadline = clock.nanoseconds().unwrap() + 10000000000usize;
+    let mut seen = 0usize;
+    while seen != 7 {
+        assert!(clock.nanoseconds().unwrap() < deadline);
+        if let Some(status) = process.try_wait().unwrap() {
+            let bit = match status { 0 => 1usize, 42 => 2usize, 137 => 4usize, _ => panic!("unexpected status") };
+            assert_eq!(seen & bit, 0usize);
+            seen |= bit;
+        }
+    }
+    assert!(process.try_wait().unwrap().is_none());
+    assert_eq!(first.wait().unwrap(), 17i64);
+    assert_eq!(first.wait().unwrap_err(), 10i64);
+    assert_eq!(first.terminate().unwrap_err(), 10i64);
+    assert_eq!(first.request_stop().unwrap_err(), 10i64);
+    assert_eq!(maker.wait().unwrap(), 57i64);
+    assert!(live.try_wait().unwrap().is_none());
+    drop(write);
+    assert_eq!(live.wait().unwrap(), 23i64);
+    assert!(process.try_wait().unwrap().is_none());
+    world.stdout().write(b"process wait ok\n");
+}

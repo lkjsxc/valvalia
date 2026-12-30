@@ -505,6 +505,10 @@ impl Clock {
     }
 }
 impl Process {
+    // The Rust source witness has no registry of its host's children.
+    pub fn __valvalia_try_wait(&mut self) -> i64 {
+        -38
+    }
     pub fn __valvalia_spawn(
         &mut self,
         executable: &File,

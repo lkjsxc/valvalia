@@ -11,6 +11,7 @@ use super::unix::{self, UnixCode};
 
 pub(super) const READ_FILE_LEN: u64 = 86;
 pub(super) const READ_FILE_AT: u64 = 87;
+pub(super) const PROCESS_TRY_WAIT: u64 = 88;
 pub(super) const REQUEST: i64 = -128;
 const RESPONSE: i64 = -224;
 pub(super) const LAST_OPERATION: i64 = -232;
@@ -205,7 +206,7 @@ pub(super) fn image(local: &[u8], address: &[u8], nonce: &[u8]) -> Result<Vec<u8
     super::terminal::initialize(&mut a);
     a.immediate(A, 0);
     a.store(BP, -16, A); // Process-record head.
-    a.store(BP, -240, A); // Confined session-record head.
+    a.store(BP, super::foreign_session::HEAD, A);
     lifecycle::initialize(&mut a);
     workers::initialize(&mut a);
     a.immediate(R14, 0);
@@ -385,7 +386,7 @@ pub(super) fn image(local: &[u8], address: &[u8], nonce: &[u8]) -> Result<Vec<u8
         a.condition(4, foreign_operations[index]);
     }
     for index in 0usize..4usize { a.immediate(C,57+index as u64); a.compare(A,C); a.condition(4,foreign_operations[index+3]); }
-    for (number, label) in vec![(20u64, p.spawn), (21u64, p.wait), (22u64, p.terminate), (23u64, p.drop_child), (24u64, p.request_stop)] {
+    for (number, label) in vec![(20u64, p.spawn), (21u64, p.wait), (22u64, p.terminate), (23u64, p.drop_child), (24u64, p.request_stop), (PROCESS_TRY_WAIT, p.try_wait)] {
         a.immediate(C, number);
         a.compare(A, C);
         a.condition(4, label);

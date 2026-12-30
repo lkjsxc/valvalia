@@ -344,7 +344,119 @@ fn directories(a: &mut Assembler, p: Platform) {
     a.ret();
 }
 
+// The handle moves, the record does not. Child, Worker and ForeignSession
+// share the pid word at 0 and the links at 48 and 56. The incoming link
+// points to the word naming this record, or is zero before a successful exec.
+// Only the serial host thread may own these capabilities.
+const NEXT: i64 = 48;
+const INCOMING: i64 = 56;
+
+// R8 is the new record.
+pub(super) fn attach(a: &mut Assembler, p: Platform) {
+    let done = a.label();
+    a.address(C, p.managed_children);
+    a.load(A, C, 0);
+    a.store(R8, NEXT, A);
+    a.store(R8, INCOMING, C);
+    a.store(C, 0, R8);
+    a.test(A, true);
+    a.condition(4, done);
+    a.lea(C, R8, NEXT);
+    a.store(A, INCOMING, C);
+    a.bind(done);
+}
+
+// DI is about to be unmapped, including on a failed launch.
+pub(super) fn detach(a: &mut Assembler) {
+    let done = a.label();
+    a.load(C, DI, INCOMING);
+    a.test(C, true);
+    a.condition(4, done);
+    a.load(A, DI, NEXT);
+    a.store(C, 0, A);
+    a.test(A, true);
+    a.condition(4, done);
+    a.store(A, INCOMING, C);
+    a.bind(done);
+}
+
+// A positive pid is live. Polling can replace it with -(raw status + 1)
+// exactly once. This removes the pid before reuse and leaves zero available
+// for the owner's consumed state. No allocation is needed after wait4.
+fn poll(a: &mut Assembler, p: Platform) {
+    a.bind(p.process_try_wait);
+    helper_frame(a, p, 16);
+    let retry = a.label();
+    let next = a.label();
+    let found = a.label();
+    let unowned = a.label();
+    let empty = a.label();
+    let done = a.label();
+    a.bind(retry);
+    a.immediate(DI, !0u64);
+    a.lea(SI, BP, -8);
+    a.immediate(D, 1); // WNOHANG
+    a.immediate(R10, 0);
+    syscall(a, 61);
+    a.immediate(C, (-10i64) as u64);
+    a.compare(A, C);
+    a.condition(4, empty);
+    a.test(A, true);
+    a.condition(14, done);
+    a.address(C, p.managed_children);
+    a.load(C, C, 0);
+    a.bind(next);
+    a.test(C, true);
+    a.condition(4, unowned);
+    a.load(D, C, 0);
+    a.compare(A, D);
+    a.condition(4, found);
+    a.load(C, C, NEXT);
+    a.jump(next);
+    a.bind(found);
+    a.load_width(D, BP, -8, 4, false);
+    a.immediate(A, !0u64);
+    a.rr(0x29, A, D, true);
+    a.store(C, 0, A);
+    a.jump(retry);
+    a.bind(unowned);
+    a.load_width(A, BP, -8, 4, false);
+    a.lea(A, A, 1);
+    a.jump(done);
+    a.bind(empty);
+    a.immediate(A, 0);
+    a.bind(done);
+    epilogue(a);
+}
+
+// DI is a nonzero pid word, SI the status address. On cache hit emulate
+// wait4's successful write and positive result. Callers only test the sign.
+pub(super) fn cached(a: &mut Assembler) -> Label {
+    let live = a.label();
+    let done = a.label();
+    a.test(DI, true);
+    a.condition(9, live);
+    a.immediate(A, !0u64);
+    a.rr(0x29, A, DI, true);
+    a.store_width(SI, 0, A, 4);
+    a.immediate(A, 1);
+    a.jump(done);
+    a.bind(live);
+    done
+}
+
+// DI addresses a Child slot. Never submit a cached status as a pid.
+pub(super) fn child_pid(a: &mut Assembler, missing: Label) {
+    a.load(DI, DI, 0);
+    a.test(DI, true);
+    a.condition(4, missing);
+    a.load(DI, DI, 0);
+    a.test(DI, true);
+    a.condition(14, missing);
+}
+
 fn children(a: &mut Assembler, p: Platform) {
+    poll(a, p);
     a.bind(p.child_wait);
     helper_frame(a, p, 32);
     a.store(BP, -8, DI);
@@ -354,14 +466,21 @@ fn children(a: &mut Assembler, p: Platform) {
     let finish = a.label();
     a.test(DI, true);
     a.condition(4, missing);
+    a.load(DI, DI, 0);
     a.lea(SI, BP, -16);
     a.immediate(R10, 0);
+    let waited = cached(a);
     syscall(a, 61);
+    a.bind(waited);
     a.test(A, true);
     a.condition(14, finish);
-    a.load(DI, BP, -8);
+    a.load(C, BP, -8);
+    a.load(DI, C, 0);
     a.immediate(A, 0);
-    a.store(DI, 0, A);
+    a.store(C, 0, A);
+    detach(a);
+    a.immediate(SI, 64);
+    syscall(a, 11);
     a.load_width(A, BP, -16, 4, false);
     a.lea(A, A, 1);
     a.jump(finish);
@@ -371,10 +490,8 @@ fn children(a: &mut Assembler, p: Platform) {
     epilogue(a);
 
     a.bind(p.child_terminate);
-    a.load(DI, DI, 0);
     let absent = a.label();
-    a.test(DI, true);
-    a.condition(4, absent);
+    child_pid(a, absent);
     a.immediate(SI, 9);
     syscall(a, 62);
     a.ret();
@@ -453,6 +570,13 @@ fn spawn(a: &mut Assembler, p: Platform) {
     a.store(BP, -16, R9);
     a.lea(DI, R9, 1);
     a.shift(DI, 4, 3);
+    // The first page of argv becomes the stable Child record after exec.
+    let enough = a.label();
+    a.immediate(A, 64);
+    a.compare(DI, A);
+    a.condition(3, enough);
+    a.mov(DI, A);
+    a.bind(enough);
     a.store(BP, -32, DI);
     a.call(p.map);
     a.test(A, true);
@@ -580,8 +704,22 @@ fn spawn(a: &mut Assembler, p: Platform) {
     syscall(a, 61);
     a.jump(cleanup);
     a.bind(launched);
+    a.load(R8, BP, -24);
     a.load(A, BP, -104);
-    a.store(BP, -112, A);
+    a.store(R8, 0, A);
+    attach(a, p);
+    a.store(BP, -112, R8);
+    // Release only the tail of a multi-page argument vector.
+    a.immediate(A, 0);
+    a.store(BP, -24, A);
+    a.load(C, BP, -32);
+    a.immediate(A, 4096);
+    a.compare(C, A);
+    a.condition(6, cleanup);
+    a.lea(C, C, -4096);
+    a.store(BP, -32, C);
+    a.lea(R8, R8, 4096);
+    a.store(BP, -24, R8);
     a.jump(cleanup);
 
     a.bind(child);

@@ -112,6 +112,7 @@ pub struct Platform {
 
     pub clock_read: Label,
     pub process_spawn: Label,
+    pub process_try_wait: Label,
     pub child_wait: Label,
     pub child_terminate: Label,
     pub child_drop: Label,
@@ -164,6 +165,7 @@ pub struct Platform {
     pub pipe: Label,
     pub unix_listen: Label,
     pub arena_incarnation: Label,
+    pub managed_children: Label,
     pub pair: Label,
     pub join_trap: Label,
     pub sibling_exit: Label,
@@ -251,6 +253,7 @@ impl Platform {
 
             clock_read: a.label(),
             process_spawn: a.label(),
+            process_try_wait: a.label(),
             child_wait: a.label(),
             child_terminate: a.label(),
             child_drop: a.label(),
@@ -301,6 +304,7 @@ impl Platform {
             pipe: a.label(),
             unix_listen: a.label(),
             arena_incarnation: a.label(),
+            managed_children: a.label(),
             pair: a.label(),
             join_trap: a.label(),
             sibling_exit: a.label(),
@@ -1134,6 +1138,8 @@ pub(super) fn data_prefix(a: &mut Assembler, p: Platform, bytes: &mut Vec<u8>, o
         bytes.push(0);
     }
     a.data_label(p.arena_incarnation, offset + bytes.len());
+    bytes.extend_from_slice(&[0u8; 8]);
+    a.data_label(p.managed_children, offset + bytes.len());
     bytes.extend_from_slice(&[0u8; 8]);
 }
 pub(super) fn message_data(a: &mut Assembler, label: Label, bytes: &mut Vec<u8>, offset: usize, messages: &[String]) {

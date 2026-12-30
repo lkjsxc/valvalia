@@ -4,11 +4,11 @@
 use strict;
 use warnings;
 my @names = qw(open_beneath grant_open file_open file_readonly open_directory
-    rename rename_new identity child_wait child_drop process_spawn listen accept address
+    rename rename_new identity process_try_wait child_wait child_drop process_spawn listen accept address
     image_open image_drop image_spawn ready
     send receive send_file receive_file terminate worker_drop wait map_readonly region_drop buffer);
 my @frames = (256, 4096, undef, 160, undef,
-    48, 40, 160, 32, 16, 144, 16, 0, 32,
+    48, 40, 160, 16, 32, 16, 144, 16, 0, 32,
     96, 16, 352, 64, 160, 160, 192, 192, 32, 16, 32, 208, 16, 64);
 
 for my $path (@ARGV) {

@@ -216,7 +216,12 @@ pub fn __valvalia_child_wait(child: &mut Child) -> CoreResult<i64, i64> {
     }
 }
 pub fn __valvalia_child_try_wait(child: &mut Child) -> CoreResult<crate::Option<i64>, i64> {
-    let status = child.__valvalia_wait(true);
+    try_status(child.__valvalia_wait(true))
+}
+pub fn __valvalia_process_try_wait(process: &mut Process) -> CoreResult<crate::Option<i64>, i64> {
+    try_status(process.__valvalia_try_wait())
+}
+fn try_status(status: i64) -> CoreResult<crate::Option<i64>, i64> {
     if status < 0 {
         CoreResult::Err(-status)
     } else if status == 0 {

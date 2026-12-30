@@ -180,6 +180,16 @@ impl<H: Host> Interpreter<'_, H> {
             _ => Err(self.error(super::InterpreterError::InvalidHost, "host returned an invalid I/O count")),
         }
     }
+    fn io_wait_status(&self, result: Result<Option<i64>, i64>) -> Result<Value, RunError> {
+        match result {
+            Ok(None) => Ok(Value::Bits(0)),
+            Ok(Some(status)) if status >= 0 && status < 9223372036854775807i64 => {
+                Ok(Value::Bits((status + 1) as u64))
+            }
+            Err(errno) if errno > 0 => Ok(Value::Bits((-errno) as u64)),
+            _ => Err(self.error(super::InterpreterError::InvalidHost, "host returned an invalid child status")),
+        }
+    }
     fn io_status(&self, result: Result<(), i64>) -> Result<Value, RunError> {
         match result {
             Ok(()) => Ok(Value::Bits(0)),
@@ -320,6 +330,7 @@ impl<H: Host> Interpreter<'_, H> {
             ir::IntrinsicOp::DirectorySync | ir::IntrinsicOp::FileSync | ir::IntrinsicOp::FileLockExclusive | ir::IntrinsicOp::FileLockWait => 1usize,
             ir::IntrinsicOp::WorldEntropy | ir::IntrinsicOp::ClockUnixSeconds | ir::IntrinsicOp::ClockUnixNanoseconds | ir::IntrinsicOp::FileSetPrivate
                 | ir::IntrinsicOp::WorldStop | ir::IntrinsicOp::StopRequested | ir::IntrinsicOp::StopTarget
+                | ir::IntrinsicOp::ProcessTryWait
                 | ir::IntrinsicOp::ChildRequestStop => 1usize,
             ir::IntrinsicOp::EntropyFill | ir::IntrinsicOp::ReadinessUnwatchStop => 2usize,
             ir::IntrinsicOp::ReadinessWatchStop => 3usize,
@@ -1027,19 +1038,19 @@ impl<H: Host> Interpreter<'_, H> {
                 };
                 self.io_open_result(types, child, TypeKind::Child)?
             }
+            ir::IntrinsicOp::ProcessTryWait => {
+                self.io_authority(values, TypeKind::Process)?;
+                self.io_result_type(result, ir::I64)?;
+                let outcome = self.host.try_wait_process();
+                self.io_wait_status(outcome)?
+            }
             ir::IntrinsicOp::ChildWait if values.len() == 2 => {
                 let authority = self.io_authority(values, TypeKind::Child)?;
                 self.io_result_type(result, ir::I64)?;
                 let nonblocking = self.io_number(values, 1, ir::BOOL)? != 0;
                 let child = self.io_handle(&authority)?;
-                match self.host.wait_process(child, nonblocking) {
-                    Ok(None) => Value::Bits(0),
-                    Ok(Some(status)) if status >= 0 && status < 9223372036854775807i64 => {
-                        Value::Bits((status + 1) as u64)
-                    }
-                    Err(errno) if errno > 0 => Value::Bits((-errno) as u64),
-                    _ => return Err(self.error(super::InterpreterError::InvalidHost, "host returned an invalid child status")),
-                }
+                let outcome = self.host.wait_process(child, nonblocking);
+                self.io_wait_status(outcome)?
             }
             ir::IntrinsicOp::ChildTerminate if values.len() == 1 => {
                 let authority = self.io_authority(values, TypeKind::Child)?;

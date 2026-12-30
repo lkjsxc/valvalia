@@ -5,6 +5,7 @@ use crate::x86::*;
 pub struct ProcessCode {
     pub spawn: Label,
     pub wait: Label,
+    pub try_wait: Label,
     pub terminate: Label,
     pub request_stop: Label,
     pub drop_child: Label,
@@ -14,6 +15,7 @@ impl ProcessCode {
     pub fn new(a: &mut Assembler) -> Self {
         Self {
             spawn: a.label(), wait: a.label(), terminate: a.label(), request_stop: a.label(),
+            try_wait: a.label(),
             drop_child: a.label(), shutdown: a.label(),
         }
     }
@@ -67,8 +69,7 @@ fn locate(a: &mut Assembler, missing: Label) {
     a.bind(next);
     a.test(C, true);
     a.condition(4, missing);
-    a.load(A, C, 8);
-    a.compare(A, R8);
+    a.compare(C, R8);
     a.condition(4, found);
     a.mov(DI, C);
     a.load(C, C, 0);
@@ -88,6 +89,9 @@ fn remove_record(a: &mut Assembler) {
 fn kill_and_wait(a: &mut Assembler) {
     a.load(C, BP, RECORD);
     a.load(DI, C, 8);
+    let done = a.label();
+    a.test(DI, true);
+    a.condition(14, done);
     a.immediate(SI, 9);
     syscall(a, 62);
     a.load(C, BP, RECORD);
@@ -96,10 +100,81 @@ fn kill_and_wait(a: &mut Assembler) {
     a.immediate(D, 0);
     a.immediate(R10, 0);
     syscall(a, 61);
+    a.bind(done);
+}
+
+// Poll the broker's own children. Requests are serialized, so the lists
+// cannot grow during the loop. Every retry retires a different live pid.
+// Preserve a managed exit in its own slot as -(raw status + 1), including
+// for workers and confined sessions. Zero stays reserved for consumed pids.
+fn poll(a: &mut Assembler, entry: Label, reply: Label) {
+    let done = a.label();
+    let empty = a.label();
+    let save = a.label();
+    a.bind(entry);
+    a.immediate(DI, !0u64);
+    a.lea(SI, BP, WAIT_STATUS);
+    a.immediate(D, 1);
+    a.immediate(R10, 0);
+    syscall(a, 61);
+    a.immediate(C, (-10i64) as u64);
+    a.compare(A, C);
+    a.condition(4, empty);
+    a.test(A, true);
+    a.condition(14, done);
+    for (head, pid, link) in vec![
+        (HEAD, 8i64, 0i64),
+        (super::workers::HEAD, 0, 40),
+        (super::foreign_session::HEAD, 0, 48),
+    ] {
+        let next = a.label();
+        let end = a.label();
+        a.load(C, BP, head);
+        a.bind(next);
+        a.test(C, true);
+        a.condition(4, end);
+        a.lea(DI, C, pid);
+        a.load(D, DI, 0);
+        a.compare(A, D);
+        a.condition(4, save);
+        a.load(C, C, link);
+        a.jump(next);
+        a.bind(end);
+    }
+    a.load_width(A, BP, WAIT_STATUS, 4, false);
+    a.lea(A, A, 1);
+    a.jump(done);
+    a.bind(save);
+    a.load_width(A, BP, WAIT_STATUS, 4, false);
+    a.immediate(C, !0u64);
+    a.rr(0x29, C, A, true);
+    a.store(DI, 0, C);
+    a.jump(entry);
+    a.bind(empty);
+    a.immediate(A, 0);
+    a.bind(done);
+    reply_empty(a, reply);
+}
+
+// Emulate the positive wait4 result and status write on a cache hit.
+// DI holds a nonzero pid slot and SI addresses the caller's status word.
+pub(super) fn cached(a: &mut Assembler) -> Label {
+    let live = a.label();
+    let done = a.label();
+    a.test(DI, true);
+    a.condition(9, live);
+    a.immediate(A, !0u64);
+    a.rr(0x29, A, DI, true);
+    a.store_width(SI, 0, A, 4);
+    a.immediate(A, 1);
+    a.jump(done);
+    a.bind(live);
+    done
 }
 
 pub fn emit(a: &mut Assembler, p: &ProcessCode, reply: Label) {
     emit_spawn(a, p.spawn, reply);
+    poll(a, p.try_wait, reply);
     let missing = a.label();
 
     a.bind(p.wait);
@@ -110,7 +185,9 @@ pub fn emit(a: &mut Assembler, p: &ProcessCode, reply: Label) {
     a.test(D, true);
     a.setcc(D, 5);
     a.immediate(R10, 0);
+    let collected = cached(a);
     syscall(a, 61);
+    a.bind(collected);
     let waiting_done = a.label();
     a.test(A, true);
     a.condition(14, waiting_done);
@@ -125,6 +202,8 @@ pub fn emit(a: &mut Assembler, p: &ProcessCode, reply: Label) {
     a.bind(p.terminate);
     locate(a, missing);
     a.load(DI, C, 8);
+    a.test(DI, true);
+    a.condition(14, missing);
     a.immediate(SI, 9);
     syscall(a, 62);
     reply_empty(a, reply);
@@ -132,6 +211,8 @@ pub fn emit(a: &mut Assembler, p: &ProcessCode, reply: Label) {
     a.bind(p.request_stop);
     locate(a, missing);
     a.load(DI, C, 8);
+    a.test(DI, true);
+    a.condition(14, missing);
     a.immediate(SI, 15);
     syscall(a, 62);
     reply_empty(a, reply);
@@ -331,7 +412,8 @@ fn emit_spawn(a: &mut Assembler, entry: Label, reply: Label) {
     a.load(A, BP, CHILD_PID);
     a.store(C, 8, A);
     a.store(BP, HEAD, C);
-    a.store(BP, RETURN_VALUE, A);
+    // A reaped child may still have a live handle when its pid is reused.
+    a.store(BP, RETURN_VALUE, C);
     a.immediate(A, 0);
     a.store(BP, RECORD, A);
     a.jump(cleanup);

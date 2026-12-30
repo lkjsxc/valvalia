@@ -642,6 +642,9 @@ impl interpreter::Host for FailingHost {
     ) -> Result<u64, i64> {
         self.0.push(b'B'); Ok(4)
     }
+    fn try_wait_process(&mut self) -> Result<Option<i64>, i64> {
+        self.0.push(b'Y'); Err(5)
+    }
     fn wait_process(&mut self, _child: u64, _nonblocking: bool) -> Result<Option<i64>, i64> {
         Err(38)
     }
@@ -1047,6 +1050,48 @@ fn temporary_files_intrinsics_reject_selector_and_wrong_authority() {
     }
 }
 
+fn process_poll_validates_before_collecting_an_exit() {
+    let checked = compiled("fn main(mut launch: Process) { assert_eq!(launch.try_wait().unwrap_err(), 5i64); }");
+    let entry = function_index(checked.program(), "main");
+    let mut host = FailingHost(Vec::new());
+    crate::semantic_tests::residual::observed_run_granted(
+        checked.program(), entry, &[ir::EntryGrant::Process], &mut host,
+    ).unwrap();
+    assert_eq!(host.0.as_slice(), b"Y");
+    for mode in 0usize..3usize {
+        let mut program = checked.program().clone();
+        let mut changed = 0usize;
+        for index in 0usize..program.functions.len() {
+            let function = &mut program.functions[index];
+            for site in 0usize..function.body.len() {
+                if let ir::Op::Intrinsic { dst, name, args } = &mut function.body[site].op {
+                    if *name == ir::IntrinsicOp::ProcessTryWait {
+                        if mode == 0 { args.clear(); }
+                        if mode == 1 { function.locals[*dst].ty = ir::U64; }
+                        changed += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(changed, 1usize);
+        let grant = if mode == 2 {
+            for index in 0usize..program.types.len() {
+                if matches!(program.types[index].kind, ir::TypeKind::Process) {
+                    program.types[index].kind = ir::TypeKind::Clock;
+                }
+            }
+            ir::EntryGrant::Clock
+        } else { ir::EntryGrant::Process };
+        assert_eq!(crate::check::check(program.clone()).err().unwrap().code, "E_TYPE");
+        let mut host = FailingHost(Vec::new());
+        let failure = crate::semantic_tests::residual::observed_run_granted(
+            &program, entry, &[grant], &mut host,
+        ).err().unwrap();
+        assert!(failure.kind == ErrorKind::Interpreter(InterpreterError::InvalidIr), "{}", failure.message);
+        assert!(host.0.is_empty(), "invalid poll reached the host");
+    }
+}
+
 fn storage_intrinsics_validate_before_host_effects() {
     let cases = vec![
         ("fn main(mut world: World) { let mut directory = world.directory(\".\").unwrap(); let _result = directory.create_new(\"record\"); }".to_string(), ir::IntrinsicOp::DirectoryCreateNew, b'O'),
@@ -1296,5 +1341,6 @@ pub fn run() -> usize {
     temporary_files_intrinsics_reject_selector_and_wrong_authority();
     storage_intrinsics_validate_before_host_effects();
     lifecycle_intrinsics_validate_before_host_effects();
-    20
+    process_poll_validates_before_collecting_an_exit();
+    21
 }

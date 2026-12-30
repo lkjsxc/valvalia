@@ -40,8 +40,11 @@ fn kill_wait(a: &mut Assembler, p: Platform) {
     // DI is a record with pid at 0 and cached exit status at 24.
     super::helper_frame(a, p, 32); a.store(BP, -8, DI); a.load(DI, DI, 0);
     let done = a.label(); a.test(DI, true); a.condition(4, done);
+    let collect = a.label(); a.condition(8, collect);
     a.immediate(SI, 9); call(a, 62); a.load(DI, BP, -8); a.load(DI, DI, 0);
-    a.lea(SI, BP, -16); a.immediate(D, 0); a.immediate(R10, 0); call(a, 61);
+    a.bind(collect);
+    a.lea(SI, BP, -16); a.immediate(D, 0); a.immediate(R10, 0);
+    let collected = super::process::cached(a); call(a, 61); a.bind(collected);
     a.test(A,true); let waited=a.label(); a.condition(9,waited); super::epilogue(a); a.bind(waited);
     a.load(DI, BP, -8); a.immediate(A, 0); a.store(DI, 0, A);
     a.load_width(A,BP,-16,4,false); a.mov(C,A); a.immediate(D,127); a.rr(0x21,C,D,true);
@@ -92,7 +95,7 @@ fn spawn(a: &mut Assembler, p: Platform, ready: Label) {
     let child_bad = a.label(); let cleanup = a.label(); let success = a.label(); let done = a.label();
     a.bind(p.image_spawn); super::helper_frame(a, p, 352); a.store(BP, -8, DI); a.store(BP, -232, SI); word(a, -16, 0);
     for offset in vec![-24i64,-32,-40,-48,-56,-64,-72,-80,-88,-96] { word(a, offset, !0u64); }
-    map(a, 48); a.test(A, true); a.condition(8, bad); a.store(BP, -16, A);
+    map(a, 64); a.test(A, true); a.condition(8, bad); a.store(BP, -16, A);
     for offset in vec![0i64,40] { a.immediate(C, 0); a.store(A, offset, C); }
     for offset in vec![8i64,16,24,32] { a.immediate(C, !0u64); a.store(A, offset, C); }
     a.immediate(DI, 1); a.immediate(SI, 0x80805); a.immediate(D, 0); a.lea(R10, BP, -112); checked(a, 53, bad);
@@ -146,6 +149,7 @@ fn spawn(a: &mut Assembler, p: Platform, ready: Label) {
     a.bind(success); a.load(R8, BP, -16);
     a.load(A, BP, -24); a.store(R8, 8, A); word(a, -24, !0u64);
     a.load(A, BP, -40); a.store(R8, 16, A); word(a, -40, !0u64);
+    super::process::attach(a, p);
     a.mov(A, R8); a.store(BP, -136, A); a.jump(cleanup);
     a.bind(bad); a.store(BP, -136, A); a.load(DI, BP, -16); a.test(DI, true); a.condition(4, cleanup);
     a.call(p.worker_drop); word(a, -16, 0);
@@ -241,12 +245,14 @@ fn worker(a: &mut Assembler, p: Platform, ready: Label) {
     a.bind(p.worker_terminate); kill_wait(a, p);
     a.bind(p.worker_drop); super::helper_frame(a, p, 16); a.store(BP,-8,DI); a.call(p.worker_terminate);
     for offset in vec![8i64,16,32] { a.load(DI,BP,-8); a.load(DI,DI,offset); call(a,3); }
-    a.load(DI,BP,-8); a.immediate(SI,48); call(a,11); super::epilogue(a);
+    a.load(DI,BP,-8); super::process::detach(a); a.immediate(SI,64); call(a,11); super::epilogue(a);
     a.bind(p.worker_wait); super::helper_frame(a, p, 32); a.store(BP,-8,DI); a.store(BP,-16,SI);
     let done=a.label(); let known=a.label(); let failed=a.label();
     a.load(A,DI,0); a.test(A,true); a.condition(4,known);
     a.mov(D,SI); a.load(DI,DI,32); a.immediate(SI,1); a.call(ready); a.test(A,true); a.condition(8,failed);
-    a.load(DI,BP,-8); a.load(DI,DI,0); a.lea(SI,BP,-24); a.immediate(D,0); a.immediate(R10,0); call(a,61); a.test(A,true); a.condition(8,failed);
+    a.load(DI,BP,-8); a.load(DI,DI,0); a.lea(SI,BP,-24); a.immediate(D,0); a.immediate(R10,0);
+    let collected = super::process::cached(a); call(a,61); a.bind(collected);
+    a.test(A,true); a.condition(8,failed);
     a.load(DI,BP,-8); a.immediate(A,0); a.store(DI,0,A);
     a.load_width(A,BP,-24,4,false); a.mov(C,A); a.immediate(D,127); a.rr(0x21,C,D,true);
     let normal=a.label(); a.test(C,true); a.condition(4,normal); a.lea(A,C,128); let status=a.label(); a.jump(status);

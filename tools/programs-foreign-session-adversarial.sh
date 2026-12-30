@@ -50,6 +50,27 @@ for engine in standalone native interpreter; do
     printf 'ok %s: confinement, four owner kills/reaps, fail-closed; load %s -> %s\n' "$engine" "$engine_before" "$engine_after"
 done
 exec 100<&-
+# Confirm that a single Process poll saves pending exits for both kinds of
+# attached owner and leaves a live worker alone. Use the same static --exit probe.
+umask 077
+mkdir "$work/private"
+head -c 32 /dev/urandom > "$work/private/image"
+flags=(--library-dir library --no-store --image-key "$work/private/image")
+"$compiler" build-child tests/fixtures/process/pool_worker.vva "${flags[@]}" -o "$work/worker" \
+    >"$work/worker.authority" 2>>"$work/build.err"
+poll=(tests/fixtures/process/managed_wait.vva "${flags[@]}" --grant "image=$work/worker" --grant clock
+    --grant root=/proc --grant stop --grant launch --grant "tool=$work/probe"
+    --grant tree=env:VALVALIA_FOREIGN_ROOT --grant sink --grant output)
+"$compiler" build "${poll[@]}" -o "$work/poll" >"$work/poll.authority" 2>>"$work/build.err"
+printf 'managed 6 before 5 zombies 1 live after poll 0 at end\n' >"$work/want"
+for engine in standalone native interpreter; do
+    if [[ $engine == standalone ]]; then command=("$work/poll")
+    else command=("$compiler" run "${poll[@]}" --engine "$engine"); fi
+    timeout --kill-after=2s 60s "${command[@]}" >"$work/output" 2>"$work/error"
+    test ! -s "$work/error"
+    cmp "$work/want" "$work/output"
+    printf 'ok %s managed exits\n' "$engine"
+done
 read -r after rest < /proc/loadavg
 elapsed=$(($(date +%s%N)-started))
 awk -v elapsed="$elapsed" -v before="$before" -v after="$after" 'BEGIN{printf "ok foreign-session adversarial seconds=%.3f; load %s -> %s\n",elapsed/1000000000,before,after}'

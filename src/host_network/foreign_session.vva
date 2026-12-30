@@ -57,12 +57,13 @@ fn ready(a: &mut Assembler, p: ForeignCode, label: Label) {
 }
 fn reap(a: &mut Assembler, p: ForeignCode, label: Label, kill: Label) {
     a.bind(kill); enter(a,p,32); a.store(BP,-8,DI);
-    let stopped=a.label(); a.load(A,DI,0); a.test(A,true); a.condition(4,stopped);
+    let stopped=a.label(); a.load(A,DI,0); a.test(A,true); a.condition(14,stopped);
     a.load(DI,DI,8); a.immediate(SI,9); a.immediate(D,0); a.immediate(R10,0); call(a,424);
     a.bind(stopped); a.load(DI,BP,-8); a.call(label); epilogue(a);
     a.bind(label); enter(a,p,32); a.store(BP,-8,DI);
     let done=a.label(); a.load(A,DI,0); a.test(A,true); a.condition(4,done);
-    a.mov(DI,A); a.lea(SI,BP,-16); a.immediate(D,0); a.immediate(R10,0); call(a,61);
+    a.mov(DI,A); a.lea(SI,BP,-16); a.immediate(D,0); a.immediate(R10,0);
+    let collected = super::process::cached(a); call(a,61); a.bind(collected);
     let failed=a.label(); a.test(A,true); a.condition(8,failed);
     a.load(DI,BP,-8); a.immediate(A,0); a.store(DI,0,A); a.load_width(A,BP,-16,4,false); a.store(DI,32,A);
     a.bind(done); a.load(DI,BP,-8); a.load(A,DI,32); a.bind(failed); epilogue(a);
@@ -208,10 +209,11 @@ pub(super) fn emit(a: &mut Assembler, p: ForeignCode, filter: Label, filters: us
     exchange(a,p,timed,wait,killed); finish(a,p,timed,wait,reaped,killed);
 }
 
+pub(super) const HEAD: i64 = -240;
 fn dispatch_call(a: &mut Assembler, function: Label) { a.push(R13); a.lea(R13,BP,LAST_OPERATION); a.call(function); a.pop(R13); }
 // Every pointer used by RPC is found in this private list before dereferencing.
 fn locate(a: &mut Assembler, bad: Label) {
-    a.lea(DI,BP,-240); a.load(C,DI,0); a.load(R8,BP,REQUEST+8);
+    a.lea(DI,BP,HEAD); a.load(C,DI,0); a.load(R8,BP,REQUEST+8);
     let next=a.label(); let found=a.label(); a.bind(next); a.test(C,true); a.condition(4,bad); a.compare(C,R8); a.condition(4,found);
     a.lea(DI,C,48); a.load(C,DI,0); a.jump(next); a.bind(found); a.store(BP,SCRATCH-64,C); a.store(BP,SCRATCH-72,DI);
 }
@@ -221,7 +223,7 @@ pub(super) fn dispatch(a: &mut Assembler, p: ForeignCode, labels: &[Label], repl
     a.store(BP,SCRATCH-24,R14); a.store(BP,SCRATCH-32,R15); a.load(A,BP,REQUEST+32); a.store(BP,SCRATCH-40,A);
     a.lea(DI,BP,SCRATCH); dispatch_call(a,p.foreign_start);
     let start_failed=a.label(); a.test(A,true); a.condition(8,start_failed);
-    a.load(C,BP,-240); a.store(A,48,C); a.store(BP,-240,A); a.bind(start_failed); reply_empty(a,reply);
+    a.load(C,BP,HEAD); a.store(A,48,C); a.store(BP,HEAD,A); a.bind(start_failed); reply_empty(a,reply);
 
     a.bind(labels[1]); locate(a,bad); a.store(BP,SCRATCH,C); a.store(BP,SCRATCH-8,R14); a.store(BP,SCRATCH-16,R15);
     a.load(A,BP,REQUEST+16); a.store(BP,SCRATCH-32,A); a.test(A,true); let zero=a.label(); let allocated=a.label(); let failed=a.label(); a.condition(4,zero); a.condition(8,bad);
@@ -237,6 +239,6 @@ pub(super) fn dispatch(a: &mut Assembler, p: ForeignCode, labels: &[Label], repl
     a.bind(labels[2]); locate(a,bad); a.mov(DI,C); a.load(SI,BP,REQUEST+16); dispatch_call(a,p.foreign_finish); reply_empty(a,reply);
     a.bind(labels[3]); locate(a,bad); a.load(A,C,48); a.store(DI,0,A); a.mov(DI,C); dispatch_call(a,p.foreign_session_drop); reply_empty(a,reply);
     a.bind(p.foreign_shutdown); a.push(R13); a.lea(R13,BP,LAST_OPERATION);
-    let next=a.label(); let done=a.label(); a.bind(next); a.load(DI,BP,-240); a.test(DI,true); a.condition(4,done);
-    a.load(A,DI,48); a.store(BP,-240,A); a.call(p.foreign_session_drop); a.jump(next); a.bind(done); a.pop(R13); a.ret();
+    let next=a.label(); let done=a.label(); a.bind(next); a.load(DI,BP,HEAD); a.test(DI,true); a.condition(4,done);
+    a.load(A,DI,48); a.store(BP,HEAD,A); a.call(p.foreign_session_drop); a.jump(next); a.bind(done); a.pop(R13); a.ret();
 }

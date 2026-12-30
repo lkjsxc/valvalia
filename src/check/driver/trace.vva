@@ -611,6 +611,9 @@ impl Host for Traced<'_, '_, '_> {
         event!(self, "spawn_process", args().word(executable as usize).data(arguments).word(stdin as usize).word(stdout as usize).word(stderr as usize).word(result as usize),
             host, host.spawn_process(executable, arguments, stdin, stdout, stderr, result)).unwrap_or(Err(5))
     }
+    fn try_wait_process(&mut self) -> Result<Option<i64>, i64> {
+        event!(self, "try_wait_process", args(), host, host.try_wait_process()).unwrap_or(Err(5))
+    }
     fn wait_process(&mut self, child: u64, nonblocking: bool) -> Result<Option<i64>, i64> {
         event!(self, "wait_process", args().word(child as usize).word(nonblocking as usize),
             host, host.wait_process(child, nonblocking)).unwrap_or(Err(5))

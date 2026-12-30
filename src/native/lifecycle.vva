@@ -103,10 +103,8 @@ pub(super) fn private_file(a: &mut Assembler, p: Platform) {
 }
 pub(super) fn child_stop(a: &mut Assembler, p: Platform) {
     a.bind(p.child_request_stop);
-    a.load(DI, DI, 0);
     let missing = a.label();
-    a.test(DI, true);
-    a.condition(4, missing);
+    super::process::child_pid(a, missing);
     a.immediate(SI, 15);
     syscall(a, 62);
     a.ret();

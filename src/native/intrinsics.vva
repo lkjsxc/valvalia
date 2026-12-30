@@ -554,6 +554,7 @@ impl Body<'_> {
                 self.intrinsic_open_result(dst);
                 return Ok(true);
             }
+            IntrinsicOp::ProcessTryWait => self.a.call(self.platform.process_try_wait),
             IntrinsicOp::ChildWait => {
                 self.read(args[0], DI);
                 self.read(args[1], SI);

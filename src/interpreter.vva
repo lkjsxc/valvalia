@@ -191,6 +191,7 @@ pub trait Host {
         stderr: u64,
         result: u64,
     ) -> Result<u64, i64>;
+    fn try_wait_process(&mut self) -> Result<Option<i64>, i64> { Err(38) }
     fn wait_process(&mut self, child: u64, nonblocking: bool) -> Result<Option<i64>, i64>;
     fn terminate_process(&mut self, child: u64) -> Result<(), i64>;
     fn drop_process(&mut self, child: u64);

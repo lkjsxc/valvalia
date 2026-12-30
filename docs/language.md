@@ -6759,7 +6759,15 @@ All capability types, including World, File and Child, are affine, without const
 | std::foreign_session::{start,exchange,finish,idempotent_request} | Start derives affine ForeignSession from ForeignCommand, ReadDirectory and NullDevice; exact response framing, one request deadline and transactional output; finish/drop reap, bounded restart is explicit library policy. [Exact contract](programs-foreign-session-contract.md). |
 | Image.spawn(deadline)/buffer(bytes); Worker/Channel.send/receive/send_file/receive_file; Worker.wait/terminate/result; File.map_readonly(), ReadRegion.bytes()/len() | Authenticated attached workers, deadline-bound byte packets and moved File values; sealed immutable shared bytes with checked owner loans. ReadRegion methods share-borrow; other receivers borrow exclusively. [Types, results, lifecycle and remaining message-identity gap](ir.md#isolated-workers-and-immutable-regions). |
 | Process.spawn_file(executable,&args,stdin,stdout,stderr,result) | Result<Child,i64>, explicit executable File, argument byte vectors and four File streams; result maps to descriptor 3. |
+| Process.try_wait() | `Result<Option<i64>, i64>` through exclusive Process. Collect one exited child with no owning handle, including an adopted orphan. `Some` holds the same exit code or 128+signal as Child.wait. `None` means none is ready, including when there are no children. |
 | Child.wait()/try_wait()/terminate()/request_stop() | Wait gives exit code or 128+signal (Option when polling); reaped children later fail ECHILD. Signals give Result<(),i64>, affect only the owned child and do not wait. Dropping a live Child kills and reaps it. |
+
+Call `process.try_wait()?` until it returns `None` to drain pending exits.
+The `process_try_wait` effect leaves each Child, Worker and ForeignSession
+exit for its owner. If the host already saved an exit while polling, signals
+through that Child return ECHILD and its next wait still gets the status.
+The native executable polls its children. The interpreter polls the children
+of its descriptor broker. Neither host changes Linux orphan adoption policy.
 
 Convenience methods live in library/io.vva, command.vva, read_io.vva and foreign.vva. The loader mounts new typed helper modules beside canonical $std/lib.vva so stored seeds can still build the compiler. Result errors carry positive Linux errno; `std::io::errno_name(errno)` returns its static Linux name (EUNKNOWN otherwise). Explicit matches retain operation/grant context; Result::unwrap never formats generic E. Raw read/write leaves return negative errno. EINTR retries except close, which consumes once.
 An entry Directory or ReadDirectory grant requires a path with no symbolic

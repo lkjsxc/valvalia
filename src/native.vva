@@ -2716,6 +2716,7 @@ fn prepare_program(
         }
         symbols.push((p.clock_read, "$platform::clock_read".to_string()));
         symbols.push((p.process_spawn, "$platform::process_spawn".to_string()));
+        symbols.push((p.process_try_wait, "$platform::process_try_wait".to_string()));
         symbols.push((p.child_wait, "$platform::child_wait".to_string()));
         symbols.push((p.child_terminate, "$platform::child_terminate".to_string()));
         symbols.push((p.child_drop, "$platform::child_drop".to_string()));

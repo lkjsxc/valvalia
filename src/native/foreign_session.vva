@@ -56,12 +56,13 @@ fn ready(a: &mut Assembler, p: Platform, label: Label) {
 }
 fn reap(a: &mut Assembler, p: Platform, label: Label, kill: Label) {
     a.bind(kill); enter(a,p,32); a.store(BP,-8,DI);
-    let stopped=a.label(); a.load(A,DI,0); a.test(A,true); a.condition(4,stopped);
+    let stopped=a.label(); a.load(A,DI,0); a.test(A,true); a.condition(14,stopped);
     a.load(DI,DI,8); a.immediate(SI,9); a.immediate(D,0); a.immediate(R10,0); call(a,424);
     a.bind(stopped); a.load(DI,BP,-8); a.call(label); epilogue(a);
     a.bind(label); enter(a,p,32); a.store(BP,-8,DI);
     let done=a.label(); a.load(A,DI,0); a.test(A,true); a.condition(4,done);
-    a.mov(DI,A); a.lea(SI,BP,-16); a.immediate(D,0); a.immediate(R10,0); call(a,61);
+    a.mov(DI,A); a.lea(SI,BP,-16); a.immediate(D,0); a.immediate(R10,0);
+    let collected = super::process::cached(a); call(a,61); a.bind(collected);
     let failed=a.label(); a.test(A,true); a.condition(8,failed);
     a.load(DI,BP,-8); a.immediate(A,0); a.store(DI,0,A); a.load_width(A,BP,-16,4,false); a.store(DI,32,A);
     a.bind(done); a.load(DI,BP,-8); a.load(A,DI,32); a.bind(failed); epilogue(a);
@@ -71,7 +72,7 @@ fn dispose(a: &mut Assembler, p: Platform, kill: Label) {
     for offset in vec![8i64,16,24] {
         let absent=a.label(); a.load(A,BP,-8); a.load(DI,A,offset); a.test(DI,true); a.condition(8,absent); call(a,3); a.bind(absent);
     }
-    a.load(DI,BP,-8); a.immediate(SI,64); call(a,11); a.immediate(A,0); epilogue(a);
+    a.load(DI,BP,-8); super::process::detach(a); a.immediate(SI,64); call(a,11); a.immediate(A,0); epilogue(a);
 }
 fn start(a: &mut Assembler, p: Platform, timer: Label, ready: Label, filter: Label, filters: usize, environment: &[Label], empty: Label) {
     a.bind(p.foreign_start); enter(a,p,1152); a.store(BP,-8,DI);
@@ -147,7 +148,8 @@ fn start(a: &mut Assembler, p: Platform, timer: Label, ready: Label, filter: Lab
     a.load(DI,BP,-48); a.lea(SI,BP,-800); a.immediate(D,8); checked(a,0,failed);
     a.test(A,true); let exec_ready=a.label(); a.condition(4,exec_ready);
     a.immediate(C,8); a.compare(A,C); a.condition(5,invalid); a.load(A,BP,-800); a.jump(failed);
-    a.bind(exec_ready); a.load(A,BP,-16); a.store(BP,-88,A); constant(a,-16,0); a.jump(cleanup);
+    a.bind(exec_ready); a.load(R8,BP,-16); super::process::attach(a, p);
+    a.store(BP,-88,R8); constant(a,-16,0); a.jump(cleanup);
     a.bind(invalid); a.immediate(A,(-22i64) as u64); a.jump(failed);
     a.bind(overflow); a.immediate(A,(-75i64) as u64);
     a.bind(failed); a.store(BP,-88,A); a.load(DI,BP,-16); a.test(DI,true); let absent=a.label(); a.condition(4,absent); a.call(p.foreign_session_drop); a.bind(absent);

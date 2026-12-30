@@ -751,10 +751,29 @@ The intrinsic signatures are checked in `src/check/kernel.vva` and `src/check/ke
 | `clock_unix_seconds` | `(&mut clock) -> Result<i64, i64>`: signed CLOCK_REALTIME seconds since Unix epoch; negative successful timestamps remain distinct from positive errno. |
 | `clock_unix_nanoseconds` | `(&mut clock) -> Result<usize, i64>`: CLOCK_REALTIME nanoseconds since Unix epoch, which may jump; negative or unrepresentable timestamps return EOVERFLOW (75). |
 | `process_spawn` | Exclusive Process, shared executable File, NUL-separated argv, and four shared Files for stdin/stdout/stderr/fd3. Execute with empty environment; return Result<Child, i64>. |
+| `process_try_wait` | `(&mut process) -> i64`. Nonblocking. Return one unowned Linux wait status plus one, zero for no ready unowned child (including ECHILD), or negative errno. |
 | `child_wait child_terminate` | Exclusive Child. Wait takes a nonblocking bool and returns zero while running, Linux wait status plus one when reaped, or negative errno. Terminate requests SIGKILL; drop terminates and reaps a live direct child. |
 | `child_request_stop` | `(&mut child) -> Result<(), i64>`: send SIGTERM only to the owned child without waiting; a reaped child returns ECHILD. |
 | `stdin_read file_read file_write` | Use an exclusive authority reference and a byte slice; return i64 count or negative errno. FileRead accepts File/ReadFile; FileWrite requires File. |
 | `stdout_write stderr_write` | Write an immutable byte slice through the corresponding exclusive authority reference. |
+
+The native process and the interpreter's descriptor broker each poll only
+their own children. The serial host assumes waitable SIGCHLD children, no
+tracing and no competing reaper. A poll retries interrupted waits and saves
+each managed exit in its owner's existing record before polling again.
+Saving an exit requires no allocation. A positive pid becomes a negative
+encoded status, which can never be signaled or matched as a pid. Child
+signals then return ECHILD. Child.wait or Child.try_wait consumes the saved
+status once. Worker and ForeignSession retain their ordinary wait, deadline
+and cleanup rules. A native Child keeps the first page of its argument
+mapping as a stable record until wait or drop. The broker uses its private
+record as handle identity across pid reuse.
+
+The [World fixture](../tests/fixtures/world/process_wait.vva) gives the
+waiting host both owned and unowned children using Linux CLONE_PARENT.
+Run `bash tools/programs-foreign-session-adversarial.sh --compiler target/valvalia`
+to check [managed exits](../tests/fixtures/process/managed_wait.vva) against
+the kernel's child list on both hosts.
 
 Listener and Connector addresses contain exactly 16 bytes: bytes 0..2 hold AF_INET (2) as a
 little-endian u16, bytes 2..4 hold the port as a big-endian u16, bytes 4..8 hold
