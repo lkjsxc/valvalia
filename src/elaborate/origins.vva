@@ -1582,6 +1582,36 @@ impl Compiler<'_> {
         false
     }
 
+    // A shared result defined by an implementation has the same named
+    // lifetime as its written form. Keep the sequence that already bounds
+    // its elements. A longer-lived field that can itself supply the result
+    // remains independent. This only changes what the signature adds back
+    // after checking the body, never the sources observed in the body.
+    fn covered_member_inputs(&self, source_index: usize, source: &a::Function, locals: &[ir::Local],
+        result: usize, leaf: &Leaf, inputs: &BTreeMap<Label, Vec<Candidate>>, tied: &mut BTreeSet<ir::InputLeaf>) {
+        if leaf.mutable || tied.is_empty() || !matches!(leaf.label, Label::Associated(..)) { return; }
+        let region = self.defined_label(source_index, source, result, &leaf.path, &leaf.label);
+        if !matches!(region, Label::Lifetime(_)) { return; }
+        let Some(named) = inputs.get(&region) else { return; };
+        let mut kept = Vec::new();
+        for candidate in named {
+            if tied.contains(&candidate.input) { kept.push(candidate.clone()); }
+        }
+        let shown = self.leaf_type(result, &leaf.path);
+        for (label, entries) in inputs {
+            if !matches!(label, Label::Lifetime(_)) { continue; }
+            for candidate in entries {
+                let input = &candidate.input;
+                if candidate.mutable || !tied.contains(input) { continue; }
+                let root = locals[input.index].ty;
+                if self.covered_element(root, &kept, input)
+                    && (*label == region || !self.holds(self.leaf_type(root, &input.projections), shown)) {
+                    tied.remove(input);
+                }
+            }
+        }
+    }
+
     pub(super) fn return_leaf_contract(
         &self,
         source_index: usize,
@@ -2075,6 +2105,7 @@ impl Compiler<'_> {
                     return None;
                 }
             };
+            self.covered_member_inputs(source_index, source, locals, result, &leaf, &inputs, &mut tied);
             if !tied.is_empty() {
                 let mut inputs = Vec::new();
                 for input in tied { inputs.push(input); }

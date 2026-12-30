@@ -2945,6 +2945,11 @@ For example, `I: Iterator<Item = &'a T>` determines `'a` once `I` is known.
 cannot determine it. An undetermined lifetime here is [refused](../tests/conformance/trait_regions/reject_open_member.vva)
 (Rust's E0207).
 
+When an implementation defines its item as a shared reference, a method
+returning `Self::Item` can [lend a record from a slice](../tests/conformance/member_regions/associated_item_text.vva).
+The text in that record may outlive the slice. Its [owner must still live](../tests/conformance/member_regions/reject_associated_item_text.vva)
+for as long as the caller uses the text.
+
 A trait implementation is checked even if no call uses it. Repeating a bound
 on one parameter with [different lifetime arguments](../tests/conformance/trait_regions/reject_ambiguous_premise.vva)
 can leave the bound ambiguous. A bound on the implementation itself cannot
