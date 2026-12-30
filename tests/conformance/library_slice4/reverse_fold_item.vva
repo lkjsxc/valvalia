@@ -1,0 +1,10 @@
+// expect: value 8
+// witness: {}
+pub fn probe() -> usize {
+    let mut v = vec![3usize, 2, 7];
+    let mut items = v.iter_mut();
+    let initial = items.next().unwrap();
+    let best = items.rev().fold(initial, |a, b| if *a > *b { a } else { b });
+    *best += 1;
+    v[2]
+}
