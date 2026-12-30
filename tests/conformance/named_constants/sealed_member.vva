@@ -1,0 +1,14 @@
+// expect: value 83
+sealed struct Band { n: usize }
+trait Preset { const LOW: Self; }
+impl Preset for Band { const LOW: Self = Self { n: 3usize }; }
+impl Band {
+    const DEFAULT: Self = Self { n: 8usize };
+    fn read(&self) -> usize { self.n }
+}
+const fn default_band() -> Band { Band::DEFAULT }
+pub fn probe() -> usize {
+    let b = default_band();
+    let low = <Band as Preset>::LOW;
+    b.read() * 10 + low.read()
+}

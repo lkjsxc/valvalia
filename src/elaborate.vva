@@ -188,6 +188,9 @@ struct Compiler<'a> {
     has_image_storage: bool,
     image_values: BTreeMap<usize, (usize, Vec<u8>)>,
     pending_functions: Vec<(usize, PendingFunction)>,
+    // Constant declaration to its initializer function and receiver, or
+    // None when all its constructors can run in the caller.
+    constant_bodies: BTreeMap<usize, Option<(usize, usize)>>,
     derived_functions: BTreeMap<(usize, generic_check::BuiltinMethod), usize>,
     /// Types compared so far, and whether a written order takes part.
     written_orders: BTreeMap<usize, bool>,
@@ -750,10 +753,19 @@ impl Compiler<'_> {
                 PendingFunction::Derived(instance) => receivers.push((*function, instance.receiver)),
             }
         }
+        let mut declared = Vec::new();
         for (function, source, receiver) in methods {
             let a::FunctionOwner::Implementation(id) = self.source.function_owner(a::FunctionId { index: source }) else { continue; };
+            declared.push((function, id.index, receiver));
+        }
+        for (index, body) in &self.constant_bodies {
+            let Some((function, receiver)) = body else { continue; };
+            let Some(implementation) = self.source.constant_implementation(*index) else { continue; };
+            declared.push((*function, implementation, *receiver));
+        }
+        for (function, index, receiver) in declared {
             let Some(nominal) = self.nominal_declaration(receiver) else { continue; };
-            let implementation = &self.source.impls[id.index];
+            let implementation = &self.source.impls[index];
             let scope = crate::resolve::module_scope(self.source, self.source.declarations[nominal].scope);
             if self.source.files[implementation.span.file].crate_root == self.source.scopes[scope].crate_root {
                 receivers.push((function, receiver));
@@ -1083,6 +1095,7 @@ impl<'a> Compiler<'a> {
             has_image_storage: source.constants.iter().any(|constant| constant.image_storage),
             image_values: BTreeMap::new(),
             pending_functions: Vec::new(),
+            constant_bodies: BTreeMap::new(),
             derived_functions: BTreeMap::new(),
             written_orders: BTreeMap::new(),
             instance_names: BTreeMap::new(),

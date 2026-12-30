@@ -38,29 +38,77 @@ impl Compiler<'_> {
             let scope = self.names.scope(&constant.module);
             if constant.owner.is_none() && (scope < self.source.scopes.len()
                 || !all_library && super::library_file(self.source, constant.span.file)) { continue; }
-            let mut scratch = ir::Function { requires: Vec::new(), ensures: Vec::new(), authority: None,
-                file: constant.span.file, name: constant.name.clone(), params: 0,
-                result: ir::UNIT, return_source: None, locals: Vec::new(), body: Vec::new(), test: false,
-            };
-            let mut builder = Builder {
-                source_function: None, scope, file: constant.span.file, compiler: self, function: &mut scratch,
-                return_annotated: true, scoped_body: super::scoped_locals::Body::default(), typed_bindings: Vec::new(), promoted: BTreeSet::new(), lasting: BTreeSet::new(), reserving: None, reserved: None, extended: BTreeSet::new(), initializer_start: 0usize, enclosing: Vec::new(),
-                sub: BTreeMap::new(), bindings: Bindings::default(), guard_aliases: BTreeMap::new(),
-                guard_shells: Vec::new(), capture_aliases: BTreeMap::new(), capture_locals: BTreeSet::new(),
-                active_span: constant.span, active_expression: None, const_calls: BTreeMap::new(),
-                const_constructors: BTreeSet::new(),
-                carriers: BTreeMap::new(),
-                dependents: BTreeMap::new(), narrowed: BTreeMap::new(), exclusive: None, assignment_types: BTreeMap::new(), range_borrows: BTreeMap::new(), index_calls: BTreeMap::new(),
-                inferred: definition_types::Types::default(), live: super::Facts::new(0),
-                definite_live: super::Facts::new(0), written: super::Facts::new(0), loops: Vec::new(), label: None, lent_call: None, reachable: true,
-            };
-            let (_, ty) = builder.constant_initializer(index)?;
-            drop(builder);
-            scratch.result = ty;
-            self.check_sized_function(&scratch, constant.span)?;
+            self.constant_body(index)?;
         }
         Ok(())
     }
+
+    /// Keep an initializer that constructs a sealed representation in its
+    /// own implementation. Each use calls it and receives the intact result.
+    /// A nested associated constant has its own body and membership.
+    fn constant_body(&mut self, index: usize) -> Result<Option<usize>> {
+        if let Some(body) = self.constant_bodies.get(&index) {
+            return Ok(body.as_ref().map(|pair: &(usize, usize)| pair.0));
+        }
+        let constant = self.source.constants[index].clone();
+        let scope = self.names.scope(&constant.module);
+        let mut scratch = ir::Function { requires: Vec::new(), ensures: Vec::new(), authority: None,
+            file: constant.span.file, name: constant.name.clone(), params: 0,
+            result: ir::UNIT, return_source: None, locals: Vec::new(), body: Vec::new(), test: false,
+        };
+        let mut builder = Builder {
+            source_function: None, scope, file: constant.span.file, compiler: self, function: &mut scratch,
+            return_annotated: true, scoped_body: super::scoped_locals::Body::default(), typed_bindings: Vec::new(), promoted: BTreeSet::new(), lasting: BTreeSet::new(), reserving: None, reserved: None, extended: BTreeSet::new(), initializer_start: 0usize, enclosing: Vec::new(),
+            sub: BTreeMap::new(), bindings: Bindings::default(), guard_aliases: BTreeMap::new(),
+            guard_shells: Vec::new(), capture_aliases: BTreeMap::new(), capture_locals: BTreeSet::new(),
+            active_span: constant.span, active_expression: None, const_calls: BTreeMap::new(),
+            const_constructors: BTreeSet::new(),
+            carriers: BTreeMap::new(),
+            dependents: BTreeMap::new(), narrowed: BTreeMap::new(), exclusive: None, assignment_types: BTreeMap::new(), range_borrows: BTreeMap::new(), index_calls: BTreeMap::new(),
+            inferred: definition_types::Types::default(), live: super::Facts::new(0),
+            definite_live: super::Facts::new(0), written: super::Facts::new(0), loops: Vec::new(), label: None, lent_call: None, reachable: true,
+        };
+        let (value, ty) = builder.inline_constant(index)?;
+        builder.cleanup(0, Some(value), constant.span.line);
+        builder.emit(ir::Op::Return { src: value }, constant.span.line);
+        drop(builder);
+        scratch.result = ty;
+        self.check_sized_function(&scratch, constant.span)?;
+        let Some(owner) = constant.owner else { return Ok(None); };
+        let constructs = scratch.body.iter().any(|instruction: &ir::Instruction| {
+            match &instruction.op {
+                ir::Op::Struct { dst, .. } | ir::Op::Variant { dst, .. } => self.types[scratch.locals[*dst].ty].sealed(),
+                _ => false,
+            }
+        });
+        // Imported source projections cannot define members in this unit.
+        let imported = match &self.unit_prefix {
+            Some(prefix) => !self.source.files[constant.span.file].path.starts_with(prefix),
+            None => false,
+        };
+        if !constructs || imported {
+            self.constant_bodies.insert(index, None);
+            return Ok(None);
+        }
+        let receiver = self.resolve(owner, &BTreeMap::new())?;
+        scratch.name = format!("$initializer:{index}:{}", constant.name);
+        // Only literals and inert construction can supply views here.
+        if self.has_view(ty) { scratch.return_source = Some(ir::ReturnSource::Static); }
+        let function = self.functions.len();
+        self.functions.push(scratch);
+        self.constant_bodies.insert(index, Some((function, receiver)));
+        Ok(Some(function))
+    }
+
+    fn is_constant_initializer(&self, function: usize) -> bool {
+        for body in self.constant_bodies.values() {
+            if let Some((id, _)) = body {
+                if *id == function { return true; }
+            }
+        }
+        false
+    }
+
     pub(super) fn const_source_declaration(&self, function: usize) -> Option<usize> {
         for (index, pending) in &self.pending_functions {
             if *index != function { continue; }
@@ -170,7 +218,8 @@ impl Compiler<'_> {
         for instruction in &function.body {
             let reason = match &instruction.op {
                 ir::Op::Call { function, args, .. } if args.is_empty()
-                    && self.contracts.as_ref().is_some_and(|contracts| contracts.is_constant_read(*function)) => None,
+                    && (self.contracts.as_ref().is_some_and(|contracts| contracts.is_constant_read(*function))
+                        || self.is_constant_initializer(*function)) => None,
                 ir::Op::Call { function, .. } if self.const_source_declaration(*function).is_none() =>
                     Some("const fn cannot call a non-const function, trait method or dynamic callable"),
                 ir::Op::DynCall { .. } => Some("const fn cannot call a dyn trait method"),
@@ -314,6 +363,19 @@ impl Builder<'_, '_> {
     // Free constants have no Self, even when read from an enum discriminant
     // or an implementation. An associated constant binds its own receiver.
     pub(super) fn constant_initializer(&mut self, index: usize) -> Result<(usize, usize)> {
+        if self.compiler.source.constants[index].owner.is_some() {
+            if let Some(function) = self.compiler.constant_body(index)? {
+                let ty = self.compiler.functions[function].result;
+                let dst = self.temp(ty);
+                let line = self.active_span.line;
+                self.emit(ir::Op::Call { dst, function, args: Vec::new() }, line);
+                return Ok((dst, ty));
+            }
+        }
+        self.inline_constant(index)
+    }
+
+    fn inline_constant(&mut self, index: usize) -> Result<(usize, usize)> {
         let constant = self.compiler.source.constants[index].clone();
         let mut substitution = BTreeMap::new();
         if let Some(owner) = constant.owner {

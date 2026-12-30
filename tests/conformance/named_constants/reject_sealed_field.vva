@@ -1,0 +1,4 @@
+// expect: reject E_SEAL
+sealed struct Band { n: usize }
+impl Band { const DEFAULT: Self = Self { n: 8usize }; }
+pub fn probe() -> usize { let b = Band::DEFAULT; b.n }

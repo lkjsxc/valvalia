@@ -1,0 +1,9 @@
+// expect: reject E_SEAL
+sealed struct Band { n: usize }
+struct Other { n: usize }
+impl Other { const BAD: Band = Band { n: 7usize }; }
+impl Band {
+    const DEFAULT: Self = Other::BAD;
+    fn read() -> usize { let b = Self::DEFAULT; b.n }
+}
+pub fn probe() -> usize { Band::read() }

@@ -509,6 +509,9 @@ fn verify_batch(
     }
     for function in &compiler.opaque.checked_functions { checked_roots.insert(*function); }
     for function in &compiler.formats.checked { checked_roots.insert(*function); }
+    for body in compiler.constant_bodies.values() {
+        if let Some((function, _)) = body { checked_roots.insert(*function); }
+    }
     // A failed generated body keeps its original trait diagnostic; only completed
     // helpers are checked roots, while provisional signatures receive trap stubs.
     for function in compiler.formats.helpers.values() { declared.insert(*function); }
@@ -854,6 +857,7 @@ impl Compiler<'_> {
         self.functions = Vec::new();
         self.pending_functions = Vec::new();
         self.derived_functions = BTreeMap::new();
+        self.constant_bodies = BTreeMap::new();
         self.written_orders = BTreeMap::new();
         self.instance_names = BTreeMap::new();
         self.applications = BTreeMap::new();
