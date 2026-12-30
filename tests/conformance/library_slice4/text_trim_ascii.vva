@@ -1,0 +1,21 @@
+// expect: value 7
+// witness: {}
+pub fn probe() -> usize {
+    assert!("".trim_ascii() == "");
+    assert!(" \t\n\u{c}\r ".trim_ascii() == "");
+    assert!(" \u{b}x\u{b}\t".trim_ascii() == "\u{b}x\u{b}");
+    assert!(" \u{a0}a\u{2002} ".trim_ascii() == "\u{a0}a\u{2002}");
+    assert!(" \0 a \0 ".trim_ascii() == "\0 a \0");
+    assert!(str::trim_ascii(" a \t b ") == "a \t b");
+    let mut owner = String::from("\t雪🙂\r\n");
+    let text = owner.as_str();
+    assert!(text.trim_ascii_start() == "雪🙂\r\n");
+    assert!(text.trim_ascii_end() == "\t雪🙂");
+    assert!(str::trim_ascii_start(text) == "雪🙂\r\n");
+    assert!(str::trim_ascii_end(text) == "\t雪🙂");
+    let part = text.trim_ascii();
+    assert!(part == "雪🙂");
+    let bytes = part.len();
+    owner.clear();
+    bytes
+}

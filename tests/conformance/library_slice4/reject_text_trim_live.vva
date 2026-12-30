@@ -1,0 +1,8 @@
+// expect: reject E_BORROW 6
+// witness: {"rustAccept":false,"rustCode":"E0502"}
+pub fn probe() -> usize {
+    let mut owner = String::from(" abc ");
+    let part = owner.as_str().trim_ascii();
+    owner.clear();
+    part.len()
+}

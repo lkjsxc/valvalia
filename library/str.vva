@@ -1844,10 +1844,13 @@ pub fn trim_ascii(value: &str) -> &str {
     &value[start..end]
 }
 
-/// The members that the compiler provides for a call on text, declared for a
-/// path: `str::len("abc")`, `map(str::is_empty)`.
+/// Methods of str available by path, including `str::len("abc")` and
+/// `map(str::is_empty)`. ASCII trimming borrows the UTF-8 text directly.
 #[doc(hidden)]
 pub trait TextPaths {
+    fn trim_ascii<'a>(&'a self) -> &'a str;
+    fn trim_ascii_start<'a>(&'a self) -> &'a str;
+    fn trim_ascii_end<'a>(&'a self) -> &'a str;
     fn len(&self) -> usize;
     fn is_empty(&self) -> bool;
     fn as_bytes<'a>(&'a self) -> &'a [u8];
@@ -1864,6 +1867,19 @@ pub trait TextPaths {
     fn replace<P: Pattern>(&self, pattern: P, to: &str) -> String;
 }
 impl TextPaths for str {
+    fn trim_ascii<'a>(&'a self) -> &'a str {
+        self.trim_ascii_start().trim_ascii_end()
+    }
+    // The byte slice methods skip only single-byte ASCII whitespace, so the
+    // remaining bytes always begin and end on UTF-8 boundaries.
+    fn trim_ascii_start<'a>(&'a self) -> &'a str {
+        let rest = self.as_bytes().trim_ascii_start();
+        &self[self.len() - rest.len()..]
+    }
+    fn trim_ascii_end<'a>(&'a self) -> &'a str {
+        let rest = self.as_bytes().trim_ascii_end();
+        &self[..rest.len()]
+    }
     fn len(&self) -> usize { self.len() }
     fn is_empty(&self) -> bool { self.is_empty() }
     fn as_bytes<'a>(&'a self) -> &'a [u8] { self.as_bytes() }
