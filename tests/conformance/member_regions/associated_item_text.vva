@@ -1,0 +1,23 @@
+// expect: value 2
+// witness: {}
+struct Bag<'a> { text: &'a str }
+struct Walk<'s, 'a> { items: std::slice::Iter<'s, Bag<'a>> }
+
+impl<'s, 'a> Iterator for Walk<'s, 'a> {
+    type Item = &'s Bag<'a>;
+    fn next(&mut self) -> Option<Self::Item> { self.items.next() }
+}
+
+fn first<'a>(bags: &[Bag<'a>]) -> &'a str {
+    let mut walk = Walk { items: bags.iter() };
+    walk.next().unwrap().text
+}
+
+pub fn probe() -> usize {
+    let text = String::from("ab");
+    let kept = {
+        let bags = [Bag { text: text.as_str() }];
+        first(&bags)
+    };
+    kept.len()
+}
