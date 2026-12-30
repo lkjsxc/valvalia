@@ -302,28 +302,36 @@ pub trait VecRemove<T> {
     fn insert(&mut self, index: usize, value: T);
     fn swap(&mut self, a: usize, b: usize);
 }
+// Work on the owned vector while carrying an element between slots. A view
+// inside a recursive element can otherwise keep the receiver borrowed during
+// the next write. Moving the vector preserves its allocation.
 impl<T> VecRemove<T> for Vec<T> {
     /// Transfer the selected owner and move the last owner into its slot.
     fn swap_remove(&mut self, index: usize) -> T {
         let len = self.len();
         if index >= len { panic!("removal index should be < len"); }
-        let last = self.pop().unwrap();
-        if index < len - 1 {
-            std::mem::replace(&mut self[index], last)
+        let mut items = std::mem::replace(self, Vec::new());
+        let last = items.pop().unwrap();
+        let removed = if index < len - 1 {
+            std::mem::replace(&mut items[index], last)
         } else {
             last
-        }
+        };
+        *self = items;
+        removed
     }
     /// Carry one owner through the suffix without copying or empty slots.
     fn insert(&mut self, index: usize, mut value: T) {
         let len = self.len();
         if index > len { panic!("insertion index should be <= len"); }
+        let mut items = std::mem::replace(self, Vec::new());
         let mut position = index;
         while position < len {
-            value = std::mem::replace(&mut self[position], value);
+            value = std::mem::replace(&mut items[position], value);
             position += 1;
         }
-        self.push(value);
+        items.push(value);
+        *self = items;
     }
     /// Exchange two owners in constant time by passing one through the last slot.
     fn swap(&mut self, a: usize, b: usize) {
@@ -331,14 +339,16 @@ impl<T> VecRemove<T> for Vec<T> {
         if a >= len || b >= len { panic!("swap index should be < len"); }
         if a == b { return; }
         let (low, high) = if a < b { (a, b) } else { (b, a) };
-        let high_value = self.swap_remove(high);
-        let low_value = std::mem::replace(&mut self[low], high_value);
+        let mut items = std::mem::replace(self, Vec::new());
+        let high_value = items.swap_remove(high);
+        let low_value = std::mem::replace(&mut items[low], high_value);
         if high == len - 1 {
-            self.push(low_value);
+            items.push(low_value);
         } else {
-            let last = std::mem::replace(&mut self[high], low_value);
-            self.push(last);
+            let last = std::mem::replace(&mut items[high], low_value);
+            items.push(last);
         }
+        *self = items;
     }
     fn remove(&mut self, index: usize) -> T {
         let len = self.len();
@@ -347,12 +357,14 @@ impl<T> VecRemove<T> for Vec<T> {
         }
         // Carry the last element left through the tail, moving each replaced
         // element into the next slot or out to the caller.
-        let mut value = self.pop().unwrap();
+        let mut items = std::mem::replace(self, Vec::new());
+        let mut value = items.pop().unwrap();
         let mut position = len - 1;
         while position > index {
             position -= 1;
-            value = std::mem::replace(&mut self[position], value);
+            value = std::mem::replace(&mut items[position], value);
         }
+        *self = items;
         value
     }
 }

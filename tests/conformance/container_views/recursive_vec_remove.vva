@@ -1,0 +1,23 @@
+// expect: value 3
+struct Scope<'a> {
+    name: &'a str,
+    children: Vec<Option<Scope<'a>>>,
+}
+
+fn item<'a>(name: &'a str) -> Option<Scope<'a>> {
+    Some(Scope { name, children: Vec::new() })
+}
+
+pub fn probe() -> usize {
+    let text = String::from("abcdef");
+    let name;
+    {
+        let mut scopes = vec![item(&text[..1]), item(&text[3..]), item(&text[1..3])];
+        name = scopes.remove(1).unwrap().name;
+        assert_eq!(scopes.len(), 2usize);
+        assert_eq!(scopes.pop().unwrap().unwrap().name, "bc");
+        assert_eq!(scopes.pop().unwrap().unwrap().name, "a");
+    }
+    assert_eq!(name, "def");
+    name.len()
+}

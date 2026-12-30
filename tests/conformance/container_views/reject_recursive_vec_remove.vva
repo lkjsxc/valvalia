@@ -1,0 +1,21 @@
+// expect: reject E_BORROW 11
+// witness: {"rustAccept":false,"rustCode":"E0597"}
+struct Node<'a> {
+    id: &'a usize,
+    children: Vec<Option<Node<'a>>>,
+}
+
+pub fn probe() -> usize {
+    let far = 1usize;
+    let id;
+    {
+        let near = 2usize;
+        let mut nodes = vec![
+            Some(Node { id: &near, children: Vec::new() }),
+            Some(Node { id: &far, children: Vec::new() }),
+        ];
+        id = nodes.remove(0).unwrap().id;
+    }
+    *id
+}
+// diagnostic: 11:5: E_BORROW near conflicts with shared borrow held by id (created at 17:14)
