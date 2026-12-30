@@ -1,0 +1,42 @@
+// expect: value 0
+// witness: {}
+use std::cell::Cell;
+use std::rc::Rc;
+
+struct Page { id: usize, log: Rc<Cell<usize>> }
+impl Drop for Page {
+    fn drop(&mut self) { self.log.set(self.log.get() * 10 + self.id); }
+}
+
+pub fn probe() -> usize {
+    // Dropping page 1 before the second row ends would hide page 3.
+    let log = Rc::new(Cell::new(0usize));
+    let pages = [1usize..2, 2..4].into_iter().flat_map(|row| {
+        let log = log.clone();
+        row.filter_map(move |id| {
+            if id == 3 && log.get() != 0 { None }
+            else { Some(Page { id, log: log.clone() }) }
+        })
+    });
+    let last = pages.last().unwrap();
+    if last.id != 3 { return 1; }
+    if log.get() != 21 { return 2; }
+    drop(last);
+    if log.get() != 213 { return 3; }
+
+    // Both ends have a saved iterator. The empty middle row keeps page 2 alive.
+    log.set(0);
+    let rows = [1usize..3, 3..3, 3..6].into_iter().map(|row| {
+        let log = log.clone();
+        row.map(move |id| Page { id, log: log.clone() })
+    });
+    let mut pages = rows.flatten();
+    drop(pages.next());
+    drop(pages.next_back());
+    let last = pages.last().unwrap();
+    if last.id != 4 { return 4; }
+    if log.get() != 1532 { return 5; }
+    drop(last);
+    if log.get() != 15324 { return 6; }
+    0
+}

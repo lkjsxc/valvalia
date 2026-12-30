@@ -1032,6 +1032,23 @@ impl<U: IntoIterator, I: Iterator<Item = U>, J: Iterator> Iterator for FlattenSt
         self.back = None;
         None
     }
+    // Finish each inner iterator before dropping the previous last item.
+    // A later row can observe that item's destructor while producing its own items.
+    fn __valvalia_last(&mut self) -> Option<J::Item> {
+        let mut last = match self.front.take() {
+            Some(inner) => inner.last(),
+            None => None,
+        };
+        if let Some(mut rows) = self.iterator.iterator.take() {
+            while let Some(row) = rows.next() {
+                last = row.into_iter().last().or(last);
+            }
+        }
+        match self.back.take() {
+            Some(inner) => inner.last().or(last),
+            None => last,
+        }
+    }
     fn size_hint(&self) -> (usize, Option<usize>) {
         let inner = add_hints(inner_hint(&self.front), inner_hint(&self.back));
         add_hints(inner, times_hint(self.iterator.size_hint(), <U as IntoIterator>::__valvalia_sizes()))
