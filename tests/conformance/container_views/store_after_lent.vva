@@ -21,4 +21,4 @@ fn go(way: usize) -> usize {
         _ => { let outer = Outer { r: &rec }; let list = std::slice::from_ref(&outer); *list[0].r.b }
     }
 }
-fn probe() -> usize { let mut all = 0usize; for way in 0..6usize { all = all * 10 + go(way); } all }
+pub fn probe() -> usize { let mut all = 0usize; for way in 0..6usize { all = all * 10 + go(way); } all }
