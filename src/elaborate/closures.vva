@@ -92,6 +92,44 @@ impl CaptureRemap<'_> {
         Ok(())
     }
 }
+// At emission a captured variable is still a local. Only the final
+// environment tells us whether assignment must leave its slot initialized.
+// Rewrite the adjacent old-value cleanup and store together. A capture
+// owned by a consuming closure keeps its original move and drop flags.
+fn replace_captured(compiler: &mut Compiler, function: &mut ir::Function, scoped: &mut super::scoped_locals::Body) {
+    if !function.body.iter().any(|entry| matches!(&entry.op, ir::Op::Assign { place, .. } if place.local == 0)) {
+        return;
+    }
+    let mut positions = Vec::new();
+    let body = std::mem::replace(&mut function.body, Vec::new());
+    for instruction in body {
+        positions.push(function.body.len());
+        if let ir::Op::Assign { place, src } = &instruction.op {
+            let cleanup = function.body.last().is_some_and(|previous| matches!(&previous.op,
+                ir::Op::Drop { place: target } | ir::Op::DropIf { place: target } if target == place));
+            if place.local == 0 && cleanup && crate::check::borrowed_projection(&compiler.types, function, place) {
+                let ty = function.locals[*src].ty;
+                let receiver = function.locals.len();
+                function.locals.push(ir::Local { name: "$".to_string(), ty: compiler.reference(ty, true), mutable: false });
+                let old = function.locals.len();
+                function.locals.push(ir::Local { name: "$".to_string(), ty, mutable: false });
+                let (borrow, replace, drop_old) = super::replace_assignment(place.clone(), *src, receiver, old);
+                function.body.last_mut().unwrap().op = borrow;
+                let mut store = instruction.clone();
+                store.op = replace;
+                function.body.push(store);
+                let mut cleanup = instruction.clone();
+                cleanup.op = drop_old;
+                function.body.push(cleanup);
+                continue;
+            }
+        }
+        function.body.push(instruction);
+    }
+    let moved = super::loan_ends::Moved { points: positions.clone(), operations: positions };
+    scoped.move_positions(&moved, &function.body);
+}
+
 #[derive(Clone, Copy)]
 struct CallSelection {
     kind: Kind,
@@ -1896,6 +1934,7 @@ impl Builder<'_, '_> {
             }
             scoped_body.remap_places(&remap)?;
         }
+        replace_captured(self.compiler, &mut function, &mut scoped_body);
         super::array_drop_order::refuse_optional_drop(self.compiler, &function)?;
         let exits = std::mem::replace(&mut scoped_body.exits, Vec::new());
         let moved = super::array_drop_order::lower(self.compiler, &mut function, exits);

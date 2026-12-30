@@ -2289,6 +2289,16 @@ struct Builder<'a, 'b> {
     lent_call: Option<a::ExprId>,
     reachable: bool,
 }
+// Both ordinary places and places mapped into a closure use the same
+// replacement. The incoming value and the place are already evaluated.
+fn replace_assignment(place: ir::Place, src: usize, receiver: usize, old: usize) -> (ir::Op, ir::Op, ir::Op) {
+    (
+        ir::Op::Borrow { dst: receiver, place, mutable: true },
+        ir::Op::Intrinsic { dst: old, name: ir::IntrinsicOp::Replace, args: vec![receiver, src] },
+        ir::Op::Drop { place: ir::Place::local(old) },
+    )
+}
+
 impl Builder<'_, '_> {
     fn source_function(&self) -> usize {
         self.source_function.expect("operation requires an authored function body")
@@ -2452,29 +2462,11 @@ impl Builder<'_, '_> {
                             // payload through its container's borrowed address.
                             let reference = self.compiler.reference(t, true);
                             let receiver = self.temp(reference);
-                            self.emit(
-                                ir::Op::Borrow {
-                                    dst: receiver,
-                                    place: place.clone(),
-                                    mutable: true,
-                                },
-                                line,
-                            );
                             let old = self.temp(t);
-                            self.emit(
-                                ir::Op::Intrinsic {
-                                    dst: old,
-                                    name: ir::IntrinsicOp::Replace,
-                                    args: vec![receiver, *src],
-                                },
-                                line,
-                            );
-                            self.emit(
-                                ir::Op::Drop {
-                                    place: ir::Place::local(old),
-                                },
-                                line,
-                            );
+                            let (borrow, replace, drop_old) = replace_assignment(place.clone(), *src, receiver, old);
+                            self.emit(borrow, line);
+                            self.emit(replace, line);
+                            self.emit(drop_old, line);
                             self.written.set(place.local, true);
                             return;
                         }

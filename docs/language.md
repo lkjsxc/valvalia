@@ -2902,6 +2902,13 @@ a `Copy` field is copied
 ([case](../tests/conformance/closure_values/move_dropped_owner.vva)). A closure that consumes its captures
 is moved into a second allocation when it becomes `Box<dyn FnOnce>`.
 
+A closure can [replace a captured value](../tests/conformance/closure_values/assign_capture_drops.vva)
+on each call. The incoming value is evaluated before the previous one drops.
+A [stored reference](../tests/conformance/closure_values/assign_capture_view.vva) still
+[requires its owner to live](../tests/conformance/closure_values/reject_assign_capture_view.vva)
+through its last use. A consuming closure can [reinitialize a field](../tests/conformance/closure_values/reinitialize_capture.vva)
+that it moved out on one branch.
+
 A boxed closure cannot hold a borrow, even where Rust would accept it with a
 lifetime: use `move` and owned captures. Calls and drops of erased closures
 promise no host operations, results contain no views, and an erased closure
