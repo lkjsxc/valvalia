@@ -4581,7 +4581,10 @@ first `None` and drops its source there. A source that is a `FusedIterator` prom
 [Reverse consumption](../tests/conformance/library_slice4/reverse_consumption.vva)
 includes the unused tail on an out-of-bounds `take(n).nth_back(i)` and the short
 gap left after the last step of `step_by`. Calling `take(0).next_back()` leaves
-the source untouched. A source of your own is
+the source untouched. The [first forward step](../tests/conformance/library_slice4/step_by_first.vva)
+of `step_by` calls `nth(0)` on its source. On a reversed `take` whose prefix is
+empty, this consumes the tail even when the step returns `None`.
+A source of your own is
 [asked as often as in Rust](../tests/conformance/library_slice4/nth_back_calls.vva).
 The items that `nth_back` skips in a Vec, an array or a VecDeque
 [are dropped](../tests/conformance/library_slice4/skipped_from_back.vva) from the front to the back.
