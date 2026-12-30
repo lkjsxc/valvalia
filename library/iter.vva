@@ -6,6 +6,11 @@ use crate::cmp::Ordering;
 pub trait Iterator {
     type Item;
     fn next(&mut self) -> Option<Self::Item>;
+    // A true flag ends this fold after the item, without polling again.
+    // Rev can reach an item held across the end of a non-fused source.
+    fn __valvalia_fold_next(&mut self) -> Option<(Self::Item, bool)> {
+        match self.next() { Some(value) => Some((value, false)), None => None }
+    }
     /// Bounds on the number of remaining items. None is no known upper bound.
     fn size_hint(&self) -> (usize, Option<usize>) { (0, None) }
     // A splice normally pulls its replacement on drop. Already stored items
@@ -60,6 +65,9 @@ pub trait Iterator {
 impl<I: Iterator> Iterator for &mut I {
     type Item = I::Item;
     fn next(&mut self) -> Option<I::Item> { (**self).next() }
+    fn __valvalia_fold_next(&mut self) -> Option<(I::Item, bool)> {
+        (**self).__valvalia_fold_next()
+    }
     fn size_hint(&self) -> (usize, Option<usize>) { (**self).size_hint() }
     fn __valvalia_count(&mut self) -> usize { count_items(self) }
     fn __valvalia_advance(&mut self, count: usize) -> usize { (**self).__valvalia_advance(count) }
@@ -70,6 +78,9 @@ impl<I: Iterator> Iterator for &mut I {
 }
 impl<I: DoubleEndedIterator> DoubleEndedIterator for &mut I {
     fn next_back(&mut self) -> Option<I::Item> { (**self).next_back() }
+    fn __valvalia_rfold_next(&mut self) -> Option<(I::Item, bool)> {
+        (**self).__valvalia_rfold_next()
+    }
     fn __valvalia_try_rfold<B, R: Try<Output = B>, F: FnMut(B, I::Item) -> R>(
         &mut self, initial: B, function: &mut F,
     ) -> R {
@@ -673,11 +684,12 @@ impl<I: Iterator> IteratorExt<I> for I {
     fn try_fold<B, R: Try<Output = B>, F: FnMut(B, I::Item) -> R>(&mut self, initial: B, function: F) -> R {
         let mut function = function;
         let mut accumulator = initial;
-        while let Some(value) = self.next() {
+        while let Some((value, last)) = self.__valvalia_fold_next() {
             match function(accumulator, value).branch() {
                 Result::Ok(next) => accumulator = next,
                 Result::Err(stopped) => return stopped,
             }
+            if last { break; }
         }
         R::from_output(accumulator)
     }
@@ -1451,8 +1463,9 @@ pub fn fold<I: Iterator, B, F: FnMut(B, I::Item) -> B>(
     mut accumulator: B,
     mut function: F,
 ) -> B {
-    while let Some(value) = iterator.next() {
+    while let Some((value, last)) = iterator.__valvalia_fold_next() {
         accumulator = function(accumulator, value);
+        if last { break; }
     }
     accumulator
 }
@@ -1581,16 +1594,11 @@ pub fn find<I: Iterator, F: FnMut(&I::Item) -> bool>(
     iterator: &mut I,
     mut predicate: F,
 ) -> Option<I::Item> {
-    loop {
-        match iterator.next() {
-            Some(value) => {
-                if predicate(&value) {
-                    return Some(value);
-                }
-            }
-            None => return None,
-        }
+    while let Some((value, last)) = iterator.__valvalia_fold_next() {
+        if predicate(&value) { return Some(value); }
+        if last { break; }
     }
+    None
 }
 pub fn find_map<I: Iterator, B, F: FnMut(I::Item) -> Option<B>>(
     iterator: &mut I,
@@ -1754,6 +1762,9 @@ impl<'a, T: Clone, I: Iterator<Item = &'a T>> Iterator for Cloned<I> {
 /// Both ends share the same remaining sequence; consumed positions never repeat.
 pub trait DoubleEndedIterator: Iterator {
     fn next_back(&mut self) -> Option<<Self as Iterator>::Item>;
+    fn __valvalia_rfold_next(&mut self) -> Option<(<Self as Iterator>::Item, bool)> {
+        match self.next_back() { Some(value) => Some((value, false)), None => None }
+    }
     fn __valvalia_try_rfold<B, R: Try<Output = B>, F: FnMut(B, <Self as Iterator>::Item) -> R>(
         &mut self, initial: B, function: &mut F,
     ) -> R {
@@ -1804,6 +1815,9 @@ impl<I: Iterator + DoubleEndedIterator> Iterator for Rev<I> {
     fn next(&mut self) -> Option<I::Item> {
         self.iterator.next_back()
     }
+    fn __valvalia_fold_next(&mut self) -> Option<(I::Item, bool)> {
+        self.iterator.__valvalia_rfold_next()
+    }
     fn size_hint(&self) -> (usize, Option<usize>) { self.iterator.size_hint() }
     fn __valvalia_count(&mut self) -> usize { count_items(self) }
     fn __valvalia_advance(&mut self, count: usize) -> usize { self.iterator.__valvalia_advance_back(count) }
@@ -1812,6 +1826,9 @@ impl<I: Iterator + DoubleEndedIterator> Iterator for Rev<I> {
 impl<I: Iterator + DoubleEndedIterator> DoubleEndedIterator for Rev<I> {
     fn next_back(&mut self) -> Option<I::Item> {
         self.iterator.next()
+    }
+    fn __valvalia_rfold_next(&mut self) -> Option<(I::Item, bool)> {
+        self.iterator.__valvalia_fold_next()
     }
     fn __valvalia_advance_back(&mut self, count: usize) -> usize { self.iterator.__valvalia_advance(count) }
     fn __valvalia_nth_back(&mut self, index: usize) -> Option<I::Item> { self.iterator.__valvalia_nth(index) }
@@ -1830,7 +1847,10 @@ impl<I: DoubleEndedIterator> DoubleEndedIteratorExt<I> for I {
         let mut iterator = self;
         let mut function = function;
         let mut accumulator = initial;
-        while let Some(value) = iterator.next_back() { accumulator = function(accumulator, value); }
+        while let Some((value, last)) = iterator.__valvalia_rfold_next() {
+            accumulator = function(accumulator, value);
+            if last { break; }
+        }
         accumulator
     }
     fn try_rfold<B, R: Try<Output = B>, F: FnMut(B, I::Item) -> R>(&mut self, initial: B, function: F) -> R {
@@ -1839,8 +1859,9 @@ impl<I: DoubleEndedIterator> DoubleEndedIteratorExt<I> for I {
     }
     fn rfind<F: FnMut(&I::Item) -> bool>(&mut self, predicate: F) -> Option<I::Item> {
         let mut predicate = predicate;
-        while let Some(value) = self.next_back() {
+        while let Some((value, last)) = self.__valvalia_rfold_next() {
             if predicate(&value) { return Some(value); }
+            if last { break; }
         }
         None
     }
@@ -2078,6 +2099,17 @@ impl<I: ExactSizeIterator, J: ExactSizeIterator> ExactSizeIterator for Zip<I, J>
 }
 // The item already looked at is the last one that the back can reach.
 impl<T, I: DoubleEndedIterator + Iterator<Item = T>> DoubleEndedIterator for PeekableState<I, T> {
+    fn __valvalia_rfold_next(&mut self) -> Option<(T, bool)> {
+        // Unlike next_back, a fold consumes a remembered end. A remembered
+        // item belongs after the tail, even if the source can resume later.
+        let item = self.next_back();
+        let mut last = false;
+        if let Some(None) = &self.peeked {
+            self.peeked = None;
+            last = true;
+        }
+        match item { Some(value) => Some((value, last)), None => None }
+    }
     fn __valvalia_try_rfold<B, R: Try<Output = B>, F: FnMut(B, T) -> R>(
         &mut self, initial: B, function: &mut F,
     ) -> R {

@@ -4526,6 +4526,9 @@ or the closure's captures. `peekable` remembers one item, including the end, for
 A [reverse fold](../tests/conformance/library_slice4/peek_reverse_fold.vva) with `try_rfold`
 consumes a remembered end without polling the source. A [remembered item](../tests/conformance/library_slice4/peek_reverse_stop.vva)
 stays available if the fold stops in the tail. Otherwise the fold visits it once and finishes.
+[Reverse folds and searches](../tests/conformance/library_slice4/peek_reverse_resume.vva)
+with `rfold`, `rfind`, or `fold`, `find` and `try_fold` through `rev` follow the same rule.
+A single `next_back` leaves a remembered end in place.
 `copied` and `cloned` follow any iterator of shared
 references. `FlatMap`, `Flatten` and `Peekable` take Rust's type parameters as
 aliases, because a field cannot yet name `I::Item`.
