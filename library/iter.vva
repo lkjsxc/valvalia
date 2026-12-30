@@ -44,7 +44,9 @@ pub trait Iterator {
         }
     }
     /// The last remaining item. The iterator is not used afterwards.
-    fn __valvalia_last(&mut self) -> Option<Self::Item> {
+    fn __valvalia_last(&mut self) -> Option<Self::Item> { self.__valvalia_borrowed_last() }
+    // A borrowed iterator must run to its end even if its consuming last can skip items.
+    fn __valvalia_borrowed_last(&mut self) -> Option<Self::Item> {
         let mut last = self.next()?;
         while let Some(value) = self.next() { last = value; }
         Some(last)
@@ -62,11 +64,8 @@ impl<I: Iterator> Iterator for &mut I {
     fn __valvalia_count(&mut self) -> usize { count_items(self) }
     fn __valvalia_advance(&mut self, count: usize) -> usize { (**self).__valvalia_advance(count) }
     fn __valvalia_nth(&mut self, index: usize) -> Option<I::Item> { (**self).__valvalia_nth(index) }
-    fn __valvalia_last(&mut self) -> Option<I::Item> {
-        let mut last = (**self).next()?;
-        while let Some(value) = (**self).next() { last = value; }
-        Some(last)
-    }
+    fn __valvalia_last(&mut self) -> Option<I::Item> { (**self).__valvalia_borrowed_last() }
+    fn __valvalia_borrowed_last(&mut self) -> Option<I::Item> { (**self).__valvalia_borrowed_last() }
     fn __valvalia_sizes() -> (usize, Option<usize>) { I::__valvalia_sizes() }
 }
 impl<I: DoubleEndedIterator> DoubleEndedIterator for &mut I {
@@ -1048,6 +1047,27 @@ impl<U: IntoIterator, I: Iterator<Item = U>, J: Iterator> Iterator for FlattenSt
             Some(inner) => inner.last().or(last),
             None => last,
         }
+    }
+    // The borrowed fold replaces the item on every step. Each new row stays
+    // in the front slot until the outer iterator has supplied its successor.
+    fn __valvalia_borrowed_last(&mut self) -> Option<J::Item> {
+        let mut last = None;
+        if let Some(inner) = &mut self.front {
+            while let Some(value) = inner.next() { last = Some(value); }
+        }
+        self.front = None;
+        while let Some(row) = self.iterator.next() {
+            self.front = Some(row.into_iter());
+            if let Some(inner) = &mut self.front {
+                while let Some(value) = inner.next() { last = Some(value); }
+            }
+        }
+        self.front = None;
+        if let Some(inner) = &mut self.back {
+            while let Some(value) = inner.next() { last = Some(value); }
+        }
+        self.back = None;
+        last
     }
     fn size_hint(&self) -> (usize, Option<usize>) {
         let inner = add_hints(inner_hint(&self.front), inner_hint(&self.back));
