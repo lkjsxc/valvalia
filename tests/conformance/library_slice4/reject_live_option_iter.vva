@@ -1,0 +1,8 @@
+// expect: reject E_BORROW 6
+// witness: {"rustAccept":false,"rustCode":"E0502"}
+pub fn probe() -> usize {
+    let mut value = Some(8usize);
+    let mut i: std::option::Iter<'_, usize> = value.iter();
+    value.take();
+    *i.next().unwrap()
+}

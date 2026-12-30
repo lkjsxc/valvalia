@@ -112,6 +112,9 @@ pub mod collections {
 }
 
 pub mod option {
+    /// Shared iteration over an Option borrows its payload.
+    pub struct Iter<'a, T> { pub(crate) value: Option<&'a T> }
+
     pub use crate::prelude::Option;
     pub use crate::prelude::Option::{None, Some};
 }

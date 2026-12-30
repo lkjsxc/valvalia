@@ -1614,8 +1614,8 @@ impl<T, E> IntoIterator for Result<T, E> {
 }
 impl<'a, T> IntoIterator for &'a Option<T> {
     type Item = &'a T;
-    type IntoIter = OptionIter<&'a T>;
-    fn into_iter(self) -> OptionIter<&'a T> { self.iter() }
+    type IntoIter = crate::option::Iter<'a, T>;
+    fn into_iter(self) -> crate::option::Iter<'a, T> { self.iter() }
     fn __valvalia_sizes() -> (usize, Option<usize>) { (0, Some(1)) }
 }
 impl<'a, T> IntoIterator for &'a mut Option<T> {
@@ -2462,4 +2462,23 @@ pub fn __valvalia_reverse<T: ?Drop>(mut input: Vec<T>) -> Vec<T> {
     let mut output = Vec::new();
     while let Some(item) = input.pop() { output.push(item); }
     output
+}
+
+// A borrowed Option has its own iterator type, even when an owning
+// Option or Result iterator would yield the same reference.
+impl<'a, T> Iterator for crate::option::Iter<'a, T> {
+    type Item = &'a T;
+    fn next(&mut self) -> Option<&'a T> { self.value.take() }
+    fn size_hint(&self) -> (usize, Option<usize>) { exact(self.len()) }
+    fn __valvalia_sizes() -> (usize, Option<usize>) { (0, Some(1)) }
+}
+impl<'a, T> DoubleEndedIterator for crate::option::Iter<'a, T> {
+    fn next_back(&mut self) -> Option<&'a T> { self.next() }
+}
+impl<'a, T> ExactSizeIterator for crate::option::Iter<'a, T> {
+    fn len(&self) -> usize { if self.value.is_some() { 1 } else { 0 } }
+}
+impl<'a, T> FusedIterator for crate::option::Iter<'a, T> {}
+impl<'a, T> Clone for crate::option::Iter<'a, T> {
+    fn clone(&self) -> Self { Self { value: self.value } }
 }

@@ -4143,6 +4143,11 @@ level when both error types agree
 Option and Result iterate zero or one payload by value, through `iter`/`iter_mut`, or in a
 loop over a reference; an Err yields nothing
 ([case](../tests/conformance/library_slice4/option_result_iterators.vva)).
+Both `Option::iter` and iteration over `&'a Option<T>` produce
+[`std::option::Iter<'a, T>`](../tests/conformance/library_slice4/named_option.vva).
+Cloning this iterator copies the shared reference. The payload can lack `Clone`.
+A [function passed to `flat_map`](../tests/conformance/library_slice4/named_option_flat_map.vva)
+can name the iterator in its return type.
 Option and Result `as_deref`/`as_deref_mut` lend the payload's `Deref` target. Result adds
 `expect_err`, `copied`, `cloned` and ordering, in which every Ok precedes every Err
 ([case](../tests/conformance/library_slice4/option_result_deref.vva)).
@@ -4612,6 +4617,10 @@ arithmetic policy, including checked wide debug-mode steps; inclusive iteration
 stops at its endpoint without an overflowing increment.
 
 `core::slice::Iter<'a, T>` names the existing shared slice iterator.
+The `std::slice` and `core::slice` paths also expose
+[`Chunks`, `ChunksExact`, `RChunks`, `RChunksExact` and `Windows`](../tests/conformance/library_slice4/named_chunks.vva)
+and [`ChunksMut`, `ChunksExactMut` and `RChunksMut`](../tests/conformance/library_slice4/named_chunks_mut.vva).
+Each takes a lifetime and an element type.
 `Copied<Iter<'a, T>>` requires `T: Copy`; `Cloned<Iter<'a, T>>` invokes
 `Clone` for each yielded element. Both adapters retain the source borrow.
 The current adapters cover this concrete iterator family; arbitrary borrowed-item

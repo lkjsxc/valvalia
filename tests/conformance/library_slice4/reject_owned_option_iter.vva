@@ -1,0 +1,4 @@
+// expect: reject E_TYPE 3
+// witness: {"rustAccept":false,"rustCode":"E0308"}
+fn wrong<'a>(x: &'a usize) -> std::option::Iter<'a, usize> { Some(x).into_iter() }
+pub fn probe() -> usize { wrong(&1).len() }

@@ -1,0 +1,19 @@
+// expect: value 77
+// witness: {}
+use std::iter::FusedIterator;
+struct Ticket(usize);
+fn shared<'a>(s: &'a Option<Ticket>) -> std::option::Iter<'a, Ticket> { s.into_iter() }
+fn remaining<I: FusedIterator + ExactSizeIterator>(i: &I) -> usize { i.len() }
+pub fn probe() -> usize {
+    let owned = Some(Ticket(7));
+    let mut a = shared(&owned);
+    let mut b: core::option::Iter<'_, Ticket> = a.clone();
+    assert!(a.size_hint() == (1, Some(1)) && remaining(&b) == 1);
+    let first = a.next().unwrap();
+    let last = b.next_back().unwrap();
+    assert!(a.next_back().is_none() && b.next().is_none());
+    assert!(a.size_hint() == (0, Some(0)) && remaining(&b) == 0);
+    let empty: Option<Ticket> = None;
+    assert!(empty.iter().next().is_none());
+    first.0 * 10 + last.0
+}

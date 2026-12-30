@@ -1,0 +1,9 @@
+// expect: value true
+// witness: {}
+fn expand<'a>(x: &'a Option<String>) -> std::option::Iter<'a, String> { x.iter() }
+pub fn probe() -> bool {
+    let r = vec![Some(String::from("ab")), None];
+    let mut n = 0usize;
+    for s in r.iter().flat_map(expand) { n += s.len(); }
+    n == 2
+}

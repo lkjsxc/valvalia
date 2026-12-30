@@ -1,0 +1,12 @@
+// expect: value 53124
+// witness: {}
+pub fn probe() -> usize {
+    let s = &[1usize, 2, 3, 4, 5][..];
+    let mut a: std::slice::Chunks<'_, usize> = s.chunks(2);
+    let mut b: std::slice::ChunksExact<'_, usize> = s.chunks_exact(2);
+    let mut c: std::slice::RChunks<'_, usize> = s.rchunks(2);
+    let mut d: std::slice::RChunksExact<'_, usize> = s.rchunks_exact(2);
+    let mut e: core::slice::Windows<'_, usize> = s.windows(2);
+    a.next_back().unwrap()[0] * 10000 + b.next_back().unwrap()[0] * 1000 +
+        c.next_back().unwrap()[0] * 100 + d.next_back().unwrap()[0] * 10 + e.next_back().unwrap()[0]
+}

@@ -1,0 +1,9 @@
+// expect: value 7
+// witness: {}
+fn rows<'a>(a: &'a [usize]) -> std::slice::Chunks<'a, usize> { a.chunks(2) }
+pub fn probe() -> usize {
+    let a = [3usize, 4, 7, 8];
+    let mut all = Vec::new();
+    for row in rows(&a) { all.push(row); }
+    all[1][0]
+}
