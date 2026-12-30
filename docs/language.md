@@ -4701,7 +4701,7 @@ can consume borrowed items without storing them; it writes
 needs `Iterator`. The free function `std::iter::collect`
 returns a Vec.
 
-Range values call ordinary source constructors in std::range, with each written endpoint evaluated once. Range, RangeFrom and RangeInclusive implement source Iterator/IntoIterator for all twelve integer types; advancing uses the selected scalar arithmetic policy, and an inclusive maximum is returned once before exhaustion without incrementing past it. Range indexing keeps its existing borrowed-view rules, and directly bounded numeric for ranges keep their endpoint semantics. [Consumer cases](../tests/reference/iterator_consumers.vva).
+Range values call ordinary source constructors in std::range, with each written endpoint evaluated once. Range, RangeFrom and RangeInclusive implement source Iterator/IntoIterator for all twelve integer types. An inclusive maximum is returned once before exhaustion. Range indexing keeps its existing borrowed-view rules, and directly bounded numeric for ranges keep their endpoint semantics. [Consumer cases](../tests/reference/iterator_consumers.vva).
 
 Primitive `sum` and `product` combine items left to right with ordinary `+` and
 `*`. For integers up to 64 bits, the first overflowing partial result traps
@@ -4850,10 +4850,19 @@ forms implement `RangeBounds<T>`. `contains` compares values of the same
 `T: PartialOrd`. It compares the lower bound to the item first. Only if
 that test passes does it look up the upper bound and compare the item to it.
 [Cases](../tests/conformance/written_order/range_bounds.vva).
-Inclusive iteration retains its exhaustion state, so bounds and containment
-reflect an exhausted range. Integer iterator advancement follows the scalar
-arithmetic policy, including checked wide debug-mode steps; inclusive iteration
-stops at its endpoint without an overflowing increment.
+[`RangeInclusive` debug formatting](../tests/conformance/std_values/inclusive_debug.vva)
+prints the current endpoints with `..=` between them. It forwards formatting
+flags to both endpoints. A successful step moves the corresponding endpoint
+past the value returned. [Skipping with `nth` or `nth_back`](../tests/conformance/std_values/inclusive_skip.vva)
+moves it past the requested position even when that position lies beyond
+the other endpoint. An already empty range stays unchanged.
+
+Usually the endpoints cross when the range runs out. At a [scalar limit](../tests/conformance/std_values/inclusive_limits.vva),
+integer endpoints wrap and character endpoints stop at the last valid scalar
+in that direction. In this case the range records exhaustion separately,
+prints ` (exhausted)` and excludes its start as the upper bound. Further
+iteration yields nothing. Unbounded integer ranges keep the scalar arithmetic
+policy, including checked wide debug-mode steps.
 
 `core::slice::Iter<'a, T>` names the existing shared slice iterator.
 The `std::slice` and `core::slice` paths also expose

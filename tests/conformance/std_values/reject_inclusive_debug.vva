@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+struct Label(u8);
+pub fn probe() -> usize {
+    format!("{:?}", Label(1)..=Label(2)).len()
+}

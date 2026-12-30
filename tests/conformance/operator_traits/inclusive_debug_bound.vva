@@ -1,0 +1,9 @@
+// expect: value 2
+// witness: {}
+use std::ops::Add;
+struct Card<T>(T);
+pub fn probe() -> usize {
+    Card(0u8..=3u8) + 2
+}
+impl<T: std::fmt::Debug> Add<i32> for Card<T> { type Output = usize; fn add(self, more: i32) -> usize { more as usize } }
+impl<T> Add<u64> for Card<T> { type Output = usize; fn add(self, more: u64) -> usize { 10 * more as usize } }

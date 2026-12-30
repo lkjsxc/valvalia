@@ -1,0 +1,28 @@
+// expect: value 42
+// witness: {}
+use std::ops::{Bound, RangeBounds};
+
+macro_rules! limits {
+    ($t:ident) => {{
+        let mut front = $t::MAX..=$t::MAX;
+        let mut back = $t::MIN..=$t::MIN;
+        assert_eq!(front.next(), Some($t::MAX));
+        assert_eq!(back.next_back(), Some($t::MIN));
+        assert_eq!(front, back);
+        assert_eq!(*front.start(), $t::MIN);
+        assert_eq!(*front.end(), $t::MAX);
+        assert!(front.is_empty() && !front.contains(&$t::MIN));
+        assert!(front.next_back().is_none() && back.next().is_none());
+        assert_eq!(front.size_hint(), (0usize, Some(0usize)));
+    }};
+}
+
+pub fn probe() -> usize {
+    limits!(i8); limits!(i16); limits!(i32); limits!(i64); limits!(i128); limits!(isize);
+    limits!(u8); limits!(u16); limits!(u32); limits!(u64); limits!(u128); limits!(usize);
+    let mut r = 0u8..=255u8;
+    assert_eq!(r.nth(255), Some(255));
+    assert_eq!(r.end_bound(), Bound::Excluded(&0u8));
+    assert_eq!(format!("{:x?}", r), "0..=ff (exhausted)");
+    42
+}

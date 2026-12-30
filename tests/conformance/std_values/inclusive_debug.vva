@@ -1,0 +1,22 @@
+// expect: value 42
+// witness: {}
+#[derive(Debug)]
+struct Label(u8);
+
+pub fn probe() -> usize {
+    assert_eq!(format!("{:?}", 1usize..=3usize), "1..=3");
+    assert_eq!(format!("{:x?}/{:X?}", 10u8..=31u8, 16i16..256i16), "a..=1f/10..100");
+    assert_eq!(format!("{:?}", Label(1)..=Label(2)), "Label(1)..=Label(2)");
+    let mut r = 1u8..=3u8;
+    assert_eq!(r.next(), Some(1));
+    assert_eq!(r.next_back(), Some(3));
+    assert_eq!(format!("{:?}", r), "2..=2");
+    assert_eq!(r.next(), Some(2));
+    assert!(r.next_back().is_none());
+    assert_eq!(format!("{:?}", r), "3..=2");
+    assert_eq!(r, 3u8..=2u8);
+    let mut rev = 1u8..=1u8;
+    assert_eq!(rev.next_back(), Some(1));
+    assert_eq!(format!("{:?}", rev), "1..=0");
+    42
+}
