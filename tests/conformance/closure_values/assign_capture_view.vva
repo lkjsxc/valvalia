@@ -1,0 +1,15 @@
+// expect: value 4
+// witness: {}
+struct Pair<'a> { x: &'a usize, y: &'a usize }
+pub fn probe() -> usize {
+    let keep = 3usize;
+    let saved;
+    let short = 4usize;
+    {
+        let mut pair = Pair { x: &short, y: &keep };
+        let mut get = || { pair.y = pair.x; };
+        get();
+        saved = pair.y;
+    }
+    *saved
+}

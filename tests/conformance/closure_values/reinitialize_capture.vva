@@ -1,0 +1,13 @@
+// expect: value 68
+// witness: {}
+struct Pair { left: String, right: String }
+fn pick(c: bool) -> usize {
+    let mut pair = Pair { left: String::from("ab"), right: String::from("x") };
+    let change = move || {
+        let prior = if c { pair.left } else { String::from("none") };
+        pair.left = String::from("new");
+        prior.len() * 10 + pair.left.len() + pair.right.len()
+    };
+    change()
+}
+pub fn probe() -> usize { pick(true) + pick(false) }
