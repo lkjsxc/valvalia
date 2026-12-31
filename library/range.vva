@@ -33,11 +33,11 @@ impl<T: PartialOrd> RangeInclusive<T> {
 }
 // Rust names contains on each range itself, so no trait import is needed.
 impl<T: PartialOrd> Range<T> {
-    pub fn contains(&self, item: &T) -> bool { *item >= self.start && *item < self.end }
+    pub fn contains(&self, item: &T) -> bool { self.start <= *item && *item < self.end }
     pub fn is_empty(&self) -> bool { !(self.start < self.end) }
 }
 impl<T: PartialOrd> RangeFrom<T> {
-    pub fn contains(&self, item: &T) -> bool { *item >= self.start }
+    pub fn contains(&self, item: &T) -> bool { self.start <= *item }
 }
 impl<T: PartialOrd> RangeTo<T> {
     pub fn contains(&self, item: &T) -> bool { *item < self.end }
@@ -50,16 +50,16 @@ pub trait RangeBounds<T: PartialOrd + ?Sized> {
     fn end_bound(&self) -> Bound<&T>;
     fn contains(&self, item: &T) -> bool {
         let after = match self.start_bound() {
-            Bound::Included(start) => *item >= *start,
-            Bound::Excluded(start) => *item > *start,
+            Bound::Included(start) => *start <= *item,
+            Bound::Excluded(start) => *start < *item,
             Bound::Unbounded => true,
         };
-        let before = match self.end_bound() {
+        if !after { return false; }
+        match self.end_bound() {
             Bound::Included(end) => *item <= *end,
             Bound::Excluded(end) => *item < *end,
             Bound::Unbounded => true,
-        };
-        after && before
+        }
     }
 }
 impl<T: PartialOrd> RangeBounds<T> for Range<T> {

@@ -4840,8 +4840,10 @@ directly, such as `i128::from(42i64)`.
 
 `Bound`, `Range`, `RangeFrom`, `RangeTo`, `RangeToInclusive`,
 `RangeFull` and `RangeInclusive` are ordinary source values. All six range
-forms implement `RangeBounds<T>`. This initial `contains` contract compares
-the same `T: PartialOrd`; heterogeneous comparisons need a separate contract.
+forms implement `RangeBounds<T>`. `contains` compares values of the same
+`T: PartialOrd`. It compares the lower bound to the item first. Only if
+that test passes does it look up the upper bound and compare the item to it.
+[Cases](../tests/conformance/written_order/range_bounds.vva).
 Inclusive iteration retains its exhaustion state, so bounds and containment
 reflect an exhausted range. Integer iterator advancement follows the scalar
 arithmetic policy, including checked wide debug-mode steps; inclusive iteration

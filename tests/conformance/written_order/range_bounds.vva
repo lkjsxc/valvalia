@@ -1,0 +1,53 @@
+// expect: value 255
+// witness: {}
+use std::cell::Cell;
+use std::cmp::Ordering;
+use std::ops::{Bound, RangeBounds};
+
+struct Key<'a>(u64, &'a Cell<u64>);
+impl PartialEq for Key<'_> {
+    fn eq(&self, other: &Self) -> bool { self.0 == other.0 }
+}
+impl PartialOrd for Key<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        self.1.set(self.1.get() * 100 + self.0 * 10 + other.0);
+        self.0.partial_cmp(&other.0)
+    }
+}
+
+struct Interval<'a>(u64, u64, &'a Cell<u64>);
+impl<'a> RangeBounds<u64> for Interval<'a> {
+    fn start_bound(&self) -> Bound<&u64> {
+        self.2.set(self.2.get() * 10 + 1);
+        Bound::Included(&self.0)
+    }
+    fn end_bound(&self) -> Bound<&u64> {
+        self.2.set(self.2.get() * 10 + 2);
+        Bound::Excluded(&self.1)
+    }
+}
+
+pub fn probe() -> u64 {
+    let log = Cell::new(0u64);
+    let key = |value: u64| Key(value, &log);
+    let mut bits = 0u64;
+    // A bound lookup writes 1 or 2. Each comparison writes its operands in order.
+    let interval = Interval(3, 5, &log);
+    if !interval.contains(&2) && log.get() == 1 { bits += 1; }
+    log.set(0);
+    if interval.contains(&4) && log.get() == 12 { bits += 2; }
+    log.set(0);
+    if !interval.contains(&5) && log.get() == 12 { bits += 4; }
+    log.set(0);
+    let pair = (Bound::Excluded(key(3)), Bound::Included(key(5)));
+    if !pair.contains(&key(3)) && log.get() == 33 { bits += 8; }
+    log.set(0);
+    if pair.contains(&key(5)) && log.get() == 3555 { bits += 16; }
+    log.set(0);
+    if (key(3)..key(5)).contains(&key(4)) && log.get() == 3445 { bits += 32; }
+    log.set(0);
+    if (key(3)..).contains(&key(4)) && log.get() == 34 { bits += 64; }
+    log.set(0);
+    if RangeBounds::contains(&(key(3)..=key(5)), &key(4)) && log.get() == 3445 { bits += 128; }
+    bits
+}
