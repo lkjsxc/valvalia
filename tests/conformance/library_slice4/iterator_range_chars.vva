@@ -1,0 +1,19 @@
+// expect: value 573445529411
+// witness: {}
+pub fn probe() -> usize {
+    let mut gap = '\u{d7fe}'..='\u{e001}';
+    assert_eq!(gap.nth(2), Some('\u{e000}'));
+    assert_eq!(gap.next_back(), Some('\u{e001}'));
+    assert!(gap.next().is_none());
+    let mut back = '\u{d7ff}'..='\u{e003}';
+    assert_eq!(back.nth_back(4), Some('\u{d7ff}'));
+    assert!(back.next().is_none());
+    let mut top = 'a'..='z';
+    let mut low = 'a'..='z';
+    assert!(top.nth(usize::MAX).is_none());
+    assert!(low.nth_back(usize::MAX).is_none());
+    assert_eq!(low.size_hint(), (0, Some(0)));
+    let mut code = *gap.end() as usize * 100000 + *back.end() as usize;
+    code = code * 10 + if *top.start() == '\u{10ffff}' { 1 } else { 0 };
+    code * 10 + if *low.end() == '\0' { 1 } else { 0 }
+}

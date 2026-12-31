@@ -1,0 +1,15 @@
+// expect: value 5950
+// witness: {}
+pub fn probe() -> usize {
+    let mut a = 9usize..5;
+    let mut b = 9usize..5;
+    assert!(a.nth(0).is_none());
+    assert!(b.nth_back(2).is_none());
+    let mut c = 1u8..5;
+    let mut d = -3i8..4;
+    assert!(c.nth(256).is_none());
+    assert!(d.nth_back(256).is_none());
+    let mut e = 'a'..'z';
+    assert_eq!(e.nth_back(1), Some('x'));
+    a.start * 1000 + b.end * 100 + c.start as usize * 10 + (d.end + 3) as usize
+}

@@ -1,0 +1,27 @@
+// expect: value 1271104
+// witness: {}
+pub fn probe() -> usize {
+    let mut front = 253u8..=u8::MAX;
+    assert_eq!(front.nth(2), Some(u8::MAX));
+    assert_eq!(front.next_back(), None);
+    let mut back = i8::MIN..=-125i8;
+    assert_eq!(back.nth_back(3), Some(i8::MIN));
+    assert_eq!(back.next(), None);
+    let mut far = -127i8..=126i8;
+    assert_eq!(far.nth(252), Some(125));
+    assert_eq!(far.next_back(), Some(126));
+    assert!(far.is_empty());
+    let mut wrap = 3u8..=8u8;
+    assert_eq!(wrap.nth(256), None);
+    assert_eq!(wrap.next_back(), None);
+    let mut high = i128::MAX..=i128::MAX;
+    assert_eq!(high.next(), Some(i128::MAX));
+    assert!(high.is_empty());
+    let mut low = 0u128..=1u128;
+    assert_eq!(low.nth_back(1), Some(0));
+    assert!(low.is_empty());
+    let mut bits = *front.start() as usize * 1000 + (*back.end() as u8) as usize;
+    bits = bits * 10 + if *high.start() == i128::MIN { 1 } else { 0 };
+    bits = bits * 10 + if *low.end() == u128::MAX { 1 } else { 0 };
+    bits * 100 + *wrap.start() as usize
+}

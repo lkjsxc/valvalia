@@ -4970,6 +4970,16 @@ prints ` (exhausted)` and excludes its start as the upper bound. Further
 iteration yields nothing. Unbounded integer ranges keep the scalar arithmetic
 policy, including checked wide debug-mode steps.
 
+For an inclusive range, a poll [moves the requested end](../tests/conformance/library_slice4/iterator_range_bounds.vva)
+one place past the item. Even an unsuccessful `nth` on a nonempty range can
+[change the slice it indexes](../tests/conformance/library_slice4/iterator_range_slice.vva).
+Moving outside the type [wraps integers](../tests/conformance/library_slice4/iterator_range_wrap.vva)
+or [stops at the last scalar in that direction](../tests/conformance/library_slice4/iterator_range_chars.vva)
+and marks the range exhausted. A [fold](../tests/conformance/library_slice4/iterator_range_consumers.vva)
+can instead mark its last item consumed with both ends still on that item.
+Use `is_empty()` to test for exhaustion. Rust leaves the endpoint values
+unspecified once the range is exhausted.
+
 `core::slice::Iter<'a, T>` names the existing shared slice iterator.
 The `std::slice` and `core::slice` paths also expose
 [`Chunks`, `ChunksExact`, `RChunks`, `RChunksExact` and `Windows`](../tests/conformance/library_slice4/named_chunks.vva)

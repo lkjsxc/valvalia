@@ -1,0 +1,21 @@
+// expect: value 3333331
+// witness: {}
+pub fn probe() -> usize {
+    let mut a = 1usize..=3;
+    let mut b = a.clone();
+    let mut c = a.clone();
+    let mut d = a.clone();
+    let mut e = a.clone();
+    let mut f = a.clone();
+    let mut g = a.clone();
+    assert_eq!(a.by_ref().map(|x| x).sum::<usize>(), 6);
+    assert_eq!(b.by_ref().filter(|x| *x != 2).sum::<usize>(), 4);
+    assert_eq!(c.by_ref().filter_map(|x| Some(x)).sum::<usize>(), 6);
+    assert_eq!(d.by_ref().inspect(|_| {}).sum::<usize>(), 6);
+    assert_eq!(e.by_ref().take(3).sum::<usize>(), 6);
+    assert_eq!(f.by_ref().map(|x| x).rev().sum::<usize>(), 6);
+    assert_eq!(g.by_ref().skip(1).sum::<usize>(), 5);
+    let mut code = 0usize;
+    for x in [a, b, c, d, e, g] { code = code * 10 + *x.start(); }
+    code * 10 + *f.end()
+}

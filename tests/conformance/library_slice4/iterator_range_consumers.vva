@@ -1,0 +1,37 @@
+// expect: value 22222222222221
+// witness: {}
+pub fn probe() -> usize {
+    let mut a = 1usize..=2;
+    let mut b = a.clone();
+    let mut c = a.clone();
+    let mut d = a.clone();
+    let mut e = a.clone();
+    let mut f = a.clone();
+    let mut g = a.clone();
+    let mut h = a.clone();
+    let mut i = a.clone();
+    let mut j = a.clone();
+    let mut k = a.clone();
+    let mut l = a.clone();
+    let mut m = a.clone();
+    let mut n = a.clone();
+    assert_eq!(a.by_ref().collect::<Vec<usize>>(), [1usize, 2]);
+    assert_eq!(b.by_ref().reduce(|a, b| a + b), Some(3));
+    assert_eq!(c.by_ref().min(), Some(1));
+    assert_eq!(d.by_ref().max(), Some(2));
+    assert_eq!(e.by_ref().last(), Some(2));
+    assert_eq!(f.by_ref().count(), 2);
+    assert!(g.by_ref().eq([1usize, 2]));
+    assert!(h.by_ref().lt([1usize, 2, 3]));
+    assert_eq!(i.by_ref().fold(0usize, |a, b| a + b), 3);
+    assert!(j.by_ref().any(|x| x == 2));
+    assert_eq!(k.find_map(|x| if x == 2 { Some(x) } else { None }), Some(2));
+    let _: (Vec<usize>, Vec<usize>) = l.by_ref().partition(|_| true);
+    m.by_ref().for_each(|_| {});
+    assert_eq!(n.by_ref().rev().sum::<usize>(), 3);
+    let mut v = 0usize;
+    for x in [a, b, c, d, e, f, g, h, i, j, k, l, m] {
+        v = v * 10 + *x.start();
+    }
+    v * 10 + *n.end()
+}

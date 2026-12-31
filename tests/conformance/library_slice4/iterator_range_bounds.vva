@@ -1,0 +1,17 @@
+// expect: value 32011
+// witness: {}
+use std::ops::{Bound,RangeBounds};
+pub fn probe() -> usize {
+    let mut a = 1usize..=2;
+    let mut b = 1usize..=2;
+    assert_eq!(a.next(), Some(1));
+    assert_eq!(a.next(), Some(2));
+    assert_eq!(b.next_back(), Some(2));
+    assert_eq!(b.next_back(), Some(1));
+    let mut empty = 4usize..=2;
+    let before = empty.clone();
+    assert!(empty.next().is_none());
+    let same = if empty == before { 1 } else { 0 };
+    let included = match a.end_bound() { Bound::Included(_) => 1, _ => 0 };
+    *a.start() * 10000 + *a.end()*1000 + *b.end()*100 + same*10 + included
+}

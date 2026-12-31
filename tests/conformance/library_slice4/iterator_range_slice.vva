@@ -1,0 +1,21 @@
+// expect: value 22122
+// witness: {}
+pub fn probe() -> usize {
+    let data = [1usize,2,3,4,5,6];
+    let mut a = 2usize..=3;
+    let mut b = 2usize..=3;
+    let mut c = 2usize..=3;
+    let mut d = 4usize..=1;
+    let mut e = 0usize..=0;
+    assert!(a.nth(3).is_none());
+    assert!(b.nth_back(3).is_none());
+    assert_eq!(c.next_back(),Some(3));
+    assert_eq!(c.next_back(),Some(2));
+    assert_eq!(d.next(),None);
+    assert_eq!(e.next_back(),Some(0));
+    let mut code = if data.get(a).is_some() { 1 } else { 2 };
+    code = code*10 + if data.get(b).is_some() { 1 } else { 2 };
+    code = code*10 + if data.get(c).is_some() { 1 } else { 2 };
+    code = code*10 + if data.get(d).is_some() { 1 } else { 2 };
+    code*10 + if data.get(e).is_some() { 1 } else { 2 }
+}
