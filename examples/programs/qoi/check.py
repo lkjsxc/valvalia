@@ -1,81 +1,57 @@
-"""Compare the checked QOI program with pinned qoi.h and all eight PNG/QOI pairs."""
-import ctypes as c
-import hashlib
-import io
+"""Compare the prebuilt C, native and interpreted QOI programs on identical streams."""
+import argparse
+from hashlib import sha256
+from itertools import chain
+import os
 from pathlib import Path
+import platform
 import shutil
-import struct
 import subprocess
 import sys
-import tempfile
-from zipfile import ZipFile
+from tempfile import TemporaryDirectory
+from time import perf_counter_ns
 
 from PIL import Image
 
+from inputs import pinned
+from vectors import END, OFFICIAL, SEED, damaged, generated, header, pictures
+
 SOURCE = Path(__file__).resolve().parent
-INPUTS = SOURCE.parents[2] / "target" / "qoi"
-PAIR_COUNT = 8
 GRANTS = [flag for name in ("args", "input", "out", "errors", "status")
           for flag in ("--grant", name)]
+# Encode and decode 26 images, re-decode two alternate encodings,
+# request four channel conversions and reject seven malformed headers and a bad output request.
+REQUESTS = 26 * 2 + 2 + 4 + 7 + 1
 
 
-def pinned(name, sha256):
-    data = (INPUTS / name).read_bytes()
-    if hashlib.sha256(data).hexdigest() != sha256:
-        raise ValueError(f"wrong SHA-256 for {name}")
-    return data
+def routes(work):
+    compiler = Path(os.environ.get("VALVALIA_COMPILER", "target/valvalia")).resolve()
+    flags = ["--no-store"]
+    if "VALVALIA_LIBRARY_DIR" in os.environ:
+        flags += ["--library-dir", Path(os.environ["VALVALIA_LIBRARY_DIR"]).resolve()]
+    print("host", platform.node(), "compiler", sha256(compiler.read_bytes()).hexdigest())
+    for name in ("reference", "native", "qoi.vvair"):
+        print(name, sha256((work / name).read_bytes()).hexdigest())
+    return {
+        "C": [work / "reference"],
+        "native": [work / "native"],
+        "interpreter": [compiler, "run", work / "qoi.vvair", "--engine", "interpreter",
+                        *flags, *GRANTS, "--"],
+    }, [compiler, "run", *flags]
 
 
-class Desc(c.Structure):
-    _fields_ = [("width", c.c_uint), ("height", c.c_uint),
-                ("channels", c.c_ubyte), ("colorspace", c.c_ubyte)]
-
-
-def reference(work):
-    header = pinned("qoi.h", "7de6fca1a285b1c20d38f2723dec8b774eb9f144edb9710800a95feeea09375a")
-    lib = work / "qoi.so"
-    subprocess.run(["cc", "-std=c99", "-O2", "-fPIC", "-shared", "-DQOI_IMPLEMENTATION",
-                    "-DQOI_NO_STDIO", "-x", "c", "-", "-o", lib], input=header, check=True)
-    qoi = c.CDLL(str(lib))
-    qoi.qoi_encode.argtypes = (c.c_char_p, c.POINTER(Desc), c.POINTER(c.c_int))
-    qoi.qoi_encode.restype = c.c_void_p
-    qoi.qoi_decode.argtypes = (c.c_char_p, c.c_int, c.POINTER(Desc), c.c_int)
-    qoi.qoi_decode.restype = c.c_void_p
-    qoi.free.argtypes = (c.c_void_p,)
-    qoi.free.restype = None
-    return qoi
-
-
-def encode(qoi, shape, pixels):
-    width, height, channels, _ = shape
-    if len(pixels) != width * height * channels:
-        raise ValueError("pixel count disagrees with descriptor")
-    length = c.c_int()
-    ptr = qoi.qoi_encode(pixels, Desc(*shape), c.byref(length))
-    if not ptr:
-        raise ValueError("C encoder refused image")
-    try:
-        return c.string_at(ptr, length.value)
-    finally:
-        qoi.free(ptr)
-
-
-def pictures(qoi):
-    archive = pinned("qoi_test_images.zip", "bd557fb208222478d9eefcae59fb473d10e047fd7a8885fcff48861f86599165")
-    with ZipFile(io.BytesIO(archive)) as files:
-        pngs = {name[:-4] for name in files.namelist() if name.endswith(".png")}
-        qois = {name[:-4] for name in files.namelist() if name.endswith(".qoi")}
-        if pngs != qois or len(pngs) != PAIR_COUNT:
-            raise ValueError("expected eight PNG/QOI pairs")
-        for base in sorted(pngs):
-            name = Path(base).name
-            original = files.read(base + ".qoi")
-            shape = struct.unpack(">IIBB", original[4:14])
-            with Image.open(io.BytesIO(files.read(base + ".png"))) as png:
-                if png.size != shape[:2] or shape[2] not in (3, 4):
-                    raise ValueError(f"{name}: unexpected dimensions or channels")
-                pixels = png.convert("RGBA" if shape[2] == 4 else "RGB").tobytes()
-            yield name, shape, pixels, encode(qoi, shape, pixels), original
+def observe(command, args, data, invalid=False):
+    with TemporaryDirectory() as cwd:
+        start = perf_counter_ns()
+        result = subprocess.run([*command, *args], input=data, cwd=cwd,
+                                capture_output=True, timeout=1800)
+        elapsed = perf_counter_ns() - start
+        if os.listdir(cwd):
+            raise ValueError(f"{command} {args} wrote files in its working directory")
+    status, error = (1, b"qoi: invalid input\n") if invalid else (0, b"")
+    if (result.returncode, result.stderr) != (status, error):
+        raise ValueError(f"{command} {args} exit {result.returncode}, stderr {result.stderr[:512]!r}")
+    return result.stdout, elapsed
 
 
 def compare(label, actual, expected):
@@ -86,76 +62,106 @@ def compare(label, actual, expected):
                          f"expected {expected[offset:offset+8].hex()}")
 
 
-def check(compiler, work):
-    qoi = reference(work)
-    ir = work / "main.vvair"
-    exe = work / "qoi"
-    subprocess.run([compiler, "ir", SOURCE, "-o", ir], check=True)
-    subprocess.run([compiler, "build", ir, *GRANTS, "-o", exe], check=True)
-    routes = {
-        "native": [exe],
-        "interpreter": [compiler, "run", ir, "--engine", "interpreter", *GRANTS, "--"],
-    }
+def requests(work, reference):
+    pinned(work, "qoi.h")
+    for name, shape, raw, original in chain(pictures(work), generated()):
+        if raw is None:
+            raw, _ = observe(reference, ["decode"], original)
+        encode = ["encode", *map(str, shape)]
+        encoded, _ = observe(reference, encode, raw)
+        compare(name + " C header", encoded[:14], header(shape))
+        compare(name + " C end", encoded[-8:], END)
+        if name in ("run-62", "run-63"):
+            compare(name + " C run", encoded[14:-8], b"\xfd" if name == "run-62" else b"\xfd\xc0")
+        yield name + "/encode", encode, raw, encoded, False
 
-    for n in (62, 63):
-        shape = (n, 1, 3, 0)
-        pixels = bytes(3 * n)
-        expected = encode(qoi, shape, pixels)
-        compare(f"C run {n}", expected[14:-8], b"\xfd" if n == 62 else b"\xfd\xc0")
-        for engine, cmd in routes.items():
-            actual = subprocess.check_output([*cmd, "encode", *map(str, shape)], input=pixels)
-            compare(f"{engine} run {n}", actual, expected)
-        yield f"run {n} on both engines: {expected[14:-8].hex()}"
+        source = encoded if original is None else original
+        decoded, _ = observe(reference, ["decode"], source)
+        compare(name + " C pixels", decoded, raw)
+        yield name + "/decode", ["decode"], source, decoded, False
+        if name in ("edgecase", "all-tags"):
+            if name == "edgecase":
+                compare("edgecase archive prefix", source[:99], encoded[:99])
+                compare("edgecase byte 99", source[99:100] + encoded[99:100], b"\x35\x7b")
+            decoded, _ = observe(reference, ["decode"], encoded)
+            compare(name + " C re-encoding", decoded, raw)
+            yield name + "/canonical", ["decode"], encoded, decoded, False
+        elif name in OFFICIAL:
+            compare(name + " archive", encoded, source)
 
-    # Use the 63-pixel image for both negative controls.
-    shape = (63, 1, 3, 0)
-    pixels = bytes(63 * 3)
-    expected = encode(qoi, shape, pixels)
-    damaged = b"!" + expected[1:]
-    if qoi.qoi_decode(damaged, len(damaged), Desc(), 0):
-        raise ValueError("C accepted bad magic")
-    for engine, cmd in routes.items():
-        result = subprocess.run([*cmd, "decode"], input=damaged, capture_output=True)
-        if (result.returncode, result.stdout, result.stderr) != (1, b"", b"qoi: invalid input\n"):
-            raise ValueError(f"{engine}: expected bad magic rejection, got {result}")
-    yield "C and both engines refused bad magic"
+        if name in ("alpha", "noise-3", "noise-4", "all-tags"):
+            channels = 7 - shape[2]
+            args = ["decode", str(channels)]
+            converted, _ = observe(reference, args, source)
+            old, new = ("RGB", "RGBA") if channels == 4 else ("RGBA", "RGB")
+            compare(name + " C conversion", converted,
+                    Image.frombytes(old, shape[:2], raw).convert(new).tobytes())
+            yield name + "/convert", args, source, converted, False
 
-    mutant = work / "mutant"
-    mutant.mkdir()
-    for name in ("main.vva", "program.vva", "cases.vva"):
-        shutil.copyfile(SOURCE / name, mutant / name)
-    source = (SOURCE / "codec.vva").read_text()
-    if source.count("run == 62") != 1:
-        raise ValueError("run guard changed")
-    (mutant / "codec.vva").write_text(source.replace("run == 62", "run == 63"))
-    wrong = subprocess.check_output([compiler, "run", mutant, "--", "encode", *map(str, shape)], input=pixels)
-    compare("mutant reached wrong tag", wrong, expected[:14] + b"\xfe" + expected[-8:])
-    try:
-        compare("mutant run 63", wrong, expected)
-    except ValueError as error:
-        yield f"rejected {error}"
-    else:
+        if name == "run-1":
+            args = ["decode", "2"]
+            answer, _ = observe(reference, args, encoded, invalid=True)
+            compare("C channel request", answer, b"")
+            yield "channels/request", args, encoded, answer, True
+
+    for name, data in damaged():
+        answer, _ = observe(reference, ["decode"], data, invalid=True)
+        compare(name + " C rejection", answer, b"")
+        yield name + "/invalid", ["decode"], data, answer, True
+
+
+def wrong_encoder(work, run, engine, args, raw, expected):
+    with TemporaryDirectory(dir=work) as tmp:
+        mutant = Path(tmp)
+        for name in ("main.vva", "program.vva", "cases.vva"):
+            shutil.copyfile(SOURCE / name, mutant / name)
+        source = (SOURCE / "codec.vva").read_text()
+        if source.count("run == 62") != 1:
+            raise ValueError("run guard changed")
+        (mutant / "codec.vva").write_text(source.replace("run == 62", "run == 63"))
+        wrong, _ = observe([*run, mutant, "--engine", engine, "--"], args, raw)
+        compare("mutant reached wrong tag", wrong, expected[:14] + b"\xfe" + expected[-8:])
+        try:
+            compare(engine + " mutant", wrong, expected)
+        except ValueError as error:
+            print("rejected", error)
+            return
         raise ValueError("run mutant escaped")
 
-    for name, shape, pixels, encoded, original in pictures(qoi):
-        for engine, cmd in routes.items():
-            got = subprocess.check_output([*cmd, "encode", *map(str, shape)], input=pixels)
-            compare(f"{name} {engine} encode", got, encoded)
-            yield f"{name} {engine} encode matches C ({len(got)} bytes)"
-            got = subprocess.check_output([*cmd, "decode"], input=original)
-            compare(f"{name} {engine} decode", got, pixels)
-            yield f"{name} {engine} decode matches PNG ({len(got)} bytes)"
+
+def check(work):
+    commands, run = routes(work)
+    print("generated seed", SEED)
+    engines = ("native", "interpreter")
+    split = None
+    seen = set()
+    for label, args, data, expected, invalid in requests(work, commands["C"]):
+        if label in seen:
+            raise ValueError(f"duplicate request {label}")
+        seen.add(label)
+        if label == "run-63/encode":
+            split = args, data, expected
+        for engine in engines:
+            actual, _ = observe(commands[engine], args, data, invalid)
+            compare(label + " " + engine, actual, expected)
+            yield f"{label} {engine} in={sha256(data).hexdigest()} out={sha256(actual).hexdigest()}"
+    if len(seen) != REQUESTS or split is None:
+        raise ValueError(f"expected {REQUESTS} requests including the 63-pixel run, got {len(seen)}")
+    for engine in engines:
+        wrong_encoder(work, run, engine, *split)
+        yield f"{engine} caught 63-pixel mutant"
 
 
 if __name__ == "__main__":
-    compiler = Path(sys.argv[1] if len(sys.argv) > 1 else "target/valvalia").resolve()
-    expected = 4 + PAIR_COUNT * 4
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("work", type=Path)
+    work = parser.parse_args().work.resolve()
+    expected = (REQUESTS + 1) * 2
     passed = 0
     try:
-        with tempfile.TemporaryDirectory(dir=INPUTS) as directory:
-            for result in check(compiler, Path(directory)):
-                print(result, flush=True)
-                passed += 1
+        for result in check(work):
+            print(result, flush=True)
+            passed += 1
         if passed != expected:
             raise ValueError("incomplete result set")
     except Exception as error:
