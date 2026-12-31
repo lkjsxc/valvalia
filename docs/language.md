@@ -4748,7 +4748,12 @@ over the same library declarations used by `std`.
 Every integer width has `abs_diff`, `pow` and `checked_pow`. Signed widths add
 `unsigned_abs` and `signum`. Unsigned widths add `div_ceil`, `is_multiple_of`
 and `next_multiple_of`. `pow` multiplies with ordinary `*` and forms no unused
-square. `clamp` accepts any `Ord` value and traps on an empty range.
+square. `next_multiple_of` rounds up with ordinary `+` and traps with `R0002`
+for a zero divisor. For both methods, overflow traps with `R0001` in either
+debug assertion mode at widths up to 64 bits. For [128-bit integers](#wide-integers),
+overflow traps with debug assertions on and wraps with them off.
+
+`clamp` accepts any `Ord` value and traps on an empty range.
 `bool::then_some` and `then` return an `Option`.
 [Cases](../tests/conformance/library_slice3/integers.vva)
 
