@@ -1,0 +1,198 @@
+// Bit d denotes digit d. Each cage retains all full sets of the right
+// cardinality and sum, regardless of the order cells are filled in.
+struct Cage {
+    sets: Vec<usize>,
+    used: usize,
+    allowed: usize,
+}
+
+fn combinations(next: usize, n: usize, count: usize, sum: usize, bits: usize, cage: &mut Cage) {
+    if count == 0 {
+        if sum == 0 {
+            cage.sets.push(bits);
+            cage.allowed |= bits;
+        }
+        return;
+    }
+    let mut d = next;
+    while d <= sum && d + count <= n + 1 {
+        combinations(d + 1, n, count - 1, sum - d, bits | (1usize << d), cage);
+        d += 1;
+    }
+}
+
+struct Board {
+    cells: Vec<u8>,
+    n: usize,
+    side: usize,
+    rows: [usize; 9],
+    cols: [usize; 9],
+    boxes: [usize; 9],
+    owner: Vec<usize>,
+    cages: Vec<Cage>,
+}
+
+fn block(b: &Board, i: usize) -> usize {
+    (i / b.n / b.side) * b.side + i % b.n / b.side
+}
+
+fn candidates(b: &Board, i: usize) -> usize {
+    let taken = b.rows[i / b.n] | b.cols[i % b.n] | b.boxes[block(b, i)];
+    b.cages[b.owner[i]].allowed & !taken
+}
+
+fn place(b: &mut Board, i: usize, d: usize) -> usize {
+    let bit = 1usize << d;
+    let k = block(b, i);
+    b.cells[i] = b'0' + d as u8;
+    b.rows[i / b.n] |= bit;
+    b.cols[i % b.n] |= bit;
+    b.boxes[k] |= bit;
+    let cage = &mut b.cages[b.owner[i]];
+    let previous = cage.allowed;
+    cage.used |= bit;
+    let mut union = 0usize;
+    for &set in &cage.sets {
+        if set & cage.used == cage.used { union |= set; }
+    }
+    cage.allowed = union & !cage.used;
+    previous
+}
+
+fn undo(b: &mut Board, i: usize, d: usize, previous: usize) {
+    let bit = 1usize << d;
+    let k = block(b, i);
+    b.cells[i] = b'.';
+    b.rows[i / b.n] ^= bit;
+    b.cols[i % b.n] ^= bit;
+    b.boxes[k] ^= bit;
+    let cage = &mut b.cages[b.owner[i]];
+    cage.used ^= bit;
+    cage.allowed = previous;
+}
+
+struct Search {
+    limit: usize,
+    nodes: usize,
+    answers: Vec<String>,
+}
+
+// False means the next node was refused. A second witness settles the
+// count class immediately, even if this was the last permitted node.
+fn visit(b: &mut Board, s: &mut Search) -> bool {
+    if s.nodes == s.limit { return false; }
+    s.nodes += 1;
+    let mut best = b.cells.len();
+    let mut mask = 0usize;
+    for i in 0..b.cells.len() {
+        if b.cells[i] != b'.' { continue; }
+        let choices = candidates(b, i);
+        if choices == 0 { return true; }
+        if best == b.cells.len() || choices.count_ones() < mask.count_ones() {
+            mask = choices;
+            best = i;
+            if mask.count_ones() == 1 { break; }
+        }
+    }
+    if best == b.cells.len() {
+        s.answers.push(String::from_utf8(b.cells.clone()).unwrap());
+        return true;
+    }
+    while mask != 0 {
+        let d = mask.trailing_zeros() as usize;
+        mask &= mask - 1;
+        let previous = place(b, best, d);
+        let complete = visit(b, s);
+        undo(b, best, d, previous);
+        if !complete || s.answers.len() == 2 { return complete; }
+    }
+    true
+}
+
+fn number(line: &[u8], at: &mut usize) -> Option<usize> {
+    let start = *at;
+    let mut value = 0usize;
+    while *at < line.len() && line[*at].is_ascii_digit() {
+        if *at - start == 9 { return None; }
+        value = value * 10 + (line[*at] - b'0') as usize;
+        *at += 1;
+    }
+    if *at == start { None } else { Some(value) }
+}
+
+fn take(line: &[u8], at: &mut usize, byte: u8) -> bool {
+    if *at == line.len() || line[*at] != byte { return false; }
+    *at += 1;
+    true
+}
+
+fn solve(line: &[u8]) -> Option<String> {
+    let mut at = 0usize;
+    let n = number(line, &mut at)?;
+    if (n != 4 && n != 9) || !take(line, &mut at, b' ') { return None; }
+    let limit = number(line, &mut at)?;
+    if !take(line, &mut at, b' ') || line.len() - at < n * n { return None; }
+    let grid = &line[at..at + n * n];
+    at += n * n;
+    let mut b = Board {
+        n, side: if n == 4 { 2 } else { 3 }, cells: vec![b'.'; n * n],
+        rows: [0; 9], cols: [0; 9], boxes: [0; 9],
+        owner: vec![81usize; n * n], cages: Vec::new(),
+    };
+    while at < line.len() {
+        if !take(line, &mut at, b' ') { return None; }
+        let sum = number(line, &mut at)?;
+        if sum == 0 || sum > n * (n + 1) / 2 || !take(line, &mut at, b':') { return None; }
+        let mut count = 0usize;
+        loop {
+            let i = number(line, &mut at)?;
+            if i >= n * n || b.owner[i] != 81 || count == n { return None; }
+            b.owner[i] = b.cages.len();
+            count += 1;
+            if !take(line, &mut at, b',') { break; }
+        }
+        let mut cage = Cage { sets: Vec::new(), used: 0, allowed: 0 };
+        combinations(1, n, count, sum, 0, &mut cage);
+        b.cages.push(cage);
+    }
+    // Finish validation before reporting any contradiction.
+    for i in 0..grid.len() {
+        let ch = grid[i];
+        if b.owner[i] == 81 || (ch != b'.' && (ch <= b'0' || ch > b'0' + n as u8)) {
+            return None;
+        }
+    }
+    for i in 0..grid.len() {
+        if grid[i] != b'.' {
+            let d = (grid[i] - b'0') as usize;
+            if candidates(&b, i) & (1usize << d) == 0 { return Some(String::from("none 0")); }
+            place(&mut b, i, d);
+        }
+    }
+    let mut s = Search { nodes: 0, limit, answers: Vec::new() };
+    let complete = visit(&mut b, &mut s);
+    let class = if !complete { "exhausted" } else if s.answers.len() == 2 { "multiple" }
+        else if s.answers.is_empty() { "none" } else { "unique" };
+    let mut result = format!("{} {}", class, s.nodes);
+    for answer in s.answers {
+        result.push(' ');
+        result.push_str(&answer);
+    }
+    Some(result)
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let data = input.read_to_end().unwrap();
+    let mut start = 0usize;
+    for end in 0..=data.len() {
+        if end == data.len() {
+            if end == start { break; }
+        } else if data[end] != b'\n' { continue; }
+        match solve(&data[start..end]) {
+            Some(result) => out.write(result.as_bytes()),
+            None => out.write(b"error"),
+        }
+        out.write(b"\n");
+        start = end + 1;
+    }
+}
