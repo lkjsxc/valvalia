@@ -1,0 +1,13 @@
+// expect: reject E_TYPE 13
+// witness: {"rustCode":"E0283"}
+trait Score { fn score(self) -> usize; }
+
+impl Score for Result<usize, String> {
+    fn score(self) -> usize { self.unwrap_or(0) }
+}
+
+impl Score for Result<usize, bool> {
+    fn score(self) -> usize { 1 }
+}
+
+pub fn probe() -> usize { Result::score(Ok(42usize)) }

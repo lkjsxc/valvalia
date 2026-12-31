@@ -56,6 +56,11 @@ so `value.clone() + 2` takes the operand type that `T` declares ([case](../tests
 `calc(3)` with `fn calc<A: Number>(value: A)` the number takes the one number type that
 implements the program's trait `Number`; if several fit, it stays an i32
 ([cases](../tests/conformance/literal_bounds/)).
+When the receiver type is known apart from some of its arguments, a trait bound
+can supply those arguments. For example, if only `Result<usize, String>` implements
+`Score` for a result with a `usize` value, [`Result::score(Ok(42usize))`](../tests/conformance/trait_paths/inferred_receiver_part.vva)
+infers `String` for the error. [Two possible error types](../tests/conformance/trait_paths/reject_ambiguous_receiver_part.vva)
+leave the call ambiguous. A bound alone cannot determine a completely unknown receiver.
 A method is looked up while the literal in its receiver is open: with `impl S for W<usize>` alone,
 `W(1).score()` calls the method of `S` with a `usize`
 ([case](../tests/conformance/open_literals/method_receiver.vva)). The receiver form decides first, and two

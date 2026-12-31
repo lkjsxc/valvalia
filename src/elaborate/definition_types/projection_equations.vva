@@ -314,6 +314,17 @@ impl Infer<'_, '_, '_> {
         Ok(())
     }
 
+    /// A written bound and a call through the trait name both let a
+    /// program's implementation constrain the type arguments of Self.
+    pub(super) fn trait_predicate(&mut self, receiver: Variable, owner: usize, arguments: &[Variable], span: a::Span) {
+        let definition = &self.source.traits[owner];
+        if !arguments.is_empty() || !definition.associated.is_empty()
+            || self.implementations.accepts_callables(owner)
+            || !super::super::library_file(self.source, definition.span.file) {
+            self.obligation(Obligation::Predicate { receiver, owner, arguments: arguments.to_vec(), span });
+        }
+    }
+
     pub(super) fn trait_equations(
         &mut self,
         receiver: Variable,
@@ -363,13 +374,9 @@ impl Infer<'_, '_, '_> {
                     }
                 } else { environment.insert(name, value); }
             }
-            if !rigid && (!arguments.is_empty() || !definition.associated.is_empty()
-                || self.implementations.accepts_callables(index)
-                || !super::super::library_file(self.source, definition.span.file)) {
+            if !rigid {
                 let span = self.source.types[bound].span;
-                self.obligation(Obligation::Predicate {
-                    receiver, owner: index, arguments: arguments.clone(), span,
-                });
+                self.trait_predicate(receiver, index, &arguments, span);
             }
             if rigid { self.declared_bounds.push(self.trait_headers.len()); }
             self.trait_headers.push(Recorded { receiver, declaration, arguments, environment: declared.clone() });
@@ -686,11 +693,12 @@ impl Infer<'_, '_, '_> {
             return Ok(true);
         }
         let literal = self.open_literal(receiver);
-        // A trait without parameters can still constrain a number, or the
-        // signature of a closure stored in the receiver.
-        let closure_only = arguments.is_empty() && self.source.traits[owner].associated.is_empty()
-            && !self.implementations.accepts_callables(owner) && !self.holds_open_literal(receiver);
-        if closure_only && !self.has_open_closure(receiver) { return Ok(true); }
+        // A trait without parameters can still constrain a type argument
+        // or the signature of a closure stored in the receiver.
+        let plain = arguments.is_empty() && self.source.traits[owner].associated.is_empty()
+            && !self.implementations.accepts_callables(owner);
+        let closure_only = plain && self.open_parts(receiver).0 == 0usize && self.has_open_closure(receiver);
+        if plain && !closure_only && self.open_parts(receiver) == (0usize, 0usize) { return Ok(true); }
         let head = self.shape_head(receiver);
         let head_view = match &head { Some(name) => Some(name.as_str()), None => None };
         // An implementation for every callable applies to callable values and
@@ -919,7 +927,7 @@ impl Infer<'_, '_, '_> {
         receiver: Variable, arguments: &[Variable], span: a::Span) {
         let mut matched = vec![receiver];
         matched.extend_from_slice(arguments);
-        if !matched.iter().any(|value| self.holds_open_literal(*value)) { return; }
+        if !matched.iter().any(|value| self.open_parts(*value).0 != 0usize) { return; }
         let implementation = self.source.impls[candidate].clone();
         let mut bounds: Vec<(Variable, a::TypeId)> = Vec::new();
         for parameter in &implementation.generics {
@@ -941,7 +949,7 @@ impl Infer<'_, '_, '_> {
             if values.is_empty() || values.len() != self.source.traits[owner].generics.len() { continue; }
             let mut parts: Vec<Variable> = values.clone();
             parts.push(value);
-            if !parts.iter().any(|part| self.holds_open_literal(*part))
+            if !parts.iter().any(|part| self.open_parts(*part).0 != 0usize)
                 || !parts.iter().all(|part| matched.iter().any(|whole| self.projection_argument_contains(*whole, *part)))
                 || self.literal_bounds_read.iter().any(|(previous, target, given)| *previous == owner
                     && self.same_projection_receiver(*target, value) && self.same_trait_arguments(given, &values)) { continue; }
@@ -954,20 +962,6 @@ impl Infer<'_, '_, '_> {
         let a::Type::Path(path) = &self.source.types[ty].kind else { return None; };
         if path.declaration.is_some() || !path.args.is_empty() { return None; }
         environment.get(&path.name).copied()
-    }
-
-    fn holds_open_literal(&self, value: Variable) -> bool {
-        let mut pending = vec![value];
-        let mut seen = BTreeSet::<Variable>::new();
-        while let Some(variable) = pending.pop() {
-            let root = self.definition.root(variable);
-            if !seen.insert(root) { continue; }
-            match self.shape(root) {
-                Some(shape) => pending.extend_from_slice(&shape.children()),
-                None => if self.definition.nodes[root].integer || self.definition.nodes[root].float { return true; },
-            }
-        }
-        false
     }
 
     /// Whether a bounded argument may still turn out to be a literal, as the

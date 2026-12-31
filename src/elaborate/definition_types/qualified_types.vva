@@ -104,9 +104,7 @@ impl Infer<'_, '_, '_> {
         if stated.len() == 1usize {
             for position in 0..trait_arguments.len() { self.unify(trait_arguments[position], stated[0usize][position], span)?; }
         }
-        if !trait_arguments.is_empty() || !definition.associated.is_empty() {
-            self.obligation(Obligation::Predicate { receiver, owner, arguments: trait_arguments.clone(), span });
-        }
+        self.trait_predicate(receiver, owner, &trait_arguments, span);
         for parent in &definition.bounds {
             let mut equations = environment.clone();
             self.trait_equations(receiver, "Self", *parent, &mut equations, false)?;

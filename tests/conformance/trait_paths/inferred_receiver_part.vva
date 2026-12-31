@@ -1,0 +1,21 @@
+// expect: value 54
+trait Score { fn score(self) -> usize; }
+
+impl Score for Result<usize, String> {
+    fn score(self) -> usize { self.unwrap_or(0) }
+}
+
+struct Pair<T, U>(T, Option<U>);
+
+impl Score for Pair<u8, bool> {
+    fn score(self) -> usize { self.0 as usize }
+}
+
+fn read<T: Score>(value: T) -> usize { value.score() }
+
+pub fn probe() -> usize {
+    let a = Result::score(Ok(42usize));
+    let b = read(Pair(5u8, None));
+    let c = Score::score(Ok(3usize));
+    a + b + c + read(Ok(4usize))
+}
