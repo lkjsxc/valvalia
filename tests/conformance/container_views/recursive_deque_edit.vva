@@ -1,0 +1,38 @@
+// expect: value 2
+use std::collections::VecDeque;
+
+struct Node<'a> {
+    id: &'a usize,
+    children: Vec<Option<Node<'a>>>,
+}
+
+fn node<'a>(id: &'a usize) -> Node<'a> {
+    Node { id, children: Vec::new() }
+}
+
+pub fn probe() -> usize {
+    let a = 1usize;
+    let b = 2usize;
+    let c = 3usize;
+    let d = 4usize;
+    let e = 5usize;
+    let f = 6usize;
+    let id;
+    {
+        let mut nodes = VecDeque::with_capacity(6);
+        nodes.push_back(node(&a));
+        nodes.push_back(node(&c));
+        nodes.push_back(node(&d));
+        nodes.push_back(node(&f));
+        nodes.insert(1, node(&b));
+        nodes.insert(4, node(&e));
+        assert_eq!(*nodes.remove(4).unwrap().id, e);
+        id = nodes.remove(1).unwrap().id;
+        assert_eq!(nodes.len(), 4usize);
+        assert_eq!(*nodes.pop_front().unwrap().id, a);
+        assert_eq!(*nodes.pop_front().unwrap().id, c);
+        assert_eq!(*nodes.pop_front().unwrap().id, d);
+        assert_eq!(*nodes.pop_front().unwrap().id, f);
+    }
+    *id
+}

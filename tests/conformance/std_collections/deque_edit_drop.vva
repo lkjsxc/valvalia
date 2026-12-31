@@ -1,0 +1,28 @@
+// expect: output 414542434446
+use std::collections::VecDeque;
+
+struct Mark { out: Stdout, tag: u8 }
+impl Drop for Mark {
+    fn drop(&mut self) { self.out.write(&[self.tag]); }
+}
+fn mark(world: &mut World, tag: u8) -> Mark {
+    Mark { out: world.stdout(), tag }
+}
+
+pub fn main(mut world: World) {
+    let mut q = VecDeque::with_capacity(3);
+    q.push_back(mark(&mut world, 65));
+    q.push_back(mark(&mut world, 66));
+    q.push_back(mark(&mut world, 68));
+    drop(q.pop_front().unwrap());
+    q.push_back(mark(&mut world, 70));
+    q.insert(1, mark(&mut world, 67));
+    q.insert(3, mark(&mut world, 69));
+    drop(q.remove(3).unwrap());
+    drop(q.remove(0).unwrap());
+    assert_eq!(q.len(), 3usize);
+    assert_eq!(q[0].tag, 67u8);
+    assert_eq!(q[1].tag, 68u8);
+    assert_eq!(q[2].tag, 70u8);
+    drop(q);
+}

@@ -1,0 +1,35 @@
+// expect: value 3
+use std::collections::VecDeque;
+
+struct Scope<'a> {
+    name: &'a str,
+    children: Vec<Option<Scope<'a>>>,
+}
+
+fn scope<'a>(name: &'a str) -> Scope<'a> {
+    Scope { name, children: Vec::new() }
+}
+
+pub fn probe() -> usize {
+    let text = String::from("abcdef");
+    let name;
+    {
+        let mut scopes = VecDeque::with_capacity(3);
+        scopes.push_back(scope("old"));
+        scopes.push_back(scope(&text[..1]));
+        scopes.push_back(scope(&text[1..3]));
+        assert_eq!(scopes.pop_front().unwrap().name, "old");
+        scopes.push_back(scope(&text[3..]));
+        // The first and last occupied slots straddle the end of the buffer.
+        scopes.push_front(scope("new"));
+        assert_eq!(scopes.pop_front().unwrap().name, "new");
+        scopes.reserve(7);
+        assert!(scopes.capacity() >= 10);
+        assert_eq!(scopes.pop_front().unwrap().name, "a");
+        name = scopes.pop_back().unwrap().name;
+        assert_eq!(scopes.pop_back().unwrap().name, "bc");
+        assert!(scopes.is_empty());
+    }
+    assert_eq!(name, "def");
+    name.len()
+}
