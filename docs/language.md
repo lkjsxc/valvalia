@@ -4586,6 +4586,12 @@ by value. It returns the function's `Option` directly. A later `next` can resume
 after a callback returns `None`. Both adapters also allow the source to resume
 after it returns `None`.
 
+A [chain](../tests/conformance/library_slice4/chain_advance.vva) advances
+through its left side before asking the right side for the remaining distance.
+On the left, `fuse`, `skip` and nested chains pass the skip to the source.
+A repeated value is cloned only when selected. When `nth(0)` reaches a
+`skip` with a pending prefix, it leaves that prefix for `next` to consume.
+
 [`flat_map`](../tests/conformance/library_slice3/flat_map_pages.vva) and
 [`flatten`](../tests/conformance/library_slice3/flatten_peekable.vva) are lazy:
 the next outer item is requested only after the current inner sequence ends and
