@@ -64,6 +64,7 @@ then a nonblocking `epoll_pwait`. Filesystem traversal on hosts without
 bash tools/aarch64-test.sh target/valvalia --emit-only
 bash tools/aarch64-test.sh target/valvalia --run
 bash tools/aarch64-test.sh target/valvalia --programs
+bash tools/aarch64-test.sh target/valvalia --conformance
 bash tools/aarch64-test.sh target/valvalia --self-build
 ```
 
@@ -75,8 +76,11 @@ Set `VALVALIA_QEMU_AARCH64` to the emulator path when neither
 compare all seven top-level examples on x86-64, emulated AArch64 and
 the interpreter. `--programs` separately compares the output, diagnostics
 and exit status of ten larger examples, including QOI, puff, BLAKE3,
-micrograd and clox, using one serialized program per example. The
-self-build command extends `--run` and asks the emulated compiler to reproduce
+micrograd and clox, using one serialized program per example.
+`--conformance` compares runnable register allocation, scalar, bulk, trap
+and task fixtures. It checks declared values, floating-point bits, output
+and trap sites, and compares the two native diagnostics byte for byte.
+The self-build command extends `--run` and asks the emulated compiler to reproduce
 both hello images and its own executable. The stored-seed fixed point
 remains a separate x86-64 bootstrap check.
 

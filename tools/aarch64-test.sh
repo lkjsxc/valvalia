@@ -6,7 +6,7 @@ compiler=$(realpath "${1:-target/valvalia}")
 mode=${2:---emit-only}
 case $mode in
     --emit-only) ;;
-    --run|--programs|--self-build)
+    --run|--programs|--conformance|--self-build)
         qemu=${VALVALIA_QEMU_AARCH64:-qemu-aarch64}
         if ! command -v "$qemu" >/dev/null && [[ -z ${VALVALIA_QEMU_AARCH64:-} ]]; then
             qemu=qemu-aarch64-static
@@ -14,15 +14,15 @@ case $mode in
         qemu=$(command -v "$qemu") || { echo 'set VALVALIA_QEMU_AARCH64 to a QEMU user executable' >&2; exit 1; }
         qemu=$(realpath "$qemu")
         ;;
-    *) echo 'usage: aarch64-test.sh COMPILER [--emit-only|--run|--programs|--self-build]' >&2; exit 2 ;;
+    *) echo 'usage: aarch64-test.sh COMPILER [--emit-only|--run|--programs|--conformance|--self-build]' >&2; exit 2 ;;
 esac
 mkdir -p target
 work=$(mktemp -d "$PWD/target/aarch64.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' HUP TERM
-if [[ $mode == --programs ]]; then
-    python3 -I -B tests/fixtures/aarch64/programs.py "$compiler" "$qemu" "$work"
+if [[ $mode == --programs || $mode == --conformance ]]; then
+    python3 -I -B "tests/fixtures/aarch64/${mode#--}.py" "$compiler" "$qemu" "$work"
     exit 0
 fi
 fail() { printf 'aarch64: %s\n' "$*" >&2; exit 1; }
