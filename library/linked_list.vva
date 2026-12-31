@@ -120,14 +120,24 @@ impl<T> Drop for LinkedList<T> {
 impl<T> crate::prelude::Default for LinkedList<T> {
     fn default() -> Self { Self::new() }
 }
+fn clone_with<T: Clone, F: FnMut(&mut T, &T)>(to: &mut LinkedList<T>, source: &LinkedList<T>, mut update: F) {
+    let mut rest = source.iter();
+    for value in to.iter_mut() {
+        match rest.next() { Some(from) => update(value, from), None => break }
+    }
+    while to.len() > source.len() { to.pop_back(); }
+    for value in rest { to.push_back(value.clone()); }
+}
+
+// Updating a list inside another payload also reaches elements whose
+// clone_from cannot yet be called directly, such as Box<T>.
+fn __valvalia_list_clone_from<T: Clone>(to: &mut LinkedList<T>, source: &LinkedList<T>) {
+    clone_with(to, source, |old: &mut T, new: &T| { crate::prelude::__valvalia_clone_item(old, new); });
+}
+
 impl<T: Clone> Clone for LinkedList<T> {
     fn clone_from(&mut self, source: &Self) {
-        let mut rest = source.iter();
-        for value in self.iter_mut() {
-            match rest.next() { Some(from) => value.clone_from(from), None => break }
-        }
-        while self.len() > source.len() { self.pop_back(); }
-        for value in rest { self.push_back(value.clone()); }
+        clone_with(self, source, |old: &mut T, new: &T| { old.clone_from(new); });
     }
     fn clone(&self) -> Self {
         let mut result = Self::new();

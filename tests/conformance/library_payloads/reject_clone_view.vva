@@ -1,0 +1,9 @@
+// expect: reject E_UNSUPPORTED
+// witness: {"rustAccept":true}
+pub fn probe() -> usize {
+    let n = 10usize;
+    let m = 20usize;
+    let mut a = Some(&n);
+    a.clone_from(&Some(&m));
+    *a.unwrap()
+}

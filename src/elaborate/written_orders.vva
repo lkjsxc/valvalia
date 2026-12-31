@@ -80,7 +80,7 @@ impl Compiler<'_> {
         Ok(Some(self.instantiate(source, substitutions)?))
     }
 
-    fn order_helper(&mut self, module: &str, name: &str, ty: usize, stored: Option<usize>, span: a::Span) -> Result<usize> {
+    pub(super) fn order_helper(&mut self, module: &str, name: &str, ty: usize, stored: Option<usize>, span: a::Span) -> Result<usize> {
         let source = self.names.library_function(module, name, span)?;
         let mut substitutions = BTreeMap::new();
         substitutions.insert("T".to_string(), ty);

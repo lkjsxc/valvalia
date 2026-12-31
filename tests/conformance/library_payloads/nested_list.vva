@@ -1,0 +1,18 @@
+// expect: value 4
+use std::collections::LinkedList;
+struct Item(usize);
+impl Clone for Item {
+    fn clone(&self) -> Self { Item(self.0 + 1) }
+    fn clone_from(&mut self, source: &Self) { self.0 = source.0 + 2; }
+}
+fn list(n: usize) -> LinkedList<Box<Item>> {
+    let mut a = LinkedList::new();
+    a.push_back(Box::new(Item(n)));
+    a
+}
+pub fn probe() -> usize {
+    let mut a = Some(list(1));
+    let b = Some(list(2));
+    a.clone_from(&b);
+    a.unwrap().pop_front().unwrap().0
+}

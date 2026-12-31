@@ -1,0 +1,7 @@
+// expect: reject E_UNSUPPORTED
+// witness: {"rustAccept":true}
+pub fn probe() -> usize {
+    let mut a = Box::new(1usize);
+    a.clone_from(&Box::new(2usize));
+    *a
+}

@@ -70,6 +70,10 @@ impl<T: Copy + PartialOrd> PartialOrd for Cell<T> {
         let (left, right) = (self.get(), other.get());
         crate::cmp::__valvalia_partial_cmp(&left, &right)
     }
+    fn lt(&self, other: &Cell<T>) -> bool { self.get() < other.get() }
+    fn le(&self, other: &Cell<T>) -> bool { self.get() <= other.get() }
+    fn gt(&self, other: &Cell<T>) -> bool { self.get() > other.get() }
+    fn ge(&self, other: &Cell<T>) -> bool { self.get() >= other.get() }
 }
 impl<T: Copy + Ord> Ord for Cell<T> {
     fn cmp(&self, other: &Cell<T>) -> crate::cmp::Ordering {
@@ -131,6 +135,11 @@ impl<T: Default> RefCell<T> {
     pub fn take(&self) -> T { self.replace(T::default()) }
 }
 impl<T: Clone> Clone for RefCell<T> {
+    fn clone_from(&mut self, source: &Self) {
+        let mut to = self.borrow_mut();
+        let from = source.borrow();
+        crate::prelude::__valvalia_clone_item(&mut *to, &*from);
+    }
     fn clone(&self) -> RefCell<T> {
         let guard = self.borrow();
         RefCell::new((*guard).clone())
@@ -153,6 +162,10 @@ impl<T: PartialOrd> PartialOrd for RefCell<T> {
         let right = other.borrow();
         crate::cmp::__valvalia_partial_cmp(&*left, &*right)
     }
+    fn lt(&self, other: &RefCell<T>) -> bool { *self.borrow() < *other.borrow() }
+    fn le(&self, other: &RefCell<T>) -> bool { *self.borrow() <= *other.borrow() }
+    fn gt(&self, other: &RefCell<T>) -> bool { *self.borrow() > *other.borrow() }
+    fn ge(&self, other: &RefCell<T>) -> bool { *self.borrow() >= *other.borrow() }
 }
 impl<T: Ord> Ord for RefCell<T> {
     fn cmp(&self, other: &RefCell<T>) -> crate::cmp::Ordering {

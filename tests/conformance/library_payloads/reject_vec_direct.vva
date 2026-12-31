@@ -1,0 +1,7 @@
+// expect: reject E_UNSUPPORTED
+// witness: {"rustAccept":true}
+pub fn probe() -> usize {
+    let mut to = vec![7usize];
+    to.clone_from(&vec![7usize]);
+    to[0]
+}

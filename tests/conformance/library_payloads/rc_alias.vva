@@ -1,0 +1,36 @@
+// expect: value 967
+// Only Eq permits skipping both predicates on aliases.
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+struct Item(usize, Rc<Cell<usize>>);
+impl PartialEq for Item {
+    fn eq(&self, other: &Self) -> bool {
+        self.1.set(self.1.get() * 10 + 6);
+        self.0 == other.0
+    }
+    fn ne(&self, other: &Self) -> bool {
+        self.1.set(self.1.get() * 10 + 7);
+        self.0 != other.0
+    }
+}
+impl Eq for Item {}
+
+pub fn probe() -> usize {
+    let log = Rc::new(Cell::new(0usize));
+    let first = Rc::new(Item(1, log.clone()));
+    let alias = first.clone();
+    let second = Rc::new(Item(2, log.clone()));
+    assert!(first == alias && !(first != alias));
+    assert!(!(first == second) && first != second);
+    assert!(Rc::strong_count(&first) == 2);
+
+    let nan = Rc::new(0.0f64 / 0.0);
+    assert!(nan != nan && !(nan == nan));
+
+    let cell = Rc::new(RefCell::new(9usize));
+    let same = cell.clone();
+    let guard = cell.borrow_mut();
+    assert!(cell == same && !(cell != same));
+    *guard * 100 + log.get()
+}

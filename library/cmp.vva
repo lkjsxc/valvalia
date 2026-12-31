@@ -2,6 +2,13 @@
 use crate::integer::{ScalarOrder, ScalarPartialOrder};
 use crate::prelude::Option;
 
+// Box is a builtin type. Forward each predicate to the same predicate on T.
+fn __valvalia_box_ne<T: ?Sized + PartialEq>(a: &Box<T>, b: &Box<T>) -> bool { **a != **b }
+fn __valvalia_box_lt<T: ?Sized + PartialOrd>(a: &Box<T>, b: &Box<T>) -> bool { **a < **b }
+fn __valvalia_box_le<T: ?Sized + PartialOrd>(a: &Box<T>, b: &Box<T>) -> bool { **a <= **b }
+fn __valvalia_box_gt<T: ?Sized + PartialOrd>(a: &Box<T>, b: &Box<T>) -> bool { **a > **b }
+fn __valvalia_box_ge<T: ?Sized + PartialOrd>(a: &Box<T>, b: &Box<T>) -> bool { **a >= **b }
+
 pub fn min<T: Ord>(left: T, right: T) -> T { left.min(right) }
 pub fn max<T: Ord>(left: T, right: T) -> T { left.max(right) }
 

@@ -1,0 +1,10 @@
+// expect: trap R0004
+use std::cell::RefCell;
+pub fn probe() -> usize {
+    let mut dst = RefCell::new(3usize);
+    let src = RefCell::new(9usize);
+    let writer = src.borrow_mut();
+    dst.clone_from(&src);
+    drop(writer);
+    dst.into_inner()
+}

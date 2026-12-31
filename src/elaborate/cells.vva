@@ -170,16 +170,23 @@ impl Compiler<'_> {
         }
     }
 
-    /// `__valvalia_fused::<I>()` is true where `I` is a `FusedIterator`. Rust selects
-    /// the body of `Fuse` by that implementation. The source body answers false.
-    pub(super) fn fused_answer(&mut self, index: usize, instance: &Instance) -> Option<ir::Function> {
+    /// Fuse tests FusedIterator. Rc comparisons test Eq. The library
+    /// bodies answer false unless the concrete type proves the bound.
+    pub(super) fn marker_answer(&mut self, index: usize, instance: &Instance) -> Option<ir::Function> {
         let source = &self.source.functions[instance.source];
-        if source.name != "__valvalia_fused" || !super::library_definition(self.source, instance.source) { return None; }
+        let rc = source.name == "__valvalia_rc_eq" && source.module == "$std::rc";
+        let fused = source.name == "__valvalia_fused" && source.module == "$std::iter";
+        if !(rc || fused) || !super::library_definition(self.source, instance.source) { return None; }
         let span = source.span;
-        let declaration = self.names.library_type("iter", "FusedIterator", span).ok()?.declaration?;
-        let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return None; };
-        let ty = *instance.substitutions.get(&"I".to_string())?;
-        if !self.satisfies_identity(ty, &crate::generics::TraitIdentity::Declared(owner)) { return None; }
+        if rc {
+            let ty = *instance.substitutions.get(&"T".to_string())?;
+            if !self.satisfies_bound(ty, "Eq") { return None; }
+        } else {
+            let declaration = self.names.library_type("iter", "FusedIterator", span).ok()?.declaration?;
+            let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return None; };
+            let ty = *instance.substitutions.get(&"I".to_string())?;
+            if !self.satisfies_identity(ty, &crate::generics::TraitIdentity::Declared(owner)) { return None; }
+        }
         Some(self.primitive_body(index, span, |dst: usize, _: Vec<usize>| ir::Op::Int { dst, value: 1 }))
     }
 

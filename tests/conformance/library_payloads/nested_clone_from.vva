@@ -1,0 +1,39 @@
+// expect: value 564433
+// Shrinking drops the tail before updating the prefix. Growing clones only new elements.
+use std::cell::Cell;
+use std::rc::Rc;
+
+struct Item(usize, Rc<Cell<usize>>);
+impl Item {
+    fn clone_from(&mut self, other: &Self) { panic!("inherent method selected") }
+}
+impl Clone for Item {
+    fn clone(&self) -> Self {
+        self.1.set(self.1.get() * 10 + 3);
+        Item(self.0, self.1.clone())
+    }
+    fn clone_from(&mut self, source: &Self) {
+        self.1.set(self.1.get() * 10 + 4);
+        self.0 = source.0;
+    }
+}
+impl Drop for Item {
+    fn drop(&mut self) { self.1.set(self.1.get() * 10 + self.0); }
+}
+
+pub fn probe() -> usize {
+    let log = Rc::new(Cell::new(0usize));
+    let mut a = Err::<usize, _>([Box::new(vec![
+        Item(1, log.clone()), Item(5, log.clone()), Item(6, log.clone())
+    ])]);
+    let b = Err::<usize, _>([Box::new(vec![Item(2, log.clone())])]);
+    let c = Err::<usize, _>([Box::new(vec![
+        Item(1, log.clone()), Item(7, log.clone()), Item(8, log.clone())
+    ])]);
+    a.clone_from(&b);
+    a.clone_from(&c);
+    let items = a.unwrap_err();
+    assert!(items[0].len() == 3 && items[0][0].0 == 1);
+    assert!(items[0][1].0 == 7 && items[0][2].0 == 8);
+    log.get()
+}

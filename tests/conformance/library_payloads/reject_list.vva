@@ -1,0 +1,10 @@
+// expect: reject E_UNSUPPORTED
+// witness: {"rustAccept":true}
+use std::collections::LinkedList;
+pub fn probe() -> usize {
+    let mut a = LinkedList::new();
+    a.push_back(Box::new(2usize));
+    let b = a.clone();
+    a.clone_from(&b);
+    *a.pop_front().unwrap()
+}

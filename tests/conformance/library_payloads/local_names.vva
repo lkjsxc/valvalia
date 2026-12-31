@@ -1,0 +1,20 @@
+// expect: value 33
+// Only the library helpers and prelude enums select specialized bodies.
+struct Item(usize);
+impl Clone for Item {
+    fn clone(&self) -> Self { Item(self.0 + 1) }
+    fn clone_from(&mut self, source: &Self) { self.0 = 9; }
+}
+#[derive(Clone)]
+struct Option<T>(T);
+fn __valvalia_clone_item<T: Clone>(to: &mut T, from: &T) { *to = (*from).clone(); }
+fn __valvalia_rc_eq<T: ?Sized>() -> bool { false }
+pub fn probe() -> usize {
+    let mut dest = Option(Item(1));
+    let from = Option(Item(2));
+    dest.clone_from(&from);
+    let mut other = Item(4);
+    __valvalia_clone_item(&mut other, &from.0);
+    assert!(!__valvalia_rc_eq::<usize>());
+    dest.0.0 * 10 + other.0
+}

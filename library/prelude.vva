@@ -328,6 +328,44 @@ impl<T, E> Result<T, E> {
     }
 }
 
+// For owned elements the compiler selects Clone::clone_from, even when
+// there is a same-named inherent method. Views keep the ordinary assignment.
+pub(crate) fn __valvalia_clone_item<T: Clone>(to: &mut T, from: &T) {
+    *to = (*from).clone();
+}
+
+fn __valvalia_option_clone_from<T: Clone>(to: &mut Option<T>, from: &Option<T>) {
+    match (to, from) {
+        (Option::Some(old), Option::Some(new)) => __valvalia_clone_item(old, new),
+        (old, new) => *old = (*new).clone(),
+    }
+}
+
+fn __valvalia_result_clone_from<T: Clone, E: Clone>(to: &mut Result<T, E>, from: &Result<T, E>) {
+    match (to, from) {
+        (Result::Ok(old), Result::Ok(new)) => __valvalia_clone_item(old, new),
+        (Result::Err(old), Result::Err(new)) => __valvalia_clone_item(old, new),
+        (old, new) => *old = (*new).clone(),
+    }
+}
+
+// An existing payload can contain any of these containers, including
+// combinations of them. These updates are private to the library.
+fn __valvalia_box_clone_from<T: Clone>(to: &mut Box<T>, from: &Box<T>) {
+    __valvalia_clone_item(&mut **to, &**from);
+}
+
+fn __valvalia_array_clone_from<T: Clone, const N: usize>(to: &mut [T; N], from: &[T; N]) {
+    for i in 0..N { __valvalia_clone_item(&mut to[i], &from[i]); }
+}
+
+fn __valvalia_vec_clone_from<T: Clone>(to: &mut Vec<T>, from: &Vec<T>) {
+    to.truncate(from.len());
+    let common = to.len();
+    for i in 0..common { __valvalia_clone_item(&mut to[i], &from[i]); }
+    to.extend_from_slice(&from[common..]);
+}
+
 impl<T> Option<Option<T>> {
     pub fn flatten(self) -> Option<T> {
         match self {

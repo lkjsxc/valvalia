@@ -138,12 +138,24 @@ impl<T: ?Sized> crate::convert::AsRef<T> for Rc<T> { fn as_ref(&self) -> &T { &*
 impl<T> crate::convert::From<T> for Rc<T> { fn from(value: T) -> Rc<T> { Rc::new(value) } }
 impl<T> crate::convert::From<Box<T>> for Rc<T> { fn from(value: Box<T>) -> Rc<T> { Rc::new(*value) } }
 impl<T: Default> Default for Rc<T> { fn default() -> Rc<T> { Rc::new(T::default()) } }
+// Only Eq promises that a value equals itself. The compiler selects true
+// for that bound, as it does for FusedIterator in the iterator library.
+fn __valvalia_rc_eq<T: ?Sized>() -> bool { false }
 impl<T: ?Sized + PartialEq> PartialEq for Rc<T> {
-    fn eq(&self, other: &Rc<T>) -> bool { **self == **other }
+    fn eq(&self, other: &Rc<T>) -> bool {
+        (__valvalia_rc_eq::<T>() && Rc::ptr_eq(self, other)) || **self == **other
+    }
+    fn ne(&self, other: &Rc<T>) -> bool {
+        !(__valvalia_rc_eq::<T>() && Rc::ptr_eq(self, other)) && **self != **other
+    }
 }
 impl<T: ?Sized + Eq> Eq for Rc<T> {}
 impl<T: ?Sized + PartialOrd> PartialOrd for Rc<T> {
     fn partial_cmp(&self, other: &Rc<T>) -> crate::Option<crate::cmp::Ordering> { crate::cmp::__valvalia_partial_cmp(&**self, &**other) }
+    fn lt(&self, other: &Rc<T>) -> bool { **self < **other }
+    fn le(&self, other: &Rc<T>) -> bool { **self <= **other }
+    fn gt(&self, other: &Rc<T>) -> bool { **self > **other }
+    fn ge(&self, other: &Rc<T>) -> bool { **self >= **other }
 }
 impl<T: ?Sized + Ord> Ord for Rc<T> {
     fn cmp(&self, other: &Rc<T>) -> crate::cmp::Ordering { crate::cmp::__valvalia_total_cmp(&**self, &**other) }

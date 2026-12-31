@@ -2796,7 +2796,17 @@ them. Rigid verification types/functions never reach execution.
 | Explicit PartialOrd/Ord | A [written order](../tests/conformance/written_order) for a nominal type, also a generic one. The operators, `sort`, `BinaryHeap` and the extrema of iterators use PartialOrd; `cmp` and the lookup in ordered maps use Ord. A container compares its elements by the same trait, each pair once. A type without type parameters that derives both derives PartialOrd from Ord. | `partial_cmp` and `cmp` are required, the other methods may be written. The parents must be implemented. An order between two types is not supported. Building a BTreeMap or BTreeSet from many keys whose two orders disagree follows Ord; Rust leaves it open. |
 | Explicit Data/Send/Sync | Not implemented as source impls. | Use structural predicates, or ordinary methods. |
 
-Default nominal/tuple/scalar clone_from uses clone, replacement and old-owner cleanup; default ne negates eq and scalar eq/ne execute.
+The default `clone_from` clones the source, replaces the destination and drops the old value.
+For two `Some`, two `Ok`, two `Err` or two `RefCell` values, it
+[updates the existing payload](../tests/conformance/library_payloads/clone_from.vva)
+with the payload's own `clone_from`. A [change of variant](../tests/conformance/library_payloads/variant_change.vva)
+still clones and replaces. A [nested vector](../tests/conformance/library_payloads/nested_clone_from.vva)
+drops any excess tail first, updates the common prefix in order, then clones new elements.
+
+By default `ne` negates `eq`. `Rc` and `Box` forward both predicates to the payload.
+`Rc`, `Box`, `Cell` and `RefCell` also [forward each of the four relations](../tests/conformance/library_payloads/predicates.vva),
+including a written `lt`, `le`, `gt` or `ge` that uses a different algorithm from `partial_cmp`.
+
 `clone` on a reference follows Rust. On `&&T` it copies the inner reference
 ([case](../tests/conformance/nested_references/clone_inner.vva)); `(**value).clone()` clones the T. On `&T` it
 clones the T, or copies the reference when T [has no Clone](../tests/conformance/nested_references/clone_without_clone.vva).
@@ -2816,7 +2826,9 @@ A method that takes `self` by value [takes the reference itself](../tests/confor
 not [a copy of its target](../tests/conformance/nested_references/reject_blanket_value_bound.vva).
 For text or a slice as a place, such as `words[1..]`, it [takes the borrow of the place](../tests/conformance/method_forms/blanket_place.vva).
 A blanket method with `&self` [does not reach the slice](../tests/conformance/method_forms/reject_blanket_place_by_reference.vva) unless its parameter is `?Sized`.
-Direct Box/array/Vec clone_from is unsupported pending forwarding/reuse/truncation/order contracts; general source trait-default execution is unfinished.
+Direct calls to `clone_from` on Box, arrays and Vec remain unsupported.
+The library can update these containers inside an existing payload.
+General source trait-default execution is unfinished.
 
 Executables remain monomorphic. Generic definition evidence is not a complete independently replayable generic/witness IR contract and does not fully model arbitrary hidden reference content or external mutation effects.
 Concrete specializations still receive complete IR provenance checking.
@@ -4119,8 +4131,11 @@ the first handle, `clone` or `Rc::clone(&handle)` another, and
 value. `*handle`, field and index selection, method calls and formatting reach
 the value; `&Rc<T>` converts to `&T`. `handle.clone()` clones the handle, and
 `(*handle).clone()` the value. Rc implements Deref, AsRef, From, Default,
-PartialEq, Eq, Hash, Debug and Display under Rust's bounds, and is neither Send nor
-Sync. Handles have no ordering: compare the values, as in `*a < *b`.
+PartialEq, Eq, PartialOrd, Ord, Hash, Debug and Display under Rust's bounds,
+and is neither Send nor Sync. Ordering compares the payloads. When `T: Eq`,
+[two handles to one block](../tests/conformance/library_payloads/rc_alias.vva)
+compare equal without reading the payload, even during an exclusive `RefCell` borrow.
+For `T: PartialEq` alone the comparison still runs, so an Rc holding NaN compares unequal to itself.
 
 `Rc::downgrade(&handle)` makes a `Weak<T>`, which does not keep the value.
 `weak.upgrade()` returns `Some(handle)` while an Rc is left and `None` as soon as
