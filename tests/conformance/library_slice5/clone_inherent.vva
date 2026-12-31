@@ -1,0 +1,24 @@
+// expect: value 6542
+// witness: {}
+struct Item(usize);
+impl Item {
+    fn clone_from(&mut self, other: &Self) {
+        self.0 = other.0 + 5;
+    }
+}
+impl Clone for Item {
+    fn clone(&self) -> Self {
+        Item(self.0 + 1)
+    }
+    fn clone_from(&mut self, other: &Self) {
+        self.0 = other.0 + 2;
+    }
+}
+pub fn probe() -> usize {
+    let mut items = [Item(0), Item(0), Item(0)];
+    items[0].clone_from(&Item(1));
+    let direct = items[0].0;
+    items.fill(Item(2));
+    items[..1].clone_from_slice(&[Item(3)]);
+    direct * 1000 + items[0].0 * 100 + items[1].0 * 10 + items[2].0
+}

@@ -567,7 +567,7 @@ impl<T> VecAccessMut<T> for [T] {
 
 pub trait SliceClone<T: Clone> {
     fn to_vec(&self) -> Vec<T>;
-    /// Clone every element of an equally long slice over this one.
+    /// Update each occupied slot from the corresponding source element.
     fn clone_from_slice(&mut self, source: &[T]);
 }
 impl<T: Clone> SliceClone<T> for [T] {
@@ -580,7 +580,15 @@ impl<T: Clone> SliceClone<T> for [T] {
         if self.len() != source.len() {
             panic!("destination and source slices have different lengths");
         }
-        __valvalia_slice_copy(self, source);
+        if __valvalia_scalar::<T>() {
+            __valvalia_slice_copy(self, source);
+            return;
+        }
+        let mut index = 0usize;
+        while index < self.len() {
+            crate::prelude::__valvalia_clone_item(&mut self[index], &source[index]);
+            index += 1;
+        }
     }
 }
 
@@ -1848,7 +1856,10 @@ impl<T> SlicePermute<T> for [T] {
         // As in extend_from_slice, a short fill never repays the bulk copy.
         if self.len() < 64 || !__valvalia_scalar::<T>() {
             let mut last = 0usize;
-            while last < self.len() && self.len() - last > 1 { self[last] = value.clone(); last += 1; }
+            while last < self.len() && self.len() - last > 1 {
+                crate::prelude::__valvalia_clone_item(&mut self[last], &value);
+                last += 1;
+            }
             // The last slot receives the value itself.
             if last < self.len() { self[last] = value; }
             return;

@@ -1,0 +1,32 @@
+// expect: value 766
+// witness: {}
+use std::cell::Cell;
+use std::rc::Rc;
+struct Item(usize, Rc<Cell<usize>>);
+
+impl Clone for Item {
+    fn clone(&self) -> Item {
+        self.1.set(self.1.get() + 1000);
+        Item(self.0, self.1.clone())
+    }
+    fn clone_from(&mut self, src: &Self) {
+        self.1.set(self.1.get() + 1);
+        self.0 = src.0;
+    }
+}
+pub fn probe() -> usize {
+    let calls = Rc::new(Cell::new(0usize));
+    for n in [0usize, 1, 2, 31, 32, 63, 64, 65, 129] {
+        let mut a = Vec::new();
+        let mut b = Vec::new();
+        for i in 0..n {
+            a.push(Item(i, calls.clone()));
+            b.push(Item(2*i, calls.clone()));
+        }
+        a.fill(Item(99, calls.clone()));
+        if n > 0 { assert!(a[n-1].0 == 99); }
+        a.clone_from_slice(&b);
+        for i in 0..n { assert!(a[i].0 == 2*i); }
+    }
+    calls.get()
+}
