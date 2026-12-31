@@ -1,0 +1,42 @@
+// The caller chooses a grid compound before the first timed lap.
+#[derive(Clone, Copy)]
+pub struct Car {
+    pub fuel: usize,
+    pub wear: usize,
+    pub tyre: usize,
+    pub used: usize,
+    pub time: usize,
+}
+
+pub fn grid(fuel: usize, tyre: usize) -> Car {
+    Car { fuel, wear: 0, tyre, used: 1 + tyre, time: 0 }
+}
+
+// Action 0 stays out. Actions 1..7 and 8..14 fit softs and hards.
+pub fn drive(mut car: Car, cap: usize, flag: u8, action: usize) -> Option<Car> {
+    if action != 0 {
+        let tyre = (action - 1) / 7;
+        let add = (action - 1) % 7;
+        if tyre > 1 || car.fuel + add > cap { return None; }
+        car.used |= 1 + tyre;
+        car.tyre = tyre;
+        car.fuel += add;
+        car.wear = 0;
+        car.time += if flag == b'C' { 6 } else { 21 };
+        car.time += 2 * add;
+    }
+    let burn = if flag == b'C' { 1 } else if flag == b'H' { 3 } else { 2 };
+    let wear = if flag == b'H' { 2 } else { 1 };
+    if car.fuel < burn || car.wear + wear > 4 + 2 * car.tyre { return None; }
+    let pace = if flag == b'C' {
+        130
+    } else if car.tyre == 0 {
+        (if flag == b'H' { 97 } else { 90 }) + 2 * car.wear
+    } else {
+        (if flag == b'H' { 96 } else { 94 }) + car.wear
+    };
+    car.time += pace + car.fuel;
+    car.fuel -= burn;
+    car.wear += wear;
+    Some(car)
+}

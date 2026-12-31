@@ -1,0 +1,129 @@
+"""Run identical bounded batches through Rust, native and the IR interpreter."""
+
+import hashlib
+import itertools
+import os
+from pathlib import Path
+import platform
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+
+import classic
+from classic import require
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def commands(build):
+    compiler = Path(os.environ["VALVALIA_COMPILER"]).resolve()
+    return {
+        "rust": [build / "reference"],
+        "native": [build / "pitwindow"],
+        "interpreter": [compiler, "run", build / "race.vvair", "--no-store",
+                        "--library-dir", compiler.parent / "library",
+                        "--engine", "interpreter", "--grant", "input", "--grant", "out"],
+    }
+
+
+def run(command, payload, build):
+    with tempfile.TemporaryDirectory(dir=build) as execution:
+        start = time.perf_counter()
+        proc = subprocess.run(command, input=payload, cwd=execution, capture_output=True,
+                              timeout=int(os.environ.get("PITWINDOW_TIMEOUT", "900")))
+        seconds = time.perf_counter() - start
+        require(not list(Path(execution).iterdir()), (command, "unexpected file effect"))
+        require((proc.returncode, proc.stderr) == (0, b""),
+                (command, proc.returncode, proc.stderr[:1024]))
+    return proc.stdout, seconds
+
+
+def compare(name, expected, actual):
+    if expected != actual:
+        lines = itertools.zip_longest(expected.splitlines(True), actual.splitlines(True))
+        for i, (wanted, got) in enumerate(lines, 1):
+            if wanted != got:
+                raise AssertionError(f"{name} line {i} expected {wanted!r} got {got!r}")
+        raise AssertionError(f"{name} output differs")
+
+
+def changed(name, expected, actual):
+    require(expected != actual, name)
+    try:
+        compare(name, expected, actual)
+    except AssertionError as exc:
+        print("detected", str(exc)[:250])
+    else:
+        raise ValueError("changed result accepted")
+
+
+def suite(build, name, cases, validate, batch=512):
+    expected = None
+    payload = b"\n".join(cases)
+    if name == "classic":
+        require(digest(payload) == "6bc1b5f67a90e074faa57d525c60d2ab08f5952d4cb17b08996d9fe233de907b",
+                "changed round five population")
+    # Preserve every delimiter and leave the final valid record unterminated.
+    batches = [b"\n".join(cases[i:i+batch]) + (b"\n" if i+batch < len(cases) else b"")
+               for i in range(0, len(cases), batch)]
+    require(b"".join(batches) == payload and cases[-1], name)
+    print(f"{name} expected={len(cases)} batches={len(batches)} input={digest(payload)}")
+    for route, command in commands(build).items():
+        data = b"".join(run(command, chunk, build)[0] for chunk in batches)
+        if expected is None:
+            expected = data
+        compare(name + "/" + route, expected, data)
+        counts = validate(cases, data)
+        print(f"{name}/{route} completed={len(cases)} exit=0 stderr=empty files=0 "
+              f"output={digest(data)} {counts}")
+    require(expected, name)
+    altered = expected.replace(b"F 1850 ", b"F 1851 ", 1)
+    if altered == expected:
+        altered = b"!" + expected[1:]
+    changed(name, altered, data)
+    return expected
+
+
+def bench(build):
+    sample = b"\n".join(classic.LONG[:8]) + b"\n"
+    routes = commands(build)
+    samples = {name: [] for name in routes}
+    expected = None
+    for trial in range(5):
+        order = list(routes)
+        if trial % 2:
+            order.reverse()
+        for name in order:
+            data, seconds = run(routes[name], sample, build)
+            if expected is None:
+                expected = data
+                classic.inspect(classic.LONG[:8], data)
+            compare(name, expected, data)
+            samples[name].append(seconds)
+    for name, times in samples.items():
+        print(f"{name} median={statistics.median(times):.6f}s n=5 seeds=73000..73007 "
+              f"input={digest(sample)} output={digest(expected)}")
+    return 8, 15
+
+
+def check(build):
+    cases = classic.cases()
+    suite(build, "classic", cases, classic.validate)
+    print("opening winners", classic.opening())
+    return len(cases), 3
+
+
+if __name__ == "__main__":
+    print("host", platform.node())
+    path = Path(sys.argv[1]).resolve()
+    try:
+        count, routes = bench(path) if sys.argv[2:] == ["--bench"] else check(path)
+    except Exception as error:
+        print(f"scope failed, reason={error!r}")
+        raise
+    print(f"expected={count * routes} completed={count * routes} "
+          f"results={count * routes} complete")

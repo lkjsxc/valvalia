@@ -1,0 +1,21 @@
+pub struct Race {
+    pub cap: usize,
+    pub fuel: usize,
+    pub reserve: usize,
+    pub flags: Vec<u8>,
+}
+
+pub fn read(line: &[u8]) -> Option<Race> {
+    if line.len() < 4 || line.len() > 19 || line[0] < b'1' || line[0] > b'6'
+        || line[1] < b'0' || line[1] > line[0] || line[2] < b'0' || line[2] > line[0] {
+        return None;
+    }
+    let mut flags = Vec::new();
+    for i in 3..line.len() {
+        let c = line[i];
+        if c != b'G' && c != b'H' && c != b'C' { return None; }
+        flags.push(c);
+    }
+    Some(Race { cap: (line[0] - b'0') as usize, fuel: (line[1] - b'0') as usize,
+                reserve: (line[2] - b'0') as usize, flags })
+}

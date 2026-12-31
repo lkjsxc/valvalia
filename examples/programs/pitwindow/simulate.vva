@@ -1,0 +1,30 @@
+use crate::lap::{Car, drive};
+use crate::parse::Race;
+
+pub struct Plan {
+    pub start: Car,
+    pub actions: Vec<usize>,
+    pub last: Car,
+    pub ties: u64,
+}
+
+// Reconstruct the trace from decisions. No access to the optimizer's rows.
+pub fn write(race: &Race, plan: &Plan, out: &mut Stdout) {
+    let mut stops = 0usize;
+    for i in 0..plan.actions.len() {
+        if plan.actions[i] != 0 { stops += 1; }
+    }
+    let last = plan.last;
+    out.write(format!("F {} {} {} {} {} {stops}\n",
+                      last.time, plan.ties, last.fuel, last.wear, last.tyre).as_bytes());
+    let mut car = plan.start;
+    for i in 0..plan.actions.len() {
+        let action = plan.actions[i];
+        let before = car.time;
+        car = drive(car, race.cap, race.flags[i], action).unwrap();
+        let pit = if action == 0 { 0 } else { 1 };
+        let add = if action == 0 { 0 } else { (action - 1) % 7 };
+        out.write(format!("{} {pit} {} {add} {} {} {} {}\n", i + 1,
+                          car.tyre, car.fuel, car.wear, car.time - before, car.time).as_bytes());
+    }
+}

@@ -1,0 +1,85 @@
+use crate::lap::{Car, drive, grid};
+use crate::parse::Race;
+use crate::simulate::Plan;
+
+// Keep the earliest decision sequence among the fastest prefixes per state.
+#[derive(Clone, Copy)]
+struct Row {
+    car: Car,
+    ties: u64,
+    order: u64,
+    prev: usize,
+    action: usize,
+}
+
+fn advance(rows: &mut Vec<Row>, slots: &mut [usize; 196], at: usize,
+           cap: usize, flag: u8, action: usize) {
+    let parent = rows[at];
+    let Some(car) = drive(parent.car, cap, flag, action) else { return; };
+    let key = ((((car.used == 3) as usize) * 2 + car.tyre) * 7 + car.wear) * 7 + car.fuel;
+    let pos = slots[key];
+    let mut next = Row { car, ties: parent.ties, order: parent.order * 15 + action as u64,
+                         prev: at, action };
+    if pos == 0 {
+        slots[key] = rows.len();
+        rows.push(next);
+        return;
+    }
+    let old = rows[pos];
+    if car.time > old.car.time { return; }
+    if car.time == old.car.time {
+        next.ties += old.ties;
+        if next.order > old.order {
+            rows[pos].ties = next.ties;
+            return;
+        }
+    }
+    rows[pos] = next;
+}
+
+pub fn solve(race: &Race) -> Option<Plan> {
+    let mut rows: Vec<Row> = Vec::new();
+    for tyre in 0usize..2 {
+        rows.push(Row { car: grid(race.fuel, tyre), ties: 1, order: tyre as u64,
+                        prev: 0, action: 0 });
+    }
+    let mut start = 0usize;
+    for lap in 0..race.flags.len() {
+        let mut slots = [0usize; 196];
+        let end = rows.len();
+        for at in start..end {
+            let flag = race.flags[lap];
+            advance(&mut rows, &mut slots, at, race.cap, flag, 0);
+            if lap > 0 {
+                let room = race.cap - rows[at].car.fuel;
+                for add in 0..room + 1 {
+                    advance(&mut rows, &mut slots, at, race.cap, flag, 1 + add);
+                    advance(&mut rows, &mut slots, at, race.cap, flag, 8 + add);
+                }
+            }
+        }
+        start = end;
+    }
+    let mut best = rows.len();
+    let mut ties = 0u64;
+    for at in start..rows.len() {
+        let car = rows[at].car;
+        if car.used != 3 || car.fuel < race.reserve { continue; }
+        if best == rows.len() || car.time < rows[best].car.time {
+            best = at;
+            ties = rows[at].ties;
+        } else if car.time == rows[best].car.time {
+            ties += rows[at].ties;
+            if rows[at].order < rows[best].order { best = at; }
+        }
+    }
+    if best == rows.len() { return None; }
+    let last = rows[best].car;
+    let mut actions = Vec::new();
+    for i in 0..race.flags.len() {
+        actions.push(rows[best].action);
+        best = rows[best].prev;
+    }
+    actions.reverse();
+    Some(Plan { start: rows[best].car, actions, last, ties })
+}

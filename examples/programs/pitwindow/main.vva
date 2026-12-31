@@ -1,0 +1,33 @@
+mod lap;
+mod parse;
+mod search;
+mod simulate;
+
+fn record(line: &[u8], out: &mut Stdout) {
+    let Some(race) = parse::read(line) else { out.write(b"E\n"); return; };
+    let Some(plan) = search::solve(&race) else { out.write(b"N\n"); return; };
+    simulate::write(&race, &plan, out);
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let mut buf = [0u8; 4096];
+    let mut line = [0u8; 20];
+    let mut len = 0usize;
+    loop {
+        let Ok(n) = input.read(&mut buf) else {
+            out.write(b"E\n");
+            return;
+        };
+        if n == 0 { break; }
+        for i in 0..n {
+            if buf[i] == b'\n' {
+                record(&line[..len], &mut out);
+                len = 0;
+            } else if len < line.len() {
+                line[len] = buf[i];
+                len += 1;
+            }
+        }
+    }
+    if len > 0 { record(&line[..len], &mut out); }
+}
