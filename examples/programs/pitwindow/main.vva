@@ -1,5 +1,6 @@
 mod alternatives;
 mod lap;
+mod pair;
 mod parse;
 mod path;
 mod search;
@@ -8,6 +9,10 @@ mod simulate;
 fn record(line: &[u8], out: &mut Stdout) {
     if line.len() > 1024 { out.write(b"E\n"); return; }
     let Some(race) = parse::read(line) else { out.write(b"E\n"); return; };
+    if let Some(branch) = &race.pair {
+        pair::write(&race, branch, out);
+        return;
+    }
     if race.alternatives {
         alternatives::write(&race, out);
         return;

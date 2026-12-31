@@ -18,6 +18,7 @@ import frontier
 import windows
 import inventory
 import alternatives
+import pairs
 from classic import require
 
 
@@ -141,6 +142,9 @@ def check(build):
     choices = alternatives.cases()
     suite(build, "alternatives", *choices)
     groups.append(choices[0])
+    policies = pairs.cases()
+    suite(build, "pairs", *policies)
+    groups.append(policies[0])
     return sum(map(len, groups)), 3
 
 

@@ -20,6 +20,12 @@ impl Path {
         ((self.words[i / 12] >> (55 - i % 12 * 5)) & 31) as usize
     }
 
+    pub fn joined(&self, suffix: &Path, cut: usize, end: usize) -> Path {
+        let mut full = *self;
+        for i in cut..end { full.put(i + 1, suffix.get(i + 1)); }
+        full
+    }
+
     pub fn events(&self, begin: usize, end: usize) -> Vec<u8> {
         let mut text = Vec::new();
         if begin == end { text.push(b'-'); }
@@ -42,4 +48,9 @@ impl Path {
 pub fn sum(a: Option<u64>, b: Option<u64>) -> Option<u64> {
     let x = a?;
     x.checked_add(b?)
+}
+
+pub fn product(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+    let x = a?;
+    x.checked_mul(b?)
 }

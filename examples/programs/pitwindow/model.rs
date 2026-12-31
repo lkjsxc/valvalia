@@ -36,7 +36,15 @@ impl State {
 }
 
 #[derive(Clone, Debug)]
+pub struct Branch {
+    pub cut: usize,
+    pub weather: Vec<u8>,
+    pub available: Vec<bool>,
+}
+
+#[derive(Clone, Debug)]
 pub struct Model {
+    pub pair: Option<Branch>,
     pub capacity: u8,
     pub limit: usize,
     pub splash: bool,
@@ -86,6 +94,7 @@ impl Model {
                 return None;
             }
             return Some(Model {
+                pair: None,
                 capacity,
                 limit: 4096,
                 splash: false,
@@ -145,6 +154,7 @@ impl Model {
         let extras = match *kind {
             b"P" | b"A" => 0,
             b"R" => 2,
+            b"T" => 3,
             _ => return None,
         };
         let (settings, tail) = tail.split_at(tail.len().checked_sub(extras)?);
@@ -193,7 +203,27 @@ impl Model {
         if alternatives {
             stop_cap = Some(stop_cap.unwrap_or(n as u8));
         }
+        let mut pair = None;
         let script = match (*kind, tail) {
+            (b"T", [announcement, other, access]) => {
+                let cut = (integer(announcement, n as u32 + 1)? as usize).checked_sub(1)?;
+                let other = sequence(other, b"GCH")?;
+                let alt = sequence(access, b"01")?;
+                if other.len() != n
+                    || alt.len() != n
+                    || other[..cut] != weather[..cut]
+                    || alt[..cut] != open[..cut]
+                    || tyre == 2 && alt.first() == Some(&b'1')
+                {
+                    return None;
+                }
+                pair = Some(Branch {
+                    cut,
+                    weather: other,
+                    available: alt.iter().map(|&v| v == b'1').collect(),
+                });
+                None
+            }
             (b"P" | b"A", []) => None,
             (b"R", [grid, moves]) => {
                 if tyre == 2 {
@@ -216,6 +246,7 @@ impl Model {
             _ => return None,
         };
         Some(Model {
+            pair,
             capacity: cap as u8,
             limit,
             splash,
@@ -300,11 +331,15 @@ impl Model {
             self.clock,
             car.inventory()
         );
+        self.remove_prefix(cut);
+        self.start = car;
+        Ok(())
+    }
+
+    pub fn remove_prefix(&mut self, cut: usize) {
         self.window.drain(..cut);
         self.deadline.drain(..cut);
         self.weather.drain(..cut);
         self.available.drain(..cut);
-        self.start = car;
-        Ok(())
     }
 }

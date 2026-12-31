@@ -2,6 +2,7 @@
 // service point. Reaching the end of a shorter stint is a separate candidate.
 mod count;
 mod model;
+mod pair;
 
 use count::Ways;
 use model::{Model, State};
@@ -258,6 +259,14 @@ fn solve(line: &[u8]) {
         println!("E");
         return;
     };
+    if let Some(second) = model.pair.take() {
+        match pair::choose(model, second) {
+            Err(()) => println!("B"),
+            Ok(None) => println!("N"),
+            Ok(Some(answer)) => answer.print(),
+        }
+        return;
+    }
     if let Err((lap, reason)) = model.replay() {
         println!("I {lap} {reason}");
         return;

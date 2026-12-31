@@ -173,6 +173,42 @@ At zero reserve, one stop takes 540 ticks and two stops take 538.
 Both survive. [Exhaustive alternatives](alternatives.py) check reserve
 monotonicity, replay every row and count paths reaching equal states.
 
+## Two possible forecasts
+
+Use `T` with the `P` fields, then the announcement lap, a second forecast
+and its pit availability. Choose 1 through the number of laps plus one.
+Both branches must have the same length and agree before the announcement.
+The grid tyre is always shared. All decisions before the announcement
+are shared, including any service. The driver learns the branch before
+service on the announced lap.
+
+```text
+T 4 0 0 0 0 3 0 CC 10 2 CH 10
+```
+
+With both first stops fixed before the announcement, the driver must
+carry four units for a possible hot lap. This costs 281 ticks in the
+slower branch. Advance knowledge would give 273 ticks there.
+
+```text
+T worst_time summed_times fastest_policy_count initial_tyre
+1 time fuel wear tyre stops events [soft hard]
+2 time fuel wear tyre stops events [soft hard]
+```
+
+Minimize the worse finish time, then the sum. Choose among tied policies
+by grid, first path, then second path in ordinary decision order. Count
+tied prefixes once each, multiplied by both suffix multiplicities. When
+both forecasts and pit masks agree throughout, use one plan and its count.
+For a given prefix state, slower suffixes cannot improve either objective.
+The solver keeps the prefix layer and searches each branch in turn from
+each surviving state. This takes up to two suffix searches per prefix
+state. The state limit applies to each layer. Any exhaustion gives `B`.
+With no policy completing both branches, return `N`.
+
+[Pair controls](pairs.py) independently join complete paths by their
+shared decisions. They check 60 seeded pairs and the single-plan rule.
+
 ## Optimality and bounds
 
 For each lap the solver groups prefixes by fuel, wear, current tyre and

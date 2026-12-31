@@ -10,6 +10,18 @@ impl Ways {
         Self(vec![1])
     }
 
+    pub fn product(&self, rhs: &Self) -> Self {
+        let mut result = Self(vec![0]);
+        for (shift, digit) in rhs.0.iter().enumerate() {
+            let mut term = Self(vec![0; shift]);
+            term.0.extend_from_slice(&self.0);
+            for _ in 0..*digit {
+                result.add(&term);
+            }
+        }
+        result
+    }
+
     pub fn add(&mut self, rhs: &Self) {
         let mut carry = 0;
         let mut i = 0;
