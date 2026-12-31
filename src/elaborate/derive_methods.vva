@@ -231,7 +231,8 @@ impl Compiler<'_> {
         // Keep the usual derived clone and the view restriction above.
         // Only an update of an occupied variant needs a different body.
         if method == BuiltinMethod::CloneFrom && self.contracts.is_none() {
-            if let Some((family, args)) = self.applications.get(&receiver) {
+            let application = self.applications.get(&receiver).cloned();
+            if let Some((family, args)) = application {
                 let mut sub = BTreeMap::new();
                 let helper = match family.as_str() {
                     "$std::prelude::Option" if args.len() == 1 => Some("__valvalia_option_clone_from"),
@@ -298,7 +299,8 @@ impl Compiler<'_> {
     /// A direct clone_from on a Box, array or Vec remains unsupported.
     pub(super) fn clone_item(&mut self, ty: usize, span: a::Span) -> Result<usize> {
         let mut sub = BTreeMap::new();
-        if let Some((family, args)) = self.applications.get(&ty) {
+        let application = self.applications.get(&ty).cloned();
+        if let Some((family, args)) = application {
             if family.as_str() == "$std::linked_list::LinkedList" && args.len() == 1 {
                 sub.insert("T".to_string(), args[0]);
                 let source = self.names.library_function("linked_list", "__valvalia_list_clone_from", span)?;
