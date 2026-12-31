@@ -127,3 +127,6 @@ same builds above, run `python3 -B "$P/regress.py" "$B" 2` to repeat the
 
 Use step `3` for all width-four and width-nine unused masks and the 100
 seeded undo sequences. Later steps include small controls from earlier ones.
+
+Step `4` also reruns the complete classifier catalog and checks the ordered
+propagation traces, including three changed preconditions.

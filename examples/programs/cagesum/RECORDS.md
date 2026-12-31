@@ -55,3 +55,36 @@ mutable board field around each placement. The table contains only
 functions of a residual key and survives undo. Rust recomputes the fields
 from each prefix without any undo state. Python also checks all sets by
 walking submasks, including zero.
+
+## Propagation
+
+`T<TAB>puzzle` emits a space-separated sequence of forced placements
+followed by one terminal word. The work limit belongs to search. A trace
+uses only propagation. The Rust command `reference trace` consumes
+`puzzle<TAB>trace`, checks each precondition on the grid reconstructed
+from earlier accepted words and reports `true` or `false`.
+
+`tag/prev/cell/digit/raw/target/support/mask` gives the previous forced
+cell (or incoming branch cell, with 81 for no predecessor), the cell and
+digit under consideration, the unused Sudoku unit bits, the cage's
+remaining target, its residual union and the intersection of those two
+masks. The values describe the state immediately before the move.
+Process givens in row-major order. A rejected given produces `G` in this
+format with 81 as the predecessor.
+
+1. Scan blanks in row-major order. At the first with zero or one
+   candidates, stop with `Z` and digit 0 for the empty set, or place the
+   singleton. Use `N` when the unit mask alone forces it and `C` when
+   the cage excludes the other candidates. Restart after each placement.
+2. With no such cell, scan rows, columns and boxes in that order. Unit
+   numbers are consecutive from zero. Within each unit scan missing digits
+   in ascending order. At the first with zero locations, end with
+   `X/prev/unit/digit`. At the first with one location, record `H` in the
+   placement format with an extra `/unit`, place and restart.
+3. A completed and validated grid produces `W/grid`. Otherwise
+   `B/cell/mask` identifies the first cell with the smallest remaining
+   candidate count. This trace alone makes no claim about its children.
+
+For example, row cages summing to ten and givens at cells 5 and 10,
+both 1, force a hidden 1 at cell 3 and then another at cell 12. The
+trace ends at cell 0 with choices 2, 3 and 4.

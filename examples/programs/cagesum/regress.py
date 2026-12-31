@@ -44,17 +44,24 @@ def controls(commands, tests):
 
 if __name__ == "__main__":
     import sys
+    import explain
     import masks
     import validation
     from routes import routes
 
     stage = int(sys.argv[2])
-    checks = {2: (1670, validation.check), 3: (642, masks.check)}
+    checks = {
+        2: (1670, validation.check),
+        3: (642, masks.check),
+        4: (592, explain.check),
+    }
     previous = []
     if stage > 2:
         previous.extend(validation.edges())
     if stage > 3:
         previous.extend(masks.controls())
+    if stage > 4:
+        previous.extend(explain.controls())
     population, check = checks[stage]
     total = population + 60 + len(previous)
     done = 0
