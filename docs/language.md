@@ -478,6 +478,12 @@ ordinary conservative overlap checks. An implementation for every
 `F: FnMut(..)` (or `Fn`, `FnOnce`) may stand beside implementations for scalars,
 text, sequences, tuples, structs, enums and references to them, because none of
 those can be called. It overlaps one for `&T` or `Box<T>`.
+For a trait without arguments, `impl<T: Show> Show for &T` requires `T: Show`.
+A program can [implement the trait for a reference to its own type](../tests/conformance/library_impls/reference_format.vva)
+when no implementation can cover that type. A possible implementation for the
+referent, even one [written later through an alias](../tests/conformance/library_impls/reject_reference_overlap.vva),
+keeps the overlap error. Both `format!` and `format_args!` keep a reference
+with its own formatting implementation and check each requested trait on it.
 Operator traits assert no algebraic laws; see the [future client-law design](operator-laws.md).
 Constant blocks retain the existing primitive operand checks even when the RHS
 has no definition-wide inferred type. A known nominal RHS still requires its

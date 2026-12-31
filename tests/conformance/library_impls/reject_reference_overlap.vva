@@ -1,0 +1,12 @@
+// expect: reject E_TRAIT 7
+// witness: {"rustCode":"E0119"}
+trait Show { fn show(&self) -> usize; }
+struct Label;
+
+impl<T: Show> Show for &T { fn show(&self) -> usize { (**self).show() } }
+impl Show for &Label { fn show(&self) -> usize { 1 } }
+
+type Alias = Label;
+impl Show for Alias { fn show(&self) -> usize { 2 } }
+
+pub fn probe() -> usize { 0 }

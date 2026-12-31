@@ -805,19 +805,61 @@ pub(crate) fn iterator_conversion(source: &Program, implementation: &Impl) -> bo
 
 /// `impl<I: Iterator> Iterator for &mut I`, which holds only when I is one.
 fn forwards_iterator(source: &Program, implementation: &Impl, iterator: &TraitIdentity) -> bool {
-    let Type::Ref { inner, mutable, .. } = &source.types[implementation.target].kind else { return false; };
-    if !*mutable { return false; }
+    matches!(source.types[implementation.target].kind, Type::Ref { mutable: true, .. })
+        && forwards_reference(source, implementation, iterator)
+}
+
+/// A bound on T makes `impl<T: Show> Show for &T` depend on Show for T.
+fn forwards_reference(source: &Program, implementation: &Impl, identity: &TraitIdentity) -> bool {
+    let Type::Ref { inner, .. } = &source.types[implementation.target].kind else { return false; };
     let Type::Path(target) = &source.types[*inner].kind else { return false; };
-    if target.declaration.is_some() || !target.args.is_empty() { return false; }
+    if target.qualification.is_some() || target.declaration.is_some() || !target.args.is_empty() { return false; }
     for parameter in &implementation.generics {
         if parameter.name != target.name { continue; }
         for bound in &parameter.bounds {
             if let Type::Path(path) = &source.types[*bound].kind {
-                if bound_identity(source, path) == *iterator { return true; }
+                if bound_identity(source, path) == *identity { return true; }
             }
         }
     }
     false
+}
+
+/// The other implementation names a reference to a type defined here.
+/// The program knows all implementations for that type. A library type
+/// could have more implementations in Rust than this library declares.
+fn local_referent(source: &Program, forwarding: &Impl, other: &Impl, identity: &TraitIdentity) -> Option<DeclarationId> {
+    let TraitIdentity::Declared(owner) = identity else { return None; };
+    if !source.traits[*owner].generics.is_empty() || !forwards_reference(source, forwarding, identity) { return None; }
+    let Type::Ref { inner, .. } = &source.types[other.target].kind else { return None; };
+    let Type::Path(path) = &source.types[*inner].kind else { return None; };
+    if path.qualification.is_some() { return None; }
+    let id = path.declaration?;
+    let item = &source.declarations[id];
+    if item.name.starts_with("$std") || !matches!(item.item, Item::Struct(_) | Item::Enum(_)) { return None; }
+    Some(id)
+}
+
+/// Look through aliases and include generated and later implementations.
+/// Any matching nominal head, projection or unknown target keeps the overlap.
+fn may_implement(source: &Program, terms: &[Term], normalized: &[(usize, usize, usize)],
+    declaration: DeclarationId, identity: &TraitIdentity) -> bool {
+    let name = declared_term(source, &source.declarations[declaration].name);
+    for (target, _, index) in normalized {
+        let implementation = &source.impls[*index];
+        let Type::Path(path) = &source.types[implementation.trait_ty.unwrap()].kind else { continue; };
+        if bound_identity(source, path) != *identity { continue; }
+        let Term::Named(head, _) = &terms[*target] else { return true; };
+        if *head == name || head.starts_with("$projection:") { return true; }
+    }
+    false
+}
+
+fn trait_overlap(source: &Program, current: usize, previous: usize) -> Diagnostic {
+    let span = source.impls[previous].span;
+    Diagnostic::new(source.impls[current].span, "E_TRAIT",
+        &format!("overlapping trait implementations; previous implementation at {}:{}:{}",
+            source.files.get(span.file).map(|file| file.path.as_str()).unwrap_or("<source>"), span.line, span.column))
 }
 
 fn conversion_overlap(source: &Program, implementation: usize, previous: usize) -> Diagnostic {
@@ -972,6 +1014,7 @@ fn coherence(source: &Program) -> Result<(), Diagnostic> {
     let mut sized_parameters = Vec::<Vec<usize>>::new();
     // Conversions of `&mut X` that meet an Iterator for every `&mut I`.
     let mut forwarded = Vec::<(usize, usize, usize)>::new();
+    let mut references = Vec::<(DeclarationId, TraitIdentity, usize, usize)>::new();
     let mut conversions = Conversions::new(source);
     // Each Iterator already has the library's conversion.
     let mut protocols = None;
@@ -1061,13 +1104,12 @@ fn coherence(source: &Program) -> Result<(), Diagnostic> {
                         return Err(Diagnostic::new(previous.span, "E0371",
                             &format!("the object type {} already implements this trait", dyn_traits::object_name(source, implementation.target))));
                     }
-                    return Err(Diagnostic::new(
-                        implementation.span,
-                        "E_TRAIT",
-                        &format!("overlapping trait implementations; previous implementation at {}:{}:{}",
-                            source.files.get(previous.span.file).map(|file| file.path.as_str()).unwrap_or("<source>"),
-                            previous.span.line, previous.span.column),
-                    ));
+                    if let Some(id) = local_referent(source, implementation, previous, &identity)
+                        .or_else(|| local_referent(source, previous, implementation, &identity)) {
+                        references.push((id, identity.clone(), i, previous_index));
+                        continue;
+                    }
+                    return Err(trait_overlap(source, i, previous_index));
                 }
             }
         }
@@ -1185,6 +1227,11 @@ fn coherence(source: &Program) -> Result<(), Diagnostic> {
                     ));
                 }
             }
+        }
+    }
+    for (id, identity, current, previous) in references {
+        if may_implement(source, &terms, &normalized, id, &identity) {
+            return Err(trait_overlap(source, current, previous));
         }
     }
     conversions.check(source, &terms)?;
@@ -2373,6 +2420,8 @@ pub(crate) struct ImplementationIndex {
     nominal_parameters: BTreeMap<String, Vec<bool>>,
     /// Methods some implementation outside the library supplies for a reference.
     reference_methods: BTreeSet<String>,
+    /// Authored formatting implementations whose receiver is itself a reference.
+    reference_formatters: Vec<usize>,
     /// Traits with an implementation for every callable, and those implementations.
     callable_traits: BTreeSet<usize>,
     callable_blankets: BTreeSet<usize>,
@@ -2477,6 +2526,7 @@ impl ImplementationIndex {
             derived_bounds: BTreeMap::new(),
             nominal_parameters: BTreeMap::new(),
             reference_methods: BTreeSet::new(),
+            reference_formatters: Vec::new(),
             callable_traits: BTreeSet::new(),
             callable_blankets: BTreeSet::new(),
             blanket_methods: BTreeSet::new(),
@@ -2562,6 +2612,18 @@ impl ImplementationIndex {
     pub(crate) fn reference_method(&self, name: &str) -> bool {
         !self.reference_methods.is_empty() && self.reference_methods.contains(&name.to_string())
     }
+    /// Retain this reference in the format argument. The library helper still
+    /// checks the requested trait and all its prerequisites on that type.
+    pub(crate) fn reference_formatter(&self, source: &Program, types: &[crate::ir::Type],
+        applications: &BTreeMap<usize, (String, Vec<usize>)>, ty: usize) -> bool {
+        for index in &self.reference_formatters {
+            let implementation = &source.impls[*index];
+            if impl_arguments(source, types, applications, implementation, vec![(implementation.target, ty)]).is_some() {
+                return true;
+            }
+        }
+        false
+    }
     pub(crate) fn blanket_method(&self, name: &str) -> bool {
         self.blanket_methods.contains(&name.to_string())
     }
@@ -2596,6 +2658,9 @@ impl ImplementationIndex {
                 if let TraitIdentity::Declared(owner) = bound_identity(source, path) {
                     for method in &source.traits[owner].methods {
                         self.reference_methods.insert(source.functions[*method].name.clone());
+                        if source.traits[owner].module == "$std::fmt" && source.functions[*method].name == "fmt" {
+                            self.reference_formatters.push(id);
+                        }
                     }
                 }
             }
@@ -2837,7 +2902,7 @@ pub(crate) fn select_implementation(
     ty: usize,
     bound: &TraitIdentity,
 ) -> Option<ImplementationWitness> {
-    let mut selected = None;
+    let mut selected: Option<ImplementationWitness> = None;
     for candidate in index.candidates(types, applications, ty, bound) {
         if selected.is_some() && index.is_conversion(candidate) { break; }
         let implementation = &source.impls[candidate];
@@ -2902,10 +2967,14 @@ pub(crate) fn select_implementation(
             if impossible { continue; }
             // Coherence admits a callable blanket beside another header only when
             // no type of that header is callable, so the other header applies.
-            if selected.is_some() {
-                if index.callable_blanket(candidate) { continue; }
-                if !selected.as_ref().is_some_and(|previous: &ImplementationWitness|
-                    index.callable_blanket(previous.implementation)) { return None; }
+            if let Some(previous) = &selected {
+                let other = &source.impls[previous.implementation];
+                // Coherence permits these two headers together only after
+                // ruling out the forwarding implementation's prerequisite.
+                if index.callable_blanket(candidate)
+                    || local_referent(source, implementation, other, &bound.head()).is_some() { continue; }
+                if !index.callable_blanket(previous.implementation)
+                    && local_referent(source, other, implementation, &bound.head()).is_none() { return None; }
             }
             selected = Some(ImplementationWitness {
                 implementation: candidate,
