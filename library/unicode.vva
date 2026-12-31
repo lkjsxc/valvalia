@@ -86,6 +86,8 @@ pub fn to_lowercase(value: char) -> CaseMapping {
     single(text.as_str().chars().next().unwrap())
 }
 impl Iterator for CaseMapping {
+    // Rust indexes both case mappings. Zip can stop before reading an unpaired item.
+    fn __valvalia_indexed() -> bool { true }
     type Item = char;
     fn next(&mut self) -> Option<char> {
         if self.index == self.end { return Option::None; }

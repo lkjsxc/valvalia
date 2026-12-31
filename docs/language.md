@@ -4682,6 +4682,11 @@ each side separately](../tests/conformance/library_slice4/zip_nth_order.vva).
 From the back, `zip` [reads both lengths once](../tests/conformance/library_slice4/zip_back_length.vva)
 per call and runs the [skipped prefix](../tests/conformance/library_slice4/zip_skip_prefix.vva)
 when it reaches index zero.
+Character [case mappings](../tests/conformance/library_slice4/char_case_zip.vva)
+support indexed access, including the [drop order of skipped pairs](../tests/conformance/library_slice4/char_case_zip_nth.vva).
+A [half-open character range](../tests/conformance/library_slice4/char_range_zip.vva)
+has an exact length for a consuming fold. With that range on either side,
+`zip().next()` still polls the left side before checking the right.
 
 The shared iterator of a slice, an array or a Vec gives [what is left](../tests/conformance/library_slice6/iter_as_slice.vva)
 with `as_slice`. An owning iterator does not store its items as one slice and has no such method.
@@ -5015,6 +5020,8 @@ and marks the range exhausted. A [fold](../tests/conformance/library_slice4/iter
 can instead mark its last item consumed with both ends still on that item.
 Use `is_empty()` to test for exhaustion. Rust leaves the endpoint values
 unspecified once the range is exhausted.
+On an unbounded character range, `next()` [traps](../tests/conformance/library_slice4/char_range_overflow.vva)
+when advancing past `char::MAX`, before it can return that scalar.
 
 `core::slice::Iter<'a, T>` names the existing shared slice iterator.
 The `std::slice` and `core::slice` paths also expose

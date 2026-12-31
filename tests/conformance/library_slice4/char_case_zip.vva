@@ -1,0 +1,39 @@
+// expect: value 0
+// witness: {}
+// Indexed case mappings stop zip before any extra clones or drops.
+use std::cell::Cell;
+
+struct Tag<'a>(i32, &'a Cell<i32>);
+
+impl Clone for Tag<'_> {
+    fn clone(&self) -> Self {
+        self.1.set(self.1.get() * 10 + self.0);
+        Tag(self.0, self.1)
+    }
+}
+
+impl Drop for Tag<'_> {
+    fn drop(&mut self) { self.1.set(self.1.get() * 10 + self.0 + 4); }
+}
+
+pub fn probe() -> i32 {
+    let log = Cell::new(0i32);
+    let tags = [Tag(1, &log), Tag(2, &log), Tag(3, &log)];
+    let mut pairs = tags.iter().map(|t| t.clone()).zip('ß'.to_uppercase());
+    drop(pairs.next());
+    drop(pairs.next());
+    if pairs.next().is_some() || pairs.next().is_some() { return 1; }
+    if log.get() != 1526 { return 2; }
+
+    let calls = Cell::new(0i32);
+    let mut lower = 'İ'.to_lowercase();
+    if lower.next() != Some('i') { return 3; }
+    let mut it = 'ﬃ'.to_uppercase().map(|c| { calls.set(calls.get() + 1); c }).zip(lower);
+    if it.next() != Some(('F', '\u{307}')) { return 4; }
+    if it.next_back().is_some() || it.next().is_some() || calls.get() != 1 { return 5; }
+    let left = 'ß'.to_uppercase().map(|c| { calls.set(calls.get() + 1); c });
+    if left.eq('S'.to_uppercase()) || calls.get() != 1 { return 6; }
+    let skip = 'ﬃ'.to_uppercase().skip(1).map(|c| { calls.set(calls.get() + 1); c });
+    if skip.eq('F'..'G') || calls.get() != 1 { return 7; }
+    0
+}

@@ -1,0 +1,31 @@
+// expect: value 0
+// witness: {}
+// A char range has a trusted length for an owned fold. Zip::next still polls the left side first.
+use std::cell::Cell;
+
+struct Tag<'a>(i32, &'a Cell<i32>);
+
+impl Drop for Tag<'_> {
+    fn drop(&mut self) { self.1.set(self.1.get() * 10 + self.0); }
+}
+
+pub fn probe() -> i32 {
+    let log = Cell::new(0i32);
+    let mut it = (1i32..5).map(|i| Tag(i, &log)).zip('a'..'c');
+    drop(it.next());
+    drop(it.next());
+    if it.next().is_some() || it.next().is_some() { return 1; }
+    if log.get() != 1234 { return 2; }
+
+    let calls = Cell::new(0i32);
+    let visit = |c: char| { calls.set(calls.get() + 1); c };
+    let mut pairs = ('\u{d7fe}'..'\u{e003}').map(visit).zip(0usize..1);
+    if pairs.next() != Some(('\u{d7fe}', 0usize)) { return 3; }
+    if pairs.next().is_some() || pairs.next().is_some() || calls.get() != 3 { return 4; }
+    let sum = ('a'..'e').map(visit).zip(0usize..1).fold(0i32, |s, p| s + p.0 as i32);
+    if sum != 97 || calls.get() != 4 { return 5; }
+    // Skipping a prefix only preserves the length guarantee on indexed sources.
+    let skip = ('a'..'e').skip(1).map(visit);
+    if skip.eq('b'..'c') || calls.get() != 6 { return 6; }
+    0
+}

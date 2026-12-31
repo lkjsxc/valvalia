@@ -1,0 +1,24 @@
+// expect: value 12341324
+// witness: {}
+// nth drops the skipped left item before mapping the skipped right item.
+use std::cell::Cell;
+
+struct Tag<'a>(i32, &'a Cell<i32>);
+
+impl Drop for Tag<'_> {
+    fn drop(&mut self) { self.1.set(self.1.get() * 10 + self.0); }
+}
+
+pub fn probe() -> i32 {
+    let log = Cell::new(0i32);
+    let left = 'ﬃ'.to_uppercase().map(|_| {
+        log.set(log.get() * 10 + 1);
+        Tag(2, &log)
+    });
+    let right = 'ß'.to_uppercase().map(|_| {
+        log.set(log.get() * 10 + 3);
+        Tag(4, &log)
+    });
+    drop(left.zip(right).nth(1));
+    log.get()
+}

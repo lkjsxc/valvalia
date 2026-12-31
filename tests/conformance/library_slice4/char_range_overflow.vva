@@ -1,0 +1,4 @@
+// expect: trap R0004
+pub fn probe() -> i32 {
+    (char::MAX..).next().unwrap() as i32
+}

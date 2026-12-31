@@ -412,7 +412,12 @@ impl crate::fmt::Debug for RangeFull {
 }
 // Between two chars lie no surrogates.
 impl IntegerRangeStep for char {
-    fn __range_advance(self) -> char { if self == '\u{D7FF}' { '\u{E000}' } else { __char(self as u32 + 1) } }
+    // The distance is exact, but Rust walks a char range one step at a time in zip.
+    fn __range_indexed() -> bool { false }
+    fn __range_advance(self) -> char {
+        if self == char::MAX { panic!("overflow in `Step::forward`"); }
+        if self == '\u{D7FF}' { '\u{E000}' } else { __char(self as u32 + 1) }
+    }
     fn __range_retreat(self) -> char { if self == '\u{E000}' { '\u{D7FF}' } else { __char(self as u32 - 1) } }
     fn __range_shift(self, count: usize, back: bool) -> char {
         // Number the scalars consecutively across the surrogate gap.
