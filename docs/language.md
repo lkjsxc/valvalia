@@ -1453,6 +1453,15 @@ live. The [slice must stay borrowed](../tests/conformance/own_stores/reject_slic
 until the last use of that result. With [separate lifetimes](../tests/conformance/own_stores/slice_separate.vva),
 the copied view can outlive the slice.
 
+The same rule applies to a [direct shared field of a borrowed record](../tests/conformance/own_stores/row_result.vva)
+and to [shared views in a vector inside a shared sequence](../tests/conformance/own_stores/nested_vec_result.vva).
+When the field or element and its owner name the same result lifetime,
+the owner bounds the copied view. The caller must keep the
+[field's source](../tests/conformance/own_stores/reject_row_words.vva),
+[other inputs tied to that lifetime](../tests/conformance/own_stores/reject_row_tag.vva)
+and the [inner vector](../tests/conformance/own_stores/reject_nested_vec_result.vva)
+borrowed through the last use of the result.
+
 For a [stored slice of shared views](../tests/conformance/own_stores/shared_slice_store.vva)
 such as `&'a [&'a str]`, each slot holds a reference to text. Reading the
 slice length through a mutable receiver leaves those slots in place. The caller

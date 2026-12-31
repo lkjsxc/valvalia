@@ -1,0 +1,15 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+fn keys<'a>(groups: &'a [Vec<&'a str>]) -> impl Iterator<Item = &'a str> + 'a {
+    groups.iter().flat_map(|table| table.iter().copied())
+}
+pub fn probe() -> usize {
+    let first = String::from("key");
+    let mut groups = vec![vec![&first[..]], vec!["sun", "moon"]];
+    let mut n = 0;
+    for name in keys(&groups) {
+        groups[0].clear();
+        n = n * 10 + name.len();
+    }
+    n
+}

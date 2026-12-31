@@ -1,0 +1,19 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+struct Row<'a> { words: &'a [&'a str] }
+struct Index<'a> { row: &'a Row<'a>, tag: &'a str }
+fn build<'a>(rows: &'a [Row<'a>], tags: &'a [&'a str]) -> Index<'a> {
+    Index { row: &rows[0], tag: tags[0] }
+}
+impl<'a> Index<'a> {
+    fn read(&self) -> &'a str { self.row.words[0] }
+}
+pub fn probe() -> usize {
+    let mut words = ["bluejay"];
+    let rows = [Row { words: &words }];
+    let tags = ["ax"];
+    let index = build(&rows, &tags);
+    let word = index.read();
+    words[0] = "z";
+    word.len()
+}

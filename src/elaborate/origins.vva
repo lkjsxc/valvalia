@@ -1560,24 +1560,32 @@ impl Compiler<'_> {
         Some(super::Inferred { fallback, named: leaves.to_vec(), regions: Vec::new(), declared: false })
     }
 
-    // A shared sequence already bounds its elements and keeps their
-    // loans live. When both name the result lifetime, selecting the
-    // element again would require looking for that class in every
-    // possible source of the sequence, even in a stored element itself.
-    fn covered_element(&self, root: usize, candidates: &[Candidate], view: &ir::InputLeaf) -> bool {
+    // A shared record or sequence keeps the loans of its parts live.
+    // When both name the result lifetime, selecting a part again would
+    // require its class in every possible source of the whole view.
+    fn covered_part(&self, root: usize, candidates: &[Candidate], view: &ir::InputLeaf) -> bool {
         let path = &view.projections;
-        if !path.contains(&ir::Projection::Each) { return false; }
+        if !path.contains(&ir::Projection::Deref) { return false; }
         for candidate in candidates {
             let input = &candidate.input;
             let end = input.projections.len();
             if input.index != view.index || candidate.mutable || end + 2usize > path.len()
-                || !path.starts_with(&input.projections)
-                || path[end] != ir::Projection::Deref || path[end + 1usize] != ir::Projection::Each
-                || path[end + 2usize..].iter().any(|part| !matches!(part, ir::Projection::Field(_))) { continue; }
+                || !path.starts_with(&input.projections) || path[end] != ir::Projection::Deref { continue; }
             let Some(ty) = self.leaf_type(root, &input.projections) else { continue; };
             let ir::TypeKind::Ref { inner, mutable: false } = self.types[ty].kind else { continue; };
-            if matches!(self.types[inner].kind, ir::TypeKind::Slice { .. } | ir::TypeKind::Array { .. }
-                | ir::TypeKind::Vec { .. }) { return true; }
+            if matches!(path[end + 1usize], ir::Projection::Field(_)) {
+                if end + 2usize == path.len() && matches!(self.types[inner].kind, ir::TypeKind::Struct { sealed: false, .. })
+                    && !self.contracts.as_ref().is_some_and(|c| c.rigid.contains_key(&inner)) { return true; }
+                continue;
+            }
+            if path[end + 1usize] != ir::Projection::Each { continue; }
+            let element = match self.types[inner].kind {
+                ir::TypeKind::Slice { inner, .. } | ir::TypeKind::Array { inner, .. } | ir::TypeKind::Vec { inner } => inner,
+                _ => continue,
+            };
+            if path[end + 2usize..].iter().all(|part| matches!(part, ir::Projection::Field(_))) { return true; }
+            if end + 3usize == path.len() && path[end + 2usize] == ir::Projection::Each
+                && matches!(self.types[element].kind, ir::TypeKind::Vec { .. }) { return true; }
         }
         false
     }
@@ -1692,7 +1700,7 @@ impl Compiler<'_> {
                             if (!exact || candidate.transport) && (!leaf.mutable || candidate.mutable) {
                                 if !leaf.mutable && !candidate.mutable && input == label
                                     && matches!(label, Label::Lifetime(_))
-                                    && self.covered_element(locals[candidate.input.index].ty, candidates, &candidate.input) {
+                                    && self.covered_part(locals[candidate.input.index].ty, candidates, &candidate.input) {
                                     continue;
                                 }
                                 selected.push(candidate.input.clone());
