@@ -1,0 +1,31 @@
+// expect: value 22
+// witness: {}
+use std::cell::Cell;
+use std::collections::{BinaryHeap, BTreeSet, LinkedList, VecDeque};
+pub fn probe() -> usize {
+    let calls = Cell::new(0usize);
+    let hit = |x: usize| { calls.set(calls.get() + 1); x };
+    let rows = [1usize, 2];
+    assert!(!rows.iter().copied().map(hit).rev().eq([2usize]));
+    assert!(vec![1usize, 2].into_iter().map(hit).ne([1usize]));
+    assert!((1usize..).map(hit).take(3).ne(rows));
+    assert!((1usize..4).map(hit).skip(1).ne([2usize]));
+    assert!((1usize..4).map(hit).step_by(2).ne([1usize]));
+    assert!((1usize..3).map(hit).peekable().fuse().enumerate().ne([(0usize, 1usize)]));
+    assert!(std::iter::repeat_n(1usize, 2).map(hit).zip(rows).ne([(1usize, 1usize)]));
+    assert!(Some(1usize).into_iter().chain(std::iter::once(2usize)).map(hit).ne([1usize]));
+    assert!([rows].into_iter().flatten().map(hit).ne([1usize]));
+    let mut code = calls.replace(0);
+    let tree: BTreeSet<usize> = rows.into_iter().collect();
+    assert!(tree.iter().copied().map(hit).ne([1usize]));
+    let list: LinkedList<usize> = rows.into_iter().collect();
+    assert!(list.into_iter().map(hit).ne([1usize]));
+    let deque: VecDeque<usize> = rows.into_iter().collect();
+    assert!(deque.into_iter().map(hit).ne([1usize]));
+    code = code * 10 + calls.replace(0);
+    let heap: BinaryHeap<usize> = rows.into_iter().collect();
+    assert!(heap.iter().copied().map(hit).ne([2usize]));
+    code = code * 10 + calls.replace(0);
+    assert!(heap.into_iter().map(hit).ne([2usize]));
+    code * 10 + calls.get()
+}

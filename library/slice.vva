@@ -267,6 +267,8 @@ impl<'a, T, const N: usize> IntoIterator for &'a mut [T; N] {
     type Item = &'a mut T;
     type IntoIter = IterMut<'a, T>;
     fn into_iter(self) -> IterMut<'a, T> { self.iter_mut() }
+    fn __valvalia_array() -> bool { true }
+    fn __valvalia_sizes() -> (usize, Option<usize>) { crate::iter::exact(N) }
 }
 pub trait SliceIterMut<T> {
     fn iter_mut<'a>(&'a mut self) -> IterMut<'a, T>;

@@ -282,6 +282,7 @@ pub struct IntoIter<T> {
     inner: crate::ordered_map::IntoIter<T, ()>,
 }
 impl<T> crate::iter::Iterator for IntoIter<T> {
+    fn __valvalia_trusted_len(&self) -> bool { true }
     type Item = T;
     fn next(&mut self) -> crate::Option<T> {
         match self.inner.next() {

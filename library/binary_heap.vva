@@ -12,7 +12,7 @@ impl<T> BinaryHeap<T> {
     pub fn is_empty(&self) -> bool { self.values.is_empty() }
     pub fn peek<'a>(&'a self) -> Option<&'a T> { self.values.first() }
     /// Lend every value once in unspecified order.
-    pub fn iter<'a>(&'a self) -> crate::iter::Iter<'a, T> { self.values.iter() }
+    pub fn iter<'a>(&'a self) -> crate::iter::Iter<'a, T> { crate::iter::heap_iter(self.values.as_slice()) }
     pub fn clear(&mut self) { self.values.clear(); }
     /// Return the owned storage in unspecified heap order.
     pub fn into_vec(self) -> Vec<T> { self.values }
@@ -205,5 +205,5 @@ impl<T> crate::iter::IntoIterator for BinaryHeap<T> {
 impl<'a, T> crate::iter::IntoIterator for &'a BinaryHeap<T> {
     type Item = &'a T;
     type IntoIter = crate::iter::Iter<'a, T>;
-    fn into_iter(self) -> crate::iter::Iter<'a, T> { self.values.iter() }
+    fn into_iter(self) -> crate::iter::Iter<'a, T> { self.iter() }
 }

@@ -295,6 +295,7 @@ impl IntegerRangeStep for isize {
 
 impl<T: IntegerRangeStep> crate::iter::FusedIterator for Range<T> {}
 impl<T: IntegerRangeStep> Iterator for Range<T> {
+    fn __valvalia_trusted_len(&self) -> bool { true }
     type Item = T;
     fn __valvalia_indexed() -> bool { T::__range_indexed() }
     fn next(&mut self) -> Option<T> {
@@ -342,6 +343,7 @@ impl crate::iter::ExactSizeIterator for Range<i32> {
 }
 impl<T: IntegerRangeStep> crate::iter::FusedIterator for RangeInclusive<T> {}
 impl<T: IntegerRangeStep> Iterator for RangeInclusive<T> {
+    fn __valvalia_trusted_len(&self) -> bool { true }
     type Item = T;
     fn next(&mut self) -> Option<T> {
         if self.exhausted || self.start > self.end { return Option::None; }
@@ -387,6 +389,7 @@ impl<T: IntegerRangeStep> DoubleEndedIterator for RangeInclusive<T> {
 }
 impl<T: IntegerRangeStep> crate::iter::FusedIterator for RangeFrom<T> {}
 impl<T: IntegerRangeStep> Iterator for RangeFrom<T> {
+    fn __valvalia_trusted_len(&self) -> bool { true }
     type Item = T;
     fn next(&mut self) -> Option<T> {
         let value = self.start;

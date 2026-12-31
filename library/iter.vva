@@ -24,6 +24,9 @@ pub trait Iterator {
     // Ordered tree iterators can take an extreme directly. A borrowed
     // iterator must still walk to exhaustion, as it does for last.
     fn __valvalia_extreme_at_end(maximum: bool) -> bool { false }
+    // Only these sources can rule out equality from their upper bounds.
+    // A user iterator can have an exact hint and still need to be polled.
+    fn __valvalia_trusted_len(&self) -> bool { Self::__valvalia_indexed() }
     /// Skip up to `count` items and return how many were skipped. By default
     /// each item is produced and dropped. A source such as `repeat` can skip
     /// positions without constructing the values.
@@ -66,6 +69,7 @@ pub trait Iterator {
 // Its `last` must exhaust the owner's iterator, so it walks. The walk is on the
 // owner's iterator itself: an item that is a reference then borrows from nothing here.
 impl<I: Iterator> Iterator for &mut I {
+    fn __valvalia_trusted_len(&self) -> bool { (**self).__valvalia_trusted_len() }
     type Item = I::Item;
     fn next(&mut self) -> Option<I::Item> { (**self).next() }
     fn __valvalia_fold_next(&mut self) -> Option<(I::Item, bool)> {
@@ -118,6 +122,7 @@ pub trait IntoIterator {
     type Item;
     type IntoIter: Iterator<Item = Self::Item>;
     fn into_iter(self) -> Self::IntoIter;
+    fn __valvalia_array() -> bool { false }
     fn __valvalia_sizes() -> (usize, Option<usize>) { (0, None) }
 }
 // Selection visits this header last, so a sequence keeps its own conversion.
@@ -132,13 +137,20 @@ pub struct Iter<'a, T> {
     items: &'a [T],
     index: usize,
     end: usize,
+    // A heap lends the same slice cursor but equality must walk its items.
+    row: bool,
+}
+
+pub(crate) fn heap_iter<'a, T>(items: &'a [T]) -> Iter<'a, T> {
+    Iter { items, index: 0, end: items.len(), row: false }
 }
 
 pub fn shared<'a, T>(items: &'a [T]) -> Iter<'a, T> {
-    Iter { items, index: 0, end: items.len() }
+    Iter { items, index: 0, end: items.len(), row: true }
 }
 
 impl<'a, T> Iterator for Iter<'a, T> {
+    fn __valvalia_trusted_len(&self) -> bool { self.row }
     fn __valvalia_materialized(&self) -> bool { true }
     fn __valvalia_finish_splice<S: crate::sequence::FinishSplice>(_splice: &mut S) {}
     fn __valvalia_collect_splice<B, S: crate::sequence::CollectSplice<B>>(splice: S) -> B { splice.__valvalia_removed() }
@@ -175,6 +187,7 @@ impl<'a, T, const N: usize> IntoIterator for &'a [T; N] {
     fn into_iter(self) -> Iter<'a, T> {
         shared(self.as_slice())
     }
+    fn __valvalia_array() -> bool { true }
     fn __valvalia_sizes() -> (usize, Option<usize>) { exact(N) }
 }
 impl<'a, T> IntoIterator for &'a Vec<T> {
@@ -220,7 +233,7 @@ impl<'a, T> Iter<'a, T> {
 }
 // A cursor copies its position; the elements stay shared.
 impl<'a, T> Clone for Iter<'a, T> {
-    fn clone(&self) -> Self { Iter { items: self.items, index: self.index, end: self.end } }
+    fn clone(&self) -> Self { Iter { items: self.items, index: self.index, end: self.end, row: self.row } }
 }
 
 /// A source extension for collections whose storage can be borrowed as a slice.
@@ -278,6 +291,7 @@ impl<T, F: FnMut() -> Option<T>> Iterator for FromFn<F> {
 pub struct RepeatWith<F> { function: F }
 pub fn repeat_with<T, F: FnMut() -> T>(function: F) -> RepeatWith<F> { RepeatWith { function } }
 impl<T, F: FnMut() -> T> Iterator for RepeatWith<F> {
+    fn __valvalia_trusted_len(&self) -> bool { true }
     type Item = T;
     fn next(&mut self) -> Option<T> { Some((self.function)()) }
     fn size_hint(&self) -> (usize, Option<usize>) { (usize::MAX, None) }
@@ -288,6 +302,7 @@ impl<T, F: FnMut() -> T> Iterator for RepeatWith<F> {
 pub struct OnceWith<F> { function: Option<F> }
 pub fn once_with<T, F: FnOnce() -> T>(function: F) -> OnceWith<F> { OnceWith { function: Some(function) } }
 impl<T, F: FnOnce() -> T> Iterator for OnceWith<F> {
+    fn __valvalia_trusted_len(&self) -> bool { true }
     type Item = T;
     fn next(&mut self) -> Option<T> {
         let function = self.function.take()?;
@@ -307,6 +322,7 @@ impl<T, F: FnOnce() -> T> ExactSizeIterator for OnceWith<F> {
 pub struct Empty<T> { item: crate::marker::PhantomData<T> }
 pub fn empty<T>() -> Empty<T> { Empty { item: crate::marker::PhantomData } }
 impl<T> Iterator for Empty<T> {
+    fn __valvalia_trusted_len(&self) -> bool { true }
     type Item = T;
     fn next(&mut self) -> Option<T> { None }
     fn size_hint(&self) -> (usize, Option<usize>) { exact(0) }
@@ -337,6 +353,7 @@ pub fn enumerate<I: Iterator>(iterator: I) -> Enumerate<I> {
     Enumerate { iterator, index: 0 }
 }
 impl<I: Iterator> Iterator for Enumerate<I> {
+    fn __valvalia_trusted_len(&self) -> bool { self.iterator.__valvalia_trusted_len() }
     type Item = (usize, I::Item);
     fn __valvalia_indexed() -> bool { I::__valvalia_indexed() }
     fn next(&mut self) -> Option<Self::Item> {
@@ -376,6 +393,7 @@ pub fn take<I: Iterator>(iterator: I, remaining: usize) -> Take<I> {
     }
 }
 impl<I: Iterator> Iterator for Take<I> {
+    fn __valvalia_trusted_len(&self) -> bool { self.iterator.__valvalia_trusted_len() }
     type Item = I::Item;
     fn next(&mut self) -> Option<Self::Item> {
         if self.remaining == 0 {
@@ -429,6 +447,7 @@ impl<I: Iterator> Skip<I> {
     }
 }
 impl<I: Iterator> Iterator for Skip<I> {
+    fn __valvalia_trusted_len(&self) -> bool { I::__valvalia_indexed() && self.iterator.__valvalia_trusted_len() }
     type Item = I::Item;
     fn __valvalia_indexed() -> bool { I::__valvalia_indexed() }
     fn next(&mut self) -> Option<Self::Item> {
@@ -481,6 +500,9 @@ pub fn zip<I: IntoIterator, J: IntoIterator>(left: I, right: J) -> Zip<I::IntoIt
     Zip { left: left.into_iter(), right: right.into_iter() }
 }
 impl<I: Iterator, J: Iterator> Iterator for Zip<I, J> {
+    fn __valvalia_trusted_len(&self) -> bool {
+        self.left.__valvalia_trusted_len() && self.right.__valvalia_trusted_len()
+    }
     type Item = (I::Item, J::Item);
     fn __valvalia_indexed() -> bool { I::__valvalia_indexed() && J::__valvalia_indexed() }
     // Each end returns on its own, so that both sides may give exclusive items.
@@ -508,11 +530,18 @@ impl<I: Iterator, J: Iterator> Iterator for Zip<I, J> {
 pub struct Chain<I, J> {
     left: Option<I>,
     right: Option<J>,
+    // Keep this property when either source has been dropped.
+    trusted_len: bool,
 }
 pub fn chain<T, I: IntoIterator<Item = T>, J: IntoIterator<Item = T>>(left: I, right: J) -> Chain<I::IntoIter, J::IntoIter> {
-    Chain { left: Some(left.into_iter()), right: Some(right.into_iter()) }
+    chain_iters(left.into_iter(), right.into_iter())
+}
+fn chain_iters<I: Iterator, J: Iterator>(left: I, right: J) -> Chain<I, J> {
+    let trusted_len = left.__valvalia_trusted_len() && right.__valvalia_trusted_len();
+    Chain { left: Some(left), right: Some(right), trusted_len }
 }
 impl<T, I: Iterator<Item = T>, J: Iterator<Item = T>> Iterator for Chain<I, J> {
+    fn __valvalia_trusted_len(&self) -> bool { self.trusted_len }
     type Item = T;
     fn next(&mut self) -> Option<T> {
         if let Some(left) = &mut self.left {
@@ -701,7 +730,7 @@ impl<I: Iterator> IteratorExt<I> for I {
         Zip { left: self, right: right.into_iter() }
     }
     fn chain<J: IntoIterator<Item = I::Item>>(self, right: J) -> Chain<I, J::IntoIter> {
-        Chain { left: Some(self), right: Some(right.into_iter()) }
+        chain_iters(self, right.into_iter())
     }
     fn cycle(self) -> Cycle<I> where I: Clone {
         Cycle { positions: [self.clone(), self], running: 1 }
@@ -843,7 +872,7 @@ impl<I: Iterator> IteratorExt<I> for I {
         position(self, predicate)
     }
     fn fuse(self) -> Fuse<I> {
-        Fuse { iterator: Some(self) }
+        Fuse { trusted_len: self.__valvalia_trusted_len(), iterator: Some(self) }
     }
     fn is_sorted(self) -> bool where I::Item: PartialOrd {
         ordered_pairs(self, |a: &I::Item, b: &I::Item| *a <= *b)
@@ -899,6 +928,10 @@ fn ordered_pairs<I: Iterator, F: FnMut(&I::Item, &I::Item) -> bool>(iterator: I,
 }
 // The left side is read first, and neither side is read past the first difference.
 fn equal_items<T: PartialEq, I: Iterator<Item = T>, J: Iterator<Item = T>>(left: I, right: J) -> bool {
+    if left.__valvalia_trusted_len() && right.__valvalia_trusted_len() {
+        // None on both sides means that both lengths exceed usize::MAX.
+        if left.size_hint().1 != right.size_hint().1 { return false; }
+    }
     let mut left = left;
     let mut right = right;
     while let Some(a) = left.next() {
@@ -924,6 +957,7 @@ pub fn map<I: Iterator, B, F: FnMut(I::Item) -> B>(iterator: I, function: F) -> 
     Map { iterator, function }
 }
 impl<I: Iterator, B, F: FnMut(I::Item) -> B> Iterator for Map<I, F> {
+    fn __valvalia_trusted_len(&self) -> bool { self.iterator.__valvalia_trusted_len() }
     type Item = B;
     fn __valvalia_indexed() -> bool { I::__valvalia_indexed() }
     fn next(&mut self) -> Option<B> {
@@ -1053,7 +1087,7 @@ pub struct FlattenState<I, J> {
 }
 pub type Flatten<I> = FlattenState<I, <<I as Iterator>::Item as IntoIterator>::IntoIter>;
 fn flatten_state<I: Iterator, J>(iterator: I) -> FlattenState<I, J> {
-    FlattenState { iterator: Fuse { iterator: Some(iterator) }, front: None, back: None }
+    FlattenState { iterator: iterator.fuse(), front: None, back: None }
 }
 fn inner_hint<J: Iterator>(inner: &Option<J>) -> (usize, Option<usize>) {
     match inner { Some(items) => items.size_hint(), None => exact(0) }
@@ -1061,6 +1095,9 @@ fn inner_hint<J: Iterator>(inner: &Option<J>) -> (usize, Option<usize>) {
 impl<U: IntoIterator, I: Iterator<Item = U>, J: Iterator> Iterator for FlattenState<I, J>
     where U: IntoIterator<IntoIter = J>
 {
+    fn __valvalia_trusted_len(&self) -> bool {
+        U::__valvalia_array() && self.iterator.__valvalia_trusted_len()
+    }
     type Item = J::Item;
     fn next(&mut self) -> Option<J::Item> {
         loop {
@@ -1214,6 +1251,7 @@ impl<T, I: Iterator<Item = T>> PeekableState<I, T> {
     }
 }
 impl<T, I: Iterator<Item = T>> Iterator for PeekableState<I, T> {
+    fn __valvalia_trusted_len(&self) -> bool { self.iterator.__valvalia_trusted_len() }
     type Item = T;
     fn next(&mut self) -> Option<T> {
         match self.peeked.take() {
@@ -1312,6 +1350,7 @@ impl<I> StepBy<I> {
     }
 }
 impl<I: Iterator> Iterator for StepBy<I> {
+    fn __valvalia_trusted_len(&self) -> bool { I::__valvalia_indexed() && self.iterator.__valvalia_trusted_len() }
     type Item = I::Item;
     fn next(&mut self) -> Option<I::Item> {
         if self.started { return self.iterator.__valvalia_nth(self.gap); }
@@ -1368,8 +1407,10 @@ fn __valvalia_fused<I>() -> bool { false }
 #[derive(Clone)]
 pub struct Fuse<I> {
     iterator: Option<I>,
+    trusted_len: bool,
 }
 impl<I: Iterator> Iterator for Fuse<I> {
+    fn __valvalia_trusted_len(&self) -> bool { self.trusted_len }
     type Item = I::Item;
     fn __valvalia_indexed() -> bool { I::__valvalia_indexed() }
     fn next(&mut self) -> Option<I::Item> {
@@ -1415,6 +1456,7 @@ pub fn repeat_n<T: Clone>(value: T, count: usize) -> RepeatN<T> {
     RepeatN { value: if count == 0 { None } else { Some(value) }, count }
 }
 impl<T: Clone> Iterator for RepeatN<T> {
+    fn __valvalia_trusted_len(&self) -> bool { true }
     type Item = T;
     fn next(&mut self) -> Option<T> {
         if self.count <= 1 { self.count = 0; return self.value.take(); }
@@ -1450,6 +1492,7 @@ pub fn repeat<T: Clone>(value: T) -> Repeat<T> {
     Repeat { value }
 }
 impl<T: Clone> Iterator for Repeat<T> {
+    fn __valvalia_trusted_len(&self) -> bool { true }
     type Item = T;
     fn next(&mut self) -> Option<T> {
         Some(self.value.clone())
@@ -1579,6 +1622,7 @@ impl<T: Clone> Clone for IntoIter<T> {
     }
 }
 impl<T> Iterator for IntoIter<T> {
+    fn __valvalia_trusted_len(&self) -> bool { self.row }
     fn __valvalia_materialized(&self) -> bool { true }
     fn __valvalia_finish_splice<S: crate::sequence::FinishSplice>(_splice: &mut S) {}
     fn __valvalia_collect_splice<B, S: crate::sequence::CollectSplice<B>>(splice: S) -> B { splice.__valvalia_removed() }
@@ -1597,12 +1641,14 @@ impl<T, const N: usize> IntoIterator for [T; N] {
     type Item = T;
     type IntoIter = ArrayIntoIter<T, N>;
     fn into_iter(self) -> ArrayIntoIter<T, N> { ArrayIntoIter { items: Vec::from_array(self).into_iter() } }
+    fn __valvalia_array() -> bool { true }
     fn __valvalia_sizes() -> (usize, Option<usize>) { exact(N) }
 }
 /// `std::array::IntoIter`: the length of the array stays in the type.
 #[derive(Clone)]
 pub struct ArrayIntoIter<T, const N: usize> { items: IntoIter<T> }
 impl<T, const N: usize> Iterator for ArrayIntoIter<T, N> {
+    fn __valvalia_trusted_len(&self) -> bool { true }
     fn __valvalia_materialized(&self) -> bool { true }
     fn __valvalia_finish_splice<S: crate::sequence::FinishSplice>(_splice: &mut S) {}
     fn __valvalia_collect_splice<B, S: crate::sequence::CollectSplice<B>>(splice: S) -> B { splice.__valvalia_removed() }
@@ -1731,6 +1777,7 @@ pub fn once<T>(value: T) -> Once<T> {
     OptionIter { value: Some(value) }
 }
 impl<T> Iterator for OptionIter<T> {
+    fn __valvalia_trusted_len(&self) -> bool { true }
     type Item = T;
     fn next(&mut self) -> Option<T> {
         self.value.take()
@@ -1781,6 +1828,7 @@ impl<'a, T, E> IntoIterator for &'a mut Result<T, E> {
 #[derive(Clone)]
 pub struct Copied<I> { iterator: I }
 impl<'a, T: Copy, I: Iterator<Item = &'a T>> Iterator for Copied<I> {
+    fn __valvalia_trusted_len(&self) -> bool { self.iterator.__valvalia_trusted_len() }
     type Item = T;
     fn __valvalia_indexed() -> bool { I::__valvalia_indexed() }
     fn next(&mut self) -> Option<T> {
@@ -1797,6 +1845,7 @@ impl<'a, T: Copy, I: Iterator<Item = &'a T>> Iterator for Copied<I> {
 #[derive(Clone)]
 pub struct Cloned<I> { iterator: I }
 impl<'a, T: Clone, I: Iterator<Item = &'a T>> Iterator for Cloned<I> {
+    fn __valvalia_trusted_len(&self) -> bool { self.iterator.__valvalia_trusted_len() }
     type Item = T;
     fn __valvalia_indexed() -> bool { I::__valvalia_indexed() }
     fn next(&mut self) -> Option<T> {
@@ -1858,6 +1907,7 @@ fn count_items<I: Iterator>(iterator: &mut I) -> usize {
     total
 }
 impl<I: Iterator + DoubleEndedIterator> Iterator for Rev<I> {
+    fn __valvalia_trusted_len(&self) -> bool { self.iterator.__valvalia_trusted_len() }
     type Item = I::Item;
     fn next(&mut self) -> Option<I::Item> {
         self.iterator.next_back()

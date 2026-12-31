@@ -1,0 +1,14 @@
+// expect: value 8
+// witness: {}
+use std::cell::Cell;
+pub fn probe() -> usize {
+    let calls = Cell::new(0usize);
+    let hit = |x: usize| { calls.set(calls.get() + 1); x };
+    assert!((1usize..4).map(hit).eq([1usize, 2, 3]));
+    assert!((1usize..4).map(hit).ne([1usize, 3, 2]));
+    assert!(std::iter::repeat(1usize).map(hit).ne(std::iter::repeat(2usize)));
+    assert!((0u128..=u128::MAX).map(|_| hit(1)).ne(std::iter::repeat(2usize)));
+    assert!((0u128..=u128::MAX).map(|_| hit(1)).ne([1usize]));
+    assert!((1usize..4).map(hit).lt([2usize]));
+    calls.get()
+}

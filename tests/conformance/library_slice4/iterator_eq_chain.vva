@@ -1,0 +1,16 @@
+// expect: value 2
+// witness: {}
+use std::cell::Cell;
+pub fn probe() -> usize {
+    let polls = Cell::new(0usize);
+    let hit = |x: usize| { polls.set(polls.get() + 1); x };
+    let mut a = (1usize..2).chain(2usize..5);
+    assert_eq!(a.next(), Some(1));
+    assert_eq!(a.next(), Some(2));
+    assert!(a.map(hit).ne([3usize]));
+    let mut b = (1usize..2).inspect(|_| {}).chain(2usize..5);
+    assert_eq!(b.next(), Some(1));
+    assert_eq!(b.next(), Some(2));
+    assert!(b.map(hit).ne([3usize]));
+    polls.get()
+}

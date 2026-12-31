@@ -1,0 +1,36 @@
+// expect: value 11120003
+// witness: {}
+use std::cell::Cell;
+struct Count<'a> { n: usize, calls: &'a Cell<usize> }
+impl Iterator for Count<'_> {
+    type Item = usize;
+    fn next(&mut self) -> Option<usize> {
+        self.calls.set(self.calls.get()*10+1);
+        if self.n == 0 { return None; }
+        self.n -= 1;
+        Some(0)
+    }
+    fn size_hint(&self) -> (usize,Option<usize>) { self.calls.set(self.calls.get()*10+2); (self.n,Some(self.n)) }
+}
+impl ExactSizeIterator for Count<'_> { fn len(&self) -> usize { self.n } }
+pub fn probe() -> usize {
+    let calls = Cell::new(0usize);
+    let it = Count { n: 3, calls: &calls };
+    assert!(!it.eq([0usize,0]));
+    let mut code = calls.replace(0);
+    let mut a = (0usize..2).inspect(|_| calls.set(calls.get()+1));
+    assert!(!a.by_ref().eq(0usize..4));
+    code = code*10 + calls.replace(0);
+    let b = std::iter::repeat_with(|| { calls.set(calls.get()+1); 0usize });
+    assert!(b.ne([0usize,0]));
+    code = code*10 + calls.replace(0);
+    let c = (0usize..=2).map(|x| { calls.set(calls.get()+1); x });
+    assert!(!c.eq([0usize,1]));
+    code = code*10 + calls.replace(0);
+    let d = std::iter::once_with(|| { calls.set(calls.get()+1); 0usize });
+    assert!(!d.eq(std::iter::empty::<usize>()));
+    code = code*10 + calls.replace(0);
+    let mut e = [0usize,1,2].into_iter();
+    assert!(e.by_ref().ne(0usize..2));
+    code*10 + e.len()
+}

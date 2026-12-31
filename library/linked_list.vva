@@ -195,6 +195,7 @@ pub struct Iter<'a, T> {
     tail: &'a [T],
 }
 impl<'a, T> Iterator for Iter<'a, T> {
+    fn __valvalia_trusted_len(&self) -> bool { true }
     type Item = &'a T;
     fn next(&mut self) -> Option<&'a T> {
         let head = self.head;
@@ -260,6 +261,7 @@ impl<'a, T: Debug> Debug for Iter<'a, T> {
 /// An iterator over two slices is refused (E_BORROW).
 pub struct IterMut<'a, T> { rest: Option<&'a mut [T]> }
 impl<'a, T> Iterator for IterMut<'a, T> {
+    fn __valvalia_trusted_len(&self) -> bool { true }
     type Item = &'a mut T;
     fn next(&mut self) -> Option<&'a mut T> {
         let rest = self.rest.take()?;
@@ -299,6 +301,7 @@ impl<'a, T: Debug> Debug for IterMut<'a, T> {
 
 pub struct IntoIter<T> { list: LinkedList<T> }
 impl<T> Iterator for IntoIter<T> {
+    fn __valvalia_trusted_len(&self) -> bool { true }
     type Item = T;
     fn next(&mut self) -> Option<T> { self.list.pop_front() }
     fn size_hint(&self) -> (usize, Option<usize>) { crate::iter::exact(self.list.len()) }

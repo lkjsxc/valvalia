@@ -1,0 +1,13 @@
+// expect: value 320
+// witness: {}
+use std::cell::Cell;
+pub fn probe() -> usize {
+    let polls = Cell::new(0usize);
+    let mut a = (1usize..4).map(|x| { polls.set(polls.get() + 1); x });
+    let mut b = [1usize,2].into_iter();
+    assert!(!a.by_ref().eq(b.by_ref()));
+    let first = polls.get() * 100 + a.len() * 10 + b.len();
+    let short = [1usize].into_iter().map(|x| { polls.set(polls.get() + 1); x });
+    assert!(short.ne(1usize..4));
+    first * 10 + polls.get()
+}

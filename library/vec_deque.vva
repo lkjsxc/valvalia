@@ -316,6 +316,7 @@ pub struct Iter<'a, T> {
     back: usize,
 }
 impl<'a, T> Iterator for Iter<'a, T> {
+    fn __valvalia_trusted_len(&self) -> bool { true }
     type Item = &'a T;
     fn next(&mut self) -> Option<&'a T> {
         if self.front == self.back { return None; }
@@ -343,6 +344,7 @@ fn occupied<'a, T>(cell: &'a mut Option<T>) -> Option<&'a mut T> {
     match cell { Some(value) => Some(value), None => None }
 }
 impl<'a, T> Iterator for IterMut<'a, T> {
+    fn __valvalia_trusted_len(&self) -> bool { true }
     type Item = &'a mut T;
     fn next(&mut self) -> Option<&'a mut T> { occupied(self.cells.next()?) }
     fn size_hint(&self) -> (usize, Option<usize>) { crate::iter::exact(self.cells.len()) }
@@ -377,6 +379,7 @@ impl<'a, T> Drop for Drain<'a, T> { fn drop(&mut self) {} }
 
 pub struct IntoIter<T> { deque: VecDeque<T> }
 impl<T> Iterator for IntoIter<T> {
+    fn __valvalia_trusted_len(&self) -> bool { true }
     type Item = T;
     fn next(&mut self) -> Option<T> { self.deque.pop_front() }
     fn size_hint(&self) -> (usize, Option<usize>) { crate::iter::exact(self.deque.len()) }

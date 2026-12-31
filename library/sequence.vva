@@ -1156,6 +1156,7 @@ impl<'a, T> GroupStep for ChunksExactMut<'a, T> {
     }
 }
 impl<'a, T> crate::iter::Iterator for ChunksExactMut<'a, T> {
+    fn __valvalia_trusted_len(&self) -> bool { true }
     type Item = &'a mut [T];
     fn next(&mut self) -> Option<&'a mut [T]> {
         let rest = self.rest.take()?;
@@ -1183,6 +1184,7 @@ impl<'a, T> GroupStep for RChunksMut<'a, T> {
     }
 }
 impl<'a, T> crate::iter::Iterator for RChunksMut<'a, T> {
+    fn __valvalia_trusted_len(&self) -> bool { true }
     type Item = &'a mut [T];
     fn next(&mut self) -> Option<&'a mut [T]> {
         let rest = self.rest.take()?;
@@ -1439,6 +1441,7 @@ pub struct Drain<'a, T> { items: crate::iter::IntoIter<T>, owner: &'a Lent }
 pub(crate) struct Lent;
 pub(crate) fn lent<'a, O>(owner: &'a mut O) -> &'a Lent { &Lent }
 impl<'a, T> crate::iter::Iterator for Drain<'a, T> {
+    fn __valvalia_trusted_len(&self) -> bool { true }
     fn __valvalia_materialized(&self) -> bool { true }
     fn __valvalia_finish_splice<S: FinishSplice>(_splice: &mut S) {}
     type Item = T;

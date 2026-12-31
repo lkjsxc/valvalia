@@ -726,6 +726,7 @@ pub struct Iter<'a, IR, V> {
     remaining: usize,
 }
 impl<'a, IR, V> crate::iter::Iterator for Iter<'a, IR, V> {
+    fn __valvalia_trusted_len(&self) -> bool { true }
     type Item = (&'a IR, &'a V);
     fn __valvalia_extreme_at_end(maximum: bool) -> bool { true }
     fn next(&mut self) -> Option<(&'a IR, &'a V)> {
@@ -777,6 +778,7 @@ pub struct Keys<'a, IR, V> {
     inner: Iter<'a, IR, V>,
 }
 impl<'a, IR, V> crate::iter::Iterator for Keys<'a, IR, V> {
+    fn __valvalia_trusted_len(&self) -> bool { true }
     type Item = &'a IR;
     fn __valvalia_extreme_at_end(maximum: bool) -> bool { true }
     fn next(&mut self) -> Option<&'a IR> {
@@ -851,6 +853,7 @@ pub struct Values<'a, IR, V> {
     inner: Iter<'a, IR, V>,
 }
 impl<'a, IR, V> crate::iter::Iterator for Values<'a, IR, V> {
+    fn __valvalia_trusted_len(&self) -> bool { true }
     type Item = &'a V;
     fn next(&mut self) -> Option<&'a V> {
         match self.inner.next() {
@@ -949,6 +952,7 @@ pub struct IntoIter<IR, V> {
     end: usize,
 }
 impl<IR, V> crate::iter::Iterator for IntoIter<IR, V> {
+    fn __valvalia_trusted_len(&self) -> bool { true }
     type Item = (IR, V);
     fn next(&mut self) -> Option<(IR, V)> {
         if self.map.count == 0 {
@@ -987,6 +991,7 @@ impl<IR, V> crate::iter::IntoIterator for BTreeMap<IR, V> {
 
 pub struct IntoKeys<IR, V> { inner: IntoIter<IR, V> }
 impl<IR, V> crate::iter::Iterator for IntoKeys<IR, V> {
+    fn __valvalia_trusted_len(&self) -> bool { true }
     type Item = IR;
     fn __valvalia_extreme_at_end(maximum: bool) -> bool { true }
     fn next(&mut self) -> Option<IR> {
@@ -1003,6 +1008,7 @@ impl<IR, V> crate::iter::DoubleEndedIterator for IntoKeys<IR, V> {
 impl<IR, V> crate::iter::ExactSizeIterator for IntoKeys<IR, V> { fn len(&self) -> usize { self.inner.len() } }
 pub struct IntoValues<IR, V> { inner: IntoIter<IR, V> }
 impl<IR, V> crate::iter::Iterator for IntoValues<IR, V> {
+    fn __valvalia_trusted_len(&self) -> bool { true }
     type Item = V;
     fn next(&mut self) -> Option<V> {
         match self.inner.next() { Option::Some((_, value)) => Option::Some(value), Option::None => Option::None }
@@ -1098,6 +1104,7 @@ fn parts<IR, V>(entry: &mut Pair<IR, V>) -> (&IR, &mut V) {
     (&entry.key, &mut entry.value)
 }
 impl<'a, IR, V> Iterator for IterMut<'a, IR, V> {
+    fn __valvalia_trusted_len(&self) -> bool { true }
     type Item = (&'a IR, &'a mut V);
     fn __valvalia_extreme_at_end(maximum: bool) -> bool { true }
     fn __valvalia_last(&mut self) -> Option<(&'a IR, &'a mut V)> { self.next_back() }
@@ -1133,6 +1140,7 @@ pub fn __valvalia_next_value<'a, IR, V>(values: &mut ValuesMut<'a, IR, V>) -> bo
     true
 }
 impl<'a, IR, V> crate::iter::Iterator for ValuesMut<'a, IR, V> {
+    fn __valvalia_trusted_len(&self) -> bool { true }
     type Item = &'a mut V;
     fn next(&mut self) -> Option<&'a mut V> {
         let rest = self.rest.take()?;
