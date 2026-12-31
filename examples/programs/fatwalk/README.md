@@ -86,6 +86,14 @@ stray padding, broken pairs, characters below U+0020 and
 `" * / : < > ? \ |` (spaces in this list separate characters).
 Damage discards the annotation and preserves the alias.
 
+Each `own` row gives the first cluster, count and ascending comma-separated
+short slot offsets claiming that entire interval. Coalesce adjacent
+clusters with identical claimant sets. For each consensus link traversed
+by multiple owners, `edge` gives source cluster, target and claimant
+offsets. The `loop` rows use the same columns for owners closing a
+cycle, including single owners. Order each group by source cluster.
+A closing link is traversed once but adds no second claim to its target.
+
 Per-record damage leaves exit status zero. Fatal failures emit no rows,
 one code plus LF on stderr and exit 2. The codes are `io`, `truncated`
 (short boot or declared volume), `unsupported` (geometry or signature),
@@ -157,3 +165,8 @@ directory. They include a split surrogate pair, 255- and 256-unit
 names, deleted slots, broken checksums and bad ordinals. Each run is
 followed by a second copy of the same alias without a run. A changed
 alias must fail the raw-slot check.
+
+`compare.py 5` compares both physical owners of cluster 9 and a
+three-way overlap with repeated directory heads, separate conflict
+groups and multiple loops. Reconstruct complete walks and closing edges
+independently. Shortening the shared span by one cluster must fail.

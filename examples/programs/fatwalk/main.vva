@@ -428,6 +428,110 @@ fn slots(out: &mut String, rows: &[Row]) {
     }
 }
 
+// A head of zero is empty. Each node holds an absolute short slot.
+// Insert in descending slot order to get ascending lists without per-cluster sorts.
+struct Claim {
+    slot: usize,
+    next: usize,
+    closes: bool,
+}
+
+struct Owners {
+    head: Vec<usize>,
+    nodes: Vec<Claim>,
+    occupied: Vec<usize>,
+}
+
+fn slot_order(rows: &[Row]) -> Vec<usize> {
+    let mut order = Vec::new();
+    for i in 0..rows.len() {
+        order.push(i);
+        let mut j = i;
+        while j > 0 && rows[order[j - 1]].slot > rows[i].slot {
+            let prior = order[j - 1];
+            order[j] = prior;
+            j -= 1;
+        }
+        order[j] = i;
+    }
+    order
+}
+
+fn reverse(g: &Layout, rows: &[Row]) -> Owners {
+    let order = slot_order(rows);
+    let mut head = vec![0usize; g.end];
+    let mut nodes = Vec::new();
+    let mut occupied = Vec::new();
+    let mut i = order.len();
+    while i > 0 {
+        i -= 1;
+        let row = &rows[order[i]];
+        for j in 0..row.chain.len() {
+            let c = row.chain[j];
+            let closes = j + 1 == row.chain.len() && row.status == "loop";
+            nodes.push(Claim { slot: row.slot, next: head[c], closes });
+            head[c] = nodes.len();
+        }
+    }
+    for c in 2..g.end {
+        if head[c] != 0 { occupied.push(c); }
+    }
+    Owners { head, nodes, occupied }
+}
+
+fn shared(o: &Owners, c: usize) -> bool {
+    o.head[c] != 0 && o.nodes[o.head[c] - 1].next != 0
+}
+
+fn same_owners(o: &Owners, a: usize, b: usize) -> bool {
+    let mut left = o.head[a];
+    let mut right = o.head[b];
+    while left != 0 && right != 0 {
+        if o.nodes[left - 1].slot != o.nodes[right - 1].slot { return false; }
+        left = o.nodes[left - 1].next;
+        right = o.nodes[right - 1].next;
+    }
+    left == right
+}
+
+fn claim_list(o: &Owners, c: usize, closing: bool) -> String {
+    let mut list = String::new();
+    let mut entry = o.head[c];
+    while entry != 0 {
+        let node = &o.nodes[entry - 1];
+        if !closing || node.closes { add_peer(&mut list, node.slot); }
+        entry = node.next;
+    }
+    list
+}
+
+fn ownership(out: &mut String, g: &Layout, t: &Tables, o: &Owners) {
+    let mut i = 0;
+    while i < o.occupied.len() {
+        let begin = i;
+        let c = o.occupied[i];
+        i += 1;
+        while i < o.occupied.len() && o.occupied[i] == c + (i - begin)
+            && same_owners(o, c, o.occupied[i]) { i += 1; }
+        out.push_str(&format!("own\t{}\t{}\t{}\n", c, i - begin, claim_list(o, c, false)));
+    }
+    // Every owner of a consensus link traverses it, including a loop's last edge.
+    for &c in &o.occupied {
+        if !shared(o, c) || disagrees(t, c) { continue; }
+        let next = word(&t.first, 2 * c);
+        if next >= 2 && next < g.end {
+            out.push_str(&format!("edge\t{}\t{}\t{}\n", c, next, claim_list(o, c, false)));
+        }
+    }
+    for &c in &o.occupied {
+        let closing = claim_list(o, c, true);
+        if !closing.is_empty() {
+            let next = word(&t.first, 2 * c);
+            out.push_str(&format!("loop\t{}\t{}\t{}\n", c, next, closing));
+        }
+    }
+}
+
 fn catalog(file: &mut ReadFile) -> Result<String, &'static str> {
     let g = geometry(file)?;
     let tables = read_tables(file, &g)?;
@@ -456,6 +560,8 @@ fn catalog(file: &mut ReadFile) -> Result<String, &'static str> {
     map_regions(&mut result, &g);
     copies(&mut result, &g, &w.tables);
     slots(&mut result, &w.rows);
+    let owners = reverse(&g, &w.rows);
+    ownership(&mut result, &g, &w.tables, &owners);
     Ok(result)
 }
 

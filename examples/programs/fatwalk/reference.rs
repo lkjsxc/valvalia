@@ -1,6 +1,6 @@
 //! Independent oracle over an immutable byte snapshot. Each cluster has a
 //! reverse owner list. Join those lists only after directory enumeration.
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Read;
 type Check<T> = Result<T, &'static str>;
 
@@ -280,6 +280,64 @@ fn append_slots(rows: &[Entry], text: &mut String) {
     }
 }
 
+type Owners = BTreeMap<usize, Vec<usize>>;
+
+fn reverse(rows: &[Entry]) -> Owners {
+    let mut result = Owners::new();
+    for (i, row) in rows.iter().enumerate() {
+        for &c in &row.chain {
+            result.entry(c).or_default().push(i + 1);
+        }
+    }
+    result
+}
+
+fn csv(values: &BTreeSet<usize>) -> String {
+    values
+        .iter()
+        .map(usize::to_string)
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn append_owners(card: &Card, rows: &[Entry], owners: &Owners, out: &mut String) {
+    let mut spans: Vec<(usize, usize, BTreeSet<usize>)> = Vec::new();
+    for (&cluster, ids) in owners {
+        let group: BTreeSet<_> = ids.iter().map(|id| rows[id - 1].slot).collect();
+        match spans.last_mut() {
+            Some((base, len, prior)) if *base + *len == cluster && *prior == group => *len += 1,
+            _ => spans.push((cluster, 1, group)),
+        }
+    }
+    for (first, count, group) in spans {
+        *out += &format!("own\t{first}\t{count}\t{}\n", csv(&group));
+    }
+    let mut edges = BTreeMap::<_, BTreeSet<_>>::new();
+    let mut cycles = BTreeMap::<_, BTreeSet<_>>::new();
+    for row in rows {
+        for pair in row.chain.windows(2) {
+            edges
+                .entry((pair[0], pair[1]))
+                .or_default()
+                .insert(row.slot);
+        }
+        if row.reason == "loop" {
+            let from = *row.chain.last().unwrap();
+            let to = le(&card.tables[0][from * 2..]);
+            assert!(row.chain.contains(&to));
+            cycles.entry((from, to)).or_default().insert(row.slot);
+            edges.entry((from, to)).or_default().insert(row.slot);
+        }
+    }
+    for (tag, pairs) in [("edge", edges), ("loop", cycles)] {
+        for ((a, b), group) in pairs {
+            if tag == "loop" || group.len() > 1 {
+                *out += &format!("{tag}\t{a}\t{b}\t{}\n", csv(&group));
+            }
+        }
+    }
+}
+
 enum Work<'a> {
     Entries(&'a [u8], String, usize),
     Cluster(usize, String, usize),
@@ -288,7 +346,6 @@ enum Work<'a> {
 fn index(card: Card) -> Check<String> {
     let mut work = vec![Work::Entries(card.root, String::new(), 0)];
     let mut visited = HashSet::new();
-    let mut owners: HashMap<usize, Vec<usize>> = HashMap::new();
     let mut rows = vec![];
     let mut pending = vec![Vec::<&[u8]>::new(); 17];
     let mut parents = [0usize; 17];
@@ -349,10 +406,6 @@ fn index(card: Card) -> Check<String> {
         let dir = e[11] & 16 != 0;
         let slot = card.offset(e);
         let (chain, reason) = card.follow(e, dir, size, &mut claims)?;
-        let id = rows.len() + 1;
-        for &block in &chain {
-            owners.entry(block).or_default().push(id);
-        }
         if dir {
             if depth == 16 {
                 return Err("depth-limit");
@@ -375,6 +428,7 @@ fn index(card: Card) -> Check<String> {
             reason,
         });
     }
+    let owners = reverse(&rows);
     let mut conflicts = vec![BTreeSet::new(); rows.len()];
     for group in owners.values().filter(|list| list.len() > 1) {
         for &id in group {
@@ -405,6 +459,7 @@ fn index(card: Card) -> Check<String> {
     card.append_map(&mut text);
     card.append_copies(&mut text);
     append_slots(&rows, &mut text);
+    append_owners(&card, &rows, &owners, &mut text);
     Ok(text)
 }
 
