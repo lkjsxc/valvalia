@@ -56,7 +56,13 @@ impl<T> BorrowMut<[T]> for Vec<T> {
 }
 impl<T: Clone> ToOwned for [T] {
     type Owned = Vec<T>;
-    fn to_owned(&self) -> Vec<T> { self.to_vec() }
+    fn to_owned(&self) -> Vec<T> {
+        // Keep each clone's borrowed fields tied to the input slice as
+        // the new vector grows, without writing through a borrowed Vec.
+        let mut owned = Vec::with_capacity(self.len());
+        for value in self { owned.push(value.clone()); }
+        owned
+    }
 }
 
 /// A shared view or its owned counterpart; mutation first makes an owned copy.
@@ -75,12 +81,10 @@ impl<'a, B: ?Sized + ToOwned> Cow<'a, B> {
         }
     }
     pub fn to_mut(&mut self) -> &mut B::Owned {
-        // End the shared observation before replacing the complete enum.
-        let cloned = match &*self {
-            Cow::Borrowed(value) => Some((*value).to_owned()),
-            Cow::Owned(_) => None,
-        };
-        if let Some(owned) = cloned { *self = Cow::Owned(owned); }
+        if let Cow::Borrowed(value) = &*self {
+            let owned = (*value).to_owned();
+            *self = Cow::Owned(owned);
+        }
         match self {
             Cow::Owned(value) => value,
             Cow::Borrowed(_) => unreachable!(),

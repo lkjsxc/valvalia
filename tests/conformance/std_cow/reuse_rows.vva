@@ -1,0 +1,27 @@
+// expect: value 700
+// witness: {}
+use std::borrow::Cow;
+use std::cell::Cell;
+struct Row<'a> { id: usize, log: &'a Cell<usize> }
+impl<'a> Clone for Row<'a> {
+    fn clone(&self) -> Self {
+        self.log.set(self.log.get() * 10 + self.id);
+        Row { id: self.id, log: self.log }
+    }
+}
+impl<'a> Drop for Row<'a> {
+    fn drop(&mut self) { self.log.set(self.log.get() + 100 * self.id); }
+}
+pub fn probe() -> usize {
+    let events = Cell::new(0usize);
+    let rows = vec![Row { id: 1, log: &events }, Row { id: 2, log: &events }];
+    let mut data: Cow<[Row]> = Cow::Owned(rows);
+    data.to_mut()[0].id = 3;
+    data.to_mut()[1].id = 4;
+    let result = data.into_owned();
+    assert_eq!(result[0].id, 3);
+    assert_eq!(result[1].id, 4);
+    assert_eq!(events.get(), 0);
+    drop(result);
+    events.get()
+}
