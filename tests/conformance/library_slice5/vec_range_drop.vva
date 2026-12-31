@@ -1,0 +1,48 @@
+// expect: value 123561234
+// witness: {}
+use std::cell::Cell;
+use std::ops::{Bound, RangeBounds};
+
+struct Bounds<'a> { log: &'a Cell<usize> }
+impl RangeBounds<usize> for Bounds<'_> {
+    fn start_bound(&self) -> Bound<&usize> {
+        self.log.set(self.log.get() * 10 + 1);
+        Bound::Unbounded
+    }
+    fn end_bound(&self) -> Bound<&usize> {
+        self.log.set(self.log.get() * 10 + 2);
+        Bound::Unbounded
+    }
+}
+impl Drop for Bounds<'_> {
+    fn drop(&mut self) { self.log.set(self.log.get() * 10 + 3); }
+}
+
+struct Item<'a> { id: usize, log: &'a Cell<usize> }
+impl<'a> Clone for Item<'a> {
+    fn clone(&self) -> Self {
+        self.log.set(self.log.get() * 10 + self.id);
+        Item { id: self.id, log: self.log }
+    }
+}
+
+struct Replacement<'a> { log: &'a Cell<usize> }
+impl IntoIterator for Replacement<'_> {
+    type Item = usize;
+    type IntoIter = std::ops::Range<usize>;
+    fn into_iter(self) -> std::ops::Range<usize> {
+        self.log.set(self.log.get() * 10 + 4);
+        5usize..7
+    }
+}
+
+pub fn probe() -> usize {
+    let log = Cell::new(0usize);
+    let mut items = vec![Item { id: 5, log: &log }, Item { id: 6, log: &log }];
+    items.extend_from_within(Bounds { log: &log });
+    if items.len() != 4 || items[2].id != 5 || items[3].id != 6 { return 1; }
+    let mut values = vec![1usize, 2];
+    drop(values.splice(Bounds { log: &log }, Replacement { log: &log }));
+    if values != vec![5usize, 6] { return 2; }
+    log.get()
+}

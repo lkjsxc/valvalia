@@ -264,7 +264,7 @@ impl<T: Clone> VecExtend<T> for Vec<T> {
         }
     }
     fn extend_from_within<R: crate::range::RangeBounds<usize>>(&mut self, range: R) {
-        let (start, end) = checked_range(&range, self.len());
+        let (start, end) = vec_range(range, self.len());
         // As in extend_from_slice, a short append never repays the bulk operations.
         if end - start >= 32 && __valvalia_scalar::<T>() {
             let length = self.len();
@@ -742,7 +742,7 @@ pub trait VecExtract<T> {
 }
 impl<T> VecExtract<T> for Vec<T> {
     fn extract_if<'a, R: crate::range::RangeBounds<usize>, F: FnMut(&mut T) -> bool>(&'a mut self, range: R, predicate: F) -> ExtractIf<'a, T, F> {
-        let (start, end) = checked_range(&range, self.len());
+        let (start, end) = vec_range(range, self.len());
         let rest = crate::iter::owned(self.split_off(start));
         ExtractIf { kept: self, rest: rest, left: end - start, predicate: predicate }
     }
@@ -1414,6 +1414,12 @@ pub fn checked_range<R: crate::range::RangeBounds<usize>>(range: &R, len: usize)
     (start, end)
 }
 
+// Consume the range while normalizing it. Its destructor runs before an
+// element is cloned or a splice replacement is converted into an iterator.
+fn vec_range<R: crate::range::RangeBounds<usize>>(range: R, len: usize) -> (usize, usize) {
+    checked_range(&range, len)
+}
+
 /// As with Vec::with_capacity, the allocator chooses when to grow. The
 /// requested length must be representable even when the hint needs no work.
 pub(crate) fn reserve_hint(length: usize, additional: usize) {
@@ -1582,7 +1588,7 @@ impl<T> VecReshape<T> for Vec<T> {
         }
     }
     fn drain<'a, R: crate::range::RangeBounds<usize>>(&'a mut self, range: R) -> Drain<'a, T> {
-        let (start, end) = checked_range(&range, self.len());
+        let (start, end) = vec_range(range, self.len());
         // The removed elements move behind the others, in place.
         let count = end - start;
         rotate_part(self, start, count);
@@ -1593,7 +1599,7 @@ impl<T> VecReshape<T> for Vec<T> {
     fn splice<'a, R: crate::range::RangeBounds<usize>, I: crate::iter::IntoIterator<Item = T>>(&'a mut self, range: R, replace_with: I)
         -> Splice<'a, T, I::IntoIter>
     {
-        let (start, end) = checked_range(&range, self.len());
+        let (start, end) = vec_range(range, self.len());
         let mut tail = take_tail(self, end);
         let removed = crate::iter::owned_tail(self, start);
         let mut incoming = replace_with.into_iter();
