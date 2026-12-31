@@ -8,14 +8,14 @@ impl<F: Fn(&usize) -> Option<usize>> Resolve for Policy<F> {
 fn resolve<P: Resolve>(p: &P) -> usize { p.pick(&7).unwrap_or(13) }
 
 struct Batch<F>(F);
-trait Collect { fn items(self) -> Vec<u8>; }
-impl<F: FnOnce() -> Vec<u8>> Collect for Batch<F> {
-    fn items(self) -> Vec<u8> { (self.0)() }
+trait Collect { fn items(self) -> Vec<(u8, bool)>; }
+impl<F: FnOnce() -> Vec<(u8, bool)>> Collect for Batch<F> {
+    fn items(self) -> Vec<(u8, bool)> { (self.0)() }
 }
 fn collect<C: Collect>(batch: C) -> usize {
     let mut items = batch.items();
-    items.push(6);
-    items[0] as usize
+    items.push((6, true));
+    items[0].0 as usize
 }
 
 pub fn probe() -> usize {

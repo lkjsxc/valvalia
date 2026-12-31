@@ -279,11 +279,34 @@ impl Infer<'_, '_, '_> {
             && self.open_parts(result) != (0usize, 0usize)
     }
 
+    // An empty container can be missing a whole value, as in
+    // Vec<(u8, bool)>. Check each component before supplying that type.
+    fn stored_result_value(&self, value: Variable) -> bool {
+        let mut pending = vec![value];
+        let mut seen = BTreeSet::new();
+        while let Some(part) = pending.pop() {
+            if !seen.insert(self.definition.root(part)) { continue; }
+            match self.shape(part) {
+                Some(Shape::Vec(inner)) => pending.push(inner),
+                Some(Shape::Tuple(parts)) => pending.extend(parts),
+                Some(Shape::Nominal(owner, parts)) => {
+                    for parameter in crate::generics::defaults::parameters(self.source, owner) {
+                        if parameter.lifetime { return false; }
+                    }
+                    pending.extend(parts);
+                }
+                _ => if !self.stored_value_type(part) { return false; },
+            }
+        }
+        true
+    }
+
     // The body fixes the result constructor. Match corresponding parts
     // before using the bound, so None can learn its element type without
     // a later call choosing the result of a pending member lookup.
     fn stored_result_parts(&self, result: Variable, expected: Variable,
         equations: &mut Vec<(Variable, Variable)>) {
+        if !self.stored_result_value(expected) { return; }
         let mut pending = vec![(result, expected)];
         let mut seen = BTreeSet::new();
         while let Some((actual, value)) = pending.pop() {
@@ -296,7 +319,7 @@ impl Infer<'_, '_, '_> {
                 (Some(Shape::Tuple(xs)), Some(Shape::Tuple(ys))) if xs.len() == ys.len() => {
                     for index in 0..xs.len() { pending.push((xs[index], ys[index])); }
                 }
-                (None, _) if self.stored_value_type(value) && !self.produced(actual) =>
+                (None, _) if !self.produced(actual) =>
                     equations.push((actual, value)),
                 _ => {}
             }
