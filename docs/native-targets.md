@@ -63,15 +63,20 @@ then a nonblocking `epoll_pwait`. Filesystem traversal on hosts without
 ```sh
 bash tools/aarch64-test.sh target/valvalia --emit-only
 bash tools/aarch64-test.sh target/valvalia --run
+bash tools/aarch64-test.sh target/valvalia --programs
 bash tools/aarch64-test.sh target/valvalia --self-build
 ```
 
 The first command runs in the ordinary gate. The others need QEMU Linux
-user mode, Python 3.11 or later, private loopback sockets and a PTY.
+user mode and Python 3.11 or later. The interactive tests in `--run`
+and `--self-build` also require private loopback sockets and a PTY.
 Set `VALVALIA_QEMU_AARCH64` to the emulator path when neither
 `qemu-aarch64` nor `qemu-aarch64-static` is on PATH. The run checks
-compare x86-64, emulated AArch64 and interpreter observations. The
-self-build command additionally asks the emulated compiler to reproduce
+compare all seven top-level examples on x86-64, emulated AArch64 and
+the interpreter. `--programs` separately compares the output, diagnostics
+and exit status of ten larger examples, including QOI, puff, BLAKE3,
+micrograd and clox, using one serialized program per example. The
+self-build command extends `--run` and asks the emulated compiler to reproduce
 both hello images and its own executable. The stored-seed fixed point
 remains a separate x86-64 bootstrap check.
 
