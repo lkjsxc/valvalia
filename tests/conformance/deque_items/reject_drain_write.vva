@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0499"}
+use std::collections::VecDeque;
+pub fn probe() -> usize {
+    let mut q = VecDeque::from(vec![1usize, 2]);
+    let mut items = q.drain(..);
+    q.push_back(3);
+    items.next().unwrap()
+}

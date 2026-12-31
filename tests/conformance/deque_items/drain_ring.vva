@@ -1,0 +1,36 @@
+// expect: value 0
+// witness: {}
+use std::collections::VecDeque;
+// Each possible head in a full ring, including cuts that wrap around.
+pub fn probe() -> usize {
+    let mut turn = 0usize;
+    while turn < 5 {
+        let mut start = 0usize;
+        while start <= 5 {
+            let mut end = start;
+            while end <= 5 {
+                let mut q = VecDeque::with_capacity(5);
+                q.extend(0usize..5);
+                let mut i = 0usize;
+                while i < turn { q.pop_front(); q.push_back(i + 5); i += 1; }
+                let before = q.capacity();
+                let mut pos = start;
+                for value in q.drain(start..end) {
+                    if value != turn + pos { return 1; }
+                    pos += 1;
+                }
+                if pos != end || q.len() != 5 - (end - start) || q.capacity() != before { return 2; }
+                i = 0;
+                while i < q.len() {
+                    let offset = if i < start { i } else { i + (end - start) };
+                    if q[i] != turn + offset { return 3; }
+                    i += 1;
+                }
+                end += 1;
+            }
+            start += 1;
+        }
+        turn += 1;
+    }
+    0
+}

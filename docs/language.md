@@ -3913,7 +3913,15 @@ shared, [exclusive](../tests/conformance/deque_items/iter_mut.vva) and owning it
 conversion from Vec, also as `VecDeque::from(vec)`. `iter_mut` first moves a ring that
 passes the end of its storage to the start, because an iterator holds one exclusive
 slice. The cells are optional, so there is no `make_contiguous` or `as_slices`.
-Growth and wraparound preserve logical order. Truncate and cleanup destroy
+Growth and wraparound preserve logical order.
+[`drain(range)`](../tests/conformance/deque_items/drain.vva) checks the bounds,
+moves the selected elements into a second deque in
+[logical order](../tests/conformance/deque_items/drain_ring.vva) and returns a
+double-ended iterator with an exact length. The original deque keeps its capacity
+and [stays lent](../tests/conformance/deque_items/reject_drain_unused.vva)
+until the iterator ends. Dropping the iterator
+[destroys the unconsumed elements](../tests/conformance/deque_items/drain_drop.vva)
+from the front. Truncate and cleanup destroy
 removed elements in [forward logical order](../tests/conformance/std_collections/deque_edit_drop.vva).
 
 A recursive record in a deque can carry a shared view through

@@ -230,6 +230,19 @@ impl<T> VecDeque<T> {
         while self.length > at { tail.push_front(self.pop_back().unwrap()); }
         tail
     }
+    /// Remove a range in logical order. Rotate the prefix behind the suffix
+    /// and back so the shorter side moves, even when the range wraps.
+    pub fn drain<'a, R: crate::range::RangeBounds<usize>>(&'a mut self, range: R) -> Drain<'a, T> {
+        let (start, end) = crate::sequence::checked_range(&range, self.length);
+        let count = end - start;
+        let mut items = Self::with_capacity(count);
+        if count != 0 {
+            self.rotate_left(start);
+            while items.len() < count { items.push_back(self.pop_front().unwrap()); }
+            self.rotate_right(start);
+        }
+        Drain { items, owner: crate::sequence::lent(self) }
+    }
     pub fn append(&mut self, other: &mut Self) {
         self.reserve(other.len());
         while let Some(value) = other.pop_front() { self.push_back(value); }
@@ -345,6 +358,22 @@ impl<'a, T> IntoIterator for &'a mut VecDeque<T> {
     type IntoIter = IterMut<'a, T>;
     fn into_iter(self) -> IterMut<'a, T> { self.iter_mut() }
 }
+
+/// The deque already holds its final contents. Keep it lent until the
+/// remaining elements have been dropped, including an unused drain.
+pub struct Drain<'a, T> { items: VecDeque<T>, owner: &'a crate::sequence::Lent }
+impl<'a, T> Iterator for Drain<'a, T> {
+    type Item = T;
+    fn next(&mut self) -> Option<T> { self.items.pop_front() }
+    fn size_hint(&self) -> (usize, Option<usize>) { crate::iter::exact(self.items.len()) }
+}
+impl<'a, T> DoubleEndedIterator for Drain<'a, T> {
+    fn next_back(&mut self) -> Option<T> { self.items.pop_back() }
+}
+impl<'a, T> crate::iter::ExactSizeIterator for Drain<'a, T> {
+    fn len(&self) -> usize { self.items.len() }
+}
+impl<'a, T> Drop for Drain<'a, T> { fn drop(&mut self) {} }
 
 pub struct IntoIter<T> { deque: VecDeque<T> }
 impl<T> Iterator for IntoIter<T> {

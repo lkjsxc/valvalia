@@ -1,0 +1,7 @@
+// expect: trap R0004
+use std::collections::VecDeque;
+pub fn probe() -> usize {
+    let mut q = VecDeque::from(vec![1usize, 2]);
+    drop(q.drain(1..=2));
+    q.len()
+}

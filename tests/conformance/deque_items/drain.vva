@@ -1,0 +1,23 @@
+// expect: value 0
+// witness: {}
+use std::collections::VecDeque;
+use std::collections::vec_deque::Drain;
+fn ends(mut items: Drain<'_, usize>) -> usize {
+    let last = items.next_back().unwrap();
+    let first = items.next().unwrap();
+    if items.len() != 2 || items.size_hint() != (2, Some(2)) { return 0; }
+    last * 10 + first
+}
+pub fn probe() -> usize {
+    let mut queue = VecDeque::new();
+    queue.push_back(3usize);
+    let total: usize = queue.drain(..).sum();
+    if total != 3 || !queue.is_empty() { return 1; }
+    queue.extend(1usize..=6);
+    if ends(queue.drain(1..=4)) != 52 { return 2; }
+    queue.push_back(7);
+    if queue.drain(..1).next() != Some(1) { return 3; }
+    let tail: Vec<usize> = queue.drain(1..).collect();
+    if tail != vec![7] || queue.len() != 1 || queue[0] != 6 { return 4; }
+    0
+}
