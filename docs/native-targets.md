@@ -75,6 +75,14 @@ self-build command additionally asks the emulated compiler to reproduce
 both hello images and its own executable. The stored-seed fixed point
 remains a separate x86-64 bootstrap check.
 
+The optional Linux ABI check needs Clang on Linux x86-64 and both Linux
+UAPI header sets. On Debian or Ubuntu with the arm64 cross headers, run
+`python3 -I tools/aarch64-abi.py /usr/aarch64-linux-gnu/include`.
+It checks the number of every translated operation against the kernel
+definitions, plus the flag bits and record layouts used by the runtime.
+The check compiles assertions for each target without linking or running
+a C program.
+
 To measure this host, run `python3 -I tools/aarch64-measure.py target/valvalia`
 on a reserved CPU. It checks the output of each launch and prints JSON with
 all measured times. After two warmups it alternates x86-64 and QEMU. Hello
