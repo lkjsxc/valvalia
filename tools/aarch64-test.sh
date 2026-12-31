@@ -120,22 +120,31 @@ if [[ $mode == --emit-only ]]; then
     exit 0
 fi
 
+quiet_run() {
+    local route=$1 rc=0
+    shift
+    "$@" > "$work/$route.out" 2> "$work/error" || rc=$?
+    [[ $rc == 0 && ! -s $work/error ]] || {
+        cat "$work/error" >&2
+        fail "$route exited $rc or wrote stderr"
+    }
+}
 compare_outputs() {
     local name=$1 source=$2
     shift 2
     "$compiler" ir "$source" --no-store -o "$work/case.vvair"
-    "$compiler" run "$work/case.vvair" "$@" --engine interpreter --no-store > "$work/interpreter.out"
+    quiet_run interpreter "$compiler" run "$work/case.vvair" "$@" --engine interpreter --no-store
     "$compiler" build "$work/case.vvair" "$@" "${x86[@]}" --no-store -o "$work/x86"
     "$compiler" build "$work/case.vvair" "$@" "${arm[@]}" --no-store -o "$work/arm"
-    timeout --kill-after=5s 90 "$work/x86" > "$work/x86.out"
-    timeout --kill-after=5s 90 "$qemu" "$work/arm" > "$work/arm.out"
+    quiet_run x86 timeout --kill-after=5s 90 "$work/x86"
+    quiet_run arm timeout --kill-after=5s 90 "$qemu" "$work/arm"
     cmp "$work/interpreter.out" "$work/x86.out"
     cmp "$work/interpreter.out" "$work/arm.out"
     echo "ok $name interpreter, x86-64 and AArch64"
 }
 printf 'Hello from valvalia.\n\000\377A\n' > "$work/expected"
-"$qemu" "$work/from-ir" > "$work/actual"
-cmp "$work/expected" "$work/actual"
+quiet_run from-ir timeout --kill-after=5s 90 "$qemu" "$work/from-ir"
+cmp "$work/expected" "$work/from-ir.out"
 for name in hello antivalue difference surface synchronise; do
     compare_outputs "$name" "examples/$name.vva"
     if [[ $name == hello ]]; then cmp "$work/expected" "$work/arm.out"; fi
@@ -167,17 +176,24 @@ for arch in interpreter x86_64 aarch64; do
 done
 echo 'ok paired trap order and location on all three routes'
 python3 -I -B tests/fixtures/aarch64/interactive.py "$compiler" "$qemu" "$work"
+fixture=tests/fixtures/native-stack/helper_site.vva
+calls=$(grep -n '// call$' "$fixture" |cut -d: -f1)
 for arch in x86_64 aarch64; do
-    "$compiler" build tests/fixtures/native-stack/helper_site.vva --stack-bytes 65536 \
-        --target "$arch-linux" --no-store -o "$work/trap"
     driver=()
     if [[ $arch == aarch64 ]]; then driver=("$qemu"); fi
-    status=0
-    timeout --kill-after=5s 30 "${driver[@]}" "$work/trap" > "$work/out" 2> "$work/error" || status=$?
-    line=$(sed -n 's/^.*helper_site\.vva:\([0-9]*\):.* R0008 .*$/\1/p' "$work/error")
-    [[ $status == 1 && $line -gt 1 ]] || { cat "$work/error" >&2; fail "$arch unlocated stack exhaustion"; }
+    named=0
+    for bytes in 65536 69632 73728 77824; do
+        "$compiler" build "$fixture" --stack-bytes "$bytes" --target "$arch-linux" --no-store -o "$work/trap"
+        status=0
+        timeout --kill-after=5s 30 "${driver[@]}" "$work/trap" > "$work/out" 2> "$work/error" || status=$?
+        line=$(sed -n 's/^.*helper_site\.vva:\([0-9]*\):.* R0008 .*$/\1/p' "$work/error")
+        [[ $status == 1 && ! -s $work/out && $line =~ ^[0-9]+$ && $line -gt 1 ]] ||
+            { cat "$work/error" >&2; fail "$arch unlocated stack exhaustion at $bytes bytes"; }
+        if grep -qx "$line" <<< "$calls"; then named=$((named + 1)); fi
+    done
+    ((named)) || fail "$arch stack traps never reached a host helper"
+    echo "ok $arch located stack exhaustion, $named inside host helpers"
 done
-echo 'ok Linux located stack exhaustion'
 if [[ $mode == --run ]]; then exit 0; fi
 build=(build src/main.vva --library-dir library --runtime-source library/runtime.vva
     --inline-limit 64 --stack-bytes 4294967296 --no-store "${arm[@]}")

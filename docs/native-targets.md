@@ -74,7 +74,9 @@ and `--self-build` also require private loopback sockets and a PTY.
 Set `VALVALIA_QEMU_AARCH64` to the emulator path when neither
 `qemu-aarch64` nor `qemu-aarch64-static` is on PATH. The run checks
 compare all seven top-level examples on x86-64, emulated AArch64 and
-the interpreter. `--programs` separately compares the output, diagnostics
+the interpreter. They also vary the stack ceiling to force exhaustion
+inside a shared host helper and check its reported caller.
+`--programs` separately compares the output, diagnostics
 and exit status of ten larger examples, including QOI, puff, BLAKE3,
 micrograd and clox, using one serialized program per example.
 `--conformance` compares runnable register allocation, scalar, bulk, trap
