@@ -1589,8 +1589,9 @@ impl<T> VecReshape<T> for Vec<T> {
         let mut tail = take_tail(self, end);
         let removed = crate::iter::owned_tail(self, start);
         let mut incoming = replace_with.into_iter();
-        if incoming.__valvalia_materialized() { install(self, &mut incoming, &mut tail); }
-        Splice { target: self, removed, incoming, tail }
+        let gap = end - start;
+        if incoming.__valvalia_materialized() { install(self, &mut incoming, &mut tail, gap); }
+        Splice { target: self, removed, incoming, tail, gap }
     }
 }
 
@@ -1601,6 +1602,7 @@ pub struct Splice<'a, T, I: crate::iter::Iterator<Item = T>> {
     removed: crate::iter::IntoIter<T>,
     incoming: I,
     tail: Vec<T>,
+    gap: usize,
 }
 impl<'a, T, I: crate::iter::Iterator<Item = T>> crate::iter::Iterator for Splice<'a, T, I> {
     type Item = T;
@@ -1624,10 +1626,32 @@ impl<'a, T, I: crate::iter::Iterator<Item = T>> Drop for Splice<'a, T, I> {
 // For a materialized source the destructor has no installation to perform.
 pub trait FinishSplice { fn __valvalia_install(&mut self); }
 impl<'a, T, I: crate::iter::Iterator<Item = T>> FinishSplice for Splice<'a, T, I> {
-    fn __valvalia_install(&mut self) { install(self.target, &mut self.incoming, &mut self.tail); }
+    fn __valvalia_install(&mut self) { install(self.target, &mut self.incoming, &mut self.tail, self.gap); }
 }
-fn install<T, I: crate::iter::Iterator<Item = T>>(target: &mut Vec<T>, incoming: &mut I, tail: &mut Vec<T>) {
-    while let Option::Some(value) = crate::iter::__valvalia_next(incoming) { target.push(value); }
+fn fill_gap<T, I: crate::iter::Iterator<Item = T>>(target: &mut Vec<T>, incoming: &mut I, mut left: usize) -> bool {
+    while left > 0 {
+        let Option::Some(value) = crate::iter::__valvalia_next(incoming) else { return false; };
+        target.push(value);
+        left -= 1;
+    }
+    true
+}
+fn install<T, I: crate::iter::Iterator<Item = T>>(target: &mut Vec<T>, incoming: &mut I, tail: &mut Vec<T>, gap: usize) {
+    if tail.is_empty() {
+        while let Option::Some(value) = crate::iter::__valvalia_next(incoming) { target.push(value); }
+        return;
+    }
+    // Poll the replacement only up to the hole before asking how far to
+    // move the tail. The original gap survives partial use of the splice.
+    if fill_gap(target, incoming, gap) {
+        let lower = incoming.size_hint().0;
+        reserve_hint(target.len() + tail.len(), lower);
+        if fill_gap(target, incoming, lower) {
+            let mut rest = crate::iter::collect(incoming);
+            rest.reverse();
+            give_back(target, &mut rest);
+        }
+    }
     give_back(target, tail);
 }
 

@@ -776,6 +776,9 @@ impl<I: Iterator> IteratorExt<I> for I {
         let mut iterator = self;
         let mut left: L = L::default();
         let mut right: M = M::default();
+        // unzip asks for a joint lower bound after constructing both outputs.
+        // Extend has no reservation hook here. The query can still run code.
+        let _ = iterator.size_hint();
         while let Some(((a, b), last)) = iterator.__valvalia_fold_next() {
             left.extend(Some(a));
             right.extend(Some(b));
@@ -1590,11 +1593,21 @@ pub fn count<I: Iterator>(mut iterator: I) -> usize {
 
 /// Collect into Vec when no other destination is requested.
 pub fn collect<I: Iterator>(mut iterator: I) -> Vec<I::Item> {
-    let mut values: Vec<I::Item> = Vec::new();
-    while let Some((value, last)) = iterator.__valvalia_fold_next() {
-        values.push(value);
-        if last { break; }
+    if iterator.__valvalia_trusted_len() {
+        let count = iterator.size_hint().1.expect("capacity overflow");
+        let mut values: Vec<I::Item> = Vec::with_capacity(count);
+        while let Some((value, last)) = iterator.__valvalia_fold_next() {
+            values.push(value);
+            if last { break; }
+        }
+        return values;
     }
+    // An ordinary source is polled before asking how many more to reserve.
+    // It can observe that query, including through the items it yields next.
+    let Some(first) = iterator.next() else { return Vec::new(); };
+    let mut values: Vec<I::Item> = Vec::with_capacity(iterator.size_hint().0.saturating_add(1));
+    values.push(first);
+    while let Some(value) = iterator.next() { values.push(value); }
     values
 }
 
@@ -2695,12 +2708,15 @@ impl<T> FromIterator<T> for Vec<T> {
 
 /// A piece of text that String collects.
 pub trait TextPiece {
+    fn __valvalia_character() -> bool { false }
     fn append_to(self, text: &mut String);
 }
 impl TextPiece for char {
+    fn __valvalia_character() -> bool { true }
     fn append_to(self, text: &mut String) { text.push(self); }
 }
 impl<'a> TextPiece for &'a char {
+    fn __valvalia_character() -> bool { true }
     fn append_to(self, text: &mut String) { text.push(*self); }
 }
 impl<'a> TextPiece for &'a str {
@@ -2712,14 +2728,16 @@ impl TextPiece for String {
 impl<T: TextPiece> FromIterator<T> for String {
     fn from_iter<I: IntoIterator<Item = T>>(values: I) -> Self {
         let mut result = String::new();
-        for value in values { value.append_to(&mut result); }
+        result.extend(values);
         result
     }
 }
 
 impl<T: TextPiece> Extend<T> for String {
     fn extend<I: IntoIterator<Item = T>>(&mut self, values: I) {
-        for value in values { value.append_to(self); }
+        let incoming = values.into_iter();
+        if T::__valvalia_character() { self.reserve(incoming.size_hint().0); }
+        for value in incoming { value.append_to(self); }
     }
 }
 

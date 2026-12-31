@@ -880,9 +880,7 @@ impl<IR, V> crate::prelude::Default for BTreeMap<IR, V> {
 
 impl<IR: Ord, V> crate::iter::FromIterator<(IR, V)> for BTreeMap<IR, V> {
     fn from_iter<I: crate::iter::IntoIterator<Item = (IR, V)>>(values: I) -> Self {
-        let mut rows: Vec<(IR, V)> = Vec::new();
-        for row in values { rows.push(row); }
-        BTreeMap::from_rows(rows)
+        BTreeMap::from_rows(crate::iter::collect(values.into_iter()))
     }
 }
 impl<IR: Ord, V> BTreeMap<IR, V> {

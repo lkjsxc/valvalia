@@ -134,7 +134,9 @@ impl<'a, T: Hash + Eq, S: BuildHasher> Iterator for SymmetricDifference<'a, T, S
 impl<T: Eq + Hash, S: BuildHasher + crate::prelude::Default> crate::iter::FromIterator<T> for HashSet<T, S> {
     fn from_iter<I: IntoIterator<Item = T>>(values: I) -> Self {
         let mut result = Self::default();
-        for value in values { result.insert(value); }
+        let incoming = values.into_iter();
+        crate::sequence::reserve_hint(0, incoming.size_hint().0);
+        for value in incoming { result.insert(value); }
         result
     }
 }

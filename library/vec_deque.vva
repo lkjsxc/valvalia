@@ -425,14 +425,31 @@ impl<T> crate::ops::IndexMut<usize> for VecDeque<T> {
 impl<T> crate::iter::Extend<T> for VecDeque<T> {
     fn extend<I: IntoIterator<Item = T>>(&mut self, values: I) {
         let mut incoming = values.into_iter();
-        while let Some(value) = crate::iter::__valvalia_next(&mut incoming) { self.push_back(value); }
+        if incoming.__valvalia_trusted_len() {
+            let count = incoming.size_hint().1.expect("capacity overflow");
+            crate::sequence::reserve_hint(self.length, count);
+            self.reserve(count);
+            while let Some((value, last)) = incoming.__valvalia_fold_next() {
+                self.push_back(value);
+                if last { break; }
+            }
+            return;
+        }
+        while let Some(value) = incoming.next() {
+            let needed = incoming.size_hint().0.saturating_add(1);
+            crate::sequence::reserve_hint(self.length, needed);
+            self.reserve(needed);
+            self.push_back(value);
+            while self.length < self.capacity() {
+                let Some(value) = incoming.next() else { return; };
+                self.push_back(value);
+            }
+        }
     }
 }
 impl<T> crate::iter::FromIterator<T> for VecDeque<T> {
     fn from_iter<I: IntoIterator<Item = T>>(values: I) -> Self {
-        let mut result = Self::new();
-        <Self as crate::iter::Extend<T>>::extend(&mut result, values);
-        result
+        Self::from(crate::iter::collect(values.into_iter()))
     }
 }
 impl<T: PartialEq> PartialEq for VecDeque<T> {

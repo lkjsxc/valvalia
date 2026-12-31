@@ -4807,6 +4807,16 @@ can consume borrowed items without storing them; it writes
 needs `Iterator`. The free function `std::iter::collect`
 returns a Vec.
 
+A collector can [ask for a size hint](../tests/conformance/library_slice4/iterator_collect_hints.vva).
+For an ordinary source, Vec, VecDeque, BinaryHeap and the ordered collections
+first obtain one item. If there is one, they ask how many more to reserve.
+HashMap, HashSet, [String from characters](../tests/conformance/library_slice4/iterator_string_hints.vva)
+and `unzip` ask before the first poll. These calls can
+[affect later items](../tests/conformance/library_slice4/iterator_hint_items.vva).
+The number of later requests can depend on allocation. Vec does not record
+spare capacity, so growth in `extend` and splicing at the end can omit a
+request Rust would make.
+
 Range values call ordinary source constructors in std::range, with each written endpoint evaluated once. Range, RangeFrom and RangeInclusive implement source Iterator/IntoIterator for all twelve integer types. An inclusive maximum is returned once before exhaustion. Range indexing keeps its existing borrowed-view rules, and directly bounded numeric for ranges keep their endpoint semantics. [Consumer cases](../tests/reference/iterator_consumers.vva).
 
 Primitive `sum` and `product` combine items left to right with ordinary `+` and

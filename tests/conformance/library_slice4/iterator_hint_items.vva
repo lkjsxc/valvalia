@@ -1,0 +1,36 @@
+// expect: value 167816781678112784
+// witness: {}
+use std::cell::Cell;
+use std::collections::VecDeque;
+
+struct Seen { at: usize, extra: Cell<usize> }
+impl Iterator for Seen {
+    type Item = usize;
+    fn next(&mut self) -> Option<usize> {
+        self.at += 1;
+        if self.at > 4 { None } else { Some(self.at + self.extra.get()) }
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.extra.set(4);
+        (4usize.saturating_sub(self.at), None)
+    }
+}
+fn rows() -> Seen { Seen { at: 0, extra: Cell::new(0) } }
+
+pub fn probe() -> usize {
+    let values: Vec<usize> = rows().collect();
+    let queue: VecDeque<usize> = rows().collect();
+    let mut spare = VecDeque::with_capacity(4);
+    spare.extend(rows());
+    let mut vector = Vec::with_capacity(4);
+    vector.extend(rows());
+    assert_eq!(vector, [1usize, 2, 3, 4]);
+    let mut output = vec![1usize, 2, 3, 4];
+    let mut gap = output.splice(1..3, rows());
+    assert_eq!(gap.next(), Some(2));
+    drop(gap);
+    let mut code = values.iter().fold(0usize, |acc, x| acc * 10 + *x);
+    code = queue.iter().fold(code, |acc, x| acc * 10 + *x);
+    code = spare.iter().fold(code, |acc, x| acc * 10 + *x);
+    output.iter().fold(code, |acc, x| acc * 10 + *x)
+}

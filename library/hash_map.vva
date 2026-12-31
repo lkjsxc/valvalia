@@ -434,7 +434,9 @@ impl<'a, K, V, S> VacantEntry<'a, K, V, S> {
 impl<K: Eq + Hash, V, S: BuildHasher + crate::prelude::Default> crate::iter::FromIterator<(K, V)> for HashMap<K, V, S> {
     fn from_iter<I: IntoIterator<Item = (K, V)>>(values: I) -> Self {
         let mut map = Self::default();
-        for (key, value) in values { map.insert(key, value); }
+        let incoming = values.into_iter();
+        crate::sequence::reserve_hint(0, incoming.size_hint().0);
+        for (key, value) in incoming { map.insert(key, value); }
         map
     }
 }

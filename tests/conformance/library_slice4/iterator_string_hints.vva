@@ -1,0 +1,33 @@
+// expect: value 1001
+// witness: {}
+use std::cell::Cell;
+struct Rows<'a> { index: usize, log: &'a Cell<usize> }
+impl Iterator for Rows<'_> {
+    type Item = usize;
+    fn next(&mut self) -> Option<usize> {
+        if self.index == 3 { return None; }
+        self.index += 1;
+        Some(self.index)
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.log.set(self.log.get() * 10 + self.index + 1);
+        (3 - self.index, Some(3 - self.index))
+    }
+}
+fn rows(log: &Cell<usize>) -> Rows<'_> { Rows { index: 0, log } }
+
+pub fn probe() -> usize {
+    let log = Cell::new(0usize);
+    let symbol = 'x';
+    let a: String = rows(&log).map(|_| &symbol).collect();
+    let mut code = log.replace(0);
+    let b: String = rows(&log).map(|_| "x").collect();
+    code = code * 10 + log.replace(0);
+    let c: String = rows(&log).map(|_| String::from("x")).collect();
+    code = code * 10 + log.replace(0);
+    let mut d = String::new();
+    d.extend(rows(&log).map(|_| 'x'));
+    assert_eq!(a, b);
+    assert_eq!(c, d);
+    code * 10 + log.get()
+}

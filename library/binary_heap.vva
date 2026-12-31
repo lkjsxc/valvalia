@@ -123,9 +123,7 @@ impl<T: Ord> crate::convert::From<Vec<T>> for BinaryHeap<T> {
 }
 impl<T: Ord> crate::iter::FromIterator<T> for BinaryHeap<T> {
     fn from_iter<I: crate::iter::IntoIterator<Item = T>>(values: I) -> Self {
-        let mut heap = Self::new();
-        heap.extend(values);
-        heap
+        Self::from(crate::iter::collect(values.into_iter()))
     }
 }
 impl<T: Ord> crate::iter::Extend<T> for BinaryHeap<T> {

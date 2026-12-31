@@ -1,0 +1,52 @@
+// expect: value 2202221111011110
+// witness: {}
+use std::cell::Cell;
+use std::collections::{VecDeque, LinkedList, BTreeMap, BTreeSet, HashMap, HashSet, BinaryHeap};
+struct Rows<'a> { index: usize, length: usize, exact: bool, log: &'a Cell<usize> }
+impl Iterator for Rows<'_> {
+    type Item = usize;
+    fn next(&mut self) -> Option<usize> {
+        if self.index == self.length { return None; }
+        self.index += 1;
+        Some(self.index)
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.log.set(self.log.get() * 10 + self.index + 1);
+        let left = self.length - self.index;
+        if self.exact { (left, Some(left)) } else { (0, None) }
+    }
+}
+fn trace(length: usize, exact: bool) -> usize {
+    let log = Cell::new(0usize);
+    let rows = || Rows { index: 0, length, exact, log: &log };
+    let _v: Vec<usize> = rows().collect();
+    let mut code = log.replace(0);
+    let _q: VecDeque<usize> = rows().collect();
+    code = code * 10 + log.replace(0);
+    let _l: LinkedList<usize> = rows().collect();
+    code = code * 10 + log.replace(0);
+    let _h: BinaryHeap<usize> = rows().collect();
+    code = code * 10 + log.replace(0);
+    let _t: BTreeSet<usize> = rows().collect();
+    code = code * 10 + log.replace(0);
+    let _m: BTreeMap<usize, usize> = rows().map(|x| (x, x)).collect();
+    code = code * 10 + log.replace(0);
+    let _u: HashSet<usize> = rows().collect();
+    code = code * 10 + log.replace(0);
+    let _w: HashMap<usize, usize> = rows().map(|x| (x, x)).collect();
+    code = code * 10 + log.replace(0);
+    let _s: String = rows().map(|_| 'x').collect();
+    code = code * 10 + log.replace(0);
+    let _p: (Vec<usize>, Vec<usize>) = rows().map(|x| (x, x)).unzip();
+    code = code * 10 + log.replace(0);
+    let _a: (Vec<usize>, Vec<usize>) = rows().partition(|x| *x == 2);
+    code * 10 + log.get()
+}
+
+// Each digit records a hint request before the first poll (1), after
+// the first item (2), or no request (0).
+pub fn probe() -> usize {
+    let full = trace(3, true);
+    assert_eq!(full, trace(3, false));
+    full * 100000 + trace(0, true)
+}
