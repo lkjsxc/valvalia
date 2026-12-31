@@ -3669,6 +3669,13 @@ For a [closure stored in a record or tuple struct](../tests/conformance/closure_
 a later generic call can supply scalar or nongeneric nominal parameter types
 and constrain a numeric result before defaulting. The receiver and trait must
 identify one implementation whose callable bound supplies those types.
+When the body fixes the result constructor, as in
+[`None` or `Vec::new()`](../tests/conformance/closure_values/stored_results.vva),
+the same bound can supply missing scalar or nongeneric nominal types inside
+records, enums, vectors and tuples. It cannot
+[resolve an earlier method call](../tests/conformance/closure_values/reject_stored_result_lookup.vva)
+on an unknown element or
+[make an inferred input lifetime fresh](../tests/conformance/closure_values/reject_stored_result_region.vva).
 A [written numeric input](../tests/conformance/closure_values/stored_input.vva)
 can also fix the type of an unsuffixed number at the call when the bound takes
 a type parameter directly or by reference. A [second, untyped reference input](../tests/conformance/closure_values/reject_stored_input.vva)
