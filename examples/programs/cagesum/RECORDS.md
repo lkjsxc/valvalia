@@ -88,3 +88,46 @@ format with 81 as the predecessor.
 For example, row cages summing to ten and givens at cells 5 and 10,
 both 1, force a hidden 1 at cell 3 and then another at cell 12. The
 trace ends at cell 0 with choices 2, 3 and 4.
+
+## Bounded proof
+
+`P<TAB>puzzle` emits `R1|puzzle|class|body`. The puzzle is the exact
+input field, including the work limit and any leading zeros. The body
+uses the propagation words above. A `B/cell/mask` now has one
+`D/digit` and child body per set bit, from low to high. Visit in
+preorder. The incoming branch cell is the child's initial predecessor.
+A leaf is a verified `W`, a contradiction (`G`, `X`, `Z`) or `O` for
+an unvisited subtree. Use a single ASCII space between words.
+
+Each entered node, including the root, a rejected given or a leaf,
+costs one credit. Its entire propagation sequence is included. The
+producer can enter at most the lesser of the puzzle limit and 512 nodes.
+Once credits run out or two distinct witnesses have appeared, every
+remaining required child must be `O`. Zero credits give just `O`.
+The original classifier has its own unchanged counting rule.
+
+| Witnesses | Open children | Class |
+| --- | --- | --- |
+| 0 | none | `none` |
+| 1 | none | `unique` |
+| 2 | any | `multiple` |
+| 0 or 1 | any positive count | `incomplete` |
+
+These are exhaustive rules. Each placement is forced or assigns a
+distinct possible digit at the split. Every valid completion extends
+one of those children. Only an explicit contradiction closes a branch
+without a witness. Missing or damaged evidence cannot establish a class.
+
+Each split assigns at least one new cell, bounding depth by 81 edges.
+The producer refuses records over 2,000,000 bytes. A conservative bound
+uses 2,000 header bytes, then for each of 512 nodes at most 81 moves of
+32 bytes and 144 bytes for its terminal word, edge labels and open
+children. Fields in the body use shortest decimal notation. This bounds
+a single record. The input stream is held in memory as described in the
+[README](README.md).
+
+The Rust command `reference proof` reads `puzzle<TAB>record`. It
+reconstructs each parent grid, independently derives the next token,
+checks every candidate child and requires the end of the stream. It
+returns the verified class, `invalid` or `limit`. The independent
+classifier also checks every completed claim without a work limit.

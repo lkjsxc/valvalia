@@ -1,0 +1,71 @@
+// The proof spends one credit per entered prefix, including dead and
+// completed leaves. Every unentered child still gets an explicit O.
+use crate::explain::{self, End};
+use crate::puzzle::Puzzle;
+use crate::residual::{self, State, Table};
+
+struct Search {
+    nodes: usize,
+    limit: usize,
+    witnesses: usize,
+    open: bool,
+    text: String,
+}
+
+fn visit(t: &mut Table, p: &Puzzle, s: &mut State, prev: usize, b: &mut Search) -> Option<()> {
+    if b.nodes == b.limit || b.witnesses == 2 {
+        b.open = true;
+        b.text.push('O');
+        return Some(());
+    }
+    b.nodes += 1;
+    let mut changes = Vec::new();
+    match explain::propagate(t, p, s, &mut changes, &mut b.text, prev)? {
+        End::Failure(reason) => b.text.push_str(&reason),
+        End::Winner(grid) => {
+            b.text.push_str("W/");
+            b.text.push_str(&grid);
+            b.witnesses += 1;
+        }
+        End::Split(i, mask) => {
+            b.text.push_str(&format!("B/{}/{}", i, mask));
+            let mut bits = mask;
+            while bits != 0 {
+                let d = bits.trailing_zeros() as usize + 1;
+                bits &= bits - 1;
+                b.text.push_str(&format!(" D/{} ", d));
+                let edit = residual::place(t, p, s, i, d)?;
+                visit(t, p, s, i, b)?;
+                residual::undo(p, s, edit);
+            }
+        }
+    }
+    while let Some(edit) = changes.pop() { residual::undo(p, s, edit); }
+    Some(())
+}
+
+pub fn record(t: &mut Table, data: &[u8]) -> Option<String> {
+    let Ok((p, _)) = crate::puzzle::parse(data, None) else { return None; };
+    let mut b = Search {
+        nodes: 0, limit: p.limit.min(512), witnesses: 0, open: false, text: String::new(),
+    };
+    if b.limit == 0 {
+        b.open = true;
+        b.text.push('O');
+    } else {
+        match explain::begin(t, &p) {
+            Err(reason) => {
+                b.nodes = 1;
+                b.text = reason;
+            }
+            Ok(mut s) => visit(t, &p, &mut s, 81, &mut b)?,
+        }
+    }
+    let class = if b.witnesses == 2 { "multiple" } else if b.open { "incomplete" }
+        else if b.witnesses == 1 { "unique" } else { "none" };
+    // Successful puzzle parsing has already restricted the binding to ASCII.
+    let raw = String::from_utf8(data.to_vec()).unwrap();
+    let record = format!("R1|{}|{}|{}", raw, class, b.text);
+    if record.len() > 2000000 { return None; }
+    Some(record)
+}

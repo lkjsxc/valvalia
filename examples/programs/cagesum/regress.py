@@ -44,6 +44,7 @@ def controls(commands, tests):
 
 if __name__ == "__main__":
     import sys
+    import branches
     import explain
     import masks
     import validation
@@ -54,6 +55,7 @@ if __name__ == "__main__":
         2: (1670, validation.check),
         3: (642, masks.check),
         4: (592, explain.check),
+        5: (279, branches.check),
     }
     previous = []
     if stage > 2:
@@ -62,6 +64,8 @@ if __name__ == "__main__":
         previous.extend(masks.controls())
     if stage > 4:
         previous.extend(explain.controls())
+    if stage > 5:
+        previous.extend(branches.controls())
     population, check = checks[stage]
     total = population + 60 + len(previous)
     done = 0

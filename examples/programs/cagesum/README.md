@@ -130,3 +130,7 @@ seeded undo sequences. Later steps include small controls from earlier ones.
 
 Step `4` also reruns the complete classifier catalog and checks the ordered
 propagation traces, including three changed preconditions.
+
+Step `5` checks proof coverage, compares all completed classes with the
+unbounded Rust search and tries missing siblings, changed contradictions,
+truncation, false claims on open work and a swapped proof.
