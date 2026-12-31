@@ -14,3 +14,4 @@ pub fn probe() -> usize {
     }
     total
 }
+// diagnostic: 10:13: E_BORROW text conflicts with shared borrow held by lines[..] (created at 13:20)

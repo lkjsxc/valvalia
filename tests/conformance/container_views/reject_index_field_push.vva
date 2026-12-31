@@ -14,3 +14,4 @@ pub fn probe() -> usize {
     }
     0
 }
+// diagnostic: 10:13: E_BORROW text conflicts with shared borrow held by saved (created at 13:31)
