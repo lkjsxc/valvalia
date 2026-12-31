@@ -1,5 +1,6 @@
 // Altered source. Stdin path translated from Mark Adler's pufftest.c in zlib 1.4.
 // Copyright (C) 2002-2026 Mark Adler. See LICENSE.
+mod batch;
 mod puff;
 use puff::puff;
 
@@ -37,6 +38,14 @@ fn skip_count(arg: &[u8]) -> Option<usize> {
 pub fn main(mut args: Arguments, mut input: Stdin, mut out: Stdout,
             mut errors: Stderr, mut status: ExitStatus) {
     let args = args.args();
+    if args.len() == 1 && args[0].as_slice() == b"--batch" {
+        if let Ok(bytes) = input.read_to_end() {
+            if batch::run(&bytes, &mut out) { return; }
+        }
+        errors.write(b"invalid puff batch\n");
+        status.set_status(3);
+        return;
+    }
     let mut skip = 0usize;
     let mut write = false;
     for arg in &args {
