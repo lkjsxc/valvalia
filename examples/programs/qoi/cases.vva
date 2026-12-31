@@ -64,3 +64,13 @@ fn bad_lengths() {
     image[22] = 0;
     assert!(decode(&image, 0).is_none());
 }
+
+#[test]
+fn index_after_initial_run() {
+    // A run also inserts opaque black into slot (255 * 11) % 64.
+    // A decoder that skips the insertion would get transparent black.
+    let stream = b"qoif\0\0\0\x02\0\0\0\x01\x04\0\xc0\x35\0\0\0\0\0\0\0\x01";
+    let (desc, rgba) = decode(stream, 0).unwrap();
+    assert!(desc.width == 2 && desc.height == 1);
+    assert!(rgba.as_slice() == b"\0\0\0\xff\0\0\0\xff");
+}
