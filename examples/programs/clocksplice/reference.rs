@@ -21,6 +21,28 @@ fn locate(m: &Markers, x: u64) -> Result<(i128, usize), &'static str> {
     Ok((tick, segment))
 }
 
+enum Request {
+    Point(u32, usize, u64),
+}
+
+fn device(id: &str) -> Result<u32, &'static str> {
+    id.parse().ok().filter(|&n| n < 32).ok_or("Range")
+}
+
+fn sample_number(x: &str) -> Result<u64, &'static str> {
+    x.parse()
+        .ok()
+        .filter(|&n| n <= i64::MAX as u64)
+        .ok_or("Range")
+}
+
+fn point(markers: Option<&Markers>, x: u64) -> String {
+    match markers.ok_or("epoch").and_then(|m| locate(m, x)) {
+        Ok((t, s)) => format!("{t} {s}"),
+        Err(e) => format!("- {e}"),
+    }
+}
+
 #[derive(Default)]
 struct State {
     previous: u64,
@@ -38,21 +60,27 @@ fn trace(line: &[u8]) -> Result<(), &'static str> {
     let mut states: BTreeMap<u32, State> = BTreeMap::new();
     let mut anchors: BTreeMap<(u32, usize), Markers> = BTreeMap::new();
     let mut events = Vec::new();
+    let mut requests = Vec::new();
     for (i, record) in std::str::from_utf8(line).unwrap().split(';').enumerate() {
         if i >= 1024 {
             return Err("Count");
         }
         let fields: Vec<_> = record.split_ascii_whitespace().collect();
         let (id, counter, time) = match fields.as_slice() {
+            ["P", d, e, x] => {
+                requests.push(Request::Point(
+                    device(d)?,
+                    e.parse().map_err(|_| "Range")?,
+                    sample_number(x)?,
+                ));
+                continue;
+            }
             ["M", d, x, t] => (d, x, Some(t)),
             ["E", d, x] => (d, x, None),
             _ => return Err("Syntax"),
         };
-        let device = id.parse::<u32>().map_err(|_| "Range")?;
-        let sample = counter.parse::<u64>().map_err(|_| "Range")?;
-        if device > 31 || sample > 0x7fff_ffff_ffff_ffff {
-            return Err("Range");
-        }
+        let device = device(id)?;
+        let sample = sample_number(counter)?;
         let state = states.entry(device).or_default();
         state.epoch += usize::from(sample < state.previous);
         state.previous = sample;
@@ -94,6 +122,14 @@ fn trace(line: &[u8]) -> Result<(), &'static str> {
     }
     for row in rows.values() {
         println!("{row}");
+    }
+    for (i, request) in requests.into_iter().enumerate() {
+        match request {
+            Request::Point(d, e, x) => {
+                let answer = point(anchors.get(&(d, e)), x);
+                println!("p {i} {d} {e} {x} {answer}");
+            }
+        }
     }
     Ok(())
 }

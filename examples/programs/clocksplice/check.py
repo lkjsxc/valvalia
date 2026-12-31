@@ -14,6 +14,7 @@ import time
 
 from build import (BUILD, FLAGS, GRANTS, HERE, V, atomic, identity, receipts,
                    sha, sources, verify_artifact)
+from points import index_limits, original_answers, point_batches
 from regression import BATCH, REPEATS, SEEDS, SHIFT, boundaries, check_translation, seeded, translate
 
 TIMEOUT = int(os.environ.get("CLOCKSPLICE_TIMEOUT", "600"))
@@ -49,11 +50,25 @@ def original():
         seeds = SEEDS[start:start+BATCH]
         lines = [seeded(seed) for seed in seeds]
         data = "".join(s + "\n" + translate(s) + "\n" for s in lines).encode()
-        groups.append(Batch(f"seeds-{seeds.start}-{seeds.stop - 1}", data, 2*len(seeds), seeds=seeds))
+        groups.append(Batch(f"seeds-{seeds.start}-{seeds.stop - 1}", data, 2*len(seeds),
+                            expected=original_answers(data), seeds=seeds))
     if sha(b"".join(g.data for g in groups[2:])) != (
             "dc82264656ad47f4cedd6524ff7f687a235aeda467affc750cc77c38c04b293a"):
         raise ValueError("generated input changed")
     return groups
+
+
+def points():
+    return [Batch(*case) for generator in (point_batches, index_limits) for case in generator()]
+
+
+SUITES = {"original": original, "points": points}
+
+
+def population(suite):
+    if suite == "all":
+        return [g for cases in SUITES.values() for g in cases()]
+    return SUITES[suite]()
 
 
 def execute(name, data):
@@ -89,12 +104,17 @@ def witness(batch, oracle):
     if status != batch.status or err or not out:
         raise AssertionError(f"{batch.name} reference status={status} stderr={err[:300]!r} output={out[:100]!r}")
     if batch.expected is not None:
-        compare(batch.name + " hand check", (batch.status, batch.expected, b""), oracle)
+        compare(batch.name + " independent check", (batch.status, batch.expected, b""), oracle)
     stats = {}
     if batch.seeds:
         lines = [seeded(s) for s in batch.seeds]
         n, mapped, _ = check_translation(batch.seeds, lines, out)
         stats.update(events=n, mapped=mapped, shift=SHIFT, pairs=len(lines))
+    if batch.name.startswith(("points-", "index-limit")):
+        stats["point_queries"] = out.count(b"\np ")
+        want = 5 if batch.name == "index-limit" else 100 * batch.count
+        if stats["point_queries"] != want:
+            raise AssertionError(f"missing point queries in {batch.name}")
     return stats
 
 
@@ -217,6 +237,7 @@ def run(args, path, groups):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ledger", required=True)
+    parser.add_argument("--suite", choices=["all", *SUITES], default="all")
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--interrupt-after", type=int)
     parser.add_argument("--time", action="store_true")
@@ -226,4 +247,4 @@ if __name__ == "__main__":
     path = BUILD / (args.ledger + ".ledger.json")
     with path.with_suffix(".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        run(args, path, original())
+        run(args, path, population(args.suite))

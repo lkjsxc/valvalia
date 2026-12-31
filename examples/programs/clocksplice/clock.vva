@@ -31,11 +31,13 @@ pub struct Anchor {
     pub tick: i64,
 }
 
+#[derive(Clone, Copy)]
 pub enum Location {
     Mapped(i64, usize),
     Before,
     After,
     Unanchored,
+    MissingEpoch,
 }
 
 pub struct Event {
@@ -46,38 +48,86 @@ pub struct Event {
     pub location: Location,
 }
 
-pub struct Recorder {
-    pub last: u64,
-    pub epoch: usize,
-    pub last_tick: Option<i64>,
-    pub markers: Vec<Anchor>,
-    pub pending: Vec<usize>,
+pub const DEVICES: usize = 32;
+
+struct Epoch {
+    markers: Vec<Anchor>,
 }
 
-// Both lists are monotone inside an epoch. Advance the right endpoint
-// only past strictly earlier anchors so a join belongs to its left segment.
-pub fn resolve(rec: &mut Recorder, events: &mut [Event]) {
-    let marks = &rec.markers;
-    let mut right = 1usize;
-    for &index in &rec.pending {
-        let sample = events[index].sample;
-        let location = if marks.is_empty() {
-            Location::Unanchored
-        } else if sample < marks[0].sample {
-            Location::Before
-        } else if sample > marks[marks.len() - 1].sample {
-            Location::After
-        } else if marks.len() == 1 {
-            Location::Mapped(marks[0].tick, 0)
-        } else {
-            while marks[right].sample < sample { right += 1; }
-            let a = marks[right - 1];
-            let b = marks[right];
-            let delta = offset(sample - a.sample, (b.tick - a.tick) as u64, b.sample - a.sample);
-            Location::Mapped(a.tick + delta as i64, right)
-        };
-        events[index].location = location;
+struct Recorder {
+    last: u64,
+    last_tick: Option<i64>,
+    epochs: Vec<Epoch>,
+}
+
+pub struct Index {
+    devices: Vec<Recorder>,
+    pub resets: usize,
+}
+
+pub enum Failure { Conflict, Clock }
+
+// The acquisition order supplies a sorted index. Only real readings may
+// start epochs. An event before the first anchor still creates an epoch.
+impl Index {
+    pub fn new() -> Self {
+        let mut devices = Vec::new();
+        for _ in 0..DEVICES {
+            devices.push(Recorder { last: 0, last_tick: None, epochs: Vec::new() });
+        }
+        Self { devices, resets: 0 }
     }
-    rec.pending.clear();
-    rec.markers.clear();
+
+    pub fn record(&mut self, d: usize, x: u64, tick: Option<i64>) -> Result<usize, Failure> {
+        let rec = &mut self.devices[d];
+        let falling = x < rec.last;
+        if rec.epochs.is_empty() || falling {
+            rec.epochs.push(Epoch { markers: Vec::new() });
+        }
+        if falling { self.resets += 1; }
+        rec.last = x;
+        let epoch = rec.epochs.len() - 1;
+        if let Some(t) = tick {
+            let marks = &mut rec.epochs[epoch].markers;
+            if let Some(last) = marks.last() {
+                if x == last.sample {
+                    if t == last.tick { return Ok(epoch); }
+                    return Err(Failure::Conflict);
+                }
+            }
+            if let Some(prev) = rec.last_tick {
+                if t <= prev { return Err(Failure::Clock); }
+            }
+            marks.push(Anchor { sample: x, tick: t });
+            rec.last_tick = Some(t);
+        }
+        Ok(epoch)
+    }
+
+    pub fn markers(&self, d: usize, epoch: usize) -> Option<&[Anchor]> {
+        let rec = &self.devices[d];
+        if epoch >= rec.epochs.len() { return None; }
+        Some(&rec.epochs[epoch].markers[..])
+    }
+
+    pub fn locate(&self, d: usize, epoch: usize, x: u64) -> Location {
+        let Some(marks) = self.markers(d, epoch) else { return Location::MissingEpoch; };
+        if marks.is_empty() { return Location::Unanchored; }
+        if x < marks[0].sample { return Location::Before; }
+        if x > marks[marks.len()-1].sample { return Location::After; }
+        if marks.len() == 1 { return Location::Mapped(marks[0].tick, 0); }
+        // First right endpoint at or after x. Exact joins stay on the left.
+        let mut lo = 1usize;
+        let mut hi = marks.len() - 1;
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if marks[mid].sample < x { lo = mid + 1; } else { hi = mid; }
+        }
+        Location::Mapped(interpolate(marks[lo-1], marks[lo], x), lo)
+    }
+}
+
+pub fn interpolate(a: Anchor, b: Anchor, x: u64) -> i64 {
+    let delta = offset(x - a.sample, (b.tick - a.tick) as u64, b.sample - a.sample);
+    a.tick + delta as i64
 }

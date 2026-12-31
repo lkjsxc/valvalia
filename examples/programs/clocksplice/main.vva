@@ -1,96 +1,142 @@
 mod clock;
-use clock::{Anchor, Event, Location, Recorder};
+use clock::{Event, Failure, Index, Location, DEVICES};
 
 const LINE_LIMIT: usize = 65536;
 const RECORD_LIMIT: usize = 1024;
-const DEVICES: usize = 32;
 const TICK_LIMIT: i64 = 4000000000000000000;
 
 #[derive(Debug)]
 enum Error { Length, Encoding, Count, Syntax, Range, Conflict, Clock }
 
-struct Record {
-    device: usize,
-    sample: u64,
-    tick: Option<i64>,
+enum Query {
+    Point(usize, usize, u64),
+}
+
+enum Record {
+    Reading(usize, u64, Option<i64>),
+    Request(Query),
+}
+
+fn number(s: &str) -> Result<usize, Error> {
+    s.parse::<usize>().map_err(|_| Error::Range)
+}
+
+fn device(s: &str) -> Result<usize, Error> {
+    let d = number(s)?;
+    if d >= DEVICES { return Err(Error::Range); }
+    Ok(d)
+}
+
+fn sample(s: &str) -> Result<u64, Error> {
+    let x = s.parse::<u64>().map_err(|_| Error::Range)?;
+    if x > i64::MAX as u64 { return Err(Error::Range); }
+    Ok(x)
+}
+
+fn tick(s: &str) -> Result<i64, Error> {
+    let t = s.parse::<i64>().map_err(|_| Error::Range)?;
+    if t < -TICK_LIMIT || t > TICK_LIMIT { return Err(Error::Range); }
+    Ok(t)
 }
 
 fn parse(record: &str) -> Result<Record, Error> {
     let mut fields = record.split_ascii_whitespace();
     let kind = fields.next().ok_or(Error::Syntax)?;
     let id = fields.next().ok_or(Error::Syntax)?;
-    let counter = fields.next().ok_or(Error::Syntax)?;
-    let time = fields.next();
-    if fields.next().is_some() || !((kind == "M" && time.is_some()) || (kind == "E" && time.is_none())) {
-        return Err(Error::Syntax);
+    let x = fields.next().ok_or(Error::Syntax)?;
+    let last = fields.next();
+    if fields.next().is_some() { return Err(Error::Syntax); }
+    if kind == "E" && last.is_none() {
+        return Ok(Record::Reading(device(id)?, sample(x)?, None));
     }
-    let device = id.parse::<usize>().map_err(|_| Error::Range)?;
-    let sample = counter.parse::<u64>().map_err(|_| Error::Range)?;
-    if device >= DEVICES || sample > i64::MAX as u64 { return Err(Error::Range); }
-    let mut tick = None;
-    if let Some(s) = time {
-        let n = s.parse::<i64>().map_err(|_| Error::Range)?;
-        if n < -TICK_LIMIT || n > TICK_LIMIT { return Err(Error::Range); }
-        tick = Some(n);
-    }
-    Ok(Record { device, sample, tick })
-}
-
-fn anchor(rec: &mut Recorder, sample: u64, tick: i64) -> Result<(), Error> {
-    if let Some(last) = rec.markers.last() {
-        if last.sample == sample {
-            if last.tick == tick { return Ok(()); }
-            return Err(Error::Conflict);
+    if let Some(y) = last {
+        if kind == "M" {
+            return Ok(Record::Reading(device(id)?, sample(x)?, Some(tick(y)?)));
+        }
+        if kind == "P" {
+            return Ok(Record::Request(Query::Point(device(id)?, number(x)?, sample(y)?)));
         }
     }
-    // The common clock continues through a device reset.
-    if let Some(prev) = rec.last_tick {
-        if tick <= prev { return Err(Error::Clock); }
-    }
-    rec.markers.push(Anchor { sample, tick });
-    rec.last_tick = Some(tick);
-    Ok(())
+    Err(Error::Syntax)
 }
 
-fn reconstruct(bytes: &[u8]) -> Result<(usize, Vec<Event>), Error> {
+struct Session {
+    index: Index,
+    events: Vec<Event>,
+    queries: Vec<Query>,
+}
+
+fn result(location: Location) -> String {
+    match location {
+        Location::Mapped(t, segment) => format!("{} {}", t, segment),
+        Location::Before => String::from("- before"),
+        Location::After => String::from("- after"),
+        Location::Unanchored => String::from("- unanchored"),
+        Location::MissingEpoch => String::from("- epoch"),
+    }
+}
+
+impl Session {
+    fn new() -> Self {
+        Self { index: Index::new(), events: Vec::new(), queries: Vec::new() }
+    }
+
+    fn add(&mut self, text: &str) -> Result<(), Error> {
+        match parse(text)? {
+            Record::Reading(device, sample, tick) => {
+                let epoch = match self.index.record(device, sample, tick) {
+                    Ok(e) => e,
+                    Err(Failure::Clock) => return Err(Error::Clock),
+                    Err(Failure::Conflict) => return Err(Error::Conflict),
+                };
+                if tick.is_none() {
+                    let ordinal = self.events.len();
+                    self.events.push(Event { device, ordinal, epoch, sample,
+                                             location: Location::Unanchored });
+                }
+            }
+            Record::Request(q) => self.queries.push(q),
+        }
+        Ok(())
+    }
+
+    fn output(&mut self, out: &mut Stdout) {
+        for e in &mut self.events {
+            e.location = self.index.locate(e.device, e.epoch, e.sample);
+        }
+        self.events.sort_by_key(|e| {
+            let time = match &e.location {
+                Location::Mapped(t, _) => *t,
+                _ => i64::MAX,
+            };
+            (time, e.device, e.ordinal)
+        });
+        out.write(format!("ok {} {}\n", self.index.resets, self.events.len()).as_bytes());
+        for e in &self.events {
+            out.write(format!("{} {} {} {} {}\n", e.device, e.ordinal, e.epoch, e.sample,
+                              result(e.location)).as_bytes());
+        }
+        for (i, query) in self.queries.iter().enumerate() {
+            match query {
+                Query::Point(d, epoch, x) => {
+                    let answer = result(self.index.locate(*d, *epoch, *x));
+                    out.write(format!("p {} {} {} {} {}\n", i, *d, *epoch, *x, answer).as_bytes());
+                }
+            }
+        }
+    }
+}
+
+fn reconstruct(bytes: &[u8]) -> Result<Session, Error> {
     if bytes.len() > LINE_LIMIT { return Err(Error::Length); }
     if !bytes.is_ascii() { return Err(Error::Encoding); }
     let line = std::str::from_utf8(bytes).map_err(|_| Error::Encoding)?;
-    let mut devices = Vec::new();
-    for _ in 0..DEVICES {
-        devices.push(Recorder { last: 0, epoch: 0, last_tick: None,
-                                markers: Vec::new(), pending: Vec::new() });
-    }
-    let mut events: Vec<Event> = Vec::new();
-    let mut resets = 0usize;
+    let mut session = Session::new();
     for (i, record) in line.split(';').enumerate() {
         if i == RECORD_LIMIT { return Err(Error::Count); }
-        let Record { device, sample, tick } = parse(record)?;
-        let rec = &mut devices[device];
-        if sample < rec.last {
-            clock::resolve(rec, &mut events);
-            rec.epoch += 1;
-            resets += 1;
-        }
-        rec.last = sample;
-        if let Some(t) = tick {
-            anchor(rec, sample, t)?;
-        } else {
-            let ordinal = events.len();
-            rec.pending.push(ordinal);
-            events.push(Event { device, ordinal, epoch: rec.epoch, sample,
-                                location: Location::Unanchored });
-        }
+        session.add(record)?;
     }
-    for rec in &mut devices { clock::resolve(rec, &mut events); }
-    events.sort_by_key(|e| {
-        let time = match &e.location {
-            Location::Mapped(t, _) => *t,
-            _ => i64::MAX,
-        };
-        (time, e.device, e.ordinal)
-    });
-    Ok((resets, events))
+    Ok(session)
 }
 
 fn trace(bytes: &[u8], out: &mut Stdout, status: &mut ExitStatus) {
@@ -99,18 +145,7 @@ fn trace(bytes: &[u8], out: &mut Stdout, status: &mut ExitStatus) {
             out.write(format!("error {:?}\n", reason).as_bytes());
             status.set_status(2);
         }
-        Ok((resets, events)) => {
-            out.write(format!("ok {} {}\n", resets, events.len()).as_bytes());
-            for e in events {
-                let result = match e.location {
-                    Location::Mapped(t, segment) => format!("{} {}", t, segment),
-                    Location::Before => String::from("- before"),
-                    Location::After => String::from("- after"),
-                    Location::Unanchored => String::from("- unanchored"),
-                };
-                out.write(format!("{} {} {} {} {}\n", e.device, e.ordinal, e.epoch, e.sample, result).as_bytes());
-            }
-        }
+        Ok(mut session) => session.output(out),
     }
 }
 

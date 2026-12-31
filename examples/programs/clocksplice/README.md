@@ -5,6 +5,8 @@ Each ASCII input line is one synthetic field recording. Separate records with
 
 - `M device sample tick` records a shared clap at a known reference tick.
 - `E device sample` records an event to place on the reference clock.
+- `P device epoch sample` looks up a point after all readings have arrived.
+  Queries can be interleaved with readings and never reset a counter.
 
 Numbers are decimal integers. Devices range from 0 to 31, sample counters
 from 0 to 2^63 − 1 and ticks from −4 × 10^18 to 4 × 10^18 inclusive. A trace
@@ -33,6 +35,18 @@ earlier segment. A lone anchor covers only its exact sample, with segment zero.
 Rows sort by rounded tick, device and ordinal. Unmapped rows follow in
 device and ordinal order. They end in `- before`, `- after` or `- unanchored`
 according to coverage in that epoch. No segment crosses a reset.
+
+Query results follow the events in request order. A point row is
+`p request device epoch sample tick segment`, with the same coverage reasons
+as events. A missing epoch ends in `- epoch`. Request numbers start at zero
+and are independent of event ordinals.
+
+The [clock library](clock.vva) owns one vector of epochs per device and one
+sorted vector of unique markers per epoch. A reading appends at most one
+epoch and one marker. Each point lookup selects the device and epoch directly
+and binary searches for the first right endpoint at or beyond the sample.
+The index uses space linear in the readings and devices. It requires no
+counter-sized allocation.
 
 A refused trace emits only `error` and one reason. Length and Encoding
 checks precede record processing. Count, Syntax, Range (including invalid
@@ -71,6 +85,11 @@ are private local receipts, assuming a trusted writer and stable checkout.
 The original population consists of 7 field and 23 boundary traces with
 hand-computed answers, plus seeds 3238789120 through 3238789343 and copies
 shifted by 1,000,000,007 ticks. Check all 478 traces in bounded batches.
+`--suite original` runs this population alone. `--suite points` compares
+2,000 shuffled queries from seeds 21000 through 21019, five additional
+lookups among 1,019 markers and six malformed recordings. Exact Python
+fractions also check successful generated rows against Rust. The default
+includes every suite.
 Each child has an empty private working directory and a 600 second timeout,
 adjustable with `CLOCKSPLICE_TIMEOUT` in seconds. Compare ordered stdout,
 stderr and exit status without normalization and reject any file creation.
