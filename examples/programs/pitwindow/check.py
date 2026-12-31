@@ -12,6 +12,7 @@ import tempfile
 import time
 
 import classic
+import scenarios
 from classic import require
 
 
@@ -112,9 +113,13 @@ def bench(build):
 
 def check(build):
     cases = classic.cases()
-    suite(build, "classic", cases, classic.validate)
+    old = suite(build, "classic", cases, classic.validate)
     print("opening winners", classic.opening())
-    return len(cases), 3
+    translated = scenarios.translations()
+    suite(build, "translations", translated, scenarios.same_classic(old))
+    limits = scenarios.exact(scenarios.limits(16))
+    suite(build, "limits", *limits)
+    return len(cases) + len(translated) + len(limits[0]), 3
 
 
 if __name__ == "__main__":

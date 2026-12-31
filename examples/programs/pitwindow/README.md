@@ -42,6 +42,30 @@ ticks left from lap 1. Service costs 6 + 4 under caution. The lap costs
 The other 1,850-tick winner changes just the lap 7 fit to hard tyres.
 Soft precedes hard, so the first strategy wins the tie.
 
+## Starting partway through a race
+
+A second input form uses exactly one ASCII space between fields.
+
+```text
+P capacity fuel reserve tyre wear used elapsed forecast open
+P 6 4 1 0 1 1 96 CHGGHCGHGGCCGHG 111111111111111
+```
+
+The second line starts after the first lap of the opening race. The time
+column includes the 96 ticks already driven. Lap numbers and stop counts
+start over at the beginning of the new plan. A pit marked 1 is available
+before that lap, including the first one. A 0 closes it.
+
+Use unsigned decimal without leading zeroes. Capacity, fuel and reserve
+have the same bounds as on the grid. For fitted tyres use 0 or 1 with wear
+from zero through that compound's limit. The used mask must include the
+fitted tyre (soft bit 1, hard bit 2). Elapsed time is at most one billion
+ticks. To start on the grid, use tyre 2, wear, mask and elapsed all zero
+and a closed first pit. The forecast and availability must have the same
+length through 16 laps. Use `- -` for an empty suffix. The finish predicate
+then applies immediately. All records are limited to 1,024 bytes before LF.
+An invalid state returns `E` before planning.
+
 ## Optimality and bounds
 
 For each lap the solver groups prefixes by fuel, wear, current tyre and
@@ -61,7 +85,9 @@ Compare decisions from the grid forward. Soft precedes hard. Staying out
 precedes a stop, then compare new compound and finally amount added in
 ascending order. Each decision is a base-15 digit, with 0 for staying out,
 1–7 for soft stops and 8–14 for hard stops. The grid digit is the tyre.
-At most 2 × 15^15 sequences fit in a u64, as do their ranks. Each lap
+A grid start has
+at most 2 × 15^15 sequences and a fitted start at most 15^16. Both fit in
+a u64, as do their ranks. Each lap
 retains at most 2 × 2 × 7 × 7 rows. The program streams one race at a time.
 
 ## Reproduce
@@ -86,7 +112,7 @@ python3 -B "$p/check.py" "$t" --bench
 "$t/pitwindow" < "$p/races.txt"
 ```
 
-The first command checks the source. The driver compares complete stdout,
+The source check runs before compilation. The driver compares complete stdout,
 stderr, exit status and an empty execution directory for Rust, the native executable and interpretation of the same IR.
 Rust enumerates whole stints and all their legal endings. It explores every
 strategy through four laps. For longer races it memoizes suffixes at stops
@@ -99,3 +125,8 @@ replays each winner. A negative control changes the first expected time by
 one tick. The separate benchmark uses the first eight seeds and five launches
 per route in alternating order. Measurements include process startup and, for the interpreter,
 loading and checking IR. Compilation runs separately.
+
+
+[State fixtures](scenarios.py) translate all 5,494 valid old cases and
+require identical bytes. They check both neighbours of each input limit
+and enumerate every legal path in the small controls.

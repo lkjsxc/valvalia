@@ -39,9 +39,13 @@ fn advance(rows: &mut Vec<Row>, slots: &mut [usize; 196], at: usize,
 
 pub fn solve(race: &Race) -> Option<Plan> {
     let mut rows: Vec<Row> = Vec::new();
-    for tyre in 0usize..2 {
-        rows.push(Row { car: grid(race.fuel, tyre), ties: 1, order: tyre as u64,
-                        prev: 0, action: 0 });
+    if race.initial.tyre == 2 {
+        for tyre in 0usize..2 {
+            rows.push(Row { car: grid(race.initial.fuel, tyre), ties: 1, order: tyre as u64,
+                            prev: 0, action: 0 });
+        }
+    } else {
+        rows.push(Row { car: race.initial, ties: 1, order: 0, prev: 0, action: 0 });
     }
     let mut start = 0usize;
     for lap in 0..race.flags.len() {
@@ -50,7 +54,7 @@ pub fn solve(race: &Race) -> Option<Plan> {
         for at in start..end {
             let flag = race.flags[lap];
             advance(&mut rows, &mut slots, at, race.cap, flag, 0);
-            if lap > 0 {
+            if race.pits[lap] == b'1' {
                 let room = race.cap - rows[at].car.fuel;
                 for add in 0..room + 1 {
                     advance(&mut rows, &mut slots, at, race.cap, flag, 1 + add);

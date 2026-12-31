@@ -4,6 +4,7 @@ mod search;
 mod simulate;
 
 fn record(line: &[u8], out: &mut Stdout) {
+    if line.len() > 1024 { out.write(b"E\n"); return; }
     let Some(race) = parse::read(line) else { out.write(b"E\n"); return; };
     let Some(plan) = search::solve(&race) else { out.write(b"N\n"); return; };
     simulate::write(&race, &plan, out);
@@ -11,7 +12,7 @@ fn record(line: &[u8], out: &mut Stdout) {
 
 pub fn main(mut input: Stdin, mut out: Stdout) {
     let mut buf = [0u8; 4096];
-    let mut line = [0u8; 20];
+    let mut line = [0u8; 1025];
     let mut len = 0usize;
     loop {
         let Ok(n) = input.read(&mut buf) else {
