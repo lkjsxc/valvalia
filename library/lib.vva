@@ -101,7 +101,7 @@ pub mod collections {
         pub use crate::linked_list::{IntoIter, Iter, IterMut, LinkedList};
     }
     pub mod vec_deque {
-        pub use crate::vec_deque::{IntoIter, Iter};
+        pub use crate::vec_deque::{Drain, IntoIter, Iter};
     }
     pub mod btree_map {
         pub use crate::ordered_map::{Entry, ExtractIf, IntoIter, IntoKeys, IntoValues, Iter, IterMut, Keys, OccupiedEntry, Range, RangeMut, VacantEntry, Values, ValuesMut};

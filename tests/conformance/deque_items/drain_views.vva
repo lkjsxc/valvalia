@@ -1,0 +1,16 @@
+// expect: value 0
+// witness: {}
+use std::collections::VecDeque;
+fn take<'a>(q: &mut VecDeque<&'a str>) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    for item in q.drain(..) { out.push(item); }
+    q.push_back("new");
+    out
+}
+pub fn probe() -> usize {
+    let text = String::from("a");
+    let mut q = VecDeque::from(vec![text.as_str(), "b"]);
+    let items = take(&mut q);
+    if items != vec!["a", "b"] || q[0] != "new" { return 1; }
+    0
+}

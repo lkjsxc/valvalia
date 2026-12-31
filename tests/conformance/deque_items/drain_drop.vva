@@ -1,0 +1,19 @@
+// expect: output 41464543444247
+// witness: {}
+use std::collections::VecDeque;
+struct Mark { out: Stdout, tag: u8 }
+impl Drop for Mark {
+    fn drop(&mut self) { self.out.write([self.tag].as_slice()); }
+}
+fn mark(world: &mut World, tag: u8) -> Mark { Mark { out: world.stdout(), tag } }
+pub fn main(mut world: World) {
+    let mut q = VecDeque::with_capacity(6);
+    for tag in 65u8..=70u8 { q.push_back(mark(&mut world, tag)); }
+    drop(q.pop_front());
+    q.push_back(mark(&mut world, 71));
+    let mut items = q.drain(1..5);
+    drop(items.next_back());
+    drop(items.next_back());
+    drop(items);
+    drop(q);
+}
