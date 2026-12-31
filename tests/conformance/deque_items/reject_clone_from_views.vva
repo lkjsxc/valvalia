@@ -1,0 +1,10 @@
+// expect: reject E_UNSUPPORTED 8
+// witness: {"rustAccept":true}
+// clone_from still needs a mutation contract for stored views.
+use std::collections::VecDeque;
+pub fn probe() -> usize {
+    let value = 2usize;
+    let mut target: VecDeque<&usize> = VecDeque::new();
+    target.clone_from(&VecDeque::from([&value]));
+    target.len()
+}

@@ -249,6 +249,19 @@ impl Compiler<'_> {
                 }
             }
         }
+        // A written method would let clone_from infer an untyped deque
+        // from its other operand. Select only the body here, after the
+        // ordinary builtin checks, so the same calls remain admissible.
+        if method == BuiltinMethod::CloneFrom {
+            let element = match self.applications.get(&receiver) {
+                Some((name, arguments))
+                    if name.as_str() == "$std::vec_deque::VecDeque" && arguments.len() == 1 => Some(arguments[0]),
+                _ => None,
+            };
+            if let Some(element) = element {
+                return self.deque_clone_from(receiver, element, span);
+            }
+        }
         let reference = self.reference(receiver, method == BuiltinMethod::CloneFrom);
         let mut locals = vec![ir::Local {
             name: "self".to_string(),
@@ -319,6 +332,26 @@ impl Compiler<'_> {
         sub.insert("T".to_string(), item);
         let source = self.names.library_function("prelude", name, span)?;
         self.instantiate(source, sub)
+    }
+
+    fn deque_clone_from(&mut self, receiver: usize, element: usize, span: a::Span) -> Result<usize> {
+        let source = self.names.library_function("vec_deque", "__valvalia_clone_from", span)?;
+        let parameters = &self.source.functions[source].generics;
+        if parameters.len() != 1 || parameters[0].lifetime {
+            return Err(err(span, "E_TYPE", "deque clone_from requires one element type parameter"));
+        }
+        let mut substitutions = BTreeMap::new();
+        substitutions.insert(parameters[0].name.clone(), element);
+        let function = self.instantiate(source, substitutions)?;
+        let target = self.reference(receiver, true);
+        let other = self.reference(receiver, false);
+        let signature = &self.functions[function];
+        if signature.params != 2 || signature.result != ir::UNIT
+            || signature.locals[0].ty != target || signature.locals[1].ty != other
+        {
+            return Err(err(span, "E_TYPE", "source deque clone_from signature differs from its operation"));
+        }
+        Ok(function)
     }
 
     /// The body of `Hash::hash` for a generated turn type: which variant it is,

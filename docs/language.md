@@ -3977,6 +3977,13 @@ until the iterator ends. Dropping the iterator
 from the front. Truncate and cleanup destroy
 removed elements in [forward logical order](../tests/conformance/std_collections/deque_edit_drop.vva).
 
+[`clone_from`](../tests/conformance/deque_items/clone_from.vva) drops the old
+elements before cloning the source from front to back and
+[reuses the ring](../tests/conformance/deque_items/clone_from_reuse.vva) when it fits.
+Like default `clone_from`, it requires a target without stored views.
+Capacity counts ring slots. It can differ from Rust's for small or zero-sized
+elements and after conversion from a Vec, whose spare capacity is a hint here.
+
 A recursive record in a deque can carry a shared view through
 [growth across the end of the buffer](../tests/conformance/container_views/recursive_deque_grow.vva)
 and [insertion or removal on either side](../tests/conformance/container_views/recursive_deque_edit.vva).
