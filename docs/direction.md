@@ -183,7 +183,9 @@ currently uses an inline limit of 64. An ordinary `build` defaults to 48, and
 The published compiler and seed are static x86-64 Linux executables with an
 embedded source library and runtime. Use [Linux AArch64](native-targets.md)
 as a second native target to exercise the same checked valvalia IR and
-sealed runtime across instruction sets. Select the target for source
+sealed runtime across instruction sets. Reuse that encoder for
+[Apple silicon objects](macos-arm64.md) with an explicit libSystem
+interface. Select the target for source
 configuration and emission. Keep the checker and interpreter independent
 of machine selection. Evaluate new targets and hosts against their ABI,
 reproducibility and execution guarantees. Maintain one active implementation.

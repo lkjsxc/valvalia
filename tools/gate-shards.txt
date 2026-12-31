@@ -3,7 +3,7 @@
 # runner speed. conformance needs every worker of its runner for 34 minutes, so
 # shard-9 runs nothing else (hosted run 51781677484). Runner speeds in one run
 # differed by up to 1.9 times.
-shard-1 container-views specification-proofs macro-providers attributes-cfg configuration-origins-native fragment-integrity trait-default structure-refactor numeric-traits source-units cache-budget cache-read
+shard-1 container-views specification-proofs macro-providers attributes-cfg macos configuration-origins-native fragment-integrity trait-default structure-refactor numeric-traits source-units cache-budget cache-read
 shard-2 witness-shell qualified-paths maybe-sized debug-format format-args paired-calls unit-file match-footprint nominal-derive operator-traits type-identity document-units conformance-fail proved-bounds
 shard-3 trait-constants authority-ceiling transport-contracts proved-bounds-reuse query-signature literal-statics unsafe-footprint query-publication query-live directory-publication structure-help type-defaults-origins resources cache-io site conformance-late
 shard-4 tool-build macro-origins-native macro-origins-expression macro-origins-statement macro-origins-type-fragment-lexical macro-pattern-edits toolchain world std-hashmap module-path core-facade generated-source library-owners partial-nominal structure-projection structure-alternate-race unit-native warm-identity trait-contract std-values const-functions type-defaults associated-bindings trait-method-arguments structure-change

@@ -1,4 +1,4 @@
-//! Lay out checked image objects before the ELF writable segment.
+//! Lay out checked image objects before the writable segment.
 use super::{Assembler, Diagnostic, Layouts, Op, Program, TypeKind, ir, platform};
 
 struct Contents<'a> {
@@ -112,7 +112,8 @@ pub(super) fn emit(a: &mut Assembler, program: &Program, layout: &Layouts, names
             if !data.value(inner, slot, bytes, &mut at) {
                 let site = crate::diagnostic::Span { file: instruction.file.unwrap_or(function.file),
                     line: instruction.line, column: instruction.column, ..crate::diagnostic::Span::default() };
-                return Err(Diagnostic::new(site, "E_EMIT", "unit image references require linked read-only relocations"));
+                let reason = if a.target.macos() { "macOS image references require linked read-only relocations" } else { "unit image references require linked read-only relocations" };
+                return Err(Diagnostic::new(site, "E_EMIT", reason));
             }
         }
     }

@@ -202,6 +202,11 @@ build=(build src/main.vva --library-dir library --runtime-source library/runtime
 cmp "$work/aarch64" "$work/rebuilt"
 "$qemu" "$work/compiler-arm" build "$hello" --no-store "${x86[@]}" -o "$work/rebuilt"
 cmp "$work/x86_64" "$work/rebuilt"
+mac=(build "$hello" --target aarch64-macos --no-store)
+"$compiler" "${mac[@]}" -o "$work/hello.o"
+"$qemu" "$work/compiler-arm" "${mac[@]}" -o "$work/rebuilt.o"
+cmp "$work/hello.o" "$work/rebuilt.o"
+echo 'ok identical macOS hello object from both Linux compiler hosts'
 "$qemu" "$work/compiler-arm" "${build[@]}" -o "$work/reproduced"
 cmp "$work/compiler-arm" "$work/reproduced"
 echo 'ok AArch64 compiler reproduces both hello images and itself'

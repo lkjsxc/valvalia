@@ -1,4 +1,4 @@
-owner src/native.vva shared 310798a54190e15cd59961b378ae480eb4d559c7eaa54e8609dfe0e5d63c0e9d
+owner src/native.vva shared 2f5543bf6fc449b8b60c4b005df61e51df24319429c67536e7b97193086d212d
 src/native.vva stack_available
   stack_check(a,p,bytes,Some(site))
 src/native.vva stack_check
@@ -242,7 +242,7 @@ src/native/child_entry.vva prepare
 owner src/native/connect_deadline.vva linux 50bb78e44ceb70dd4075293ef0266a35d5dbcf9dc3f4e900180dadde56b8fb03
 src/native/connect_deadline.vva emit
   helper_frame(a,p,96)
-owner src/native/diagnostics.vva linux ebc9c887da6ef2d74e27b23375fa0c96264c3a774ab49c289b14b2f1f08131b0
+owner src/native/diagnostics.vva shared 966584faf27ec3ebeefc0a182ff5eb5625d6b0b9a08c1fca4196e8e20d367293
 src/native/diagnostics.vva append
   .copy_bytes(false,true)
 owner src/native/entry.vva linux 41d5cf50f42a8ebbb6a20c08aa5ef8ed9ef7591eae12d28f2d8ab928a45a878d
@@ -261,7 +261,7 @@ src/native/entry.vva prepare
   .call(p.world_listen)
   .call(p.world_readiness)
   .call(p.world_stop)
-owner src/native/environment.vva linux 6e6056da9a276c4ecec1361e10fd28749392c7fa8dcc369890570148afe440cb
+owner src/native/environment.vva shared 3cfe71d446854eaabe326cc67912c63472dcfd7e815751985c736f0bf28a2c6e
 src/native/environment.vva emit
   .copy_bytes(false,true)
 owner src/native/foreign.vva linux b5d8e53cf03e35ccf7ba87174b284630ed47037b7277c3056f54166bbd748841
@@ -323,7 +323,7 @@ src/native/foreign_session.vva finish
 owner src/native/held.vva shared 6019190edc88e8e059ca83ca6c3ce60a8d864a67e48fe66e9606b7325ece0986
 src/native/held.vva call_unless
   .call(target)
-owner src/native/image_data.vva data eace333a65c47049a0aa3232741a901f5dc3c02927d03718edd9a37d02a5c248
+owner src/native/image_data.vva data 23784f69c68dd37f164f6801ea32404ef24904dacab1e745c07f630671fd95d6
 src/native/image_data.vva reserve
   .bytes.push(0u8)
   .bytes.push(0u8)
@@ -425,7 +425,7 @@ src/native/intrinsics.vva intrinsic
   .call(self.runtime.text_truncate)
   .call(self.runtime.utf8_validate)
 owner src/native/layout.vva shared db2f44e4eb2df9a2a9ae2f2c07468519429045cca3139c1be90116a3d9fed53c
-owner src/native/lifecycle.vva linux 0e02515067234c1bbefb91be28e9863f7b88a9aa01e9a7e298cf3e97a3995bba
+owner src/native/lifecycle.vva linux 32a19347f9b71e9f64565924a6ed4de972d317d297bd887a03271913d659f881
 src/native/lifecycle.vva entropy
   helper_frame(a,p,0)
 src/native/lifecycle.vva wall_time
@@ -469,7 +469,7 @@ src/native/parallel.vva emit
   .call_register(R11)
   .resume_join(FRAME)
   .call_register(R11)
-owner src/native/platform.vva linux a0d8598bddafd724803a57ea3874052bdb38485a570413545e47d1bf24b2dabc
+owner src/native/platform.vva shared 3a01cb1c2ef6656919b4d1d2dffdbc384e78b03f5c2a5e494530786d78555226
 src/native/platform.vva new
   .manage_stack()
 src/native/platform.vva emit
@@ -484,7 +484,7 @@ src/native/platform.vva emit
   a.address(SI, p.signal_action);
   a.immediate(D, 0);
   a.immediate(R10, 8);
-  if a.target.aarch64() { a.linux_call(13); } else { a.syscall(); }
+  if a.target.aarch64() { a.platform_call(13); } else { a.syscall(); }
   let signals_ready = a.label();
   a.test(A, true);
   a.condition(9, signals_ready);
@@ -495,44 +495,8 @@ src/native/platform.vva emit
   a.immediate(A, 7);
   a.jump(p.trap);
   a.bind(signals_ready);
-  super::helper_site(a, Span::default());
-  let probe = a.label();
-  let collision = a.label();
-  let installed = a.label();
-  let reserved = a.label();
-  a.load(DI, CONTEXT, INITIAL_STACK);
-  a.immediate(C, !(PAGE_BYTES - 1));
-  a.rr(0x21, DI, C, true);
-  a.immediate(C, PAGE_BYTES);
-  a.rr(0x29, DI, C, true);
-  a.condition(2, p.stack_exhausted);
-  a.bind(probe);
-  a.immediate(C, PAGE_BYTES);
-  a.rr(0x29, DI, C, true);
-  a.condition(2, p.stack_exhausted);
-  a.immediate(SI, 2 * PAGE_BYTES);
-  acquire_stack(a, collision, p.stack_exhausted);
-  a.lea(DI, DI, PAGE_BYTES as i64);
-  a.immediate(SI, PAGE_BYTES);
-  protect(a, 3);
-  a.condition(9, installed);
-  a.lea(DI, DI, -(PAGE_BYTES as i64));
-  a.immediate(SI, 2 * PAGE_BYTES);
-  release_stack(a, p.stack_exhausted);
-  a.jump(p.stack_exhausted);
-  a.bind(collision);
-  a.immediate(C, (-17i64) as u64);
-  a.compare(A, C);
-  a.condition(4, probe);
-  a.jump(p.stack_exhausted);
-  a.bind(installed);
-  a.mov(STACK_FLOOR, DI);
-  a.lea(A, DI, PAGE_BYTES as i64);
-  a.store(CONTEXT, STACK_TOP, A);
-  a.address(A, reserved);
-  a.mov(R11, STACK_FLOOR);
-  a.jump(p.grow_stack);
-  a.bind(reserved);
+  if a.target.macos() { darwin::initial_stack(a, p); }
+  else { linux_stack(a, p); }
   a.start_stack(STACK_TOP);
   if p.parallel {
   let width = if profile.is_some() { 1 } else { grants.map_or(1, |plan| plan.thread_width()) };
@@ -573,6 +537,47 @@ src/native/platform.vva emit
   index += 1;
   }
   a.call(entry_label);
+src/native/platform.vva linux_stack
+  fn linux_stack(a: &mut Assembler, p: Platform) {
+  super::helper_site(a, Span::default());
+  let probe = a.label();
+  let collision = a.label();
+  let installed = a.label();
+  let reserved = a.label();
+  a.load(DI, CONTEXT, INITIAL_STACK);
+  a.immediate(C, !(PAGE_BYTES - 1));
+  a.rr(0x21, DI, C, true);
+  a.immediate(C, PAGE_BYTES);
+  a.rr(0x29, DI, C, true);
+  a.condition(2, p.stack_exhausted);
+  a.bind(probe);
+  a.immediate(C, PAGE_BYTES);
+  a.rr(0x29, DI, C, true);
+  a.condition(2, p.stack_exhausted);
+  a.immediate(SI, 2 * PAGE_BYTES);
+  acquire_stack(a, collision, p.stack_exhausted);
+  a.lea(DI, DI, PAGE_BYTES as i64);
+  a.immediate(SI, PAGE_BYTES);
+  protect(a, 3);
+  a.condition(9, installed);
+  a.lea(DI, DI, -(PAGE_BYTES as i64));
+  a.immediate(SI, 2 * PAGE_BYTES);
+  release_stack(a, p.stack_exhausted);
+  a.jump(p.stack_exhausted);
+  a.bind(collision);
+  a.immediate(C, (-17i64) as u64);
+  a.compare(A, C);
+  a.condition(4, probe);
+  a.jump(p.stack_exhausted);
+  a.bind(installed);
+  a.mov(STACK_FLOOR, DI);
+  a.lea(A, DI, PAGE_BYTES as i64);
+  a.store(CONTEXT, STACK_TOP, A);
+  a.address(A, reserved);
+  a.mov(R11, STACK_FLOOR);
+  a.jump(p.grow_stack);
+  a.bind(reserved);
+  }
 src/native/platform.vva memory
   .copy_bytes(true,true)
   .copy_bytes(false,true)
@@ -585,8 +590,75 @@ src/native/platform.vva io
   .bind(p.file_open)
   stack_check(a,p,8,None)
   .call(p.open_beneath)
+owner src/native/platform/darwin.vva darwin 36e5cc45e8a5170371fac1f2fa568443e2cd97cd82cd39b0d203e10a189e9e1c
+src/native/platform/darwin.vva initial_stack
+  fn initial_stack(a: &mut Assembler, p: Platform) {
+  super::super::helper_site(a, Span::default());
+  let attempt = a.label();
+  let refused = a.label();
+  let ready = a.label();
+  a.immediate(R11, p.stack_bytes);
+  a.bind(attempt);
+  a.lea(SI, R11, GUARD as i64);
+  anonymous(a);
+  a.test(A, true);
+  a.condition(8, refused);
+  a.mov(DI, A);
+  a.immediate(SI, GUARD);
+  a.immediate(D, 0);
+  a.platform_call(10);
+  a.test(A, true);
+  a.condition(9, ready);
+  a.lea(SI, R11, GUARD as i64);
+  a.platform_call(11);
+  a.test(A, true);
+  a.condition(8, p.stack_exhausted);
+  a.bind(refused);
+  a.shift(R11, 5, 1);
+  a.immediate(C, !(PAGE_BYTES - 1));
+  a.rr(0x21, R11, C, true);
+  a.test(R11, true);
+  a.condition(5, attempt);
+  a.jump(p.stack_exhausted);
+  a.bind(ready);
+  a.lea(STACK_FLOOR, DI, GUARD as i64);
+  a.mov(A, STACK_FLOOR);
+  a.rr(0x01, A, R11, true);
+  a.store(CONTEXT, STACK_TOP, A);
+  }
+src/native/platform/darwin.vva stack
+  fn stack(a: &mut Assembler, p: Platform) {
+  a.bind(p.grow_stack);
+  a.bind(p.trim_stack);
+  a.mov(R11, A);
+  a.immediate(A, 0);
+  a.jump_register(R11);
+  }
+src/native/platform/darwin.vva remap
+  fn remap(a: &mut Assembler, p: Platform) {
+  let done = a.label();
+  a.mov(SI, D);
+  anonymous(a);
+  a.test(A, true);
+  a.condition(8, done);
+  a.mov(R11, A);
+  a.mov(DI, A);
+  a.load(SI, CONTEXT, MEMORY_ARGUMENTS);
+  a.load(C, CONTEXT, MEMORY_ARGUMENTS + 8);
+  a.load(D, CONTEXT, MEMORY_ARGUMENTS + 16);
+  a.compare(C, D);
+  a.cmov(C, D, 7);
+  a.copy_bytes(false, true);
+  a.load(DI, CONTEXT, MEMORY_ARGUMENTS);
+  a.load(SI, CONTEXT, MEMORY_ARGUMENTS + 8);
+  a.platform_call(11);
+  a.test(A, true);
+  a.condition(8, p.heap_exhausted);
+  a.mov(A, R11);
+  a.bind(done);
+  }
 owner src/native/preparation.vva shared 270f25ac26dc89966af45e04feebe7c8d3bbe9d4b10e08533bfc5029ba872c60
-owner src/native/process.vva linux a5372b541d5adffbdae596b7cc5ef48014c9b4ad3effd54b4d541d9d7b6b608e
+owner src/native/process.vva linux 47cc392b3465c125f719b2f726c58255f1195970ac2f04d79e47e17298072c53
 src/native/process.vva files
   helper_frame(a,p,160)
   .restore_frame()
@@ -961,8 +1033,8 @@ src/native/workers.vva emit
   byte_io(a,p,ready,true)
   file_io(a,p,ready,false)
   file_io(a,p,ready,true)
-owner src/target.vva shared cc2ad6e9f4782407ca268218b53085da2436b8c41f719c0916b2f245b5dbd623
-owner src/x86.vva encoder f7e54da6a3d4acfa7fc13c2e2d04709f5170a15ff1cfbeb5a7c5925db06748df
+owner src/target.vva shared 54d3acd2ecafc6a4446e549a6d0a28075811b1a76e131213cffeff4f54ce7cd0
+owner src/x86.vva encoder 83194f3e2dbdd3d1771b0c0c705364b26f8b6a3fe14068614568502c2a8c6baa
 src/x86.vva raw_bytes
   .bytes.extend_from_slice(bytes)
 src/x86.vva append_fragment
@@ -1316,10 +1388,10 @@ src/x86.vva f64_to_int
   .output(reg)
   .bytes.push(0xf2)
   .raw_bytes(&[0x0f,0x2c,0xc0|((reg&7)<<3)|(xmm&7)])
-src/x86.vva finish
+src/x86.vva finish_image
   &mutself.bytes
   .bytes[reference.at+byte]=((displacementasu64)>>(byte*8usize))asu8;
-owner src/x86/aarch64.vva encoder 48d4b32b3d1eb86869d8c9e056b64d23dcabd3c2df7ac6629ec3ee47b96d70c8
+owner src/x86/aarch64.vva encoder 210f8f988bfad735e66db16071f98ea952bbeb41d16fc46704d934e6852c0d6d
 src/x86/aarch64.vva reg
   fn reg(r: u8) -> u32 {
   if r < 9 { 9 + r as u32 } else { 10 + r as u32 }
@@ -1347,6 +1419,71 @@ src/x86/aarch64.vva arm_return
   self.arm_pop(LINK);
   self.arm(0xd65f03c0);
   }
+owner src/x86/darwin.vva encoder 02e261bf26c89505f771bb44a7c48fe758d123affa7ead800455fa53302a9669
+src/x86/darwin.vva darwin_entry
+  fn darwin_entry(&mut self) {
+  self.arm(0xa9bd7bfd);
+  self.arm(0x910003fd);
+  self.arm(0x2a0003e0);
+  self.arm(0xa90107e0);
+  self.arm(0xf90013e2);
+  self.arm(0x910043ed);
+  self.arm(0xd51b441f);
+  }
+src/x86/darwin.vva darwin_import
+  fn darwin_import(&mut self, symbol: &str) {
+  let mut index = 0usize;
+  while index < self.imports.len() && self.imports[index].as_str() != symbol { index += 1; }
+  if index == self.imports.len() { self.imports.push(symbol.to_string()); }
+  self.arm_fixups.push(aarch64::Fixup {
+  at: self.bytes.len(), site: self.site, kind: aarch64::Use::Import(index),
+  });
+  self.arm(0x94000000);
+  }
+src/x86/darwin.vva darwin_call
+  fn darwin_call(&mut self, operation: u64) {
+  let symbol = match operation {
+  0 => "_read",
+  1 => "_write",
+  9 => "_mmap",
+  10 => "_mprotect",
+  11 => "_munmap",
+  13 => "_signal",
+  60 => "__exit",
+  228 => "_clock_gettime",
+  318 => "_getentropy",
+  _ => { self.fail("unavailable macOS system operation"); return; }
+  };
+  self.arm(0xd10103ff);
+  self.arm(0xa9002fea);
+  self.arm(0xa90137ec);
+  self.arm(0xa9023fee);
+  self.arm(0xa90347f0);
+  let args = [DI, SI, D, R10, R8, R9];
+  for arg in 0usize..6usize {
+  self.arm_rr(0x89, arg as u32, arm_reg(args[arg]), true);
+  }
+  if operation == 9 { self.arm_const(3, 0x1002); }
+  if operation == 13 { self.arm_const(1, 1); }
+  self.darwin_import(symbol);
+  if operation == 60 { return; }
+  if operation == 10 || operation == 11 || operation == 228 || operation == 318 {
+  self.arm(0x93407c00);
+  }
+  self.arm(0xb100041f);
+  self.arm(0x54000081);
+  self.darwin_import("___error");
+  self.arm(0xb9400000);
+  self.arm(0xcb0003e0);
+  self.arm(0xaa0003e9);
+  self.arm(0xa9402fea);
+  self.arm(0xa94137ec);
+  self.arm(0xa9423fee);
+  self.arm(0xa94347f0);
+  self.arm(0x910103ff);
+  }
+  }
+owner src/x86/macho.vva encoder e4569eb32d2a7b55f41aa698fdfd84324cd982853b8a6acebc8b151c03408e7e
 owner src/x86/units.vva encoder f274c4941670cb775e335f26d2b46fce4200d3e901e33df48a5ad2c566876eb5
 src/x86/units.vva message_immediate
   .bytes.push(0xb8u8|(reg&7u8))

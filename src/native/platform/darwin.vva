@@ -1,0 +1,113 @@
+//! The Darwin mapping is a single owned interval. Never request a fixed
+//! address or infer a writable range from an address passed to _main.
+use super::*;
+
+const GUARD: u64 = 16384;
+
+fn anonymous(a: &mut Assembler) {
+    a.immediate(DI, 0);
+    a.immediate(D, 3);
+    a.immediate(R8, !0u64);
+    a.immediate(R9, 0);
+    a.platform_call(9);
+}
+
+// The logical limit can be a multiple of 4 KiB. Darwin rounds only the
+// mapping's high end, which lies beyond the published top in that case.
+pub(super) fn initial_stack(a: &mut Assembler, p: Platform) {
+    super::super::helper_site(a, Span::default());
+    let attempt = a.label();
+    let refused = a.label();
+    let ready = a.label();
+    a.immediate(R11, p.stack_bytes);
+    a.bind(attempt);
+    a.lea(SI, R11, GUARD as i64);
+    anonymous(a);
+    a.test(A, true);
+    a.condition(8, refused);
+    a.mov(DI, A);
+    a.immediate(SI, GUARD);
+    a.immediate(D, 0);
+    a.platform_call(10);
+    a.test(A, true);
+    a.condition(9, ready);
+    a.lea(SI, R11, GUARD as i64);
+    a.platform_call(11);
+    a.test(A, true);
+    a.condition(8, p.stack_exhausted);
+    a.bind(refused);
+    a.shift(R11, 5, 1);
+    a.immediate(C, !(PAGE_BYTES - 1));
+    a.rr(0x21, R11, C, true);
+    a.test(R11, true);
+    a.condition(5, attempt);
+    a.jump(p.stack_exhausted);
+    a.bind(ready);
+    a.lea(STACK_FLOOR, DI, GUARD as i64);
+    a.mov(A, STACK_FLOOR);
+    a.rr(0x01, A, R11, true);
+    a.store(CONTEXT, STACK_TOP, A);
+}
+
+// The entire accepted stack is already accessible. Return failure through
+// the caller's cold continuation so the trap retains the caller's site.
+pub(super) fn stack(a: &mut Assembler, p: Platform) {
+    a.bind(p.grow_stack);
+    a.bind(p.trim_stack);
+    a.mov(R11, A);
+    a.immediate(A, 0);
+    a.jump_register(R11);
+}
+
+// No mremap on Darwin. The old mapping is owned until the replacement
+// exists and contains its full live prefix. Keep a failed allocation's
+// negative errno for the common allocator refusal path.
+pub(super) fn remap(a: &mut Assembler, p: Platform) {
+    let done = a.label();
+    a.mov(SI, D);
+    anonymous(a);
+    a.test(A, true);
+    a.condition(8, done);
+    a.mov(R11, A);
+    a.mov(DI, A);
+    a.load(SI, CONTEXT, MEMORY_ARGUMENTS);
+    a.load(C, CONTEXT, MEMORY_ARGUMENTS + 8);
+    a.load(D, CONTEXT, MEMORY_ARGUMENTS + 16);
+    a.compare(C, D);
+    a.cmov(C, D, 7);
+    a.copy_bytes(false, true);
+    a.load(DI, CONTEXT, MEMORY_ARGUMENTS);
+    a.load(SI, CONTEXT, MEMORY_ARGUMENTS + 8);
+    a.platform_call(11);
+    a.test(A, true);
+    a.condition(8, p.heap_exhausted);
+    a.mov(A, R11);
+    a.bind(done);
+}
+
+// Darwin errno values are part of the caller's host ABI. Retain both
+// the numeric value and its Darwin name in the diagnostic.
+pub(super) fn errno_name(number: i64) -> &'static str {
+    let names = [
+        "EUNKNOWN", "EPERM", "ENOENT", "ESRCH", "EINTR", "EIO",
+        "ENXIO", "E2BIG", "ENOEXEC", "EBADF", "ECHILD", "EDEADLK",
+        "ENOMEM", "EACCES", "EFAULT", "ENOTBLK", "EBUSY", "EEXIST",
+        "EXDEV", "ENODEV", "ENOTDIR", "EISDIR", "EINVAL", "ENFILE",
+        "EMFILE", "ENOTTY", "ETXTBSY", "EFBIG", "ENOSPC", "ESPIPE",
+        "EROFS", "EMLINK", "EPIPE", "EDOM", "ERANGE", "EAGAIN",
+        "EINPROGRESS", "EALREADY", "ENOTSOCK", "EDESTADDRREQ", "EMSGSIZE", "EPROTOTYPE",
+        "ENOPROTOOPT", "EPROTONOSUPPORT", "ESOCKTNOSUPPORT", "ENOTSUP", "EPFNOSUPPORT", "EAFNOSUPPORT",
+        "EADDRINUSE", "EADDRNOTAVAIL", "ENETDOWN", "ENETUNREACH", "ENETRESET", "ECONNABORTED",
+        "ECONNRESET", "ENOBUFS", "EISCONN", "ENOTCONN", "ESHUTDOWN", "ETOOMANYREFS",
+        "ETIMEDOUT", "ECONNREFUSED", "ELOOP", "ENAMETOOLONG", "EHOSTDOWN", "EHOSTUNREACH",
+        "ENOTEMPTY", "EPROCLIM", "EUSERS", "EDQUOT", "ESTALE", "EREMOTE",
+        "EBADRPC", "ERPCMISMATCH", "EPROGUNAVAIL", "EPROGMISMATCH", "EPROCUNAVAIL", "ENOLCK",
+        "ENOSYS", "EFTYPE", "EAUTH", "ENEEDAUTH", "EPWROFF", "EDEVERR",
+        "EOVERFLOW", "EBADEXEC", "EBADARCH", "ESHLIBVERS", "EBADMACHO", "ECANCELED",
+        "EIDRM", "ENOMSG", "EILSEQ", "ENOATTR", "EBADMSG", "EMULTIHOP",
+        "ENODATA", "ENOLINK", "ENOSR", "ENOSTR", "EPROTO", "ETIME",
+        "EOPNOTSUPP", "ENOPOLICY", "ENOTRECOVERABLE", "EOWNERDEAD", "EQFULL", "ENOTCAPABLE",
+    ];
+    if number < 0 || number as usize >= names.len() { "EUNKNOWN" }
+    else { names[number as usize] }
+}

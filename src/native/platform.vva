@@ -1,4 +1,5 @@
-//! Linux process entry and capability leaves over real machine addresses.
+//! Process entry and capability leaves over real machine addresses.
+mod darwin;
 use super::Entry;
 use crate::diagnostic::{Diagnostic, Span};
 use crate::x86::*;
@@ -320,7 +321,7 @@ pub fn emit(a: &mut Assembler, p: Platform, entry_label: Label, entry: &Entry, p
     a.address(SI, p.signal_action);
     a.immediate(D, 0);
     a.immediate(R10, 8);
-    if a.target.aarch64() { a.linux_call(13); } else { a.syscall(); }
+    if a.target.aarch64() { a.platform_call(13); } else { a.syscall(); }
     let signals_ready = a.label();
     a.test(A, true);
     a.condition(9, signals_ready);
@@ -332,50 +333,8 @@ pub fn emit(a: &mut Assembler, p: Platform, entry_label: Label, entry: &Entry, p
     a.jump(p.trap);
     a.bind(signals_ready);
 
-    // Probe below the original stack for a guard and one usable page.
-    // The top is bounded by the aligned kernel SP, even on the first probe.
-    super::helper_site(a, Span::default());
-    let probe = a.label();
-    let collision = a.label();
-    let installed = a.label();
-    let reserved = a.label();
-    a.load(DI, CONTEXT, INITIAL_STACK);
-    a.immediate(C, !(PAGE_BYTES - 1));
-    a.rr(0x21, DI, C, true);
-    a.immediate(C, PAGE_BYTES);
-    a.rr(0x29, DI, C, true);
-    a.condition(2, p.stack_exhausted);
-    a.bind(probe);
-    a.immediate(C, PAGE_BYTES);
-    a.rr(0x29, DI, C, true);
-    a.condition(2, p.stack_exhausted);
-    a.immediate(SI, 2 * PAGE_BYTES);
-    acquire_stack(a, collision, p.stack_exhausted);
-    a.lea(DI, DI, PAGE_BYTES as i64);
-    a.immediate(SI, PAGE_BYTES);
-    protect(a, 3);
-    a.condition(9, installed);
-    a.lea(DI, DI, -(PAGE_BYTES as i64));
-    a.immediate(SI, 2 * PAGE_BYTES);
-    release_stack(a, p.stack_exhausted);
-    a.jump(p.stack_exhausted);
-    a.bind(collision);
-    a.immediate(C, (-17i64) as u64); // EEXIST on the initial kernel stack.
-    a.compare(A, C);
-    a.condition(4, probe);
-    a.jump(p.stack_exhausted);
-    a.bind(installed);
-    a.mov(STACK_FLOOR, DI);
-    a.lea(A, DI, PAGE_BYTES as i64);
-    a.store(CONTEXT, STACK_TOP, A);
-
-    // A zero minimum requests the rest of the ceiling as address space, before
-    // any other mapping can take its place. Reuse the
-    // same guarded extension transaction before switching stacks.
-    a.address(A, reserved);
-    a.mov(R11, STACK_FLOOR);
-    a.jump(p.grow_stack);
-    a.bind(reserved);
+    if a.target.macos() { darwin::initial_stack(a, p); }
+    else { linux_stack(a, p); }
     a.start_stack(STACK_TOP);
     if p.parallel {
         let width = if profile.is_some() { 1 } else { grants.map_or(1, |plan| plan.thread_width()) };
@@ -495,15 +454,17 @@ pub fn emit(a: &mut Assembler, p: Platform, entry_label: Label, entry: &Entry, p
     a.condition(5, exiting);
     a.load(DI, CONTEXT, EXIT_STATUS);
     a.bind(exiting);
-    a.linux_call(60);
+    a.platform_call(60);
     a.halt();
 
     if p.parallel { super::parallel::emit(a, p); }
-    stack(a, p);
+    if a.target.macos() { darwin::stack(a, p); } else { stack(a, p); }
     memory(a, p);
     io(a, p);
-    super::process::emit(a, p);
-    super::network::emit(a, p);
+    if !a.target.macos() {
+        super::process::emit(a, p);
+        super::network::emit(a, p);
+    }
     for index in 0..wide_values.len() {
         if let Some(label) = wide_values[index] {
             a.bind(label);
@@ -517,10 +478,57 @@ pub fn emit(a: &mut Assembler, p: Platform, entry_label: Label, entry: &Entry, p
     }
 }
 
+fn linux_stack(a: &mut Assembler, p: Platform) {
+    // Probe below the original stack for a guard and one usable page.
+    // The top is bounded by the aligned kernel SP, even on the first probe.
+    super::helper_site(a, Span::default());
+    let probe = a.label();
+    let collision = a.label();
+    let installed = a.label();
+    let reserved = a.label();
+    a.load(DI, CONTEXT, INITIAL_STACK);
+    a.immediate(C, !(PAGE_BYTES - 1));
+    a.rr(0x21, DI, C, true);
+    a.immediate(C, PAGE_BYTES);
+    a.rr(0x29, DI, C, true);
+    a.condition(2, p.stack_exhausted);
+    a.bind(probe);
+    a.immediate(C, PAGE_BYTES);
+    a.rr(0x29, DI, C, true);
+    a.condition(2, p.stack_exhausted);
+    a.immediate(SI, 2 * PAGE_BYTES);
+    acquire_stack(a, collision, p.stack_exhausted);
+    a.lea(DI, DI, PAGE_BYTES as i64);
+    a.immediate(SI, PAGE_BYTES);
+    protect(a, 3);
+    a.condition(9, installed);
+    a.lea(DI, DI, -(PAGE_BYTES as i64));
+    a.immediate(SI, 2 * PAGE_BYTES);
+    release_stack(a, p.stack_exhausted);
+    a.jump(p.stack_exhausted);
+    a.bind(collision);
+    a.immediate(C, (-17i64) as u64); // EEXIST on the initial kernel stack.
+    a.compare(A, C);
+    a.condition(4, probe);
+    a.jump(p.stack_exhausted);
+    a.bind(installed);
+    a.mov(STACK_FLOOR, DI);
+    a.lea(A, DI, PAGE_BYTES as i64);
+    a.store(CONTEXT, STACK_TOP, A);
+
+    // A zero minimum requests the rest of the ceiling as address space, before
+    // any other mapping can take its place. Reuse the
+    // same guarded extension transaction before switching stacks.
+    a.address(A, reserved);
+    a.mov(R11, STACK_FLOOR);
+    a.jump(p.grow_stack);
+    a.bind(reserved);
+}
+
 pub(super) fn syscall_retry(a: &mut Assembler, number: u64) {
     let retry = a.label();
     a.bind(retry);
-    a.linux_call(number);
+    a.platform_call(number);
     a.immediate(C, (-4i64) as u64);
     a.compare(A, C);
     a.condition(4, retry);
@@ -729,7 +737,7 @@ fn memory(a: &mut Assembler, p: Platform) {
     a.immediate(R10, 0x22);
     a.immediate(R8, !0u64);
     a.immediate(R9, 0);
-    a.linux_call(9);
+    a.platform_call(9);
     a.immediate(C, (-4095i64) as u64);
     a.compare(A, C);
     a.condition(2, mapped);
@@ -758,8 +766,11 @@ fn memory(a: &mut Assembler, p: Platform) {
     a.load(DI, CONTEXT, MEMORY_ARGUMENTS);
     a.load(SI, CONTEXT, MEMORY_ARGUMENTS + 8);
     a.load(D, CONTEXT, MEMORY_ARGUMENTS + 16);
-    a.immediate(R10, 1); // MREMAP_MAYMOVE
-    a.linux_call(25);
+    if a.target.macos() { darwin::remap(a, p); }
+    else {
+        a.immediate(R10, 1); // MREMAP_MAYMOVE
+        a.linux_call(25);
+    }
     a.immediate(C, (-4095i64) as u64);
     a.compare(A, C);
     a.condition(2, remapped);
@@ -777,7 +788,7 @@ fn memory(a: &mut Assembler, p: Platform) {
     a.ret();
 
     a.bind(p.unmap);
-    a.linux_call(11);
+    a.platform_call(11);
     a.ret();
 
     a.bind(p.copy);
@@ -818,7 +829,10 @@ fn argument_address(a: &mut Assembler, invalid: Label) {
     a.condition(3, invalid);
     a.mov(A, DI);
     a.shift(A, 4, 3);
-    a.lea(R8, R9, 16);
+    if a.target.macos() {
+        a.load(R8, R9, 8); // argv supplied separately to main
+        a.lea(R8, R8, 8);
+    } else { a.lea(R8, R9, 16); }
     a.rr(0x01, R8, A, true);
     a.load(SI, R8, 0);
 }
@@ -895,7 +909,7 @@ fn stream_write(a: &mut Assembler, label: Label, fd: u64) {
 }
 
 fn io(a: &mut Assembler, p: Platform) {
-    super::storage::beneath(a, p);
+    if !a.target.macos() { super::storage::beneath(a, p); }
     let invalid = a.label();
     let open_result = a.label();
     a.bind(p.argument_count);
@@ -946,6 +960,13 @@ fn io(a: &mut Assembler, p: Platform) {
     a.store(CONTEXT, EXIT_STATUS, DI);
     a.immediate(A, 0);
     a.ret();
+
+    if a.target.macos() {
+        a.bind(invalid);
+        a.immediate(A, (-22i64) as u64);
+        a.ret();
+        return;
+    }
 
     a.bind(p.directory_open);
     super::diagnostics::operation(a, 1000);
@@ -1144,7 +1165,7 @@ pub(super) fn message_data(a: &mut Assembler, label: Label, bytes: &mut Vec<u8>,
     }
     put(bytes, table, text.len() as u64, 8);
     for index in 0..text.len() {
-        let address = IMAGE_BASE + CODE_OFFSET as u64 + offset as u64 + bytes.len() as u64;
+        let address = text_pointer(a, offset, table + index * 16, bytes.len());
         put(bytes, table + 8 + index * 16, address, 8);
         put(
             bytes,
@@ -1155,6 +1176,13 @@ pub(super) fn message_data(a: &mut Assembler, label: Label, bytes: &mut Vec<u8>,
         bytes.extend_from_slice(text[index].as_bytes());
         bytes.push(b'\n');
     }
+}
+
+// The Mach-O linker may slide the data section. Store distances from the
+// row base in R8, including for trap messages printed before stack setup.
+pub(super) fn text_pointer(a: &Assembler, offset: usize, row: usize, text: usize) -> u64 {
+    if a.target.macos() { (text - row) as u64 }
+    else { IMAGE_BASE + CODE_OFFSET as u64 + offset as u64 + text as u64 }
 }
 
 pub(super) fn put(bytes: &mut [u8], at: usize, value: u64, count: usize) {
@@ -1184,6 +1212,9 @@ pub fn elf(image: Vec<u8>, data_offset: usize, target: crate::target::Target) ->
 
 /// Header-only form for a linker that already streamed all encoded bytes.
 pub(super) fn elf_header(image_length: usize, data_offset: usize, target: crate::target::Target) -> Result<Vec<u8>, Diagnostic> {
+    if target.macos() {
+        return Err(Diagnostic::new(Span::default(), "E_EMIT", "macOS requires Mach-O"));
+    }
     let failure = "ELF image exceeds its address representation";
     if data_offset > image_length || data_offset % PAGE_BYTES as usize != 0 {
         return Err(Diagnostic::new(
@@ -1224,4 +1255,9 @@ pub(super) fn elf_header(image_length: usize, data_offset: usize, target: crate:
     put(&mut output, 180, 6, 4);
     put(&mut output, 224, 16, 8);
     Ok(output)
+}
+
+pub(super) fn errno_name(a: &Assembler, number: i64) -> &'static str {
+    if a.target.macos() { darwin::errno_name(number) }
+    else { crate::runtime_diagnostics::errno_name(number) }
 }

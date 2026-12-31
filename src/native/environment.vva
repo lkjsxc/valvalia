@@ -22,10 +22,14 @@ pub(super) fn emit(a: &mut Assembler, p: Platform) {
     // startup value pointer or zero; keep SI/D/R11 for the copy operation.
     a.bind(p.environment_lookup);
     a.load(R8, CONTEXT, 0); // INITIAL_STACK
-    a.load(A, R8, 0);
-    a.lea(A, A, 2); // argc + argv's terminator
-    a.shift(A, 4, 3);
-    a.rr(0x01, R8, A, true);
+    if a.target.macos() {
+        a.load(R8, R8, 16); // envp supplied separately to main
+    } else {
+        a.load(A, R8, 0);
+        a.lea(A, A, 2); // argc + argv's terminator
+        a.shift(A, 4, 3);
+        a.rr(0x01, R8, A, true);
+    }
     let row = a.label();
     let next = a.label();
     let compare = a.label();

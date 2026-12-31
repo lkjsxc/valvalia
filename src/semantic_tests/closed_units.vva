@@ -316,6 +316,43 @@ mod x86_tests {
             }
         }
     }
+    pub fn macho_relocations_respect_section_boundaries() {
+        for case in 0usize..6usize {
+            let mut a = Assembler::for_target(crate::target::Target::MacosAarch64);
+            let text = a.label();
+            let data = a.label();
+            a.location(7, 42, 9);
+            a.bind(text);
+            a.address(R8, data);
+            a.jump(if case == 1 { data } else { text });
+            a.relative_entry(if case == 2 { data } else { text });
+            if case == 4 { a.linux_call(0); }
+            if case == 5 { a.platform_call(3); }
+            a.location(9, 17, 3);
+            a.data_label(data, if case == 3 { 57usize } else { 48usize });
+            while a.bytes.len() < 56 { a.bytes.push(0); }
+            match a.finish_image(Some(48)) {
+                Ok(bytes) => {
+                    assert_eq!(case, 0usize);
+                    // 400-byte header, 48 bytes of text, 8 bytes of data.
+                    // ADRP/ADD x17 has a zero addend for the linker. The
+                    // local branch and table displacement are already final.
+                    let words = [0x90000011u32, 0x91000231, 0x17fffffe, 0xfffffff0];
+                    let mut code = Vec::new();
+                    for word in words { code.extend_from_slice(&word.to_le_bytes()); }
+                    assert_eq!(&bytes[428..444], &code[..]);
+                    // PAGEOFF12 at 32, PAGE21 at 28, local symbol zero.
+                    let records = [32u8,0,0,0, 0,0,0,0x4c, 28,0,0,0, 0,0,0,0x3d];
+                    assert_eq!(&bytes[456..472], &records[..]);
+                }
+                Err(problem) => {
+                    assert!(case != 0);
+                    assert_eq!((problem.file, problem.line, problem.column), (7, 42, 9));
+                    assert_eq!(problem.code, "E_EMIT");
+                }
+            }
+        }
+    }
     pub fn encoding_errors_retain_the_ir_location() {
         let mut a = Assembler::new();
         let far = a.label();
@@ -348,5 +385,6 @@ pub fn run() -> usize {
     x86_tests::encoding_errors_retain_the_ir_location();
     x86_tests::aarch64_calls_addresses_and_memory();
     x86_tests::aarch64_relocation_limits();
-    16usize
+    x86_tests::macho_relocations_respect_section_boundaries();
+    17usize
 }

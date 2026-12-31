@@ -77,6 +77,17 @@ Firmware and interrupt veneers have separate stack contracts. UEFI and
 its user image retain fixed stacks. The independent host broker uses the
 kernel stack. None of these paths acquires a managed Linux stack.
 
+## macOS arm64 ownership
+
+The [Mach-O entry](macos-arm64.md) keeps the host frame on the system
+stack. Logical calls use the same return word and checks as Linux
+AArch64. Before entry, the runtime reserves a separate anonymous mapping
+with a 16 KiB guard at its low end. If installing the guard fails, release
+exactly that mapping before retrying a smaller one. A failed release is
+terminal. The accepted mapping covers the entire usable interval until
+process exit. The floor never moves. A failed check takes the caller's
+located R0008 continuation directly.
+
 ## Reproduction
 
 `bash tools/resource-test.sh target/valvalia` checks the memory limits,

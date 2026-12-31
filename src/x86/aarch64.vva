@@ -26,23 +26,42 @@ fn predicate(cc: u8) -> u32 {
     codes[cc as usize]
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Use {
+    Branch(Label),
+    Address(Label, u32),
+    Import(usize),
+}
 pub(super) struct Fixup {
-    at: usize,
-    label: Label,
-    site: Span,
-    // A branch occupies one word. Address materialization uses ADRP and ADD.
-    address: Option<u32>,
+    pub at: usize,
+    pub site: Span,
+    pub kind: Use,
 }
 fn patch(bytes: &mut [u8], at: usize, word: u32) {
     for i in 0usize..4usize { bytes[at + i] = (word >> (i * 8usize)) as u8; }
 }
-pub(super) fn relocate(bytes: &mut [u8], labels: &[Option<usize>], fixups: &[Fixup]) -> Result<(), Diagnostic> {
+pub(super) fn relocate(bytes: &mut [u8], labels: &[Option<usize>], fixups: &[Fixup], object_data: Option<usize>) -> Result<(), Diagnostic> {
     for fixup in fixups {
-        let Some(Some(target)) = labels.get(fixup.label) else {
+        let label = match fixup.kind {
+            Use::Branch(label) | Use::Address(label, _) => label,
+            Use::Import(_) => {
+                if object_data.is_none() {
+                    return Err(Diagnostic::new(fixup.site, "E_EMIT", "external call needs an object linker"));
+                }
+                continue;
+            }
+        };
+        let Some(Some(target)) = labels.get(label) else {
             return Err(Diagnostic::new(fixup.site, "E_EMIT", "unbound AArch64 label"));
         };
         let at = fixup.at;
-        if let Some(dst) = fixup.address {
+        if let Use::Address(_, dst) = fixup.kind {
+            if object_data.is_some() {
+                // The linker chooses the pages of both sections.
+                patch(bytes, at, 0x90000000 | dst);
+                patch(bytes, at + 4, 0x91000000 | (dst << 5) | dst);
+                continue;
+            }
             // The code starts on a 4 KiB boundary in the executable.
             let pages = (*target >> 12) as i64 - (at >> 12) as i64;
             if pages < -1048576i64 || pages > 1048575i64 {
@@ -52,6 +71,11 @@ pub(super) fn relocate(bytes: &mut [u8], labels: &[Option<usize>], fixups: &[Fix
             patch(bytes, at, 0x90000000 | ((encoded & 3) << 29) | ((encoded >> 2) << 5) | dst);
             patch(bytes, at + 4, 0x91000000 | ((*target as u32 & 4095) << 10) | (dst << 5) | dst);
         } else {
+            if let Some(data) = object_data {
+                if *target >= data || at + 4 > data {
+                    return Err(Diagnostic::new(fixup.site, "E_EMIT", "Mach-O branch must stay in text"));
+                }
+            }
             let distance = *target as i64 - at as i64;
             if distance % 4 != 0 || distance < -134217728i64 || distance > 134217724i64 {
                 return Err(Diagnostic::new(fixup.site, "E_EMIT", "unaligned or out of range AArch64 branch"));
@@ -71,12 +95,12 @@ impl Assembler {
         self.arm(instruction(op, dst, left, right));
     }
     pub(super) fn arm_address(&mut self, dst: u32, label: Label) {
-        self.arm_fixups.push(Fixup { at: self.bytes.len(), label, site: self.site, address: Some(dst) });
+        self.arm_fixups.push(Fixup { at: self.bytes.len(), site: self.site, kind: Use::Address(label, dst) });
         self.arm(0);
         self.arm(0);
     }
     pub(super) fn arm_branch(&mut self, label: Label) {
-        self.arm_fixups.push(Fixup { at: self.bytes.len(), label, site: self.site, address: None });
+        self.arm_fixups.push(Fixup { at: self.bytes.len(), site: self.site, kind: Use::Branch(label) });
         self.arm(0);
     }
     pub(super) fn arm_if(&mut self, cc: u8, label: Label) {

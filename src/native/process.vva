@@ -196,14 +196,7 @@ fn files(a: &mut Assembler, p: Platform) {
     a.immediate(SI, 0o755);
     syscall(a, 91);
     a.ret();
-    a.bind(p.clock_read);
-    a.immediate(A, 16);
-    a.compare(SI, A);
-    a.condition(2, invalid);
-    a.mov(SI, DI);
-    a.immediate(DI, 1); // CLOCK_MONOTONIC
-    syscall(a, 228);
-    a.ret();
+    monotonic(a, p, invalid);
     a.bind(invalid);
     a.immediate(A, (-22i64) as u64);
     a.ret();
@@ -211,6 +204,18 @@ fn files(a: &mut Assembler, p: Platform) {
     a.raw(b"valvalia\0");
     a.bind(self_path);
     a.raw(b"/proc/self/exe\0");
+}
+
+pub(super) fn monotonic(a: &mut Assembler, p: Platform, invalid: Label) {
+    a.bind(p.clock_read);
+    a.immediate(A, 16);
+    a.compare(SI, A);
+    a.condition(2, invalid);
+    a.mov(SI, DI);
+    let clock = if a.target.macos() { 6u64 } else { 1u64 }; // CLOCK_MONOTONIC
+    a.immediate(DI, clock);
+    super::platform::syscall_retry(a, 228);
+    a.ret();
 }
 
 fn directories(a: &mut Assembler, p: Platform) {

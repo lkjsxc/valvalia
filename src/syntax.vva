@@ -916,7 +916,7 @@ fn cfg_predicate(args: &[String], at: &mut usize, span: Span, configuration: Bui
         }
         let value = &literal[1usize..literal.len() - 1usize];
         return match name {
-            "target_os" => Ok(value == "linux"),
+            "target_os" => Ok(value == configuration.target.os()),
             "target_arch" => Ok(value == configuration.target.arch()),
             "target_family" => Ok(value == "unix"),
             "target_pointer_width" => Ok(value == "64"),

@@ -4,7 +4,8 @@ The toolchain and the stored seed run on Linux x86-64. The same compiler
 can emit a whole-program, static Linux AArch64 executable. Select the target
 explicitly, including when running a cross-built compiler. The default is
 always `x86_64-linux`. No external assembler, linker or target libraries are
-required.
+required. [Apple silicon](macos-arm64.md) uses the same instruction
+encoder and a separate object format and system interface.
 
 ```sh
 target/valvalia build examples/hello.vva --target aarch64-linux --no-store -o target/hello-arm

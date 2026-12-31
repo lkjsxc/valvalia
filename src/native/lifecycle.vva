@@ -7,7 +7,7 @@ fn syscall(a: &mut Assembler, number: u64) {
     let again = a.label();
     a.bind(again);
     super::diagnostics::operation(a, number);
-    a.linux_call(number);
+    a.platform_call(number);
     a.immediate(C, (-4i64) as u64);
     a.compare(A, C);
     a.condition(4, again);
@@ -21,15 +21,28 @@ pub(super) fn entropy(a: &mut Assembler, p: Platform) {
     a.bind(next);
     a.test(SI, true);
     a.condition(4, done);
-    a.immediate(D, 0);
-    syscall(a, 318); // getrandom, without a userspace entropy source.
-    a.test(A, true);
-    a.condition(8, failed);
-    let progressed = a.label();
-    a.condition(5, progressed);
-    a.immediate(A, (-5i64) as u64);
-    a.jump(failed);
-    a.bind(progressed);
+    if a.target.macos() {
+        // getentropy fills a whole chunk of at most 256 bytes or fails.
+        a.mov(R8, SI);
+        a.immediate(A, 256);
+        a.compare(SI, A);
+        a.cmov(SI, A, 7);
+        syscall(a, 318);
+        a.test(A, true);
+        a.condition(8, failed);
+        a.mov(A, SI);
+        a.mov(SI, R8);
+    } else {
+        a.immediate(D, 0);
+        syscall(a, 318); // getrandom, without a userspace entropy source.
+        a.test(A, true);
+        a.condition(8, failed);
+        let progressed = a.label();
+        a.condition(5, progressed);
+        a.immediate(A, (-5i64) as u64);
+        a.jump(failed);
+        a.bind(progressed);
+    }
     a.rr(0x01, DI, A, true);
     a.rr(0x29, SI, A, true);
     a.jump(next);

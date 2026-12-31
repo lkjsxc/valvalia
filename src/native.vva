@@ -76,6 +76,9 @@ pub struct PreparedImage {
 impl PreparedImage {
     pub fn finish(self) -> Result<Image, Diagnostic> {
         let target = self.assembler.target;
+        if target.macos() {
+            return Ok(Image { bytes: self.assembler.finish_image(Some(self.data_offset))? });
+        }
         let image = self.assembler.finish()?;
         Ok(Image { bytes: platform::elf(image, self.data_offset, target)? })
     }
@@ -2350,6 +2353,12 @@ pub(crate) fn prepare_for(
             return Err(Diagnostic::new(Span::default(), "E_TARGET", "profiling and private results require x86_64-linux"));
         }
         for grant in grants {
+            if target.macos() && !matches!(grant, ir::EntryGrant::World | ir::EntryGrant::Stdout
+                | ir::EntryGrant::Stdin | ir::EntryGrant::Stderr | ir::EntryGrant::Arguments
+                | ir::EntryGrant::Clock | ir::EntryGrant::Entropy | ir::EntryGrant::ExitStatus
+                | ir::EntryGrant::Environment(_) | ir::EntryGrant::EnvironmentValue(_)) {
+                return Err(Diagnostic::new(Span::default(), "E_TARGET", "entry capability unavailable on aarch64-macos"));
+            }
             if matches!(grant, ir::EntryGrant::Image(_) | ir::EntryGrant::ImagePath(_)
                 | ir::EntryGrant::ForeignCommand(_) | ir::EntryGrant::NullDevice) {
                 return Err(Diagnostic::new(Span::default(), "E_TARGET", "child and foreign grants require x86_64-linux"));
@@ -2564,6 +2573,30 @@ fn prepare_program(
     if let Some(grants) = grants {
         for grant in grants { flags |= grant_flags(grant); }
     }
+    let mut macos_clock = false;
+    if target.macos() {
+        for function in &program.functions {
+            for instruction in &function.body {
+                if let Op::Intrinsic { name, .. } = instruction.op {
+                    if name == IntrinsicOp::ClockRead { macos_clock = true; }
+                    if !name.pure() && !matches!(name, IntrinsicOp::WorldStdout | IntrinsicOp::WorldStdin
+                        | IntrinsicOp::WorldStderr | IntrinsicOp::StdoutWrite | IntrinsicOp::StderrWrite
+                        | IntrinsicOp::StdinRead | IntrinsicOp::WorldArgCount | IntrinsicOp::WorldArgLen
+                        | IntrinsicOp::WorldArgCopy | IntrinsicOp::WorldExitStatus
+                        | IntrinsicOp::WorldClock | IntrinsicOp::ClockRead | IntrinsicOp::ClockUnixSeconds
+                        | IntrinsicOp::ClockUnixNanoseconds | IntrinsicOp::WorldEntropy | IntrinsicOp::EntropyFill
+                        | IntrinsicOp::EnvironmentLen | IntrinsicOp::EnvironmentCopy) {
+                        let site = Span { file: instruction.file.unwrap_or(function.file), line: instruction.line,
+                            column: instruction.column, ..Span::default() };
+                        return Err(Diagnostic::new(site, "E_TARGET", &format!("{} unavailable on aarch64-macos", name.as_str())));
+                    }
+                }
+            }
+        }
+        if flags & !(ENVIRONMENT | SIMD | IMAGE_DATA | ENTROPY | WALL | NANO) != 0u64 {
+            return Err(Diagnostic::new(first_site(selected), "E_TARGET", "native helper unavailable on aarch64-macos"));
+        }
+    }
     let listener_reuse = flags & LISTENER != 0u64;
     let connector = flags & CONNECTOR != 0u64;
     let connect_deadline = flags & CONNECT_DEADLINE != 0u64;
@@ -2750,6 +2783,13 @@ fn prepare_program(
     if unix { unix::emit(&mut a, p); }
     if pipe { unix::emit_pipe(&mut a, p); }
     if unix_listen { unix::emit_listen(&mut a, p); }
+    if macos_clock {
+        let invalid = a.label();
+        process::monotonic(&mut a, p, invalid);
+        a.bind(invalid);
+        a.immediate(A, (-22i64) as u64);
+        a.ret();
+    }
     if entropy { lifecycle::entropy(&mut a, p); }
     if wall_time { lifecycle::wall_time(&mut a, p); }
     if wall_nanoseconds { lifecycle::wall_nanoseconds(&mut a, p); }
@@ -2827,7 +2867,7 @@ fn prepare_program(
             a.region_kind(region);
         }
         runtime_demand.finish_fixed_functions();
-        image_data::emit(&mut a, meaning, &runtime_layout, runtime_functions[0], true)?;
+        image_data::emit(&mut a, meaning, &runtime_layout, runtime_functions[0], !target.macos())?;
     }
     if profile.is_some() {
         for (index, function) in program.functions.iter().enumerate() {
@@ -2842,7 +2882,7 @@ fn prepare_program(
             }
         }
     }
-    if flags & IMAGE_DATA != 0u64 { image_data::emit(&mut a, program, &layout, functions[0], true)?; }
+    if flags & IMAGE_DATA != 0u64 { image_data::emit(&mut a, program, &layout, functions[0], !target.macos())?; }
     let code_end = a.bytes.len();
     let data_offset = (code_end + 4095) & !4095;
     let mut data = Vec::new();

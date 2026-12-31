@@ -13,13 +13,15 @@ sub owner {
     my $role =
         $file =~ m{/(?:table_)?tests\.vva$} ? 'test' :
         $file =~ m{^src/x86} ? 'encoder' :
+        $file eq 'src/native/platform/darwin.vva' ? 'darwin' :
+        $file =~ m{^src/native/(?:platform|environment|diagnostics)\.vva$} ? 'shared' :
         $file =~ m{/uefi/user\.vva$} ? 'user' :
         $file =~ m{/uefi(?:/|\.)} ? 'firmware' :
         $file =~ m{/(?:cache|units|units/claims)\.vva$} ? 'fragment/link' :
         $file =~ m{/(?:image_data|records|units/image_tables|units/table_data)\.vva$} ? 'data' :
         $file =~ m{/profiling\.vva$} ? 'signal' :
-        $file =~ m{/(?:workers|parallel|platform|read_region|child_entry|process|entry|foreign|foreign_session|
-                       connect_deadline|environment|lifecycle|network|readiness|storage|terminal|unix|diagnostics)\.vva$}x ? 'linux' :
+        $file =~ m{/(?:workers|parallel|read_region|child_entry|process|entry|foreign|foreign_session|
+                       connect_deadline|lifecycle|network|readiness|storage|terminal|unix)\.vva$}x ? 'linux' :
         'shared';
     return "owner $file $role " . sha256_hex($source) . "\n";
 }
@@ -57,7 +59,9 @@ sub inventory {
         # Also bind the geometry arguments, branch predicates and order of
         # operations inside the constructors, outgoing areas and veneers.
         if (($file eq 'src/native.vva' && $fn =~ /^(?:invoke|call|stack_check|guarded_frame)$/) ||
-            ($file eq 'src/native/platform.vva' && $fn eq 'emit') ||
+            ($file eq 'src/native/platform.vva' && $fn =~ /^(?:emit|linux_stack)$/) ||
+            ($file eq 'src/native/platform/darwin.vva' && $fn =~ /^(?:initial_stack|stack|remap)$/) ||
+            ($file eq 'src/x86/darwin.vva' && $fn =~ /^(?:darwin_entry|darwin_call|darwin_import)$/) ||
             ($file eq 'src/x86.vva' && $fn =~ /^(?:output|open_frame|restore_frame|enter_arm|leave_arm|resume_join|pad_arguments|release_arguments|rr|push|pop)$/) ||
             ($file eq 'src/x86/aarch64.vva' && $fn =~ /^(?:reg|arm_push|arm_pop|arm_call|arm_return)$/) ||
             ($file =~ m{^src/native/uefi/} && $fn =~ /^(?:enter_firmware|timer|setup_segments)$/)) {
@@ -94,6 +98,13 @@ sub check_controls {
         ['src/native.vva', 'stack_bytes + 8, self.site', 'stack_bytes, self.site'],
         ['src/native/uefi/memory.vva', 'stack_available(a, p, 88, site)', 'stack_available(a, p, 80, site)'],
         ['src/x86.vva', 'self.output(reg);', ''],
+        ['src/x86/darwin.vva', '0xa9bd7bfd', '0xa9be7bfd'],
+        ['src/x86/darwin.vva', '0xa90137ec', '0xa9013fec'],
+        ['src/x86/darwin.vva', '0xa94137ec', '0xa9413fec'],
+        ['src/x86/darwin.vva', '0x910103ff', '0x9100c3ff'],
+        ['src/native/platform/darwin.vva', 'const GUARD: u64 = 16384;', 'const GUARD: u64 = 4096;'],
+        ['src/native/platform/darwin.vva', 'a.condition(9, ready);', 'a.condition(8, ready);'],
+        ['src/native/platform/darwin.vva', 'a.lea(STACK_FLOOR, DI, GUARD as i64);', 'a.mov(STACK_FLOOR, DI);'],
         ['src/x86/aarch64.vva', 'self.arm_push(LINK);', ''],
         ['src/x86/aarch64.vva', 'self.arm_pop(LINK);', 'self.arm_pop(ADDR);'],
         ['src/x86/aarch64.vva', '0xf81f8c00', '0xf81f0c00'],

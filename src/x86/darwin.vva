@@ -1,0 +1,71 @@
+//! Apple ARM64 entry and libSystem calls. The checked stack remains in X13.
+//! X18 is reserved. X29 points at the sole host frame until _exit.
+use super::*;
+
+impl Assembler {
+    pub(super) fn darwin_entry(&mut self) {
+        self.arm(0xa9bd7bfd); // stp x29,x30,[sp,#-48]!
+        self.arm(0x910003fd); // mov x29,sp
+        self.arm(0x2a0003e0); // zero-extend argc
+        self.arm(0xa90107e0); // stp x0,x1,[sp,#16]
+        self.arm(0xf90013e2); // str x2,[sp,#32]
+        self.arm(0x910043ed); // add x13,sp,#16
+        // This entry always terminates through _exit. Use round-to-nearest,
+        // preserve subnormals and disable traps before executing guest code.
+        self.arm(0xd51b441f); // msr fpcr,xzr
+    }
+
+    fn darwin_import(&mut self, symbol: &str) {
+        let mut index = 0usize;
+        while index < self.imports.len() && self.imports[index].as_str() != symbol { index += 1; }
+        if index == self.imports.len() { self.imports.push(symbol.to_string()); }
+        self.arm_fixups.push(aarch64::Fixup {
+            at: self.bytes.len(), site: self.site, kind: aarch64::Use::Import(index),
+        });
+        self.arm(0x94000000); // bl symbol
+    }
+
+    pub(super) fn darwin_call(&mut self, operation: u64) {
+        let symbol = match operation {
+            0 => "_read",
+            1 => "_write",
+            9 => "_mmap",
+            10 => "_mprotect",
+            11 => "_munmap",
+            13 => "_signal",
+            60 => "__exit",
+            228 => "_clock_gettime",
+            318 => "_getentropy",
+            _ => { self.fail("unavailable macOS system operation"); return; }
+        };
+        // Spill all caller-saved logical registers except the result to the
+        // aligned host stack. The linker may also clobber X16 and X17.
+        self.arm(0xd10103ff); // sub sp,sp,#64
+        self.arm(0xa9002fea); // stp x10,x11,[sp]
+        self.arm(0xa90137ec); // stp x12,x13,[sp,#16]
+        self.arm(0xa9023fee); // stp x14,x15,[sp,#32]
+        self.arm(0xa90347f0); // stp x16,x17,[sp,#48]
+        let args = [DI, SI, D, R10, R8, R9];
+        for arg in 0usize..6usize {
+            self.arm_rr(0x89, arg as u32, arm_reg(args[arg]), true);
+        }
+        if operation == 9 { self.arm_const(3, 0x1002); } // MAP_ANON | MAP_PRIVATE
+        if operation == 13 { self.arm_const(1, 1); } // SIG_IGN
+        self.darwin_import(symbol);
+        if operation == 60 { return; } // _exit is followed by a trap.
+        if operation == 10 || operation == 11 || operation == 228 || operation == 318 {
+            self.arm(0x93407c00); // sxtw x0,w0
+        }
+        self.arm(0xb100041f); // cmn x0,#1
+        self.arm(0x54000081); // b.ne success
+        self.darwin_import("___error");
+        self.arm(0xb9400000); // ldr w0,[x0]
+        self.arm(0xcb0003e0); // neg x0,x0
+        self.arm(0xaa0003e9); // mov x9,x0
+        self.arm(0xa9402fea); // ldp x10,x11,[sp]
+        self.arm(0xa94137ec); // ldp x12,x13,[sp,#16]
+        self.arm(0xa9423fee); // ldp x14,x15,[sp,#32]
+        self.arm(0xa94347f0); // ldp x16,x17,[sp,#48]
+        self.arm(0x910103ff); // add sp,sp,#64
+    }
+}

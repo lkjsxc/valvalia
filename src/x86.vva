@@ -1,6 +1,8 @@
 //! Shared native operations and x86-64 encoding. AArch64 has its own
 //! encoder and relocations. Neither encoder selects IR operations.
 mod aarch64;
+mod darwin;
+mod macho;
 use aarch64::reg as arm_reg;
 use crate::diagnostic::{Diagnostic, Span};
 use std::collections::BTreeMap;
@@ -262,6 +264,7 @@ pub(crate) struct Fragment {
 pub struct Assembler {
     pub(crate) target: crate::target::Target,
     arm_fixups: Vec<aarch64::Fixup>,
+    imports: Vec<String>,
     pub bytes: Vec<u8>,
     base: usize,
     symbolic_messages: bool,
@@ -293,6 +296,7 @@ impl Assembler {
         let mut result = Self {
             target,
             arm_fixups: Vec::new(),
+            imports: Vec::new(),
             bytes: Vec::new(),
             base: 0usize,
             symbolic_messages: false,
@@ -317,7 +321,8 @@ impl Assembler {
             departure: 0,
             landing: 0,
         };
-        if target.aarch64() { result.arm(0x910003ed); } // mov x13,sp
+        if target.macos() { result.darwin_entry(); }
+        else if target.aarch64() { result.arm(0x910003ed); } // mov x13,sp
         result
     }
 
@@ -1244,7 +1249,12 @@ impl Assembler {
     }
     // Existing operation numbers also identify failures in diagnostics.
     // Only the last step selects syscall numbers and argument registers.
+    pub(crate) fn platform_call(&mut self, operation: u64) {
+        if self.target.macos() { self.darwin_call(operation); }
+        else { self.linux_call(operation); }
+    }
     pub(crate) fn linux_call(&mut self, operation: u64) {
+        if self.target.macos() { self.fail("Linux operation unavailable on macOS"); return; }
         if self.target.aarch64() {
             self.arm_linux_call(operation);
         } else {
@@ -1398,12 +1408,18 @@ impl Assembler {
         self.rex_for(true, reg, xmm, false);
         self.raw_bytes(&[0x0f, 0x2c, 0xc0 | ((reg & 7) << 3) | (xmm & 7)]);
     }
-    pub fn finish(mut self) -> Result<Vec<u8>, Diagnostic> {
+    pub fn finish(self) -> Result<Vec<u8>, Diagnostic> {
+        self.finish_image(None)
+    }
+    pub(crate) fn finish_image(mut self, object_data: Option<usize>) -> Result<Vec<u8>, Diagnostic> {
+        if self.target.macos() != object_data.is_some() {
+            return Err(Diagnostic::new(self.site, "E_EMIT", "target and object format disagree"));
+        }
         if let Some(problem) = self.problem {
             return Err(problem);
         }
         if self.target.aarch64() {
-            aarch64::relocate(&mut self.bytes, &self.labels, &self.arm_fixups)?;
+            aarch64::relocate(&mut self.bytes, &self.labels, &self.arm_fixups, object_data)?;
         }
         for reference in &self.references {
             let target = match self.labels.get(reference.label) {
@@ -1416,6 +1432,11 @@ impl Assembler {
                     ));
                 }
             };
+            if let Some(data) = object_data {
+                if reference.at + 4usize > data || target >= data {
+                    return Err(Diagnostic::new(reference.site, "E_EMIT", "cross-section Mach-O relative reference"));
+                }
+            }
             let base = self.base + reference.at + 4usize;
             let displacement = if target >= base {
                 let distance = target - base;
@@ -1443,6 +1464,9 @@ impl Assembler {
                 self.bytes[reference.at + byte] = ((displacement as u64) >> (byte * 8usize)) as u8;
                 byte += 1;
             }
+        }
+        if let Some(data) = object_data {
+            return macho::object(&self.bytes, data, &self.labels, &self.arm_fixups, &self.imports);
         }
         Ok(self.bytes)
     }

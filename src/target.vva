@@ -4,26 +4,31 @@
 pub enum Target {
     LinuxX86_64,
     LinuxAarch64,
+    MacosAarch64,
 }
 impl Target {
     pub fn parse(name: &str) -> Option<Self> {
         match name {
             "x86_64-linux" => Some(Self::LinuxX86_64),
             "aarch64-linux" => Some(Self::LinuxAarch64),
+            "aarch64-macos" => Some(Self::MacosAarch64),
             _ => None,
         }
     }
-    pub fn aarch64(self) -> bool { matches!(self, Self::LinuxAarch64) }
+    pub fn aarch64(self) -> bool { matches!(self, Self::LinuxAarch64 | Self::MacosAarch64) }
+    pub fn macos(self) -> bool { matches!(self, Self::MacosAarch64) }
+    pub fn os(self) -> &'static str { if self.macos() { "macos" } else { "linux" } }
     pub fn identity(self) -> usize {
         match self {
             Self::LinuxX86_64 => 0,
             Self::LinuxAarch64 => 1,
+            Self::MacosAarch64 => 2,
         }
     }
     pub fn arch(self) -> &'static str {
         match self {
             Self::LinuxX86_64 => "x86_64",
-            Self::LinuxAarch64 => "aarch64",
+            Self::LinuxAarch64 | Self::MacosAarch64 => "aarch64",
         }
     }
     pub fn stat_mode(self) -> i64 { if self.aarch64() { 16 } else { 24 } }
@@ -32,6 +37,7 @@ impl Target {
         match self {
             Self::LinuxX86_64 => 62,
             Self::LinuxAarch64 => 183,
+            Self::MacosAarch64 => unreachable!(),
         }
     }
 }

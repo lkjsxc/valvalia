@@ -1137,8 +1137,10 @@ Bare `cfg!(...)` returns an ordinary boolean; both branches of an ordinary `if`
 still undergo name, type, ownership and capability checking. Predicates compose
 through `all`, `any` and unary `not`, with comma separators and optional trailing
 commas. For Linux builds the selected target sets `target_arch` to `x86_64`
-(default) or `aarch64`. Both use `target_os = "linux"`, the Unix family,
-64-bit pointers and little-endian ordering. cfg(doctest), cfg(doc)
+(default) or `aarch64`. Both use `target_os = "linux"`.
+`--target aarch64-macos` selects `target_arch = "aarch64"` and
+`target_os = "macos"`. All three use the Unix family, 64-bit pointers
+and little-endian ordering. cfg(doctest), cfg(doc)
 and feature predicates remain false in ordinary commands. cfg(test) holds in the
 tested crate while `valvalia test` runs #[test] functions, and nowhere else: not in
 the library, macro providers or files with `// expect:` cases. Explicit doc=false
@@ -5715,6 +5717,8 @@ consecutive tests of one place.
 Exact storage identity remains separate from a conservative lifetime/alias footprint.
 
 The backend emits static Linux ELF for x86-64 or [AArch64](native-targets.md).
+The [macOS arm64 target](macos-arm64.md) emits a relocatable Mach-O
+object for programs using a subset of the system capabilities.
 The [UEFI and child targets](uefi.md) admit subsets of the same checked language.
 Encoding is separate. x86-64 calls and branches use rel32. AArch64 calls
 use page-relative addresses and branches use signed 26-bit word offsets.
@@ -6464,7 +6468,7 @@ All capability types, including World, File and Child, are affine, without const
 | Readiness.unwatch_file/unwatch_listener/unwatch_stop(&mut handle) | Result<(),i64>; remove a watch without consuming the handle or retaining a language view. |
 | Readiness.wait(&mut Clock,deadline) | Result<Vec<(usize,u8)>,i64>; absolute monotonic nanoseconds, events 1 read, 2 write, 4 closed, 8 error. |
 | World.process()/clock()/entropy() | Process, Clock or Entropy capability. |
-| Entropy.fill(&mut [u8]) | Result<(),i64>; fill from kernel getrandom, retrying EINTR and short reads. |
+| Entropy.fill(&mut [u8]) | Result<(),i64>; Fill from kernel getrandom on Linux or getentropy on macOS. Retry EINTR and short reads. |
 | World.stop() | Result<Stop,i64>; claim SIGTERM and own a nonblocking signalfd. |
 | Stop.requested()/target() | Result<bool,i64> with sticky observation; Result<u32,i64> identifying this execution's signal endpoint. |
 | World.temporary_file(), TemporaryFiles.temporary_file() | Result<File,i64>, fresh anonymous read/write storage. TemporaryFiles is an entry-only factory granted by `--grant NAME` with no payload; it has no named-path, inherited-stream or executable authority. |
