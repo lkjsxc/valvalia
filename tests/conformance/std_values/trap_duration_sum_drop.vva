@@ -1,0 +1,28 @@
+// expect: trap R0004
+// entry: main
+// witness: {}
+// runtime-message: dropped exhausted sum iterator
+use std::time::Duration;
+
+struct Terms { pulls: u8 }
+impl Iterator for Terms {
+    type Item = Duration;
+    fn next(&mut self) -> Option<Duration> {
+        self.pulls += 1;
+        match self.pulls {
+            1 => Some(Duration::MAX),
+            2 => Some(Duration::from_nanos(1)),
+            3 => None,
+            _ => panic!("pulled after exhaustion"),
+        }
+    }
+}
+impl Drop for Terms {
+    fn drop(&mut self) {
+        if self.pulls == 3 { panic!("dropped exhausted sum iterator"); }
+    }
+}
+pub fn main(_world: World) {
+    // Carrying the extra nanosecond must wait until after exhaustion and Drop.
+    let _ = Terms { pulls: 0 }.sum::<Duration>();
+}
