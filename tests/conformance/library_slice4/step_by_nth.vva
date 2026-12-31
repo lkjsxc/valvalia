@@ -1,0 +1,48 @@
+// expect: value 0
+// witness: {}
+use std::cell::Cell;
+use std::iter::repeat;
+
+struct Label<'a> { serial: usize, copies: &'a Cell<usize> }
+impl<'a> Clone for Label<'a> {
+    fn clone(&self) -> Self {
+        let serial = self.copies.get() + 1;
+        self.copies.set(serial);
+        Label { serial, copies: self.copies }
+    }
+}
+
+struct Stream { index: usize }
+impl Iterator for Stream {
+    type Item = usize;
+    fn next(&mut self) -> Option<usize> {
+        self.index += 1;
+        if self.index == 1 { None } else { Some(self.index) }
+    }
+}
+
+pub fn probe() -> usize {
+    let copies = Cell::new(0usize);
+    let mut steps = repeat(Label { serial: 0, copies: &copies }).step_by(3);
+    // First fetch the initial item, then the selected one.
+    if steps.nth(4).unwrap().serial != 2 { return 1; }
+    if steps.nth(4).unwrap().serial != 3 { return 2; }
+    if steps.nth(0).unwrap().serial != 4 { return 3; }
+
+    // The first None stops nth. The next call can resume a full stride.
+    let mut stream = Stream { index: 0 }.step_by(2);
+    if stream.nth(1).is_some() || stream.next() != Some(3) { return 4; }
+
+    // The index and the distance can overflow separately. Repeat makes
+    // the number of whole skips visible without a long walk.
+    if steps.nth(usize::MAX).unwrap().serial != 8 { return 5; }
+
+    // A map, unlike repeat, still has an effect at each source position.
+    let mut log = 0usize;
+    let mut mapped = (1usize..10).map(|x| { log = log * 10 + x; x }).step_by(2);
+    if mapped.nth(2) != Some(5) || mapped.next_back() != Some(9) { return 6; }
+    if mapped.next() != Some(7) || mapped.len() != 0 { return 7; }
+    drop(mapped);
+    if log != 12345967 { return 8; }
+    0
+}

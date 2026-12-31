@@ -1236,6 +1236,39 @@ impl<I: Iterator> Iterator for StepBy<I> {
         let upper = match upper { Some(count) => Some(self.steps(count)), None => None };
         (self.steps(lower), upper)
     }
+    fn __valvalia_nth(&mut self, index: usize) -> Option<I::Item> {
+        // The first item is distinct from the full strides that follow.
+        // Stop at the first None, including between parts of a long skip.
+        let mut strides = index;
+        let mut width = self.gap + 1;
+        if !self.started {
+            self.started = true;
+            let first = self.iterator.next()?;
+            if index == 0 { return Some(first); }
+            drop(first);
+        } else if index == usize::MAX {
+            drop(self.iterator.__valvalia_nth(self.gap)?);
+        } else {
+            strides += 1;
+        }
+        // Request the whole distance in one nth when it fits. On overflow
+        // Rust takes the larger whole multiple of either factor that fits.
+        // Each split is observable on sources such as repeat.
+        loop {
+            if let Some(distance) = strides.checked_mul(width) {
+                return self.iterator.__valvalia_nth(distance - 1);
+            }
+            let rows = usize::MAX / width;
+            let columns = usize::MAX / strides;
+            if rows * width >= columns * strides {
+                drop(self.iterator.__valvalia_nth(rows * width - 1)?);
+                strides -= rows;
+            } else {
+                drop(self.iterator.__valvalia_nth(columns * strides - 1)?);
+                width -= columns;
+            }
+        }
+    }
 }
 
 /// True exactly for a FusedIterator, whose instance the compiler supplies.

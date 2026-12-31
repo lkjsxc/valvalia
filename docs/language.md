@@ -4354,6 +4354,10 @@ traps. [Cases](../tests/conformance/library_slice3/adapters.vva)
 On `repeat(value)`, [skipping](../tests/conformance/library_slice4/repeat_skip.vva)
 to the item at index `n` clones only the selected value. An intervening
 `map` still runs on each skipped item.
+On [`step_by(width).nth(n)`](../tests/conformance/library_slice4/step_by_nth.vva),
+the first call takes the initial item separately. It asks the source for the
+remaining distance in one `nth` call when that distance fits in `usize`.
+Each call stops at the first `None`.
 
 The shared iterator of a slice, an array or a Vec gives [what is left](../tests/conformance/library_slice6/iter_as_slice.vva)
 with `as_slice`. An owning iterator does not store its items as one slice and has no such method.
