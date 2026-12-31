@@ -145,6 +145,19 @@ impl Compiler<'_> {
                 return self.instantiate(source, substitutions);
             }
         }
+        if let ir::TypeKind::Box { inner } = self.types[receiver].kind {
+            let helper = match method {
+                BuiltinMethod::Ne => Some("__valvalia_box_ne"),
+                BuiltinMethod::Lt => Some("__valvalia_box_lt"),
+                BuiltinMethod::Le => Some("__valvalia_box_le"),
+                BuiltinMethod::Gt => Some("__valvalia_box_gt"),
+                BuiltinMethod::Ge => Some("__valvalia_box_ge"),
+                _ => None,
+            };
+            if let Some(name) = helper {
+                return self.order_helper("cmp", name, inner, None, span);
+            }
+        }
         if let ir::TypeKind::Vec { inner } = self.types[receiver].kind {
             let helper = match method {
                 BuiltinMethod::Clone => Some("__valvalia_vec_clone"),
@@ -215,6 +228,26 @@ impl Compiler<'_> {
                 "clone_from for view-bearing values requires a provenance-preserving mutation contract",
             ));
         }
+        // Keep the usual derived clone and the view restriction above.
+        // Only an update of an occupied variant needs a different body.
+        if method == BuiltinMethod::CloneFrom && self.contracts.is_none() {
+            if let Some((family, args)) = self.applications.get(&receiver) {
+                let mut sub = BTreeMap::new();
+                let helper = match family.as_str() {
+                    "$std::prelude::Option" if args.len() == 1 => Some("__valvalia_option_clone_from"),
+                    "$std::prelude::Result" if args.len() == 2 => {
+                        sub.insert("E".to_string(), args[1]);
+                        Some("__valvalia_result_clone_from")
+                    }
+                    _ => None,
+                };
+                if let Some(name) = helper {
+                    sub.insert("T".to_string(), args[0]);
+                    let source = self.names.library_function("prelude", name, span)?;
+                    return self.instantiate(source, sub);
+                }
+            }
+        }
         let reference = self.reference(receiver, method == BuiltinMethod::CloneFrom);
         let mut locals = vec![ir::Local {
             name: "self".to_string(),
@@ -259,6 +292,31 @@ impl Compiler<'_> {
             }),
         ));
         Ok(index)
+    }
+
+    /// Only the library's element update can reach the container helpers.
+    /// A direct clone_from on a Box, array or Vec remains unsupported.
+    pub(super) fn clone_item(&mut self, ty: usize, span: a::Span) -> Result<usize> {
+        let mut sub = BTreeMap::new();
+        if let Some((family, args)) = self.applications.get(&ty) {
+            if family.as_str() == "$std::linked_list::LinkedList" && args.len() == 1 {
+                sub.insert("T".to_string(), args[0]);
+                let source = self.names.library_function("linked_list", "__valvalia_list_clone_from", span)?;
+                return self.instantiate(source, sub);
+            }
+        }
+        let (name, item) = match self.types[ty].kind {
+            ir::TypeKind::Box { inner } => ("__valvalia_box_clone_from", inner),
+            ir::TypeKind::Vec { inner } => ("__valvalia_vec_clone_from", inner),
+            ir::TypeKind::Array { inner, len } => {
+                sub.insert("N".to_string(), self.constant(len));
+                ("__valvalia_array_clone_from", inner)
+            }
+            _ => return self.builtin_operation(ty, BuiltinMethod::CloneFrom, span),
+        };
+        sub.insert("T".to_string(), item);
+        let source = self.names.library_function("prelude", name, span)?;
+        self.instantiate(source, sub)
     }
 
     /// The body of `Hash::hash` for a generated turn type: which variant it is,

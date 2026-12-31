@@ -1,0 +1,30 @@
+// expect: value 133536
+// Changing the variant still clones the incoming item before destroying the old one.
+use std::cell::Cell;
+use std::rc::Rc;
+
+struct Item(usize, Rc<Cell<usize>>);
+impl Clone for Item {
+    fn clone(&self) -> Self {
+        self.1.set(self.1.get() * 10 + 3);
+        Item(self.0, self.1.clone())
+    }
+    fn clone_from(&mut self, other: &Self) { panic!("no existing payload") }
+}
+impl Drop for Item {
+    fn drop(&mut self) { self.1.set(self.1.get() * 10 + self.0); }
+}
+pub fn probe() -> usize {
+    let log = Rc::new(Cell::new(0usize));
+    let mut slot = Some(Item(1, log.clone()));
+    slot.clone_from(&None);
+    slot.clone_from(&None);
+    let src = Some(Item(2, log.clone()));
+    slot.clone_from(&src);
+    let mut value: Result<Item, Item> = Ok(Item(5, log.clone()));
+    let err: Result<Item, Item> = Err(Item(6, log.clone()));
+    value.clone_from(&err);
+    let ok: Result<Item, Item> = Ok(Item(7, log.clone()));
+    value.clone_from(&ok);
+    log.get()
+}

@@ -1738,9 +1738,18 @@ impl Compiler<'_> {
     }
 
     fn instantiate_at(&mut self, index: usize, mut sub: BTreeMap<String, usize>, direct: bool) -> Result<usize> {
+        let helper = &self.source.functions[index];
+        if self.contracts.is_none() && helper.name == "__valvalia_clone_item"
+            && self.names.library_function("prelude", &helper.name, helper.span).ok() == Some(index) {
+            if let Some(ty) = sub.get(&"T".to_string()).copied() {
+                if !self.has_view(ty) {
+                    let span = helper.span;
+                    return self.clone_item(ty, span);
+                }
+            }
+        }
         // A view in the error needs a direct return. Storing it through
         // an iterator can tie it to the successes or the iterator borrow.
-        let helper = &self.source.functions[index];
         let index = if self.contracts.is_none() && helper.name == "__valvalia_collect_result"
             && self.names.library_function("iter", &helper.name, helper.span).ok() == Some(index)
             && matches!(sub.get(&"E".to_string()), Some(ty) if self.has_view(*ty)) {
@@ -2002,7 +2011,7 @@ impl Compiler<'_> {
     }
     #[allow(clippy::mem_replace_with_default)]
     fn compile_function_body(&mut self, index: usize, instance: &Instance) -> Result<ir::Function> {
-        let primitive = match self.fused_answer(index, instance) {
+        let primitive = match self.marker_answer(index, instance) {
             Some(function) => Some(function),
             None => self.library_primitive(index, instance),
         };

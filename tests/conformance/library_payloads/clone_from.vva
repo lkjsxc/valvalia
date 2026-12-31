@@ -1,0 +1,39 @@
+// expect: value 4444
+// A same-variant update calls the payload's clone_from and keeps the owner.
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+struct Item(usize, Rc<Cell<usize>>);
+impl Clone for Item {
+    fn clone(&self) -> Self {
+        self.1.set(self.1.get() * 10 + 3);
+        Item(self.0, self.1.clone())
+    }
+    fn clone_from(&mut self, source: &Self) {
+        self.1.set(self.1.get() * 10 + 4);
+        self.0 = source.0;
+    }
+}
+impl Drop for Item {
+    fn drop(&mut self) { self.1.set(self.1.get() * 10 + self.0); }
+}
+
+pub fn probe() -> usize {
+    let log = Rc::new(Cell::new(0usize));
+    let mut slot = Some(Item(1, log.clone()));
+    let mut success = Ok::<Item, usize>(Item(1, log.clone()));
+    let mut error = Err::<usize, Item>(Item(1, log.clone()));
+    let mut cell = RefCell::new(Item(1, log.clone()));
+    let a = Some(Item(2, log.clone()));
+    let b = Ok::<Item, usize>(Item(2, log.clone()));
+    let c = Err::<usize, Item>(Item(2, log.clone()));
+    let d = RefCell::new(Item(2, log.clone()));
+    slot.clone_from(&a);
+    success.clone_from(&b);
+    error.clone_from(&c);
+    cell.clone_from(&d);
+    assert!(slot.as_ref().unwrap().0 == 2 && success.as_ref().unwrap().0 == 2);
+    assert!(error.as_ref().unwrap_err().0 == 2 && cell.borrow().0 == 2);
+    assert!(cell.try_borrow_mut().is_ok() && d.try_borrow_mut().is_ok());
+    log.get()
+}

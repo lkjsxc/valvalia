@@ -1,0 +1,17 @@
+// expect: value 1
+use std::cell::Cell;
+use std::cmp::Ordering;
+#[derive(Clone, Copy, PartialEq)]
+struct Item(usize);
+impl PartialOrd for Item {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> { panic!("unexpected partial_cmp") }
+    fn lt(&self, other: &Self) -> bool { self.0 < other.0 }
+    fn le(&self, other: &Self) -> bool { self.0 <= other.0 }
+    fn gt(&self, other: &Self) -> bool { self.0 > other.0 }
+    fn ge(&self, other: &Self) -> bool { self.0 >= other.0 }
+}
+pub fn probe() -> usize {
+    let a = Cell::new(Item(1));
+    let b = Cell::new(Item(2));
+    (a < b && a <= b && b > a && b >= a) as usize
+}

@@ -1,0 +1,11 @@
+// expect: trap R0004
+use std::cell::RefCell;
+use std::rc::Rc;
+pub fn probe() -> usize {
+    let a = Rc::new(RefCell::new(9usize));
+    let b = Rc::new(RefCell::new(9usize));
+    let guard = a.borrow_mut();
+    let same = a == b;
+    drop(guard);
+    same as usize
+}
