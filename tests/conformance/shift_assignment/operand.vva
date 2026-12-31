@@ -1,0 +1,9 @@
+// expect: trap R0002 8
+// entry: main
+// witness: {}
+use std::cell::Cell;
+
+pub fn main(_world: World) {
+    let mut a = [1u8];
+    a[{ if a[0] == 1 { return; } 0usize }] <<= 1u32 / Cell::new(0u32).get();
+}

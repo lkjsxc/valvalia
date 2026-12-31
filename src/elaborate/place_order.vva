@@ -212,8 +212,8 @@ impl PreparedAssignment {
                 if task.compound { b.primitive_value(operand, span)? } else { operand }
             }
         };
-        let incoming = if task.shift { (b.shift_amount(ty, incoming.0, incoming.1, span)?, ty) } else { incoming };
-        if incoming.1 != ty { return Err(err(span, "E_TYPE", "assignment type differs")); }
+        // A shift count keeps its own type until the operation checks it.
+        if !task.shift && incoming.1 != ty { return Err(err(span, "E_TYPE", "assignment type differs")); }
         let place = match held {
             Some((loan, Some(target))) => { b.read(ir::Place::local(loan), span.line)?; target }
             Some((loan, None)) => ir::Place { local: loan, projections: vec![ir::Projection::Deref] },

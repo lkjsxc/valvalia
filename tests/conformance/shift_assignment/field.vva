@@ -1,0 +1,15 @@
+// expect: value 7
+// witness: {}
+use std::cell::Cell;
+
+struct Word { bits: u8 }
+
+pub fn probe() -> u8 {
+    let mut words = [Word { bits: 8 }];
+    let calls = Cell::new(0u8);
+    words[{ if calls.get() == 1 { return 7; } 0usize }].bits >>= {
+        calls.set(calls.get() + 1);
+        Cell::new(-1i64).get()
+    };
+    words[0].bits
+}

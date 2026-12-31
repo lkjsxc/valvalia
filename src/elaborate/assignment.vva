@@ -221,18 +221,23 @@ impl Builder<'_, '_> {
         } else {
             // Source trait implementations have already taken their method path.
             let left = self.read(place.clone(), span.line)?.0;
-            let dst = self.temp(ty);
             let mut end = operation.len();
             while end != 0 && operation.as_bytes()[end - 1] == b'=' {
                 end -= 1;
             }
             let binary = self.source_integer_operation(ty, ir::BinaryOp::parse(&operation[..end]).unwrap());
+            // The read above checks any index. Only now can a wide count trap
+            // while being narrowed for the shift.
+            let right = if matches!(binary, ir::BinaryOp::Shl | ir::BinaryOp::Shr) {
+                self.shift_amount(ty, incoming.0, incoming.1, span)?
+            } else { incoming.0 };
+            let dst = self.temp(ty);
             self.emit(
                 ir::Op::Binary {
                     dst,
                     op: binary,
                     left,
-                    right: incoming.0,
+                    right,
                 },
                 span.line,
             );

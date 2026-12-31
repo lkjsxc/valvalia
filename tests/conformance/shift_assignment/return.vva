@@ -1,0 +1,9 @@
+// expect: value 7
+// witness: {}
+use std::cell::Cell;
+
+pub fn probe() -> u8 {
+    let mut a = [1u8];
+    a[{ if a[0] == 1 { return 7u8; } 0usize }] <<= Cell::new(256u32).get();
+    a[0]
+}

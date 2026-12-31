@@ -1,0 +1,9 @@
+// expect: trap R0001 8
+// entry: main
+// witness: {}
+use std::cell::Cell;
+
+pub fn main(_world: World) {
+    let mut a = [1u8];
+    a[Cell::new(0usize).get()] <<= Cell::new(256u32).get();
+}
