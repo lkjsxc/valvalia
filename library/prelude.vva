@@ -328,8 +328,9 @@ impl<T, E> Result<T, E> {
     }
 }
 
-// For owned elements the compiler selects Clone::clone_from, even when
-// there is a same-named inherent method. Views keep the ordinary assignment.
+// The compiler selects Clone::clone_from, including a written implementation
+// on an element holding views. For a view without an update method, the
+// assignment below passes on the origins of the cloned value.
 pub(crate) fn __valvalia_clone_item<T: Clone>(to: &mut T, from: &T) {
     *to = (*from).clone();
 }

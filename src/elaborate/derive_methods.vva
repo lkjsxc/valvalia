@@ -122,28 +122,8 @@ impl Compiler<'_> {
                 return self.builtin_operation(receiver, BuiltinMethod::Order, span);
             }
         }
-        if let Some(witness) = self.implementation_witness(receiver, &identity) {
-            let mut selected = None;
-            for index in &self.source.impls[witness.implementation].methods {
-                if self.source.functions[*index].name.as_str() == method.name() {
-                    selected = Some(*index);
-                    break;
-                }
-            }
-            if let Some(source) = selected {
-                if self.source.functions[source].body.is_none() {
-                    return Err(err(
-                        span,
-                        "E_UNSUPPORTED",
-                        "selected builtin method has no executable body",
-                    ));
-                }
-                let mut substitutions = witness.substitutions;
-                substitutions.insert("Self".to_string(), receiver);
-                let parameters = self.source.impls[witness.implementation].generics.clone();
-                self.bounds(&parameters, &substitutions)?;
-                return self.instantiate(source, substitutions);
-            }
+        if let Some(function) = self.written_builtin(receiver, &identity, method, span)? {
+            return Ok(function);
         }
         if let ir::TypeKind::Box { inner } = self.types[receiver].kind {
             let helper = match method {
@@ -231,23 +211,7 @@ impl Compiler<'_> {
         // Keep the usual derived clone and the view restriction above.
         // Only an update of an occupied variant needs a different body.
         if method == BuiltinMethod::CloneFrom && self.contracts.is_none() {
-            let application = self.applications.get(&receiver).cloned();
-            if let Some((family, args)) = application {
-                let mut sub = BTreeMap::new();
-                let helper = match family.as_str() {
-                    "$std::prelude::Option" if args.len() == 1 => Some("__valvalia_option_clone_from"),
-                    "$std::prelude::Result" if args.len() == 2 => {
-                        sub.insert("E".to_string(), args[1]);
-                        Some("__valvalia_result_clone_from")
-                    }
-                    _ => None,
-                };
-                if let Some(name) = helper {
-                    sub.insert("T".to_string(), args[0]);
-                    let source = self.names.library_function("prelude", name, span)?;
-                    return self.instantiate(source, sub);
-                }
-            }
+            if let Some(function) = self.clone_variant(receiver, span)? { return Ok(function); }
         }
         let reference = self.reference(receiver, method == BuiltinMethod::CloneFrom);
         let mut locals = vec![ir::Local {
@@ -295,16 +259,65 @@ impl Compiler<'_> {
         Ok(index)
     }
 
+    fn written_builtin(&mut self, receiver: usize, identity: &TraitIdentity,
+        method: BuiltinMethod, span: a::Span) -> Result<Option<usize>> {
+        if let Some(witness) = self.implementation_witness(receiver, identity) {
+            let mut selected = None;
+            for index in &self.source.impls[witness.implementation].methods {
+                if self.source.functions[*index].name.as_str() == method.name() {
+                    selected = Some(*index);
+                    break;
+                }
+            }
+            if let Some(source) = selected {
+                if self.source.functions[source].body.is_none() {
+                    return Err(err(
+                        span,
+                        "E_UNSUPPORTED",
+                        "selected builtin method has no executable body",
+                    ));
+                }
+                let mut substitutions = witness.substitutions;
+                substitutions.insert("Self".to_string(), receiver);
+                let parameters = self.source.impls[witness.implementation].generics.clone();
+                self.bounds(&parameters, &substitutions)?;
+                return Ok(Some(self.instantiate(source, substitutions)?));
+            }
+        }
+        Ok(None)
+    }
+
+    fn clone_variant(&mut self, receiver: usize, span: a::Span) -> Result<Option<usize>> {
+        let application = self.applications.get(&receiver).cloned();
+        if let Some((family, args)) = application {
+            let mut sub = BTreeMap::new();
+            let helper = match family.as_str() {
+                "$std::prelude::Option" if args.len() == 1 => Some("__valvalia_option_clone_from"),
+                "$std::prelude::Result" if args.len() == 2 => {
+                    sub.insert("E".to_string(), args[1]);
+                    Some("__valvalia_result_clone_from")
+                }
+                _ => None,
+            };
+            if let Some(name) = helper {
+                sub.insert("T".to_string(), args[0]);
+                let source = self.names.library_function("prelude", name, span)?;
+                return Ok(Some(self.instantiate(source, sub)?));
+            }
+        }
+        Ok(None)
+    }
+
     /// Only the library's element update can reach the container helpers.
     /// A direct clone_from on a Box, array or Vec remains unsupported.
-    pub(super) fn clone_item(&mut self, ty: usize, span: a::Span) -> Result<usize> {
+    pub(super) fn clone_item(&mut self, ty: usize, span: a::Span) -> Result<Option<usize>> {
         let mut sub = BTreeMap::new();
         let application = self.applications.get(&ty).cloned();
         if let Some((family, args)) = application {
             if family.as_str() == "$std::linked_list::LinkedList" && args.len() == 1 {
                 sub.insert("T".to_string(), args[0]);
                 let source = self.names.library_function("linked_list", "__valvalia_list_clone_from", span)?;
-                return self.instantiate(source, sub);
+                return Ok(Some(self.instantiate(source, sub)?));
             }
         }
         let (name, item) = match self.types[ty].kind {
@@ -314,11 +327,19 @@ impl Compiler<'_> {
                 sub.insert("N".to_string(), self.constant(len));
                 ("__valvalia_array_clone_from", inner)
             }
-            _ => return self.builtin_operation(ty, BuiltinMethod::CloneFrom, span),
+            _ if self.has_view(ty) => {
+                // The public default cannot replace a value containing views.
+                // Use an explicit implementation when present. Otherwise the
+                // library assignment retains the input's checked origins.
+                if let Some(function) = self.clone_variant(ty, span)? { return Ok(Some(function)); }
+                let identity = TraitIdentity::Builtin("Clone".to_string());
+                return self.written_builtin(ty, &identity, BuiltinMethod::CloneFrom, span);
+            }
+            _ => return Ok(Some(self.builtin_operation(ty, BuiltinMethod::CloneFrom, span)?)),
         };
         sub.insert("T".to_string(), item);
         let source = self.names.library_function("prelude", name, span)?;
-        self.instantiate(source, sub)
+        Ok(Some(self.instantiate(source, sub)?))
     }
 
     /// The body of `Hash::hash` for a generated turn type: which variant it is,

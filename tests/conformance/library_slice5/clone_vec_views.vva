@@ -1,0 +1,22 @@
+// expect: value 21
+// witness: {}
+use std::cell::Cell;
+struct Log<'a>(usize, &'a Cell<usize>);
+impl Clone for Log<'_> {
+    fn clone(&self) -> Self {
+        self.1.set(self.1.get()*10 + 1);
+        Log(self.0, self.1)
+    }
+    fn clone_from(&mut self, src: &Self) {
+        self.1.set(self.1.get()*10 + 2);
+        self.0 = src.0;
+    }
+}
+pub fn probe() -> usize {
+    let t = Cell::new(0usize);
+    let mut target = vec![Log(0, &t)];
+    let src = [Log(1, &t), Log(2, &t)];
+    src[..].clone_into(&mut target);
+    assert!(target.len()==2 && target[0].0 == 1 && target[1].0 == 2);
+    t.get()
+}

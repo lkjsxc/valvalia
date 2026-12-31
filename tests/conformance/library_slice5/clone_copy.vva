@@ -1,0 +1,19 @@
+// expect: value 22222111
+// witness: {}
+use std::cell::Cell;
+#[derive(Copy)]
+struct Q<'a>(usize,&'a Cell<usize>);
+impl Clone for Q<'_> {
+    fn clone(&self) -> Self { self.1.set(self.1.get()*10+1); Q(self.0,self.1) }
+    fn clone_from(&mut self,src:&Self) { self.1.set(self.1.get()*10+2); self.0=src.0; }
+}
+pub fn probe() -> usize {
+    let log = Cell::new(0usize);
+    let mut row = [Q(0,&log);3];
+    row.copy_from_slice(&[Q(2,&log);3]);
+    assert!(log.get() == 0 && row[2].0==2);
+    row.fill(Q(7,&log));
+    row.clone_from_slice(&[Q(3,&log);3]);
+    let _ = row.to_vec();
+    log.get()
+}

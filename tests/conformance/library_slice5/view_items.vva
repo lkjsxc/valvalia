@@ -1,0 +1,15 @@
+// expect: value 11027
+// witness: {}
+pub fn probe() -> usize {
+    let a = 2usize;
+    let b = 5usize;
+    let mut refs = [&a, &a];
+    refs.fill(&b);
+    let n = *refs[0] + *refs[1];
+    refs.clone_from_slice(&[&a, &b]);
+    let mut opts = [Some(&a), None];
+    opts.fill(Some(&b));
+    let m = *opts[0].unwrap() + *opts[1].unwrap();
+    opts.clone_from_slice(&[Some(&a), None]);
+    n * 1000 + m * 100 + *refs[0] * 10 + *opts[0].unwrap() + *refs[1]
+}

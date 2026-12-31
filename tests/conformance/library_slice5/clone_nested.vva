@@ -1,0 +1,20 @@
+// expect: value 221222
+// witness: {}
+use std::cell::Cell;
+struct Item<'a>(usize, &'a Cell<usize>);
+impl Clone for Item<'_> {
+    fn clone(&self) -> Self { self.1.set(self.1.get()*10 + 1); Item(self.0,self.1) }
+    fn clone_from(&mut self, other: &Self) { self.1.set(self.1.get()*10 + 2); self.0 = other.0; }
+}
+pub fn probe() -> usize {
+    let log = Cell::new(0usize);
+    let mut a = [Some(Item(1,&log)), Some(Item(2,&log))];
+    a.fill(Some(Item(3,&log)));
+    let mut b = [vec![Item(1,&log)], vec![]];
+    b.clone_from_slice(&[vec![Item(4,&log)], vec![Item(5,&log)]]);
+    let mut c = [Box::new(Item(1,&log))];
+    c.clone_from_slice(&[Box::new(Item(2,&log))]);
+    let mut d = [[Item(1,&log),Item(2,&log)]];
+    d.clone_from_slice(&[[Item(3,&log),Item(4,&log)]]);
+    log.get()
+}

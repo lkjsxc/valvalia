@@ -2837,6 +2837,9 @@ For text or a slice as a place, such as `words[1..]`, it [takes the borrow of th
 A blanket method with `&self` [does not reach the slice](../tests/conformance/method_forms/reject_blanket_place_by_reference.vva) unless its parameter is `?Sized`.
 Direct calls to `clone_from` on Box, arrays and Vec remain unsupported.
 The library can update these containers inside an existing payload.
+The same update selects a [written `clone_from` on elements holding references](../tests/conformance/library_slice5/clone_one_arm.vva).
+Without an update method, the library copies the origins of the cloned value
+through ordinary assignment ([case](../tests/conformance/library_slice5/view_items.vva)).
 General source trait-default execution is unfinished.
 
 Executables remain monomorphic. Generic definition evidence is not a complete independently replayable generic/witness IR contract and does not fully model arbitrary hidden reference content or external mutation effects.
