@@ -180,8 +180,12 @@ currently uses an inline limit of 64. An ordinary `build` defaults to 48, and
 
 ## Delivery
 
-The current target is a static x86-64 Linux executable with an embedded source
-library and runtime. Evaluate new targets and hosts against their ABI,
+The published compiler and seed are static x86-64 Linux executables with an
+embedded source library and runtime. Use [Linux AArch64](native-targets.md)
+as a second native target to exercise the same checked valvalia IR and
+sealed runtime across instruction sets. Select the target for source
+configuration and emission. Keep the checker and interpreter independent
+of machine selection. Evaluate new targets and hosts against their ABI,
 reproducibility and execution guarantees. Maintain one active implementation.
 Plan concrete migrations for affected users, saved artifacts or published consumers.
 Require byte-identical consecutive current-emitter generations. Port gate

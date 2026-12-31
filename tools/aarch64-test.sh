@@ -30,8 +30,7 @@ for arch in x86_64 aarch64; do
     "$compiler" check "$hello" "${target[@]}"
     "$compiler" ir "$hello" "${target[@]}" -o "$work/$arch.vvair"
     "$compiler" build "$hello" "${target[@]}" -o "$work/$arch"
-    # Include the entry address and first PT_LOAD in the checks. Use file byte
-    # order for the machine field regardless of the inspecting host.
+    # Decode all segments in file byte order, independently of the emitter.
     python3 -I - "$work/$arch" "$arch" <<'PY'
 from pathlib import Path
 from struct import unpack_from
@@ -40,17 +39,23 @@ data = Path(sys.argv[1]).read_bytes()
 assert data[:7] == b'\x7fELF\2\1\1'
 kind, machine, version, entry, off = unpack_from('<HHIQQ', data, 16)
 assert (kind, machine, version) == (2, {'x86_64': 62, 'aarch64': 183}[sys.argv[2]], 1)
+assert (entry, off) == (0x401000, 64)
 stride, count = unpack_from('<HH', data, 54)
-for i in range(count):
-    tag, flags, start, va, _, size, mem, align = unpack_from('<II6Q', data, off + stride * i)
-    if tag == 1 and flags & 1 and va <= entry < va + size:
-        assert start + size <= len(data) and size <= mem and not flags & 2
-        if machine == 183:
-            # mov x13, sp gives the internal stack its initial value.
-            assert entry % 4 == 0 and unpack_from('<I', data, start + entry - va)[0] == 0x910003ed
-        break
-else:
-    raise SystemExit('no executable mapping for entry')
+assert (stride, count) == (56, 3)
+headers = [unpack_from('<II6Q', data, off + stride * i) for i in range(count)]
+end = 0
+for header, access in zip(headers[:2], (5, 6)):
+    tag, flags, start, va, physical, size, mem, align = header
+    assert tag == 1 and flags == access and start == end
+    assert align == 4096 and start % align == 0 and va == physical == 0x400000 + start
+    assert size > 0 and size == mem
+    end += size
+assert end == len(data)
+assert headers[2] == (0x6474e551, 6, 0, 0, 0, 0, 0, 16)
+assert headers[0][3] <= entry < headers[0][3] + headers[0][5]
+if machine == 183:
+    # mov x13, sp gives the internal stack its initial value.
+    assert unpack_from('<I', data, entry - headers[0][3])[0] == 0x910003ed
 PY
 done
 cmp "$work/x86_64.vvair" "$work/aarch64.vvair"
@@ -82,6 +87,9 @@ refuse() {
 }
 refuse build -o "$work/rejected" --target
 refuse build -o "$work/rejected" --target unknown
+refuse build -o "$work/rejected" --target x86_64-uefi "${arm[@]}"
+refuse build -o "$work/rejected" "${arm[@]}" --target valvalia-user
+refuse build -o "$work/rejected" "${x86[@]}" "${x86[@]}"
 refuse build -o "$work/rejected" "${arm[@]}" "${x86[@]}"
 refuse build -o "$work/rejected" "${arm[@]}" --profile
 refuse build -o "$work/rejected" "${arm[@]}" --store "$work/store"
@@ -103,14 +111,18 @@ for grant in ForeignCommand NullDevice; do
     [[ ! -e $work/rejected ]] || fail "published rejected $grant image"
 done
 echo 'ok Linux targets, checked IR, ELF entry, source selection and refusals'
-if [[ $mode == --emit-only ]]; then exit 0; fi
+if [[ $mode == --emit-only ]]; then
+    "$compiler" build tests/fixtures/aarch64.vva "${arm[@]}" --no-store -o "$work/arithmetic"
+    exit 0
+fi
 
 compare_outputs() {
-    local name=$1
-    shift
-    "$compiler" run "$@" --engine interpreter --no-store > "$work/interpreter.out"
-    "$compiler" build "$@" "${x86[@]}" --no-store -o "$work/x86"
-    "$compiler" build "$@" "${arm[@]}" --no-store -o "$work/arm"
+    local name=$1 source=$2
+    shift 2
+    "$compiler" ir "$source" --no-store -o "$work/case.vvair"
+    "$compiler" run "$work/case.vvair" "$@" --engine interpreter --no-store > "$work/interpreter.out"
+    "$compiler" build "$work/case.vvair" "$@" "${x86[@]}" --no-store -o "$work/x86"
+    "$compiler" build "$work/case.vvair" "$@" "${arm[@]}" --no-store -o "$work/arm"
     timeout --kill-after=5s 90 "$work/x86" > "$work/x86.out"
     timeout --kill-after=5s 90 "$qemu" "$work/arm" > "$work/arm.out"
     cmp "$work/interpreter.out" "$work/x86.out"
