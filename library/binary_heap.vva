@@ -42,9 +42,7 @@ impl<T: Ord> BinaryHeap<T> {
             if !refused { ordered += 1; }
             keep
         });
-        if !refused { return; }
-        let rest = self.values.split_off(ordered);
-        for value in rest { self.push(value); }
+        rebuild_tail(&mut self.values, ordered);
     }
 }
 
@@ -66,39 +64,76 @@ impl<'a, T: Ord> crate::ops::DerefMut for PeekMut<'a, T> {
 impl<'a, T: Ord> Drop for PeekMut<'a, T> {
     fn drop(&mut self) {
         if !self.written { return; }
-        let values = &mut self.heap.values;
-        let count = values.len();
-        let mut position = 0usize;
-        while position < count / 2 {
-            let mut child = position * 2 + 1;
-            if child + 1 < count && values[child] < values[child + 1] { child += 1; }
-            if !(values[position] < values[child]) { break; }
-            values.swap(position, child);
-            position = child;
+        sift_down(&mut self.heap.values, 0);
+    }
+}
+
+fn sift_down<T: Ord>(values: &mut Vec<T>, mut position: usize) {
+    let count = values.len();
+    while position < count / 2 {
+        let mut child = position * 2 + 1;
+        if child + 1 < count && values[child] <= values[child + 1] { child += 1; }
+        if values[position] >= values[child] { break; }
+        values.swap(position, child);
+        position = child;
+    }
+}
+
+// The first start values are already a heap. Follow Rust's comparison
+// threshold so that equal owners take the same path through a bulk change.
+fn rebuild_tail<T: Ord>(values: &mut Vec<T>, start: usize) {
+    let count = values.len();
+    let tail = count - start;
+    if tail == 0 { return; }
+    let rebuild = if start < tail { true }
+        else if count <= 2048 {
+            let depth = (1usize.leading_zeros() - start.leading_zeros()) as usize;
+            2 * count < tail * depth
+        } else {
+            // 2 * count < 11 * tail, without overflowing either product.
+            tail > count / 11 * 2 + (count % 11 * 2) / 11
+        };
+    if rebuild {
+        let mut parent = count / 2;
+        while parent != 0 {
+            parent -= 1;
+            sift_down(values, parent);
+        }
+    } else {
+        for index in start..count {
+            let mut child = index;
+            while child != 0 {
+                let parent = (child - 1) / 2;
+                if values[child] <= values[parent] { break; }
+                values.swap(child, parent);
+                child = parent;
+            }
         }
     }
 }
 
 impl<T: Ord, const N: usize> crate::convert::From<[T; N]> for BinaryHeap<T> {
-    fn from(values: [T; N]) -> Self {
-        let mut heap = Self::new();
-        let mut rest = Vec::from_array(values);
-        while let Some(value) = rest.pop() { heap.push(value); }
-        heap
-    }
+    fn from(values: [T; N]) -> Self { Self::from(Vec::from_array(values)) }
 }
 impl<T: Ord> crate::convert::From<Vec<T>> for BinaryHeap<T> {
-    fn from(values: Vec<T>) -> Self { values.into_iter().collect() }
+    fn from(mut values: Vec<T>) -> Self {
+        rebuild_tail(&mut values, 0);
+        Self { values }
+    }
 }
 impl<T: Ord> crate::iter::FromIterator<T> for BinaryHeap<T> {
     fn from_iter<I: crate::iter::IntoIterator<Item = T>>(values: I) -> Self {
         let mut heap = Self::new();
-        for value in values { heap.push(value); }
+        heap.extend(values);
         heap
     }
 }
 impl<T: Ord> crate::iter::Extend<T> for BinaryHeap<T> {
-    fn extend<I: crate::iter::IntoIterator<Item = T>>(&mut self, values: I) { for value in values { self.push(value); } }
+    fn extend<I: crate::iter::IntoIterator<Item = T>>(&mut self, values: I) {
+        let start = self.len();
+        for value in values { self.values.push(value); }
+        rebuild_tail(&mut self.values, start);
+    }
 }
 impl<T> crate::prelude::Default for BinaryHeap<T> {
     fn default() -> Self { Self::new() }
@@ -147,10 +182,17 @@ fn pop_by<T, F: FnMut(&T, &T) -> bool>(values: &mut Vec<T>, mut less: F) -> Opti
         // A parent is below count/2, so this arithmetic stays within count.
         let mut child = position * 2 + 1;
         let right = child + 1;
-        if right < count && less(&values[child], &values[right]) { child = right; }
-        if !less(&values[position], &values[child]) { break; }
+        // Pop moves the displaced tail to a leaf even on a tie, preferring
+        // the right child. Then lift that tail back to its final position.
+        if right < count && !less(&values[right], &values[child]) { child = right; }
         removed = exchange(values, position, child, removed);
         position = child;
+    }
+    while position != 0 {
+        let child = position;
+        position = (child - 1) / 2;
+        if !less(&values[position], &values[child]) { break; }
+        removed = exchange(values, position, child, removed);
     }
     Option::Some(removed)
 }

@@ -1,0 +1,41 @@
+// expect: value 42
+// witness: {}
+// Observe which fields drop before the returned owner. A borrowed walk must exhaust its source.
+use std::cell::Cell;
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
+struct Mark<'a>(usize, &'a Cell<usize>);
+impl Drop for Mark<'_> { fn drop(&mut self) { self.1.set(self.1.get() * 10 + self.0); } }
+impl PartialEq for Mark<'_> { fn eq(&self, other: &Self) -> bool { self.0 == other.0 } }
+impl Eq for Mark<'_> {}
+impl Ord for Mark<'_> { fn cmp(&self, other: &Self) -> Ordering { self.0.cmp(&other.0) } }
+impl PartialOrd for Mark<'_> { fn partial_cmp(&self, other: &Self) -> Option<Ordering> { Some(self.cmp(other)) } }
+
+fn trace(mode: usize) -> usize {
+    let log = Cell::new(0usize);
+    let mut map = BTreeMap::new();
+    for id in [3usize, 1, 2] { map.insert(Mark(id, &log), Mark(id + 3, &log)); }
+    let _item = match mode {
+        0 => map.into_keys().last(),
+        1 => map.into_keys().min(),
+        2 => map.into_keys().max(),
+        3 => map.into_values().last(),
+        4 => map.into_keys().skip(1).last(),
+        _ => {
+            let mut keys = map.into_keys();
+            let key = keys.by_ref().last();
+            assert_eq!(keys.len(), 0);
+            key
+        }
+    };
+    log.get()
+}
+pub fn probe() -> usize {
+    assert_eq!(trace(0), 61425);
+    assert_eq!(trace(1), 42536);
+    assert_eq!(trace(2), 61425);
+    assert_eq!(trace(3), 31425);
+    assert_eq!(trace(4), 41625);
+    assert_eq!(trace(5), 45162);
+    42
+}

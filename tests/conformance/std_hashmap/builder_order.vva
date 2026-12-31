@@ -1,0 +1,20 @@
+// expect: value 121212
+// witness: {}
+// The builder is cloned and dropped before the stored value.
+use std::collections::HashMap;
+use std::cell::Cell;
+use std::rc::Rc;
+use std::hash::{BuildHasher, DefaultHasher};
+struct Mark(usize, Rc<Cell<usize>>);
+impl Clone for Mark { fn clone(&self) -> Self { self.1.set(self.1.get() * 10 + self.0); Mark(self.0, self.1.clone()) } }
+impl Drop for Mark { fn drop(&mut self) { self.1.set(self.1.get() * 10 + self.0); } }
+impl BuildHasher for Mark { type Hasher = DefaultHasher; fn build_hasher(&self) -> DefaultHasher { DefaultHasher::new() } }
+pub fn probe() -> usize {
+    let log = Rc::new(Cell::new(0usize));
+    let mut h = HashMap::with_hasher(Mark(1, log.clone()));
+    h.insert(2usize, Mark(2, log.clone()));
+    let copy = h.clone();
+    drop(copy);
+    drop(h);
+    log.get()
+}

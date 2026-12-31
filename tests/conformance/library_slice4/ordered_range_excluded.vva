@@ -1,0 +1,9 @@
+// expect: trap R0004
+// Removing the final key leaves a root that still checks for equal excluded bounds.
+use std::collections::BTreeMap;
+use std::ops::Bound::Excluded;
+pub fn probe() -> usize {
+    let mut map: BTreeMap<usize, usize> = BTreeMap::new();
+    map.insert(1, 1); map.remove(&1);
+    map.range((Excluded(2usize), Excluded(2usize))).count()
+}

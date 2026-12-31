@@ -21,6 +21,9 @@ pub trait Iterator {
     // Rust zips two indexed sources over the common prefix. An exact
     // size hint alone does not opt in: even an empty iterator can run code.
     fn __valvalia_indexed() -> bool { false }
+    // Ordered tree iterators can take an extreme directly. A borrowed
+    // iterator must still walk to exhaustion, as it does for last.
+    fn __valvalia_extreme_at_end(maximum: bool) -> bool { false }
     /// Skip up to `count` items and return how many were skipped. By default
     /// each item is produced and dropped. A source such as `repeat` can skip
     /// positions without constructing the values.
@@ -786,9 +789,17 @@ impl<I: Iterator> IteratorExt<I> for I {
         find_map(self, function)
     }
     fn min(self) -> Option<I::Item> where I::Item: Ord {
+        if I::__valvalia_extreme_at_end(false) {
+            let mut iterator = self;
+            return iterator.next();
+        }
         extreme_by(self, |a: &I::Item, b: &I::Item| later_below(a, b), false)
     }
     fn max(self) -> Option<I::Item> where I::Item: Ord {
+        if I::__valvalia_extreme_at_end(true) {
+            let mut iterator = self;
+            return iterator.__valvalia_last();
+        }
         extreme_by(self, |a: &I::Item, b: &I::Item| later_below(a, b), true)
     }
     fn min_by<F: FnMut(&I::Item, &I::Item) -> Ordering>(self, compare: F) -> Option<I::Item> {

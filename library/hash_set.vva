@@ -30,9 +30,7 @@ impl<T: Eq + Hash, S: BuildHasher> HashSet<T, S> {
     pub fn insert(&mut self, value: T) -> bool { self.entries.insert(value, ()).is_none() }
     /// Stores this value in place of an equal one, and returns the old value.
     pub fn replace(&mut self, value: T) -> Option<T> {
-        let old = self.entries.remove_entry(&value);
-        self.entries.insert(value, ());
-        match old { Some((stored, _)) => Some(stored), None => None }
+        match self.entries.replace_entry(value, ()) { Some((stored, _)) => Some(stored), None => None }
     }
     pub fn contains<Q: ?Sized + Hash + Eq>(&self, value: &Q) -> bool where T: Borrow<Q> { self.entries.contains_key(value) }
     pub fn get<Q: ?Sized + Hash + Eq>(&self, value: &Q) -> Option<&T> where T: Borrow<Q> {
@@ -48,7 +46,14 @@ impl<T: Eq + Hash, S: BuildHasher> HashSet<T, S> {
         if self.len() <= other.len() { Intersection { iterator: self.iter(), other } }
         else { Intersection { iterator: other.iter(), other: self } }
     }
-    pub fn union<'a>(&'a self, other: &'a Self) -> Union<'a, T, S> { Union { first: self.iter(), rest: other.difference(self) } }
+    pub fn union<'a>(&'a self, other: &'a Self) -> Union<'a, T, S> {
+        // The larger set supplies every shared value. A tie favors the receiver.
+        if self.len() >= other.len() {
+            Union { first: self.iter(), rest: other.difference(self) }
+        } else {
+            Union { first: other.iter(), rest: self.difference(other) }
+        }
+    }
     pub fn symmetric_difference<'a>(&'a self, other: &'a Self) -> SymmetricDifference<'a, T, S> {
         SymmetricDifference { first: self.difference(other), rest: other.difference(self) }
     }

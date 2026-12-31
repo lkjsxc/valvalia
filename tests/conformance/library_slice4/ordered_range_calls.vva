@@ -1,0 +1,24 @@
+// expect: value 121223
+// witness: {}
+// Each end is requested once even for mutable traversal.
+use std::collections::BTreeMap;
+use std::cell::Cell;
+use std::ops::{Bound, RangeBounds};
+struct Window<'a> { first: usize, last: usize, calls: &'a Cell<usize> }
+impl RangeBounds<usize> for Window<'_> {
+    fn start_bound(&self) -> Bound<&usize> {
+        self.calls.set(self.calls.get() * 10 + 1);
+        Bound::Included(&self.first)
+    }
+    fn end_bound(&self) -> Bound<&usize> {
+        self.calls.set(self.calls.get() * 10 + 2);
+        Bound::Excluded(&self.last)
+    }
+}
+pub fn probe() -> usize {
+    let calls = Cell::new(0usize);
+    let mut map = BTreeMap::from([(1usize, 1usize), (2, 2), (3, 3)]);
+    let n = map.range(Window { first: 1, last: 3, calls: &calls }).count();
+    map.range_mut(Window { first: 2, last: 3, calls: &calls }).for_each(|(_, v)| *v += 1);
+    calls.get() * 100 + 10 * n + map[&2usize]
+}

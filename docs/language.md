@@ -3772,7 +3772,7 @@ uses one thread. If a sibling cannot start, the caller executes both arms in ord
 | `&[]`, `&mut []` | An empty view covers no storage. It conflicts with no other view and [may leave its function](../tests/conformance/empty_view/returned.vva), for every element type. | An exclusive result needs a parameter that it could borrow from, so `fn f() -> &'static mut [T]` still refuses. A view of an empty Vec or an empty range of an array views that owner. |
 | Slice/Vec helpers | starts_with borrows. copy_from_slice needs Copy and equal lengths, including array and Vec receivers. It and copy_within [never run a written Clone](../tests/conformance/bulk/copy_runs_no_clone.vva); repeat runs it for the first copy only, and fill for every slot but the last. ends_with and join also accept Vec. get_mut takes the same ranges as get. [`fill_with`, `pop_if`, `repeat`, `sort_by_cached_key` and `concat`](../tests/conformance/library_slice4/slice_owners.vva) follow Rust; sort_by_cached_key calls its key once per element, in order, and not at all below two elements. [`extract_if`](../tests/conformance/library_slice4/slice_extract.vva) is lazy and linear, and leaves unvisited elements in place. `trim_ascii`, `trim_ascii_start`, `trim_ascii_end` and [`is_ascii`](../tests/conformance/library_slice4/bytes_ascii.vva) work on bytes. concat joins rows (Vec, array or slice) or text; join also puts one element or [a slice](../tests/conformance/method_forms/rows_by_borrow.vva) between Vec rows. Predicate split retains empty groups at delimiters. clear/truncate destroy removed elements forward. `Vec::remove` transfers the indexed element, shifts the tail in order and traps if the index is out of bounds. Stable sort/sort_by_key, retain and remove use ordinary checked source. sort_by_key requires only an ordered key, and keeps equal-key elements in their input order. | extract_if refuses elements that hold references. `into_boxed_slice` is absent, as `Box<[T]>` is. `select_nth_unstable`, `split_first_mut`, `split_last_mut` and `split_at_mut_checked` are absent: the checker refuses a call that returns two mutable views inside an Option, or the three views of select_nth_unstable. |
 | Arrays | `map` and [`std::array::from_fn`](../tests/conformance/library_slice4/array_map.vva) build an array in index order and move owners; `Default` needs a Default element and stops at length 32, as in Rust ([refusal](../tests/conformance/std_values/reject_array_default.vva)). Slice methods (to_vec, windows, chunks, sort family, binary_search, first/last, split_first/split_last, strip_prefix/strip_suffix, rotate_left/rotate_right, get with any usize range) apply to arrays directly. | Built through a Vec, so `map` allocates. |
-| Ordered maps/sets | BTreeMap uses an indexed AVL arena/free slots with logarithmic lookup/insertion/removal; BTreeSet reuses it, and has [`get` and `replace`](../tests/conformance/std_collections/set_replace.vva). Both have [`retain`](../tests/conformance/retain/collections.vva). Sorted shared/owned iteration [from both ends](../tests/conformance/library_slice4/ordered_ends.vva), with `len` except on `range`, map keys/values/first_key_value/last_key_value/pop_first/pop_last/retain, `entry` (or_insert, or_insert_with, or_insert_with_key, [insert_entry](../tests/conformance/library_slice4/ordered_entry_keyed.vva), or_default, and_modify, occupied and vacant entries), [first_entry, last_entry and remove_entry](../tests/conformance/library_slice4/ordered_end_entries.vva), get_key_value, [append, split_off, extract_if, into_keys and into_values](../tests/conformance/library_slice4/ordered_bulk.vva), indexing and lookup by any Borrow form of the key (indexing panics when it is absent), `range` over any RangeBounds, including a pair of Bounds (an inverted range or equal excluded bounds panic, as in Rust), `range_mut` through its `for_each` and set first/last/pop_first/pop_last. Set `contains` and `remove` take any Borrow form of the value. [union, intersection, difference and symmetric_difference](../tests/conformance/library_slice3/ordered_set_operations.vva) are lazy, ascending views of both sets, which stay borrowed; is_subset, is_superset and is_disjoint compare whole sets. [collect and From](../tests/conformance/library_slice4/ordered_collect_drops.vva) read the whole source first, then drop all but the last of equal keys in key order. Clear/drop and partially consumed iterators destroy in key order; Clone/Default/equality ignore arena shape. | Entirely source algorithms over existing storage, not new trusted primitives. |
+| Ordered maps/sets | BTreeMap uses an indexed AVL arena/free slots with logarithmic lookup/insertion/removal; BTreeSet reuses it, and has [`get` and `replace`](../tests/conformance/std_collections/set_replace.vva). Both have [`retain`](../tests/conformance/retain/collections.vva). Sorted shared/owned iteration [from both ends](../tests/conformance/library_slice4/ordered_ends.vva), with `len` except on `range`, map keys/values/first_key_value/last_key_value/pop_first/pop_last/retain, `entry` (or_insert, or_insert_with, or_insert_with_key, [insert_entry](../tests/conformance/library_slice4/ordered_entry_keyed.vva), or_default, and_modify, occupied and vacant entries), [first_entry, last_entry and remove_entry](../tests/conformance/library_slice4/ordered_end_entries.vva), get_key_value, [append, split_off, extract_if, into_keys and into_values](../tests/conformance/library_slice4/ordered_bulk.vva), indexing and lookup by any Borrow form of the key (indexing panics when it is absent), `range` over any RangeBounds, including a pair of Bounds (see range validation below), `range_mut` through its `for_each` and set first/last/pop_first/pop_last. Set `contains` and `remove` take any Borrow form of the value. [union, intersection, difference and symmetric_difference](../tests/conformance/library_slice3/ordered_set_operations.vva) are lazy, ascending views of both sets, which stay borrowed; is_subset, is_superset and is_disjoint compare whole sets. [collect and From](../tests/conformance/library_slice4/ordered_collect_drops.vva) read the whole source first, then drop all but the last of equal keys in key order. Clear/drop and partially consumed iterators destroy in key order; Clone/Default/equality ignore arena shape. | Entirely source algorithms over existing storage, not new trusted primitives. |
 | Generational arenas | `std::arena::Arena<T, Kind>::new()` mints a nonzero execution-local incarnation; Copy value handles retain the nominal Kind, incarnation, slot and generation. get/get_mut lend temporary checked views, remove moves the value, and each lookup/removal validates all three runtime coordinates; removal increments the generation or retires an exhausted slot. | Distinct Kind is rejected statically. Inferred [brands](#branded-arena-handles) refuse proven foreign uses with E_BRAND. A runtime mismatch returns None or false. IDs and handles are execution-local. Generic field privacy is source-checked. [Million-node specimen](../examples/object_graph/README.md). |
 
 [`BTreeSet::range`](../tests/conformance/library_slice4/set_range.vva) returns
@@ -3786,6 +3786,20 @@ For keys that compare equal, BTreeMap and BTreeSet [keep the last key](../tests/
 when built with array conversion or iterator collection. Insertion and extension
 preserve the stored key. In both cases the map keeps the last value.
 
+Map ranges [read each bound once](../tests/conformance/library_slice4/ordered_range_calls.vva).
+A new or cleared map [skips the bounds](../tests/conformance/library_slice4/ordered_range_empty.vva).
+After insertion the tree has a root even if removal later empties it.
+An inverted range or [equal excluded bounds](../tests/conformance/library_slice4/ordered_range_excluded.vva)
+then panic. These rules also apply to mutable ranges.
+
+[Clone](../tests/conformance/collection_ordering/ordered_clone_order.vva) visits
+entries in key order, cloning each key before its value. On owned map keys,
+[`last`, `min` and `max`](../tests/conformance/collection_ordering/ordered_owned_ends.vva)
+take the appropriate end directly. Ordered set difference and intersection
+[track both remaining inputs](../tests/conformance/library_slice3/ordered_set_hints.vva)
+when merging. If the sets meet only at an endpoint, intersection returns
+[the left set’s value](../tests/conformance/library_slice3/ordered_set_endpoint.vva).
+
 A map or set that is dropped whole drops its entries in key order. Rust drops them
 node by node of its B-tree, which gives another order from 12 entries on.
 
@@ -3797,6 +3811,10 @@ and a shared borrow of one [in unspecified order](../tests/conformance/collectio
 `push`, `pop` and `retain` maintain a max-heap, and `collect`, `from_iter`, `extend`
 and `From` of a Vec or an array [fill one](../tests/conformance/collection_ordering/heap_collected.vva). Empty `peek`/`pop` return `None`;
 `peek` borrows the actual owner. Equal elements have no stable pop order.
+The [tie cases](../tests/conformance/collection_ordering/heap_ties.vva) record
+the choices observed with Rust 1.101.0. Bulk construction builds the heap
+from the bottom up. Pop moves the displaced tail to a leaf, choosing the
+right child on ties, then sifts that tail up.
 `into_vec` transfers every value in unspecified heap order. Ordinary owning
 cleanup destroys the remaining values on normal scope exit or early return.
 
@@ -4267,13 +4285,16 @@ keeps the borrow active. Each extraction removes its entry before yielding.
 Dropping the iterator early [keeps the remaining entries](../tests/conformance/library_impls/extract_cleanup.vva).
 
 Iteration follows insertion order, including after growth and compaction.
-This insertion order is an valvalia extension; Rust leaves hash iteration
+This insertion order is a valvalia extension; Rust leaves hash iteration
 order unspecified.
 Replacing a value leaves its position unchanged; removing and reinserting a
 key places it last. Set difference follows the left set, and intersection the smaller one (the left
 one when both have the same length).
-Union visits the left set, then right-only elements; symmetric difference
-visits left-only elements, then right-only elements. Debug uses this same order.
+[Union](../tests/conformance/std_hashmap/union_representatives.vva) visits the
+larger set first, then the values unique to the smaller set. Equal lengths
+favor the left set. Symmetric difference visits left-only elements, then
+right-only elements. Debug follows insertion order. A custom hash builder
+[clones and drops](../tests/conformance/std_hashmap/builder_order.vva) before the entries.
 
 Bucket chains give constant lookup work when collision chains remain bounded;
 the worst case is linear in the number of entries. Insertion and removal

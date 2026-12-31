@@ -8,10 +8,11 @@ use crate::Option;
 use crate::Option::{None, Some};
 
 pub struct HashMap<K, V, S = RandomState> {
+    // The builder is cloned and destroyed before the entries.
+    builder: S,
     slots: Vec<Slot<K, V>>,
     buckets: Vec<usize>,
     length: usize,
-    builder: S,
 }
 struct Pair<K, V> { key: K, value: V }
 struct Slot<K, V> { entry: Option<Pair<K, V>>, hash: u64, next: usize }
@@ -194,17 +195,21 @@ impl<K: Eq + Hash, V, S: BuildHasher> HashMap<K, V, S> {
         0
     }
     pub fn contains_key<Q: ?Sized + Hash + Eq>(&self, key: &Q) -> bool where K: Borrow<Q> {
+        if self.is_empty() { return false; }
         self.find(key, self.hash_key(key)) != 0
     }
     pub fn get<Q: ?Sized + Hash + Eq>(&self, key: &Q) -> Option<&V> where K: Borrow<Q> {
+        if self.is_empty() { return None; }
         let index = self.find(key, self.hash_key(key));
         if index == 0 { None } else { Some(&self.pair(index - 1).value) }
     }
     pub fn get_mut<Q: ?Sized + Hash + Eq>(&mut self, key: &Q) -> Option<&mut V> where K: Borrow<Q> {
+        if self.is_empty() { return None; }
         let index = self.find(key, self.hash_key(key));
         if index == 0 { None } else { Some(&mut self.pair_mut(index - 1).value) }
     }
     pub fn get_key_value<Q: ?Sized + Hash + Eq>(&self, key: &Q) -> Option<(&K, &V)> where K: Borrow<Q> {
+        if self.is_empty() { return None; }
         let index = self.find(key, self.hash_key(key));
         if index == 0 { None } else { let entry = self.pair(index - 1); Some((&entry.key, &entry.value)) }
     }
@@ -218,6 +223,15 @@ impl<K: Eq + Hash, V, S: BuildHasher> HashMap<K, V, S> {
             Some(entry) => Some(std::mem::replace(&mut entry.value, value)),
             None => unreachable!(),
         }
+    }
+    // A set replacement keeps the slot and its bucket link. Equal keys
+    // have equal hashes, so the incoming key needs hashing only once.
+    pub(crate) fn replace_entry(&mut self, key: K, value: V) -> Option<(K, V)> {
+        let hash = self.hash_key(&key);
+        let index = self.find(&key, hash);
+        if index == 0 { self.append(key, value, hash); return None; }
+        let old = std::mem::replace(self.pair_mut(index - 1), Pair { key, value });
+        Some((old.key, old.value))
     }
     pub fn remove<Q: ?Sized + Hash + Eq>(&mut self, key: &Q) -> Option<V> where K: Borrow<Q> {
         match self.remove_entry(key) { Some((_, value)) => Some(value), None => None }
@@ -244,7 +258,7 @@ impl<K: Clone, V: Clone> Clone for Slot<K, V> {
 }
 impl<K: Clone, V: Clone, S: Clone> Clone for HashMap<K, V, S> {
     fn clone(&self) -> Self {
-        Self { slots: self.slots.clone(), buckets: self.buckets.clone(), length: self.length, builder: self.builder.clone() }
+        Self { builder: self.builder.clone(), slots: self.slots.clone(), buckets: self.buckets.clone(), length: self.length }
     }
 }
 impl<K: Eq + Hash, V: PartialEq, S: BuildHasher> PartialEq for HashMap<K, V, S> {

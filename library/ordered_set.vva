@@ -33,9 +33,10 @@ impl<T: Ord> BTreeSet<T> {
     }
     /// Stores this value in place of an equal one, and returns the old value.
     pub fn replace(&mut self, value: T) -> Option<T> {
-        let old = self.entries.remove_entry(&value);
-        self.entries.insert(value, ());
-        match old { Option::Some((stored, _)) => Option::Some(stored), Option::None => Option::None }
+        match self.entries.insert_pair(value, (), true) {
+            Option::Some((stored, _)) => Option::Some(stored),
+            Option::None => Option::None,
+        }
     }
     pub fn insert(&mut self, value: T) -> bool {
         self.entries.insert(value, ()).is_none()
@@ -66,14 +67,44 @@ impl<T: Ord> BTreeSet<T> {
     }
     /// Values of this set that `other` lacks, in ascending order.
     pub fn difference<'a>(&'a self, other: &'a BTreeSet<T>) -> Difference<'a, T> {
-        Difference { values: self.iter(), other }
+        Difference { walk: self.walk(other, false) }
     }
-    /// Values in both sets, in ascending order, viewed in this set.
+    /// Values in both sets, in ascending order.
     pub fn intersection<'a>(&'a self, other: &'a BTreeSet<T>) -> Intersection<'a, T> {
-        // A much smaller set is looked up in the larger one. The values then come
-        // from the smaller set, as in Rust.
-        if other.len() <= self.len() / 16 { return Intersection { values: other.iter(), other: self }; }
-        Intersection { values: self.iter(), other }
+        Intersection { walk: self.walk(other, true) }
+    }
+
+    fn walk<'a>(&'a self, other: &'a BTreeSet<T>, shared: bool) -> SetWalk<'a, T> {
+        use crate::cmp::Ordering::{Less, Equal, Greater};
+        if !self.is_empty() && !other.is_empty() {
+            let first = self.first().unwrap();
+            let last = self.last().unwrap();
+            // Check disjoint sets and a single shared endpoint before choosing
+            // which tree supplies the values. A shared endpoint comes from self.
+            match (first.cmp(other.last().unwrap()), last.cmp(other.first().unwrap())) {
+                (Greater, _) | (_, Less) => {}
+                (Equal, _) => {
+                    if shared { return SetWalk::One(crate::Option::Some(first)); }
+                    let mut values = self.iter();
+                    values.next();
+                    return SetWalk::All(values);
+                }
+                (_, Equal) => {
+                    if shared { return SetWalk::One(crate::Option::Some(last)); }
+                    let mut values = self.iter();
+                    values.next_back();
+                    return SetWalk::All(values);
+                }
+                _ => {
+                    // Searching a much smaller tree's values in the other
+                    // tree avoids scanning the latter. Otherwise merge both.
+                    if self.len() <= other.len() / 16 { return SetWalk::Search(self.iter(), other); }
+                    if shared && other.len() <= self.len() / 16 { return SetWalk::Search(other.iter(), self); }
+                    return SetWalk::Merge(crate::ordered_map::MergedKeys::new(&self.entries, &other.entries));
+                }
+            }
+        }
+        if shared { SetWalk::One(crate::Option::None) } else { SetWalk::All(self.iter()) }
     }
     /// Values in either set, once each, in ascending order.
     pub fn union<'a>(&'a self, other: &'a BTreeSet<T>) -> Union<'a, T> {
@@ -114,39 +145,57 @@ impl<'a, T> crate::iter::DoubleEndedIterator for Range<'a, T> {
     }
 }
 
-pub struct Difference<'a, T> { values: Iter<'a, T>, other: &'a BTreeSet<T> }
-impl<'a, T: Ord> crate::iter::Iterator for Difference<'a, T> {
-    type Item = &'a T;
-    fn next(&mut self) -> crate::Option<&'a T> {
-        while let crate::Option::Some(value) = self.values.next() {
-            if !self.other.contains(value) { return crate::Option::Some(value); }
+enum SetWalk<'a, T> {
+    All(Iter<'a, T>),
+    One(crate::Option<&'a T>),
+    Search(Iter<'a, T>, &'a BTreeSet<T>),
+    Merge(crate::ordered_map::MergedKeys<'a, T, ()>),
+}
+impl<'a, T: Ord> SetWalk<'a, T> {
+    fn next_matching(&mut self, shared: bool) -> crate::Option<&'a T> {
+        match self {
+            SetWalk::All(values) => values.next(),
+            SetWalk::One(value) => value.take(),
+            SetWalk::Search(values, other) => {
+                while let crate::Option::Some(value) = values.next() {
+                    if other.contains(value) == shared { return crate::Option::Some(value); }
+                }
+                crate::Option::None
+            }
+            SetWalk::Merge(both) => both.next_matching(shared),
         }
-        crate::Option::None
     }
-    fn size_hint(&self) -> (usize, crate::Option<usize>) {
-        let count = self.values.size_hint().0;
-        (count.saturating_sub(self.other.len()), crate::Option::Some(count))
+    fn hint(&self, shared: bool) -> (usize, crate::Option<usize>) {
+        let (left, right) = match self {
+            SetWalk::All(values) => return values.size_hint(),
+            SetWalk::One(value) => return crate::iter::exact(if value.is_some() { 1 } else { 0 }),
+            SetWalk::Search(values, other) => (values.len(), other.len()),
+            SetWalk::Merge(both) => both.remaining(),
+        };
+        if shared { (0, crate::Option::Some(if left < right { left } else { right })) }
+        else { (left.saturating_sub(right), crate::Option::Some(left)) }
     }
 }
-pub struct Intersection<'a, T> { values: Iter<'a, T>, other: &'a BTreeSet<T> }
+
+pub struct Difference<'a, T> { walk: SetWalk<'a, T> }
+impl<'a, T: Ord> crate::iter::Iterator for Difference<'a, T> {
+    type Item = &'a T;
+    fn __valvalia_extreme_at_end(maximum: bool) -> bool { !maximum }
+    fn next(&mut self) -> crate::Option<&'a T> { self.walk.next_matching(false) }
+    fn size_hint(&self) -> (usize, crate::Option<usize>) { self.walk.hint(false) }
+}
+pub struct Intersection<'a, T> { walk: SetWalk<'a, T> }
 impl<'a, T: Ord> crate::iter::Iterator for Intersection<'a, T> {
     type Item = &'a T;
-    fn next(&mut self) -> crate::Option<&'a T> {
-        while let crate::Option::Some(value) = self.values.next() {
-            if self.other.contains(value) { return crate::Option::Some(value); }
-        }
-        crate::Option::None
-    }
-    fn size_hint(&self) -> (usize, crate::Option<usize>) {
-        let count = self.values.size_hint().0;
-        let other = self.other.len();
-        (0, crate::Option::Some(if count < other { count } else { other }))
-    }
+    fn __valvalia_extreme_at_end(maximum: bool) -> bool { !maximum }
+    fn next(&mut self) -> crate::Option<&'a T> { self.walk.next_matching(true) }
+    fn size_hint(&self) -> (usize, crate::Option<usize>) { self.walk.hint(true) }
 }
 
 pub struct Union<'a, T> { both: crate::ordered_map::MergedKeys<'a, T, ()> }
 impl<'a, T: Ord> crate::iter::Iterator for Union<'a, T> {
     type Item = &'a T;
+    fn __valvalia_extreme_at_end(maximum: bool) -> bool { !maximum }
     fn next(&mut self) -> crate::Option<&'a T> {
         match self.both.next() {
             crate::Option::Some((value, _)) => crate::Option::Some(value),
@@ -158,6 +207,7 @@ impl<'a, T: Ord> crate::iter::Iterator for Union<'a, T> {
 pub struct SymmetricDifference<'a, T> { both: crate::ordered_map::MergedKeys<'a, T, ()> }
 impl<'a, T: Ord> crate::iter::Iterator for SymmetricDifference<'a, T> {
     type Item = &'a T;
+    fn __valvalia_extreme_at_end(maximum: bool) -> bool { !maximum }
     fn next(&mut self) -> crate::Option<&'a T> {
         while let crate::Option::Some((value, shared)) = self.both.next() {
             if !shared { return crate::Option::Some(value); }
