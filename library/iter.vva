@@ -59,6 +59,7 @@ impl<I: Iterator> Iterator for &mut I {
     type Item = I::Item;
     fn next(&mut self) -> Option<I::Item> { (**self).next() }
     fn size_hint(&self) -> (usize, Option<usize>) { (**self).size_hint() }
+    fn __valvalia_count(&mut self) -> usize { count_items(self) }
     fn __valvalia_advance(&mut self, count: usize) -> usize { (**self).__valvalia_advance(count) }
     fn __valvalia_nth(&mut self, index: usize) -> Option<I::Item> { (**self).__valvalia_nth(index) }
     fn __valvalia_last(&mut self) -> Option<I::Item> {
@@ -175,6 +176,7 @@ impl<I: Iterator> Iterator for Box<I> {
     type Item = I::Item;
     fn next(&mut self) -> Option<I::Item> { (**self).next() }
     fn size_hint(&self) -> (usize, Option<usize>) { (**self).size_hint() }
+    fn __valvalia_count(&mut self) -> usize { count_items(self) }
     fn __valvalia_advance(&mut self, count: usize) -> usize { (**self).__valvalia_advance(count) }
     fn __valvalia_nth(&mut self, index: usize) -> Option<I::Item> { (**self).__valvalia_nth(index) }
     fn __valvalia_last(&mut self) -> Option<I::Item> { (**self).__valvalia_last() }
@@ -1295,9 +1297,14 @@ impl<T: Clone> Iterator for RepeatN<T> {
         if self.count == 0 { self.value = None; }
         passed
     }
+    fn __valvalia_last(&mut self) -> Option<T> {
+        self.count = 0;
+        self.value.take()
+    }
 }
 impl<T: Clone> DoubleEndedIterator for RepeatN<T> {
     fn next_back(&mut self) -> Option<T> { self.next() }
+    fn __valvalia_advance_back(&mut self, count: usize) -> usize { self.__valvalia_advance(count) }
 }
 impl<T: Clone> ExactSizeIterator for RepeatN<T> {
     fn len(&self) -> usize { self.count }
@@ -1710,12 +1717,23 @@ pub struct Rev<I> {
 pub fn rev<I: DoubleEndedIterator>(iterator: I) -> Rev<I> {
     Rev { iterator }
 }
+// Counting a reversed, borrowed or boxed iterator consumes each item.
+// Skipping a position instead can omit an observable clone on repeat_n.
+fn count_items<I: Iterator>(iterator: &mut I) -> usize {
+    let mut total = 0usize;
+    while let Some(value) = iterator.next() {
+        drop(value);
+        total += 1;
+    }
+    total
+}
 impl<I: Iterator + DoubleEndedIterator> Iterator for Rev<I> {
     type Item = I::Item;
     fn next(&mut self) -> Option<I::Item> {
         self.iterator.next_back()
     }
     fn size_hint(&self) -> (usize, Option<usize>) { self.iterator.size_hint() }
+    fn __valvalia_count(&mut self) -> usize { count_items(self) }
     fn __valvalia_advance(&mut self, count: usize) -> usize { self.iterator.__valvalia_advance_back(count) }
     fn __valvalia_nth(&mut self, index: usize) -> Option<I::Item> { self.iterator.nth_back(index) }
 }

@@ -1,0 +1,44 @@
+// expect: value 0
+use std::cell::Cell;
+use std::iter::repeat_n;
+
+struct Ticket<'a> { serial: usize, copies: &'a Cell<usize>, drops: &'a Cell<usize> }
+impl<'a> Clone for Ticket<'a> {
+    fn clone(&self) -> Self {
+        self.copies.set(self.copies.get() + 1);
+        Ticket { serial: self.copies.get(), copies: self.copies, drops: self.drops }
+    }
+}
+impl<'a> Drop for Ticket<'a> {
+    fn drop(&mut self) { self.drops.set(self.drops.get() + 1); }
+}
+
+pub fn probe() -> usize {
+    let copies = Cell::new(0usize);
+    let drops = Cell::new(0usize);
+    let mut it = repeat_n(Ticket { serial: 0, copies: &copies, drops: &drops }, 4);
+    let item = it.nth_back(2).unwrap();
+    if item.serial != 1 || it.len() != 1 || drops.get() != 0 { return 1; }
+    drop(item);
+    let last = it.next().unwrap();
+    if last.serial != 0 || it.next_back().is_some() { return 2; }
+    drop(last);
+    if drops.get() != 2 { return 3; }
+
+    let mut short = repeat_n(Ticket { serial: 0, copies: &copies, drops: &drops }, 3);
+    if short.nth_back(usize::MAX).is_some() || drops.get() != 3 || short.len() != 0 { return 4; }
+    drop(short);
+    let original = repeat_n(Ticket { serial: 0, copies: &copies, drops: &drops }, 5).last().unwrap();
+    if original.serial != 0 || drops.get() != 3 || copies.get() != 1 { return 5; }
+    drop(original);
+    if drops.get() != 4 { return 6; }
+
+    // Counting through these wrappers must still produce each item.
+    let reversed = repeat_n(Ticket { serial: 0, copies: &copies, drops: &drops }, 4).rev();
+    if reversed.count() != 4 || copies.get() != 4 || drops.get() != 8 { return 7; }
+    let mut pair = repeat_n(Ticket { serial: 0, copies: &copies, drops: &drops }, 2);
+    if pair.by_ref().count() != 2 || copies.get() != 5 || drops.get() != 10 { return 8; }
+    let boxed = Box::new(repeat_n(Ticket { serial: 0, copies: &copies, drops: &drops }, 2));
+    if boxed.count() != 2 || copies.get() != 6 || drops.get() != 12 { return 9; }
+    0
+}

@@ -1,0 +1,15 @@
+// expect: value 321321321
+use std::cell::Cell;
+
+struct Token<'a>(usize, &'a Cell<usize>);
+impl<'a> Drop for Token<'a> {
+    fn drop(&mut self) { self.1.set(self.1.get() * 10 + self.0); }
+}
+
+pub fn probe() -> usize {
+    let n = Cell::new(0usize);
+    let _ = vec![Token(1, &n), Token(2, &n), Token(3, &n)].into_iter().rev().count();
+    let _ = [Token(1, &n), Token(2, &n), Token(3, &n)].into_iter().rev().by_ref().count();
+    let _ = Box::new([Token(1, &n), Token(2, &n), Token(3, &n)].into_iter().rev()).count();
+    n.get()
+}

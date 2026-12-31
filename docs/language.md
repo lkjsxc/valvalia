@@ -4377,6 +4377,11 @@ the source untouched. A source of your own is
 The items that `nth_back` skips in a Vec, an array or a VecDeque
 [are dropped](../tests/conformance/library_slice4/skipped_from_back.vva) from the front to the back.
 `take(n)` drops [in Rust's order](../tests/conformance/library_slice4/reverse_take_order.vva) as well.
+On [`repeat_n`](../tests/conformance/library_slice4/repeat_n_skip.vva), `nth` and
+`nth_back` skip positions without cloning. The last remaining item is the original
+value. Calling `last()` directly on the iterator also returns it without cloning.
+Counting a reversed, borrowed or boxed iterator produces each item. For example,
+`rev().count()` [drops the items in reverse order](../tests/conformance/library_slice4/reverse_count_order.vva).
 After `peek`, `last`, `count` and `nth`
 [drop](../tests/conformance/library_slice4/peeked_drop_order.vva) the item already looked at after those behind it.
 `is_sorted`, `is_sorted_by` and `is_sorted_by_key` work on iterators, slices, Vec
