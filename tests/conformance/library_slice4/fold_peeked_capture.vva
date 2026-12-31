@@ -1,0 +1,38 @@
+// expect: value 3120214342143
+// witness: {}
+// The source ends before the cached front reaches the callback (4).
+use std::cell::Cell;
+
+struct Mark<'a> { log: &'a Cell<usize>, digit: usize }
+impl<'a> Drop for Mark<'a> {
+    fn drop(&mut self) { self.log.set(self.log.get() * 10 + self.digit); }
+}
+impl<'a> Mark<'a> { fn id(&self) -> usize { self.digit } }
+struct Source<'a> { left: usize, mark: Mark<'a> }
+impl<'a> Iterator for Source<'a> {
+    type Item = usize;
+    fn next(&mut self) -> Option<usize> {
+        if self.left == 0 { return None; }
+        self.left -= 1;
+        Some(self.left)
+    }
+}
+impl<'a> DoubleEndedIterator for Source<'a> {
+    fn next_back(&mut self) -> Option<usize> { self.next() }
+}
+fn trace(left: usize) -> usize {
+    let log = Cell::new(0usize);
+    let source = Source { left, mark: Mark { log: &log, digit: 1 } };
+    let map = Mark { log: &log, digit: 2 };
+    let consume = Mark { log: &log, digit: 3 };
+    let mut it = source.map(move |x: usize| x + map.id()).peekable();
+    let _ = it.peek();
+    let _ = it.rfold(0usize, move |a: usize, x: usize| {
+        consume.log.set(consume.log.get() * 10 + 4);
+        a + x + consume.id()
+    });
+    log.get()
+}
+pub fn probe() -> usize {
+    trace(0) * 10000000000 + trace(1) * 100000 + trace(2)
+}

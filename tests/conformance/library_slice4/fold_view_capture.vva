@@ -1,0 +1,17 @@
+// expect: value 28
+// witness: {}
+// A borrowed comparison limit only needs to live until the fold finishes.
+pub fn probe() -> usize {
+    let mut v = vec![3usize, 2, 7];
+    let mut items = v.iter_mut();
+    let initial = items.next().unwrap();
+    let best = items.map(|x: &mut usize| x).fold(initial, |a, b| if *a > *b { a } else { b });
+    *best += 1;
+    let least: &usize;
+    {
+        let limit = 5usize;
+        least = v.iter().filter(|x: &&usize| **x < 5)
+            .fold(&v[0], |a, b| if *b < limit && *b < *a { b } else { a });
+    }
+    *least * 10 + v[2]
+}

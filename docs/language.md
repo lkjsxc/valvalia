@@ -3919,6 +3919,27 @@ can supply its own `len`. Owning iteration uses
 front/back cursors over ordinary optional slots; partially consumed iterators
 drop the remaining payloads in forward order.
 
+A [consuming fold](../tests/conformance/library_slice4/fold_nested_captures.vva)
+drops its callbacks in capture order before dropping their source. For
+`map`, the consumer drops before the mapping function. For `filter`,
+[`filter_map`](../tests/conformance/library_slice4/fold_filter_map_capture.vva)
+and [`inspect`](../tests/conformance/library_slice4/fold_take_inspect.vva)
+the adapter callback drops first. A fold through `by_ref` leaves the
+adapter in place. Its [result](../tests/conformance/library_slice4/fold_view_capture.vva)
+can still borrow from the items.
+
+[`chain`](../tests/conformance/library_slice4/fold_source_capture.vva)
+finishes its first source before folding the second.
+[Skipping a prefix](../tests/conformance/library_slice4/fold_prefix_capture.vva)
+borrows the source until the rest can pass to the fold. A
+[reverse fold with a cached front](../tests/conformance/library_slice4/fold_peeked_capture.vva)
+finishes the source before passing that front to the consumer.
+[`flat_map`](../tests/conformance/library_slice4/fold_flat_map_capture.vva)
+lends the consumer to successive rows. When each row can yield at most
+one item, the outer fold owns the consumer.
+[`filter(...).count()`](../tests/conformance/library_slice4/filter_count_hint.vva)
+asks for the source's size hint once before testing any items.
+
 [`std::iter::FusedIterator`](../tests/conformance/trait_resolution/fused_iterator.vva)
 is an ordinary marker trait extending `Iterator`. It promises that after `next`
 returns `None`, later calls return `None` too. The library implements it for

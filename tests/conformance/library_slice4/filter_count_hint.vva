@@ -1,0 +1,29 @@
+// expect: value 1939991
+// witness: {}
+// Each hint records remaining + 1. Each poll records 9, including the end.
+// An intervening map consumes the filter by folding, without asking its bound.
+use std::cell::Cell;
+struct Left<'a> { log: &'a Cell<usize>, n: usize }
+impl<'a> Iterator for Left<'a> {
+    type Item = usize;
+    fn next(&mut self) -> Option<usize> {
+        self.log.set(self.log.get() * 10 + 9);
+        if self.n == 0 { return None; }
+        self.n -= 1;
+        Some(self.n)
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.log.set(self.log.get() * 10 + self.n + 1);
+        (self.n, Some(self.n))
+    }
+}
+pub fn probe() -> usize {
+    let log = Cell::new(0usize);
+    let a = Left { log: &log, n: 0 }.filter(|x: &usize| *x != 0).count();
+    let b = Left { log: &log, n: 2 }.filter(|x: &usize| *x != 0).count();
+    let trace = log.get();
+    log.set(0);
+    let c = Left { log: &log, n: 2 }.filter(|x: &usize| *x != 0).map(|x: usize| x + 1).count();
+    if c != 1 || log.get() != 999 { return 0; }
+    trace * 10 + a + b
+}

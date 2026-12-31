@@ -1,0 +1,43 @@
+// expect: value 0
+// witness: {}
+// One-shot rows move the consumer into the outer fold. Longer rows borrow it.
+use std::cell::Cell;
+
+struct Mark<'a> { log: &'a Cell<usize>, digit: usize }
+impl<'a> Drop for Mark<'a> {
+    fn drop(&mut self) { self.log.set(self.log.get() * 10 + self.digit); }
+}
+impl<'a> Mark<'a> { fn id(&self) -> usize { self.digit } }
+struct Source<'a> { left: usize, mark: Mark<'a> }
+impl<'a> Iterator for Source<'a> {
+    type Item = usize;
+    fn next(&mut self) -> Option<usize> {
+        if self.left == 0 { return None; }
+        self.left -= 1;
+        Some(self.left)
+    }
+}
+impl<'a> DoubleEndedIterator for Source<'a> {
+    fn next_back(&mut self) -> Option<usize> { self.next() }
+}
+fn trace(n: usize, which: usize) -> usize {
+    let log = Cell::new(0usize);
+    let source = Source { left: n, mark: Mark { log: &log, digit: 1 } };
+    let map = Mark { log: &log, digit: 2 };
+    let consume = Mark { log: &log, digit: 3 };
+    let add = move |a: usize, x: usize| a + x + consume.id();
+    match which {
+        0 => source.flat_map(move |x: usize| Some(x + map.id())).fold(0, add),
+        1 => source.flat_map(move |x: usize| [x, map.id()]).fold(0, add),
+        _ => source.flat_map(move |x: usize| [x, map.id()]).rfold(0, add),
+    };
+    log.get()
+}
+pub fn probe() -> usize {
+    for n in 0usize..3 {
+        if trace(n, 0) != 321 { return 1; }
+        if trace(n, 1) != 213 { return 2; }
+        if trace(n, 2) != 213 { return 3; }
+    }
+    0
+}
