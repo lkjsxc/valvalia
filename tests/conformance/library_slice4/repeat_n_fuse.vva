@@ -1,0 +1,24 @@
+// expect: value 42
+// witness: {}
+use std::iter::{FusedIterator, repeat_n};
+use std::rc::Rc;
+
+fn fused<I: FusedIterator>(source: I) -> I { source }
+
+pub fn probe() -> usize {
+    let cache = Rc::new(16usize);
+    let held = cache.clone();
+    let mut items = fused(repeat_n(5usize, 2)).map(move |v| v + *held).fuse();
+    let first = items.next().unwrap();
+    let last = items.next_back().unwrap();
+    assert!(items.next().is_none() && items.next_back().is_none());
+    assert!(Rc::strong_count(&cache) == 2);
+    drop(items);
+    assert!(Rc::strong_count(&cache) == 1);
+
+    let held = cache.clone();
+    let mut empty = repeat_n(0usize, 0).map(move |v| v + *held).fuse();
+    assert!(empty.nth(2).is_none() && empty.next().is_none());
+    assert!(Rc::try_unwrap(cache).is_err());
+    first + last
+}

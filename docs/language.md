@@ -4410,6 +4410,8 @@ a shared borrow of the current item before yielding it. Once empty it stays empt
 [`from_fn` and `repeat_with`](../tests/conformance/library_slice6/from_fn.vva) call their
 closure once per item. [`once_with`, `empty`, `repeat_n`](../tests/conformance/library_slice6/single_items.vva)
 and the functions `zip` and `chain` follow Rust.
+[`RepeatN<T>`](../tests/conformance/library_slice4/repeat_n_fuse.vva) implements
+`FusedIterator` for `T: Clone`. A fused map over it keeps its closure after exhaustion.
 [`find_map`](../tests/conformance/pass/iterator_find_map.vva) consumes items
 until a callback returns `Some` or the source returns `None`. The caller can
 resume the iterator after the search.
