@@ -2906,7 +2906,7 @@ impl Builder<'_, '_> {
                 let receiver = self.hint(value)?;
                 let (_, t) = self.indexed_path(id, receiver);
                 let span = self.compiler.source.exprs[id].span;
-                let range = self.is_range(index);
+                let range = self.is_range(id, index);
                 let t = self.indexed_type(t, range, span).ok()?;
                 if range {
                     return self.range_referent(t, span).ok();
@@ -3003,7 +3003,7 @@ impl Builder<'_, '_> {
                 Ok(place)
             }
             a::Expr::Index { value, index } => {
-                if self.is_range(index) {
+                if self.is_range(id, index) {
                     return self.range_place(value, index, mutable, node.span);
                 }
                 let mut place = self.project_addressable(value, mutable, borrowing)?;

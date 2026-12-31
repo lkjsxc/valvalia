@@ -243,6 +243,7 @@ pub(super) struct DefinitionTypes {
     literal_sources: BTreeMap<a::ExprId, BTreeSet<usize>>,
     direct_iterators: BTreeSet<a::ExprId>,
     defaulted_indices: BTreeSet<a::ExprId>,
+    stored_ranges: BTreeSet<a::ExprId>,
     operator_arguments: BTreeMap<a::ExprId, Variable>,
     // The declaration that has the field, where a call of `deref` leads to it.
     field_owners: BTreeMap<a::ExprId, a::DeclarationId>,
@@ -292,6 +293,8 @@ pub(super) struct Types {
     pub(super) direct_iterators: BTreeSet<a::ExprId>,
     pub(super) draining: BTreeSet<a::ExprId>,
     pub(super) defaulted_indices: BTreeSet<a::ExprId>,
+    /// Built-in sequence indices whose operand is a standard Range<usize> value.
+    pub(super) stored_ranges: BTreeSet<a::ExprId>,
     /// The type that the chosen operator takes, by operator. The operand may still
     /// have to become it: with `W<T>: Add<&u8>` stated, `w + s` borrows from `&mut u8`.
     pub(super) operator_arguments: BTreeMap<a::ExprId, usize>,
@@ -353,6 +356,7 @@ impl DefinitionTypes {
         }
         result.direct_iterators = self.direct_iterators.clone();
         result.defaulted_indices = self.defaulted_indices.clone();
+        result.stored_ranges = self.stored_ranges.clone();
         result.late_receivers = self.late_receivers.clone();
         result.once_closures = self.once_closures.clone();
         for (expression, v) in &self.expressions {
@@ -3621,9 +3625,25 @@ impl Infer<'_, '_, '_> {
                 };
                 match shape {
                     Shape::Vec(inner) | Shape::Array(inner, _) | Shape::Slice(inner) => {
+                        // A field or a call can still supply the range type. Keep
+                        // the ordinary usize default for an unresolved operand.
+                        if !range && self.shape(index).is_none() && self.pending_operation(index) {
+                            self.watch(index, id);
+                            return Ok(false);
+                        }
                         let usize = self.atom("usize");
-                        self.unify(index, usize, span)?;
-                        let selected = if range {
+                        let stored = match self.shape(index) {
+                            Some(Shape::Nominal(declaration, args)) if args.len() == 1usize
+                                && self.names.library_type("range", "Range", span).ok()
+                                    .is_some_and(|path| path.declaration == Some(declaration)) => {
+                                self.unify(args[0usize], usize, span)?;
+                                self.definition.stored_ranges.insert(expression);
+                                true
+                            }
+                            _ => false,
+                        };
+                        if !stored { self.unify(index, usize, span)?; }
+                        let selected = if range || stored {
                             self.shaped(Shape::Slice(inner))
                         } else {
                             inner
@@ -4292,7 +4312,7 @@ fn item(source: &a::Program, names: &crate::resolve::Resolver<'_>,
             late_receivers: BTreeSet::new(),
             open_receivers: BTreeMap::new(), open_literals: BTreeMap::new(), derived_receivers: BTreeSet::new(), ruled_out: BTreeMap::new(), literal_sources: BTreeMap::new(),
             direct_iterators: BTreeSet::new(),
-            defaulted_indices: BTreeSet::new(), operator_arguments: BTreeMap::new(), field_owners: BTreeMap::new(), once_closures: BTreeSet::new(),
+            defaulted_indices: BTreeSet::new(), stored_ranges: BTreeSet::new(), operator_arguments: BTreeMap::new(), field_owners: BTreeMap::new(), once_closures: BTreeSet::new(),
             closures: BTreeMap::new(), local_paths: Vec::new(), semantic_bindings: Vec::new(), dimension_equations: Vec::new(),
         },
         bindings: semantic::SourceBindings::default(),
@@ -4480,7 +4500,7 @@ pub(super) fn assert_reference_capture_deferred(source: &a::Program, index: usiz
                 late_receivers: BTreeSet::new(),
                 open_receivers: BTreeMap::new(), open_literals: BTreeMap::new(), derived_receivers: BTreeSet::new(), ruled_out: BTreeMap::new(), literal_sources: BTreeMap::new(),
                 direct_iterators: BTreeSet::new(),
-                defaulted_indices: BTreeSet::new(), operator_arguments: BTreeMap::new(), field_owners: BTreeMap::new(), once_closures: BTreeSet::new(),
+                defaulted_indices: BTreeSet::new(), stored_ranges: BTreeSet::new(), operator_arguments: BTreeMap::new(), field_owners: BTreeMap::new(), once_closures: BTreeSet::new(),
                 closures: BTreeMap::new(),
                 local_paths: Vec::new(),
                 semantic_bindings: Vec::new(), dimension_equations: Vec::new(),

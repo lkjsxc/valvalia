@@ -1,0 +1,8 @@
+// expect: reject E_MOVE
+// witness: {"rustAccept":false,"rustCode":"E0382"}
+pub fn probe() -> usize {
+    let xs = [1usize, 2];
+    let span = 0usize..1;
+    let selected = &xs[span];
+    selected.len() + span.start
+}

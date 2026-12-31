@@ -1,0 +1,14 @@
+// expect: value 42
+// witness: {}
+// The receiver's own Index takes the same key and returns a single value.
+use std::ops::{Index, Range};
+struct Row { entries: Vec<usize> }
+impl Index<Range<usize>> for Row {
+    type Output = usize;
+    fn index(&self, span: Range<usize>) -> &usize { &self.entries[span.start] }
+}
+pub fn probe() -> usize {
+    let row = Row { entries: vec![11, 42] };
+    let span: Range<usize> = 1..2;
+    row[span]
+}

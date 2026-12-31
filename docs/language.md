@@ -4415,8 +4415,15 @@ selects like an annotated one: its only Index implementation, or the `i32` one f
 an unsuffixed literal key when there are several. If the receiver is still unknown
 when that default applies, lowering requires a receiver or key annotation rather
 than choosing an implementation from the sequence default. Other missing
-Index implementations name the receiver in the refusal. Range syntax keeps the
-existing built-in view rules; nominal range indexing remains unsupported.
+Index implementations name the receiver in the refusal. Range syntax keeps the existing built-in view rules.
+An array, Vec or slice also takes a stored
+[`std::ops::Range<usize>`](../tests/conformance/value_slice/stored_range.vva).
+Indexing borrows the source, then
+[evaluates the key once](../tests/conformance/value_slice/stored_range_order.vva)
+by value. Use `span.clone()` to [keep the range](../tests/conformance/value_slice/reject_stored_range_move.vva).
+Other stored range forms remain unsupported for built-in indexing.
+A [declared Index implementation](../tests/conformance/value_slice/stored_range_trait.vva)
+still selects its own result type.
 As in Rust, no map implements `IndexMut`; use `get_mut` or an entry method. No hash-table
 operation adds checker authority.
 

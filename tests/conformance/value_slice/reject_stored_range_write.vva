@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0502"}
+pub fn probe() -> usize {
+    let mut xs = vec![1usize, 2];
+    let span = 0usize..1;
+    let selected = &xs[span];
+    xs.push(3);
+    selected[0]
+}

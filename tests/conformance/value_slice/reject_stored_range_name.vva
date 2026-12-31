@@ -1,0 +1,8 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false,"rustCode":"E0277"}
+struct Range<T> { start: T, end: T }
+pub fn probe() -> usize {
+    let xs = [1usize, 2];
+    let span = Range { start: 0usize, end: 1 };
+    xs[span]
+}

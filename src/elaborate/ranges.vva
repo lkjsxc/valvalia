@@ -4,8 +4,8 @@ use super::{Builder, Result, a, err, ir, place_type};
 use std::collections::BTreeMap;
 
 impl Builder<'_, '_> {
-    pub(super) fn is_range(&self, index: usize) -> bool {
-        matches!(
+    pub(super) fn is_range(&self, expression: usize, index: usize) -> bool {
+        self.inferred.stored_ranges.contains(&expression) || matches!(
             self.compiler.source.exprs[index].kind,
             a::Expr::Range { .. }
         )
@@ -148,14 +148,6 @@ impl Builder<'_, '_> {
         mutable: bool,
         span: a::Span,
     ) -> Result<ir::Place> {
-        let a::Expr::Range {
-            start,
-            end,
-            inclusive,
-        } = self.compiler.source.exprs[index].kind.clone()
-        else {
-            unreachable!("range index")
-        };
         let mut source = self.addressable_with_mutability(value, mutable)?;
         let mut base = place_type(&self.compiler.types, self.function, &source)
             .ok_or_else(|| err(span, "E_TYPE", "invalid range base"))?;
@@ -203,6 +195,41 @@ impl Builder<'_, '_> {
             local: input,
             projections: vec![ir::Projection::Deref],
         };
+        let (start, end, inclusive) = self.range_bounds(index, &source, referent, span)?;
+        let ty = self.compiler.reference(referent, mutable);
+        let dst = self.temp(ty);
+        let instruction = self.function.body.len();
+        self.emit(
+            ir::Op::ViewRange {
+                dst,
+                place: source,
+                start,
+                end,
+                inclusive,
+                mutable,
+            },
+            span.line,
+        );
+        self.range_borrows.insert(dst, instruction);
+        Ok(ir::Place {
+            local: dst,
+            projections: vec![ir::Projection::Deref],
+        })
+    }
+
+    fn range_bounds(&mut self, index: usize, source: &ir::Place, referent: usize, span: a::Span)
+        -> Result<(usize, usize, bool)> {
+        let a::Expr::Range { start, end, inclusive } = self.compiler.source.exprs[index].kind.clone() else {
+            // Consume the value once, after the source loan. Only the two
+            // scalar fields are copied from the resulting temporary.
+            let (local, ty) = self.expr(index, None)?;
+            if !self.library_named(ty, "range", "Range", span) {
+                return Err(err(span, "E_TYPE", "expected a standard Range<usize>"));
+            }
+            let start = self.range_endpoint(local, ty, "start", span)?;
+            let end = self.range_endpoint(local, ty, "end", span)?;
+            return Ok((start, end, false));
+        };
         let start = match start {
             Some(start) => self.expr(start, Some(ir::U64))?.0,
             None => self.integer("0", Some(ir::U64), false, span)?.0,
@@ -228,24 +255,14 @@ impl Builder<'_, '_> {
                 dst
             }
         };
-        let ty = self.compiler.reference(referent, mutable);
-        let dst = self.temp(ty);
-        let instruction = self.function.body.len();
-        self.emit(
-            ir::Op::ViewRange {
-                dst,
-                place: source,
-                start,
-                end,
-                inclusive,
-                mutable,
-            },
-            span.line,
-        );
-        self.range_borrows.insert(dst, instruction);
-        Ok(ir::Place {
-            local: dst,
-            projections: vec![ir::Projection::Deref],
-        })
+        Ok((start, end, inclusive))
+    }
+
+    fn range_endpoint(&mut self, local: usize, ty: usize, name: &str, span: a::Span) -> Result<usize> {
+        let field = self.compiler.field_index(ty, name)
+            .ok_or_else(|| err(span, "E_TYPE", "missing range endpoint"))?;
+        let (value, endpoint) = self.read(ir::Place { local, projections: vec![ir::Projection::Field(field)] }, span.line)?;
+        if endpoint != ir::U64 { return Err(err(span, "E_TYPE", "range endpoints must be usize")); }
+        Ok(value)
     }
 }

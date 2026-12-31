@@ -1,0 +1,18 @@
+// expect: value 12
+// witness: {}
+use std::ops::Range;
+fn source<'a>(log: &mut usize, values: &'a [usize]) -> &'a [usize] {
+    *log = *log * 10 + 1;
+    values
+}
+fn cut(log: &mut usize) -> Range<usize> {
+    *log = *log * 10 + 2;
+    0..2
+}
+pub fn probe() -> usize {
+    let mut log = 0usize;
+    let values = [4usize, 5, 6];
+    let selected = &source(&mut log, &values)[cut(&mut log)];
+    if selected.len() != 2 || selected[1] != 5 { return 0; }
+    log
+}

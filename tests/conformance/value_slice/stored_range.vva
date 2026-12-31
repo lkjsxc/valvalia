@@ -1,0 +1,17 @@
+// expect: value 0
+// witness: {}
+use std::ops::Range as Span;
+struct Cut { span: Span<usize> }
+fn middle(xs: &[char], cut: &Cut) -> usize { xs[cut.span.clone()].len() }
+pub fn probe() -> usize {
+    let letters = vec!['a', 'b', 'c'];
+    let cut = Cut { span: 1..3 };
+    let tail: &[char] = &letters[cut.span.clone()];
+    if tail.len() != 2 || tail[0] != 'b' || middle(&letters, &cut) != 2 { return 1; }
+    let mut data = [1usize, 2, 3];
+    let slice = &mut data[cut.span];
+    slice[0] = 9;
+    let last = 2..3;
+    if data[1] != 9 || data[last][0] != 3 { return 2; }
+    0
+}
