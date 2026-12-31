@@ -32,7 +32,8 @@ An alias therefore claims its own clusters without duplicating children.
 
 ## Records and limits
 
-Each LF-terminated record has six tab-separated fields. They are the
+The report is UTF-8 with tab-separated fields and LF endings. It starts
+with one record per entry. The six fields are the
 one-based record ID, kind (`F` or `D`), path, unsigned logical size in
 bytes, runs and status. Runs are comma-separated `firstCluster+count`
 pairs in chain order or `-`. Include surplus allocation and each unique
@@ -51,6 +52,13 @@ first data sector.
   followed by the sorted, comma-separated IDs of the other owners.
   This includes earlier records, directories and damaged chains. IDs
   remain unambiguous even if names repeat. Only plain `ok` means intact.
+
+The inventory follows the entries. A `map` record gives the region,
+absolute byte offset and byte length. Intervals are half-open. Read
+`reserved`, `fat0`, optional `fat1`, `root`, `data` and `slack` in
+that order. The root includes sector padding. Data covers only whole
+clusters. Slack covers the remaining declared sectors, even when its
+length is zero. Extra image bytes fall outside the map.
 
 Per-record damage leaves exit status zero. Fatal failures emit no rows,
 one code plus LF on stderr and exit 2. The codes are `io`, `truncated`
@@ -105,3 +113,10 @@ verdict. Changing its expected peer ID must fail comparison. The
 original cases expect 2,077 rows and 19 fatal outcomes. Controls cover
 independent conflict groups, damage, aliases and both sides of each
 traversal bound.
+
+The default command exercises the full batch and all additional cases.
+Use `compare.py 2` for a focused check with nine regression controls,
+including three timed seeds, and two hand-mapped geometries. Check
+coverage on every accepted inventory. Probe one byte before, at and
+after every distinct cut, including both ends, on the hand maps.
+A mutation shifts data by a sector and must be rejected.

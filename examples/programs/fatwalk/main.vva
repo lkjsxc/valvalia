@@ -11,6 +11,7 @@ struct Layout {
     data: usize,
     stride: usize,
     end: usize,
+    total: usize,
 }
 
 fn word(b: &[u8], at: usize) -> usize {
@@ -59,7 +60,7 @@ fn geometry(file: &mut ReadFile) -> Result<Layout, &'static str> {
         return Err("unsupported");
     }
     if length < total * SECTOR { return Err("truncated"); }
-    Ok(Layout { fat, fat_sectors, copies, root, slots, data, stride, end: clusters + 2 })
+    Ok(Layout { fat, fat_sectors, copies, root, slots, data, stride, end: clusters + 2, total })
 }
 
 fn component(bytes: &[u8]) -> Result<String, &'static str> {
@@ -228,6 +229,22 @@ fn extents(chain: &[usize]) -> String {
     runs
 }
 
+fn region(out: &mut String, name: &str, first: usize, count: usize) {
+    out.push_str(&format!("map\t{}\t{}\t{}\n", name, first * SECTOR, count * SECTOR));
+}
+
+fn map_regions(out: &mut String, g: &Layout) {
+    region(out, "reserved", 0, g.fat);
+    region(out, "fat0", g.fat, g.fat_sectors);
+    if g.copies == 2 {
+        region(out, "fat1", g.fat + g.fat_sectors, g.fat_sectors);
+    }
+    region(out, "root", g.root, g.data - g.root);
+    let complete = (g.end - 2) * g.stride;
+    region(out, "data", g.data, complete);
+    region(out, "slack", g.data + complete, g.total - g.data - complete);
+}
+
 fn catalog(file: &mut ReadFile) -> Result<String, &'static str> {
     let g = geometry(file)?;
     let mut w = Walk { rows: Vec::new(), marks: vec![0usize; g.end],
@@ -251,6 +268,7 @@ fn catalog(file: &mut ReadFile) -> Result<String, &'static str> {
         }
         result.push('\n');
     }
+    map_regions(&mut result, &g);
     Ok(result)
 }
 

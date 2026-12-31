@@ -12,6 +12,8 @@ fn dword(b: &[u8]) -> usize {
 }
 
 struct Card<'a> {
+    volume: &'a [u8],
+    reserved: usize,
     tables: Vec<&'a [u8]>,
     root: &'a [u8],
     blocks: Vec<&'a [u8]>,
@@ -51,10 +53,27 @@ impl<'a> Card<'a> {
         }
         let volume = image.get(..bytes).ok_or("truncated")?;
         Ok(Card {
+            volume,
+            reserved,
             tables: volume[reserved..directory].chunks_exact(width).collect(),
             root: &volume[directory..directory + roots],
             blocks: volume[start..].chunks_exact(span).collect(),
         })
+    }
+
+    fn append_map(&self, out: &mut String) {
+        let mut lengths = vec![("reserved".to_owned(), self.reserved)];
+        for (i, table) in self.tables.iter().enumerate() {
+            lengths.push((format!("fat{i}"), table.len()));
+        }
+        lengths.push(("root".into(), self.root.len().next_multiple_of(512)));
+        lengths.push(("data".into(), self.blocks.len() * self.blocks[0].len()));
+        let mut cursor = 0;
+        for (name, len) in lengths {
+            *out += &format!("map\t{name}\t{cursor}\t{len}\n");
+            cursor += len;
+        }
+        *out += &format!("map\tslack\t{cursor}\t{}\n", self.volume.len() - cursor);
     }
 
     fn follow(
@@ -232,6 +251,7 @@ fn index(card: Card) -> Check<String> {
         }
         text += "\n";
     }
+    card.append_map(&mut text);
     Ok(text)
 }
 

@@ -26,7 +26,16 @@ def digest(path):
 
 def identity(action):
     rust = action == "rust"
-    tool = Path(shutil.which(os.environ.get("RUSTC", "rustc"))).resolve() if rust else V
+    tool = V
+    if rust:
+        name = os.environ.get("RUSTC", "rustc")
+        executable = shutil.which(name)
+        if executable is None:
+            raise RuntimeError(f"missing Rust compiler {name}")
+        tool = Path(executable).resolve()
+        if tool.name == "rustup":
+            selected = subprocess.check_output([tool, "which", "rustc"], text=True)
+            tool = Path(selected.strip()).resolve(strict=True)
     sources = sorted(HERE.glob("*.rs" if rust else "*.vva"))
     files = {p.name: digest(p) for p in sources}
     if not rust:

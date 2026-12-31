@@ -12,10 +12,17 @@ import sys
 import time
 
 import batch
+import regions
 import build
 from build import BUILD, CARDS, FLAGS, GRANTS, V
 from images import GOLD, SEED_COUNT, SEED_FIRST
 
+STAGES = {2: (regions, 2)}
+AUDITS = [regions.audit]
+CONTROL = {"golden", "owner-groups", "directory-cycle", "missing", "last-short", "damage"}
+# SHA-256 of concatenated binary stdout digests from the original three-way replay.
+LEGACY = {False: "b3670156069cf8c365f9052e00fa0c304ef136011903ef987a088c4613d98b47",
+          True: "b6474401ae1066131b33714ec25d11ff743f5d3a7f3798cd493a4a49946c72d5"}
 TIMED = 21
 BATCH = 16
 ROUTES = {
@@ -115,26 +122,53 @@ class Replay:
                     self.times[engine].append(ms)
                 self.routes[engine] += 1
                 meta["routes"][engine] = dict(ms=ms, exit=result[0], stdout=sha(result[1]),
-                                              stderr=sha(result[2]))
+                                              stderr=sha(result[2]), lines=result[1].count(b"\n"))
             if bpb is not None:
                 fields, _ = invoke([*ROUTES["rust"], "--geometry"])
                 unchanged()
                 compare(label, (0, (" ".join(map(str, bpb)) + "\n").encode(), b""), fields)
             for route in ("native", "interpreter"):
                 compare(f"{label} {route}", results["rust"], results[route])
+            if results["native"][0] == 0:
+                for audit in AUDITS:
+                    audit(data, results["native"][1])
         print(json.dumps(meta), file=self.log, flush=True)
         self.total += 1
         if self.total % BATCH == 0:
             print(f"matched={self.total} last={label}", flush=True)
         return results["native"]
 
-    def original(self):
+    def inventory(self, label, data):
+        code, text, err = self.run(label, data)
+        require(code == 0 and text and not err, f"{label} inventory error {err!r}")
+        return text
+
+    def reject(self, reason, witness, *args):
+        try:
+            witness(*args)
+        except AssertionError as error:
+            require(reason in str(error), f"wrong rejection {error}")
+            self.mutations += 1
+            return
+        raise AssertionError(f"missed mutation {reason}")
+
+    def original(self, focused):
+        timed = 3 if focused else TIMED
+        legacy = hashlib.sha256()
         unique = set()
         for label, data, expected in batch.frozen():
+            if focused and label not in CONTROL and label not in range(SEED_FIRST, SEED_FIRST+timed):
+                continue
             if isinstance(label, int):
                 unique.add(sha(data))
             result = self.run(label, data, bpb=batch.describe(label, data, expected)["bpb"],
-                              timed=isinstance(label, int) and label < SEED_FIRST + TIMED)
+                              timed=isinstance(label, int) and label < SEED_FIRST + timed)
+            # The complete report has already matched on all routes. Keep the
+            # original six-field rows as a separate regression assertion.
+            rows = b"".join(row for row in result[1].splitlines(keepends=True)
+                            if row[:1].isdigit())
+            legacy.update(hashlib.sha256(rows).digest())
+            result = result[0], rows, result[2]
             hand_answer(label, expected, result)
             self.records += result[1].count(b"\n")
             self.fatal += int(result[0] == 2)
@@ -148,23 +182,33 @@ class Replay:
                     self.mutations += 1
                 else:
                     raise AssertionError("accepted changed owner")
+        require(legacy.hexdigest() == LEGACY[focused], "original ordered records changed")
         require((self.total, len(unique), self.records, self.fatal, self.mutations)
-                == (140, SEED_COUNT, 2077, 19, 1), "original corpus changed")
+                == ((9, 3, 76, 2, 1) if focused else (140, SEED_COUNT, 2077, 19, 1)), "original corpus changed")
         for engine, times in self.times.items():
-            require(len(times) == TIMED, "timed subset")
-            print(f"{engine} median_ms={statistics.median(times):.3f} n={TIMED}", flush=True)
+            require(len(times) == timed, "timed subset")
+            print(f"{engine} median_ms={statistics.median(times):.3f} n={timed}", flush=True)
 
 
 def main():
-    wanted = 140
+    focus = int(sys.argv[1]) if len(sys.argv) == 2 else 0
+    if len(sys.argv) > 2 or (focus and focus not in STAGES):
+        raise ValueError("unknown checkpoint")
+    stages = [STAGES[focus]] if focus else list(STAGES.values())
+    wanted = (9 if focus else 140) + sum(n for _, n in stages)
     with (BUILD / "transcript.jsonl").open("w") as log:
         replay = Replay(log)
         try:
             require(__debug__, "run Python without -O")
             build.verify()
-            print(f"host={platform.node()} seeds={SEED_FIRST}..{SEED_FIRST+SEED_COUNT-1}",
+            print(f"host={platform.node()} seeds={SEED_FIRST}..{SEED_FIRST+(3 if focus else SEED_COUNT)-1}",
                   flush=True)
-            replay.original()
+            replay.original(bool(focus))
+            for module, population in stages:
+                begin = replay.total
+                module.exercise(replay)
+                require(replay.total == begin + population, f"{module.__name__} population")
+            require(replay.mutations == 1 + len(stages), "incomplete mutation probes")
             require(replay.total == wanted and all(replay.routes[k] == wanted for k in ROUTES),
                     "incomplete comparison")
         except Exception as error:
