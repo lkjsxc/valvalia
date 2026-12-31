@@ -147,7 +147,8 @@ fn read_files(a: &mut Assembler, p: Platform) {
     syscall(a, 5); // fstat: inspect the already acquired inode.
     a.test(A, true);
     a.condition(8, stat_done);
-    a.load_width(A, BP, -144 + a.target.stat_mode(), 4, false); // st_mode.
+    let mode_offset = a.target.stat_mode();
+    a.load_width(A, BP, -144 + mode_offset, 4, false); // st_mode.
     a.immediate(C, 0xf000);
     a.rr(0x21, A, C, true);
     a.immediate(C, 0x8000); // Only regular data files enter ReadFile.
@@ -422,7 +423,8 @@ pub(super) fn beneath(a: &mut Assembler, p: Platform) {
     syscall(a, 5);
     a.test(A, true);
     a.condition(8, close_result);
-    a.load_width(A, BP, -256 + a.target.stat_mode(), 4, false);
+    let mode_offset = a.target.stat_mode();
+    a.load_width(A, BP, -256 + mode_offset, 4, false);
     a.immediate(C, 0xf000);
     a.rr(0x21, A, C, true);
     a.immediate(C, 0xa000); // O_PATH itself can open a symlink; never return it.

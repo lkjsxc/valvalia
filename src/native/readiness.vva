@@ -83,7 +83,8 @@ pub(super) fn emit(a: &mut Assembler, p: Platform) {
     helper_frame(a, p, 48);
     a.store(BP, -8, DI);
     a.store(BP, -16, SI);
-    a.store(BP, -32 + a.target.event_data(), D);
+    let event_data = a.target.event_data();
+    a.store(BP, -32 + event_data, D);
     a.immediate(A, 3);
     a.compare(C, A);
     a.condition(7, invalid);
@@ -140,7 +141,8 @@ fn emit_wait(a: &mut Assembler, p: Platform) {
     a.bind(p.readiness_wait);
     // 64 kernel events, clock/timeout pairs and locals. Linux packs the
     // mask and data on x86-64 and aligns data to eight bytes on AArch64.
-    let stride = a.target.event_data() + 8;
+    let event_data = a.target.event_data();
+    let stride = event_data + 8;
     let frame = 80 + 64 * stride;
     helper_frame(a, p, frame as u64);
     a.store(BP, -8, DI);
@@ -219,7 +221,7 @@ fn emit_wait(a: &mut Assembler, p: Platform) {
     a.bind(convert);
     a.test(DI, true);
     a.condition(4, converted);
-    a.load(D, R8, a.target.event_data());
+    a.load(D, R8, event_data);
     a.store(R9, 0, D);
     a.load_width(A, R8, 0, 4, false);
     a.immediate(C, 0);

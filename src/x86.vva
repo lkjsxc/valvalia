@@ -667,7 +667,8 @@ impl Assembler {
     /// Bind a target at an offset relative to the first emitted code byte.
     pub fn data_label(&mut self, label: Label, offset: usize) {
         if label >= self.labels.len() || self.labels[label].is_some() {
-            self.fail(if self.target.aarch64() { "invalid or already bound AArch64 label" } else { "invalid or already bound x86-64 label" });
+            let message = if self.target.aarch64() { "invalid or already bound AArch64 label" } else { "invalid or already bound x86-64 label" };
+            self.fail(message);
             return;
         }
         self.labels[label] = Some(offset);

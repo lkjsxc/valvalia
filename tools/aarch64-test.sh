@@ -86,6 +86,22 @@ refuse build -o "$work/rejected" "${arm[@]}" "${x86[@]}"
 refuse build -o "$work/rejected" "${arm[@]}" --profile
 refuse build -o "$work/rejected" "${arm[@]}" --store "$work/store"
 refuse run "${arm[@]}" --engine interpreter
+refuse build -o "$work/rejected" "${arm[@]}" --index
+refuse build -o "$work/rejected" "${arm[@]}" --roundtrip
+refuse build -o "$work/rejected" "${arm[@]}" --image-key "$work/unused"
+for grant in ForeignCommand NullDevice; do
+    printf 'pub fn main(_cap: %s, _errors: Stderr) {}\n' "$grant" > "$work/grant.vva"
+    arg=_cap
+    if [[ $grant == ForeignCommand ]]; then arg=_cap=$work/unused; fi
+    args=(build "$work/grant.vva" --no-store --grant "$arg" --grant _errors)
+    "$compiler" "${args[@]}" "${x86[@]}" -o "$work/accepted"
+    if "$compiler" "${args[@]}" "${arm[@]}" -o "$work/rejected" 2>"$work/error"; then
+        fail "accepted $grant"
+    fi
+    grep -q 'E_TARGET child and foreign grants require x86_64-linux' "$work/error" ||
+        { cat "$work/error" >&2; fail "$grant"; }
+    [[ ! -e $work/rejected ]] || fail "published rejected $grant image"
+done
 echo 'ok Linux targets, checked IR, ELF entry, source selection and refusals'
 if [[ $mode == --emit-only ]]; then exit 0; fi
 

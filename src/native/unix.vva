@@ -72,7 +72,8 @@ fn connect_beneath(a: &mut Assembler, p: Platform) {
     let dir_done=a.label(); let cleanup=a.label(); let is_socket=a.label();
     a.test(A,true); a.condition(8,dir_done); a.store(BP,-8,A);
     a.mov(DI,A); a.lea(SI,BP,-320); syscall(a,5); a.test(A,true); a.condition(8,cleanup);
-    a.load_width(A,BP,-320 + a.target.stat_mode(),4,false); a.immediate(C,0xf000); a.rr(0x21,A,C,true);
+    let mode_offset = a.target.stat_mode();
+    a.load_width(A,BP,-320 + mode_offset,4,false); a.immediate(C,0xf000); a.rr(0x21,A,C,true);
     a.immediate(C,0xc000); a.compare(A,C); a.condition(4,is_socket);
     // O_PATH|O_NOFOLLOW may return a final link even under RESOLVE_NO_SYMLINKS;
     // refuse it with the ELOOP the descriptor fallback reports for the same leaf.

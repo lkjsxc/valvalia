@@ -586,7 +586,7 @@ src/native/platform.vva io
   stack_check(a,p,8,None)
   .call(p.open_beneath)
 owner src/native/preparation.vva shared 270f25ac26dc89966af45e04feebe7c8d3bbe9d4b10e08533bfc5029ba872c60
-owner src/native/process.vva linux da9ea52d5ca8199f248c845d1a46e32f6c458a61fd89edef316f2a976f5987d5
+owner src/native/process.vva linux a5372b541d5adffbdae596b7cc5ef48014c9b4ad3effd54b4d541d9d7b6b608e
 src/native/process.vva files
   helper_frame(a,p,160)
   .restore_frame()
@@ -621,7 +621,7 @@ src/native/profiling.vva emit
   .call(l.include)
   .raw(&[0x0f,0x0b])
   .call(l.copy)
-owner src/native/read_region.vva linux b683e66e562cac9f04fa000147dd1654d1c87f64217d3fc0876cfd8ec82287b2
+owner src/native/read_region.vva linux fb8e165b32e30454060ca5195ec47c306c807ab4378c62f8c928006f244a9e39
 src/native/read_region.vva region
   .bind(p.file_map_readonly)
   helper_frame(a,p,208)
@@ -631,7 +631,7 @@ src/native/read_region.vva buffer
   .bind(p.image_buffer)
   helper_frame(a,p,64)
   .raw(b"valvalia-read-region\0")
-owner src/native/readiness.vva linux 582bd307056779a422ab8d615d0bc27a316571e48671c1c748b0933c6b7fa915
+owner src/native/readiness.vva linux f8cadfd1b47849599c105195c0d2bcca49728e234f8309d6434aa753629c14e8
 src/native/readiness.vva emit_nonblocking
   helper_frame(a,p,16)
 src/native/readiness.vva emit
@@ -661,7 +661,7 @@ owner src/native/scalar.vva shared 51a4c31b596d95a84635f37bbed37b3213aec615954e7
 owner src/native/semantic.vva shared 572dd21f3afc92f9410ebb32853b899b01e8f5c7c19f38d429097b3ffe05e3db
 owner src/native/simd.vva shared e065aa0f70ee3112f33af2664c707a82d39465116a2636ae9bac17f0de990f6e
 owner src/native/spec_contracts.vva shared 22af1abb44467726f72c71e76c3153a7d37098c87f5d0420c2c03d06346fcde2
-owner src/native/storage.vva linux 40d1e51b2a41ab90e0f1863037d4f5a47be5ffa7594a6de7e9b028c6b1b94484
+owner src/native/storage.vva linux 9b48cc055f565e99774410240e5b1fe548e4428768c9e2240b81276f307383d5
 src/native/storage.vva emit
   helper_frame(a,p,32)
   .call(p.open_beneath)
@@ -894,7 +894,7 @@ owner src/native/units/claims/tests.vva test 5e305d5f7149394e7f3001a51f4fe89d7e3
 owner src/native/units/image_tables.vva data b297f93feee076ebef87db5921fa5ed3e15cd71fa54d0208ff3e998fc7e29c3e
 owner src/native/units/table_data.vva data b340a44a004a010e1830d75ffcfd279d9cbe2c9b5359b2a533fb511424a50a73
 owner src/native/units/table_tests.vva test 3dbed2cdbf02926bf09d485ce6e88ba7b3fc0586af0bbe6feb5c1f7e672560c9
-owner src/native/unix.vva linux c859e392f63f2e86059bb0f9b694a93400f74a388b7cacdc6b7292406feff9df
+owner src/native/unix.vva linux c2e1f13426f0ae2310c21543e148fc98e3c91482ee50f446b2b053424a175392
 src/native/unix.vva open_socket
   helper_frame(a,p,160)
   .copy_bytes(false,true)
@@ -962,7 +962,7 @@ src/native/workers.vva emit
   file_io(a,p,ready,false)
   file_io(a,p,ready,true)
 owner src/target.vva shared cc2ad6e9f4782407ca268218b53085da2436b8c41f719c0916b2f245b5dbd623
-owner src/x86.vva encoder 416518994d35fcb92377ebe81393a8b28891de33fc80fac19189ded9a56cb326
+owner src/x86.vva encoder f7e54da6a3d4acfa7fc13c2e2d04709f5170a15ff1cfbeb5a7c5925db06748df
 src/x86.vva raw_bytes
   .bytes.extend_from_slice(bytes)
 src/x86.vva append_fragment
