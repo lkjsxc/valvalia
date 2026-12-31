@@ -1,18 +1,9 @@
 # Quite OK Image (QOI)
 
-This translation of Dominic Szablewski’s C codec shows how valvalia can
-encode and decode a picture using borrowed byte slices, a 64-entry pixel
-table and explicit wrapping arithmetic without giving the codec any I/O
-authority.
-
-The check must reject an encoder that waits for 63 identical pixels to
-flush a run. Its byte `fe` would announce an RGB literal. A run of 63
-opaque black pixels at the start must instead give `fd c0` (62 and 1).
-
-[codec.vva](codec.vva) translates the in-memory functions from
-[qoi.h at ffb2d2c](https://github.com/phoboslab/qoi/blob/ffb2d2cb74a1de60819b21b939f7209aa53e91c1/qoi.h)
+[codec.vva](codec.vva) translates the in-memory encoder and decoder from
+Dominic Szablewski’s [qoi.h](https://github.com/phoboslab/qoi/blob/ffb2d2cb74a1de60819b21b939f7209aa53e91c1/qoi.h)
 under the [MIT licence](LICENSE). Both functions declare `#[authority()]`.
-The [entry](main.vva) reads one image from standard input and writes the
+The [entry](main.vva) reads one image from standard input and writes its
 result to standard output. Only the entry uses arguments, streams and
 exit status. It never opens a path.
 
@@ -30,38 +21,68 @@ target/qoi-tool decode < target/black.qoi | cmp - target/black.rgb
 target/valvalia test examples/programs/qoi --jobs 1
 ```
 
+The two bytes `fd c0` encode runs of 62 and 1. The [offline cases](cases.vva)
+also check the pixel index after a run, wrapping deltas, alpha and bad lengths.
+
 `encode WIDTH HEIGHT CHANNELS COLORSPACE` accepts tightly packed rows,
 top to bottom, with 3 channels (RGB) or 4 (RGBA, unpremultiplied).
 Color space 0 means sRGB with linear alpha and 1 means all channels
-linear. `decode` uses the file's channel count. The library also accepts
-3 or 4 as an explicit output channel count.
+linear. `decode [CHANNELS]` returns packed pixels. Omit the count or use
+0 to keep the file’s count. Request 3 to drop alpha or 4 to include it.
 
 Both functions keep the C bound of `height < 400000000 / width` for
 positive dimensions. The command buffers its input and result in memory.
 The decoder checks the end marker and rejects truncated chunks, excess
 pixels and unfinished images. The C decoder tolerates some of these
-files. The comparison below covers valid pictures and bad magic.
+files. Invalid image data gives status 1, an error on standard error
+and no pixels on standard output.
 
-## Compare the full pictures
+## Compare with C
 
-The [external check](check.py) needs Python 3, Pillow and a C compiler
-on Linux. Fetch the two pinned inputs into the ignored build directory.
-The check verifies both SHA-256 digests before using them.
+The [independent answers and wrong encoder](PURPOSE.md) are specified
+before the comparison. Use Linux, a C99 compiler, Python 3.9 or later
+and Pillow. Start with a fresh directory outside the checkout. The
+[fetcher](inputs.py) checks both SHA-256 digests before saving the files.
+It also verifies existing copies for offline use.
 
 ```sh
-mkdir -p target/qoi
-curl -fL https://raw.githubusercontent.com/phoboslab/qoi/ffb2d2cb74a1de60819b21b939f7209aa53e91c1/qoi.h -o target/qoi/qoi.h
-curl -fL https://qoiformat.org/qoi_test_images.zip -o target/qoi/qoi_test_images.zip
-python3 examples/programs/qoi/check.py target/valvalia
+export VALVALIA_COMPILER=${VALVALIA_COMPILER:-target/valvalia}
+V=$VALVALIA_COMPILER
+P=examples/programs/qoi
+B=$(mktemp -d)
+python3 -B "$P/inputs.py" "$B"
+cc -std=c99 -O3 -I"$B" "$P/reference.c" -o "$B/reference"
+"$V" check "$P" --no-store
+"$V" ir "$P" --no-store -o "$B/qoi.vvair"
+"$V" build "$B/qoi.vvair" --no-store --grant args --grant input --grant out \
+    --grant errors --grant status -o "$B/native"
+python3 -B "$P/check.py" "$B"
 ```
 
-For each of the eight [official pairs](https://qoiformat.org/), both
-engines encode the PNG pixels with the QOI header's channel count and
-color space. Every output byte must match a fresh C encoding. Both engines
-also decode the archived QOI and must match every channel of the PNG.
-The distinction matters for `edgecase`, where the PNG has RGB, the QOI
-has RGBA and byte 99 (zero-based) is `35` in the archive and `7b` from C.
+The [C adapter](reference.c) passes the same bytes to the original
+`qoi_encode` and `qoi_decode`. The [check](check.py) compares status,
+diagnostics and every output byte, and checks for files left in each
+empty working directory. For the eight [official pairs](https://qoiformat.org/),
+Pillow supplies independent PNG pixels in the QOI header’s channel count.
+The archived `edgecase.qoi` and a fresh C encoding first differ at byte
+99 (zero-based), `35` versus `7b`. Both must decode to the same pixels.
 
-The check runs a copy of the encoder with the run limit raised to 63.
-It verifies the exact erroneous tag before counting the rejection.
-The full run reports 36 checks, including 32 picture comparisons.
+The [18 generated inputs](vectors.py) include a stream that exercises
+every INDEX, DIFF, LUMA and RUN field, both literal tags, and seeded RGB
+and RGBA noise. Each engine handles 26 encodes, 26 decodes, two alternate
+encodings, four channel conversions and eight invalid inputs. The check
+also runs the wrong encoder on each engine and requires the exact erroneous
+tag, for 134 checks in total.
+
+For a matched timing sample, keep the build directory and run
+
+```sh
+python3 -B "$P/timing.py" "$B"
+```
+
+The [timer](timing.py) encodes and decodes two 16,384-pixel RGBA images,
+`edgecase` and `noise-4`. It checks the output of every run. After one
+warmup it uses all six orders of C, native and interpreter. It reports
+individual times, median and median absolute deviation in milliseconds.
+Elapsed time includes process startup, pipes and interpreter IR loading
+and checking. Compilation happens before timing.
