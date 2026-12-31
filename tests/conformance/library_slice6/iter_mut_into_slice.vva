@@ -1,0 +1,15 @@
+// expect: value 45
+// witness: {}
+fn middle<'a, T>(values: &'a mut [T]) -> &'a mut [T] {
+    let mut it = values.iter_mut();
+    it.next();
+    it.next_back();
+    it.into_slice()
+}
+pub fn probe() -> usize {
+    let mut v = vec![1usize, 2, 3, 4];
+    let rest = middle(&mut v);
+    rest[0] = 35;
+    rest[1] += 2;
+    v[0] + v[1] + v[2] + v[3]
+}

@@ -1,0 +1,10 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0502"}
+pub fn probe() -> usize {
+    let mut values = [1usize, 2, 3];
+    let mut it = values.iter_mut();
+    let rest = it.as_slice();
+    it.next();
+    rest[0]
+}
+// diagnostic: 7:5: E_BORROW it conflicts with shared borrow held by rest (created at 6:16)
