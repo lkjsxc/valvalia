@@ -1679,6 +1679,8 @@ the unstable names) moves elements by exchanging slots, so it needs no `Clone`
 `sort_by_cached_key` [drops the keys](../tests/conformance/library_slice5/cached_key_drops.vva)
 in stable sorted order. [Slice equality](../tests/conformance/library_slice5/slice_comparisons.vva)
 checks lengths first, then uses each pair's `!=` in order until a mismatch.
+[Arrays of the same type](../tests/conformance/sequence_equality/array_calls.vva)
+use the same element comparisons, including [nested arrays](../tests/conformance/sequence_equality/array_nested.vva).
 [`starts_with` and `ends_with`](../tests/conformance/library_slice5/suffix_arguments.vva)
 compare the pattern on the left. `strip_prefix` and `strip_suffix` put the
 matching part of the receiver on the left.

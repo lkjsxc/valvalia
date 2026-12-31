@@ -1,0 +1,32 @@
+// expect: value 1214123
+// witness: {}
+use std::cell::Cell;
+
+struct Key<'a>(usize, &'a Cell<usize>);
+
+impl PartialEq for Key<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.1.set(self.1.get() * 10 + 9);
+        self.0 == other.0
+    }
+    fn ne(&self, other: &Self) -> bool {
+        self.1.set(self.1.get() * 10 + self.0);
+        self.0 != other.0
+    }
+}
+
+fn same<T: PartialEq>(left: &T, right: &T) -> bool {
+    left == right
+}
+
+pub fn probe() -> usize {
+    let log = Cell::new(0usize);
+    let a = [Key(1, &log), Key(2, &log), Key(3, &log)];
+    let b = [Key(1, &log), Key(4, &log), Key(3, &log)];
+    assert!(a != b);
+    assert!(!(b == a));
+    assert!(same(&a, &a));
+    let empty: [Key; 0] = [];
+    assert!(empty == empty);
+    log.get()
+}

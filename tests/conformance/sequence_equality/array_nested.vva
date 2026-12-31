@@ -1,0 +1,30 @@
+// expect: value 121245
+// witness: {}
+use std::cell::Cell;
+
+struct Key<'a>(usize, &'a Cell<usize>);
+
+impl PartialEq for Key<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.1.set(self.1.get() * 10 + 9);
+        self.0 == other.0
+    }
+    fn ne(&self, other: &Self) -> bool {
+        self.1.set(self.1.get() * 10 + self.0);
+        self.0 != other.0
+    }
+}
+#[derive(PartialEq)]
+struct Row<'a>([Key<'a>; 2]);
+
+pub fn probe() -> usize {
+    let log = Cell::new(0usize);
+    let a = Row([Key(1, &log), Key(2, &log)]);
+    let b = Row([Key(1, &log), Key(3, &log)]);
+    assert!(a != b);
+    let refs = [&a.0[0], &a.0[1]];
+    assert!(refs == refs);
+    let matrix = [[Key(4, &log)], [Key(5, &log)]];
+    assert!(matrix == matrix);
+    log.get()
+}

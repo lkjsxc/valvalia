@@ -1,0 +1,30 @@
+// expect: value 122
+// witness: {}
+use std::cell::Cell;
+
+struct Key<'a>(usize, &'a Cell<usize>);
+
+impl PartialEq for Key<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.1.set(self.1.get() * 10 + 9);
+        self.0 == other.0
+    }
+    fn ne(&self, other: &Self) -> bool {
+        self.1.set(self.1.get() * 10 + self.0);
+        self.0 != other.0
+    }
+}
+impl Key<'_> {
+    fn ne(&self, _: &Self) -> bool {
+        panic!("inherent method");
+    }
+}
+pub fn probe() -> usize {
+    let log = Cell::new(0usize);
+    let a = [Key(1, &log)];
+    let b = [Key(2, &log)];
+    assert!(a.eq(&a));
+    assert!(b.ne(&a));
+    assert!(&b != &a);
+    log.get()
+}

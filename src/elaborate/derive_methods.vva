@@ -953,29 +953,8 @@ impl Generated<'_, '_> {
                 self.finish(compared);
             }
             ir::TypeKind::Array { inner, .. } => {
-                let slice = self.compiler.intern(
-                    String::new(),
-                    ir::TypeKind::Slice {
-                        inner,
-                        mutable: false,
-                    },
-                );
-                let reference = self.compiler.reference(slice, false);
-                let left = self.local(reference);
-                self.emit(ir::Op::SliceBorrow {
-                    dst: left,
-                    place: Self::referent(0),
-                    mutable: false,
-                });
-                let right = self.local(reference);
-                self.emit(ir::Op::SliceBorrow {
-                    dst: right,
-                    place: Self::referent(1),
-                    mutable: false,
-                });
-                let function = self.compiler.builtin_operation(slice, self.order, self.span)?;
-                let compared = self.call(function, vec![left, right]);
-                self.finish(compared);
+                let method = self.order;
+                self.compare_array(inner, method)?;
             }
             _ => {
                 return Err(err(
@@ -985,6 +964,35 @@ impl Generated<'_, '_> {
                 ));
             }
         }
+        Ok(())
+    }
+
+    // Arrays compare as slices. In particular, equality stops at the first
+    // pair whose element comparison reports ne, even when eq is also written.
+    fn compare_array(&mut self, inner: usize, method: BuiltinMethod) -> Result<()> {
+        let slice = self.compiler.intern(
+            String::new(),
+            ir::TypeKind::Slice {
+                inner,
+                mutable: false,
+            },
+        );
+        let reference = self.compiler.reference(slice, false);
+        let left = self.local(reference);
+        self.emit(ir::Op::SliceBorrow {
+            dst: left,
+            place: Self::referent(0),
+            mutable: false,
+        });
+        let right = self.local(reference);
+        self.emit(ir::Op::SliceBorrow {
+            dst: right,
+            place: Self::referent(1),
+            mutable: false,
+        });
+        let function = self.compiler.builtin_operation(slice, method, self.span)?;
+        let compared = self.call(function, vec![left, right]);
+        self.finish(compared);
         Ok(())
     }
 
@@ -1148,21 +1156,7 @@ impl Generated<'_, '_> {
                 )?;
                 self.finish(compared);
             }
-            ir::TypeKind::Array { inner, len } => {
-                for index in 0..len {
-                    let at = self.index(index);
-                    let compared = self.equal_places(
-                        Self::projected(0, ir::Projection::Index(at)),
-                        Self::projected(1, ir::Projection::Index(at)),
-                        inner,
-                    )?;
-                    self.emit(ir::Op::Drop {
-                        place: ir::Place::local(at),
-                    });
-                    self.require_equal(compared);
-                }
-                self.finish_bool(true);
-            }
+            ir::TypeKind::Array { inner, .. } => self.compare_array(inner, BuiltinMethod::Eq)?,
             _ => {
                 return Err(err(
                     self.span,
