@@ -1,0 +1,57 @@
+// expect: value 0
+// witness: {}
+use std::cell::Cell;
+use std::iter::{once, repeat};
+
+struct Label<'a> { serial: usize, copies: &'a Cell<usize> }
+impl<'a> Clone for Label<'a> {
+    fn clone(&self) -> Self {
+        let serial = self.copies.get() + 1;
+        self.copies.set(serial);
+        Label { serial, copies: self.copies }
+    }
+}
+
+fn label<'a>(copies: &'a Cell<usize>) -> Label<'a> {
+    Label { serial: 0, copies }
+}
+
+struct Stream { pos: usize }
+impl Iterator for Stream {
+    type Item = usize;
+    fn next(&mut self) -> Option<usize> {
+        self.pos += 1;
+        if self.pos == 2 { None } else { Some(self.pos) }
+    }
+}
+
+pub fn probe() -> usize {
+    let copies = Cell::new(0usize);
+    let first = repeat(label(&copies)).fuse();
+    if first.chain(once(label(&copies))).nth(4).unwrap().serial != 1 { return 1; }
+    let second = repeat(label(&copies)).skip(2);
+    if second.chain(once(label(&copies))).nth(4).unwrap().serial != 2 { return 2; }
+    let prefix = once(label(&copies));
+    let rest = repeat(label(&copies));
+    if prefix.chain(rest).chain(once(label(&copies))).nth(4).unwrap().serial != 3 { return 3; }
+    // The prefix and the requested skip together exceed usize::MAX.
+    let long = repeat(label(&copies)).skip(usize::MAX);
+    if long.chain(once(label(&copies))).nth(2).unwrap().serial != 4 { return 4; }
+    // When the left side runs out, the right only advances the rest.
+    let mut seen = 0usize;
+    let left = (1usize..4).map(|x| { seen = seen * 10 + x; x }).skip(1);
+    let mut pair = left.chain(10usize..13);
+    if pair.nth(3) != Some(11) || pair.next() != Some(12) { return 5; }
+    drop(pair);
+    if seen != 123 { return 6; }
+
+    // With no advance, next takes the prefix in one call even if it
+    // encounters None. A positive advance keeps the unfinished prefix.
+    let mut zero = Stream { pos: 0 }.skip(3);
+    if zero.by_ref().chain(10usize..13).nth(0) != Some(10) { return 7; }
+    if zero.next() != Some(3) { return 8; }
+    let mut one = Stream { pos: 0 }.skip(3);
+    if one.by_ref().chain(10usize..13).nth(1) != Some(11) { return 9; }
+    if one.next() != Some(5) { return 10; }
+    0
+}

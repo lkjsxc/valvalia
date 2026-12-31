@@ -448,8 +448,18 @@ impl<I: Iterator> Iterator for Skip<I> {
         if self.__valvalia_start() { self.iterator.__valvalia_count() } else { 0 }
     }
     fn __valvalia_advance(&mut self, count: usize) -> usize {
-        if count == 0 || !self.__valvalia_start() { return 0; }
-        self.iterator.__valvalia_advance(count)
+        // A zero advance leaves a pending prefix for next. Otherwise
+        // keep any part still owed when the source pauses mid-prefix.
+        if self.remaining > 0 && count == 0 { return 0; }
+        let wanted = self.remaining.saturating_add(count);
+        let gone = self.iterator.__valvalia_advance(wanted);
+        let passed = gone.saturating_sub(self.remaining);
+        self.remaining = self.remaining.saturating_sub(gone);
+        if gone == wanted && passed < count {
+            // The sum saturated, so finish the remaining distance.
+            return passed + self.iterator.__valvalia_advance(count - passed);
+        }
+        passed
     }
     fn __valvalia_last(&mut self) -> Option<Self::Item> {
         if !self.__valvalia_start() { return None; }
@@ -518,6 +528,18 @@ impl<T, I: Iterator<Item = T>, J: Iterator<Item = T>> Iterator for Chain<I, J> {
         let left = match &self.left { Some(left) => left.size_hint(), None => exact(0) };
         let right = match &self.right { Some(right) => right.size_hint(), None => exact(0) };
         add_hints(left, right)
+    }
+    fn __valvalia_advance(&mut self, count: usize) -> usize {
+        let mut passed = 0usize;
+        if let Some(left) = &mut self.left {
+            passed = left.__valvalia_advance(count);
+            if passed == count { return passed; }
+        }
+        self.left = None;
+        match &mut self.right {
+            Some(right) => passed + right.__valvalia_advance(count - passed),
+            None => passed,
+        }
     }
     fn __valvalia_nth(&mut self, index: usize) -> Option<T> {
         let mut index = index;
@@ -1354,6 +1376,15 @@ impl<I: Iterator> Iterator for Fuse<I> {
         }
         self.iterator = None;
         None
+    }
+    fn __valvalia_advance(&mut self, count: usize) -> usize {
+        let mut passed = 0usize;
+        if let Some(iterator) = &mut self.iterator {
+            passed = iterator.__valvalia_advance(count);
+            if passed == count || __valvalia_fused::<I>() { return passed; }
+        }
+        self.iterator = None;
+        passed
     }
     fn __valvalia_nth(&mut self, index: usize) -> Option<I::Item> {
         if let Some(iterator) = &mut self.iterator {
