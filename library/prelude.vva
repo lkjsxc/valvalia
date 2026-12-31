@@ -140,7 +140,7 @@ impl<T> Option<T> {
     pub fn unwrap(self) -> T {
         match self {
             Option::Some(value) => return value,
-            Option::None => panic!("called Option::unwrap on None"),
+            Option::None => panic!("called `Option::unwrap()` on a `None` value"),
         }
     }
 

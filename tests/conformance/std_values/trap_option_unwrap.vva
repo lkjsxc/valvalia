@@ -1,0 +1,8 @@
+// expect: trap R0004
+// entry: main
+// witness: {}
+// runtime-message: called `Option::unwrap()` on a `None` value
+pub fn main(_world: World) {
+    let missing: Option<i32> = None;
+    let _ = missing.unwrap();
+}
