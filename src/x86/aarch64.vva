@@ -40,12 +40,12 @@ pub(super) struct Fixup {
 fn patch(bytes: &mut [u8], at: usize, word: u32) {
     for i in 0usize..4usize { bytes[at + i] = (word >> (i * 8usize)) as u8; }
 }
-pub(super) fn relocate(bytes: &mut [u8], labels: &[Option<usize>], fixups: &[Fixup], object_data: Option<usize>) -> Result<(), Diagnostic> {
+pub(super) fn relocate(bytes: &mut [u8], labels: &[Option<usize>], fixups: &[Fixup], object_text_end: Option<usize>) -> Result<(), Diagnostic> {
     for fixup in fixups {
         let label = match fixup.kind {
             Use::Branch(label) | Use::Address(label, _) => label,
             Use::Import(_) => {
-                if object_data.is_none() {
+                if object_text_end.is_none() {
                     return Err(Diagnostic::new(fixup.site, "E_EMIT", "external call needs an object linker"));
                 }
                 continue;
@@ -56,8 +56,8 @@ pub(super) fn relocate(bytes: &mut [u8], labels: &[Option<usize>], fixups: &[Fix
         };
         let at = fixup.at;
         if let Use::Address(_, dst) = fixup.kind {
-            if object_data.is_some() {
-                // The linker chooses the pages of both sections.
+            if object_text_end.is_some() {
+                // The linker chooses the pages of each section.
                 patch(bytes, at, 0x90000000 | dst);
                 patch(bytes, at + 4, 0x91000000 | (dst << 5) | dst);
                 continue;
@@ -71,7 +71,7 @@ pub(super) fn relocate(bytes: &mut [u8], labels: &[Option<usize>], fixups: &[Fix
             patch(bytes, at, 0x90000000 | ((encoded & 3) << 29) | ((encoded >> 2) << 5) | dst);
             patch(bytes, at + 4, 0x91000000 | ((*target as u32 & 4095) << 10) | (dst << 5) | dst);
         } else {
-            if let Some(data) = object_data {
+            if let Some(data) = object_text_end {
                 if *target >= data || at + 4 > data {
                     return Err(Diagnostic::new(fixup.site, "E_EMIT", "Mach-O branch must stay in text"));
                 }

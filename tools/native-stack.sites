@@ -323,7 +323,7 @@ src/native/foreign_session.vva finish
 owner src/native/held.vva shared 6019190edc88e8e059ca83ca6c3ce60a8d864a67e48fe66e9606b7325ece0986
 src/native/held.vva call_unless
   .call(target)
-owner src/native/image_data.vva data 23784f69c68dd37f164f6801ea32404ef24904dacab1e745c07f630671fd95d6
+owner src/native/image_data.vva data 0e8cb702ea06f66c585317ffd8fc3a7c263db0316d7895b2518ddf6a129032b8
 src/native/image_data.vva reserve
   .bytes.push(0u8)
   .bytes.push(0u8)
@@ -332,6 +332,7 @@ src/native/image_data.vva write
 src/native/image_data.vva value
   .bytes[referent+index]=encoded[*at+index];
 src/native/image_data.vva emit
+  .bytes.push(0)
   .raw(&data.bytes)
 owner src/native/intrinsics.vva shared b9ffbf3fa5b7c170395ec161e32f1ab3bcfb7caad51154f3a151e54f363e9239
 src/native/intrinsics.vva intrinsic_io
@@ -1034,7 +1035,7 @@ src/native/workers.vva emit
   file_io(a,p,ready,false)
   file_io(a,p,ready,true)
 owner src/target.vva shared 54d3acd2ecafc6a4446e549a6d0a28075811b1a76e131213cffeff4f54ce7cd0
-owner src/x86.vva encoder 83194f3e2dbdd3d1771b0c0c705364b26f8b6a3fe14068614568502c2a8c6baa
+owner src/x86.vva encoder 63ad0f1cf186ab6ca243a282188eb7a101036a898bc618d9a86513360d1a4f2c
 src/x86.vva raw_bytes
   .bytes.extend_from_slice(bytes)
 src/x86.vva append_fragment
@@ -1391,7 +1392,7 @@ src/x86.vva f64_to_int
 src/x86.vva finish_image
   &mutself.bytes
   .bytes[reference.at+byte]=((displacementasu64)>>(byte*8usize))asu8;
-owner src/x86/aarch64.vva encoder 210f8f988bfad735e66db16071f98ea952bbeb41d16fc46704d934e6852c0d6d
+owner src/x86/aarch64.vva encoder f4dde5119ff8e1399ae39263b9668551cef7af4e1694382cb98d098a1b142ed1
 src/x86/aarch64.vva reg
   fn reg(r: u8) -> u32 {
   if r < 9 { 9 + r as u32 } else { 10 + r as u32 }
@@ -1483,7 +1484,9 @@ src/x86/darwin.vva darwin_call
   self.arm(0x910103ff);
   }
   }
-owner src/x86/macho.vva encoder e4569eb32d2a7b55f41aa698fdfd84324cd982853b8a6acebc8b151c03408e7e
+owner src/x86/macho.vva encoder e955741d539740285f7d4038c769b52754e4750dea585cae25d7b0b05eb92c45
+src/x86/macho.vva darwin_image
+  .raw(bytes)
 owner src/x86/units.vva encoder f274c4941670cb775e335f26d2b46fce4200d3e901e33df48a5ad2c566876eb5
 src/x86/units.vva message_immediate
   .bytes.push(0xb8u8|(reg&7u8))

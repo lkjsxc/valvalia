@@ -2,9 +2,39 @@
 //! Relative branches and tables stay within __text. The linker relocates
 //! every ADRP/ADD pair, including those that address other text labels.
 use super::aarch64::{Fixup, Use};
+use super::Assembler;
 use crate::diagnostic::{Diagnostic, Span};
 
-const HEADER: usize = 400; // 32-byte header, 360 bytes of commands, 8 bytes of padding
+// Only a program containing pointers in its image needs __DATA_CONST.
+// The runtime and user images are consecutive, after all instructions.
+pub(super) struct Constants {
+    pub start: Option<usize>,
+    pub pointers: Vec<(usize, usize)>,
+}
+
+impl Assembler {
+    pub(crate) fn darwin_image(&mut self, bytes: &[u8], mut pointers: Vec<(usize, usize)>) {
+        let base = self.bytes.len();
+        if !self.target.macos() || base % 16 != 0 {
+            self.fail("invalid Mach-O image origin");
+            return;
+        }
+        // Nested references finish before their container. Restore order
+        // by site and require disjoint 64-bit slots in this image.
+        pointers.sort();
+        let mut end = 0usize;
+        for (slot, target) in pointers {
+            if slot < end || slot % 8 != 0 || bytes.len() < 8 || slot > bytes.len() - 8 || target >= bytes.len() {
+                self.fail("invalid Mach-O image pointer");
+                return;
+            }
+            end = slot + 8;
+            if self.constants.start.is_none() { self.constants.start = Some(base); }
+            self.constants.pointers.push((base + slot, base + target));
+        }
+        self.raw(bytes);
+    }
+}
 
 fn put(bytes: &mut [u8], at: usize, value: usize) {
     for i in 0usize..4usize { bytes[at + i] = (value >> (8 * i)) as u8; }
@@ -33,13 +63,18 @@ fn relocation(bytes: &mut Vec<u8>, at: usize, kind: usize, index: usize) {
 }
 
 pub(super) fn object(image: &[u8], data: usize, labels: &[Option<usize>], fixups: &[Fixup],
-    imports: &[String]) -> Result<Vec<u8>, Diagnostic> {
+    imports: &[String], constants: &Constants) -> Result<Vec<u8>, Diagnostic> {
     let site = Span::default();
-    if data == 0 || data % 16 != 0 || data >= image.len() || data > 0x7fffffff || image.len() > 0xffffffff - HEADER {
+    let text = constants.start.unwrap_or(data);
+    let extra = if constants.start.is_some() { 80usize } else { 0usize };
+    let header = 400usize + extra; // header, commands and 8 bytes of alignment
+    if text == 0 || text % 16 != 0 || text > data || data % 16 != 0 || data >= image.len()
+        || data > 0x7fffffff || image.len() > 0xffffffff - header {
         return Err(Diagnostic::new(site, "E_EMIT", "invalid Mach-O text or data extent"));
     }
-    // Only address-taken labels need an nlist entry. An external relocation
-    // names even a local label by symbol index, with no implicit addend.
+    let writable = if extra == 0 { 2usize } else { 3usize };
+    // The instruction relocations use an nlist entry for each address-taken
+    // label. Even a local label is named by symbol index, with no addend.
     let mut indices = vec![0usize; labels.len()];
     let mut table = Vec::new();
     let mut strings = vec![0u8];
@@ -51,18 +86,18 @@ pub(super) fn object(image: &[u8], data: usize, labels: &[Option<usize>], fixups
                 let Some(Some(offset)) = labels.get(label) else {
                     return Err(Diagnostic::new(fixup.site, "E_EMIT", "unbound Mach-O label"));
                 };
-                if *offset > image.len() || fixup.at + 8 > data {
+                if *offset > image.len() || fixup.at + 8 > text {
                     return Err(Diagnostic::new(fixup.site, "E_EMIT", "invalid Mach-O label or address site"));
                 }
                 if indices[label] == 0 {
-                    let section = if *offset < data { 1usize } else { 2usize };
+                    let section = if *offset < text { 1usize } else if *offset < data { 2usize } else { writable };
                     symbol(&mut table, &mut strings, &format!("l_vva_{label}"), 0x0e | (section << 8), *offset);
                     indices[label] = table.len() / 16;
                 }
                 count += 2;
             }
             Use::Import(index) => {
-                if index >= imports.len() || fixup.at + 4 > data {
+                if index >= imports.len() || fixup.at + 4 > text {
                     return Err(Diagnostic::new(fixup.site, "E_EMIT", "invalid Mach-O import site"));
                 }
                 count += 1;
@@ -72,64 +107,82 @@ pub(super) fn object(image: &[u8], data: usize, labels: &[Option<usize>], fixups
             return Err(Diagnostic::new(fixup.site, "E_EMIT", "Mach-O symbol index exceeds 24 bits"));
         }
     }
+    let anchor = table.len() / 16;
+    if extra != 0 {
+        symbol(&mut table, &mut strings, "l_vva_image", 0x020e, text);
+    }
     let locals = table.len() / 16;
+    if locals + 1 + imports.len() > 0x1000000 {
+        return Err(Diagnostic::new(site, "E_EMIT", "Mach-O symbol index exceeds 24 bits"));
+    }
     symbol(&mut table, &mut strings, "_main", 0x010f, 0);
     for import in imports { symbol(&mut table, &mut strings, import, 1, 0); }
     while strings.len() % 8 != 0 { strings.push(0); }
-    let records = (HEADER + image.len() + 7) & !7usize;
-    let symbols = records + count * 8;
+    let records = (header + image.len() + 7) & !7usize;
+    let pointers = records + count * 8;
+    let symbols = pointers + constants.pointers.len() * 8;
     let names = symbols + table.len();
     if names + strings.len() > 0xffffffff {
         return Err(Diagnostic::new(site, "E_EMIT", "Mach-O file offset exceeds 32 bits"));
     }
-    let mut out = vec![0u8; HEADER];
+    let mut out = vec![0u8; header];
     put(&mut out, 0, 0xfeedfacf);
     put(&mut out, 4, 0x0100000c);
     put(&mut out, 12, 1);
     put(&mut out, 16, 4);
-    put(&mut out, 20, 360);
+    put(&mut out, 20, 360 + extra);
     // LC_SEGMENT_64. These are object sections, not executable mappings.
     put(&mut out, 32, 0x19);
-    put(&mut out, 36, 232);
+    put(&mut out, 36, 232 + extra);
     put(&mut out, 64, image.len());
-    put(&mut out, 72, HEADER);
+    put(&mut out, 72, header);
     put(&mut out, 80, image.len());
     put(&mut out, 88, 7);
     put(&mut out, 92, 7);
-    put(&mut out, 96, 2);
+    put(&mut out, 96, writable);
     name(&mut out, 104, "__text");
     name(&mut out, 120, "__TEXT");
-    put(&mut out, 144, data);
-    put(&mut out, 152, HEADER);
+    put(&mut out, 144, text);
+    put(&mut out, 152, header);
     put(&mut out, 156, 4);
     put(&mut out, 160, records);
     put(&mut out, 164, count);
     put(&mut out, 168, 0x400); // S_ATTR_SOME_INSTRUCTIONS, includes jump tables
-    name(&mut out, 184, "__data");
-    name(&mut out, 200, "__DATA");
-    put(&mut out, 216, data);
-    put(&mut out, 224, image.len() - data);
-    put(&mut out, 232, HEADER + data);
-    put(&mut out, 236, 4);
+    if extra != 0 {
+        name(&mut out, 184, "__const");
+        name(&mut out, 200, "__DATA_CONST");
+        put(&mut out, 216, text);
+        put(&mut out, 224, data - text);
+        put(&mut out, 232, header + text);
+        put(&mut out, 236, 4);
+        put(&mut out, 240, pointers);
+        put(&mut out, 244, constants.pointers.len());
+    }
+    name(&mut out, 184 + extra, "__data");
+    name(&mut out, 200 + extra, "__DATA");
+    put(&mut out, 216 + extra, data);
+    put(&mut out, 224 + extra, image.len() - data);
+    put(&mut out, 232 + extra, header + data);
+    put(&mut out, 236 + extra, 4);
     // LC_BUILD_VERSION for macOS 11, the first Apple silicon release.
-    put(&mut out, 264, 0x32);
-    put(&mut out, 268, 24);
-    put(&mut out, 272, 1);
-    put(&mut out, 276, 0x000b0000);
+    put(&mut out, 264 + extra, 0x32);
+    put(&mut out, 268 + extra, 24);
+    put(&mut out, 272 + extra, 1);
+    put(&mut out, 276 + extra, 0x000b0000);
     // LC_SYMTAB followed by LC_DYSYMTAB. Local definitions, _main, imports.
-    put(&mut out, 288, 2);
-    put(&mut out, 292, 24);
-    put(&mut out, 296, symbols);
-    put(&mut out, 300, table.len() / 16);
-    put(&mut out, 304, names);
-    put(&mut out, 308, strings.len());
-    put(&mut out, 312, 11);
-    put(&mut out, 316, 80);
-    put(&mut out, 324, locals);
-    put(&mut out, 328, locals);
-    put(&mut out, 332, 1);
-    put(&mut out, 336, locals + 1);
-    put(&mut out, 340, imports.len());
+    put(&mut out, 288 + extra, 2);
+    put(&mut out, 292 + extra, 24);
+    put(&mut out, 296 + extra, symbols);
+    put(&mut out, 300 + extra, table.len() / 16);
+    put(&mut out, 304 + extra, names);
+    put(&mut out, 308 + extra, strings.len());
+    put(&mut out, 312 + extra, 11);
+    put(&mut out, 316 + extra, 80);
+    put(&mut out, 324 + extra, locals);
+    put(&mut out, 328 + extra, locals);
+    put(&mut out, 332 + extra, 1);
+    put(&mut out, 336 + extra, locals + 1);
+    put(&mut out, 340 + extra, imports.len());
     out.extend_from_slice(image);
     while out.len() < records { out.push(0); }
     let mut next = fixups.len();
@@ -147,6 +200,22 @@ pub(super) fn object(image: &[u8], data: usize, labels: &[Option<usize>], fixups
                 relocation(&mut out, fixup.at, 0x2d000000, locals + 1 + index); // BRANCH26
             }
         }
+    }
+    // ARM64_RELOC_UNSIGNED carries the 64-bit addend in the slot. The
+    // linker and loader resolve the final image address before read-only
+    // protection takes effect. Reject duplicate or unaligned slots.
+    let mut previous = data;
+    let mut remaining = constants.pointers.len();
+    while remaining != 0 {
+        remaining -= 1;
+        let (slot, target) = constants.pointers[remaining];
+        if slot % 8 != 0 || slot < text || slot >= previous || target < text || target >= data {
+            return Err(Diagnostic::new(site, "E_EMIT", "invalid Mach-O constant pointer"));
+        }
+        previous = slot;
+        put(&mut out, header + slot, target - text);
+        put(&mut out, header + slot + 4, 0);
+        relocation(&mut out, slot - text, 0x0e000000, anchor);
     }
     out.extend_from_slice(&table);
     out.extend_from_slice(&strings);

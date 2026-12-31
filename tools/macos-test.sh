@@ -35,12 +35,16 @@ echo 'ok identical checked IR refusal on all native targets'
 "$compiler" build examples/hello.vva "${mac[@]}" -o "$work/hello.o"
 [[ -s $work/hello.o && ! -x $work/hello.o ]]
 python3 -I tools/macos-object.py "$work/hello.o"
-cat >"$work/choice.vva" <<'VVA'
+cat tests/conformance/container_views/static_slice.vva > "$work/choice.vva"
+cat >>"$work/choice.vva" <<'VVA'
 #[cfg(target_os = "macos")] fn answer() -> i64 { 11i64 }
 #[cfg(target_os = "linux")] fn answer() -> i64 { 0i64 }
 pub fn main(mut world: World) {
     assert!(cfg!(all(target_os = "macos", target_arch = "aarch64", target_family = "unix")));
     assert_eq!(answer(), 11i64);
+    assert_eq!(probe(), 3usize);
+    assert_eq!(NAMES[0], "ab");
+    assert_eq!(NAMES[1], "c");
     let tiny = f64::from_bits(3u64);
     assert_eq!((tiny * 2.0).to_bits(), 6u64);
     world.stdout().write(b"ok macos\n");
@@ -51,6 +55,7 @@ VVA
 printf 'ok macos\n' |cmp - "$work/choice.out"
 "$compiler" build "$work/choice.vva" "${mac[@]}"
 [[ -s $work/choice.vva.o && ! -x $work/choice.vva.o ]]
+python3 -I tools/macos-object.py "$work/choice.vva.o" --static-slice
 refuse() {
     local code=$1
     shift
@@ -62,7 +67,6 @@ refuse() {
     grep -q "$code" "$work/error" || { cat "$work/error" >&2; exit 1; }
 }
 refuse E_TARGET tests/fixtures/aarch64.vva
-refuse "E_EMIT macOS image references" tests/conformance/container_views/static_slice.vva
 refuse E_USAGE examples/hello.vva --target aarch64-linux
 refuse E_USAGE examples/hello.vva --profile
 printf 'pub fn main(_stop: Stop, _errors: Stderr) {}\n' > "$work/stop.vva"
@@ -133,19 +137,11 @@ exports:
     symbols: [ dyld_stub_binder, _signal, _write, _read, __exit, _mmap, _mprotect, _munmap, ___error, _clock_gettime, _getentropy ]
 ...
 TBD
-model() (
-    cd "$work"
-    ld64.lld -arch arm64 -platform_version macos 11 11 -e _main -L. -lSystem -o guest.macho "$1"
-    local imports=()
-    if [[ $1 == effects.o ]]; then imports+=(--effects); fi
-    python3 -I "$tools/macos-model.py" "${imports[@]}" > guest.s
-    {
-        if [[ -n ${2:-} ]]; then printf '.set %s,1\n' "$2"; fi
-        cat "$tools/macos-model.S" guest.s
-    } > combined.s
-    clang --target=aarch64-linux-gnu -c combined.s -o model.o
-    ld.lld -m aarch64elf -T "$tools/macos-model.ld" -o model model.o
-)
+model() {
+    local extra=""
+    if [[ $1 == effects.o ]]; then extra=--effects; fi
+    bash "$tools/macos-model.sh" "$work" "$1" "$extra" "${2:-}"
+}
 link_guest() { model "$1"; }
 run_guest() { timeout --kill-after=5s 90 "$qemu" "$work/model" "$@"; }
 source "$tools/macos-smoke.sh"
@@ -184,3 +180,5 @@ for fault in '' EFFECT_ERRORS; do
     [[ ! -s $work/error ]]
 done
 echo 'ok modeled clocks, entropy chunks, boundary bytes and injected errors'
+
+python3 -I -B tests/fixtures/aarch64/macos.py "$compiler" "$qemu" "$work"

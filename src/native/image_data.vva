@@ -7,6 +7,8 @@ struct Contents<'a> {
     bytes: Vec<u8>,
     base: usize,
     fixed_address: bool,
+    linked: bool,
+    pointers: Vec<(usize, usize)>,
 }
 
 impl Contents<'_> {
@@ -49,7 +51,7 @@ impl Contents<'_> {
                 }
             }
             TypeKind::Ref { inner, .. } => {
-                if !self.fixed_address { return false; }
+                if !self.fixed_address && !self.linked { return false; }
                 let referent = match self.program.types[inner].kind {
                     TypeKind::Str => {
                         let length = ir::image_word(encoded, at).unwrap() as usize;
@@ -78,8 +80,12 @@ impl Contents<'_> {
                         referent
                     }
                 };
-                let address = platform::IMAGE_BASE + (platform::CODE_OFFSET + self.base + referent) as u64;
-                self.write(storage, address, 8usize);
+                if self.linked {
+                    self.pointers.push((storage, referent));
+                } else {
+                    let address = platform::IMAGE_BASE + (platform::CODE_OFFSET + self.base + referent) as u64;
+                    self.write(storage, address, 8usize);
+                }
             }
             _ => {
                 let low = ir::image_word(encoded, at).unwrap();
@@ -97,7 +103,9 @@ impl Contents<'_> {
 
 pub(super) fn emit(a: &mut Assembler, program: &Program, layout: &Layouts, namespace: usize,
     fixed_address: bool) -> Result<(), Diagnostic> {
-    let mut data = Contents { program, layout, bytes: Vec::new(), base: a.bytes.len(), fixed_address };
+    let linked = a.target.macos();
+    let base = if linked { (a.bytes.len() + 15usize) & !15usize } else { a.bytes.len() };
+    let mut data = Contents { program, layout, bytes: Vec::new(), base, fixed_address, linked, pointers: Vec::new() };
     for function in &program.functions {
         for instruction in &function.body {
             let Op::ImageRef { dst, name, bytes } = &instruction.op else { continue; };
@@ -112,11 +120,13 @@ pub(super) fn emit(a: &mut Assembler, program: &Program, layout: &Layouts, names
             if !data.value(inner, slot, bytes, &mut at) {
                 let site = crate::diagnostic::Span { file: instruction.file.unwrap_or(function.file),
                     line: instruction.line, column: instruction.column, ..crate::diagnostic::Span::default() };
-                let reason = if a.target.macos() { "macOS image references require linked read-only relocations" } else { "unit image references require linked read-only relocations" };
-                return Err(Diagnostic::new(site, "E_EMIT", reason));
+                return Err(Diagnostic::new(site, "E_EMIT", "unit image references require linked read-only relocations"));
             }
         }
     }
-    if !data.bytes.is_empty() { a.raw(&data.bytes); }
+    if !data.bytes.is_empty() {
+        while a.bytes.len() < base { a.bytes.push(0); }
+        if linked { a.darwin_image(&data.bytes, data.pointers); } else { a.raw(&data.bytes); }
+    }
     Ok(())
 }

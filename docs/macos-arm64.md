@@ -30,9 +30,10 @@ bash tools/macos-test.sh target/valvalia --bundle target/mac-check
 Copy the directory to an Apple silicon Mac with the Xcode command line
 tools and run `bash mac-check/macos-smoke.sh`. It checks the file digests,
 links each object with Clang and compares binary output, exit statuses
-and a located stack trap. It also exercises clocks and entropy without
-assuming specific clock values or random bytes. The Linux model runs
-these same checks before its own deterministic fault tests.
+and a located stack trap. It reads a static slice of two strings after
+linking and exercises clocks and entropy without assuming specific clock
+values or random bytes. The Linux model runs these same checks before
+its own deterministic fault tests.
 
 ## Boundary
 
@@ -49,20 +50,25 @@ The initial system layer accepts command arguments, a named environment
 value, standard input and output, standard error, exit status, clocks and
 entropy. A `World` entry can use those operations. Emission rejects
 other effects and grants, including files, networking, terminal control,
-child images and concurrency. Read-only values that require embedded
-absolute references cannot be placed in this relocatable image.
+child images and concurrency.
 
 ## Link and call contract
 
 The [Mach-O header](https://github.com/apple-oss-distributions/xnu/blob/main/EXTERNAL_HEADERS/mach-o/loader.h)
 declares an arm64 `MH_OBJECT` with a macOS 11 minimum. `__TEXT,__text`
-holds code, tables and constants. `__DATA,__data` holds mutable state.
-Both sections stay whole. Internal branches and jump-table differences
-remain in text. The [arm64 relocations](https://github.com/apple-oss-distributions/cctools/blob/main/include/mach-o/arm64/reloc.h)
-are `BRANCH26` on imported calls and paired `PAGE21` and `PAGEOFF12` on
+holds code, jump tables and constants that need no pointer relocation.
+`__DATA,__data` holds mutable state. Each section stays whole. Internal
+branches and jump-table differences remain in text. The [arm64 relocations](https://github.com/apple-oss-distributions/cctools/blob/main/include/mach-o/arm64/reloc.h)
+use `BRANCH26` on imported calls and paired `PAGE21` and `PAGEOFF12` on
 each address calculation. Diagnostic tables use row-relative offsets.
-The emitter checks signed 32-bit text sites, 24-bit symbol indices and
-32-bit file offsets. The final linker selects pages and resolves imports.
+
+Images with embedded pointers start a `__DATA_CONST,__const` section.
+Each `UNSIGNED` relocation names the section's first byte. Its aligned
+64-bit slot holds the offset of the referent within that same section.
+The linker chooses final addresses. The loader adjusts them for the image
+slide and makes the segment read-only. A reference to an empty value
+still has a reserved byte. The emitter checks signed 32-bit relocation
+sites, 24-bit symbol indices and 32-bit file offsets.
 
 `_main` saves the host frame record, argc, argv and envp in 48 bytes. It
 uses round-to-nearest with subnormals enabled. It always terminates via
@@ -97,25 +103,35 @@ bash tools/macos-test.sh target/valvalia --model
 ```
 
 The separate [Linux self-build](native-targets.md#reproduction) also
-compares the macOS hello object emitted by the native x86-64 compiler
-and the AArch64 compiler under QEMU, byte for byte.
+compares the macOS hello and [string slice](../tests/conformance/container_views/static_slice.vva)
+objects emitted by the native x86-64 compiler and the AArch64 compiler
+under QEMU, byte for byte.
 
 The first check runs in the ordinary gate. A rejected IR borrow must give
 the same diagnostic under `check` and under `build` for every target.
-A separate Python reader
-inspects the sections, symbols, entry instructions and relocation pairs,
-then rejects damaged objects. The optional model needs Linux x86-64,
+A separate Python reader inspects the sections, symbols, entry
+instructions, relocation pairs and all three pointer slots in the
+string slice, then rejects damaged objects. The optional model needs Linux x86-64,
 Clang, `ld64.lld`, `ld.lld`, Python 3 and QEMU AArch64 user mode. Set
 `VALVALIA_QEMU_AARCH64` to the emulator path if needed.
 
 LLD links against a list of symbol names. The model places the resulting
-`__TEXT` bytes unchanged in a Linux test image. It fills the lazy import
-pointers in data with test functions that check host alignment, X18, X29
+`__TEXT` bytes unchanged in a Linux test image. It reads the rebases from
+`LC_DYLD_INFO_ONLY`, adjusts constant pointers for the new base and maps
+`__DATA_CONST` read-only. It checks every pointer against the original
+object, then verifies the actual ELF text, pointers and segment protections
+before execution. It fills the lazy import pointers in data with
+test functions that check host alignment, X18, X29
 and the floating-point control register, then clobber caller-saved
 registers. Tests cover binary I/O, arguments, environment lookup, cleanup,
 clock and entropy results, heap resizing and recursion. Injected failures
 exercise signal setup, interrupted and short writes, guard rollback and
 diagnostics. A refused heap resize must leave the original allocation
-readable until the allocation trap exits. The model uses fixed test data
-for entropy and clocks. It cannot validate Apple's linker, loader, SDK,
-libSystem or kernel.
+readable until the allocation trap exits.
+
+The model also runs the [example inputs](../tests/fixtures/aarch64/programs.py)
+against the interpreter. For the [conformance cases](../tests/fixtures/aarch64/conformance.py)
+it compares expected results, trap sites and output bytes with x86-64.
+A thread grant must give `E_TARGET` and leave no object. The model uses
+fixed test data for entropy and clocks. It cannot validate Apple's linker,
+loader, SDK, libSystem or kernel.

@@ -265,6 +265,7 @@ pub struct Assembler {
     pub(crate) target: crate::target::Target,
     arm_fixups: Vec<aarch64::Fixup>,
     imports: Vec<String>,
+    constants: macho::Constants,
     pub bytes: Vec<u8>,
     base: usize,
     symbolic_messages: bool,
@@ -297,6 +298,7 @@ impl Assembler {
             target,
             arm_fixups: Vec::new(),
             imports: Vec::new(),
+            constants: macho::Constants { start: None, pointers: Vec::new() },
             bytes: Vec::new(),
             base: 0usize,
             symbolic_messages: false,
@@ -1418,8 +1420,9 @@ impl Assembler {
         if let Some(problem) = self.problem {
             return Err(problem);
         }
+        let text_end = if let Some(data) = object_data { Some(self.constants.start.unwrap_or(data)) } else { None };
         if self.target.aarch64() {
-            aarch64::relocate(&mut self.bytes, &self.labels, &self.arm_fixups, object_data)?;
+            aarch64::relocate(&mut self.bytes, &self.labels, &self.arm_fixups, text_end)?;
         }
         for reference in &self.references {
             let target = match self.labels.get(reference.label) {
@@ -1432,8 +1435,8 @@ impl Assembler {
                     ));
                 }
             };
-            if let Some(data) = object_data {
-                if reference.at + 4usize > data || target >= data {
+            if let Some(text) = text_end {
+                if reference.at + 4usize > text || target >= text {
                     return Err(Diagnostic::new(reference.site, "E_EMIT", "cross-section Mach-O relative reference"));
                 }
             }
@@ -1466,7 +1469,7 @@ impl Assembler {
             }
         }
         if let Some(data) = object_data {
-            return macho::object(&self.bytes, data, &self.labels, &self.arm_fixups, &self.imports);
+            return macho::object(&self.bytes, data, &self.labels, &self.arm_fixups, &self.imports, &self.constants);
         }
         Ok(self.bytes)
     }

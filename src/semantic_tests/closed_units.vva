@@ -352,6 +352,41 @@ mod x86_tests {
                 }
             }
         }
+        // A constant section is addressable but cannot receive control
+        // flow, even when it precedes the writable-data boundary.
+        for case in 0usize..7usize {
+            let mut a = Assembler::for_target(crate::target::Target::MacosAarch64);
+            let text = a.label();
+            let constant = a.label();
+            a.location(7, 42, 9);
+            a.bind(text);
+            a.address(R8, constant);
+            a.jump(if case == 1 { constant } else { text });
+            a.relative_entry(if case == 2 { constant } else { text });
+            while a.bytes.len() < 48 { a.bytes.push(0); }
+            a.data_label(constant, 48);
+            let slot = match case { 3 => 1usize, 4 => 16usize, 6 => 0usize, _ => 8usize };
+            let target = if case == 5 { 16usize } else { 15usize };
+            a.darwin_image(&[255u8; 16], vec![(slot, 1usize), (0usize, target)]);
+            a.location(9, 17, 3);
+            while a.bytes.len() < 72 { a.bytes.push(0); }
+            match a.finish_image(Some(64)) {
+                Ok(bytes) => {
+                    assert_eq!(case, 0usize);
+                    // Entire pointers are replaced, including both high words.
+                    let values = [15u8,0,0,0,0,0,0,0, 1,0,0,0,0,0,0,0];
+                    assert_eq!(&bytes[528..544], &values[..]);
+                    // Descending UNSIGNED slots name the constant section anchor.
+                    let records = [8u8,0,0,0, 1,0,0,0x0e, 0,0,0,0, 1,0,0,0x0e];
+                    assert_eq!(&bytes[568..584], &records[..]);
+                }
+                Err(problem) => {
+                    assert!(case != 0);
+                    assert_eq!((problem.file, problem.line, problem.column), (7, 42, 9));
+                    assert_eq!(problem.code, "E_EMIT");
+                }
+            }
+        }
     }
     pub fn encoding_errors_retain_the_ir_location() {
         let mut a = Assembler::new();

@@ -2,6 +2,11 @@
 
 ## Compiler
 
+- The Linux compiler emits relocatable Mach-O objects for
+  [Apple silicon](macos-arm64.md). The model exercises linked code, constant pointers,
+  the supported system calls and traps under QEMU. Run the six-object
+  smoke bundle on Apple silicon with the Apple SDK next.
+
 - [Linux AArch64](native-targets.md) can build the compiler and reproduce
   it byte for byte under QEMU. Seven top-level examples and ten more
   programs ran on x86-64, emulated AArch64 and the interpreter. Those

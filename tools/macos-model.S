@@ -1,6 +1,6 @@
 // Linux-only witness for the Darwin C calling convention. The linker
-// inserts a complete, unmodified Mach-O __TEXT and rebases its pages as
-// a unit. Bind only __la_symbol_ptr in the separately mapped data.
+// inserts a complete, unmodified Mach-O __TEXT. Apply dyld rebases to
+// __DATA_CONST before making it read-only. Bind __la_symbol_ptr in data.
 .ifdef REFUSE_ROLLBACK
     .set FIRST_GUARD_FAILS,1
 .endif

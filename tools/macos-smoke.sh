@@ -24,7 +24,7 @@ smoke() {
     observe 0 host
     printf 'ok effects\n' |cmp - "$work/out"
     [[ ! -s $work/error ]]
-    echo 'ok hello, selected source, clocks and entropy'
+    echo 'ok hello, selected source, nested string slice, clocks and entropy'
 
     link_guest command.o
     export VALVALIA_SAMPLE_MORE=wrong

@@ -207,6 +207,11 @@ mac=(build "$hello" --target aarch64-macos --no-store)
 "$qemu" "$work/compiler-arm" "${mac[@]}" -o "$work/rebuilt.o"
 cmp "$work/hello.o" "$work/rebuilt.o"
 echo 'ok identical macOS hello object from both Linux compiler hosts'
+mac=(build tests/conformance/container_views/static_slice.vva --target aarch64-macos --no-store)
+"$compiler" "${mac[@]}" -o "$work/slice.o"
+"$qemu" "$work/compiler-arm" "${mac[@]}" -o "$work/rebuilt-slice.o"
+cmp "$work/slice.o" "$work/rebuilt-slice.o"
+echo 'ok identical macOS string slice object from both Linux compiler hosts'
 "$qemu" "$work/compiler-arm" "${build[@]}" -o "$work/reproduced"
 cmp "$work/compiler-arm" "$work/reproduced"
 echo 'ok AArch64 compiler reproduces both hello images and itself'
