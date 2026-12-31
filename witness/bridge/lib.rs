@@ -49,7 +49,7 @@ pub mod runtime {
     }
 }
 
-pub use language::x86;
+pub use language::{target, x86};
 
 /// The source library trims bytes 9 through 13 and 32, including vertical tab.
 pub fn trim_source_ascii(value: &str) -> &str {

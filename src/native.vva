@@ -1,4 +1,5 @@
-//! Direct instruction selection from checked valvalia IR to native x86-64.
+//! Direct instruction selection from checked valvalia IR to a native image.
+use crate::target::Target;
 use crate::diagnostic::{Diagnostic, Span};
 use crate::check::CheckedProgram;
 use crate::ir::{
@@ -74,8 +75,9 @@ pub struct PreparedImage {
 }
 impl PreparedImage {
     pub fn finish(self) -> Result<Image, Diagnostic> {
+        let target = self.assembler.target;
         let image = self.assembler.finish()?;
-        Ok(Image { bytes: platform::elf(image, self.data_offset)? })
+        Ok(Image { bytes: platform::elf(image, self.data_offset, target)? })
     }
 }
 
@@ -296,11 +298,11 @@ fn copy_bytes(a: &mut Assembler, _p: platform::Platform, bytes: u64) {
     a.rr(0x01, SI, C, true);
     a.lea(DI, DI, -1);
     a.lea(SI, SI, -1);
-    a.raw(&[0xfd, 0xf3, 0xa4, 0xfc]);
+    a.copy_bytes(true, true);
     a.jump(done);
     a.bind(forward);
     a.immediate(C, bytes);
-    a.raw(&[0xfc, 0xf3, 0xa4]);
+    a.copy_bytes(false, true);
     a.bind(done);
     a.scope_kind(kind);
 }
@@ -2337,8 +2339,25 @@ pub(crate) fn prepare_granted(
     checked: &CheckedProgram, runtime: &Runtime, function: usize,
     grants: &[ir::EntryGrant], result_fd: Option<u32>, profile_path: Option<&str>,
 ) -> Result<PreparedImage, Diagnostic> {
+    prepare_for(checked, runtime, function, grants, result_fd, profile_path, Target::LinuxX86_64)
+}
+pub(crate) fn prepare_for(
+    checked: &CheckedProgram, runtime: &Runtime, function: usize,
+    grants: &[ir::EntryGrant], result_fd: Option<u32>, profile_path: Option<&str>, target: Target,
+) -> Result<PreparedImage, Diagnostic> {
+    if target.aarch64() {
+        if profile_path.is_some() || result_fd.is_some() {
+            return Err(Diagnostic::new(Span::default(), "E_TARGET", "profiling and private results require x86_64-linux"));
+        }
+        for grant in grants {
+            if matches!(grant, ir::EntryGrant::Image(_) | ir::EntryGrant::ImagePath(_)
+                | ir::EntryGrant::ForeignCommand(_) | ir::EntryGrant::NullDevice) {
+                return Err(Diagnostic::new(Span::default(), "E_TARGET", "child and foreign grants require x86_64-linux"));
+            }
+        }
+    }
     let entry = Entry { function, arguments: vec![0i64; grants.len()], result_fd };
-    prepare_program(checked.program(), runtime, entry, false, profile_path, Some(grants), None, None)
+    prepare_program(checked.program(), runtime, entry, false, profile_path, Some(grants), None, None, target)
 }
 
 
@@ -2352,7 +2371,7 @@ pub(crate) fn prepare_child(
         return Err(Diagnostic::new(Span::default(), "E_CHILD_IMAGE", "manifest differs from checked entry"));
     }
     let entry = Entry { function, arguments: vec![0i64; manifest.slots.len()], result_fd: Some(3) };
-    prepare_program(checked.program(), runtime, entry, false, None, None, None, Some(manifest))
+    prepare_program(checked.program(), runtime, entry, false, None, None, None, Some(manifest), Target::LinuxX86_64)
 }
 
 pub(crate) fn cache_namespace(
@@ -2378,7 +2397,7 @@ pub(crate) fn prepare_granted_reusing(
     };
     let entry = Entry { function, arguments: vec![0i64; grants.len()], result_fd };
     let mut cache = cache::Context { namespace, keys, records, prefix: 0 };
-    prepare_program(checked.program(), runtime, entry, false, profile_path, Some(grants), Some(&mut cache), None)
+    prepare_program(checked.program(), runtime, entry, false, profile_path, Some(grants), Some(&mut cache), None, Target::LinuxX86_64)
 }
 fn valid_foreign_path(path: &[u8]) -> bool {
     path.len() >= 2 && path[0] == b'/' && path[path.len() - 1] == 0
@@ -2461,7 +2480,7 @@ fn encode_program(
     profile_path: Option<&str>, grants: Option<&[ir::EntryGrant]>,
     cache: Option<&mut cache::Context<'_>>,
 ) -> Result<Image, Diagnostic> {
-    prepare_program(program, runtime, entry, runtime_model, profile_path, grants, cache, None)?.finish()
+    prepare_program(program, runtime, entry, runtime_model, profile_path, grants, cache, None, Target::LinuxX86_64)?.finish()
 }
 fn prepare_program(
     program: &Program,
@@ -2472,6 +2491,7 @@ fn prepare_program(
     grants: Option<&[ir::EntryGrant]>,
     mut cache: Option<&mut cache::Context<'_>>,
     child: Option<&crate::child_image::Manifest>,
+    target: Target,
 ) -> Result<PreparedImage, Diagnostic> {
     let selected = match program.functions.get(entry.function) {
         Some(function) => function,
@@ -2564,7 +2584,7 @@ fn prepare_program(
     let storage = flags & STORAGE != 0u64;
     let accept_nodelay = flags & NODELAY != 0u64;
 
-    let mut a = Assembler::new();
+    let mut a = Assembler::for_target(target);
     if profile_path.is_some() { a.enable_profile(); }
     let mut p = platform::Platform::new(&mut a);
     if !runtime_model { p.source_base = program.sources.len().max(1); }
@@ -2573,7 +2593,7 @@ fn prepare_program(
     p.diagnostic_stdout = grants.map_or(selected.params == 1 && matches!(program.types[selected.locals[0].ty].kind, TypeKind::World), |provided| provided.iter().any(|grant| matches!(grant, ir::EntryGrant::World | ir::EntryGrant::Stdout)));
     p.diagnostic_stderr = grants.map_or(selected.params == 1 && matches!(program.types[selected.locals[0].ty].kind, TypeKind::World), |provided| provided.iter().any(|grant| matches!(grant, ir::EntryGrant::World | ir::EntryGrant::Stderr)));
     p.command_environment = command_environment;
-    p.simd = flags & SIMD != 0u64;
+    p.simd = !target.aarch64() && flags & SIMD != 0u64;
     p.parallel = flags & PARALLEL != 0u64;
     p.stack_bytes = runtime.stack_bytes() as u64;
     p.blocking_lock = blocking_lock;

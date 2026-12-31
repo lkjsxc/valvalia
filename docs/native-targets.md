@@ -1,0 +1,76 @@
+# Native Linux targets
+
+The toolchain and the stored seed run on Linux x86-64. The same compiler
+can emit a whole-program, static Linux AArch64 executable. Select the target
+explicitly, including when running a cross-built compiler. The default is
+always `x86_64-linux`. No external assembler, linker or target libraries are
+required.
+
+```sh
+target/valvalia build examples/hello.vva --target aarch64-linux --no-store -o target/hello-arm
+qemu-aarch64 target/hello-arm
+```
+
+`build`, `check` and `ir` accept `--target x86_64-linux` and
+`--target aarch64-linux`. Source selection uses the corresponding
+`cfg(target_arch)`. The two targets agree on `linux`, `unix`, little-endian
+bytes, 64-bit pointers and scalar sizes. Compiling a serialized program
+checks it again. Its source configuration was already resolved when the IR
+was written. To interpret an AArch64 source selection, write IR with
+`ir --target aarch64-linux`, then use `run --engine interpreter` on that
+file. Target selection adds no instruction, capability or trust to
+[valvalia IR](ir.md).
+
+## Supported boundary
+
+AArch64 selects the ordinary checked whole-program backend and the sealed
+runtime. Cross-builds disable the store. Explicit store options, indexing,
+roundtrip builds, profiling, child images and foreign-command grants are
+unavailable. Unit linking, reusable native bodies, launch by the compiler,
+test workers, the published compiler and firmware images retain their
+own x86-64 contracts. A cross-built program can still use ordinary
+World process operations on its Linux host.
+
+The AArch64 route requires Linux with 4 KiB pages, A64 integer and scalar
+floating-point instructions and Advanced SIMD register loads and stores.
+The ELF64 image is an executable with machine 183. Its first instruction at
+0x401000 saves the Linux stack pointer. Code and read-only bytes share an
+RX segment. Mutable state starts on a fresh page in an RW segment. The
+stack is non-executable. Label addresses use signed 21-bit page differences
+and a 12-bit page offset. Direct branches use signed 26-bit word distances.
+A conditional branch skips one direct branch on the inverse predicate.
+Unaligned or unrepresentable branch targets fail emission at the use site.
+
+`src/target.vva` defines source and ABI facts. The shared assembler in
+`src/x86.vva` owns the register, stack and label operations used by the
+native selector. `src/x86/aarch64.vva` encodes them. X9 through X17 and X19
+through X25 hold the sixteen logical registers in order. X18 stays free.
+X26 through X28 and X30 are scratch. Calls and returns follow the internal
+[stack contract](native-stack.md). Linux system calls use X8 for the
+number and X0 through X5 for arguments. The platform layer adapts open
+flags, stat mode, event layout and process creation. The sealed runtime
+keeps its Linux operation identifiers for diagnostics.
+
+Byte dots use the scalar path. Floating reductions retain the defined lane
+order. Paired calls use the existing single-lane fallback. The sibling
+publication protocol relies on x86 memory ordering. Linux kernels or
+emulators without `epoll_pwait2` use `ppoll` on the epoll descriptor,
+then a nonblocking `epoll_pwait`. Filesystem traversal on hosts without
+`openat2` uses the same component-by-component refusal of symlinks.
+
+## Reproduction
+
+```sh
+bash tools/aarch64-test.sh target/valvalia --emit-only
+bash tools/aarch64-test.sh target/valvalia --run
+bash tools/aarch64-test.sh target/valvalia --self-build
+```
+
+The first command runs in the ordinary gate. The others need QEMU Linux
+user mode, Python 3.11 or later, private loopback sockets and a PTY.
+Set `VALVALIA_QEMU_AARCH64` to the emulator path when neither
+`qemu-aarch64` nor `qemu-aarch64-static` is on PATH. The run checks
+compare x86-64, emulated AArch64 and interpreter observations. The
+self-build command additionally asks the emulated compiler to reproduce
+both hello images and its own executable. The stored-seed fixed point
+remains a separate x86-64 bootstrap check.

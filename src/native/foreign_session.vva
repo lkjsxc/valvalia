@@ -140,7 +140,7 @@ fn start(a: &mut Assembler, p: Platform, timer: Label, ready: Label, filter: Lab
     constant(a,-896+(environment.len() as i64)*8,0);
     a.immediate(DI,3); a.address(SI,empty); a.load(D,BP,-64); a.lea(R10,BP,-896); a.immediate(R8,4096); call(a,322);
     a.bind(child_failed); a.store(BP,-800,A); a.load(DI,BP,-216); a.lea(SI,BP,-800); a.immediate(D,8); call(a,1);
-    a.immediate(DI,125); a.immediate(A,60); a.syscall(); a.raw(&[0x0f,0x0b]);
+    a.immediate(DI,125); a.immediate(A,60); a.syscall(); a.halt();
 
     a.bind(parent); for at in vec![-32i64,-40,-56] { close(a,at); }
     a.load(DI,BP,-16); a.immediate(SI,1); a.load(D,BP,-48); a.call(ready); a.test(A,true); a.condition(8,failed);
@@ -180,7 +180,7 @@ fn exchange(a: &mut Assembler, p: Platform, timer: Label, ready: Label, kill: La
     a.load(C,BP,-72); a.rr(0x01,C,A,true); a.store(BP,-72,C); a.load(C,BP,-40); a.rr(0x29,C,A,true); a.store(BP,-40,C); a.jump(reading);
     a.bind(complete); a.load(DI,BP,-8); a.load(DI,DI,24); a.lea(SI,BP,-96); a.immediate(D,8); call(a,0);
     a.immediate(C,(-11i64) as u64); a.compare(A,C); let commit=a.label(); a.condition(4,commit); a.test(A,true); a.condition(8,poison); a.jump(timeout);
-    a.bind(commit); a.load(DI,BP,-32); a.load(SI,BP,-64); a.load(C,BP,-48); a.raw(&[0xf3,0xa4]); a.load(A,BP,-48); a.jump(failed);
+    a.bind(commit); a.load(DI,BP,-32); a.load(SI,BP,-64); a.load(C,BP,-48); a.copy_bytes(false, false); a.load(A,BP,-48); a.jump(failed);
     a.bind(invalid); a.immediate(A,(-22i64) as u64); a.jump(failed);
     a.bind(timeout); a.immediate(A,(-110i64) as u64); a.jump(poison);
     a.bind(broken); a.immediate(A,(-32i64) as u64);

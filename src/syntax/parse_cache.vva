@@ -95,8 +95,9 @@ pub(crate) fn key_input(program: &Program, source: &str, file: FileId, scope: Mo
         || !program.macro_expansions.is_empty() || !program.macro_parse_writes.is_empty() {
         return None;
     }
-    let mut out = b"valvalia-authored-parse-5"[..].to_vec();
+    let mut out = b"valvalia-authored-parse-6"[..].to_vec();
     put_bool(&mut out, &program.configuration.debug_assertions);
+    put_usize(&mut out, &program.configuration.target.identity());
     put_bool(&mut out, &program.configuration.doctest);
     put_bool(&mut out, &program.configuration.doc);
     // Only the crate under test reads cfg(test), so library entries stay shared.

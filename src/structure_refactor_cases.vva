@@ -1,6 +1,7 @@
 //! Focused refactoring contract cases over the production planner and checker.
 mod dimension_syntax;
-mod ast; mod check; mod diagnostic; mod diagnostics; mod elaborate; mod facts;
+mod ast; mod check; mod diagnostic;
+mod target; mod diagnostics; mod elaborate; mod facts;
 mod frontend; mod generics; mod interpreter; mod ir; mod ir_binary; mod ir_text;
 mod json; mod names; mod optimizer; mod resolve; mod reuse; mod runtime_memory;
 mod native; mod x86; mod child_image; mod entry_grants; mod runtime; mod runtime_diagnostics; mod semantic; mod source; mod syntax;

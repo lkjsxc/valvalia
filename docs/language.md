@@ -940,7 +940,7 @@ concrete layouts.
 
 `std::mem::size_of::<T>()` and `core::mem::size_of::<T>()` produce a
 `usize` literal for unit and the builtin integer, bool, char and float types.
-They use the x86-64 target's scalar sizes, including eight bytes for pointer-sized
+Both Linux targets use the same scalar sizes, including eight bytes for pointer-sized
 integers and zero for unit. These queries work in const functions and constant
 initializers. An unrooted path follows ordinary type-namespace shadowing, and a
 leading `::` selects the standard root. Aliases, generic parameters, aggregate
@@ -1136,7 +1136,9 @@ before resolution.
 Bare `cfg!(...)` returns an ordinary boolean; both branches of an ordinary `if`
 still undergo name, type, ownership and capability checking. Predicates compose
 through `all`, `any` and unary `not`, with comma separators and optional trailing
-commas. Existing target predicates describe Linux x86-64; cfg(doctest), cfg(doc)
+commas. For Linux builds the selected target sets `target_arch` to `x86_64`
+(default) or `aarch64`. Both use `target_os = "linux"`, the Unix family,
+64-bit pointers and little-endian ordering. cfg(doctest), cfg(doc)
 and feature predicates remain false in ordinary commands. cfg(test) holds in the
 tested crate while `valvalia test` runs #[test] functions, and nowhere else: not in
 the library, macro providers or files with `// expect:` cases. Explicit doc=false
@@ -4946,7 +4948,7 @@ requires matching scalar kinds or a `usize`/widened mix; ordering requires a
 matching i64 pair or unsigned/widened operands. Unsuffixed literals remain i64:
 compare a length against
 `0usize`, not `0`. Unsigned comparisons preserve the complete 0 through
-18446744073709551615 range on the current x86-64 target. The equivalent 64-bit
+18446744073709551615 range on both Linux targets. The equivalent 64-bit
 `isize`/`u64` representations and type aliases retain their scalar semantics.
 Comparisons cannot be chained without parentheses. Decimal leading zeros are
 accepted; radix prefixes, digit separators and other suffixes are refused.
@@ -5712,10 +5714,11 @@ its branch: the [residual report](ir.md#residual-instruction-report) proves the 
 consecutive tests of one place.
 Exact storage identity remains separate from a conservative lifetime/alias footprint.
 
-The backend selects x86-64 directly and emits static Linux ELF. The
-[UEFI and child targets](uefi.md) admit subsets of the same checked language.
-Encoding is separate.
-Calls/branches use rel32 and an unrepresentable displacement gives a located error.
+The backend emits static Linux ELF for x86-64 or [AArch64](native-targets.md).
+The [UEFI and child targets](uefi.md) admit subsets of the same checked language.
+Encoding is separate. x86-64 calls and branches use rel32. AArch64 calls
+use page-relative addresses and branches use signed 26-bit word offsets.
+An unrepresentable displacement gives a located error.
 Scalars use registers or natural-width frame storage; structs/tuples/arrays/enum
 payloads and collection elements are inline. Vec is address/length/capacity; Box
 and sized references are addresses; slice/text views are address/count pairs.

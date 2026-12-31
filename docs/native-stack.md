@@ -1,6 +1,6 @@
 # Native stack contract
 
-The x86-64 compiler emits one guarded frame constructor for checked functions,
+The Linux compiler emits one guarded frame constructor for checked functions,
 generated drops and handwritten helpers. At entry the caller owns the incoming
 return word. Before saving BP, check that SP minus the frame size minus 16
 does not borrow and is at least the inclusive floor in R13. The extra words
@@ -19,10 +19,19 @@ exits silently with status 126.
 
 ## Linux ownership
 
-This assumes one executing stack per thread, 4096-byte pages, x86-64 Linux
-syscalls and a profiling signal handler on its own stack. A forked process
-has an independent address space. The handler never grows or trims the
-interrupted stack. Neither cold operation uses a hardware call or a stack spill.
+Both Linux targets assume one executing stack per thread and 4096-byte
+pages. A forked process has an independent address space. Neither cold
+operation uses a hardware call or a stack spill. On x86-64 the profiling
+signal handler runs on a separate stack and never grows or trims the
+interrupted stack.
+
+AArch64 uses X13 as logical SP and X14 as BP. The initial aligned kernel SP
+stays separate. Context, floor, line and file occupy X22 through X25.
+A call materializes the continuation in X30, pushes exactly eight bytes
+with pre-decrement on X13, then branches. The return loads X30 with an
+eight-byte post-increment and executes RET. This keeps the frame charges
+and extra argument offsets identical. Profiling is unavailable and paired
+calls use the existing one-lane path.
 
 A [paired call](ir.md#native-paired-calls) reserves an anonymous interval
 for the sibling: the stack ceiling plus two pages, halving on refusal. The lowest page stays
@@ -73,8 +82,8 @@ kernel stack. None of these paths acquires a managed Linux stack.
 `bash tools/resource-test.sh target/valvalia` checks the memory limits,
 [reviewed emitter sites](../tools/native-stack.sites), assembler refusals,
 direct and unit-linked ELF guards and local worker and file operations.
-The inventory records a SHA-256 digest for every module in the native and
-x86 trees after normalizing CRLF to LF. This includes register selection,
+The inventory records a SHA-256 digest for the target selector and every
+module in the native and x86 trees after normalizing CRLF to LF. This includes register selection,
 loop bounds, branch predicates and constants, even in modules without
 assembler calls. Module roles and the operation list help review code,
 data, cached fragments and the separate stack domains. The two ELF
@@ -83,7 +92,7 @@ affected module diff before regenerating the inventory from the repository
 root with
 
 ```sh
-find src/native.vva src/native src/x86.vva src/x86 -name '*.vva' -type f |
+find src/target.vva src/native.vva src/native src/x86.vva src/x86 -name '*.vva' -type f |
     LC_ALL=C sort | xargs perl tools/native-stack-pin.pl > tools/native-stack.sites
 sh tools/native-stack-pin.sh
 ```

@@ -52,7 +52,7 @@ fn copy_run(a: &mut Assembler) {
     a.store_width(DI, 0, A, 1);
     a.jump(done);
     a.bind(long);
-    a.raw(&[0xf3, 0xa4]);
+    a.copy_bytes(false, false);
     a.bind(done);
 }
 
@@ -124,7 +124,7 @@ impl Body<'_> {
         self.a.cmov(C, D, 7);
         self.a.rr(0x29, D, C, true);
         self.a.mov(SI, R10);
-        self.a.raw(&[0xf3, 0xa4]);
+        self.a.copy_bytes(false, false);
         self.a.compare(R9, A);
         self.a.condition(3, again);
         self.a.shift(R9, 4, 1);

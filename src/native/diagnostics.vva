@@ -20,7 +20,7 @@ fn append(a: &mut Assembler, p: Platform) {
     a.compare(D, C); a.cmov(D, C, 7);
     a.address(DI, p.line_buffer); a.rr(0x01, DI, A, true);
     a.rr(0x01, A, D, true); a.store(CONTEXT, DIAGNOSTIC_LENGTH, A);
-    a.mov(C, D); a.raw(&[0xfc, 0xf3, 0xa4]);
+    a.mov(C, D); a.copy_bytes(false, true);
 }
 fn literal(a: &mut Assembler, p: Platform, fd: u32, value: &str) {
     a.address(R8, p.diagnostic_buffer);

@@ -6,6 +6,7 @@ pub mod backend;
 pub mod check;
 pub mod compiler;
 pub mod diagnostic;
+pub mod target;
 pub mod diagnostics;
 pub mod elaborate;
 pub(crate) mod facts;

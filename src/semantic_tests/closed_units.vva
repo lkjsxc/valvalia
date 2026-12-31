@@ -264,6 +264,58 @@ mod x86_tests {
             ]
         );
     }
+    pub fn aarch64_calls_addresses_and_memory() {
+        let mut a = Assembler::for_target(crate::target::Target::LinuxAarch64);
+        let start = a.label();
+        let end = a.label();
+        let data = a.label();
+        a.bind(start);
+        a.call(end);
+        a.condition(4, start);
+        a.address(R8, data);
+        a.bind(end);
+        a.ret();
+        a.store_width(SP, 0, SI, 1);
+        a.load_width(R9, R13, 0, 1, true);
+        a.store_width(R12, -8, R10, 2);
+        a.load_width(A, BP, -256, 4, true);
+        a.data_label(data, 4096 + 162);
+        // GNU as/ld, .text at 0x401000. The call returns to the inverse
+        // condition and the address pair crosses a page to byte 162.
+        let words = [
+            0x910003edu32, 0x9000001c, 0x9100a39c, 0x1000007e,
+            0xf81f8dbe, 0xd61f0380, 0x54000041, 0x17fffffa,
+            0xb0000011, 0x91028a31, 0xf84085be, 0xd65f03c0,
+            0x390001af, 0x398002f3, 0x781f82d4, 0xb89001c9,
+        ];
+        let mut bytes = Vec::new();
+        for word in words { bytes.extend_from_slice(&word.to_le_bytes()); }
+        assert_eq!(finish(a), bytes);
+    }
+    pub fn aarch64_relocation_limits() {
+        // The initial MOV occupies four bytes. Bind synthetic offsets to
+        // exercise the last permitted word and page without allocating GiBs.
+        for (address, offset, valid) in [
+            (false, 134217728usize, true), (false, 134217732usize, false),
+            (false, 7usize, false), (true, 4294967295usize, true),
+            (true, 4294967296usize, false),
+        ] {
+            let mut a = Assembler::for_target(crate::target::Target::LinuxAarch64);
+            let label = a.label();
+            a.location(7, 42, 9);
+            if address { a.address(R8, label); } else { a.jump(label); }
+            a.location(9, 17, 3);
+            a.data_label(label, offset);
+            match a.finish() {
+                Ok(_) => assert!(valid),
+                Err(problem) => {
+                    assert!(!valid);
+                    assert_eq!((problem.file, problem.line, problem.column), (7, 42, 9));
+                    assert_eq!(problem.code, "E_EMIT");
+                }
+            }
+        }
+    }
     pub fn encoding_errors_retain_the_ir_location() {
         let mut a = Assembler::new();
         let far = a.label();
@@ -294,5 +346,7 @@ pub fn run() -> usize {
     x86_tests::relative_calls_branches_and_rip_addresses_are_patched();
     x86_tests::memory_widths_handle_low_byte_registers_and_stack_bases();
     x86_tests::encoding_errors_retain_the_ir_location();
-    14usize
+    x86_tests::aarch64_calls_addresses_and_memory();
+    x86_tests::aarch64_relocation_limits();
+    16usize
 }

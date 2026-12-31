@@ -82,8 +82,21 @@ pub(super) fn wait(a: &mut Assembler) {
     a.store(R8, SCRATCH, A);
     a.lea(DI, R8, SCRATCH);
     a.immediate(SI, 1);
-    a.immediate(A, 7); // poll: report EINTR, never restart the whole timeout
-    a.syscall();
+    // Report EINTR without restarting the timeout. AArch64 uses ppoll
+    // with a timespec in the unused tail of the termios scratch record.
+    if a.target.aarch64() {
+        a.mov(A, D);
+        a.immediate(C, 1000);
+        a.immediate(D, 0);
+        a.divide(C, false);
+        a.store(R8, SCRATCH + 8, A);
+        a.immediate(C, 1000000);
+        a.imul(D, C);
+        a.store(R8, SCRATCH + 16, D);
+        a.lea(D, R8, SCRATCH + 8);
+        a.immediate(R10, 0);
+        a.linux_call(271);
+    } else { a.linux_call(7); }
     a.test(A, true);
     a.condition(14, done);
     a.load_width(C, R8, SCRATCH + 6, 2, false);

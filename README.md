@@ -59,7 +59,9 @@ target/valvalia authority examples/http.vva
 ```
 
 All six commands accept source or `.vvair` input. `check` is silent on success.
-`build` writes a static Linux x86-64 ELF with no libc or dynamic loader. `run`
+`build` writes a static Linux ELF with no libc or dynamic loader. The
+default is x86-64. Use [`--target aarch64-linux`](docs/native-targets.md)
+for an AArch64 cross-build. `run`
 executes `main`, falling back to `probe`; `--entry NAME` selects another entry.
 [Interpreter traces](docs/language.md#interpreter-capability-traces) record
 one run with `--record PATH` and replay it without grants using `--replay PATH`.

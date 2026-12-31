@@ -7,8 +7,7 @@ fn syscall(a: &mut Assembler, number: u64) {
     let again = a.label();
     a.bind(again);
     super::diagnostics::operation(a, number);
-    a.immediate(A, number);
-    a.syscall();
+    a.linux_call(number);
     a.immediate(C, (-4i64) as u64);
     a.compare(A, C);
     a.condition(4, again);
@@ -134,8 +133,7 @@ pub(super) fn stop(a: &mut Assembler, p: Platform) {
     syscall(a, 72);
     a.store(BP, -24, A);
     a.load(DI, BP, -32);
-    a.immediate(A, 3);
-    a.syscall();
+    a.linux_call(3);
     a.load(A, BP, -24);
     a.test(A, true);
     a.condition(8, restore);

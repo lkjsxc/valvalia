@@ -1,4 +1,4 @@
-owner src/native.vva shared e88de67b079bcf95e23ab22a24343e2cc248bcaf3e9827a56a9a40c68b131f61
+owner src/native.vva shared 310798a54190e15cd59961b378ae480eb4d559c7eaa54e8609dfe0e5d63c0e9d
 src/native.vva stack_available
   stack_check(a,p,bytes,Some(site))
 src/native.vva stack_check
@@ -47,8 +47,8 @@ src/native.vva guarded_frame
   }
   const DIRECT_COPY: u64 = 256;
 src/native.vva copy_bytes
-  .raw(&[0xfd,0xf3,0xa4,0xfc])
-  .raw(&[0xfc,0xf3,0xa4])
+  .copy_bytes(true,true)
+  .copy_bytes(false,true)
 src/native.vva epilogue
   .restore_frame()
 src/native.vva finish_cold
@@ -207,12 +207,12 @@ src/native.vva prepare_program
   read_region::emit(&muta,p)
   .bytes.push(0)
   .bytes.extend_from_slice(&data)
-owner src/native/bulk.vva shared 8e0640b872202553a30b404f211d9606cf100a43b4e7fbe6dfd92b211adf2c0d
+owner src/native/bulk.vva shared def9ded7455cf762d9fe89bc590996fe09ed6c51682c4c4ddf6970c75838c9ad
 src/native/bulk.vva copy_run
-  .raw(&[0xf3,0xa4])
+  .copy_bytes(false,false)
 src/native/bulk.vva vec_fill
   .call(self.runtime.reallocate)
-  .raw(&[0xf3,0xa4])
+  .copy_bytes(false,false)
 owner src/native/cache.vva fragment/link 5783ed9a103f63751e0679bafffeb1d366c09ca2934bed044d4c1ad9473a3aa5
 src/native/cache.vva encode
   VVACODE4
@@ -239,12 +239,12 @@ src/native/child_entry.vva finish
   .restore_frame()
 src/native/child_entry.vva prepare
   prologue(a,p,256,Span::default())
-owner src/native/connect_deadline.vva linux e6561a7bf337943edb4dc758b88d9580f1232028a3f92421463b89a2ae6c5a2c
+owner src/native/connect_deadline.vva linux 50bb78e44ceb70dd4075293ef0266a35d5dbcf9dc3f4e900180dadde56b8fb03
 src/native/connect_deadline.vva emit
   helper_frame(a,p,96)
-owner src/native/diagnostics.vva linux 581223f4ed9c1f9634d5560b3522dfabaff34b438ad35c220daaf0efd3d85f8f
+owner src/native/diagnostics.vva linux ebc9c887da6ef2d74e27b23375fa0c96264c3a774ab49c289b14b2f1f08131b0
 src/native/diagnostics.vva append
-  .raw(&[0xfc,0xf3,0xa4])
+  .copy_bytes(false,true)
 owner src/native/entry.vva linux 41d5cf50f42a8ebbb6a20c08aa5ef8ed9ef7591eae12d28f2d8ab928a45a878d
 src/native/entry.vva prepare
   .call(p.environment_lookup)
@@ -261,10 +261,10 @@ src/native/entry.vva prepare
   .call(p.world_listen)
   .call(p.world_readiness)
   .call(p.world_stop)
-owner src/native/environment.vva linux 919e2485b114d994e95090662bc3a27af393a2e415f4aa9b75cdbbcdf3ca91b9
+owner src/native/environment.vva linux 6e6056da9a276c4ecec1361e10fd28749392c7fa8dcc369890570148afe440cb
 src/native/environment.vva emit
-  .raw(&[0xfc,0xf3,0xa4])
-owner src/native/foreign.vva linux d92eb6bf5954adb89586d4ca4f9a8eb492bad0e17053991c8041d96c05953dd9
+  .copy_bytes(false,true)
+owner src/native/foreign.vva linux b5d8e53cf03e35ccf7ba87174b284630ed47037b7277c3056f54166bbd748841
 src/native/foreign.vva enter
   helper_frame(a,p,bytes)
 src/native/foreign.vva reopen
@@ -278,11 +278,12 @@ src/native/foreign.vva null_device
 src/native/foreign.vva run
   .call(write)
   .call(write)
-  .raw(&[0x0f,0x0b])
+  .halt()
   .call(write)
   .call(copy)
   .call(copy)
 src/native/foreign.vva emit
+  .bind(label)
   .call(write)
   .raw(b"valvalia-foreign\0")
   .raw(b"/proc/self/fd/5/.runtime/ld.so\0")
@@ -291,7 +292,7 @@ src/native/foreign.vva emit
   .raw(&bytes)
   .raw(text.as_bytes())
   .raw(&[0])
-owner src/native/foreign_session.vva linux cd36a5111c3aabed13e39281d45446739d20960c9544c1b64fb5318cdfcdf670
+owner src/native/foreign_session.vva linux 3dbea43701278a40ff0befc5fe05cbc8dbe5af1a49b18bd20b22107b22d78003
 src/native/foreign_session.vva enter
   helper_frame(a,p,bytes)
 src/native/foreign_session.vva timer
@@ -305,14 +306,14 @@ src/native/foreign_session.vva dispose
   .call(kill)
 src/native/foreign_session.vva start
   .call(timer)
-  .raw(&[0x0f,0x0b])
+  .halt()
   .call(ready)
   .call(p.foreign_session_drop)
 src/native/foreign_session.vva exchange
   .call(timer)
   .call(ready)
   .call(ready)
-  .raw(&[0xf3,0xa4])
+  .copy_bytes(false,false)
   .call(kill)
 src/native/foreign_session.vva finish
   .call(timer)
@@ -332,7 +333,7 @@ src/native/image_data.vva value
   .bytes[referent+index]=encoded[*at+index];
 src/native/image_data.vva emit
   .raw(&data.bytes)
-owner src/native/intrinsics.vva shared f5540c173bd07301780aff30ea1ba0a7eee8f26bba2fdef9f1c4389870e8d367
+owner src/native/intrinsics.vva shared b9ffbf3fa5b7c170395ec161e32f1ab3bcfb7caad51154f3a151e54f363e9239
 src/native/intrinsics.vva intrinsic_io
   helper_site(self.a,self.site)
   .call(ifname==IntrinsicOp::StdoutWrite{self.platform.stdout_write}else{self.platform.stderr_write})
@@ -413,7 +414,7 @@ src/native/intrinsics.vva intrinsic_vec_new
 src/native/intrinsics.vva intrinsic_vec_push
   .call(self.runtime.reallocate)
 src/native/intrinsics.vva intrinsic_array_repeat
-  .raw(&[0xf3,0x48,0xab])
+  .fill_words()
 src/native/intrinsics.vva intrinsic
   .call(self.runtime.allocate)
   .call(self.runtime.allocate)
@@ -424,7 +425,7 @@ src/native/intrinsics.vva intrinsic
   .call(self.runtime.text_truncate)
   .call(self.runtime.utf8_validate)
 owner src/native/layout.vva shared db2f44e4eb2df9a2a9ae2f2c07468519429045cca3139c1be90116a3d9fed53c
-owner src/native/lifecycle.vva linux c0bbcb3742a07d2f3be3660da4bcf127b4180f019595513a8eae5d903bbc61cd
+owner src/native/lifecycle.vva linux 0e02515067234c1bbefb91be28e9863f7b88a9aa01e9a7e298cf3e97a3995bba
 src/native/lifecycle.vva entropy
   helper_frame(a,p,0)
 src/native/lifecycle.vva wall_time
@@ -436,7 +437,7 @@ src/native/lifecycle.vva private_file
 src/native/lifecycle.vva stop
   helper_frame(a,p,32)
   helper_frame(a,p,144)
-owner src/native/network.vva linux fb39ec0c95fd1fef54ba8592006cb7becf11288aaa1da963bc8166338da26ab8
+owner src/native/network.vva linux 773de3c15ae39e1853455885c02c4a8a2d142f5066ec97314e48580631b137c5
 src/native/network.vva emit
   helper_frame(a,p,ifp.listener_reuse{32}else{16})
   .call(promote)
@@ -450,7 +451,7 @@ src/native/network.vva emit_accept_nodelay
   helper_frame(a,p,32)
   .call(p.listener_accept)
 owner src/native/ownership.vva shared 79072b9fa29972d45f3099b2a88f089af0ede246a5ccd0d67970e56178dc2833
-owner src/native/parallel.vva linux 58c1a95385453969a0e9ce15efd532cc33d5edb50891f5bbb4718160c6e54b86
+owner src/native/parallel.vva linux 0d39159e898458ea3e4ee8f96d7f3e8b42761882e9781ad60b855e951d123acf
 src/native/parallel.vva pair
   stack_available(self.a,self.platform,16,self.site)
   .enter_arm()
@@ -462,13 +463,13 @@ src/native/parallel.vva start
   .call(p.map)
 src/native/parallel.vva launch
   .call_register(R11)
-  .raw(&[0x0f,0x0b])
+  .halt()
 src/native/parallel.vva emit
   helper_frame(a,p,FRAME)
   .call_register(R11)
   .resume_join(FRAME)
   .call_register(R11)
-owner src/native/platform.vva linux f37122ebf4332d914cef85d22949f8fdcd575f9e7fb6d23c962c0d62049c76b1
+owner src/native/platform.vva linux a0d8598bddafd724803a57ea3874052bdb38485a570413545e47d1bf24b2dabc
 src/native/platform.vva new
   .manage_stack()
 src/native/platform.vva emit
@@ -478,12 +479,12 @@ src/native/platform.vva emit
   a.address(CONTEXT, p.context);
   a.store(CONTEXT, INITIAL_STACK, SP);
   if p.simd { super::simd::probe(a); }
-  a.immediate(A, 13);
+  if !a.target.aarch64() { a.immediate(A, 13); }
   a.immediate(DI, 13);
   a.address(SI, p.signal_action);
   a.immediate(D, 0);
   a.immediate(R10, 8);
-  a.syscall();
+  if a.target.aarch64() { a.linux_call(13); } else { a.syscall(); }
   let signals_ready = a.label();
   a.test(A, true);
   a.condition(9, signals_ready);
@@ -573,19 +574,19 @@ src/native/platform.vva emit
   }
   a.call(entry_label);
 src/native/platform.vva memory
-  .raw(&[0xfd,0xf3,0xa4,0xfc])
-  .raw(&[0xfc,0xf3,0xa4])
+  .copy_bytes(true,true)
+  .copy_bytes(false,true)
 src/native/platform.vva stream_write
   .bind(label)
 src/native/platform.vva io
-  .raw(&[0xfc,0xf3,0xa4])
+  .copy_bytes(false,true)
   helper_frame(a,p,ROOT_PATH_BYTESasu64)
   .restore_frame()
   .bind(p.file_open)
   stack_check(a,p,8,None)
   .call(p.open_beneath)
 owner src/native/preparation.vva shared 270f25ac26dc89966af45e04feebe7c8d3bbe9d4b10e08533bfc5029ba872c60
-owner src/native/process.vva linux 8c4cf780489cbe46f1edc75d742b349ff512972b5e24e953153710d20099d4f5
+owner src/native/process.vva linux da9ea52d5ca8199f248c845d1a46e32f6c458a61fd89edef316f2a976f5987d5
 src/native/process.vva files
   helper_frame(a,p,160)
   .restore_frame()
@@ -620,7 +621,7 @@ src/native/profiling.vva emit
   .call(l.include)
   .raw(&[0x0f,0x0b])
   .call(l.copy)
-owner src/native/read_region.vva linux 3112a096f2743aeee4c5e48de6fdbcc936587f69b2c5a9d62487112f50edab09
+owner src/native/read_region.vva linux b683e66e562cac9f04fa000147dd1654d1c87f64217d3fc0876cfd8ec82287b2
 src/native/read_region.vva region
   .bind(p.file_map_readonly)
   helper_frame(a,p,208)
@@ -630,7 +631,7 @@ src/native/read_region.vva buffer
   .bind(p.image_buffer)
   helper_frame(a,p,64)
   .raw(b"valvalia-read-region\0")
-owner src/native/readiness.vva linux 06f5caf105248260dc399622d1af0faecffe349262f6a94f89d4827f9dd531e1
+owner src/native/readiness.vva linux 582bd307056779a422ab8d615d0bc27a316571e48671c1c748b0933c6b7fa915
 src/native/readiness.vva emit_nonblocking
   helper_frame(a,p,16)
 src/native/readiness.vva emit
@@ -638,7 +639,7 @@ src/native/readiness.vva emit
   helper_frame(a,p,48)
   helper_frame(a,p,0)
 src/native/readiness.vva emit_wait
-  helper_frame(a,p,848)
+  helper_frame(a,p,frameasu64)
 owner src/native/records.vva data e099b20007d8c7d9cf2447603a6694a91c4431da26a1e67f73f4502dd4a2659c
 src/native/records.vva new
   .word()
@@ -658,9 +659,9 @@ owner src/native/records/tests.vva test c8135ce0556fca6bbe2a44ca6d9e3b6ce03faf02
 owner src/native/registers.vva shared d62d2f2fccf4863213ae92420f1d5ae270c3c58b32c4b954334b3af78a840c85
 owner src/native/scalar.vva shared 51a4c31b596d95a84635f37bbed37b3213aec615954e70d6086eb0fb3c2aaf75
 owner src/native/semantic.vva shared 572dd21f3afc92f9410ebb32853b899b01e8f5c7c19f38d429097b3ffe05e3db
-owner src/native/simd.vva shared b734ee9ea4fffa91d4b07acc83e663ddc37e34f177c6a8830f0847102973acb0
+owner src/native/simd.vva shared e065aa0f70ee3112f33af2664c707a82d39465116a2636ae9bac17f0de990f6e
 owner src/native/spec_contracts.vva shared 22af1abb44467726f72c71e76c3153a7d37098c87f5d0420c2c03d06346fcde2
-owner src/native/storage.vva linux 9d6de3ab59e669d5dcd8f8c8ad4b647672715b6fb304c3f67098918a73c209b4
+owner src/native/storage.vva linux 40d1e51b2a41ab90e0f1863037d4f5a47be5ffa7594a6de7e9b028c6b1b94484
 src/native/storage.vva emit
   helper_frame(a,p,32)
   .call(p.open_beneath)
@@ -688,9 +689,9 @@ src/native/storage.vva read_files
   .call(stat)
 src/native/storage.vva beneath
   helper_frame(a,p,256)
-  .raw(&[0xfc,0xf3,0xa4])
+  .copy_bytes(false,true)
 owner src/native/storage_plan.vva shared ab4bc9abd93e52762e1828a4b2085dd1689711776b73db46c5c35a7fc5e726c8
-owner src/native/terminal.vva linux c9e816e935dd2dacf51da57f82735184d3e9e198eeae94f386cdb5c5c420d7f4
+owner src/native/terminal.vva linux e58b537b856886253cc7e083aeb574cbb76c0bbb44e3c87c910cd76c046ac6e6
 owner src/native/uefi.vva firmware 9cda380cf195c46e9688cd86c8d4258acb9aee7c34279ba54afe823bb2b3c65a
 src/native/uefi.vva encode
   .raw(&[0])
@@ -871,7 +872,7 @@ src/native/uefi/user.vva emit_entry
   .raw(&[0xcd,EXIT,0x0f,0x0b])
   .raw(&[0xf3,0x90])
   .raw(&[0xcd,TRAP,0x0f,0x0b])
-owner src/native/units.vva fragment/link bd147ce1270b27ba0009869add0c0f06fd15e5c0bf5fe38bfefaf348785ec68d
+owner src/native/units.vva fragment/link a32722c3b50525775340bc61827567ba8ce6bb034446d0c9e9880558a5ade406
 src/native/units.vva emit
   .raw(bytes)
 src/native/units.vva finish_input
@@ -893,10 +894,10 @@ owner src/native/units/claims/tests.vva test 5e305d5f7149394e7f3001a51f4fe89d7e3
 owner src/native/units/image_tables.vva data b297f93feee076ebef87db5921fa5ed3e15cd71fa54d0208ff3e998fc7e29c3e
 owner src/native/units/table_data.vva data b340a44a004a010e1830d75ffcfd279d9cbe2c9b5359b2a533fb511424a50a73
 owner src/native/units/table_tests.vva test 3dbed2cdbf02926bf09d485ce6e88ba7b3fc0586af0bbe6feb5c1f7e672560c9
-owner src/native/unix.vva linux bff8f9475c319b31978151f835e2e982f31c4da26baf9e44daccf442b97c2651
+owner src/native/unix.vva linux c859e392f63f2e86059bb0f9b694a93400f74a388b7cacdc6b7292406feff9df
 src/native/unix.vva open_socket
   helper_frame(a,p,160)
-  .raw(&[0xfc,0xf3,0xa4])
+  .copy_bytes(false,true)
 src/native/unix.vva connect_beneath
   helper_frame(a,p,384)
   .call(p.file_storage_open)
@@ -912,12 +913,12 @@ src/native/unix.vva send
 src/native/unix.vva receive
   helper_frame(a,p,320)
   .call(valid)
-  .raw(&[0xfc,0xf3,0xa4])
+  .copy_bytes(false,true)
   .call(ready)
 src/native/unix.vva emit_pipe
   helper_frame(a,p,32)
 owner src/native/wide.vva shared ecd4775c2e3742ca1dff5d28de34a418d73837258dc48a9c0c3f3cad7e282a66
-owner src/native/workers.vva linux 88c125ebbe04a7771528b926744634525412e845026f5fed156223049f9db9df
+owner src/native/workers.vva linux bd241487030fb4ed19230db348a44cd5b119e7df00ab874998a74c536c071bcb
 src/native/workers.vva kill_wait
   helper_frame(a,p,32)
 src/native/workers.vva image
@@ -940,7 +941,7 @@ src/native/workers.vva byte_io
   .bind(ifreceive{p.channel_receive}else{p.channel_send})
   helper_frame(a,p,160)
   .call(ready)
-  .raw(&[0xf3u8,0xa4])
+  .copy_bytes(false,false)
 src/native/workers.vva file_io
   .bind(ifreceive{p.channel_receive_file}else{p.channel_send_file})
   helper_frame(a,p,192)
@@ -960,13 +961,24 @@ src/native/workers.vva emit
   byte_io(a,p,ready,true)
   file_io(a,p,ready,false)
   file_io(a,p,ready,true)
-owner src/x86.vva encoder 8f55a29afdddd189386b2c12ea904c58924dbd3957f89fadc7971f89e4dc5d23
+owner src/target.vva shared cc2ad6e9f4782407ca268218b53085da2436b8c41f719c0916b2f245b5dbd623
+owner src/x86.vva encoder 416518994d35fcb92377ebe81393a8b28891de33fc80fac19189ded9a56cb326
 src/x86.vva raw_bytes
   .bytes.extend_from_slice(bytes)
 src/x86.vva append_fragment
   .bytes.extend_from_slice(&fragment.bytes)
+src/x86.vva bind
+  .bytes.push(0)
 src/x86.vva land
   .bind(label)
+src/x86.vva copy_bytes
+  .raw(&[0xfd,0xf3,0xa4,0xfc])
+  .raw(&[0xfc,0xf3,0xa4])
+  .raw(&[0xf3,0xa4])
+src/x86.vva fill_words
+  .raw(&[0xf3,0x48,0xab])
+src/x86.vva halt
+  .raw(&[0x0f,0x0b])
 src/x86.vva raw
   .bytes.extend_from_slice(bytes)
 src/x86.vva word
@@ -1005,6 +1017,11 @@ src/x86.vva leave_arm
   }
 src/x86.vva resume_join
   fn resume_join(&mut self, bytes: u64) {
+  if self.target.aarch64() {
+  self.arm_rr(0x89, arm_reg(BP), arm_reg(R11), true);
+  self.arm_offset(arm_reg(SP), arm_reg(BP), -(bytes as i64));
+  return;
+  }
   self.encode_rr(0x89, BP, R11, true);
   self.memory(&[0x8d], SP, BP, -(bytes as i64), true);
   }
@@ -1183,6 +1200,7 @@ src/x86.vva push
   self.encode_push(reg)
   }
 src/x86.vva encode_push
+  .arm_push(arm_reg(reg))
   .bytes.push(0x50|(reg&7))
 src/x86.vva pop
   fn pop(&mut self, reg: u8) {
@@ -1190,18 +1208,22 @@ src/x86.vva pop
   self.encode_pop(reg)
   }
 src/x86.vva encode_pop
+  .arm_pop(arm_reg(reg))
   .bytes.push(0x58|(reg&7))
 src/x86.vva jump
   .bytes.push(0xe9)
 src/x86.vva condition
   .raw_bytes(&[0x0f,0x80|(condition&15)])
 src/x86.vva call
+  .arm_direct_call(label)
   .bytes.push(0xe8)
 src/x86.vva jump_register
   .raw_bytes(&[0xff,0xe0|(reg&7)])
 src/x86.vva call_register
+  .arm_call(arm_reg(reg))
   .raw_bytes(&[0xff,0xd0|(reg&7)])
 src/x86.vva ret
+  .arm_return()
   .bytes.push(0xc3)
 src/x86.vva syscall
   .raw_bytes(&[0x0f,0x05])
@@ -1295,7 +1317,36 @@ src/x86.vva f64_to_int
   .bytes.push(0xf2)
   .raw_bytes(&[0x0f,0x2c,0xc0|((reg&7)<<3)|(xmm&7)])
 src/x86.vva finish
+  &mutself.bytes
   .bytes[reference.at+byte]=((displacementasu64)>>(byte*8usize))asu8;
+owner src/x86/aarch64.vva encoder 48d4b32b3d1eb86869d8c9e056b64d23dcabd3c2df7ac6629ec3ee47b96d70c8
+src/x86/aarch64.vva reg
+  fn reg(r: u8) -> u32 {
+  if r < 9 { 9 + r as u32 } else { 10 + r as u32 }
+  }
+src/x86/aarch64.vva arm
+  .word(wordasu64,4)
+src/x86/aarch64.vva arm_push
+  fn arm_push(&mut self, r: u32) {
+  self.arm(0xf81f8c00 | (reg(SP) << 5) | r);
+  }
+src/x86/aarch64.vva arm_pop
+  fn arm_pop(&mut self, r: u32) {
+  self.arm(0xf8408400 | (reg(SP) << 5) | r);
+  }
+src/x86/aarch64.vva arm_call
+  fn arm_call(&mut self, dst: u32) {
+  self.arm(0x1000007e);
+  self.arm_push(LINK);
+  self.arm(0xd61f0000 | (dst << 5));
+  }
+src/x86/aarch64.vva arm_direct_call
+  .arm_call(ADDR)
+src/x86/aarch64.vva arm_return
+  fn arm_return(&mut self) {
+  self.arm_pop(LINK);
+  self.arm(0xd65f03c0);
+  }
 owner src/x86/units.vva encoder f274c4941670cb775e335f26d2b46fce4200d3e901e33df48a5ad2c566876eb5
 src/x86/units.vva message_immediate
   .bytes.push(0xb8u8|(reg&7u8))

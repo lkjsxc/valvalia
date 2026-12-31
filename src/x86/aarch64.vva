@@ -1,0 +1,470 @@
+//! A64 encoding for the shared native operations. No IR decoding here.
+//! x9..x17 and x19..x25 are the sixteen logical registers, in order.
+//! x0..x8 belong to the kernel call ABI. Reserve x18 for the platform.
+//! x26..x28 and x30 are private scratch. The logical stack lives in x13,
+//! leaving the aligned kernel SP available for signal delivery.
+use super::*;
+
+const TMP: u32 = 26;
+const AUX: u32 = 27;
+const ADDR: u32 = 28;
+const LINK: u32 = 30;
+const ZERO: u32 = 31;
+
+pub(super) fn reg(r: u8) -> u32 {
+    if r < 9 { 9 + r as u32 } else { 10 + r as u32 }
+}
+
+fn instruction(op: u32, dst: u32, left: u32, right: u32) -> u32 {
+    op | dst | (left << 5) | (right << 16)
+}
+
+// All integer flag producers use C = !borrow (the inverse of the selector's
+// carry bit). VS also identifies the unordered case after a float comparison.
+fn predicate(cc: u8) -> u32 {
+    let codes = [6u32, 7, 3, 2, 0, 1, 9, 8, 4, 5, 6, 7, 11, 10, 13, 12];
+    codes[cc as usize]
+}
+
+pub(super) struct Fixup {
+    at: usize,
+    label: Label,
+    site: Span,
+    // A branch occupies one word. Address materialization uses ADRP and ADD.
+    address: Option<u32>,
+}
+fn patch(bytes: &mut [u8], at: usize, word: u32) {
+    for i in 0usize..4usize { bytes[at + i] = (word >> (i * 8usize)) as u8; }
+}
+pub(super) fn relocate(bytes: &mut [u8], labels: &[Option<usize>], fixups: &[Fixup]) -> Result<(), Diagnostic> {
+    for fixup in fixups {
+        let Some(Some(target)) = labels.get(fixup.label) else {
+            return Err(Diagnostic::new(fixup.site, "E_EMIT", "unbound AArch64 label"));
+        };
+        let at = fixup.at;
+        if let Some(dst) = fixup.address {
+            // The code starts on a 4 KiB boundary in the executable.
+            let pages = (*target >> 12) as i64 - (at >> 12) as i64;
+            if pages < -1048576i64 || pages > 1048575i64 {
+                return Err(Diagnostic::new(fixup.site, "E_EMIT", "AArch64 page displacement exceeds signed 21 bits"));
+            }
+            let encoded = pages as u32 & 0x1fffff;
+            patch(bytes, at, 0x90000000 | ((encoded & 3) << 29) | ((encoded >> 2) << 5) | dst);
+            patch(bytes, at + 4, 0x91000000 | ((*target as u32 & 4095) << 10) | (dst << 5) | dst);
+        } else {
+            let distance = *target as i64 - at as i64;
+            if distance % 4 != 0 || distance < -134217728i64 || distance > 134217724i64 {
+                return Err(Diagnostic::new(fixup.site, "E_EMIT", "unaligned or out of range AArch64 branch"));
+            }
+            patch(bytes, at, 0x14000000 | ((distance >> 2) as u32 & 0x03ffffff));
+        }
+    }
+    Ok(())
+}
+
+impl Assembler {
+    pub(super) fn arm(&mut self, word: u32) {
+        if self.bytes.len() % 4 != 0 { self.fail("unaligned AArch64 instruction"); }
+        self.word(word as u64, 4);
+    }
+    fn arm3(&mut self, op: u32, dst: u32, left: u32, right: u32) {
+        self.arm(instruction(op, dst, left, right));
+    }
+    pub(super) fn arm_address(&mut self, dst: u32, label: Label) {
+        self.arm_fixups.push(Fixup { at: self.bytes.len(), label, site: self.site, address: Some(dst) });
+        self.arm(0);
+        self.arm(0);
+    }
+    pub(super) fn arm_branch(&mut self, label: Label) {
+        self.arm_fixups.push(Fixup { at: self.bytes.len(), label, site: self.site, address: None });
+        self.arm(0);
+    }
+    pub(super) fn arm_if(&mut self, cc: u8, label: Label) {
+        // An inverse condition skips the wider-range unconditional branch.
+        self.arm(0x54000040 | (predicate(cc) ^ 1));
+        self.arm_branch(label);
+    }
+    pub(super) fn arm_select(&mut self, dst: u32, src: u32, cc: u8) {
+        self.arm3(0x9a800000 | (predicate(cc) << 12), dst, src, dst);
+    }
+    pub(super) fn arm_bool(&mut self, dst: u32, cc: u8) {
+        self.arm3(0x9a800400 | ((predicate(cc) ^ 1) << 12), dst, ZERO, ZERO);
+    }
+    pub(super) fn arm_push(&mut self, r: u32) {
+        self.arm(0xf81f8c00 | (reg(SP) << 5) | r); // str Xt,[x13,#-8]!
+    }
+    pub(super) fn arm_pop(&mut self, r: u32) {
+        self.arm(0xf8408400 | (reg(SP) << 5) | r); // ldr Xt,[x13],#8
+    }
+    pub(super) fn arm_call(&mut self, dst: u32) {
+        // Preserve the single eight-byte return word charged by stack_check.
+        self.arm(0x1000007e); // adr x30, .+12
+        self.arm_push(LINK);
+        self.arm(0xd61f0000 | (dst << 5));
+    }
+    pub(super) fn arm_direct_call(&mut self, label: Label) {
+        self.arm_address(ADDR, label);
+        self.arm_call(ADDR);
+    }
+    pub(super) fn arm_return(&mut self) {
+        self.arm_pop(LINK);
+        self.arm(0xd65f03c0);
+    }
+    pub(super) fn arm_const(&mut self, r: u32, value: u64) {
+        // MOVN saves the three identical top halfwords of small negatives.
+        let invert = value >> 48 == 65535;
+        let first = if invert { !value } else { value };
+        let op = if invert { 0x92800000u32 } else { 0xd2800000u32 };
+        self.arm(op | ((first as u32 & 65535) << 5) | r);
+        for i in 1u32..4u32 {
+            let half = (value >> (i * 16u32)) as u32 & 65535;
+            if half != (if invert { 65535 } else { 0 }) {
+                self.arm(0xf2800000 | (i << 21) | (half << 5) | r);
+            }
+        }
+    }
+    pub(super) fn arm_extend(&mut self, r: u32, bytes: u8, signed: bool) {
+        if bytes == 8 { return; }
+        if !matches!(bytes, 1 | 2 | 4) { self.fail("invalid AArch64 scalar width"); return; }
+        let op = if signed { 0x93400000u32 } else { 0xd3400000u32 };
+        self.arm(op | ((bytes as u32 * 8 - 1) << 10) | (r << 5) | r);
+    }
+    pub(super) fn arm_offset(&mut self, dst: u32, base: u32, offset: i64) {
+        if offset >= -4095 && offset <= 4095 {
+            let subtract = offset < 0;
+            let n = if subtract { -offset } else { offset };
+            let op = if subtract { 0xd1000000u32 } else { 0x91000000u32 };
+            self.arm(op | ((n as u32) << 10) | (base << 5) | dst);
+        } else {
+            self.arm_const(AUX, offset as u64);
+            self.arm3(0x8b000000, dst, base, AUX);
+        }
+    }
+    pub(super) fn arm_index(&mut self, dst: u32, base: u32, index: u32, scale: u8, offset: i64) {
+        let shift = match scale {
+            1 => 0u32, 2 => 1, 4 => 2, 8 => 3,
+            _ => { self.fail("invalid AArch64 index scale"); return; }
+        };
+        self.arm3(0x8b000000 | (shift << 10), dst, base, index);
+        if offset != 0 { self.arm_offset(dst, dst, offset); }
+    }
+    // The caller supplies the unsigned-offset opcode. Negative small offsets
+    // use the unscaled form. All other offsets materialize an address first.
+    pub(super) fn arm_mem(&mut self, op: u32, r: u32, base: u32, offset: i64, bytes: u8) {
+        let width = bytes as i64;
+        if offset >= 0 && offset % width == 0 && offset / width <= 4095 {
+            self.arm(op | (((offset / width) as u32) << 10) | (base << 5) | r);
+        } else if offset >= -256 && offset <= 255 {
+            self.arm((op & !0x01000000u32) | ((offset as u32 & 511) << 12) | (base << 5) | r);
+        } else {
+            self.arm_offset(ADDR, base, offset);
+            self.arm(op | (ADDR << 5) | r);
+        }
+    }
+    pub(super) fn arm_load(&mut self, r: u32, base: u32, offset: i64, bytes: u8, signed: bool) {
+        let op = match bytes {
+            1 => if signed { 0x39800000u32 } else { 0x39400000u32 },
+            2 => if signed { 0x79800000u32 } else { 0x79400000u32 },
+            4 => if signed { 0xb9800000u32 } else { 0xb9400000u32 },
+            8 => 0xf9400000u32,
+            _ => { self.fail("invalid AArch64 load width"); return; }
+        };
+        self.arm_mem(op, r, base, offset, bytes);
+    }
+    pub(super) fn arm_store(&mut self, r: u32, base: u32, offset: i64, bytes: u8) {
+        let op = match bytes {
+            1 => 0x39000000u32, 2 => 0x79000000u32, 4 => 0xb9000000u32, 8 => 0xf9000000u32,
+            _ => { self.fail("invalid AArch64 store width"); return; }
+        };
+        self.arm_mem(op, r, base, offset, bytes);
+    }
+    fn arm_invert_carry(&mut self) {
+        self.arm(0xd53b421a); // mrs x26,nzcv
+        self.arm(0xd263035a); // eor x26,x26,#0x20000000
+        self.arm(0xd51b421a); // msr nzcv,x26
+    }
+    pub(super) fn arm_rr(&mut self, opcode: u8, dst: u32, src: u32, wide: bool) {
+        let size = if wide { 0x80000000u32 } else { 0u32 };
+        match opcode {
+            0x89 => self.arm3(size | 0x2a000000, dst, ZERO, src),
+            0x39 => self.arm3(size | 0x6b000000, ZERO, dst, src),
+            0x29 => self.arm3(size | 0x6b000000, dst, dst, src),
+            0x19 => self.arm3(size | 0x7a000000, dst, dst, src),
+            0x01 | 0x11 => {
+                if opcode == 0x11 {
+                    self.arm_invert_carry();
+                    self.arm3(size | 0x3a000000, dst, dst, src);
+                } else {
+                    self.arm3(size | 0x2b000000, dst, dst, src);
+                }
+                self.arm_invert_carry();
+            }
+            0x09 | 0x21 | 0x31 | 0x85 => {
+                let op = match opcode { 0x09 => 0x2a000000u32, 0x31 => 0x4a000000u32, _ => 0x0a000000u32 };
+                let value = if opcode == 0x85 { TMP } else { dst };
+                if opcode != 0x85 || dst != src {
+                    self.arm3(size | op, value, dst, src);
+                    self.arm(size | 0x7100001f | (value << 5));
+                } else {
+                    self.arm(size | 0x7100001f | (dst << 5));
+                }
+            }
+            _ => self.fail("unsupported AArch64 register operation"),
+        }
+    }
+    pub(super) fn arm_constant_op(&mut self, kind: u8, r: u32, value: i64, wide: bool) {
+        let opcode = match kind {
+            0 => 0x01u8, 1 => 0x09, 4 => 0x21, 5 => 0x29, 6 => 0x31, 7 => 0x39,
+            _ => { self.fail("unsupported AArch64 immediate operation"); return; }
+        };
+        self.arm_const(AUX, value as u64);
+        self.arm_rr(opcode, r, AUX, wide);
+    }
+    pub(super) fn arm_multiply(&mut self, dst: u32, left: u32, right: u32, signed: bool) {
+        // Compute the upper half before overwriting either input. Consumers
+        // read V for overflow or the two halves for an unsigned full product.
+        self.arm3(if signed { 0x9b407c00 } else { 0x9bc07c00 }, AUX, left, right);
+        self.arm3(0x9b007c00, dst, left, right);
+        if signed {
+            self.arm3(0xeb80fc00, ZERO, AUX, dst); // cmp high,low,asr #63
+        } else {
+            self.arm_rr(0x89, reg(D), AUX, true);
+            self.arm(0xf100037f); // cmp x27,#0
+        }
+        self.arm(0x9a9f07fa); // cset x26,ne
+        self.arm(0xd3648f5a); // lsl x26,x26,#28
+        self.arm(0xd51b421a); // msr nzcv,x26
+    }
+    pub(super) fn arm_divide(&mut self, src: u32, signed: bool) {
+        // The selector always extends one dividend, checks zero and guards
+        // signed MIN/-1 before division. No two-word dividend reaches here.
+        self.arm3(if signed { 0x9ac00c00 } else { 0x9ac00800 }, TMP, reg(A), src);
+        self.arm3(0x9b008000 | (reg(A) << 10), reg(D), TMP, src);
+        self.arm_rr(0x89, reg(A), TMP, true);
+    }
+    pub(super) fn arm_shift(&mut self, r: u32, kind: u8, count: Option<u8>, wide: bool) {
+        let size = if wide { 0x80000000u32 } else { 0u32 };
+        let op = match kind {
+            0 | 1 => 0x1ac02c00u32, 4 => 0x1ac02000, 5 => 0x1ac02400, 7 => 0x1ac02800,
+            _ => { self.fail("unsupported AArch64 shift"); return; }
+        };
+        let mut amount = reg(C);
+        if let Some(n) = count {
+            amount = TMP;
+            self.arm_const(TMP, n as u64);
+        }
+        if kind == 0 { self.arm3(size | 0x4b000000, TMP, ZERO, amount); amount = TMP; }
+        self.arm3(size | op, r, r, amount);
+    }
+    pub(super) fn arm_scan(&mut self, dst: u32, src: u32, highest: bool) {
+        self.arm_rr(0x85, src, src, true);
+        if highest {
+            self.arm(0xdac01000 | (src << 5) | dst);
+            self.arm_const(TMP, 63);
+            self.arm3(0xcb000000, dst, TMP, dst);
+        } else {
+            self.arm(0xdac00000 | (src << 5) | dst);
+            self.arm(0xdac01000 | (dst << 5) | dst);
+        }
+    }
+    pub(super) fn arm_copy(&mut self, backwards: bool) {
+        // Post-increment/decrement SI and DI and consume C, preserving NZCV.
+        self.arm(0xb40000aa); // cbz x10,.+20
+        self.arm(if backwards { 0x385ff5fa } else { 0x384015fa });
+        self.arm(if backwards { 0x381ff61a } else { 0x3800161a });
+        self.arm(0xd100054a); // sub x10,x10,#1
+        self.arm(0xb5ffffaa); // cbnz x10,.-12
+    }
+    pub(super) fn arm_fill(&mut self) {
+        self.arm(0xb400008a); // cbz x10,.+16
+        self.arm(0xf8008609); // str x9,[x16],#8
+        self.arm(0xd100054a);
+        self.arm(0xb5ffffca); // cbnz x10,.-8
+    }
+    pub(super) fn arm_float(&mut self, single: bool, opcode: u8, dst: u32, src: u32) {
+        let ty = if single { 0u32 } else { 0x00400000u32 };
+        let op = match opcode {
+            0x10 => 0x1e204000u32,
+            0x51 => 0x1e21c000,
+            0x58 => 0x1e202800,
+            0x59 => 0x1e200800,
+            0x5a => if single { 0x1e22c000u32 } else { 0x1e224000u32 },
+            0x5c => 0x1e203800,
+            0x5e => 0x1e201800,
+            _ => { self.fail("unsupported AArch64 floating operation"); return; }
+        };
+        if matches!(opcode, 0x10 | 0x51 | 0x5a) { self.arm(ty | op | (src << 5) | dst); }
+        else { self.arm3(ty | op, dst, dst, src); }
+    }
+    pub(super) fn arm_remainder(&mut self, single: bool) {
+        // Scale |y| by powers of two until one more doubling exceeds |x|.
+        // Every performed subtraction is exact (the operands are within a
+        // factor of two). Undo only prior doublings, including subnormals.
+        let sign = if single { 0x80000000u64 } else { 0x8000000000000000u64 };
+        let infinity = if single { 0x7f800000u64 } else { 0x7ff0000000000000u64 };
+        let nan = if single { 0x7fc00000u64 } else { 0x7ff8000000000000u64 };
+        let half = if single { 0x3f000000u64 } else { 0x3fe0000000000000u64 };
+        let invalid = self.label();
+        let scale = self.label();
+        let reduce = self.label();
+        let smaller = self.label();
+        let result = self.label();
+        let done = self.label();
+        self.arm_const(TMP, sign);
+        self.arm3(0x8a000000, 0, reg(A), TMP); // save the dividend sign
+        self.arm_const(TMP, sign - 1);
+        self.arm3(0x8a000000, reg(A), reg(A), TMP);
+        self.arm3(0x8a000000, reg(C), reg(C), TMP);
+        self.test(C, true);
+        self.condition(4, invalid);
+        self.arm_const(TMP, infinity);
+        self.arm_rr(0x39, reg(A), TMP, true);
+        self.condition(3, invalid);
+        self.arm_rr(0x39, reg(C), TMP, true);
+        self.condition(7, invalid);
+        self.mov_to_xmm(0, A);
+        self.mov_to_xmm(16, C);
+        self.mov_to_xmm(17, C);
+        self.compare(A, C);
+        self.condition(2, result);
+        self.immediate(C, half);
+        self.mov_to_xmm(18, C);
+        self.bind(scale);
+        self.arm_float(single, 0x10, 19, 16);
+        self.arm_float(single, 0x58, 19, 16);
+        self.arm_float_compare(single, 19, 0);
+        self.condition(7, reduce);
+        self.arm_float(single, 0x10, 16, 19);
+        self.jump(scale);
+        self.bind(reduce);
+        self.arm_float_compare(single, 0, 16);
+        self.condition(2, smaller);
+        self.arm_float(single, 0x5c, 0, 16);
+        self.bind(smaller);
+        self.arm_float_compare(single, 16, 17);
+        self.condition(4, result);
+        self.arm_float(single, 0x59, 16, 18);
+        self.jump(reduce);
+        self.bind(result);
+        self.mov_from_xmm(A, 0);
+        self.arm3(0xaa000000, reg(A), reg(A), 0);
+        self.jump(done);
+        self.bind(invalid);
+        self.immediate(A, nan);
+        self.bind(done);
+    }
+
+    pub(super) fn arm_float_compare(&mut self, single: bool, left: u32, right: u32) {
+        self.arm3(if single { 0x1e202000 } else { 0x1e602000 }, 0, left, right);
+        self.arm(0x54000067); // b.vc .+12
+        self.arm(0xd2aa001a); // mov x26,#0x50000000: unordered, Z=1 C=0 V=1
+        self.arm(0xd51b421a);
+    }
+}
+
+impl Assembler {
+    // Swap the two pairs of flag bits for DIRECTORY/NOFOLLOW and
+    // DIRECT/LARGEFILE. Keep the logical flags intact for retries.
+    pub(super) fn arm_open_flags(&mut self, src: u32) {
+        self.arm_rr(0x89, 2, src, true);
+        self.arm(0x9272045a); // and x26,x2,#0xc000
+        self.arm(0x9270045b); // and x27,x2,#0x30000
+        self.arm(0x926eec42); // bic x2,x2,#0x3c000
+        self.arm(0xaa1a0842); // orr x2,x2,x26,lsl #2
+        self.arm(0xaa5b0842); // orr x2,x2,x27,lsr #2
+    }
+
+    pub(super) fn arm_linux_call(&mut self, operation: u64) {
+        let number: u64 = match operation {
+            0 => 63, // read
+            1 => 64, // write
+            3 => 57, // close
+            5 => 80, // fstat
+            8 => 62, // lseek
+            9 => 222, // mmap
+            10 => 226, // mprotect
+            11 => 215, // munmap
+            13 => 134, // rt_sigaction
+            14 => 135, // rt_sigprocmask
+            16 => 29, // ioctl
+            17 => 67, // pread64
+            25 => 216, // mremap
+            33 => 24, // dup2 via dup3
+            39 => 172, // getpid
+            41 => 198, // socket
+            42 => 203, // connect
+            44 => 206, // sendto
+            46 => 211, // sendmsg
+            47 => 212, // recvmsg
+            49 => 200, // bind
+            50 => 201, // listen
+            51 => 204, // getsockname
+            53 => 199, // socketpair
+            54 => 208, // setsockopt
+            55 => 209, // getsockopt
+            56 => 220, // clone
+            57 => 220, // fork via clone
+            60 => 93, // exit
+            61 => 260, // wait4
+            62 => 129, // kill
+            72 => 25, // fcntl
+            73 => 32, // flock
+            74 => 82, // fsync
+            77 => 46, // ftruncate
+            91 => 52, // fchmod
+            110 => 173, // getppid
+            157 => 167, // prctl
+            202 => 98, // futex
+            217 => 61, // getdents64
+            228 => 113, // clock_gettime
+            231 => 94, // exit_group
+            233 => 21, // epoll_ctl
+            257 => 56, // openat
+            258 => 34, // mkdirat
+            263 => 35, // unlinkat
+            264 => 38, // renameat
+            271 => 73, // ppoll
+            281 => 22, // epoll_pwait
+            288 => 242, // accept4
+            289 => 74, // signalfd4
+            291 => 20, // epoll_create1
+            292 => 24, // dup3
+            293 => 59, // pipe2
+            316 => 276, // renameat2
+            318 => 278, // getrandom
+            319 => 279, // memfd_create
+            322 => 281, // execveat
+            434 => 434, // pidfd_open
+            436 => 436, // close_range
+            437 => 437, // openat2
+            441 => 441, // epoll_pwait2
+            _ => { self.fail("unsupported Linux AArch64 system call"); return; }
+        };
+        if operation == 57 {
+            self.arm_const(0, 17); // SIGCHLD, inherit the calling stack
+            for arg in 1u32..5u32 { self.arm_const(arg, 0); }
+        } else {
+            let args = [DI, SI, D, R10, R8, R9];
+            for arg in 0usize..6usize {
+                self.arm_rr(0x89, arg as u32, reg(args[arg]), true);
+            }
+            if operation == 257 { self.arm_open_flags(reg(D)); }
+            if operation == 33 {
+                // Process spawn promotes all sources above the target slots.
+                self.arm_const(2, 0);
+            }
+            if operation == 56 {
+                // clone(flags, stack, parent_tid, tls, child_tid)
+                self.arm_rr(0x89, 4, reg(R10), true);
+                self.arm_rr(0x89, 3, reg(R8), true);
+            }
+        }
+        self.arm_const(8, number);
+        self.arm(0xd4000001); // svc #0
+        self.arm_rr(0x89, reg(A), 0, true);
+        if operation == 56 {
+            self.arm(0xb5000040); // cbnz x0,.+8
+            self.arm(0x910003ed); // child's x13 starts at its new stack
+        }
+    }
+}

@@ -1,6 +1,7 @@
 //! Closed program-directory contracts, separated from fresh filesystem proofs.
 pub mod ast;
 pub mod diagnostic;
+pub mod target;
 pub mod diagnostics;
 pub mod source;
 pub mod resolve;

@@ -61,8 +61,9 @@ pub(crate) fn site(p: &Program, text: &str, file: FileId, scope: ModuleId) -> Op
     if p.files.get(root.file)?.path != "$std/lib.vva" { return None; }
     // Same executable, same immutable library. Bind the actual selected bytes
     // too. No user file ID, declaration count or scope number enters the key.
-    let mut key = b"F1a-local-1"[..].to_vec();
+    let mut key = b"F1a-local-2"[..].to_vec();
     put_bool(&mut key, &p.configuration.debug_assertions);
+    put_usize(&mut key, &p.configuration.target.identity());
     put_bool(&mut key, &p.configuration.doc);
     put_bool(&mut key, &p.configuration.doctest);
     put_bool(&mut key, &p.core_prelude(scope));

@@ -7,8 +7,7 @@ fn syscall(a: &mut Assembler, number: u64) {
     let retry = a.label();
     a.bind(retry);
     super::diagnostics::operation(a, number);
-    a.immediate(A, number);
-    a.syscall();
+    a.linux_call(number);
     a.immediate(C, (-4i64) as u64);
     a.compare(A, C);
     a.condition(4, retry);
@@ -73,8 +72,7 @@ pub(super) fn emit(a: &mut Assembler, p: Platform) {
     syscall(a, 72);
     a.store(BP, -16, A);
     a.load(DI, BP, -8);
-    a.immediate(A, 3);
-    a.syscall();
+    a.linux_call(3);
     a.load(A, BP, -16);
     a.bind(created);
     epilogue(a);
@@ -85,7 +83,7 @@ pub(super) fn emit(a: &mut Assembler, p: Platform) {
     helper_frame(a, p, 48);
     a.store(BP, -8, DI);
     a.store(BP, -16, SI);
-    a.store(BP, -28, D); // Packed epoll_event.data follows its four-byte mask.
+    a.store(BP, -32 + a.target.event_data(), D);
     a.immediate(A, 3);
     a.compare(C, A);
     a.condition(7, invalid);
@@ -140,8 +138,11 @@ fn emit_wait(a: &mut Assembler, p: Platform) {
     let converted = a.label();
     let done = a.label();
     a.bind(p.readiness_wait);
-    // 64 packed kernel events (12 bytes each), clock/timeout pairs, and locals.
-    helper_frame(a, p, 848);
+    // 64 kernel events, clock/timeout pairs and locals. Linux packs the
+    // mask and data on x86-64 and aligns data to eight bytes on AArch64.
+    let stride = a.target.event_data() + 8;
+    let frame = 80 + 64 * stride;
+    helper_frame(a, p, frame as u64);
     a.store(BP, -8, DI);
     a.store(BP, -16, SI);
     a.store(BP, -24, D);
@@ -171,13 +172,39 @@ fn emit_wait(a: &mut Assembler, p: Platform) {
     a.store(BP, -64, A);
     a.store(BP, -56, D);
     a.load(DI, BP, -8);
-    a.lea(SI, BP, -848);
+    a.lea(SI, BP, -frame);
     a.immediate(D, 64);
     a.lea(R10, BP, -64);
     a.immediate(R8, 0); // No signal-mask substitution.
     a.immediate(R9, 8);
-    a.immediate(A, 441); // epoll_pwait2, nanosecond relative timeout.
-    a.syscall();
+    a.linux_call(441); // epoll_pwait2, nanosecond relative timeout.
+    if a.target.aarch64() {
+        // On Linux without epoll_pwait2, wait on the epoll descriptor
+        // with the same relative timespec, then drain without blocking.
+        // -80..-73 is a pollfd between the events and the saved count.
+        let finish = a.label();
+        a.immediate(C, (-38i64) as u64);
+        a.compare(A, C);
+        a.condition(5, finish);
+        a.store_width(BP, -80, DI, 4);
+        a.store_constant(BP, -76, 1, 4); // POLLIN
+        a.lea(DI, BP, -80);
+        a.immediate(SI, 1);
+        a.lea(D, BP, -64);
+        a.immediate(R10, 0);
+        a.immediate(R8, 8);
+        a.linux_call(271);
+        a.test(A, true);
+        a.condition(14, finish);
+        a.load(DI, BP, -8);
+        a.lea(SI, BP, -frame);
+        a.immediate(D, 64);
+        a.immediate(R10, 0);
+        a.immediate(R8, 0);
+        a.immediate(R9, 8);
+        a.linux_call(281);
+        a.bind(finish);
+    }
     a.immediate(C, (-4i64) as u64);
     a.compare(A, C);
     a.condition(4, again); // Recompute the absolute deadline after EINTR.
@@ -187,12 +214,12 @@ fn emit_wait(a: &mut Assembler, p: Platform) {
     a.bind(returned);
     a.store(BP, -72, A);
     a.mov(DI, A);
-    a.lea(R8, BP, -848);
+    a.lea(R8, BP, -frame);
     a.load(R9, BP, -24);
     a.bind(convert);
     a.test(DI, true);
     a.condition(4, converted);
-    a.load(D, R8, 4);
+    a.load(D, R8, a.target.event_data());
     a.store(R9, 0, D);
     a.load_width(A, R8, 0, 4, false);
     a.immediate(C, 0);
@@ -208,7 +235,7 @@ fn emit_wait(a: &mut Assembler, p: Platform) {
         a.bind(absent);
     }
     a.store(R9, 8, C); // Zero the pair's padding with its flag byte.
-    a.immediate(C, 12);
+    a.immediate(C, stride as u64);
     a.rr(0x01, R8, C, true);
     a.immediate(C, 16);
     a.rr(0x01, R9, C, true);

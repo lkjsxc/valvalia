@@ -80,7 +80,9 @@ impl<'a> Body<'a> {
 pub(super) fn start(a: &mut Assembler, p: Platform, width: usize) {
     a.address(A, p.allocator_state);
     a.store(CONTEXT, HEAP, A);
-    if width <= 1 { return; }
+    // The sibling protocol relies on x86 store ordering. Use its ordinary
+    // one-lane fallback on AArch64 until publication has its own proof.
+    if width <= 1 || a.target.aarch64() { return; }
     // Bound the dormant-state scan even if the user grants a huge ceiling.
     let width = width.min(256);
     let bytes = width as u64 * runtime::ALLOCATOR_STATE_BYTES;
@@ -110,8 +112,7 @@ pub(super) fn trap(a: &mut Assembler, p: Platform) {
 }
 
 fn release(a: &mut Assembler, lost: Label) {
-    a.immediate(A, 11);
-    a.syscall();
+    a.linux_call(11);
     a.test(A, true);
     a.condition(8, lost);
 }
@@ -138,8 +139,7 @@ fn launch(a: &mut Assembler, p: Platform, ready: Label, lost: Label) {
     a.immediate(R10, 0x4022); // NORESERVE | PRIVATE | ANONYMOUS
     a.immediate(R8, !0u64);
     a.immediate(R9, 0);
-    a.immediate(A, 9);
-    a.syscall();
+    a.linux_call(9);
     a.immediate(C, (-4095i64) as u64);
     a.compare(A, C);
     a.condition(2, mapped);
@@ -156,8 +156,7 @@ fn launch(a: &mut Assembler, p: Platform, ready: Label, lost: Label) {
     a.lea(DI, A, PAGE);
     a.lea(SI, SI, -PAGE);
     a.immediate(D, 3);
-    a.immediate(A, 10);
-    a.syscall();
+    a.linux_call(10);
     a.test(A, true);
     let protected = a.label();
     a.condition(9, protected);
@@ -197,8 +196,7 @@ fn launch(a: &mut Assembler, p: Platform, ready: Label, lost: Label) {
     a.immediate(DI, 0x350f00);
     a.lea(D, SI, TID);
     a.mov(R10, D);
-    a.immediate(A, 56);
-    a.syscall();
+    a.linux_call(56);
     a.test(A, true);
     a.condition(8, refused);
     a.condition(4, child);
@@ -219,9 +217,8 @@ fn launch(a: &mut Assembler, p: Platform, ready: Label, lost: Label) {
     // after this point, including in the terminal trap path.
     a.store(CONTEXT, FLOOR, STACK_FLOOR);
     a.immediate(DI, 0);
-    a.immediate(A, 60);
-    a.syscall();
-    a.raw(&[0x0f, 0x0b]);
+    a.linux_call(60);
+    a.halt();
 
     a.bind(refused);
     a.load(R8, BP, SIBLING);
@@ -312,8 +309,7 @@ pub(super) fn emit(a: &mut Assembler, p: Platform) {
     a.lea(DI, R8, TID);
     a.immediate(SI, 0);
     a.immediate(R10, 0);
-    a.immediate(A, 202);
-    a.syscall();
+    a.linux_call(202);
     a.jump(wait);
     a.bind(joined);
     a.load(R9, R8, TRAP_CODE);

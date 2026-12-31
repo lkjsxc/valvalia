@@ -4,8 +4,8 @@ use super::platform::Platform;
 use crate::x86::*;
 
 fn call(a: &mut Assembler, number: u64) {
-    if number==3 { a.immediate(A,number); a.syscall(); return; }
-    let again=a.label(); a.bind(again); a.immediate(A,number); a.syscall();
+    if number==3 { a.linux_call(number); return; }
+    let again=a.label(); a.bind(again); a.linux_call(number);
     a.immediate(C,(-4i64) as u64); a.compare(A,C); a.condition(4,again);
 }
 fn checked(a: &mut Assembler, number: u64, failed: Label) { call(a,number); a.test(A,true); a.condition(8,failed); }
@@ -30,7 +30,7 @@ fn region(a: &mut Assembler, p: Platform) {
     // Every writable alias is restricted before any size or mapping is trusted.
     seals(a,invalid,failed);
     a.load(DI,BP,-16); a.lea(SI,BP,-208); checked(a,5,failed);
-    a.load_width(A,BP,-184,4,false); a.immediate(C,0xf000); a.rr(0x21,A,C,true);
+    a.load_width(A,BP,-208 + a.target.stat_mode(),4,false); a.immediate(C,0xf000); a.rr(0x21,A,C,true);
     a.immediate(C,0x8000); a.compare(A,C); a.condition(5,invalid);
     a.load(A,BP,-160); a.test(A,true); a.condition(8,overflow); a.store(BP,-40,A);
     // F_DUPFD_CLOEXEC preserves the sealed open-file description, not a pathname.

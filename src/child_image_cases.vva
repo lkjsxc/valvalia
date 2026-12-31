@@ -1,5 +1,6 @@
 //! Pure admission attacks and packet production for the startup witness.
 mod diagnostic;
+mod target;
 mod ir;
 mod ir_binary;
 mod reuse;

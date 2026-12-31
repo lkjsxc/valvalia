@@ -7,8 +7,7 @@ fn syscall(a: &mut Assembler, number: u64) {
     let retry = a.label();
     a.bind(retry);
     super::diagnostics::operation(a, number);
-    a.immediate(A, number);
-    a.syscall();
+    a.linux_call(number);
     a.immediate(C, (-4i64) as u64);
     a.compare(A, C);
     a.condition(4, retry);
@@ -67,8 +66,7 @@ pub(super) fn emit(a: &mut Assembler, p: Platform) {
     a.bind(listen_failed);
     a.mov(R9, A);
     a.load(DI, BP, -16);
-    a.immediate(A, 3);
-    a.syscall(); // close consumes the descriptor even when interrupted.
+    a.linux_call(3); // close consumes the descriptor even when interrupted.
     a.mov(A, R9);
     a.jump(listen_done);
     a.bind(listen_invalid);
@@ -132,8 +130,7 @@ pub(super) fn emit(a: &mut Assembler, p: Platform) {
     syscall(a, 72);
     a.mov(R9, A);
     a.mov(DI, R8);
-    a.immediate(A, 3);
-    a.syscall();
+    a.linux_call(3);
     a.mov(A, R9);
     a.bind(promoted);
     a.ret();
@@ -194,8 +191,7 @@ pub(super) fn emit_connector(a: &mut Assembler, p: Platform) {
     syscall(a, 72);
     a.store(BP, -16, A);
     a.load(DI, BP, -8);
-    a.immediate(A, 3);
-    a.syscall();
+    a.linux_call(3);
     a.load(A, BP, -16);
     a.test(A, true);
     a.condition(8, done);
@@ -216,8 +212,7 @@ pub(super) fn emit_connector(a: &mut Assembler, p: Platform) {
     a.bind(failed);
     a.store(BP, -16, A);
     a.load(DI, BP, -8);
-    a.immediate(A, 3);
-    a.syscall();
+    a.linux_call(3);
     a.load(A, BP, -16);
     a.bind(done);
     epilogue(a);
@@ -267,8 +262,7 @@ pub(super) fn emit_accept_nodelay(a: &mut Assembler, p: Platform) {
     a.bind(failed);
     a.store(BP, -24, A);
     a.load(DI, BP, -8);
-    a.immediate(A, 3);
-    a.syscall(); // close consumes the newly accepted descriptor.
+    a.linux_call(3); // close consumes the newly accepted descriptor.
     a.load(A, BP, -24);
     a.bind(done);
     epilogue(a);

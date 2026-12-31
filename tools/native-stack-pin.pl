@@ -34,6 +34,7 @@ sub inventory {
     my $args = qr/(\((?:[^()]++|(?-1))*\))/;
     my $effect = qr/
         \.(?:call|call_register|raw|raw_bytes|relative_entry|append_fragment|
+            arm_push|arm_pop|arm_call|arm_direct_call|arm_return|copy_bytes|fill_words|halt|
             open_frame|restore_frame|enter_arm|leave_arm|resume_join|manage_stack|start_stack|push_argument|output|
             pad_arguments|release_arguments|veneer_\w+|system_memory|encode_\w+|memory|word) |
         \b(?:a|self)\.(?:push|pop) |
@@ -58,6 +59,7 @@ sub inventory {
         if (($file eq 'src/native.vva' && $fn =~ /^(?:invoke|call|stack_check|guarded_frame)$/) ||
             ($file eq 'src/native/platform.vva' && $fn eq 'emit') ||
             ($file eq 'src/x86.vva' && $fn =~ /^(?:output|open_frame|restore_frame|enter_arm|leave_arm|resume_join|pad_arguments|release_arguments|rr|push|pop)$/) ||
+            ($file eq 'src/x86/aarch64.vva' && $fn =~ /^(?:reg|arm_push|arm_pop|arm_call|arm_return)$/) ||
             ($file =~ m{^src/native/uefi/} && $fn =~ /^(?:enter_firmware|timer|setup_segments)$/)) {
             # Keep reviewed instructions readable in diffs. Platform setup
             # is pinned through the entry call, before diagnostics and exit.
@@ -92,6 +94,12 @@ sub check_controls {
         ['src/native.vva', 'stack_bytes + 8, self.site', 'stack_bytes, self.site'],
         ['src/native/uefi/memory.vva', 'stack_available(a, p, 88, site)', 'stack_available(a, p, 80, site)'],
         ['src/x86.vva', 'self.output(reg);', ''],
+        ['src/x86/aarch64.vva', 'self.arm_push(LINK);', ''],
+        ['src/x86/aarch64.vva', 'self.arm_pop(LINK);', 'self.arm_pop(ADDR);'],
+        ['src/x86/aarch64.vva', '0xf81f8c00', '0xf81f0c00'],
+        ['src/x86/aarch64.vva', '0x1000007e', '0x1000005e'],
+        ['src/x86/aarch64.vva', '9 + r as u32', '8 + r as u32'],
+        ['src/x86.vva', 'self.arm_load(arm_reg(SP)', 'self.arm_load(arm_reg(BP)'],
         ['src/native/cache.vva', 'VVACODE4', 'VVACODE3'],
         # Mutations leaving the ordered stack API expressions unchanged.
         ['src/native/uefi/memory.vva', '[B, BP, R12, R13, R14, R15] { a.veneer_push',

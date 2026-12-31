@@ -5,7 +5,7 @@ use crate::x86::*;
 
 fn syscall(a: &mut Assembler, number: u64) {
     let retry = a.label(); a.bind(retry);
-    super::diagnostics::operation(a, number); a.immediate(A, number); a.syscall();
+    super::diagnostics::operation(a, number); a.linux_call(number);
     if number != 3 {
         a.immediate(C, (-4i64) as u64); a.compare(A, C); a.condition(4, retry);
     }
@@ -43,7 +43,7 @@ fn open_socket(a: &mut Assembler, p: Platform, listening: bool) {
     a.test(A,false); a.condition(4,invalid); a.lea(R9,R9,1); a.lea(R8,R8,-1); a.jump(scan);
     a.bind(valid);
     word(a,-144,1); a.lea(DI,BP,-142); a.load(SI,BP,-8); a.load(C,BP,-16);
-    a.raw(&[0xfc,0xf3,0xa4]);
+    a.copy_bytes(false, true);
     a.immediate(DI,1); a.immediate(SI,0x80801); a.immediate(D,0); syscall(a,41);
     a.test(A,true); a.condition(8,done); promote(a); a.test(A,true); a.condition(8,done);
     a.store(BP,-24,A); a.mov(DI,A); a.lea(SI,BP,-144); a.load(D,BP,-16); a.lea(D,D,2);
@@ -72,7 +72,7 @@ fn connect_beneath(a: &mut Assembler, p: Platform) {
     let dir_done=a.label(); let cleanup=a.label(); let is_socket=a.label();
     a.test(A,true); a.condition(8,dir_done); a.store(BP,-8,A);
     a.mov(DI,A); a.lea(SI,BP,-320); syscall(a,5); a.test(A,true); a.condition(8,cleanup);
-    a.load_width(A,BP,-296,4,false); a.immediate(C,0xf000); a.rr(0x21,A,C,true);
+    a.load_width(A,BP,-320 + a.target.stat_mode(),4,false); a.immediate(C,0xf000); a.rr(0x21,A,C,true);
     a.immediate(C,0xc000); a.compare(A,C); a.condition(4,is_socket);
     // O_PATH|O_NOFOLLOW may return a final link even under RESOLVE_NO_SYMLINKS;
     // refuse it with the ELOOP the descriptor fallback reports for the same leaf.
@@ -110,7 +110,7 @@ fn wait(a: &mut Assembler, p: Platform, ready: Label) {
     a.load(A,BP,-8); a.store_width(BP,-64,A,4); a.load(A,BP,-16); a.store_width(BP,-60,A,2);
     a.immediate(A,0); a.store_width(BP,-58,A,2);
     a.lea(DI,BP,-64); a.immediate(SI,1); a.lea(D,BP,-48); a.immediate(R10,0); a.immediate(R8,8);
-    super::diagnostics::operation(a,271); a.immediate(A,271); a.syscall();
+    super::diagnostics::operation(a,271); a.linux_call(271);
     a.immediate(C,(-4i64) as u64); a.compare(A,C); a.condition(4,again);
     a.test(A,true); a.condition(8,done); a.condition(4,expired); a.immediate(A,0); a.jump(done);
     a.bind(expired); a.immediate(A,(-110i64) as u64); a.bind(done); epilogue(a);
@@ -159,7 +159,7 @@ fn send(a: &mut Assembler, p: Platform, ready: Label, valid: Label) {
     a.store_width(R8,0,A,4); a.lea(R8,R8,4); a.lea(R9,R9,8); a.lea(R10,R10,-1); a.jump(fill);
     a.bind(control_ready); initialize_message(a);
     a.bind(attempt); a.load(DI,BP,-8); a.lea(SI,BP,-144); a.immediate(D,0x4040);
-    super::diagnostics::operation(a,46); a.immediate(A,46); a.syscall();
+    super::diagnostics::operation(a,46); a.linux_call(46);
     a.immediate(C,(-4i64) as u64); a.compare(A,C); a.condition(4,blocked);
     a.immediate(C,(-11i64) as u64); a.compare(A,C); a.condition(5,cleanup);
     a.bind(blocked); a.load(DI,BP,-8); a.immediate(SI,4); a.load(D,BP,-48); a.call(ready);
@@ -194,7 +194,7 @@ fn receive(a: &mut Assembler, p: Platform, ready: Label, valid: Label) {
     a.bind(control_ready); a.load(A,BP,-24); map(a,A); a.test(A,true); a.condition(8,cleanup); a.store(BP,-176,A);
     a.bind(attempt); initialize_message(a); a.load(A,BP,-176); a.store(BP,-160,A);
     a.load(DI,BP,-8); a.lea(SI,BP,-144); a.immediate(D,0x40000040);
-    super::diagnostics::operation(a,47); a.immediate(A,47); a.syscall();
+    super::diagnostics::operation(a,47); a.linux_call(47);
     a.immediate(C,(-4i64) as u64); a.compare(A,C); a.condition(4,blocked);
     a.immediate(C,(-11i64) as u64); a.compare(A,C); a.condition(4,blocked);
     a.test(A,true); a.condition(8,cleanup); a.store(BP,-72,A);
@@ -234,7 +234,7 @@ fn receive(a: &mut Assembler, p: Platform, ready: Label, valid: Label) {
     a.bind(parsed); a.load(A,BP,-184); a.test(A,true);
     let success=a.label(); a.condition(4,success); a.negate(A); a.jump(cleanup);
     a.bind(success); a.load(DI,BP,-16); a.load(SI,BP,-176); a.load(C,BP,-72);
-    a.raw(&[0xfc,0xf3,0xa4]); a.load(A,BP,-72); a.jump(cleanup);
+    a.copy_bytes(false, true); a.load(A,BP,-72); a.jump(cleanup);
     a.bind(blocked); a.load(DI,BP,-8); a.immediate(SI,1); a.load(D,BP,-48); a.call(ready);
     a.test(A,true); a.condition(8,cleanup); a.jump(attempt);
     a.bind(invalid); a.immediate(A,(-22i64) as u64); a.jump(cleanup);

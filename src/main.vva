@@ -23,6 +23,7 @@ pub mod check {
 }
 pub use check::driver;
 pub mod diagnostic;
+pub mod target;
 pub mod diagnostics;
 pub mod driver_host;
 pub mod host_network;

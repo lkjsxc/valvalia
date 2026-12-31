@@ -3,7 +3,7 @@ use super::platform::Platform;
 use crate::x86::*;
 
 fn call(a: &mut Assembler, n: u64) {
-    let retry = a.label(); a.bind(retry); a.immediate(A, n); a.syscall();
+    let retry = a.label(); a.bind(retry); a.linux_call(n);
     if n != 3 { a.immediate(C, (-4i64) as u64); a.compare(A, C); a.condition(4, retry); }
 }
 fn checked(a: &mut Assembler, n: u64, bad: Label) { call(a, n); a.test(A, true); a.condition(8, bad); }
@@ -142,7 +142,7 @@ fn spawn(a: &mut Assembler, p: Platform, ready: Label) {
     call(a, 322);
     a.bind(child_bad); a.store(BP, -144, A); a.load(DI, BP, -64); a.lea(SI, BP, -144); a.immediate(D, 8);
     let exit_child = a.label(); write_all(a, exit_child); a.bind(exit_child);
-    a.immediate(DI, 126); a.immediate(A, 231); a.syscall();
+    a.immediate(DI, 126); a.linux_call(231);
     a.bind(success); a.load(R8, BP, -16);
     a.load(A, BP, -24); a.store(R8, 8, A); word(a, -24, !0u64);
     a.load(A, BP, -40); a.store(R8, 16, A); word(a, -40, !0u64);
@@ -165,7 +165,7 @@ fn wait_ready(a: &mut Assembler, p: Platform, label: Label) {
     a.store(BP,-48,A); a.store(BP,-40,D);
     a.load(A,BP,-8); a.store_width(BP,-64,A,4); a.load(A,BP,-16); a.store_width(BP,-60,A,2); a.immediate(A,0); a.store_width(BP,-58,A,2);
     a.lea(DI,BP,-64); a.immediate(SI,1); a.lea(D,BP,-48); a.immediate(R10,0); a.immediate(R8,8);
-    a.immediate(A,271); a.syscall(); a.immediate(C,(-4i64) as u64); a.compare(A,C); a.condition(4,again);
+    a.linux_call(271); a.immediate(C,(-4i64) as u64); a.compare(A,C); a.condition(4,again);
     a.test(A,true); a.condition(8,done); a.condition(4,timeout); a.immediate(A,0); a.jump(done);
     a.bind(timeout); a.immediate(A,(-110i64) as u64); a.bind(done); super::epilogue(a);
 }
@@ -192,7 +192,7 @@ fn byte_io(a: &mut Assembler, p: Platform, ready: Label, receive: bool) {
     a.immediate(C,(-11i64) as u64); a.compare(A,C); a.condition(4,retry); a.test(A,true); a.condition(8,done);
     if receive {
         a.load_width(C,BP,-48,4,false); a.immediate(D,0x28); a.rr(0x21,C,D,true); a.test(C,true); a.condition(5,invalid);
-        a.store(BP,-136,A); a.load(DI,BP,-16); a.load(SI,BP,-128); a.mov(C,A); a.raw(&[0xf3u8,0xa4]); a.load(A,BP,-136);
+        a.store(BP,-136,A); a.load(DI,BP,-16); a.load(SI,BP,-128); a.mov(C,A); a.copy_bytes(false, false); a.load(A,BP,-136);
     }
     a.jump(done); a.bind(invalid); a.immediate(A,(-90i64) as u64); a.jump(done);
     a.bind(empty); a.immediate(A,(-22i64) as u64);

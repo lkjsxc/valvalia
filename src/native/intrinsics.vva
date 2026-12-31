@@ -1028,7 +1028,7 @@ impl Body<'_> {
             if total > DIRECT_COPY {
                 self.a.lea(DI, base, offset);
                 self.a.immediate(C, total / 8);
-                self.a.raw(&[0xf3, 0x48, 0xab]); // rep stosq leaves DI after the last word
+                self.a.fill_words(); // rep stosq leaves DI after the last word
                 let mut left = total % 8;
                 let mut at = 0i64;
                 let mut width = 4u64;

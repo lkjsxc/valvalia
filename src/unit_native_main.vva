@@ -1,6 +1,7 @@
 //! Live checked-unit object and streaming-linker contracts.
 mod ast;
 mod diagnostic;
+mod target;
 mod facts;
 mod ir;
 mod ir_binary;

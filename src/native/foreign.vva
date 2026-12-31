@@ -241,7 +241,7 @@ fn run(a: &mut Assembler, p: Platform, write: Label, copy: Label, name: Label, f
     a.immediate(DI,3); a.address(SI,empty); a.load(D,BP,-64); a.lea(R10,BP,-896); a.immediate(R8,4096);
     call(a,322);
     a.bind(child_failed); a.store(BP,-800,A); a.load(DI,BP,-216); a.lea(SI,BP,-800); a.immediate(D,8); a.call(write);
-    a.immediate(DI,125); a.immediate(A,60); a.syscall(); a.raw(&[0x0f,0x0b]);
+    a.immediate(DI,125); a.immediate(A,60); a.syscall(); a.halt();
 
     a.bind(parent);
     constant(a,-608,0); constant(a,-600,0);
@@ -282,6 +282,17 @@ fn run(a: &mut Assembler, p: Platform, write: Label, copy: Label, name: Label, f
     a.load(A,BP,-88); epilogue(a);
 }
 pub(super) fn emit(a: &mut Assembler, p: Platform) {
+    if a.target.aarch64() {
+        // Foreign executable admission and the worker filter bind x86-64.
+        // No descriptor, helper or worker can be created on another ISA.
+        for label in [p.foreign_open, p.null_open, p.foreign_run, p.foreign_start,
+                      p.foreign_exchange, p.foreign_finish, p.foreign_session_drop] {
+            a.bind(label);
+        }
+        a.immediate(A, (-38i64) as u64);
+        a.ret();
+        return;
+    }
     let write=a.label(); let copy=a.label(); let name=a.label(); let loader=a.label(); let null_path=a.label();
     let filter=a.label(); let empty=a.label(); let bytes=policy_bytes(); let readable=a.label();
     let texts=vec!["LD_LIBRARY_PATH=/proc/self/fd/5/.runtime".to_string(),"HOME=/proc/self/fd/5".to_string(),"GIT_CONFIG_GLOBAL=/proc/self/fd/5/.no-global-config".to_string(),"GIT_CONFIG_NOSYSTEM=1".to_string(),"GIT_OPTIONAL_LOCKS=0".to_string(),"GIT_TERMINAL_PROMPT=0".to_string(),"LC_ALL=C".to_string()];

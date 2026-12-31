@@ -1,0 +1,41 @@
+// Native arithmetic, Linux event layout and descriptor grants share one checked IR.
+use std::simd::{i32_dot_u8_i8, f32_dot};
+
+fn arithmetic(a: f64, b: f64, x: u64) {
+    assert_eq!((a % b).to_bits(), 76u64);
+    assert_eq!((-a % a).to_bits(), 1u64 << 63);
+    assert!((a % 0.0).is_nan());
+    assert_eq!(x.wrapping_add(1u64), 0u64);
+    assert_eq!(x / 3u64, 0x5555555555555555u64);
+    assert_eq!(x % 3u64, 0u64);
+    let order = [16777216.0f32, 1.0, 1.0, -16777216.0, 0.0, 0.0, 0.0, 0.0, 2.0];
+    let ones = [1.0f32; 9];
+    assert_eq!(f32_dot(&order[..], &ones[..]), 3.0);
+    let bytes = [255u8; 35];
+    let signed = [-128i8; 35];
+    assert_eq!(i32_dot_u8_i8(&bytes[..], &signed[..]), -1142400i32);
+}
+
+pub fn main(mut world: World) {
+    arithmetic(f64::from_bits(1000u64), f64::from_bits(77u64), u64::MAX);
+    let mut clock = world.clock();
+    let mut ready = world.readiness().unwrap();
+    let (mut reader, mut writer) = world.pipe().unwrap();
+    let token = 0x123456789abcdef0usize;
+    ready.watch_file(&mut reader, token, 1u8).unwrap();
+    assert!(ready.wait(&mut clock, 0usize).unwrap().is_empty());
+    writer.write_all(b"x").unwrap();
+    let events = ready.wait(&mut clock, 0usize).unwrap();
+    assert_eq!(events.len(), 1usize);
+    assert_eq!(events[0].0, token);
+    assert_eq!(events[0].1, 1u8);
+    ready.unwatch_file(&mut reader).unwrap();
+    world.stdout().write(b"event ok\n");
+}
+
+pub fn directory(mut root: ReadDirectory, mut output: Stdout) {
+    assert!(root.open_directory("alias").is_err());
+    let mut reader = root.open("sub/data").unwrap();
+    assert_eq!(&reader.read_to_end().unwrap()[..], b"ok");
+    output.write(b"directory ok\n");
+}

@@ -710,7 +710,7 @@ impl Linker {
             tables.finish()?;
             patches.flush()?;
         }
-        let header = platform::elf_header(self.position, data_offset)?;
+        let header = platform::elf_header(self.position, data_offset, crate::target::Target::LinuxX86_64)?;
         self.output.seek(0i64, 0u8).map_err(|errno: i64| io("seek ELF header", errno))?;
         self.output.write_all(&header).map_err(|errno: i64| io("write ELF header", errno))?;
         let length = platform::CODE_OFFSET + self.position;

@@ -84,7 +84,7 @@ pub(super) fn emit(a: &mut Assembler, p: Platform) {
     a.cmov(A, D, 7);
     a.mov(C, A);
     a.mov(DI, R11);
-    a.raw(&[0xfc, 0xf3, 0xa4]);
+    a.copy_bytes(false, true);
     a.bind(copied);
     a.ret();
 }

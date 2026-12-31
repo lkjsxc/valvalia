@@ -123,6 +123,7 @@ gate_parallel_suites() {
     parallel_step 1 file-line timeout --kill-after=10s "${check_timeout[600]}" bash tools/file-test.sh "$check_binary"
     parallel_step 1 unit-file timeout --kill-after=10s "${check_timeout[600]}" bash tools/unit-file-test.sh "$check_binary"
     parallel_step 1 debug-configuration timeout --kill-after=10s "${check_timeout[900]}" bash tools/debug-configuration-test.sh "$check_binary"
+    parallel_step 1 aarch64 timeout --kill-after=10s "${check_timeout[600]}" bash tools/aarch64-test.sh "$check_binary" --emit-only
     parallel_step 1 attributes-cfg timeout --kill-after=10s "${check_timeout[1500]}" bash tools/attributes-cfg-test.sh "$check_binary"
     parallel_step 1 block-items timeout --kill-after=10s "${check_timeout[270]}" bash tools/block-items-test.sh "$check_binary"
     parallel_step 1 no-std timeout --kill-after=10s "${check_timeout[300]}" bash tools/no-std-test.sh "$check_binary"

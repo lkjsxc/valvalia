@@ -52,26 +52,28 @@ impl Body<'_> {
         self.a.immediate(A, 65536);
         self.check_compare(SI, A, 7, 3);
         self.a.immediate(A, 0);
-        self.a.mov_to_xmm(0, A);
-        for count in [8i64, 4] {
-            let skip = self.a.label();
-            let again = self.a.label();
-            self.a.immediate(A, count as u64);
-            self.a.compare(SI, A);
-            self.a.condition(2, skip);
-            self.a.bind(again);
-            self.a.byte_dot_block(count == 8, signed);
-            self.a.lea(R8, R8, count);
-            self.a.lea(R9, R9, count);
-            self.a.lea(SI, SI, -count);
-            if count == 8 {
+        if !self.a.target.aarch64() {
+            self.a.mov_to_xmm(0, A);
+            for count in [8i64, 4] {
+                let skip = self.a.label();
+                let again = self.a.label();
+                self.a.immediate(A, count as u64);
                 self.a.compare(SI, A);
-                self.a.condition(3, again);
+                self.a.condition(2, skip);
+                self.a.bind(again);
+                self.a.byte_dot_block(count == 8, signed);
+                self.a.lea(R8, R8, count);
+                self.a.lea(R9, R9, count);
+                self.a.lea(SI, SI, -count);
+                if count == 8 {
+                    self.a.compare(SI, A);
+                    self.a.condition(3, again);
+                }
+                self.a.bind(skip);
             }
-            self.a.bind(skip);
+            self.a.sum_i32x4();
+            self.a.mov_from_xmm(A, 0);
         }
-        self.a.sum_i32x4();
-        self.a.mov_from_xmm(A, 0);
         let done = self.a.label();
         let tail = self.a.label();
         self.a.test(SI, true);
@@ -346,11 +348,13 @@ impl Body<'_> {
         self.a.immediate(A, 8);
         self.a.compare(SI, A);
         self.a.condition(2, tail);
-        self.a.load(A, CONTEXT, platform::SIMD_ENABLED);
-        self.a.test(A, false);
-        self.a.condition(4, fallback);
-        self.simd_vector(name, dot, scaled);
-        self.a.jump(tail);
+        if !self.a.target.aarch64() {
+            self.a.load(A, CONTEXT, platform::SIMD_ENABLED);
+            self.a.test(A, false);
+            self.a.condition(4, fallback);
+            self.simd_vector(name, dot, scaled);
+            self.a.jump(tail);
+        }
         self.a.bind(fallback);
         if dot { self.simd_dot_blocks(name); }
         self.a.bind(tail);

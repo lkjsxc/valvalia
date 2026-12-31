@@ -706,6 +706,7 @@ pub struct Declaration {
 /// Explicit source compilation facts; never inferred from host flags or environment.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct BuildConfiguration {
+    pub target: crate::target::Target,
     pub debug_assertions: bool,
     pub doctest: bool,
     pub doc: bool,
@@ -713,11 +714,11 @@ pub struct BuildConfiguration {
     pub test: bool,
 }
 impl BuildConfiguration {
-    /// cfg(doc) and cfg(test) as the one word that keys and fingerprints bind.
-    pub fn purpose(&self) -> usize { self.doc as usize + 2usize * self.test as usize }
+    /// Bind the target and crate purpose together in every source fingerprint.
+    pub fn purpose(&self) -> usize { self.doc as usize + 2usize * self.test as usize + 4usize * self.target.identity() }
 }
 impl Default for BuildConfiguration {
-    fn default() -> Self { Self { debug_assertions: true, doctest: false, doc: false, test: false } }
+    fn default() -> Self { Self { target: crate::target::Target::LinuxX86_64, debug_assertions: true, doctest: false, doc: false, test: false } }
 }
 
 /// A finite family has a world parameter after its authored inputs and

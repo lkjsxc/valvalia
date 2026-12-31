@@ -6,8 +6,7 @@ use crate::x86::*;
 fn syscall(a: &mut Assembler, number: u64) {
     let retry = a.label();
     a.bind(retry);
-    a.immediate(A, number);
-    a.syscall();
+    a.linux_call(number);
     a.immediate(C, (-4i64) as u64);
     a.compare(A, C);
     a.condition(4, retry);
@@ -113,8 +112,7 @@ fn files(a: &mut Assembler, p: Platform) {
     syscall(a, 72);
     a.mov(R9, A);
     a.mov(DI, R8);
-    a.immediate(A, 3);
-    a.syscall();
+    a.linux_call(3);
     a.mov(A, R9);
     a.bind(ready);
     a.ret();
@@ -147,7 +145,7 @@ fn files(a: &mut Assembler, p: Platform) {
     syscall(a, 5); // fstat
     a.test(A, true);
     a.condition(8, readonly_done);
-    a.load_width(A, BP, -136, 4, false);
+    a.load_width(A, BP, -160 + a.target.stat_mode(), 4, false);
     a.immediate(C, 0xf000);
     a.rr(0x21, A, C, true);
     a.immediate(C, 0x1000); // S_IFIFO
@@ -234,8 +232,7 @@ fn directories(a: &mut Assembler, p: Platform) {
     syscall(a, 72);
     a.mov(R9, A);
     a.mov(DI, R8);
-    a.immediate(A, 3);
-    a.syscall();
+    a.linux_call(3);
     a.mov(A, R9);
     a.bind(directory_ready);
     a.ret();
@@ -317,7 +314,7 @@ fn directories(a: &mut Assembler, p: Platform) {
     syscall(a, 5); // fstat writes private scratch, never the caller's buffer.
     a.test(A, true);
     a.condition(8, identity_done);
-    a.load_width(A, BP, -120, 4, false);
+    a.load_width(A, BP, -144 + a.target.stat_mode(), 4, false);
     a.immediate(C, 0xf000);
     a.rr(0x21, A, C, true);
     a.immediate(C, 0x4000); // S_IFDIR.
@@ -491,8 +488,7 @@ fn spawn(a: &mut Assembler, p: Platform) {
     }
     for index in 0..2 {
         a.load_width(DI, BP, -120 + index * 4, 4, false);
-        a.immediate(A, 3);
-        a.syscall();
+        a.linux_call(3);
     }
     for index in 0..2 {
         a.load(A, BP, -40 - index * 8);
@@ -531,8 +527,7 @@ fn spawn(a: &mut Assembler, p: Platform) {
     a.condition(4, child);
     a.store(BP, -104, A);
     a.load(DI, BP, -48);
-    a.immediate(A, 3);
-    a.syscall();
+    a.linux_call(3);
     a.immediate(A, !0u64);
     a.store(BP, -48, A);
     let status_read = a.label();
@@ -608,8 +603,7 @@ fn spawn(a: &mut Assembler, p: Platform) {
     a.test(A, true);
     a.condition(8, child_failed);
     a.load(DI, BP, -40);
-    a.immediate(A, 3);
-    a.syscall();
+    a.linux_call(3);
     for descriptor in 0..4 {
         a.load(DI, BP, -64 - descriptor * 8);
         let close = a.label();
@@ -623,8 +617,7 @@ fn spawn(a: &mut Assembler, p: Platform) {
         a.jump(assigned);
         a.bind(close);
         a.immediate(DI, descriptor as u64);
-        a.immediate(A, 3);
-        a.syscall();
+        a.linux_call(3);
         a.bind(assigned);
     }
     // Keep only the explicitly assigned stdio/result slots at exec. The
@@ -658,8 +651,7 @@ fn spawn(a: &mut Assembler, p: Platform) {
     a.condition(5, status_write);
     a.bind(child_exit);
     a.immediate(DI, 127);
-    a.immediate(A, 60);
-    a.syscall();
+    a.linux_call(60);
 
     a.bind(invalid);
     a.immediate(A, (-22i64) as u64);
@@ -677,8 +669,7 @@ fn spawn(a: &mut Assembler, p: Platform) {
     a.bind(cleanup);
     for offset in vec![-40i64, -48, -56, -64, -72, -80, -88] {
         a.load(DI, BP, offset);
-        a.immediate(A, 3);
-        a.syscall();
+        a.linux_call(3);
     }
     a.load(DI, BP, -24);
     let unmapped = a.label();

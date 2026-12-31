@@ -2,6 +2,7 @@
 mod ast;
 mod check;
 mod diagnostic;
+mod target;
 mod entry_grants;
 mod child_image;
 mod facts;

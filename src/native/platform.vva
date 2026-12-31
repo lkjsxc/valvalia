@@ -315,12 +315,12 @@ pub fn emit(a: &mut Assembler, p: Platform, entry_label: Label, entry: &Entry, p
     a.store(CONTEXT, INITIAL_STACK, SP);
     if p.simd { super::simd::probe(a); }
     // SIGPIPE is reported through the ordinary output trap.
-    a.immediate(A, 13);
+    if !a.target.aarch64() { a.immediate(A, 13); }
     a.immediate(DI, 13);
     a.address(SI, p.signal_action);
     a.immediate(D, 0);
     a.immediate(R10, 8);
-    a.syscall();
+    if a.target.aarch64() { a.linux_call(13); } else { a.syscall(); }
     let signals_ready = a.label();
     a.test(A, true);
     a.condition(9, signals_ready);
@@ -441,7 +441,7 @@ pub fn emit(a: &mut Assembler, p: Platform, entry_label: Label, entry: &Entry, p
         // transfer validates. Even stack/signal bootstrap failure is silent.
         let admitted = a.label();
         a.load(C, CONTEXT, CHILD_ADMITTED); a.test(C, true); a.condition(5, admitted);
-        a.immediate(DI, 126); a.immediate(A, 231); a.syscall(); a.raw(&[0x0f, 0x0b]);
+        a.immediate(DI, 126); a.linux_call(231); a.halt();
         a.bind(admitted);
     }
     a.store(CONTEXT, TRAP_CODE, A);
@@ -495,9 +495,8 @@ pub fn emit(a: &mut Assembler, p: Platform, entry_label: Label, entry: &Entry, p
     a.condition(5, exiting);
     a.load(DI, CONTEXT, EXIT_STATUS);
     a.bind(exiting);
-    a.immediate(A, 60);
-    a.syscall();
-    a.raw(&[0x0f, 0x0b]);
+    a.linux_call(60);
+    a.halt();
 
     if p.parallel { super::parallel::emit(a, p); }
     stack(a, p);
@@ -521,8 +520,7 @@ pub fn emit(a: &mut Assembler, p: Platform, entry_label: Label, entry: &Entry, p
 pub(super) fn syscall_retry(a: &mut Assembler, number: u64) {
     let retry = a.label();
     a.bind(retry);
-    a.immediate(A, number);
-    a.syscall();
+    a.linux_call(number);
     a.immediate(C, (-4i64) as u64);
     a.compare(A, C);
     a.condition(4, retry);
@@ -531,15 +529,13 @@ pub(super) fn syscall_retry(a: &mut Assembler, number: u64) {
 // DI and SI describe exactly the newly owned interval. Never resume after
 // an ambiguous release, including a failed rollback.
 fn release_stack(a: &mut Assembler, lost: Label) {
-    a.immediate(A, 11);
-    a.syscall();
+    a.linux_call(11);
     a.test(A, true);
     a.condition(8, lost);
 }
 fn protect(a: &mut Assembler, protection: u64) {
     a.immediate(D, protection);
-    a.immediate(A, 10);
-    a.syscall();
+    a.linux_call(10);
     a.test(A, true);
 }
 // Acquire [DI, DI+SI) inaccessible. Older kernels can treat NOREPLACE as
@@ -550,8 +546,7 @@ fn acquire_stack(a: &mut Assembler, refused: Label, lost: Label) {
     a.immediate(R10, 0x104022); // FIXED_NOREPLACE | NORESERVE | PRIVATE | ANONYMOUS
     a.immediate(R8, !0u64);
     a.immediate(R9, 0);
-    a.immediate(A, 9);
-    a.syscall();
+    a.linux_call(9);
     a.immediate(C, (-4095i64) as u64);
     a.compare(A, C);
     a.condition(3, refused);
@@ -734,8 +729,7 @@ fn memory(a: &mut Assembler, p: Platform) {
     a.immediate(R10, 0x22);
     a.immediate(R8, !0u64);
     a.immediate(R9, 0);
-    a.immediate(A, 9);
-    a.syscall();
+    a.linux_call(9);
     a.immediate(C, (-4095i64) as u64);
     a.compare(A, C);
     a.condition(2, mapped);
@@ -765,8 +759,7 @@ fn memory(a: &mut Assembler, p: Platform) {
     a.load(SI, CONTEXT, MEMORY_ARGUMENTS + 8);
     a.load(D, CONTEXT, MEMORY_ARGUMENTS + 16);
     a.immediate(R10, 1); // MREMAP_MAYMOVE
-    a.immediate(A, 25);
-    a.syscall();
+    a.linux_call(25);
     a.immediate(C, (-4095i64) as u64);
     a.compare(A, C);
     a.condition(2, remapped);
@@ -784,8 +777,7 @@ fn memory(a: &mut Assembler, p: Platform) {
     a.ret();
 
     a.bind(p.unmap);
-    a.immediate(A, 11);
-    a.syscall();
+    a.linux_call(11);
     a.ret();
 
     a.bind(p.copy);
@@ -804,11 +796,11 @@ fn memory(a: &mut Assembler, p: Platform) {
     a.lea(DI, DI, -1);
     a.lea(SI, SI, -1);
     a.mov(C, D);
-    a.raw(&[0xfd, 0xf3, 0xa4, 0xfc]);
+    a.copy_bytes(true, true);
     a.jump(done);
     a.bind(forward);
     a.mov(C, D);
-    a.raw(&[0xfc, 0xf3, 0xa4]);
+    a.copy_bytes(false, true);
     a.bind(done);
     a.immediate(A, 0);
     a.ret();
@@ -929,7 +921,7 @@ fn io(a: &mut Assembler, p: Platform) {
     a.cmov(A, D, 7);
     a.mov(C, A);
     a.mov(DI, R11);
-    a.raw(&[0xfc, 0xf3, 0xa4]);
+    a.copy_bytes(false, true);
     a.ret();
 
     if p.command_environment { super::environment::emit(a, p); }
@@ -1014,8 +1006,7 @@ fn io(a: &mut Assembler, p: Platform) {
     let already_closed = a.label();
     a.test(DI, true);
     a.condition(4, already_closed);
-    a.immediate(A, 3);
-    a.syscall();
+    a.linux_call(3);
     // close consumes ownership even on EINTR; retry could close a reused handle.
     a.bind(already_closed);
     a.immediate(A, 0);
@@ -1034,8 +1025,7 @@ fn io(a: &mut Assembler, p: Platform) {
     syscall_retry(a, 72);
     a.mov(R9, A);
     a.mov(DI, R8);
-    a.immediate(A, 3);
-    a.syscall();
+    a.linux_call(3);
     a.mov(A, R9);
     a.bind(ready);
     a.ret();
@@ -1186,14 +1176,14 @@ fn segment(bytes: &mut [u8], at: usize, flags: u64, offset: u64, size: u64) {
 }
 
 /// image starts at the code entry and already contains aligned code and RW data.
-pub fn elf(image: Vec<u8>, data_offset: usize) -> Result<Vec<u8>, Diagnostic> {
-    let mut output = elf_header(image.len(), data_offset)?;
+pub fn elf(image: Vec<u8>, data_offset: usize, target: crate::target::Target) -> Result<Vec<u8>, Diagnostic> {
+    let mut output = elf_header(image.len(), data_offset, target)?;
     output.extend_from_slice(&image);
     Ok(output)
 }
 
 /// Header-only form for a linker that already streamed all encoded bytes.
-pub(super) fn elf_header(image_length: usize, data_offset: usize) -> Result<Vec<u8>, Diagnostic> {
+pub(super) fn elf_header(image_length: usize, data_offset: usize, target: crate::target::Target) -> Result<Vec<u8>, Diagnostic> {
     let failure = "ELF image exceeds its address representation";
     if data_offset > image_length || data_offset % PAGE_BYTES as usize != 0 {
         return Err(Diagnostic::new(
@@ -1215,7 +1205,7 @@ pub(super) fn elf_header(image_length: usize, data_offset: usize) -> Result<Vec<
         index += 1;
     }
     put(&mut output, 16, 2, 2);
-    put(&mut output, 18, 62, 2);
+    put(&mut output, 18, target.elf_machine(), 2);
     put(&mut output, 20, 1, 4);
     put(&mut output, 24, IMAGE_BASE + CODE_OFFSET as u64, 8);
     put(&mut output, 32, 64, 8);

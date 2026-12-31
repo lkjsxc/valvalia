@@ -8,8 +8,7 @@ fn syscall(a: &mut Assembler, number: u64) {
     let retry = a.label();
     a.bind(retry);
     super::diagnostics::operation(a, number);
-    a.immediate(A, number);
-    a.syscall();
+    a.linux_call(number);
     a.immediate(C, (-4i64) as u64);
     a.compare(A, C);
     a.condition(4, retry);
@@ -72,8 +71,7 @@ pub(super) fn emit(a: &mut Assembler, p: Platform) {
     syscall(a, 72);
     a.store(BP, -16, A);
     a.load(DI, BP, -8);
-    a.immediate(A, 3);
-    a.syscall();
+    a.linux_call(3);
     a.load(A, BP, -16);
     a.test(A, true);
     a.condition(8, done);
@@ -83,8 +81,7 @@ pub(super) fn emit(a: &mut Assembler, p: Platform) {
     a.lea(SI, BP, -48);
     a.immediate(D, 16);
     super::diagnostics::operation(a, 42);
-    a.immediate(A, 42);
-    a.syscall(); // EINTR means inspect this socket; never start another connect.
+    a.linux_call(42); // EINTR means inspect this socket; never start another connect.
     a.test(A, true);
     a.condition(9, connected);
     a.immediate(C, (-106i64) as u64);
@@ -119,8 +116,7 @@ pub(super) fn emit(a: &mut Assembler, p: Platform) {
     a.immediate(R10, 0);
     a.immediate(R8, 8);
     super::diagnostics::operation(a, 271);
-    a.immediate(A, 271); // ppoll; recompute remaining time after every interruption.
-    a.syscall();
+    a.linux_call(271); // ppoll; recompute remaining time after every interruption.
     a.immediate(C, (-4i64) as u64);
     a.compare(A, C);
     a.condition(4, waiting);
@@ -181,8 +177,7 @@ pub(super) fn emit(a: &mut Assembler, p: Platform) {
     a.load(DI, BP, -8);
     a.test(DI, true);
     a.condition(8, close_done);
-    a.immediate(A, 3);
-    a.syscall(); // Consume once and preserve the actual connection error.
+    a.linux_call(3); // Consume once and preserve the actual connection error.
     a.bind(close_done);
     a.load(A, BP, -16);
     a.bind(done);
