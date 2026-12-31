@@ -32,19 +32,36 @@ def classifier(commands):
     return len(inputs)
 
 
+def controls(commands, tests):
+    if not tests:
+        return 0
+    records, expected = zip(*tests)
+    outputs = batches(commands, encode(records))
+    for name, answers in outputs.items():
+        compare("prior controls " + name, encode(expected), answers)
+    return len(records)
+
+
 if __name__ == "__main__":
     import sys
+    import masks
     import validation
     from routes import routes
 
     stage = int(sys.argv[2])
-    checks = {2: (1670, validation.check)}
+    checks = {2: (1670, validation.check), 3: (642, masks.check)}
+    previous = []
+    if stage > 2:
+        previous.extend(validation.edges())
+    if stage > 3:
+        previous.extend(masks.controls())
     population, check = checks[stage]
-    total = population + 60
+    total = population + 60 + len(previous)
     done = 0
     try:
         commands = routes(sys.argv[1])
         done += classifier(commands)
+        done += controls(commands, previous)
         check(commands)
         done += population
         require(done == total, "checkpoint incomplete")

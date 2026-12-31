@@ -1,4 +1,5 @@
 mod puzzle;
+mod residual;
 mod validator;
 
 // Bit d denotes digit d. Each cage retains all full sets of the right
@@ -184,19 +185,22 @@ fn solve(line: &[u8]) -> Option<String> {
     Some(result)
 }
 
-fn dispatch(line: &[u8]) -> Option<String> {
+fn dispatch(table: &mut residual::Table, line: &[u8]) -> Option<String> {
+    if line.starts_with(b"C\t") { return residual::table(table, &line[2..]); }
+    if line.starts_with(b"U\t") { return residual::audit(table, &line[2..]); }
     if line.starts_with(b"V\t") { return Some(validator::reduce(&line[2..])); }
     solve(line)
 }
 
 pub fn main(mut input: Stdin, mut out: Stdout) {
+    let mut table = residual::empty();
     let data = input.read_to_end().unwrap();
     let mut start = 0usize;
     for end in 0..=data.len() {
         if end == data.len() {
             if end == start { break; }
         } else if data[end] != b'\n' { continue; }
-        match dispatch(&data[start..end]) {
+        match dispatch(&mut table, &data[start..end]) {
             Some(result) => out.write(result.as_bytes()),
             None => out.write(b"error"),
         }

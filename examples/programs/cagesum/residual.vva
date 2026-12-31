@@ -1,0 +1,199 @@
+// Digit d uses bit d-1. Masks of width four occupy the low four bits.
+// Group all 512 sets once. Cache each group's union by unused digit mask.
+use crate::puzzle::Puzzle;
+
+struct Group {
+    members: Vec<usize>,
+    unions: Vec<usize>,
+}
+
+pub struct Table {
+    groups: Vec<Group>,
+    keys: Vec<usize>,
+}
+
+pub fn empty() -> Table {
+    Table { groups: Vec::new(), keys: Vec::new() }
+}
+
+fn prepare(t: &mut Table) {
+    if !t.groups.is_empty() { return; }
+    for _ in 0..460 {
+        t.groups.push(Group { members: Vec::new(), unions: Vec::new() });
+    }
+    for bits in 0usize..512 {
+        let mut sum = 0usize;
+        let mut rest = bits;
+        while rest != 0 {
+            sum += rest.trailing_zeros() as usize + 1;
+            rest &= rest - 1;
+        }
+        let key = bits.count_ones() as usize * 46 + sum;
+        t.groups[key].members.push(bits);
+    }
+    for key in 0..460 {
+        if !t.groups[key].members.is_empty() { t.keys.push(key); }
+    }
+}
+
+fn support(t: &mut Table, free: usize, left: usize, need: usize) -> usize {
+    let group = &mut t.groups[left * 46 + need];
+    if group.members.is_empty() { return 0; }
+    if group.unions.is_empty() { group.unions = vec![512usize; 512]; }
+    if group.unions[free] == 512 {
+        let mut bits = 0usize;
+        for &set in &group.members {
+            if set & free == set { bits |= set; }
+        }
+        group.unions[free] = bits;
+    }
+    group.unions[free]
+}
+
+pub fn table(t: &mut Table, data: &[u8]) -> Option<String> {
+    let mut at = 0usize;
+    let n = crate::number(data, &mut at)?;
+    if (n != 4 && n != 9) || !crate::take(data, &mut at, b'\t') { return None; }
+    let free = crate::number(data, &mut at)?;
+    if free >= 1usize << n || at != data.len() { return None; }
+    prepare(t);
+    let mut out = String::new();
+    for j in 0..t.keys.len() {
+        let key = t.keys[j];
+        let left = key / 46;
+        let need = key % 46;
+        let bits = support(t, free, left, need);
+        if bits == 0 && key != 0 { continue; }
+        if !out.is_empty() { out.push(' '); }
+        out.push_str(&format!("{}/{}/{}=", left, need, bits));
+        let mut first = true;
+        for &set in &t.groups[key].members {
+            if set & free != set { continue; }
+            if !first { out.push(','); }
+            out.push_str(&set.to_string());
+            first = false;
+        }
+    }
+    Some(out)
+}
+
+pub struct State {
+    pub cells: Vec<usize>,
+    pub rows: [usize; 9],
+    pub cols: [usize; 9],
+    pub boxes: [usize; 9],
+    free: Vec<usize>,
+    left: Vec<usize>,
+    pub need: Vec<usize>,
+    pub allowed: Vec<usize>,
+}
+
+pub fn blank(t: &mut Table, p: &Puzzle) -> State {
+    prepare(t);
+    let all = (1usize << p.n) - 1;
+    let mut s = State {
+        cells: vec![0usize; p.grid.len()], rows: [0; 9], cols: [0; 9], boxes: [0; 9],
+        free: vec![all; p.cages.len()], left: Vec::new(), need: Vec::new(), allowed: Vec::new(),
+    };
+    for cage in &p.cages {
+        s.left.push(cage.cells.len());
+        s.need.push(cage.target);
+        s.allowed.push(support(t, all, cage.cells.len(), cage.target));
+    }
+    s
+}
+
+pub fn block(p: &Puzzle, i: usize) -> usize {
+    i / p.n / p.side * p.side + i % p.n / p.side
+}
+
+pub fn raw(p: &Puzzle, s: &State, i: usize) -> usize {
+    let used = s.rows[i / p.n] | s.cols[i % p.n] | s.boxes[block(p, i)];
+    ((1usize << p.n) - 1) & !used
+}
+
+pub fn mask(p: &Puzzle, s: &State, i: usize) -> usize {
+    raw(p, s, i) & s.allowed[p.owner[i]]
+}
+
+pub struct Edit {
+    pub cell: usize,
+    digit: usize,
+    previous: usize,
+}
+
+pub fn place(t: &mut Table, p: &Puzzle, s: &mut State, i: usize, d: usize) -> Option<Edit> {
+    if i >= s.cells.len() || s.cells[i] != 0 || d == 0 || d > p.n { return None; }
+    let bit = 1usize << (d - 1);
+    if mask(p, s, i) & bit == 0 { return None; }
+    let k = p.owner[i];
+    let previous = s.allowed[k];
+    s.cells[i] = d;
+    s.rows[i / p.n] |= bit;
+    s.cols[i % p.n] |= bit;
+    s.boxes[block(p, i)] |= bit;
+    s.free[k] ^= bit;
+    s.left[k] -= 1;
+    s.need[k] -= d;
+    s.allowed[k] = support(t, s.free[k], s.left[k], s.need[k]);
+    Some(Edit { cell: i, digit: d, previous })
+}
+
+pub fn undo(p: &Puzzle, s: &mut State, edit: Edit) {
+    let i = edit.cell;
+    let bit = 1usize << (edit.digit - 1);
+    let k = p.owner[i];
+    s.cells[i] = 0;
+    s.rows[i / p.n] ^= bit;
+    s.cols[i % p.n] ^= bit;
+    s.boxes[block(p, i)] ^= bit;
+    s.free[k] |= bit;
+    s.left[k] += 1;
+    s.need[k] += edit.digit;
+    s.allowed[k] = edit.previous;
+}
+
+fn snapshot(s: &State) -> Vec<usize> {
+    let mut copy = Vec::with_capacity(s.cells.len() + 27 + 4 * s.left.len());
+    copy.extend_from_slice(&s.cells);
+    copy.extend_from_slice(&s.rows);
+    copy.extend_from_slice(&s.cols);
+    copy.extend_from_slice(&s.boxes);
+    copy.extend_from_slice(&s.free);
+    copy.extend_from_slice(&s.left);
+    copy.extend_from_slice(&s.need);
+    copy.extend_from_slice(&s.allowed);
+    copy
+}
+
+pub fn audit(t: &mut Table, data: &[u8]) -> Option<String> {
+    let a = data.iter().position(|b| *b == b'\t')?;
+    let b = a + 1 + data[a + 1..].iter().position(|x| *x == b'\t')?;
+    let Ok((p, answer)) = crate::puzzle::parse(&data[..a], Some(&data[a + 1..b])) else {
+        return None;
+    };
+    if crate::validator::check(&p, &answer).is_some() { return None; }
+    let mut s = blank(t, &p);
+    let mut at = b + 1;
+    let mut stack = Vec::new();
+    for j in 0..answer.len() {
+        if p.grid[j] != 0 || (j != 0 && !crate::take(data, &mut at, b',')) { return None; }
+        let i = crate::number(data, &mut at)?;
+        if i >= answer.len() { return None; }
+        let before = snapshot(&s);
+        let edit = place(t, &p, &mut s, i, answer[i])?;
+        stack.push((edit, before));
+    }
+    if at != data.len() { return None; }
+    let mut out = format!("undo {}", stack.len());
+    while let Some((edit, before)) = stack.pop() {
+        let i = edit.cell;
+        undo(&p, &mut s, edit);
+        if snapshot(&s) != before { return None; }
+        let k = p.owner[i];
+        out.push_str(&format!(" {}/{}/{}/{}/{}/{}/{}/{}/{}", i, s.rows[i / p.n],
+            s.cols[i % p.n], s.boxes[block(&p, i)], s.free[k], s.left[k], s.need[k],
+            s.allowed[k], mask(&p, &s, i)));
+    }
+    Some(out)
+}

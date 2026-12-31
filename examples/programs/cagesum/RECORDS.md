@@ -26,3 +26,32 @@ compares pairs of indices. Neither search order nor candidate tables determine
 these results. The fixture driver applies every single and paired rule change
 to 20 distinct solutions of each width. It also checks parser edges and all
 witness instances from both classifier searches.
+
+## Residual sets and undo
+
+The evidence operations use bit `d-1` for digit `d`. They share a table
+throughout one process. The legacy classifier retains its own mask encoding
+and work accounting. A residual cage is described by unused digit bits, open
+cell count and remaining sum. Group the 512 sets by count and sum. Within a
+group, retain the subsets of the unused bits and cache their union. The four
+low bits suffice at width four. The table has 460 count and sum slots and at
+most 512 cached unions per slot. Only queried nonempty groups allocate a cache.
+
+`C<TAB>width<TAB>unused` prints all feasible groups in increasing order of
+count and sum, separated by a space. A group is
+`count/sum/union=set,...` with masks in ascending decimal order. The
+empty set gives `0/0/0=0`. An impossible pair has no entry. A digit in
+this union is compatible with the cage's remaining count and sum. A
+placement also requires absence from its row, column and box.
+
+`U<TAB>blank puzzle<TAB>grid<TAB>order` requires an ungiven puzzle, a
+valid solution and a comma-separated permutation of cell indices. It fills
+the cells in that order and reverses every placement. A successful line
+starts with `undo N` for N placements, then one space and
+`cell/row/column/box/unused/count/sum/union/candidates` per restored
+cell, in undo order. The three unit fields are used digit masks. A bad
+input or restoration gives `error`. The audit stores and compares every
+mutable board field around each placement. The table contains only
+functions of a residual key and survives undo. Rust recomputes the fields
+from each prefix without any undo state. Python also checks all sets by
+walking submasks, including zero.

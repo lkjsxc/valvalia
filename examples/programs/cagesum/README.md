@@ -124,3 +124,6 @@ order and use identical inputs after one warmup.
 See [record formats](RECORDS.md) for completed-grid validation. After the
 same builds above, run `python3 -B "$P/regress.py" "$B" 2` to repeat the
 60 classifier controls and check all 1,670 validation records.
+
+Use step `3` for all width-four and width-nine unused masks and the 100
+seeded undo sequences. Later steps include small controls from earlier ones.
