@@ -1622,6 +1622,8 @@ not document that count or order; it matches
 `drain(range)` and
 `splice(range, items)` accept any usize `RangeBounds`, panic on an invalid range
 before changing the vector, and yield the removed elements in order.
+After reading the bounds, [the vector drops the range](../tests/conformance/library_slice5/vec_range_drop.vva)
+before `splice` converts the replacement into an iterator or `extend_from_within` clones an element.
 `drain` is eager: the vector has its final contents when it returns, and the iterator
 owns the removed elements. Its result is `std::vec::Drain`, and `std::string::Drain` for
 a String. As in Rust it [lends the owner until it ends](../tests/conformance/std_collections/drain_lends.vva),
