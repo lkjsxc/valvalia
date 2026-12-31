@@ -1,5 +1,6 @@
 // Independent oracle: index every epoch, then search each event's enclosing
 // segment. Form an absolute signed rational time before rounding.
+mod drift;
 mod inverse;
 mod partition;
 use partition::{boundary, Interval};
@@ -89,6 +90,7 @@ fn trace(line: &[u8], id: Option<u64>, pos: &mut usize) -> Result<(), &'static s
     let mut anchors: BTreeMap<(u32, usize), Markers> = BTreeMap::new();
     let mut events = Vec::new();
     let mut requests = Vec::new();
+    let mut limit = None;
     let (mut count, mut peak, mut start) = (0, 0, 0);
     for raw in line.split(|&b| b == b';') {
         *pos = start;
@@ -113,6 +115,16 @@ fn trace(line: &[u8], id: Option<u64>, pos: &mut usize) -> Result<(), &'static s
         }
         let fields: Vec<_> = record.split_ascii_whitespace().collect();
         let (id, counter, time) = match fields.as_slice() {
+            ["D", p, q] => {
+                let threshold = (sample_number(p)?, sample_number(q)?);
+                if threshold.1 == 0 {
+                    return Err("Range");
+                }
+                if limit.replace(threshold).is_some() {
+                    return Err("Syntax");
+                }
+                continue;
+            }
             ["V", d, e, a, b] => {
                 requests.push(Request::Inverse(
                     device(d)?,
@@ -202,7 +214,9 @@ fn trace(line: &[u8], id: Option<u64>, pos: &mut usize) -> Result<(), &'static s
                     Err(reason) => println!("{prefix} - {reason}"),
                 }
             }
-            Request::Interval(q) => partition::report(i, q, anchors.get(&(q.device, q.epoch))),
+            Request::Interval(q) => {
+                partition::report(i, q, anchors.get(&(q.device, q.epoch)), limit)
+            }
             Request::Point(d, e, x) => {
                 let answer = point(anchors.get(&(d, e)), x);
                 println!("p {i} {d} {e} {x} {answer}");

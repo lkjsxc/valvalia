@@ -63,7 +63,7 @@ pub fn partition(q: Interval, index: Option<&Markers>) -> Result<Vec<Part>, &'st
     Ok(parts)
 }
 
-pub fn report(i: usize, q: Interval, index: Option<&Markers>) {
+pub fn report(i: usize, q: Interval, index: Option<&Markers>, limit: Option<(u64, u64)>) {
     let Interval {
         device,
         epoch,
@@ -75,11 +75,19 @@ pub fn report(i: usize, q: Interval, index: Option<&Markers>) {
     match partition(q, index) {
         Err(reason) => println!("{head} - {reason}"),
         Ok(parts) => {
+            let flags = super::drift::flags(index.unwrap(), limit);
             println!("{head} {}", parts.len());
             for Part { lo, hi, time } in parts {
                 match time {
                     Err(why) => println!("gap {lo} {hi} {why}"),
-                    Ok((a, b, segment)) => println!("piece {lo} {hi} {a} {b} {segment} good"),
+                    Ok((a, b, segment)) => {
+                        let flag = if flags.contains(&segment) {
+                            "drift"
+                        } else {
+                            "good"
+                        };
+                        println!("piece {lo} {hi} {a} {b} {segment} {flag}");
+                    }
                 }
             }
         }

@@ -8,6 +8,7 @@ Each ASCII input line is one synthetic field recording. Separate records with
 - `P device epoch sample` looks up a point after all readings have arrived.
 - `I device epoch lo stop_epoch hi` requests a half-open interval.
 - `V device epoch low high` finds all samples in an inclusive tick range.
+- `D p q` sets one rational drift limit in ticks per sample for the recording.
 
 Queries can be interleaved with readings and never reset a counter.
 
@@ -69,7 +70,7 @@ number of following rows. A refusal replaces the count with its reason.
 An empty interval in an existing epoch has count zero. Rows cover every
 requested unit exactly once in increasing source order.
 
-- `piece x y start_tick end_tick segment good` maps `[x, y)`. Round both
+- `piece x y start_tick end_tick segment quality` maps `[x, y)`. Round both
   endpoints directly from the segment anchors. Keep even a piece whose
   rounded endpoints coincide. The segment to the right of a shared
   marker owns the unit starting at that marker.
@@ -77,6 +78,23 @@ requested unit exactly once in increasing source order.
   segment. The unit starting at the last marker is therefore `after`.
   Other reasons are `before`, `isolated` for an epoch with one marker,
   and `unanchored` for an epoch with no markers.
+
+## Drift
+
+An optional `D` applies to the whole recording, even when it follows
+readings or queries. It takes a numerator between 0 and 2^63 − 1 and a
+denominator between 1 and 2^63 − 1. A second declaration gives Syntax.
+
+With the limit enabled a piece has quality `drift` if the absolute change
+from the preceding segment's slope in the same epoch strictly exceeds
+`p/q`. All other pieces are `good`. The first segment after a reset starts
+fresh. Gaps, tick values and segment ownership stay unchanged.
+
+For slopes `u/w` and `v/z` compare `|u*z - v*w| * q` with `p*w*z`.
+[Quality calculations](quality.vva) use checked u64 products, falling
+back to twelve base-65536 digits. The three factors each have at most
+63 bits. Rust compares fractions in signed i128 using successive
+quotients and remainders if a checked cross product overflows.
 
 ## Inverse lookup
 
@@ -175,6 +193,10 @@ for the time at each boundary.
 `--suite inverse` enumerates all samples for each tick on 80 small domains
 and checks wide endpoints and neighbors. Rust solves the two half-tick
 inequalities in signed i128 for wide domains.
+
+`--suite drift` checks equality and both neighboring ticks, near-limit
+products, reset boundaries and shifts in both directions. The fixture
+uses exact fractions and compares every placement with drift disabled.
 
 `--suite checkpoint` runs the newest suite in full, all 30 fixed originals, the first 16 seed
 pairs and a control batch from each previous feature.

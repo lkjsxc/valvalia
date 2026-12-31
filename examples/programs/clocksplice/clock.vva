@@ -1,3 +1,5 @@
+use crate::quality::{Limit, exceeds};
+
 // For 0 <= x <= width <= 2^63-1 and 0 < span <= 8*10^18,
 // return x*span/width rounded to nearest, with ties toward the later tick.
 fn offset(x: u64, span: u64, width: u64) -> u64 {
@@ -29,6 +31,7 @@ fn offset(x: u64, span: u64, width: u64) -> u64 {
 pub struct Anchor {
     pub sample: u64,
     pub tick: i64,
+    pub drift: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -99,10 +102,27 @@ impl Index {
             if let Some(prev) = rec.last_tick {
                 if t <= prev { return Err(Failure::Clock); }
             }
-            marks.push(Anchor { sample: x, tick: t });
+            marks.push(Anchor { sample: x, tick: t, drift: false });
             rec.last_tick = Some(t);
         }
         Ok(epoch)
+    }
+
+    // A segment's quality is stored at its right marker. A new epoch
+    // starts without any predecessor slope.
+    pub fn mark(&mut self, limit: Limit) {
+        for device in &mut self.devices {
+            for epoch in &mut device.epochs {
+                let m = &mut epoch.markers;
+                for i in 2usize..m.len() {
+                    let a = m[i-2];
+                    let b = m[i-1];
+                    let c = m[i];
+                    m[i].drift = exceeds((b.tick-a.tick) as u64, b.sample-a.sample,
+                                         (c.tick-b.tick) as u64, c.sample-b.sample, limit);
+                }
+            }
+        }
     }
 
     pub fn markers(&self, d: usize, epoch: usize) -> Option<&[Anchor]> {
@@ -183,7 +203,7 @@ pub enum Refusal { Reset, Order, Epoch }
 
 #[derive(Clone, Copy)]
 pub enum Coverage {
-    Segment(i64, i64, usize),
+    Segment(i64, i64, usize, bool),
     Before,
     After,
     Isolated,
@@ -226,7 +246,7 @@ impl Interval {
             let a = m[i-1];
             let b = m[i];
             let y = if self.hi < b.sample { self.hi } else { b.sample };
-            let coverage = Coverage::Segment(interpolate(a, b, x), interpolate(a, b, y), i);
+            let coverage = Coverage::Segment(interpolate(a, b, x), interpolate(a, b, y), i, b.drift);
             parts.push(Part { lo: x, hi: y, coverage });
             x = y;
             i += 1;

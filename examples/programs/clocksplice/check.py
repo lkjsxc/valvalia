@@ -15,6 +15,7 @@ import time
 from build import (BUILD, FLAGS, GRANTS, HERE, V, atomic, identity, receipts,
                    sha, sources, verify_artifact)
 from chunks import chunk_batches, chunk_limits, frame_errors
+from drift import audit_quality, drift_batches
 from intervals import coverage, interval_batches
 from inverse import audit_ranges, inverse_batches
 from points import index_limits, original_answers, point_batches
@@ -73,6 +74,7 @@ SUITES = {
     "chunks": cases(chunk_batches, chunk_limits, frame_errors),
     "intervals": cases(interval_batches),
     "inverse": cases(inverse_batches),
+    "drift": cases(drift_batches),
 }
 
 
@@ -155,6 +157,10 @@ def witness(batch, oracle):
             refuse(AssertionError, coverage, out.replace(b"piece 9 17 ", b"piece 8 17 ", 1))
     if batch.name.startswith(("inverse-5", "inverse-wide")):
         stats.update(audit_ranges(batch.data, out))
+    if batch.name.startswith("drift-") and batch.status == 0:
+        stats.update(coverage(out))
+        if batch.count == 4:
+            stats.update(audit_quality(out))
     return stats
 
 

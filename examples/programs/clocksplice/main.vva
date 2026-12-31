@@ -1,4 +1,6 @@
 mod clock;
+mod quality;
+use quality::{Limit, label};
 use clock::{Coverage, Event, Failure, Index, Interval, Location, Refusal, SampleRange, DEVICES};
 
 const LINE_LIMIT: usize = 65536;
@@ -18,6 +20,7 @@ enum Query {
 enum Record {
     Reading(usize, u64, Option<i64>),
     Request(Query),
+    Drift(Limit),
 }
 
 fn number(s: &str) -> Result<usize, Error> {
@@ -53,6 +56,12 @@ fn parse(record: &str) -> Result<Record, Error> {
     let kind = fields.next().ok_or(Error::Syntax)?;
     let id = fields.next().ok_or(Error::Syntax)?;
     let x = fields.next().ok_or(Error::Syntax)?;
+    if kind == "D" {
+        if fields.next().is_some() { return Err(Error::Syntax); }
+        let limit = Limit { p: sample(id)?, q: sample(x)? };
+        if limit.q == 0 { return Err(Error::Range); }
+        return Ok(Record::Drift(limit));
+    }
     if kind == "V" {
         let lo = fields.next().ok_or(Error::Syntax)?;
         let hi = fields.next().ok_or(Error::Syntax)?;
@@ -88,6 +97,7 @@ struct Session {
     index: Index,
     events: Vec<Event>,
     queries: Vec<Query>,
+    limit: Option<Limit>,
 }
 
 fn result(location: Location) -> String {
@@ -119,8 +129,8 @@ fn interval(i: usize, q: Interval, index: &Index, out: &mut Stdout) {
                     Coverage::After => "after",
                     Coverage::Isolated => "isolated",
                     Coverage::Unanchored => "unanchored",
-                    Coverage::Segment(a, b, s) => {
-                        out.write(format!("piece {} {} {} {} {} good\n", p.lo, p.hi, a, b, s).as_bytes());
+                    Coverage::Segment(a, b, s, drift) => {
+                        out.write(format!("piece {} {} {} {} {} {}\n", p.lo, p.hi, a, b, s, label(drift)).as_bytes());
                         continue;
                     }
                 };
@@ -132,7 +142,7 @@ fn interval(i: usize, q: Interval, index: &Index, out: &mut Stdout) {
 
 impl Session {
     fn new() -> Self {
-        Self { index: Index::new(), events: Vec::new(), queries: Vec::new() }
+        Self { index: Index::new(), events: Vec::new(), queries: Vec::new(), limit: None }
     }
 
     fn add(&mut self, text: &str, source: usize) -> Result<(), Error> {
@@ -149,12 +159,17 @@ impl Session {
                                              location: Location::Unanchored });
                 }
             }
+            Record::Drift(limit) => {
+                if self.limit.is_some() { return Err(Error::Syntax); }
+                self.limit = Some(limit);
+            }
             Record::Request(q) => self.queries.push(q),
         }
         Ok(())
     }
 
     fn output(&mut self, out: &mut Stdout, framed: bool) {
+        if let Some(limit) = self.limit { self.index.mark(limit); }
         for e in &mut self.events {
             e.location = self.index.locate(e.device, e.epoch, e.sample);
         }
