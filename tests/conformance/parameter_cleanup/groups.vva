@@ -1,0 +1,47 @@
+// expect: value 0
+// witness: {}
+use std::cell::Cell;
+
+struct Token<'a>(u64, &'a Cell<u64>);
+impl Drop for Token<'_> {
+    fn drop(&mut self) { self.1.set(self.1.get() * 10 + self.0); }
+}
+
+struct Pair<'a> { a: Token<'a>, b: Token<'a> }
+impl Token<'_> {
+    fn take(self, Pair { a, .. }: Pair<'_>, [b, c]: [Token<'_>; 2], _: Token<'_>) {
+        let local = Token(7, self.1);
+        if self.0 == 1 { return; }
+        drop(b);
+    }
+}
+
+fn partial((x, _): (Token<'_>, Token<'_>), (y, _): (Token<'_>, Token<'_>)) {}
+fn fail((x,): (Token<'_>,), y: Token<'_>) -> Option<u64> {
+    let local = Token(3, x.1);
+    let empty: Option<u64> = None;
+    Some(empty?)
+}
+
+pub fn probe() -> u64 {
+    let log = Cell::new(0u64);
+    let pair = Pair { a: Token(2, &log), b: Token(3, &log) };
+    Token(1, &log).take(pair, [Token(4, &log), Token(5, &log)], Token(6, &log));
+    if log.get() != 7654231 { return 1; }
+
+    log.set(0);
+    partial((Token(1, &log), Token(2, &log)), (Token(3, &log), Token(4, &log)));
+    if log.get() != 3412 { return 2; }
+
+    log.set(0);
+    let _ = fail((Token(1, &log),), Token(2, &log));
+    if log.get() != 321 { return 3; }
+
+    log.set(0);
+    let f = |(x, _): (Token<'_>, Token<'_>), (y, _): (Token<'_>, Token<'_>)| {
+        let local = Token(5, &log);
+    };
+    f((Token(1, &log), Token(2, &log)), (Token(3, &log), Token(4, &log)));
+    if log.get() != 53412 { return 4; }
+    0
+}

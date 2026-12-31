@@ -1,0 +1,16 @@
+// expect: value 21
+// witness: {}
+use std::cell::Cell;
+
+struct Token<'a>(u64, &'a Cell<u64>);
+impl Drop for Token<'_> {
+    fn drop(&mut self) { self.1.set(self.1.get() * 10 + self.0); }
+}
+
+fn take((x,): (Token<'_>,), y: Token<'_>) {}
+
+pub fn probe() -> u64 {
+    let log = Cell::new(0u64);
+    take((Token(1, &log),), Token(2, &log));
+    log.get()
+}

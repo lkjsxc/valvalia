@@ -1783,6 +1783,7 @@ impl Builder<'_, '_> {
                     builder.fixed_regions(syntax, entry.signature.result)?;
             }
             for (index, pattern) in patterns.iter().enumerate() {
+                let first = builder.live.len();
                 let mut plan = super::patterns::PatternPlan::default();
                 let ty = entry.signature.arguments[index];
                 let root = builder.prepare_pattern(&mut plan, *pattern, ty, None)?;
@@ -1794,6 +1795,7 @@ impl Builder<'_, '_> {
                     ));
                 }
                 builder.bind_pattern_plan(&plan, root, ir::Place::local(index + 1), span.line)?;
+                builder.record_parameter_locals(index + 1, first);
             }
             let result = builder.return_value(body)?;
             builder.infer_parameter_regions(params.len());

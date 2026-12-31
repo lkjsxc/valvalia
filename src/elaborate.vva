@@ -2106,6 +2106,7 @@ impl Compiler<'_> {
             let mut parameter_names: BTreeSet<String> = BTreeSet::new();
             for parameter in &source.params { parameter_names.insert(parameter.name.clone()); }
             for (position, pattern) in parameter_patterns {
+                let first = builder.live.len();
                 let mut plan = patterns::PatternPlan::default();
                 let ty = builder.function.locals[position].ty;
                 let root = builder.prepare_pattern(&mut plan, pattern, ty, None)?;
@@ -2119,6 +2120,7 @@ impl Compiler<'_> {
                     }
                 }
                 builder.bind_pattern_plan(&plan, root, ir::Place::local(position), span.line)?;
+                builder.record_parameter_locals(position, first);
             }
         }
         let result = builder.block(source_body, Some(result_ty))?;
@@ -2154,6 +2156,8 @@ impl Compiler<'_> {
 /// entries inherited at block entry, so later local declarations still win.
 #[derive(Default)]
 struct Bindings {
+    /// Locals created for each parameter pattern, indexed by its incoming slot.
+    parameter_locals: Vec<(usize, usize)>,
     entries: Vec<(String, usize)>,
     visible: BTreeMap<String, Vec<usize>>,
     import_floors: BTreeMap<String, Vec<usize>>,
@@ -2619,10 +2623,38 @@ impl Builder<'_, '_> {
     fn end_scope(&mut self, start: usize, result: Option<usize>, line: usize) {
         self.end_locals(start, result, true, line);
     }
+    fn record_parameter_locals(&mut self, position: usize, first: usize) {
+        if first == self.live.len() { return; }
+        if self.bindings.parameter_locals.is_empty() {
+            self.bindings.parameter_locals = vec![(0usize, 0usize); self.function.params];
+        }
+        self.bindings.parameter_locals[position] = (first, self.live.len());
+    }
+    /// At function exit, drop each parameter's pattern bindings and then
+    /// what remains in its incoming slot, in reverse parameter order. IR
+    /// numbers all incoming slots before the bindings. Captures belong to self.
+    fn exit_order(&self, start: usize) -> Vec<usize> {
+        let parameters = &self.bindings.parameter_locals;
+        if start != 0 || parameters.is_empty() { return live_indices(&self.live, start); }
+        let mut body = 0usize;
+        for (_, end) in parameters { body = body.max(*end); }
+        let mut order = live_indices(&self.live, body);
+        let mut position = parameters.len();
+        while position > 0 {
+            position -= 1;
+            let (begin, mut end) = parameters[position];
+            while end > begin {
+                end -= 1;
+                if self.live.at(end) { order.push(end); }
+            }
+            if self.live.at(position) { order.push(position); }
+        }
+        order
+    }
     /// The live locals from `start` on, in the order in which a jump leaves them.
     /// What a let extends belongs to its block, so its other temporaries go first.
     fn leaving(&self, start: usize) -> Vec<usize> {
-        let mut order = extended_last(live_indices(&self.live, start), self.initializer_start, &self.extended);
+        let mut order = extended_last(self.exit_order(start), self.initializer_start, &self.extended);
         for (first, extended) in self.enclosing.iter().rev() { order = extended_last(order, *first, extended); }
         order
     }
