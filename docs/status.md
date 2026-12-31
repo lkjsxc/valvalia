@@ -2,6 +2,11 @@
 
 ## Compiler
 
+- [Linux AArch64](native-targets.md) can build the compiler and reproduce
+  it byte for byte under QEMU. All seven top-level examples ran on x86-64,
+  emulated AArch64 and the interpreter. The published compiler and seed
+  remain Linux x86-64. Verify on an AArch64 host with 4 KiB pages next.
+
 - [Returned owners](language.md#returning-a-particular-owner) can declare
   which input supplied each linear result or one sealed payload. A
   [constructor](../tests/conformance/transport/owner_take.vva) can also

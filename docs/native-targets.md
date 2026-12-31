@@ -102,3 +102,14 @@ throughput divides the difference in iteration counts by the median of
 12 paired differences in elapsed time. The loop input is 1,024 or 4,194,304
 iterations of a dependent 64-bit xorshift. Ratios include QEMU overhead
 on the named x86-64 host. They cannot predict native ARM hardware speed.
+
+## Compiler reproduction
+
+The stored seed produced two identical x86-64 compiler generations. At
+`ebad73141`, the x86-64 compiler and the resulting AArch64 compiler under
+QEMU 8.2.2 both emitted the same 84,555,585-byte AArch64 executable. Its
+SHA-256 was
+`8121ed4a6bfe8f939a41840b5cc4b466847174cd0f364b44263e7b3e1e440724`.
+The compilers also agreed byte for byte on the x86-64 and AArch64 hello
+executables. The [launch and loop measurements](optimization-ledger.md#linux-aarch64-through-qemu)
+use the same compiler sources.

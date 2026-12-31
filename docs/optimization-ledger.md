@@ -15,6 +15,22 @@ weak, counterproductive, superseded, reverted, census-cut and reopened approache
 Preserve the original decision and append later results with their workload and
 revision. Positive reductions mean lower wall time.
 
+## Linux AArch64 through QEMU
+
+These [samples](../bench/aarch64-linux.json) at `213386497` use one
+reserved logical CPU on an AMD Ryzen 9 9955HX 16-Core Processor.
+The [measurement](native-targets.md#reproduction) alternates a native x86-64
+process with QEMU AArch64 8.2.2. Each process must return the expected
+bytes and exit successfully.
+
+| Workload | Native x86-64 | AArch64 in QEMU | QEMU / native |
+| --- | ---: | ---: | ---: |
+| Hello, launch through exit | 0.155 ms | 1.803 ms | 11.60× |
+| Dependent integer loop | 703.96 M iterations/s | 144.94 M iterations/s | 0.206× |
+
+The ratios include emulation on this x86-64 host. Measure physical ARM
+hardware separately before making claims about native AArch64 speed.
+
 ## Per-pass verification of applied bounds
 
 On [standalone Piecetext checks](../bench/compiler-piecetext.md) at
