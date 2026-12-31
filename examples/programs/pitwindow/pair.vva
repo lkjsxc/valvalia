@@ -1,5 +1,5 @@
 use crate::lap::stock;
-use crate::parse::{Branch, Race};
+use crate::parse::{Branch, Race, other};
 use crate::path::{product, sum};
 use crate::search::{Row, frontier, winner};
 use crate::simulate::count;
@@ -43,10 +43,7 @@ fn choose(race: &Race, branch: &Branch) -> Result<Option<Policy>, ()> {
         let Some(row) = winner(&rows, race.reserve) else { return Ok(None); };
         return Ok(Some(policy(row, row, row.ties)));
     }
-    let other = Race { cap: race.cap, limit: race.limit, windows: race.windows.clone(),
-                       stop_cap: race.stop_cap, splash: race.splash, initial: race.initial,
-                       reserve: race.reserve, flags: branch.flags.clone(), pits: branch.pits.clone(),
-                       replay: false, alternatives: false, prefix: Vec::new(), pair: None };
+    let alternative = other(race, branch);
     let common = frontier(race, race.initial, 0, cut)?;
     let mut best: Option<Policy> = None;
     for i in 0..common.len() {
@@ -54,7 +51,7 @@ fn choose(race: &Race, branch: &Branch) -> Result<Option<Policy>, ()> {
         // Both clocks include the common elapsed time exactly once. For a
         // fixed prefix any slower branch would worsen the sum or the maximum.
         let first = winner(&frontier(race, prefix.car, cut, n)?, race.reserve);
-        let second = winner(&frontier(&other, prefix.car, cut, n)?, race.reserve);
+        let second = winner(&frontier(&alternative, prefix.car, cut, n)?, race.reserve);
         let Some(mut a) = first else { continue; };
         let Some(mut b) = second else { continue; };
         a.path = prefix.path.joined(&a.path, cut, n);

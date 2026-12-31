@@ -1,0 +1,55 @@
+use crate::lap::{Car, stock};
+use crate::parse::{Race, Revision};
+use crate::simulate::play;
+
+fn script(actions: &[usize]) -> Vec<u8> {
+    let mut text = Vec::new();
+    if actions.is_empty() { text.push(b'-'); }
+    for i in 0..actions.len() {
+        let a = actions[i];
+        text.push(if a == 0 { b'.' } else { b'A' + (a - 1) as u8 });
+    }
+    text
+}
+
+fn state(car: Car, out: &mut Stdout) {
+    out.write(format!("{} {} {} {} {} {} {}{}\n", car.time, car.fuel, car.wear, car.tyre,
+                      car.used, car.stops, car.due as usize, stock(car)).as_bytes());
+}
+
+fn delta(old: usize, actual: usize) -> i64 {
+    actual as i64 - old as i64
+}
+
+fn stock_delta(old: usize, actual: usize) -> String {
+    if old == 65 { return String::from("-"); }
+    format!("{}", delta(old, actual))
+}
+
+pub fn start(race: &Race, change: &Revision, actual: &Race, out: &mut Stdout) -> Option<Car> {
+    let cut = race.prefix.len();
+    let n = race.flags.len();
+    let old = play(race, race.initial, &change.prior, 0, cut, true, out)?;
+    let end = play(race, old, &change.prior, cut, n, true, out)?;
+    if end.used != 3 || end.due || end.fuel < race.reserve {
+        out.write(format!("I {n} planned-finish\n").as_bytes());
+        return None;
+    }
+    let now = play(actual, actual.initial, &race.prefix, 0, cut, false, out)?;
+    out.write(format!("D {cut} {} {} ", race.initial.tyre, end.time).as_bytes());
+    out.write(&script(&change.prior));
+    out.write(b" ");
+    out.write(&script(&race.prefix));
+    out.write(b"\nP ");
+    state(old, out);
+    out.write(b"R ");
+    state(now, out);
+    out.write(format!("X {} {} {} {}", delta(old.time, now.time), delta(old.fuel, now.fuel),
+                      delta(old.wear, now.wear), delta(old.stops, now.stops)).as_bytes());
+    if old.soft != 66 {
+        out.write(format!(" {} {}", stock_delta(old.soft, now.soft),
+                          stock_delta(old.hard, now.hard)).as_bytes());
+    }
+    out.write(b"\n");
+    Some(now)
+}

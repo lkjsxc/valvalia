@@ -3,6 +3,7 @@
 mod count;
 mod model;
 mod pair;
+mod replan;
 
 use count::Ways;
 use model::{Model, State};
@@ -266,6 +267,12 @@ fn solve(line: &[u8]) {
             Ok(Some(answer)) => answer.print(),
         }
         return;
+    }
+    if let Some(change) = model.revision.take() {
+        if let Err((lap, reason)) = replan::apply(&mut model, change) {
+            println!("I {lap} {reason}");
+            return;
+        }
     }
     if let Err((lap, reason)) = model.replay() {
         println!("I {lap} {reason}");

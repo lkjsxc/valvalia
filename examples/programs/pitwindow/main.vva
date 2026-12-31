@@ -3,6 +3,7 @@ mod lap;
 mod pair;
 mod parse;
 mod path;
+mod replan;
 mod search;
 mod simulate;
 
@@ -17,12 +18,21 @@ fn record(line: &[u8], out: &mut Stdout) {
         alternatives::write(&race, out);
         return;
     }
+    if let Some(change) = &race.revision {
+        let actual = parse::other(&race, &change.actual);
+        let Some(car) = replan::start(&race, change, &actual, out) else { return; };
+        finish(&actual, car, race.prefix.len(), out);
+        return;
+    }
     let Some(start) = simulate::replay(&race, out) else { return; };
-    let begin = race.prefix.len();
-    match search::solve(&race, start, begin) {
+    finish(&race, start, race.prefix.len(), out);
+}
+
+fn finish(race: &parse::Race, start: lap::Car, begin: usize, out: &mut Stdout) {
+    match search::solve(race, start, begin) {
         Err(()) => out.write(b"B\n"),
         Ok(None) => out.write(b"N\n"),
-        Ok(Some(plan)) => simulate::write(&race, begin, &plan, out),
+        Ok(Some(plan)) => simulate::write(race, begin, &plan, out),
     }
 }
 

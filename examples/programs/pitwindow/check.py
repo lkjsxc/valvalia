@@ -19,6 +19,7 @@ import windows
 import inventory
 import alternatives
 import pairs
+import interrupt
 from classic import require
 
 
@@ -145,6 +146,9 @@ def check(build):
     policies = pairs.cases()
     suite(build, "pairs", *policies)
     groups.append(policies[0])
+    disruptions = interrupt.cases()
+    suite(build, "interruptions", *disruptions)
+    groups.append(disruptions[0])
     return sum(map(len, groups)), 3
 
 

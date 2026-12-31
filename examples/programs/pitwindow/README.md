@@ -209,6 +209,43 @@ With no policy completing both branches, return `N`.
 [Pair controls](pairs.py) independently join complete paths by their
 shared decisions. They check 60 seeded pairs and the single-plan rule.
 
+## Replanning after an interruption
+
+Use `D` with the original `P` fields. Append the grid selection as for
+`R`, the original complete plan, the actual events already driven, and
+the full revised forecast and pit availability. The first part of those
+revised strings describes observed conditions. The rest describes the
+new outlook. The original plan must be legal all the way to a finish.
+The driver can have taken different legal actions. The measured prefix
+is fixed, including services, inventory and window obligations.
+
+```text
+D 3 3 0 2 0 0 0 GCC 010 4096 011 1 0 1 1 0 .I. . CCC 010
+```
+
+Here lap 1 ran under caution. At the cut the car is 40 ticks later and
+has one more fuel tick than planned. It now needs only the hard fit
+before lap 2. The new finish is at tick 402.
+
+```text
+D cut initial_tyre original_finish original_events actual_events
+P elapsed fuel wear tyre used stops pending [soft hard]
+R elapsed fuel wear tyre used stops pending [soft hard]
+X elapsed_delta fuel_delta wear_delta stops_delta [soft_delta hard_delta]
+```
+
+Rows P and R report planned and actual resources at the cut. Pending
+is 1 for an active interval still needing a stop. Deltas are actual
+minus planned. An unlimited stock has delta `-`. The ordinary suffix
+answer follows, including `N` or `B` when applicable. Invalid syntax
+gives `E`. The first illegal transition gives `I`. Check the original
+plan first, prefixing its reasons with `planned-`, including
+`planned-finish` for missing a final requirement.
+
+[Interruption tests](interrupt.py) check every boundary of 80 seeded
+races, including drivers who departed from the original plan. They
+compare each continuation with a separate replay and exhaustive plans.
+
 ## Optimality and bounds
 
 For each lap the solver groups prefixes by fuel, wear, current tyre and

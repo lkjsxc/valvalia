@@ -37,11 +37,10 @@ pub fn write(race: &Race, begin: usize, plan: &Plan, out: &mut Stdout) {
     }
 }
 
-pub fn replay(race: &Race, out: &mut Stdout) -> Option<Car> {
-    let mut car = race.initial;
-    let mut stops = 0usize;
-    for i in 0..race.prefix.len() {
-        let action = race.prefix[i];
+pub fn play(race: &Race, mut car: Car, actions: &[usize], begin: usize, end: usize,
+            planned: bool, out: &mut Stdout) -> Option<Car> {
+    for i in begin..end {
+        let action = actions[i];
         match drive(car, race, i, action) {
             Ok(after) => car = after,
             Err(fault) => {
@@ -54,13 +53,19 @@ pub fn replay(race: &Race, out: &mut Stdout) -> Option<Car> {
                     Fault::Fuel => "fuel",
                     Fault::Wear => "wear",
                 };
-                out.write(format!("I {} {reason}\n", i + 1).as_bytes());
+                let label = if planned { "planned-" } else { "" };
+                out.write(format!("I {} {label}{reason}\n", i + 1).as_bytes());
                 return None;
             }
         }
-        if action != 0 { stops += 1; }
     }
+    Some(car)
+}
+
+pub fn replay(race: &Race, out: &mut Stdout) -> Option<Car> {
+    let car = play(race, race.initial, &race.prefix, 0, race.prefix.len(), false, out)?;
     if race.replay {
+        let stops = car.stops;
         out.write(format!("R {} {} {} {} {} {} {stops}{}\n", race.prefix.len(),
                           car.fuel, car.wear, car.tyre, car.used, car.time, stock(car)).as_bytes());
     }

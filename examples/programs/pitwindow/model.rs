@@ -43,7 +43,16 @@ pub struct Branch {
 }
 
 #[derive(Clone, Debug)]
+pub struct Revision {
+    pub planned: Vec<u8>,
+    pub measured: Vec<u8>,
+    pub weather: Vec<u8>,
+    pub available: Vec<bool>,
+}
+
+#[derive(Clone, Debug)]
 pub struct Model {
+    pub revision: Option<Revision>,
     pub pair: Option<Branch>,
     pub capacity: u8,
     pub limit: usize,
@@ -95,6 +104,7 @@ impl Model {
             }
             return Some(Model {
                 pair: None,
+                revision: None,
                 capacity,
                 limit: 4096,
                 splash: false,
@@ -155,6 +165,7 @@ impl Model {
             b"P" | b"A" => 0,
             b"R" => 2,
             b"T" => 3,
+            b"D" => 5,
             _ => return None,
         };
         let (settings, tail) = tail.split_at(tail.len().checked_sub(extras)?);
@@ -204,6 +215,7 @@ impl Model {
             stop_cap = Some(stop_cap.unwrap_or(n as u8));
         }
         let mut pair = None;
+        let mut revision = None;
         let script = match (*kind, tail) {
             (b"T", [announcement, other, access]) => {
                 let cut = (integer(announcement, n as u32 + 1)? as usize).checked_sub(1)?;
@@ -225,7 +237,7 @@ impl Model {
                 None
             }
             (b"P" | b"A", []) => None,
-            (b"R", [grid, moves]) => {
+            (b"R" | b"D", [grid, moves, more @ ..]) => {
                 if tyre == 2 {
                     start.tyre = integer(grid, 1)? as u8;
                     start.mask = 1 << start.tyre;
@@ -241,11 +253,33 @@ impl Model {
                 if actions.len() > weather.len() {
                     return None;
                 }
-                Some(actions)
+                if let [measured, flags, access] = more {
+                    let measured = sequence(measured, letters)?;
+                    let flags = sequence(flags, b"GCH")?;
+                    let access = sequence(access, b"01")?;
+                    if measured.len() > n
+                        || actions.len() != n
+                        || flags.len() != n
+                        || access.len() != n
+                        || tyre == 2 && access.first() == Some(&b'1')
+                    {
+                        return None;
+                    }
+                    revision = Some(Revision {
+                        planned: actions,
+                        measured,
+                        weather: flags,
+                        available: access.iter().map(|&v| v == b'1').collect(),
+                    });
+                    None
+                } else {
+                    Some(actions)
+                }
             }
             _ => return None,
         };
         Some(Model {
+            revision,
             pair,
             capacity: cap as u8,
             limit,
@@ -267,20 +301,34 @@ impl Model {
         let Some(actions) = self.script.take() else {
             return Ok(());
         };
+        self.consume(&actions)?;
+        let car = self.start;
+        println!(
+            "R {} {} {} {} {} {} {}{}",
+            actions.len(),
+            car.fuel,
+            car.age,
+            car.tyre,
+            car.mask,
+            self.clock,
+            car.stops,
+            car.inventory()
+        );
+        Ok(())
+    }
+
+    pub fn consume(&mut self, actions: &[u8]) -> Result<(), (usize, &'static str)> {
         let mut car = self.start;
-        let mut stops = 0;
         for (i, &action) in actions.iter().enumerate() {
             let flag = self.weather[i];
             if action != b'.' {
                 if !self.available[i] {
                     return Err((i + 1, "closed"));
                 }
-                if let Some(max) = self.stop_cap {
-                    if car.stops == max {
-                        return Err((i + 1, "stops"));
-                    }
-                    car.stops += 1;
+                if self.stop_cap == Some(car.stops) {
+                    return Err((i + 1, "stops"));
                 }
+                car.stops += 1;
                 car.owed &= !self.window[i];
                 let refuel = action >= b'O';
                 let amount = if refuel {
@@ -304,7 +352,6 @@ impl Model {
                     car.age = 0;
                 }
                 self.clock += 2 * u32::from(amount);
-                stops += 1;
             }
             let (fuel, wear, pace) = match flag {
                 b'G' => (2, 1, [90 + 2 * car.age, 94 + car.age]),
@@ -321,17 +368,7 @@ impl Model {
                 return Err((i + 1, "window"));
             }
         }
-        let cut = actions.len();
-        println!(
-            "R {cut} {} {} {} {} {} {stops}{}",
-            car.fuel,
-            car.age,
-            car.tyre,
-            car.mask,
-            self.clock,
-            car.inventory()
-        );
-        self.remove_prefix(cut);
+        self.remove_prefix(actions.len());
         self.start = car;
         Ok(())
     }
