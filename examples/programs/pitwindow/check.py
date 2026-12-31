@@ -20,6 +20,7 @@ import inventory
 import alternatives
 import pairs
 import interrupt
+import audit
 from classic import require
 
 
@@ -149,14 +150,39 @@ def check(build):
     disruptions = interrupt.cases()
     suite(build, "interruptions", *disruptions)
     groups.append(disruptions[0])
+    controls = scenarios.exact([
+        (b"M 1 0 0 0 0 3 0 C 1 1", b"B\n"),
+        (b"M 1 0 0 0 0 3 0 C 1 0", b"E\n"),
+        (b"M 1 0 0 0 0 3 0 - - 1", b"M 0 1 1 1 48 1\nF 0 1 0 0 0 0\n"),
+        (b"M 1 0 0 2 0 0 0 CGH 000 2", b"M 3 2 2 2 96 2 0 0 0\nN\n"),
+    ])
+    suite(build, "profile-controls", *controls)
+    groups.append(controls[0])
     return sum(map(len, groups)), 3
+
+
+def book(build):
+    inputs, validate, save = audit.cases()
+    data = suite(build, "race-book", inputs, validate, batch=24)
+    save(build, data)
+    return len(inputs), 3
+
+
+def dispatch(path, options):
+    if options == ["--bench"]:
+        return bench(path)
+    if options == ["--book"]:
+        return book(path)
+    require(options in ([], ["--checkpoint"]), options)
+    total, routes = check(path)
+    return total + book(path)[0], routes
 
 
 if __name__ == "__main__":
     print("host", platform.node())
     path = Path(sys.argv[1]).resolve()
     try:
-        count, routes = bench(path) if sys.argv[2:] == ["--bench"] else check(path)
+        count, routes = dispatch(path, sys.argv[2:])
     except Exception as error:
         print(f"scope failed, reason={error!r}")
         raise

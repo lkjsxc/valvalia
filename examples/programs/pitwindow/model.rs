@@ -58,6 +58,7 @@ pub struct Model {
     pub limit: usize,
     pub splash: bool,
     pub alternatives: bool,
+    pub profile: bool,
     pub stop_cap: Option<u8>,
     // Each service interval is represented by the bit for its final lap.
     pub window: Vec<u64>,
@@ -109,6 +110,7 @@ impl Model {
                 limit: 4096,
                 splash: false,
                 alternatives: false,
+                profile: false,
                 stop_cap: None,
                 window: vec![0; weather.len()],
                 deadline: vec![0; weather.len()],
@@ -162,7 +164,7 @@ impl Model {
             stock: None,
         };
         let extras = match *kind {
-            b"P" | b"A" => 0,
+            b"P" | b"A" | b"M" => 0,
             b"R" => 2,
             b"T" => 3,
             b"D" => 5,
@@ -236,7 +238,7 @@ impl Model {
                 });
                 None
             }
-            (b"P" | b"A", []) => None,
+            (b"P" | b"A" | b"M", []) => None,
             (b"R" | b"D", [grid, moves, more @ ..]) => {
                 if tyre == 2 {
                     start.tyre = integer(grid, 1)? as u8;
@@ -285,6 +287,7 @@ impl Model {
             limit,
             splash,
             alternatives,
+            profile: *kind == b"M",
             window,
             deadline,
             stop_cap,

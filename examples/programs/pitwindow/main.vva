@@ -29,10 +29,15 @@ fn record(line: &[u8], out: &mut Stdout) {
 }
 
 fn finish(race: &parse::Race, start: lap::Car, begin: usize, out: &mut Stdout) {
-    match search::solve(race, start, begin) {
-        Err(()) => out.write(b"B\n"),
-        Ok(None) => out.write(b"N\n"),
-        Ok(Some(plan)) => simulate::write(race, begin, &plan, out),
+    let mut sizes = Vec::new();
+    let Ok(result) = search::solve(race, start, begin, &mut sizes) else {
+        out.write(b"B\n");
+        return;
+    };
+    if race.profile { simulate::profile(race, &sizes, out); }
+    match result {
+        None => out.write(b"N\n"),
+        Some(plan) => simulate::write(race, begin, &plan, out),
     }
 }
 

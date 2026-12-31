@@ -71,3 +71,19 @@ pub fn replay(race: &Race, out: &mut Stdout) -> Option<Car> {
     }
     Some(car)
 }
+
+// Count occupied rows only. Each packed witness holds six eight-byte words.
+pub fn profile(race: &Race, sizes: &[usize], out: &mut Stdout) {
+    let mut peak = 0usize;
+    let mut live = 0usize;
+    let mut previous = 0usize;
+    for i in 0..sizes.len() {
+        if sizes[i] > peak { peak = sizes[i]; }
+        if sizes[i] + previous > live { live = sizes[i] + previous; }
+        previous = sizes[i];
+    }
+    out.write(format!("M {} {} {peak} {live} {}", race.flags.len(), race.limit,
+                      48 * live).as_bytes());
+    for i in 0..sizes.len() { out.write(format!(" {}", sizes[i]).as_bytes()); }
+    out.write(b"\n");
+}

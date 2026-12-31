@@ -25,6 +25,7 @@ pub struct Race {
     pub pits: Vec<u8>,
     pub replay: bool,
     pub alternatives: bool,
+    pub profile: bool,
     pub prefix: Vec<usize>,
 }
 
@@ -89,12 +90,13 @@ pub fn other(race: &Race, branch: &Branch) -> Race {
     Race { cap: race.cap, limit: race.limit, windows: race.windows.clone(),
            stop_cap: race.stop_cap, splash: race.splash, initial: race.initial,
            reserve: race.reserve, flags: branch.flags.clone(), pits: branch.pits.clone(),
-           replay: false, alternatives: false, prefix: Vec::new(), pair: None, revision: None }
+           replay: false, alternatives: false, profile: false, prefix: Vec::new(), pair: None, revision: None }
 }
 
 fn extended(fields: &[&[u8]]) -> Option<Race> {
     let replay = fields[0][0] == b'R';
     let alternatives = fields[0][0] == b'A';
+    let profile = fields[0][0] == b'M';
     let paired = fields[0][0] == b'T';
     let changed = fields[0][0] == b'D';
     let suffix = if replay { 2 } else if paired { 3 } else if changed { 5 } else { 0 };
@@ -168,12 +170,12 @@ fn extended(fields: &[&[u8]]) -> Option<Race> {
         pair = Some(alt);
     }
     Some(Race { pair, revision, limit, windows, stop_cap, splash, cap, initial, reserve, flags, pits,
-                replay, alternatives, prefix })
+                replay, alternatives, profile, prefix })
 }
 
 pub fn read(line: &[u8]) -> Option<Race> {
     if !line.is_empty() && (line[0] == b'P' || line[0] == b'R'
-        || line[0] == b'A' || line[0] == b'T' || line[0] == b'D') {
+        || line[0] == b'A' || line[0] == b'T' || line[0] == b'D' || line[0] == b'M') {
         let fields: Vec<&[u8]> = line.split(|b| *b == b' ').collect();
         return extended(&fields);
     }
@@ -189,5 +191,5 @@ pub fn read(line: &[u8]) -> Option<Race> {
     Some(Race { pair: None, revision: None, limit: 4096, windows: Vec::new(), stop_cap: 64, splash: false,
                 cap: (line[0] - b'0') as usize, initial,
                 reserve: (line[2] - b'0') as usize, flags: line[3..].to_vec(), pits,
-                replay: false, alternatives: false, prefix: Vec::new() })
+                replay: false, alternatives: false, profile: false, prefix: Vec::new() })
 }

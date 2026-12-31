@@ -33,13 +33,14 @@ class Race:
     windows: str | None = None
     stop_cap: int = 64
     splash: bool = False
+    limit: int = 4096
 
     def line(self):
         a = self.initial
-        settings = ""
+        settings = "" if self.limit == 4096 else f" {self.limit}"
         if self.windows is not None or a.stock is not None or self.stop_cap < 64:
             tags = self.windows if self.windows is not None else "0"*len(self.flags)
-            settings = f" 4096 {tags or '-'} {self.stop_cap}"
+            settings = f" {self.limit} {tags or '-'} {self.stop_cap}"
             if a.stock is not None:
                 settings += a.inventory() + f" {int(self.splash)}"
         return (f"P {self.cap} {a.fuel} {self.reserve} {a.tyre} {a.wear} {a.used} "
@@ -204,7 +205,9 @@ def limits(limit):
     for age in (-1, 0, 1, 5, 6, 7):
         r = replace(base, initial=Car(1, age, 1, 2, 17))
         records.append((r.line(), tiny_answer(r) if 0 <= age <= 6 else b"E\n"))
-    for n in (0, 1, limit-1, limit, limit+1):
+    # Keep the earlier 16-lap extended controls in the final population.
+    # At length 17 the record is now valid but cannot finish on one fuel tick.
+    for n in sorted({0, 1, 15, 16, 17, limit-1, limit, limit+1}):
         r = replace(base, flags="C"*n, pits="0"*n)
         records.append((r.line(), tiny_answer(r) if n <= limit else b"E\n"))
     for car in (Car(0, 4, 0, 3, 90), Car(1, 6, 1, 2, 0), Car(1, 0, 2, 0, 0)):

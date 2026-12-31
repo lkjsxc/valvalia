@@ -1,12 +1,18 @@
 # Pitwindow
 
+Pitwindow chooses a fastest legal sequence of stops, replays a driven
+prefix and replans after a forecast or pit change. It reads lines from
+standard input and writes complete records to standard output. All times
+and resources are integers. Run the [reproduction commands](#reproduce)
+to build the planner and compare it with two independent searches.
+
 The opening race in `races.txt` follows a 16-lap endurance course. The tank
 starts full at six fuel ticks. The car must finish with at least one tick
 and must drive on both compounds. Each time tick represents ten seconds.
 
 ## Race rules
 
-Each input line has three decimal digits followed immediately by 1 to 16
+A compact input line has three decimal digits followed immediately by 1 to 16
 forecast letters. The digits give tank capacity (1–6), grid fuel and minimum
 finish fuel (both 0 through capacity). A final line feed is optional.
 
@@ -27,7 +33,8 @@ remain legal through its end. There is no service after the last lap.
 The program writes one record per input line. `E` means invalid input and
 `N` means no legal finish. A finish starts with the following header and
 includes one row per lap. Time and resources include the completed lap.
-Tyres are 0 for soft and 1 for hard. Every row with pit equal to 1 is a stop.
+Tyres are 0 for soft and 1 for hard. Pit 0 stays out, 1 fits tyres
+and 2 is an optional fuel-only stop described below.
 
 ```text
 F time fastest_plan_count fuel wear tyre stop_count
@@ -44,7 +51,22 @@ Soft precedes hard, so the first strategy wins the tie.
 
 ## Starting partway through a race
 
-A second input form uses exactly one ASCII space between fields.
+The extended forms use exactly one ASCII space between fields. In the
+following grammar, brackets mark optional groups. All modes take the
+same race fields. Add the mode-specific fields last.
+
+```text
+race = capacity fuel reserve tyre wear used elapsed forecast open
+       [limit [windows stop_cap [soft hard fuel_only]]]
+P race
+R race grid driven
+A race
+T race announcement forecast_2 open_2
+D race grid original_events actual_events revised_forecast revised_open
+M race
+```
+
+A plan can start with a measured fuel load and fitted tyres.
 
 ```text
 P capacity fuel reserve tyre wear used elapsed forecast open
@@ -186,7 +208,7 @@ service on the announced lap.
 T 4 0 0 0 0 3 0 CC 10 2 CH 10
 ```
 
-With both first stops fixed before the announcement, the driver must
+With the first stop fixed before the announcement, the driver must
 carry four units for a possible hot lap. This costs 281 ticks in the
 slower branch. Advance knowledge would give 273 ticks there.
 
@@ -246,6 +268,32 @@ plan first, prefixing its reasons with `planned-`, including
 races, including drivers who departed from the original plan. They
 compare each continuation with a separate replay and exhaustive plans.
 
+## Profile and race book
+
+Use `M` with the `P` fields to print the layer profile before the
+ordinary answer. On budget exhaustion the answer is just `B`.
+
+```text
+M laps limit peak_layer peak_live packed_bytes size_0 ... size_laps
+```
+
+Layer zero includes the starting state or both free grid choices.
+Peak live rows are the largest sum of adjacent occupied layers, or the
+initial layer alone for a zero-lap input. Packed bytes measure the
+six-word decision arrays in those rows. This excludes spare vector
+capacity, the rest of each state, the index and output buffers.
+
+The [race book](audit.py) uses seeds 90000–90095, 32 races each at
+16, 32 and 64 laps. Each race has two complete forecasts and a declared
+limit of 12, 16 or 24 states per layer. Cases include one scarce spare,
+paired laps across a closure, fuel-only stints under heat and a changed
+pit schedule. Each JSON line stores six ordered inputs and replies,
+covering both profiled plans, the shared policy, its two complete
+replays and a replan from the common prefix. A [backward Python
+search](oracle.py) recomputes winners, counts and layer sizes. The audit
+rejects a changed intermediate stock and a different equally fast
+opening fit with every resource and lap time recomputed.
+
 ## Optimality and bounds
 
 For each lap the solver groups prefixes by fuel, wear, current tyre and
@@ -273,7 +321,7 @@ a u64. Each ordinary layer has at most 2 × 2 × 7 × 7 resource states.
 ## Reproduce
 
 From the repository root, export `VALVALIA_COMPILER` to the absolute path of
-a released compiler with its matching sibling `library` directory. Use a
+a compatible compiler with its matching sibling `library` directory. Use a
 fresh output directory for each run. Execute the builds in order and wait
 for each to succeed before the next command.
 
@@ -288,12 +336,19 @@ rustc --edition=2021 -O "$p/reference.rs" -o "$t/reference"
 "$v" ir "$p/main.vva" --no-store --library-dir "$lib" -o "$t/race.vvair"
 "$v" build "$t/race.vvair" --no-store --library-dir "$lib" --grant input --grant out -o "$t/pitwindow"
 python3 -B "$p/check.py" "$t"
+python3 -B "$p/audit.py" "$t/race-book.jsonl"
 python3 -B "$p/check.py" "$t" --bench
 "$t/pitwindow" < "$p/races.txt"
 ```
 
-The source check runs before compilation. The driver compares complete stdout,
-stderr, exit status and an empty execution directory for Rust, the native executable and interpretation of the same IR.
+The full check writes `race-book.jsonl` only after the three routes agree.
+Use `--book` with `check.py` for just those 576 records, or run `audit.py`
+on an existing book without a compiler. The driver compares complete
+stdout, stderr, exit status and an empty working directory for Rust,
+native code and interpretation of the same IR. It preserves byte order,
+line endings and the final record without a newline. The per-process
+timeout defaults to 900 seconds. Set `PITWINDOW_TIMEOUT` to change it.
+
 Rust expands whole stints forward, landing in the layer at each possible
 stint end. Only a service can start another stint. It keeps exact
 [decimal integers](count.rs) and maps to the output limit at the end.
@@ -306,10 +361,12 @@ The suite covers every valid race of one to three laps, fixed cases, malformed
 lines and 64 seeded forecasts of 9–16 laps. A separate Python simulation
 replays each winner. A negative control changes the first expected time by
 one tick. The separate benchmark uses the first eight seeds and five launches
-per route in alternating order. Measurements include process startup and, for the interpreter,
-loading and checking IR. Compilation runs separately.
-
+per route in alternating order. Measurements include process startup
+and, for the interpreter, loading and checking IR. Compilation runs
+separately.
 
 [State fixtures](scenarios.py) translate all 5,494 valid old cases and
 require identical bytes. They check both neighbours of each input limit
-and enumerate every legal path in the small controls.
+and enumerate every legal path in the small controls. They retain the
+old 15, 16 and 17 lap boundary cases. The 17-lap extended row is now
+valid and infeasible. Compact records still reject 17 laps.

@@ -105,6 +105,10 @@ fn offer(layer: &mut Rows, plan: &Plan, limit: usize) -> Result<(), ()> {
 }
 
 fn forward(race: &Model) -> Result<Rows, ()> {
+    measured(race, &mut Vec::new())
+}
+
+fn measured(race: &Model, sizes: &mut Vec<usize>) -> Result<Rows, ()> {
     let n = race.weather.len();
     let mut layers = vec![Rows::new(); n + 1];
     let initial = race.start;
@@ -129,6 +133,7 @@ fn forward(race: &Model) -> Result<Rows, ()> {
         offer(&mut layers[0], &root, race.limit)?;
     }
     for start in 0..n {
+        sizes.push(layers[start].len());
         for parent in std::mem::take(&mut layers[start]).into_values() {
             let left = parent.car.fuel;
             let mut options = Vec::new();
@@ -206,6 +211,7 @@ fn forward(race: &Model) -> Result<Rows, ()> {
             }
         }
     }
+    sizes.push(layers[n].len());
     Ok(layers.pop().unwrap())
 }
 
@@ -278,7 +284,24 @@ fn solve(line: &[u8]) {
         println!("I {lap} {reason}");
         return;
     }
-    match forward(&model) {
+    let mut sizes = Vec::new();
+    let rows = measured(&model, &mut sizes);
+    if model.profile && rows.is_ok() {
+        let peak = sizes.iter().max().unwrap();
+        let live = sizes.windows(2).map(|v| v[0] + v[1]).max().unwrap_or(*peak);
+        // The checked solver reserves a packed path for the full 64 laps.
+        let paths = live * 65_usize.div_ceil(12) * 8;
+        print!(
+            "M {} {} {peak} {live} {paths}",
+            model.weather.len(),
+            model.limit
+        );
+        for size in sizes {
+            print!(" {size}");
+        }
+        println!();
+    }
+    match rows {
         Err(()) => println!("B"),
         Ok(rows) if model.alternatives => alternatives(&model, rows),
         Ok(rows) => match best(rows, model.reserve) {

@@ -63,6 +63,12 @@ fn advance(rows: &mut Vec<Row>, slots: &mut Index, parent: &Row,
 
 // Only these two adjacent layers of states and their packed witnesses live.
 pub fn frontier(race: &Race, initial: Car, begin: usize, end: usize) -> Result<Vec<Row>, ()> {
+    let mut sizes = Vec::new();
+    sweep(race, initial, begin, end, &mut sizes)
+}
+
+fn sweep(race: &Race, initial: Car, begin: usize, end: usize,
+         sizes: &mut Vec<usize>) -> Result<Vec<Row>, ()> {
     let mut rows = Vec::new();
     if initial.tyre == 2 {
         if race.limit < 2 { return Err(()); }
@@ -70,8 +76,13 @@ pub fn frontier(race: &Race, initial: Car, begin: usize, end: usize) -> Result<V
     } else {
         rows.push(root(initial));
     }
+    if race.profile { sizes.push(rows.len()); }
     for lap in begin..end {
-        if rows.is_empty() { break; }
+        if rows.is_empty() {
+            if !race.profile { break; }
+            sizes.push(0);
+            continue;
+        }
         let mut slots = Index { basic: [0usize; 196], extra: HashMap::new() };
         let mut next = Vec::new();
         for at in 0..rows.len() {
@@ -89,6 +100,7 @@ pub fn frontier(race: &Race, initial: Car, begin: usize, end: usize) -> Result<V
             }
         }
         rows = next;
+        if race.profile { sizes.push(rows.len()); }
     }
     Ok(rows)
 }
@@ -114,9 +126,10 @@ pub fn unpack(initial: Car, begin: usize, end: usize, row: Row) -> Plan {
     Plan { start, actions, last: row.car, ties: row.ties }
 }
 
-pub fn solve(race: &Race, initial: Car, begin: usize) -> Result<Option<Plan>, ()> {
+pub fn solve(race: &Race, initial: Car, begin: usize,
+             sizes: &mut Vec<usize>) -> Result<Option<Plan>, ()> {
     let end = race.flags.len();
-    let rows = frontier(race, initial, begin, end)?;
+    let rows = sweep(race, initial, begin, end, sizes)?;
     let Some(best) = winner(&rows, race.reserve) else { return Ok(None); };
     Ok(Some(unpack(initial, begin, end, best)))
 }
