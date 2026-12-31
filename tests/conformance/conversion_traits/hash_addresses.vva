@@ -1,0 +1,26 @@
+// expect: value 0
+// witness: {}
+use std::hash::{Hash, Hasher};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+struct Address(usize, u32, u128);
+impl Hasher for Address {
+    fn finish(&self) -> u64 { self.0 as u64 }
+    fn write(&mut self, _: &[u8]) { self.0 += 100; }
+    fn write_u32(&mut self, n: u32) { self.0 += 1; self.1 = n; }
+    fn write_u128(&mut self, n: u128) { self.0 += 10; self.2 = n; }
+    fn write_isize(&mut self, n: isize) { self.0 += n as usize; }
+}
+
+pub fn probe() -> usize {
+    let mut h = Address(0, 0, 0);
+    let a = Ipv4Addr::new(192, 0, 2, 7);
+    let b = Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0xabcd, 1);
+    a.hash(&mut h);
+    if h.0 != 1 || h.1.to_ne_bytes() != a.octets() { return 1; }
+    b.hash(&mut h);
+    if h.0 != 11 || h.2.to_ne_bytes() != b.octets() { return 2; }
+    IpAddr::V6(b).hash(&mut h);
+    if h.0 != 22 { return 3; }
+    0
+}

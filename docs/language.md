@@ -3807,9 +3807,11 @@ Slice/array key sorting and custom ordering traits remain separate work.
 `std::borrow::Cow<'a, B: ?Sized + ToOwned>` is an ordinary enum containing
 `Borrowed(&'a B)` or `Owned(B::Owned)`. `ToOwned::Owned: Borrow<Self>`
 connects the representations: sized `Clone` values own their own type, `str`
-owns `String`, and a cloneable slice owns `Vec<T>`. `clone_into` replaces
-the target using this contract; the sized blanket implementation uses
-`Clone::clone_from`.
+owns `String`, and a cloneable slice owns `Vec<T>`. The sized blanket
+implementation of `clone_into` uses `Clone::clone_from`. For a slice,
+[`clone_into`](../tests/conformance/conversion_traits/slice_clone_into.vva)
+drops excess target elements first, updates the common prefix with
+`clone_from_slice` and appends clones of the remaining elements.
 
 `to_mut` materializes a borrowed value once, then returns a mutable view of the
 owned payload. An already owned payload is reused. `into_owned` materializes
@@ -4164,7 +4166,15 @@ Custom builders use `with_hasher` or `with_capacity_and_hasher`.
 fields, str/String, slices/arrays/Vec, Option, references and Box. References
 hash their referents. String and Vec delegate to their borrowed representations;
 strings terminate their byte sequence, sequences include their length, and
-Option includes its variant. Equal keys must hash equally. Custom `Borrow<Q>`
+Option includes its variant.
+[Integer slices](../tests/conformance/conversion_traits/hash_integer_slices.vva)
+write the length with `write_usize`, then submit the element bytes in one
+`write` call even for an empty slice. The `u8` case passes the slice directly.
+Other integer types use a temporary byte vector. The default `write_usize`
+passes little-endian bytes directly to `write`. [IPv4 and IPv6
+addresses](../tests/conformance/conversion_traits/hash_addresses.vva) use
+`write_u32` and `write_u128` respectively, with the octets in network order
+in the byte stream. Equal keys must hash equally. Custom `Borrow<Q>`
 implementations must preserve the key's equality and hashing meaning.
 
 [Tuples of any arity](../tests/conformance/tuple_comparison/) implement each

@@ -25,7 +25,7 @@ pub trait Hasher {
         while index < 16 { bytes[index] = (value >> (index * 8)) as u8; index += 1; }
         self.write(&bytes);
     }
-    fn write_usize(&mut self, value: usize) { self.write_u64(value as u64); }
+    fn write_usize(&mut self, value: usize) { self.write(&value.to_le_bytes()); }
     fn write_i8(&mut self, value: i8) { self.write_u8(value as u8); }
     fn write_i16(&mut self, value: i16) { self.write_u16(value as u16); }
     fn write_i32(&mut self, value: i32) { self.write_u32(value as u32); }
@@ -183,18 +183,87 @@ impl<T: Hash> Hash for crate::Option<T> {
     }
 }
 impl Hash for () { fn hash<H: Hasher>(&self, state: &mut H) {} }
-impl Hash for u8 { fn hash<H: Hasher>(&self, state: &mut H) { state.write_u8(*self); } }
-impl Hash for u16 { fn hash<H: Hasher>(&self, state: &mut H) { state.write_u16(*self); } }
-impl Hash for u32 { fn hash<H: Hasher>(&self, state: &mut H) { state.write_u32(*self); } }
-impl Hash for u128 { fn hash<H: Hasher>(&self, state: &mut H) { state.write_u128(*self); } }
-impl Hash for u64 { fn hash<H: Hasher>(&self, state: &mut H) { state.write_u64(*self); } }
-impl Hash for usize { fn hash<H: Hasher>(&self, state: &mut H) { state.write_usize(*self); } }
-impl Hash for i8 { fn hash<H: Hasher>(&self, state: &mut H) { state.write_i8(*self); } }
-impl Hash for i16 { fn hash<H: Hasher>(&self, state: &mut H) { state.write_i16(*self); } }
-impl Hash for i32 { fn hash<H: Hasher>(&self, state: &mut H) { state.write_i32(*self); } }
-impl Hash for i128 { fn hash<H: Hasher>(&self, state: &mut H) { state.write_i128(*self); } }
-impl Hash for i64 { fn hash<H: Hasher>(&self, state: &mut H) { state.write_i64(*self); } }
-impl Hash for isize { fn hash<H: Hasher>(&self, state: &mut H) { state.write_isize(*self); } }
+// Integer slices use one byte write, including the empty slice. For widths
+// other than u8 we cannot reinterpret a typed slice as a byte view.
+fn hash_integers<T: Copy, H: Hasher, const N: usize, F: Fn(T) -> [u8; N]>(
+    values: &[T], state: &mut H, bytes: F,
+) {
+    let mut packed: Vec<u8> = Vec::with_capacity(values.len() * N);
+    for value in values { packed.extend_from_slice(&bytes(*value)); }
+    state.write(packed.as_slice());
+}
+impl Hash for u8 {
+    fn hash<H: Hasher>(&self, state: &mut H) { state.write_u8(*self); }
+    fn hash_slice<H: Hasher>(values: &[u8], state: &mut H) {
+        state.write(values);
+    }
+}
+impl Hash for u16 {
+    fn hash<H: Hasher>(&self, state: &mut H) { state.write_u16(*self); }
+    fn hash_slice<H: Hasher>(values: &[u16], state: &mut H) {
+        hash_integers(values, state, |value: u16| value.to_le_bytes());
+    }
+}
+impl Hash for u32 {
+    fn hash<H: Hasher>(&self, state: &mut H) { state.write_u32(*self); }
+    fn hash_slice<H: Hasher>(values: &[u32], state: &mut H) {
+        hash_integers(values, state, |value: u32| value.to_le_bytes());
+    }
+}
+impl Hash for u128 {
+    fn hash<H: Hasher>(&self, state: &mut H) { state.write_u128(*self); }
+    fn hash_slice<H: Hasher>(values: &[u128], state: &mut H) {
+        hash_integers(values, state, |value: u128| value.to_le_bytes());
+    }
+}
+impl Hash for u64 {
+    fn hash<H: Hasher>(&self, state: &mut H) { state.write_u64(*self); }
+    fn hash_slice<H: Hasher>(values: &[u64], state: &mut H) {
+        hash_integers(values, state, |value: u64| value.to_le_bytes());
+    }
+}
+impl Hash for usize {
+    fn hash<H: Hasher>(&self, state: &mut H) { state.write_usize(*self); }
+    fn hash_slice<H: Hasher>(values: &[usize], state: &mut H) {
+        hash_integers(values, state, |value: usize| value.to_le_bytes());
+    }
+}
+impl Hash for i8 {
+    fn hash<H: Hasher>(&self, state: &mut H) { state.write_i8(*self); }
+    fn hash_slice<H: Hasher>(values: &[i8], state: &mut H) {
+        hash_integers(values, state, |value: i8| value.to_le_bytes());
+    }
+}
+impl Hash for i16 {
+    fn hash<H: Hasher>(&self, state: &mut H) { state.write_i16(*self); }
+    fn hash_slice<H: Hasher>(values: &[i16], state: &mut H) {
+        hash_integers(values, state, |value: i16| value.to_le_bytes());
+    }
+}
+impl Hash for i32 {
+    fn hash<H: Hasher>(&self, state: &mut H) { state.write_i32(*self); }
+    fn hash_slice<H: Hasher>(values: &[i32], state: &mut H) {
+        hash_integers(values, state, |value: i32| value.to_le_bytes());
+    }
+}
+impl Hash for i128 {
+    fn hash<H: Hasher>(&self, state: &mut H) { state.write_i128(*self); }
+    fn hash_slice<H: Hasher>(values: &[i128], state: &mut H) {
+        hash_integers(values, state, |value: i128| value.to_le_bytes());
+    }
+}
+impl Hash for i64 {
+    fn hash<H: Hasher>(&self, state: &mut H) { state.write_i64(*self); }
+    fn hash_slice<H: Hasher>(values: &[i64], state: &mut H) {
+        hash_integers(values, state, |value: i64| value.to_le_bytes());
+    }
+}
+impl Hash for isize {
+    fn hash<H: Hasher>(&self, state: &mut H) { state.write_isize(*self); }
+    fn hash_slice<H: Hasher>(values: &[isize], state: &mut H) {
+        hash_integers(values, state, |value: isize| value.to_le_bytes());
+    }
+}
 impl<T0: Hash> Hash for (T0,) {
     fn hash<H: Hasher>(&self, state: &mut H) { self.0.hash(&mut *state); }
 }

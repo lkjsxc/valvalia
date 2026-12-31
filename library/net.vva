@@ -4,14 +4,14 @@ use crate::result::Result::{Err, Ok};
 use crate::str::FromStr;
 use crate::{Option, Result, String};
 
-#[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Ipv4Addr {
     a: u8,
     b: u8,
     c: u8,
     d: u8,
 }
-#[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Ipv6Addr {
     a: u16,
     b: u16,
@@ -43,6 +43,18 @@ pub struct SocketAddrV6 {
 pub enum SocketAddr {
     V4(SocketAddrV4),
     V6(SocketAddrV6),
+}
+
+// Hash each network address as one native integer whose bytes are the octets.
+impl crate::hash::Hash for Ipv4Addr {
+    fn hash<H: crate::hash::Hasher>(&self, state: &mut H) {
+        state.write_u32(u32::from_le_bytes(self.octets()));
+    }
+}
+impl crate::hash::Hash for Ipv6Addr {
+    fn hash<H: crate::hash::Hasher>(&self, state: &mut H) {
+        state.write_u128(u128::from_le_bytes(self.octets()));
+    }
 }
 
 impl Ipv4Addr {

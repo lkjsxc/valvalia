@@ -63,6 +63,13 @@ impl<T: Clone> ToOwned for [T] {
         for value in self { owned.push(value.clone()); }
         owned
     }
+    fn clone_into(&self, target: &mut Vec<T>) {
+        // Drop the excess before replacing the common prefix, then append new items.
+        target.truncate(self.len());
+        let common = target.len();
+        target.clone_from_slice(&self[..common]);
+        target.extend_from_slice(&self[common..]);
+    }
 }
 
 /// A shared view or its owned counterpart; mutation first makes an owned copy.

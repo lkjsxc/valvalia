@@ -1,0 +1,27 @@
+// expect: value 0
+// witness: {}
+// Replacing a prefix must also accept nested owners and views.
+pub fn probe() -> usize {
+    let source = [Box::new(4usize)];
+    let mut boxes = vec![Box::new(2usize)];
+    source[..].clone_into(&mut boxes);
+    if *boxes[0] != 4 { return 1; }
+
+    let rows = [vec![3usize], vec![5]];
+    let mut nested = vec![vec![9usize]];
+    rows[..].clone_into(&mut nested);
+    if nested.len() != 2 || nested[0][0] != 3 || nested[1][0] != 5 { return 2; }
+
+    let pairs = [[6usize, 7]];
+    let mut arrays = vec![[1usize, 2]];
+    pairs[..].clone_into(&mut arrays);
+    if arrays[0] != [6usize, 7] { return 3; }
+
+    let words = ["abc", "d"];
+    let mut views = vec!["x"];
+    words[..].clone_into(&mut views);
+    if views[0] != "abc" || views[1] != "d" { return 4; }
+    words[..0].clone_into(&mut views);
+    if !views.is_empty() { return 5; }
+    0
+}
