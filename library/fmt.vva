@@ -343,6 +343,10 @@ pub fn __valvalia_nested<'a, 'b>(outer: &'a mut Formatter<'b>) -> Formatter<'a> 
         precision: Option::None,
     }
 }
+// Check dynamic counts when arguments are built, even if nobody renders them.
+fn __valvalia_check_count(count: usize) {
+    if count > 65535usize { panic!("Formatting argument out of range"); }
+}
 pub fn __valvalia_settings(formatter: &mut Formatter, width: usize, flags: u8, fill: char) {
     formatter.width = width;
     formatter.flags = flags;

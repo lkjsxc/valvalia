@@ -1,0 +1,13 @@
+// expect: trap R0004
+// entry: main
+// witness: {}
+// runtime-message: Formatting argument out of range
+use std::fmt::{self, Write};
+struct Stop;
+impl fmt::Display for Stop {
+    fn fmt(&self, _f: &mut fmt::Formatter) -> fmt::Result { Err(fmt::Error) }
+}
+pub fn main(_world: World) {
+    let mut s = String::new();
+    let _ = write!(s, "{}{:.*}", Stop, 65536usize, "x");
+}

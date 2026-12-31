@@ -215,7 +215,7 @@ impl Builder<'_, '_> {
         let path = self.compiler.names.library_type("fmt", "Formatter", span)?;
         self.compiler.named_type(&path, &BTreeMap::new(), span)
     }
-    pub(super) fn format_argument(&mut self, expression: a::ExprId, span: a::Span) -> Result<(usize, usize)> {
+    fn format_argument(&mut self, expression: a::ExprId, span: a::Span) -> Result<(usize, usize)> {
         let mut place = self.addressable(expression)?;
         let mut ty = place_type(&self.compiler.types, self.function, &place)
             .ok_or_else(|| err(span, "E_TYPE", "format argument is not addressable"))?;
@@ -227,6 +227,34 @@ impl Builder<'_, '_> {
         }
         let reference = self.borrow(place, false, span.line)?.0;
         Ok((reference, ty))
+    }
+    // Evaluate every argument before checking dynamic counts. A rendering
+    // error can skip later fields, and format_args! may never be rendered.
+    pub(super) fn format_inputs(
+        &mut self, args: &[usize], parts: &[Part], span: a::Span,
+    ) -> Result<Vec<(usize, usize)>> {
+        let mut arguments = Vec::new();
+        for argument in args {
+            arguments.push(self.format_argument(*argument, span)?);
+        }
+        for part in parts {
+            let Part::Value { specification, .. } = part else { continue; };
+            if let Some(index) = &specification.width_argument {
+                self.check_format_count(index, &arguments, span)?;
+            }
+            if let Some(index) = &specification.precision_argument {
+                self.check_format_count(index, &arguments, span)?;
+            }
+        }
+        Ok(arguments)
+    }
+    fn check_format_count(&mut self, index: &str, arguments: &[(usize, usize)], span: a::Span) -> Result<()> {
+        let count = self.format_count(index, arguments, span)?;
+        let unit = self.source_library_call(
+            "fmt", "__valvalia_check_count", BTreeMap::new(), vec![count], span,
+        )?.0;
+        self.cleanup_place(ir::Place::local(unit), span.line);
+        Ok(())
     }
     fn format_count(&mut self, index: &str, arguments: &[(usize, usize)], span: a::Span) -> Result<usize> {
         let types: Vec<usize> = arguments.iter().map(|argument| argument.1).collect();
@@ -302,10 +330,7 @@ impl Builder<'_, '_> {
         } else {
             None
         };
-        let mut arguments = Vec::new();
-        for argument in &args[format_index + 1..] {
-            arguments.push(self.format_argument(*argument, span)?);
-        }
+        let arguments = self.format_inputs(&args[format_index + 1..], &parts, span)?;
         let mut output = None;
         let formatter = if let Some(mut target) = target {
             let mut ty = place_type(&self.compiler.types, self.function, &target)
