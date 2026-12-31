@@ -1,0 +1,37 @@
+// expect: value 12541254
+// witness: {}
+// Keys log their input digits on drop. Values in the same group of three compare equal.
+use std::cell::Cell;
+use std::cmp::Ordering;
+struct Key<'a>(usize, &'a Cell<usize>);
+impl Drop for Key<'_> {
+    fn drop(&mut self) {
+        self.1.set(self.1.get() * 10 + self.0);
+    }
+}
+impl PartialEq for Key<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 / 3 == other.0 / 3
+    }
+}
+impl Eq for Key<'_> {}
+impl PartialOrd for Key<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for Key<'_> {
+    fn cmp(&self, other: &Self) -> Ordering {
+        (self.0 / 3).cmp(&(other.0 / 3))
+    }
+}
+pub fn probe() -> usize {
+    let trace = Cell::new(0usize);
+    let mut row = [5usize, 1, 4, 2];
+    row.sort_by_cached_key(|n| Key(*n, &trace));
+    assert!(row == [1usize, 2, 5, 4]);
+    let mut v = vec![5usize, 1, 4, 2];
+    v.sort_by_cached_key(|n| Key(*n, &trace));
+    assert!(v == [1usize, 2, 5, 4]);
+    trace.get()
+}

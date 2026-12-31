@@ -1,0 +1,22 @@
+// expect: value 12312312341234
+// witness: {}
+// Borrowed last still walks from the front and exhausts the owner.
+pub fn probe() -> usize {
+    let mut a = [1usize, 2, 3, 4];
+    let mut n = 0usize;
+    let mut it = a.chunk_by(|x, y| {
+        n = n * 10 + *x;
+        *y != 3
+    });
+    assert!(it.by_ref().last().unwrap()[0] == 3 && it.next().is_none());
+    let mut jt = a.chunk_by_mut(|x, y| {
+        n = n * 10 + *x;
+        *y != 3
+    });
+    assert!(jt.by_ref().last().unwrap()[0] == 3 && jt.next().is_none());
+    let pieces = a.split_mut(|x| { n = n * 10 + *x; *x == 2 });
+    assert!(pieces.last().unwrap().len() == 2);
+    let inclusive = a.split_inclusive_mut(|x| { n = n * 10 + *x; *x == 2 });
+    assert!(inclusive.last().unwrap().len() == 2);
+    n
+}

@@ -1,0 +1,24 @@
+// expect: value 11222222
+// witness: {}
+// contains calls eq (1). Slice comparisons used for prefixes and suffixes call ne (2).
+use std::cell::Cell;
+struct Key<'a>(usize, &'a Cell<usize>);
+impl PartialEq for Key<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.1.set(self.1.get() * 10 + 1);
+        self.0 == other.0
+    }
+    fn ne(&self, other: &Self) -> bool {
+        self.1.set(self.1.get() * 10 + 2);
+        self.0 != other.0
+    }
+}
+pub fn probe() -> usize {
+    let log = Cell::new(0usize);
+    let row = [Key(1, &log), Key(2, &log), Key(3, &log)];
+    assert!(row.contains(&row[1]));
+    assert!(row.starts_with(&row[..2]) && row.ends_with(&row[1..]));
+    assert!(row.strip_prefix(&row[..1]).unwrap().len() == 2);
+    assert!(row.strip_suffix(&row[2..]).unwrap().len() == 2);
+    log.get()
+}

@@ -1,0 +1,20 @@
+// expect: value 2425
+// witness: {}
+// The final run must be found from the back before writing through it.
+pub fn probe() -> usize {
+    let mut a = [1usize, 2, 3, 4, 5];
+    let mut calls = 0usize;
+    let x = a
+        .chunk_by_mut(|_, _| {
+            calls += 1;
+            calls == 1
+        })
+        .last()
+        .unwrap();
+    let n = calls * 100 + x[0] * 10 + x.len();
+    x[0] += 1;
+    let mut empty: [usize; 0] = [];
+    assert!(empty.chunk_by_mut(|_, _| panic!("empty")).last().is_none());
+    assert!(a[..1].chunk_by_mut(|_, _| panic!("singleton")).last().unwrap()[0] == 1);
+    n * 10 + a[3]
+}

@@ -1,0 +1,29 @@
+// expect: value 151311001412001413
+// witness: {}
+// Each pair of digits gives a lower and an upper bound. Nine marks an absent upper bound.
+fn pair(p: (usize, Option<usize>)) -> usize {
+    p.0 * 10 + p.1.unwrap_or(9)
+}
+pub fn probe() -> usize {
+    let mut a = [1usize, 0, 2, 0];
+    let mut s = a.split_mut(|x| *x == 0);
+    let mut n = pair(s.size_hint());
+    let _ = s.next();
+    n = n * 100 + pair(s.size_hint());
+    let _ = s.next();
+    n = n * 100 + pair(s.size_hint());
+    let _ = s.next();
+    n = n * 100 + pair(s.size_hint());
+    let mut b = [1usize, 0, 2, 0];
+    let mut t = b.split_inclusive_mut(|x| *x == 0);
+    n = n * 100 + pair(t.size_hint());
+    let _ = t.next();
+    n = n * 100 + pair(t.size_hint());
+    let _ = t.next();
+    n = n * 100 + pair(t.size_hint());
+    let mut c = [1usize, 0, 2, 0];
+    let mut u = c.chunk_by_mut(|x, y| x == y);
+    n = n * 100 + pair(u.size_hint());
+    let _ = u.next();
+    n * 100 + pair(u.size_hint())
+}
