@@ -4674,6 +4674,9 @@ A failed `next` uses one position in `take(n)`. A [fold or advance](../tests/con
 uses one per yielded item. [Counting a zero-length prefix](../tests/conformance/library_slice4/take_count_zero.vva)
 leaves the source alone. A reverse fold checks the [length once](../tests/conformance/library_slice4/take_fold_length.vva)
 and [discards the tail](../tests/conformance/library_slice4/take_fold_tail.vva) before its first callback.
+On a reversed iterator, `count` and `last` use a reverse fold. This affects
+[when items drop](../tests/conformance/library_slice4/reversed_take_cleanup.vva)
+and [which empty string slice a spent range selects](../tests/conformance/library_slice4/reversed_string_range.vva).
 
 A [consuming zip fold](../tests/conformance/library_slice4/zip_fold_poll.vva)
 on two arrays stops at the shorter length. A borrowed fold can poll the left

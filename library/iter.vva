@@ -2136,6 +2136,13 @@ fn count_items<I: Iterator>(iterator: &mut I) -> usize {
     total
 }
 impl<I: Iterator + DoubleEndedIterator> Iterator for Rev<I> {
+    // A reverse fold can leave a different final range endpoint than repeated
+    // next_back calls. The caller can reuse that range to index a string.
+    fn __valvalia_count(&mut self) -> usize { self.__valvalia_fold_count() }
+    fn __valvalia_borrowed_count(&mut self) -> usize {
+        fold(&mut *self, 0usize, |count, _| count + 1)
+    }
+    fn __valvalia_last(&mut self) -> Option<I::Item> { self.__valvalia_fold_last(true) }
     fn __valvalia_trusted_len(&self) -> bool { self.iterator.__valvalia_trusted_len() }
     type Item = I::Item;
     fn next(&mut self) -> Option<I::Item> {
@@ -2145,7 +2152,6 @@ impl<I: Iterator + DoubleEndedIterator> Iterator for Rev<I> {
         self.iterator.__valvalia_rfold_next(&mut *state, owned)
     }
     fn size_hint(&self) -> (usize, Option<usize>) { self.iterator.size_hint() }
-    fn __valvalia_count(&mut self) -> usize { count_items(self) }
     fn __valvalia_advance(&mut self, count: usize) -> usize { self.iterator.__valvalia_advance_back(count) }
     fn __valvalia_nth(&mut self, index: usize) -> Option<I::Item> { self.iterator.nth_back(index) }
 }

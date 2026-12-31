@@ -1,0 +1,14 @@
+// expect: value 0
+pub fn probe() -> usize {
+    let text = String::from("aé");
+    let mut counted = 0usize..=2;
+    let mut borrowed = counted.clone();
+    let mut last = counted.clone();
+    if counted.by_ref().rev().count() != 3 { return 1; }
+    if borrowed.by_ref().rev().by_ref().count() != 3 { return 2; }
+    if last.by_ref().rev().last() != Some(0) { return 3; }
+    if text.get(counted) != Some("") { return 4; }
+    if text.get(borrowed) != Some("") { return 5; }
+    if text.get(last) != Some("") { return 6; }
+    0
+}
