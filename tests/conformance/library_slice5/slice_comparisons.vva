@@ -1,0 +1,24 @@
+// expect: value 222222222
+// witness: {}
+// A differing pair short-circuits the comparison. The digits distinguish eq (1) and ne (2).
+use std::cell::Cell;
+struct Key<'a>(usize, &'a Cell<usize>);
+impl PartialEq for Key<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.1.set(self.1.get() * 10 + 1);
+        self.0 == other.0
+    }
+    fn ne(&self, other: &Self) -> bool {
+        self.1.set(self.1.get() * 10 + 2);
+        self.0 != other.0
+    }
+}
+pub fn probe() -> usize {
+    let log = Cell::new(0usize);
+    let row = [Key(1, &log), Key(2, &log), Key(3, &log)];
+    let vec = vec![Key(1, &log), Key(2, &log), Key(4, &log)];
+    assert!(row[0] != row[1]);
+    assert!(row[..2] == vec[..2] && row[..] != vec[..]);
+    assert!(vec != row);
+    log.get()
+}

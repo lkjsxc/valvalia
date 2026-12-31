@@ -1,0 +1,25 @@
+// expect: value 24201435
+// witness: {}
+// A stateful predicate accepts its first pair only. The mutable run starts after a previous next.
+pub fn probe() -> usize {
+    let mut a = [1usize, 2, 3, 4, 5];
+    let mut calls = 0usize;
+    let x = a
+        .chunk_by(|_, _| {
+            calls += 1;
+            calls == 1
+        })
+        .last()
+        .unwrap();
+    let mut n = calls * 100 + x[0] * 10 + x.len();
+    let mut log = 0usize;
+    let mut it = a.chunk_by_mut(|l, r| {
+        log = log * 10 + *l;
+        *r != 2 && *r != 4
+    });
+    assert!(it.next().unwrap() == [1usize]);
+    let y = it.last().unwrap();
+    y[0] += 1;
+    n = n * 10000 + log;
+    n * 10 + a[3]
+}

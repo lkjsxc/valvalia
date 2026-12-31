@@ -1,0 +1,27 @@
+// expect: value 1100000000001200
+// witness: {}
+// Empty split has one group. Empty inclusive splits and runs have none.
+fn pair(p: (usize, Option<usize>)) -> usize {
+    p.0 * 10 + p.1.unwrap_or(9)
+}
+pub fn probe() -> usize {
+    let mut a: [usize; 0] = [];
+    let mut s = a.split_mut(|x| *x == 0);
+    let mut n = pair(s.size_hint());
+    assert!(s.next().unwrap().is_empty());
+    n = n * 100 + pair(s.size_hint());
+    assert!(s.next().is_none());
+    let mut t = a.split_inclusive_mut(|x| *x == 0);
+    n = n * 100 + pair(t.size_hint());
+    assert!(t.next().is_none());
+    n = n * 100 + pair(t.size_hint());
+    let mut u = a.chunk_by_mut(|x, y| x == y);
+    n = n * 100 + pair(u.size_hint());
+    assert!(u.next().is_none());
+    n = n * 100 + pair(u.size_hint());
+    let mut b = [1usize, 2];
+    let mut h = b.split_inclusive_mut(|x| *x == 0);
+    n = n * 100 + pair(h.size_hint());
+    assert!(h.next().unwrap().len() == 2);
+    n * 100 + pair(h.size_hint())
+}

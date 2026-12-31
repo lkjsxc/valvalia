@@ -1,0 +1,21 @@
+// expect: value 15254152421425
+// witness: {}
+// contains and strip_prefix compare receiver elements first. starts_with compares the pattern first.
+use std::cell::Cell;
+struct Key<'a>(usize, &'a Cell<usize>);
+impl PartialEq for Key<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.1.set(self.1.get() * 100 + self.0 * 10 + other.0);
+        self.0 % 3 == other.0 % 3
+    }
+}
+pub fn probe() -> usize {
+    let trace = Cell::new(0usize);
+    let a = [Key(1, &trace), Key(2, &trace), Key(3, &trace)];
+    let b = [Key(4, &trace), Key(5, &trace)];
+    assert!(a.contains(&b[1]));
+    assert!(a.starts_with(&b));
+    assert!(!a.ends_with(&b));
+    assert!(a.strip_prefix(&b).unwrap().len() == 1);
+    trace.get()
+}

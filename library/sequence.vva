@@ -591,48 +591,29 @@ pub trait SequencePrefix<T: PartialEq> {
     fn ends_with(&self, suffix: &[T]) -> bool;
 }
 impl<T: PartialEq> SequencePrefix<T> for [T] {
+    // Stripping compares the receiver first. The two tests compare the pattern first.
     fn strip_prefix<'a>(&'a self, prefix: &[T]) -> Option<&'a [T]> {
-        if self.starts_with(prefix) { Option::Some(&self[prefix.len()..]) } else { Option::None }
+        if prefix.len() <= self.len() && __valvalia_slice_equal(&self[..prefix.len()], prefix) {
+            Option::Some(&self[prefix.len()..])
+        } else { Option::None }
     }
     fn strip_suffix<'a>(&'a self, suffix: &[T]) -> Option<&'a [T]> {
-        if self.ends_with(suffix) { Option::Some(&self[..self.len() - suffix.len()]) } else { Option::None }
+        if suffix.len() <= self.len() && __valvalia_slice_equal(&self[self.len() - suffix.len()..], suffix) {
+            Option::Some(&self[..self.len() - suffix.len()])
+        } else { Option::None }
     }
     fn starts_with(&self, prefix: &[T]) -> bool {
-        if prefix.len() > self.len() {
-            return false;
-        }
-        let mut index = 0usize;
-        while index < prefix.len() {
-            if !(self[index] == prefix[index]) {
-                return false;
-            }
-            index += 1;
-        }
-        true
+        prefix.len() <= self.len() && __valvalia_slice_equal(prefix, &self[..prefix.len()])
     }
     fn ends_with(&self, suffix: &[T]) -> bool {
-        suffix.len() <= self.len() && self[self.len() - suffix.len()..].starts_with(suffix)
+        suffix.len() <= self.len() && __valvalia_slice_equal(suffix, &self[self.len() - suffix.len()..])
     }
 }
 impl<T: PartialEq> SequencePrefix<T> for Vec<T> {
     fn strip_prefix<'a>(&'a self, prefix: &[T]) -> Option<&'a [T]> { self.as_slice().strip_prefix(prefix) }
     fn strip_suffix<'a>(&'a self, suffix: &[T]) -> Option<&'a [T]> { self.as_slice().strip_suffix(suffix) }
-    fn starts_with(&self, prefix: &[T]) -> bool {
-        if prefix.len() > self.len() {
-            return false;
-        }
-        let mut index = 0usize;
-        while index < prefix.len() {
-            if !(self[index] == prefix[index]) {
-                return false;
-            }
-            index += 1;
-        }
-        true
-    }
-    fn ends_with(&self, suffix: &[T]) -> bool {
-        <[T] as SequencePrefix<T>>::ends_with(self.as_slice(), suffix)
-    }
+    fn starts_with(&self, prefix: &[T]) -> bool { self.as_slice().starts_with(prefix) }
+    fn ends_with(&self, suffix: &[T]) -> bool { self.as_slice().ends_with(suffix) }
 }
 
 pub trait SliceCopy<T: Copy> {
@@ -866,7 +847,8 @@ pub fn __valvalia_slice_equal<T: PartialEq>(left: &[T], right: &[T]) -> bool {
     }
     let mut index = 0usize;
     while index < left.len() {
-        if !(left[index] == right[index]) {
+        // Rust stops at the first differing pair, using the element's ne.
+        if left[index] != right[index] {
             return false;
         }
         index += 1;
@@ -1019,6 +1001,10 @@ impl<T, const N: usize> SliceParts<T> for [T; N] {
     fn splitn<'a, F: FnMut(&T) -> bool>(&'a self, n: usize, predicate: F) -> SliceSplitN<'a, T, F> { self.as_slice().splitn(n, predicate) }
 }
 
+// Inclusive splits and runs yield only nonempty groups.
+fn nonempty_groups(left: usize) -> (usize, Option<usize>) {
+    if left == 0 { crate::iter::exact(0) } else { (1, Option::Some(left)) }
+}
 /// Predicate split in which each piece keeps the element that ended it.
 pub struct SplitInclusive<'a, T, F> {
     items: &'a [T],
@@ -1037,7 +1023,7 @@ impl<'a, T, F: FnMut(&T) -> bool> crate::iter::Iterator for SplitInclusive<'a, T
         self.items = &items[end..];
         Option::Some(&items[..end])
     }
-    fn size_hint(&self) -> (usize, Option<usize>) { if self.items.len() == 0 { crate::iter::exact(0) } else { (1, Option::Some(self.items.len())) } }
+    fn size_hint(&self) -> (usize, Option<usize>) { nonempty_groups(self.items.len()) }
 }
 impl<'a, T, F: FnMut(&T) -> bool> crate::iter::DoubleEndedIterator for SplitInclusive<'a, T, F> {
     fn next_back(&mut self) -> Option<&'a [T]> {
@@ -1248,6 +1234,13 @@ impl<'a, T, F: FnMut(&T) -> bool> crate::iter::Iterator for SplitMut<'a, T, F> {
         self.rest = Option::Some(tail);
         Option::Some(group)
     }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        // A final separator leaves an empty group until the next call.
+        match &self.rest {
+            Option::Some(rest) => (1, rest.len().checked_add(1)),
+            Option::None => crate::iter::exact(0),
+        }
+    }
 }
 pub struct SplitInclusiveMut<'a, T, F> { rest: Option<&'a mut [T]>, start: usize, end: usize, predicate: F }
 impl<'a, T, F: FnMut(&T) -> bool> GroupStep for SplitInclusiveMut<'a, T, F> {
@@ -1275,6 +1268,12 @@ impl<'a, T, F: FnMut(&T) -> bool> crate::iter::Iterator for SplitInclusiveMut<'a
         self.rest = Option::Some(tail);
         Option::Some(group)
     }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        match &self.rest {
+            Option::Some(rest) => nonempty_groups(rest.len()),
+            Option::None => crate::iter::exact(0),
+        }
+    }
 }
 pub struct ChunkByMut<'a, T, F> { rest: Option<&'a mut [T]>, start: usize, end: usize, together: F }
 impl<'a, T, F: FnMut(&T, &T) -> bool> GroupStep for ChunkByMut<'a, T, F> {
@@ -1296,6 +1295,21 @@ impl<'a, T, F: FnMut(&T, &T) -> bool> crate::iter::Iterator for ChunkByMut<'a, T
         while end < rest.len() && (self.together)(&rest[end - 1], &rest[end]) { end += 1; }
         let (group, tail) = rest.split_at_mut(end);
         self.rest = Option::Some(tail);
+        Option::Some(group)
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        match &self.rest {
+            Option::Some(rest) => nonempty_groups(rest.len()),
+            Option::None => crate::iter::exact(0),
+        }
+    }
+    // Like a shared run, last needs only the pairs up to the final boundary.
+    fn __valvalia_last(&mut self) -> Option<&'a mut [T]> {
+        let rest = self.rest.take()?;
+        if rest.is_empty() { return Option::None; }
+        let mut start = rest.len() - 1;
+        while start > 0 && (self.together)(&rest[start - 1], &rest[start]) { start -= 1; }
+        let (_, group) = rest.split_at_mut(start);
         Option::Some(group)
     }
 }
@@ -1720,7 +1734,7 @@ pub trait SlicePermute<T> {
 /// every element in its place.
 fn sort_slice<T, F: FnMut(&T, &T) -> bool>(target: &mut [T], mut before: F) {
     let mut order = sorted_positions(target.len(), |left: usize, right: usize| before(&target[left], &target[right]));
-    settle(target, &mut order);
+    settle(&mut order, |slot: usize, from: usize| target.swap(slot, from));
 }
 /// The merge of `stable_sort` over positions, which can be copied, so no run
 /// needs an empty slot. It asks `before` the same questions in the same order.
@@ -1751,14 +1765,14 @@ fn sorted_positions<F: FnMut(usize, usize) -> bool>(count: usize, mut before: F)
     order
 }
 /// Slot `i` receives the element that is now in slot `order[i]`.
-fn settle<T>(target: &mut [T], order: &mut [usize]) {
+fn settle<F: FnMut(usize, usize)>(order: &mut [usize], mut swap: F) {
     for start in 0usize..order.len() {
         // The element of `start` travels ahead until its own slot comes up.
         let mut slot = start;
         loop {
             let from = std::mem::replace(&mut order[slot], slot);
             if from == start { break; }
-            target.swap(slot, from);
+            swap(slot, from);
             slot = from;
         }
     }
@@ -1826,7 +1840,11 @@ impl<T> SlicePermute<T> for [T] {
         let mut keys: Vec<K> = Vec::with_capacity(self.len());
         for index in 0usize..self.len() { keys.push(key(&self[index])); }
         let mut order = sorted_positions(keys.len(), |left: usize, right: usize| keys[left] <= keys[right]);
-        settle(self, &mut order);
+        // Move the keys with the elements so their destructors run in stable sorted order.
+        settle(&mut order, |slot: usize, from: usize| {
+            self.swap(slot, from);
+            keys.swap(slot, from);
+        });
     }
     fn sort_unstable_by<F: FnMut(&T, &T) -> crate::cmp::Ordering>(&mut self, mut compare: F) {
         sort_slice(self, |left: &T, right: &T| compare(left, right) != crate::cmp::Ordering::Greater);
@@ -1986,9 +2004,9 @@ impl<'a, T, F: FnMut(&T, &T) -> bool> crate::iter::Iterator for ChunkBy<'a, T, F
         Option::Some(&items[start..end])
     }
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let left = self.items.len() - self.start;
-        if left == 0 { crate::iter::exact(0) } else { (1, Option::Some(left)) }
+        nonempty_groups(self.items.len() - self.start)
     }
+    fn __valvalia_last(&mut self) -> Option<&'a [T]> { self.next_back() }
 }
 impl<'a, T, F: FnMut(&T, &T) -> bool> crate::iter::DoubleEndedIterator for ChunkBy<'a, T, F> {
     fn next_back(&mut self) -> Option<&'a [T]> {

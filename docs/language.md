@@ -1655,6 +1655,12 @@ with the limits of [`iter_mut`](../tests/conformance/taken/); `chunks_mut` and `
 also have `rev` and `len`. `chunks_exact_mut` has `len` and `into_remainder` but no `rev`
 ([cases](../tests/conformance/group_loops/sized_groups.vva)). A [partly consumed group iterator](../tests/conformance/group_loops/chunk_resume.vva)
 starts a loop on the slice still held after earlier calls to `next` or `next_back`.
+[Mutable splits and runs](../tests/conformance/library_slice5/mutable_group_hints.vva)
+bound their remaining groups without calling the predicate. Only `split_mut`
+can yield a final empty group. Consuming `chunk_by` or `chunk_by_mut` with
+[`last`](../tests/conformance/library_slice5/chunk_by_last.vva) tests adjacent
+pairs from the back. [`by_ref().last()`](../tests/conformance/library_slice5/chunk_by_borrowed_last.vva)
+walks from the front and exhausts the iterator.
 A `for` directly over one borrows each group in place, so such
 [loops nest](../tests/conformance/group_loops/loops.vva). Views of a
 slice as arrays (`as_chunks`, `first_chunk`, `array_windows`, `as_flattened`) are
@@ -1667,6 +1673,12 @@ so duplicates return the same index. `chunks_exact(size)` returns
 `reverse`, `rotate_left`, `swap_with_slice`, `sort`, `sort_by`, `sort_by_key` and
 the unstable names) moves elements by exchanging slots, so it needs no `Clone`
 ([cases](../tests/conformance/library_slice5/slice_permute_owners.vva)).
+`sort_by_cached_key` [drops the keys](../tests/conformance/library_slice5/cached_key_drops.vva)
+in stable sorted order. [Slice equality](../tests/conformance/library_slice5/slice_comparisons.vva)
+checks lengths first, then uses each pair's `!=` in order until a mismatch.
+[`starts_with` and `ends_with`](../tests/conformance/library_slice5/suffix_arguments.vva)
+compare the pattern on the left. `strip_prefix` and `strip_suffix` put the
+matching part of the receiver on the left.
 `copy_within` (for `T: Copy`, with overlap), `clone_from_slice` and `swap_with_slice`
 work on Vec, arrays and subslices and panic on the lengths and ranges that Rust
 rejects ([cases](../tests/conformance/library_slice4/slice_moves.vva)). Fixed arrays offer

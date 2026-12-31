@@ -1,0 +1,24 @@
+// expect: value 5263512536151525
+// witness: {}
+// Vec delegates to the same comparisons. Each pair of digits records the operands in call order.
+use std::cell::Cell;
+struct Key<'a>(usize, &'a Cell<usize>);
+impl PartialEq for Key<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.1.set(self.1.get() * 100 + self.0 * 10 + other.0);
+        self.0 % 3 == other.0 % 3
+    }
+}
+pub fn probe() -> usize {
+    let trace = Cell::new(0usize);
+    let a = vec![Key(1, &trace), Key(2, &trace), Key(3, &trace)];
+    let b = [Key(5, &trace), Key(6, &trace)];
+    assert!(a.ends_with(&b));
+    assert!(!a.starts_with(&b));
+    assert!(a.strip_suffix(&b).unwrap().len() == 1);
+    assert!(a.strip_prefix(&b).is_none());
+    assert!(a.contains(&b[0]));
+    assert!(a.starts_with(&[]) && a.ends_with(&[]));
+    assert!(!b.starts_with(&a) && !b.ends_with(&a));
+    trace.get()
+}
