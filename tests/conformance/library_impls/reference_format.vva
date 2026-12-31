@@ -1,0 +1,20 @@
+// expect: value 7
+use std::fmt::{self, Debug, Display};
+
+struct Label;
+
+impl Display for &Label {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { f.write_str("red") }
+}
+
+impl Debug for &Label {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { f.write_str("blue") }
+}
+
+pub fn probe() -> usize {
+    let label = Label;
+    let view = &label;
+    let deferred = format_args!("{0}:{0:?}", view);
+    if fmt::format(deferred) != "red:blue" { return 0; }
+    format!("{}{:?}", &Label, &Label).len()
+}

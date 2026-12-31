@@ -220,6 +220,8 @@ impl Builder<'_, '_> {
         let mut ty = place_type(&self.compiler.types, self.function, &place)
             .ok_or_else(|| err(span, "E_TYPE", "format argument is not addressable"))?;
         while let Some(inner) = self.compiler.pointee(ty) {
+            if self.compiler.implementations.reference_formatter(self.compiler.source, &self.compiler.types,
+                &self.compiler.applications, ty) { break; }
             place.projections.push(ir::Projection::Deref);
             ty = inner;
         }
