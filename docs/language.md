@@ -4421,6 +4421,9 @@ resume the iterator after the search.
 compare ordered keys extracted from borrowed items. All six consume the iterator,
 return `None` for empty input and otherwise return the selected item. Ties keep
 the first minimum and the last maximum.
+For a nonempty input, the [key forms](../tests/conformance/library_slice4/extrema_key_drop.vva)
+drop the key function and then the source before dropping the winning key.
+For empty input they drop the source first.
 
 For slices and Vec, [`get`](../tests/conformance/pass/iterator_predicates.vva)
 accepts a `usize` index or a `start..` suffix. The index must be less than

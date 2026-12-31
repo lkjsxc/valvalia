@@ -1,0 +1,36 @@
+// expect: value 42
+// witness: {}
+// Items 1..=3 have equal keys 4..=6. The source captures 7 and the key function captures 8.
+use std::cell::RefCell;
+use std::cmp::Ordering;
+
+struct Mark<'a> { id: usize, log: &'a RefCell<Vec<usize>> }
+impl<'a> Mark<'a> {
+    fn mark(&self, id: usize) -> Mark<'a> { Mark { id, log: self.log } }
+}
+impl Drop for Mark<'_> { fn drop(&mut self) { self.log.borrow_mut().push(self.id); } }
+impl PartialEq for Mark<'_> { fn eq(&self, _other: &Self) -> bool { true } }
+impl Eq for Mark<'_> {}
+impl PartialOrd for Mark<'_> { fn partial_cmp(&self, other: &Self) -> Option<Ordering> { Some(self.cmp(other)) } }
+impl Ord for Mark<'_> { fn cmp(&self, _other: &Self) -> Ordering { Ordering::Equal } }
+
+fn trace(end: usize, maximum: bool) -> usize {
+    let log = RefCell::new(Vec::new());
+    let source = Mark { id: 7, log: &log };
+    let key = Mark { id: 8, log: &log };
+    let values = (1usize..end).map(move |id| source.mark(id));
+    let extract = move |v: &Mark<'_>| key.mark(v.id + 3);
+    let kept = if maximum { values.max_by_key(extract) } else { values.min_by_key(extract) };
+    drop(kept);
+    let mut answer = 0usize;
+    for event in log.borrow().iter() { answer = answer * 10 + *event; }
+    answer
+}
+
+pub fn probe() -> usize {
+    assert!(trace(4, false) == 52638741);
+    assert!(trace(4, true) == 41528763);
+    assert!(trace(2, true) == 8741);
+    assert!(trace(1, false) == 78);
+    42
+}

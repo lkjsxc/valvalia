@@ -1552,7 +1552,10 @@ fn extreme_by_key<I: Iterator, K: Ord, F: FnMut(&I::Item) -> K>(
     mut key: F,
     maximum: bool,
 ) -> Option<I::Item> {
-    let mut best = iterator.next()?;
+    let Some(mut best) = iterator.next() else {
+        drop(iterator);
+        return None;
+    };
     let mut best_key = key(&best);
     while let Some(value) = iterator.next() {
         let candidate = key(&value);
@@ -1561,6 +1564,9 @@ fn extreme_by_key<I: Iterator, K: Ord, F: FnMut(&I::Item) -> K>(
             best = value;
         }
     }
+    // Drop the key function and source before the winning key.
+    drop(key);
+    drop(iterator);
     Some(best)
 }
 
