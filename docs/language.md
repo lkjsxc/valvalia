@@ -3671,8 +3671,10 @@ and constrain a numeric result before defaulting. The receiver and trait must
 identify one implementation whose callable bound supplies those types.
 When the body fixes the result constructor, as in
 [`None` or `Vec::new()`](../tests/conformance/closure_values/stored_results.vva),
-the same bound can supply missing scalar or nongeneric nominal types inside
-records, enums, vectors and tuples. It cannot
+the same bound can fill in missing types inside records, enums, vectors and
+tuples. These can include tuples and containers of values, as in
+`Vec<(u8, bool)>`. Inference stops at references and types with lifetime
+parameters. The later call cannot
 [resolve an earlier method call](../tests/conformance/closure_values/reject_stored_result_lookup.vva)
 on an unknown element or
 [make an inferred input lifetime fresh](../tests/conformance/closure_values/reject_stored_result_region.vva).
