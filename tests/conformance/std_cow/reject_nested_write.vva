@@ -1,0 +1,12 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0502"}
+use std::borrow::Cow;
+pub fn probe() -> usize {
+    let mut first = String::from("ab");
+    let words = [first.as_str()];
+    let mut data: Cow<[&str]> = Cow::Borrowed(words.as_slice());
+    let copy = data.to_mut();
+    first.push_str("x");
+    copy[0].len()
+}
+// diagnostic: 9:5: E_BORROW first conflicts with shared borrow held by words[..] (created at 6:18)

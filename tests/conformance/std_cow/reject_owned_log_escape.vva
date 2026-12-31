@@ -1,0 +1,25 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0597"}
+use std::borrow::Cow;
+use std::cell::Cell;
+struct Row<'a> { id: usize, log: &'a Cell<usize> }
+impl<'a> Clone for Row<'a> {
+    fn clone(&self) -> Self {
+        self.log.set(self.log.get() * 10 + self.id);
+        Row { id: self.id, log: self.log }
+    }
+}
+impl<'a> Drop for Row<'a> {
+    fn drop(&mut self) { self.log.set(self.log.get() + 100 * self.id); }
+}
+pub fn probe() -> usize {
+    let result;
+    {
+        let events = Cell::new(0usize);
+        let mut data: Cow<[Row]> = Cow::Owned(vec![Row { id: 4, log: &events }]);
+        data.to_mut()[0].id = 2;
+        result = data.into_owned();
+    }
+    result[0].log.get()
+}
+// diagnostic: 17:5: E_BORROW events conflicts with shared borrow held by result[..].log (created at 21:18)

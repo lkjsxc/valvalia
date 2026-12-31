@@ -3821,6 +3821,12 @@ Ordinary enum cleanup drops each owned payload exactly once. `Borrow`, `AsRef`,
 [`Display`](../tests/conformance/library_impls/cow_display.vva) format the active
 payload. Each requires the trait on both `B` and `B::Owned`.
 Owned payloads that contain views retain those external origins.
+For slices, the [first `to_mut`](../tests/conformance/std_cow/materialize_rows.vva)
+on a borrowed value clones the elements in order. An [owned vector](../tests/conformance/std_cow/reuse_rows.vva)
+is reused without cloning. References inside [cloned](../tests/conformance/std_cow/reject_clone_log_escape.vva)
+or [moved](../tests/conformance/std_cow/reject_owned_log_escape.vva) elements still borrow
+their targets. For example, copying a slice of string views
+[keeps the strings borrowed](../tests/conformance/std_cow/reject_nested_write.vva).
 A `Cow<str>` also compares with str, `&str` and String by `==`
 ([case](../tests/conformance/std_cow/text_equality.vva)).
 `AsRef<str>` and `AsRef<[u8]>` cover String and str, `AsRef<[T]>` covers Vec, slices
