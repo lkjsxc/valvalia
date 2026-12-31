@@ -118,3 +118,9 @@ process. The driver checks for unexpected files in a fresh working directory,
 stderr, status, framing, class, witness and ordering differences. Only the
 two standard streams are granted to the solver. Timed runs alternate route
 order and use identical inputs after one warmup.
+
+## Additional evidence
+
+See [record formats](RECORDS.md) for completed-grid validation. After the
+same builds above, run `python3 -B "$P/regress.py" "$B" 2` to repeat the
+60 classifier controls and check all 1,670 validation records.

@@ -1,0 +1,80 @@
+// Reduce a record to the literal givens and ordered cage members. No search
+// state or inferred constraints occur here. Zero means an open cell.
+pub struct Clue {
+    pub target: usize,
+    pub cells: Vec<usize>,
+}
+
+pub struct Puzzle {
+    pub n: usize,
+    pub side: usize,
+    pub limit: usize,
+    pub grid: Vec<usize>,
+    pub owner: Vec<usize>,
+    pub cages: Vec<Clue>,
+}
+
+pub fn shape(at: usize) -> String {
+    format!("shape {}", at)
+}
+
+fn field(line: &[u8], at: &mut usize) -> Result<usize, String> {
+    match crate::number(line, at) {
+        Some(x) => Ok(x),
+        None => Err(shape(0)),
+    }
+}
+
+pub fn digits(n: usize, raw: &[u8], partial: bool) -> Result<Vec<usize>, String> {
+    if raw.len() != n * n { return Err(shape(raw.len().min(n * n))); }
+    let mut grid = Vec::with_capacity(raw.len());
+    for i in 0..raw.len() {
+        let d = raw[i];
+        if partial && d == b'.' { grid.push(0); }
+        else if d > b'0' && d <= b'0' + n as u8 { grid.push((d - b'0') as usize); }
+        else { return Err(shape(i)); }
+    }
+    Ok(grid)
+}
+
+// Validate the two shapes before reading the partition. A given may
+// contradict other givens without making the input malformed.
+pub fn parse(line: &[u8], answer: Option<&[u8]>) -> Result<(Puzzle, Vec<usize>), String> {
+    let mut pos = 0usize;
+    let n = field(line, &mut pos)?;
+    if (n != 4 && n != 9) || !crate::take(line, &mut pos, b' ') { return Err(shape(0)); }
+    let limit = field(line, &mut pos)?;
+    if !crate::take(line, &mut pos, b' ') { return Err(shape(0)); }
+    let start = pos;
+    while pos < line.len() && line[pos] != b' ' { pos += 1; }
+    let grid = digits(n, &line[start..pos], true)?;
+    let solution = match answer {
+        Some(raw) => digits(n, raw, false)?,
+        None => Vec::new(),
+    };
+    let mut owner = vec![81usize; n * n];
+    let mut cages = Vec::new();
+    while pos < line.len() {
+        if !crate::take(line, &mut pos, b' ') { return Err(shape(0)); }
+        let target = field(line, &mut pos)?;
+        if target == 0 || target > n * (n + 1) / 2 || !crate::take(line, &mut pos, b':') {
+            return Err(shape(0));
+        }
+        let mut cells = Vec::new();
+        loop {
+            let i = field(line, &mut pos)?;
+            if i >= n * n || owner[i] != 81 || cells.len() == n {
+                return Err(format!("partition {}", i));
+            }
+            owner[i] = cages.len();
+            cells.push(i);
+            if !crate::take(line, &mut pos, b',') { break; }
+        }
+        cages.push(Clue { target, cells });
+    }
+    for i in 0..owner.len() {
+        if owner[i] == 81 { return Err(format!("partition {}", i)); }
+    }
+    let side = if n == 4 { 2 } else { 3 };
+    Ok((Puzzle { n, side, limit, grid, owner, cages }, solution))
+}

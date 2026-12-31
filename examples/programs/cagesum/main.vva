@@ -1,3 +1,6 @@
+mod puzzle;
+mod validator;
+
 // Bit d denotes digit d. Each cage retains all full sets of the right
 // cardinality and sum, regardless of the order cells are filled in.
 struct Cage {
@@ -181,6 +184,11 @@ fn solve(line: &[u8]) -> Option<String> {
     Some(result)
 }
 
+fn dispatch(line: &[u8]) -> Option<String> {
+    if line.starts_with(b"V\t") { return Some(validator::reduce(&line[2..])); }
+    solve(line)
+}
+
 pub fn main(mut input: Stdin, mut out: Stdout) {
     let data = input.read_to_end().unwrap();
     let mut start = 0usize;
@@ -188,7 +196,7 @@ pub fn main(mut input: Stdin, mut out: Stdout) {
         if end == data.len() {
             if end == start { break; }
         } else if data[end] != b'\n' { continue; }
-        match solve(&data[start..end]) {
+        match dispatch(&data[start..end]) {
             Some(result) => out.write(result.as_bytes()),
             None => out.write(b"error"),
         }
