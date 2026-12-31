@@ -20,10 +20,11 @@ Ignore trailing bytes within the limit. All multibyte fields are little
 endian. The filesystem label and the contents of the boot code play no role.
 
 Walk physical slots in depth-first order, recording each directory before
-its children. Skip deleted entries, volume labels, long-name slots and
-the two dot entries. A zero first byte ends the directory, even if its
-chain continues. Use the stored ASCII 8.3 alias, with right space padding
-removed. Reject empty stems, internal spaces, non-graphic bytes and FAT
+its children. Skip deleted entries, volume labels and the two dot entries.
+Long-name slots can annotate the next short entry. A zero first byte
+ends the directory, even if its chain continues. Use the stored ASCII
+8.3 alias with right space padding removed.
+Reject empty stems, internal spaces, non-graphic bytes and FAT
 punctuation forbidden in short names. Ignore case flags. Trace each
 directory's allocation independently. Expand the distinct prefix of a
 broken chain, stopping on a previously scanned directory cluster.
@@ -68,6 +69,22 @@ The last two fields are the uncertain cluster's data offset and byte
 length. Unequal header words use `-` and zero. Compare the raw values
 even when both mean end. The traversal still claims the cluster with
 the disputed word, marks its chain `mirror` and follows neither copy.
+
+A `slot` record for each entry gives its ID, short slot byte offset,
+parent's short slot offset (zero for the fixed root), starting cluster,
+physical offset of the first long-name slot and UTF-8 name. The last
+two fields are `-` and `-` when there is no accepted run. The offset
+distinguishes a valid name of `-`. Keep paths in short aliases. Do not
+normalize Unicode or interpret the long name as a host path.
+
+A run starts at a LAST slot, counts down from 1–20 through ordinal 1
+and ends immediately before the short slot in the same directory.
+Require attribute 15, zero type and cluster, and the rotating checksum
+of all 11 alias bytes throughout. Decode 1–255 UTF-16 units in logical
+order. A partial last chunk needs NUL followed by FFFF padding. Reject
+stray padding, broken pairs, characters below U+0020 and
+`" * / : < > ? \ |` (spaces in this list separate characters).
+Damage discards the annotation and preserves the alias.
 
 Per-record damage leaves exit status zero. Fatal failures emit no rows,
 one code plus LF on stderr and exit 2. The codes are `io`, `truncated`
@@ -134,3 +151,9 @@ A mutation shifts data by a sector and must be rejected.
 single-word changes across both copies (seeds 640300–640363).
 Recount all word classes and offsets directly from each image.
 Dropping a discrepancy must fail.
+
+`compare.py 4` checks 48 runs in the fixed root and a fragmented
+directory. They include a split surrogate pair, 255- and 256-unit
+names, deleted slots, broken checksums and bad ordinals. Each run is
+followed by a second copy of the same alias without a run. A changed
+alias must fail the raw-slot check.

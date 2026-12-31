@@ -182,7 +182,78 @@ fn path_of(parent: &str, entry: &[u8]) -> Result<String, &'static str> {
     Ok(path)
 }
 
+// One bounded assembler per live directory, kept across its sector reads.
+struct NameRun {
+    start: usize,
+    count: usize,
+    next: usize,
+    sum: u8,
+    units: [u16; 260],
+}
+
+fn fresh_run() -> NameRun {
+    NameRun { start: 0, count: 0, next: 0, sum: 0, units: [0u16; 260] }
+}
+
+fn collect_slot(run: &mut NameRun, e: &[u8], at: usize) {
+    let n = (e[0] & 31) as usize;
+    if n == 0 || n > 20 || e[0] & 0xa0 != 0 || e[12] != 0 || word(e, 26) != 0 {
+        run.count = 0;
+        return;
+    }
+    if e[0] & 64 != 0 {
+        run.start = at;
+        run.count = n;
+        run.next = n;
+        run.sum = e[13];
+    }
+    if run.count == 0 || run.next != n || e[13] != run.sum {
+        run.count = 0;
+        return;
+    }
+    let offsets = [1usize, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30];
+    for i in 0..13 {
+        run.units[(n - 1) * 13 + i] = word(e, offsets[i]) as u16;
+    }
+    run.next -= 1;
+}
+
+fn take_name(run: &mut NameRun, alias: &[u8]) -> String {
+    let count = run.count;
+    run.count = 0;
+    if count == 0 || run.next != 0 { return String::new(); }
+    let mut check = 0usize;
+    for &b in alias {
+        check = (check / 2 + (check % 2) * 128 + b as usize) % 256;
+    }
+    if check != run.sum as usize { return String::new(); }
+    let mut len = 0;
+    let stop = count * 13;
+    while len < stop && run.units[len] != 0 {
+        let u = run.units[len];
+        if u < 32 || u == 0xffff || (u < 128 && b"\"*/:<>?\\|".contains(&(u as u8))) {
+            return String::new();
+        }
+        len += 1;
+    }
+    if len <= stop - 13 || len > 255 { return String::new(); }
+    if len < stop {
+        for i in len + 1..stop {
+            if run.units[i] != 0xffff { return String::new(); }
+        }
+    }
+    match String::from_utf16(&run.units[..len]) {
+        Ok(text) => text,
+        Err(_) => String::new(),
+    }
+}
+
 struct Row {
+    slot: usize,
+    parent: usize,
+    first: usize,
+    anchor: usize,
+    long: String,
     path: String,
     size: usize,
     directory: bool,
@@ -257,7 +328,7 @@ fn record(w: &mut Walk, mut row: Row) {
 }
 
 fn sector(file: &mut ReadFile, g: &Layout, w: &mut Walk, parent: &str, depth: usize,
-          number: usize, count: usize) -> Result<bool, &'static str> {
+          parent_slot: usize, run: &mut NameRun, number: usize, count: usize) -> Result<bool, &'static str> {
     let mut block = [0u8; SECTOR];
     fill(file, number * SECTOR, &mut block)?;
     for i in 0..count {
@@ -265,14 +336,25 @@ fn sector(file: &mut ReadFile, g: &Layout, w: &mut Walk, parent: &str, depth: us
         w.slots += 1;
         let e = &block[i * 32..i * 32 + 32];
         if e[0] == 0 { return Ok(true); }
+        let slot = number * SECTOR + i * 32;
+        if e[0] != 0xe5 && e[11] == 15 {
+            collect_slot(run, e, slot);
+            continue;
+        }
         if e[0] == 0xe5 || e[11] & 8 != 0 ||
-            &e[..11] == b".          " || &e[..11] == b"..         " { continue; }
+            &e[..11] == b".          " || &e[..11] == b"..         " {
+            run.count = 0;
+            continue;
+        }
         if w.rows.len() == 128 { return Err("entry-limit"); }
         let path = path_of(parent, e)?;
         let directory = e[11] & 16 != 0;
-        let mut row = Row { path: path.clone(), size: wide(e, 28), directory,
+        let first = word(e, 26);
+        let long = take_name(run, &e[..11]);
+        let mut row = Row { slot, parent: parent_slot, first, anchor: run.start, long,
+                            path: path.clone(), size: wide(e, 28), directory,
                             chain: Vec::new(), status: String::new(), peers: String::new() };
-        let status = trace(g, w, &mut row, word(e, 26))?;
+        let status = trace(g, w, &mut row, first)?;
         row.status = status.to_string();
         let index = w.rows.len();
         record(w, row);
@@ -286,6 +368,8 @@ fn sector(file: &mut ReadFile, g: &Layout, w: &mut Walk, parent: &str, depth: us
 fn descend(file: &mut ReadFile, g: &Layout, w: &mut Walk, path: &str, depth: usize,
            index: usize) -> Result<(), &'static str> {
     if depth > 16 { return Err("depth-limit"); }
+    let parent_slot = w.rows[index].slot;
+    let mut run = fresh_run();
     let mut i = 0;
     while i < w.rows[index].chain.len() {
         let c = w.rows[index].chain[i];
@@ -294,7 +378,7 @@ fn descend(file: &mut ReadFile, g: &Layout, w: &mut Walk, path: &str, depth: usi
         w.scanned[c] = true;
         let first = g.data + (c - 2) * g.stride;
         for j in 0..g.stride {
-            if sector(file, g, w, path, depth, first + j, 16)? { return Ok(()); }
+            if sector(file, g, w, path, depth, parent_slot, &mut run, first + j, 16)? { return Ok(()); }
         }
         i += 1;
     }
@@ -331,15 +415,29 @@ fn map_regions(out: &mut String, g: &Layout) {
     region(out, "slack", g.data + complete, g.total - g.data - complete);
 }
 
+fn slots(out: &mut String, rows: &[Row]) {
+    let mut id = 0;
+    for row in rows {
+        id += 1;
+        out.push_str(&format!("slot\t{}\t{}\t{}\t{}\t", id, row.slot, row.parent, row.first));
+        if row.long.is_empty() {
+            out.push_str("-\t-\n");
+        } else {
+            out.push_str(&format!("{}\t{}\n", row.anchor, row.long));
+        }
+    }
+}
+
 fn catalog(file: &mut ReadFile) -> Result<String, &'static str> {
     let g = geometry(file)?;
     let tables = read_tables(file, &g)?;
     let mut w = Walk { tables, rows: Vec::new(), marks: vec![0usize; g.end],
                        scanned: vec![false; g.end], claims: 0, slots: 0 };
+    let mut run = fresh_run();
     let mut slot = 0;
     while slot < g.slots {
         let count = (g.slots - slot).min(16);
-        if sector(file, &g, &mut w, "", 0, g.root + slot / 16, count)? { break; }
+        if sector(file, &g, &mut w, "", 0, 0, &mut run, g.root + slot / 16, count)? { break; }
         slot += count;
     }
     let mut result = String::new();
@@ -357,6 +455,7 @@ fn catalog(file: &mut ReadFile) -> Result<String, &'static str> {
     }
     map_regions(&mut result, &g);
     copies(&mut result, &g, &w.tables);
+    slots(&mut result, &w.rows);
     Ok(result)
 }
 

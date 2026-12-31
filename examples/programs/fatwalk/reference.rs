@@ -214,6 +214,72 @@ fn runs(blocks: &[usize]) -> String {
         .join(",")
 }
 
+fn long_name(run: &[&[u8]], alias: &[u8]) -> Option<String> {
+    if run.is_empty() || run.len() > 20 {
+        return None;
+    }
+    let checksum = alias
+        .iter()
+        .fold(0u8, |s, b| s.rotate_right(1).wrapping_add(*b));
+    let mut units = Vec::new();
+    for (index, raw) in run.iter().rev().enumerate() {
+        let last = index + 1 == run.len();
+        let ordinal = (index + 1) as u8 | if last { 0x40 } else { 0 };
+        if raw[0] != ordinal || raw[12] != 0 || raw[13] != checksum || le(&raw[26..]) != 0 {
+            return None;
+        }
+        for area in [&raw[1..11], &raw[14..26], &raw[28..32]] {
+            units.extend(area.chunks_exact(2).map(|pair| le(pair) as u16));
+        }
+    }
+    if let Some(i) = units.iter().position(|&u| u == 0) {
+        if i <= units.len() - 13 || units[i + 1..].iter().any(|&u| u != 0xffff) {
+            return None;
+        }
+        units.truncate(i);
+    }
+    if units.len() > 255 || units.contains(&0xffff) {
+        return None;
+    }
+    let name = String::from_utf16(&units).ok()?;
+    if name
+        .chars()
+        .any(|ch| ch < ' ' || "\"*/:<>?\\|".contains(ch))
+    {
+        return None;
+    }
+    Some(name)
+}
+
+struct Entry {
+    slot: usize,
+    parent: usize,
+    first: usize,
+    long: Option<(usize, String)>,
+    path: String,
+    size: usize,
+    dir: bool,
+    chain: Vec<usize>,
+    reason: &'static str,
+}
+
+fn append_slots(rows: &[Entry], text: &mut String) {
+    for (i, row) in rows.iter().enumerate() {
+        *text += &format!(
+            "slot\t{}\t{}\t{}\t{}\t",
+            i + 1,
+            row.slot,
+            row.parent,
+            row.first
+        );
+        if let Some((offset, name)) = &row.long {
+            *text += &format!("{offset}\t{name}\n");
+        } else {
+            *text += "-\t-\n";
+        }
+    }
+}
+
 enum Work<'a> {
     Entries(&'a [u8], String, usize),
     Cluster(usize, String, usize),
@@ -224,6 +290,8 @@ fn index(card: Card) -> Check<String> {
     let mut visited = HashSet::new();
     let mut owners: HashMap<usize, Vec<usize>> = HashMap::new();
     let mut rows = vec![];
+    let mut pending = vec![Vec::<&[u8]>::new(); 17];
+    let mut parents = [0usize; 17];
     let mut claims = 8192;
     let mut slots = 0;
     // A directory's pending continuations have the same depth and parent.
@@ -251,6 +319,16 @@ fn index(card: Card) -> Check<String> {
             continue;
         }
         work.push(Work::Entries(tail, parent.clone(), depth));
+        let run = &mut pending[depth];
+        if e[0] != 229 && e[11] == 15 {
+            if e[0] & 0x40 != 0 || run.len() == 20 {
+                run.clear();
+            }
+            run.push(e);
+            continue;
+        }
+        let long = long_name(run, &e[..11]).map(|name| (card.offset(run[0]), name));
+        run.clear();
         if e[0] == 229 || e[11] & 8 != 0 || matches!(&e[..11], b".          " | b"..         ") {
             continue;
         }
@@ -269,22 +347,33 @@ fn index(card: Card) -> Check<String> {
         }
         let size = dword(&e[28..]);
         let dir = e[11] & 16 != 0;
-        let kind = if dir { "D" } else { "F" };
+        let slot = card.offset(e);
         let (chain, reason) = card.follow(e, dir, size, &mut claims)?;
         let id = rows.len() + 1;
         for &block in &chain {
             owners.entry(block).or_default().push(id);
         }
-        let extents = runs(&chain);
-        rows.push(format!("{id}\t{kind}\t{path}\t{size}\t{extents}\t{reason}"));
         if dir {
             if depth == 16 {
                 return Err("depth-limit");
             }
-            for c in chain.into_iter().rev() {
+            parents[depth + 1] = slot;
+            pending[depth + 1].clear();
+            for &c in chain.iter().rev() {
                 work.push(Work::Cluster(c, path.clone(), depth + 1));
             }
         }
+        rows.push(Entry {
+            slot,
+            parent: parents[depth],
+            first: le(&e[26..]),
+            long,
+            path,
+            size,
+            dir,
+            chain,
+            reason,
+        });
     }
     let mut conflicts = vec![BTreeSet::new(); rows.len()];
     for group in owners.values().filter(|list| list.len() > 1) {
@@ -293,8 +382,16 @@ fn index(card: Card) -> Check<String> {
         }
     }
     let mut text = String::new();
-    for (row, peers) in rows.into_iter().zip(conflicts) {
-        text += &row;
+    for (i, (row, peers)) in rows.iter().zip(conflicts).enumerate() {
+        let kind = if row.dir { "D" } else { "F" };
+        text += &format!(
+            "{}\t{kind}\t{}\t{}\t{}\t{}",
+            i + 1,
+            row.path,
+            row.size,
+            runs(&row.chain),
+            row.reason
+        );
         if !peers.is_empty() {
             text += "+shared=";
             text += &peers
@@ -307,6 +404,7 @@ fn index(card: Card) -> Check<String> {
     }
     card.append_map(&mut text);
     card.append_copies(&mut text);
+    append_slots(&rows, &mut text);
     Ok(text)
 }
 
