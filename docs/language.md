@@ -3914,8 +3914,18 @@ conversion from Vec, also as `VecDeque::from(vec)`. `iter_mut` first moves a rin
 passes the end of its storage to the start, because an iterator holds one exclusive
 slice. The cells are optional, so there is no `make_contiguous` or `as_slices`.
 Growth and wraparound preserve logical order. Truncate and cleanup destroy
-removed elements in forward logical order. It shares the existing heap-element
-and view restrictions. The intrinsic types `Vec` and `Box` can be
+removed elements in [forward logical order](../tests/conformance/std_collections/deque_edit_drop.vva).
+
+A recursive record in a deque can carry a shared view through
+[growth across the end of the buffer](../tests/conformance/container_views/recursive_deque_grow.vva)
+and [insertion or removal on either side](../tests/conformance/container_views/recursive_deque_edit.vva).
+The view can outlive the deque if its source stays alive. The source must
+outlive each use of the view, whether the record
+[stays in the deque](../tests/conformance/container_views/reject_recursive_deque_grow.vva)
+or [leaves it](../tests/conformance/container_views/reject_recursive_deque_remove.vva).
+The usual heap-element and view restrictions apply.
+
+The intrinsic types `Vec` and `Box` can be
 [imported through std](../tests/conformance/prelude_names/hosted_containers.vva)
 or alloc, including through a renamed crate or module.
 

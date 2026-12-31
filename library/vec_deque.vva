@@ -34,11 +34,17 @@ impl<T> VecDeque<T> {
         if capacity < required { capacity = required; }
         let mut slots: Vec<Option<T>> = Vec::new();
         while slots.len() < capacity { slots.push(None); }
+        // A view inside a recursive element can otherwise keep the receiver
+        // borrowed across the next slot transfer. Move the buffer, as in both
+        // carry methods below, after allocating its replacement.
+        let mut old = std::mem::replace(&mut self.slots, Vec::new());
         let mut index = 0usize;
+        let mut source = self.head;
         while index < self.length {
-            let source = self.physical(index);
-            slots[index] = self.slots[source].take();
+            slots[index] = old[source].take();
             index += 1;
+            source += 1;
+            if source == old.len() { source = 0; }
         }
         self.slots = slots;
         self.head = 0;
@@ -93,27 +99,33 @@ impl<T> VecDeque<T> {
     /// receives the one before it. Returns what the last cell held.
     fn carry_back(&mut self, first: usize, last: usize, mut cell: Option<T>) -> Option<T> {
         let mut position = self.physical(first);
+        let mut slots = std::mem::replace(&mut self.slots, Vec::new());
         let mut left = last - first;
         loop {
-            cell = std::mem::replace(&mut self.slots[position], cell);
-            if left == 0 { return cell; }
+            cell = std::mem::replace(&mut slots[position], cell);
+            if left == 0 { break; }
             left -= 1;
             position += 1;
-            if position == self.slots.len() { position = 0; }
+            if position == slots.len() { position = 0; }
         }
+        self.slots = slots;
+        cell
     }
     /// The same from the back: each cell receives the one after it. Returns
     /// what the first cell held.
     fn carry_front(&mut self, first: usize, last: usize, mut cell: Option<T>) -> Option<T> {
         let mut position = self.physical(last);
+        let mut slots = std::mem::replace(&mut self.slots, Vec::new());
         let mut left = last - first;
         loop {
-            cell = std::mem::replace(&mut self.slots[position], cell);
-            if left == 0 { return cell; }
+            cell = std::mem::replace(&mut slots[position], cell);
+            if left == 0 { break; }
             left -= 1;
-            if position == 0 { position = self.slots.len(); }
+            if position == 0 { position = slots.len(); }
             position -= 1;
         }
+        self.slots = slots;
+        cell
     }
     /// Place value before the element at index, moving the shorter side.
     pub fn insert(&mut self, index: usize, value: T) {

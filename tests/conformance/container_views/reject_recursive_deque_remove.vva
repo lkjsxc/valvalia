@@ -1,0 +1,23 @@
+// expect: reject E_BORROW 13
+// witness: {"rustAccept":false,"rustCode":"E0597"}
+use std::collections::VecDeque;
+
+struct Node<'a> {
+    id: &'a usize,
+    children: Vec<Option<Node<'a>>>,
+}
+
+pub fn probe() -> usize {
+    let far = 1usize;
+    let id;
+    {
+        let near = 2usize;
+        let mut nodes = VecDeque::new();
+        nodes.push_back(Node { id: &far, children: Vec::new() });
+        nodes.push_back(Node { id: &near, children: Vec::new() });
+        nodes.push_back(Node { id: &far, children: Vec::new() });
+        id = nodes.remove(1).unwrap().id;
+    }
+    *id
+}
+// diagnostic: 13:5: E_BORROW near conflicts with shared borrow held by id (created at 19:14)
