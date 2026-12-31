@@ -4625,6 +4625,11 @@ iterators and adapters give Rust's bounds, and a program's own `size_hint` passe
 through adapters. On [empty text](../tests/conformance/library_slice4/empty_ascii_hint.vva),
 `split_ascii_whitespace` starts with an upper bound of one. The first call to
 `next` or `next_back` returns `None` and lowers the bound to zero.
+[`String::drain`](../tests/conformance/library_slice4/string_drain_hint.vva)
+uses the remaining UTF-8 byte count like `chars`.
+[`str::escape_default`](../tests/conformance/library_slice4/string_escape_hint.vva)
+counts only the characters left in an escape in progress. The count is exact
+when no further input remains.
 `flatten` and `flat_map` [know](../tests/conformance/library_slice6/flatten_hints.vva)
 the fixed size of arrays and that an Option, a Result or `once` gives at most one item.
 The set operations do not narrow by how the two sets overlap. `fuse` ends for good at the

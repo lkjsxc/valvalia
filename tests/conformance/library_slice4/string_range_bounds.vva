@@ -1,0 +1,33 @@
+// expect: value 0
+// Each bound is requested once. The final byte can still be included.
+use std::cell::Cell;
+use std::ops::{Bound, RangeBounds};
+struct Window<'a> { log: &'a Cell<usize>, lo: usize, hi: usize }
+impl RangeBounds<usize> for Window<'_> {
+    fn start_bound(&self) -> Bound<&usize> {
+        self.log.set(self.log.get() * 10 + 1);
+        Bound::Excluded(&self.lo)
+    }
+    fn end_bound(&self) -> Bound<&usize> {
+        self.log.set(self.log.get() * 10 + 2);
+        Bound::Included(&self.hi)
+    }
+}
+impl Drop for Window<'_> { fn drop(&mut self) { self.log.set(self.log.get() * 10 + 3); } }
+pub fn probe() -> usize {
+    let log = Cell::new(0usize);
+    let mut s = String::from("é🦀x");
+    s.replace_range(Window { log: &log, lo: 1, hi: 5 }, "Ω");
+    if s != "éΩx" || log.get() != 123 { return 1; }
+    let mut d = s.drain(Window { log: &log, lo: 1, hi: 3 });
+    if log.get() != 123123 || d.next() != Some('Ω') { return 2; }
+    drop(d);
+    if s != "éx" || s.drain(2..=1).count() != 0 { return 3; }
+    s.replace_range(3..=2, "!");
+    if s != "éx!" { return 4; }
+    let mut v = vec![1, 2, 3, 4];
+    v.copy_within(1..=2, 2);
+    if v != [1, 2, 2, 3] { return 5; }
+    if v.drain(2..=1).count() != 0 || v.drain(2..=3).sum::<i32>() != 5 { return 6; }
+    0
+}

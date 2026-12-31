@@ -1380,18 +1380,27 @@ impl<T, const N: usize> SliceGroups<T> for [T; N] {
 
 /// Normalize a usize range against a length, panicking as slice indexing does.
 pub fn checked_range<R: crate::range::RangeBounds<usize>>(range: &R, len: usize) -> (usize, usize) {
-    let start = match range.start_bound() {
-        crate::range::Bound::Included(start) => *start,
-        crate::range::Bound::Excluded(start) => *start + 1,
-        crate::range::Bound::Unbounded => 0usize,
-    };
+    // Ask for both bounds once, in order. Check before adding one so that
+    // usize::MAX reports an invalid range instead of arithmetic overflow.
+    let first = range.start_bound();
     let end = match range.end_bound() {
-        crate::range::Bound::Included(end) => *end + 1,
+        crate::range::Bound::Included(end) => {
+            if *end >= len { panic!("range end index out of range for slice"); }
+            *end + 1
+        }
         crate::range::Bound::Excluded(end) => *end,
         crate::range::Bound::Unbounded => len,
     };
-    if start > end { panic!("slice index starts after its end"); }
     if end > len { panic!("range end index out of range for slice"); }
+    let start = match first {
+        crate::range::Bound::Included(start) => *start,
+        crate::range::Bound::Excluded(start) => {
+            if *start >= end { panic!("slice index starts after its end"); }
+            *start + 1
+        }
+        crate::range::Bound::Unbounded => 0usize,
+    };
+    if start > end { panic!("slice index starts after its end"); }
     (start, end)
 }
 

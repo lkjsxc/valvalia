@@ -1,0 +1,5 @@
+// expect: trap R0004
+pub fn probe() -> usize {
+    let mut s = String::from("é");
+    s.truncate(1); s.len()
+}

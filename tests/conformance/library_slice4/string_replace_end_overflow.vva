@@ -1,0 +1,7 @@
+// expect: trap R0004
+// An inclusive upper bound must be below the length.
+pub fn probe() -> usize {
+    let mut s = String::from("é");
+    s.replace_range(..=usize::MAX, "");
+    s.len()
+}

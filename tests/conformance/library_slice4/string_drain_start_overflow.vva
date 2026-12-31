@@ -1,0 +1,7 @@
+// expect: trap R0004
+// An excluded lower bound must be below the end before we add one to it.
+use std::ops::Bound;
+pub fn probe() -> usize {
+    let mut s = String::from("é");
+    s.drain((Bound::Excluded(usize::MAX), Bound::Unbounded)).count()
+}
