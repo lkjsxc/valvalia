@@ -18,16 +18,16 @@ exit status. It never opens a path.
 
 ## Try it
 
-From the repository root with a [built compiler](../../README.md#bootstrap-and-use),
+From the repository root with a [built compiler](../../../README.md#bootstrap-and-use),
 encode a row of 63 opaque black RGB pixels and recover it.
 
 ```sh
-target/valvalia build examples/qoi -o target/qoi-tool
+target/valvalia build examples/programs/qoi -o target/qoi-tool
 head -c 189 /dev/zero > target/black.rgb
 target/qoi-tool encode 63 1 3 0 < target/black.rgb > target/black.qoi
 od -An -tx1 -j14 -N2 target/black.qoi
 target/qoi-tool decode < target/black.qoi | cmp - target/black.rgb
-target/valvalia test examples/qoi --jobs 1
+target/valvalia test examples/programs/qoi --jobs 1
 ```
 
 `encode WIDTH HEIGHT CHANNELS COLORSPACE` accepts tightly packed rows,
@@ -52,7 +52,7 @@ The check verifies both SHA-256 digests before using them.
 mkdir -p target/qoi
 curl -fL https://raw.githubusercontent.com/phoboslab/qoi/ffb2d2cb74a1de60819b21b939f7209aa53e91c1/qoi.h -o target/qoi/qoi.h
 curl -fL https://qoiformat.org/qoi_test_images.zip -o target/qoi/qoi_test_images.zip
-python3 examples/qoi/check.py target/valvalia
+python3 examples/programs/qoi/check.py target/valvalia
 ```
 
 For each of the eight [official pairs](https://qoiformat.org/), both

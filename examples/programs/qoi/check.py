@@ -13,7 +13,7 @@ from zipfile import ZipFile
 from PIL import Image
 
 SOURCE = Path(__file__).resolve().parent
-INPUTS = SOURCE.parents[1] / "target" / "qoi"
+INPUTS = SOURCE.parents[2] / "target" / "qoi"
 PAIR_COUNT = 8
 GRANTS = [flag for name in ("args", "input", "out", "errors", "status")
           for flag in ("--grant", name)]

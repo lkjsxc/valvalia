@@ -26,12 +26,12 @@ target/valvalia run examples/synchronise.vva --engine interpreter
 
 ## Quite OK Image
 
-[QOI](qoi/README.md) compresses RGB or RGBA pixels and decodes a QOI file.
+[QOI](programs/qoi/README.md) compresses RGB or RGBA pixels and decodes a QOI file.
 Only the entry has I/O authority. The full check compares both engines
 with the C encoder and all eight official PNGs.
 
 ```sh
-target/valvalia test examples/qoi --jobs 1
+target/valvalia test examples/programs/qoi --jobs 1
 ```
 
 ## A length before its body
