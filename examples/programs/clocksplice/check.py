@@ -14,6 +14,7 @@ import time
 
 from build import (BUILD, FLAGS, GRANTS, HERE, V, atomic, identity, receipts,
                    sha, sources, verify_artifact)
+from chunks import chunk_batches, chunk_limits, frame_errors
 from points import index_limits, original_answers, point_batches
 from regression import BATCH, REPEATS, SEEDS, SHIFT, boundaries, check_translation, seeded, translate
 
@@ -58,16 +59,32 @@ def original():
     return groups
 
 
-def points():
-    return [Batch(*case) for generator in (point_batches, index_limits) for case in generator()]
+def cases(*generators):
+    def build():
+        return [Batch(*case) for generator in generators for case in generator()]
+    return build
 
 
-SUITES = {"original": original, "points": points}
+SUITES = {
+    "original": original,
+    "points": cases(point_batches, index_limits),
+    "chunks": cases(chunk_batches, chunk_limits, frame_errors),
+}
 
 
 def population(suite):
     if suite == "all":
-        return [g for cases in SUITES.values() for g in cases()]
+        return [g for build in SUITES.values() for g in build()]
+    if suite == "checkpoint":
+        # Keep field, boundary and one full seed batch. Replay a fixed
+        # control from every earlier feature and all newly added cases.
+        result = original()[:3]
+        previous = list(SUITES)[1:-1]
+        for name in previous:
+            index = 2 if name == "chunks" else 0
+            result.append(SUITES[name]()[index])
+        result.extend(SUITES[next(reversed(SUITES))]())
+        return result
     return SUITES[suite]()
 
 
@@ -115,6 +132,16 @@ def witness(batch, oracle):
         want = 5 if batch.name == "index-limit" else 100 * batch.count
         if stats["point_queries"] != want:
             raise AssertionError(f"missing point queries in {batch.name}")
+    if batch.name.startswith(("splits-", "schedules-", "chunk-", "framing")):
+        lines = out.splitlines()
+        headers = [r.split() for r in lines if r.startswith(b"session ")]
+        errors = sum(r.startswith(b"error ") for r in lines)
+        if errors + sum(r.startswith(b"ok ") for r in lines) != batch.count:
+            raise AssertionError("partial or duplicated session")
+        peak = max((int(r[4]) for r in headers), default=0)
+        if peak > 256:
+            raise AssertionError("partial record exceeded limit")
+        stats.update(framed=len(headers), errors=errors, peak_buffer=peak)
     return stats
 
 
@@ -237,7 +264,7 @@ def run(args, path, groups):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ledger", required=True)
-    parser.add_argument("--suite", choices=["all", *SUITES], default="all")
+    parser.add_argument("--suite", choices=["all", "checkpoint", *SUITES], default="all")
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--interrupt-after", type=int)
     parser.add_argument("--time", action="store_true")

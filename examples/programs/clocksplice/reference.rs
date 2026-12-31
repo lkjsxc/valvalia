@@ -50,19 +50,53 @@ struct State {
     clock: Option<i128>,
 }
 
-fn trace(line: &[u8]) -> Result<(), &'static str> {
-    if line.len() > 65536 {
+// Decode the transport in full, independently of the streaming reader.
+fn session(line: &[u8]) -> Option<(u64, Vec<u8>)> {
+    let end = line.iter().position(|&b| b == b':')?;
+    let name = &line[1..end];
+    if name.is_empty() || name.len() > 20 || !name.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let id = std::str::from_utf8(name).ok()?.parse().ok()?;
+    let data = line[end + 1..]
+        .iter()
+        .copied()
+        .filter(|&b| b != b'|')
+        .collect();
+    Some((id, data))
+}
+
+fn trace(line: &[u8], id: Option<u64>, pos: &mut usize) -> Result<(), &'static str> {
+    if id.is_none() && line.len() > 65536 {
         return Err("Length");
     }
-    if !line.is_ascii() {
+    if id.is_none() && !line.is_ascii() {
         return Err("Encoding");
     }
     let mut states: BTreeMap<u32, State> = BTreeMap::new();
     let mut anchors: BTreeMap<(u32, usize), Markers> = BTreeMap::new();
     let mut events = Vec::new();
     let mut requests = Vec::new();
-    for (i, record) in std::str::from_utf8(line).unwrap().split(';').enumerate() {
-        if i >= 1024 {
+    let (mut count, mut peak, mut start) = (0, 0, 0);
+    for raw in line.split(|&b| b == b';') {
+        *pos = start;
+        let end = start + raw.len();
+        if id.is_some() {
+            let limit = 256.min(65536 - start);
+            if let Some(i) = raw.iter().take(limit).position(|b| !b.is_ascii()) {
+                *pos += i;
+                return Err("Encoding");
+            }
+            if raw.len() > limit || (end == 65536 && end < line.len()) {
+                *pos += limit;
+                return Err("Length");
+            }
+        }
+        let record = std::str::from_utf8(raw).unwrap();
+        peak = peak.max(raw.len());
+        start = end + 1;
+        count += 1;
+        if count > 1024 {
             return Err("Count");
         }
         let fields: Vec<_> = record.split_ascii_whitespace().collect();
@@ -103,21 +137,29 @@ fn trace(line: &[u8]) -> Result<(), &'static str> {
                 m.insert(sample, (tick, m.len()));
             }
         } else {
-            events.push((key, sample));
+            events.push((key, sample, *pos));
         }
     }
 
     let resets: usize = states.values().map(|s| s.epoch).sum();
+    if let Some(id) = id {
+        println!("session {id} {} {count} {peak}", line.len());
+    }
     println!("ok {resets} {}", events.len());
     let mut rows = BTreeMap::new();
-    for (ordinal, (key @ (device, epoch), x)) in events.into_iter().enumerate() {
+    for (ordinal, (key @ (device, epoch), x, at)) in events.into_iter().enumerate() {
         let (order, result) = match locate(&anchors[&key], x) {
             Ok((t, segment)) => (t, format!("{t} {segment}")),
             Err(reason) => (i128::MAX, format!("- {reason}")),
         };
+        let source = if id.is_some() {
+            format!(" @{at}")
+        } else {
+            String::new()
+        };
         rows.insert(
             (order, device, ordinal),
-            format!("{device} {ordinal} {epoch} {x} {result}"),
+            format!("{device} {ordinal} {epoch} {x} {result}{source}"),
         );
     }
     for row in rows.values() {
@@ -140,7 +182,18 @@ fn main() -> ExitCode {
         let Ok(bytes) = line else {
             return ExitCode::from(1);
         };
-        if let Err(reason) = trace(&bytes) {
+        let mut offset = 0;
+        if bytes.starts_with(b"@") {
+            let Some((id, line)) = session(&bytes) else {
+                println!("error - 0 Session");
+                code = ExitCode::from(2);
+                continue;
+            };
+            if let Err(reason) = trace(&line, Some(id), &mut offset) {
+                println!("error {id} {offset} {reason}");
+                code = ExitCode::from(2);
+            }
+        } else if let Err(reason) = trace(&bytes, None, &mut offset) {
             println!("error {reason}");
             code = ExitCode::from(2);
         }

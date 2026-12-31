@@ -43,6 +43,7 @@ pub enum Location {
 pub struct Event {
     pub device: usize,
     pub ordinal: usize,
+    pub source: usize,
     pub epoch: usize,
     pub sample: u64,
     pub location: Location,

@@ -54,6 +54,42 @@ integers), Conflict and Clock apply in record order. The batch continues
 after each refusal and exits with status 2 if any trace failed, 0 on success
 or 1 on an input read failure.
 
+## Recording sessions
+
+For chunked input, prefix a physical line with `@id:` and separate payload
+fragments with `|`. The ID is one to twenty decimal digits fitting u64.
+An invalid header emits `error - 0 Session`. Empty fragments are allowed,
+as are cuts inside a number. For example, this recording has one event.
+
+```text
+@31:M 0 1|0 -3;E 0 11;M |0 12 0
+```
+
+The logical bytes exclude the prefix, fragment separators and LF. An
+accepted session emits `session id bytes records peak` followed by the
+usual rows. The peak counts bytes in the longest unfinished record,
+including spaces and excluding the record separator. Each event gains
+`@offset` after its result, with a zero-based byte position at the start
+of its record, before any leading spaces.
+
+```text
+session 31 25 3 9
+ok 0 1
+0 0 0 11 -1 1 @10
+```
+
+The streaming reader feeds fragments and 4 KiB reads to the same parser.
+It keeps up to 256 bytes of the current record. The existing 65,536 byte
+and 1,024 record limits apply to logical sessions. The whole-buffer Rust
+reference joins fragments before splitting records.
+
+A refused session emits only `error id offset reason`. Stop at the first
+fault and resume at the next line. Report the first excess byte for
+Length and the first non-ASCII byte for Encoding, checking length first
+on that byte. At each separator and at end of input, report Count or a
+record error at the start of the record. The plain format retains its
+whole-line checks.
+
 ## Differential check
 
 From the repository root, set `VALVALIA_COMPILER` to the absolute path of
@@ -90,6 +126,12 @@ shifted by 1,000,000,007 ticks. Check all 478 traces in bounded batches.
 lookups among 1,019 markers and six malformed recordings. Exact Python
 fractions also check successful generated rows against Rust. The default
 includes every suite.
+
+`--suite chunks` covers every single split of two recordings, 80 seeded
+fragment schedules and 24 framing and limit controls. `--suite checkpoint`
+runs the newest suite in full, all 30 fixed originals, the first 16 seed
+pairs and a control batch from each previous feature.
+
 Each child has an empty private working directory and a 600 second timeout,
 adjustable with `CLOCKSPLICE_TIMEOUT` in seconds. Compare ordered stdout,
 stderr and exit status without normalization and reject any file creation.
