@@ -1,0 +1,39 @@
+// expect: value 42
+// witness: {}
+// Record how rustc 1.101.0 breaks ties. The heap promises no stable order.
+use std::cmp::Ordering;
+use std::collections::BinaryHeap;
+struct Key(usize, usize);
+impl PartialEq for Key { fn eq(&self, other: &Self) -> bool { self.0 == other.0 } }
+impl Eq for Key {}
+impl Ord for Key { fn cmp(&self, other: &Self) -> Ordering { self.0.cmp(&other.0) } }
+impl PartialOrd for Key { fn partial_cmp(&self, other: &Self) -> Option<Ordering> { Some(self.cmp(other)) } }
+fn trace(mut heap: BinaryHeap<Key>) -> usize {
+    let mut result = heap.peek().unwrap().1;
+    while let Some(key) = heap.pop() { result = result * 10 + key.1; }
+    result
+}
+fn rows() -> [Key; 4] { [Key(1, 1), Key(5, 2), Key(5, 3), Key(5, 4)] }
+pub fn probe() -> usize {
+    let array = BinaryHeap::from([Key(1, 1), Key(1, 2), Key(1, 3), Key(1, 4)]);
+    assert_eq!(trace(array), 11324);
+    assert_eq!(trace(BinaryHeap::from(Vec::from(rows()))), 33241);
+    assert_eq!(trace(rows().into_iter().collect()), 33241);
+    let mut extended = BinaryHeap::new();
+    extended.extend(rows());
+    assert_eq!(trace(extended), 33241);
+    let mut pushed = BinaryHeap::new();
+    let mut changed = BinaryHeap::new();
+    let mut kept = BinaryHeap::new();
+    for i in 1usize..=6 {
+        pushed.push(Key(1, i));
+        changed.push(Key(1, i));
+        kept.push(Key(i % 3, i));
+    }
+    changed.peek_mut().unwrap().0 = 0;
+    kept.retain(|key| key.1 != 2);
+    assert_eq!(trace(pushed), 1136524);
+    assert_eq!(trace(changed), 3362451);
+    assert_eq!(trace(kept), 554136);
+    42
+}

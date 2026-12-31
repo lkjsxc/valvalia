@@ -4,7 +4,6 @@
 use crate::{Option, borrow::Borrow};
 use crate::iter::Iterator;
 
-#[derive(Clone)]
 pub struct BTreeMap<IR, V> {
     nodes: Vec<Node<IR, V>>,
     root: usize,
@@ -25,6 +24,28 @@ struct Node<IR, V> {
     right: usize,
     parent: usize,
     height: usize,
+}
+
+impl<IR: Clone, V: Clone> Clone for BTreeMap<IR, V> {
+    fn clone(&self) -> Self {
+        if self.count == 0 { return Self::new(); }
+        // Copy the sentinel and links, including the free list, without
+        // cloning any user value in arena order. Then visit the live entries.
+        let mut nodes = Vec::with_capacity(self.nodes.len());
+        nodes.extend_from_slice(&self.nodes[..1]);
+        for node in &self.nodes[1..] {
+            nodes.push(Node {
+                entry: Option::None, left: node.left, right: node.right,
+                parent: node.parent, height: node.height,
+            });
+        }
+        let mut index = self.first_node(self.root);
+        while index != 0 {
+            nodes[index].entry = self.nodes[index].entry.clone();
+            index = self.successor(index);
+        }
+        Self { nodes, root: self.root, vacant: self.vacant, count: self.count }
+    }
 }
 
 impl<IR, V> BTreeMap<IR, V> {
@@ -153,6 +174,13 @@ impl<IR, V> BTreeMap<IR, V> {
             index = self.nodes[index].parent;
         }
     }
+    // Zero denotes no node. The sentinel also distinguishes an allocated
+    // empty tree after removal from a new or cleared map during range checks.
+    fn ensure_sentinel(&mut self) {
+        if self.nodes.is_empty() {
+            self.nodes.push(Node { entry: Option::None, left: 0, right: 0, parent: 0, height: 0 });
+        }
+    }
     fn allocate(&mut self, key: IR, value: V, parent: usize) -> usize {
         let node = Node {
             entry: Option::Some(Pair { key, value }),
@@ -167,16 +195,7 @@ impl<IR, V> BTreeMap<IR, V> {
             self.nodes[index] = node;
             index
         } else {
-            if self.nodes.len() == 0 {
-                // Zero denotes no node; the first physical slot is always empty.
-                self.nodes.push(Node {
-                    entry: Option::None,
-                    left: 0,
-                    right: 0,
-                    parent: 0,
-                    height: 0,
-                });
-            }
+            self.ensure_sentinel();
             let index = self.nodes.len();
             self.nodes.push(node);
             index
@@ -303,10 +322,7 @@ impl<IR, V> BTreeMap<IR, V> {
 impl<IR: Ord, V> BTreeMap<IR, V> {
     // Ord decides, as in Rust and in find_node, also when `<` orders the key otherwise.
     fn compare_key(&self, index: usize, key: &IR) -> i32 {
-        match &self.nodes[index].entry {
-            Option::Some(entry) => crate::cmp::__valvalia_total_code(key, &entry.key),
-            Option::None => unreachable!(),
-        }
+        crate::cmp::__valvalia_total_code(key, self.key_at(index))
     }
     // A borrowed key form must order exactly as the stored keys do.
     fn find_node<Q: Ord + ?Sized>(&self, key: &Q) -> usize where IR: Borrow<Q> {
@@ -363,50 +379,45 @@ impl<IR: Ord, V> BTreeMap<IR, V> {
             Option::None => Option::None,
         }
     }
-    // Returns the old value of an equal key. That key stays and the new one comes back,
-    // but bulk construction retains the last whole pair in each class of equal keys.
-    pub(crate) fn insert_pair(&mut self, key: IR, value: V, replace_key: bool) -> Option<(Option<IR>, V)> {
+    // Either an occupied index or the parent and side of a vacant link.
+    // The exclusive entry borrow keeps that link valid until insertion.
+    fn position(&self, key: &IR) -> (usize, usize, bool) {
         let mut parent = 0usize;
         let mut index = self.root;
         let mut left = false;
         while index != 0 {
+            let ordering = self.compare_key(index, key);
+            if ordering == 0 { break; }
             parent = index;
-            let ordering = self.compare_key(index, &key);
-            if ordering < 0 {
-                left = true;
-                index = self.nodes[index].left;
-            } else if ordering > 0 {
-                left = false;
-                index = self.nodes[index].right;
-            } else {
-                match &mut self.nodes[index].entry {
-                    Option::Some(entry) => {
-                        let refused = if replace_key { entry.key = key; Option::None } else { Option::Some(key) };
-                        return Option::Some((refused, std::mem::replace(&mut entry.value, value)));
-                    }
-                    Option::None => unreachable!(),
-                }
-            }
-        }
-        self.attach(key, value, parent, left);
-        Option::None
-    }
-    // The caller has established that the key is absent.
-    fn insert_absent(&mut self, key: IR, value: V) -> usize {
-        let mut parent = 0usize;
-        let mut index = self.root;
-        let mut left = false;
-        while index != 0 {
-            parent = index;
-            left = self.compare_key(index, &key) < 0;
+            left = ordering < 0;
             index = if left { self.nodes[index].left } else { self.nodes[index].right };
         }
-        self.attach(key, value, parent, left)
+        (index, parent, left)
+    }
+    // Return the unused key and the old value. Only set replacement
+    // exchanges an equal key for the incoming one.
+    pub(crate) fn insert_pair(&mut self, key: IR, value: V, replace_key: bool) -> Option<(IR, V)> {
+        let (index, parent, left) = self.position(&key);
+        if index == 0 {
+            self.attach(key, value, parent, left);
+            return Option::None;
+        }
+        match &mut self.nodes[index].entry {
+            Option::Some(entry) => {
+                if replace_key {
+                    let old = std::mem::replace(entry, Pair { key, value });
+                    Option::Some((old.key, old.value))
+                } else {
+                    Option::Some((key, std::mem::replace(&mut entry.value, value)))
+                }
+            }
+            Option::None => unreachable!(),
+        }
     }
     /// The entry borrows the map exclusively until it is used or dropped.
     pub fn entry<'a>(&'a mut self, key: IR) -> Entry<'a, IR, V> {
-        let index = self.find_node(&key);
-        if index == 0 { Entry::Vacant(VacantEntry { map: self, key }) }
+        let (index, parent, left) = self.position(&key);
+        if index == 0 { Entry::Vacant(VacantEntry { map: self, key, parent, left }) }
         else { Entry::Occupied(OccupiedEntry { map: self, index }) }
     }
     // The first node whose key satisfies a lower bound, or 0. An inclusive
@@ -446,11 +457,14 @@ impl<IR: Ord, V> BTreeMap<IR, V> {
     }
     fn checked_range_nodes<Q: Ord + ?Sized, R: crate::range::RangeBounds<Q>>(&self, range: &R) -> (usize, usize) where IR: Borrow<Q> {
         // Bounds can have observable effects. Check and search with the same pair.
-        if self.root == 0 { return (0usize, 0usize); }
+        if self.nodes.is_empty() { return (0, 0); }
         let start = range.start_bound();
         let end = range.end_bound();
         let invalid = match (start, end) {
-            (crate::range::Bound::Excluded(start), crate::range::Bound::Excluded(end)) => *start >= *end,
+            (crate::range::Bound::Excluded(start), crate::range::Bound::Excluded(end)) => {
+                if *start == *end { panic!("range start and end are equal and excluded in BTreeMap"); }
+                *start > *end
+            }
             (crate::range::Bound::Included(start), crate::range::Bound::Included(end))
             | (crate::range::Bound::Included(start), crate::range::Bound::Excluded(end))
             | (crate::range::Bound::Excluded(start), crate::range::Bound::Included(end)) => *start > *end,
@@ -463,8 +477,8 @@ impl<IR: Ord, V> BTreeMap<IR, V> {
         let (next, end) = self.checked_range_nodes::<Q, R>(&range);
         Range { map: self, next, end }
     }
-    /// Entries with keys inside the range, in key order. Like Rust, a start
-    /// after the end, or equal excluded bounds, panics on a nonempty tree.
+    /// Entries in key order. A tree with a root checks for an inverted
+    /// range or equal excluded bounds before looking up either endpoint.
     pub fn range<'a, R: crate::range::RangeBounds<IR>>(&'a self, range: R) -> Range<'a, IR, V> {
         self.range_by::<IR, R>(range)
     }
@@ -478,13 +492,14 @@ impl<IR: Ord, V> BTreeMap<IR, V> {
     /// `other` drops after everything else.
     pub fn append(&mut self, other: &mut Self) {
         let taken = std::mem::replace(other, BTreeMap::new());
+        if taken.is_empty() { return; }
         if self.count == 0 { *self = taken; return; }
         let mut first = true;
         let mut held: Option<IR> = Option::None;
         for (key, value) in taken {
             if let Option::Some((key, old)) = self.insert_pair(key, value, false) {
                 drop(old);
-                if first { held = key; }
+                if first { held = Option::Some(key); }
             }
             first = false;
         }
@@ -493,6 +508,9 @@ impl<IR: Ord, V> BTreeMap<IR, V> {
     /// Moves the entries at and after the key into a new map.
     pub fn split_off<Q: Ord + ?Sized>(&mut self, key: &Q) -> Self where IR: Borrow<Q> {
         let mut result = BTreeMap::new();
+        if self.count == 0 { return result; }
+        // Splitting a nonempty tree leaves a root on both sides.
+        result.ensure_sentinel();
         let mut index = self.root;
         let mut first = 0usize;
         while index != 0 {
@@ -597,7 +615,7 @@ pub enum Entry<'a, IR, V> {
     Vacant(VacantEntry<'a, IR, V>),
     Occupied(OccupiedEntry<'a, IR, V>),
 }
-pub struct VacantEntry<'a, IR, V> { map: &'a mut BTreeMap<IR, V>, key: IR }
+pub struct VacantEntry<'a, IR, V> { map: &'a mut BTreeMap<IR, V>, key: IR, parent: usize, left: bool }
 pub struct OccupiedEntry<'a, IR, V> { map: &'a mut BTreeMap<IR, V>, index: usize }
 impl<'a, IR: Ord, V> Entry<'a, IR, V> {
     pub fn key(&self) -> &IR { match self { Entry::Occupied(entry) => entry.key(), Entry::Vacant(entry) => entry.key() } }
@@ -634,13 +652,13 @@ impl<'a, IR: Ord, V> VacantEntry<'a, IR, V> {
     pub fn key(&self) -> &IR { &self.key }
     pub fn into_key(self) -> IR { self.key }
     pub fn insert(self, value: V) -> &'a mut V {
-        let VacantEntry { map, key } = self;
-        let index = map.insert_absent(key, value);
+        let VacantEntry { map, key, parent, left } = self;
+        let index = map.attach(key, value, parent, left);
         map.value_mut(index)
     }
     pub fn insert_entry(self, value: V) -> OccupiedEntry<'a, IR, V> {
-        let VacantEntry { map, key } = self;
-        let index = map.insert_absent(key, value);
+        let VacantEntry { map, key, parent, left } = self;
+        let index = map.attach(key, value, parent, left);
         OccupiedEntry { map, index }
     }
 }
@@ -652,6 +670,8 @@ pub struct Range<'a, IR, V> {
 }
 impl<'a, IR, V> crate::iter::Iterator for Range<'a, IR, V> {
     type Item = (&'a IR, &'a V);
+    fn __valvalia_extreme_at_end(maximum: bool) -> bool { true }
+    fn __valvalia_last(&mut self) -> Option<(&'a IR, &'a V)> { self.next_back() }
     fn next(&mut self) -> Option<(&'a IR, &'a V)> {
         if self.next == 0 || self.next == self.end {
             return Option::None;
@@ -707,6 +727,7 @@ pub struct Iter<'a, IR, V> {
 }
 impl<'a, IR, V> crate::iter::Iterator for Iter<'a, IR, V> {
     type Item = (&'a IR, &'a V);
+    fn __valvalia_extreme_at_end(maximum: bool) -> bool { true }
     fn next(&mut self) -> Option<(&'a IR, &'a V)> {
         if self.remaining == 0 {
             return Option::None;
@@ -757,6 +778,7 @@ pub struct Keys<'a, IR, V> {
 }
 impl<'a, IR, V> crate::iter::Iterator for Keys<'a, IR, V> {
     type Item = &'a IR;
+    fn __valvalia_extreme_at_end(maximum: bool) -> bool { true }
     fn next(&mut self) -> Option<&'a IR> {
         match self.inner.next() {
             Option::Some((key, _)) => Option::Some(key),
@@ -785,6 +807,18 @@ pub struct MergedKeys<'a, IR, V> {
     right_count: usize,
 }
 impl<'a, IR: Ord, V> MergedKeys<'a, IR, V> {
+    pub(crate) fn remaining(&self) -> (usize, usize) { (self.left_count, self.right_count) }
+
+    // Difference and intersection select keys in the first set only.
+    pub(crate) fn next_matching(&mut self, shared: bool) -> Option<&'a IR> {
+        while self.left_count != 0 && (!shared || self.right_count != 0) {
+            let left = self.left;
+            let (key, both) = self.next()?;
+            if self.left != left && both == shared { return Option::Some(key); }
+        }
+        Option::None
+    }
+
     pub fn new(first: &'a BTreeMap<IR, V>, second: &'a BTreeMap<IR, V>) -> MergedKeys<'a, IR, V> {
         MergedKeys { first, second, left: first.iter().next, right: second.iter().next,
             left_count: first.len(), right_count: second.len() }
@@ -954,9 +988,11 @@ impl<IR, V> crate::iter::IntoIterator for BTreeMap<IR, V> {
 pub struct IntoKeys<IR, V> { inner: IntoIter<IR, V> }
 impl<IR, V> crate::iter::Iterator for IntoKeys<IR, V> {
     type Item = IR;
+    fn __valvalia_extreme_at_end(maximum: bool) -> bool { true }
     fn next(&mut self) -> Option<IR> {
         match self.inner.next() { Option::Some((key, _)) => Option::Some(key), Option::None => Option::None }
     }
+    fn __valvalia_last(&mut self) -> Option<IR> { self.next_back() }
     fn size_hint(&self) -> (usize, Option<usize>) { self.inner.size_hint() }
 }
 impl<IR, V> crate::iter::DoubleEndedIterator for IntoKeys<IR, V> {
@@ -971,6 +1007,7 @@ impl<IR, V> crate::iter::Iterator for IntoValues<IR, V> {
     fn next(&mut self) -> Option<V> {
         match self.inner.next() { Option::Some((_, value)) => Option::Some(value), Option::None => Option::None }
     }
+    fn __valvalia_last(&mut self) -> Option<V> { self.next_back() }
     fn size_hint(&self) -> (usize, Option<usize>) { self.inner.size_hint() }
 }
 impl<IR, V> crate::iter::DoubleEndedIterator for IntoValues<IR, V> {
@@ -1062,6 +1099,8 @@ fn parts<IR, V>(entry: &mut Pair<IR, V>) -> (&IR, &mut V) {
 }
 impl<'a, IR, V> Iterator for IterMut<'a, IR, V> {
     type Item = (&'a IR, &'a mut V);
+    fn __valvalia_extreme_at_end(maximum: bool) -> bool { true }
+    fn __valvalia_last(&mut self) -> Option<(&'a IR, &'a mut V)> { self.next_back() }
     fn next(&mut self) -> Option<(&'a IR, &'a mut V)> { Option::Some(parts(self.next_pair()?)) }
     fn size_hint(&self) -> (usize, Option<usize>) { (self.remaining, Option::Some(self.remaining)) }
 }

@@ -1,0 +1,39 @@
+// expect: value 2311
+// witness: {}
+// Empty reads skip hashing. Removal still hashes, and replacement hashes once.
+use std::cell::Cell;
+use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
+struct Key<'a>(usize, &'a Cell<usize>);
+impl PartialEq for Key<'_> { fn eq(&self, other: &Self) -> bool { self.0 == other.0 } }
+impl Eq for Key<'_> {}
+impl Hash for Key<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.1.set(self.1.get() + 1);
+        self.0.hash(state);
+    }
+}
+pub fn probe() -> usize {
+    let calls = Cell::new(0usize);
+    let mut map: HashMap<Key, usize> = HashMap::new();
+    let key = Key(1, &calls);
+    map.get(&key);
+    map.get_mut(&key);
+    map.get_key_value(&key);
+    map.contains_key(&key);
+    map.remove(&key);
+    map.remove_entry(&key);
+    let reads = calls.get();
+    calls.set(0);
+    let mut set = HashSet::new();
+    set.replace(Key(1, &calls));
+    let old = set.replace(Key(1, &calls)).unwrap();
+    set.replace(Key(2, &calls));
+    let hashes = calls.get();
+    calls.set(0);
+    set.clear();
+    set.contains(&key);
+    set.get(&key);
+    set.remove(&key);
+    reads * 1000 + hashes * 100 + calls.get() * 10 + old.0
+}

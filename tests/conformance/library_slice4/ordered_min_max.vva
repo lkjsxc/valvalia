@@ -1,0 +1,32 @@
+// expect: value 1300
+// witness: {}
+// Reading a known extreme calls no key comparison.
+use std::collections::{BTreeSet, BTreeMap};
+use std::cmp::Ordering;
+use std::cell::Cell;
+struct K<'a>(usize, &'a Cell<usize>);
+impl PartialEq for K<'_> { fn eq(&self, other: &Self) -> bool { self.0 == other.0 } }
+impl Eq for K<'_> {}
+impl Ord for K<'_> {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.1.set(self.1.get() + 1);
+        self.0.cmp(&other.0)
+    }
+}
+impl PartialOrd for K<'_> { fn partial_cmp(&self, other: &Self) -> Option<Ordering> { Some(self.cmp(other)) } }
+
+pub fn probe() -> usize {
+    let calls = Cell::new(0usize);
+    let mut map = BTreeMap::new();
+    let mut set = BTreeSet::new();
+    for i in [3usize, 1, 2] {
+        map.insert(K(i, &calls), i);
+        set.insert(K(i, &calls));
+    }
+    let empty = BTreeSet::new();
+    calls.set(0);
+    let first = map.keys().min().unwrap().0;
+    let last = map.range(..).max().unwrap().0.0;
+    assert_eq!(set.union(&empty).min().unwrap().0, first);
+    (first * 10 + last) * 100 + calls.get()
+}

@@ -1,0 +1,19 @@
+// expect: value 58
+// witness: {}
+// A shared endpoint comes from the left. A small interior search uses the smaller input.
+use std::cmp::Ordering;
+use std::collections::BTreeSet;
+struct Key(usize, usize);
+impl PartialEq for Key { fn eq(&self, other: &Self) -> bool { self.0 == other.0 } }
+impl Eq for Key {}
+impl Ord for Key { fn cmp(&self, other: &Self) -> Ordering { self.0.cmp(&other.0) } }
+impl PartialOrd for Key { fn partial_cmp(&self, other: &Self) -> Option<Ordering> { Some(self.cmp(other)) } }
+pub fn probe() -> usize {
+    let mut a = BTreeSet::new();
+    for i in 0usize..16 { a.insert(Key(i, 5)); }
+    let b = BTreeSet::from([Key(15, 7)]);
+    let c = BTreeSet::from([Key(10, 8)]);
+    let edge = a.intersection(&b).next().unwrap().1;
+    let middle = a.intersection(&c).next().unwrap().1;
+    edge * 10 + middle
+}

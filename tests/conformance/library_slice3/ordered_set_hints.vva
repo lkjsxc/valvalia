@@ -1,0 +1,25 @@
+// expect: value 1403130111000000
+// witness: {}
+// Both sides advance during a merge. Disjoint and touching inputs have exact lengths.
+use std::collections::BTreeSet;
+pub fn probe() -> usize {
+    let a = BTreeSet::from([2usize, 4, 6, 8]);
+    let beyond = BTreeSet::from([9usize, 10]);
+    assert_eq!(a.difference(&beyond).size_hint(), (4, Some(4)));
+    assert_eq!(a.intersection(&beyond).size_hint(), (0, Some(0)));
+    let touching = BTreeSet::from([8usize, 10]);
+    assert_eq!(a.difference(&touching).size_hint(), (3, Some(3)));
+    assert_eq!(a.intersection(&touching).size_hint(), (1, Some(1)));
+    let b = BTreeSet::from([1usize, 4, 5]);
+    let mut d = a.difference(&b);
+    let mut i = a.intersection(&b);
+    let mut result = 0usize;
+    for _ in 0usize..4 {
+        let (l, h) = d.size_hint();
+        let (x, y) = i.size_hint();
+        result = result * 10000 + l * 1000 + h.unwrap() * 100 + x * 10 + y.unwrap();
+        d.next();
+        i.next();
+    }
+    result
+}

@@ -1,0 +1,30 @@
+// expect: value 1212
+// witness: {}
+// A new map skips both bounds. Splitting a populated tree leaves a root on each side.
+use std::collections::BTreeMap;
+use std::cell::Cell;
+use std::ops::{Bound, RangeBounds};
+struct Window<'a> { first: usize, last: usize, calls: &'a Cell<usize> }
+impl RangeBounds<usize> for Window<'_> {
+    fn start_bound(&self) -> Bound<&usize> {
+        self.calls.set(self.calls.get() * 10 + 1);
+        Bound::Included(&self.first)
+    }
+    fn end_bound(&self) -> Bound<&usize> {
+        self.calls.set(self.calls.get() * 10 + 2);
+        Bound::Excluded(&self.last)
+    }
+}
+pub fn probe() -> usize {
+    let calls = Cell::new(0usize);
+    let mut map = BTreeMap::<usize, usize>::new();
+
+    let n = map.range(Window { first: 1, last: 3, calls: &calls }).count();
+    map.insert(1, 1);
+    drop(map.split_off(&0));
+    let n = n + map.range(Window { first: 1, last: 3, calls: &calls }).count();
+    map.insert(2, 2);
+    let right = map.split_off(&4);
+    let n = n + right.range(Window { first: 1, last: 3, calls: &calls }).count();
+    n + calls.get()
+}

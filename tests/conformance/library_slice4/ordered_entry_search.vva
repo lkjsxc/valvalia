@@ -1,0 +1,35 @@
+// expect: value 1111
+// witness: {}
+// A vacant entry remembers its insertion link. Replacing a set key searches only once.
+use std::collections::{BTreeSet, BTreeMap};
+use std::cmp::Ordering;
+use std::cell::Cell;
+struct K<'a>(usize, &'a Cell<usize>);
+impl PartialEq for K<'_> { fn eq(&self, other: &Self) -> bool { self.0 == other.0 } }
+impl Eq for K<'_> {}
+impl Ord for K<'_> {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.1.set(self.1.get() + 1);
+        self.0.cmp(&other.0)
+    }
+}
+impl PartialOrd for K<'_> { fn partial_cmp(&self, other: &Self) -> Option<Ordering> { Some(self.cmp(other)) } }
+
+pub fn probe() -> usize {
+    let calls = Cell::new(0usize);
+    let mut map = BTreeMap::new();
+    map.insert(K(1, &calls), 1usize);
+    let entry = map.entry(K(2, &calls));
+    let a = calls.get();
+    entry.or_insert(22);
+    let b = calls.get();
+    let mut set = BTreeSet::new();
+    set.insert(K(1, &calls));
+    calls.set(0);
+    set.replace(K(2, &calls));
+    let c = calls.get();
+    calls.set(0);
+    let old = set.replace(K(1, &calls)).unwrap();
+    assert_eq!(old.0, 1);
+    a * 1000 + b * 100 + c * 10 + calls.get()
+}

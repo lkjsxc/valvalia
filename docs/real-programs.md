@@ -2480,8 +2480,9 @@ The ordinary source library now provides `std::hash`, `HashMap` and `HashSet`.
 Owned entry slots and bucket-chain indices use existing storage and loans.
 The specified order is first insertion among present keys: replacement keeps the
 stored key and position, removal followed by reinsertion appends, and stable
-compaction preserves order. Set union visits the left set followed by right-only
-keys; intersection and difference follow the left set. Default hashing uses
+compaction preserves order. At this checkpoint union, intersection and difference
+started on the left. The [current set operations](language.md#deterministic-hashing-and-hash-collections)
+also use the lengths of the two inputs. Default hashing uses
 FNV-1a followed by a fixed fmix64 avalanche, with no entropy. The small-bucket
 control spreads 32 aligned integer keys across all eight buckets; the unfinalized
 FNV state put those keys in one bucket. [Contracts and boundaries](language.md#deterministic-hashing-and-hash-collections)
