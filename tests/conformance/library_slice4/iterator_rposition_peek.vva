@@ -1,0 +1,20 @@
+// expect: value 2
+// witness: {}
+// The reverse search consumes the end remembered by peek.
+struct Again { pos: usize }
+impl Iterator for Again {
+    type Item = usize;
+    fn next(&mut self) -> Option<usize> {
+        self.pos+=1;
+        if self.pos%2==0 { Some(self.pos) } else { None }
+    }
+    fn size_hint(&self) -> (usize,Option<usize>) { let n = self.pos % 2; (n,Some(n)) }
+}
+impl DoubleEndedIterator for Again { fn next_back(&mut self) -> Option<usize> { self.next() } }
+impl ExactSizeIterator for Again { fn len(&self) -> usize { self.pos % 2 } }
+pub fn probe() -> usize {
+    let mut it = Again { pos: 0 }.peekable();
+    assert!(it.peek().is_none());
+    assert!(it.rposition(|_| true).is_none());
+    it.next().unwrap_or(0)
+}

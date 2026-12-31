@@ -4649,6 +4649,11 @@ itself; [one that is](../tests/conformance/library_slice4/reference_conversion_o
 `skip_while`, `map_while`, `step_by`, `nth`, `last`, `reduce`, `partition`,
 `rposition`, `std::iter::once` and `std::iter::repeat` follow Rust. `step_by(0)`
 traps. [Cases](../tests/conformance/library_slice3/adapters.vva)
+On [empty input](../tests/conformance/library_slice4/iterator_reduce_cleanup.vva),
+`reduce` drops the operation before the source, as it does after a fold.
+`rposition` [reads the length once](../tests/conformance/library_slice4/iterator_rposition_len.vva)
+before searching from the back. Like `try_rfold`, it consumes
+[a remembered end](../tests/conformance/library_slice4/iterator_rposition_peek.vva) in a peekable iterator.
 On `repeat(value)`, [skipping](../tests/conformance/library_slice4/repeat_skip.vva)
 to the item at index `n` clones only the selected value. An intervening
 `map` still runs on each skipped item.

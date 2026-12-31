@@ -782,7 +782,10 @@ impl<I: Iterator> IteratorExt<I> for I {
     }
     fn reduce<F: FnMut(I::Item, I::Item) -> I::Item>(self, function: F) -> Option<I::Item> {
         let mut iterator = self;
-        let first = iterator.next()?;
+        let Some(first) = iterator.next() else {
+            drop(function);
+            return None;
+        };
         Some(fold(iterator, first, function))
     }
     fn partition<B: Default + Extend<I::Item>, F: FnMut(&I::Item) -> bool>(self, predicate: F) -> (B, B) {
@@ -1910,11 +1913,15 @@ impl<I: DoubleEndedIterator> DoubleEndedIteratorExt<I> for I {
         None
     }
     fn rposition<F: FnMut(I::Item) -> bool>(&mut self, predicate: F) -> Option<usize> where I: ExactSizeIterator {
+        // Read the length before the first poll, even on a miss. A reverse
+        // fold also consumes a remembered end in a Peekable.
+        let end = self.len();
         let mut predicate = predicate;
-        while let Some(value) = self.next_back() {
-            if predicate(value) { return Some(self.len()); }
-        }
-        None
+        let mut visit = |index: usize, value: I::Item| {
+            let index = index - 1;
+            if predicate(value) { Result::Err(index) } else { Result::Ok(index) }
+        };
+        self.__valvalia_try_rfold(end, &mut visit).err()
     }
     fn nth_back(&mut self, index: usize) -> Option<I::Item> { self.__valvalia_nth_back(index) }
 }

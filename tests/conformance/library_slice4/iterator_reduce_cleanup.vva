@@ -1,0 +1,25 @@
+// expect: value 878787
+// witness: {}
+use std::cell::Cell;
+
+struct Mark<'a> { tag: usize, log: &'a Cell<usize> }
+impl Mark<'_> { fn value(&self) -> usize { self.tag } }
+impl Drop for Mark<'_> {
+    fn drop(&mut self) { self.log.set(self.log.get() * 10 + self.tag); }
+}
+
+fn trace(end: usize) -> usize {
+    let log = Cell::new(0usize);
+    let source = Mark { tag: 7, log: &log };
+    let operation = Mark { tag: 8, log: &log };
+    let values = (0usize..end).map(move |x| x + source.value());
+    let answer = values.reduce(move |a, b| a + b + operation.value());
+    if end == 0 { assert!(answer.is_none()); }
+    if end == 1 { assert_eq!(answer, Some(7)); }
+    if end == 2 { assert_eq!(answer, Some(23)); }
+    log.get()
+}
+
+pub fn probe() -> usize {
+    trace(0) * 10000 + trace(1) * 100 + trace(2)
+}

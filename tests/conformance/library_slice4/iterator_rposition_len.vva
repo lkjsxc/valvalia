@@ -1,0 +1,30 @@
+// expect: value 1231222122
+// witness: {}
+// The log records len (1), next_back (2) and the successful predicate (3).
+use std::cell::Cell;
+struct Row<'a> { n: usize, log: &'a Cell<usize> }
+impl Iterator for Row<'_> {
+    type Item = usize;
+    fn next(&mut self) -> Option<usize> { self.next_back() }
+    fn size_hint(&self) -> (usize, Option<usize>) { (self.n, Some(self.n)) }
+}
+impl DoubleEndedIterator for Row<'_> {
+    fn next_back(&mut self) -> Option<usize> {
+        self.log.set(self.log.get() * 10 + 2);
+        if self.n == 0 { return None; }
+        self.n -= 1;
+        Some(5)
+    }
+}
+impl ExactSizeIterator for Row<'_> {
+    fn len(&self) -> usize { self.log.set(self.log.get() * 10 + 1); self.n }
+}
+pub fn probe() -> usize {
+    let log = Cell::new(0usize);
+    let mut row = Row { n: 3, log: &log };
+    let index = row.rposition(|x| { log.set(log.get() * 10 + 3); x == 5 }).unwrap();
+    let missing = row.rposition(|_| false);
+    assert!(missing.is_none());
+    assert!(row.rposition(|_| true).is_none());
+    log.get() * 10 + index
+}
