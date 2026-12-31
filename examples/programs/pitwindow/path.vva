@@ -1,0 +1,35 @@
+// Twelve five-bit actions per word, most significant digit first.
+// Digit zero records the grid. The last timed lap uses digit 64.
+#[derive(Clone, Copy)]
+pub struct Path {
+    words: [u64; 6],
+}
+
+impl Path {
+    pub fn start(tyre: usize) -> Path {
+        let mut path = Path { words: [0u64; 6] };
+        path.put(0, tyre);
+        path
+    }
+
+    pub fn put(&mut self, i: usize, code: usize) {
+        self.words[i / 12] |= (code as u64) << (55 - i % 12 * 5);
+    }
+
+    pub fn get(&self, i: usize) -> usize {
+        ((self.words[i / 12] >> (55 - i % 12 * 5)) & 31) as usize
+    }
+
+    pub fn earlier(&self, other: &Path) -> bool {
+        for i in 0..6 {
+            if self.words[i] != other.words[i] { return self.words[i] < other.words[i]; }
+        }
+        false
+    }
+}
+
+// A missing count means the exact nonzero multiplicity exceeded u64.
+pub fn sum(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+    let x = a?;
+    x.checked_add(b?)
+}

@@ -62,7 +62,7 @@ from zero through that compound's limit. The used mask must include the
 fitted tyre (soft bit 1, hard bit 2). Elapsed time is at most one billion
 ticks. To start on the grid, use tyre 2, wear, mask and elapsed all zero
 and a closed first pit. The forecast and availability must have the same
-length through 16 laps. Use `- -` for an empty suffix. The finish predicate
+length through 64 laps. Use `- -` for an empty suffix. The finish predicate
 then applies immediately. All records are limited to 1,024 bytes before LF.
 An invalid state returns `E` before planning.
 
@@ -86,6 +86,16 @@ fuel and excessive wear in that order. A valid prefix can still leave
 no legal finish. [Cut checks](replay.py) replay both pieces at every
 boundary of the opening race and 100 seeded races.
 
+## Limits and exact counts
+
+The extended record can add a frontier limit after `open` and before any
+replay fields. Choose 1 through 4,096 states per layer. The default is
+4,096. If another distinct state would exceed the limit, the answer is
+`B`. No state is silently pruned. The two free grid choices also count.
+An optimal count larger than 18,446,744,073,709,551,615 is printed as
+`overflow` in the usual finish header. The selected plan and time remain
+exact. A faster path replaces an overflowing slower count.
+
 ## Optimality and bounds
 
 For each lap the solver groups prefixes by fuel, wear, current tyre and
@@ -93,7 +103,10 @@ whether both tyres have been used. Any suffix legal after one prefix is
 legal at the same extra cost after any other in that group. Keep the least
 time, sum counts on ties and retain the first tied prefix in decision order.
 At the finish filter by reserve and both compounds before combining groups.
-Follow predecessor indices back to the grid to recover the decisions.
+Retain only the current and next layer. Each live state carries a
+[packed path](path.vva) of six 64-bit words. Five bits encode the grid or
+one action, so the entire 64-lap witness fits. Compare words in order
+using the high digits first, then unpack the winning decisions.
 
 [Parsing](parse.vva) checks each record before the [optimizer](search.vva)
 uses the [lap transition](lap.vva). The [simulator](simulate.vva) replays
@@ -103,12 +116,9 @@ recover both opening winners.
 
 Compare decisions from the grid forward. Soft precedes hard. Staying out
 precedes a stop, then compare new compound and finally amount added in
-ascending order. Each decision is a base-15 digit, with 0 for staying out,
-1–7 for soft stops and 8–14 for hard stops. The grid digit is the tyre.
-A grid start has
-at most 2 × 15^15 sequences and a fitted start at most 15^16. Both fit in
-a u64, as do their ranks. Each lap
-retains at most 2 × 2 × 7 × 7 rows. The program streams one race at a time.
+ascending order. The compact format still permits at most two grid
+choices and 15 decisions on each of 15 further laps, so its counts fit in
+a u64. Each ordinary layer has at most 2 × 2 × 7 × 7 resource states.
 
 ## Reproduce
 
@@ -134,10 +144,13 @@ python3 -B "$p/check.py" "$t" --bench
 
 The source check runs before compilation. The driver compares complete stdout,
 stderr, exit status and an empty execution directory for Rust, the native executable and interpretation of the same IR.
-Rust enumerates whole stints and all their legal endings. It explores every
-strategy through four laps. For longer races it memoizes suffixes at stops
-by next lap, fuel and compounds used. Old tyre wear is irrelevant there
-because service always replaces the tyres.
+Rust expands whole stints forward, landing in the layer at each possible
+stint end. Only a service can start another stint. It keeps exact
+[decimal integers](count.rs) and maps to the output limit at the end.
+[Short controls](frontier.py) enumerate whole legal plans independently
+for all forecasts through four laps on twelve initial conditions. A
+one-unit tank and successive cautions give 2^64 equally fast plans, or
+2^64 − 1 if the car must still use the other compound.
 
 The suite covers every valid race of one to three laps, fixed cases, malformed
 lines and 64 seeded forecasts of 9–16 laps. A separate Python simulation

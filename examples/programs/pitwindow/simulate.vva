@@ -5,7 +5,7 @@ pub struct Plan {
     pub start: Car,
     pub actions: Vec<usize>,
     pub last: Car,
-    pub ties: u64,
+    pub ties: Option<u64>,
 }
 
 // Reconstruct the trace from decisions. No access to the optimizer's rows.
@@ -15,8 +15,12 @@ pub fn write(race: &Race, begin: usize, plan: &Plan, out: &mut Stdout) {
         if plan.actions[i] != 0 { stops += 1; }
     }
     let last = plan.last;
+    let ties = match plan.ties {
+        Some(n) => format!("{n}"),
+        None => String::from("overflow"),
+    };
     out.write(format!("F {} {} {} {} {} {stops}\n",
-                      last.time, plan.ties, last.fuel, last.wear, last.tyre).as_bytes());
+                      last.time, ties, last.fuel, last.wear, last.tyre).as_bytes());
     let mut car = plan.start;
     for i in 0..plan.actions.len() {
         let action = plan.actions[i];

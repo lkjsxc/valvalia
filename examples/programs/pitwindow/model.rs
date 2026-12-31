@@ -10,6 +10,7 @@ pub struct State {
 #[derive(Clone, Debug)]
 pub struct Model {
     pub capacity: u8,
+    pub limit: usize,
     pub reserve: u8,
     pub start: State,
     pub clock: u32,
@@ -28,7 +29,7 @@ fn sequence(field: &[u8], alphabet: &[u8]) -> Option<Vec<u8>> {
     if field == b"-" {
         return Some(vec![]);
     }
-    ((1..=16).contains(&field.len()) && field.iter().all(|b| alphabet.contains(b)))
+    ((1..=64).contains(&field.len()) && field.iter().all(|b| alphabet.contains(b)))
         .then(|| field.to_vec())
 }
 
@@ -45,6 +46,7 @@ impl Model {
             }
             return Some(Model {
                 capacity,
+                limit: 4096,
                 reserve: reserve - b'0',
                 start: State {
                     fuel: fuel - b'0',
@@ -88,6 +90,20 @@ impl Model {
             age,
             mask,
         };
+        let extras = match *kind {
+            b"P" => 0,
+            b"R" => 2,
+            _ => return None,
+        };
+        let (settings, tail) = tail.split_at(tail.len().checked_sub(extras)?);
+        let limit = match settings {
+            [] => 4096,
+            [field] => integer(field, 4096)? as usize,
+            _ => return None,
+        };
+        if limit == 0 {
+            return None;
+        }
         let script = match (*kind, tail) {
             (b"P", []) => None,
             (b"R", [grid, moves]) => {
@@ -107,6 +123,7 @@ impl Model {
         };
         Some(Model {
             capacity: cap as u8,
+            limit,
             reserve,
             clock,
             start,

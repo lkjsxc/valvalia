@@ -14,6 +14,7 @@ import time
 import classic
 import scenarios
 import replay
+import frontier
 from classic import require
 
 
@@ -123,11 +124,13 @@ def check(build):
     print("opening winners", classic.opening())
     translated = [scenarios.translate(line).line() for line in cases if line not in classic.BAD]
     suite(build, "translations", translated, scenarios.same_classic(old, cases))
-    limits = scenarios.exact(scenarios.limits(16))
+    limits = scenarios.exact(scenarios.limits(64))
     suite(build, "limits", *limits)
     cuts = scenarios.exact(replay.cases())
     suite(build, "cuts", *cuts)
-    return len(cases) + len(translated) + len(limits[0]) + len(cuts[0]), 3
+    tiny = scenarios.exact(frontier.tiny(False) + frontier.boundaries())
+    suite(build, "frontier", *tiny)
+    return sum(map(len, [cases, translated, limits[0], cuts[0], tiny[0]])), 3
 
 
 if __name__ == "__main__":

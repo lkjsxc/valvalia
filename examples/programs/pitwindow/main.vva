@@ -1,5 +1,6 @@
 mod lap;
 mod parse;
+mod path;
 mod search;
 mod simulate;
 
@@ -8,8 +9,11 @@ fn record(line: &[u8], out: &mut Stdout) {
     let Some(race) = parse::read(line) else { out.write(b"E\n"); return; };
     let Some(start) = simulate::replay(&race, out) else { return; };
     let begin = race.prefix.len();
-    let Some(plan) = search::solve(&race, start, begin) else { out.write(b"N\n"); return; };
-    simulate::write(&race, begin, &plan, out);
+    match search::solve(&race, start, begin) {
+        Err(()) => out.write(b"B\n"),
+        Ok(None) => out.write(b"N\n"),
+        Ok(Some(plan)) => simulate::write(&race, begin, &plan, out),
+    }
 }
 
 pub fn main(mut input: Stdin, mut out: Stdout) {
