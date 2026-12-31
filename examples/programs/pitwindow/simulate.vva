@@ -1,4 +1,4 @@
-use crate::lap::{Car, Fault, drive};
+use crate::lap::{Car, Fault, amount, drive, service, stock};
 use crate::parse::Race;
 
 pub struct Plan {
@@ -19,17 +19,17 @@ pub fn write(race: &Race, begin: usize, plan: &Plan, out: &mut Stdout) {
         Some(n) => format!("{n}"),
         None => String::from("overflow"),
     };
-    out.write(format!("F {} {} {} {} {} {stops}\n",
-                      last.time, ties, last.fuel, last.wear, last.tyre).as_bytes());
+    out.write(format!("F {} {} {} {} {} {stops}{}\n",
+                      last.time, ties, last.fuel, last.wear, last.tyre, stock(last)).as_bytes());
     let mut car = plan.start;
     for i in 0..plan.actions.len() {
         let action = plan.actions[i];
         let before = car.time;
         car = drive(car, race, begin + i, action).unwrap();
-        let pit = if action == 0 { 0 } else { 1 };
-        let add = if action == 0 { 0 } else { (action - 1) % 7 };
-        out.write(format!("{} {pit} {} {add} {} {} {} {}\n", i + 1,
-                          car.tyre, car.fuel, car.wear, car.time - before, car.time).as_bytes());
+        let pit = service(action);
+        let add = amount(action);
+        out.write(format!("{} {pit} {} {add} {} {} {} {}{}\n", i + 1,
+                          car.tyre, car.fuel, car.wear, car.time - before, car.time, stock(car)).as_bytes());
     }
 }
 
@@ -46,6 +46,7 @@ pub fn replay(race: &Race, out: &mut Stdout) -> Option<Car> {
                     Fault::StopCap => "stops",
                     Fault::Window => "window",
                     Fault::Tank => "tank",
+                    Fault::Stock => "stock",
                     Fault::Fuel => "fuel",
                     Fault::Wear => "wear",
                 };
@@ -56,8 +57,8 @@ pub fn replay(race: &Race, out: &mut Stdout) -> Option<Car> {
         if action != 0 { stops += 1; }
     }
     if race.replay {
-        out.write(format!("R {} {} {} {} {} {} {stops}\n", race.prefix.len(),
-                          car.fuel, car.wear, car.tyre, car.used, car.time).as_bytes());
+        out.write(format!("R {} {} {} {} {} {} {stops}{}\n", race.prefix.len(),
+                          car.fuel, car.wear, car.tyre, car.used, car.time, stock(car)).as_bytes());
     }
     Some(car)
 }

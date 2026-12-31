@@ -15,6 +15,12 @@ class Car:
     used: int
     time: int
     stops: int = 0
+    stock: tuple[int | None, int | None] | None = None
+
+    def inventory(self):
+        if self.stock is None:
+            return ""
+        return "".join(" -" if n is None else f" {n}" for n in self.stock)
 
 
 @dataclass(frozen=True)
@@ -26,10 +32,16 @@ class Race:
     pits: str
     windows: str | None = None
     stop_cap: int = 64
+    splash: bool = False
 
     def line(self):
         a = self.initial
-        settings = "" if self.windows is None else f" 4096 {self.windows or '-'} {self.stop_cap}"
+        settings = ""
+        if self.windows is not None or a.stock is not None or self.stop_cap < 64:
+            tags = self.windows if self.windows is not None else "0"*len(self.flags)
+            settings = f" 4096 {tags or '-'} {self.stop_cap}"
+            if a.stock is not None:
+                settings += a.inventory() + f" {int(self.splash)}"
         return (f"P {self.cap} {a.fuel} {self.reserve} {a.tyre} {a.wear} {a.used} "
                 f"{a.time} {self.flags or '-'} {self.pits or '-'}{settings}").encode()
 
@@ -64,12 +76,21 @@ def apply(race, i, before, action):
     pit, tyre, add = action
     fuel, wear, time = before.fuel, before.wear, before.time
     flag = race.flags[i]
+    stock = before.stock
     if pit:
         if race.pits[i] == "0":
             return "closed"
         if not 0 <= add <= race.cap - fuel:
             return "tank"
-        wear = 0
+        if pit == 1:
+            if stock is not None and stock[tyre] is not None:
+                if stock[tyre] == 0:
+                    return "stock"
+                stock = tuple(n - 1 if j == tyre else n for j, n in enumerate(stock))
+            wear = 0
+        else:
+            require(pit == 2 and race.splash and add > 0 and tyre == before.tyre, action)
+            time -= 4
         fuel += add
         time += (6 if flag == "C" else 21) + add * 2
     else:
@@ -86,7 +107,7 @@ def apply(race, i, before, action):
     if wear + damage > (4, 6)[tyre]:
         return "wear"
     return Car(fuel - burn, wear + damage, tyre, before.used | (1 << tyre),
-               time, before.stops + int(bool(pit)))
+               time, before.stops + int(bool(pit)), stock)
 
 
 def choices(race, i, car):
@@ -94,6 +115,9 @@ def choices(race, i, car):
     if race.pits[i] == "1":
         for tyre, add in itertools.product([0, 1], range(race.cap - car.fuel + 1)):
             yield (1, tyre, add)
+        if race.splash:
+            for add in range(1, race.cap - car.fuel + 1):
+                yield (2, car.tyre, add)
 
 
 def compliant(race, actions):
@@ -125,10 +149,10 @@ def all_plans(race, start=0, initial=None, prefix=()):
 
 def render(time, steps, last, count, elapsed):
     stops = sum(bool(a[0]) for a, _ in steps)
-    rows = [f"F {time} {count} {last.fuel} {last.wear} {last.tyre} {stops}"]
+    rows = [f"F {time} {count} {last.fuel} {last.wear} {last.tyre} {stops}{last.inventory()}"]
     for i, ((pit, tyre, add), car) in enumerate(steps, 1):
         rows.append(f"{i} {pit} {tyre} {add} {car.fuel} {car.wear} "
-                    f"{car.time - elapsed} {car.time}")
+                    f"{car.time - elapsed} {car.time}{car.inventory()}")
         elapsed = car.time
     return ("\n".join(rows)+"\n").encode()
 

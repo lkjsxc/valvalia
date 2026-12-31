@@ -16,6 +16,7 @@ struct Lap {
     fuel: u8,
     wear: u8,
     elapsed: u32,
+    remaining: State,
 }
 
 #[derive(Clone, Debug)]
@@ -43,21 +44,27 @@ impl Plan {
     fn print(&self) {
         let stops = self.laps.iter().filter(|lap| lap.pit != 0).count();
         println!(
-            "F {} {} {} {} {} {stops}",
-            self.time, self.count, self.car.fuel, self.car.age, self.car.tyre
+            "F {} {} {} {} {} {stops}{}",
+            self.time,
+            self.count,
+            self.car.fuel,
+            self.car.age,
+            self.car.tyre,
+            self.car.inventory()
         );
         let mut total = self.time - self.laps.iter().map(|l| l.elapsed).sum::<u32>();
         for (i, lap) in self.laps.iter().enumerate() {
             total += lap.elapsed;
             println!(
-                "{} {} {} {} {} {} {} {total}",
+                "{} {} {} {} {} {} {} {total}{}",
                 i + 1,
                 lap.pit,
                 lap.tyre,
                 lap.added,
                 lap.fuel,
                 lap.wear,
-                lap.elapsed
+                lap.elapsed,
+                lap.remaining.inventory()
             );
         }
     }
@@ -117,10 +124,16 @@ fn forward(race: &Model) -> Result<Rows, ()> {
                     for tyre in [0, 1] {
                         options.push((1, fill, tyre, 0));
                     }
+                    if race.splash && fill > left {
+                        options.push((2, fill, parent.car.tyre, parent.car.age));
+                    }
                 }
             }
             for (service, tank, tyre, mut wear) in options {
                 let mut plan = parent.clone();
+                if service == 1 && !plan.car.fit(tyre) {
+                    continue;
+                }
                 if service != 0 {
                     plan.car.owed &= !race.window[start];
                     if race.stop_cap.is_some() {
@@ -145,7 +158,11 @@ fn forward(race: &Model) -> Result<Rows, ()> {
                     if fuel < burn || wear + damage > [4, 6][tyre as usize] {
                         break;
                     }
-                    let cost = if pit != 0 { loss + 2 * added } else { 0 };
+                    let cost = match pit {
+                        1 => loss + 2 * added,
+                        2 => loss - 4 + 2 * added,
+                        _ => 0,
+                    };
                     let elapsed = u32::from(base + slope * wear + fuel + cost);
                     fuel -= burn;
                     wear += damage;
@@ -164,6 +181,7 @@ fn forward(race: &Model) -> Result<Rows, ()> {
                         fuel,
                         wear,
                         elapsed,
+                        remaining: plan.car,
                     });
                     offer(&mut layers[end + 1], &plan, race.limit)?;
                 }

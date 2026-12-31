@@ -11,7 +11,10 @@ from scenarios import Car, Race, all_plans, apply, render, translate
 def events(actions):
     codes = []
     for pit, tyre, add in actions:
-        codes.append(chr(ord("A") + 7*tyre + add) if pit else ".")
+        if pit == 2:
+            codes.append(chr(ord("O") + add - 1))
+        else:
+            codes.append(chr(ord("A") + 7*tyre + add) if pit else ".")
     return "".join(codes) or "-"
 
 
@@ -21,7 +24,7 @@ def record(race, grid, actions):
 
 def summary(i, car):
     return (f"R {i} {car.fuel} {car.wear} {car.tyre} {car.used} {car.time} "
-            f"{car.stops}\n").encode()
+            f"{car.stops}{car.inventory()}\n").encode()
 
 
 def seeded(seed):

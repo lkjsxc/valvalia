@@ -7,12 +7,39 @@ pub struct State {
     pub mask: u8,
     pub stops: u8,
     pub owed: u64,
+    pub stock: Option<[u8; 2]>,
+}
+
+impl State {
+    pub fn fit(&mut self, tyre: u8) -> bool {
+        if let Some(stocks) = &mut self.stock {
+            let n = &mut stocks[tyre as usize];
+            if *n == 0 {
+                return false;
+            }
+            if *n <= 64 {
+                *n -= 1;
+            }
+        }
+        true
+    }
+
+    pub fn inventory(self) -> String {
+        match self.stock {
+            None => String::new(),
+            Some(counts) => {
+                let [s, h] = counts.map(|n| if n == 65 { "-".into() } else { n.to_string() });
+                format!(" {s} {h}")
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
 pub struct Model {
     pub capacity: u8,
     pub limit: usize,
+    pub splash: bool,
     pub stop_cap: Option<u8>,
     // Each service interval is represented by the bit for its final lap.
     pub window: Vec<u64>,
@@ -29,6 +56,13 @@ fn integer(field: &[u8], high: u32) -> Option<u32> {
     let text = std::str::from_utf8(field).ok()?;
     let value: u32 = text.parse().ok()?;
     (value.to_string() == text && value <= high).then_some(value)
+}
+
+fn stock(field: &[u8]) -> Option<u8> {
+    if field == b"-" {
+        return Some(65);
+    }
+    Some(integer(field, 64)? as u8)
 }
 
 fn sequence(field: &[u8], alphabet: &[u8]) -> Option<Vec<u8>> {
@@ -53,6 +87,7 @@ impl Model {
             return Some(Model {
                 capacity,
                 limit: 4096,
+                splash: false,
                 stop_cap: None,
                 window: vec![0; weather.len()],
                 deadline: vec![0; weather.len()],
@@ -64,6 +99,7 @@ impl Model {
                     mask: 0,
                     stops: 0,
                     owed: 0,
+                    stock: None,
                 },
                 clock: 0,
                 weather: weather.to_vec(),
@@ -102,6 +138,7 @@ impl Model {
             mask,
             stops: 0,
             owed: 0,
+            stock: None,
         };
         let extras = match *kind {
             b"P" => 0,
@@ -113,10 +150,19 @@ impl Model {
         let mut window = vec![0; n];
         let mut deadline = vec![0; n];
         let mut stop_cap = None;
+        let mut splash = false;
         let limit = match settings {
             [] => 4096,
             [field] => integer(field, 4096)? as usize,
-            [field, tags, max] => {
+            [field, tags, max, extra @ ..] => {
+                match extra {
+                    [] => (),
+                    [soft, hard, on] => {
+                        start.stock = Some([stock(soft)?, stock(hard)?]);
+                        splash = integer(on, 1)? == 1;
+                    }
+                    _ => return None,
+                }
                 let labels = sequence(tags, b"012")?;
                 if labels.len() != n {
                     return None;
@@ -150,7 +196,12 @@ impl Model {
                 } else if *grid != b"-" {
                     return None;
                 }
-                let actions = sequence(moves, b".ABCDEFGHIJKLMN")?;
+                let letters: &[u8] = if splash {
+                    b".ABCDEFGHIJKLMNOPQRST"
+                } else {
+                    b".ABCDEFGHIJKLMN"
+                };
+                let actions = sequence(moves, letters)?;
                 if actions.len() > weather.len() {
                     return None;
                 }
@@ -161,6 +212,7 @@ impl Model {
         Some(Model {
             capacity: cap as u8,
             limit,
+            splash,
             window,
             deadline,
             stop_cap,
@@ -192,15 +244,27 @@ impl Model {
                     car.stops += 1;
                 }
                 car.owed &= !self.window[i];
-                let amount = (action - b'A') % 7;
+                let refuel = action >= b'O';
+                let amount = if refuel {
+                    action - b'O' + 1
+                } else {
+                    (action - b'A') % 7
+                };
                 if car.fuel + amount > self.capacity {
                     return Err((i + 1, "tank"));
                 }
                 car.fuel += amount;
-                car.tyre = u8::from(action >= b'H');
-                car.mask |= 1 << car.tyre;
-                car.age = 0;
                 self.clock += if flag == b'C' { 6 } else { 21 };
+                if refuel {
+                    self.clock -= 4;
+                } else {
+                    car.tyre = u8::from(action >= b'H');
+                    if !car.fit(car.tyre) {
+                        return Err((i + 1, "stock"));
+                    }
+                    car.mask |= 1 << car.tyre;
+                    car.age = 0;
+                }
                 self.clock += 2 * u32::from(amount);
                 stops += 1;
             }
@@ -221,8 +285,13 @@ impl Model {
         }
         let cut = actions.len();
         println!(
-            "R {cut} {} {} {} {} {} {stops}",
-            car.fuel, car.age, car.tyre, car.mask, self.clock
+            "R {cut} {} {} {} {} {} {stops}{}",
+            car.fuel,
+            car.age,
+            car.tyre,
+            car.mask,
+            self.clock,
+            car.inventory()
         );
         self.window.drain(..cut);
         self.deadline.drain(..cut);

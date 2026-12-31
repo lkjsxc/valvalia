@@ -10,29 +10,63 @@ pub struct Car {
     pub time: usize,
     pub stops: usize,
     pub due: bool,
+    // Counts 0..64 are finite. 65 is unlimited and 66 omits inventory.
+    pub soft: usize,
+    pub hard: usize,
 }
 
-pub fn grid(fuel: usize, tyre: usize) -> Car {
-    Car { fuel, wear: 0, tyre, used: 1 + tyre, time: 0, stops: 0, due: false }
+pub fn grid(mut car: Car, tyre: usize) -> Car {
+    car.tyre = tyre;
+    car.used = 1 + tyre;
+    car
+}
+
+fn count(n: usize) -> String {
+    if n == 65 { String::from("-") } else { format!("{n}") }
+}
+
+pub fn stock(car: Car) -> String {
+    if car.soft == 66 { return String::new(); }
+    format!(" {} {}", count(car.soft), count(car.hard))
+}
+
+pub fn service(action: usize) -> usize {
+    if action == 0 { 0 } else if action < 15 { 1 } else { 2 }
+}
+
+pub fn amount(action: usize) -> usize {
+    if action == 0 { 0 } else if action < 15 { (action - 1) % 7 } else { action - 14 }
 }
 
 // Action 0 stays out. Actions 1..7 and 8..14 fit softs and hards.
-pub enum Fault { Closed, StopCap, Tank, Fuel, Wear, Window }
+// Actions 15..20 add one to six units without changing the tyres.
+pub enum Fault { Closed, StopCap, Tank, Stock, Fuel, Wear, Window }
 
 pub fn drive(mut car: Car, race: &Race, i: usize, action: usize) -> Result<Car, Fault> {
     let flag = race.flags[i];
     if action != 0 {
         if race.pits[i] == b'0' { return Err(Fault::Closed); }
         if car.stops >= race.stop_cap { return Err(Fault::StopCap); }
+        let add = amount(action);
+        if car.fuel + add > race.cap { return Err(Fault::Tank); }
+        if service(action) == 1 {
+            let tyre = (action - 1) / 7;
+            if tyre == 0 {
+                if car.soft == 0 { return Err(Fault::Stock); }
+                if car.soft < 65 { car.soft -= 1; }
+            } else {
+                if car.hard == 0 { return Err(Fault::Stock); }
+                if car.hard < 65 { car.hard -= 1; }
+            }
+            car.used |= 1 + tyre;
+            car.tyre = tyre;
+            car.wear = 0;
+            car.time += if flag == b'C' { 6 } else { 21 };
+        } else {
+            car.time += if flag == b'C' { 2 } else { 17 };
+        }
         car.stops += 1;
-        let tyre = (action - 1) / 7;
-        let add = (action - 1) % 7;
-        if tyre > 1 || car.fuel + add > race.cap { return Err(Fault::Tank); }
-        car.used |= 1 + tyre;
-        car.tyre = tyre;
         car.fuel += add;
-        car.wear = 0;
-        car.time += if flag == b'C' { 6 } else { 21 };
         car.time += 2 * add;
     }
     let burn = if flag == b'C' { 1 } else if flag == b'H' { 3 } else { 2 };

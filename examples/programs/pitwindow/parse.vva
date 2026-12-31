@@ -5,6 +5,7 @@ pub struct Race {
     pub limit: usize,
     pub windows: Vec<u8>,
     pub stop_cap: usize,
+    pub splash: bool,
     pub initial: Car,
     pub reserve: usize,
     pub flags: Vec<u8>,
@@ -27,6 +28,11 @@ fn number(field: &[u8], max: usize) -> Option<usize> {
     Some(n)
 }
 
+fn stock(field: &[u8]) -> Option<usize> {
+    if field.len() == 1 && field[0] == b'-' { return Some(65); }
+    number(field, 64)
+}
+
 fn forecast(flags: &[u8]) -> bool {
     for i in 0..flags.len() {
         let c = flags[i];
@@ -46,7 +52,7 @@ fn extended(fields: &[&[u8]]) -> Option<Race> {
     let suffix = if replay { 2 } else { 0 };
     if fields.len() < 10 + suffix || fields[0].len() != 1 { return None; }
     let base = fields.len() - suffix;
-    if base > 11 && base != 13 { return None; }
+    if base > 11 && base != 13 && base != 16 { return None; }
     let limit = if base >= 11 { number(fields[10], 4096)? } else { 4096 };
     if limit == 0 { return None; }
     let cap = number(fields[1], 6)?;
@@ -79,11 +85,14 @@ fn extended(fields: &[&[u8]]) -> Option<Race> {
     } else if wear > 4 + 2 * tyre || used & (1 + tyre) == 0 {
         return None;
     }
-    let mut initial = Car { fuel, wear, tyre, used, time, stops: 0, due: false };
+    let soft = if base == 16 { stock(fields[13])? } else { 66 };
+    let hard = if base == 16 { stock(fields[14])? } else { 66 };
+    let splash = if base == 16 { number(fields[15], 1)? == 1 } else { false };
+    let mut initial = Car { fuel, wear, tyre, used, time, stops: 0, due: false, soft, hard };
     let mut prefix = Vec::new();
     if replay {
         if tyre == 2 {
-            initial = grid(fuel, number(fields[base], 1)?);
+            initial = grid(initial, number(fields[base], 1)?);
         } else if fields[base].len() != 1 || fields[base][0] != b'-' {
             return None;
         }
@@ -92,11 +101,11 @@ fn extended(fields: &[&[u8]]) -> Option<Race> {
         for i in 0..script.len() {
             let c = script[i];
             if c == b'.' { prefix.push(0); }
-            else if c >= b'A' && c <= b'N' { prefix.push((c - b'A') as usize + 1); }
+            else if c >= b'A' && (c <= b'N' || (splash && c <= b'T')) { prefix.push((c - b'A') as usize + 1); }
             else { return None; }
         }
     }
-    Some(Race { limit, windows, stop_cap, cap, initial, reserve, flags, pits, replay, prefix })
+    Some(Race { limit, windows, stop_cap, splash, cap, initial, reserve, flags, pits, replay, prefix })
 }
 
 pub fn read(line: &[u8]) -> Option<Race> {
@@ -112,8 +121,8 @@ pub fn read(line: &[u8]) -> Option<Race> {
     let mut pits = Vec::new();
     for i in 3..line.len() { pits.push(if i == 3 { b'0' } else { b'1' }); }
     let initial = Car { fuel: (line[1] - b'0') as usize, wear: 0, tyre: 2, used: 0, time: 0,
-                        stops: 0, due: false };
-    Some(Race { limit: 4096, windows: Vec::new(), stop_cap: 64,
+                        stops: 0, due: false, soft: 66, hard: 66 };
+    Some(Race { limit: 4096, windows: Vec::new(), stop_cap: 64, splash: false,
                 cap: (line[0] - b'0') as usize, initial,
                 reserve: (line[2] - b'0') as usize, flags: line[3..].to_vec(), pits,
                 replay: false, prefix: Vec::new() })

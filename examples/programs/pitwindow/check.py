@@ -16,6 +16,7 @@ import scenarios
 import replay
 import frontier
 import windows
+import inventory
 from classic import require
 
 
@@ -133,7 +134,10 @@ def check(build):
     suite(build, "frontier", *tiny)
     service = scenarios.exact(windows.cases())
     suite(build, "windows", *service)
-    return sum(map(len, [cases, translated, limits[0], cuts[0], tiny[0], service[0]])), 3
+    stock = inventory.cases()
+    suite(build, "stock", *stock)
+    groups = [cases, translated, limits[0], cuts[0], tiny[0], service[0], stock[0]]
+    return sum(map(len, groups)), 3
 
 
 if __name__ == "__main__":

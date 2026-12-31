@@ -81,8 +81,8 @@ I lap reason
 ```
 
 A malformed script gives `E`. Otherwise the first illegal lap gives `I`
-and stops processing that record. Check closure, stop cap, tank overflow, missing
-fuel, excessive wear and a missed window in that order. A valid prefix can still leave
+and stops processing that record. Check closure, stop cap, tank overflow,
+stock, missing fuel, excessive wear and a missed window in that order. A valid prefix can still leave
 no legal finish. [Cut checks](replay.py) replay both pieces at every
 boundary of the opening race and 100 seeded races.
 
@@ -116,12 +116,40 @@ Here the lap 2 service satisfies the window, so the suffix can stay out
 despite the closure on lap 3. [Service cases](windows.py) compare 300
 seeded races with enumeration that filters obligations after the finish.
 
+## Tyre stock and fuel-only service
+
+After the stop cap, three optional fields give fresh soft sets, fresh hard
+sets and a fuel-only switch (0 off, 1 on). Each count is 0 through 64 or
+`-` for unlimited. These are spare sets. The grid set or the set already
+on the car is separate. A fit uses one spare of the selected compound,
+even when unchanged. A fit with none left fails replay with `stock`.
+With this group present, append both remaining counts to each `R`, `F`
+and lap row. Omitting it means unlimited spares and the switch off.
+
+Pit 2 keeps the current tyres, adds 1 through 6 fuel ticks within tank
+capacity and leaves wear and stock untouched before driving. Replay uses
+O through T for those amounts. Its base loss is 2 under caution or 17
+otherwise. Add the usual two ticks per unit. Either type of service
+counts toward both windows and the stop cap. A tie prefers staying out,
+then a fit (soft before hard), then fuel only. Within a type and compound
+prefer less added fuel. Decisions are compared from the grid forward.
+
+```text
+P 2 0 0 0 2 3 0 G 1 4096 1 1 0 0 1
+P 3 3 0 0 4 1 0 H 1 4096 0 1 0 1 1
+```
+
+The first example forces a fuel-only stop and finishes at tick 117.
+The second needs a hard set to make the hot lap, finishing at tick 120.
+[Stock checks](inventory.py) independently replay the selected laps
+and compare 64 pairs with and without explicit unlimited stocks.
+
 ## Optimality and bounds
 
 For each lap the solver groups prefixes by fuel, wear, current tyre and
 whether both tyres have been used. Include the outstanding obligation
 for the current interval and the number of stops when the cap can bind.
-These extra states use a sparse index. Any suffix legal after one prefix is
+Include both remaining finite stocks. These extra states use a sparse index. Any suffix legal after one prefix is
 legal at the same extra cost after any other in that group. Keep the least
 time, sum counts on ties and retain the first tied prefix in decision order.
 At the finish filter by reserve and both compounds before combining groups.
@@ -136,9 +164,7 @@ only the decisions from the initial car to emit a lap trace. An independent
 [Python check](classic.py) validates every trace and searches backward to
 recover both opening winners.
 
-Compare decisions from the grid forward. Soft precedes hard. Staying out
-precedes a stop, then compare new compound and finally amount added in
-ascending order. The compact format still permits at most two grid
+The compact format still permits at most two grid
 choices and 15 decisions on each of 15 further laps, so its counts fit in
 a u64. Each ordinary layer has at most 2 × 2 × 7 × 7 resource states.
 
