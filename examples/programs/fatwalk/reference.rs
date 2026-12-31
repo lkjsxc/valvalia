@@ -76,6 +76,60 @@ impl<'a> Card<'a> {
         *out += &format!("map\tslack\t{cursor}\t{}\n", self.volume.len() - cursor);
     }
 
+    fn offset(&self, item: &[u8]) -> usize {
+        // Every item is a subslice of the same immutable volume.
+        item.as_ptr() as usize - self.volume.as_ptr() as usize
+    }
+
+    fn class(&self, value: usize) -> &'static str {
+        match value {
+            0 => "free",
+            1 | 0xfff0..=0xfff6 => "reserved",
+            0xfff7 => "bad",
+            0xfff8.. => "end",
+            n if n - 2 < self.blocks.len() => "link",
+            _ => "invalid",
+        }
+    }
+
+    fn append_copies(&self, out: &mut String) {
+        let words = self.blocks.len() + 2;
+        for (i, table) in self.tables.iter().enumerate() {
+            let mut counts = HashMap::new();
+            for raw in table.chunks_exact(2).take(words).skip(2) {
+                *counts.entry(self.class(le(raw))).or_insert(0usize) += 1;
+            }
+            *out += &format!("fat\t{i}");
+            for kind in ["free", "link", "end", "bad", "reserved", "invalid"] {
+                *out += &format!("\t{}", counts.get(kind).unwrap_or(&0));
+            }
+            *out += "\n";
+        }
+        if let [a, b] = self.tables.as_slice() {
+            for (n, (left, right)) in a
+                .chunks_exact(2)
+                .zip(b.chunks_exact(2))
+                .take(words)
+                .enumerate()
+            {
+                if left == right {
+                    continue;
+                }
+                *out += &format!("diff\t{n}");
+                for raw in [left, right] {
+                    let word = le(raw);
+                    *out += &format!("\t{}\t{word}\t{}", self.offset(raw), self.class(word));
+                }
+                if n < 2 {
+                    *out += "\t-\t0\n";
+                } else {
+                    let block = self.blocks[n - 2];
+                    *out += &format!("\t{}\t{}\n", self.offset(block), block.len());
+                }
+            }
+        }
+    }
+
     fn follow(
         &self,
         entry: &[u8],
@@ -252,6 +306,7 @@ fn index(card: Card) -> Check<String> {
         text += "\n";
     }
     card.append_map(&mut text);
+    card.append_copies(&mut text);
     Ok(text)
 }
 

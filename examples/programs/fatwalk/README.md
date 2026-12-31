@@ -2,10 +2,9 @@
 
 `main.vva` reads one stable, regular `card.img` in a granted read-only
 directory. Use only synthetic images. The program reads the boot sector,
-directory sectors and the FAT words for referenced clusters. It never
+directory sectors and the addressable words in each FAT. It never
 extracts data, follows a name on the host or writes to the image. An
-`ok` result concerns allocation only. File contents, unreferenced clusters
-and unused FAT entries are outside the check.
+`ok` result concerns allocation only. The reader skips FAT padding and file contents.
 
 ## On-disk subset
 
@@ -59,6 +58,16 @@ absolute byte offset and byte length. Intervals are half-open. Read
 that order. The root includes sector padding. Data covers only whole
 clusters. Slack covers the remaining declared sectors, even when its
 length is zero. Extra image bytes fall outside the map.
+
+For each zero-based copy, `fat` gives the copy number and counts of
+free words, valid links, ends, bad, reserved and invalid words, in
+that order. Omit the two header words from the counts. For each
+unequal pair, in ascending cluster order, `diff` gives the word index,
+then the absolute byte offset, unsigned value and class of each copy.
+The last two fields are the uncertain cluster's data offset and byte
+length. Unequal header words use `-` and zero. Compare the raw values
+even when both mean end. The traversal still claims the cluster with
+the disputed word, marks its chain `mirror` and follows neither copy.
 
 Per-record damage leaves exit status zero. Fatal failures emit no rows,
 one code plus LF on stderr and exit 2. The codes are `io`, `truncated`
@@ -120,3 +129,8 @@ including three timed seeds, and two hand-mapped geometries. Check
 coverage on every accepted inventory. Probe one byte before, at and
 after every distinct cut, including both ends, on the hand maps.
 A mutation shifts data by a sector and must be rejected.
+
+`compare.py 3` checks an equal pair, a padding-only edit and 64
+single-word changes across both copies (seeds 640300–640363).
+Recount all word classes and offsets directly from each image.
+Dropping a discrepancy must fail.

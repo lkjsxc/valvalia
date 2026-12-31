@@ -1,4 +1,4 @@
-//! Read the boot record, directory sectors and referenced FAT words only.
+//! Read the boot record, directory sectors and all addressable FAT words.
 const SECTOR: usize = 512;
 const MAX_SECTORS: usize = 16384;
 
@@ -63,6 +63,97 @@ fn geometry(file: &mut ReadFile) -> Result<Layout, &'static str> {
     Ok(Layout { fat, fat_sectors, copies, root, slots, data, stride, end: clusters + 2, total })
 }
 
+struct Tables {
+    first: Vec<u8>,
+    second: Vec<u8>,
+    // Ordered word positions nonzero in at least one copy, including the headers.
+    active: Vec<usize>,
+}
+
+fn empty_sector(bytes: &[u8]) -> bool {
+    // Every lane is unsigned and the sum of 512 bytes fits in i32.
+    std::simd::i32_dot_u8_i8(bytes, &[1i8; SECTOR]) == 0
+}
+
+fn read_tables(file: &mut ReadFile, g: &Layout) -> Result<Tables, &'static str> {
+    let mut first = vec![0u8; 2 * g.end];
+    fill(file, g.fat * SECTOR, &mut first)?;
+    let mut second = Vec::new();
+    if g.copies == 2 {
+        second = vec![0u8; 2 * g.end];
+        fill(file, (g.fat + g.fat_sectors) * SECTOR, &mut second)?;
+    }
+    let mut active = Vec::new();
+    let mut at = 0;
+    while at < first.len() {
+        let end = (at + SECTOR).min(first.len());
+        if end - at != SECTOR || !empty_sector(&first[at..end]) ||
+            (g.copies == 2 && !empty_sector(&second[at..end])) {
+            while at < end {
+                if word(&first, at) != 0 || (g.copies == 2 && word(&second, at) != 0) {
+                    active.push(at / 2);
+                }
+                at += 2;
+            }
+        }
+        at = end;
+    }
+    Ok(Tables { first, second, active })
+}
+
+fn disagrees(t: &Tables, c: usize) -> bool {
+    !t.second.is_empty() && word(&t.first, c * 2) != word(&t.second, c * 2)
+}
+
+const CLASSES: [&str; 6] = ["free", "link", "end", "bad", "reserved", "invalid"];
+
+fn classify(value: usize, end: usize) -> usize {
+    if value == 0 { return 0; }
+    if value >= 0xfff8 { return 2; }
+    if value == 0xfff7 { return 3; }
+    if value == 1 || value >= 0xfff0 { return 4; }
+    if value < end { return 1; }
+    5
+}
+
+fn census(out: &mut String, g: &Layout, t: &Tables, k: usize, raw: &[u8]) {
+    let mut counts = [0usize; 6];
+    counts[0] = g.end - 2;
+    for &c in &t.active {
+        let value = word(raw, c * 2);
+        if c >= 2 && value != 0 {
+            counts[0] -= 1;
+            counts[classify(value, g.end)] += 1;
+        }
+    }
+    out.push_str(&format!("fat\t{}", k));
+    for n in counts {
+        out.push_str(&format!("\t{}", n));
+    }
+    out.push('\n');
+}
+
+fn copies(out: &mut String, g: &Layout, t: &Tables) {
+    census(out, g, t, 0, &t.first);
+    if t.second.is_empty() { return; }
+    census(out, g, t, 1, &t.second);
+    for &c in &t.active {
+        if !disagrees(t, c) { continue; }
+        let a = word(&t.first, c * 2);
+        let b = word(&t.second, c * 2);
+        let first = g.fat * SECTOR + c * 2;
+        let second = first + g.fat_sectors * SECTOR;
+        out.push_str(&format!("diff\t{}\t{}\t{}\t{}\t{}\t{}\t{}", c,
+            first, a, CLASSES[classify(a, g.end)], second, b, CLASSES[classify(b, g.end)]));
+        if c < 2 {
+            out.push_str("\t-\t0\n");
+        } else {
+            let start = g.data + (c - 2) * g.stride;
+            out.push_str(&format!("\t{}\t{}\n", start * SECTOR, g.stride * SECTOR));
+        }
+    }
+}
+
 fn component(bytes: &[u8]) -> Result<String, &'static str> {
     let mut text = String::new();
     let mut padding = false;
@@ -101,6 +192,7 @@ struct Row {
 }
 
 struct Walk {
+    tables: Tables,
     rows: Vec<Row>,
     // Generation numbers distinguish a loop from a later claim to the same cluster.
     marks: Vec<usize>,
@@ -109,7 +201,7 @@ struct Walk {
     slots: usize,
 }
 
-fn trace(file: &mut ReadFile, g: &Layout, w: &mut Walk, row: &mut Row,
+fn trace(g: &Layout, w: &mut Walk, row: &mut Row,
          start: usize) -> Result<&'static str, &'static str> {
     if start == 0 && row.size == 0 && !row.directory { return Ok("ok"); }
     let id = w.rows.len() + 1;
@@ -121,14 +213,8 @@ fn trace(file: &mut ReadFile, g: &Layout, w: &mut Walk, row: &mut Row,
         w.claims += 1;
         w.marks[c] = id;
         row.chain.push(c);
-        let offset = g.fat * SECTOR + c * 2;
-        let mut pair = [0u8; 2];
-        fill(file, offset, &mut pair)?;
-        let next = word(&pair, 0);
-        if g.copies == 2 {
-            fill(file, offset + g.fat_sectors * SECTOR, &mut pair)?;
-            if next != word(&pair, 0) { return Ok("mirror"); }
-        }
+        if disagrees(&w.tables, c) { return Ok("mirror"); }
+        let next = word(&w.tables.first, c * 2);
         if next >= 0xfff8 { break; }
         if next == 0 { return Ok("free"); }
         if next == 0xfff7 { return Ok("bad"); }
@@ -186,7 +272,7 @@ fn sector(file: &mut ReadFile, g: &Layout, w: &mut Walk, parent: &str, depth: us
         let directory = e[11] & 16 != 0;
         let mut row = Row { path: path.clone(), size: wide(e, 28), directory,
                             chain: Vec::new(), status: String::new(), peers: String::new() };
-        let status = trace(file, g, w, &mut row, word(e, 26))?;
+        let status = trace(g, w, &mut row, word(e, 26))?;
         row.status = status.to_string();
         let index = w.rows.len();
         record(w, row);
@@ -247,7 +333,8 @@ fn map_regions(out: &mut String, g: &Layout) {
 
 fn catalog(file: &mut ReadFile) -> Result<String, &'static str> {
     let g = geometry(file)?;
-    let mut w = Walk { rows: Vec::new(), marks: vec![0usize; g.end],
+    let tables = read_tables(file, &g)?;
+    let mut w = Walk { tables, rows: Vec::new(), marks: vec![0usize; g.end],
                        scanned: vec![false; g.end], claims: 0, slots: 0 };
     let mut slot = 0;
     while slot < g.slots {
@@ -269,6 +356,7 @@ fn catalog(file: &mut ReadFile) -> Result<String, &'static str> {
         result.push('\n');
     }
     map_regions(&mut result, &g);
+    copies(&mut result, &g, &w.tables);
     Ok(result)
 }
 

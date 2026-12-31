@@ -12,13 +12,20 @@ import sys
 import time
 
 import batch
+import copies
 import regions
 import build
 from build import BUILD, CARDS, FLAGS, GRANTS, V
 from images import GOLD, SEED_COUNT, SEED_FIRST
 
-STAGES = {2: (regions, 2)}
-AUDITS = [regions.audit]
+STAGES = {
+    2: (regions, 2),
+    3: (copies, 66),
+}
+AUDITS = [
+    regions.audit,
+    copies.audit,
+]
 CONTROL = {"golden", "owner-groups", "directory-cycle", "missing", "last-short", "damage"}
 # SHA-256 of concatenated binary stdout digests from the original three-way replay.
 LEGACY = {False: "b3670156069cf8c365f9052e00fa0c304ef136011903ef987a088c4613d98b47",
