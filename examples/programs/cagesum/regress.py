@@ -48,6 +48,7 @@ if __name__ == "__main__":
     import explain
     import masks
     import validation
+    import verify
     from routes import routes
 
     stage = int(sys.argv[2])
@@ -56,6 +57,7 @@ if __name__ == "__main__":
         3: (642, masks.check),
         4: (592, explain.check),
         5: (279, branches.check),
+        6: (391, verify.check),
     }
     previous = []
     if stage > 2:
@@ -66,13 +68,21 @@ if __name__ == "__main__":
         previous.extend(explain.controls())
     if stage > 5:
         previous.extend(branches.controls())
+    if stage > 6:
+        previous.extend(verify.controls())
     population, check = checks[stage]
     total = population + 60 + len(previous)
     done = 0
+    # Replay the complete proof path when its independent reader is available.
+    prior = [checks[k] for k in range(2, stage)] if stage == 6 else []
+    total += sum(count for count, _ in prior)
     try:
         commands = routes(sys.argv[1])
         done += classifier(commands)
         done += controls(commands, previous)
+        for count, replay in prior:
+            replay(commands)
+            done += count
         check(commands)
         done += population
         require(done == total, "checkpoint incomplete")

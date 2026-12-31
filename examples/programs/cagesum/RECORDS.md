@@ -131,3 +131,29 @@ reconstructs each parent grid, independently derives the next token,
 checks every candidate child and requires the end of the stream. It
 returns the verified class, `invalid` or `limit`. The independent
 classifier also checks every completed claim without a work limit.
+
+## Independent reader
+
+`K<TAB>bytes<TAB>nodes<TAB>depth<TAB>puzzle<TAB>record` checks a
+submitted proof against an external puzzle. Each reader limit uses one
+to nine decimal digits. Apply the lesser of each supplied limit and the
+format bounds of 2,000,000 proof bytes, 512 entered nodes and 81 edges.
+Measure from `R1` through the final word. A root has depth zero. An open
+subtree consumes no credit but still has a depth. The processing order
+is byte bound, UTF-8, header and puzzle, then depth and credit checks
+as each subtree is reached. Edge labels must be complete words before
+the child's limits apply.
+
+A verified proof returns its class. `invalid` rejects an unrecognized
+record, altered fact, omitted child, false claim or trailing data.
+`limit` means the reader stopped at a resource bound. Neither outcome
+certifies a contradiction. `incomplete` accepts the evidence while
+leaving its mathematical question open.
+
+The reader has no dependency on propagation, candidate tables or the
+proof writer. It chooses cage digits in increasing order to solve each
+remaining sum independently. It counts possible locations for each
+missing unit digit. The parent grid determines each required child
+and a copy of that grid receives the new digit. The input cannot supply
+a recursion count. The reader checks the grid at every witness, requires
+distinct witnesses and consumes the entire proof.

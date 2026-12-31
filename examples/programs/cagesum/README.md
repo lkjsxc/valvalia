@@ -126,11 +126,15 @@ same builds above, run `python3 -B "$P/regress.py" "$B" 2` to repeat the
 60 classifier controls and check all 1,670 validation records.
 
 Use step `3` for all width-four and width-nine unused masks and the 100
-seeded undo sequences. Later steps include small controls from earlier ones.
+seeded undo sequences. Step `6` reruns all preceding suites in full.
 
-Step `4` also reruns the complete classifier catalog and checks the ordered
-propagation traces, including three changed preconditions.
+Step `4` replays the catalog, ordered traces and three changed preconditions.
+Step `5` compares completed classes with the unbounded Rust search and tries
+missing siblings, changed contradictions, truncation and false claims.
 
-Step `5` checks proof coverage, compares all completed classes with the
-unbounded Rust search and tries missing siblings, changed contradictions,
-truncation, false claims on open work and a swapped proof.
+The supplemental step `6` controls bind 20 new 9×9 proofs to their puzzles.
+They swap proofs twice, retaining the wrong header and then rewriting it.
+
+Step `6` produces 120 records and checks them, 120 single-byte alterations,
+26 limit, binding and coverage cases and five framing checks on all three
+routes.
