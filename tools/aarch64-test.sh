@@ -205,3 +205,6 @@ cmp "$work/x86_64" "$work/rebuilt"
 "$qemu" "$work/compiler-arm" "${build[@]}" -o "$work/reproduced"
 cmp "$work/compiler-arm" "$work/reproduced"
 echo 'ok AArch64 compiler reproduces both hello images and itself'
+for action in ir build; do
+    bash tests/fixtures/aarch64/compiler.sh "$compiler" "$qemu" "$work/compiler-arm" "$work/compiler-$action" "$action"
+done

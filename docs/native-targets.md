@@ -83,8 +83,11 @@ micrograd and clox, using one serialized program per example.
 and task fixtures. It checks declared values, floating-point bits, output
 and trap sites, and compares the two native diagnostics byte for byte.
 The self-build command extends `--run` and asks the emulated compiler to reproduce
-both hello images and its own executable. The stored-seed fixed point
-remains a separate x86-64 bootstrap check.
+both hello images and its own executable. It then runs the compiler as
+a program on each of the three hosts, rechecking and compiling one
+serialized hello program. `VALVALIA_AARCH64_COMPILER_TIMEOUT` controls
+each of these last invocations in seconds, default 3,600. The stored-seed
+fixed point remains a separate x86-64 bootstrap check.
 
 The optional Linux ABI check needs Clang on Linux x86-64 and both Linux
 UAPI header sets. On Debian or Ubuntu with the arm64 cross headers, run
@@ -111,5 +114,12 @@ QEMU 8.2.2 both emitted the same 84,555,585-byte AArch64 executable. Its
 SHA-256 was
 `8121ed4a6bfe8f939a41840b5cc4b466847174cd0f364b44263e7b3e1e440724`.
 The compilers also agreed byte for byte on the x86-64 and AArch64 hello
-executables. The [launch and loop measurements](optimization-ledger.md#linux-aarch64-through-qemu)
+executables.
+
+Given the same 4,844-byte hello IR, the compiler on native x86-64, under
+QEMU AArch64 and under the interpreter wrote the original IR unchanged
+and emitted the identical 47,158-byte ARM64 hello executable. A separate
+attempt to interpret the compiler with hello source as input reached a
+local 1,800-second limit. The interpreted comparison starts with the
+serialized program. The [launch and loop measurements](optimization-ledger.md#linux-aarch64-through-qemu)
 use the same compiler sources.
