@@ -1,0 +1,40 @@
+// expect: value 0
+// witness: {}
+// Both skipping and counting delegate to the iterator in each row.
+use std::cell::Cell;
+use std::iter::{repeat, repeat_n};
+
+struct Label<'a> {
+    id: usize,
+    copies: &'a Cell<usize>,
+}
+
+impl<'a> Clone for Label<'a> {
+    fn clone(&self) -> Self {
+        let id = self.copies.get() + 1;
+        self.copies.set(id);
+        Label { id, copies: self.copies }
+    }
+}
+
+fn flat_skip() -> usize {
+    let n = Cell::new(0usize);
+    let mut it = (0usize..2).flat_map(|_| repeat(Label { id: 0, copies: &n }).take(4));
+    let a = it.nth(5).unwrap().id;
+    let b = it.next().unwrap().id;
+    let c = it.count();
+    a * 1000 + b * 100 + c * 10 + n.get()
+}
+
+fn flat_count() -> usize {
+    let n = Cell::new(0usize);
+    let a = (0usize..2).flat_map(|_| repeat(Label { id: 0, copies: &n }).take(3)).count();
+    let b = (0usize..2).flat_map(|_| repeat_n(Label { id: 0, copies: &n }, 3)).count();
+    a * 100 + b * 10 + n.get()
+}
+
+pub fn probe() -> usize {
+    if flat_skip() != 1212 { return 1; }
+    if flat_count() != 660 { return 2; }
+    0
+}

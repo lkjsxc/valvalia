@@ -1,0 +1,34 @@
+// expect: value 123
+// witness: {}
+// The cached item drops between the source owner and the returned item.
+use std::cell::Cell;
+
+struct Tag<'a>(usize, &'a Cell<usize>);
+
+impl Drop for Tag<'_> {
+    fn drop(&mut self) { self.1.set(self.1.get() * 10 + self.0); }
+}
+
+struct Two<'a> {
+    owner: Tag<'a>,
+    pos: usize,
+}
+
+impl<'a> Iterator for Two<'a> {
+    type Item = Tag<'a>;
+    fn next(&mut self) -> Option<Tag<'a>> {
+        self.pos += 1;
+        if self.pos > 2 {
+            return None;
+        }
+        Some(Tag(1 + self.pos, self.owner.1))
+    }
+}
+
+pub fn probe() -> usize {
+    let n = Cell::new(0usize);
+    let mut it = Two { owner: Tag(1, &n), pos: 0 }.peekable();
+    it.peek();
+    drop(it.last());
+    n.get()
+}

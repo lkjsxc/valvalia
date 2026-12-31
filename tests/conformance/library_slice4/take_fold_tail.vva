@@ -1,0 +1,33 @@
+// expect: value 0
+// witness: {}
+// Drop the tail separately before starting a reverse fold or stopping it early.
+use std::cell::Cell;
+
+struct Tag<'a>(usize, &'a Cell<usize>);
+
+impl Drop for Tag<'_> {
+    fn drop(&mut self) { self.1.set(self.1.get() * 10 + self.0); }
+}
+
+fn take_rev_drop() -> usize {
+    let n = Cell::new(0usize);
+    let v = vec![Tag(1, &n), Tag(2, &n), Tag(3, &n), Tag(4, &n), Tag(5, &n), Tag(6, &n)];
+    let a = v.into_iter().take(2).rev().fold(0usize, |s, x| s * 10 + x.0);
+    n.get() * 100 + a
+}
+
+fn take_rfold() -> usize {
+    let n = Cell::new(0usize);
+    let v = vec![Tag(1, &n), Tag(2, &n), Tag(3, &n), Tag(4, &n), Tag(5, &n), Tag(6, &n)];
+    let mut it = v.into_iter().take(2);
+    let a: Result<usize, usize> = it.try_rfold(0usize, |s, x| Err(s + x.0));
+    let c = it.next().unwrap().0;
+    drop(it);
+    n.get() * 100 + a.unwrap_err() * 10 + c
+}
+
+pub fn probe() -> usize {
+    if take_rev_drop() != 45632121 { return 1; }
+    if take_rfold() != 45632121 { return 2; }
+    0
+}

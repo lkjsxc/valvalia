@@ -429,7 +429,8 @@ impl<T> crate::iter::Extend<T> for VecDeque<T> {
             let count = incoming.size_hint().1.expect("capacity overflow");
             crate::sequence::reserve_hint(self.length, count);
             self.reserve(count);
-            while let Some((value, last)) = incoming.__valvalia_fold_next() {
+            let mut state = crate::iter::start_fold();
+            while let Some((value, last)) = incoming.__valvalia_fold_next(&mut state, true) {
                 self.push_back(value);
                 if last { break; }
             }

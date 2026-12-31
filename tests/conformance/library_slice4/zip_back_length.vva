@@ -1,0 +1,40 @@
+// expect: value 26
+// witness: {}
+// Observe one length per side even when the unpaired tail is long.
+use std::cell::Cell;
+
+struct Counted<'a>(usize, &'a Cell<usize>);
+
+impl Iterator for Counted<'_> {
+    type Item = usize;
+    fn next(&mut self) -> Option<usize> {
+        if self.0 == 0 {
+            None
+        } else {
+            self.0 -= 1;
+            Some(self.0)
+        }
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.1.set(self.1.get() + 1);
+        (self.0, Some(self.0))
+    }
+}
+
+impl DoubleEndedIterator for Counted<'_> {
+    fn next_back(&mut self) -> Option<usize> { self.next() }
+}
+
+impl ExactSizeIterator for Counted<'_> {
+    fn len(&self) -> usize { self.size_hint().0 }
+}
+
+pub fn probe() -> usize {
+    let n = Cell::new(0usize);
+    let mut it = Counted(4, &n).zip(Counted(2, &n));
+    let _ = it.next_back();
+    let a = n.get();
+    let _ = it.next_back();
+    let _ = it.next_back();
+    10 * a + n.get()
+}

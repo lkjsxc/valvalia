@@ -1,0 +1,26 @@
+// expect: value 234678
+// witness: {}
+// Finishing a skipped prefix selects its last item before the fold begins.
+use std::cell::Cell;
+use std::iter::repeat;
+
+struct Label<'a> {
+    id: usize,
+    copies: &'a Cell<usize>,
+}
+
+impl<'a> Clone for Label<'a> {
+    fn clone(&self) -> Self {
+        let id = self.copies.get() + 1;
+        self.copies.set(id);
+        Label { id, copies: self.copies }
+    }
+}
+
+pub fn probe() -> usize {
+    let n = Cell::new(0usize);
+    let a = repeat(Label { id: 0, copies: &n }).take(5).skip(2).fold(0usize, |s, x| s * 10 + x.id);
+    let mut it = repeat(Label { id: 0, copies: &n }).take(4).skip(1);
+    let b = it.try_fold(0usize, |s, x| Some(s * 10 + x.id)).unwrap();
+    a * 1000 + b
+}

@@ -1,0 +1,47 @@
+// expect: value 0
+// witness: {}
+// A failed next uses one position. Advancing and folding count only yielded items.
+struct Pause(usize);
+
+impl Iterator for Pause {
+    type Item = usize;
+    fn next(&mut self) -> Option<usize> {
+        self.0 += 1;
+        if self.0 == 2 || self.0 > 6 { None } else { Some(self.0) }
+    }
+}
+
+impl DoubleEndedIterator for Pause {
+    fn next_back(&mut self) -> Option<usize> { self.next() }
+}
+
+fn take_advance() -> usize {
+    let mut it = Pause(0).take(3);
+    let a = it.by_ref().chain(8usize..10).nth(2).unwrap();
+    let b = it.size_hint().1.unwrap();
+    let c = it.next().unwrap_or(0);
+    let d = it.next().unwrap_or(0);
+    a * 1000 + b * 100 + c * 10 + d
+}
+
+fn take_fold() -> usize {
+    let mut it = Pause(0).take(3);
+    let first = it.try_fold(0usize, |s, x| Some(s * 10 + x)).unwrap();
+    let second = it.try_fold(0usize, |s, x| Some(s * 10 + x)).unwrap();
+    first * 100 + second
+}
+
+fn take_poll() -> usize {
+    let mut it = Pause(0).take(3);
+    let first = it.next().unwrap();
+    let _ = it.next();
+    let second = it.try_fold(0usize, |s, x| Some(s * 10 + x)).unwrap();
+    first * 100 + second
+}
+
+pub fn probe() -> usize {
+    if take_advance() != 9234 { return 1; }
+    if take_fold() != 134 { return 2; }
+    if take_poll() != 103 { return 3; }
+    0
+}

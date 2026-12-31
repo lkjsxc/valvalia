@@ -1,0 +1,56 @@
+// expect: value 0
+// witness: {}
+// Only a consuming fold on trusted lengths stops without probing for an extra item.
+use std::cell::Cell;
+
+fn trace(action: usize) -> usize {
+    let n = Cell::new(0usize);
+    let a = [1usize, 2, 3, 4];
+    let b = [5usize, 6];
+    let record = |x: usize| {
+        n.set(n.get() * 10 + x);
+        x
+    };
+    if action == 5 {
+        let c = (1usize..=4).map(record).zip(b).fold(0usize, |s, p| s + p.0);
+        return 10 * n.get() + c;
+    }
+    if action == 6 {
+        let it = (1usize..6).inspect(|x| n.set(n.get() * 10 + *x));
+        let c = it.zip(0usize..2).fold(0usize, |s, p| s + p.0);
+        return 10 * n.get() + c;
+    }
+    let mut it = a.into_iter().map(record).zip(b);
+    if action >= 7 && action <= 9 {
+        let c = match action {
+            7 => it.by_ref().count(),
+            8 => it.by_ref().fold(0usize, |s, p| s + p.0),
+            _ => it.try_fold(0usize, |s, p| Some(s + p.0)).unwrap(),
+        };
+        let before = n.get();
+        let _ = it.next();
+        return n.get() * 10000 + before * 10 + c;
+    }
+    let c = match action {
+        1 => it.fold(0usize, |s, p| s + p.0),
+        2 => it.count(),
+        3 => it.last().unwrap().0,
+        4 => it.map(|p| p).fold(0usize, |s, p| s + p.0),
+        _ => it.take(5).fold(0usize, |s, p| s + p.0),
+    };
+    10 * n.get() + c
+}
+
+pub fn probe() -> usize {
+    if trace(1) != 123 { return 1; }
+    if trace(2) != 122 { return 2; }
+    if trace(3) != 122 { return 3; }
+    if trace(4) != 123 { return 4; }
+    if trace(5) != 123 { return 5; }
+    if trace(6) != 1233 { return 6; }
+    if trace(7) != 12341232 { return 7; }
+    if trace(8) != 12341233 { return 8; }
+    if trace(9) != 12341233 { return 9; }
+    if trace(10) != 1233 { return 10; }
+    0
+}

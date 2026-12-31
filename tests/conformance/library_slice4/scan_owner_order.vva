@@ -1,0 +1,23 @@
+// expect: value 132
+// witness: {}
+// Record the source, captured value and state when an unused scan drops.
+use std::cell::Cell;
+
+struct Tag<'a>(usize, &'a Cell<usize>);
+
+impl Drop for Tag<'_> {
+    fn drop(&mut self) { self.1.set(self.1.get() * 10 + self.0); }
+}
+
+impl Tag<'_> {
+    fn id(&self) -> usize { self.0 }
+}
+
+pub fn probe() -> usize {
+    let n = Cell::new(0usize);
+    let capture = Tag(3, &n);
+    let state = Tag(2, &n);
+    let it = [Tag(1, &n)].into_iter().scan(state, move |s, x| Some(s.id() + x.id() + capture.id()));
+    drop(it);
+    n.get()
+}

@@ -1,0 +1,34 @@
+// expect: value 121
+// witness: {}
+// The source owner drops before the cached item.
+use std::cell::Cell;
+
+struct Tag<'a>(usize, &'a Cell<usize>);
+
+impl Drop for Tag<'_> {
+    fn drop(&mut self) { self.1.set(self.1.get() * 10 + self.0); }
+}
+
+struct One<'a> {
+    owner: Tag<'a>,
+    done: bool,
+}
+
+impl<'a> Iterator for One<'a> {
+    type Item = Tag<'a>;
+    fn next(&mut self) -> Option<Tag<'a>> {
+        if self.done {
+            return None;
+        }
+        self.done = true;
+        Some(Tag(2, self.owner.1))
+    }
+}
+
+pub fn probe() -> usize {
+    let n = Cell::new(0usize);
+    let mut it = One { owner: Tag(1, &n), done: false }.peekable();
+    it.peek();
+    let c = it.count();
+    n.get() * 10 + c
+}

@@ -1,0 +1,22 @@
+// expect: value 54123
+// witness: {}
+// Index zero runs the effects of the skipped prefix even when reached from the back.
+use std::cell::Cell;
+
+pub fn probe() -> usize {
+    let n = Cell::new(0usize);
+    let a = [1usize, 2, 3, 4, 5];
+    let b = [6usize, 7];
+    let mut it = a
+        .iter()
+        .map(|x| {
+            n.set(n.get() * 10 + *x);
+            *x
+        })
+        .skip(2)
+        .zip(b.iter());
+    let _ = it.next_back();
+    let _ = it.next_back();
+    let _ = it.next_back();
+    n.get()
+}

@@ -1,0 +1,28 @@
+// expect: value 216143
+// witness: {}
+// A one-shot iterator releases its capture before yielding to either end.
+use std::cell::Cell;
+
+struct Tag<'a>(usize, &'a Cell<usize>);
+
+impl Drop for Tag<'_> {
+    fn drop(&mut self) { self.1.set(self.1.get() * 10 + self.0); }
+}
+
+impl Tag<'_> {
+    fn id(&self) -> usize { self.0 }
+}
+
+pub fn probe() -> usize {
+    let n = Cell::new(0usize);
+    let mut it = (1usize..4).flat_map(|i| {
+        let capture = Tag(i, &n);
+        std::iter::once(i).map(move |x| x + capture.id())
+    });
+    let a = it.next().unwrap();
+    let b = n.get();
+    let c = it.next_back().unwrap();
+    let d = n.get();
+    drop(it);
+    100000 * a + 10000 * b + 1000 * c + d * 10 + n.get()
+}

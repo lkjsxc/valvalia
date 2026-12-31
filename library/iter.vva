@@ -3,12 +3,23 @@ use crate::prelude::Option;
 use crate::prelude::Option::{None, Some};
 use crate::ops::{Add, Mul};
 use crate::cmp::Ordering;
+
+// Position within one fold. A stopped fold leaves no cursor behind.
+pub(crate) struct FoldState {
+    first: bool,
+    opened_row: bool,
+    outer_done: bool,
+}
+pub(crate) fn start_fold() -> FoldState { FoldState { first: true, opened_row: false, outer_done: false } }
+
 pub trait Iterator {
     type Item;
     fn next(&mut self) -> Option<Self::Item>;
-    // A true flag ends this fold after the item, without polling again.
+    // Report the first step and whether this fold owns its iterator.
+    // Take trims its tail once. Zip stops at a known bound only when owned.
+    // A true result flag ends this fold after the item, without polling again.
     // Rev can reach an item held across the end of a non-fused source.
-    fn __valvalia_fold_next(&mut self) -> Option<(Self::Item, bool)> {
+    fn __valvalia_fold_next(&mut self, state: &mut FoldState, owned: bool) -> Option<(Self::Item, bool)> {
         match self.next() { Some(value) => Some((value, false)), None => None }
     }
     /// Bounds on the number of remaining items. None is no known upper bound.
@@ -55,10 +66,30 @@ pub trait Iterator {
             if passed < usize::MAX { return total; }
         }
     }
-    /// The last remaining item. The iterator is not used afterwards.
-    fn __valvalia_last(&mut self) -> Option<Self::Item> { self.__valvalia_borrowed_last() }
-    // A borrowed iterator must run to its end even if its consuming last can skip items.
+    fn __valvalia_fold_count(&mut self) -> usize {
+        let mut state = start_fold();
+        let mut count = 0usize;
+        while let Some((value, last)) = self.__valvalia_fold_next(&mut state, true) {
+            drop(value);
+            count += 1;
+            if last { break; }
+        }
+        count
+    }
+    fn __valvalia_fold_last(&mut self, owned: bool) -> Option<Self::Item> {
+        let mut state = start_fold();
+        let mut item = None;
+        while let Some((value, last)) = self.__valvalia_fold_next(&mut state, owned) {
+            item = Some(value);
+            if last { break; }
+        }
+        item
+    }
     fn __valvalia_borrowed_last(&mut self) -> Option<Self::Item> {
+        self.__valvalia_fold_last(false)
+    }
+    /// The last remaining item. The iterator is not used afterwards.
+    fn __valvalia_last(&mut self) -> Option<Self::Item> {
         let mut last = self.next()?;
         while let Some(value) = self.next() { last = value; }
         Some(last)
@@ -73,11 +104,10 @@ impl<I: Iterator> Iterator for &mut I {
     fn __valvalia_trusted_len(&self) -> bool { (**self).__valvalia_trusted_len() }
     type Item = I::Item;
     fn next(&mut self) -> Option<I::Item> { (**self).next() }
-    fn __valvalia_fold_next(&mut self) -> Option<(I::Item, bool)> {
-        (**self).__valvalia_fold_next()
+    fn __valvalia_fold_next(&mut self, state: &mut FoldState, owned: bool) -> Option<(I::Item, bool)> {
+        (**self).__valvalia_fold_next(&mut *state, false)
     }
     fn size_hint(&self) -> (usize, Option<usize>) { (**self).size_hint() }
-    fn __valvalia_count(&mut self) -> usize { count_items(self) }
     fn __valvalia_advance(&mut self, count: usize) -> usize { (**self).__valvalia_advance(count) }
     fn __valvalia_nth(&mut self, index: usize) -> Option<I::Item> { (**self).__valvalia_nth(index) }
     fn __valvalia_borrowed_count(&mut self) -> usize { (**self).__valvalia_borrowed_count() }
@@ -87,8 +117,8 @@ impl<I: Iterator> Iterator for &mut I {
 }
 impl<I: DoubleEndedIterator> DoubleEndedIterator for &mut I {
     fn next_back(&mut self) -> Option<I::Item> { (**self).next_back() }
-    fn __valvalia_rfold_next(&mut self) -> Option<(I::Item, bool)> {
-        (**self).__valvalia_rfold_next()
+    fn __valvalia_rfold_next(&mut self, state: &mut FoldState, owned: bool) -> Option<(I::Item, bool)> {
+        (**self).__valvalia_rfold_next(&mut *state, false)
     }
     fn __valvalia_try_rfold<B, R: Try<Output = B>, F: FnMut(B, I::Item) -> R>(
         &mut self, initial: B, function: &mut F,
@@ -112,6 +142,7 @@ fn add_hints(left: (usize, Option<usize>), right: (usize, Option<usize>)) -> (us
 fn times_hint(count: (usize, Option<usize>), each: (usize, Option<usize>)) -> (usize, Option<usize>) {
     let upper = match (count.1, each.1) {
         (Some(0), _) => Some(0),
+        (_, Some(0)) => Some(0),
         (Some(a), Some(b)) => a.checked_mul(b),
         _ => None,
     };
@@ -328,7 +359,7 @@ impl<T> Iterator for Empty<T> {
     type Item = T;
     fn next(&mut self) -> Option<T> { None }
     fn size_hint(&self) -> (usize, Option<usize>) { exact(0) }
-    fn __valvalia_sizes() -> (usize, Option<usize>) { exact(0) }
+    fn __valvalia_sizes() -> (usize, Option<usize>) { (0, Some(1)) }
 }
 impl<T> DoubleEndedIterator for Empty<T> {
     fn next_back(&mut self) -> Option<T> { None }
@@ -381,8 +412,8 @@ impl<I: Iterator> Iterator for Enumerate<I> {
         Some((place, value))
     }
     fn __valvalia_count(&mut self) -> usize { self.iterator.__valvalia_count() }
-    fn __valvalia_fold_next(&mut self) -> Option<(Self::Item, bool)> {
-        let (value, last) = self.iterator.__valvalia_fold_next()?;
+    fn __valvalia_fold_next(&mut self, state: &mut FoldState, owned: bool) -> Option<(Self::Item, bool)> {
+        let (value, last) = self.iterator.__valvalia_fold_next(&mut *state, owned)?;
         let index = self.index;
         self.index += 1;
         Some(((index, value), last))
@@ -413,9 +444,20 @@ impl<I: Iterator> Iterator for Take<I> {
     fn __valvalia_advance(&mut self, count: usize) -> usize {
         let wanted = if count < self.remaining { count } else { self.remaining };
         let passed = self.iterator.__valvalia_advance(wanted);
-        // The call that finds the source empty uses up one step as well.
-        self.remaining -= if passed < wanted { passed + 1 } else { passed };
+        self.remaining -= passed;
         passed
+    }
+    fn __valvalia_count(&mut self) -> usize {
+        if self.remaining == 0 { return 0; }
+        self.iterator.__valvalia_advance(self.remaining)
+    }
+    // A failed poll uses a position in next(), but only yielded items
+    // reach the callback that decrements the limit in a fold.
+    fn __valvalia_fold_next(&mut self, state: &mut FoldState, owned: bool) -> Option<(Self::Item, bool)> {
+        if self.remaining == 0 { return None; }
+        let (value, last) = self.iterator.__valvalia_fold_next(&mut *state, false)?;
+        self.remaining -= 1;
+        Some((value, last || self.remaining == 0))
     }
     fn __valvalia_nth(&mut self, index: usize) -> Option<Self::Item> {
         let rest = self.remaining;
@@ -432,12 +474,6 @@ impl<I: Iterator> Iterator for Take<I> {
         let (lower, upper) = self.iterator.size_hint();
         let upper = match upper { Some(value) if value < self.remaining => value, _ => self.remaining };
         (if lower < self.remaining { lower } else { self.remaining }, Some(upper))
-    }
-    fn __valvalia_fold_next(&mut self) -> Option<(Self::Item, bool)> {
-        if self.remaining == 0 { return None; }
-        let (value, last) = self.iterator.__valvalia_fold_next()?;
-        self.remaining -= 1;
-        Some((value, last || self.remaining == 0))
     }
 }
 
@@ -469,6 +505,10 @@ impl<I: Iterator> Iterator for Skip<I> {
         let skipped = self.remaining;
         self.remaining = 0;
         self.iterator.__valvalia_nth(skipped)
+    }
+    fn __valvalia_fold_next(&mut self, state: &mut FoldState, owned: bool) -> Option<(Self::Item, bool)> {
+        if !self.__valvalia_start() { return None; }
+        self.iterator.__valvalia_fold_next(&mut *state, owned)
     }
     fn __valvalia_nth(&mut self, index: usize) -> Option<Self::Item> {
         let index = match self.remaining.checked_add(index) {
@@ -503,10 +543,6 @@ impl<I: Iterator> Iterator for Skip<I> {
         let upper = match upper { Some(value) => Some(value.saturating_sub(self.remaining)), None => None };
         (lower.saturating_sub(self.remaining), upper)
     }
-    fn __valvalia_fold_next(&mut self) -> Option<(Self::Item, bool)> {
-        if !self.__valvalia_start() { return None; }
-        self.iterator.__valvalia_fold_next()
-    }
 }
 
 #[derive(Clone)]
@@ -530,6 +566,25 @@ impl<I: Iterator, J: Iterator> Iterator for Zip<I, J> {
         let right = self.right.next()?;
         Some((left, right))
     }
+    fn __valvalia_nth(&mut self, index: usize) -> Option<Self::Item> {
+        if Self::__valvalia_indexed() {
+            // Indexed access visits and discards each side separately.
+            let end = index.min(self.size_hint().0);
+            for _ in 0..end {
+                drop(self.left.next());
+                drop(self.right.next());
+            }
+        } else if self.__valvalia_advance(index) < index {
+            return None;
+        }
+        self.next()
+    }
+    fn __valvalia_fold_next(&mut self, state: &mut FoldState, owned: bool) -> Option<(Self::Item, bool)> {
+        if owned && self.__valvalia_trusted_len() && self.size_hint().1 == Some(0) { return None; }
+        match self.next() { Some(pair) => Some((pair, false)), None => None }
+    }
+    fn __valvalia_count(&mut self) -> usize { self.__valvalia_fold_count() }
+    fn __valvalia_last(&mut self) -> Option<Self::Item> { self.__valvalia_fold_last(true) }
     fn size_hint(&self) -> (usize, Option<usize>) {
         let (left, left_upper) = self.left.size_hint();
         let (right, right_upper) = self.right.size_hint();
@@ -633,6 +688,18 @@ impl<I: Iterator + Clone> Iterator for Cycle<I> {
         let original = self.positions[1 - running].clone();
         self.positions[running] = original;
         self.positions[running].next()
+    }
+    fn __valvalia_advance(&mut self, count: usize) -> usize {
+        let running = self.running;
+        let mut passed = self.positions[running].__valvalia_advance(count);
+        while passed < count {
+            let original = self.positions[1 - running].clone();
+            self.positions[running] = original;
+            let step = self.positions[running].__valvalia_advance(count - passed);
+            if step == 0 { break; }
+            passed += step;
+        }
+        passed
     }
     fn size_hint(&self) -> (usize, Option<usize>) {
         let original = self.positions[1 - self.running].size_hint();
@@ -756,7 +823,8 @@ impl<I: Iterator> IteratorExt<I> for I {
     fn try_fold<B, R: Try<Output = B>, F: FnMut(B, I::Item) -> R>(&mut self, initial: B, function: F) -> R {
         let mut function = function;
         let mut accumulator = initial;
-        while let Some((value, last)) = self.__valvalia_fold_next() {
+        let mut state = start_fold();
+        while let Some((value, last)) = self.__valvalia_fold_next(&mut state, false) {
             match function(accumulator, value).branch() {
                 Result::Ok(next) => accumulator = next,
                 Result::Err(stopped) => return stopped,
@@ -779,7 +847,8 @@ impl<I: Iterator> IteratorExt<I> for I {
         // unzip asks for a joint lower bound after constructing both outputs.
         // Extend has no reservation hook here. The query can still run code.
         let _ = iterator.size_hint();
-        while let Some(((a, b), last)) = iterator.__valvalia_fold_next() {
+        let mut state = start_fold();
+        while let Some(((a, b), last)) = iterator.__valvalia_fold_next(&mut state, true) {
             left.extend(Some(a));
             right.extend(Some(b));
             if last { break; }
@@ -844,7 +913,8 @@ impl<I: Iterator> IteratorExt<I> for I {
         let mut predicate = predicate;
         let mut accepted: B = B::default();
         let mut rejected: B = B::default();
-        while let Some((value, last)) = iterator.__valvalia_fold_next() {
+        let mut state = start_fold();
+        while let Some((value, last)) = iterator.__valvalia_fold_next(&mut state, true) {
             if predicate(&value) { accepted.extend(Some(value)); } else { rejected.extend(Some(value)); }
             if last { break; }
         }
@@ -957,7 +1027,8 @@ fn equal_items<T: PartialEq, I: Iterator<Item = T>, J: Iterator<Item = T>>(left:
     }
     let mut left = left;
     let mut right = right;
-    while let Some((a, last)) = left.__valvalia_fold_next() {
+    let mut state = start_fold();
+    while let Some((a, last)) = left.__valvalia_fold_next(&mut state, false) {
         match right.next() { Some(b) => if a != b { return false; }, None => return false }
         if last { break; }
     }
@@ -966,7 +1037,8 @@ fn equal_items<T: PartialEq, I: Iterator<Item = T>, J: Iterator<Item = T>>(left:
 fn order_items<T: PartialOrd, I: Iterator<Item = T>, J: Iterator<Item = T>>(left: I, right: J) -> Option<Ordering> {
     let mut left = left;
     let mut right = right;
-    while let Some((a, last)) = left.__valvalia_fold_next() {
+    let mut state = start_fold();
+    while let Some((a, last)) = left.__valvalia_fold_next(&mut state, false) {
         let order = match right.next() { Some(b) => a.partial_cmp(&b), None => Some(Ordering::Greater) };
         if order != Some(Ordering::Equal) { return order; }
         if last { break; }
@@ -991,10 +1063,12 @@ impl<I: Iterator, B, F: FnMut(I::Item) -> B> Iterator for Map<I, F> {
             None => None,
         }
     }
+    fn __valvalia_count(&mut self) -> usize { self.__valvalia_fold_count() }
+    fn __valvalia_last(&mut self) -> Option<B> { self.__valvalia_fold_last(true) }
     fn size_hint(&self) -> (usize, Option<usize>) { self.iterator.size_hint() }
     fn __valvalia_sizes() -> (usize, Option<usize>) { I::__valvalia_sizes() }
-    fn __valvalia_fold_next(&mut self) -> Option<(B, bool)> {
-        let (value, last) = self.iterator.__valvalia_fold_next()?;
+    fn __valvalia_fold_next(&mut self, state: &mut FoldState, owned: bool) -> Option<(B, bool)> {
+        let (value, last) = self.iterator.__valvalia_fold_next(&mut *state, owned)?;
         Some(((self.function)(value), last))
     }
 }
@@ -1031,8 +1105,8 @@ impl<I: Iterator, F: FnMut(&I::Item) -> bool> Iterator for TakeWhile<I, F> {
 
 pub struct Scan<I, S, F> {
     iterator: I,
-    state: S,
     function: F,
+    state: S,
 }
 pub fn scan<I: Iterator, S, B, F: FnMut(&mut S, I::Item) -> Option<B>>(
     iterator: I,
@@ -1078,8 +1152,8 @@ impl<I: Iterator, F: FnMut(&I::Item) -> bool> Iterator for Filter<I, F> {
     }
     fn size_hint(&self) -> (usize, Option<usize>) { at_most(&self.iterator) }
     fn __valvalia_sizes() -> (usize, Option<usize>) { (0, I::__valvalia_sizes().1) }
-    fn __valvalia_fold_next(&mut self) -> Option<(I::Item, bool)> {
-        while let Some((value, last)) = self.iterator.__valvalia_fold_next() {
+    fn __valvalia_fold_next(&mut self, state: &mut FoldState, owned: bool) -> Option<(I::Item, bool)> {
+        while let Some((value, last)) = self.iterator.__valvalia_fold_next(&mut *state, owned) {
             if (self.predicate)(&value) { return Some((value, last)); }
             if last { break; }
         }
@@ -1111,8 +1185,8 @@ impl<I: Iterator, B, F: FnMut(I::Item) -> Option<B>> Iterator for FilterMap<I, F
     }
     fn size_hint(&self) -> (usize, Option<usize>) { at_most(&self.iterator) }
     fn __valvalia_sizes() -> (usize, Option<usize>) { (0, I::__valvalia_sizes().1) }
-    fn __valvalia_fold_next(&mut self) -> Option<(B, bool)> {
-        while let Some((value, last)) = self.iterator.__valvalia_fold_next() {
+    fn __valvalia_fold_next(&mut self, state: &mut FoldState, owned: bool) -> Option<(B, bool)> {
+        while let Some((value, last)) = self.iterator.__valvalia_fold_next(&mut *state, owned) {
             if let Some(found) = (self.function)(value) { return Some((found, last)); }
             if last { break; }
         }
@@ -1143,21 +1217,82 @@ impl<U: IntoIterator, I: Iterator<Item = U>, J: Iterator> Iterator for FlattenSt
     }
     type Item = J::Item;
     fn next(&mut self) -> Option<J::Item> {
-        loop {
-            if let Some(inner) = &mut self.front {
-                if let Some(value) = inner.next() { return Some(value); }
+        let mut state = start_fold();
+        match self.__valvalia_fold_next(&mut state, true) { Some((item, _)) => Some(item), None => None }
+    }
+    fn __valvalia_fold_next(&mut self, state: &mut FoldState, owned: bool) -> Option<(J::Item, bool)> {
+        // A one-shot row drops before the caller receives the item.
+        if <J as Iterator>::__valvalia_sizes().1 == Some(1) {
+            while let Some(row) = self.iterator.next() {
+                let mut inner = row.into_iter();
+                if let Some(value) = inner.next() { return Some((value, false)); }
             }
-            self.front = None;
+            return None;
+        }
+        while !state.outer_done {
+            if let Some(inner) = &mut self.front {
+                if let Some(value) = inner.next() { return Some((value, false)); }
+            }
+            // A borrowed fold holds a row it opened across the next
+            // outer poll. An ordinary poll always drops it first.
+            if owned || !state.opened_row { self.front = None; }
             match self.iterator.next() {
-                Some(outer) => self.front = Some(outer.into_iter()),
-                None => break,
+                Some(row) => {
+                    self.front = Some(row.into_iter());
+                    state.opened_row = true;
+                }
+                None => {
+                    self.front = None;
+                    state.outer_done = true;
+                }
             }
         }
         if let Some(inner) = &mut self.back {
-            if let Some(value) = inner.next() { return Some(value); }
+            if let Some(value) = inner.next() { return Some((value, false)); }
         }
         self.back = None;
         None
+    }
+    // Finish an already active row first. A row opened by this call
+    // stays alive until the outer iterator has produced its successor.
+    fn __valvalia_advance(&mut self, count: usize) -> usize {
+        let mut passed = 0usize;
+        if <J as Iterator>::__valvalia_sizes().1 == Some(1) {
+            if count == 0 { return self.iterator.__valvalia_advance(0); }
+            while passed < count {
+                match self.next() { Some(value) => drop(value), None => break }
+                passed += 1;
+            }
+            return passed;
+        }
+        if let Some(inner) = &mut self.front {
+            passed = inner.__valvalia_advance(count);
+            if passed == count { return passed; }
+        }
+        self.front = None;
+        while let Some(row) = self.iterator.next() {
+            self.front = Some(row.into_iter());
+            if let Some(inner) = &mut self.front {
+                passed += inner.__valvalia_advance(count - passed);
+                if passed == count { return passed; }
+            }
+        }
+        self.front = None;
+        if let Some(inner) = &mut self.back {
+            passed += inner.__valvalia_advance(count - passed);
+            if passed == count { return passed; }
+        }
+        self.back = None;
+        passed
+    }
+    fn __valvalia_count(&mut self) -> usize {
+        let mut total = match self.front.take() { Some(inner) => inner.count(), None => 0 };
+        if let Some(mut rows) = self.iterator.iterator.take() {
+            while let Some(row) = rows.next() {
+                total += row.into_iter().count();
+            }
+        }
+        match self.back.take() { Some(inner) => total + inner.count(), None => total }
     }
     // Finish each inner iterator before dropping the previous last item.
     // A later row can observe that item's destructor while producing its own items.
@@ -1176,26 +1311,8 @@ impl<U: IntoIterator, I: Iterator<Item = U>, J: Iterator> Iterator for FlattenSt
             None => last,
         }
     }
-    // The borrowed fold replaces the item on every step. Each new row stays
-    // in the front slot until the outer iterator has supplied its successor.
     fn __valvalia_borrowed_last(&mut self) -> Option<J::Item> {
-        let mut last = None;
-        if let Some(inner) = &mut self.front {
-            while let Some(value) = inner.next() { last = Some(value); }
-        }
-        self.front = None;
-        while let Some(row) = self.iterator.next() {
-            self.front = Some(row.into_iter());
-            if let Some(inner) = &mut self.front {
-                while let Some(value) = inner.next() { last = Some(value); }
-            }
-        }
-        self.front = None;
-        if let Some(inner) = &mut self.back {
-            while let Some(value) = inner.next() { last = Some(value); }
-        }
-        self.back = None;
-        last
+        self.__valvalia_fold_last(false)
     }
     fn size_hint(&self) -> (usize, Option<usize>) {
         let inner = add_hints(inner_hint(&self.front), inner_hint(&self.back));
@@ -1206,35 +1323,67 @@ impl<U: IntoIterator, I: DoubleEndedIterator + Iterator<Item = U>, J: DoubleEnde
     where U: IntoIterator<IntoIter = J>
 {
     fn next_back(&mut self) -> Option<J::Item> {
-        loop {
-            if let Some(inner) = &mut self.back {
-                if let Some(value) = inner.next_back() { return Some(value); }
+        let mut state = start_fold();
+        match self.__valvalia_rfold_next(&mut state, true) { Some((item, _)) => Some(item), None => None }
+    }
+    fn __valvalia_rfold_next(&mut self, state: &mut FoldState, owned: bool) -> Option<(J::Item, bool)> {
+        // A one-shot row drops before the caller receives the item.
+        if <J as Iterator>::__valvalia_sizes().1 == Some(1) {
+            while let Some(row) = self.iterator.next_back() {
+                let mut inner = row.into_iter();
+                if let Some(value) = inner.next() { return Some((value, false)); }
             }
-            self.back = None;
+            return None;
+        }
+        while !state.outer_done {
+            if let Some(inner) = &mut self.back {
+                if let Some(value) = inner.next_back() { return Some((value, false)); }
+            }
+            // A borrowed fold holds a row it opened across the next
+            // outer poll. An ordinary poll always drops it first.
+            if owned || !state.opened_row { self.back = None; }
             match self.iterator.next_back() {
-                Some(outer) => self.back = Some(outer.into_iter()),
-                None => break,
+                Some(row) => {
+                    self.back = Some(row.into_iter());
+                    state.opened_row = true;
+                }
+                None => {
+                    self.back = None;
+                    state.outer_done = true;
+                }
             }
         }
         if let Some(inner) = &mut self.front {
-            if let Some(value) = inner.next_back() { return Some(value); }
+            if let Some(value) = inner.next_back() { return Some((value, false)); }
         }
         self.front = None;
         None
     }
+    // Finish an already active row first. A row opened by this call
+    // stays alive until the outer iterator has produced its successor.
     fn __valvalia_advance_back(&mut self, count: usize) -> usize {
         let mut passed = 0usize;
-        loop {
+        if <J as Iterator>::__valvalia_sizes().1 == Some(1) {
+            if count == 0 { return self.iterator.__valvalia_advance_back(0); }
+            while passed < count {
+                match self.next_back() { Some(value) => drop(value), None => break }
+                passed += 1;
+            }
+            return passed;
+        }
+        if let Some(inner) = &mut self.back {
+            passed = inner.__valvalia_advance_back(count);
+            if passed == count { return passed; }
+        }
+        self.back = None;
+        while let Some(row) = self.iterator.next_back() {
+            self.back = Some(row.into_iter());
             if let Some(inner) = &mut self.back {
                 passed += inner.__valvalia_advance_back(count - passed);
                 if passed == count { return passed; }
             }
-            self.back = None;
-            match self.iterator.next_back() {
-                Some(outer) => self.back = Some(outer.into_iter()),
-                None => break,
-            }
         }
+        self.back = None;
         if let Some(inner) = &mut self.front {
             passed += inner.__valvalia_advance_back(count - passed);
             if passed == count { return passed; }
@@ -1322,25 +1471,20 @@ impl<T, I: Iterator<Item = T>> Iterator for PeekableState<I, T> {
             None => self.iterator.__valvalia_nth(index),
         }
     }
+    // The source is the first field. Leave a discarded cached item in
+    // the second field so it is destroyed after the source itself.
     fn __valvalia_count(&mut self) -> usize {
-        match self.peeked.take() {
+        match &self.peeked {
             Some(None) => 0,
-            Some(Some(first)) => {
-                let rest = self.iterator.__valvalia_count();
-                drop(first);
-                rest + 1
-            }
+            Some(Some(_)) => self.iterator.__valvalia_count() + 1,
             None => self.iterator.__valvalia_count(),
         }
     }
     fn __valvalia_last(&mut self) -> Option<T> {
-        match self.peeked.take() {
-            Some(None) => None,
-            Some(Some(first)) => match self.iterator.__valvalia_last() {
-                Some(value) => { drop(first); Some(value) }
-                None => Some(first),
-            },
-            None => self.iterator.__valvalia_last(),
+        if let Some(None) = &self.peeked { return None; }
+        match self.iterator.__valvalia_last() {
+            Some(value) => Some(value),
+            None => match self.peeked.take() { Some(first) => first, None => None },
         }
     }
 }
@@ -1513,6 +1657,9 @@ impl<T: Clone> Iterator for RepeatN<T> {
         if self.count == 0 { self.value = None; }
         passed
     }
+    // Only an owned count may skip the clones made by next.
+    fn __valvalia_count(&mut self) -> usize { self.__valvalia_advance(usize::MAX) }
+    fn __valvalia_borrowed_count(&mut self) -> usize { count_items(self) }
     fn __valvalia_last(&mut self) -> Option<T> {
         self.count = 0;
         self.value.take()
@@ -1564,8 +1711,8 @@ impl<I: Iterator, F: FnMut(&I::Item)> Iterator for Inspect<I, F> {
         }
     }
     fn size_hint(&self) -> (usize, Option<usize>) { self.iterator.size_hint() }
-    fn __valvalia_fold_next(&mut self) -> Option<(I::Item, bool)> {
-        let (value, last) = self.iterator.__valvalia_fold_next()?;
+    fn __valvalia_fold_next(&mut self, state: &mut FoldState, owned: bool) -> Option<(I::Item, bool)> {
+        let (value, last) = self.iterator.__valvalia_fold_next(&mut *state, owned)?;
         (self.function)(&value);
         Some((value, last))
     }
@@ -1576,8 +1723,8 @@ impl<I: DoubleEndedIterator, F: FnMut(&I::Item)> DoubleEndedIterator for Inspect
         (self.function)(&value);
         Some(value)
     }
-    fn __valvalia_rfold_next(&mut self) -> Option<(I::Item, bool)> {
-        let (value, last) = self.iterator.__valvalia_rfold_next()?;
+    fn __valvalia_rfold_next(&mut self, state: &mut FoldState, owned: bool) -> Option<(I::Item, bool)> {
+        let (value, last) = self.iterator.__valvalia_rfold_next(&mut *state, owned)?;
         (self.function)(&value);
         Some((value, last))
     }
@@ -1596,7 +1743,8 @@ pub fn collect<I: Iterator>(mut iterator: I) -> Vec<I::Item> {
     if iterator.__valvalia_trusted_len() {
         let count = iterator.size_hint().1.expect("capacity overflow");
         let mut values: Vec<I::Item> = Vec::with_capacity(count);
-        while let Some((value, last)) = iterator.__valvalia_fold_next() {
+        let mut state = start_fold();
+        while let Some((value, last)) = iterator.__valvalia_fold_next(&mut state, true) {
             values.push(value);
             if last { break; }
         }
@@ -1617,7 +1765,8 @@ pub fn fold<I: Iterator, B, F: FnMut(B, I::Item) -> B>(
     mut accumulator: B,
     mut function: F,
 ) -> B {
-    while let Some((value, last)) = iterator.__valvalia_fold_next() {
+    let mut state = start_fold();
+    while let Some((value, last)) = iterator.__valvalia_fold_next(&mut state, true) {
         accumulator = function(accumulator, value);
         if last { break; }
     }
@@ -1626,7 +1775,8 @@ pub fn fold<I: Iterator, B, F: FnMut(B, I::Item) -> B>(
 
 /// Call the consumer once for each item; iterator and callback own their cleanup.
 pub fn for_each<I: Iterator, F: FnMut(I::Item)>(mut iterator: I, mut function: F) {
-    while let Some((value, last)) = iterator.__valvalia_fold_next() {
+    let mut state = start_fold();
+    while let Some((value, last)) = iterator.__valvalia_fold_next(&mut state, true) {
         function(value);
         if last { break; }
     }
@@ -1634,7 +1784,8 @@ pub fn for_each<I: Iterator, F: FnMut(I::Item)>(mut iterator: I, mut function: F
 
 /// Stop at the first true predicate or None, leaving later items in the iterator.
 pub fn any<I: Iterator, F: FnMut(I::Item) -> bool>(iterator: &mut I, mut predicate: F) -> bool {
-    while let Some((value, last)) = iterator.__valvalia_fold_next() {
+    let mut state = start_fold();
+    while let Some((value, last)) = iterator.__valvalia_fold_next(&mut state, false) {
         if predicate(value) {
             return true;
         }
@@ -1645,7 +1796,8 @@ pub fn any<I: Iterator, F: FnMut(I::Item) -> bool>(iterator: &mut I, mut predica
 
 /// Stop at the first false predicate or None; an empty traversal is true.
 pub fn all<I: Iterator, F: FnMut(I::Item) -> bool>(iterator: &mut I, mut predicate: F) -> bool {
-    while let Some((value, last)) = iterator.__valvalia_fold_next() {
+    let mut state = start_fold();
+    while let Some((value, last)) = iterator.__valvalia_fold_next(&mut state, false) {
         if !predicate(value) {
             return false;
         }
@@ -1721,6 +1873,11 @@ impl<T, const N: usize> Iterator for ArrayIntoIter<T, N> {
     fn __valvalia_collect_splice<B, S: crate::sequence::CollectSplice<B>>(splice: S) -> B { splice.__valvalia_removed() }
     type Item = T;
     fn next(&mut self) -> Option<T> { self.items.next() }
+    // An array iterator may be partly consumed. Rust treats one made
+    // from an array of length zero or one as a one-shot iterator.
+    fn __valvalia_sizes() -> (usize, Option<usize>) {
+        if N <= 1 { (0, Some(1)) } else { (0, None) }
+    }
     fn size_hint(&self) -> (usize, Option<usize>) { self.items.size_hint() }
 }
 impl<T, const N: usize> DoubleEndedIterator for ArrayIntoIter<T, N> {
@@ -1754,7 +1911,8 @@ pub fn find<I: Iterator, F: FnMut(&I::Item) -> bool>(
     iterator: &mut I,
     mut predicate: F,
 ) -> Option<I::Item> {
-    while let Some((value, last)) = iterator.__valvalia_fold_next() {
+    let mut state = start_fold();
+    while let Some((value, last)) = iterator.__valvalia_fold_next(&mut state, false) {
         if predicate(&value) { return Some(value); }
         if last { break; }
     }
@@ -1764,7 +1922,8 @@ pub fn find_map<I: Iterator, B, F: FnMut(I::Item) -> Option<B>>(
     iterator: &mut I,
     mut function: F,
 ) -> Option<B> {
-    while let Some((value, last)) = iterator.__valvalia_fold_next() {
+    let mut state = start_fold();
+    while let Some((value, last)) = iterator.__valvalia_fold_next(&mut state, false) {
         if let Some(found) = function(value) {
             return Some(found);
         }
@@ -1787,7 +1946,8 @@ fn extreme_by<I: Iterator, F: FnMut(&I::Item, &I::Item) -> Ordering>(
     maximum: bool,
 ) -> Option<I::Item> {
     let mut best = iterator.next()?;
-    while let Some((value, last)) = iterator.__valvalia_fold_next() {
+    let mut state = start_fold();
+    while let Some((value, last)) = iterator.__valvalia_fold_next(&mut state, true) {
         if replace_extreme(compare(&best, &value), maximum) {
             best = value;
         }
@@ -1806,7 +1966,8 @@ fn extreme_by_key<I: Iterator, K: Ord, F: FnMut(&I::Item) -> K>(
         return None;
     };
     let mut best_key = key(&best);
-    while let Some((value, last)) = iterator.__valvalia_fold_next() {
+    let mut state = start_fold();
+    while let Some((value, last)) = iterator.__valvalia_fold_next(&mut state, true) {
         let candidate = key(&value);
         if replace_extreme(later_below(&best_key, &candidate), maximum) {
             best_key = candidate;
@@ -1825,7 +1986,8 @@ pub fn position<I: Iterator, F: FnMut(I::Item) -> bool>(
     mut predicate: F,
 ) -> Option<usize> {
     let mut index = 0usize;
-    while let Some((value, last)) = iterator.__valvalia_fold_next() {
+    let mut state = start_fold();
+    while let Some((value, last)) = iterator.__valvalia_fold_next(&mut state, false) {
         if predicate(value) { return Some(index); }
         index += 1;
         if last { break; }
@@ -1923,14 +2085,15 @@ impl<'a, T: Clone, I: Iterator<Item = &'a T>> Iterator for Cloned<I> {
 /// Both ends share the same remaining sequence; consumed positions never repeat.
 pub trait DoubleEndedIterator: Iterator {
     fn next_back(&mut self) -> Option<<Self as Iterator>::Item>;
-    fn __valvalia_rfold_next(&mut self) -> Option<(<Self as Iterator>::Item, bool)> {
+    fn __valvalia_rfold_next(&mut self, state: &mut FoldState, owned: bool) -> Option<(<Self as Iterator>::Item, bool)> {
         match self.next_back() { Some(value) => Some((value, false)), None => None }
     }
     fn __valvalia_try_rfold<B, R: Try<Output = B>, F: FnMut(B, <Self as Iterator>::Item) -> R>(
         &mut self, initial: B, function: &mut F,
     ) -> R {
         let mut accumulator = initial;
-        while let Some((value, last)) = self.__valvalia_rfold_next() {
+        let mut state = start_fold();
+        while let Some((value, last)) = self.__valvalia_rfold_next(&mut state, false) {
             match function(accumulator, value).branch() {
                 Result::Ok(next) => accumulator = next,
                 Result::Err(stopped) => return stopped,
@@ -1978,8 +2141,8 @@ impl<I: Iterator + DoubleEndedIterator> Iterator for Rev<I> {
     fn next(&mut self) -> Option<I::Item> {
         self.iterator.next_back()
     }
-    fn __valvalia_fold_next(&mut self) -> Option<(I::Item, bool)> {
-        self.iterator.__valvalia_rfold_next()
+    fn __valvalia_fold_next(&mut self, state: &mut FoldState, owned: bool) -> Option<(I::Item, bool)> {
+        self.iterator.__valvalia_rfold_next(&mut *state, owned)
     }
     fn size_hint(&self) -> (usize, Option<usize>) { self.iterator.size_hint() }
     fn __valvalia_count(&mut self) -> usize { count_items(self) }
@@ -1990,8 +2153,8 @@ impl<I: Iterator + DoubleEndedIterator> DoubleEndedIterator for Rev<I> {
     fn next_back(&mut self) -> Option<I::Item> {
         self.iterator.next()
     }
-    fn __valvalia_rfold_next(&mut self) -> Option<(I::Item, bool)> {
-        self.iterator.__valvalia_fold_next()
+    fn __valvalia_rfold_next(&mut self, state: &mut FoldState, owned: bool) -> Option<(I::Item, bool)> {
+        self.iterator.__valvalia_fold_next(&mut *state, owned)
     }
     fn __valvalia_advance_back(&mut self, count: usize) -> usize { self.iterator.__valvalia_advance(count) }
     fn __valvalia_nth_back(&mut self, index: usize) -> Option<I::Item> { self.iterator.__valvalia_nth(index) }
@@ -2010,7 +2173,8 @@ impl<I: DoubleEndedIterator> DoubleEndedIteratorExt<I> for I {
         let mut iterator = self;
         let mut function = function;
         let mut accumulator = initial;
-        while let Some((value, last)) = iterator.__valvalia_rfold_next() {
+        let mut state = start_fold();
+        while let Some((value, last)) = iterator.__valvalia_rfold_next(&mut state, true) {
             accumulator = function(accumulator, value);
             if last { break; }
         }
@@ -2022,7 +2186,8 @@ impl<I: DoubleEndedIterator> DoubleEndedIteratorExt<I> for I {
     }
     fn rfind<F: FnMut(&I::Item) -> bool>(&mut self, predicate: F) -> Option<I::Item> {
         let mut predicate = predicate;
-        while let Some((value, last)) = self.__valvalia_rfold_next() {
+        let mut state = start_fold();
+        while let Some((value, last)) = self.__valvalia_rfold_next(&mut state, false) {
             if predicate(&value) { return Some(value); }
             if last { break; }
         }
@@ -2137,8 +2302,8 @@ impl<I: Iterator + DoubleEndedIterator, B, F: FnMut(I::Item) -> B> DoubleEndedIt
             None => None,
         }
     }
-    fn __valvalia_rfold_next(&mut self) -> Option<(B, bool)> {
-        let (value, last) = self.iterator.__valvalia_rfold_next()?;
+    fn __valvalia_rfold_next(&mut self, state: &mut FoldState, owned: bool) -> Option<(B, bool)> {
+        let (value, last) = self.iterator.__valvalia_rfold_next(&mut *state, owned)?;
         Some(((self.function)(value), last))
     }
 }
@@ -2152,8 +2317,8 @@ impl<I: Iterator + DoubleEndedIterator, F: FnMut(&I::Item) -> bool> DoubleEndedI
         }
         None
     }
-    fn __valvalia_rfold_next(&mut self) -> Option<(I::Item, bool)> {
-        while let Some((value, last)) = self.iterator.__valvalia_rfold_next() {
+    fn __valvalia_rfold_next(&mut self, state: &mut FoldState, owned: bool) -> Option<(I::Item, bool)> {
+        while let Some((value, last)) = self.iterator.__valvalia_rfold_next(&mut *state, owned) {
             if (self.predicate)(&value) { return Some((value, last)); }
             if last { break; }
         }
@@ -2167,8 +2332,8 @@ impl<I: Iterator + DoubleEndedIterator, B, F: FnMut(I::Item) -> Option<B>> Doubl
         }
         None
     }
-    fn __valvalia_rfold_next(&mut self) -> Option<(B, bool)> {
-        while let Some((value, last)) = self.iterator.__valvalia_rfold_next() {
+    fn __valvalia_rfold_next(&mut self, state: &mut FoldState, owned: bool) -> Option<(B, bool)> {
+        while let Some((value, last)) = self.iterator.__valvalia_rfold_next(&mut *state, owned) {
             if let Some(found) = (self.function)(value) { return Some((found, last)); }
             if last { break; }
         }
@@ -2218,6 +2383,22 @@ impl<I: Iterator + DoubleEndedIterator + ExactSizeIterator> DoubleEndedIterator 
         self.remaining -= 1;
         self.iterator.nth_back(tail)
     }
+    // Discard the tail with a separate nth_back. It drops the first
+    // item of the tail after the rest, before the first callback.
+    fn __valvalia_rfold_next(&mut self, state: &mut FoldState, owned: bool) -> Option<(I::Item, bool)> {
+        if state.first {
+            if self.remaining == 0 { return None; }
+            let length = self.iterator.len();
+            if length > self.remaining && self.iterator.nth_back(length - self.remaining - 1).is_none() {
+                return None;
+            }
+        }
+        // Nested takes must each see the first step before any of
+        // them clears the flag, even under a filter that skips the item.
+        let item = self.iterator.__valvalia_rfold_next(&mut *state, owned);
+        state.first = false;
+        item
+    }
     // The items past the prefix go even if none is asked for, also those of take(0).
     fn __valvalia_advance_back(&mut self, count: usize) -> usize {
         let beyond = self.iterator.len().saturating_sub(self.remaining);
@@ -2266,9 +2447,14 @@ impl<I: ExactSizeIterator> ExactSizeIterator for Skip<I> {
 // The longer side first gives up its unpaired tail.
 impl<I: Iterator + DoubleEndedIterator + ExactSizeIterator, J: Iterator + DoubleEndedIterator + ExactSizeIterator> DoubleEndedIterator for Zip<I, J> {
     fn next_back(&mut self) -> Option<(I::Item, J::Item)> {
-        if Self::__valvalia_indexed() && self.size_hint().0 == 0 { return None; }
-        while self.left.len() > self.right.len() { self.left.next_back(); }
-        while self.right.len() > self.left.len() { self.right.next_back(); }
+        let left = self.left.len();
+        let right = self.right.len();
+        let common = left.min(right);
+        if Self::__valvalia_indexed() && common == 0 { return None; }
+        for _ in common..left { self.left.next_back(); }
+        for _ in common..right { self.right.next_back(); }
+        // Reading index zero also runs the effects in a skipped prefix.
+        if Self::__valvalia_indexed() && common == 1 { return self.next(); }
         match (self.left.next_back(), self.right.next_back()) {
             (Some(left), Some(right)) => Some((left, right)),
             _ => None,
@@ -2284,7 +2470,7 @@ impl<I: ExactSizeIterator, J: ExactSizeIterator> ExactSizeIterator for Zip<I, J>
 }
 // The item already looked at is the last one that the back can reach.
 impl<T, I: DoubleEndedIterator + Iterator<Item = T>> DoubleEndedIterator for PeekableState<I, T> {
-    fn __valvalia_rfold_next(&mut self) -> Option<(T, bool)> {
+    fn __valvalia_rfold_next(&mut self, state: &mut FoldState, owned: bool) -> Option<(T, bool)> {
         // Unlike next_back, a fold consumes a remembered end. A remembered
         // item belongs after the tail, even if the source can resume later.
         let item = self.next_back();
@@ -2443,14 +2629,16 @@ impl<T> NumericInput<T> for T { fn into_number(self) -> T { self } }
 impl<'a, T: Copy> NumericInput<T> for &'a T { fn into_number(self) -> T { *self } }
 
 fn add_values<T: Add<Output = T>, A: NumericInput<T>, I: Iterator<Item = A>>(mut values: I, mut total: T) -> T {
-    while let Some((value, last)) = values.__valvalia_fold_next() {
+    let mut state = start_fold();
+    while let Some((value, last)) = values.__valvalia_fold_next(&mut state, true) {
         total = total + value.into_number();
         if last { break; }
     }
     total
 }
 fn multiply_values<T: Mul<Output = T>, A: NumericInput<T>, I: Iterator<Item = A>>(mut values: I, mut total: T) -> T {
-    while let Some((value, last)) = values.__valvalia_fold_next() {
+    let mut state = start_fold();
+    while let Some((value, last)) = values.__valvalia_fold_next(&mut state, true) {
         total = total * value.into_number();
         if last { break; }
     }

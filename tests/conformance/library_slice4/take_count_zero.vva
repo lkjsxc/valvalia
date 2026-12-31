@@ -1,0 +1,8 @@
+// expect: value 3
+// witness: {}
+// Counting a zero-length prefix leaves the borrowed source untouched.
+pub fn probe() -> usize {
+    let mut it = 1usize..4;
+    let c = it.by_ref().take(0).rev().take(0).count();
+    10 * c + it.len()
+}

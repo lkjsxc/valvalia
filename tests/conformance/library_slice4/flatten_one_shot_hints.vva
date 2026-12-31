@@ -1,0 +1,29 @@
+// expect: value 0
+// witness: {}
+// Distinguish whole arrays from partially consumed array iterators.
+fn flat_hints() -> usize {
+    let a = (0usize..3).flat_map(|_| std::iter::empty::<usize>()).size_hint().1.unwrap_or(9);
+    let b = (0usize..3).flat_map(|x| [x].into_iter()).size_hint().1.unwrap_or(9);
+    let c = std::iter::repeat([5usize; 0]).flatten().size_hint().1.unwrap_or(9);
+    let d = (0usize..3).flat_map(|x| [x; 0].into_iter()).size_hint().1.unwrap_or(9);
+    a * 1000 + b * 100 + c * 10 + d
+}
+
+fn flat_hint_ctrl() -> usize {
+    let a = [[1usize]; 3].into_iter().flatten().size_hint();
+    let b = [[0usize; 0]; 2].into_iter().flatten().size_hint();
+    let c = [[1usize; 2]; 3].into_iter().map(|r| r.into_iter()).flatten().size_hint();
+    let d = (0usize..3).flat_map(|n| std::iter::once(n).filter(|_| false)).size_hint();
+    a.0 * 100000
+        + a.1.unwrap_or(9) * 10000
+        + b.1.unwrap_or(9) * 1000
+        + c.1.unwrap_or(9) * 100
+        + d.0 * 10
+        + d.1.unwrap_or(9)
+}
+
+pub fn probe() -> usize {
+    if flat_hints() != 3303 { return 1; }
+    if flat_hint_ctrl() != 330903 { return 2; }
+    0
+}

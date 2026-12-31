@@ -1,0 +1,50 @@
+// expect: value 251520
+// witness: {}
+// Check the source length once each time a reverse fold starts.
+use std::cell::Cell;
+
+struct Counted<'a>(usize, &'a Cell<usize>);
+
+impl Iterator for Counted<'_> {
+    type Item = usize;
+    fn next(&mut self) -> Option<usize> {
+        if self.0 == 0 {
+            None
+        } else {
+            self.0 -= 1;
+            Some(self.0)
+        }
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.1.set(self.1.get() + 1);
+        (self.0, Some(self.0))
+    }
+}
+
+impl DoubleEndedIterator for Counted<'_> {
+    fn next_back(&mut self) -> Option<usize> { self.next() }
+}
+
+impl ExactSizeIterator for Counted<'_> {
+    fn len(&self) -> usize { self.size_hint().0 }
+}
+
+fn single() -> usize {
+    let n = Cell::new(0usize);
+    let mut it = Counted(8, &n).take(4);
+    let a: Result<usize, usize> =
+        it.try_rfold(0usize, |s, x| if x == 2 { Err(s + x) } else { Ok(s + x) });
+    let b = it.rev().fold(0usize, |s, x| s + x);
+    100 * n.get() + 10 * a.unwrap_err() + b
+}
+
+// Both limits see their first step before the filter discards an item.
+fn nested() -> usize {
+    let n = Cell::new(0usize);
+    let mut it = Counted(8, &n).take(6).take(4).filter(|x| *x % 2 == 0);
+    let a: Result<usize, usize> = it.try_rfold(0usize, |s, x| Err(s + x));
+    let b = it.rev().fold(0usize, |s, x| s + x);
+    100 * n.get() + 10 * a.unwrap_err() + b
+}
+
+pub fn probe() -> usize { 1000 * single() + nested() }

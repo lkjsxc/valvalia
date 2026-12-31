@@ -4597,7 +4597,8 @@ failure consumes and drops that item and permanently stops polling the source.
 calls the function once per item with a mutable borrow of the state and the item
 by value. It returns the function's `Option` directly. A later `next` can resume
 after a callback returns `None`. Both adapters also allow the source to resume
-after it returns `None`.
+after it returns `None`. Dropping a [scan](../tests/conformance/library_slice4/scan_owner_order.vva)
+releases its source, callback and state in that order.
 
 A [chain](../tests/conformance/library_slice4/chain_advance.vva) advances
 through its left side before asking the right side for the remaining distance.
@@ -4606,9 +4607,12 @@ A repeated value is cloned only when selected. When `nth(0)` reaches a
 `skip` with a pending prefix, it leaves that prefix for `next` to consume.
 
 [`flat_map`](../tests/conformance/library_slice3/flat_map_pages.vva) and
-[`flatten`](../tests/conformance/library_slice3/flatten_peekable.vva) are lazy:
-the next outer item is requested only after the current inner sequence ends and
-has been destroyed. At its first `None` the outer iterator is
+[`flatten`](../tests/conformance/library_slice3/flatten_peekable.vva) are lazy.
+A call to `next` drops the exhausted inner iterator before requesting another.
+A [borrowed fold or advance](../tests/conformance/library_slice4/flatten_row_lifetime.vva)
+keeps each inner iterator it opens until the outer iterator supplies its successor or ends.
+A [one-shot iterator](../tests/conformance/library_slice4/flatten_one_shot_drop.vva)
+drops before its one item reaches the caller. At its first `None` the outer iterator is
 [dropped](../tests/conformance/library_slice4/flatten_drops_source.vva), with the function
 of `flat_map`, and [not asked again](../tests/conformance/library_slice4/flatten_ended.vva);
 a `FusedIterator` stays, as with `fuse`.
@@ -4662,6 +4666,23 @@ the first call takes the initial item separately. It asks the source for the
 remaining distance in one `nth` call when that distance fits in `usize`.
 Each call stops at the first `None`.
 
+[`cycle`](../tests/conformance/library_slice4/cycle_skip_clones.vva) and
+[`flatten`](../tests/conformance/library_slice4/flatten_skip_clones.vva)
+pass skips to each source they visit. A [fold after `skip(n)`](../tests/conformance/library_slice4/skip_fold_clones.vva)
+first takes and drops the last item of a nonempty skipped prefix.
+A failed `next` uses one position in `take(n)`. A [fold or advance](../tests/conformance/library_slice4/take_pause.vva)
+uses one per yielded item. [Counting a zero-length prefix](../tests/conformance/library_slice4/take_count_zero.vva)
+leaves the source alone. A reverse fold checks the [length once](../tests/conformance/library_slice4/take_fold_length.vva)
+and [discards the tail](../tests/conformance/library_slice4/take_fold_tail.vva) before its first callback.
+
+A [consuming zip fold](../tests/conformance/library_slice4/zip_fold_poll.vva)
+on two arrays stops at the shorter length. A borrowed fold can poll the left
+side once more when the right side ends. On indexed sources, `nth` [discards
+each side separately](../tests/conformance/library_slice4/zip_nth_order.vva).
+From the back, `zip` [reads both lengths once](../tests/conformance/library_slice4/zip_back_length.vva)
+per call and runs the [skipped prefix](../tests/conformance/library_slice4/zip_skip_prefix.vva)
+when it reaches index zero.
+
 The shared iterator of a slice, an array or a Vec gives [what is left](../tests/conformance/library_slice6/iter_as_slice.vva)
 with `as_slice`. An owning iterator does not store its items as one slice and has no such method.
 
@@ -4677,6 +4698,8 @@ counts only the characters left in an escape in progress. The count is exact
 when no further input remains.
 `flatten` and `flat_map` [know](../tests/conformance/library_slice6/flatten_hints.vva)
 the fixed size of arrays and that an Option, a Result or `once` gives at most one item.
+For [array iterators of length zero or one](../tests/conformance/library_slice4/flatten_one_shot_hints.vva)
+and `empty`, the upper bound comes from the outer iterator.
 The set operations do not narrow by how the two sets overlap. `fuse` ends for good at the
 first `None` and drops its source there. A source that is a `FusedIterator` promises this itself, so `fuse`
 [keeps it and asks it again](../tests/conformance/library_slice4/fuse_forwards.vva), as in Rust. `nth_back`, and `next_back` and `len` on
@@ -4699,6 +4722,9 @@ Counting a reversed, borrowed or boxed iterator produces each item. For example,
 `rev().count()` [drops the items in reverse order](../tests/conformance/library_slice4/reverse_count_order.vva).
 After `peek`, `last`, `count` and `nth`
 [drop](../tests/conformance/library_slice4/peeked_drop_order.vva) the item already looked at after those behind it.
+[`count`](../tests/conformance/library_slice4/peek_count_owner.vva) and
+[`last`](../tests/conformance/library_slice4/peek_last_owner.vva) release the source
+before discarding a cached item.
 `is_sorted`, `is_sorted_by` and `is_sorted_by_key` work on iterators, slices, Vec
 and arrays; a pair without an order, such as NaN, is not sorted.
 [Cases](../tests/conformance/library_slice4/iterator_bounds.vva)

@@ -327,7 +327,7 @@ impl<T: IntegerRangeStep> Iterator for RangeInclusive<T> {
     }
     // A fold marks the final item consumed before calling the callback.
     // Unlike a single poll, it leaves both endpoints on that item.
-    fn __valvalia_fold_next(&mut self) -> Option<(T, bool)> {
+    fn __valvalia_fold_next(&mut self, state: &mut crate::iter::FoldState, owned: bool) -> Option<(T, bool)> {
         if self.is_empty() { return Option::None; }
         let value = self.start;
         self.exhausted = value == self.end;
@@ -365,7 +365,7 @@ impl<T: IntegerRangeStep> DoubleEndedIterator for RangeInclusive<T> {
         self.exhausted = overflow || self.end >= value;
         if overflow || value < self.start { Option::None } else { Option::Some(value) }
     }
-    fn __valvalia_rfold_next(&mut self) -> Option<(T, bool)> {
+    fn __valvalia_rfold_next(&mut self, state: &mut crate::iter::FoldState, owned: bool) -> Option<(T, bool)> {
         if self.is_empty() { return Option::None; }
         let value = self.end;
         self.exhausted = self.start == value;

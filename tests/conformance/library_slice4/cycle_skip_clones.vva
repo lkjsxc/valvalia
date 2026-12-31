@@ -1,0 +1,41 @@
+// expect: value 0
+// witness: {}
+// Restart at each boundary and clone only the selected items.
+use std::cell::Cell;
+use std::iter::repeat;
+
+struct Label<'a> {
+    id: usize,
+    copies: &'a Cell<usize>,
+}
+
+impl<'a> Clone for Label<'a> {
+    fn clone(&self) -> Self {
+        let id = self.copies.get() + 1;
+        self.copies.set(id);
+        Label { id, copies: self.copies }
+    }
+}
+
+fn cycle_nth() -> usize {
+    let n = Cell::new(0usize);
+    let mut it = repeat(Label { id: 0, copies: &n }).take(3).cycle();
+    let a = it.nth(4).unwrap().id;
+    let b = it.next().unwrap().id;
+    a * 1000 + b * 100 + n.get()
+}
+
+fn cycle_empty() -> usize {
+    let mut it = (1usize..1).cycle();
+    let a = it.nth(3).is_none();
+    let b = it.next().is_none();
+    let c = it.try_fold(2usize, |s, x| Some(s + x)).unwrap();
+    let d = (1usize..3).cycle().take(6).last().unwrap();
+    if a && b { c * 10 + d } else { 0 }
+}
+
+pub fn probe() -> usize {
+    if cycle_nth() != 3404 { return 1; }
+    if cycle_empty() != 22 { return 2; }
+    0
+}
