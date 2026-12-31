@@ -1,0 +1,18 @@
+// expect: value 6
+enum Inner<'a> { X(&'a str), Y(&'a str) }
+enum Outer<'a> { A(Inner<'a>), B(&'a str) }
+
+fn step(state: &mut Outer) -> usize {
+    match state {
+        Outer::A(inner) => match inner {
+            Inner::X(label) => { let text = *label; *inner = Inner::Y(text); 1 }
+            Inner::Y(label) => { let text = *label; *state = Outer::B(text); 2 }
+        },
+        Outer::B(label) => label.len(),
+    }
+}
+
+pub fn probe() -> usize {
+    let mut state = Outer::A(Inner::X("abc"));
+    step(&mut state) + step(&mut state) + step(&mut state)
+}

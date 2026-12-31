@@ -1,0 +1,19 @@
+// expect: reject E_BORROW 10
+// witness: {"rustAccept":false}
+enum Inner<'a> { X(&'a str), Y(&'a str) }
+enum Outer<'a, 'b> { A(Inner<'a>), B(&'b str) }
+
+fn step<'a, 'b>(state: &mut Outer<'a, 'b>) -> usize {
+    match state {
+        Outer::A(inner) => match inner {
+            Inner::X(label) => { let text = *label; *inner = Inner::Y(text); 1 }
+            Inner::Y(label) => { let text = *label; *state = Outer::B(text); 2 }
+        },
+        Outer::B(label) => label.len(),
+    }
+}
+
+pub fn probe() -> usize {
+    let mut state = Outer::A(Inner::X("abc"));
+    step(&mut state) + step(&mut state) + step(&mut state)
+}

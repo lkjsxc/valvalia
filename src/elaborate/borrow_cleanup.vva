@@ -10,8 +10,8 @@ pub(super) type Dependencies = BTreeMap<usize, BTreeSet<usize>>;
 #[derive(Clone)]
 pub(super) enum Source {
     Storage { place: ir::Place, exclusive: bool },
-    /// An exclusive loan into a sealed value behind the reference in this local.
-    /// The checker names the value through that reference until the loan ends.
+    /// An exclusive loan into part of a value behind a reference.
+    /// Keep the reference while the part needs it.
     Part(ir::Place),
     Value(ir::Place),
 }
@@ -160,6 +160,19 @@ impl Builder<'_, '_> {
         false
     }
 
+    /// Ending a reborrow of an enum leaves its whole footprint with
+    /// each exclusive child. While editing a field, keep the parent so
+    /// a copied view from a sibling can still be read. A field containing
+    /// views can itself supply a copy that outlives the parent.
+    fn needs_variant_parent(&self, place: &ir::Place) -> bool {
+        if place.local < self.function.params || place.projections.len() != 2usize
+            || place.projections[0usize] != ir::Projection::Deref
+            || !matches!(place.projections[1usize], ir::Projection::VariantField(_, _)) { return false; }
+        let ir::TypeKind::Ref { mutable: true, inner } = self.compiler.types[self.ty(place.local)].kind else { return false; };
+        self.compiler.has_view(inner) && place_type(&self.compiler.types, self.function, place)
+            .is_some_and(|field| !self.compiler.has_view(field))
+    }
+
     /// A contract also names every element of a sequence or every level of a
     /// recursive type. Such a path has no single place, so it has no type here,
     /// but a contract names only references.
@@ -245,8 +258,9 @@ impl Builder<'_, '_> {
             }
             ir::Op::Borrow { dst, place, mutable } | ir::Op::SliceBorrow { dst, place, mutable, .. }
                 | ir::Op::ViewRange { dst, place, mutable, .. } => {
-                sources.push(if *mutable && self.inside_sealed(place) { Source::Part(place.clone()) }
-                    else { Source::Storage { place: place.clone(), exclusive: *mutable } });
+                sources.push(if *mutable && (self.inside_sealed(place) || self.needs_variant_parent(place)) {
+                    Source::Part(place.clone())
+                } else { Source::Storage { place: place.clone(), exclusive: *mutable } });
                 ir::Place::local(*dst)
             }
             ir::Op::Read { dst, place, .. } => {

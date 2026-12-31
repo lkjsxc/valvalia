@@ -525,7 +525,48 @@ impl Compiler<'_> {
                 origin: ir::LeafOrigin::Inputs { inputs: vec![input], exact: false } });
         }
         if leaves.is_empty() { return None; }
-        self.with_stores(&function.locals, function.result, function.return_source.clone(), leaves)
+        let mut contract = self.with_stores(&function.locals, function.result, function.return_source.clone(), leaves);
+        if let Some(ir::ReturnSource::Leaves(stores)) = &mut contract {
+            self.close_exchanges(function, source, stores);
+        }
+        contract
+    }
+
+    /// A read of B can see any source a write to B admits, even in
+    /// another arm. When one input moves A into B and B into C, name A
+    /// for C too. Follow each slot at most once per destination, including
+    /// through cycles. Every added source must meet the same region rule.
+    fn close_exchanges(&self, function: &ir::Function, source: Option<usize>, stores: &mut [ir::ReturnLeaf]) {
+        if stores.len() < 2usize { return; }
+        let mut incoming = BTreeMap::<ir::InputLeaf, Vec<ir::InputLeaf>>::new();
+        for leaf in stores.iter() {
+            let Some(index) = leaf.store else { continue; };
+            let ir::LeafOrigin::Inputs { inputs, exact: false } = &leaf.origin else { continue; };
+            if !inputs.iter().any(|input| input.index == index) { continue; }
+            incoming.insert(ir::InputLeaf { index, projections: leaf.projections.clone() }, inputs.clone());
+        }
+        if incoming.len() < 2usize { return; }
+        for at in 0usize..stores.len() {
+            let leaf = &mut stores[at];
+            let Some(index) = leaf.store else { continue; };
+            let ir::LeafOrigin::Inputs { inputs, exact: false } = &mut leaf.origin else { continue; };
+            let mut seen = BTreeSet::<ir::InputLeaf>::new();
+            seen.insert(ir::InputLeaf { index, projections: leaf.projections.clone() });
+            for input in inputs.iter() { seen.insert(input.clone()); }
+            let mut position = 0usize;
+            while position < inputs.len() {
+                let current = &inputs[position];
+                position += 1usize;
+                if current.index != index { continue; }
+                let Some(earlier) = incoming.get(current) else { continue; };
+                for input in earlier {
+                    if input.index == index && seen.insert(input.clone())
+                        && self.exchanges(function, source, index, &leaf.projections, &input.projections) {
+                        inputs.push(input.clone());
+                    }
+                }
+            }
+        }
     }
 
     /// Whether a path from a borrowed receiver passes a reference stored in it.

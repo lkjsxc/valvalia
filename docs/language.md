@@ -1444,6 +1444,11 @@ the same or a shorter declared lifetime, as in `self.now = &self.source[a..b]` o
 `self.names.push(name)`. The body shows which fields it exchanges. The caller then
 keeps the source borrowed for as long as the stored view lives, also after
 `source` itself is replaced ([cases](../tests/conformance/own_stores/)).
+If a body can copy a view from one field into a second and from there into a
+third, the third field keeps [both possible sources](../tests/conformance/own_stores/nested_exchange.vva).
+Each transfer still needs [compatible lifetimes](../tests/conformance/own_stores/reject_nested_exchange.vva).
+In a nested match, [one field can be edited using another](../tests/conformance/own_stores/nested_binding.vva).
+[Replacing the enum](../tests/conformance/own_stores/reject_nested_binding.vva) while the field is still borrowed is an error.
 When a [shared field and a view behind it](../tests/conformance/own_stores/shared_store_bound.vva)
 share another field's lifetime but neither can supply its value, the shared field
 [keeps the lifetime bound](../tests/conformance/own_stores/reject_shared_store_bound.vva).
