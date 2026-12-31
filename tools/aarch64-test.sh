@@ -142,6 +142,26 @@ printf 'ok' > "$work/dir/sub/data"
 ln -s sub "$work/dir/alias"
 compare_outputs directory tests/fixtures/aarch64.vva --entry directory --grant root="$work/dir" --grant output
 compare_outputs readiness tests/conformance/output/readiness.vva
+compare_outputs paired-calls tests/fixtures/parallel/arms.vva --grant out --grant threads=2
+# A width of two permits the serial fallback, with the same left trap winning.
+pair=tests/fixtures/parallel/traps.vva
+"$compiler" ir "$pair" --no-store -o "$work/parallel.vvair"
+printf '%s:2: R0016 first arm\n' "$pair" > "$work/expected"
+pair_args=("$work/parallel.vvair" --grant errors --grant threads=2 --no-store)
+for arch in interpreter x86_64 aarch64; do
+    if [[ $arch == interpreter ]]; then
+        command=("$compiler" run "${pair_args[@]}" --engine interpreter)
+    else
+        "$compiler" build "${pair_args[@]}" --target "$arch-linux" -o "$work/paired"
+        command=("$work/paired")
+        if [[ $arch == aarch64 ]]; then command=("$qemu" "$work/paired"); fi
+    fi
+    status=0
+    timeout --kill-after=5s 30 "${command[@]}" > "$work/out" 2> "$work/error" || status=$?
+    [[ $status == 1 && ! -s $work/out ]] || fail "$arch paired trap status"
+    cmp "$work/expected" "$work/error"
+done
+echo 'ok paired trap order and location on all three routes'
 python3 -I -B tests/fixtures/aarch64/interactive.py "$compiler" "$qemu" "$work"
 for arch in x86_64 aarch64; do
     "$compiler" build tests/fixtures/native-stack/helper_site.vva --stack-bytes 65536 \
