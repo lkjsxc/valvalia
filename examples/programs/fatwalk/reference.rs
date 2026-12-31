@@ -1,0 +1,282 @@
+//! Independent oracle over an immutable byte snapshot. Each cluster has a
+//! reverse owner list. Join those lists only after directory enumeration.
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::io::Read;
+type Check<T> = Result<T, &'static str>;
+
+fn le(b: &[u8]) -> usize {
+    u16::from_le_bytes(b[..2].try_into().unwrap()) as usize
+}
+fn dword(b: &[u8]) -> usize {
+    u32::from_le_bytes(b[..4].try_into().unwrap()) as usize
+}
+
+struct Card<'a> {
+    tables: Vec<&'a [u8]>,
+    root: &'a [u8],
+    blocks: Vec<&'a [u8]>,
+}
+
+impl<'a> Card<'a> {
+    fn parse(image: &'a [u8]) -> Check<Self> {
+        if image.len() > 8 << 20 {
+            return Err("oversize");
+        }
+        let b = image.get(..512).ok_or("truncated")?;
+        let span = match b[13] {
+            1 => 512,
+            2 => 1024,
+            _ => return Err("unsupported"),
+        };
+        let bytes = match (le(&b[19..]), dword(&b[32..])) {
+            (0, size) | (size, 0) if size <= 16384 => size * 512,
+            _ => return Err("unsupported"),
+        };
+        let reserved = le(&b[14..]) * 512;
+        let width = le(&b[22..]) * 512;
+        let copies = b[16] as usize;
+        let directory = reserved + width * copies;
+        let roots = le(&b[17..]) * 32;
+        let start = directory + roots.next_multiple_of(512);
+        let count = bytes.saturating_sub(start) / span;
+        if b[510..] != [85, 170]
+            || le(&b[11..]) != 512
+            || !(1..=2).contains(&copies)
+            || reserved == 0
+            || roots == 0
+            || count < 4085
+            || count + 2 > width / 2
+        {
+            return Err("unsupported");
+        }
+        let volume = image.get(..bytes).ok_or("truncated")?;
+        Ok(Card {
+            tables: volume[reserved..directory].chunks_exact(width).collect(),
+            root: &volume[directory..directory + roots],
+            blocks: volume[start..].chunks_exact(span).collect(),
+        })
+    }
+
+    fn follow(
+        &self,
+        entry: &[u8],
+        dir: bool,
+        size: usize,
+        budget: &mut usize,
+    ) -> Check<(Vec<usize>, &'static str)> {
+        let mut blocks = vec![];
+        let mut seen = HashSet::new();
+        let mut pos = le(&entry[26..]);
+        if !dir && size == 0 && pos == 0 {
+            return Ok((blocks, "ok"));
+        }
+        let reason = loop {
+            if !(2..self.blocks.len() + 2).contains(&pos) {
+                break "invalid";
+            }
+            if !seen.insert(pos) {
+                break "loop";
+            }
+            *budget = budget.checked_sub(1).ok_or("claim-limit")?;
+            blocks.push(pos);
+            let mut values = self.tables.iter().map(|table| le(&table[pos * 2..]));
+            let value = values.next().unwrap();
+            if values.any(|other| other != value) {
+                break "mirror";
+            }
+            match value {
+                0 => break "free",
+                1 | 0xfff0..=0xfff6 => break "reserved",
+                0xfff7 => break "bad",
+                0xfff8.. => {
+                    if dir && size != 0 {
+                        break "dir-size";
+                    }
+                    if !dir {
+                        let capacity = blocks.len() * self.blocks[0].len();
+                        if capacity < size {
+                            break "short";
+                        }
+                        if capacity - size >= self.blocks[0].len() {
+                            break "long";
+                        }
+                    }
+                    break "ok";
+                }
+                _ => pos = value,
+            }
+        };
+        Ok((blocks, reason))
+    }
+}
+
+fn part(raw: &[u8]) -> Check<&str> {
+    let s = std::str::from_utf8(raw)
+        .map_err(|_| "name")?
+        .trim_end_matches(' ');
+    if s.bytes()
+        .all(|b| b.is_ascii_graphic() && !b"\"*+,./:;<=>?[\\]|".contains(&b))
+    {
+        Ok(s)
+    } else {
+        Err("name")
+    }
+}
+
+fn runs(blocks: &[usize]) -> String {
+    if blocks.is_empty() {
+        return "-".into();
+    }
+    let mut groups: Vec<(usize, usize)> = Vec::new();
+    for &n in blocks {
+        match groups.last_mut() {
+            Some((base, len)) if *base + *len == n => *len += 1,
+            _ => groups.push((n, 1)),
+        }
+    }
+    groups
+        .iter()
+        .map(|(base, len)| format!("{base}+{len}"))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+enum Work<'a> {
+    Entries(&'a [u8], String, usize),
+    Cluster(usize, String, usize),
+}
+
+fn index(card: Card) -> Check<String> {
+    let mut work = vec![Work::Entries(card.root, String::new(), 0)];
+    let mut visited = HashSet::new();
+    let mut owners: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut rows = vec![];
+    let mut claims = 8192;
+    let mut slots = 0;
+    // A directory's pending continuations have the same depth and parent.
+    while let Some(item) = work.pop() {
+        let (data, parent, depth) = match item {
+            Work::Entries(bytes, path, depth) => (bytes, path, depth),
+            Work::Cluster(n, path, depth) => {
+                if !visited.insert(n) {
+                    work.truncate(work.partition_point(|x| x.depth() < depth));
+                    continue;
+                }
+                (card.blocks[n - 2], path, depth)
+            }
+        };
+        if data.is_empty() {
+            continue;
+        }
+        slots += 1;
+        if slots > 4096 {
+            return Err("slot-limit");
+        }
+        let (e, tail) = data.split_at(32);
+        if e[0] == 0 {
+            work.truncate(work.partition_point(|x| x.depth() < depth));
+            continue;
+        }
+        work.push(Work::Entries(tail, parent.clone(), depth));
+        if e[0] == 229 || e[11] & 8 != 0 || matches!(&e[..11], b".          " | b"..         ") {
+            continue;
+        }
+        if rows.len() == 128 {
+            return Err("entry-limit");
+        }
+        let base = part(&e[..8])?;
+        if base.is_empty() {
+            return Err("name");
+        }
+        let suffix = part(&e[8..11])?;
+        let mut path = format!("{parent}/{base}");
+        if !suffix.is_empty() {
+            path += ".";
+            path += suffix;
+        }
+        let size = dword(&e[28..]);
+        let dir = e[11] & 16 != 0;
+        let kind = if dir { "D" } else { "F" };
+        let (chain, reason) = card.follow(e, dir, size, &mut claims)?;
+        let id = rows.len() + 1;
+        for &block in &chain {
+            owners.entry(block).or_default().push(id);
+        }
+        let extents = runs(&chain);
+        rows.push(format!("{id}\t{kind}\t{path}\t{size}\t{extents}\t{reason}"));
+        if dir {
+            if depth == 16 {
+                return Err("depth-limit");
+            }
+            for c in chain.into_iter().rev() {
+                work.push(Work::Cluster(c, path.clone(), depth + 1));
+            }
+        }
+    }
+    let mut conflicts = vec![BTreeSet::new(); rows.len()];
+    for group in owners.values().filter(|list| list.len() > 1) {
+        for &id in group {
+            conflicts[id - 1].extend(group.iter().copied().filter(|&other| other != id));
+        }
+    }
+    let mut text = String::new();
+    for (row, peers) in rows.into_iter().zip(conflicts) {
+        text += &row;
+        if !peers.is_empty() {
+            text += "+shared=";
+            text += &peers
+                .iter()
+                .map(usize::to_string)
+                .collect::<Vec<_>>()
+                .join(",");
+        }
+        text += "\n";
+    }
+    Ok(text)
+}
+
+impl Work<'_> {
+    fn depth(&self) -> usize {
+        match self {
+            Self::Entries(_, _, n) | Self::Cluster(_, _, n) => *n,
+        }
+    }
+}
+
+fn run() -> Check<String> {
+    // The witness accepts only stable generated regular files.
+    if !std::fs::symlink_metadata("card.img").is_ok_and(|m| m.is_file()) {
+        return Err("io");
+    }
+    let mut image = Vec::new();
+    std::fs::File::open("card.img")
+        .map_err(|_| "io")?
+        .take((8 << 20) + 1)
+        .read_to_end(&mut image)
+        .map_err(|_| "io")?;
+    if std::env::args().nth(1).as_deref() == Some("--geometry") {
+        let b = image.get(..512).ok_or("truncated")?;
+        return Ok(format!(
+            "{} {} {} {} {} {} {} {}\n",
+            le(&b[11..]),
+            b[13],
+            le(&b[14..]),
+            b[16],
+            le(&b[17..]),
+            le(&b[19..]),
+            le(&b[22..]),
+            dword(&b[32..])
+        ));
+    }
+    index(Card::parse(&image)?)
+}
+
+fn main() {
+    match run() {
+        Ok(output) => print!("{output}"),
+        Err(code) => {
+            eprintln!("{code}");
+            std::process::exit(2);
+        }
+    }
+}

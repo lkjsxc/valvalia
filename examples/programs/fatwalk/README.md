@@ -1,0 +1,107 @@
+# FAT16 album index
+
+`main.vva` reads one stable, regular `card.img` in a granted read-only
+directory. Use only synthetic images. The program reads the boot sector,
+directory sectors and the FAT words for referenced clusters. It never
+extracts data, follows a name on the host or writes to the image. An
+`ok` result concerns allocation only. File contents, unreferenced clusters
+and unused FAT entries are outside the check.
+
+## On-disk subset
+
+The volume starts at byte zero with the 55 AA signature at bytes 510–511.
+The maximum image and volume size is 8 MiB. Sectors are 512 bytes, clusters
+one or two sectors. Exactly one of the 16-bit and 32-bit sector counts is
+nonzero. Require reserved sectors, one or two FATs of equal declared width
+and a fixed, nonempty root. Round the root up to whole sectors but read
+only the declared slots. The data area must have at least 4,085 full
+clusters and the FAT must hold those entries plus two reserved words.
+The image limit keeps the cluster count below the FAT32 threshold.
+Ignore trailing bytes within the limit. All multibyte fields are little
+endian. The filesystem label and the contents of the boot code play no role.
+
+Walk physical slots in depth-first order, recording each directory before
+its children. Skip deleted entries, volume labels, long-name slots and
+the two dot entries. A zero first byte ends the directory, even if its
+chain continues. Use the stored ASCII 8.3 alias, with right space padding
+removed. Reject empty stems, internal spaces, non-graphic bytes and FAT
+punctuation forbidden in short names. Ignore case flags. Trace each
+directory's allocation independently. Expand the distinct prefix of a
+broken chain, stopping on a previously scanned directory cluster.
+An alias therefore claims its own clusters without duplicating children.
+
+## Records and limits
+
+Each LF-terminated record has six tab-separated fields. They are the
+one-based record ID, kind (`F` or `D`), path, unsigned logical size in
+bytes, runs and status. Runs are comma-separated `firstCluster+count`
+pairs in chain order or `-`. Include surplus allocation and each unique
+in-range cluster through the first damaged link. Cluster 2 starts at the
+first data sector.
+
+- An empty file with start zero is `ok`. Other starts must be in the
+  data range. A repeated cluster gives `loop`, an out-of-range cluster
+  `invalid`. Disagreeing copies give `mirror` before either link is used.
+- Link 0 gives `free`, 1 and FFF0–FFF6 give `reserved`, FFF7 gives
+  `bad`, and FFF8–FFFF end a chain. Only a normal end triggers the
+  length check. Files require exactly the rounded-up cluster count
+  (`short`, `long` or `ok`). Directories require size zero (`dir-size`
+  or `ok`).
+- All distinct records sharing any claimed cluster get `+shared=`
+  followed by the sorted, comma-separated IDs of the other owners.
+  This includes earlier records, directories and damaged chains. IDs
+  remain unambiguous even if names repeat. Only plain `ok` means intact.
+
+Per-record damage leaves exit status zero. Fatal failures emit no rows,
+one code plus LF on stderr and exit 2. The codes are `io`, `truncated`
+(short boot or declared volume), `unsupported` (geometry or signature),
+`oversize`, `name` and the following traversal limits. Root depth is
+zero. Allow 16 directory levels (`depth-limit`), 128 records
+(`entry-limit`), 4,096 examined slots including skipped and terminating
+slots (`slot-limit`), and 8,192 total cluster claims counting shared
+clusters once per owner (`claim-limit`).
+
+## Differential check
+
+Run each command from the repository root. Use a private empty
+`target/fatwalk` and Python 3.11 or later. Set `VALVALIA_COMPILER` to a
+verified compiler with its corresponding adjacent `library`. Have
+`rustc` on PATH or set `RUSTC` to its absolute path. Run one build
+per command. The driver records compiler arguments, source digests,
+library content, compiler digest and output identity, then checks them
+before executing any case.
+
+```sh
+P=examples/programs/fatwalk
+python3 -B "$P/build.py" check
+python3 -B "$P/build.py" rust
+python3 -B "$P/build.py" ir
+python3 -B "$P/build.py" native
+python3 -B "$P/compare.py"
+```
+
+`batch.jsonl` version 1 freezes 28 controls and seeds 630100–630211.
+Each row gives the case ID, input length, SHA-256, raw boot fields in
+header order and expected fatal code. Missing images have null length
+and hash. Missing or incomplete boot sectors have null fields. Keep
+invalid values as written. `batch.py` can generate this description
+when absent. Replay verifies the descriptor before each case and asks
+the Rust reader to decode each complete boot record independently.
+
+Each run uses the same synthetic bytes for a separate Rust snapshot
+reader, the native executable and the interpreter on exported IR.
+Compare complete ordered stdout, stderr and status byte for byte.
+After every process, check the directory listing, metadata and input
+bytes. Only the driver creates or removes its own generated files.
+The private transcript records case names, hashes, status and timings.
+Every 16 cases the driver reports progress. Each interpreter process
+handles one case. Execution medians rotate route order on the first
+21 seeds, include process startup and exclude compilation, fixture
+generation and post-run verification.
+
+The hand-transcribed volume in `images.py` contains a file using
+clusters 2, 3 and 9. A later file using 5 and 9 changes the earlier
+verdict. Changing its expected peer ID must fail comparison. The
+original cases expect 2,077 rows and 19 fatal outcomes. Controls cover
+independent conflict groups, damage, aliases and both sides of each
+traversal bound.

@@ -1,0 +1,269 @@
+//! Read the boot record, directory sectors and referenced FAT words only.
+const SECTOR: usize = 512;
+const MAX_SECTORS: usize = 16384;
+
+struct Layout {
+    fat: usize,
+    fat_sectors: usize,
+    copies: usize,
+    root: usize,
+    slots: usize,
+    data: usize,
+    stride: usize,
+    end: usize,
+}
+
+fn word(b: &[u8], at: usize) -> usize {
+    b[at] as usize + 256 * b[at + 1] as usize
+}
+
+fn wide(b: &[u8], at: usize) -> usize {
+    word(b, at) + 65536 * word(b, at + 2)
+}
+
+fn fill(file: &mut ReadFile, offset: usize, bytes: &mut [u8]) -> Result<(), &'static str> {
+    let mut done = 0;
+    while done < bytes.len() {
+        match file.read_at(&mut bytes[done..], offset + done) {
+            Ok(0) => return Err("truncated"),
+            Ok(n) => done += n,
+            Err(_) => return Err("io"),
+        }
+    }
+    Ok(())
+}
+
+fn geometry(file: &mut ReadFile) -> Result<Layout, &'static str> {
+    let Ok(length) = file.len() else { return Err("io"); };
+    if length > MAX_SECTORS * SECTOR { return Err("oversize"); }
+    let mut b = [0u8; SECTOR];
+    fill(file, 0, &mut b)?;
+    let fat = word(&b, 14);
+    let stride = b[13] as usize;
+    let copies = b[16] as usize;
+    let slots = word(&b, 17);
+    let small = word(&b, 19);
+    let large = wide(&b, 32);
+    let fat_sectors = word(&b, 22);
+    if word(&b, 510) != 0xaa55 || word(&b, 11) != SECTOR ||
+        (stride != 1 && stride != 2) || (copies != 1 && copies != 2) ||
+        slots == 0 || fat == 0 || fat_sectors == 0 || (small == 0) == (large == 0) {
+        return Err("unsupported");
+    }
+    let total = small + large;
+    let root = fat + copies * fat_sectors;
+    let data = root + (slots + 15) / 16;
+    if data >= total || total > MAX_SECTORS { return Err("unsupported"); }
+    let clusters = (total - data) / stride;
+    if clusters < 4085 || fat_sectors * SECTOR < 2 * (clusters + 2) {
+        return Err("unsupported");
+    }
+    if length < total * SECTOR { return Err("truncated"); }
+    Ok(Layout { fat, fat_sectors, copies, root, slots, data, stride, end: clusters + 2 })
+}
+
+fn component(bytes: &[u8]) -> Result<String, &'static str> {
+    let mut text = String::new();
+    let mut padding = false;
+    for &c in bytes {
+        if c == 32 {
+            padding = true;
+        } else {
+            if padding || c < 33 || c > 126 || b"\"*+,./:;<=>?[\\]|".contains(&c) {
+                return Err("name");
+            }
+            text.push(c as char);
+        }
+    }
+    Ok(text)
+}
+
+fn path_of(parent: &str, entry: &[u8]) -> Result<String, &'static str> {
+    let stem = component(&entry[..8])?;
+    if stem.is_empty() { return Err("name"); }
+    let ext = component(&entry[8..11])?;
+    let mut path = format!("{}/{}", parent, stem);
+    if !ext.is_empty() {
+        path.push('.');
+        path.push_str(&ext);
+    }
+    Ok(path)
+}
+
+struct Row {
+    path: String,
+    size: usize,
+    directory: bool,
+    chain: Vec<usize>,
+    status: String,
+    peers: String,
+}
+
+struct Walk {
+    rows: Vec<Row>,
+    // Generation numbers distinguish a loop from a later claim to the same cluster.
+    marks: Vec<usize>,
+    scanned: Vec<bool>,
+    claims: usize,
+    slots: usize,
+}
+
+fn trace(file: &mut ReadFile, g: &Layout, w: &mut Walk, row: &mut Row,
+         start: usize) -> Result<&'static str, &'static str> {
+    if start == 0 && row.size == 0 && !row.directory { return Ok("ok"); }
+    let id = w.rows.len() + 1;
+    let mut c = start;
+    loop {
+        if c < 2 || c >= g.end { return Ok("invalid"); }
+        if w.marks[c] == id { return Ok("loop"); }
+        if w.claims == 8192 { return Err("claim-limit"); }
+        w.claims += 1;
+        w.marks[c] = id;
+        row.chain.push(c);
+        let offset = g.fat * SECTOR + c * 2;
+        let mut pair = [0u8; 2];
+        fill(file, offset, &mut pair)?;
+        let next = word(&pair, 0);
+        if g.copies == 2 {
+            fill(file, offset + g.fat_sectors * SECTOR, &mut pair)?;
+            if next != word(&pair, 0) { return Ok("mirror"); }
+        }
+        if next >= 0xfff8 { break; }
+        if next == 0 { return Ok("free"); }
+        if next == 0xfff7 { return Ok("bad"); }
+        if next == 1 || next >= 0xfff0 { return Ok("reserved"); }
+        c = next;
+    }
+    if row.directory {
+        if row.size != 0 { return Ok("dir-size"); }
+    } else {
+        let bytes = g.stride * SECTOR;
+        let need = (row.size + bytes - 1) / bytes;
+        if row.chain.len() < need { return Ok("short"); }
+        if row.chain.len() > need { return Ok("long"); }
+    }
+    Ok("ok")
+}
+
+fn add_peer(peers: &mut String, id: usize) {
+    if !peers.is_empty() { peers.push(','); }
+    peers.push_str(&id.to_string());
+}
+
+// Compare the new generation with each previous chain once, including broken chains.
+// No duplicate edge for a shared suffix, and unrelated owners stay separate.
+fn record(w: &mut Walk, mut row: Row) {
+    let id = w.rows.len() + 1;
+    let mut i = 0;
+    while i < w.rows.len() {
+        let mut overlap = false;
+        for &c in &w.rows[i].chain {
+            if w.marks[c] == id { overlap = true; break; }
+        }
+        if overlap {
+            add_peer(&mut w.rows[i].peers, id);
+            add_peer(&mut row.peers, i + 1);
+        }
+        i += 1;
+    }
+    w.rows.push(row);
+}
+
+fn sector(file: &mut ReadFile, g: &Layout, w: &mut Walk, parent: &str, depth: usize,
+          number: usize, count: usize) -> Result<bool, &'static str> {
+    let mut block = [0u8; SECTOR];
+    fill(file, number * SECTOR, &mut block)?;
+    for i in 0..count {
+        if w.slots == 4096 { return Err("slot-limit"); }
+        w.slots += 1;
+        let e = &block[i * 32..i * 32 + 32];
+        if e[0] == 0 { return Ok(true); }
+        if e[0] == 0xe5 || e[11] & 8 != 0 ||
+            &e[..11] == b".          " || &e[..11] == b"..         " { continue; }
+        if w.rows.len() == 128 { return Err("entry-limit"); }
+        let path = path_of(parent, e)?;
+        let directory = e[11] & 16 != 0;
+        let mut row = Row { path: path.clone(), size: wide(e, 28), directory,
+                            chain: Vec::new(), status: String::new(), peers: String::new() };
+        let status = trace(file, g, w, &mut row, word(e, 26))?;
+        row.status = status.to_string();
+        let index = w.rows.len();
+        record(w, row);
+        if directory {
+            descend(file, g, w, &path, depth + 1, index)?;
+        }
+    }
+    Ok(false)
+}
+
+fn descend(file: &mut ReadFile, g: &Layout, w: &mut Walk, path: &str, depth: usize,
+           index: usize) -> Result<(), &'static str> {
+    if depth > 16 { return Err("depth-limit"); }
+    let mut i = 0;
+    while i < w.rows[index].chain.len() {
+        let c = w.rows[index].chain[i];
+        // A second path to this directory still claims its chain but never expands it twice.
+        if w.scanned[c] { break; }
+        w.scanned[c] = true;
+        let first = g.data + (c - 2) * g.stride;
+        for j in 0..g.stride {
+            if sector(file, g, w, path, depth, first + j, 16)? { return Ok(()); }
+        }
+        i += 1;
+    }
+    Ok(())
+}
+
+fn extents(chain: &[usize]) -> String {
+    let mut runs = String::new();
+    let mut i = 0;
+    while i < chain.len() {
+        let begin = i;
+        i += 1;
+        while i < chain.len() && chain[i] == chain[i - 1] + 1 { i += 1; }
+        if begin != 0 { runs.push(','); }
+        runs.push_str(&format!("{}+{}", chain[begin], i - begin));
+    }
+    if runs.is_empty() { runs.push('-'); }
+    runs
+}
+
+fn catalog(file: &mut ReadFile) -> Result<String, &'static str> {
+    let g = geometry(file)?;
+    let mut w = Walk { rows: Vec::new(), marks: vec![0usize; g.end],
+                       scanned: vec![false; g.end], claims: 0, slots: 0 };
+    let mut slot = 0;
+    while slot < g.slots {
+        let count = (g.slots - slot).min(16);
+        if sector(file, &g, &mut w, "", 0, g.root + slot / 16, count)? { break; }
+        slot += count;
+    }
+    let mut result = String::new();
+    let mut id = 0;
+    for row in &w.rows {
+        id += 1;
+        let kind = if row.directory { "D" } else { "F" };
+        let runs = extents(&row.chain);
+        result.push_str(&format!("{}\t{}\t{}\t{}\t{}\t{}", id, kind, row.path, row.size, runs, row.status));
+        if !row.peers.is_empty() {
+            result.push_str("+shared=");
+            result.push_str(&row.peers);
+        }
+        result.push('\n');
+    }
+    Ok(result)
+}
+
+pub fn main(mut cards: ReadDirectory, mut out: Stdout, mut errors: Stderr, mut status: ExitStatus) {
+    let result = match cards.open("card.img") {
+        Ok(mut file) => catalog(&mut file),
+        Err(_) => Err("io"),
+    };
+    match result {
+        Ok(text) => out.write(text.as_bytes()),
+        Err(code) => {
+            errors.write(format!("{}\n", code).as_bytes());
+            status.set_status(2);
+        }
+    }
+}
