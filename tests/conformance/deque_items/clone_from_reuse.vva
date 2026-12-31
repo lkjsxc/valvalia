@@ -1,0 +1,20 @@
+// expect: value 2012
+// witness: {}
+use std::collections::VecDeque;
+
+pub fn probe() -> usize {
+    let mut target = VecDeque::with_capacity(20);
+    target.push_back(3usize);
+    target.clone_from(&VecDeque::from([1usize, 2]));
+    let result = target.capacity() * 100 + target[0] * 10 + target[1];
+    target.clone_from(&VecDeque::new());
+    if !target.is_empty() || target.capacity() != 20 { return 0; }
+
+    let mut small = VecDeque::with_capacity(2);
+    small.push_front(7usize);
+    small.push_back(8);
+    let source = VecDeque::from([4usize, 3, 2, 1]);
+    small.clone_from(&source);
+    if small != source || small.capacity() < source.len() { return 1; }
+    result
+}

@@ -1,0 +1,9 @@
+// expect: reject E_TYPE 6
+// witness: {"rustAccept":true}
+// The builtin clone_from call cannot determine an untyped destination.
+use std::collections::VecDeque;
+pub fn probe() -> usize {
+    let mut target = VecDeque::new();
+    target.clone_from(&VecDeque::from([1usize]));
+    target.len()
+}

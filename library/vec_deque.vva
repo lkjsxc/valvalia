@@ -269,16 +269,27 @@ impl<T> Drop for VecDeque<T> {
 impl<T> crate::prelude::Default for VecDeque<T> {
     fn default() -> Self { Self::new() }
 }
+fn clone_items<T: Clone>(source: &VecDeque<T>, target: &mut VecDeque<T>) {
+    let mut index = 0usize;
+    while index < source.len() {
+        target.push_back(source.get(index).unwrap().clone());
+        index += 1;
+    }
+}
 impl<T: Clone> Clone for VecDeque<T> {
     fn clone(&self) -> Self {
         let mut result = Self::with_capacity(self.len());
-        let mut index = 0usize;
-        while index < self.len() {
-            result.push_back(self.get(index).unwrap().clone());
-            index += 1;
-        }
+        clone_items(self, &mut result);
         result
     }
+}
+
+// The builtin clone_from selects this body after checking the receiver.
+// Drop the old elements in logical order and keep the ring if it fits.
+pub(crate) fn __valvalia_clone_from<T: Clone>(target: &mut VecDeque<T>, source: &VecDeque<T>) {
+    target.clear();
+    target.reserve(source.len());
+    clone_items(source, target);
 }
 impl<T: PartialEq> VecDeque<T> {
     pub fn contains(&self, value: &T) -> bool {
