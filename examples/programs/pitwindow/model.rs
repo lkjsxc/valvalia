@@ -15,6 +15,7 @@ pub struct Model {
     pub clock: u32,
     pub weather: Vec<u8>,
     pub available: Vec<bool>,
+    pub script: Option<Vec<u8>>,
 }
 
 fn integer(field: &[u8], high: u32) -> Option<u32> {
@@ -53,11 +54,13 @@ impl Model {
                 },
                 clock: 0,
                 weather: weather.to_vec(),
+                script: None,
                 available: (0..weather.len()).map(|i| i > 0).collect(),
             });
         }
         let fields: Vec<_> = line.split(|&b| b == b' ').collect();
-        let [b"P", cap, fuel, reserve, tyre, age, mask, clock, weather, open] = fields.as_slice()
+        let [kind, cap, fuel, reserve, tyre, age, mask, clock, weather, open, tail @ ..] =
+            fields.as_slice()
         else {
             return None;
         };
@@ -79,18 +82,84 @@ impl Model {
             (1, 2 | 3) => (),
             _ => return None,
         }
+        let mut start = State {
+            fuel,
+            tyre,
+            age,
+            mask,
+        };
+        let script = match (*kind, tail) {
+            (b"P", []) => None,
+            (b"R", [grid, moves]) => {
+                if tyre == 2 {
+                    start.tyre = integer(grid, 1)? as u8;
+                    start.mask = 1 << start.tyre;
+                } else if *grid != b"-" {
+                    return None;
+                }
+                let actions = sequence(moves, b".ABCDEFGHIJKLMN")?;
+                if actions.len() > weather.len() {
+                    return None;
+                }
+                Some(actions)
+            }
+            _ => return None,
+        };
         Some(Model {
             capacity: cap as u8,
             reserve,
             clock,
-            start: State {
-                fuel,
-                tyre,
-                age,
-                mask,
-            },
+            start,
+            script,
             weather,
             available: open.iter().map(|&b| b == b'1').collect(),
         })
+    }
+
+    pub fn replay(&mut self) -> Result<(), (usize, &'static str)> {
+        let Some(actions) = self.script.take() else {
+            return Ok(());
+        };
+        let mut car = self.start;
+        let mut stops = 0;
+        for (i, &action) in actions.iter().enumerate() {
+            let flag = self.weather[i];
+            if action != b'.' {
+                if !self.available[i] {
+                    return Err((i + 1, "closed"));
+                }
+                let amount = (action - b'A') % 7;
+                if car.fuel + amount > self.capacity {
+                    return Err((i + 1, "tank"));
+                }
+                car.fuel += amount;
+                car.tyre = u8::from(action >= b'H');
+                car.mask |= 1 << car.tyre;
+                car.age = 0;
+                self.clock += if flag == b'C' { 6 } else { 21 };
+                self.clock += 2 * u32::from(amount);
+                stops += 1;
+            }
+            let (fuel, wear, pace) = match flag {
+                b'G' => (2, 1, [90 + 2 * car.age, 94 + car.age]),
+                b'H' => (3, 2, [97 + 2 * car.age, 96 + car.age]),
+                _ => (1, 1, [130, 130]),
+            };
+            self.clock += u32::from(pace[car.tyre as usize] + car.fuel);
+            car.fuel = car.fuel.checked_sub(fuel).ok_or((i + 1, "fuel"))?;
+            car.age += wear;
+            if car.age > [4, 6][car.tyre as usize] {
+                return Err((i + 1, "wear"));
+            }
+        }
+        let cut = actions.len();
+        println!(
+            "R {cut} {} {} {} {} {} {stops}",
+            car.fuel, car.age, car.tyre, car.mask, self.clock
+        );
+        self.weather.drain(..cut);
+        self.available.drain(..cut);
+        self.start = car;
+        Ok(())
     }
 }

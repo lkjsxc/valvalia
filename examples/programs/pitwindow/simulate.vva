@@ -1,4 +1,4 @@
-use crate::lap::{Car, drive};
+use crate::lap::{Car, Fault, drive};
 use crate::parse::Race;
 
 pub struct Plan {
@@ -9,7 +9,7 @@ pub struct Plan {
 }
 
 // Reconstruct the trace from decisions. No access to the optimizer's rows.
-pub fn write(race: &Race, plan: &Plan, out: &mut Stdout) {
+pub fn write(race: &Race, begin: usize, plan: &Plan, out: &mut Stdout) {
     let mut stops = 0usize;
     for i in 0..plan.actions.len() {
         if plan.actions[i] != 0 { stops += 1; }
@@ -21,10 +21,37 @@ pub fn write(race: &Race, plan: &Plan, out: &mut Stdout) {
     for i in 0..plan.actions.len() {
         let action = plan.actions[i];
         let before = car.time;
-        car = drive(car, race.cap, race.flags[i], action).unwrap();
+        car = drive(car, race, begin + i, action).unwrap();
         let pit = if action == 0 { 0 } else { 1 };
         let add = if action == 0 { 0 } else { (action - 1) % 7 };
         out.write(format!("{} {pit} {} {add} {} {} {} {}\n", i + 1,
                           car.tyre, car.fuel, car.wear, car.time - before, car.time).as_bytes());
     }
+}
+
+pub fn replay(race: &Race, out: &mut Stdout) -> Option<Car> {
+    let mut car = race.initial;
+    let mut stops = 0usize;
+    for i in 0..race.prefix.len() {
+        let action = race.prefix[i];
+        match drive(car, race, i, action) {
+            Ok(after) => car = after,
+            Err(fault) => {
+                let reason = match fault {
+                    Fault::Closed => "closed",
+                    Fault::Tank => "tank",
+                    Fault::Fuel => "fuel",
+                    Fault::Wear => "wear",
+                };
+                out.write(format!("I {} {reason}\n", i + 1).as_bytes());
+                return None;
+            }
+        }
+        if action != 0 { stops += 1; }
+    }
+    if race.replay {
+        out.write(format!("R {} {} {} {} {} {} {stops}\n", race.prefix.len(),
+                          car.fuel, car.wear, car.tyre, car.used, car.time).as_bytes());
+    }
+    Some(car)
 }

@@ -42,20 +42,16 @@ def translate(record):
     return Race(cap, reserve, Car(fuel, 0, 2, 0, 0), flags, "0" + "1" * (len(flags) - 1))
 
 
-def translations():
-    races = [translate(line) for line in classic.cases() if line not in classic.BAD]
-    require(len(races) == 5494, len(races))
-    return [race.line() for race in races]
-
-
-def same_classic(data):
-    old = [line for line in classic.cases() if line not in classic.BAD]
+def same_classic(data, cases):
+    old = [line for line in cases if line not in classic.BAD]
     expected = b"".join(row for row in data.splitlines(keepends=True) if row != b"E\n")
 
     def check(inputs, result):
         require(len(inputs) == len(old) and result == expected, "translation differs")
         counts = classic.inspect(old, result)
-        require(counts == (2043, 575, 3451, 0), counts)
+        require(counts[-1] == 0 and counts[0] > 0, counts)
+        if len(cases) == 5505:
+            require(len(old) == 5494 and counts == (2043, 575, 3451, 0), counts)
         return dict(valid=len(old), replayed=counts[0])
     return check
 

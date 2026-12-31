@@ -13,6 +13,7 @@ import time
 
 import classic
 import scenarios
+import replay
 from classic import require
 
 
@@ -113,13 +114,20 @@ def bench(build):
 
 def check(build):
     cases = classic.cases()
-    old = suite(build, "classic", cases, classic.validate)
+    quick = sys.argv[2:] == ["--checkpoint"]
+    if quick:
+        cases = cases[:9] + classic.BAD + classic.LONG[:2]
+        old = suite(build, "opening-controls", cases, classic.inspect)
+    else:
+        old = suite(build, "classic", cases, classic.validate)
     print("opening winners", classic.opening())
-    translated = scenarios.translations()
-    suite(build, "translations", translated, scenarios.same_classic(old))
+    translated = [scenarios.translate(line).line() for line in cases if line not in classic.BAD]
+    suite(build, "translations", translated, scenarios.same_classic(old, cases))
     limits = scenarios.exact(scenarios.limits(16))
     suite(build, "limits", *limits)
-    return len(cases) + len(translated) + len(limits[0]), 3
+    cuts = scenarios.exact(replay.cases())
+    suite(build, "cuts", *cuts)
+    return len(cases) + len(translated) + len(limits[0]) + len(cuts[0]), 3
 
 
 if __name__ == "__main__":

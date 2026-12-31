@@ -132,10 +132,14 @@ impl Race<'_> {
 }
 
 fn solve(line: &[u8]) {
-    let Some(model) = Model::read(line) else {
+    let Some(mut model) = Model::read(line) else {
         println!("E");
         return;
     };
+    if let Err((lap, reason)) = model.replay() {
+        println!("I {lap} {reason}");
+        return;
+    }
     let initial = model.start;
     let mut race = Race {
         model: &model,

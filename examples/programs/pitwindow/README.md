@@ -66,6 +66,26 @@ length through 16 laps. Use `- -` for an empty suffix. The finish predicate
 then applies immediately. All records are limited to 1,024 bytes before LF.
 An invalid state returns `E` before planning.
 
+## Replaying service events
+
+Replace `P` with `R` and append a grid selection and an event string.
+Choose 0 or 1 on the grid. Use `-` for an already fitted car. Each event
+drives one lap. A dot stays out, A through G fit softs with 0 through 6
+units of fuel added, and H through N fit hards with 0 through 6 added.
+Use `-` for no events. For example, `R 4 4 0 0 1 3 25 GGG 010 - .C.`
+finishes at tick 334. The prefix result precedes the suffix plan.
+
+```text
+R laps fuel wear tyre used elapsed stops
+I lap reason
+```
+
+A malformed script gives `E`. Otherwise the first illegal lap gives `I`
+and stops processing that record. Check closure, tank overflow, missing
+fuel and excessive wear in that order. A valid prefix can still leave
+no legal finish. [Cut checks](replay.py) replay both pieces at every
+boundary of the opening race and 100 seeded races.
+
 ## Optimality and bounds
 
 For each lap the solver groups prefixes by fuel, wear, current tyre and

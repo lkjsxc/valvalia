@@ -6,8 +6,10 @@ mod simulate;
 fn record(line: &[u8], out: &mut Stdout) {
     if line.len() > 1024 { out.write(b"E\n"); return; }
     let Some(race) = parse::read(line) else { out.write(b"E\n"); return; };
-    let Some(plan) = search::solve(&race) else { out.write(b"N\n"); return; };
-    simulate::write(&race, &plan, out);
+    let Some(start) = simulate::replay(&race, out) else { return; };
+    let begin = race.prefix.len();
+    let Some(plan) = search::solve(&race, start, begin) else { out.write(b"N\n"); return; };
+    simulate::write(&race, begin, &plan, out);
 }
 
 pub fn main(mut input: Stdin, mut out: Stdout) {
