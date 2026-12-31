@@ -1,0 +1,16 @@
+// expect: value 0
+// The number of UTF-8 bytes remaining bounds the number of characters.
+pub fn probe() -> usize {
+    let mut s = String::from("xéa🦀中!");
+    let mut d = s.drain(1..11);
+    if d.size_hint() != (3, Some(10)) { return 1; }
+    if d.next_back() != Some('中') || d.size_hint() != (2, Some(7)) { return 2; }
+    if d.next() != Some('é') || d.size_hint() != (2, Some(5)) { return 3; }
+    if d.nth(0) != Some('a') || d.size_hint() != (1, Some(4)) { return 4; }
+    if d.next_back() != Some('🦀') || d.size_hint() != (0, Some(0)) { return 5; }
+    if d.next().is_some() || d.next_back().is_some() || d.size_hint() != (0, Some(0)) { return 6; }
+    drop(d);
+    if s != "x!" || s.drain(1..1).size_hint() != (0, Some(0)) { return 7; }
+    if s.drain(..).size_hint() != (1, Some(2)) { return 8; }
+    0
+}

@@ -1,0 +1,16 @@
+// expect: value 0
+// An escape in progress has a known length. The following escapes do not.
+pub fn probe() -> usize {
+    let mut e = "\né".escape_default();
+    if e.size_hint() != (0, None) { return 1; }
+    if e.next() != Some('\\') || e.size_hint() != (1, None) { return 2; }
+    if e.next() != Some('n') || e.size_hint() != (0, None) { return 3; }
+    if e.next() != Some('\\') || e.size_hint() != (5, Some(5usize)) { return 4; }
+    let saved = e.clone();
+    if e.nth(3) != Some('9') || e.size_hint() != (1, Some(1usize)) { return 5; }
+    if e.next() != Some('}') || e.size_hint() != (0, Some(0usize)) { return 6; }
+    if e.next().is_some() || e.size_hint() != (0, Some(0usize)) { return 7; }
+    if saved.size_hint() != (5, Some(5usize)) || saved.to_string() != "u{e9}" { return 8; }
+    if "".escape_default().size_hint() != (0, Some(0usize)) { return 9; }
+    0
+}

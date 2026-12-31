@@ -448,6 +448,10 @@ impl<'a> crate::fmt::Debug for Chars<'a> {
         formatter.write_str(")")
     }
 }
+// Chars and String::drain both bound the remaining scalars by their UTF-8 length.
+pub(crate) fn chars_hint(bytes: usize) -> (usize, Option<usize>) {
+    (bytes / 4 + if bytes % 4 == 0 { 0 } else { 1 }, Option::Some(bytes))
+}
 impl<'a> crate::iter::FusedIterator for Chars<'a> {}
 impl<'a> Iterator for Chars<'a> {
     type Item = char;
@@ -458,8 +462,7 @@ impl<'a> Iterator for Chars<'a> {
         Option::Some(scalar)
     }
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let left = self.end - self.index;
-        (left / 4 + if left % 4 == 0 { 0 } else { 1 }, Option::Some(left))
+        chars_hint(self.end - self.index)
     }
     // The first byte of a scalar tells its length, so nothing is decoded.
     fn __valvalia_advance(&mut self, count: usize) -> usize {
@@ -1118,7 +1121,7 @@ pub fn radix_magnitude(
     maximum: u128,
     signed: bool,
 ) -> Result<(u128, bool), ParseIntError> {
-    if radix < 2 || radix > 36 { panic!("from_ascii_radix: radix must lie in the range `[2, 36]`"); }
+    if radix < 2 || radix > 36 { panic!("from_ascii_bytes_radix: radix must lie in the range `[2, 36]`"); }
     let bytes = value.as_bytes();
     if bytes.len() == 0 {
         return Result::Err(int_error(IntErrorKind::Empty));
@@ -1665,6 +1668,15 @@ impl<'a> Iterator for EscapeDefault<'a> {
         let first = escape.next();
         self.escape = Option::Some(escape);
         first
+    }
+    fn __valvalia_default_hint(&self, _hint: crate::iter::Hint) -> (usize, Option<usize>) {
+        // Only the escape already started contributes a lower bound.
+        let pending = match &self.escape {
+            Option::Some(escape) => escape.size_hint().0,
+            Option::None => 0usize,
+        };
+        if self.characters.index == self.characters.end { crate::iter::exact(pending) }
+        else { (pending, Option::None) }
     }
 }
 impl<'a> crate::fmt::Display for EscapeDefault<'a> {

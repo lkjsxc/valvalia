@@ -12,9 +12,9 @@ pub trait Iterator {
         match self.next() { Some(value) => Some((value, false)), None => None }
     }
     /// Bounds on the number of remaining items. None is no known upper bound.
-    fn size_hint(&self) -> (usize, Option<usize>) { (0, None) }
-    // A splice normally pulls its replacement on drop. Already stored items
-    // can move at construction, where the caller sees any borrowed origins.
+    fn size_hint(&self) -> (usize, Option<usize>) { self.__valvalia_default_hint(Hint) }
+    fn __valvalia_default_hint(&self, _hint: Hint) -> (usize, Option<usize>) { (0, None) }
+    // Move stored items at splice construction to expose borrowed origins. Otherwise pull on drop.
     fn __valvalia_materialized(&self) -> bool { false }
     fn __valvalia_finish_splice<S: crate::sequence::FinishSplice>(splice: &mut S) { splice.__valvalia_install(); }
     fn __valvalia_collect_splice<B, S: crate::sequence::CollectSplice<B>>(splice: S) -> B { splice.__valvalia_whole() }
@@ -2613,3 +2613,7 @@ impl<'a, T> FusedIterator for crate::option::Iter<'a, T> {}
 impl<'a, T> Clone for crate::option::Iter<'a, T> {
     fn clone(&self) -> Self { Self { value: self.value } }
 }
+
+// Keep the default hint hook internal. A direct size_hint override on
+// str::EscapeDefault changes the inference of unsuffixed tuple literals.
+pub(crate) struct Hint;

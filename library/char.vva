@@ -106,7 +106,7 @@ pub fn __valvalia_is_control(value: char) -> bool {
 }
 pub fn __valvalia_to_digit(value: char, radix: u32) -> crate::Option<u32> {
     if radix < 2u32 || radix > 36u32 {
-        panic!("to_digit: invalid radix");
+        panic!("to_digit: invalid radix -- radix must be in the range 2 to 36 inclusive");
     }
     let code = value as u32;
     let digit = if code >= 48u32 && code <= 57u32 {
