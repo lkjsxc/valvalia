@@ -1,0 +1,10 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0499"}
+pub fn probe() -> usize {
+    let mut values = vec![1usize, 2, 3];
+    let mut it = values.iter_mut();
+    let rest = it.into_slice();
+    values.push(5);
+    rest[0]
+}
+// diagnostic: 7:5: E_BORROW values conflicts with exclusive borrow held by rest (created at 6:16)

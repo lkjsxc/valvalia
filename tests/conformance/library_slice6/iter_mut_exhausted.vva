@@ -1,0 +1,13 @@
+// expect: value 13
+// witness: {}
+pub fn probe() -> usize {
+    let mut values = vec![13usize];
+    let mut it = values.iter_mut();
+    let first = it.next_back().unwrap();
+    assert_eq!(it.as_slice().len(), 0);
+    assert!(it.next().is_none());
+    assert!(it.next_back().is_none());
+    assert_eq!(it.as_slice().len(), 0);
+    let rest = it.into_slice();
+    *first + rest.len()
+}

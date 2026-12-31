@@ -1,0 +1,12 @@
+// expect: value 42
+// witness: {}
+pub fn probe() -> usize {
+    let mut a = [1usize, 2, 3, 4];
+    let mut it = a.iter_mut();
+    let first = it.next().unwrap();
+    let last = it.next_back().unwrap();
+    let count = it.as_slice().len();
+    let rest = it.into_slice();
+    rest[1] += 30;
+    *first + *last + count + rest[0] + rest[1]
+}

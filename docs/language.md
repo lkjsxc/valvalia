@@ -4479,7 +4479,15 @@ refused (E_BORROW).
 
 `iter_mut()` on a Vec, slice or array gives an `Iterator` with `Item = &'a mut T`.
 Its items can live side by side, and adapters such as `enumerate` pass them on.
-It also has `next_back` and `len`. A `for` directly over it lowers to the same
+It also has `next_back` and `len`. [`as_slice()`](../tests/conformance/library_slice6/iter_mut_slices.vva)
+borrows the unvisited elements for a shared read. While that slice is in use,
+the iterator [cannot advance](../tests/conformance/library_slice6/reject_iter_mut_advance.vva)
+or [go out of scope](../tests/conformance/library_slice6/reject_iter_mut_expired.vva).
+[`into_slice()`](../tests/conformance/library_slice6/iter_mut_into_slice.vva) consumes the iterator
+and returns the remaining mutable slice for the original borrow, so
+[the owner stays lent](../tests/conformance/library_slice6/reject_iter_mut_owner.vva).
+Both methods give an [empty slice after exhaustion](../tests/conformance/library_slice6/iter_mut_exhausted.vva).
+A `for` directly over it lowers to the same
 counted loop as `for x in &mut xs`, so such loops
 [nest](../tests/conformance/library_slice4/iter_mut.vva).
 If a variable declared before the loop could keep an item, the loop calls `next`
