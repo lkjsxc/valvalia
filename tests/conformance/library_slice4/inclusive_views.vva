@@ -1,0 +1,19 @@
+// expect: value 0
+use std::ops::Index;
+
+pub fn probe() -> usize {
+    let text = String::from("xé");
+    let bytes = [120u8, 195, 169];
+    let owned = bytes.to_vec();
+    let mut range = 0usize..=2;
+    if range.next() != Some(0) { return 1; }
+    if Index::index(&text, range.clone()) != "é" { return 2; }
+    if Index::index(text.as_str(), range.clone()) != "é" { return 3; }
+    if Index::index(&bytes, range.clone()) != &bytes[1..] { return 4; }
+    if Index::index(&owned, range.clone()) != &bytes[1..] { return 5; }
+    if Index::index(text.as_bytes(), range.clone()) != &bytes[1..] { return 6; }
+    if range.next() != Some(1) || range.next() != Some(2) { return 7; }
+    if !text[range].is_empty() { return 8; }
+    if !Index::index(&bytes, 3usize..=2).is_empty() { return 9; }
+    0
+}

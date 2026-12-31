@@ -22,7 +22,11 @@ impl<T> RangeInclusive<T> {
 }
 // The cut of a slice that a range names. A used up range names an empty one at its end.
 impl RangeInclusive<usize> {
-    pub fn __valvalia_start(&self) -> usize { if self.exhausted { self.end + 1 } else { self.start } }
+    // The inclusive slice checks the end before adding one. Leave usize::MAX
+    // for that check even when an exhausted range would start past its end.
+    pub fn __valvalia_start(&self) -> usize {
+        if self.exhausted && self.end != usize::MAX { self.__valvalia_past() } else { self.start }
+    }
     pub fn __valvalia_past(&self) -> usize { self.end + 1 }
 }
 impl<T: PartialOrd> RangeInclusive<T> {

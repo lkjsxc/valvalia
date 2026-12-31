@@ -1,0 +1,5 @@
+// expect: trap R0003
+pub fn probe() -> usize {
+    let bytes: &[u8] = b"x";
+    std::ops::Index::index(bytes, 0usize..=usize::MAX).len()
+}
