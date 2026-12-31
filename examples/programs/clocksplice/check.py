@@ -1,0 +1,229 @@
+"""Run exact comparisons and resume only a verified prefix of the same plan."""
+import argparse
+from dataclasses import dataclass
+import fcntl
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import statistics
+import subprocess
+import tempfile
+import time
+
+from build import (BUILD, FLAGS, GRANTS, HERE, V, atomic, identity, receipts,
+                   sha, sources, verify_artifact)
+from regression import BATCH, REPEATS, SEEDS, SHIFT, boundaries, check_translation, seeded, translate
+
+TIMEOUT = int(os.environ.get("CLOCKSPLICE_TIMEOUT", "600"))
+COMMANDS = {
+    "reference": [BUILD / "reference"],
+    "native": [BUILD / "native"],
+    "interpreter": [V, "run", BUILD / "clock.vvair", *FLAGS, "--engine", "interpreter", *GRANTS],
+}
+
+
+@dataclass(frozen=True)
+class Batch:
+    name: str
+    data: bytes
+    count: int
+    status: int = 0
+    expected: bytes | None = None
+    seeds: range | None = None
+
+    def manifest(self):
+        return {"name": self.name, "bytes": len(self.data), "sha256": sha(self.data),
+                "count": self.count, "status": self.status,
+                "golden": None if self.expected is None else sha(self.expected),
+                "seeds": [self.seeds.start, self.seeds.stop - 1] if self.seeds else None}
+
+
+def original():
+    field = (HERE / "field.txt").read_bytes()
+    golden = (HERE / "field.expected").read_bytes()
+    limits, limit_output, count = boundaries()
+    groups = [Batch("field", field, 7, 2, golden), Batch("bounds", limits, count, 2, limit_output)]
+    for start in range(0, len(SEEDS), BATCH):
+        seeds = SEEDS[start:start+BATCH]
+        lines = [seeded(seed) for seed in seeds]
+        data = "".join(s + "\n" + translate(s) + "\n" for s in lines).encode()
+        groups.append(Batch(f"seeds-{seeds.start}-{seeds.stop - 1}", data, 2*len(seeds), seeds=seeds))
+    if sha(b"".join(g.data for g in groups[2:])) != (
+            "dc82264656ad47f4cedd6524ff7f687a235aeda467affc750cc77c38c04b293a"):
+        raise ValueError("generated input changed")
+    return groups
+
+
+def execute(name, data):
+    with tempfile.TemporaryDirectory(dir=BUILD) as wd:
+        start = time.perf_counter_ns()
+        p = subprocess.run(COMMANDS[name], cwd=wd, input=data, capture_output=True, timeout=TIMEOUT)
+        ms = (time.perf_counter_ns() - start) / 1e6
+        if list(Path(wd).iterdir()):
+            raise AssertionError(f"{name} wrote unexpected files")
+    return (p.returncode, p.stdout, p.stderr), ms
+
+
+def compare(label, expected, actual):
+    for field, want, got in zip(("status", "stdout", "stderr"), expected, actual, strict=True):
+        if want == got:
+            continue
+        if field == "status":
+            raise AssertionError(f"{label} status {got}, expected {want}, stderr {actual[2][:300]!r}")
+        i = next((i for i, (x, y) in enumerate(zip(want, got)) if x != y), min(len(want), len(got)))
+        raise AssertionError(f"{label} {field} byte {i}, expected {want[i:i+80]!r}, got {got[i:i+80]!r}")
+
+
+def refuse(error, f, *args):
+    try:
+        f(*args)
+    except error:
+        return
+    raise AssertionError(f"missed negative control in {f.__name__}")
+
+
+def witness(batch, oracle):
+    status, out, err = oracle
+    if status != batch.status or err or not out:
+        raise AssertionError(f"{batch.name} reference status={status} stderr={err[:300]!r} output={out[:100]!r}")
+    if batch.expected is not None:
+        compare(batch.name + " hand check", (batch.status, batch.expected, b""), oracle)
+    stats = {}
+    if batch.seeds:
+        lines = [seeded(s) for s in batch.seeds]
+        n, mapped, _ = check_translation(batch.seeds, lines, out)
+        stats.update(events=n, mapped=mapped, shift=SHIFT, pairs=len(lines))
+    return stats
+
+
+def summary(result):
+    code, out, err = result
+    return {"exit": code, "rows": out.count(b"\n"), "stdout": sha(out), "stderr": sha(err), "files": []}
+
+
+def change_answer(batch, out):
+    if batch.name == "field":
+        return out.replace(b"8 -1 0\n", b"8 -2 0\n", 1)
+    return out[:-1] + b"!\n"
+
+
+def verify_batch(batch, cached, ordinal):
+    oracle, _ = execute("reference", batch.data)
+    stats = witness(batch, oracle)
+    entry = {"batch": batch.manifest(), "stats": stats, "routes": dict.fromkeys(COMMANDS, summary(oracle))}
+    if cached is not None:
+        if entry != cached:
+            raise ValueError(f"stored result disagrees with fresh Rust for {batch.name}")
+        return entry
+    mutant = (oracle[0], change_answer(batch, oracle[1]), oracle[2])
+    for name in (["native", "interpreter"] if ordinal % 2 == 0 else ["interpreter", "native"]):
+        actual, _ = execute(name, batch.data)
+        compare(batch.name + " " + name, oracle, actual)
+        refuse(AssertionError, compare, name + " altered answer", mutant, actual)
+        entry["routes"][name] = summary(actual)
+    return entry
+
+
+def manifest(groups):
+    plan = [batch.manifest() for batch in groups]
+    if len({m["name"] for m in plan}) != len(groups) or any(m["count"] < 1 for m in plan):
+        raise ValueError("duplicate or empty batch")
+    return {"builds": receipts(), "driver": sources(HERE, "*.py"),
+            "runtime": platform.python_version(), "plan": plan}
+
+
+def validate(saved, current):
+    if saved["manifest"] != current:
+        raise ValueError("changed inputs or compiler")
+    records = saved["completed"]
+    if [row["batch"] for row in records] != current["plan"][:len(records)]:
+        raise ValueError("duplicate, missing or reordered batch")
+    return records
+
+
+def controls(current, records):
+    duplicate = [records[0], *records]
+    refuse(ValueError, validate, {"manifest": current, "completed": duplicate}, current)
+    if len(records) > 1:
+        refuse(ValueError, validate, {"manifest": current, "completed": records[1:]}, current)
+    for key in ("builds", "plan"):
+        refuse(ValueError, validate, {"manifest": {**current, key: None}, "completed": records}, current)
+    # Substitute a different, executable image for the expected native binary.
+    refuse(ValueError, verify_artifact, BUILD / "reference", current["builds"]["native"]["artifact"])
+    print("refused duplicate changed-plan changed-build stale-executable", flush=True)
+
+
+def timings(batch):
+    answer, _ = execute("reference", batch.data)
+    times = {name: [] for name in COMMANDS}
+    for i in range(REPEATS):
+        names = list(COMMANDS)
+        start = i % len(names)
+        for name in names[start:] + names[:start]:
+            actual, ms = execute(name, batch.data)
+            compare("timed " + name, answer, actual)
+            times[name].append(ms)
+    for name, samples in times.items():
+        print(f"{name} traces={batch.count} bytes={len(batch.data)} sha256={sha(batch.data)} "
+              f"median_ms={statistics.median(samples):.3f} samples_ms={[round(x, 3) for x in samples]}")
+
+
+def run(args, path, groups):
+    expected = sum(g.count for g in groups)
+    completed = rows = reused = 0
+    try:
+        current = manifest(groups)
+        print(f"host={platform.node()} ledger={path} identity={identity(current)} expected={expected}", flush=True)
+        if args.resume:
+            records = validate(json.loads(path.read_bytes()), current)
+        elif path.exists():
+            raise ValueError("ledger already exists, use --resume or choose a new ledger")
+        else:
+            records = []
+        old = len(records)
+        for i, batch in enumerate(groups):
+            cached = records[i] if i < old else None
+            record = verify_batch(batch, cached, i)
+            if cached is None:
+                records.append(record)
+                atomic(path, {"manifest": current, "completed": records})
+            else:
+                reused += batch.count
+            completed += batch.count
+            rows += record["routes"]["reference"]["rows"]
+            print(f"{batch.name} completed={completed}/{expected} rows={rows} reused={reused} "
+                  f"stats={record['stats']}", flush=True)
+            if args.interrupt_after == i + 1:
+                print(f"partial expected={expected} completed={completed} rows={rows} reason=interrupted", flush=True)
+                os._exit(75)
+        controls(current, records)
+        if args.time:
+            subset = "".join(seeded(s) + "\n" for s in SEEDS[:BATCH]).encode()
+            timings(Batch("timing", subset, BATCH))
+        if completed != expected or rows < expected or len(records) != len(groups):
+            raise ValueError("incomplete comparison")
+        if manifest(groups) != current or validate(json.loads(path.read_bytes()), current) != records:
+            raise ValueError("inputs or ledger changed during replay")
+    except Exception as exc:
+        state = "partial" if isinstance(exc, subprocess.TimeoutExpired) else "failed"
+        print(f"{state} expected={expected} completed={completed} rows={rows} reason={exc}", flush=True)
+        raise
+    print(f"complete expected={expected} completed={completed} rows={rows} reused={reused} "
+          f"per_route=reference,native,interpreter mutants={2*len(groups)} proof={identity(records)}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--ledger", required=True)
+    parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--interrupt-after", type=int)
+    parser.add_argument("--time", action="store_true")
+    args = parser.parse_args()
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", args.ledger):
+        parser.error("ledger must be a simple name")
+    path = BUILD / (args.ledger + ".ledger.json")
+    with path.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        run(args, path, original())

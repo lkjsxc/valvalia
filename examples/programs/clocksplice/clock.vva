@@ -1,0 +1,83 @@
+// For 0 <= x <= width <= 2^63-1 and 0 < span <= 8*10^18,
+// return x*span/width rounded to nearest, with ties toward the later tick.
+fn offset(x: u64, span: u64, width: u64) -> u64 {
+    let mut q = 0u64;
+    let mut r = 0u64;
+    if let Some(product) = x.checked_mul(span) {
+        q = product / width;
+        r = product % width;
+    } else {
+        // q*width + r = x times the prefix of span read so far.
+        // Reduce after each addition, keeping sums below 2*width.
+        // The quotient never exceeds the prefix, hence never exceeds span.
+        let mut bit = 1u64 << 62;
+        while bit != 0 {
+            q *= 2;
+            r *= 2;
+            if r >= width { r -= width; q += 1; }
+            if span & bit != 0 {
+                r += x;
+                if r >= width { r -= width; q += 1; }
+            }
+            bit >>= 1;
+        }
+    }
+    if r >= width - r { q + 1 } else { q }
+}
+
+#[derive(Clone, Copy)]
+pub struct Anchor {
+    pub sample: u64,
+    pub tick: i64,
+}
+
+pub enum Location {
+    Mapped(i64, usize),
+    Before,
+    After,
+    Unanchored,
+}
+
+pub struct Event {
+    pub device: usize,
+    pub ordinal: usize,
+    pub epoch: usize,
+    pub sample: u64,
+    pub location: Location,
+}
+
+pub struct Recorder {
+    pub last: u64,
+    pub epoch: usize,
+    pub last_tick: Option<i64>,
+    pub markers: Vec<Anchor>,
+    pub pending: Vec<usize>,
+}
+
+// Both lists are monotone inside an epoch. Advance the right endpoint
+// only past strictly earlier anchors so a join belongs to its left segment.
+pub fn resolve(rec: &mut Recorder, events: &mut [Event]) {
+    let marks = &rec.markers;
+    let mut right = 1usize;
+    for &index in &rec.pending {
+        let sample = events[index].sample;
+        let location = if marks.is_empty() {
+            Location::Unanchored
+        } else if sample < marks[0].sample {
+            Location::Before
+        } else if sample > marks[marks.len() - 1].sample {
+            Location::After
+        } else if marks.len() == 1 {
+            Location::Mapped(marks[0].tick, 0)
+        } else {
+            while marks[right].sample < sample { right += 1; }
+            let a = marks[right - 1];
+            let b = marks[right];
+            let delta = offset(sample - a.sample, (b.tick - a.tick) as u64, b.sample - a.sample);
+            Location::Mapped(a.tick + delta as i64, right)
+        };
+        events[index].location = location;
+    }
+    rec.pending.clear();
+    rec.markers.clear();
+}
