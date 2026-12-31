@@ -112,7 +112,7 @@ fn forward(race: &Model) -> Result<Rows, ()> {
             if start == 0 {
                 options.push((0, left, parent.car.tyre, parent.car.age));
             }
-            if race.available[start] {
+            if race.available[start] && race.stop_cap != Some(parent.car.stops) {
                 for fill in left..=race.capacity {
                     for tyre in [0, 1] {
                         options.push((1, fill, tyre, 0));
@@ -121,8 +121,17 @@ fn forward(race: &Model) -> Result<Rows, ()> {
             }
             for (service, tank, tyre, mut wear) in options {
                 let mut plan = parent.clone();
+                if service != 0 {
+                    plan.car.owed &= !race.window[start];
+                    if race.stop_cap.is_some() {
+                        plan.car.stops += 1;
+                    }
+                }
                 let mut fuel = tank;
                 for end in start..n {
+                    if plan.car.owed & race.deadline[end] != 0 {
+                        break;
+                    }
                     let pit = if end == start { service } else { 0 };
                     let added = if pit != 0 { tank - left } else { 0 };
                     let (burn, damage, base, slope, loss) = match (race.weather[end], tyre) {
@@ -146,6 +155,7 @@ fn forward(race: &Model) -> Result<Rows, ()> {
                         tyre,
                         age: wear,
                         mask: parent.car.mask | (1 << tyre),
+                        ..plan.car
                     };
                     plan.laps.push(Lap {
                         pit,
@@ -165,7 +175,7 @@ fn forward(race: &Model) -> Result<Rows, ()> {
 
 fn best(rows: Rows, reserve: u8) -> Option<Plan> {
     rows.into_values()
-        .filter(|p| p.car.fuel >= reserve && p.car.mask == 3)
+        .filter(|p| p.car.fuel >= reserve && p.car.mask == 3 && p.car.owed == 0)
         .reduce(|mut a, b| {
             a.combine(b);
             a

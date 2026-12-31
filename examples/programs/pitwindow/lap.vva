@@ -8,19 +8,23 @@ pub struct Car {
     pub tyre: usize,
     pub used: usize,
     pub time: usize,
+    pub stops: usize,
+    pub due: bool,
 }
 
 pub fn grid(fuel: usize, tyre: usize) -> Car {
-    Car { fuel, wear: 0, tyre, used: 1 + tyre, time: 0 }
+    Car { fuel, wear: 0, tyre, used: 1 + tyre, time: 0, stops: 0, due: false }
 }
 
 // Action 0 stays out. Actions 1..7 and 8..14 fit softs and hards.
-pub enum Fault { Closed, Tank, Fuel, Wear }
+pub enum Fault { Closed, StopCap, Tank, Fuel, Wear, Window }
 
 pub fn drive(mut car: Car, race: &Race, i: usize, action: usize) -> Result<Car, Fault> {
     let flag = race.flags[i];
     if action != 0 {
         if race.pits[i] == b'0' { return Err(Fault::Closed); }
+        if car.stops >= race.stop_cap { return Err(Fault::StopCap); }
+        car.stops += 1;
         let tyre = (action - 1) / 7;
         let add = (action - 1) % 7;
         if tyre > 1 || car.fuel + add > race.cap { return Err(Fault::Tank); }
@@ -45,5 +49,15 @@ pub fn drive(mut car: Car, race: &Race, i: usize, action: usize) -> Result<Car, 
     car.time += pace + car.fuel;
     car.fuel -= burn;
     car.wear += wear;
+    if !race.windows.is_empty() {
+        let tag = race.windows[i];
+        if tag != b'0' {
+            if i == 0 || race.windows[i - 1] != tag { car.due = true; }
+            if action != 0 { car.due = false; }
+            if car.due && (i + 1 == race.windows.len() || race.windows[i + 1] != tag) {
+                return Err(Fault::Window);
+            }
+        }
+    }
     Ok(car)
 }

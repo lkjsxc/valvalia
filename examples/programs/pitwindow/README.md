@@ -81,8 +81,8 @@ I lap reason
 ```
 
 A malformed script gives `E`. Otherwise the first illegal lap gives `I`
-and stops processing that record. Check closure, tank overflow, missing
-fuel and excessive wear in that order. A valid prefix can still leave
+and stops processing that record. Check closure, stop cap, tank overflow, missing
+fuel, excessive wear and a missed window in that order. A valid prefix can still leave
 no legal finish. [Cut checks](replay.py) replay both pieces at every
 boundary of the opening race and 100 seeded races.
 
@@ -96,10 +96,32 @@ An optimal count larger than 18,446,744,073,709,551,615 is printed as
 `overflow` in the usual finish header. The selected plan and time remain
 exact. A faster path replaces an overflowing slower count.
 
+## Service rules
+
+Append the state limit, service windows and a stop cap as a group before
+any replay fields. Windows use one character per lap, or `-` for zero
+laps. Each contiguous run of the same nonzero label (1 or 2) requires at
+least one stop. A zero is unrestricted. Adjacent runs with different
+labels are different obligations. For example, `112` requires a stop on
+lap 1 or 2 and another on lap 3. A closed pit remains closed even on the
+last chance. The inclusive stop cap is 0 through 64. It applies to the
+prefix and suffix together. A replay can fail with `stops` at an excess
+stop or `window` at the end of an unfulfilled interval.
+
+```text
+R 3 3 0 2 0 0 0 GCC 010 4096 011 1 0 .I
+```
+
+Here the lap 2 service satisfies the window, so the suffix can stay out
+despite the closure on lap 3. [Service cases](windows.py) compare 300
+seeded races with enumeration that filters obligations after the finish.
+
 ## Optimality and bounds
 
 For each lap the solver groups prefixes by fuel, wear, current tyre and
-whether both tyres have been used. Any suffix legal after one prefix is
+whether both tyres have been used. Include the outstanding obligation
+for the current interval and the number of stops when the cap can bind.
+These extra states use a sparse index. Any suffix legal after one prefix is
 legal at the same extra cost after any other in that group. Keep the least
 time, sum counts on ties and retain the first tied prefix in decision order.
 At the finish filter by reserve and both compounds before combining groups.

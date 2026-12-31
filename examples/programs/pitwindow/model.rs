@@ -5,12 +5,18 @@ pub struct State {
     pub tyre: u8,
     pub age: u8,
     pub mask: u8,
+    pub stops: u8,
+    pub owed: u64,
 }
 
 #[derive(Clone, Debug)]
 pub struct Model {
     pub capacity: u8,
     pub limit: usize,
+    pub stop_cap: Option<u8>,
+    // Each service interval is represented by the bit for its final lap.
+    pub window: Vec<u64>,
+    pub deadline: Vec<u64>,
     pub reserve: u8,
     pub start: State,
     pub clock: u32,
@@ -47,12 +53,17 @@ impl Model {
             return Some(Model {
                 capacity,
                 limit: 4096,
+                stop_cap: None,
+                window: vec![0; weather.len()],
+                deadline: vec![0; weather.len()],
                 reserve: reserve - b'0',
                 start: State {
                     fuel: fuel - b'0',
                     tyre: 2,
                     age: 0,
                     mask: 0,
+                    stops: 0,
+                    owed: 0,
                 },
                 clock: 0,
                 weather: weather.to_vec(),
@@ -89,6 +100,8 @@ impl Model {
             tyre,
             age,
             mask,
+            stops: 0,
+            owed: 0,
         };
         let extras = match *kind {
             b"P" => 0,
@@ -96,9 +109,33 @@ impl Model {
             _ => return None,
         };
         let (settings, tail) = tail.split_at(tail.len().checked_sub(extras)?);
+        let n = weather.len();
+        let mut window = vec![0; n];
+        let mut deadline = vec![0; n];
+        let mut stop_cap = None;
         let limit = match settings {
             [] => 4096,
             [field] => integer(field, 4096)? as usize,
+            [field, tags, max] => {
+                let labels = sequence(tags, b"012")?;
+                if labels.len() != n {
+                    return None;
+                }
+                let k = integer(max, 64)? as u8;
+                stop_cap = (usize::from(k) < n).then_some(k);
+                let mut offset = 0;
+                for run in labels.chunk_by(|a, b| a == b) {
+                    let end = offset + run.len() - 1;
+                    if run[0] != b'0' {
+                        let bit = 1u64 << end;
+                        window[offset..=end].fill(bit);
+                        deadline[end] = bit;
+                        start.owed |= bit;
+                    }
+                    offset = end + 1;
+                }
+                integer(field, 4096)? as usize
+            }
             _ => return None,
         };
         if limit == 0 {
@@ -124,6 +161,9 @@ impl Model {
         Some(Model {
             capacity: cap as u8,
             limit,
+            window,
+            deadline,
+            stop_cap,
             reserve,
             clock,
             start,
@@ -145,6 +185,13 @@ impl Model {
                 if !self.available[i] {
                     return Err((i + 1, "closed"));
                 }
+                if let Some(max) = self.stop_cap {
+                    if car.stops == max {
+                        return Err((i + 1, "stops"));
+                    }
+                    car.stops += 1;
+                }
+                car.owed &= !self.window[i];
                 let amount = (action - b'A') % 7;
                 if car.fuel + amount > self.capacity {
                     return Err((i + 1, "tank"));
@@ -168,12 +215,17 @@ impl Model {
             if car.age > [4, 6][car.tyre as usize] {
                 return Err((i + 1, "wear"));
             }
+            if car.owed & self.deadline[i] != 0 {
+                return Err((i + 1, "window"));
+            }
         }
         let cut = actions.len();
         println!(
             "R {cut} {} {} {} {} {} {stops}",
             car.fuel, car.age, car.tyre, car.mask, self.clock
         );
+        self.window.drain(..cut);
+        self.deadline.drain(..cut);
         self.weather.drain(..cut);
         self.available.drain(..cut);
         self.start = car;

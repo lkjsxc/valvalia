@@ -24,11 +24,14 @@ class Race:
     initial: Car
     flags: str
     pits: str
+    windows: str | None = None
+    stop_cap: int = 64
 
     def line(self):
         a = self.initial
+        settings = "" if self.windows is None else f" 4096 {self.windows or '-'} {self.stop_cap}"
         return (f"P {self.cap} {a.fuel} {self.reserve} {a.tyre} {a.wear} {a.used} "
-                f"{a.time} {self.flags or '-'} {self.pits or '-'}").encode()
+                f"{a.time} {self.flags or '-'} {self.pits or '-'}{settings}").encode()
 
     def grid(self):
         if self.initial.tyre != 2:
@@ -93,11 +96,22 @@ def choices(race, i, car):
             yield (1, tyre, add)
 
 
-def all_plans(race, start=0, initial=None):
+def compliant(race, actions):
+    if sum(bool(a[0]) for a in actions) > race.stop_cap:
+        return False
+    if race.windows is not None:
+        for tag, indices in itertools.groupby(range(len(actions)), race.windows.__getitem__):
+            if tag != "0" and not any(actions[i][0] for i in indices):
+                return False
+    return True
+
+
+def all_plans(race, start=0, initial=None, prefix=()):
     """Expand each legal path. Keep duplicate states and filter only at the finish."""
     def extend(i, car, steps):
         if i == len(race.flags):
-            if car.used == 3 and car.fuel >= race.reserve:
+            if (car.used == 3 and car.fuel >= race.reserve
+                    and compliant(race, prefix + tuple(a for a, _ in steps))):
                 yield car.time, steps, car
             return
         for action in choices(race, i, car):

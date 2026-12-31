@@ -15,6 +15,7 @@ import classic
 import scenarios
 import replay
 import frontier
+import windows
 from classic import require
 
 
@@ -128,9 +129,11 @@ def check(build):
     suite(build, "limits", *limits)
     cuts = scenarios.exact(replay.cases())
     suite(build, "cuts", *cuts)
-    tiny = scenarios.exact(frontier.tiny(False) + frontier.boundaries())
+    tiny = scenarios.exact(frontier.tiny(quick) + frontier.boundaries())
     suite(build, "frontier", *tiny)
-    return sum(map(len, [cases, translated, limits[0], cuts[0], tiny[0]])), 3
+    service = scenarios.exact(windows.cases())
+    suite(build, "windows", *service)
+    return sum(map(len, [cases, translated, limits[0], cuts[0], tiny[0], service[0]])), 3
 
 
 if __name__ == "__main__":

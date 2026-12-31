@@ -43,6 +43,8 @@ pub fn replay(race: &Race, out: &mut Stdout) -> Option<Car> {
             Err(fault) => {
                 let reason = match fault {
                     Fault::Closed => "closed",
+                    Fault::StopCap => "stops",
+                    Fault::Window => "window",
                     Fault::Tank => "tank",
                     Fault::Fuel => "fuel",
                     Fault::Wear => "wear",
