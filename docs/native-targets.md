@@ -74,3 +74,12 @@ compare x86-64, emulated AArch64 and interpreter observations. The
 self-build command additionally asks the emulated compiler to reproduce
 both hello images and its own executable. The stored-seed fixed point
 remains a separate x86-64 bootstrap check.
+
+To measure this host, run `python3 -I tools/aarch64-measure.py target/valvalia`
+on a reserved CPU. It checks the output of each launch and prints JSON with
+all measured times. After two warmups it alternates x86-64 and QEMU. Hello
+latency is the median of 32 launches through process exit. Integer-loop
+throughput divides the difference in iteration counts by the median of
+12 paired differences in elapsed time. The loop input is 1,024 or 4,194,304
+iterations of a dependent 64-bit xorshift. Ratios include QEMU overhead
+on the named x86-64 host. They cannot predict native ARM hardware speed.

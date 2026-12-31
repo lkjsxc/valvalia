@@ -1,0 +1,14 @@
+// One data-dependent integer loop. The caller checks the printed state.
+pub fn main(mut world: World) {
+    let args = world.args();
+    let count = std::str::from_utf8(&args[0]).unwrap().parse::<usize>().unwrap();
+    let mut x = 0x9e3779b97f4a7c15u64;
+    let mut index = 0usize;
+    while index < count {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        index += 1usize;
+    }
+    world.stdout().write(format!("{x}\n").as_bytes());
+}
