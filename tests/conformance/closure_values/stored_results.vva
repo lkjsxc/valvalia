@@ -1,0 +1,25 @@
+// expect: value 19
+// witness: {}
+struct Policy<F> { choose: F }
+trait Resolve { fn pick(&self, key: &usize) -> Option<usize>; }
+impl<F: Fn(&usize) -> Option<usize>> Resolve for Policy<F> {
+    fn pick(&self, key: &usize) -> Option<usize> { (self.choose)(key) }
+}
+fn resolve<P: Resolve>(p: &P) -> usize { p.pick(&7).unwrap_or(13) }
+
+struct Batch<F>(F);
+trait Collect { fn items(self) -> Vec<u8>; }
+impl<F: FnOnce() -> Vec<u8>> Collect for Batch<F> {
+    fn items(self) -> Vec<u8> { (self.0)() }
+}
+fn collect<C: Collect>(batch: C) -> usize {
+    let mut items = batch.items();
+    items.push(6);
+    items[0] as usize
+}
+
+pub fn probe() -> usize {
+    let policy = Policy { choose: |_: &usize| None };
+    let batch = Batch(|| Vec::new());
+    resolve(&policy) + collect(batch)
+}

@@ -1,0 +1,16 @@
+// expect: reject E_TYPE 10
+// witness: {}
+struct Policy<F>(F);
+trait Resolve { fn pick(self) -> Option<usize>; }
+impl<F: FnOnce() -> Option<usize>> Resolve for Policy<F> {
+    fn pick(self) -> Option<usize> { (self.0)() }
+}
+fn resolve<P: Resolve>(p: P) -> usize { p.pick().unwrap_or(13) }
+pub fn probe() -> usize {
+    let policy = Policy(|| {
+        let item = None;
+        if let Some(x) = item { let _ = x.count_ones(); }
+        item
+    });
+    resolve(policy)
+}

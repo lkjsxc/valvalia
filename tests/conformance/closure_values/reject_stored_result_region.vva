@@ -1,0 +1,12 @@
+// expect: reject E_TYPE 10
+// witness: {}
+struct Policy<F> { choose: F }
+trait Resolve { fn pick(&self, key: &usize) -> Option<usize>; }
+impl<F: Fn(&usize) -> Option<usize>> Resolve for Policy<F> {
+    fn pick(&self, key: &usize) -> Option<usize> { (self.choose)(key) }
+}
+fn resolve<P: Resolve>(p: &P) -> usize { p.pick(&7).unwrap_or(13) }
+pub fn probe() -> usize {
+    let policy = Policy { choose: |_| None };
+    resolve(&policy)
+}

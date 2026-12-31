@@ -127,7 +127,7 @@ impl Infer<'_, '_, '_> {
     }
 
     /// The open numbers in a type, and its other open parts.
-    fn open_parts(&self, value: Variable) -> (usize, usize) {
+    pub(super) fn open_parts(&self, value: Variable) -> (usize, usize) {
         let mut pending = vec![value];
         let mut seen = std::collections::BTreeSet::<Variable>::new();
         let mut literals = 0usize;

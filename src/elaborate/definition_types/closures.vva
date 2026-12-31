@@ -250,6 +250,7 @@ impl Infer<'_, '_, '_> {
         for part in parts {
             let Some(Shape::Closure(expression, _)) = self.shape(part) else { continue; };
             let closure = self.definition.closures.get(&expression).unwrap();
+            if self.open_stored_result(closure.result) { return true; }
             for argument in &closure.arguments {
                 match self.shape(*argument) {
                     None => return true,
@@ -270,6 +271,35 @@ impl Infer<'_, '_, '_> {
             Some(Shape::Nominal(owner, _)) =>
                 crate::generics::defaults::parameters(self.source, owner).is_empty(),
             _ => false,
+        }
+    }
+
+    fn open_stored_result(&self, result: Variable) -> bool {
+        matches!(self.shape(result), Some(Shape::Nominal(..) | Shape::Vec(_) | Shape::Tuple(_)))
+            && self.open_parts(result) != (0usize, 0usize)
+    }
+
+    // The body fixes the result constructor. Match corresponding parts
+    // before using the bound, so None can learn its element type without
+    // a later call choosing the result of a pending member lookup.
+    fn stored_result_parts(&self, result: Variable, expected: Variable,
+        equations: &mut Vec<(Variable, Variable)>) {
+        let mut pending = vec![(result, expected)];
+        let mut seen = BTreeSet::new();
+        while let Some((actual, value)) = pending.pop() {
+            if !seen.insert((self.definition.root(actual), self.definition.root(value))) { continue; }
+            match (self.shape(actual), self.shape(value)) {
+                (Some(Shape::Vec(x)), Some(Shape::Vec(y))) => pending.push((x, y)),
+                (Some(Shape::Nominal(a, xs)), Some(Shape::Nominal(b, ys))) if a == b && xs.len() == ys.len() => {
+                    for index in 0..xs.len() { pending.push((xs[index], ys[index])); }
+                }
+                (Some(Shape::Tuple(xs)), Some(Shape::Tuple(ys))) if xs.len() == ys.len() => {
+                    for index in 0..xs.len() { pending.push((xs[index], ys[index])); }
+                }
+                (None, _) if self.stored_value_type(value) && !self.produced(actual) =>
+                    equations.push((actual, value)),
+                _ => {}
+            }
         }
     }
 
@@ -343,6 +373,9 @@ impl Infer<'_, '_, '_> {
         if self.open_literal(result) {
             let value = self.source_type(path.args[1], environment)?;
             if self.stored_value_type(value) { equations.push((result, value)); }
+        } else if self.open_stored_result(result) {
+            let value = self.source_type(path.args[1], environment)?;
+            self.stored_result_parts(result, value, &mut equations);
         }
         let span = self.source.exprs[expression].span;
         for (actual, value) in equations {
