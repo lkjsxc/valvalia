@@ -1,0 +1,13 @@
+// expect: trap R0004
+// entry: main
+// witness: {}
+// runtime-message: Formatting argument out of range
+use std::fmt;
+struct First;
+impl fmt::Display for First {
+    fn fmt(&self, _f: &mut fmt::Formatter) -> fmt::Result { panic!("rendered first field") }
+}
+pub fn main(_world: World) {
+    let width = 65536usize;
+    let _ = format!("{}{:width$}", First, "x");
+}

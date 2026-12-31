@@ -1,0 +1,8 @@
+// expect: trap R0004
+// entry: main
+// witness: {}
+// runtime-message: Formatting argument out of range
+pub fn main(_world: World) {
+    let n = usize::MAX;
+    let _unused = format_args!("{:n$}", "");
+}

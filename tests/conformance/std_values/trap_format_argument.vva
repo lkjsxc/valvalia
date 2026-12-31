@@ -1,0 +1,8 @@
+// expect: trap R0004
+// entry: main
+// witness: {}
+// runtime-message: argument evaluated
+fn fail() -> u32 { panic!("argument evaluated") }
+pub fn main(_world: World) {
+    let _ = format!("{1:0$}{2}", 65536usize, "x", fail());
+}

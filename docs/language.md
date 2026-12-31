@@ -4410,7 +4410,9 @@ fields are outside the current source contract. An attempted static extraction
 therefore remains a located refusal. Arguments are not Send, Sync or Data;
 arbitrary Write sinks retain their existing boundary. A
 [width or precision argument](../tests/conformance/format_counts/) is a `usize` or
-a reference to one. A precision applies to floats and
+a reference to one. Dynamic counts above 65,535 trap after argument evaluation
+and before any formatting, even for unused `format_args!` values.
+A precision applies to floats and
 truncates text to that many characters; integers ignore it, as in Rust.
 
 Option/Result also provide map, map_or/map_or_else, and_then/or_else/unwrap_or_else;

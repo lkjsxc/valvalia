@@ -31,7 +31,7 @@ impl Compiler<'_> {
         self.applications.insert(id, (self.source.declarations[declaration].name.clone(), Vec::new()));
         Ok(id)
     }
-    fn format_helper(&mut self, site: usize, text: &str, argument_types: Vec<usize>, environment: usize, signature: usize, span: a::Span) -> Result<usize> {
+    fn format_helper(&mut self, site: usize, text: &str, parts: Vec<Part>, argument_types: Vec<usize>, environment: usize, signature: usize, span: a::Span) -> Result<usize> {
         let key = (span.file, site, text.to_string(), argument_types.clone());
         if let Some(function) = self.formats.helpers.get(&key) { return Ok(*function); }
         let ir::TypeKind::Function { params, result, .. } = self.types[signature].kind.clone() else { unreachable!() };
@@ -48,7 +48,7 @@ impl Compiler<'_> {
         self.formats.helpers.insert(key, index);
         let function = {
             let mut builder = Generated { compiler: self, function, span };
-            builder.render(text, &argument_types)?;
+            builder.render(parts, &argument_types)?;
             builder.function
         };
         self.functions[index] = function;
@@ -86,10 +86,10 @@ impl Generated<'_, '_> {
             ir::Projection::Field(index), ir::Projection::Deref] }, moving: false });
         Ok(dst)
     }
-    fn render(&mut self, text: &str, argument_types: &[usize]) -> Result<()> {
+    fn render(&mut self, parts: Vec<Part>, argument_types: &[usize]) -> Result<()> {
         let formatter = self.call("__valvalia_nested", BTreeMap::new(), vec![1])?;
         let result = self.call("__valvalia_success", BTreeMap::new(), Vec::new())?;
-        for part in formatting::parse(text, self.span)? {
+        for part in parts {
             let condition = self.local(ir::BOOL);
             self.emit(ir::Op::TagTest { dst: condition, place: ir::Place::local(result), variant: 0 });
             self.emit(ir::Op::If { condition });
@@ -150,14 +150,15 @@ impl Builder<'_, '_> {
         let path = self.compiler.names.library_type("fmt", "Arguments", span)?;
         let arguments = self.compiler.named_type(&path, &BTreeMap::new(), span)?;
         let mut fields = Vec::new(); let mut values = Vec::new(); let mut types = Vec::new();
-        for argument in &args[1..] {
-            let (reference, ty) = self.format_argument(*argument, span)?;
+        let parts = formatting::parse(&text, span)?;
+        let inputs = self.format_inputs(&args[1..], &parts, span)?;
+        for (reference, ty) in inputs {
             fields.push(ir::Field { name: format!("{}", fields.len()), ty: self.ty(reference) });
             values.push(reference); types.push(ty);
         }
         let (variant, value) = if values.is_empty() {
             let mut literal = String::new();
-            for part in formatting::parse(&text, span)? { match part { Part::Text(text) => literal.push_str(&text), _ => return Err(err(span, "E_FORMAT", "format_args! has an absent argument")) } }
+            for part in parts { match part { Part::Text(text) => literal.push_str(&text), _ => return Err(err(span, "E_FORMAT", "format_args! has an absent argument")) } }
             (0usize, self.format_text(literal, span.line))
         } else {
             let environment = self.compiler.intern(String::new(), ir::TypeKind::Struct { sealed: false, must_consume: false, fields, copy: true });
@@ -165,7 +166,7 @@ impl Builder<'_, '_> {
             let path = self.compiler.names.library_type("fmt", "__FormatThunk", span)?;
             let signature = self.compiler.named_type(&path, &BTreeMap::new(), span)?;
             let site = self.active_expression.unwrap_or(*literal);
-            let function = self.compiler.format_helper(site, &text, types, environment, signature, span)?;
+            let function = self.compiler.format_helper(site, &text, parts, types, environment, signature, span)?;
             let environment = self.borrow(ir::Place::local(local), false, span.line)?.0;
             let ty = self.compiler.reference(signature, false); let dst = self.temp(ty);
             self.emit(ir::Op::Bind { dst, function, environment }, span.line); (1usize, dst)

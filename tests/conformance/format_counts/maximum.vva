@@ -1,0 +1,26 @@
+// expect: value 0
+// witness: {}
+use std::fmt::{self, Write};
+
+struct Counts;
+impl fmt::Display for Counts {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let width = f.width();
+        let precision = f.precision();
+        write!(f, "{width:?}/{precision:?}")
+    }
+}
+
+pub fn probe() -> usize {
+    let n = 65535usize;
+    let width = &n;
+    let expected = "Some(65535)/Some(65535)";
+    if format!("{:width$.n$}", Counts) != expected { return 1; }
+    let args = format_args!("{0:1$.1$}", Counts, n);
+    let mut s = String::new();
+    s.write_fmt(args).unwrap();
+    if s != expected { return 2; }
+    // The limit applies only to counts, even with a zero count next to data.
+    if format!("{:.*}", 0usize, 65536usize) != "65536" { return 3; }
+    0
+}
