@@ -1,0 +1,17 @@
+// expect: value 0
+// witness: {}
+pub fn probe() -> usize {
+    for ch in [' ', 'a', '中', '🌊'] {
+        let mut literal = ch.escape_debug();
+        if literal.next() != Some(ch) || literal.next().is_some() { return 1; }
+        if literal.len() != 0 || literal.size_hint() != (0, Some(0)) { return 2; }
+        if format!("{:>5.0}", literal.clone()) != ch.to_string() { return 3; }
+        if literal.to_string() != ch.to_string() || literal.next().is_some() { return 4; }
+    }
+    let mut escaped = '\n'.escape_debug();
+    if escaped.next() != Some('\\') || escaped.to_string() != "n" { return 5; }
+    if escaped.next() != Some('n') || escaped.to_string() != "" { return 6; }
+    let mut plain = 'a'.escape_default();
+    if plain.next() != Some('a') || plain.to_string() != "" { return 7; }
+    0
+}

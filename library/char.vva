@@ -181,7 +181,7 @@ impl CharMethods for char {
             '\n' => short_escape('n'),
             '\r' => short_escape('r'),
             '\'' | '"' | '\\' => short_escape(self),
-            _ => if self >= ' ' && self <= '~' { unescaped(self) } else { unicode_escape(self) },
+            _ => if self >= ' ' && self <= '~' { unescaped(self, false) } else { unicode_escape(self) },
         }
     }
     fn escape_debug(self) -> EscapeDebug {
@@ -191,7 +191,7 @@ impl CharMethods for char {
             '\n' => short_escape('n'),
             '\r' => short_escape('r'),
             '\'' | '"' | '\\' => short_escape(self),
-            _ => if crate::text_debug::escaped(self as u32) { unicode_escape(self) } else { unescaped(self) },
+            _ => if crate::text_debug::escaped(self as u32) { unicode_escape(self) } else { unescaped(self, true) },
         }
     }
 }
@@ -250,20 +250,22 @@ pub struct Escape {
     scalars: [char; 10],
     index: usize,
     end: usize,
+    // EscapeDebug displays a literal scalar even after iteration consumed it.
+    debug_literal: bool,
 }
 pub type EscapeUnicode = Escape;
 pub type EscapeDefault = Escape;
 pub type EscapeDebug = Escape;
-fn unescaped(value: char) -> Escape {
+fn unescaped(value: char, debug_literal: bool) -> Escape {
     let mut scalars = ['\0'; 10];
     scalars[0] = value;
-    Escape { scalars, index: 0, end: 1 }
+    Escape { scalars, index: 0, end: 1, debug_literal }
 }
 fn short_escape(letter: char) -> Escape {
     let mut scalars = ['\0'; 10];
     scalars[0] = '\\';
     scalars[1] = letter;
-    Escape { scalars, index: 0, end: 2 }
+    Escape { scalars, index: 0, end: 2, debug_literal: false }
 }
 fn unicode_escape(value: char) -> Escape {
     let code = value as u32;
@@ -280,7 +282,7 @@ fn unicode_escape(value: char) -> Escape {
         end += 1;
     }
     scalars[end] = '}';
-    Escape { scalars, index: 0, end: end + 1 }
+    Escape { scalars, index: 0, end: end + 1, debug_literal: false }
 }
 impl Iterator for Escape {
     type Item = char;
@@ -297,6 +299,7 @@ impl ExactSizeIterator for Escape {
 }
 impl crate::fmt::Display for Escape {
     fn fmt(&self, formatter: &mut crate::fmt::Formatter) -> crate::fmt::Result {
+        if self.debug_literal { return formatter.write_char(self.scalars[0]); }
         for scalar in self.clone() { formatter.write_char(scalar)?; }
         crate::Result::Ok(())
     }
