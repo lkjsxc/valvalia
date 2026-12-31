@@ -113,6 +113,11 @@ impl Formatter<'_> {
         }
     }
     pub fn pad(&mut self, value: &str) -> Result {
+        let precision = self.precision;
+        self.pad_with_precision(value, precision)
+    }
+    // A numeric formatter may already have applied precision to its digits.
+    pub(crate) fn pad_with_precision(&mut self, value: &str, precision: Option<usize>) -> Result {
         let bytes = value.as_bytes();
         let mut length = 0usize;
         let mut end = bytes.len();
@@ -120,7 +125,7 @@ impl Formatter<'_> {
         while i < bytes.len() {
             if bytes[i] & 0xc0u8 != 0x80u8 {
                 // A precision keeps at most that many characters, as in Rust.
-                if let Option::Some(limit) = self.precision {
+                if let Option::Some(limit) = precision {
                     if length == limit {
                         end = i;
                         break;

@@ -181,7 +181,17 @@ impl Duration {
         Ok(Self::new(secs, nanos))
     }
     pub fn from_secs_f64(value: f64) -> Self {
-        Self::try_from_secs_f64(value).unwrap()
+        match Self::try_from_secs_f64(value) {
+            Ok(duration) => duration,
+            Err(error) => match error.kind {
+                FloatSecsErrorKind::Negative => {
+                    panic!("cannot convert float seconds to Duration: value is negative")
+                }
+                FloatSecsErrorKind::OverflowOrNan => {
+                    panic!("cannot convert float seconds to Duration: value is either too big or NaN")
+                }
+            },
+        }
     }
     pub fn mul_f64(self, rhs: f64) -> Self {
         Self::from_secs_f64(self.as_secs_f64() * rhs)
@@ -195,7 +205,7 @@ impl Duration {
         Self::try_from_secs_f64(value as f64)
     }
     pub fn from_secs_f32(value: f32) -> Self {
-        Self::try_from_secs_f32(value).unwrap()
+        Self::from_secs_f64(value as f64)
     }
     pub fn mul_f32(self, rhs: f32) -> Self {
         // A binary32 factor widens exactly. Keep the duration's finer
@@ -275,46 +285,58 @@ impl crate::prelude::Default for Duration {
 }
 impl crate::fmt::Debug for Duration {
     fn fmt(&self, f: &mut crate::fmt::Formatter) -> crate::fmt::Result {
-        let (whole, mut fraction, mut scale, unit) = if self.secs != 0u64 {
-            (self.secs, self.nanos, 100000000u32, "s")
+        // Select the unit before rounding. Even a carry to 1000 keeps that unit.
+        let (mut digits, unit) = if self.secs != 0u64 {
+            (9usize, "s")
         } else if self.nanos >= 1000000u32 {
-            (
-                (self.nanos / 1000000u32) as u64,
-                self.nanos % 1000000u32,
-                100000u32,
-                "ms",
-            )
+            (6usize, "ms")
         } else if self.nanos >= 1000u32 {
-            (
-                (self.nanos / 1000u32) as u64,
-                self.nanos % 1000u32,
-                100u32,
-                "µs",
-            )
+            (3usize, "µs")
         } else {
-            (self.nanos as u64, 0u32, 1u32, "ns")
+            (0usize, "ns")
         };
-        let mut text = String::new();
-        if f.sign_plus() {
-            text.push('+');
-        }
-        text.push_str(format!("{}", whole).as_str());
-        if fraction != 0u32 {
-            text.push('.');
-            while fraction != 0u32 {
-                text.push((b'0' + (fraction / scale) as u8) as char);
-                fraction %= scale;
-                scale /= 10u32;
+        // Keeping the full count also leaves room to round MAX up to 2^64 seconds.
+        let mut value = self.as_nanos();
+        let precision = if let Some(places) = f.precision() {
+            let mut divisor = 1u128;
+            while digits > places {
+                digits -= 1;
+                divisor *= 10;
             }
+            if divisor > 1 {
+                let rest = value % divisor;
+                value /= divisor;
+                if rest > divisor / 2 || (rest == divisor / 2 && value % 2 == 1) {
+                    value += 1;
+                }
+            }
+            places
+        } else {
+            while digits > 0 && value % 10 == 0 {
+                digits -= 1;
+                value /= 10;
+            }
+            digits
+        };
+        // Every nonzero duration is at least one of its chosen units.
+        let decimal = format!("{}", value);
+        let point = decimal.len() - digits;
+        let mut text = String::new();
+        if f.sign_plus() { text.push('+'); }
+        text.push_str(&decimal[..point]);
+        if precision > 0 {
+            text.push('.');
+            text.push_str(&decimal[point..]);
+            for _ in digits..precision { text.push('0'); }
         }
         text.push_str(unit);
-        f.pad(text.as_str())
+        f.pad_with_precision(text.as_str(), None)
     }
 }
 
 impl crate::ops::AddAssign for Duration {
     fn add_assign(&mut self, rhs: Self) {
-        *self = Duration::new(self.secs + rhs.secs, self.nanos + rhs.nanos);
+        *self = *self + rhs;
     }
 }
 impl crate::ops::Div<u32> for Duration {
@@ -342,10 +364,24 @@ impl crate::ops::MulAssign<u32> for Duration { fn mul_assign(&mut self, rhs: u32
 impl crate::ops::DivAssign<u32> for Duration { fn div_assign(&mut self, rhs: u32) { *self = *self / rhs; } }
 impl crate::iter::Sum<Duration> for Duration {
     fn sum<I: crate::iter::Iterator<Item = Duration>>(values: I) -> Self {
-        let mut total = Duration::ZERO;
+        // Check whole seconds at each pull. Carry fractional seconds only when
+        // the accumulator needs space or after the source iterator has dropped.
+        let mut seconds = 0u64;
+        let mut nanos = 0u64;
         for value in values {
-            total = total.checked_add(value).expect("sum over duration iterator should not overflow u64::MAX");
+            seconds = seconds.checked_add(value.secs)
+                .expect("sum over duration iterator should not overflow u64::MAX");
+            let part = value.nanos as u64;
+            if let Some(total) = nanos.checked_add(part) {
+                nanos = total;
+            } else {
+                seconds = seconds.checked_add(nanos / 1000000000u64)
+                    .expect("sum over duration iterator should not overflow u64::MAX");
+                nanos = nanos % 1000000000u64 + part;
+            }
         }
-        total
+        seconds = seconds.checked_add(nanos / 1000000000u64)
+            .expect("sum over duration iterator should not overflow u64::MAX");
+        Duration { secs: seconds, nanos: (nanos % 1000000000u64) as u32 }
     }
 }

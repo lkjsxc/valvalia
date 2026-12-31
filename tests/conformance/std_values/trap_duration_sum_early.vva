@@ -1,0 +1,16 @@
+// expect: trap R0004
+// entry: main
+// witness: {}
+// runtime-message: sum over duration iterator should not overflow u64::MAX
+use std::time::Duration;
+
+fn term(index: u32) -> Duration {
+    match index {
+        0 => Duration::MAX,
+        1 => Duration::from_secs(1),
+        _ => panic!("pulled after whole seconds overflowed"),
+    }
+}
+pub fn main(_world: World) {
+    let _ = (0u32..3u32).map(term).sum::<Duration>();
+}

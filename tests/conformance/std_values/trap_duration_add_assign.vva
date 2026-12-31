@@ -1,0 +1,9 @@
+// expect: trap R0004
+// entry: main
+// witness: {}
+// runtime-message: adding durations should not exceed u64::MAX
+use std::time::Duration;
+pub fn main(_world: World) {
+    let mut duration = Duration::MAX;
+    duration += Duration::from_nanos(1);
+}

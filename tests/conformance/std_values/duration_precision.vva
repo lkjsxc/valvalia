@@ -1,0 +1,18 @@
+// expect: value 42
+// witness: {}
+use std::time::Duration;
+pub fn probe() -> i32 {
+    // Ties on each side of an even last digit, including the integer part.
+    assert_eq!(format!("{:.2?}", Duration::new(7, 125000000)), "7.12s");
+    assert_eq!(format!("{:.2?}", Duration::new(7, 135000000)), "7.14s");
+    assert_eq!(format!("{:.0?}", Duration::from_millis(2500)), "2s");
+    assert_eq!(format!("{:.0?}", Duration::from_millis(3500)), "4s");
+    assert_eq!(format!("{:.0?}", Duration::MAX), "18446744073709551616s");
+    assert_eq!(format!("{:.2?}", Duration::from_nanos(999999999)), "1000.00ms");
+    assert_eq!(format!("{:*>+10.2?}", Duration::from_nanos(1015)), "***+1.02µs");
+    assert_eq!(format!("{:.11?}", Duration::ZERO), "0.00000000000ns");
+    let a = [Duration::from_nanos(999999), Duration::new(1, 1)];
+    assert_eq!(format!("{:.*?}", 3usize, a), "[999.999µs, 1.000s]");
+    assert_eq!(format!("{:.2}", "αβγ"), "αβ");
+    42
+}

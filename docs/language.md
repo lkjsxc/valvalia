@@ -6606,7 +6606,7 @@ runtime operation, host import or IR privilege.
 
 | Ordinary values | Checked surface | Ambient surface still refused |
 | --- | --- | --- |
-| `std::time::Duration` | Normalized `u64` seconds and `u32` subsecond nanoseconds; `new`, `from_secs/millis/micros/nanos/mins/hours`, `as_secs`, `as_millis/as_micros/as_nanos`, `subsec_*`, `is_zero`, checked/saturating arithmetic, `abs_diff`, `Default`, ordering, `Hash`, `Debug`, `+=` and division by `u32`. The supported `f32` and `f64` constructors/conversions and arithmetic preserve Rust rounding, including ties to even when converting seconds. | `Instant`, `SystemTime` and clock reads. Pass a `Clock` or already obtained numeric time explicitly. |
+| `std::time::Duration` | Normalized `u64` seconds and `u32` subsecond nanoseconds; `new`, `from_secs/millis/micros/nanos/mins/hours`, `as_secs`, `as_millis/as_micros/as_nanos`, `subsec_*`, `is_zero`, checked/saturating arithmetic, `abs_diff`, `Default`, ordering, `Hash`, `Debug`, addition, subtraction, multiplication and division by `u32`, their assignment operators and `Sum<Duration>`. The supported `f32` and `f64` constructors/conversions and arithmetic preserve Rust rounding, including ties to even when converting seconds. | `Instant`, `SystemTime` and clock reads. Pass a `Clock` or already obtained numeric time explicitly. |
 | `std::net::{Ipv4Addr, Ipv6Addr, IpAddr, SocketAddrV4, SocketAddrV6, SocketAddr}` | Numeric constructors, octets/segments, IP/port accessors and setters, ordinary conversions, `FromStr`, `Display`, `Debug`, ordering and `Hash`. Parsing never performs name resolution. | `TcpStream`, `TcpListener`, `UdpSocket` and `ToSocketAddrs`. An address does not authorize connecting or listening. |
 | `std::io::{Error, ErrorKind, Result}` | All 39 stable ErrorKind variants, including `WouldBlock`; matching, equality, hashing and formatting. `Error::new/other` own text from `&str` or `String`; `Error::from(ErrorKind)` stores a kind. `kind()`, `Display` and `Debug` do no I/O. `io::Result<T>` is the ordinary `Result<T, Error>` alias. | `Read`, `Write`, inherited `stdin/stdout/stderr`, and `Error::last_os_error`. Existing explicitly granted I/O helpers continue returning their original errno results. |
 | `std::io::IoSlice<'a>` | A Copy/Clone borrowed byte view with `new`, `advance`, `len/is_empty`, shared dereferencing and slice Debug. [Byte indexing](../tests/conformance/library_impls/io_index.vva) and [`as_ref`](../tests/conformance/library_impls/io_as_ref.vva) use the underlying slice. Direct `Index<usize>` and `AsRef<[u8]>` bounds on IoSlice fail. Advancing past the end traps. Ordinary loan and view-container rules apply. | No vectored I/O operation, descriptor, foreign `iovec` layout or authority is implied. |
@@ -6625,9 +6625,14 @@ operations are ordinary source arithmetic and add no capability or runtime hook.
 
 Pure methods outside the represented surface remain ordinary unsupported-method
 refusals, not capability claims. Duration's f32 methods are listed under
-[single-precision floats](#single-precision-floats). Duration `+`, `-` and `*` await the corresponding general source
-operator contracts. Its checked methods already express these operations
-without extending trusted semantics.
+[single-precision floats](#single-precision-floats).
+
+Duration [Debug precision](../tests/conformance/std_values/duration_precision.vva)
+counts fractional digits in the unit chosen before rounding. Ties round to even.
+For example, formatting 999,999 nanoseconds at two places gives `1000.00µs`.
+The sum of durations checks whole seconds on each item. It carries nanoseconds
+into seconds when the nanosecond accumulator would overflow or
+[after the iterator drops](../tests/conformance/std_values/trap_duration_sum_drop.vva).
 
 Error text is a deliberately closed constructor contract in the private source
 module. Arbitrary boxed error objects, error chains/downcasts and explicit raw-OS

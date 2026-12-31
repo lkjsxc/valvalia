@@ -1,0 +1,8 @@
+// expect: trap R0004
+// entry: main
+// witness: {}
+// runtime-message: cannot convert float seconds to Duration: value is either too big or NaN
+use std::time::Duration;
+pub fn main(_world: World) {
+    let _ = Duration::from_secs(1).div_f64(0.0);
+}
