@@ -144,6 +144,35 @@ The second needs a hard set to make the hot lap, finishing at tick 120.
 [Stock checks](inventory.py) independently replay the selected laps
 and compare 64 pairs with and without explicit unlimited stocks.
 
+## Choosing a stop count
+
+Use the `P` fields with `A` instead of `P` to ask for alternatives. Start
+at the requested reserve and include every higher reserve up to tank
+capacity. For each reserve, print the fastest feasible plan for each
+exact number of stops. Rows are in increasing reserve, then stop count.
+
+```text
+A rows
+reserve stops keep time count fuel wear tyre initial_tyre events [soft hard]
+```
+
+For a given reserve, keep = 1 marks the nondominated answers. Their
+times strictly improve as stops increase. A row with keep = 0 has a
+faster or equally fast alternative with fewer stops. The multiplicity
+and first witness include ties across final resources. The initial
+tyre and events identify the whole plan, even for an empty race.
+With no rows, return `N`. The same layer and count limits apply. In
+this mode the layer always distinguishes exact stop counts. At most
+7 × 65 rows can be returned.
+
+```text
+A 4 0 0 1 0 3 0 CCCC 1111 4096 0000 4 0 0 1
+```
+
+At zero reserve, one stop takes 540 ticks and two stops take 538.
+Both survive. [Exhaustive alternatives](alternatives.py) check reserve
+monotonicity, replay every row and count paths reaching equal states.
+
 ## Optimality and bounds
 
 For each lap the solver groups prefixes by fuel, wear, current tyre and

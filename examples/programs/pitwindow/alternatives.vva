@@ -1,0 +1,59 @@
+use crate::lap::stock;
+use crate::parse::Race;
+use crate::search::{Row, better, frontier};
+use crate::simulate::count;
+
+struct Choice {
+    reserve: usize,
+    keep: bool,
+    winner: Row,
+}
+
+// At a fixed reserve, a faster or equally fast plan with fewer stops
+// dominates. Later rows can never dominate an earlier one.
+fn collect(race: &Race, rows: &[Row]) -> Vec<Choice> {
+    let mut result = Vec::new();
+    for reserve in race.reserve..race.cap + 1 {
+        let mut groups: Vec<Option<Row>> = Vec::new();
+        for i in 0..race.flags.len() + 1 { groups.push(None); }
+        for i in 0..rows.len() {
+            let row = rows[i];
+            let car = row.car;
+            if car.used != 3 || car.due || car.fuel < reserve { continue; }
+            let winner = match groups[car.stops] {
+                None => row,
+                Some(old) => better(old, row),
+            };
+            groups[car.stops] = Some(winner);
+        }
+        let mut record: Option<usize> = None;
+        for i in 0..groups.len() {
+            if let Some(winner) = groups[i] {
+                let time = winner.car.time;
+                let keep = match record { None => true, Some(t) => time < t };
+                if keep { record = Some(time); }
+                result.push(Choice { reserve, keep, winner });
+            }
+        }
+    }
+    result
+}
+
+pub fn write(race: &Race, out: &mut Stdout) {
+    let n = race.flags.len();
+    let Ok(rows) = frontier(race, race.initial, 0, n) else { out.write(b"B\n"); return; };
+    let choices = collect(race, &rows);
+    if choices.is_empty() { out.write(b"N\n"); return; }
+    out.write(format!("A {}\n", choices.len()).as_bytes());
+    for i in 0..choices.len() {
+        let item = &choices[i];
+        let row = item.winner;
+        let car = row.car;
+        out.write(format!("{} {} {} {} {} {} {} {} {} ", item.reserve, car.stops,
+                          item.keep as usize, car.time, count(row.ties), car.fuel, car.wear,
+                          car.tyre, row.path.get(0)).as_bytes());
+        out.write(&row.path.events(0, n));
+        out.write(stock(car).as_bytes());
+        out.write(b"\n");
+    }
+}

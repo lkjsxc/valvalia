@@ -17,6 +17,7 @@ import replay
 import frontier
 import windows
 import inventory
+import alternatives
 from classic import require
 
 
@@ -137,6 +138,9 @@ def check(build):
     stock = inventory.cases()
     suite(build, "stock", *stock)
     groups = [cases, translated, limits[0], cuts[0], tiny[0], service[0], stock[0]]
+    choices = alternatives.cases()
+    suite(build, "alternatives", *choices)
+    groups.append(choices[0])
     return sum(map(len, groups)), 3
 
 

@@ -11,6 +11,7 @@ pub struct Race {
     pub flags: Vec<u8>,
     pub pits: Vec<u8>,
     pub replay: bool,
+    pub alternatives: bool,
     pub prefix: Vec<usize>,
 }
 
@@ -49,6 +50,7 @@ fn sequence(field: &[u8]) -> Option<Vec<u8>> {
 
 fn extended(fields: &[&[u8]]) -> Option<Race> {
     let replay = fields[0][0] == b'R';
+    let alternatives = fields[0][0] == b'A';
     let suffix = if replay { 2 } else { 0 };
     if fields.len() < 10 + suffix || fields[0].len() != 1 { return None; }
     let base = fields.len() - suffix;
@@ -105,11 +107,12 @@ fn extended(fields: &[&[u8]]) -> Option<Race> {
             else { return None; }
         }
     }
-    Some(Race { limit, windows, stop_cap, splash, cap, initial, reserve, flags, pits, replay, prefix })
+    Some(Race { limit, windows, stop_cap, splash, cap, initial, reserve, flags, pits,
+                replay, alternatives, prefix })
 }
 
 pub fn read(line: &[u8]) -> Option<Race> {
-    if !line.is_empty() && (line[0] == b'P' || line[0] == b'R') {
+    if !line.is_empty() && (line[0] == b'P' || line[0] == b'R' || line[0] == b'A') {
         let fields: Vec<&[u8]> = line.split(|b| *b == b' ').collect();
         return extended(&fields);
     }
@@ -125,5 +128,5 @@ pub fn read(line: &[u8]) -> Option<Race> {
     Some(Race { limit: 4096, windows: Vec::new(), stop_cap: 64, splash: false,
                 cap: (line[0] - b'0') as usize, initial,
                 reserve: (line[2] - b'0') as usize, flags: line[3..].to_vec(), pits,
-                replay: false, prefix: Vec::new() })
+                replay: false, alternatives: false, prefix: Vec::new() })
 }

@@ -1,3 +1,4 @@
+mod alternatives;
 mod lap;
 mod parse;
 mod path;
@@ -7,6 +8,10 @@ mod simulate;
 fn record(line: &[u8], out: &mut Stdout) {
     if line.len() > 1024 { out.write(b"E\n"); return; }
     let Some(race) = parse::read(line) else { out.write(b"E\n"); return; };
+    if race.alternatives {
+        alternatives::write(&race, out);
+        return;
+    }
     let Some(start) = simulate::replay(&race, out) else { return; };
     let begin = race.prefix.len();
     match search::solve(&race, start, begin) {

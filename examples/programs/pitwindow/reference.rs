@@ -41,6 +41,22 @@ impl Plan {
         }
     }
 
+    fn events(&self) -> String {
+        if self.laps.is_empty() {
+            return "-".into();
+        }
+        self.laps
+            .iter()
+            .map(|lap| {
+                char::from(match lap.pit {
+                    0 => b'.',
+                    1 => b'A' + 7 * lap.tyre + lap.added,
+                    _ => b'O' + lap.added - 1,
+                })
+            })
+            .collect()
+    }
+
     fn print(&self) {
         let stops = self.laps.iter().filter(|lap| lap.pit != 0).count();
         println!(
@@ -200,6 +216,43 @@ fn best(rows: Rows, reserve: u8) -> Option<Plan> {
         })
 }
 
+fn alternatives(model: &Model, rows: Rows) {
+    let mut table = BTreeMap::<(u8, u8), Plan>::new();
+    for plan in rows.into_values() {
+        if plan.car.mask != 3 || plan.car.owed != 0 {
+            continue;
+        }
+        for r in model.reserve..=plan.car.fuel {
+            table
+                .entry((r, plan.car.stops))
+                .and_modify(|old| old.combine(plan.clone()))
+                .or_insert_with(|| plan.clone());
+        }
+    }
+    if table.is_empty() {
+        println!("N");
+        return;
+    }
+    println!("A {}", table.len());
+    for (&(r, k), plan) in &table {
+        let dominated = table
+            .range((r, 0)..(r, k))
+            .any(|(_, p)| p.time <= plan.time);
+        println!(
+            "{r} {k} {} {} {} {} {} {} {} {}{}",
+            u8::from(!dominated),
+            plan.time,
+            plan.count,
+            plan.car.fuel,
+            plan.car.age,
+            plan.car.tyre,
+            plan.grid,
+            plan.events(),
+            plan.car.inventory()
+        );
+    }
+}
+
 fn solve(line: &[u8]) {
     let Some(mut model) = Model::read(line) else {
         println!("E");
@@ -211,6 +264,7 @@ fn solve(line: &[u8]) {
     }
     match forward(&model) {
         Err(()) => println!("B"),
+        Ok(rows) if model.alternatives => alternatives(&model, rows),
         Ok(rows) => match best(rows, model.reserve) {
             None => println!("N"),
             Some(plan) => plan.print(),

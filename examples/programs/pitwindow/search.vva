@@ -36,7 +36,7 @@ fn advance(rows: &mut Vec<Row>, slots: &mut Index, parent: &Row,
            race: &Race, lap: usize, action: usize) -> Result<(), ()> {
     let Ok(car) = drive(parent.car, race, lap, action) else { return Ok(()); };
     let resource = ((((car.used == 3) as usize) * 2 + car.tyre) * 7 + car.wear) * 7 + car.fuel;
-    let stops = if race.stop_cap < race.flags.len() { car.stops } else { 0 };
+    let stops = if race.alternatives || race.stop_cap < race.flags.len() { car.stops } else { 0 };
     // Unlimited counters never vary in this race, so can share a zero digit.
     let soft = if car.soft < 65 { car.soft } else { 0 };
     let hard = if car.hard < 65 { car.hard } else { 0 };

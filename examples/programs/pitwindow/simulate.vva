@@ -8,6 +8,13 @@ pub struct Plan {
     pub ties: Option<u64>,
 }
 
+pub fn count(ties: Option<u64>) -> String {
+    match ties {
+        Some(n) => format!("{n}"),
+        None => String::from("overflow"),
+    }
+}
+
 // Reconstruct the trace from decisions. No access to the optimizer's rows.
 pub fn write(race: &Race, begin: usize, plan: &Plan, out: &mut Stdout) {
     let mut stops = 0usize;
@@ -15,10 +22,7 @@ pub fn write(race: &Race, begin: usize, plan: &Plan, out: &mut Stdout) {
         if plan.actions[i] != 0 { stops += 1; }
     }
     let last = plan.last;
-    let ties = match plan.ties {
-        Some(n) => format!("{n}"),
-        None => String::from("overflow"),
-    };
+    let ties = count(plan.ties);
     out.write(format!("F {} {} {} {} {} {stops}{}\n",
                       last.time, ties, last.fuel, last.wear, last.tyre, stock(last)).as_bytes());
     let mut car = plan.start;

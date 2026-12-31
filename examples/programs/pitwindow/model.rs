@@ -40,6 +40,7 @@ pub struct Model {
     pub capacity: u8,
     pub limit: usize,
     pub splash: bool,
+    pub alternatives: bool,
     pub stop_cap: Option<u8>,
     // Each service interval is represented by the bit for its final lap.
     pub window: Vec<u64>,
@@ -88,6 +89,7 @@ impl Model {
                 capacity,
                 limit: 4096,
                 splash: false,
+                alternatives: false,
                 stop_cap: None,
                 window: vec![0; weather.len()],
                 deadline: vec![0; weather.len()],
@@ -141,7 +143,7 @@ impl Model {
             stock: None,
         };
         let extras = match *kind {
-            b"P" => 0,
+            b"P" | b"A" => 0,
             b"R" => 2,
             _ => return None,
         };
@@ -187,8 +189,12 @@ impl Model {
         if limit == 0 {
             return None;
         }
+        let alternatives = *kind == b"A";
+        if alternatives {
+            stop_cap = Some(stop_cap.unwrap_or(n as u8));
+        }
         let script = match (*kind, tail) {
-            (b"P", []) => None,
+            (b"P" | b"A", []) => None,
             (b"R", [grid, moves]) => {
                 if tyre == 2 {
                     start.tyre = integer(grid, 1)? as u8;
@@ -213,6 +219,7 @@ impl Model {
             capacity: cap as u8,
             limit,
             splash,
+            alternatives,
             window,
             deadline,
             stop_cap,
