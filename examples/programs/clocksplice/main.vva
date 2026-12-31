@@ -1,5 +1,5 @@
 mod clock;
-use clock::{Event, Failure, Index, Location, DEVICES};
+use clock::{Coverage, Event, Failure, Index, Interval, Location, Refusal, DEVICES};
 
 const LINE_LIMIT: usize = 65536;
 const RECORD_LIMIT: usize = 1024;
@@ -11,6 +11,7 @@ enum Error { Length, Encoding, Count, Syntax, Range, Conflict, Clock }
 
 enum Query {
     Point(usize, usize, u64),
+    Interval(Interval),
 }
 
 enum Record {
@@ -34,6 +35,12 @@ fn sample(s: &str) -> Result<u64, Error> {
     Ok(x)
 }
 
+fn boundary(s: &str) -> Result<u64, Error> {
+    let x = s.parse::<u64>().map_err(|_| Error::Range)?;
+    if x > 9223372036854775808u64 { return Err(Error::Range); }
+    Ok(x)
+}
+
 fn tick(s: &str) -> Result<i64, Error> {
     let t = s.parse::<i64>().map_err(|_| Error::Range)?;
     if t < -TICK_LIMIT || t > TICK_LIMIT { return Err(Error::Range); }
@@ -45,6 +52,15 @@ fn parse(record: &str) -> Result<Record, Error> {
     let kind = fields.next().ok_or(Error::Syntax)?;
     let id = fields.next().ok_or(Error::Syntax)?;
     let x = fields.next().ok_or(Error::Syntax)?;
+    if kind == "I" {
+        let lo = fields.next().ok_or(Error::Syntax)?;
+        let stop = fields.next().ok_or(Error::Syntax)?;
+        let hi = fields.next().ok_or(Error::Syntax)?;
+        if fields.next().is_some() { return Err(Error::Syntax); }
+        let q = Interval { device: device(id)?, epoch: number(x)?, lo: boundary(lo)?,
+                           stop_epoch: number(stop)?, hi: boundary(hi)? };
+        return Ok(Record::Request(Query::Interval(q)));
+    }
     let last = fields.next();
     if fields.next().is_some() { return Err(Error::Syntax); }
     if kind == "E" && last.is_none() {
@@ -74,6 +90,36 @@ fn result(location: Location) -> String {
         Location::After => String::from("- after"),
         Location::Unanchored => String::from("- unanchored"),
         Location::MissingEpoch => String::from("- epoch"),
+    }
+}
+
+fn interval(i: usize, q: Interval, index: &Index, out: &mut Stdout) {
+    let head = format!("i {} {} {} {} {} {}", i, q.device, q.epoch, q.lo, q.stop_epoch, q.hi);
+    match q.partition(index) {
+        Err(reason) => {
+            let label = match reason {
+                Refusal::Reset => "reset",
+                Refusal::Order => "order",
+                Refusal::Epoch => "epoch",
+            };
+            out.write(format!("{} - {}\n", head, label).as_bytes());
+        }
+        Ok(parts) => {
+            out.write(format!("{} {}\n", head, parts.len()).as_bytes());
+            for p in &parts {
+                let kind = match p.coverage {
+                    Coverage::Before => "before",
+                    Coverage::After => "after",
+                    Coverage::Isolated => "isolated",
+                    Coverage::Unanchored => "unanchored",
+                    Coverage::Segment(a, b, s) => {
+                        out.write(format!("piece {} {} {} {} {} good\n", p.lo, p.hi, a, b, s).as_bytes());
+                        continue;
+                    }
+                };
+                out.write(format!("gap {} {} {}\n", p.lo, p.hi, kind).as_bytes());
+            }
+        }
     }
 }
 
@@ -120,6 +166,7 @@ impl Session {
         }
         for (i, query) in self.queries.iter().enumerate() {
             match query {
+                Query::Interval(q) => interval(i, *q, &self.index, out),
                 Query::Point(d, epoch, x) => {
                     let answer = result(self.index.locate(*d, *epoch, *x));
                     out.write(format!("p {} {} {} {} {}\n", i, *d, *epoch, *x, answer).as_bytes());

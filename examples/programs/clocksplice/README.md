@@ -6,7 +6,9 @@ Each ASCII input line is one synthetic field recording. Separate records with
 - `M device sample tick` records a shared clap at a known reference tick.
 - `E device sample` records an event to place on the reference clock.
 - `P device epoch sample` looks up a point after all readings have arrived.
-  Queries can be interleaved with readings and never reset a counter.
+- `I device epoch lo stop_epoch hi` requests a half-open interval.
+
+Queries can be interleaved with readings and never reset a counter.
 
 Numbers are decimal integers. Devices range from 0 to 31, sample counters
 from 0 to 2^63 − 1 and ticks from −4 × 10^18 to 4 × 10^18 inclusive. A trace
@@ -53,6 +55,27 @@ checks precede record processing. Count, Syntax, Range (including invalid
 integers), Conflict and Clock apply in record order. The batch continues
 after each refusal and exits with status 2 if any trace failed, 0 on success
 or 1 on an input read failure.
+
+## Intervals
+
+`I` asks about sample units in `[lo, hi)`. Both boundaries may equal 2^63,
+so the last counter can be included. A mismatched stop epoch returns
+`- reset`. Reversed bounds give `- order` and a missing epoch gives
+`- epoch`. No counter automatically wraps or moves to another epoch.
+
+The header `i request device epoch lo stop_epoch hi count` gives the
+number of following rows. A refusal replaces the count with its reason.
+An empty interval in an existing epoch has count zero. Rows cover every
+requested unit exactly once in increasing source order.
+
+- `piece x y start_tick end_tick segment good` maps `[x, y)`. Round both
+  endpoints directly from the segment anchors. Keep even a piece whose
+  rounded endpoints coincide. The segment to the right of a shared
+  marker owns the unit starting at that marker.
+- `gap x y reason` covers the rest. Each unit needs two endpoints on a
+  segment. The unit starting at the last marker is therefore `after`.
+  Other reasons are `before`, `isolated` for an epoch with one marker,
+  and `unanchored` for an epoch with no markers.
 
 ## Recording sessions
 
@@ -128,7 +151,13 @@ fractions also check successful generated rows against Rust. The default
 includes every suite.
 
 `--suite chunks` covers every single split of two recordings, 80 seeded
-fragment schedules and 24 framing and limit controls. `--suite checkpoint`
+fragment schedules and 24 framing and limit controls. `--suite intervals`
+checks 120 intervals plus malformed requests. Python assigns each source
+unit before coalescing spans and verifies the output again for gaps or
+overlaps. Rust cuts at interior marker coordinates and uses signed i128
+for the time at each boundary.
+
+`--suite checkpoint`
 runs the newest suite in full, all 30 fixed originals, the first 16 seed
 pairs and a control batch from each previous feature.
 

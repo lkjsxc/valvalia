@@ -15,6 +15,7 @@ import time
 from build import (BUILD, FLAGS, GRANTS, HERE, V, atomic, identity, receipts,
                    sha, sources, verify_artifact)
 from chunks import chunk_batches, chunk_limits, frame_errors
+from intervals import coverage, interval_batches
 from points import index_limits, original_answers, point_batches
 from regression import BATCH, REPEATS, SEEDS, SHIFT, boundaries, check_translation, seeded, translate
 
@@ -69,6 +70,7 @@ SUITES = {
     "original": original,
     "points": cases(point_batches, index_limits),
     "chunks": cases(chunk_batches, chunk_limits, frame_errors),
+    "intervals": cases(interval_batches),
 }
 
 
@@ -142,6 +144,13 @@ def witness(batch, oracle):
         if peak > 256:
             raise AssertionError("partial record exceeded limit")
         stats.update(framed=len(headers), errors=errors, peak_buffer=peak)
+    if batch.name.startswith("intervals-"):
+        stats.update(coverage(out))
+        if stats["intervals"] != 30:
+            raise AssertionError("missing interval answers")
+        if batch.name == "intervals-41000-0":
+            refuse(AssertionError, coverage, out.replace(b"piece 3 9 ", b"piece 4 9 ", 1))
+            refuse(AssertionError, coverage, out.replace(b"piece 9 17 ", b"piece 8 17 ", 1))
     return stats
 
 

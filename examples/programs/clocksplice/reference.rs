@@ -1,5 +1,7 @@
 // Independent oracle: index every epoch, then search each event's enclosing
 // segment. Form an absolute signed rational time before rounding.
+mod partition;
+use partition::{boundary, Interval};
 use std::collections::BTreeMap;
 use std::io::{self, BufRead};
 use std::process::ExitCode;
@@ -23,6 +25,7 @@ fn locate(m: &Markers, x: u64) -> Result<(i128, usize), &'static str> {
 
 enum Request {
     Point(u32, usize, u64),
+    Interval(Interval),
 }
 
 fn device(id: &str) -> Result<u32, &'static str> {
@@ -101,6 +104,16 @@ fn trace(line: &[u8], id: Option<u64>, pos: &mut usize) -> Result<(), &'static s
         }
         let fields: Vec<_> = record.split_ascii_whitespace().collect();
         let (id, counter, time) = match fields.as_slice() {
+            ["I", d, e, x, f, y] => {
+                requests.push(Request::Interval(Interval {
+                    device: device(d)?,
+                    epoch: e.parse().map_err(|_| "Range")?,
+                    lo: boundary(x)?,
+                    stop_epoch: f.parse().map_err(|_| "Range")?,
+                    hi: boundary(y)?,
+                }));
+                continue;
+            }
             ["P", d, e, x] => {
                 requests.push(Request::Point(
                     device(d)?,
@@ -167,6 +180,7 @@ fn trace(line: &[u8], id: Option<u64>, pos: &mut usize) -> Result<(), &'static s
     }
     for (i, request) in requests.into_iter().enumerate() {
         match request {
+            Request::Interval(q) => partition::report(i, q, anchors.get(&(q.device, q.epoch))),
             Request::Point(d, e, x) => {
                 let answer = point(anchors.get(&(d, e)), x);
                 println!("p {i} {d} {e} {x} {answer}");

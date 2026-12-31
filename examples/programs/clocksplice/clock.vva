@@ -132,3 +132,71 @@ pub fn interpolate(a: Anchor, b: Anchor, x: u64) -> i64 {
     let delta = offset(x - a.sample, (b.tick - a.tick) as u64, b.sample - a.sample);
     a.tick + delta as i64
 }
+
+#[derive(Clone, Copy)]
+pub struct Interval {
+    pub device: usize,
+    pub epoch: usize,
+    pub lo: u64,
+    pub stop_epoch: usize,
+    pub hi: u64,
+}
+
+pub enum Refusal { Reset, Order, Epoch }
+
+#[derive(Clone, Copy)]
+pub enum Coverage {
+    Segment(i64, i64, usize),
+    Before,
+    After,
+    Isolated,
+    Unanchored,
+}
+
+pub struct Part {
+    pub lo: u64,
+    pub hi: u64,
+    pub coverage: Coverage,
+}
+
+impl Interval {
+    // A source unit [x, x+1) needs both endpoints. At an internal
+    // marker the following segment owns the unit starting there.
+    pub fn partition(&self, index: &Index) -> Result<Vec<Part>, Refusal> {
+        if self.epoch != self.stop_epoch { return Err(Refusal::Reset); }
+        if self.lo > self.hi { return Err(Refusal::Order); }
+        let Some(m) = index.markers(self.device, self.epoch) else { return Err(Refusal::Epoch); };
+        let mut parts = Vec::new();
+        if self.lo == self.hi { return Ok(parts); }
+        if m.len() < 2 {
+            let coverage = if m.is_empty() { Coverage::Unanchored } else { Coverage::Isolated };
+            parts.push(Part { lo: self.lo, hi: self.hi, coverage });
+            return Ok(parts);
+        }
+        let mut x = self.lo;
+        if x < m[0].sample {
+            let end = if self.hi < m[0].sample { self.hi } else { m[0].sample };
+            parts.push(Part { lo: x, hi: end, coverage: Coverage::Before });
+            x = end;
+        }
+        let mut i = 1usize;
+        let mut end = m.len();
+        while i < end {
+            let mid = i + (end - i) / 2;
+            if m[mid].sample <= x { i = mid + 1; } else { end = mid; }
+        }
+        while i < m.len() && x < self.hi {
+            let a = m[i-1];
+            let b = m[i];
+            let y = if self.hi < b.sample { self.hi } else { b.sample };
+            let coverage = Coverage::Segment(interpolate(a, b, x), interpolate(a, b, y), i);
+            parts.push(Part { lo: x, hi: y, coverage });
+            x = y;
+            i += 1;
+        }
+        if x < self.hi {
+            parts.push(Part { lo: x, hi: self.hi, coverage: Coverage::After });
+        }
+        Ok(parts)
+    }
+}
