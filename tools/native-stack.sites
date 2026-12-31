@@ -590,7 +590,7 @@ src/native/platform.vva io
   .bind(p.file_open)
   stack_check(a,p,8,None)
   .call(p.open_beneath)
-owner src/native/platform/darwin.vva darwin 36e5cc45e8a5170371fac1f2fa568443e2cd97cd82cd39b0d203e10a189e9e1c
+owner src/native/platform/darwin.vva darwin a9ff20164310e36c7db85cea447d9e1a282d5470ccbcc0b0ac30665dd3e9eeb4
 src/native/platform/darwin.vva initial_stack
   fn initial_stack(a: &mut Assembler, p: Platform) {
   super::super::helper_site(a, Span::default());
