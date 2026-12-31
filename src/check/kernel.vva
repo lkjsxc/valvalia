@@ -1911,6 +1911,22 @@ fn local_tag(local: usize, variant: usize) -> Tag {
 fn indexed(path: &[Projection]) -> bool {
     path.iter().any(|step| matches!(step, Projection::Index(_)))
 }
+// A shared borrow of (*rows)[i] checks the index before producing an
+// address. The index must be the only step from the local vector itself.
+// A slice or a bound on some part of a vector is not enough.
+fn empty_element_borrow(
+    state: &State, types: &[Type], function: &Function, place: &Place, resolved: &ResolvedOrigin,
+) -> bool {
+    if state.empty_view_vectors.is_empty() || place.projections.len() != 2
+        || place.projections[0] != Projection::Deref || !matches!(place.projections[1], Projection::Index(_))
+        || !resolved.exact() || resolved.absent { return false; }
+    let TypeKind::Ref { mutable: false, inner } = types[function.locals[place.local].ty].kind else { return false; };
+    let source = &resolved.sources[0];
+    let Root::Local(local) = source.origin.root else { return false; };
+    source.cut == 0 && source.partitions.is_empty()
+        && source.origin.projections.len() == 1 && source.origin.projections[0] == place.projections[1]
+        && function.locals[local].ty == inner && state.empty_view_vectors.contains(&local)
+}
 // A mutable borrow can escape to a holder we cannot track by local number.
 // Forget emptiness at creation, even when no write has happened yet.
 fn lend_vectors(state: &mut State, resolved: &ResolvedOrigin) {
@@ -5008,8 +5024,8 @@ fn check_function_body(
                 // The checked index traps before it produces a value. Only
                 // this pass ends here. A backedge may establish a loan.
                 let empty_views = state.empty_view_vectors.contains(&place.local);
-                if empty_views && place.projections.len() == 1usize
-                    && matches!(place.projections.first(), Some(Projection::Index(_))) {
+                if empty_views && matches!(place.projections.first(), Some(Projection::Index(_)))
+                    && place.projections[1..].iter().all(|step| matches!(step, Projection::Field(_))) {
                     put(&mut state, *dst, line)?;
                     state.reachable = false;
                     continue;
@@ -5065,6 +5081,12 @@ fn check_function_body(
                 } else {
                     resolve_shared_borrow(&state, types, function, place, line)?
                 };
+                if matches!(instruction.op, Op::Borrow { mutable: false, .. })
+                    && empty_element_borrow(&state, types, function, place, &resolved) {
+                    put(&mut state, *dst, line)?;
+                    state.reachable = false;
+                    continue;
+                }
                 if *mutable { lend_vectors(&mut state, &resolved); }
                 // The value has no index step, so a path through the view
                 // names no part of it. The view bounds the whole value.
