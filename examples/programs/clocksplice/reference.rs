@@ -1,5 +1,6 @@
 // Independent oracle: index every epoch, then search each event's enclosing
 // segment. Form an absolute signed rational time before rounding.
+mod inverse;
 mod partition;
 use partition::{boundary, Interval};
 use std::collections::BTreeMap;
@@ -26,6 +27,7 @@ fn locate(m: &Markers, x: u64) -> Result<(i128, usize), &'static str> {
 enum Request {
     Point(u32, usize, u64),
     Interval(Interval),
+    Inverse(u32, usize, i128, i128),
 }
 
 fn device(id: &str) -> Result<u32, &'static str> {
@@ -36,6 +38,13 @@ fn sample_number(x: &str) -> Result<u64, &'static str> {
     x.parse()
         .ok()
         .filter(|&n| n <= i64::MAX as u64)
+        .ok_or("Range")
+}
+
+fn tick(s: &str) -> Result<i128, &'static str> {
+    s.parse()
+        .ok()
+        .filter(|t| (-4_000_000_000_000_000_000..=4_000_000_000_000_000_000).contains(t))
         .ok_or("Range")
 }
 
@@ -104,6 +113,15 @@ fn trace(line: &[u8], id: Option<u64>, pos: &mut usize) -> Result<(), &'static s
         }
         let fields: Vec<_> = record.split_ascii_whitespace().collect();
         let (id, counter, time) = match fields.as_slice() {
+            ["V", d, e, a, b] => {
+                requests.push(Request::Inverse(
+                    device(d)?,
+                    e.parse().map_err(|_| "Range")?,
+                    tick(a)?,
+                    tick(b)?,
+                ));
+                continue;
+            }
             ["I", d, e, x, f, y] => {
                 requests.push(Request::Interval(Interval {
                     device: device(d)?,
@@ -134,10 +152,7 @@ fn trace(line: &[u8], id: Option<u64>, pos: &mut usize) -> Result<(), &'static s
         let key = (device, state.epoch);
         let m = anchors.entry(key).or_default();
         if let Some(s) = time {
-            let tick = s.parse::<i128>().map_err(|_| "Range")?;
-            if !(-4_000_000_000_000_000_000..=4_000_000_000_000_000_000).contains(&tick) {
-                return Err("Range");
-            }
+            let tick = tick(s)?;
             if let Some(&(old, _)) = m.get(&sample) {
                 if tick != old {
                     return Err("Conflict");
@@ -180,6 +195,13 @@ fn trace(line: &[u8], id: Option<u64>, pos: &mut usize) -> Result<(), &'static s
     }
     for (i, request) in requests.into_iter().enumerate() {
         match request {
+            Request::Inverse(d, e, low, high) => {
+                let prefix = format!("v {i} {d} {e} {low} {high}");
+                match inverse::answer(anchors.get(&(d, e)), low, high) {
+                    Ok((x, y)) => println!("{prefix} {x} {y}"),
+                    Err(reason) => println!("{prefix} - {reason}"),
+                }
+            }
             Request::Interval(q) => partition::report(i, q, anchors.get(&(q.device, q.epoch))),
             Request::Point(d, e, x) => {
                 let answer = point(anchors.get(&(d, e)), x);

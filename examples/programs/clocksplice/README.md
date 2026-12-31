@@ -7,6 +7,7 @@ Each ASCII input line is one synthetic field recording. Separate records with
 - `E device sample` records an event to place on the reference clock.
 - `P device epoch sample` looks up a point after all readings have arrived.
 - `I device epoch lo stop_epoch hi` requests a half-open interval.
+- `V device epoch low high` finds all samples in an inclusive tick range.
 
 Queries can be interleaved with readings and never reset a counter.
 
@@ -76,6 +77,20 @@ requested unit exactly once in increasing source order.
   segment. The unit starting at the last marker is therefore `after`.
   Other reasons are `before`, `isolated` for an epoch with one marker,
   and `unanchored` for an epoch with no markers.
+
+## Inverse lookup
+
+The result is `v request device epoch low high first last` with **inclusive**
+sample bounds. If no covered sample maps into the tick range, the last
+two fields are `- empty`. Other refusals are `- order` for reversed ticks,
+`- epoch` for a missing epoch and `- unanchored` for an epoch without
+markers. A lone marker contributes exactly one sample at its own tick.
+
+Rounded ticks are nondecreasing. Binary search for the first sample at or
+above the low tick and the first strictly above the high tick. This keeps
+the entire plateau when several samples round to one tick and avoids
+inventing samples at skipped ticks. Both searches stop at one past the
+last marker, which fits u64.
 
 ## Recording sessions
 
@@ -157,8 +172,11 @@ unit before coalescing spans and verifies the output again for gaps or
 overlaps. Rust cuts at interior marker coordinates and uses signed i128
 for the time at each boundary.
 
-`--suite checkpoint`
-runs the newest suite in full, all 30 fixed originals, the first 16 seed
+`--suite inverse` enumerates all samples for each tick on 80 small domains
+and checks wide endpoints and neighbors. Rust solves the two half-tick
+inequalities in signed i128 for wide domains.
+
+`--suite checkpoint` runs the newest suite in full, all 30 fixed originals, the first 16 seed
 pairs and a control batch from each previous feature.
 
 Each child has an empty private working directory and a 600 second timeout,

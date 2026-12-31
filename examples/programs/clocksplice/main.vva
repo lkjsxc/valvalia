@@ -1,5 +1,5 @@
 mod clock;
-use clock::{Coverage, Event, Failure, Index, Interval, Location, Refusal, DEVICES};
+use clock::{Coverage, Event, Failure, Index, Interval, Location, Refusal, SampleRange, DEVICES};
 
 const LINE_LIMIT: usize = 65536;
 const RECORD_LIMIT: usize = 1024;
@@ -12,6 +12,7 @@ enum Error { Length, Encoding, Count, Syntax, Range, Conflict, Clock }
 enum Query {
     Point(usize, usize, u64),
     Interval(Interval),
+    Inverse(usize, usize, i64, i64),
 }
 
 enum Record {
@@ -52,6 +53,12 @@ fn parse(record: &str) -> Result<Record, Error> {
     let kind = fields.next().ok_or(Error::Syntax)?;
     let id = fields.next().ok_or(Error::Syntax)?;
     let x = fields.next().ok_or(Error::Syntax)?;
+    if kind == "V" {
+        let lo = fields.next().ok_or(Error::Syntax)?;
+        let hi = fields.next().ok_or(Error::Syntax)?;
+        if fields.next().is_some() { return Err(Error::Syntax); }
+        return Ok(Record::Request(Query::Inverse(device(id)?, number(x)?, tick(lo)?, tick(hi)?)));
+    }
     if kind == "I" {
         let lo = fields.next().ok_or(Error::Syntax)?;
         let stop = fields.next().ok_or(Error::Syntax)?;
@@ -166,6 +173,16 @@ impl Session {
         }
         for (i, query) in self.queries.iter().enumerate() {
             match query {
+                Query::Inverse(d, epoch, lo, hi) => {
+                    let answer = match self.index.inverse(*d, *epoch, *lo, *hi) {
+                        SampleRange::Inclusive(x, y) => format!("{} {}", x, y),
+                        SampleRange::Empty => String::from("- empty"),
+                        SampleRange::Order => String::from("- order"),
+                        SampleRange::Unanchored => String::from("- unanchored"),
+                        SampleRange::MissingEpoch => String::from("- epoch"),
+                    };
+                    out.write(format!("v {} {} {} {} {} {}\n", i, *d, *epoch, *lo, *hi, answer).as_bytes());
+                }
                 Query::Interval(q) => interval(i, *q, &self.index, out),
                 Query::Point(d, epoch, x) => {
                     let answer = result(self.index.locate(*d, *epoch, *x));

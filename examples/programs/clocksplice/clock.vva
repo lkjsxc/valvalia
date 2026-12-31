@@ -116,16 +116,53 @@ impl Index {
         if marks.is_empty() { return Location::Unanchored; }
         if x < marks[0].sample { return Location::Before; }
         if x > marks[marks.len()-1].sample { return Location::After; }
-        if marks.len() == 1 { return Location::Mapped(marks[0].tick, 0); }
-        // First right endpoint at or after x. Exact joins stay on the left.
-        let mut lo = 1usize;
-        let mut hi = marks.len() - 1;
-        while lo < hi {
-            let mid = lo + (hi - lo) / 2;
-            if marks[mid].sample < x { lo = mid + 1; } else { hi = mid; }
-        }
-        Location::Mapped(interpolate(marks[lo-1], marks[lo], x), lo)
+        let (tick, segment) = indexed(marks, x);
+        Location::Mapped(tick, segment)
     }
+
+    pub fn inverse(&self, d: usize, epoch: usize, low: i64, high: i64) -> SampleRange {
+        if low > high { return SampleRange::Order; }
+        let Some(m) = self.markers(d, epoch) else { return SampleRange::MissingEpoch; };
+        if m.is_empty() { return SampleRange::Unanchored; }
+        let first = bound(m, low, false);
+        let stop = bound(m, high, true);
+        if first >= stop { return SampleRange::Empty; }
+        SampleRange::Inclusive(first, stop - 1)
+    }
+}
+
+pub enum SampleRange {
+    Inclusive(u64, u64),
+    Empty,
+    Order,
+    Unanchored,
+    MissingEpoch,
+}
+
+// Search the rounded ticks. The last marker is at most 2^63-1, so one past
+// the covered domain is a representable sentinel even at the limit.
+fn bound(m: &[Anchor], target: i64, strict: bool) -> u64 {
+    let mut lo = m[0].sample;
+    let mut hi = m[m.len()-1].sample + 1;
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        let (t, _) = indexed(m, mid);
+        if t < target || (strict && t == target) { lo = mid + 1; } else { hi = mid; }
+    }
+    lo
+}
+
+// The caller has restricted x to a nonempty covered domain.
+fn indexed(marks: &[Anchor], x: u64) -> (i64, usize) {
+    if marks.len() == 1 { return (marks[0].tick, 0); }
+    // First right endpoint at or after x. Exact joins stay on the left.
+    let mut lo = 1usize;
+    let mut hi = marks.len() - 1;
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if marks[mid].sample < x { lo = mid + 1; } else { hi = mid; }
+    }
+    (interpolate(marks[lo-1], marks[lo], x), lo)
 }
 
 pub fn interpolate(a: Anchor, b: Anchor, x: u64) -> i64 {
