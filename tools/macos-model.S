@@ -49,6 +49,18 @@ bad:
 
 shim___exit:
     enter
+.ifdef REFUSE_REMAP
+    // A failed replacement leaves the old allocation live until exit.
+    adrp x9,resize_state
+    add x9,x9,:lo12:resize_state
+    ldp x10,x11,[x9]
+    cmp x11,#1
+    b.ne bad
+    cbz x10,bad
+    ldr x12,[x10,#16]
+    cmp x12,#7
+    b.ne bad
+.endif
 .ifdef FIRST_GUARD_FAILS
     guard
 .ifdef REFUSE_ROLLBACK
@@ -67,6 +79,10 @@ shim__signal:
     b.ne bad
     cmp x1,#1
     b.ne bad
+.ifdef REFUSE_SIGNAL
+    mov x0,#-22
+    b result
+.endif
     adrp x1,ignore
     add x1,x1,:lo12:ignore
     mov x2,xzr
@@ -89,9 +105,34 @@ shim__mmap:
     mov x0,#-12
     b result
 .endif
+.ifdef REFUSE_REMAP
+    // In runtime_pressure the first dedicated Vec mapping has a
+    // 16-byte header. Slab regions and stack mappings use whole pages.
+    and x9,x1,#4095
+    cmp x9,#16
+    b.ne 1f
+    adrp x9,resize_state
+    add x9,x9,:lo12:resize_state
+    ldr x10,[x9]
+    cbz x10,1f
+    mov x10,#1
+    str x10,[x9,#8]
+    mov x0,#-12
+    b result
+1:
+.endif
     mov x3,#0x22
     mov x8,#222
     svc #0
+.ifdef REFUSE_REMAP
+    and x9,x1,#4095
+    cmp x9,#16
+    b.ne 1f
+    tbnz x0,#63,bad
+    adrp x9,resize_state
+    str x0,[x9,:lo12:resize_state]
+1:
+.endif
 .ifdef FIRST_GUARD_FAILS
     guard
     cmp x10,#5
@@ -141,6 +182,12 @@ shim__mprotect:
     b integer
 shim__munmap:
     enter
+.ifdef REFUSE_REMAP
+    adrp x9,resize_state
+    ldr x9,[x9,:lo12:resize_state]
+    cmp x0,x9
+    b.eq bad
+.endif
 .ifdef FIRST_GUARD_FAILS
     guard
     cmp x10,#5
@@ -285,6 +332,8 @@ errnum:
 .balign 8
 guard_state:
     .quad 0,0,0
+resize_state:
+    .quad 0,0
 interrupted:
     .word 0
 chunks:

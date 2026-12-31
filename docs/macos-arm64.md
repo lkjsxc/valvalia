@@ -114,6 +114,8 @@ pointers in data with test functions that check host alignment, X18, X29
 and the floating-point control register, then clobber caller-saved
 registers. Tests cover binary I/O, arguments, environment lookup, cleanup,
 clock and entropy results, heap resizing and recursion. Injected failures
-exercise retry, rollback and diagnostics. The model uses fixed test data
+exercise signal setup, interrupted and short writes, guard rollback and
+diagnostics. A refused heap resize must leave the original allocation
+readable until the allocation trap exits. The model uses fixed test data
 for entropy and clocks. It cannot validate Apple's linker, loader, SDK,
 libSystem or kernel.

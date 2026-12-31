@@ -165,7 +165,15 @@ model hello.o REFUSE_STDOUT
 observe 1
 [[ ! -s $work/out ]]
 printf 'examples/hello.vva:3: R0007 Stdout 1 write: EAGAIN (35)\n' |cmp - "$work/error"
-echo 'ok modeled guard rollback, stack and host traps'
+model hello.o REFUSE_SIGNAL
+observe 1
+[[ ! -s $work/out ]]
+printf 'examples/hello.vva:1: R0007 Runtime SIGPIPE signal: EINVAL (22)\n' |cmp - "$work/error"
+model heap.o REFUSE_REMAP
+observe 1
+[[ ! -s $work/out ]]
+printf 'library/runtime.vva:13: R0006 heap allocation failed\n' |cmp - "$work/error"
+echo 'ok modeled guard rollback, allocation refusal, stack and host traps'
 
 for fault in '' EFFECT_ERRORS; do
     model effects.o "$fault"
