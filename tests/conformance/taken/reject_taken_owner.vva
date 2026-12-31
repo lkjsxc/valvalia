@@ -8,4 +8,4 @@ pub fn probe() -> usize {
     *r += 1;
     a
 }
-// diagnostic: 7:5: E_BORROW a conflicts with exclusive borrow held by r (created at 6:13)
+// diagnostic: 7:5: E_BORROW a conflicts with exclusive borrow held by r (created at 6:18)
