@@ -127,6 +127,25 @@ zero. Allow 16 directory levels (`depth-limit`), 128 records
 slots (`slot-limit`), and 8,192 total cluster claims counting shared
 clusters once per owner (`claim-limit`).
 
+## Snapshot comparison
+
+With argument `compare`, read `card.img` and `after.img` in the same
+read-only directory. Emit only `delta` rows ordered by short slot
+offset. Fields after the tag are that offset, change kind, old evidence
+and new evidence. Use `-` for absence. Evidence uses a vertical bar
+between kind, local alias, long name or empty text, size, start cluster,
+runs, base status, sharing flag, parent offset, data offset and cluster
+byte size. The name checks exclude the separator. A parent's rename
+therefore leaves unchanged child slots alone.
+
+`add` and `remove` describe observed slots. Classify a single label,
+size or allocation change on clean, unshared nonempty chains as
+`rename`, `size` or `move`. A kind change or changed labels and
+allocation together indicate `reuse`. Keep damage, sharing, different
+parents or geometry, insufficient allocation evidence and remaining
+combined edits `uncertain`. The evidence cannot establish historical
+identity or reveal overwritten payloads. Identical evidence is silent.
+
 ## Differential check
 
 Run each command from the repository root. Use a private empty
@@ -207,3 +226,8 @@ reads each range from the same generated image and compares offsets
 and reconstructed bytes to its own cluster walk. It must reject a
 one-sector shift. The witness reads at most 1 MiB of plan text plus
 one overflow byte, enough for 8,192 claims and 128 file headers.
+
+`compare.py 8` checks 60 generated one-slot edit pairs (640800–640859)
+and a multi-slot control, each against itself, forward and reversed.
+Check evidence directly from raw bytes. A second forward addition
+substituted for its reverse must fail.

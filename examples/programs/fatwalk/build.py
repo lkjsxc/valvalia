@@ -15,7 +15,7 @@ CARDS = BUILD / "input"
 V = Path(os.environ["VALVALIA_COMPILER"]).resolve(strict=True)
 FLAGS = ["--no-store", "--library-dir", V.parent / "library"]
 GRANTS = ["--grant", f"cards={CARDS}", "--grant", "out", "--grant", "errors",
-          "--grant", "status"]
+          "--grant", "status", "--grant", "args"]
 ARTIFACT = {"rust": "reference", "check": None, "ir": "main.vvair", "native": "native"}
 
 

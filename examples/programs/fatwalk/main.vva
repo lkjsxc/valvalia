@@ -643,7 +643,12 @@ fn plans(out: &mut String, g: &Layout, w: &Walk, o: &Owners) {
     }
 }
 
-fn catalog(file: &mut ReadFile) -> Result<String, &'static str> {
+struct Snapshot {
+    layout: Layout,
+    walk: Walk,
+}
+
+fn snapshot(file: &mut ReadFile) -> Result<Snapshot, &'static str> {
     let g = geometry(file)?;
     let tables = read_tables(file, &g)?;
     let mut w = Walk { tables, rows: Vec::new(), marks: vec![0usize; g.end],
@@ -655,6 +660,12 @@ fn catalog(file: &mut ReadFile) -> Result<String, &'static str> {
         if sector(file, &g, &mut w, "", 0, 0, &mut run, g.root + slot / 16, count)? { break; }
         slot += count;
     }
+    Ok(Snapshot { layout: g, walk: w })
+}
+
+fn catalog(card: &Snapshot) -> String {
+    let g = &card.layout;
+    let w = &card.walk;
     let mut result = String::new();
     let mut id = 0;
     for row in &w.rows {
@@ -668,21 +679,102 @@ fn catalog(file: &mut ReadFile) -> Result<String, &'static str> {
         }
         result.push('\n');
     }
-    map_regions(&mut result, &g);
-    copies(&mut result, &g, &w.tables);
+    map_regions(&mut result, g);
+    copies(&mut result, g, &w.tables);
     slots(&mut result, &w.rows);
-    let owners = reverse(&g, &w.rows);
-    ownership(&mut result, &g, &w.tables, &owners);
-    orphans(&mut result, &g, &w.tables, &owners);
-    plans(&mut result, &g, &w, &owners);
-    Ok(result)
+    let owners = reverse(g, &w.rows);
+    ownership(&mut result, g, &w.tables, &owners);
+    orphans(&mut result, g, &w.tables, &owners);
+    plans(&mut result, g, w, &owners);
+    result
 }
 
-pub fn main(mut cards: ReadDirectory, mut out: Stdout, mut errors: Stderr, mut status: ExitStatus) {
-    let result = match cards.open("card.img") {
-        Ok(mut file) => catalog(&mut file),
-        Err(_) => Err("io"),
-    };
+fn alias(path: &str) -> &str {
+    let slash = path.rfind('/').unwrap();
+    &path[slash + 1..]
+}
+
+fn evidence(g: &Layout, row: &Row) -> String {
+    let kind = if row.directory { "D" } else { "F" };
+    let flag = if row.peers.is_empty() { "unique" } else { "shared" };
+    format!("{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}", kind, alias(&row.path), row.long,
+        row.size, row.first, extents(&row.chain), row.status, flag, row.parent,
+        g.data * SECTOR, g.stride * SECTOR)
+}
+
+fn change(a: &Layout, x: &Row, b: &Layout, y: &Row) -> &'static str {
+    if !x.peers.is_empty() || !y.peers.is_empty() || x.status != "ok" || y.status != "ok" ||
+        a.data != b.data || a.stride != b.stride || x.parent != y.parent {
+        return "uncertain";
+    }
+    if x.directory != y.directory { return "reuse"; }
+    if x.chain.is_empty() || y.chain.is_empty() { return "uncertain"; }
+    let names = alias(&x.path) == alias(&y.path) && x.long == y.long;
+    if x.chain != y.chain {
+        if !names { return "reuse"; }
+        if x.size == y.size { return "move"; }
+    } else {
+        if names && x.size != y.size { return "size"; }
+        if !names && x.size == y.size { return "rename"; }
+    }
+    "uncertain"
+}
+
+fn next_slot(rows: &[Row], order: &[usize], i: usize) -> usize {
+    if i == order.len() { return MAX_SECTORS * SECTOR; }
+    rows[order[i]].slot
+}
+
+// Merge physical short slots from two independently traversed snapshots.
+fn compare(a: &Snapshot, b: &Snapshot) -> String {
+    let mut out = String::new();
+    let left = slot_order(&a.walk.rows);
+    let right = slot_order(&b.walk.rows);
+    let mut i = 0;
+    let mut j = 0;
+    while i < left.len() || j < right.len() {
+        let old = next_slot(&a.walk.rows, &left, i);
+        let new = next_slot(&b.walk.rows, &right, j);
+        if old < new {
+            let first = evidence(&a.layout, &a.walk.rows[left[i]]);
+            out.push_str(&format!("delta\t{}\tremove\t{}\t-\n", old, first));
+            i += 1;
+        } else if new < old {
+            let last = evidence(&b.layout, &b.walk.rows[right[j]]);
+            out.push_str(&format!("delta\t{}\tadd\t-\t{}\n", new, last));
+            j += 1;
+        } else {
+            let x = &a.walk.rows[left[i]];
+            let y = &b.walk.rows[right[j]];
+            let first = evidence(&a.layout, x);
+            let last = evidence(&b.layout, y);
+            if first != last {
+                let kind = change(&a.layout, x, &b.layout, y);
+                out.push_str(&format!("delta\t{}\t{}\t{}\t{}\n", old, kind, first, last));
+            }
+            i += 1;
+            j += 1;
+        }
+    }
+    out
+}
+
+fn action(cards: &mut ReadDirectory, args: &[Vec<u8>]) -> Result<String, &'static str> {
+    let Ok(mut file) = cards.open("card.img") else { return Err("io"); };
+    let first = snapshot(&mut file)?;
+    if args.is_empty() { return Ok(catalog(&first)); }
+    if args.len() == 1 && &args[0][..] == b"compare" {
+        let Ok(mut second) = cards.open("after.img") else { return Err("io"); };
+        let last = snapshot(&mut second)?;
+        return Ok(compare(&first, &last));
+    }
+    Err("usage")
+}
+
+pub fn main(mut cards: ReadDirectory, mut args: Arguments, mut out: Stdout,
+            mut errors: Stderr, mut status: ExitStatus) {
+    let arguments = args.args();
+    let result = action(&mut cards, &arguments);
     match result {
         Ok(text) => out.write(text.as_bytes()),
         Err(code) => {

@@ -528,6 +528,76 @@ fn verify_plans(card: &Card) -> Check<String> {
     Ok(format!("verified\t{files}\t{bytes}\n"))
 }
 
+fn alias(row: &Entry) -> &str {
+    row.path.rsplit('/').next().unwrap()
+}
+
+fn long_text(row: &Entry) -> &str {
+    row.long.as_ref().map(|(_, s)| s.as_str()).unwrap_or("")
+}
+
+fn evidence<'a>(card: &Card, rows: &'a [Entry]) -> BTreeMap<usize, (&'a Entry, String, bool)> {
+    let owners = reverse(rows);
+    rows.iter()
+        .map(|row| {
+            let shared = row.chain.iter().any(|c| owners[c].len() > 1);
+            let tag = if row.dir { "D" } else { "F" };
+            let flags = if shared { "shared" } else { "unique" };
+            let text = format!(
+                "{tag}|{}|{}|{}|{}|{}|{}|{flags}|{}|{}|{}",
+                alias(row),
+                long_text(row),
+                row.size,
+                row.first,
+                runs(&row.chain),
+                row.reason,
+                row.parent,
+                card.offset(card.blocks[0]),
+                card.blocks[0].len()
+            );
+            (row.slot, (row, text, row.reason == "ok" && !shared))
+        })
+        .collect()
+}
+
+fn compare_cards(before: &Card, after: &Card) -> Check<String> {
+    let left = scan(before)?;
+    let right = scan(after)?;
+    let a = evidence(before, &left);
+    let b = evidence(after, &right);
+    let same_layout = before.offset(before.blocks[0]) == after.offset(after.blocks[0])
+        && before.blocks[0].len() == after.blocks[0].len();
+    let mut out = String::new();
+    for at in a.keys().chain(b.keys()).copied().collect::<BTreeSet<_>>() {
+        match (a.get(&at), b.get(&at)) {
+            (None, Some((_, new, _))) => out += &format!("delta\t{at}\tadd\t-\t{new}\n"),
+            (Some((_, old, _)), None) => out += &format!("delta\t{at}\tremove\t{old}\t-\n"),
+            (Some((x, old, ok_a)), Some((y, new, ok_b))) if old != new => {
+                let labels = (alias(x), long_text(x)) == (alias(y), long_text(y));
+                let allocation = x.chain == y.chain;
+                let tag = if !ok_a || !ok_b || !same_layout || x.parent != y.parent {
+                    "uncertain"
+                } else if x.dir != y.dir {
+                    "reuse"
+                } else if x.chain.is_empty() || y.chain.is_empty() {
+                    "uncertain"
+                } else {
+                    match (labels, allocation, x.size == y.size) {
+                        (true, true, false) => "size",
+                        (false, true, true) => "rename",
+                        (true, false, true) => "move",
+                        (false, false, _) => "reuse",
+                        _ => "uncertain",
+                    }
+                };
+                out += &format!("delta\t{at}\t{tag}\t{old}\t{new}\n");
+            }
+            _ => {}
+        }
+    }
+    Ok(out)
+}
+
 enum Work<'a> {
     Entries(&'a [u8], String, usize),
     Cluster(usize, String, usize),
@@ -668,18 +738,24 @@ impl Work<'_> {
     }
 }
 
-fn run() -> Check<String> {
+fn read_image(name: &str) -> Check<Vec<u8>> {
     // The witness accepts only stable generated regular files.
-    if !std::fs::symlink_metadata("card.img").is_ok_and(|m| m.is_file()) {
+    if !std::fs::symlink_metadata(name).is_ok_and(|m| m.is_file()) {
         return Err("io");
     }
     let mut image = Vec::new();
-    std::fs::File::open("card.img")
+    std::fs::File::open(name)
         .map_err(|_| "io")?
         .take((8 << 20) + 1)
         .read_to_end(&mut image)
         .map_err(|_| "io")?;
-    if std::env::args().nth(1).as_deref() == Some("--geometry") {
+    Ok(image)
+}
+
+fn run() -> Check<String> {
+    let image = read_image("card.img")?;
+    let mode = std::env::args().nth(1);
+    if mode.as_deref() == Some("--geometry") {
         let b = image.get(..512).ok_or("truncated")?;
         return Ok(format!(
             "{} {} {} {} {} {} {} {}\n",
@@ -694,10 +770,15 @@ fn run() -> Check<String> {
         ));
     }
     let card = Card::parse(&image)?;
-    if std::env::args().nth(1).as_deref() == Some("--verify") {
-        return verify_plans(&card);
+    match mode.as_deref() {
+        None => index(&card),
+        Some("--verify") => verify_plans(&card),
+        Some("compare") => {
+            let after = read_image("after.img")?;
+            compare_cards(&card, &Card::parse(&after)?)
+        }
+        _ => Err("usage"),
     }
-    index(&card)
 }
 
 fn main() {

@@ -12,6 +12,7 @@ import sys
 import time
 
 import batch
+import edits
 import payloads
 import orphans
 import owners
@@ -29,6 +30,7 @@ STAGES = {
     5: (owners, 2),
     6: (orphans, 1),
     7: (payloads, 2),
+    8: (edits, 183),
 }
 AUDITS = [
     regions.audit,
@@ -150,14 +152,22 @@ class Replay:
             print(f"rejected one-sector shift from {int(first)} to {int(first)+512}")
         return {"files": len(plans), "bytes": size, "shift": shift}
 
-    def run(self, label, data, *, bpb=None, timed=False, shift=False):
+    def run(self, label, data, *, bpb=None, timed=False, shift=False, mode=None, extra=None):
         order = list(ROUTES)
         k = self.total % len(order)
         results = {}
         meta = {"id": label, "sha256": sha(data) if data is not None else None, "routes": {}}
-        with install({"card.img": data} if data is not None else {}) as unchanged:
+        files = {"card.img": data} if data is not None else {}
+        if mode:
+            name = {"compare": "after.img"}[mode]
+            files[name] = extra
+            meta.update(mode=mode, extra=sha(extra))
+        with install(files) as unchanged:
             for engine in order[k:] + order[:k]:
-                result, ms = invoke(ROUTES[engine])
+                command = ROUTES[engine]
+                if mode:
+                    command = [*command, "--", mode] if engine == "interpreter" else [*command, mode]
+                result, ms = invoke(command)
                 unchanged()
                 results[engine] = result
                 if timed:
@@ -171,7 +181,7 @@ class Replay:
                 compare(label, (0, (" ".join(map(str, bpb)) + "\n").encode(), b""), fields)
             for route in ("native", "interpreter"):
                 compare(f"{label} {route}", results["rust"], results[route])
-            if results["native"][0] == 0:
+            if not mode and results["native"][0] == 0:
                 meta["payload"] = self.verify_plans(results["native"][1], unchanged, shift)
                 for audit in AUDITS:
                     audit(data, results["native"][1])
@@ -184,6 +194,14 @@ class Replay:
     def inventory(self, label, data, *, shift=False):
         code, text, err = self.run(label, data, shift=shift)
         require(code == 0 and text and not err, f"{label} inventory error {err!r}")
+        return text
+
+    def operation(self, label, data, mode, extra, refusal=None):
+        code, text, err = self.run(label, data, mode=mode, extra=extra)
+        if refusal is not None:
+            compare(label, (2, b"", (refusal + "\n").encode()), (code, text, err))
+        else:
+            require(code == 0 and not err, f"{label} operation error {err!r}")
         return text
 
     def reject(self, reason, witness, *args):
