@@ -3,6 +3,7 @@ mod explain;
 mod proof;
 mod reader;
 mod residual;
+mod source;
 mod validator;
 use std::io::{self, BufRead};
 
@@ -198,6 +199,10 @@ fn main() {
     let mode = std::env::args().nth(1);
     for line in io::stdin().lock().split(b'\n') {
         let line = line.unwrap();
+        if mode.as_deref() == Some("source") {
+            println!("{}", source::validate(&line));
+            continue;
+        }
         if mode.as_deref() == Some("proof") {
             println!("{}", proof::replay(&line));
             continue;
@@ -217,6 +222,10 @@ fn main() {
                 .and_then(|(case, grid)| parse(case.as_bytes()).map(|p| valid(&p, grid)))
                 .unwrap_or(false);
             println!("{ok}");
+            continue;
+        }
+        if let Some(body) = line.strip_prefix(b"G\t") {
+            println!("{}", source::record(body).as_deref().unwrap_or("error"));
             continue;
         }
         if let Some(body) = line.strip_prefix(b"K\t") {

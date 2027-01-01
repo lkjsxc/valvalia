@@ -126,7 +126,8 @@ same builds above, run `python3 -B "$P/regress.py" "$B" 2` to repeat the
 60 classifier controls and check all 1,670 validation records.
 
 Use step `3` for all width-four and width-nine unused masks and the 100
-seeded undo sequences. Step `6` reruns all preceding suites in full.
+seeded undo sequences. Each step from `6` onward reruns all preceding
+suites in full, including the classifier catalog and its changed-given test.
 
 Step `4` replays the catalog, ordered traces and three changed preconditions.
 Step `5` compares completed classes with the unbounded Rust search and tries
@@ -138,3 +139,7 @@ They swap proofs twice, retaining the wrong header and then rewriting it.
 Step `6` produces 120 records and checks them, 120 single-byte alterations,
 26 limit, binding and coverage cases and five framing checks on all three
 routes.
+
+Step `7` compares 100 small and 32 large seeded sources, checks each
+complete grid again with `V` and rejects malformed geometry. For example,
+`printf 'G\t4\t0\t8\n' | "$B/native"` prints a source with proof limit 8.

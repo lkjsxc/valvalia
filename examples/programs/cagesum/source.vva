@@ -1,0 +1,129 @@
+// S1 uses an exact integer stream. One draw per swap, requested cage
+// size and successful frontier choice, even if only one neighbour fits.
+pub struct Source {
+    pub n: usize,
+    pub seed: usize,
+    pub limit: usize,
+    pub grid: Vec<u8>,
+    pub order: Vec<usize>,
+    cages: String,
+}
+
+fn draw(state: &mut u64, count: usize) -> usize {
+    *state = *state * 48271 % 2147483647;
+    (*state as usize) % count
+}
+
+fn permute(state: &mut u64, count: usize) -> Vec<usize> {
+    let mut values = Vec::with_capacity(count);
+    for i in 0..count { values.push(i); }
+    let mut k = count;
+    while k > 1 {
+        let j = draw(state, k);
+        values.swap(k - 1, j);
+        k -= 1;
+    }
+    values
+}
+
+fn axis(state: &mut u64, side: usize) -> Vec<usize> {
+    let mut order = Vec::with_capacity(side * side);
+    let groups = permute(state, side);
+    for g in 0..side {
+        let inner = permute(state, side);
+        for j in 0..side { order.push(groups[g] * side + inner[j]); }
+    }
+    order
+}
+
+fn fits(n: usize, grid: &[u8], cage: &[usize], i: usize) -> bool {
+    let mut adjacent = false;
+    for k in 0..cage.len() {
+        let j = cage[k];
+        if grid[j] == grid[i] { return false; }
+        if i + n == j || j + n == i || (i / n == j / n && (i + 1 == j || j + 1 == i)) {
+            adjacent = true;
+        }
+    }
+    adjacent
+}
+
+fn append(text: &mut String, values: &[usize]) {
+    for k in 0..values.len() {
+        if k != 0 { text.push(','); }
+        text.push_str(&format!("{}", values[k]));
+    }
+}
+
+fn partition(state: &mut u64, n: usize, grid: &[u8]) -> String {
+    let mut used = [false; 81];
+    let sizes = [1usize, 2, 2, 2, 3, 4];
+    let mut text = String::new();
+    for start in 0..grid.len() {
+        if used[start] { continue; }
+        used[start] = true;
+        let size = sizes[draw(state, 6)];
+        let mut cells = Vec::with_capacity(size);
+        cells.push(start);
+        let mut sum = (grid[start] - b'0') as usize;
+        while cells.len() < size {
+            let mut frontier = Vec::new();
+            // All earlier cells already belong to some cage.
+            for i in (start + 1)..grid.len() {
+                if !used[i] && fits(n, grid, &cells, i) { frontier.push(i); }
+            }
+            if frontier.len() == 0 { break; }
+            let i = frontier[draw(state, frontier.len())];
+            used[i] = true;
+            cells.push(i);
+            sum += (grid[i] - b'0') as usize;
+        }
+        if start != 0 { text.push(' '); }
+        text.push_str(&format!("{}:", sum));
+        append(&mut text, &cells);
+    }
+    text
+}
+
+pub fn generate(data: &[u8]) -> Option<Source> {
+    let mut at = 0usize;
+    let n = crate::number(data, &mut at)?;
+    if (n != 4 && n != 9) || !crate::take(data, &mut at, b'\t') { return None; }
+    let seed = crate::number(data, &mut at)?;
+    if !crate::take(data, &mut at, b'\t') { return None; }
+    let limit = crate::number(data, &mut at)?;
+    if at != data.len() { return None; }
+
+    let side = if n == 4 { 2 } else { 3 };
+    let mut state = seed as u64 + 1;
+    let rows = axis(&mut state, side);
+    let cols = axis(&mut state, side);
+    let digits = permute(&mut state, n);
+    let mut grid = Vec::with_capacity(n * n);
+    for r in 0..n {
+        let offset = rows[r] * side + rows[r] / side;
+        for c in 0..n {
+            let index = (offset + cols[c]) % n;
+            grid.push(b'1' + digits[index] as u8);
+        }
+    }
+    let cages = partition(&mut state, n, &grid);
+    let order = permute(&mut state, n * n);
+    Some(Source { n, seed, limit, grid, order, cages })
+}
+
+pub fn puzzle(src: &Source, grid: &[u8]) -> String {
+    let raw = String::from_utf8(grid.to_vec()).unwrap();
+    format!("{} {} {} {}", src.n, src.limit, raw, src.cages)
+}
+
+pub fn encode(src: &Source) -> String {
+    let mut text = format!("S1|{}|{}|", src.seed, puzzle(src, &src.grid));
+    append(&mut text, &src.order);
+    text
+}
+
+pub fn record(data: &[u8]) -> Option<String> {
+    let src = generate(data)?;
+    Some(encode(&src))
+}

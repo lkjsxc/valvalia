@@ -157,3 +157,33 @@ missing unit digit. The parent grid determines each required child
 and a copy of that grid receives the new digit. The input cannot supply
 a recursion count. The reader checks the grid at every witness, requires
 distinct witnesses and consumes the entire proof.
+
+## Seeded source
+
+`G<TAB>width<TAB>seed<TAB>limit` emits
+`S1|seed|fully given puzzle|deletion order`. Width is 4 or 9. All
+numbers use one to nine decimal digits on input and shortest decimal
+on output. The limit is copied into the puzzle for later proof work.
+The last field is a comma-separated permutation of zero-based cells.
+
+1. Initialize a 64-bit unsigned state to `seed + 1`. For each draw of
+   size `k`, replace the state with `(48271 * state) % 2147483647`
+   then return `state % k`. These products fit. A permutation starts
+   at `0,1,...,length-1`. For `k` from length down to 2, swap
+   positions `k-1` and `draw(k)`.
+2. With `side` the box width, permute the row bands then independently
+   permute the rows within each band in that order. Repeat for columns.
+   Permute the digit indices last. At original row `r` and column `c`
+   put `1 + digits[(r * side + floor(r / side) + c) % width]`.
+3. Start a cage at the lowest unclaimed cell. Index `[1,2,2,2,3,4]`
+   with `draw(6)` for the desired size. List unclaimed orthogonal
+   neighbours of any member once each in increasing cell order, skipping
+   digits already in the cage. If empty stop growing. Otherwise use one
+   draw of that list's size, even for a single option. Append that
+   neighbour and repeat until the desired size. Emit the actual digit
+   sum and members in growth order. Repeat until every cell is used.
+4. Permute all cell indices for the deletion order.
+
+The Rust command `reference source` checks the solved grid, partition,
+sums, size, connectivity by graph reachability and the permutation.
+Reproducing the numeric stream is checked separately by byte comparison.

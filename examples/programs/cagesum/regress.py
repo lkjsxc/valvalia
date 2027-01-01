@@ -46,6 +46,7 @@ if __name__ == "__main__":
     import sys
     import branches
     import explain
+    import generation
     import masks
     import validation
     import verify
@@ -57,7 +58,8 @@ if __name__ == "__main__":
         3: (642, masks.check),
         4: (592, explain.check),
         5: (279, branches.check),
-        6: (391, verify.check),
+        6: (471, verify.check),  # Reader cases and 80 large-board bindings.
+        7: (274, generation.check),
     }
     previous = []
     if stage > 2:
@@ -70,11 +72,13 @@ if __name__ == "__main__":
         previous.extend(branches.controls())
     if stage > 6:
         previous.extend(verify.controls())
+    if stage > 7:
+        previous.extend(generation.controls())
     population, check = checks[stage]
     total = population + 60 + len(previous)
     done = 0
-    # Replay the complete proof path when its independent reader is available.
-    prior = [checks[k] for k in range(2, stage)] if stage == 6 else []
+    # From the independent reader onward each checkpoint replays the full catalog.
+    prior = [checks[k] for k in range(2, stage)] if stage >= 6 else []
     total += sum(count for count, _ in prior)
     try:
         commands = routes(sys.argv[1])
