@@ -1,0 +1,29 @@
+// expect: value 0
+// witness: {}
+use std::rc::Rc;
+
+pub fn probe() -> usize {
+    let mut data = [7i32, 8];
+    let count = Rc::new(5i32);
+    let held = count.clone();
+    let mut groups = data.rchunks(1).map(move |g: &[i32]| g[0] + *held).fuse();
+    if groups.next() != Some(13) || groups.next_back() != Some(12) { return 1; }
+    if groups.next().is_some() || groups.next_back().is_some() { return 2; }
+    if Rc::strong_count(&count) != 2 { return 3; }
+    drop(groups);
+    if Rc::strong_count(&count) != 1 { return 4; }
+
+    let held = count.clone();
+    let mut parts = data.split(|x| *x == 7).map(move |g: &[i32]| g.len() + *held as usize).fuse();
+    if parts.nth_back(2).is_some() || Rc::strong_count(&count) != 2 { return 5; }
+    drop(parts);
+    if Rc::strong_count(&count) != 1 { return 6; }
+
+    // An exact chunk larger than the slice starts exhausted.
+    let held = count.clone();
+    let mut empty = data.chunks_exact_mut(3).map(move |g: &mut [i32]| g[0] + *held).fuse();
+    if empty.next().is_some() || Rc::strong_count(&count) != 2 { return 7; }
+    drop(empty);
+    if Rc::strong_count(&count) != 1 { return 8; }
+    0
+}

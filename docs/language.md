@@ -1661,6 +1661,9 @@ can yield a final empty group. Consuming `chunk_by` or `chunk_by_mut` with
 [`last`](../tests/conformance/library_slice5/chunk_by_last.vva) tests adjacent
 pairs from the back. [`by_ref().last()`](../tests/conformance/library_slice5/chunk_by_borrowed_last.vva)
 walks from the front and exhausts the iterator.
+These [slice group iterators](../tests/conformance/library_slice4/groups_fused.vva)
+implement `FusedIterator`. A [map followed by fuse](../tests/conformance/library_slice4/slice_group_fuse.vva)
+keeps its captures after the first `None` until the iterator is dropped.
 A `for` directly over one borrows each group in place, so such
 [loops nest](../tests/conformance/group_loops/loops.vva). Views of a
 slice as arrays (`as_chunks`, `first_chunk`, `array_windows`, `as_flattened`) are
