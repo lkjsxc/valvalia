@@ -1,4 +1,4 @@
-owner src/native.vva shared 2f5543bf6fc449b8b60c4b005df61e51df24319429c67536e7b97193086d212d
+owner src/native.vva shared c9584df65dec0b3303f9d7a75295b26ee482bd76103e1b1fe35412dad2a3b5f3
 src/native.vva stack_available
   stack_check(a,p,bytes,Some(site))
 src/native.vva stack_check
@@ -470,7 +470,7 @@ src/native/parallel.vva emit
   .call_register(R11)
   .resume_join(FRAME)
   .call_register(R11)
-owner src/native/platform.vva shared 3a01cb1c2ef6656919b4d1d2dffdbc384e78b03f5c2a5e494530786d78555226
+owner src/native/platform.vva shared 1c067dfcdc95c9773eb2e4244fe9c502b6ac400b0c8c37f1b3811c15455e8e61
 src/native/platform.vva new
   .manage_stack()
 src/native/platform.vva emit
@@ -591,7 +591,7 @@ src/native/platform.vva io
   .bind(p.file_open)
   stack_check(a,p,8,None)
   .call(p.open_beneath)
-owner src/native/platform/darwin.vva darwin a9ff20164310e36c7db85cea447d9e1a282d5470ccbcc0b0ac30665dd3e9eeb4
+owner src/native/platform/darwin.vva darwin c7bbcfe8ed446ac4d5fa22e8b26b89b28478b7eefbe17e6916cbda212a400218
 src/native/platform/darwin.vva initial_stack
   fn initial_stack(a: &mut Assembler, p: Platform) {
   super::super::helper_site(a, Span::default());

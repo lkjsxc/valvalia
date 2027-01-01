@@ -52,6 +52,14 @@ entropy. A `World` entry can use those operations. Emission rejects
 other effects and grants, including files, networking, terminal control,
 child images and concurrency.
 
+The checker still validates the whole program. The emitter checks every
+entry grant and every operation in each selected body, including branches
+that a given run might skip. Selection follows direct calls, function
+items, all slots of emitted witness tables and destructors. An empty
+`Vec<File>` still needs file cleanup code and gives `E_TARGET`. Unused
+functions outside that set need no host support. Only selected clock and
+entropy operations add their libSystem imports.
+
 ## Link and call contract
 
 The [Mach-O header](https://github.com/apple-oss-distributions/xnu/blob/main/EXTERNAL_HEADERS/mach-o/loader.h)
@@ -129,7 +137,9 @@ exercise signal setup, interrupted and short writes, guard rollback and
 diagnostics. A refused heap resize must leave the original allocation
 readable until the allocation trap exits.
 
-The model also runs the [example inputs](../tests/fixtures/aarch64/programs.py)
+The model runs the [closed compiler checks](../src/closed_semantics.vva)
+from serialized IR containing unused file and process helpers. It also
+runs the [example inputs](../tests/fixtures/aarch64/programs.py)
 against the interpreter. For the [conformance cases](../tests/fixtures/aarch64/conformance.py)
 it compares expected results, trap sites and output bytes with x86-64.
 A thread grant must give `E_TARGET` and leave no object. The model uses

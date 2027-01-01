@@ -1,5 +1,5 @@
 //! Process entry and capability leaves over real machine addresses.
-mod darwin;
+pub(super) mod darwin;
 use super::Entry;
 use crate::diagnostic::{Diagnostic, Span};
 use crate::x86::*;

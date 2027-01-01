@@ -2263,6 +2263,11 @@ fn emit_drop(
             }
             a.store(DI, 0, A);
         }
+        // Only host-handle cleanups remain. Even an empty container
+        // can demand its element's destructor in the emitted code.
+        _ if a.target.macos() && layout.storage(ty).cleanup => {
+            return Err(Diagnostic::new(site, "E_TARGET", "handle cleanup unavailable on aarch64-macos"));
+        }
         TypeKind::ForeignSession => { helper_site(a, site); a.load(DI, BP, -8); a.load(DI, DI, 0); a.call(p.foreign_session_drop); }
         TypeKind::ReadRegion => {
             helper_site(a, site);
@@ -2573,29 +2578,12 @@ fn prepare_program(
     if let Some(grants) = grants {
         for grant in grants { flags |= grant_flags(grant); }
     }
-    let mut macos_clock = false;
+    let mut darwin = platform::darwin::Effects::default();
     if target.macos() {
-        for function in &program.functions {
-            for instruction in &function.body {
-                if let Op::Intrinsic { name, .. } = instruction.op {
-                    if name == IntrinsicOp::ClockRead { macos_clock = true; }
-                    if !name.pure() && !matches!(name, IntrinsicOp::WorldStdout | IntrinsicOp::WorldStdin
-                        | IntrinsicOp::WorldStderr | IntrinsicOp::StdoutWrite | IntrinsicOp::StderrWrite
-                        | IntrinsicOp::StdinRead | IntrinsicOp::WorldArgCount | IntrinsicOp::WorldArgLen
-                        | IntrinsicOp::WorldArgCopy | IntrinsicOp::WorldExitStatus
-                        | IntrinsicOp::WorldClock | IntrinsicOp::ClockRead | IntrinsicOp::ClockUnixSeconds
-                        | IntrinsicOp::ClockUnixNanoseconds | IntrinsicOp::WorldEntropy | IntrinsicOp::EntropyFill
-                        | IntrinsicOp::EnvironmentLen | IntrinsicOp::EnvironmentCopy) {
-                        let site = Span { file: instruction.file.unwrap_or(function.file), line: instruction.line,
-                            column: instruction.column, ..Span::default() };
-                        return Err(Diagnostic::new(site, "E_TARGET", &format!("{} unavailable on aarch64-macos", name.as_str())));
-                    }
-                }
-            }
-        }
-        if flags & !(ENVIRONMENT | SIMD | IMAGE_DATA | ENTROPY | WALL | NANO) != 0u64 {
-            return Err(Diagnostic::new(first_site(selected), "E_TARGET", "native helper unavailable on aarch64-macos"));
-        }
+        // The common census includes unused types and functions. Keep
+        // its data and environment decisions, suppress Linux helpers
+        // and collect the required Darwin imports during body emission.
+        flags &= IMAGE_DATA | ENVIRONMENT;
     }
     let listener_reuse = flags & LISTENER != 0u64;
     let connector = flags & CONNECTOR != 0u64;
@@ -2783,13 +2771,6 @@ fn prepare_program(
     if unix { unix::emit(&mut a, p); }
     if pipe { unix::emit_pipe(&mut a, p); }
     if unix_listen { unix::emit_listen(&mut a, p); }
-    if macos_clock {
-        let invalid = a.label();
-        process::monotonic(&mut a, p, invalid);
-        a.bind(invalid);
-        a.immediate(A, (-22i64) as u64);
-        a.ret();
-    }
     if entropy { lifecycle::entropy(&mut a, p); }
     if wall_time { lifecycle::wall_time(&mut a, p); }
     if wall_nanoseconds { lifecycle::wall_nanoseconds(&mut a, p); }
@@ -2814,6 +2795,7 @@ fn prepare_program(
         while let Some(work) = demand.next() {
             match work {
                 Work::Function(index) => {
+                    if target.macos() { darwin.include(&program.functions[index])?; }
                     let body_start = a.bytes.len();
                     let primitive = if runtime_model { runtime.primitive(index) } else { None };
                     if let Some(primitive) = primitive {
@@ -2831,6 +2813,11 @@ fn prepare_program(
                 Work::Drop(ty) => emit_drop(&mut a, p, &selection, ty, &mut demand)?,
             }
         }
+    }
+    if target.macos() {
+        let region = a.region_kind(KIND_RUNTIME);
+        darwin.emit(&mut a, p);
+        a.region_kind(region);
     }
     if !runtime_model {
         let meaning = runtime.checked_program();

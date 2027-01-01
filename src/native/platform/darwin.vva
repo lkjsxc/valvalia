@@ -1,6 +1,67 @@
-//! The Darwin mapping is a single owned interval. Never request a fixed
-//! address or infer a writable range from an address passed to _main.
+//! Darwin host operations. Each mapping is a single owned interval.
+//! Never request a fixed address or infer a writable range from an
+//! address passed to _main.
 use super::*;
+use crate::ir::{self, IntrinsicOp, Op};
+
+// macOS implements a subset of the host operations. Check the exact
+// functions selected by Demand, including function items, witnesses and
+// destructors. A declaration alone needs no system call or import.
+#[derive(Default)]
+pub(crate) struct Effects {
+    monotonic: bool,
+    seconds: bool,
+    nanos: bool,
+    entropy: bool,
+}
+
+impl Effects {
+    fn require(&mut self, name: IntrinsicOp) -> bool {
+        match name {
+            IntrinsicOp::WorldStdout | IntrinsicOp::WorldStdin | IntrinsicOp::WorldStderr
+            | IntrinsicOp::StdoutWrite | IntrinsicOp::StderrWrite | IntrinsicOp::StdinRead
+            | IntrinsicOp::WorldArgCount | IntrinsicOp::WorldArgLen | IntrinsicOp::WorldArgCopy
+            | IntrinsicOp::WorldExitStatus | IntrinsicOp::WorldClock | IntrinsicOp::WorldEntropy
+            | IntrinsicOp::EnvironmentLen | IntrinsicOp::EnvironmentCopy => {}
+            IntrinsicOp::ClockRead => self.monotonic = true,
+            IntrinsicOp::ClockUnixSeconds => self.seconds = true,
+            IntrinsicOp::ClockUnixNanoseconds => self.nanos = true,
+            IntrinsicOp::EntropyFill => self.entropy = true,
+            _ => return name.pure(),
+        }
+        true
+    }
+
+    pub(crate) fn include(&mut self, function: &ir::Function) -> Result<(), Diagnostic> {
+        for instruction in &function.body {
+            let operation = match instruction.op {
+                Op::Par => "paired call",
+                Op::Intrinsic { name, .. } => {
+                    if self.require(name) { continue; }
+                    name.as_str()
+                }
+                _ => continue,
+            };
+            let site = Span { file: instruction.file.unwrap_or(function.file), line: instruction.line,
+                column: instruction.column, ..Span::default() };
+            return Err(Diagnostic::new(site, "E_TARGET", &format!("{operation} unavailable on aarch64-macos")));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn emit(self, a: &mut Assembler, p: Platform) {
+        if self.monotonic {
+            let invalid = a.label();
+            super::super::process::monotonic(a, p, invalid);
+            a.bind(invalid);
+            a.immediate(A, (-22i64) as u64);
+            a.ret();
+        }
+        if self.entropy { super::super::lifecycle::entropy(a, p); }
+        if self.seconds { super::super::lifecycle::wall_time(a, p); }
+        if self.nanos { super::super::lifecycle::wall_nanoseconds(a, p); }
+    }
+}
 
 const GUARD: u64 = 16384;
 

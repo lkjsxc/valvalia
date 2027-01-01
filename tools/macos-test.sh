@@ -39,6 +39,37 @@ cat tests/conformance/container_views/static_slice.vva > "$work/choice.vva"
 cat >>"$work/choice.vva" <<'VVA'
 #[cfg(target_os = "macos")] fn answer() -> i64 { 11i64 }
 #[cfg(target_os = "linux")] fn answer() -> i64 { 0i64 }
+pub fn file(mut world: World) { drop(world.temporary_file()); }
+pub fn timed(mut world: World) { drop(world.clock().nanoseconds()); }
+pub fn process(mut world: World) -> usize { drop(world.process()); 1usize }
+pub fn indirect(world: World) -> usize {
+    let f: &fn[world_process](World) -> usize = &process;
+    f(world)
+}
+trait Probe {
+    fn count(&self) -> usize;
+    #[authority(world_process)]
+    fn unused(&self, world: World) -> usize;
+}
+struct Item;
+impl Probe for Item {
+    fn count(&self) -> usize { 1usize }
+    #[authority(world_process)]
+    fn unused(&self, world: World) -> usize { process(world) }
+}
+pub fn witness() -> usize {
+    let item: Box<dyn Probe> = Box::new(Item);
+    item.count()
+}
+struct OnDrop { world: World }
+impl Drop for OnDrop {
+    fn drop(&mut self) { drop(self.world.process()); }
+}
+pub fn cleanup(world: World) { drop(OnDrop { world }); }
+pub fn empty() {
+    let files: Vec<File> = Vec::new();
+    drop(files);
+}
 pub fn main(mut world: World) {
     assert!(cfg!(all(target_os = "macos", target_arch = "aarch64", target_family = "unix")));
     assert_eq!(answer(), 11i64);
@@ -55,6 +86,8 @@ VVA
 printf 'ok macos\n' |cmp - "$work/choice.out"
 "$compiler" build "$work/choice.vva" "${mac[@]}"
 [[ -s $work/choice.vva.o && ! -x $work/choice.vva.o ]]
+"$compiler" build "$work/choice.vvair" "${mac[@]}" -o "$work/chosen.o"
+cmp "$work/chosen.o" "$work/choice.vva.o"
 python3 -I tools/macos-object.py "$work/choice.vva.o" --static-slice
 refuse() {
     local code=$1
@@ -67,6 +100,20 @@ refuse() {
     grep -q "$code" "$work/error" || { cat "$work/error" >&2; exit 1; }
 }
 refuse E_TARGET tests/fixtures/aarch64.vva
+# The same checked program contains unused effects. main must have
+# neither the unsupported operations nor the dormant clock import.
+for op in world_file world_process clock_read; do
+    grep -Eq " intrinsic [0-9]+ \"$op\"" "$work/choice.vvair"
+done
+grep -Eq ' bind [0-9]+ ' "$work/choice.vvair"
+grep -Eq ' invoke [0-9]+ ' "$work/choice.vvair"
+grep -Eq ' dyn-bind [0-9]+ ' "$work/choice.vvair"
+for entry in process indirect witness cleanup; do
+    refuse 'E_TARGET world_process unavailable' "$work/choice.vvair" --entry "$entry" --inline-limit 0
+done
+refuse E_TARGET "$work/choice.vvair" --entry file
+refuse 'E_TARGET handle cleanup unavailable' "$work/choice.vvair" --entry empty
+echo 'ok selected bodies, function items, witnesses, destructors and handle cleanup'
 refuse E_USAGE examples/hello.vva --target aarch64-linux
 refuse E_USAGE examples/hello.vva --profile
 printf 'pub fn main(_stop: Stop, _errors: Stderr) {}\n' > "$work/stop.vva"
@@ -180,5 +227,12 @@ for fault in '' EFFECT_ERRORS; do
     [[ ! -s $work/error ]]
 done
 echo 'ok modeled clocks, entropy chunks, boundary bytes and injected errors'
+
+"$compiler" ir src/closed_semantics.vva --no-store -o "$work/closed.vvair"
+"$compiler" build "$work/closed.vvair" "${mac[@]}" -o "$work/closed.o"
+model closed.o
+observe 0
+[[ ! -s $work/out && ! -s $work/error ]]
+echo 'ok closed compiler checks with unused file and process helpers'
 
 python3 -I -B tests/fixtures/aarch64/macos.py "$compiler" "$qemu" "$work"
