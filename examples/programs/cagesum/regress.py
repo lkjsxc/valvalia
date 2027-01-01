@@ -49,6 +49,7 @@ if __name__ == "__main__":
     import generation
     import masks
     import metrics
+    import packcheck
     import removals
     import validation
     import verify
@@ -64,6 +65,7 @@ if __name__ == "__main__":
         7: (274, generation.check),
         8: (95, removals.check),
         9: (47, metrics.check),
+        10: (145, packcheck.check),
     }
     previous = []
     if stage > 2:
@@ -82,21 +84,18 @@ if __name__ == "__main__":
         previous.extend(removals.controls())
     if stage > 9:
         previous.extend(metrics.controls())
-    population, check = checks[stage]
-    total = population + 60 + len(previous)
+    # The final replay includes the entire classifier catalog through step 4.
+    requested = ([checks[k] for k in range(2, stage + 1)]
+                 if stage >= 6 else [checks[stage]])
+    total = sum(count for count, _ in requested) + 60 + len(previous)
     done = 0
-    # From the independent reader onward each checkpoint replays the full catalog.
-    prior = [checks[k] for k in range(2, stage)] if stage >= 6 else []
-    total += sum(count for count, _ in prior)
     try:
         commands = routes(sys.argv[1])
         done += classifier(commands)
         done += controls(commands, previous)
-        for count, replay in prior:
-            replay(commands)
-            done += count
-        check(commands)
-        done += population
+        for population, check in requested:
+            check(commands)
+            done += population
         require(done == total, "checkpoint incomplete")
     except Exception as error:
         print(f"failed expected={total} completed={done} reason", str(error)[:320])

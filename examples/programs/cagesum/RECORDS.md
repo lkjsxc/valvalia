@@ -270,3 +270,42 @@ trial proofs with framing and the score.
   preserve each affected cage sum, unit and remaining given. The score is
   `10/4/0/0/0/2`. With just one trial credit both searches stop at their
   splits and the label becomes `unknown`.
+
+## Puzzle packs
+
+Use one LF-terminated seed line per board. Its tab-separated fields are
+width (4 or 9), seed (0 through 999999999) and trial credits (1 through 8).
+Write decimal integers without leading zeros. Seed order and repetitions
+are significant. A pack contains one LF-terminated record per seed line.
+
+```text
+B1<TAB>ordinal<TAB>width<TAB>seed<TAB>credits<TAB>J1 journal<TAB>R1 final proof
+```
+
+The ordinal starts at 1. The library checks it and the seed fields against
+the external list. It generates the journal with `J`, solves its final
+puzzle with `P`, then checks the complete uniqueness claim with `K`.
+Every accepted deletion has already passed its independent reader.
+
+`L<TAB>width<TAB>seed<TAB>credits<TAB>journal<TAB>proof` replays a record
+and returns `ok` or `error`. The valvalia replay module regenerates the
+source and order, checks each trial proof against the previous accepted
+grid, checks every transition, and checks that the final puzzle and its
+unique witness match. It uses no search stack. Rust independently
+re-solves the completed trials as part of this operation.
+
+A complete record ends at LF. Resume replays each completed record before
+extending the file. If the final line lacks LF, generate that one record
+again and append only a matching fragment's missing suffix. Extra data,
+wrong keys and mismatched fragments fail. A completed prefix can therefore
+be checked without the original producer. Use a single writer per pack.
+The file is flushed per line. Crash durability depends on its filesystem.
+
+The library reads at most 15 seed bytes and 4,000,065 pack bytes per
+`readline`. It refuses records over 4,000,064 bytes including LF and
+ordinals above 999999999. With the bounded commands above, a constant
+number of single-record buffers suffice independently of pack length.
+Python and engine overhead are additional. The command reports peak
+record bytes and Linux maximum resident sizes for its process and largest
+child separately. These measurements include startup. They do not imply
+a hard process memory limit.

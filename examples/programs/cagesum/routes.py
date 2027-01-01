@@ -33,10 +33,11 @@ def run(command, data=b"", timeout=300):
     return p.stdout, elapsed
 
 
-def routes(directory):
+def routes(directory, announce=True):
     build = Path(directory).resolve()
     compiler = Path(os.environ["VALVALIA_COMPILER"]).resolve()
-    print("host", platform.node(), "compiler", sha256(compiler.read_bytes()).hexdigest())
+    if announce:
+        print("host", platform.node(), "compiler", sha256(compiler.read_bytes()).hexdigest())
     return {
         "rust": [build / "reference"],
         "native": [build / "native"],

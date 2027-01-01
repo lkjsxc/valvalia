@@ -158,3 +158,34 @@ startup and all trials for one board.
 Step `9` checks the [two hand audits](RECORDS.md#two-hand-audits), the
 required witness pairs, bounded unknowns and 14 report changes. Try
 `printf 'M\t8\t%s\n' "$(cat "$P/unique.txt")" | "$B/native"`.
+
+## Streaming packs
+
+Use [pack.py](pack.py) with the same build directory. Run in a fresh
+directory for the seed and pack files, with `P` and `B` pointing to the
+source and build directories. An example from the repository root follows.
+
+```sh
+D=$(mktemp -d)
+printf '4\t98021\t8\n' > "$D/seeds"
+python3 -B "$P/pack.py" "$B" native create "$D/seeds" "$D/pack"
+printf '9\t98001\t3\n' >> "$D/seeds"
+python3 -B "$P/pack.py" "$B" native resume "$D/seeds" "$D/pack"
+python3 -B "$P/pack.py" "$B" rust replay "$D/seeds" "$D/pack"
+```
+
+The library exposes `transfer(command, seeds, pack, mode, timeout=900)`
+for binary streams. Start at offset zero with a readable, seekable pack
+and grant write access for create and resume. Use `--timeout` on the
+command line to set the per-command allowance in seconds. Time is reported
+separately for generation including removals, solving, verification and
+replay. See [pack format](RECORDS.md#puzzle-packs) for limits and recovery.
+
+Run `python3 -B "$P/regress.py" "$B" 10` for all stages, including the
+309 original cases and a pack of 20 new 9×9 and two 4×4 boards. The
+driver compares clean and resumed bytes and replays the complete
+pack read-only. It reconstructs all 1,652 trial decisions, validates
+their witnesses and checks damaged journals. Every large proof is also
+tested on the next puzzle with its original header and a rewritten one.
+The driver reports phase timings, proof sizes and memory. The suite
+runs one board at a time for journal and pack operations.
