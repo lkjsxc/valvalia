@@ -9,10 +9,10 @@ count=0
 finish() {
     status=$?
     rm -rf -- "$work"
-    if [ "$status" = 0 ] && [ "$count" = 15 ]; then
-        echo "task witness complete ($count/15)"
+    if [ "$status" = 0 ] && [ "$count" = 19 ]; then
+        echo "task witness complete ($count/19)"
     else
-        echo "task witness failed ($count/15, exit $status)" >&2
+        echo "task witness failed ($count/19, exit $status)" >&2
         exit 1
     fi
 }
@@ -144,9 +144,26 @@ mod task {
         });
         commit(state, first, second);
     }
+
+    // Sequential model. Evaluate every job before choosing the first error.
+    pub fn try_update_many<S, I, P, E, R>(
+        state: &mut S, jobs: Vec<I>, propose: impl Fn(usize, &S, I) -> Result<P, E>,
+        commit: impl FnOnce(&mut S, Vec<P>) -> R,
+    ) -> Result<R, (usize, E)> {
+        let mut replies: Vec<_> = jobs.into_iter().enumerate()
+            .map(|(i, job)| propose(i, state, job)).collect();
+        if let Some(i) = replies.iter().position(Result::is_err) {
+            let error = replies.remove(i).err().unwrap();
+            for reply in replies { drop(reply); }
+            return Err((i, error));
+        }
+        let values = replies.into_iter().map(|reply| reply.ok().unwrap()).collect();
+        Ok(commit(state, values))
+    }
 }
 RS
-cases='owned shared update nested transfer pipeline fanout request_reply merge_seq filtered pool_cache versioned shutdown stream wake_ring'
+cases='owned shared update proposals proposal_batches proposal_borrow proposal_counters
+       nested transfer pipeline fanout request_reply merge_seq filtered pool_cache versioned shutdown stream wake_ring'
 for name in $cases; do
     file=tests/conformance/task/$name.vva
     echo "mod $name {"

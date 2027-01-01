@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+use std::cell::Cell;
+use std::task;
+fn main() {
+    let mut state = Cell::new(3usize);
+    let jobs: Vec<usize> = Vec::new();
+    let _: Result<(), (usize, ())> = task::try_update_many(&mut state, jobs,
+        |_, old, n| Ok(old.replace(n)), |_, _| ());
+}

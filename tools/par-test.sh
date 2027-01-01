@@ -50,7 +50,8 @@ for case in stored_views result_views capture_chunks; do
     grep -Eq '^@[^ ]+ par$' "$work/$case.vvair"
 done
 # The scoped API must still lower to a real pair at every grant width.
-for case in nested update priority worker_trap fanout request_reply pool_cache versioned stream; do
+for case in nested update proposals proposal_batches proposal_counters proposal_trap \
+    priority worker_trap fanout request_reply pool_cache versioned stream; do
     "$compiler" ir "tests/conformance/task/$case.vva" --library-dir library -o "$work/$case.vvair"
     grep -Eq '^@[^ ]+ par$' "$work/$case.vvair"
 done
@@ -93,6 +94,12 @@ for engine in interpreter native; do
         test "$(cat "$work/out")" = 1234
         "$compiler" run "$work/update.vvair" --engine "$engine" "$@" > "$work/out"
         test "$(cat "$work/out")" = 346
+        "$compiler" run "$work/proposals.vvair" --engine "$engine" "$@" > "$work/out"
+        test "$(cat "$work/out")" = 19
+        "$compiler" run "$work/proposal_batches.vvair" --engine "$engine" "$@" > "$work/out"
+        test "$(cat "$work/out")" = 42
+        "$compiler" run "$work/proposal_counters.vvair" --engine "$engine" "$@" > "$work/out"
+        test "$(cat "$work/out")" = 128
         "$compiler" run "$work/fanout.vvair" --engine "$engine" "$@" > "$work/out"
         test "$(cat "$work/out")" = 171
         "$compiler" run "$work/request_reply.vvair" --engine "$engine" "$@" > "$work/out"
@@ -109,7 +116,7 @@ for engine in interpreter native; do
         "$compiler" run "$work/log_chunks.vvair" --engine "$engine" --grant input --grant out "$@" \
             < "$work/utf8" > "$work/out"
         cmp "$work/totals" "$work/out"
-        for case in traps priority worker_trap; do
+        for case in traps priority worker_trap proposal_trap; do
             line=5
             if [ "$case" = traps ]; then line=4; fi
             if "$compiler" run "$work/$case.vvair" --engine "$engine" "$@" > "$work/out" 2> "$work/err"; then

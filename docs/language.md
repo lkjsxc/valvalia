@@ -5471,6 +5471,27 @@ The programmer chooses how to combine the results.
 [Appending two proposals](../tests/conformance/task/update.vva) preserves argument order
 at every width. [Rust comparison](../tools/task-witness.sh)
 
+`std::task::try_update_many(&mut state, jobs, propose, commit)` consumes a
+`Vec<I>`. Each job calls `propose(index, &state, job) -> Result<P, E>`
+once, reading the same state. A returned error leaves the other jobs running.
+After they join, the owner selects the error with the lowest zero-based index,
+drops every other reply in input order and returns `Err((index, error))`
+without changing the state. On success the owner calls
+`commit(&mut state, Vec<P>) -> R` once with the proposals in input order
+and returns `Ok(result)`. [Empty input](../tests/conformance/task/proposal_batches.vva)
+still calls commit. A [proposal trap](../tests/conformance/task/proposal_trap.vva)
+prevents commit even after a typed error. A commit that traps can already
+have changed the state.
+
+The [paired call](#paired-calls) rules apply to the proposal function and
+its inputs and replies at every batch size. Jobs and captures can
+[borrow](../tests/conformance/task/proposal_borrow.vva). The three output
+types `P`, `E` and `R` require `'static`, so none can borrow the state.
+Both kinds of reply must permit destruction. Storage grows linearly
+with the number of jobs. The owner decides how to validate and combine
+[proposed deltas](../tests/conformance/task/proposals.vva) and can return
+[each prefix value](../tests/conformance/task/proposal_counters.vva).
+
 ### Ordered message batches
 
 `std::task::phase(inputs, produce)` consumes a `Vec<I>`. For each input

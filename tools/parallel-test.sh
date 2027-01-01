@@ -102,6 +102,30 @@ for case in traps second; do
     done
 done
 
+# Observe each successive discard without passing a shared log through par.
+# The first error belongs to the caller. All other replies drop by index.
+source=tests/conformance/task/proposal_drop.vva
+"$compiler" ir "$source" --library-dir library --no-store -o "$work/drop.vvair"
+grep -Eq '^@[^ ]+ par$' "$work/drop.vvair"
+for entry in main second last; do
+    case $entry in
+        main) site=12; message='first success' ;;
+        second) site=13; message='second error' ;;
+        last) site=14; message='last success' ;;
+    esac
+    for width in 1 3; do
+        args=("$work/drop.vvair" --entry "$entry" --grant errors --grant "threads=$width" --no-store)
+        rc=0
+        "$compiler" run "${args[@]}" --engine interpreter > "$work/out" 2> "$work/expected" || rc=$?
+        [[ $rc == 1 && ! -s "$work/out" ]]
+        grep -Eq "^$source:$site: R[0-9]+ $message$" "$work/expected"
+        "$compiler" build "${args[@]}" -o "$work/drop"
+        check_trap "$work/drop"
+        control "$work/drop" refused
+        check_trap "$work/drop.refused"
+    done
+done
+
 # Trap in a sibling of a sibling. Reclaim both stacks before reporting
 # the original file and line to the root's granted diagnostic stream.
 for kind in heap stack; do
