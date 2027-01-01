@@ -293,6 +293,11 @@ Extend the callable input proof to bounded type parameters and multiple inputs.
 
 ## Programs
 
+The [Wayland window](../examples/programs/wayland/README.md) sends one
+anonymous XRGB8888 buffer over a Unix socket. Headless Weston 13 captured
+all 76,800 expected pixels on both engines. Five native peer cases cover
+the handshake and malformed input.
+
 [QOI](../examples/qoi/README.md) encodes and decodes RGB and RGBA with
 empty authority ceilings. Both engines split 63 opaque black pixels into
 runs of 62 and 1. The [external check](../examples/qoi/check.py) compares

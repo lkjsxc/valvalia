@@ -1,0 +1,200 @@
+//! One fixed-size xdg_toplevel. All bound interfaces use version 1.
+//! IDs belong to this client and are never reused. Registry names come from the server.
+const DISPLAY: u32 = 1;
+const REGISTRY: u32 = 2;
+const SYNC: u32 = 3;
+const COMPOSITOR: u32 = 4;
+const SHM: u32 = 5;
+const WM: u32 = 6;
+const SURFACE: u32 = 7;
+const XDG: u32 = 8;
+const TOP: u32 = 9;
+const POOL: u32 = 10;
+const BUFFER: u32 = 11;
+const FRAME: u32 = 12;
+
+const WIDTH: u32 = 320;
+const HEIGHT: u32 = 240;
+const STRIDE: u32 = WIDTH * 4;
+const ENODEV: i64 = 19;
+const EPIPE: i64 = 32;
+const EPROTO: i64 = 71;
+const ETIMEDOUT: i64 = 110;
+const TIMEOUT: usize = 15_000_000_000;
+
+fn word(bytes: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+}
+
+struct Wire {
+    socket: File,
+    clock: Clock,
+    deadline: usize,
+}
+
+impl Wire {
+    fn send(&mut self, object: u32, opcode: u32, body: &[u8], files: Vec<File>) -> Result<(), i64> {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&object.to_le_bytes());
+        let header = (((8 + body.len()) as u32) << 16) | opcode;
+        bytes.extend_from_slice(&header.to_le_bytes());
+        bytes.extend_from_slice(body);
+        let mut sent = self.socket.send_message(&bytes, files, self.deadline)?;
+        if sent == 0 { return Err(EPIPE); }
+        // Rights travel only with the first successful prefix.
+        while sent < bytes.len() {
+            let count = self.socket.send_message(&bytes[sent..], Vec::new(), self.deadline)?;
+            if count == 0 { return Err(EPIPE); }
+            sent += count;
+        }
+        Ok(())
+    }
+
+    fn request(&mut self, object: u32, opcode: u32, args: &[u32]) -> Result<(), i64> {
+        let mut bytes = Vec::new();
+        for arg in args { bytes.extend_from_slice(&(*arg).to_le_bytes()); }
+        self.send(object, opcode, &bytes, Vec::new())
+    }
+
+    // Read exactly one header or body, leaving coalesced events on the stream.
+    // None of the subscribed events carry descriptors. Only boundary EOF is clean.
+    fn read(&mut self, bytes: &mut [u8], idle: bool) -> Result<bool, i64> {
+        let mut at = 0usize;
+        while at < bytes.len() {
+            let (count, files) = match self.socket.receive_message(&mut bytes[at..], 0usize, self.deadline) {
+                Ok(pair) => pair,
+                Err(errno) => {
+                    if errno != ETIMEDOUT || !idle || at != 0 { return Err(errno); }
+                    self.deadline = self.clock.nanoseconds()? + TIMEOUT;
+                    continue;
+                }
+            };
+            drop(files);
+            if count == 0 {
+                if at == 0 { return Ok(false); }
+                return Err(EPROTO);
+            }
+            if idle && at == 0 { self.deadline = self.clock.nanoseconds()? + TIMEOUT; }
+            at += count;
+        }
+        Ok(true)
+    }
+
+    fn bind(&mut self, global: Option<u32>, interface: &str, id: u32) -> Result<(), i64> {
+        let Some(name) = global else { return Err(ENODEV); };
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&name.to_le_bytes());
+        bytes.extend_from_slice(&((interface.len() + 1) as u32).to_le_bytes());
+        bytes.extend_from_slice(interface.as_bytes());
+        bytes.push(0);
+        while bytes.len() % 4 != 0 { bytes.push(0); }
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        bytes.extend_from_slice(&id.to_le_bytes());
+        self.send(REGISTRY, 0, &bytes, Vec::new())
+    }
+
+    fn present(&mut self, backing: File) -> Result<(), i64> {
+        let mut pool = Vec::new();
+        pool.extend_from_slice(&POOL.to_le_bytes());
+        pool.extend_from_slice(&(STRIDE * HEIGHT).to_le_bytes());
+        let mut files = Vec::new();
+        files.push(backing);
+        self.send(SHM, 0, &pool, files)?; // create_pool, fd in SCM_RIGHTS
+        self.request(POOL, 0, &[BUFFER, 0, WIDTH, HEIGHT, STRIDE, 1])?; // XRGB8888
+        self.request(POOL, 1, &[])?; // the buffer keeps the mapping alive
+        self.request(SURFACE, 1, &[BUFFER, 0, 0])?;
+        self.request(SURFACE, 2, &[0, 0, WIDTH, HEIGHT])?;
+        self.request(SURFACE, 3, &[FRAME])?;
+        self.request(SURFACE, 6, &[])
+    }
+}
+
+struct Globals { compositor: Option<u32>, shm: Option<u32>, wm: Option<u32> }
+
+impl Globals {
+    fn announce(&mut self, data: &[u8]) -> Result<(), i64> {
+        if data.len() < 16 { return Err(EPROTO); }
+        let name = word(data, 0);
+        let n = word(data, 4) as usize;
+        if n == 0 || 12 + (n + 3) / 4 * 4 != data.len() || data[7 + n] != 0 {
+            return Err(EPROTO);
+        }
+        if word(data, data.len() - 4) == 0 { return Err(EPROTO); }
+        let interface = &data[8..7 + n];
+        if interface == b"wl_compositor" { self.compositor = Some(name); }
+        if interface == b"wl_shm" { self.shm = Some(name); }
+        if interface == b"xdg_wm_base" { self.wm = Some(name); }
+        Ok(())
+    }
+}
+
+fn run(mut wire: Wire, mut storage: TemporaryFiles, out: &mut Stdout) -> Result<(), i64> {
+    let mut file = storage.temporary_file()?;
+    let mut row = Vec::new();
+    for _ in 0..WIDTH { row.extend_from_slice(&0xff123456u32.to_le_bytes()); }
+    for _ in 0..HEIGHT { file.write_all(&row)?; }
+    let mut backing = Some(file);
+
+    wire.deadline = wire.clock.nanoseconds()? + TIMEOUT;
+    wire.request(DISPLAY, 1, &[REGISTRY])?;
+    wire.request(DISPLAY, 0, &[SYNC])?;
+    let mut globals = Globals { compositor: None, shm: None, wm: None };
+    let mut opened = false;
+    let mut done = false;
+    loop {
+        // Idle windows may wait indefinitely. Bound a partial event and all startup I/O.
+        let now = wire.clock.nanoseconds()?;
+        if done { wire.deadline = now + TIMEOUT; }
+        else if now >= wire.deadline { return Err(ETIMEDOUT); }
+        let mut header = [0u8; 8];
+        if !wire.read(&mut header, done)? {
+            if done { return Ok(()); }
+            return Err(EPROTO);
+        }
+        let object = word(&header, 0);
+        let tag = word(&header, 4);
+        let opcode = tag & 65535;
+        let size = (tag >> 16) as usize;
+        if size < 8 || size % 4 != 0 { return Err(EPROTO); }
+        let mut data = vec![0u8; size - 8];
+        if !wire.read(&mut data, false)? { return Err(EPROTO); }
+        if object == DISPLAY && opcode == 0 { return Err(EPROTO); }
+        if object == REGISTRY && opcode == 0 && !opened {
+            globals.announce(&data)?;
+        } else if object == SYNC && opcode == 0 {
+            if opened || data.len() != 4 { return Err(EPROTO); }
+            wire.bind(globals.compositor, "wl_compositor", COMPOSITOR)?;
+            wire.bind(globals.shm, "wl_shm", SHM)?;
+            wire.bind(globals.wm, "xdg_wm_base", WM)?;
+            wire.request(COMPOSITOR, 0, &[SURFACE])?;
+            wire.request(WM, 2, &[XDG, SURFACE])?;
+            wire.request(XDG, 1, &[TOP])?;
+            wire.request(TOP, 7, &[WIDTH, HEIGHT])?; // set_max_size
+            wire.request(TOP, 8, &[WIDTH, HEIGHT])?; // set_min_size
+            wire.request(SURFACE, 6, &[])?; // initial commit must have no buffer
+            opened = true;
+        } else if object == WM && opcode == 0 {
+            if !opened || data.len() != 4 { return Err(EPROTO); }
+            wire.request(WM, 3, &[word(&data, 0)])?; // pong
+        } else if object == XDG && opcode == 0 {
+            if !opened || data.len() != 4 { return Err(EPROTO); }
+            wire.request(XDG, 4, &[word(&data, 0)])?; // ack_configure
+            if let Some(file) = backing.take() { wire.present(file)?; }
+        } else if object == FRAME && opcode == 0 {
+            if backing.is_some() || done || data.len() != 4 { return Err(EPROTO); }
+            out.write(b"frame done\n");
+            done = true;
+        } else if object == TOP && opcode == 1 {
+            if !opened || !data.is_empty() { return Err(EPROTO); }
+            return Ok(());
+        }
+    }
+}
+
+pub fn main(socket: File, storage: TemporaryFiles, clock: Clock, mut out: Stdout, mut exit: ExitStatus) {
+    let wire = Wire { socket, clock, deadline: 0 };
+    if let Err(errno) = run(wire, storage, &mut out) {
+        out.write(format!("Wayland errno {}\n", errno).as_bytes());
+        exit.set_status(1);
+    }
+}
