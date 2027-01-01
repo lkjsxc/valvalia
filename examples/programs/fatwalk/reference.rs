@@ -408,12 +408,132 @@ fn append_orphans(card: &Card, owners: &Owners, out: &mut String) {
     assert!(pending.is_empty());
 }
 
+// A damaged terminal link taints its source. For a cycle, taint the
+// whole repeated component, including the initial visit to its head.
+fn readable<'a>(card: &Card, row: &'a Entry, owners: &Owners) -> &'a [usize] {
+    let path = &row.chain;
+    let bound = match row.reason {
+        "loop" => {
+            let start = le(&card.tables[0][2 * path.last().unwrap()..]);
+            path.iter().position(|&c| c == start).unwrap()
+        }
+        "bad" | "reserved" | "free" | "invalid" | "mirror" => path.len().saturating_sub(1),
+        _ => path.len(),
+    };
+    let limit = bound.min(row.size.div_ceil(card.blocks[0].len()));
+    let cut = path[..limit].iter().position(|n| owners[n].len() > 1);
+    &path[..cut.unwrap_or(limit)]
+}
+
+fn append_plans(card: &Card, rows: &[Entry], owners: &Owners, out: &mut String) {
+    for row in rows.iter().filter(|r| !r.dir) {
+        let mut left = row.size;
+        let mut spans: Vec<(usize, usize)> = Vec::new();
+        for &c in readable(card, row, owners) {
+            let block = card.blocks[c - 2];
+            let at = card.offset(block);
+            let len = left.min(block.len());
+            match spans.last_mut() {
+                Some((base, n)) if *base + *n == at => *n += len,
+                _ => spans.push((at, len)),
+            }
+            left -= len;
+        }
+        let mut parts: Vec<_> = spans.iter().map(|(a, n)| format!("{a}+{n}")).collect();
+        if parts.is_empty() {
+            parts.push("-".into());
+        }
+        *out += &format!(
+            "plan\t{}\t{}\t{}\t{}\n",
+            row.slot,
+            row.size,
+            row.size - left,
+            parts.join(",")
+        );
+    }
+}
+
+fn number(s: &str) -> Check<usize> {
+    s.parse::<usize>().map_err(|_| "plan")
+}
+
+// Consume the candidate's numeric ranges. Independently visit the snapshot's
+// actual cluster slices and compare both their physical positions and bytes.
+fn verify_plans(card: &Card) -> Check<String> {
+    let mut input = String::new();
+    std::io::stdin()
+        .take(1_048_577)
+        .read_to_string(&mut input)
+        .map_err(|_| "plan")?;
+    if input.len() > 1_048_576 || (!input.is_empty() && !input.ends_with('\n')) {
+        return Err("plan");
+    }
+    let rows = scan(card)?;
+    let owners = reverse(&rows);
+    let mut plans = input.split_terminator('\n');
+    let mut files = 0;
+    let mut bytes = 0;
+    for row in rows.iter().filter(|r| !r.dir) {
+        let fields: Vec<_> = plans.next().ok_or("plan")?.split('\t').collect();
+        if fields.len() != 5
+            || fields[0] != "plan"
+            || number(fields[1])? != row.slot
+            || number(fields[2])? != row.size
+        {
+            return Err("plan");
+        }
+        let path = readable(card, row, &owners);
+        let unit = card.blocks[0].len();
+        let expected = row.size.min(path.len() * unit);
+        if number(fields[3])? != expected || (fields[4] == "-") != path.is_empty() {
+            return Err("plan");
+        }
+        let mut reconstructed = Vec::new();
+        if !path.is_empty() {
+            for part in fields[4].split(',') {
+                let (start, count) = part.split_once('+').ok_or("plan")?;
+                let (start, count) = (number(start)?, number(count)?);
+                if count == 0 || count > expected - reconstructed.len() {
+                    return Err("plan");
+                }
+                let end = start.checked_add(count).ok_or("plan")?;
+                let bytes = card.volume.get(start..end).ok_or("plan")?;
+                for (i, segment) in bytes.chunks(unit).enumerate() {
+                    let position = reconstructed.len();
+                    let block = card.blocks[path[position / unit] - 2];
+                    if start + i * unit != card.offset(block)
+                        || segment.len() != unit.min(expected - position)
+                    {
+                        return Err("plan");
+                    }
+                    reconstructed.extend_from_slice(segment);
+                }
+            }
+        }
+        if reconstructed.len() != expected {
+            return Err("plan");
+        }
+        for (&cluster, got) in path.iter().zip(reconstructed.chunks(unit)) {
+            let actual = card.blocks[cluster - 2];
+            if &actual[..got.len()] != got {
+                return Err("plan");
+            }
+        }
+        bytes += expected;
+        files += 1;
+    }
+    if plans.next().is_some() {
+        return Err("plan");
+    }
+    Ok(format!("verified\t{files}\t{bytes}\n"))
+}
+
 enum Work<'a> {
     Entries(&'a [u8], String, usize),
     Cluster(usize, String, usize),
 }
 
-fn index(card: Card) -> Check<String> {
+fn scan(card: &Card) -> Check<Vec<Entry>> {
     let mut work = vec![Work::Entries(card.root, String::new(), 0)];
     let mut visited = HashSet::new();
     let mut rows = vec![];
@@ -498,6 +618,11 @@ fn index(card: Card) -> Check<String> {
             reason,
         });
     }
+    Ok(rows)
+}
+
+fn index(card: &Card) -> Check<String> {
+    let rows = scan(card)?;
     let owners = reverse(&rows);
     let mut conflicts = vec![BTreeSet::new(); rows.len()];
     for group in owners.values().filter(|list| list.len() > 1) {
@@ -529,8 +654,9 @@ fn index(card: Card) -> Check<String> {
     card.append_map(&mut text);
     card.append_copies(&mut text);
     append_slots(&rows, &mut text);
-    append_owners(&card, &rows, &owners, &mut text);
-    append_orphans(&card, &owners, &mut text);
+    append_owners(card, &rows, &owners, &mut text);
+    append_orphans(card, &owners, &mut text);
+    append_plans(card, &rows, &owners, &mut text);
     Ok(text)
 }
 
@@ -567,7 +693,11 @@ fn run() -> Check<String> {
             dword(&b[32..])
         ));
     }
-    index(Card::parse(&image)?)
+    let card = Card::parse(&image)?;
+    if std::env::args().nth(1).as_deref() == Some("--verify") {
+        return verify_plans(&card);
+    }
+    index(&card)
 }
 
 fn main() {

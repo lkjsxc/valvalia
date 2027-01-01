@@ -602,6 +602,47 @@ fn orphans(out: &mut String, g: &Layout, t: &Tables, o: &Owners) {
     }
 }
 
+fn add_range(list: &mut String, at: usize, count: usize) {
+    if count == 0 { return; }
+    if !list.is_empty() { list.push(','); }
+    list.push_str(&format!("{}+{}", at, count));
+}
+
+// Plan only. The reader never opens a destination or dereferences a payload.
+fn plans(out: &mut String, g: &Layout, w: &Walk, o: &Owners) {
+    let unit = g.stride * SECTOR;
+    for row in &w.rows {
+        if row.directory { continue; }
+        let cycle = if row.status == "loop" {
+            word(&w.tables.first, 2 * row.chain[row.chain.len() - 1])
+        } else { 0 };
+        let mut list = String::new();
+        let mut covered = 0;
+        let mut first = 0;
+        let mut count = 0;
+        for &c in &row.chain {
+            if covered == row.size || c == cycle || shared(o, c) || disagrees(&w.tables, c) {
+                break;
+            }
+            let next = word(&w.tables.first, 2 * c);
+            if next < 2 || (next >= g.end && next < 0xfff8) { break; }
+            let at = g.data * SECTOR + (c - 2) * unit;
+            let n = unit.min(row.size - covered);
+            if count != 0 && at == first + count {
+                count += n;
+            } else {
+                add_range(&mut list, first, count);
+                first = at;
+                count = n;
+            }
+            covered += n;
+        }
+        add_range(&mut list, first, count);
+        if list.is_empty() { list.push('-'); }
+        out.push_str(&format!("plan\t{}\t{}\t{}\t{}\n", row.slot, row.size, covered, list));
+    }
+}
+
 fn catalog(file: &mut ReadFile) -> Result<String, &'static str> {
     let g = geometry(file)?;
     let tables = read_tables(file, &g)?;
@@ -633,6 +674,7 @@ fn catalog(file: &mut ReadFile) -> Result<String, &'static str> {
     let owners = reverse(&g, &w.rows);
     ownership(&mut result, &g, &w.tables, &owners);
     orphans(&mut result, &g, &w.tables, &owners);
+    plans(&mut result, &g, &w, &owners);
     Ok(result)
 }
 

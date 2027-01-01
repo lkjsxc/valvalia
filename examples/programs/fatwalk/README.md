@@ -109,6 +109,15 @@ order within each pass. Stop at `end`, `invalid`, `claimed`, `free`,
 `bad`, `reserved`, `uncertain`, a `join` to a prior path or a `cycle`
 in this path. Each orphan appears exactly once.
 
+A file's `plan` row gives the short slot byte offset, logical size,
+readable prefix length and comma-separated `byteOffset+byteCount`
+ranges, or `-`. Merge contiguous bytes in logical order and clip to
+the file size. Stop before shared clusters, disagreements and clusters
+whose own word is free, bad, reserved or invalid. For a loop, stop
+before the first occurrence of the repeated target. An early normal
+end retains the available prefix. Surplus data is never planned.
+The ranges express allocation evidence only. No payload is extracted.
+
 Per-record damage leaves exit status zero. Fatal failures emit no rows,
 one code plus LF on stderr and exit 2. The codes are `io`, `truncated`
 (short boot or declared volume), `unsupported` (geometry or signature),
@@ -190,3 +199,11 @@ independently. Shortening the shared span by one cluster must fail.
 plus free and end into disjoint regions. Check the partition against
 the raw FAT, every path edge, joins and each termination. A changed
 partition total must fail.
+
+`compare.py 7` checks 38 files at both cluster widths, including
+zero, exact and adjacent sizes. After every successful inventory,
+the Rust witness takes the published `plan` rows on standard input,
+reads each range from the same generated image and compares offsets
+and reconstructed bytes to its own cluster walk. It must reject a
+one-sector shift. The witness reads at most 1 MiB of plan text plus
+one overflow byte, enough for 8,192 claims and 128 file headers.

@@ -12,6 +12,7 @@ import sys
 import time
 
 import batch
+import payloads
 import orphans
 import owners
 import longnames
@@ -27,6 +28,7 @@ STAGES = {
     4: (longnames, 2),
     5: (owners, 2),
     6: (orphans, 1),
+    7: (payloads, 2),
 }
 AUDITS = [
     regions.audit,
@@ -34,6 +36,7 @@ AUDITS = [
     longnames.audit,
     owners.check_owners,
     orphans.partition,
+    payloads.audit,
 ]
 CONTROL = {"golden", "owner-groups", "directory-cycle", "missing", "last-short", "damage"}
 # SHA-256 of concatenated binary stdout digests from the original three-way replay.
@@ -122,9 +125,32 @@ class Replay:
         self.records = 0
         self.mutations = 0
         self.routes = Counter()
+        self.files = self.payload = self.witnesses = 0
         self.times = {key: [] for key in ROUTES}
 
-    def run(self, label, data, *, bpb=None, timed=False):
+    def verify_plans(self, text, unchanged, shift):
+        plans = [row for row in text.splitlines(keepends=True) if row.startswith(b"plan\t")]
+        size = sum(int(row.split(b"\t")[3]) for row in plans)
+        result, _ = invoke([*ROUTES["rust"], "--verify"], b"".join(plans))
+        unchanged()
+        compare("reconstructed payloads", (0, f"verified\t{len(plans)}\t{size}\n".encode(), b""), result)
+        self.witnesses += 1
+        self.files += len(plans)
+        self.payload += size
+        if shift:
+            i = next(i for i, row in enumerate(plans) if b"+" in row)
+            fields = plans[i].split(b"\t")
+            first, rest = fields[4].split(b"+", 1)
+            fields[4] = str(int(first)+512).encode() + b"+" + rest
+            plans[i] = b"\t".join(fields)
+            wrong, _ = invoke([*ROUTES["rust"], "--verify"], b"".join(plans))
+            unchanged()
+            compare("one-sector shift", (2, b"", b"plan\n"), wrong)
+            self.mutations += 1
+            print(f"rejected one-sector shift from {int(first)} to {int(first)+512}")
+        return {"files": len(plans), "bytes": size, "shift": shift}
+
+    def run(self, label, data, *, bpb=None, timed=False, shift=False):
         order = list(ROUTES)
         k = self.total % len(order)
         results = {}
@@ -146,6 +172,7 @@ class Replay:
             for route in ("native", "interpreter"):
                 compare(f"{label} {route}", results["rust"], results[route])
             if results["native"][0] == 0:
+                meta["payload"] = self.verify_plans(results["native"][1], unchanged, shift)
                 for audit in AUDITS:
                     audit(data, results["native"][1])
         print(json.dumps(meta), file=self.log, flush=True)
@@ -154,8 +181,8 @@ class Replay:
             print(f"matched={self.total} last={label}", flush=True)
         return results["native"]
 
-    def inventory(self, label, data):
-        code, text, err = self.run(label, data)
+    def inventory(self, label, data, *, shift=False):
+        code, text, err = self.run(label, data, shift=shift)
         require(code == 0 and text and not err, f"{label} inventory error {err!r}")
         return text
 
@@ -233,6 +260,7 @@ def main():
             return 1
     print(f"complete expected={wanted} completed={replay.total} results={2*replay.total} "
           f"records={replay.records} fatal={replay.fatal} mutations={replay.mutations} "
+          f"verified={replay.witnesses} files={replay.files} bytes={replay.payload} "
           f"routes={dict(replay.routes)}")
     return 0
 
