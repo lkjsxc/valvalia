@@ -115,7 +115,15 @@ compares the macOS hello and [string slice](../tests/conformance/container_views
 objects emitted by the native x86-64 compiler and the AArch64 compiler
 under QEMU, byte for byte.
 
-The first check runs in the ordinary gate. A rejected IR borrow must give
+The [source comparison](native-targets.md#compiling-hello-from-source)
+also runs the compiler under the interpreter. At `a6425bd4d`, all three
+compiler hosts produced the same 40,256-byte hello object from source
+and the same 30,600-byte string slice object from serialized IR.
+The interpreter invocation for hello took 12,693 seconds with peak RSS
+of 7,179,526,144 bytes on a shared x86-64 Linux host. This includes
+preparing the compiler.
+
+The ordinary gate runs `--emit-only`. A rejected IR borrow must give
 the same diagnostic under `check` and under `build` for every target.
 A separate Python reader inspects the sections, symbols, entry
 instructions, relocation pairs and all three pointer slots in the
@@ -138,8 +146,17 @@ diagnostics. A refused heap resize must leave the original allocation
 readable until the allocation trap exits.
 
 The model runs the [closed compiler checks](../src/closed_semantics.vva)
-from serialized IR containing unused file and process helpers. It also
-runs the [example inputs](../tests/fixtures/aarch64/programs.py)
+from serialized IR containing unused file and process helpers. At
+`a6425bd4d`, all 33 checks passed from the same 20,959,320-byte IR on
+the interpreter, native x86-64, QEMU AArch64 and this model. The
+separate interpreter comparison took 4,835 seconds on Linux x86-64.
+
+```sh
+target/valvalia ir src/closed_semantics.vva --no-store -o target/closed.vvair
+target/valvalia run target/closed.vvair --engine interpreter --no-store
+```
+
+The model also runs the [example inputs](../tests/fixtures/aarch64/programs.py)
 against the interpreter. For the [conformance cases](../tests/fixtures/aarch64/conformance.py)
 it compares expected results, trap sites and output bytes with x86-64.
 A thread grant must give `E_TARGET` and leave no object. The model uses

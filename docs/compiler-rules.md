@@ -382,9 +382,11 @@ admission and execution, and retain refusal controls for diagnostic changes.
   the producer's move history; do not alter checker structural-drop semantics.
 - Keep encoding separate. Native execution assumes checked IR and sealed runtime only. Test
  imports to retain interpreter independence.
-- The current backend uses direct x86-64 selection. Materialize source locations on cold
- failures. Allocation and stack failures may use a static function location. Reject
- unencodable rel32 calls and branches with a located error.
+- The native selector shares operations between x86-64 and [AArch64](native-targets.md).
+ Materialize source locations on cold failures. Allocation and stack failures may use a
+ static function location. Report unencodable displacements at the use site. Check
+ rel32 calls and branches on x86-64, direct branches on AArch64 and page displacements
+ when the AArch64 emitter resolves addresses itself.
 - Use whole-function scalar linear scan across blocks and loops. Put aggregates and
  address-taken locals in frames. Keep volatile values across modeled non-clobbers only and
  save only selected callee-saved registers.
@@ -415,10 +417,14 @@ admission and execution, and retain refusal controls for diagnostic changes.
 - Keep aggregates and vector elements inline. Represent views by addresses or address/count
  pairs. Use machine-stack frames and retain bounds, arithmetic, division, UTF-8, tag and stack
  checks.
-- Grow allocator regions geometrically, reuse size classes and mremap dedicated large blocks.
- Reserve stack up to its [ceiling](language.md#stack-ceiling) above the mapping arena, halve refused
- requests, return unused reservation on heap refusal and regrow when needed. Never move live stack addresses.
- Keep the [owned Linux guard and frame charges](native-stack.md) intact in both linkers.
+- Grow allocator regions geometrically and reuse size classes. Never move live stack addresses.
+ On Linux, use mremap for dedicated large blocks. Reserve stack up to its
+ [ceiling](language.md#stack-ceiling) above the mapping arena, halve refused requests,
+ return unused reservation on heap refusal and regrow when needed. Keep the
+ [owned Linux guard and frame charges](native-stack.md) intact in both linkers.
+ On [macOS](macos-arm64.md#link-and-call-contract), keep the accepted guarded stack
+ mapping fixed. When resizing a heap mapping, retain the old mapping until its
+ live prefix has been copied to the replacement.
 - Treat a located R0008 as insufficient evidence of growing recursion. Body instantiation
  already has a queue. The [1M refusal](../bench/compiler-scale-refusal-62fa76f4.md) lacks the
  final mapping reason.

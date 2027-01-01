@@ -10,7 +10,8 @@
 - [Linux AArch64](native-targets.md) can build the compiler and reproduce
   it byte for byte under QEMU. Seven top-level examples and ten more
   programs ran on x86-64, emulated AArch64 and the interpreter. Those
-  three compiler hosts also emitted the same ARM64 hello image from IR.
+  three compiler hosts emitted the same ARM64 hello image from both
+  source and serialized IR.
   The published compiler and seed remain Linux x86-64. Verify on an
   AArch64 host with 4 KiB pages next.
 

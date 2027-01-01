@@ -119,8 +119,47 @@ executables.
 
 Given the same 4,844-byte hello IR, the compiler on native x86-64, under
 QEMU AArch64 and under the interpreter wrote the original IR unchanged
-and emitted the identical 47,158-byte ARM64 hello executable. A separate
-attempt to interpret the compiler with hello source as input reached a
-local 1,800-second limit. The interpreted comparison starts with the
-serialized program. The [launch and loop measurements](optimization-ledger.md#linux-aarch64-through-qemu)
+and emitted the identical 47,158-byte ARM64 hello executable.
+The [launch and loop measurements](optimization-ledger.md#linux-aarch64-through-qemu)
 use the same compiler sources.
+
+With the macOS target included at `a6425bd4d`, the cross-build and
+QEMU self-build again matched. Both Linux ARM64 compilers were
+84,544,426 bytes with SHA-256
+`e89c9b7af55b92250237f7f4f1f46a04465631c3a4aeaf6c0e4c00f71a6bfd99`.
+
+### Compiling hello from source
+
+The same three hosts also built [hello](../examples/hello.vva) directly
+from source with the standard library. This longer comparison is separate
+from `--self-build`. The initial 1,800-second limit was too short.
+On a shared Linux x86-64 host, the interpreter invocation including
+compiler preparation took 17,768 seconds at `6b9787d05` with peak RSS of
+5,089,480,704 bytes. At `a6425bd4d`, it took 12,969 seconds with peak
+RSS of 7,262,912,512 bytes. Both runs produced the same executable.
+
+Run from a checkout with the bootstrapped Linux compiler. To compare
+[Apple silicon objects](macos-arm64.md) instead, set `target` to
+`aarch64-macos` below. In either case the second compiler runs under
+QEMU on Linux and the interpreter runs `src/main.vva`.
+
+```sh
+set -eu
+qemu=${VALVALIA_QEMU_AARCH64:-qemu-aarch64}
+target=aarch64-linux
+target/valvalia build src/main.vva --library-dir library --runtime-source library/runtime.vva \
+    --inline-limit 64 --stack-bytes 4294967296 --no-store --target aarch64-linux -o target/compiler-arm
+target/valvalia build examples/hello.vva --target "$target" \
+    --no-store --stats -o target/hello-native
+"$qemu" target/compiler-arm build examples/hello.vva --target "$target" \
+    --no-store --stats -o target/hello-emulated
+cmp target/hello-native target/hello-emulated
+target/valvalia run src/main.vva --engine interpreter --library-dir library \
+    --no-store --stats --stack-bytes 4294967296 -- \
+    build examples/hello.vva --target "$target" --no-store --stats -o target/hello-interpreted
+cmp target/hello-native target/hello-interpreted
+```
+
+The Linux ARM64 executable matched the earlier build from IR. Its
+SHA-256 was `681e44c520eb707aad30ea10c29d54293fb437d3f20a6cc7bbbf8e5c4d17eb90`.
+Under QEMU it wrote the expected 25 bytes.

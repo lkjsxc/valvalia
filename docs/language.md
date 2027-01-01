@@ -5730,9 +5730,11 @@ Aggregate calls/results use frame storage and caller-provided result storage.
 Conditional cleanup uses compiler-owned initialization flags, never IR-supplied bits.
 
 Stack addresses remain stable and each stack ends at a [fixed ceiling](#stack-ceiling).
-Reservation retries smaller extents; heap pressure
-returns unused reservation and calls regrow pages. Small/medium allocations reuse
-slabs/size classes from grown regions; large allocations use mapping/remapping.
+Stack reservation retries smaller extents. On Linux, heap pressure returns
+unused stack reservation and later calls regrow pages. On macOS, the accepted
+stack mapping stays fixed. Small and medium allocations reuse size classes
+in grown regions. Large allocations use dedicated mappings. Linux can remap
+them. The macOS runtime copies the live prefix before releasing an old mapping.
 Neither allocator nor stack reads RAM/rlimits to plan capacity. Exhaustion is
 R0006 (allocation) or R0008 (stack), with located diagnostics.
 Bounds, arithmetic, division/shift, UTF-8 and active-tag checks remain.
@@ -5813,11 +5815,18 @@ reproduction without Rust or Node. The optional witness lives under witness/.
 | valvalia build PATH --profile [--profile-ir IR]; valvalia profile FILE [--copy-sites --profile-ir IR --limit N --bytes B] | Sample CPU instruction/frame addresses to OUTPUT.samples.PID; optionally retain exact selected native IR. The default function/kind summary remains at most 40 lines. Explicit copy-site detail requires the matching companion and positive row/byte bounds; see [profile contract](ir.md#native-cpu-profiles-and-selected-ir). |
 
 Program arguments after -- remain exact bytes; compiler arguments require UTF-8.
-Scalar runs print integer decimal, bool text, UTF-8 char (including NUL), or
+With `run`, the driver prints integer decimal, bool text, UTF-8 char (including NUL), or
 f32:0x plus 8 or f64:0x plus 16 lowercase hex digits and a newline. Unit adds nothing.
-Native scalar results use a driver-owned raw eight-byte descriptor. Private traps carry exact source/message identities; machine observations retain complete text for comparison and authenticated reuse.
+A standalone program has no automatic output for a scalar return value.
+On native `run`, the driver reads the value through a private descriptor.
+It reads 16 bytes for 128-bit integers and 8 bytes for other scalar results.
+Private traps carry exact source and message identities. Machine observations
+retain the complete text for comparison and authenticated reuse.
 User trap records are one bounded `PATH:LINE: RCODE message` line (at most 2048 bytes), with controls/backslashes escaped and overlong paths/messages marked `...`; native failure reporting uses preallocated storage and one complete write, retrying EINTR/short writes.
-Standalone failures exit 1 and use only granted Stderr (or World), then granted Stdout if stderr fails; without either grant they are silent. Run/test supervisors keep a private result channel and their own output authority. Both routes format scalars identically.
+Standalone failures exit 1. They use granted Stderr (or World) when available
+and fall back to granted Stdout. Without either grant they are silent. Run and
+test supervisors keep a private result channel and their own output authority.
+The driver formats native and interpreted scalar results identically.
 
 --stats reports phase milliseconds, IR/code counts and peak RSS; stored builds append [authenticated-store byte/timing attribution](../bench/compiler-cache-io.protocol.md). --source-dir grants
 the source root; --library-dir/--runtime-source replace embedded components explicitly.
