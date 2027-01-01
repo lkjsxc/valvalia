@@ -1,0 +1,8 @@
+// expect: reject E_AUTHORITY
+use std::task;
+#[authority(stdout_write)]
+fn worker(i: usize, n: usize) -> usize { i + n }
+fn main() {
+    let (batch, ()) = task::spawn_many(vec![1usize, 2], worker, || ());
+    drop(batch.join());
+}

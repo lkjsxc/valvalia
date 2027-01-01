@@ -9,10 +9,10 @@ count=0
 finish() {
     status=$?
     rm -rf -- "$work"
-    if [ "$status" = 0 ] && [ "$count" = 26 ]; then
-        echo "task witness complete ($count/26)"
+    if [ "$status" = 0 ] && [ "$count" = 28 ]; then
+        echo "task witness complete ($count/28)"
     else
-        echo "task witness failed ($count/26, exit $status)" >&2
+        echo "task witness failed ($count/28, exit $status)" >&2
         exit 1
     fi
 }
@@ -154,6 +154,18 @@ mod task {
         pub fn shutdown(self) -> Vec<S> { self.states }
     }
 
+    pub fn spawn_many<I: Send, T: Send + 'static, U>(
+        jobs: Vec<I>, work: impl Fn(usize, I) -> T + Sync, local: impl FnOnce() -> U,
+    ) -> (Join<Vec<T>>, U) {
+        std::thread::scope(|scope| {
+            let work = &work;
+            let handles: Vec<_> = jobs.into_iter().enumerate()
+                .map(|(i, input)| scope.spawn(move || work(i, input))).collect();
+            let here = local();
+            (Join(handles.into_iter().map(|h| h.join().unwrap()).collect()), here)
+        })
+    }
+
     pub struct Join<T>(T);
     impl<T> Join<T> {
         pub fn join(self) -> T { self.0 }
@@ -198,7 +210,7 @@ mod task {
     }
 }
 RS
-cases='owned shared update proposals proposal_batches proposal_borrow proposal_counters
+cases='owned shared spawn_many many_shared update proposals proposal_batches proposal_borrow proposal_counters
        nested transfer pipeline fanout request_reply merge_seq filtered pool_cache versioned shutdown stream wake_ring'
 cases="$cases inbox_one inbox_drain inbox_owned inbox_borrowed inbox_drops inbox_pool inbox_pipes"
 for name in $cases; do

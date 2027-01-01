@@ -32,6 +32,24 @@ pub fn spawn<T, U, F: FnOnce() -> T, G: FnOnce() -> U>(worker: F, local: G) -> (
     (Join::new(there), here)
 }
 
+/// Run one indexed worker per input alongside the caller. All work ends
+/// inside the scope. One join transfers the whole batch in input order.
+pub fn spawn_many<I, T: 'static, U, F: Fn(usize, I) -> T, G: FnOnce() -> U>(
+    jobs: Vec<I>, work: F, local: G,
+) -> (Join<Vec<T>>, U) {
+    spawn(move || {
+        let mut slots = Vec::with_capacity(jobs.len());
+        for job in jobs { slots.push((Some(job), None::<T>)); }
+        crate::slice::par_for_each(&mut slots, |index, slot| {
+            let input = slot.0.take().unwrap();
+            slot.1 = Some(work(index, input));
+        });
+        let mut results = Vec::with_capacity(slots.len());
+        for (_, result) in slots { results.push(result.unwrap()); }
+        results
+    }, local)
+}
+
 /// Both tasks read the same state. Only the owner commits the two proposals,
 /// once, in worker and caller argument order, after the shared loans end.
 pub fn update<S, T, U, F: FnOnce(&S) -> T, G: FnOnce(&S) -> U, C: FnOnce(&mut S, T, U)>(

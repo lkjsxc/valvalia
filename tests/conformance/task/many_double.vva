@@ -1,0 +1,6 @@
+// expect: reject E_MOVE 5
+use std::task;
+fn main() -> usize {
+    let (batch, ()) = task::spawn_many(vec![3usize], |i, n| i + n, || ());
+    batch.join().len() + batch.join().len()
+}

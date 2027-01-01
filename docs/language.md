@@ -5463,6 +5463,27 @@ serial fallback apply. Both closures can read a [shared slice](../tests/conforma
 A captured exclusive loan, a shared cell or an Rc handle cannot cross.
 There is no way to detach a worker or wait on a peer.
 
+#### Joining a batch
+
+[`std::task::spawn_many(jobs, work, local)`](../library/task.vva) runs
+one worker for each input in a `Vec<I>` alongside a single caller job.
+The shared callback `work(index, input)` implements `Fn(usize, I) -> T`.
+It gets the zero-based index and ownership of the input.
+The caller runs `local()` once, even for an empty batch. All calls finish
+inside the scope, which returns `(Join<Vec<T>>, U)` where `U` is the
+caller's result. [Joining](../tests/conformance/task/spawn_many.vva)
+returns the worker results in input order. Even an [empty batch](../tests/conformance/task/many_missing.vva)
+requires one join or transfer on normal return.
+
+Workers and the caller can read a [shared slice](../tests/conformance/task/many_shared.vva).
+Worker results require `T: 'static`, so they cannot retain a
+[borrow of that slice](../tests/conformance/task/many_views.vva).
+[Paired-call checks](#paired-calls) apply at every batch size. The caller's
+trap takes priority, then the lowest worker index. The batch uses one private
+slot per input and the same thread budget and serial fallback as `spawn`.
+
+#### Updating a shared value
+
 `std::task::update(&mut state, worker, local, commit)` gives both jobs a
 shared view of the same state. After they finish, the owner calls
 `commit(&mut state, worker_result, local_result)` once. Neither task

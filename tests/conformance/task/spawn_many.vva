@@ -1,0 +1,23 @@
+// expect: value 42
+use std::task;
+
+fn start(jobs: Vec<Vec<usize>>, suffix: Vec<usize>) -> (task::Join<Vec<Vec<usize>>>, Vec<usize>) {
+    task::spawn_many(jobs, |index, mut row| {
+        row.push(index);
+        row
+    }, move || suffix)
+}
+
+fn main(threads: Threads) -> usize {
+    let (empty, first) = start(Vec::new(), vec![10usize]);
+    assert!(empty.join().is_empty());
+    let (one, next) = start(vec![first], vec![20usize]);
+    let mut jobs = one.join();
+    assert_eq!(jobs, vec![vec![10, 0]]);
+    jobs.push(next);
+    jobs.push(vec![9]);
+    let (batch, tail) = start(jobs, vec![3]);
+    let rows = batch.join();
+    assert_eq!(rows, vec![vec![10, 0, 0], vec![20, 1], vec![9, 2]]);
+    rows[0][0] + rows[1][0] + rows[2][0] + tail[0]
+}

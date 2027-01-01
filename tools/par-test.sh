@@ -55,6 +55,11 @@ for case in nested update proposals proposal_batches proposal_counters proposal_
     "$compiler" ir "tests/conformance/task/$case.vva" --library-dir library -o "$work/$case.vvair"
     grep -Eq '^@[^ ]+ par$' "$work/$case.vvair"
 done
+# Require both the caller/worker fork and the recursive slice fork.
+for case in spawn_many many_shared many_priority many_local; do
+    "$compiler" ir "tests/conformance/task/$case.vva" --library-dir library -o "$work/$case.vvair"
+    test "$(grep -Ec '^@[^ ]+ par$' "$work/$case.vvair")" -ge 2
+done
 for case in traps log log_chunks; do
     "$compiler" ir "tests/par/$case.vva" --library-dir library -o "$work/$case.vvair"
     grep -Eq '^@[^ ]+ par$' "$work/$case.vvair"
@@ -90,6 +95,10 @@ for engine in interpreter native; do
         test "$(cat "$work/out")" = 42
         "$compiler" run "$work/capture_chunks.vvair" --engine "$engine" "$@" > "$work/out"
         test "$(cat "$work/out")" = 771342
+        "$compiler" run "$work/spawn_many.vvair" --engine "$engine" "$@" > "$work/out"
+        test "$(cat "$work/out")" = 42
+        "$compiler" run "$work/many_shared.vvair" --engine "$engine" "$@" > "$work/out"
+        test "$(cat "$work/out")" = 73
         "$compiler" run "$work/nested.vvair" --engine "$engine" "$@" > "$work/out"
         test "$(cat "$work/out")" = 1234
         "$compiler" run "$work/update.vvair" --engine "$engine" "$@" > "$work/out"
@@ -118,7 +127,7 @@ for engine in interpreter native; do
         "$compiler" run "$work/log_chunks.vvair" --engine "$engine" --grant input --grant out "$@" \
             < "$work/utf8" > "$work/out"
         cmp "$work/totals" "$work/out"
-        for case in traps priority worker_trap proposal_trap; do
+        for case in traps priority worker_trap proposal_trap many_priority many_local; do
             line=5
             if [ "$case" = traps ]; then line=4; fi
             if "$compiler" run "$work/$case.vvair" --engine "$engine" "$@" > "$work/out" 2> "$work/err"; then

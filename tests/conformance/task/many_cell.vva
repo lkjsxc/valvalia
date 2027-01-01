@@ -1,0 +1,10 @@
+// expect: reject E_BORROW
+use std::cell::Cell;
+use std::task;
+fn main() {
+    let count = Cell::new(0usize);
+    let shared = &count;
+    let jobs: Vec<usize> = Vec::new();
+    let (batch, ()) = task::spawn_many(jobs, move |i, n| shared.set(i + n), || ());
+    drop(batch.join());
+}

@@ -1,0 +1,11 @@
+// expect: trap R0003 5
+use std::task;
+fn worker(i: usize, job: usize) -> usize {
+    if i == 0 { return job; }
+    if i == 1 { return vec![job][1]; }
+    panic!("later worker")
+}
+fn main(threads: Threads) {
+    let (batch, ()) = task::spawn_many(vec![7usize, 3, 9], worker, || ());
+    drop(batch.join());
+}
