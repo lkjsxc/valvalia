@@ -1,0 +1,30 @@
+// expect: value 0
+// witness: {}
+use std::iter::FusedIterator;
+
+fn exhausted<I: FusedIterator>(mut groups: I) {
+    while groups.next().is_some() {}
+    assert!(groups.next().is_none());
+}
+
+pub fn probe() -> usize {
+    let mut data = [1i32, 2, 2];
+    exhausted(data.chunks(2));
+    exhausted(data.rchunks(2));
+    exhausted(data.chunks_exact(2));
+    exhausted(data.rchunks_exact(2));
+    exhausted(data.windows(2));
+    exhausted(data.chunk_by(|a, b| a == b));
+    exhausted(data.split(|x| *x == 2));
+    exhausted(data.rsplit(|x| *x == 2));
+    exhausted(data.splitn(2, |x| *x == 2));
+    exhausted(data.rsplitn(2, |x| *x == 2));
+    exhausted(data.split_inclusive(|x| *x == 2));
+    exhausted(data.chunks_mut(2));
+    exhausted(data.rchunks_mut(2));
+    exhausted(data.chunks_exact_mut(2));
+    exhausted(data.chunk_by_mut(|a, b| a == b));
+    exhausted(data.split_mut(|x| *x == 2));
+    exhausted(data.split_inclusive_mut(|x| *x == 2));
+    0
+}

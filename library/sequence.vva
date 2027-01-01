@@ -2028,6 +2028,25 @@ impl<'a, T, F: FnMut(&T, &T) -> bool> crate::iter::DoubleEndedIterator for Chunk
     }
 }
 
+// Slice groups stay exhausted once the remaining slice yields no group.
+impl<'a, T> crate::iter::FusedIterator for Chunks<'a, T> {}
+impl<'a, T> crate::iter::FusedIterator for RChunks<'a, T> {}
+impl<'a, T> crate::iter::FusedIterator for ChunksExact<'a, T> {}
+impl<'a, T> crate::iter::FusedIterator for RChunksExact<'a, T> {}
+impl<'a, T> crate::iter::FusedIterator for Windows<'a, T> {}
+impl<'a, T, F: FnMut(&T, &T) -> bool> crate::iter::FusedIterator for ChunkBy<'a, T, F> {}
+impl<'a, T, F: FnMut(&T) -> bool> crate::iter::FusedIterator for SliceSplit<'a, T, F> {}
+impl<'a, T, F: FnMut(&T) -> bool> crate::iter::FusedIterator for RSplit<'a, T, F> {}
+impl<'a, T, F: FnMut(&T) -> bool> crate::iter::FusedIterator for SliceSplitN<'a, T, F> {}
+impl<'a, T, F: FnMut(&T) -> bool> crate::iter::FusedIterator for RSplitN<'a, T, F> {}
+impl<'a, T, F: FnMut(&T) -> bool> crate::iter::FusedIterator for SplitInclusive<'a, T, F> {}
+impl<'a, T> crate::iter::FusedIterator for ChunksMut<'a, T> {}
+impl<'a, T> crate::iter::FusedIterator for RChunksMut<'a, T> {}
+impl<'a, T> crate::iter::FusedIterator for ChunksExactMut<'a, T> {}
+impl<'a, T, F: FnMut(&T, &T) -> bool> crate::iter::FusedIterator for ChunkByMut<'a, T, F> {}
+impl<'a, T, F: FnMut(&T) -> bool> crate::iter::FusedIterator for SplitMut<'a, T, F> {}
+impl<'a, T, F: FnMut(&T) -> bool> crate::iter::FusedIterator for SplitInclusiveMut<'a, T, F> {}
+
 /// Shared slicing helpers; Vec forwards to its whole-slice view.
 pub trait SliceViews<T> {
     fn split_at<'a>(&'a self, mid: usize) -> (&'a [T], &'a [T]);
