@@ -154,3 +154,7 @@ Run `printf 'J\t4\t97001\t8\n' | "$B/native"` to see a journal. Send one
 journal request per process to bound the batch size. The comparison
 driver allows 900 seconds per journal process, including interpreter
 startup and all trials for one board.
+
+Step `9` checks the [two hand audits](RECORDS.md#two-hand-audits), the
+required witness pairs, bounded unknowns and 14 report changes. Try
+`printf 'M\t8\t%s\n' "$(cat "$P/unique.txt")" | "$B/native"`.

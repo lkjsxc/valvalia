@@ -1,3 +1,4 @@
+mod difficulty;
 mod explain;
 mod journal;
 mod proof;
@@ -191,6 +192,8 @@ fn solve(line: &[u8]) -> Option<String> {
 }
 
 fn dispatch(table: &mut residual::Table, line: &[u8]) -> Option<String> {
+    if line.starts_with(b"M\t") { return difficulty::record(table, &line[2..]); }
+    if line.starts_with(b"A\t") { return difficulty::check(table, &line[2..]); }
     if line.starts_with(b"J\t") { return journal::record(table, &line[2..]); }
     if line.starts_with(b"G\t") { return source::record(&line[2..]); }
     if line.starts_with(b"K\t") { return Some(reader::check(&line[2..])); }

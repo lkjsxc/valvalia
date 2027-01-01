@@ -219,3 +219,54 @@ the seed, order, proof and subsequent grid for each trial. It re-solves
 completed decisions by assigning whole cage tuples under row, column
 and box constraints. This independent search ignores the work limit
 and stops after finding two complete grids or exhausting the choices.
+
+## Difficulty and bounded minimality
+
+`M<TAB>credits<TAB>puzzle` returns
+`M1~credits~N/C/H/depth/fanout/necessary~label~root proof~cell/tag/proof~...`.
+The root uses the puzzle's own budget. N, C and H count ordinary singles,
+cage singles and hidden singles in the root tree, including failed branches.
+Depth counts edges to the deepest entered node. Fanout counts all candidate
+children of the widest split, including explicit open work. Both default
+to zero.
+
+For a unique root, try erasing each given separately in increasing cell order.
+Use 0 through 8 credits for each fresh trial. Write the width and trial limit
+in shortest decimal form and preserve the other grid bytes and cage text.
+Restore the original grid before the next trial.
+
+| Tag | Meaning | Required evidence |
+| --- | --- | --- |
+| N | Necessary | Two distinct solutions after erasure |
+| R | Redundant | The same unique solution after erasure |
+| U | Unknown | Incomplete evidence |
+
+Count only N trials as necessary. A redundant clue proves the puzzle is
+`redundant`. Otherwise, any unknown trial leaves the answer `unknown`.
+The label `minimal` requires every given to be necessary and also holds
+for a unique puzzle with no givens. This is single-given minimality with
+the cages fixed. A nonunique or unsatisfiable root is `inapplicable`.
+An incomplete root is `unknown`. Only unique roots have trials.
+
+`A<TAB>credits<TAB>puzzle<TAB>report` returns `ok` for an exact report or
+`error` on refusal. The valvalia route regenerates the verified record.
+Rust replays the submitted proofs and recounts their tree recursively.
+The 4,000,000-byte report limit covers a 2,000,000-byte root, 81 eight-node
+trial proofs with framing and the score.
+
+### Two hand audits
+
+* In the 4×4 from seed 94906 (`HARD` in [branches.py](branches.py)), cell
+  2 belongs to `4:15,2`, leaving digits 1 and 3. Start with 1. Cage singles
+  set cells 6 and 5 to 2 and 4. Ordinary singles set 7, 3 and 4 to 3, 4 and 1.
+  Cell 8 needs 1 to finish `3:8,6`, but column zero now has 1 at cell 4.
+  Start instead with 3. The cage singles at 15, 3, 5, 8 and 9 and ten
+  ordinary singles give `1234341221434321`. Both children close. The
+  score is `13/7/0/1/2/0`. No givens remain.
+* Seed 97001 with limit 8 leaves `.1............3.`. Cage singles fix
+  2, 0, 5 and 8 to 2, 3, 2 and 2. Ten ordinary singles complete
+  `3124421323411432`. Erasing cell 1 permits `3214412323411432`
+  as well. Erasing 14 instead permits `3124421324311342`. These exchanges
+  preserve each affected cage sum, unit and remaining given. The score is
+  `10/4/0/0/0/2`. With just one trial credit both searches stop at their
+  splits and the label becomes `unknown`.

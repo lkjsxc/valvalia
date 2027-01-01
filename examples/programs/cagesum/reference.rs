@@ -1,4 +1,5 @@
 // Independent count oracle. The node budget belongs to the other search.
+mod difficulty;
 mod explain;
 mod journal;
 mod proof;
@@ -227,6 +228,14 @@ fn main() {
                 .and_then(|(case, grid)| parse(case.as_bytes()).map(|p| valid(&p, grid)))
                 .unwrap_or(false);
             println!("{ok}");
+            continue;
+        }
+        if let Some(body) = line.strip_prefix(b"M\t") {
+            println!("{}", difficulty::record(body).as_deref().unwrap_or("error"));
+            continue;
+        }
+        if let Some(body) = line.strip_prefix(b"A\t") {
+            println!("{}", difficulty::check(body).unwrap_or("error"));
             continue;
         }
         if let Some(body) = line.strip_prefix(b"J\t") {
