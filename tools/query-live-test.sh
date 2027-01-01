@@ -501,8 +501,12 @@ has 'vec_deque.vva" start='
 refused E_QUERY_ID "${library[@]}" --kind file-outline --id '$std/collections/vec_deque.vva'
 has "indexed files named \"vec_deque\": \"\$std/vec_deque.vva\"" error
 follow
-grep -Fq 'std::vec_deque::VecDeque<T>::push_back' "$fixture/next.out" || grep -Fq 'impl:std::vec_deque::VecDeque<T>' "$fixture/next.out" \
-    || fail 'the next command did not outline the library file'
+has '"library/vec_deque.vva"' next.out
+has 'std::vec_deque::VecDeque<T> as std::iter::IntoIterator>' next.out
+# Iterator impls sort before the inherent impl and can fill the first page.
+ask "${library[@]}" --kind file-outline --id '$std/vec_deque.vva' --limit 500 --bytes 65536
+grep -Fq 'std::vec_deque::VecDeque<T>::push_back' "$fixture/out" || grep -Fq 'impl:std::vec_deque::VecDeque<T>' "$fixture/out" \
+    || fail 'the library outline omitted the VecDeque impl'
 refused E_QUERY_ID "${library[@]}" --kind neighborhood --id vec_deque::VecDeque
 has '"type@std::vec_deque::VecDeque"' error
 follow
