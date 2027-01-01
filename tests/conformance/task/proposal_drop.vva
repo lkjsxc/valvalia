@@ -1,0 +1,30 @@
+// expect: trap R0004 12
+// Fail at 1 and 2. The owner drops 0, 2, 3 before returning error 1.
+// Each entry traps at the next observable drop in that sequence.
+use std::task;
+
+struct Reply { index: usize, skip: usize }
+impl Drop for Reply {
+    fn drop(&mut self) {
+        if self.index == 1 { panic!("selected error"); }
+        if self.index < self.skip { return; }
+        match self.index {
+            0 => panic!("first success"),
+            2 => panic!("second error"),
+            _ => panic!("last success"),
+        }
+    }
+}
+
+fn discard(skip: usize) {
+    let mut n = 0usize;
+    let _: Result<(), (usize, Reply)> = task::try_update_many(&mut n, vec![true, false, false, true],
+        |index, _, ok| {
+            let reply = Reply { index, skip };
+            if ok { Ok(reply) } else { Err(reply) }
+        }, |_, _| panic!("unexpected commit"));
+}
+
+pub fn main(errors: Stderr, threads: Threads) { discard(0); }
+pub fn second(errors: Stderr, threads: Threads) { discard(2); }
+pub fn last(errors: Stderr, threads: Threads) { discard(3); }

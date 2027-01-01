@@ -1,0 +1,10 @@
+// expect: reject E_OBLIGATION
+use std::task;
+fn main() {
+    let mut n = 1usize;
+    let _: Result<(), (usize, ())> = task::try_update_many(&mut n, vec![1usize, 2],
+        |_, _, n| {
+            let (answer, ()) = task::spawn(move || n, || ());
+            Ok(answer)
+        }, |_, replies| { for reply in replies { reply.join(); } });
+}

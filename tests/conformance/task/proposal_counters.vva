@@ -1,0 +1,36 @@
+// expect: value 128
+// Same key schedule and owner order as tests/fixtures/process/pool_worker.vva.
+use std::task;
+
+fn main(threads: Threads) -> usize {
+    let mut counters = [0usize; 8];
+    let mut expected = [0usize; 8];
+    let mut checked = 0;
+    for sequence in 0..32usize {
+        let jobs = vec![0usize, 1, 2, 3];
+        let replies: Result<Vec<usize>, (usize, ())> = task::try_update_many(
+            &mut counters, jobs, |index, snapshot, producer| {
+                assert_eq!(index, producer);
+                let key = (producer + sequence) % 8;
+                Ok((key, snapshot[key]))
+            }, |out, proposals| {
+                let mut replies = Vec::new();
+                for (key, seen) in proposals {
+                    assert_eq!(out[key], seen);
+                    out[key] += 1;
+                    replies.push(out[key]);
+                }
+                replies
+            });
+        let row = replies.unwrap();
+        assert_eq!(row.len(), 4);
+        for producer in 0..4usize {
+            let key = (sequence + producer) % 8;
+            expected[key] += 1;
+            assert_eq!(row[producer], expected[key]);
+            checked += 1;
+        }
+    }
+    assert_eq!(counters, [16usize; 8]);
+    checked
+}

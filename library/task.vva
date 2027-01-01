@@ -44,6 +44,40 @@ pub fn update<S, T, U, F: FnOnce(&S) -> T, G: FnOnce(&S) -> U, C: FnOnce(&mut S,
     commit(state, task.join(), here);
 }
 
+/// Propose once per job from a shared snapshot, then commit in input order.
+/// All jobs finish before the owner selects the first error or calls commit.
+/// No proposal, error or commit result can keep a loan of the state.
+pub fn try_update_many<S, I, P: 'static, E: 'static, R: 'static,
+    F: Fn(usize, &S, I) -> Result<P, E>, C: FnOnce(&mut S, Vec<P>) -> R>(
+    state: &mut S, jobs: Vec<I>, propose: F, commit: C,
+) -> Result<R, (usize, E)> {
+    let mut slots = Vec::with_capacity(jobs.len());
+    for job in jobs {
+        slots.push((Some(job), None::<Result<P, E>>));
+    }
+    {
+        let snapshot = &*state;
+        crate::slice::par_for_each(&mut slots, |index, slot| {
+            let job = slot.0.take().unwrap();
+            slot.1 = Some(propose(index, snapshot, job));
+        });
+    }
+    // Keep successes in their slots until we know every job succeeded.
+    // On failure the owner drops all other replies in input order.
+    for index in 0..slots.len() {
+        if slots[index].1.as_ref().unwrap().is_err() {
+            let error = slots[index].1.take().unwrap().unwrap_err();
+            for (_, reply) in slots { drop(reply); }
+            return Err((index, error));
+        }
+    }
+    let mut proposals = Vec::with_capacity(slots.len());
+    for (_, reply) in slots {
+        proposals.push(reply.unwrap().unwrap());
+    }
+    Ok(commit(state, proposals))
+}
+
 /// Only the current producer can write here. Readers get the complete
 /// batch from phase after all producers have finished.
 pub sealed struct Sender<T> { messages: Vec<T> }

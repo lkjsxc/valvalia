@@ -1,0 +1,26 @@
+// expect: value 19
+use std::task;
+
+fn apply(total: &mut usize, jobs: Vec<(usize, bool)>) -> Result<Vec<usize>, (usize, usize)> {
+    task::try_update_many(total, jobs, |index, snapshot, job| {
+        if job.1 { Ok((index, *snapshot, job.0)) } else { Err(job.0) }
+    }, |state, proposals| {
+        let start = *state;
+        let mut old = Vec::new();
+        for (index, seen, delta) in proposals {
+            assert_eq!(index, old.len());
+            assert_eq!(seen, start);
+            old.push(*state);
+            *state += delta;
+        }
+        old
+    })
+}
+
+fn main(threads: Threads) -> usize {
+    let mut n = 10usize;
+    assert_eq!(apply(&mut n, vec![(2, true), (7, false), (3, false)]), Err((1, 7)));
+    assert_eq!(n, 10);
+    assert_eq!(apply(&mut n, vec![(2, true), (3, true), (4, true)]), Ok(vec![10, 12, 15]));
+    n
+}

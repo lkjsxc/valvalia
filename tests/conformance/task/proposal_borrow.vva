@@ -1,0 +1,18 @@
+// expect: value 15
+// Borrowed jobs and a borrowed capture stay valid for the whole call.
+use std::task;
+fn main(threads: Threads) -> usize {
+    let table = vec![2usize, 3, 5];
+    let mut state = 0usize;
+    let jobs = vec![&table[0], &table[1]];
+    let result: Result<usize, (usize, ())> = task::try_update_many(&mut state, jobs,
+        |index, old, n| {
+            assert_eq!(*old, 0);
+            if index == 0 { Ok(*n * table[2]) } else { Ok(*n + table[0]) }
+        }, |out, values| {
+            for value in values { *out += value; }
+            *out
+        });
+    assert_eq!(result, Ok(state));
+    state
+}

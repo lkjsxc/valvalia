@@ -1,0 +1,23 @@
+// expect: value 42
+use std::task;
+
+fn batch(state: &mut Vec<usize>, jobs: Vec<Vec<usize>>) -> Result<usize, (usize, ())> {
+    let extra = vec![1usize];
+    task::try_update_many(state, jobs, |i, snapshot, mut job| {
+        assert_eq!(i, 0);
+        job.push(snapshot[0] + extra[i]);
+        Ok(job)
+    }, |out, replies| {
+        out.push(replies.len());
+        for mut reply in replies { out.append(&mut reply); }
+        out.len()
+    })
+}
+
+fn main(threads: Threads) -> usize {
+    let mut state = vec![20usize];
+    assert_eq!(batch(&mut state, Vec::new()), Ok(2));
+    assert_eq!(batch(&mut state, vec![vec![1usize]]), Ok(5));
+    assert_eq!(state, vec![20usize, 0, 1, 1, 21]);
+    state[0] + state[3] + state[4]
+}

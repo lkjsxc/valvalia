@@ -1,0 +1,12 @@
+// expect: trap R0003 5
+// The first typed error cannot hide a trap in a later proposal.
+use std::task;
+fn propose(i: usize, _: &usize, xs: Vec<usize>) -> Result<usize, usize> {
+    if i == 0 { Err(7) } else { Ok(xs[i]) }
+}
+fn main(threads: Threads) {
+    let mut n = 10usize;
+    let jobs = vec![vec![1usize], vec![2usize]];
+    let _: Result<(), (usize, usize)> = task::try_update_many(
+        &mut n, jobs, propose, |_, _| panic!("unexpected commit"));
+}

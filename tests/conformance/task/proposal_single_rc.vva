@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+use std::rc::Rc;
+use std::task;
+fn main() {
+    let mut n = 1usize;
+    let _: Result<(), (usize, ())> = task::try_update_many(&mut n, vec![Rc::new(7usize)],
+        |_, _, job| Ok(*job), |_, _| ());
+}
