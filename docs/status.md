@@ -3,8 +3,9 @@
 ## Compiler
 
 - The Linux compiler emits relocatable Mach-O objects for
-  [Apple silicon](macos-arm64.md). Apple Clang linked all six smoke
-  objects and the programs passed on macOS 27.3 with 16 KiB pages.
+  [Apple silicon](macos-arm64.md). All six smoke programs passed on
+  macOS 27.3 with 16 KiB pages. Apple Clang linked 129 more objects.
+  All 136 runs matched Linux results in each of three configurations.
   The Linux model also tests injected host failures.
 
 - [Linux AArch64](native-targets.md) can build the compiler and reproduce

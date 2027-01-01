@@ -2,7 +2,8 @@
 
 The Linux compiler can write a relocatable macOS arm64 object. It needs
 no Apple SDK to emit the file. The final link needs Apple's tools and
-libSystem. All six smoke tests [passed on Apple silicon](#apple-silicon-checks).
+libSystem. All six smoke tests and 136 extended cases
+[passed on Apple silicon](#apple-silicon-checks).
 The compiler and the stored seed still run on Linux x86-64.
 
 Build on Linux with the [usual compiler](../README.md).
@@ -11,8 +12,8 @@ Build on Linux with the [usual compiler](../README.md).
 target/valvalia build examples/hello.vva --target aarch64-macos --no-store -o target/hello.o
 ```
 
-On a Mac, with the object in the current directory and the Xcode command
-line tools installed, the intended acceptance check is
+On a Mac with the Xcode command line tools, link the object in the
+current directory and check all 25 output bytes.
 
 ```sh
 clang -arch arm64 -mmacosx-version-min=11.0 hello.o -o hello
@@ -45,6 +46,15 @@ With dead code stripping enabled, Apple's linker used `LC_DYLD_INFO_ONLY`
 for the nested string test at deployment target 11.0 and
 `LC_DYLD_CHAINED_FIXUPS` at 27.3. Each executable read both strings
 correctly in three launches. Running on macOS 11 remains unverified.
+
+At `e6ec971be`, the same compiler emitted 129 more objects. On macOS
+27.3, all 136 runs matched the Linux references in each of the three
+link configurations below. One program ran 33 closed compiler checks.
+The rest covered 17 inputs across ten examples and 118 conformance
+cases, including 35 traps. Linux separately refused 17 thread grants.
+For each deployment target with dead code stripping, the linked bytes
+and fixups matched 64,913 address calculations, 4,229 imported calls
+and five constant pointers in the objects.
 
 For the extended tests, prepare a new directory on Linux x86-64 with
 Python 3.11 or later. The [runner](../tests/fixtures/aarch64/macos_hardware.py)
