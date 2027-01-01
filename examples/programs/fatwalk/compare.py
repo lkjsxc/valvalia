@@ -12,15 +12,16 @@ import sys
 import time
 
 import batch
-import selections
+import build
+import copies
 import edits
-import payloads
+import longnames
+import mixed
 import orphans
 import owners
-import longnames
-import copies
+import payloads
 import regions
-import build
+import selections
 from build import BUILD, CARDS, FLAGS, GRANTS, V
 from images import GOLD, SEED_COUNT, SEED_FIRST
 
@@ -33,6 +34,7 @@ STAGES = {
     7: (payloads, 2),
     8: (edits, 183),
     9: (selections, 13),
+    10: (mixed, 130),
 }
 AUDITS = [
     regions.audit,
@@ -48,6 +50,9 @@ LEGACY = {False: "b3670156069cf8c365f9052e00fa0c304ef136011903ef987a088c4613d98b
           True: "b6474401ae1066131b33714ec25d11ff743f5d3a7f3798cd493a4a49946c72d5"}
 TIMED = 21
 BATCH = 16
+TIMEOUT = int(os.environ.get("VALVALIA_FATWALK_TIMEOUT", "240"))
+if TIMEOUT <= 0:
+    raise ValueError("VALVALIA_FATWALK_TIMEOUT must be positive")
 ROUTES = {
     "rust": [BUILD / "reference"],
     "native": [BUILD / "native"],
@@ -73,7 +78,7 @@ def compare(label, expected, observed):
 
 def invoke(command, payload=None):
     start = time.perf_counter_ns()
-    p = subprocess.run(command, cwd=CARDS, input=payload, capture_output=True, timeout=120)
+    p = subprocess.run(command, cwd=CARDS, input=payload, capture_output=True, timeout=TIMEOUT)
     return (p.returncode, p.stdout, p.stderr), (time.perf_counter_ns() - start) / 1e6
 
 
@@ -154,7 +159,8 @@ class Replay:
             print(f"rejected one-sector shift from {int(first)} to {int(first)+512}")
         return {"files": len(plans), "bytes": size, "shift": shift}
 
-    def run(self, label, data, *, bpb=None, timed=False, shift=False, mode=None, extra=None):
+    def run(self, label, data, *, bpb=None, timed=False, shift=False, mode=None, extra=None,
+            measure=False):
         order = list(ROUTES)
         k = self.total % len(order)
         results = {}
@@ -169,6 +175,9 @@ class Replay:
                 command = ROUTES[engine]
                 if mode:
                     command = [*command, "--", mode] if engine == "interpreter" else [*command, mode]
+                if measure:
+                    stats = BUILD / f"{label}-{engine}.rss"
+                    command = ["/usr/bin/time", "-f", "%M", "-o", stats, *command]
                 result, ms = invoke(command)
                 unchanged()
                 results[engine] = result
@@ -177,6 +186,10 @@ class Replay:
                 self.routes[engine] += 1
                 meta["routes"][engine] = dict(ms=ms, exit=result[0], stdout=sha(result[1]),
                                               stderr=sha(result[2]), lines=result[1].count(b"\n"))
+                if measure:
+                    rss = int(stats.read_text())
+                    meta["routes"][engine]["rss_kib"] = rss
+                    print(f"memory host={platform.node()} case={label} route={engine} rss_kib={rss}")
             if bpb is not None:
                 fields, _ = invoke([*ROUTES["rust"], "--geometry"])
                 unchanged()
@@ -193,8 +206,8 @@ class Replay:
             print(f"matched={self.total} last={label}", flush=True)
         return results["native"]
 
-    def inventory(self, label, data, *, shift=False):
-        code, text, err = self.run(label, data, shift=shift)
+    def inventory(self, label, data, *, shift=False, measure=False):
+        code, text, err = self.run(label, data, shift=shift, measure=measure)
         require(code == 0 and text and not err, f"{label} inventory error {err!r}")
         return text
 

@@ -34,11 +34,25 @@ fn fill(file: &mut ReadFile, offset: usize, bytes: &mut [u8]) -> Result<(), &'st
     Ok(())
 }
 
-fn geometry(file: &mut ReadFile) -> Result<Layout, &'static str> {
+struct Work {
+    reads: usize,
+    bytes: usize,
+}
+
+// Count logical metadata requests. A short read within fill may need retries.
+fn metadata(file: &mut ReadFile, at: usize, bytes: &mut [u8],
+            work: &mut Work) -> Result<(), &'static str> {
+    fill(file, at, bytes)?;
+    work.reads += 1;
+    work.bytes += bytes.len();
+    Ok(())
+}
+
+fn geometry(file: &mut ReadFile, work: &mut Work) -> Result<Layout, &'static str> {
     let Ok(length) = file.len() else { return Err("io"); };
     if length > MAX_SECTORS * SECTOR { return Err("oversize"); }
     let mut b = [0u8; SECTOR];
-    fill(file, 0, &mut b)?;
+    metadata(file, 0, &mut b, work)?;
     let fat = word(&b, 14);
     let stride = b[13] as usize;
     let copies = b[16] as usize;
@@ -75,13 +89,13 @@ fn empty_sector(bytes: &[u8]) -> bool {
     std::simd::i32_dot_u8_i8(bytes, &[1i8; SECTOR]) == 0
 }
 
-fn read_tables(file: &mut ReadFile, g: &Layout) -> Result<Tables, &'static str> {
+fn read_tables(file: &mut ReadFile, g: &Layout, work: &mut Work) -> Result<Tables, &'static str> {
     let mut first = vec![0u8; 2 * g.end];
-    fill(file, g.fat * SECTOR, &mut first)?;
+    metadata(file, g.fat * SECTOR, &mut first, work)?;
     let mut second = Vec::new();
     if g.copies == 2 {
         second = vec![0u8; 2 * g.end];
-        fill(file, (g.fat + g.fat_sectors) * SECTOR, &mut second)?;
+        metadata(file, (g.fat + g.fat_sectors) * SECTOR, &mut second, work)?;
     }
     let mut active = Vec::new();
     let mut at = 0;
@@ -263,6 +277,7 @@ struct Row {
 }
 
 struct Walk {
+    work: Work,
     tables: Tables,
     rows: Vec<Row>,
     // Generation numbers distinguish a loop from a later claim to the same cluster.
@@ -330,7 +345,7 @@ fn record(w: &mut Walk, mut row: Row) {
 fn sector(file: &mut ReadFile, g: &Layout, w: &mut Walk, parent: &str, depth: usize,
           parent_slot: usize, run: &mut NameRun, number: usize, count: usize) -> Result<bool, &'static str> {
     let mut block = [0u8; SECTOR];
-    fill(file, number * SECTOR, &mut block)?;
+    metadata(file, number * SECTOR, &mut block, &mut w.work)?;
     for i in 0..count {
         if w.slots == 4096 { return Err("slot-limit"); }
         w.slots += 1;
@@ -649,9 +664,10 @@ struct Snapshot {
 }
 
 fn snapshot(file: &mut ReadFile) -> Result<Snapshot, &'static str> {
-    let g = geometry(file)?;
-    let tables = read_tables(file, &g)?;
-    let mut w = Walk { tables, rows: Vec::new(), marks: vec![0usize; g.end],
+    let mut work = Work { reads: 0, bytes: 0 };
+    let g = geometry(file, &mut work)?;
+    let tables = read_tables(file, &g, &mut work)?;
+    let mut w = Walk { work, tables, rows: Vec::new(), marks: vec![0usize; g.end],
                        scanned: vec![false; g.end], claims: 0, slots: 0 };
     let mut run = fresh_run();
     let mut slot = 0;
@@ -686,6 +702,7 @@ fn catalog(card: &Snapshot) -> String {
     ownership(&mut result, g, &w.tables, &owners);
     orphans(&mut result, g, &w.tables, &owners);
     plans(&mut result, g, w, &owners);
+    result.push_str(&format!("work\t{}\t{}\n", w.work.reads, w.work.bytes));
     result
 }
 

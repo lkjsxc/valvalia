@@ -705,6 +705,10 @@ enum Work<'a> {
 }
 
 fn scan(card: &Card) -> Check<Vec<Entry>> {
+    enumerate(card, &mut BTreeSet::new())
+}
+
+fn enumerate(card: &Card, sectors: &mut BTreeSet<usize>) -> Check<Vec<Entry>> {
     let mut work = vec![Work::Entries(card.root, String::new(), 0)];
     let mut visited = HashSet::new();
     let mut rows = vec![];
@@ -732,6 +736,7 @@ fn scan(card: &Card) -> Check<Vec<Entry>> {
             return Err("slot-limit");
         }
         let (e, tail) = data.split_at(32);
+        sectors.insert(card.offset(e) / 512);
         if e[0] == 0 {
             work.truncate(work.partition_point(|x| x.depth() < depth));
             continue;
@@ -793,7 +798,8 @@ fn scan(card: &Card) -> Check<Vec<Entry>> {
 }
 
 fn index(card: &Card) -> Check<String> {
-    let rows = scan(card)?;
+    let mut sectors = BTreeSet::new();
+    let rows = enumerate(card, &mut sectors)?;
     let owners = reverse(&rows);
     let mut conflicts = vec![BTreeSet::new(); rows.len()];
     for group in owners.values().filter(|list| list.len() > 1) {
@@ -828,6 +834,11 @@ fn index(card: &Card) -> Check<String> {
     append_owners(card, &rows, &owners, &mut text);
     append_orphans(card, &owners, &mut text);
     append_plans(card, &rows, &owners, &mut text);
+    // Expected metadata requests of a sector reader. This oracle took a snapshot.
+    let blocks = sectors.len() + 1;
+    let tables = card.tables.len();
+    let bytes = 512 * blocks + 2 * tables * (card.blocks.len() + 2);
+    text += &format!("work\t{}\t{bytes}\n", blocks + tables);
     Ok(text)
 }
 

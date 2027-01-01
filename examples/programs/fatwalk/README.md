@@ -1,10 +1,11 @@
-# FAT16 album index
+# FAT16 inventory and recovery planner
 
 `main.vva` reads one stable, regular `card.img` in a granted read-only
-directory. Use only synthetic images. Inventory and comparison read the boot sector,
-directory sectors and the addressable words in each FAT. It never
-extracts data, follows a name on the host or writes to the image. An
-`ok` result concerns allocation only. Inventory and comparison skip FAT padding and file contents.
+directory. Use only synthetic images. Inventory and comparison read
+the boot sector, directory sectors and the addressable words in each
+FAT. They skip padding and file contents. The program never extracts
+data, follows an image name on the host or writes to an image. An
+`ok` result concerns allocation only.
 
 ## On-disk subset
 
@@ -118,6 +119,13 @@ before the first occurrence of the repeated target. An early normal
 end retains the available prefix. Surplus data is never planned.
 The ranges express allocation evidence only. No payload is extracted.
 
+The final `work` record counts successful logical metadata reads
+and their requested bytes. Count one boot sector, one request per FAT
+through the last addressable word, then one per examined directory
+sector. Short-read retries within a request are included in its byte
+count only once. The Rust snapshot reader predicts these counts from
+the distinct sectors containing inspected slots.
+
 Per-record damage leaves exit status zero. Fatal failures emit no rows,
 one code plus LF on stderr and exit 2. The codes are `io`, `truncated`
 (short boot or declared volume), `unsupported` (geometry or signature),
@@ -220,7 +228,10 @@ original cases expect 2,077 rows and 19 fatal outcomes. Controls cover
 independent conflict groups, damage, aliases and both sides of each
 traversal bound.
 
-The default command exercises the full batch and all additional cases.
+The default command exercises all 541 cases. The process timeout
+defaults to 240 seconds to allow dense chains and bulk queries in
+the interpreter. Set `VALVALIA_FATWALK_TIMEOUT` to a positive
+number of seconds to adjust it.
 Use `compare.py 2` for a focused check with nine regression controls,
 including three timed seeds, and two hand-mapped geometries. Check
 coverage on every accepted inventory. Probe one byte before, at and
@@ -266,3 +277,11 @@ and seeds 640908–640999) to full listings and pages of 1, 7 and 31.
 It resumes an explicit cursor and checks nine refusals including a
 changed image byte outside the indexed metadata. A changed page start
 must fail.
+
+`compare.py 10` checks 128 mixed cards (641000–641127) and two
+8 MiB cards, one with partial final allocation and one with a
+16,317-cluster orphan. The default full replay includes these cases.
+Use GNU `/usr/bin/time` for peak process RSS in KiB on those two
+controls. Private timing files and the transcript stay outside the
+input directory. Timing excludes the Rust prefix witness. The process
+measurement includes engine startup and resident code.
