@@ -107,9 +107,9 @@ done
 source=tests/conformance/task/proposal_drop.vva
 "$compiler" ir "$source" --library-dir library --no-store -o "$work/drop.vvair"
 grep -Eq '^@[^ ]+ par$' "$work/drop.vvair"
-for entry in main second last; do
+for entry in first second last; do
     case $entry in
-        main) site=12; message='first success' ;;
+        first) site=12; message='first success' ;;
         second) site=13; message='second error' ;;
         last) site=14; message='last success' ;;
     esac

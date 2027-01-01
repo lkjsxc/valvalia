@@ -25,6 +25,8 @@ fn discard(skip: usize) {
         }, |_, _| panic!("unexpected commit"));
 }
 
-pub fn main(errors: Stderr, threads: Threads) { discard(0); }
+// Conformance checks the line. The diagnostic entries also check the message.
+pub fn main(threads: Threads) { discard(0); }
+pub fn first(errors: Stderr, threads: Threads) { discard(0); }
 pub fn second(errors: Stderr, threads: Threads) { discard(2); }
 pub fn last(errors: Stderr, threads: Threads) { discard(3); }
