@@ -187,3 +187,35 @@ The last field is a comma-separated permutation of zero-based cells.
 The Rust command `reference source` checks the solved grid, partition,
 sums, size, connectivity by graph reachability and the permutation.
 Reproducing the numeric stream is checked separately by byte comparison.
+
+## Removal journal
+
+`J<TAB>width<TAB>seed<TAB>limit` runs every proposed removal in the
+seeded order. The per-trial limit is 0 through 8 inclusive. The output
+is `J1~source~final puzzle~cell/tag/proof~...`. The source is an entire
+`S1`. Each proof is an entire `R1` whose binding contains the attempted
+puzzle. Start from the complete source. For each cell in order, try a
+dot in the current grid, check the proof independently and act as follows.
+
+| Tag | Checked evidence | Action |
+| --- | --- | --- |
+| A | Unique with the original solved grid | Keep the dot |
+| R | Two distinct witnesses | Restore the given |
+| E | Open search with fewer than two witnesses | Restore the given |
+
+An invalid proof, a different unique grid or a contradiction makes the
+entire operation fail. An E leaves the need for that clue undecided.
+A limit of zero keeps all givens. The last accepted removal, if any,
+carries a uniqueness proof for the final puzzle.
+
+Bound the journal by 2,000,000 bytes. The bound on `R1` above gives
+at most `2000 + 8 * 2736` bytes per trial. There are at most 81 trials
+with six bytes of framing each. The generated source and final puzzle
+together need fewer than 4,000 more bytes.
+
+The Rust command `reference journal` expects the three tab-separated
+generator arguments followed by a tab and the whole journal. It checks
+the seed, order, proof and subsequent grid for each trial. It re-solves
+completed decisions by assigning whole cage tuples under row, column
+and box constraints. This independent search ignores the work limit
+and stops after finding two complete grids or exhausting the choices.

@@ -1,4 +1,5 @@
 mod explain;
+mod journal;
 mod proof;
 mod puzzle;
 mod reader;
@@ -190,6 +191,7 @@ fn solve(line: &[u8]) -> Option<String> {
 }
 
 fn dispatch(table: &mut residual::Table, line: &[u8]) -> Option<String> {
+    if line.starts_with(b"J\t") { return journal::record(table, &line[2..]); }
     if line.starts_with(b"G\t") { return source::record(&line[2..]); }
     if line.starts_with(b"K\t") { return Some(reader::check(&line[2..])); }
     if line.starts_with(b"P\t") { return proof::record(table, &line[2..]); }

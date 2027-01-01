@@ -48,6 +48,7 @@ if __name__ == "__main__":
     import explain
     import generation
     import masks
+    import removals
     import validation
     import verify
     from routes import routes
@@ -60,6 +61,7 @@ if __name__ == "__main__":
         5: (279, branches.check),
         6: (471, verify.check),  # Reader cases and 80 large-board bindings.
         7: (274, generation.check),
+        8: (95, removals.check),
     }
     previous = []
     if stage > 2:
@@ -74,6 +76,8 @@ if __name__ == "__main__":
         previous.extend(verify.controls())
     if stage > 7:
         previous.extend(generation.controls())
+    if stage > 8:
+        previous.extend(removals.controls())
     population, check = checks[stage]
     total = population + 60 + len(previous)
     done = 0

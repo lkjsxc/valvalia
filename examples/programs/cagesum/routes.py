@@ -46,7 +46,7 @@ def routes(directory):
     }
 
 
-def batches(commands, data, rows=32):
+def batches(commands, data, rows=32, timeout=300):
     # Split only at LF. Preserve empty records, embedded CR and the final LF policy.
     lines = data.split(b"\n")
     parts = [line + b"\n" for line in lines[:-1]]
@@ -59,11 +59,14 @@ def batches(commands, data, rows=32):
         out, seconds = [], 0
         for i in range(0, len(parts), rows):
             chunk = parts[i:i+rows]
-            response, elapsed = run(cmd, b"".join(chunk))
+            response, elapsed = run(cmd, b"".join(chunk), timeout)
             require(response.endswith(b"\n") and response.count(b"\n") == len(chunk),
                     (name, i, "record framing"))
             out.append(response)
             seconds += elapsed
+            if rows == 1 and len(parts) >= 10 and (i + 1) % 5 == 0:
+                print("progress", name, i + 1, "of", len(parts), "records", round(seconds, 3),
+                      "seconds", flush=True)
         results[name] = b"".join(out)
         print(name, len(parts), "seconds", round(seconds, 6), "output sha256",
               sha256(results[name]).hexdigest(), flush=True)

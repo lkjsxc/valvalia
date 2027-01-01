@@ -143,3 +143,14 @@ routes.
 Step `7` compares 100 small and 32 large seeded sources, checks each
 complete grid again with `V` and rejects malformed geometry. For example,
 `printf 'G\t4\t0\t8\n' | "$B/native"` prints a source with proof limit 8.
+
+Step `8` reconstructs all 1,484 trials on 32 small and 12 large boards,
+checks refusal and exhaustion separately and repeats each final proof.
+The test also enumerates all 288 completed 4×4 grids. For seed 97001
+each zero-credit trial has just one possible grid, while the two trials
+left open with one credit have multiple grids. In both cases the journal
+keeps the clue until a complete proof permits its removal.
+Run `printf 'J\t4\t97001\t8\n' | "$B/native"` to see a journal. Send one
+journal request per process to bound the batch size. The comparison
+driver allows 900 seconds per journal process, including interpreter
+startup and all trials for one board.

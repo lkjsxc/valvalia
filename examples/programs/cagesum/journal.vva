@@ -1,0 +1,35 @@
+// Each attempt is bound to the previous accepted grid with exactly one
+// more hole. No deletion commits before its independent proof replay.
+use crate::{proof, reader, source};
+use crate::residual::Table;
+
+pub fn record(table: &mut Table, data: &[u8]) -> Option<String> {
+    let src = source::generate(data)?;
+    if src.limit > 8 { return None; }
+    let mut grid = src.grid.clone();
+    let mut entries = String::new();
+    for &i in &src.order {
+        grid[i] = b'.';
+        let trial = source::puzzle(&src, &grid);
+        let text = proof::record(table, trial.as_bytes())?;
+        let Ok(report) = reader::verify(trial.as_bytes(), text.as_bytes(), 2000000, 8, 81)
+            else { return None; };
+        let tag = if report.class == "unique" {
+            if report.grids.len() != 1 || report.grids[0].as_bytes() != &src.grid[..] {
+                return None;
+            }
+            'A'
+        } else {
+            grid[i] = src.grid[i];
+            if report.class == "multiple" { 'R' }
+            else if report.class == "incomplete" { 'E' }
+            else { return None; }
+        };
+        entries.push_str(&format!("~{}/{}/", i, tag));
+        entries.push_str(&text);
+    }
+    let mut result = format!("J1~{}~{}", source::encode(&src), source::puzzle(&src, &grid));
+    result.push_str(&entries);
+    if result.len() > 2000000 { return None; }
+    Some(result)
+}

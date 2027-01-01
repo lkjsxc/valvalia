@@ -1,5 +1,6 @@
 // Independent count oracle. The node budget belongs to the other search.
 mod explain;
+mod journal;
 mod proof;
 mod reader;
 mod residual;
@@ -199,6 +200,10 @@ fn main() {
     let mode = std::env::args().nth(1);
     for line in io::stdin().lock().split(b'\n') {
         let line = line.unwrap();
+        if mode.as_deref() == Some("journal") {
+            println!("{}", journal::check(&line));
+            continue;
+        }
         if mode.as_deref() == Some("source") {
             println!("{}", source::validate(&line));
             continue;
@@ -222,6 +227,10 @@ fn main() {
                 .and_then(|(case, grid)| parse(case.as_bytes()).map(|p| valid(&p, grid)))
                 .unwrap_or(false);
             println!("{ok}");
+            continue;
+        }
+        if let Some(body) = line.strip_prefix(b"J\t") {
+            println!("{}", journal::record(body).as_deref().unwrap_or("error"));
             continue;
         }
         if let Some(body) = line.strip_prefix(b"G\t") {
