@@ -22,6 +22,7 @@ from inverse import audit_ranges, inverse_batches
 from joins import join_batches
 from points import index_limits, original_answers, point_batches
 from streams import audit_runs, merge_batches
+from windows import audit_windows, window_batches, window_limits
 from regression import BATCH, REPEATS, SEEDS, SHIFT, boundaries, check_translation, seeded, translate
 
 TIMEOUT = int(os.environ.get("CLOCKSPLICE_TIMEOUT", "600"))
@@ -80,6 +81,7 @@ SUITES = {
     "drift": cases(drift_batches),
     "merge": cases(merge_batches),
     "joins": cases(join_batches),
+    "windows": cases(window_batches, window_limits),
 }
 
 
@@ -178,6 +180,10 @@ def witness(batch, oracle):
         if batch.name == "join-dense":
             assert stats["matches"] == 3 and stats["cutoffs"] == 1
             assert b" 250000 3 0 0 truncated\n" in out
+    if batch.name.startswith("windows-"):
+        stats.update(audit_windows(batch.data, out))
+        if stats["scans"] != batch.count or stats["invalid"] != 4*batch.count:
+            raise AssertionError("incomplete window controls")
     return stats
 
 
@@ -214,6 +220,7 @@ def manifest(groups):
     if len({m["name"] for m in plan}) != len(groups) or any(m["count"] < 1 for m in plan):
         raise ValueError("duplicate or empty batch")
     return {"builds": receipts(), "driver": sources(HERE, "*.py"),
+            "reference_hash_tool": sha(Path("/usr/bin/sha256sum").read_bytes()),
             "runtime": platform.python_version(), "plan": plan}
 
 

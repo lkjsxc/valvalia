@@ -11,6 +11,7 @@ Each ASCII input line is one synthetic field recording. Separate records with
 - `D p q` sets one rational drift limit in ticks per sample for the recording.
 - `R size` sets the maximum number of events per sorted run.
 - `J left right tolerance limit` joins mapped events on two distinct devices.
+- `W lo hi left right tolerance size cursor` requests one page of a time window.
 
 Queries can be interleaved with readings and never reset a counter.
 
@@ -181,11 +182,48 @@ on that byte. At each separator and at end of input, report Count or a
 record error at the start of the record. The plain format retains its
 whole-line checks.
 
+## Time windows
+
+Start a framed recording with one or more `W` records. They replace the
+ordinary output after the session header. Each window is half-open
+`[lo, hi)` with ordered tick bounds, a device pair and tolerance as for
+`J`, and a page size from 1 through 1,024. Start with `-`. A page begins
+with `w index offset count next`, where `next` is `end` or a token to
+supply as the next cursor. Index counts only window requests from zero.
+An invalid cursor gives `w index invalid` with no rows.
+
+Rows appear in the following order, with quality `good` or `drift`.
+
+1. `event device ordinal epoch sample tick segment quality` for mapped
+   events in the merged order.
+2. In request order, `point request device epoch sample tick segment
+   quality` for mapped points and `interval request device epoch segment
+   start end quality` for mapped spans clipped to the window. Keep only
+   nonempty spans. The ordinary requests retain their original numbers.
+3. `flag device epoch segment tick` at the left tick of each changed
+   segment, in device, epoch and segment order.
+4. `pair left_ordinal right_ordinal` for the window's own tolerance join.
+   A pair belongs to the window containing the left tick. This rule
+   covers a match across a boundary exactly once in adjacent windows.
+
+The [page scan](window.vva) skips entire spans of pairs and stores at
+most one page. Send the same logical recording with the next token.
+Fragment boundaries and the leading window requests may change.
+The body digest is lowercase SHA-256 over each subsequent logical
+record's exact bytes followed by `;`, including the last one. The token
+is `offset:hash`, with a positive, page-aligned decimal offset. Hash the
+ASCII fields `clocksplice-1 id digest lo hi left right tolerance size
+offset` separated by single spaces, using canonical decimal numbers and
+lowercase SHA-256. A change to any field invalidates a continuation.
+This is a consistency check for local replay. It grants no authority.
+
 ## Differential check
 
 From the repository root, set `VALVALIA_COMPILER` to the absolute path of
 a verified compiler with its matching `library` beside it. Use Python 3.10+
-and Rust 2021 with `rustc` on PATH. Run the following steps separately.
+and Rust 2021 with `rustc` on PATH. The Rust window reference hashes
+its input through `/usr/bin/sha256sum`, whose digest the driver records.
+Run the following steps separately.
 The build driver uses `--no-store` and grants only input, output and status.
 It records compiler, library, source, command and artifact hashes in
 `target/clocksplice`. A changed input invalidates the affected receipt.
@@ -241,6 +279,11 @@ the event ordering and that each source ordinal occurs exactly once.
 `--suite joins` compares 200 small recordings with the Cartesian Rust
 reference. It also covers extreme ticks, malformed requests and 500
 events on each side at one tick with a three-pair output limit.
+
+`--suite windows` concatenates pages for 48 sessions, checks their rows
+against fresh scans and divides each window at an interior boundary.
+It checks changed sessions, bodies, bounds, tolerances, sizes and pairs,
+plus malformed cursors and a continuation in a new physical frame.
 
 `--suite checkpoint` runs the newest suite in full, all 30 fixed originals, the first 16 seed
 pairs and a control batch from each previous feature.

@@ -3,6 +3,9 @@ mod merge;
 mod join;
 use join::Join;
 mod quality;
+mod window;
+use window::Window;
+use std::sha256::Sha256;
 use quality::{Limit, label};
 use clock::{Coverage, Event, Failure, Index, Interval, Location, Refusal, SampleRange, DEVICES};
 
@@ -26,6 +29,7 @@ enum Record {
     Request(Query),
     Drift(Limit),
     Run(usize),
+    Window(Window),
 }
 
 fn number(s: &str) -> Result<usize, Error> {
@@ -84,6 +88,19 @@ fn parse(record: &str) -> Result<Record, Error> {
         if limit.q == 0 { return Err(Error::Range); }
         return Ok(Record::Drift(limit));
     }
+    if kind == "W" {
+        let a = fields.next().ok_or(Error::Syntax)?;
+        let b = fields.next().ok_or(Error::Syntax)?;
+        let span = fields.next().ok_or(Error::Syntax)?;
+        let cap = fields.next().ok_or(Error::Syntax)?;
+        let cursor = fields.next().ok_or(Error::Syntax)?;
+        if fields.next().is_some() { return Err(Error::Syntax); }
+        let lo = tick(id)?;
+        let hi = tick(x)?;
+        let query = pair(a, b, span, cap)?;
+        if lo > hi || query.limit == 0 { return Err(Error::Range); }
+        return Ok(Record::Window(Window { lo, hi, query, cursor: String::from(cursor) }));
+    }
     if kind == "J" {
         let span = fields.next().ok_or(Error::Syntax)?;
         let cap = fields.next().ok_or(Error::Syntax)?;
@@ -127,6 +144,9 @@ struct Session {
     queries: Vec<Query>,
     limit: Option<Limit>,
     run: Option<usize>,
+    windows: Vec<Window>,
+    began: bool,
+    hash: Option<Sha256>,
 }
 
 fn result(location: Location) -> String {
@@ -171,10 +191,11 @@ fn interval(i: usize, q: Interval, index: &Index, out: &mut Stdout) {
 
 impl Session {
     fn new() -> Self {
-        Self { index: Index::new(), events: Vec::new(), queries: Vec::new(), limit: None, run: None }
+        Self { index: Index::new(), events: Vec::new(), queries: Vec::new(), limit: None, run: None,
+               windows: Vec::new(), began: false, hash: None }
     }
 
-    fn add(&mut self, text: &str, source: usize) -> Result<(), Error> {
+    fn add(&mut self, text: &str, source: usize, framed: bool) -> Result<(), Error> {
         match parse(text)? {
             Record::Reading(device, sample, tick) => {
                 let epoch = match self.index.record(device, sample, tick) {
@@ -188,6 +209,12 @@ impl Session {
                                              location: Location::Unanchored });
                 }
             }
+            Record::Window(w) => {
+                if !framed || self.began { return Err(Error::Syntax); }
+                if self.hash.is_none() { self.hash = Some(Sha256::new()); }
+                self.windows.push(w);
+                return Ok(());
+            }
             Record::Run(width) => {
                 if self.run.is_some() { return Err(Error::Syntax); }
                 self.run = Some(width);
@@ -198,15 +225,29 @@ impl Session {
             }
             Record::Request(q) => self.queries.push(q),
         }
+        self.began = true;
+        if let Some(hash) = &mut self.hash {
+            hash.update(text.as_bytes());
+            hash.update(b";");
+        }
         Ok(())
     }
 
-    fn output(&mut self, out: &mut Stdout, framed: bool) {
+    fn output(&mut self, out: &mut Stdout, session: Option<u64>) {
+        let framed = session.is_some();
         if let Some(limit) = self.limit { self.index.mark(limit); }
         for e in &mut self.events {
             e.location = self.index.locate(e.device, e.epoch, e.sample);
         }
         merge::order(&mut self.events, self.run.unwrap_or(64));
+        if let Some(hash) = &self.hash {
+            let digest = window::fingerprint(hash);
+            let id = session.unwrap();
+            for (i, w) in self.windows.iter().enumerate() {
+                w.report(i, id, digest.as_str(), &self.index, &self.events, &self.queries, out);
+            }
+            return;
+        }
         out.write(format!("ok {} {}\n", self.index.resets, self.events.len()).as_bytes());
         for e in &self.events {
             let suffix = if framed { format!(" @{}", e.source) } else { String::new() };
@@ -243,7 +284,7 @@ fn reconstruct(bytes: &[u8]) -> Result<Session, Error> {
     let mut session = Session::new();
     for (i, record) in line.split(';').enumerate() {
         if i == RECORD_LIMIT { return Err(Error::Count); }
-        session.add(record, 0)?;
+        session.add(record, 0, false)?;
     }
     Ok(session)
 }
@@ -254,7 +295,7 @@ fn trace(bytes: &[u8], out: &mut Stdout, status: &mut ExitStatus) {
             out.write(format!("error {:?}\n", reason).as_bytes());
             status.set_status(2);
         }
-        Ok(mut session) => session.output(out, false),
+        Ok(mut session) => session.output(out, None),
     }
 }
 
@@ -293,7 +334,7 @@ impl Framed {
     fn record(&mut self) -> Result<(), Error> {
         if self.records == RECORD_LIMIT { return Err(Error::Count); }
         let text = std::str::from_utf8(&self.partial).map_err(|_| Error::Encoding)?;
-        self.session.add(text, self.start)?;
+        self.session.add(text, self.start, true)?;
         self.records += 1;
         if self.partial.len() > self.peak { self.peak = self.partial.len(); }
         self.partial.clear();
@@ -347,7 +388,7 @@ impl Framed {
             return;
         }
         out.write(format!("session {} {} {} {}\n", id, self.consumed, self.records, self.peak).as_bytes());
-        self.session.output(out, true);
+        self.session.output(out, Some(id));
     }
 }
 

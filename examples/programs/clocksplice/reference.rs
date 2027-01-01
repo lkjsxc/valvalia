@@ -4,6 +4,7 @@ mod drift;
 mod inverse;
 mod join;
 mod partition;
+mod window;
 use partition::{boundary, Interval};
 use std::collections::BTreeMap;
 use std::io::{self, BufRead};
@@ -95,6 +96,8 @@ fn trace(line: &[u8], id: Option<u64>, pos: &mut usize) -> Result<(), &'static s
     let mut requests = Vec::new();
     let mut limit = None;
     let mut run = None;
+    let mut windows = Vec::new();
+    let mut body = Vec::new();
     let (mut count, mut peak, mut start) = (0, 0, 0);
     for raw in line.split(|&b| b == b';') {
         *pos = start;
@@ -118,6 +121,18 @@ fn trace(line: &[u8], id: Option<u64>, pos: &mut usize) -> Result<(), &'static s
             return Err("Count");
         }
         let fields: Vec<_> = record.split_ascii_whitespace().collect();
+        if fields.first() == Some(&"W") {
+            let w = window::Window::parse(&fields)?;
+            if id.is_none() || count != windows.len() + 1 {
+                return Err("Syntax");
+            }
+            windows.push(w);
+            continue;
+        }
+        if !windows.is_empty() {
+            body.extend_from_slice(raw);
+            body.push(b';');
+        }
         let (id, counter, time) = match fields.as_slice() {
             ["R", width] => {
                 let size: usize = width.parse().map_err(|_| "Range")?;
@@ -203,9 +218,8 @@ fn trace(line: &[u8], id: Option<u64>, pos: &mut usize) -> Result<(), &'static s
     if let Some(id) = id {
         println!("session {id} {} {count} {peak}", line.len());
     }
-    println!("ok {resets} {}", events.len());
     let mut rows: Vec<Row> = Vec::new();
-    for (ordinal, (key @ (device, epoch), x, at)) in events.into_iter().enumerate() {
+    for (ordinal, (key @ (device, epoch), x, at)) in events.iter().copied().enumerate() {
         let (order, result) = match locate(&anchors[&key], x) {
             Ok((t, segment)) => (t, format!("{t} {segment}")),
             Err(reason) => (i128::MAX, format!("- {reason}")),
@@ -221,6 +235,20 @@ fn trace(line: &[u8], id: Option<u64>, pos: &mut usize) -> Result<(), &'static s
         ));
     }
     rows.sort_by_key(|(key, _)| *key);
+    if !windows.is_empty() {
+        window::report(
+            &windows,
+            id.unwrap(),
+            &body,
+            &anchors,
+            &events,
+            &rows,
+            &requests,
+            limit,
+        );
+        return Ok(());
+    }
+    println!("ok {resets} {}", events.len());
     for (_, row) in &rows {
         println!("{row}");
     }

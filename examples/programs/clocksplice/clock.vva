@@ -126,6 +126,25 @@ impl Index {
         }
     }
 
+    // The caller names a segment of an already located point.
+    pub fn drift(&self, d: usize, epoch: usize, segment: usize) -> bool {
+        self.devices[d].epochs[epoch].markers[segment].drift
+    }
+
+    // Each flag begins at the left tick of a changed segment.
+    pub fn flags(&self) -> Vec<(usize, usize, usize, i64)> {
+        let mut flags = Vec::new();
+        for (d, device) in self.devices.iter().enumerate() {
+            for (e, epoch) in device.epochs.iter().enumerate() {
+                let m = &epoch.markers;
+                for s in 2usize..m.len() {
+                    if m[s].drift { flags.push((d, e, s, m[s-1].tick)); }
+                }
+            }
+        }
+        flags
+    }
+
     pub fn markers(&self, d: usize, epoch: usize) -> Option<&[Anchor]> {
         let rec = &self.devices[d];
         if epoch >= rec.epochs.len() { return None; }
