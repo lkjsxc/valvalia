@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 import time
 
+from audit import audit_batch
 from build import (BUILD, FLAGS, GRANTS, HERE, V, atomic, identity, receipts,
                    sha, sources, verify_artifact)
 from chunks import chunk_batches, chunk_limits, frame_errors
@@ -19,6 +20,7 @@ from drift import audit_quality, drift_batches
 from intervals import coverage, interval_batches
 from inverse import audit_ranges, inverse_batches
 from points import index_limits, original_answers, point_batches
+from streams import audit_runs, merge_batches
 from regression import BATCH, REPEATS, SEEDS, SHIFT, boundaries, check_translation, seeded, translate
 
 TIMEOUT = int(os.environ.get("CLOCKSPLICE_TIMEOUT", "600"))
@@ -75,6 +77,7 @@ SUITES = {
     "intervals": cases(interval_batches),
     "inverse": cases(inverse_batches),
     "drift": cases(drift_batches),
+    "merge": cases(merge_batches),
 }
 
 
@@ -161,6 +164,11 @@ def witness(batch, oracle):
         stats.update(coverage(out))
         if batch.count == 4:
             stats.update(audit_quality(out))
+    if batch.name.startswith("merge-7"):
+        stats.update(audit_batch(batch.data, out))
+        stats.update(audit_runs(batch.data, out))
+        if stats["interleaved"] != 4 or stats["widths"] != batch.count:
+            raise AssertionError("incomplete run-size coverage")
     return stats
 
 
@@ -281,6 +289,8 @@ def run(args, path, groups):
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("fixture assertions must be enabled")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ledger", required=True)
     parser.add_argument("--suite", choices=["all", "checkpoint", *SUITES], default="all")

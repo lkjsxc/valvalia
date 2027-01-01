@@ -43,6 +43,7 @@ pub enum Location {
     MissingEpoch,
 }
 
+#[derive(Clone, Copy)]
 pub struct Event {
     pub device: usize,
     pub ordinal: usize,

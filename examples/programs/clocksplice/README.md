@@ -9,6 +9,7 @@ Each ASCII input line is one synthetic field recording. Separate records with
 - `I device epoch lo stop_epoch hi` requests a half-open interval.
 - `V device epoch low high` finds all samples in an inclusive tick range.
 - `D p q` sets one rational drift limit in ticks per sample for the recording.
+- `R size` sets the maximum number of events per sorted run.
 
 Queries can be interleaved with readings and never reset a counter.
 
@@ -57,6 +58,17 @@ checks precede record processing. Count, Syntax, Range (including invalid
 integers), Conflict and Clock apply in record order. The batch continues
 after each refusal and exits with status 2 if any trace failed, 0 on success
 or 1 on an input read failure.
+
+## Merging recorders
+
+By default each run holds up to 64 events. A single `R` accepts sizes from
+1 through 1,024 and applies to the whole recording. Each run sorts by
+the same key, with unmapped times above all representable ticks. A
+[min-heap of cursors](merge.vva) merges the runs. Removing one event
+either advances that run's cursor or retires the run. Only the root needs
+repair. This preserves the ordinal and original byte position of every
+event, including equal readings. The merged events and the cursors fit
+in space linear in the number of events.
 
 ## Intervals
 
@@ -197,6 +209,11 @@ inequalities in signed i128 for wide domains.
 `--suite drift` checks equality and both neighboring ticks, near-limit
 products, reset boundaries and shifts in both directions. The fixture
 uses exact fractions and compares every placement with drift disabled.
+
+`--suite merge` checks 64 interleaved recordings at every run size from
+one to the full number of events. Rust always sorts the full stream.
+The audit rebuilds epochs and byte offsets from the input, then verifies
+the event ordering and that each source ordinal occurs exactly once.
 
 `--suite checkpoint` runs the newest suite in full, all 30 fixed originals, the first 16 seed
 pairs and a control batch from each previous feature.

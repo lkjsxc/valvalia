@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::io::{self, BufRead};
 use std::process::ExitCode;
 
+type Row = ((i128, u32, usize), String);
 type Markers = BTreeMap<u64, (i128, usize)>;
 
 fn locate(m: &Markers, x: u64) -> Result<(i128, usize), &'static str> {
@@ -91,6 +92,7 @@ fn trace(line: &[u8], id: Option<u64>, pos: &mut usize) -> Result<(), &'static s
     let mut events = Vec::new();
     let mut requests = Vec::new();
     let mut limit = None;
+    let mut run = None;
     let (mut count, mut peak, mut start) = (0, 0, 0);
     for raw in line.split(|&b| b == b';') {
         *pos = start;
@@ -115,6 +117,16 @@ fn trace(line: &[u8], id: Option<u64>, pos: &mut usize) -> Result<(), &'static s
         }
         let fields: Vec<_> = record.split_ascii_whitespace().collect();
         let (id, counter, time) = match fields.as_slice() {
+            ["R", width] => {
+                let size: usize = width.parse().map_err(|_| "Range")?;
+                if !(1..=1024).contains(&size) {
+                    return Err("Range");
+                }
+                if run.replace(size).is_some() {
+                    return Err("Syntax");
+                }
+                continue;
+            }
             ["D", p, q] => {
                 let threshold = (sample_number(p)?, sample_number(q)?);
                 if threshold.1 == 0 {
@@ -186,7 +198,7 @@ fn trace(line: &[u8], id: Option<u64>, pos: &mut usize) -> Result<(), &'static s
         println!("session {id} {} {count} {peak}", line.len());
     }
     println!("ok {resets} {}", events.len());
-    let mut rows = BTreeMap::new();
+    let mut rows: Vec<Row> = Vec::new();
     for (ordinal, (key @ (device, epoch), x, at)) in events.into_iter().enumerate() {
         let (order, result) = match locate(&anchors[&key], x) {
             Ok((t, segment)) => (t, format!("{t} {segment}")),
@@ -197,12 +209,13 @@ fn trace(line: &[u8], id: Option<u64>, pos: &mut usize) -> Result<(), &'static s
         } else {
             String::new()
         };
-        rows.insert(
+        rows.push((
             (order, device, ordinal),
             format!("{device} {ordinal} {epoch} {x} {result}{source}"),
-        );
+        ));
     }
-    for row in rows.values() {
+    rows.sort_by_key(|(key, _)| *key);
+    for (_, row) in &rows {
         println!("{row}");
     }
     for (i, request) in requests.into_iter().enumerate() {

@@ -1,4 +1,5 @@
 mod clock;
+mod merge;
 mod quality;
 use quality::{Limit, label};
 use clock::{Coverage, Event, Failure, Index, Interval, Location, Refusal, SampleRange, DEVICES};
@@ -21,6 +22,7 @@ enum Record {
     Reading(usize, u64, Option<i64>),
     Request(Query),
     Drift(Limit),
+    Run(usize),
 }
 
 fn number(s: &str) -> Result<usize, Error> {
@@ -55,6 +57,12 @@ fn parse(record: &str) -> Result<Record, Error> {
     let mut fields = record.split_ascii_whitespace();
     let kind = fields.next().ok_or(Error::Syntax)?;
     let id = fields.next().ok_or(Error::Syntax)?;
+    if kind == "R" {
+        if fields.next().is_some() { return Err(Error::Syntax); }
+        let width = number(id)?;
+        if width == 0 || width > RECORD_LIMIT { return Err(Error::Range); }
+        return Ok(Record::Run(width));
+    }
     let x = fields.next().ok_or(Error::Syntax)?;
     if kind == "D" {
         if fields.next().is_some() { return Err(Error::Syntax); }
@@ -98,6 +106,7 @@ struct Session {
     events: Vec<Event>,
     queries: Vec<Query>,
     limit: Option<Limit>,
+    run: Option<usize>,
 }
 
 fn result(location: Location) -> String {
@@ -142,7 +151,7 @@ fn interval(i: usize, q: Interval, index: &Index, out: &mut Stdout) {
 
 impl Session {
     fn new() -> Self {
-        Self { index: Index::new(), events: Vec::new(), queries: Vec::new(), limit: None }
+        Self { index: Index::new(), events: Vec::new(), queries: Vec::new(), limit: None, run: None }
     }
 
     fn add(&mut self, text: &str, source: usize) -> Result<(), Error> {
@@ -159,6 +168,10 @@ impl Session {
                                              location: Location::Unanchored });
                 }
             }
+            Record::Run(width) => {
+                if self.run.is_some() { return Err(Error::Syntax); }
+                self.run = Some(width);
+            }
             Record::Drift(limit) => {
                 if self.limit.is_some() { return Err(Error::Syntax); }
                 self.limit = Some(limit);
@@ -173,13 +186,7 @@ impl Session {
         for e in &mut self.events {
             e.location = self.index.locate(e.device, e.epoch, e.sample);
         }
-        self.events.sort_by_key(|e| {
-            let time = match &e.location {
-                Location::Mapped(t, _) => *t,
-                _ => i64::MAX,
-            };
-            (time, e.device, e.ordinal)
-        });
+        merge::order(&mut self.events, self.run.unwrap_or(64));
         out.write(format!("ok {} {}\n", self.index.resets, self.events.len()).as_bytes());
         for e in &self.events {
             let suffix = if framed { format!(" @{}", e.source) } else { String::new() };
