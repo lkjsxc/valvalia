@@ -93,7 +93,7 @@ def prepare(compiler, folder):
     print(f"prepared {len(cases)} objects and {sum(len(c['runs']) for c in cases)} runs")
 
 
-def replay(dead_strip):
+def replay(dead_strip, minimum):
     if (platform.system(), platform.machine()) != ("Darwin", "arm64"):
         sys.exit("run the prepared bundle on macOS arm64")
     folder = Path(__file__).resolve().parent
@@ -105,7 +105,7 @@ def replay(dead_strip):
         raise ValueError("empty comparison")
     if {p.name for p in folder.glob("*.o")} != objects:
         raise ValueError("object list differs from the comparison inputs")
-    link = ["clang", "-arch", "arm64", "-mmacosx-version-min=11.0"]
+    link = ["clang", "-arch", "arm64", f"-mmacosx-version-min={minimum}"]
     if dead_strip:
         link.append("-Wl,-dead_strip")
     count = 0
@@ -123,7 +123,8 @@ def replay(dead_strip):
                                          f"expected {str(run[field])[:200]}, got {str(actual)[:200]}")
                 count += 1
             guest.unlink()
-    print(f"ok macOS arm64, {len(cases)} objects and {count} runs, dead_strip={dead_strip}")
+    print(f"ok macOS arm64, {len(cases)} objects and {count} runs, "
+          f"target={minimum}, dead_strip={dead_strip}")
 
 
 if __name__ == "__main__":
@@ -132,9 +133,12 @@ if __name__ == "__main__":
     build = commands.add_parser("prepare")
     build.add_argument("compiler", type=Path)
     build.add_argument("folder", type=Path)
-    commands.add_parser("run").add_argument("--dead-strip", action="store_true")
+    run = commands.add_parser("run")
+    run.add_argument("--dead-strip", action="store_true")
+    run.add_argument("--deployment-target", default="11.0", metavar="VERSION",
+                     help="minimum macOS version for the final link (default 11.0)")
     args = parser.parse_args()
     if args.mode == "prepare":
         prepare(args.compiler.resolve(), args.folder)
     else:
-        replay(args.dead_strip)
+        replay(args.dead_strip, args.deployment_target)

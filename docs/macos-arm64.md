@@ -41,7 +41,10 @@ At `a6425bd4d`, Apple Clang 21.0.0 and the macOS 27.3 SDK linked all
 six objects on an arm64 Mac with 16 KiB pages running macOS 27.3.
 Each program passed its output and exit checks. The 40,256-byte hello
 object also linked with `-Wl,-dead_strip` and produced the same 25 bytes.
-The deployment target is 11.0. Running on macOS 11 remains unverified.
+With dead code stripping enabled, Apple's linker used `LC_DYLD_INFO_ONLY`
+for the nested string test at deployment target 11.0 and
+`LC_DYLD_CHAINED_FIXUPS` at 27.3. Each executable read both strings
+correctly in three launches. Running on macOS 11 remains unverified.
 
 For the extended tests, prepare a new directory on Linux x86-64 with
 Python 3.11 or later. The [runner](../tests/fixtures/aarch64/macos_hardware.py)
@@ -56,14 +59,15 @@ python3 -I -B tests/fixtures/aarch64/macos_hardware.py prepare target/valvalia t
 
 Copy the `mac-cases` directory to an Apple silicon Mac with Python 3.9
 or later and the Xcode command line tools. From its parent directory,
-verify the contents, link with Apple's default settings and repeat with
-dead code stripping. The runner checks each exit status and both streams
-byte for byte.
+verify the contents and link for macOS 11.0. Repeat with dead code
+stripping, then set the deployment target to the host version. The
+runner checks each exit status and both streams byte for byte.
 
 ```sh
 (cd mac-cases && shasum -a 256 -c SHA256SUMS)
 python3 -I -B mac-cases/macos_hardware.py run
 python3 -I -B mac-cases/macos_hardware.py run --dead-strip
+python3 -I -B mac-cases/macos_hardware.py run --dead-strip --deployment-target "$(sw_vers -productVersion)"
 ```
 
 ## Boundary
