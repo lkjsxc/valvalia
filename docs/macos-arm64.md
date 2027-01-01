@@ -61,16 +61,25 @@ Copy the `mac-cases` directory to an Apple silicon Mac with Python 3.9
 or later and the Xcode command line tools. From its parent directory,
 verify the contents and link for macOS 11.0. Repeat with dead code
 stripping, then set the deployment target to the host version. Before
-linking, the runner checks that the manifest lists every object, the
-runner and the expected results exactly once with matching digests.
+linking, the runner checks that the manifest lists every object, both
+scripts and the expected results exactly once with matching digests.
 It compares each exit status and both output streams byte for byte.
 
 ```sh
 (cd mac-cases && shasum -a 256 -c SHA256SUMS)
 python3 -I -B mac-cases/macos_hardware.py run
-python3 -I -B mac-cases/macos_hardware.py run --dead-strip
-python3 -I -B mac-cases/macos_hardware.py run --dead-strip --deployment-target "$(sw_vers -productVersion)"
+python3 -I -B mac-cases/macos_hardware.py run --check-link --dead-strip
+python3 -I -B mac-cases/macos_hardware.py run --check-link --dead-strip --deployment-target "$(sw_vers -productVersion)"
 ```
+
+The optional [link check](../tests/fixtures/aarch64/macos_link.py)
+decodes each address calculation and follows each imported call through
+its stub. It compares the rest of the text byte for byte with the object.
+For nested constants, it checks every pointer against the rebases
+reported by `xcrun dyld_info -fixups` and compares all other bytes.
+It assumes a single object linked as a position-independent executable,
+an intact symbol table, fixed-width stubs and unrelaxed `ADRP`/`ADD`
+pairs. Omit `--check-link` to run just the execution comparison.
 
 With both directories present, use the smoke objects to test failed
 writes and binary command inputs against the real kernel.

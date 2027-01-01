@@ -1,5 +1,6 @@
 """Prepare references on Linux, then link the objects and compare on Apple silicon."""
 import argparse
+from collections import Counter
 import errno
 import hashlib
 import json
@@ -90,7 +91,8 @@ def prepare(compiler, folder):
             subprocess.run([compiler, "build", *flags, "--target", "aarch64-macos", "-o", obj],
                            check=True, timeout=240)
             cases.append(dict(name=name, runs=runs))
-    shutil.copyfile(__file__, folder / Path(__file__).name)
+    for script in (Path(__file__), Path(__file__).with_name("macos_link.py")):
+        shutil.copyfile(script, folder / script.name)
     (folder / "cases.json").write_text(json.dumps(cases) + "\n")
     files = sorted(folder.iterdir())
     with (folder / "SHA256SUMS").open("x") as manifest:
@@ -109,9 +111,13 @@ def verify(folder, *metadata):
         raise ValueError("SHA256SUMS does not match the complete bundle")
 
 
-def replay(dead_strip, minimum):
+def replay(dead_strip, minimum, check_link):
     folder = Path(__file__).resolve().parent
-    verify(folder, "cases.json", Path(__file__).name)
+    verify(folder, "cases.json", Path(__file__).name, "macos_link.py")
+    if check_link:
+        sys.path.insert(0, str(folder))
+        import macos_link
+        totals = Counter()
     cases = json.loads((folder / "cases.json").read_bytes())
     objects = {f"{n}.o" for n in range(len(cases))}
     if not cases or any(not case["runs"] for case in cases):
@@ -126,7 +132,14 @@ def replay(dead_strip, minimum):
     with tempfile.TemporaryDirectory() as temp:
         for number, case in enumerate(cases):
             guest = Path(temp) / f"guest-{number}"
-            subprocess.run([*link, folder / f"{number}.o", "-o", guest], check=True, timeout=90)
+            obj = folder / f"{number}.o"
+            subprocess.run([*link, obj, "-o", guest], check=True, timeout=90)
+            if check_link:
+                try:
+                    totals.update(macos_link.check(obj, guest))
+                except Exception as error:
+                    message = f"link check failed for {case['name']} after {count}/{total} runs"
+                    raise RuntimeError(message) from error
             for index, run in enumerate(case["runs"]):
                 result = subprocess.run([guest, *run["args"]], input=bytes.fromhex(run["stdin"]),
                                         cwd=temp, env={}, capture_output=True, timeout=240)
@@ -137,6 +150,9 @@ def replay(dead_strip, minimum):
                                          f"expected {str(run[field])[:200]}, got {str(actual)[:200]}")
                 count += 1
             guest.unlink()
+    if check_link:
+        print(f"checked {totals['addresses']} addresses, {totals['calls']} imported calls, "
+              f"{totals['pointers']} constant pointers")
     print(f"complete macOS arm64, {len(cases)} objects and {count}/{total} runs, "
           f"target={minimum}, dead_strip={dead_strip}")
 
@@ -207,6 +223,8 @@ if __name__ == "__main__":
         "folder", type=Path)
     run = commands.add_parser("run")
     run.add_argument("--dead-strip", action="store_true")
+    run.add_argument("--check-link", action="store_true",
+                     help="compare linked addresses, import stubs and fixups with the object")
     run.add_argument("--deployment-target", default="11.0", metavar="VERSION",
                      help="minimum macOS version for the final link (default 11.0)")
     args = parser.parse_args()
@@ -215,4 +233,4 @@ if __name__ == "__main__":
     elif args.mode == "streams":
         streams(args.folder.resolve())
     else:
-        replay(args.dead_strip, args.deployment_target)
+        replay(args.dead_strip, args.deployment_target, args.check_link)
