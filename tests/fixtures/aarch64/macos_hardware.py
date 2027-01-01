@@ -1,7 +1,9 @@
 """Prepare references on Linux, then link the objects and compare on Apple silicon."""
 import argparse
+import errno
 import hashlib
 import json
+import os
 from pathlib import Path
 import platform
 import shutil
@@ -93,12 +95,16 @@ def prepare(compiler, folder):
     print(f"prepared {len(cases)} objects and {sum(len(c['runs']) for c in cases)} runs")
 
 
-def replay(dead_strip, minimum):
+def verify(folder):
     if (platform.system(), platform.machine()) != ("Darwin", "arm64"):
         sys.exit("run the prepared bundle on macOS arm64")
-    folder = Path(__file__).resolve().parent
     subprocess.run(["shasum", "-a", "256", "-c", "SHA256SUMS"], cwd=folder,
                    check=True, stdout=subprocess.DEVNULL)
+
+
+def replay(dead_strip, minimum):
+    folder = Path(__file__).resolve().parent
+    verify(folder)
     cases = json.loads((folder / "cases.json").read_bytes())
     objects = {f"{n}.o" for n in range(len(cases))}
     if not cases or any(not case["runs"] for case in cases):
@@ -127,12 +133,70 @@ def replay(dead_strip, minimum):
           f"target={minimum}, dead_strip={dead_strip}")
 
 
+def refused_writes(hello):
+    def refuse(fd, name):
+        # subprocess restores SIGPIPE before exec. The guest must handle it.
+        result = subprocess.run([hello], input=b"", stdout=fd, stderr=subprocess.PIPE,
+                                env={}, timeout=15)
+        expected = f"examples/hello.vva:3: R0007 Stdout 1 write: {name} ({getattr(errno, name)})\n"
+        if result.returncode != 1 or result.stderr != expected.encode():
+            raise ValueError((name, result.returncode, result.stderr[:256]))
+
+    read, write = os.pipe()
+    with os.fdopen(read, "rb") as reader:
+        with os.fdopen(write, "wb") as writer:
+            refuse(reader, "EBADF")
+            os.set_blocking(write, False)
+            filled = 0
+            for size in (4096, 1):
+                while True:
+                    try:
+                        filled += os.write(write, b"." * size)
+                    except BlockingIOError:
+                        break
+            refuse(writer, "EAGAIN")
+        if not filled or reader.read() != b"." * filled:
+            raise ValueError("unexpected bytes in the full pipe")
+    read, write = os.pipe()
+    os.close(read)
+    with os.fdopen(write, "wb") as writer:
+        refuse(writer, "EPIPE")
+
+
+def streams(folder):
+    verify(folder)
+    with tempfile.TemporaryDirectory() as temp:
+        hello, command = Path(temp) / "hello", Path(temp) / "command"
+        for guest in hello, command:
+            subprocess.run(["clang", "-arch", "arm64", "-mmacosx-version-min=11.0",
+                            folder / (guest.name + ".o"), "-o", guest], check=True, timeout=90)
+        refused_writes(hello)
+        for args, value, data in (
+            ([], None, b""),
+            ([b"", b"=", b"\xff", b"a\nb", b""], b"", bytes(range(256)) * 17),
+            ([b"ab" * 2049, b"c", b"\xffabc"], b"\xff=raw", bytes(range(256)) * 4097),
+            ([b"%03d" % i for i in range(512)], b"\n\t\x01", b"\xff\x00"),
+        ):
+            env = {b"VALVALIA_SAMPL": b"short", b"VALVALIA_SAMPLE_MORE": b"long"}
+            if value is not None:
+                env[b"VALVALIA_SAMPLE"] = value
+            expected = b"".join(b"arg:" + arg + b"\n" for arg in args)
+            expected += b"absent\n" if value is None else b"value:" + value + b"\n"
+            result = subprocess.run([command, *args], input=data, capture_output=True,
+                                    cwd=temp, env=env, timeout=30)
+            if (result.returncode, result.stdout, result.stderr) != (7, expected + data + b"cleanup\n", b""):
+                raise ValueError((len(args), len(data), result.returncode, result.stderr[:256]))
+    print("ok macOS arm64, EBADF, EAGAIN, EPIPE and four binary command inputs")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="mode", required=True)
     build = commands.add_parser("prepare")
     build.add_argument("compiler", type=Path)
     build.add_argument("folder", type=Path)
+    commands.add_parser("streams", help="test the six-object smoke bundle").add_argument(
+        "folder", type=Path)
     run = commands.add_parser("run")
     run.add_argument("--dead-strip", action="store_true")
     run.add_argument("--deployment-target", default="11.0", metavar="VERSION",
@@ -140,5 +204,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.mode == "prepare":
         prepare(args.compiler.resolve(), args.folder)
+    elif args.mode == "streams":
+        streams(args.folder.resolve())
     else:
         replay(args.dead_strip, args.deployment_target)

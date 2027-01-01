@@ -70,6 +70,20 @@ python3 -I -B mac-cases/macos_hardware.py run --dead-strip
 python3 -I -B mac-cases/macos_hardware.py run --dead-strip --deployment-target "$(sw_vers -productVersion)"
 ```
 
+With both directories present, use the smoke objects to test failed
+writes and binary command inputs against the real kernel.
+
+```sh
+python3 -I -B mac-cases/macos_hardware.py streams mac-check
+```
+
+On macOS 27.3, writing to a pipe's read end, a full nonblocking pipe and
+a pipe with no reader each produced exit 1 and an R0007 at
+`examples/hello.vva:3`. The errors were `EBADF (9)`, `EAGAIN (35)` and
+`EPIPE (32)`, respectively. The command test preserved empty and non-UTF-8
+arguments, distinguished an empty environment value from an absent one,
+and copied 1,048,832 input bytes before cleanup and exit 7.
+
 ## Boundary
 
 `build` defaults to `SOURCE.o` and leaves the object non-executable.
