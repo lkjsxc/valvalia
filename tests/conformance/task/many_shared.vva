@@ -1,0 +1,12 @@
+// expect: value 73
+use std::task;
+fn main(threads: Threads) -> usize {
+    let mut data = vec![7usize, 3];
+    let view = &data[..];
+    let (batch, units) = task::spawn_many(vec![1usize, 0, 1],
+        move |i, key| (i, view[key]), move || view[1]);
+    let rows = batch.join();
+    assert_eq!(rows, vec![(0, 3), (1, 7), (2, 3)]);
+    data.push(rows[1].1 * 10 + units);
+    data[2]
+}

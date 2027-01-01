@@ -1,0 +1,10 @@
+// expect: reject E_BORROW 6
+use std::task;
+fn main(threads: Threads) -> usize {
+    let data = vec![7usize, 3];
+    let view = &data[..];
+    let (batch, units) = task::spawn_many(vec![1usize, 0, 1],
+        move |_, key| &view[key], move || view[1]);
+    let rows = batch.join();
+    *rows[1] * 10 + units
+}

@@ -1,0 +1,6 @@
+// expect: reject E_OBLIGATION 3
+use std::task;
+fn main() {
+    let jobs: Vec<usize> = Vec::new();
+    let (batch, ()) = task::spawn_many(jobs, |i, n| i + n, || ());
+}

@@ -30,6 +30,8 @@
   same state and its owner can commit both changes. With
   [`try_update_many`](../tests/conformance/task/proposals.vva) the owner
   commits a whole batch in order or gets the first failing index and error.
+  [A batch](language.md#joining-a-batch) runs indexed jobs alongside the
+  caller and returns all results in input order through one required join.
   [Ordered phases](language.md#ordered-message-batches) transfer owned messages
   to the next batch. [Worker pools](language.md#worker-pools) keep state
   across rounds, reject stale replies and stream one message per worker

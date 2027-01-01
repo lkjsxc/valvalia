@@ -43,8 +43,10 @@ mutable parameter. Parallel processes use separate heaps and immutable
 transfers. Scoped parallel calls share ordinary storage under one checked
 loan set and empty host authority, with deterministic serial semantics.
 [Scoped tasks](language.md#scoped-tasks) keep the wait inside the fork
-and require the owner to consume the result. Both jobs can propose
-changes to one value. Its owner applies them after both shared loans end.
+and require the owner to consume the result. For a [batch](language.md#joining-a-batch),
+one linear join covers every worker, including the empty case.
+Two jobs can propose changes to one value. Its owner applies them after
+both shared loans end.
 For a [fallible batch](../tests/conformance/task/proposals.vva), finish
 all proposals before choosing the first error or committing in input order.
 [Message batches](language.md#ordered-message-batches) give each producer

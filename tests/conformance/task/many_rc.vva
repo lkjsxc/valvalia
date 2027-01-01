@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+use std::rc::Rc;
+use std::task;
+fn main() {
+    let (batch, ()) = task::spawn_many(vec![Rc::new(3usize)], |i, n| i + *n, || ());
+    drop(batch.join());
+}

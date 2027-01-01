@@ -78,6 +78,18 @@ for width in default 1 2 8; do
     cmp "$work/expected" "$work/native"
 done
 
+# The batch checks all returned rows itself. Check an actual sibling exit
+# and the same assertions on a refused launch, using the same native image.
+"$compiler" build tests/conformance/task/many_shared.vva --library-dir library \
+    --grant threads=4 --no-store -o "$work/batch"
+"$work/batch"
+control "$work/batch" sibling
+rc=0
+"$work/batch.sibling" || rc=$?
+[[ $rc == 73 ]]
+control "$work/batch" refused
+"$work/batch.refused"
+
 check_trap() {
     local rc=0
     "$@" > "$work/out" 2> "$work/err" || rc=$?
