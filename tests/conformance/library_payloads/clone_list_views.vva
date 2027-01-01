@@ -1,0 +1,14 @@
+// expect: value 5
+// witness: {}
+use std::collections::LinkedList;
+pub fn probe() -> usize {
+    let x = 3usize;
+    let y = 5usize;
+    let mut left = LinkedList::new();
+    let mut right = LinkedList::new();
+    left.push_back(&x);
+    right.push_back(&y);
+    let mut a = [left];
+    a.clone_from_slice(&[right]);
+    *a[0].pop_front().unwrap()
+}

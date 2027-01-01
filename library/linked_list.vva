@@ -130,9 +130,10 @@ fn clone_with<T: Clone, F: FnMut(&mut T, &T)>(to: &mut LinkedList<T>, source: &L
 }
 
 // Updating a list inside another payload also reaches elements whose
-// clone_from cannot yet be called directly, such as Box<T>.
+// clone_from cannot yet be called directly, such as Box<T>. Pass the
+// function itself so a closure does not hide the origins of borrowed items.
 fn __valvalia_list_clone_from<T: Clone>(to: &mut LinkedList<T>, source: &LinkedList<T>) {
-    clone_with(to, source, |old: &mut T, new: &T| { crate::prelude::__valvalia_clone_item(old, new); });
+    clone_with(to, source, crate::prelude::__valvalia_clone_item::<T>);
 }
 
 impl<T: Clone> Clone for LinkedList<T> {

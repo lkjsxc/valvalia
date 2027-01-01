@@ -1,0 +1,30 @@
+// expect: value 21
+// witness: {}
+use std::cell::Cell;
+use std::collections::LinkedList;
+
+struct Part<'a>(usize, &'a Cell<usize>);
+impl Clone for Part<'_> {
+    fn clone(&self) -> Self {
+        self.1.set(self.1.get() * 10 + 1);
+        Part(self.0, self.1)
+    }
+    fn clone_from(&mut self, other: &Self) {
+        self.1.set(self.1.get() * 10 + 2);
+        self.0 = other.0;
+    }
+}
+
+pub fn probe() -> usize {
+    let log = Cell::new(0usize);
+    let mut a = LinkedList::new();
+    let mut b = LinkedList::new();
+    a.push_front(Part(1, &log));
+    b.push_front(Part(2, &log));
+    b.push_back(Part(3, &log));
+    let mut slots = [a];
+    slots.clone_from_slice(&[b]);
+    assert!(slots[0].pop_front().unwrap().0 == 2);
+    assert!(slots[0].pop_back().unwrap().0 == 3);
+    log.get()
+}
