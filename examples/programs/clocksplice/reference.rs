@@ -2,6 +2,7 @@
 // segment. Form an absolute signed rational time before rounding.
 mod drift;
 mod inverse;
+mod join;
 mod partition;
 use partition::{boundary, Interval};
 use std::collections::BTreeMap;
@@ -28,6 +29,7 @@ fn locate(m: &Markers, x: u64) -> Result<(i128, usize), &'static str> {
 
 enum Request {
     Point(u32, usize, u64),
+    Pair(join::Join),
     Interval(Interval),
     Inverse(u32, usize, i128, i128),
 }
@@ -127,6 +129,10 @@ fn trace(line: &[u8], id: Option<u64>, pos: &mut usize) -> Result<(), &'static s
                 }
                 continue;
             }
+            ["J", a, b, tol, cap] => {
+                requests.push(Request::Pair(join::Join::parse(a, b, tol, cap)?));
+                continue;
+            }
             ["D", p, q] => {
                 let threshold = (sample_number(p)?, sample_number(q)?);
                 if threshold.1 == 0 {
@@ -220,6 +226,7 @@ fn trace(line: &[u8], id: Option<u64>, pos: &mut usize) -> Result<(), &'static s
     }
     for (i, request) in requests.into_iter().enumerate() {
         match request {
+            Request::Pair(query) => query.report(i, &rows),
             Request::Inverse(d, e, low, high) => {
                 let prefix = format!("v {i} {d} {e} {low} {high}");
                 match inverse::answer(anchors.get(&(d, e)), low, high) {

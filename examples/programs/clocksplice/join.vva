@@ -1,0 +1,107 @@
+use crate::clock::{Event, Location};
+
+#[derive(Clone, Copy)]
+pub struct Join {
+    pub left: usize,
+    pub right: usize,
+    pub tolerance: i64,
+    pub limit: usize,
+}
+
+pub struct Entry {
+    pub tick: i64,
+    pub ordinal: usize,
+}
+
+// For a left event, every match occupies a single half-open span of
+// the sorted right stream. Empty spans retain unmatched left events.
+pub struct Band {
+    pub tick: i64,
+    pub ordinal: usize,
+    pub lo: usize,
+    pub hi: usize,
+}
+
+pub struct Pairs {
+    pub bands: Vec<Band>,
+    pub right: Vec<Entry>,
+    total: usize,
+    unmatched: usize,
+    missing: Vec<usize>,
+}
+
+impl Join {
+    pub fn sweep(&self, events: &[Event]) -> Pairs {
+        let mut right = Vec::new();
+        for e in events {
+            if e.device == self.right {
+                if let Location::Mapped(tick, _) = e.location {
+                    right.push(Entry { tick, ordinal: e.ordinal });
+                }
+            }
+        }
+        let mut bands = Vec::new();
+        let mut missing = Vec::new();
+        let mut total = 0usize;
+        let mut unmatched = 0usize;
+        let mut lo = 0usize;
+        let mut hi = 0usize;
+        let mut covered = 0usize;
+        for e in events {
+            if e.device != self.left { continue; }
+            let Location::Mapped(tick, _) = e.location else { continue; };
+            // Signed differences fit i64. Adding tolerance to a tick need not.
+            while lo < right.len() && tick - right[lo].tick > self.tolerance { lo += 1; }
+            if hi < lo { hi = lo; }
+            while hi < right.len() && right[hi].tick - tick <= self.tolerance { hi += 1; }
+            // Both endpoints only move forward. A hole before this band can
+            // never be filled later. Skip the union of all matched spans.
+            while covered < lo {
+                missing.push(right[covered].ordinal);
+                covered += 1;
+            }
+            covered = hi;
+            if lo == hi { unmatched += 1; }
+            total += hi - lo;
+            bands.push(Band { tick, ordinal: e.ordinal, lo, hi });
+        }
+        while covered < right.len() {
+            missing.push(right[covered].ordinal);
+            covered += 1;
+        }
+        Pairs { bands, right, total, unmatched, missing }
+    }
+
+    pub fn report(&self, request: usize, events: &[Event], out: &mut Stdout) {
+        let matches = self.sweep(events);
+        let truncated = matches.total > self.limit;
+        let state = if truncated { "truncated" } else { "complete" };
+        let count = if truncated { self.limit } else { matches.total };
+        out.write(format!("j {} {} {} {} {} {} {} {} {} {}\n", request, self.left, self.right,
+                          self.tolerance, self.limit, matches.total, count,
+                          matches.unmatched, matches.missing.len(), state).as_bytes());
+        let mut emitted = 0usize;
+        let mut cut = false;
+        for band in &matches.bands {
+            for pos in band.lo..band.hi {
+                let n = matches.right[pos].ordinal;
+                if emitted == count {
+                    out.write(format!("cut {} {}\n", band.ordinal, n).as_bytes());
+                    cut = true;
+                    break;
+                }
+                out.write(format!("match {} {}\n", band.ordinal, n).as_bytes());
+                emitted += 1;
+            }
+            if cut { break; }
+        }
+        for band in &matches.bands {
+            if band.lo == band.hi {
+                out.write(format!("miss {} {}\n", self.left, band.ordinal).as_bytes());
+            }
+        }
+        for n in &matches.missing {
+            out.write(format!("miss {} {}\n", self.right, *n).as_bytes());
+        }
+    }
+}

@@ -1,5 +1,7 @@
 mod clock;
 mod merge;
+mod join;
+use join::Join;
 mod quality;
 use quality::{Limit, label};
 use clock::{Coverage, Event, Failure, Index, Interval, Location, Refusal, SampleRange, DEVICES};
@@ -14,6 +16,7 @@ enum Error { Length, Encoding, Count, Syntax, Range, Conflict, Clock }
 
 enum Query {
     Point(usize, usize, u64),
+    Pair(Join),
     Interval(Interval),
     Inverse(usize, usize, i64, i64),
 }
@@ -53,6 +56,17 @@ fn tick(s: &str) -> Result<i64, Error> {
     Ok(t)
 }
 
+fn pair(a: &str, b: &str, span: &str, cap: &str) -> Result<Join, Error> {
+    let left = device(a)?;
+    let right = device(b)?;
+    let tol = sample(span)?;
+    let limit = number(cap)?;
+    if left == right || tol > 8000000000000000000u64 || limit > RECORD_LIMIT {
+        return Err(Error::Range);
+    }
+    Ok(Join { left, right, tolerance: tol as i64, limit })
+}
+
 fn parse(record: &str) -> Result<Record, Error> {
     let mut fields = record.split_ascii_whitespace();
     let kind = fields.next().ok_or(Error::Syntax)?;
@@ -69,6 +83,12 @@ fn parse(record: &str) -> Result<Record, Error> {
         let limit = Limit { p: sample(id)?, q: sample(x)? };
         if limit.q == 0 { return Err(Error::Range); }
         return Ok(Record::Drift(limit));
+    }
+    if kind == "J" {
+        let span = fields.next().ok_or(Error::Syntax)?;
+        let cap = fields.next().ok_or(Error::Syntax)?;
+        if fields.next().is_some() { return Err(Error::Syntax); }
+        return Ok(Record::Request(Query::Pair(pair(id, x, span, cap)?)));
     }
     if kind == "V" {
         let lo = fields.next().ok_or(Error::Syntax)?;
@@ -205,6 +225,7 @@ impl Session {
                     };
                     out.write(format!("v {} {} {} {} {} {}\n", i, *d, *epoch, *lo, *hi, answer).as_bytes());
                 }
+                Query::Pair(q) => q.report(i, &self.events, out),
                 Query::Interval(q) => interval(i, *q, &self.index, out),
                 Query::Point(d, epoch, x) => {
                     let answer = result(self.index.locate(*d, *epoch, *x));

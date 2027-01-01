@@ -19,6 +19,7 @@ from chunks import chunk_batches, chunk_limits, frame_errors
 from drift import audit_quality, drift_batches
 from intervals import coverage, interval_batches
 from inverse import audit_ranges, inverse_batches
+from joins import join_batches
 from points import index_limits, original_answers, point_batches
 from streams import audit_runs, merge_batches
 from regression import BATCH, REPEATS, SEEDS, SHIFT, boundaries, check_translation, seeded, translate
@@ -78,6 +79,7 @@ SUITES = {
     "inverse": cases(inverse_batches),
     "drift": cases(drift_batches),
     "merge": cases(merge_batches),
+    "joins": cases(join_batches),
 }
 
 
@@ -169,6 +171,13 @@ def witness(batch, oracle):
         stats.update(audit_runs(batch.data, out))
         if stats["interleaved"] != 4 or stats["widths"] != batch.count:
             raise AssertionError("incomplete run-size coverage")
+    if batch.name.startswith(("join-8", "join-dense")):
+        stats.update(audit_batch(batch.data, out))
+        if stats["sessions"] != batch.count:
+            raise AssertionError("missing joins")
+        if batch.name == "join-dense":
+            assert stats["matches"] == 3 and stats["cutoffs"] == 1
+            assert b" 250000 3 0 0 truncated\n" in out
     return stats
 
 

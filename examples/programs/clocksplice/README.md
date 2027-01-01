@@ -10,6 +10,7 @@ Each ASCII input line is one synthetic field recording. Separate records with
 - `V device epoch low high` finds all samples in an inclusive tick range.
 - `D p q` sets one rational drift limit in ticks per sample for the recording.
 - `R size` sets the maximum number of events per sorted run.
+- `J left right tolerance limit` joins mapped events on two distinct devices.
 
 Queries can be interleaved with readings and never reset a counter.
 
@@ -69,6 +70,28 @@ either advances that run's cursor or retires the run. Only the root needs
 repair. This preserves the ordinal and original byte position of every
 event, including equal readings. The merged events and the cursors fit
 in space linear in the number of events.
+
+## Event joins
+
+A pair matches if its rounded ticks differ by at most `tolerance`, from
+0 through 8 × 10^18 inclusive. Each side retains merged event order.
+Enumerate in left order, then right order within each left event. The
+output `limit` ranges from 0 through 1,024. Each request stands alone.
+
+The header is `j request left right tolerance limit total emitted
+unmatched_left unmatched_right state`. State is `complete` if every match
+fits or `truncated` otherwise. Each `match left_ordinal right_ordinal` row
+names two source events. A truncation adds the first omitted pair as
+`cut left_ordinal right_ordinal`, even for a zero limit. Then report
+`miss device ordinal` for every mapped event with no partner, left side
+first. Matches past the limit still count as partners. Unmapped events
+keep their coverage reasons in the ordinary stream.
+
+The [sweep](join.vva) advances the two ends of a matching span in the
+right stream. Both move only forward. Count each span by its length and
+take the union for right-side misses. The number of pairs is bounded by
+1,024²/4 and the sweep expands at most `limit + 1` pairs. Signed tick
+differences fit i64 even when adding tolerance to a tick would overflow.
 
 ## Intervals
 
@@ -214,6 +237,10 @@ uses exact fractions and compares every placement with drift disabled.
 one to the full number of events. Rust always sorts the full stream.
 The audit rebuilds epochs and byte offsets from the input, then verifies
 the event ordering and that each source ordinal occurs exactly once.
+
+`--suite joins` compares 200 small recordings with the Cartesian Rust
+reference. It also covers extreme ticks, malformed requests and 500
+events on each side at one tick with a three-pair output limit.
 
 `--suite checkpoint` runs the newest suite in full, all 30 fixed originals, the first 16 seed
 pairs and a control batch from each previous feature.
