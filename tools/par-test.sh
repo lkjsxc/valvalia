@@ -51,7 +51,7 @@ for case in stored_views result_views capture_chunks; do
 done
 # The scoped API must still lower to a real pair at every grant width.
 for case in nested update proposals proposal_batches proposal_counters proposal_trap \
-    priority worker_trap fanout request_reply pool_cache versioned stream; do
+    priority worker_trap fanout request_reply pool_cache versioned stream inbox_pool; do
     "$compiler" ir "tests/conformance/task/$case.vva" --library-dir library -o "$work/$case.vvair"
     grep -Eq '^@[^ ]+ par$' "$work/$case.vvair"
 done
@@ -110,6 +110,8 @@ for engine in interpreter native; do
         test "$(cat "$work/out")" = 243
         "$compiler" run "$work/stream.vvair" --engine "$engine" "$@" > "$work/out"
         test "$(cat "$work/out")" = 13254
+        "$compiler" run "$work/inbox_pool.vvair" --engine "$engine" "$@" > "$work/out"
+        test "$(cat "$work/out")" = 1324
         "$compiler" run "$work/log.vvair" --engine "$engine" --grant input --grant out "$@" \
             < "$work/input" > "$work/out"
         cmp "$work/expected" "$work/out"

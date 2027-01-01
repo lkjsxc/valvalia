@@ -1,0 +1,10 @@
+// expect: reject E_OBLIGATION
+use std::task::{Inbox, TrySend};
+fn main() {
+    let (job, ()) = std::task::spawn(|| 7usize, || ());
+    let mut inbox = Inbox::new(1);
+    match inbox.try_send(job) {
+        TrySend::Sent => inbox.cancel(),
+        TrySend::Full(back) | TrySend::Closed(back) => { back.join(); }
+    }
+}

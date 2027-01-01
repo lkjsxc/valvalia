@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+use std::task::{self, Inbox};
+fn main(threads: Threads) {
+    let mut inbox = Inbox::new(1);
+    let (job, _) = task::spawn(|| inbox.try_send(1usize), || inbox.poll());
+    job.join();
+}

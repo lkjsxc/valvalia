@@ -1,0 +1,14 @@
+// expect: value 37
+use std::task::{Inbox, Poll, TrySend};
+fn main() -> usize {
+    let a = 3usize;
+    let b = 7usize;
+    let mut inbox = Inbox::new(1);
+    assert!(matches!(inbox.try_send(&a), TrySend::Sent));
+    let TrySend::Full(next) = inbox.try_send(&b) else { panic!("missing retry") };
+    let Poll::Item(first) = inbox.poll() else { panic!("missing first") };
+    assert!(matches!(inbox.try_send(next), TrySend::Sent));
+    inbox.finish();
+    let Poll::Item(last) = inbox.poll() else { panic!("missing last") };
+    *first * 10 + *last
+}

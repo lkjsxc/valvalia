@@ -1,0 +1,17 @@
+// expect: value 34
+use std::task::{Inbox, Poll, TrySend};
+fn main() -> usize {
+    let mut inbox = Inbox::new(1);
+    assert!(matches!(inbox.poll(), Poll::Empty));
+    assert!(matches!(inbox.try_send(3usize), TrySend::Sent));
+    assert!(matches!(inbox.try_send(7), TrySend::Full(7)));
+    let Poll::Item(n) = inbox.poll() else { panic!("missing item") };
+    assert!(matches!(inbox.poll(), Poll::Empty));
+    assert!(matches!(inbox.try_send(8), TrySend::Sent));
+    inbox.cancel();
+    assert!(matches!(inbox.poll(), Poll::Closed));
+    match inbox.try_send(4) {
+        TrySend::Closed(x) => n * 10 + x,
+        _ => panic!("accepted after cancellation"),
+    }
+}

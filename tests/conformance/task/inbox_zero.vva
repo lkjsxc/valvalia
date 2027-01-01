@@ -1,0 +1,5 @@
+// expect: trap R0005
+use std::task::Inbox;
+fn main() {
+    let _inbox = Inbox::<usize>::new(0);
+}

@@ -1,0 +1,6 @@
+// expect: reject E_PRIVACY 5
+use std::task::Inbox;
+fn main() {
+    let mut inbox = Inbox::<usize>::new(1);
+    inbox.queue.push_back(4);
+}

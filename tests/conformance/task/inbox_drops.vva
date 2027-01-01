@@ -1,0 +1,45 @@
+// expect: value 123456789
+use std::task::{Inbox, Poll, TrySend};
+use std::rc::Rc;
+use std::cell::Cell;
+
+struct Message(Rc<Cell<usize>>, usize);
+impl Drop for Message {
+    fn drop(&mut self) { self.0.set(self.0.get() * 10 + self.1); }
+}
+
+fn main() -> usize {
+    let log = Rc::new(Cell::new(0usize));
+    let mut inbox = Inbox::new(4);
+    for id in 1..=4usize {
+        assert!(matches!(inbox.try_send(Message(log.clone(), id)), TrySend::Sent));
+    }
+    let TrySend::Full(retry) = inbox.try_send(Message(log.clone(), 5)) else { panic!("full") };
+    assert_eq!(retry.1, 5);
+    let Poll::Item(first) = inbox.poll() else { panic!("missing first") };
+    assert_eq!(first.1, 1);
+    assert_eq!(log.get(), 0);
+    drop(first);
+    assert!(matches!(inbox.try_send(retry), TrySend::Sent));
+    inbox.finish();
+    let TrySend::Closed(back) = inbox.try_send(Message(log.clone(), 6)) else { panic!("closed") };
+    assert_eq!(back.1, 6);
+    assert_eq!(log.get(), 1);
+    inbox.cancel();
+    assert_eq!(log.get(), 12345);
+    inbox.cancel();
+    inbox.finish();
+    assert!(matches!(inbox.poll(), Poll::Closed));
+    drop(back);
+    let TrySend::Closed(last) = inbox.try_send(Message(log.clone(), 7)) else { panic!("cancelled") };
+    drop(inbox);
+    assert_eq!(log.get(), 123456);
+    drop(last);
+    let mut abandoned = Inbox::new(2);
+    for id in 8..=9usize {
+        assert!(matches!(abandoned.try_send(Message(log.clone(), id)), TrySend::Sent));
+    }
+    drop(abandoned);
+    assert_eq!(Rc::strong_count(&log), 1);
+    log.get()
+}

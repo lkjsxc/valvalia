@@ -1,0 +1,8 @@
+// expect: reject E_MOVE 7
+use std::task::Inbox;
+fn main() -> usize {
+    let mut inbox = Inbox::new(1);
+    let row = vec![7usize];
+    inbox.try_send(row);
+    row[0]
+}

@@ -5577,6 +5577,34 @@ all workers retire. It buffers at most one message per worker. A trap in
 a producer prevents delivery of that step. Effects of earlier deliveries
 remain. A producer that never returns `None` can keep a stream running.
 
+### Bounded inboxes
+
+An owner can buffer messages between calls with
+`std::task::Inbox::<T>::new(capacity)`. The capacity counts queued messages.
+[Zero](../tests/conformance/task/inbox_zero.vva) traps at construction.
+Storage grows as messages arrive under the usual allocation limits. Pending
+offers and payload bytes need their own budgets. Each operation borrows the
+inbox exclusively and returns without waiting.
+
+* `try_send(message)` returns `TrySend::Sent` after adding the message at
+  the back. A [full inbox](../tests/conformance/task/inbox_one.vva) returns
+  `TrySend::Full(message)`. After either kind of close it returns
+  `TrySend::Closed(message)`, even when full. Both return the original value.
+* `poll()` removes the oldest message as `Poll::Item(message)`. With no
+  messages it returns `Poll::Empty` while open and `Poll::Closed` thereafter.
+* `finish()` stops admission and allows [draining](../tests/conformance/task/inbox_drain.vva).
+  `cancel()` also [drops queued messages](../tests/conformance/task/inbox_drops.vva)
+  in arrival order, including after a finish. Repeated closes are harmless.
+  Messages must be droppable and [borrowed data](../tests/conformance/task/inbox_borrowed.vva)
+  must remain live through its use.
+
+The caller chooses which producer to serve and when to retry. For example,
+[this pool owner](../tests/conformance/task/inbox_pool.vva) accepts only current
+replies, keeps one pending offer per worker and alternates priority. A driver
+can [detect a stuck exchange](../tests/conformance/task/inbox_pipes.vva)
+without blocking a worker. The inbox provides no shared endpoint or automatic
+disconnect. The owner closes it explicitly.
+
 ## Suspended functions
 
 A function that takes its operations as `ops: &mut C`, with one trait bound on

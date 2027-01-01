@@ -1,0 +1,13 @@
+// expect: reject E_BORROW
+use std::task::{Inbox, Poll};
+fn main() -> usize {
+    let mut inbox = Inbox::new(1);
+    {
+        let local = 7usize;
+        inbox.try_send(&local);
+    }
+    match inbox.poll() {
+        Poll::Item(value) => *value,
+        _ => 0,
+    }
+}

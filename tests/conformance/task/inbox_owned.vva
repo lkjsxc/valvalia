@@ -1,0 +1,20 @@
+// expect: value 121
+use std::task::{Inbox, Poll, TrySend};
+fn main() -> usize {
+    let mut inbox = Inbox::new(2);
+    assert!(matches!(inbox.poll(), Poll::Empty));
+    assert!(matches!(inbox.try_send(vec![1usize]), TrySend::Sent));
+    assert!(matches!(inbox.try_send(vec![2usize]), TrySend::Sent));
+    let Poll::Item(x) = inbox.poll() else { panic!("missing first vector") };
+    inbox.finish();
+    let mut drain = std::iter::from_fn(move || match inbox.poll() {
+        Poll::Item(row) => Some(row),
+        Poll::Closed => None,
+        Poll::Empty => panic!("still open"),
+    });
+    assert_eq!(drain.size_hint(), (0, None));
+    let y = drain.next().unwrap();
+    assert!(drain.next().is_none());
+    assert_eq!(drain.size_hint(), (0, None));
+    x[0] * 100 + y[0] * 10 + drain.next().is_none() as usize
+}
