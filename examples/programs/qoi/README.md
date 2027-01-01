@@ -67,12 +67,16 @@ Pillow supplies independent PNG pixels in the QOI header’s channel count.
 The archived `edgecase.qoi` and a fresh C encoding first differ at byte
 99 (zero-based), `35` versus `7b`. Both must decode to the same pixels.
 
-The [18 generated inputs](vectors.py) include a stream that exercises
-every INDEX, DIFF, LUMA and RUN field, both literal tags, and seeded RGB
-and RGBA noise. Each engine handles 26 encodes, 26 decodes, two alternate
-encodings, four channel conversions and eight invalid inputs. The check
-also runs the wrong encoder on each engine and requires the exact erroneous
-tag, for 134 checks in total.
+The [19 generated inputs](vectors.py) include seeded RGB and RGBA noise
+and a stream with every INDEX, DIFF, LUMA and RUN field and both literal
+tags. The expected pixels come directly from the channel delta ranges.
+The first 64 index reads return transparent black. A second image fills
+every slot with a distinct color and reads the slots in order.
+
+Each engine handles 27 encodes, 27 decodes, two alternate encodings, four
+channel conversions and eight invalid inputs. The check also runs the
+wrong encoder on each engine and requires the exact erroneous tag, for
+138 checks in total.
 
 For a matched timing sample, keep the build directory and run
 

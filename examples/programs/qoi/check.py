@@ -19,9 +19,9 @@ from vectors import END, OFFICIAL, SEED, damaged, generated, header, pictures
 SOURCE = Path(__file__).resolve().parent
 GRANTS = [flag for name in ("args", "input", "out", "errors", "status")
           for flag in ("--grant", name)]
-# Encode and decode 26 images, re-decode two alternate encodings,
+# Encode and decode 27 images, re-decode two alternate encodings,
 # request four channel conversions and reject seven malformed headers and a bad output request.
-REQUESTS = 26 * 2 + 2 + 4 + 7 + 1
+REQUESTS = 27 * 2 + 2 + 4 + 7 + 1
 
 
 def routes(work):
@@ -65,12 +65,12 @@ def compare(label, actual, expected):
 def requests(work, reference):
     pinned(work, "qoi.h")
     for name, shape, raw, original in chain(pictures(work), generated()):
-        if raw is None:
-            raw, _ = observe(reference, ["decode"], original)
         encode = ["encode", *map(str, shape)]
         encoded, _ = observe(reference, encode, raw)
         compare(name + " C header", encoded[:14], header(shape))
         compare(name + " C end", encoded[-8:], END)
+        if name == "slots":
+            compare(name + " C full table", encoded[-72:-8], bytes(range(64)))
         if name in ("run-62", "run-63"):
             compare(name + " C run", encoded[14:-8], b"\xfd" if name == "run-62" else b"\xfd\xc0")
         yield name + "/encode", encode, raw, encoded, False

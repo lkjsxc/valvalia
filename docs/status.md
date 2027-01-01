@@ -288,7 +288,7 @@ Extend the callable input proof to bounded type parameters and multiple inputs.
 empty authority ceilings. Both engines split 63 opaque black pixels into
 runs of 62 and 1. The [external check](../examples/programs/qoi/check.py) compares
 both engines with the C encoder and decoder on all eight official pictures
-and 18 generated images.
+and 19 generated images.
 
 Llama-2 inference: [`examples/llama`](../examples/README.md#llama-2-inference) matches llama2.c token for token at temperature 0 on stories260K and stories15M (128 tokens) natively, and on stories260K in the interpreter; four authority-free units including the [checked byte cursor](../examples/llama/README.md), suite `llama`. Native decode is about 5x slower than llama2.c `-O3` ([ledger](optimization-ledger.md#llama-example-kernels-2026-12-18)).
 
