@@ -17,6 +17,8 @@ from build import (BUILD, FLAGS, GRANTS, HERE, V, atomic, identity, receipts,
                    sha, sources, verify_artifact)
 from chunks import chunk_batches, chunk_limits, frame_errors
 from drift import audit_quality, drift_batches
+from held import alter, audit_shifts, held_batches
+from negative import negative_batches
 from intervals import coverage, interval_batches
 from inverse import audit_ranges, inverse_batches
 from joins import join_batches
@@ -82,6 +84,7 @@ SUITES = {
     "merge": cases(merge_batches),
     "joins": cases(join_batches),
     "windows": cases(window_batches, window_limits),
+    "held": cases(held_batches, negative_batches),
 }
 
 
@@ -184,6 +187,19 @@ def witness(batch, oracle):
         stats.update(audit_windows(batch.data, out))
         if stats["scans"] != batch.count or stats["invalid"] != 4*batch.count:
             raise AssertionError("incomplete window controls")
+    if batch.name.startswith("held-"):
+        stats.update(audit_batch(batch.data, out))
+        stats.update(audit_shifts(out))
+        stats.update(coverage(out))
+        if stats["held"] * 3 != batch.count or stats["intervals"] != batch.count:
+            raise AssertionError("held recording incomplete")
+        if batch.name == "held-101000-101003":
+            refuse(AssertionError, audit_shifts, alter(out, False))
+            refuse(AssertionError, audit_batch, batch.data, alter(out, True))
+            stats.update(changed_tick=1, lost_match=1)
+    if batch.name.startswith("negative-"):
+        stats.update(negative=batch.count, negative_events=sum(
+            int(line.split()[2]) for line in out.splitlines() if line.startswith(b"ok ")))
     return stats
 
 
@@ -193,6 +209,8 @@ def summary(result):
 
 
 def change_answer(batch, out):
+    if batch.name == "held-101000-101003":
+        return alter(out, True)
     if batch.name == "field":
         return out.replace(b"8 -1 0\n", b"8 -2 0\n", 1)
     return out[:-1] + b"!\n"
@@ -245,7 +263,7 @@ def controls(current, records):
     print("refused duplicate changed-plan changed-build stale-executable", flush=True)
 
 
-def timings(batch):
+def timings(batch, label=""):
     answer, _ = execute("reference", batch.data)
     times = {name: [] for name in COMMANDS}
     for i in range(REPEATS):
@@ -255,9 +273,12 @@ def timings(batch):
             actual, ms = execute(name, batch.data)
             compare("timed " + name, answer, actual)
             times[name].append(ms)
+    count = sum(int(row.split()[2]) for row in answer[1].splitlines() if row.startswith(b"ok "))
     for name, samples in times.items():
-        print(f"{name} traces={batch.count} bytes={len(batch.data)} sha256={sha(batch.data)} "
-              f"median_ms={statistics.median(samples):.3f} samples_ms={[round(x, 3) for x in samples]}")
+        ms = statistics.median(samples)
+        print(f"{label}{name} traces={batch.count} bytes={len(batch.data)} sha256={sha(batch.data)} "
+              f"median_ms={ms:.3f} events={count} events_per_s={1000*count/ms:.3f} "
+              f"samples_ms={[round(x, 3) for x in samples]}")
 
 
 def run(args, path, groups):
@@ -292,6 +313,10 @@ def run(args, path, groups):
         if args.time:
             subset = "".join(seeded(s) + "\n" for s in SEEDS[:BATCH]).encode()
             timings(Batch("timing", subset, BATCH))
+            for group in groups:
+                if group.name.startswith("held-"):
+                    timings(group, label="held ")
+                    break
         if completed != expected or rows < expected or len(records) != len(groups):
             raise ValueError("incomplete comparison")
         if manifest(groups) != current or validate(json.loads(path.read_bytes()), current) != records:

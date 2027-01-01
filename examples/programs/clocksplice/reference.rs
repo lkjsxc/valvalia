@@ -235,6 +235,7 @@ fn trace(line: &[u8], id: Option<u64>, pos: &mut usize) -> Result<(), &'static s
         ));
     }
     rows.sort_by_key(|(key, _)| *key);
+    check_owners(line, &events, &rows);
     if !windows.is_empty() {
         window::report(
             &windows,
@@ -272,6 +273,29 @@ fn trace(line: &[u8], id: Option<u64>, pos: &mut usize) -> Result<(), &'static s
         }
     }
     Ok(())
+}
+
+// Bind sorted rows back to the original byte stream before emitting any
+// answers. Two equal readings must still have distinct source ordinals.
+fn check_owners(line: &[u8], events: &[((u32, usize), u64, usize)], rows: &[Row]) {
+    assert_eq!(rows.len(), events.len());
+    assert!(rows.windows(2).all(|w| w[0].0 < w[1].0));
+    let mut seen = vec![false; events.len()];
+    for &((_, device, n), _) in rows {
+        assert!(!std::mem::replace(&mut seen[n], true));
+        let ((d, _), sample, offset) = events[n];
+        assert_eq!(device, d);
+        assert!(offset == 0 || line[offset - 1] == b';');
+        let record = line[offset..].split(|&byte| byte == b';').next().unwrap();
+        let mut words = std::str::from_utf8(record)
+            .unwrap()
+            .split_ascii_whitespace();
+        assert_eq!(words.next(), Some("E"));
+        assert_eq!(words.next().unwrap().parse::<u32>().unwrap(), d);
+        assert_eq!(words.next().unwrap().parse::<u64>().unwrap(), sample);
+        assert!(words.next().is_none());
+    }
+    assert!(seen.iter().all(|&owned| owned));
 }
 
 fn main() -> ExitCode {

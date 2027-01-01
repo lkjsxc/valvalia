@@ -285,6 +285,13 @@ against fresh scans and divides each window at an interior boundary.
 It checks changed sessions, bodies, bounds, tolerances, sizes and pairs,
 plus malformed cursors and a continuation in a new physical frame.
 
+`--suite held` replays seeds 101000 through 101063 with up to 32
+recorders, two epochs, duplicate markers, drift changes, gaps and pair
+joins. Each recording runs unshifted and with +1,000,000,007 and
+−1,000,000,009 ticks. Also shift all 224 original seeds negatively.
+Rebuild source ownership from events and byte positions, check all
+translated rows and require detection of a changed tick and a lost pair.
+
 `--suite checkpoint` runs the newest suite in full, all 30 fixed originals, the first 16 seed
 pairs and a control batch from each previous feature.
 
@@ -294,5 +301,7 @@ stderr and exit status without normalization and reject any file creation.
 Controls alter the expected tick and substitute a different executable.
 
 `--time` rotates all three routes over the first 16 unshifted traces for
-five runs. Execution time includes startup, input and output, and interpreter
+five runs. When the held suite runs, repeat on its first four sessions
+with both translations, reporting event throughput from the median.
+Execution time includes startup, input and output, and interpreter
 loading and checking of serialized IR. Build timings are separate.
