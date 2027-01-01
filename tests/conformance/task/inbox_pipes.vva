@@ -1,0 +1,22 @@
+// expect: value 7812
+use std::task::{Inbox, Poll, TrySend};
+fn main() -> usize {
+    // Pipe Stall 0011. Sender closes while full. Reader gets data then EOF.
+    let mut data = Inbox::new(1);
+    assert!(matches!(data.try_send(7usize), TrySend::Sent));
+    data.finish();
+    assert!(matches!(data.poll(), Poll::Item(7)));
+    assert!(matches!(data.poll(), Poll::Closed));
+
+    // Schedule 01. Both workers must send twice before either can receive.
+    let mut a = Inbox::new(1);
+    let mut b = Inbox::new(1);
+    assert!(matches!(a.try_send(7usize), TrySend::Sent));
+    assert!(matches!(b.try_send(1usize), TrySend::Sent));
+    let TrySend::Full(x) = a.try_send(8) else { panic!("worker 0 progressed") };
+    let TrySend::Full(y) = b.try_send(2) else { panic!("worker 1 progressed") };
+    // Inspect the stuck state after the driver stops.
+    let Poll::Item(first) = a.poll() else { panic!("lost a") };
+    let Poll::Item(second) = b.poll() else { panic!("lost b") };
+    first * 1000 + x * 100 + second * 10 + y
+}

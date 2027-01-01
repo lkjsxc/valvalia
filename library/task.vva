@@ -206,3 +206,45 @@ impl<S> Pool<S> {
         self.states
     }
 }
+
+/// A bounded FIFO. The owner chooses when to offer and receive messages.
+pub sealed struct Inbox<T> {
+    queue: crate::vec_deque::VecDeque<T>,
+    capacity: usize,
+    closed: bool,
+}
+
+/// A rejected offer gives the original message back to the caller.
+pub enum TrySend<T> { Sent, Full(T), Closed(T) }
+
+/// Empty permits another offer. Closed is permanent.
+pub enum Poll<T> { Item(T), Empty, Closed }
+
+impl<T> Inbox<T> {
+    /// Bound the number of queued messages. Allocate storage as they arrive.
+    pub fn new(capacity: usize) -> Self {
+        assert!(capacity > 0, "inbox capacity must be positive");
+        Self { queue: crate::vec_deque::VecDeque::new(), capacity, closed: false }
+    }
+
+    pub fn try_send(&mut self, message: T) -> TrySend<T> {
+        if self.closed { return TrySend::Closed(message); }
+        if self.queue.len() == self.capacity { return TrySend::Full(message); }
+        self.queue.push_back(message);
+        TrySend::Sent
+    }
+
+    pub fn poll(&mut self) -> Poll<T> {
+        if let Some(message) = self.queue.pop_front() { return Poll::Item(message); }
+        if self.closed { Poll::Closed } else { Poll::Empty }
+    }
+
+    /// Stop admission and let the owner drain accepted messages.
+    pub fn finish(&mut self) { self.closed = true; }
+
+    /// Stop admission and drop the remaining messages in arrival order.
+    pub fn cancel(&mut self) {
+        self.finish();
+        self.queue.clear();
+    }
+}

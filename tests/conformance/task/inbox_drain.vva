@@ -1,0 +1,16 @@
+// expect: value 471
+use std::task::{Inbox, Poll, TrySend};
+fn main() -> usize {
+    let mut inbox = Inbox::new(2);
+    assert!(matches!(inbox.poll(), Poll::Empty));
+    assert!(matches!(inbox.try_send(4usize), TrySend::Sent));
+    assert!(matches!(inbox.try_send(7), TrySend::Sent));
+    inbox.finish();
+    inbox.finish();
+    assert!(matches!(inbox.try_send(9), TrySend::Closed(9)));
+    let Poll::Item(a) = inbox.poll() else { panic!("first") };
+    assert!(matches!(inbox.try_send(8), TrySend::Closed(8)));
+    let Poll::Item(b) = inbox.poll() else { panic!("second") };
+    assert!(matches!(inbox.poll(), Poll::Closed));
+    (a * 10 + b) * 10 + matches!(inbox.poll(), Poll::Closed) as usize
+}

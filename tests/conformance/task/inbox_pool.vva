@@ -1,0 +1,46 @@
+// expect: value 1324
+use std::task::{Inbox, Poll, Pool, TrySend};
+
+fn main(threads: Threads) -> usize {
+    let mut inbox = Inbox::new(1);
+    let pool = Pool::new(vec![0usize, 0]);
+    let (pool, old) = pool.request(|i, _, _| 90usize + i);
+    let pool = pool.round(|_, _| ());
+    let (mut pool, stale) = pool.accept(old);
+    if let Some(values) = stale {
+        for value in values { inbox.try_send(value); }
+    }
+    assert!(matches!(inbox.poll(), Poll::Empty));
+
+    let mut held = [None::<usize>, None];
+    let mut output = 0usize;
+    for tick in 0..4usize {
+        let free = [held[0].is_none(), held[1].is_none()];
+        let (next, replies) = pool.request(|i, sent, _| {
+            if !free[i] || *sent == 2 { return None; }
+            *sent += 1;
+            Some(i * 2 + *sent)
+        });
+        let (next, current) = next.accept(replies);
+        pool = next;
+        for (i, item) in current.unwrap().into_iter().enumerate() {
+            if item.is_some() { assert!(held[i].is_none()); held[i] = item; }
+        }
+        // The owner alternates priority. A full inbox pauses the other producer.
+        let winner = tick % 2;
+        assert!(matches!(inbox.try_send(held[winner].take().unwrap()), TrySend::Sent));
+        let other = 1 - winner;
+        if let Some(offer) = held[other].take() {
+            let TrySend::Full(back) = inbox.try_send(offer) else { panic!("lost offer") };
+            assert_eq!(back, offer);
+            held[other] = Some(back);
+        }
+        let Poll::Item(value) = inbox.poll() else { panic!("lost delivery") };
+        output = output * 10 + value;
+    }
+    assert_eq!(pool.shutdown(), vec![2, 2]);
+    assert!(held[0].is_none() && held[1].is_none());
+    inbox.finish();
+    assert!(matches!(inbox.poll(), Poll::Closed));
+    output
+}

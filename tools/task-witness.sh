@@ -9,10 +9,10 @@ count=0
 finish() {
     status=$?
     rm -rf -- "$work"
-    if [ "$status" = 0 ] && [ "$count" = 19 ]; then
-        echo "task witness complete ($count/19)"
+    if [ "$status" = 0 ] && [ "$count" = 26 ]; then
+        echo "task witness complete ($count/26)"
     else
-        echo "task witness failed ($count/19, exit $status)" >&2
+        echo "task witness failed ($count/26, exit $status)" >&2
         exit 1
     fi
 }
@@ -43,6 +43,42 @@ mod task {
         // mpsc preserves each writer's sends. Restore input order across writers.
         for (index, value) in rx { lanes[index].push(value); }
         lanes.into_iter().flatten().collect()
+    }
+
+    // Disconnect by dropping the sender. The receiver can still drain the queue.
+    pub struct Inbox<T> {
+        tx: Option<mpsc::SyncSender<T>>,
+        rx: mpsc::Receiver<T>,
+    }
+    pub enum TrySend<T> { Sent, Full(T), Closed(T) }
+    pub enum Poll<T> { Item(T), Empty, Closed }
+
+    impl<T> Inbox<T> {
+        pub fn new(capacity: usize) -> Self {
+            assert!(capacity > 0);
+            let (tx, rx) = mpsc::sync_channel(capacity);
+            Self { tx: Some(tx), rx }
+        }
+        pub fn try_send(&mut self, message: T) -> TrySend<T> {
+            let Some(tx) = &self.tx else { return TrySend::Closed(message) };
+            match tx.try_send(message) {
+                Ok(()) => TrySend::Sent,
+                Err(mpsc::TrySendError::Full(x)) => TrySend::Full(x),
+                Err(mpsc::TrySendError::Disconnected(x)) => TrySend::Closed(x),
+            }
+        }
+        pub fn poll(&mut self) -> Poll<T> {
+            match self.rx.try_recv() {
+                Ok(x) => Poll::Item(x),
+                Err(mpsc::TryRecvError::Empty) => Poll::Empty,
+                Err(mpsc::TryRecvError::Disconnected) => Poll::Closed,
+            }
+        }
+        pub fn finish(&mut self) { self.tx = None; }
+        pub fn cancel(&mut self) {
+            self.finish();
+            for message in self.rx.try_iter() { drop(message); }
+        }
     }
 
     pub struct Pool<S> {
@@ -164,10 +200,12 @@ mod task {
 RS
 cases='owned shared update proposals proposal_batches proposal_borrow proposal_counters
        nested transfer pipeline fanout request_reply merge_seq filtered pool_cache versioned shutdown stream wake_ring'
+cases="$cases inbox_one inbox_drain inbox_owned inbox_borrowed inbox_drops inbox_pool inbox_pipes"
 for name in $cases; do
     file=tests/conformance/task/$name.vva
     echo "mod $name {"
-    sed -e 's/^use std::task;$/use super::task;/' \
+    sed -e 's/^use std::task\([:;]\)/use super::task\1/' \
+        -e 's/^fn main()/pub fn run()/' \
         -e 's/crate::service::run/service::run/' \
         -e 's/^fn main(threads: Threads)/pub fn run()/' "$file"
     echo '}'
