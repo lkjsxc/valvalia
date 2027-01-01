@@ -147,7 +147,35 @@ def compare(obj, exe, rebases):
     return counts
 
 
-def check(obj, executable):
+def reject_changes(source, linked, rebases):
+    # choice.vva.o contains the static slice ["ab", "c"]. Change only
+    # in-memory copies of the observations, never the executable on disk.
+    base = linked.constants.address
+    assert rebases == {base: base + 16, base + 16: base + 48, base + 32: base + 50}
+
+    def reject(image, pointers):
+        try:
+            compare(source, image, pointers)
+        except AssertionError:
+            return
+        raise AssertionError("accepted a changed link result")
+
+    def change(offset, bit):
+        data = bytearray(linked.data)
+        data[offset] ^= bit
+        reject(Image(bytes(data), 2), rebases)
+
+    # Flip one immediate bit each in BL, ADRP and ADD.
+    for kind, byte, bit in ((0x2D, 0, 1), (0x3D, 0, 32), (0x4C, 1, 4)):
+        site = next(site for site, record in source.text.records if record >> 24 == kind)
+        change(linked.text.offset + site + byte, bit)
+    change(linked.text.offset, 1)
+    change(linked.constants.offset + 48, 1)
+    reject(linked, {})
+    reject(linked, {**rebases, base: base + 17})
+
+
+def check(obj, executable, *, controls=False):
     if not __debug__:
         raise ValueError("link checks require Python assertions")
     source = Image(obj.read_bytes(), 1)
@@ -163,4 +191,35 @@ def check(obj, executable):
                 address = int(row[2], 16)
                 assert address not in rebases
                 rebases[address] = int(row[4], 16)
-    return compare(source, linked, rebases)
+    counts = compare(source, linked, rebases)
+    if controls:
+        reject_changes(source, linked, rebases)
+    return counts
+
+
+if __name__ == "__main__":
+    from pathlib import Path
+    import sys
+    import tempfile
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from macos_hardware import verify
+
+    if len(sys.argv) != 2:
+        sys.exit("usage: macos_link.py SMOKE_DIRECTORY")
+    folder = Path(sys.argv[1]).resolve()
+    verify(folder, "macos-smoke.sh")
+    objects = sorted(folder.glob("*.o"))
+    if len(objects) != 6 or folder / "choice.vva.o" not in objects:
+        sys.exit("expected the six smoke objects including choice.vva.o")
+    host = subprocess.check_output(["sw_vers", "-productVersion"], text=True).strip()
+    with tempfile.TemporaryDirectory() as temp:
+        guest = Path(temp) / "guest"
+        for minimum in dict.fromkeys(("11.0", host)):
+            totals = Counter()
+            for obj in objects:
+                subprocess.run(["clang", "-arch", "arm64", f"-mmacosx-version-min={minimum}",
+                                "-Wl,-dead_strip", obj, "-o", guest], check=True, timeout=90)
+                totals.update(check(obj, guest, controls=obj.name == "choice.vva.o"))
+            print(f"target={minimum}, {totals['addresses']} addresses, {totals['calls']} imported "
+                  f"calls, {totals['pointers']} constant pointers, rejected seven changes")

@@ -81,10 +81,15 @@ It assumes a single object linked as a position-independent executable,
 an intact symbol table, fixed-width stubs and unrelaxed `ADRP`/`ADD`
 pairs. Omit `--check-link` to run just the execution comparison.
 
-With both directories present, use the smoke objects to test failed
-writes and binary command inputs against the real kernel.
+With both directories present, check the six smoke objects at deployment
+targets 11.0 and the host version. The nested string test must reject
+changes to a call, both parts of an address, the entry instruction, one
+string byte and two rebase observations. It changes only in-memory copies.
+The stream tests exercise failed writes and binary command inputs against
+the real kernel.
 
 ```sh
+python3 -I -B mac-cases/macos_link.py mac-check
 python3 -I -B mac-cases/macos_hardware.py streams mac-check
 ```
 
