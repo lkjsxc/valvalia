@@ -12,6 +12,7 @@ import sys
 import time
 
 import batch
+import orphans
 import owners
 import longnames
 import copies
@@ -25,12 +26,14 @@ STAGES = {
     3: (copies, 66),
     4: (longnames, 2),
     5: (owners, 2),
+    6: (orphans, 1),
 }
 AUDITS = [
     regions.audit,
     copies.audit,
     longnames.audit,
     owners.check_owners,
+    orphans.partition,
 ]
 CONTROL = {"golden", "owner-groups", "directory-cycle", "missing", "last-short", "damage"}
 # SHA-256 of concatenated binary stdout digests from the original three-way replay.

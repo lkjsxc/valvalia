@@ -94,6 +94,21 @@ offsets. The `loop` rows use the same columns for owners closing a
 cycle, including single owners. Order each group by source cluster.
 A closing link is traversed once but adds no second claim to its target.
 
+The `space` fields count claimed, orphaned, free, bad, reserved and
+uncertain data clusters, then the number of claimed clusters with
+multiple owners. Sum only the first six fields for the partition.
+A claim takes precedence over any damage. Next set aside disagreements,
+free, bad and reserved words. Other unclaimed clusters are orphaned,
+including invalid outgoing links. Separate `bad` and `reserved` rows
+list their unclaimed runs or `-`. A `join` gives the target cluster
+and incoming orphan count when more than one orphan points to it.
+
+An `orphan` row gives cluster runs, termination and raw terminal word.
+Visit zero-indegree heads first, then remaining cycles, in ascending
+order within each pass. Stop at `end`, `invalid`, `claimed`, `free`,
+`bad`, `reserved`, `uncertain`, a `join` to a prior path or a `cycle`
+in this path. Each orphan appears exactly once.
+
 Per-record damage leaves exit status zero. Fatal failures emit no rows,
 one code plus LF on stderr and exit 2. The codes are `io`, `truncated`
 (short boot or declared volume), `unsupported` (geometry or signature),
@@ -170,3 +185,8 @@ alias must fail the raw-slot check.
 three-way overlap with repeated directory heads, separate conflict
 groups and multiple loops. Reconstruct complete walks and closing edges
 independently. Shortening the shared span by one cluster must fail.
+
+`compare.py 6` packs all 6⁴ successor assignments over four vertices
+plus free and end into disjoint regions. Check the partition against
+the raw FAT, every path edge, joins and each termination. A changed
+partition total must fail.

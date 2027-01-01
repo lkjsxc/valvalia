@@ -338,6 +338,76 @@ fn append_owners(card: &Card, rows: &[Entry], owners: &Owners, out: &mut String)
     }
 }
 
+fn append_orphans(card: &Card, owners: &Owners, out: &mut String) {
+    let end = card.blocks.len() + 2;
+    let words: Vec<_> = card.tables[0].chunks_exact(2).take(end).map(le).collect();
+    let right = card.tables.last().unwrap();
+    let mut state = vec![""; end];
+    let mut pool = BTreeSet::new();
+    for c in 2..end {
+        state[c] = if owners.contains_key(&c) {
+            "claimed"
+        } else if words[c] != le(&right[2 * c..]) {
+            "uncertain"
+        } else {
+            match card.class(words[c]) {
+                "link" | "end" | "invalid" => {
+                    pool.insert(c);
+                    "orphan"
+                }
+                tag => tag,
+            }
+        };
+    }
+    *out += "space";
+    for name in ["claimed", "orphan", "free", "bad", "reserved", "uncertain"] {
+        *out += &format!("\t{}", state.iter().filter(|&&s| s == name).count());
+    }
+    let shared = owners.values().filter(|set| set.len() > 1).count();
+    *out += &format!("\t{shared}\n");
+    for name in ["bad", "reserved"] {
+        let ids: Vec<_> = (2..end).filter(|&c| state[c] == name).collect();
+        *out += &format!("{name}\t{}\n", runs(&ids));
+    }
+    let mut counts = BTreeMap::new();
+    for &c in &pool {
+        if pool.contains(&words[c]) {
+            *counts.entry(words[c]).or_insert(0usize) += 1;
+        }
+    }
+    for (c, n) in &counts {
+        if *n > 1 {
+            *out += &format!("join\t{c}\t{n}\n");
+        }
+    }
+    let mut pending = pool.clone();
+    let heads = pool.iter().filter(|&c| !counts.contains_key(c));
+    for &start in heads.chain(pool.iter()) {
+        if !pending.contains(&start) {
+            continue;
+        }
+        let mut path = Vec::new();
+        let mut seen = HashSet::new();
+        let mut node = start;
+        while pending.remove(&node) {
+            path.push(node);
+            seen.insert(node);
+            node = words[node];
+        }
+        let tag = if node >= end {
+            card.class(node)
+        } else if seen.contains(&node) {
+            "cycle"
+        } else if pool.contains(&node) {
+            "join"
+        } else {
+            state[node]
+        };
+        *out += &format!("orphan\t{}\t{tag}\t{node}\n", runs(&path));
+    }
+    assert!(pending.is_empty());
+}
+
 enum Work<'a> {
     Entries(&'a [u8], String, usize),
     Cluster(usize, String, usize),
@@ -460,6 +530,7 @@ fn index(card: Card) -> Check<String> {
     card.append_copies(&mut text);
     append_slots(&rows, &mut text);
     append_owners(&card, &rows, &owners, &mut text);
+    append_orphans(&card, &owners, &mut text);
     Ok(text)
 }
 

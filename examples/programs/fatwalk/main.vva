@@ -532,6 +532,76 @@ fn ownership(out: &mut String, g: &Layout, t: &Tables, o: &Owners) {
     }
 }
 
+const SPACE: [&str; 6] = ["claimed", "orphan", "free", "bad", "reserved", "uncertain"];
+
+fn category(t: &Tables, o: &Owners, c: usize) -> usize {
+    if o.head[c] != 0 { return 0; }
+    if disagrees(t, c) { return 5; }
+    let value = word(&t.first, 2 * c);
+    if value == 0 { return 2; }
+    if value == 0xfff7 { return 3; }
+    if value == 1 || (value >= 0xfff0 && value < 0xfff7) { return 4; }
+    1
+}
+
+fn orphans(out: &mut String, g: &Layout, t: &Tables, o: &Owners) {
+    let mut totals = [0usize; 7];
+    totals[0] = o.occupied.len();
+    totals[2] = g.end - 2 - o.occupied.len();
+    for &c in &o.occupied {
+        if shared(o, c) { totals[6] += 1; }
+    }
+    let mut member = vec![false; g.end];
+    let mut bad = Vec::new();
+    let mut reserved = Vec::new();
+    let mut pool = Vec::new();
+    for &c in &t.active {
+        if c < 2 || o.head[c] != 0 { continue; }
+        let class = category(t, o, c);
+        totals[2] -= 1;
+        totals[class] += 1;
+        if class == 1 {
+            member[c] = true;
+            pool.push(c);
+        }
+        if class == 3 { bad.push(c); }
+        if class == 4 { reserved.push(c); }
+    }
+    out.push_str("space");
+    for n in totals { out.push_str(&format!("\t{}", n)); }
+    out.push_str(&format!("\nbad\t{}\nreserved\t{}\n", extents(&bad), extents(&reserved)));
+
+    let mut inbound = vec![0usize; g.end];
+    for &c in &pool {
+        let next = word(&t.first, 2 * c);
+        if next < g.end && member[next] { inbound[next] += 1; }
+    }
+    for &c in &pool {
+        if inbound[c] > 1 { out.push_str(&format!("join\t{}\t{}\n", c, inbound[c])); }
+    }
+    // Walk heads first. The remaining components are cycles. Each start is
+    // a unique generation number, so joins never require a repeated traversal.
+    let mut seen = vec![0usize; g.end];
+    for phase in 0..2 {
+        for &start in &pool {
+            if seen[start] != 0 || (phase == 0 && inbound[start] != 0) { continue; }
+            let mut path = Vec::new();
+            let mut c = start;
+            while c < g.end && member[c] && seen[c] == 0 {
+                seen[c] = start;
+                path.push(c);
+                c = word(&t.first, 2 * c);
+            }
+            let kind = if c >= 0xfff8 { "end" }
+                else if c >= g.end { "invalid" }
+                else if seen[c] == start { "cycle" }
+                else if seen[c] != 0 { "join" }
+                else { SPACE[category(t, o, c)] };
+            out.push_str(&format!("orphan\t{}\t{}\t{}\n", extents(&path), kind, c));
+        }
+    }
+}
+
 fn catalog(file: &mut ReadFile) -> Result<String, &'static str> {
     let g = geometry(file)?;
     let tables = read_tables(file, &g)?;
@@ -562,6 +632,7 @@ fn catalog(file: &mut ReadFile) -> Result<String, &'static str> {
     slots(&mut result, &w.rows);
     let owners = reverse(&g, &w.rows);
     ownership(&mut result, &g, &w.tables, &owners);
+    orphans(&mut result, &g, &w.tables, &owners);
     Ok(result)
 }
 
