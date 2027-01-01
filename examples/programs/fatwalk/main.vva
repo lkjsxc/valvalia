@@ -759,6 +759,131 @@ fn compare(a: &Snapshot, b: &Snapshot) -> String {
     out
 }
 
+fn hash_bytes(mut h: u64, bytes: &[u8]) -> u64 {
+    for &b in bytes {
+        h = (h ^ b as u64).wrapping_mul(1099511628211u64);
+    }
+    h
+}
+
+// Bind continuations to every image byte, including ignored trailing bytes.
+// A zero block multiplies FNV-1a by prime^4096. This is a consistency check.
+fn image_stamp(file: &mut ReadFile) -> Result<u64, &'static str> {
+    let Ok(length) = file.len() else { return Err("io"); };
+    if length > MAX_SECTORS * SECTOR { return Err("oversize"); }
+    let mut factor = 1099511628211u64;
+    for _ in 0..12 { factor = factor.wrapping_mul(factor); }
+    let mut chunk = [0u8; 4096];
+    let mut h = 14695981039346656037u64;
+    let mut at = 0;
+    while at < length {
+        let n = (length - at).min(4096);
+        fill(file, at, &mut chunk[..n])?;
+        if n == 4096 && std::simd::i32_dot_u8_i8(&chunk, &[1i8; 4096]) == 0 {
+            h = h.wrapping_mul(factor);
+        } else {
+            h = hash_bytes(h, &chunk[..n]);
+        }
+        at += n;
+    }
+    Ok(h)
+}
+
+fn token(stamp: u64, record: &[u8], next: usize) -> u64 {
+    let h = hash_bytes(stamp, &record[..20]);
+    hash_bytes(h, &(next as u32).to_le_bytes()).max(1)
+}
+
+fn matches_status(row: &Row, state: usize) -> bool {
+    match state {
+        0 => true,
+        1 => row.status == "ok" && row.peers.is_empty(),
+        2 => row.status != "ok",
+        3 => !row.peers.is_empty(),
+        4 => row.status == "mirror",
+        5 => row.status == "loop",
+        6 => row.status == "bad",
+        7 => row.status == "short",
+        _ => false,
+    }
+}
+
+fn overlaps(g: &Layout, row: &Row, low: usize, high: usize) -> bool {
+    if row.slot < high && low < row.slot + 32 { return true; }
+    let unit = g.stride * SECTOR;
+    for &c in &row.chain {
+        let at = g.data * SECTOR + (c - 2) * unit;
+        if at < high && low < at + unit { return true; }
+    }
+    false
+}
+
+fn select(card: &Snapshot, record: &[u8]) -> Vec<usize> {
+    let parent = wide(record, 0);
+    let state = wide(record, 4);
+    let low = wide(record, 8);
+    let high = wide(record, 12);
+    let mut selected = Vec::new();
+    for row in &card.walk.rows {
+        if (parent == 0xffffffff || row.parent == parent) && matches_status(row, state) &&
+            overlaps(&card.layout, row, low, high) {
+            selected.push(row.slot);
+        }
+    }
+    selected
+}
+
+fn pages(out: &mut String, stamp: u64, index: usize, record: &[u8],
+         selected: &[usize]) -> Result<(), &'static str> {
+    let limit = wide(record, 16);
+    let mut start = wide(record, 20);
+    let all = wide(record, 24);
+    let supplied = wide(record, 28) as u64 + ((wide(record, 32) as u64) << 32);
+    if (start == 0 && supplied != 0) ||
+        (start != 0 && (start >= selected.len() || supplied != token(stamp, record, start))) {
+        return Err("continuation");
+    }
+    loop {
+        let end = (start + limit).min(selected.len());
+        let mut list = String::new();
+        for &slot in &selected[start..end] { add_peer(&mut list, slot); }
+        if list.is_empty() { list.push('-'); }
+        let next = if end == selected.len() { 0 } else { end };
+        let cursor = if next == 0 { 0u64 } else { token(stamp, record, next) };
+        out.push_str(&format!("page\t{}\t{}\t{}\t{}\t{}\n", index, start, next, cursor, list));
+        if next == 0 || all == 0 { return Ok(()); }
+        start = next;
+    }
+}
+
+fn query(file: &mut ReadFile, card: &Snapshot, request: &mut ReadFile) -> Result<String, &'static str> {
+    let Ok(n) = request.len() else { return Err("io"); };
+    if n < 40 || n > 4 + 36 * 512 || (n - 4) % 36 != 0 { return Err("query"); }
+    let mut bytes = vec![0u8; n];
+    fill(request, 0, &mut bytes)?;
+    if &bytes[..4] != b"FQ1\0" { return Err("query"); }
+    let stamp = image_stamp(file)?;
+    let mut out = String::new();
+    let mut selected = Vec::new();
+    for i in 0..(n - 4) / 36 {
+        let at = 4 + 36 * i;
+        let record = &bytes[at..at + 36];
+        let limit = wide(record, 16);
+        if wide(record, 4) > 7 || limit == 0 || limit > 128 || wide(record, 24) > 1 {
+            return Err("query");
+        }
+        if wide(record, 8) >= wide(record, 12) || wide(record, 12) > card.layout.total * SECTOR {
+            return Err("interval");
+        }
+        // Consecutive requests for the same filter can choose different page lengths.
+        if i == 0 || &record[..16] != &bytes[at - 36..at - 20] {
+            selected = select(card, record);
+        }
+        pages(&mut out, stamp, i, record, &selected)?;
+    }
+    Ok(out)
+}
+
 fn action(cards: &mut ReadDirectory, args: &[Vec<u8>]) -> Result<String, &'static str> {
     let Ok(mut file) = cards.open("card.img") else { return Err("io"); };
     let first = snapshot(&mut file)?;
@@ -767,6 +892,10 @@ fn action(cards: &mut ReadDirectory, args: &[Vec<u8>]) -> Result<String, &'stati
         let Ok(mut second) = cards.open("after.img") else { return Err("io"); };
         let last = snapshot(&mut second)?;
         return Ok(compare(&first, &last));
+    }
+    if args.len() == 1 && &args[0][..] == b"query" {
+        let Ok(mut request) = cards.open("query.bin") else { return Err("io"); };
+        return query(&mut file, &first, &mut request);
     }
     Err("usage")
 }

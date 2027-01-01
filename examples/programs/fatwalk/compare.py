@@ -12,6 +12,7 @@ import sys
 import time
 
 import batch
+import selections
 import edits
 import payloads
 import orphans
@@ -31,6 +32,7 @@ STAGES = {
     6: (orphans, 1),
     7: (payloads, 2),
     8: (edits, 183),
+    9: (selections, 13),
 }
 AUDITS = [
     regions.audit,
@@ -159,7 +161,7 @@ class Replay:
         meta = {"id": label, "sha256": sha(data) if data is not None else None, "routes": {}}
         files = {"card.img": data} if data is not None else {}
         if mode:
-            name = {"compare": "after.img"}[mode]
+            name = {"compare": "after.img", "query": "query.bin"}[mode]
             files[name] = extra
             meta.update(mode=mode, extra=sha(extra))
         with install(files) as unchanged:

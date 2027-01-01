@@ -1,10 +1,10 @@
 # FAT16 album index
 
 `main.vva` reads one stable, regular `card.img` in a granted read-only
-directory. Use only synthetic images. The program reads the boot sector,
+directory. Use only synthetic images. Inventory and comparison read the boot sector,
 directory sectors and the addressable words in each FAT. It never
 extracts data, follows a name on the host or writes to the image. An
-`ok` result concerns allocation only. The reader skips FAT padding and file contents.
+`ok` result concerns allocation only. Inventory and comparison skip FAT padding and file contents.
 
 ## On-disk subset
 
@@ -146,6 +146,35 @@ parents or geometry, insufficient allocation evidence and remaining
 combined edits `uncertain`. The evidence cannot establish historical
 identity or reveal overwritten payloads. Identical evidence is silent.
 
+## Bounded selection
+
+With argument `query`, read `query.bin` beside `card.img`. The request
+starts with bytes `46 51 31 00` and contains 1–512 little-endian records
+of 36 bytes each. Seven unsigned 32-bit fields precede a 64-bit token.
+
+1. Parent short slot byte offset, zero for root or FFFFFFFF for all.
+2. State 0–7 for all, intact, non-ok base status, shared, mirror, loop,
+   bad or short. Shared entries can also have a non-ok base status.
+3. Inclusive lower byte offset.
+4. Exclusive upper byte offset. Require a nonempty interval within the
+   declared volume. Match any overlap with the short slot or a claimed
+   cluster, including surplus allocation.
+5. Page length from 1 through 128.
+6. Start index within the filtered traversal, initially zero.
+7. Zero for one page or one for all remaining pages.
+
+Use zero for the initial token. Each `page` gives zero-based request
+number, start, next index, next token and a comma-separated list of
+short slot offsets in traversal order or `-`. Zero next index and token
+mean completion. Resume with both returned values on the same image,
+filter and page length. Only this mode reads the full image. Use
+64-bit FNV-1a over all image bytes, the first 20 request bytes and the
+little-endian next index, mapping zero to one. This catches accidental
+staleness and provides no authentication or collision guarantee.
+Malformed requests fail with `query`, bad intervals with `interval`,
+stale cursors with `continuation` and unknown arguments with `usage`.
+Failure suppresses earlier pages in the batch.
+
 ## Differential check
 
 Run each command from the repository root. Use a private empty
@@ -231,3 +260,9 @@ one overflow byte, enough for 8,192 claims and 128 file headers.
 and a multi-slot control, each against itself, forward and reversed.
 Check evidence directly from raw bytes. A second forward addition
 substituted for its reverse must fail.
+
+`compare.py 9` compares 100 linear selections (eight directed filters
+and seeds 640908–640999) to full listings and pages of 1, 7 and 31.
+It resumes an explicit cursor and checks nine refusals including a
+changed image byte outside the indexed metadata. A changed page start
+must fail.

@@ -598,6 +598,107 @@ fn compare_cards(before: &Card, after: &Card) -> Check<String> {
     Ok(out)
 }
 
+fn fold_bytes(state: u64, input: &[u8]) -> u64 {
+    input.iter().fold(state, |s, b| {
+        (s ^ u64::from(*b)).wrapping_mul(1099511628211)
+    })
+}
+
+fn token(stamp: u64, record: &[u8], next: usize) -> u64 {
+    let state = fold_bytes(stamp, &record[..20]);
+    fold_bytes(state, &(next as u32).to_le_bytes()).max(1)
+}
+
+fn query(card: &Card, image: &[u8]) -> Check<String> {
+    let mut request = Vec::new();
+    if !std::fs::symlink_metadata("query.bin").is_ok_and(|m| m.is_file()) {
+        return Err("io");
+    }
+    std::fs::File::open("query.bin")
+        .map_err(|_| "io")?
+        .take(4 + 36 * 512 + 1)
+        .read_to_end(&mut request)
+        .map_err(|_| "io")?;
+    if !request.starts_with(b"FQ1\0")
+        || request.len() > 4 + 36 * 512
+        || request.len() == 4
+        || (request.len() - 4) % 36 != 0
+    {
+        return Err("query");
+    }
+    let rows = scan(card)?;
+    let owners = reverse(&rows);
+    let checksum = fold_bytes(14695981039346656037, image);
+    let mut out = String::new();
+    for (i, rec) in request[4..].chunks_exact(36).enumerate() {
+        let fields: Vec<_> = rec[..28].chunks_exact(4).map(dword).collect();
+        let [parent, kind, low, high, limit, mut start, all] =
+            <[usize; 7]>::try_from(fields).unwrap();
+        let supplied = u64::from_le_bytes(rec[28..].try_into().unwrap());
+        if kind > 7 || !(1..=128).contains(&limit) || all > 1 {
+            return Err("query");
+        }
+        if low >= high || high > card.volume.len() {
+            return Err("interval");
+        }
+        let matches = rows
+            .iter()
+            .filter(|row| {
+                if parent != 0xffffffff && parent != row.parent {
+                    return false;
+                }
+                let shared = row.chain.iter().any(|c| owners[c].len() > 1);
+                let selected = match kind {
+                    0 => true,
+                    1 => row.reason == "ok" && !shared,
+                    2 => row.reason != "ok",
+                    3 => shared,
+                    4 => row.reason == "mirror",
+                    5 => row.reason == "loop",
+                    6 => row.reason == "bad",
+                    7 => row.reason == "short",
+                    _ => unreachable!(),
+                };
+                let overlaps = |at: usize, size: usize| at < high && low < at + size;
+                selected
+                    && (overlaps(row.slot, 32)
+                        || row.chain.iter().any(|&id| {
+                            let data = card.blocks[id - 2];
+                            overlaps(card.offset(data), data.len())
+                        }))
+            })
+            .map(|row| row.slot)
+            .collect::<Vec<_>>();
+        if (start == 0 && supplied != 0)
+            || (start > 0 && (start >= matches.len() || supplied != token(checksum, rec, start)))
+        {
+            return Err("continuation");
+        }
+        loop {
+            let end = matches.len().min(start + limit);
+            let (next, stamp) = if end < matches.len() {
+                (end, token(checksum, rec, end))
+            } else {
+                (0, 0)
+            };
+            let mut listing = matches[start..end]
+                .iter()
+                .map(usize::to_string)
+                .collect::<Vec<_>>()
+                .join(",");
+            if listing.is_empty() {
+                listing.push('-');
+            }
+            out += &format!("page\t{i}\t{start}\t{next}\t{stamp}\t{listing}\n");
+            if all == 0 || next == 0 {
+                break;
+            }
+            start = next;
+        }
+    }
+    Ok(out)
+}
+
 enum Work<'a> {
     Entries(&'a [u8], String, usize),
     Cluster(usize, String, usize),
@@ -773,6 +874,7 @@ fn run() -> Check<String> {
     match mode.as_deref() {
         None => index(&card),
         Some("--verify") => verify_plans(&card),
+        Some("query") => query(&card, &image),
         Some("compare") => {
             let after = read_image("after.img")?;
             compare_cards(&card, &Card::parse(&after)?)
