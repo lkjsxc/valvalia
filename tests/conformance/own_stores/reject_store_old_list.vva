@@ -1,0 +1,21 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0506"}
+struct Lot<'a> { text: &'a str }
+struct List<'a> { lots: Vec<&'a Lot<'a>>, labels: Vec<&'a str> }
+impl<'a> List<'a> {
+    fn record(&mut self, row: &'a Lot<'a>, tag: &'a str) {
+        self.labels.push(self.lots[0].text);
+        self.lots.push(row);
+    }
+}
+pub fn probe() -> usize {
+    let mut old = Lot { text: "old" };
+    let next = Lot { text: "newer" };
+    let tag = String::from("tagged");
+    let mut list = List { lots: vec![&old], labels: Vec::new() };
+    list.record(&next, tag.as_str());
+    let label = list.labels[0];
+    drop(list);
+    old.text = "gone";
+    label.len()
+}

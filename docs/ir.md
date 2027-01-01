@@ -1092,6 +1092,15 @@ the stored loan with the whole slice bounds and their links. This
 [keeps the integer borrowed](../tests/conformance/container_views/reject_slice_integer.vva)
 even after the slice descriptor is gone.
 
+A [shared record in a sequence](../tests/conformance/own_stores/repeated_store_old.vva)
+can have an extra bound that contains no views. A complete search for a direct
+shared field must find a class elsewhere. The record must be nonrecursive and
+unsealed with no hidden views. Its holder must resolve to one local element
+class with only inexact sources. The extra bound must be one of those sources,
+without a partition. Neither it nor the field's referent may contain views,
+including hidden ones. The copy joins the whole element loan with the matching
+field loans. The [extra owner stays borrowed](../tests/conformance/own_stores/reject_extra_owner.vva).
+
 Direct calls can declare writes behind exclusive parameters. A vector setter
 with destination parameter zero and source parameter one uses
 

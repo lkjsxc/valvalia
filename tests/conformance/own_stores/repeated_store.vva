@@ -1,0 +1,23 @@
+// expect: value 22
+// witness: {}
+struct Lot<'a> { id: &'a str }
+struct Line<'a> { lot: &'a Lot<'a> }
+struct Envelope<'a> { label: &'a str }
+struct Receipt<'a> { lines: Vec<Line<'a>>, labels: Vec<&'a str> }
+impl<'a> Receipt<'a> {
+    fn add(&mut self, lots: &'a [Lot<'a>], env: &Envelope<'a>) {
+        self.lines.push(Line { lot: &lots[0] });
+        self.labels.push(env.label);
+    }
+}
+fn build<'a>(lots: &'a [Lot<'a>], envelopes: &[Envelope<'a>]) -> Receipt<'a> {
+    let mut out = Receipt { lines: Vec::new(), labels: Vec::new() };
+    for env in envelopes { out.add(lots, env); }
+    out
+}
+pub fn probe() -> usize {
+    let lots = [Lot { id: "green" }];
+    let env = [Envelope { label: "a" }, Envelope { label: "bc" }];
+    let out = build(&lots, &env);
+    out.lines.len() * 10 + out.labels[1].len()
+}

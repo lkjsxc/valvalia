@@ -729,12 +729,27 @@ impl Compiler<'_> {
         inputs: &[(usize, Leaf)]) -> Option<Vec<ir::Projection>> {
         if !source.borrowed || !matches!(source.label, Label::Lifetime(_)) || source.label != target.label { return None; }
         let to = self.leaf_type(root, &target.path);
-        if self.holds(self.leaf_type(root, &source.path), to) { return None; }
+        let from = self.leaf_type(root, &source.path);
+        let supplies = self.holds(from, to);
+        if supplies && (source.mutable || from.is_none() || from != to) { return None; }
         for (parameter, field) in inputs {
             if *parameter != index || !field.mutable_storage || field.mutable || field.label != source.label
                 || field.path == target.path || !source.path.starts_with(&field.path)
                 || source.path.get(field.path.len()) != Some(&ir::Projection::Deref) { continue; }
-            if !self.holds(self.leaf_type(root, &field.path), to) { return Some(field.path.clone()); }
+            let holder = self.leaf_type(root, &field.path);
+            if !supplies && !self.holds(holder, to) { return Some(field.path.clone()); }
+            // A shared record in a sequence already keeps its direct shared
+            // field lent. Selecting that field again would require every
+            // bound of the record to contain a record of the same shape.
+            let end = field.path.len();
+            if !supplies || !field.path.contains(&ir::Projection::Each) || source.path.len() != end + 2usize
+                || !matches!(source.path[end + 1usize], ir::Projection::Field(_)) { continue; }
+            let Some(ty) = holder else { continue; };
+            let ir::TypeKind::Ref { inner, mutable: false } = self.types[ty].kind else { continue; };
+            if matches!(self.types[inner].kind, ir::TypeKind::Struct { sealed: false, .. })
+                && !self.contracts.as_ref().is_some_and(|c| c.rigid.contains_key(&inner)) {
+                return Some(field.path.clone());
+            }
         }
         None
     }

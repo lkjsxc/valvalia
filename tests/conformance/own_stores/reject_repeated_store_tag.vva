@@ -1,0 +1,19 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0502"}
+struct Lot<'a> { id: &'a str }
+struct Note<'a> { lots: Vec<&'a Lot<'a>>, tags: Vec<&'a str> }
+impl<'a> Note<'a> {
+    fn add(&mut self, lots: &'a [Lot<'a>], tag: &'a str) {
+        self.lots.push(&lots[0]);
+        self.tags.push(tag);
+    }
+}
+pub fn probe() -> usize {
+    let lots = [Lot { id: "green" }];
+    let mut tag = String::from("white");
+    let mut note = Note { lots: Vec::new(), tags: Vec::new() };
+    note.add(&lots, tag.as_str());
+    note.add(&lots, tag.as_str());
+    tag.clear();
+    note.lots.len()
+}

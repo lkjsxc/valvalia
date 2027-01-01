@@ -978,6 +978,39 @@ fn local_slice_read(
     backing && slice.sources.len() == found.unmatched.len() + 1
 }
 
+// A shared record in a local sequence can also be bounded by an owner
+// which contains no views. A complete search for a direct shared field
+// must find a class elsewhere. Keep the sequence element's entire loan,
+// including that extra owner, just as when copying the element itself.
+// The exclusive reference used to reach the sequence is not copied.
+fn record_loan(state: &State, types: &[Type], function: &Function, place: &Place,
+    found: &Found, bound: &SourceBound) -> Option<Loan> {
+    if !found.complete || found.addresses.is_empty() || bound.exact || !bound.partitions.is_empty() { return None; }
+    let path = &place.projections;
+    if path.len() < 2usize || path[path.len() - 2usize] != Projection::Deref
+        || !matches!(path.last(), Some(Projection::Field(_))) { return None; }
+    let record = Place { local: place.local, projections: path[..path.len() - 2usize].to_vec() };
+    let ty = place_type(types, function, &record)?;
+    let TypeKind::Ref { inner, mutable: false } = types[ty].kind else { return None; };
+    if !matches!(types[inner].kind, TypeKind::Struct { sealed: false, .. }) || same_knot(types, inner, inner)
+        || unnamed_views(types, inner) { return None; }
+    let field = place_type(types, function, place)?;
+    let TypeKind::Ref { inner: value, mutable: false } = types[field].kind else { return None; };
+    if any_view(types, value) || unnamed_views(types, value) { return None; }
+    let mut owner = base(types, function, &bound.origin.root)?;
+    for step in &bound.origin.projections { owner = concrete_step(types, owner, step)?; }
+    if any_view(types, owner) || unnamed_views(types, owner) { return None; }
+    let resolved = resolve_place(state, types, function, &record);
+    if !resolved.exact() { return None; }
+    let address = &resolved.sources[0].origin;
+    let Root::Local(local) = address.root else { return None; };
+    let projections = class_path(types, function.locals[local].ty, &address.projections)?;
+    if !projections.contains(&Projection::Each) { return None; }
+    let loan = state.loans.get(&Place { local, projections })?;
+    if loan.mutable || !loan.sources.contains(bound) || loan.sources.iter().any(|source| source.exact) { return None; }
+    Some(loan.clone())
+}
+
 pub(super) fn read(
     state: &State, types: &[Type], function: &Function, place: &Place, holder: &Place, line: usize,
 ) -> Result<Option<Loan>, Diagnostic> {
@@ -990,14 +1023,30 @@ pub(super) fn read(
     let mut inexact = Vec::new();
     let only_sequences = passed.is_empty() && state.stores.is_empty();
     let mut sequence = false;
+    let mut extra = Vec::new();
     for bound in &found.unmatched {
         if keep_slice || passed.contains(bound) { continue; }
         if let Some(address) = selected_field(types, function, &found, bound) {
             inexact.push(address);
-        } else if found.complete && scalar_sequence(types, function, bound) {
-            passed.push(bound.clone());
+        } else { extra.push(bound.clone()); }
+    }
+    // Use the same record loan for every extra bound, or check the
+    // entire set as scalar sequences. Neither rule supplies a missing
+    // class for the other.
+    for bound in &extra {
+        let Some(mut loan) = record_loan(state, types, function, place, &found, bound) else {
+            result = None;
+            break;
+        };
+        loan.holder = holder.clone();
+        result = Some(loan);
+    }
+    if result.is_none() {
+        for bound in extra {
+            if !found.complete || !scalar_sequence(types, function, &bound) { return Err(no_class(line)); }
+            if !passed.contains(&bound) { passed.push(bound); }
             sequence = true;
-        } else { return Err(no_class(line)); }
+        }
     }
     let mut whole = Vec::new();
     let mut selected = found.addresses.clone();

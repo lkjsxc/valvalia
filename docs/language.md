@@ -1489,6 +1489,12 @@ In a nested match, [one field can be edited using another](../tests/conformance/
 When a [shared field and a view behind it](../tests/conformance/own_stores/shared_store_bound.vva)
 share another field's lifetime but neither can supply its value, the shared field
 [keeps the lifetime bound](../tests/conformance/own_stores/reject_shared_store_bound.vva).
+A [sequence of shared records](../tests/conformance/own_stores/repeated_store.vva)
+can bound a stored view with the same named lifetime as a direct shared field
+of the same type. If the method [copies the field](../tests/conformance/own_stores/repeated_store_field.vva),
+its contract also names that field. Even after dropping the sequence, a
+[previous record stays borrowed](../tests/conformance/own_stores/reject_store_old_list.vva)
+until the last use of the copied view.
 A view of an owned field stored through an exclusive reference keeps that reference's loan:
 the owner's name can neither read nor replace the view
 ([refusal](../tests/conformance/own_stores/reject_owner_write.vva)). See

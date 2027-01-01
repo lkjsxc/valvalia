@@ -1,0 +1,25 @@
+// expect: value 4
+// witness: {}
+struct Lot<'a> { id: &'a str }
+struct Note<'a> { lots: Vec<&'a Lot<'a>>, tags: Vec<&'a str> }
+impl<'a> Note<'a> {
+    fn add(&mut self, lots: &'a [Lot<'a>], tag: &'a str) {
+        self.lots.push(&lots[0]);
+        self.tags.push(self.lots[0].id);
+    }
+}
+fn build<'a>(lots: &'a [Lot<'a>], tag: &'a str) -> Note<'a> {
+    let mut note = Note { lots: Vec::new(), tags: Vec::new() };
+    note.add(lots, tag);
+    note.add(lots, tag);
+    note
+}
+pub fn probe() -> usize {
+    let id = String::from("blue");
+    let tag = String::from("xy");
+    let lots = [Lot { id: id.as_str() }];
+    let out = build(&lots, tag.as_str());
+    let text = out.lots[0].id;
+    drop(out);
+    text.len()
+}
