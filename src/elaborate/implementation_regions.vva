@@ -701,7 +701,7 @@ impl Compiler<'_> {
         let (declared, _) = self.declaring_trait(&self.applied_traits(&scope, &owner)?, member)?;
         if !self.source.traits[declared].generics.is_empty() { return None; }
         let identity = TraitIdentity::Declared(declared);
-        let ty = *contracts.equalities.get(&(inner, identity.clone(), member.to_string()))?;
+        let ty = contracts.equality(&(inner, identity.clone(), member.to_string()))?;
         let witness = crate::generics::select_implementation(self.source, &self.implementations, &self.types,
             &self.applications, receiver, &identity)?;
         let definition = self.associated_definition(witness.implementation, member)?;

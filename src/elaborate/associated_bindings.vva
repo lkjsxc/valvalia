@@ -145,8 +145,8 @@ impl Compiler<'_> {
         let sources = self.contracts.as_ref().unwrap().equality_sources.get(&key).unwrap().clone();
         let inserted = self.contracts.as_mut().unwrap().equality_active.insert(key.clone());
         if !inserted {
-            if let Some(known) = self.contracts.as_ref().unwrap().equalities.get(&key) {
-                return Ok(*known);
+            if let Some(known) = self.contracts.as_ref().unwrap().equality(&key) {
+                return Ok(known);
             }
             return Err(err(sources[0].2, "E_TYPE", "cyclic associated-type equality dependency"));
         }
@@ -161,7 +161,7 @@ impl Compiler<'_> {
         sources: Vec<(a::TypeId, BTreeMap<String, usize>, a::Span)>,
     ) -> Result<usize> {
         let (receiver, identity, name) = key;
-        let mut value = self.contracts.as_ref().unwrap().equalities.get(key).copied();
+        let mut value = self.contracts.as_ref().unwrap().equality(key);
         let existing = value;
         for (source, substitutions, span) in &sources {
             let expected = self.resolve(*source, substitutions)?;
@@ -183,7 +183,7 @@ impl Compiler<'_> {
         if pending.len() > sources.len() {
             contracts.equality_sources.insert(key.clone(), pending[sources.len()..].to_vec());
         }
-        contracts.equalities.insert(key.clone(), expected);
+        contracts.set_equality(key, Some(expected));
         let members = contracts.traits.get_mut(&(*receiver, identity.clone())).ok_or_else(||
             err(sources[0].2, "E_TRAIT", "associated-type equality binding lacks its declared bound"))?;
         members.insert(name.clone(), expected);
@@ -206,7 +206,7 @@ impl Compiler<'_> {
             if !members.values().any(|member: &usize| *member == receiver) { continue; }
             for (name, member) in members {
                 let key = (owner.0, owner.1.clone(), name.clone());
-                if *member == open && !contracts.equalities.contains_key(&key) { found = Some(key); }
+                if *member == open && contracts.equality(&key).is_none() { found = Some(key); }
             }
         }
         let Some(key) = found else { return Ok(false); };

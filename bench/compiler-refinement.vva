@@ -1,0 +1,25 @@
+// expect: value 42
+// witness: {}
+trait Input { type Item; }
+trait Read<A> { type Output; fn read(self, item: A) -> Self::Output; }
+struct Number {}
+impl Input for Number { type Item = i64; }
+struct Identity {}
+impl<A> Read<A> for Identity {
+    type Output = A;
+    fn read(self, item: A) -> A { item }
+}
+fn before<P: Read<A::Item, Output = A::Item>, A: Input<Item = i64>>(p: P, x: A::Item) -> i64 {
+    p.read(x)
+}
+fn plain(x: i64) -> i64 { x }
+fn unbounded<T>(x: T) -> T { x }
+fn borrowed<'a>(x: &'a i64) -> &'a i64 { x }
+fn constant<const N: usize>() -> usize { N }
+fn after<P: Read<A::Item, Output = A::Item>, A>(p: P, x: A::Item) -> i64 where A: Input<Item = i64> {
+    p.read(x)
+}
+pub fn probe() -> i64 {
+    let v = before::<Identity, Number>(Identity {}, 20);
+    plain(*borrowed(&v)) + after::<Identity, Number>(Identity {}, unbounded(20)) + constant::<2>() as i64
+}

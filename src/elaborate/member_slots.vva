@@ -142,8 +142,8 @@ impl Compiler<'_> {
         for entry in &contracts.written {
             if entry.scope != source { continue; }
             let Some(owner) = entry.identity.declaration() else { continue; };
-            let Some(ty) = contracts.equalities.get(&(entry.receiver, entry.identity.clone(), entry.name.clone())) else { continue; };
-            if crate::check::is_view(&self.types, *ty) { written.push((entry.clone(), owner, *ty)); }
+            let Some(ty) = contracts.equality(&(entry.receiver, entry.identity.clone(), entry.name.clone())) else { continue; };
+            if crate::check::is_view(&self.types, ty) { written.push((entry.clone(), owner, ty)); }
         }
         let mut members: Members = BTreeMap::new();
         // One member can be written as a member of another, in either order.

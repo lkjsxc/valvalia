@@ -117,6 +117,17 @@ pub(super) enum Walk { Operand, Late, Field }
 /// How many steps a definition takes there. Every instance takes as many.
 pub(super) type Walks = BTreeMap<(a::ExprId, Walk), usize>;
 
+type ApplicationKey = (usize, a::TypeId, Vec<(String, usize)>);
+type EqualityKey = (usize, TraitIdentity, String);
+
+/// A pass can replace a fact several times, even restoring its initial value.
+/// Keep the value before the first write to each key, including absence.
+#[derive(Default)]
+struct Refinement {
+    applications: BTreeMap<ApplicationKey, Option<BTreeSet<TraitIdentity>>>,
+    equalities: BTreeMap<EqualityKey, Option<usize>>,
+}
+
 #[derive(Default)]
 pub(super) struct Contracts {
     pub(super) active_scope: usize,
@@ -145,11 +156,12 @@ pub(super) struct Contracts {
     pub(super) active_where_predicates: BTreeSet<a::TypeId>,
     // (rigid receiver, resolved trait declaration) -> associated-type identities.
     pub(super) traits: BTreeMap<(usize, TraitIdentity), BTreeMap<String, usize>>,
-    pub(super) equalities: BTreeMap<(usize, TraitIdentity, String), usize>,
+    equalities: BTreeMap<EqualityKey, usize>,
     pub(super) equality_sources: BTreeMap<(usize, TraitIdentity, String), Vec<(a::TypeId, BTreeMap<String, usize>, a::Span)>>,
     pub(super) equality_active: BTreeSet<(usize, TraitIdentity, String)>,
     pub(super) equality_collecting: bool,
-    applied_sources: BTreeMap<(usize, a::TypeId, Vec<(String, usize)>), BTreeSet<TraitIdentity>>,
+    applied_sources: BTreeMap<ApplicationKey, BTreeSet<TraitIdentity>>,
+    refinements: Vec<Refinement>,
     obsolete_applications: BTreeSet<(usize, TraitIdentity)>,
     methods: BTreeMap<usize, MethodWitness>,
     comparisons: BTreeMap<(usize, String), usize>,
@@ -187,6 +199,43 @@ pub(super) struct Contracts {
 }
 
 impl Contracts {
+    pub(super) fn equality(&self, key: &EqualityKey) -> Option<usize> {
+        self.equalities.get(key).copied()
+    }
+
+    // A nested pass can change a fact visible to every enclosing pass.
+    pub(super) fn set_equality(&mut self, key: &EqualityKey, value: Option<usize>) {
+        for i in 0usize..self.refinements.len() {
+            if !self.refinements[i].equalities.contains_key(key) {
+                let old = self.equality(key);
+                self.refinements[i].equalities.insert(key.clone(), old);
+            }
+        }
+        if let Some(ty) = value { self.equalities.insert(key.clone(), ty); }
+        else { self.equalities.remove(key); }
+    }
+
+    fn set_application(&mut self, key: ApplicationKey, seen: BTreeSet<TraitIdentity>)
+        -> Option<BTreeSet<TraitIdentity>> {
+        for i in 0usize..self.refinements.len() {
+            if !self.refinements[i].applications.contains_key(&key) {
+                let old = self.applied_sources.get(&key).cloned();
+                self.refinements[i].applications.insert(key.clone(), old);
+            }
+        }
+        self.applied_sources.insert(key, seen)
+    }
+
+    fn unchanged(&self, before: &Refinement) -> bool {
+        for (key, old) in &before.applications {
+            if self.applied_sources.get(key) != old.as_ref() { return false; }
+        }
+        for (key, old) in &before.equalities {
+            if self.equality(key) != *old { return false; }
+        }
+        true
+    }
+
     /// Only the generic verifier uses calls to stand for constant reads.
     pub(super) fn is_constant_read(&self, function: usize) -> bool {
         self.constants.values().any(|value| *value == function)
@@ -965,7 +1014,7 @@ impl Compiler<'_> {
             for key in contracts.equalities.keys() {
                 if key.0 == receiver && key.1 == identity { removed.push(key.clone()); }
             }
-            for key in removed { contracts.equalities.remove(&key); }
+            for key in removed { contracts.set_equality(&key, None); }
         }
     }
 
@@ -974,27 +1023,34 @@ impl Compiler<'_> {
         -> Result<Option<Vec<(Vec<a::WherePredicate>, BTreeMap<String, usize>)>>> {
         if self.contracts.as_ref().unwrap().applied_sources.is_empty() { return Ok(None); }
         loop {
-            let before = self.contracts.as_ref().unwrap().applied_sources.clone();
-            let before_equalities = self.contracts.as_ref().unwrap().equalities.clone();
-            self.contracts.as_mut().unwrap().equality_collecting = true;
-            let mut declared_predicates: Vec<(Vec<a::WherePredicate>, BTreeMap<String, usize>)> = Vec::new();
-            for parameter in parameters {
-                if parameter.lifetime { continue; }
-                let receiver = *substitutions.get(&parameter.name).unwrap();
-                for bound in &parameter.bounds {
-                    if !self.is_callable_bound(*bound) {
-                        let declared = self.assume_bound_with_equalities(receiver, *bound, substitutions, true)?;
-                        declared_predicates.extend_from_slice(&declared);
-                    }
+            self.contracts.as_mut().unwrap().refinements.push(Refinement::default());
+            let replay = self.replay_parameter_bounds(parameters, predicates, substitutions);
+            let before = self.contracts.as_mut().unwrap().refinements.pop().unwrap();
+            let declared_predicates = replay?;
+            if self.contracts.as_ref().unwrap().unchanged(&before) { return Ok(Some(declared_predicates)); }
+        }
+    }
+
+    fn replay_parameter_bounds(&mut self, parameters: &[a::GenericParam],
+        predicates: &[(a::WherePredicate, usize)], substitutions: &BTreeMap<String, usize>)
+        -> Result<Vec<(Vec<a::WherePredicate>, BTreeMap<String, usize>)>> {
+        self.contracts.as_mut().unwrap().equality_collecting = true;
+        let mut declared_predicates: Vec<(Vec<a::WherePredicate>, BTreeMap<String, usize>)> = Vec::new();
+        for parameter in parameters {
+            if parameter.lifetime { continue; }
+            let receiver = *substitutions.get(&parameter.name).unwrap();
+            for bound in &parameter.bounds {
+                if !self.is_callable_bound(*bound) {
+                    let declared = self.assume_bound_with_equalities(receiver, *bound, substitutions, true)?;
+                    declared_predicates.extend_from_slice(&declared);
                 }
             }
-            self.collect_where_equalities(predicates, substitutions)?;
-            self.contracts.as_mut().unwrap().equality_collecting = false;
-            self.finish_associated_equalities()?;
-            self.retire_refined_applications();
-            if self.contracts.as_ref().unwrap().applied_sources == before
-                && self.contracts.as_ref().unwrap().equalities == before_equalities { return Ok(Some(declared_predicates)); }
         }
+        self.collect_where_equalities(predicates, substitutions)?;
+        self.contracts.as_mut().unwrap().equality_collecting = false;
+        self.finish_associated_equalities()?;
+        self.retire_refined_applications();
+        Ok(declared_predicates)
     }
 
     fn assume_parameter_contract(
@@ -1238,7 +1294,7 @@ impl Compiler<'_> {
             let mut captures: Vec<(String, usize)> = Vec::new();
             for (name, value) in substitutions { if !name.contains("::") { captures.push((name.clone(), *value)); } }
             let key = (ty, first, captures);
-            let previous = self.contracts.as_mut().unwrap().applied_sources.insert(key, seen.clone());
+            let previous = self.contracts.as_mut().unwrap().set_application(key, seen.clone());
             if let Some(previous) = previous {
                 for identity in previous {
                     if matches!(identity, TraitIdentity::Applied(_, _, _)) && !seen.contains(&identity) {

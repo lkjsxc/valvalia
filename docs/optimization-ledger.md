@@ -15,6 +15,18 @@ weak, counterproductive, superseded, reverted, census-cut and reopened approache
 Preserve the original decision and append later results with their workload and
 revision. Positive reductions mean lower wall time.
 
+## Per-pass verification of applied bounds
+
+On [standalone Piecetext checks](../bench/compiler-piecetext.md) at
+`18574b0c7`, skipping empty refinement passes gave 4.161 s → 4.118 s, with
+the identical parent at 4.091 s. Declined within noise. Independently,
+retaining the first value of every written key during each pass preserved
+the full convergence test and reduced the median from 4.098 s to 3.893 s
+(4.99%). A second series with the same parent gave 4.446 s. The
+candidate beat both parent runs in six of seven triplets. The median
+absolute within-round difference between parent runs was 142 ms.
+Type inference improved. Lowering showed no gain.
+
 ## Interpreter dispatch and storage
 
 [Showcase workloads and reproduction](../bench/interpreter-showcases.md)
