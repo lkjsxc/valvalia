@@ -60,8 +60,10 @@ python3 -I -B tests/fixtures/aarch64/macos_hardware.py prepare target/valvalia t
 Copy the `mac-cases` directory to an Apple silicon Mac with Python 3.9
 or later and the Xcode command line tools. From its parent directory,
 verify the contents and link for macOS 11.0. Repeat with dead code
-stripping, then set the deployment target to the host version. The
-runner checks each exit status and both streams byte for byte.
+stripping, then set the deployment target to the host version. Before
+linking, the runner checks that the manifest lists every object, the
+runner and the expected results exactly once with matching digests.
+It compares each exit status and both output streams byte for byte.
 
 ```sh
 (cd mac-cases && shasum -a 256 -c SHA256SUMS)

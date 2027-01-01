@@ -73,6 +73,10 @@ def inputs(compiler, work):
     print(f"checked {refused} thread-grant refusals on Linux")
 
 
+def checksum(path):
+    return f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}"
+
+
 def prepare(compiler, folder):
     Path("target").mkdir(exist_ok=True)
     folder.mkdir()
@@ -91,20 +95,23 @@ def prepare(compiler, folder):
     files = sorted(folder.iterdir())
     with (folder / "SHA256SUMS").open("x") as manifest:
         for path in files:
-            print(hashlib.sha256(path.read_bytes()).hexdigest(), path.name, sep="  ", file=manifest)
+            print(checksum(path), file=manifest)
     print(f"prepared {len(cases)} objects and {sum(len(c['runs']) for c in cases)} runs")
 
 
-def verify(folder):
+def verify(folder, *metadata):
     if (platform.system(), platform.machine()) != ("Darwin", "arm64"):
         sys.exit("run the prepared bundle on macOS arm64")
-    subprocess.run(["shasum", "-a", "256", "-c", "SHA256SUMS"], cwd=folder,
-                   check=True, stdout=subprocess.DEVNULL)
+    # A truncated manifest can still pass shasum -c. Account for every input.
+    files = [folder / name for name in metadata] + list(folder.glob("*.o"))
+    recorded = (folder / "SHA256SUMS").read_text().splitlines()
+    if sorted(recorded) != sorted(checksum(path) for path in files):
+        raise ValueError("SHA256SUMS does not match the complete bundle")
 
 
 def replay(dead_strip, minimum):
     folder = Path(__file__).resolve().parent
-    verify(folder)
+    verify(folder, "cases.json", Path(__file__).name)
     cases = json.loads((folder / "cases.json").read_bytes())
     objects = {f"{n}.o" for n in range(len(cases))}
     if not cases or any(not case["runs"] for case in cases):
@@ -114,6 +121,7 @@ def replay(dead_strip, minimum):
     link = ["clang", "-arch", "arm64", f"-mmacosx-version-min={minimum}"]
     if dead_strip:
         link.append("-Wl,-dead_strip")
+    total = sum(len(case["runs"]) for case in cases)
     count = 0
     with tempfile.TemporaryDirectory() as temp:
         for number, case in enumerate(cases):
@@ -129,7 +137,7 @@ def replay(dead_strip, minimum):
                                          f"expected {str(run[field])[:200]}, got {str(actual)[:200]}")
                 count += 1
             guest.unlink()
-    print(f"ok macOS arm64, {len(cases)} objects and {count} runs, "
+    print(f"complete macOS arm64, {len(cases)} objects and {count}/{total} runs, "
           f"target={minimum}, dead_strip={dead_strip}")
 
 
@@ -164,7 +172,7 @@ def refused_writes(hello):
 
 
 def streams(folder):
-    verify(folder)
+    verify(folder, "macos-smoke.sh")
     with tempfile.TemporaryDirectory() as temp:
         hello, command = Path(temp) / "hello", Path(temp) / "command"
         for guest in hello, command:
