@@ -89,23 +89,24 @@ def stored(data, final):
     return struct.pack("<BHH", int(final), len(data), 65535 - len(data)) + data
 
 
-def window():
-    """Use all 29 length and 30 distance symbols, ending at distance 32,768."""
+def window(history):
+    """Start at distance 32,768, then use every other distance symbol."""
     bits = [1, 1, 0]  # final fixed block
-    for distance in range(30):
+    for distance in (29, *range(29)):
         symbol = 257 + min(distance, 28)
         # Canonical codes arrive high bit first, extra fields low bit first.
         code = f"{symbol - 256:07b}" if symbol < 280 else f"{symbol - 280 + 192:08b}"
         bits.extend(map(int, code))
         extra = 0 if symbol == 285 else max(0, (symbol - 261) // 4)
-        bits.extend([1] * extra)
+        # RFC 1951 ends code 284 at length 257. Encode 258 with 285.
+        bits.extend([0, 1, 1, 1, 1] if symbol == 284 else [1] * extra)
         bits.extend(map(int, f"{distance:05b}"))
         bits.extend([1] * max(0, distance // 2 - 1))
     bits.extend([0] * 7)  # end of block
     block = bytearray((len(bits) + 7) // 8)
     for index, bit in enumerate(bits):
         block[index // 8] |= bit << (index % 8)
-    return stored(bytes(range(256)) * 128, False) + block
+    return stored((bytes(range(256)) * 128)[:history], False) + block
 
 
 def generated():
@@ -135,7 +136,8 @@ def generated():
     pattern = b"ABC" * 128
     fixed = compress(pattern, 6, zlib.Z_FIXED)
     yield Case("wrong-distance", fixed, pattern, 0)
-    yield Case("window", window(), code=0)
+    yield Case("window", window(32768), code=0)
+    yield Case("window-short", window(32767), code=-11)
     full = bytes(range(255)) * 257
     yield Case("max-stored", stored(full, True), full, 0)
     yield Case("stored-padding", b"\xf9" + stored(b"XY", True)[1:] + b"!", b"XY", 0)
@@ -163,7 +165,7 @@ def corpus(directory):
     originals_list = list(originals(directory))
     generated_list = list(generated())
     cases = originals_list + generated_list
-    require((len(originals_list), len(generated_list)) == (32, 150), "incomplete corpus")
+    require((len(originals_list), len(generated_list)) == (32, 151), "incomplete corpus")
     require(len({case.name for case in cases}) == len(cases), "duplicate case name")
     return cases
 
