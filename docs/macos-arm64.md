@@ -2,8 +2,8 @@
 
 The Linux compiler can write a relocatable macOS arm64 object. It needs
 no Apple SDK to emit the file. The final link needs Apple's tools and
-libSystem. A Linux link and ABI model cover part of this route. Actual
-linking with the Apple SDK and execution on Apple silicon remain unverified.
+libSystem. All six smoke tests [passed on Apple silicon](#apple-silicon-checks).
+The compiler and the stored seed still run on Linux x86-64.
 
 Build on Linux with the [usual compiler](../README.md).
 
@@ -34,6 +34,37 @@ and a located stack trap. It reads a static slice of two strings after
 linking and exercises clocks and entropy without assuming specific clock
 values or random bytes. The Linux model runs these same checks before
 its own deterministic fault tests.
+
+## Apple silicon checks
+
+At `a6425bd4d`, Apple Clang 21.0.0 and the macOS 27.3 SDK linked all
+six objects on an arm64 Mac with 16 KiB pages running macOS 27.3.
+Each program passed its output and exit checks. The 40,256-byte hello
+object also linked with `-Wl,-dead_strip` and produced the same 25 bytes.
+The deployment target is 11.0. Running on macOS 11 remains unverified.
+
+For the extended tests, prepare a new directory on Linux x86-64 with
+Python 3.11 or later. The [runner](../tests/fixtures/aarch64/macos_hardware.py)
+records the interpreter's output for each example input. For the fixtures
+it checks the declared values and trap locations on Linux x86-64, then
+records the exit status and both streams. Thread grants must fail during
+emission on Linux and produce no object.
+
+```sh
+python3 -I -B tests/fixtures/aarch64/macos_hardware.py prepare target/valvalia target/mac-cases
+```
+
+Copy the `mac-cases` directory to an Apple silicon Mac with Python 3.9
+or later and the Xcode command line tools. From its parent directory,
+verify the contents, link with Apple's default settings and repeat with
+dead code stripping. The runner checks each exit status and both streams
+byte for byte.
+
+```sh
+(cd mac-cases && shasum -a 256 -c SHA256SUMS)
+python3 -I -B mac-cases/macos_hardware.py run
+python3 -I -B mac-cases/macos_hardware.py run --dead-strip
+```
 
 ## Boundary
 
